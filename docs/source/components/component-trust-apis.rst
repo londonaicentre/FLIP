@@ -36,8 +36,8 @@ other call stays on the Trust's private container network:
                                                           |
                                                     omop-db (read-only role)
 
-   fl-client-net-N ---- TRUST_INTERNAL_SERVICE_KEY ---->  imaging-api / data-access-api
-                        (no hub URL, no hub credential)
+   fl-client-net-N ---- derived FL client key ---->  imaging-api / data-access-api
+                        (job routes only; no hub URL, no hub credential)
 
 All of a Trust's configuration comes from one kit file, ``trust/.env.<CODE>.<env>``, written when the Trust is
 registered.
@@ -53,7 +53,8 @@ Trust's credentials can act as that Trust. Two keys protect two boundaries:
 - The **Trust API key** authenticates the Trust to the hub. It lives only in the Trust's kit file, and as a hash
   on the hub.
 - The **Trust-internal service key** authenticates every call inside the Trust, to ``imaging-api`` and
-  ``data-access-api``. It never leaves the Trust. Only ``/health`` endpoints are exempt. The threat model is on
+  ``data-access-api``. It never leaves the Trust. Only ``/health`` endpoints are exempt. The FL client gets a
+  one-way derivative of it instead, which opens only its job's routes. The threat model is on
   :ref:`trust-internal-service-authentication`.
 
 The kit file carries these settings for it:

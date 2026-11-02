@@ -119,24 +119,11 @@ class Settings(BaseSettings):
     AES_KEY_BASE64: str
 
     # Trust-internal service auth — protects the /cohort router from unauthenticated
-    # callers on the trust Docker network or via SSM port-forward. Callers (trust-api,
-    # imaging-api, fl-client) send the plaintext key in TRUST_INTERNAL_SERVICE_KEY_HEADER;
-    # data-access-api compares against its own copy of the same key with a constant-
-    # time compare. Every trust-internal service holds the same per-trust key.
+    # callers on the trust Docker network or via SSM port-forward. trust-api and imaging-api
+    # send this key in TRUST_INTERNAL_SERVICE_KEY_HEADER; the fl-client sends a key derived
+    # from it, which opens /cohort/dataframe only (utils/internal_auth.py).
     TRUST_INTERNAL_SERVICE_KEY_HEADER: str = "X-Trust-Internal-Service-Key"
     TRUST_INTERNAL_SERVICE_KEY: str = ""
-
-    # Cohort-write authorisation (FLIP#857). The snapshot create/delete routes carry a second
-    # gate on top of the trust-internal key: the caller must prove possession of AES_KEY_BASE64
-    # by sending the SHA-256 of the key in this header. This separates the services trusted to
-    # DEFINE a project's approved cohort (trust-api, which calls them; data-access-api checks the
-    # proof against its own copy of the key; imaging-api holds it too but never calls them)
-    # from fl-client, which runs researcher training code, holds the trust-internal key for its
-    # imaging reads, and deliberately has no AES key. The read routes are unaffected, so
-    # fl-client's ``get_dataframe`` keeps working; only the cohort-defining writes are locked
-    # down. The digest — not the raw key — is transmitted, so a captured header or a log line
-    # never reveals the encryption key.
-    COHORT_ADMIN_KEY_HEADER: str = "X-Cohort-Admin-Key"
 
     # Define the database URL for the OMOP database
     @property

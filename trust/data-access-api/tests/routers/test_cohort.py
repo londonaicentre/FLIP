@@ -10,7 +10,6 @@
 # limitations under the License.
 #
 
-import hashlib
 from unittest.mock import patch
 
 import pandas as pd
@@ -18,11 +17,10 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from data_access_api.config import get_settings
 from data_access_api.main import app
 from data_access_api.routers.cohort import _NO_SNAPSHOT_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
-from tests.conftest import AUTH_HEADERS, WRITE_AUTH_HEADERS
+from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS, auth_headers_for
 
 client = TestClient(app)
 
@@ -279,7 +277,7 @@ def test_get_dataframe_rejects_a_project_id_that_fails_authentication(mock_decry
 
     mock_decrypt.side_effect = InvalidTag()
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 400
     assert "failed authentication" in response.json()["detail"]
@@ -289,7 +287,7 @@ def test_get_dataframe_rejects_a_project_id_that_fails_authentication(mock_decry
 def test_get_dataframe_rejects_a_malformed_envelope(mock_decrypt):
     mock_decrypt.side_effect = ValueError("Payload is not a FLIP encryption envelope")
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 400
     assert "not a FLIP encryption envelope" in response.json()["detail"]
@@ -300,7 +298,7 @@ def test_get_dataframe_reports_an_unexpected_decrypt_fault_as_500(mock_decrypt):
     """Not the caller's payload (key load, cipher fault): a logged 500 naming the type, as imaging-api answers."""
     mock_decrypt.side_effect = Exception("bad key")
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Failed to decrypt encrypted_project_id (Exception)"
@@ -368,64 +366,40 @@ def test_health_does_not_require_auth():
 
 
 # ---------------------------------------------------------------------------
-# Cohort-admin auth — the snapshot WRITE routes require proof of possessing
-# AES_KEY_BASE64 on top of the trust-internal key (FLIP#857), so a caller that
-# holds only the shared trust-internal key (fl-client) cannot DEFINE or destroy a
-# project's frozen cohort. The read routes must stay reachable with the
-# trust-internal key alone.
+# Each key opens only its caller's routes. The fl-client runs researcher code, so its key
+# must not reach statistics, the accession list or the snapshot routes that define and
+# destroy a project's frozen cohort; trust-api's key has no business reading training data.
 # ---------------------------------------------------------------------------
 
-_WRITE_ROUTES = [
+_CONTROL_ROUTES = [
+    ("/cohort", sample_query_input),
+    ("/cohort/accession-ids", sample_dataframe_query),
     ("/cohort/snapshot", sample_dataframe_query),
     ("/cohort/snapshot/delete", {"encrypted_project_id": "encrypted-id"}),
 ]
 
 
-@pytest.mark.parametrize(("path", "payload"), _WRITE_ROUTES)
-def test_write_routes_reject_trust_internal_key_without_cohort_admin_proof(path, payload):
-    """A valid trust-internal key alone (what fl-client holds) is refused with 403 —
-    authenticated but not authorised to define the cohort."""
-    response = client.post(path, json=payload, headers=AUTH_HEADERS)
-    assert response.status_code == 403
-    assert "authorised" in response.json()["detail"].lower()
+@pytest.mark.parametrize(("path", "payload"), _CONTROL_ROUTES)
+def test_control_routes_refuse_the_fl_client_key(path, payload):
+    response = client.post(path, json=payload, headers=FL_CLIENT_HEADERS)
+    assert response.status_code == 401
 
 
-@pytest.mark.parametrize(("path", "payload"), _WRITE_ROUTES)
-def test_write_routes_reject_wrong_cohort_admin_proof(path, payload):
-    """A wrong AES-possession proof is refused with the same fixed 403 as a missing one,
-    so the refusal never reveals whether the proof was absent or merely invalid."""
-    headers = {**AUTH_HEADERS, "X-Cohort-Admin-Key": "not-the-real-proof"}
-    response = client.post(path, json=payload, headers=headers)
-    assert response.status_code == 403
-    assert "authorised" in response.json()["detail"].lower()
+def test_dataframe_refuses_the_trust_internal_key():
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    assert response.status_code == 401
 
 
 @pytest.mark.parametrize("path", ["/cohort/dataframe", "/cohort/accession-ids"])
 @patch("data_access_api.routers.cohort.decrypt")
 @patch("data_access_api.routers.cohort.get_snapshot")
-def test_read_routes_do_not_require_cohort_admin_proof(mock_get_snapshot, mock_decrypt, path):
-    """The read routes must NOT gain the cohort-admin gate: the trust-internal key alone must
-    get past auth into the handler (a cohort-admin 403 here would mean fl-client's get_dataframe
-    broke). With no snapshot the handler reaches its own fail-closed 403 — distinct text — which
-    proves auth let the caller through rather than blocking on cohort-admin."""
+def test_each_caller_reaches_its_own_route(mock_get_snapshot, mock_decrypt, path):
+    """Past auth, the handler answers with its own fail-closed 403 for a project with no snapshot."""
     mock_decrypt.return_value = "my_project"
     mock_get_snapshot.return_value = None
-    response = client.post(path, json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post(path, json=sample_dataframe_query, headers=auth_headers_for(path))
     assert response.status_code == 403
     assert response.json()["detail"] == _NO_SNAPSHOT_DETAIL
-
-
-@pytest.mark.parametrize(("path", "payload"), _WRITE_ROUTES)
-def test_write_routes_refuse_the_empty_key_proof_when_no_aes_key_is_configured(path, payload):
-    """With AES_KEY_BASE64 unset, sha256("") would be a proof anyone can compute: refuse it."""
-    headers = {**AUTH_HEADERS, "X-Cohort-Admin-Key": hashlib.sha256(b"").hexdigest()}
-    real_settings = get_settings()
-    with patch("data_access_api.utils.internal_auth.get_settings") as mock_settings:
-        mock_settings.return_value.TRUST_INTERNAL_SERVICE_KEY = real_settings.TRUST_INTERNAL_SERVICE_KEY
-        mock_settings.return_value.AES_KEY_BASE64 = ""
-        response = client.post(path, json=payload, headers=headers)
-    assert response.status_code == 403
-    assert "authorised" in response.json()["detail"].lower()
 
 
 # ---------------------------------------------------------------------------
@@ -525,7 +499,7 @@ _SNAPSHOT_PROJECT_ID = "8b2e9d6e-5a53-4f2e-9c37-2c8f4f0f2d11"
 def _post_snapshot(mock_decrypt, mock_snapshot_enabled):
     mock_snapshot_enabled.return_value = True
     mock_decrypt.return_value = _SNAPSHOT_PROJECT_ID
-    return client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    return client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
 
 @patch("data_access_api.routers.cohort.snapshot_enabled")

@@ -21,7 +21,7 @@ comments (omop_seed.sql).
 import httpx
 import pytest
 
-from tests.integration.conftest import AUTH_HEADERS, COHORT_ADMIN_HEADERS
+from tests.integration.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS
 
 
 @pytest.fixture
@@ -144,33 +144,34 @@ _SEED_COHORT_QUERY = (
 
 
 def _create_snapshot(http_client, query: str, project_id: str) -> httpx.Response:
-    # The write route needs the cohort-admin proof on top of the client's trust-internal key.
-    return http_client.post(
-        "/cohort/snapshot", json=_dataframe_payload(query, project_id), headers=COHORT_ADMIN_HEADERS
-    )
+    return http_client.post("/cohort/snapshot", json=_dataframe_payload(query, project_id))
 
 
 def test_row_level_routes_refuse_without_a_snapshot(http_client):
     """Fail-closed: no approved snapshot ⇒ no row-level data, on both routes."""
     payload = _dataframe_payload("SELECT * FROM omop.image_occurrence", "97fca5ab-0000-4000-8000-000000000001")
     for path in ("/cohort/dataframe", "/cohort/accession-ids"):
-        response = http_client.post(path, json=payload)
+        headers = FL_CLIENT_HEADERS if path == "/cohort/dataframe" else AUTH_HEADERS
+        response = http_client.post(path, json=payload, headers=headers)
         assert response.status_code == 403, response.text
         assert response.json()["detail"] == "No approved cohort snapshot exists for this project."
 
 
-def test_snapshot_write_routes_reject_trust_internal_key_without_cohort_admin_proof(http_client):
-    """End-to-end: the container refuses a cohort-defining write from a caller that holds only the
-    shared trust-internal key (what fl-client has) — the AES-possession gate closes that path
-    (FLIP#857). ``http_client`` carries AUTH_HEADERS but not COHORT_ADMIN_HEADERS."""
+def test_fl_client_key_cannot_define_or_destroy_a_cohort(http_client):
+    """End-to-end: the fl-client's key, which researcher code can read, is refused on the
+    snapshot routes that define and destroy a project's frozen cohort."""
     from data_access_api.utils.encryption import PROJECT_ID_CONTEXT, encrypt
 
-    create = http_client.post("/cohort/snapshot", json=_dataframe_payload(_SEED_COHORT_QUERY, _PROJECT_B))
-    assert create.status_code == 403, create.text
-    delete = http_client.post(
-        "/cohort/snapshot/delete", json={"encrypted_project_id": encrypt(_PROJECT_B, context=PROJECT_ID_CONTEXT)}
+    create = http_client.post(
+        "/cohort/snapshot", json=_dataframe_payload(_SEED_COHORT_QUERY, _PROJECT_B), headers=FL_CLIENT_HEADERS
     )
-    assert delete.status_code == 403, delete.text
+    assert create.status_code == 401, create.text
+    delete = http_client.post(
+        "/cohort/snapshot/delete",
+        json={"encrypted_project_id": encrypt(_PROJECT_B, context=PROJECT_ID_CONTEXT)},
+        headers=FL_CLIENT_HEADERS,
+    )
+    assert delete.status_code == 401, delete.text
 
 
 def test_snapshot_then_dataframe_serves_the_frozen_cohort(http_client):
@@ -184,8 +185,7 @@ def test_snapshot_then_dataframe_serves_the_frozen_cohort(http_client):
 
     # The served query is hostile-looking and never executed: the approved query of record runs instead.
     response = http_client.post(
-        "/cohort/dataframe",
-        json=_dataframe_payload("SELECT * FROM omop.person", _PROJECT_A),
+        "/cohort/dataframe", json=_dataframe_payload("SELECT * FROM omop.person", _PROJECT_A), headers=FL_CLIENT_HEADERS
     )
     assert response.status_code == 200, response.text
     frame = response.json()
@@ -277,7 +277,9 @@ def test_below_threshold_snapshot_is_refused_and_persists_nothing(http_client):
 
     # Nothing was persisted: the project still refuses row-level serving outright.
     response = http_client.post(
-        "/cohort/dataframe", json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id)
+        "/cohort/dataframe",
+        json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id),
+        headers=FL_CLIENT_HEADERS,
     )
     assert response.status_code == 403
     assert response.json()["detail"] == "No approved cohort snapshot exists for this project."
@@ -301,7 +303,9 @@ def test_snapshot_gates_on_distinct_subjects_not_rows(http_client):
     assert "person_id" in uncountable.json()["detail"]
 
     response = http_client.post(
-        "/cohort/dataframe", json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id)
+        "/cohort/dataframe",
+        json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id),
+        headers=FL_CLIENT_HEADERS,
     )
     assert response.status_code == 403
     assert response.json()["detail"] == "No approved cohort snapshot exists for this project."
@@ -334,19 +338,19 @@ def test_snapshot_freezes_once_and_delete_removes_it(http_client):
     deleted = http_client.post(
         "/cohort/snapshot/delete",
         json={"encrypted_project_id": encrypt(project_id, context=PROJECT_ID_CONTEXT)},
-        headers=COHORT_ADMIN_HEADERS,
     )
     assert deleted.status_code == 200
     assert deleted.json() == {"deleted": True}
     again = http_client.post(
         "/cohort/snapshot/delete",
         json={"encrypted_project_id": encrypt(project_id, context=PROJECT_ID_CONTEXT)},
-        headers=COHORT_ADMIN_HEADERS,
     )
     assert again.json() == {"deleted": False}
 
     refused = http_client.post(
-        "/cohort/dataframe", json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id)
+        "/cohort/dataframe",
+        json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id),
+        headers=FL_CLIENT_HEADERS,
     )
     assert refused.status_code == 403
 
@@ -355,6 +359,8 @@ def test_snapshot_freezes_once_and_delete_removes_it(http_client):
     refrozen = _create_snapshot(http_client, "SELECT person_id, accession_id FROM omop.image_occurrence", project_id)
     assert refrozen.status_code == 200, refrozen.text
     served = http_client.post(
-        "/cohort/dataframe", json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id)
+        "/cohort/dataframe",
+        json=_dataframe_payload("SELECT 1 AS one FROM omop.person", project_id),
+        headers=FL_CLIENT_HEADERS,
     )
     assert set(served.json().keys()) == {"person_id", "accession_id"}

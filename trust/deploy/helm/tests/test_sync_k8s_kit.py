@@ -27,6 +27,9 @@ from pathlib import Path
 
 import pytest
 
+# fl_client_key("abc-123_x"), pinned alike in the services, the trust Makefile and the Helm chart.
+PINNED_FL_CLIENT_KEY = "a388d819a22203daba57bef3eaa6fbd4abb10a6a720f7630a91756672adce472"  # pragma: allowlist secret
+
 _SCRIPT = Path(__file__).resolve().parents[1] / "sync_k8s_kit.py"
 _spec = importlib.util.spec_from_file_location("sync_k8s_kit", _SCRIPT)
 sync_k8s_kit = importlib.util.module_from_spec(_spec)
@@ -536,3 +539,8 @@ def test_make_passes_no_vocab_load_through_to_every_sync(target):
 
     assert "--no-vocab-load" in run("NO_VOCAB_LOAD=1")
     assert "--no-vocab-load" not in run()
+
+
+def test_fl_client_key_matches_the_chart_and_the_services():
+    # Pinned with fl_client_key() in imaging-api / data-access-api and templates/secrets.yaml.
+    assert sync_k8s_kit.fl_client_key("abc-123_x") == PINNED_FL_CLIENT_KEY

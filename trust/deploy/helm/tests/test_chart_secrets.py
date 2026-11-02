@@ -104,6 +104,16 @@ def _rendered_keys() -> set[str]:
     return set(pattern.findall(SECRETS_TEMPLATE.read_text()))
 
 
+def _derived_keys() -> set[str]:
+    """Return the Secret keys ``secrets.yaml`` computes from another key rather than a kit value.
+
+    Returns:
+        set[str]: Keys whose emit line starts with ``printf`` (the fl-client's derived key).
+    """
+    pattern = re.compile(r"^\s{2}([a-z0-9-]+):\s*\{\{\s*printf\b", re.MULTILINE)
+    return set(pattern.findall(SECRETS_TEMPLATE.read_text()))
+
+
 def test_every_referenced_secret_key_is_rendered():
     """A key a workload mounts must be one the Secret template can emit.
 
@@ -111,7 +121,7 @@ def test_every_referenced_secret_key_is_rendered():
     container creation with a missing-key error.
     """
     referenced = _all_referenced_keys()
-    missing = {key: sorted(users) for key, users in referenced.items() if key not in _rendered_keys()}
+    missing = {key: sorted(users) for key, users in referenced.items() if key not in _rendered_keys() | _derived_keys()}
 
     assert missing == {}, f"secretKeyRef keys absent from templates/secrets.yaml: {missing}"
 

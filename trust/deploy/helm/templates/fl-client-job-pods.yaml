@@ -80,7 +80,7 @@ spec:
           valueFrom:
             secretKeyRef:
               name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-              key: trust-internal-service-key
+              key: trust-fl-client-key
       volumeMounts:
         - name: images
           mountPath: {{ .Values.flClient.imagesDir }}/{{ .Values.flClient.netId }}

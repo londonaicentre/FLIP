@@ -804,6 +804,7 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 | `trust-api-key` | trust-api | API key for hub authentication |
 | `trust-internal-service-key-header` | trust-api, imaging-api, data-access-api | Header name for trust-internal auth |
 | `trust-internal-service-key` | trust-api, imaging-api, data-access-api | Secret key for trust-internal auth |
+| `trust-fl-client-key` | fl-client | Not set by hand: the chart renders it as the hex SHA-256 of `flip-fl-client:<trust-internal-service-key>`, and `sync-kit` patches it with a rotated key. The fl-client runs researcher code, so this is its only trust-internal credential and opens only the job's routes. An operator-supplied `secrets.existingName` Secret must carry it too |
 | `omop-postgres-password` | omop-db | PostgreSQL password |
 | `data-access-postgres-password` | data-access-api | Data reader DB password |
 | `orthanc-registered-users` | orthanc | Orthanc registered users, JSON user map e.g. `{"admin": "<password>"}`. Required when `orthanc.enabled` — the env ref is non-optional (asserted on every chart render by the `Helm Template` CI job) and the image refuses to start without users (FLIP-PT-091). Populated by `scripts/generate_values.py` from `ORTHANC_REGISTERED_USERS`, else from the kit's `ORTHANC_USERNAME` / `ORTHANC_PASSWORD` |

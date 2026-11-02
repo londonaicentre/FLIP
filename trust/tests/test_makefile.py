@@ -31,6 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
 from make_dry_run import KIT, assert_data_safe, dry_run, kit_with, main, run_target  # noqa: E402
 
+# fl_client_key("abc-123_x"), pinned alike in the services, the trust Makefile and the Helm chart.
+PINNED_FL_CLIENT_KEY = "a388d819a22203daba57bef3eaa6fbd4abb10a6a720f7630a91756672adce472"  # pragma: allowlist secret
+
 
 class UpgradeTrust(unittest.TestCase):
     def test_upgrade_trust_pulls_recreates_and_upgrades_xnat_without_reset(self):
@@ -302,6 +305,25 @@ class DeployedPull(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("DOCKER_") and k != "MAKEFLAGS"}
         with mock.patch.dict(os.environ, env, clear=True):
             assert "up -d --pull always" in dry_run("up-trust")
+
+
+class FlClientKey(unittest.TestCase):
+    """The fl-client runs researcher code, so it gets a key derived from the trust-internal one."""
+
+    def test_the_makefile_derives_the_key_the_services_expect(self):
+        # Pinned with fl_client_key() in imaging-api / data-access-api and the Helm chart.
+        kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", "TRUST_INTERNAL_SERVICE_KEY=abc-123_x")
+        result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split()[-1] == PINNED_FL_CLIENT_KEY
+
+    def test_no_fl_client_compose_service_gets_the_trust_internal_key(self):
+        compose_dir = Path(__file__).resolve().parents[1] / "deploy" / "compose"
+        for name in ("development", "prod"):
+            for backend in ("nvflare", "flower"):
+                text = (compose_dir / f"compose_trust.{name}.{backend}.yml").read_text()
+                assert "TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY}" in text, f"{name}.{backend}"
+                assert "${TRUST_INTERNAL_SERVICE_KEY}" not in text, f"{name}.{backend}"
 
 
 if __name__ == "__main__":

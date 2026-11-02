@@ -419,7 +419,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-                  key: trust-internal-service-key
+                  key: trust-fl-client-key
             {{- if $jobPods }}
             # Read by flip.nvflare.k8s_job_mode (FLIP#1428).
             - name: FL_K8S_NAMESPACE

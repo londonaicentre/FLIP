@@ -38,6 +38,10 @@ ifeq ($(origin KIT_FILE),undefined)
 KIT_FILE := $(call kit_file,,$(KIT))
 endif
 -include $(KIT_FILE)
+# The fl-client runs researcher code, so it never holds the trust-internal key: it gets this
+# one-way derivative, which opens only its job's data routes. Must match fl_client_key() in
+# imaging-api and data-access-api (utils/internal_auth.py) and the Helm chart's secrets.yaml.
+export TRUST_FL_CLIENT_KEY := $(if $(TRUST_INTERNAL_SERVICE_KEY),$(shell printf '%s' 'flip-fl-client:$(TRUST_INTERNAL_SERVICE_KEY)' | (sha256sum 2>/dev/null || shasum -a 256) | cut -d' ' -f1))
 KIT_FILE_LABEL = $(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),trust/$(KIT_FILE))
 $(if $(KIT),$(call kit_hint,$(KIT_FILE_LABEL)))
 
