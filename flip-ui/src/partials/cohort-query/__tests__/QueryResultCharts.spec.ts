@@ -43,7 +43,7 @@ const RESULTS_WITH_PLOTS = {
     recordCount: 42,
     trustsResults: [
         {
-            name: "age",
+            name: "Age Distribution",
             results: [{
                 trustId: "t1",
                 trustName: "T1",
@@ -178,6 +178,24 @@ describe("QueryResultCharts", () => {
         await flushPromises();
 
         expect(wrapper.find("[data-test='no-results-message']").text()).toContain("did not return enough records");
+        expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(false);
+    });
+
+    test("does not blame the record count when results with records carry no series", async () => {
+        // Results stored before the charts were limited to the age, sex and modality
+        // distributions can come back with records and nothing to plot.
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 946,
+                trustsResults: [],
+                trustRecordCounts: { t1: 946 }
+            }
+        });
+        await flushPromises();
+
+        const message = wrapper.find("[data-test='no-results-message']");
+        expect(message.text()).toContain("No charts are available for these results");
+        expect(message.text()).not.toContain("did not return enough records");
         expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(false);
     });
 

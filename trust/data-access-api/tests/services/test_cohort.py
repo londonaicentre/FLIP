@@ -28,9 +28,7 @@ from data_access_api.services.cohort import (
     MAX_QUERY_LENGTH,
     count_distinct_subjects,
     get_age_distribution,
-    get_counts,
     get_modality_distribution,
-    get_null_counts,
     get_records,
     get_sex_distribution,
     get_statistics,
@@ -966,48 +964,6 @@ def test_validate_query_rejects_non_literal_limit_or_offset(query: str):
         validate_query(query)
 
 
-# Tests for get_counts / get_null_counts
-
-_MIXED = {
-    "column_a": [1, 2, None, 4, 5],
-    "column_b": ["x", "y", "z", None, "w"],
-    "column_c": [1.1, 2.2, 3.3, 4.4, 5.5],
-}
-_ALL_NULL = {"all_null": [None, None, None], "some_data": [1, 2, 3]}
-_NO_NULLS = {
-    "column_a": [1, 2, 3, 4, 5],
-    "column_b": ["x", "y", "z", "w", "v"],
-    "column_c": [1.1, 2.2, 3.3, 4.4, 5.5],
-}
-
-
-@pytest.mark.parametrize(
-    ("func", "name", "data", "expected"),
-    [
-        # get_counts counts non-null values per column.
-        pytest.param(
-            get_counts, "Counts", _MIXED, [("column\na", 4), ("column\nb", 4), ("column\nc", 5)], id="counts-mixed"
-        ),
-        pytest.param(get_counts, "Counts", None, [], id="counts-empty"),
-        pytest.param(get_counts, "Counts", _ALL_NULL, [("all\nnull", 0), ("some\ndata", 3)], id="counts-all-null"),
-        # get_null_counts counts null values per column.
-        pytest.param(
-            get_null_counts, "Nulls", _MIXED, [("column\na", 1), ("column\nb", 1), ("column\nc", 0)], id="nulls-mixed"
-        ),
-        pytest.param(get_null_counts, "Nulls", None, [], id="nulls-empty"),
-        pytest.param(get_null_counts, "Nulls", _ALL_NULL, [("all\nnull", 3), ("some\ndata", 0)], id="nulls-all-null"),
-        pytest.param(
-            get_null_counts, "Nulls", _NO_NULLS, [("column\na", 0), ("column\nb", 0), ("column\nc", 0)], id="nulls-none"
-        ),
-    ],
-)
-def test_count_summaries(func, name, data, expected):
-    """get_counts / get_null_counts give one bar per column, its name split on underscores."""
-    result = func(pd.DataFrame(data))
-
-    assert result == {"name": name, "results": [{"value": v, "count": c} for v, c in expected]}
-
-
 # Tests for get_sex_distribution / get_age_distribution without person_id
 
 
@@ -1451,14 +1407,9 @@ def test_get_statistics_no_person_id_column(mock_read_sql):
     result = get_statistics(mock_df, query_input, threshold=10)
 
     assert result.record_count == 30
-    # Counts, Nulls and Modality Distribution: the cohort projects accession_id, so it describes
-    # imaging even though it exposes no person_id for the age/sex charts.
-    assert len(result.data) == 3
-
-    # Check that counts are present
-    counts_data = next((item for item in result.data if item["name"] == "Counts"), None)
-    assert counts_data is not None
-    assert len(counts_data["results"]) == 3  # 3 columns
+    # Modality Distribution alone: the cohort projects accession_id, so it describes imaging even
+    # though it exposes no person_id for the age/sex charts. No series is built from its columns.
+    assert [item["name"] for item in result.data] == ["Modality Distribution"]
 
     # Check that age and sex distributions are empty
     age_data = next((item for item in result.data if item["name"] == "Age Distribution"), None)
@@ -1536,15 +1487,7 @@ def test_get_statistics_with_person_id_column(mock_read_sql):
     result = get_statistics(mock_df, query_input, threshold=10)
 
     assert result.record_count == 30
-    # Counts, Nulls, Age Distribution, Sex Distribution, Modality Distribution
-    assert len(result.data) == 5
-
-    # Check that counts and nulls are present
-    counts_data = next((item for item in result.data if item["name"] == "Counts"), None)
-    assert counts_data is not None
-
-    nulls_data = next((item for item in result.data if item["name"] == "Nulls"), None)
-    assert nulls_data is not None
+    assert [item["name"] for item in result.data] == ["Age Distribution", "Sex Distribution", "Modality Distribution"]
 
     # Check that age distribution is present
     age_data = next((item for item in result.data if item["name"] == "Age Distribution"), None)

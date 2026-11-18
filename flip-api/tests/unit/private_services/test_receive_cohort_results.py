@@ -188,6 +188,22 @@ class TestSaveIndividualResult:
         mock_db_session.commit.assert_not_called()
         mock_db_session.rollback.assert_called_once()
 
+    def test_save_keeps_only_the_fixed_series(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        """A series named after a column of the query's result is not stored, whatever the trust sent."""
+        marker = "QRYMARK7"
+        sample_cohort_dict["data"] = [
+            {"name": "Counts", "results": [{"value": f"{marker}\nalias", "count": 1}]},
+            {"name": "Nulls", "results": [{"value": f"{marker}\nalias", "count": 9}]},
+            {"name": "Sex Distribution", "results": [{"value": "F", "count": 10}]},
+        ]
+        mock_db_session.exec.return_value.first.return_value = None
+
+        _save_individual_result(mock_db_session, OmopCohortResults(**sample_cohort_dict))
+
+        stored = mock_db_session.add.call_args[0][0].data
+        assert marker not in stored
+        assert json.loads(stored)["data"] == [{"name": "Sex Distribution", "results": [{"value": "F", "count": 10}]}]
+
 
 class TestAggregateAndSaveResults:
     @pytest.fixture
@@ -197,10 +213,10 @@ class TestAggregateAndSaveResults:
     @pytest.fixture
     def mock_aggregation_select_success(self, mock_db_session: MagicMock):
         trust_a_data_str = TrustSpecificData(
-            record_count=2, data=[OmopData(name="age", results=[Results(value="<50", count=2)])]
+            record_count=2, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=2)])]
         ).model_dump_json()
         trust_b_data_str = TrustSpecificData(
-            record_count=3, data=[OmopData(name="age", results=[Results(value="<50", count=3)])]
+            record_count=3, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=3)])]
         ).model_dump_json()
 
         mock_select_result = [
@@ -278,10 +294,10 @@ class TestAggregateAndSaveResults:
         trust_c_id = uuid.uuid4()
 
         trust_a_data = TrustSpecificData(
-            record_count=7, data=[OmopData(name="age", results=[Results(value="<50", count=7)])]
+            record_count=7, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=7)])]
         ).model_dump_json()
         trust_b_data = TrustSpecificData(
-            record_count=4, data=[OmopData(name="age", results=[Results(value="<50", count=4)])]
+            record_count=4, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=4)])]
         ).model_dump_json()
         trust_c_data = TrustSpecificData(record_count=0, data=[]).model_dump_json()
 
@@ -305,6 +321,31 @@ class TestAggregateAndSaveResults:
             str(trust_c_id): 0,
         }
 
+    def test_aggregate_leaves_out_series_a_stored_row_still_holds(
+        self, mock_db_session: MagicMock, query_id_for_agg: UUID
+    ):
+        """A result stored before the series were fixed still aggregates, without its other series."""
+        marker = "QRYMARK7"
+        trust_id = uuid.uuid4()
+        trust_data = TrustSpecificData(
+            record_count=30,
+            data=[
+                OmopData(name="Counts", results=[Results(value=f"{marker}\nalias", count=1)]),
+                OmopData(name="Nulls", results=[Results(value=f"{marker}\nalias", count=29)]),
+                OmopData(name="Modality Distribution", results=[Results(value="Computed tomography", count=30)]),
+            ],
+        ).model_dump_json()
+        existing_stats_mock = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [("Trust A", trust_id, trust_data)]
+        mock_db_session.exec.return_value.first.return_value = existing_stats_mock
+
+        _aggregate_and_save_results(mock_db_session, query_id_for_agg)
+
+        assert marker not in existing_stats_mock.stats
+        saved = json.loads(existing_stats_mock.stats)
+        assert saved["record_count"] == 30
+        assert [series["name"] for series in saved["trusts_results"]] == ["Modality Distribution"]
+
     def test_aggregate_flags_suppressed_trusts(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
         """A privacy-suppressed trust still counts as "responded" (count 0 in
         trust_record_counts) but is also listed in ``trust_suppressed`` so the UI
@@ -313,7 +354,7 @@ class TestAggregateAndSaveResults:
         trust_b_id = uuid.uuid4()
 
         trust_a_data = TrustSpecificData(
-            record_count=7, data=[OmopData(name="age", results=[Results(value="<50", count=7)])]
+            record_count=7, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=7)])]
         ).model_dump_json()
         # Below-threshold trust: count suppressed to 0, suppressed=True.
         trust_b_data = TrustSpecificData(record_count=0, data=[], suppressed=True).model_dump_json()
@@ -343,7 +384,7 @@ class TestAggregateAndSaveResults:
 
         trust_a_data = TrustSpecificData(
             record_count=5,
-            data=[OmopData(name="age", results=[Results(value="<50", count=5)])],
+            data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=5)])],
         ).model_dump_json()
         # Raw trust-side error text — must be redacted to a safe category
         # (S-8) before the UI sees it.

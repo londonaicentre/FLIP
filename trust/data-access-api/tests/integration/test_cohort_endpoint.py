@@ -70,8 +70,8 @@ def test_cohort_endpoint_returns_aggregates_for_image_occurrences(http_client):
 
     body = response.json()
     assert body["record_count"] == 32
-    aggregate_names = {g["name"] for g in body["data"]}
-    assert {"Counts", "Nulls", "Sex Distribution", "Age Distribution"} <= aggregate_names
+    # The fixed distributions and nothing else: no series per projected column.
+    assert {g["name"] for g in body["data"]} == {"Age Distribution", "Sex Distribution", "Modality Distribution"}
 
 
 def test_cohort_endpoint_suppresses_below_threshold(http_client):

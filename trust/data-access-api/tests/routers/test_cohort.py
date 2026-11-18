@@ -238,6 +238,56 @@ def test_receive_cohort_query_zero_rows_with_person_id_is_not_misdiagnosed(
     assert "neither person_id nor accession_id" not in caplog.text
 
 
+# Stands in for anything the query itself decides: a result column's alias and its values.
+_QUERY_MARKER = "QRYMARK7"
+
+
+@patch("data_access_api.routers.cohort.get_records")
+def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_records, one_subject_per_accession):
+    """Nothing named after, or taken from, a column of the query's result reaches the response.
+
+    The route, the validator and ``get_statistics`` are real; only the two database reads are
+    stubbed. The cohort clears the floor, so this is the full above-threshold response.
+    """
+    mock_get_records.return_value = pd.DataFrame(
+        {
+            "person_id": range(30),
+            "accession_id": [f"{_QUERY_MARKER}-{i}" for i in range(30)],
+            f"{_QUERY_MARKER.lower()}_alias": [f"{_QUERY_MARKER} value {i}" for i in range(29)] + [None],
+            f"{_QUERY_MARKER.lower()}_empty": [None] * 30,
+        }
+    )
+
+    def fixed_lookups(query=None, params=None, **kwargs):
+        text = str(query)
+        if "birth_datetime" in text:
+            return pd.DataFrame({"age_group": [30.0, 40.0], "count": [18, 12]})
+        if "gender_source_value" in text:
+            return pd.DataFrame({"sex": ["F", "M"], "count": [16, 14]})
+        if "modality_concept_id" in text:
+            return pd.DataFrame({"modality": ["Computed tomography"], "count": [30]})
+        raise AssertionError(f"unexpected lookup: {text}")
+
+    one_subject_per_accession.side_effect = fixed_lookups
+
+    query = (
+        f'SELECT person_id, accession_id, person_source_value AS "{_QUERY_MARKER.lower()}_alias", '
+        f'NULL AS "{_QUERY_MARKER.lower()}_empty" FROM omop.person'
+    )
+    response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=AUTH_HEADERS)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["record_count"] == 30
+    assert body["suppressed"] is False
+    assert body["data"] == [
+        {"name": "Age Distribution", "results": [{"value": "30-39", "count": 18}, {"value": "40-49", "count": 12}]},
+        {"name": "Sex Distribution", "results": [{"value": "F", "count": 16}, {"value": "M", "count": 14}]},
+        {"name": "Modality Distribution", "results": [{"value": "Computed tomography", "count": 30}]},
+    ]
+    assert _QUERY_MARKER.lower() not in response.text.lower()
+
+
 @patch("data_access_api.routers.cohort.get_records")
 @patch("data_access_api.routers.cohort.get_settings")
 @patch("data_access_api.routers.cohort.validate_query")

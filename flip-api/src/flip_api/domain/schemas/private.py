@@ -29,6 +29,14 @@ class Results(BaseModel):
     count: int
 
 
+# The series a trust's cohort statistics may carry: the distributions data-access-api computes
+# with its own SQL (``get_statistics`` in trust/data-access-api). Any other series is dropped
+# when a result is received, aggregated or read, so a series named after a column of the query's
+# result, from a trust on an older release or a row stored by one, is not shown. Adding a chart
+# means adding its name here and at the trust.
+COHORT_SERIES_NAMES: frozenset[str] = frozenset({"Age Distribution", "Sex Distribution", "Modality Distribution"})
+
+
 class OmopData(BaseModel):
     name: str
     results: list[Results]

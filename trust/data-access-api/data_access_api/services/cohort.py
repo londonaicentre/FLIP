@@ -761,38 +761,6 @@ def _subjects_behind_accessions(accession_ids: pd.Series, use_cache: bool = True
     return int(result["subject_count"].iloc[0])
 
 
-def get_counts(df: pd.DataFrame) -> dict:
-    """
-    Returns counts of non-null values for each column in the DataFrame.
-
-    Args:
-        df (pd.DataFrame): The cohort DataFrame.
-
-    Returns:
-        dict: ``{"name": "Counts", "results": [{"value": <column>, "count": <int>}, ...]}``.
-    """
-    return {
-        "name": "Counts",
-        "results": [{"value": col.replace("_", "\n"), "count": int(df[col].notnull().sum())} for col in df.columns],
-    }
-
-
-def get_null_counts(df: pd.DataFrame) -> dict:
-    """
-    Returns counts of null values for each column in the DataFrame.
-
-    Args:
-        df (pd.DataFrame): The cohort DataFrame.
-
-    Returns:
-        dict: ``{"name": "Nulls", "results": [{"value": <column>, "count": <int>}, ...]}``.
-    """
-    return {
-        "name": "Nulls",
-        "results": [{"value": col.replace("_", "\n"), "count": int(df[col].isnull().sum())} for col in df.columns],
-    }
-
-
 def get_sex_distribution(df: pd.DataFrame) -> dict:
     """
     Returns the distribution of sexes in the DataFrame.
@@ -1003,12 +971,15 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
     """Returns aggregated statistics from the query results.
 
     - Counts the number of records.
-    - Aggregates the number of occurrences of each unique value per column.
     - Adds the age and sex distributions when the cohort projects ``person_id``, and the modality
-      distribution when it projects ``accession_id``. Each chart is a named series; the hub
-      aggregates whatever names arrive and the UI renders them, so neither has to know about a
-      new one. A trust that omits a chart is simply skipped for it, which is what lets one roster
-      mix imaging and tabular trusts.
+      distribution when it projects ``accession_id``. Each chart is a named series. A trust that
+      omits a chart is simply skipped for it, which is what lets one roster mix imaging and
+      tabular trusts.
+
+    Those distributions are the only series, and each is computed by this service's own fixed
+    SQL over ``omop.person`` / ``omop.image_occurrence``. Nothing in the response is named after,
+    or counted per, a column of the query's result: a result column can be any expression under
+    any alias, so a per-column figure describes whatever the query chose to compute.
 
     Below-threshold counts are privacy-suppressed by returning a ``StatisticsResponse``
     with ``record_count=0``, empty ``data`` and ``suppressed=True`` — the count itself is
@@ -1090,7 +1061,7 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         trust_id=query_input.trust_id,
         record_count=record_count,
         created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
-        data=[get_counts(df), get_null_counts(df)],
+        data=[],
         suppressed=False,
     )
 

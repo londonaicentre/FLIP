@@ -258,7 +258,8 @@ The ``data-access-api`` runs the project's cohort query against the Trust's OMOP
    * - Endpoint
      - Returns
    * - ``POST /cohort``
-     - Aggregate statistics the researcher sees while refining the query.
+     - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
+       modality breakdowns.
    * - ``POST /cohort/dataframe``
      - The row-level table an FL client trains on (``flip.get_dataframe``).
    * - ``POST /cohort/accession-ids``

@@ -463,15 +463,21 @@ approval applies to an already-frozen cohort. `/cohort/snapshot` freezes at the 
 ### Cohort charts
 
 `/cohort` returns its aggregates as **named series** (`{"name": ..., "results": [{"value", "count"}]}`).
-The hub collects whatever names the trusts send and the UI renders them with no fixed list on either
-side, so adding a chart is a trust-side change alone. A trust that omits one is skipped for it, which
-is how a single roster can mix imaging and tabular trusts.
+The series are a fixed list, each computed by this service's own SQL over `omop.person` or
+`omop.image_occurrence` for the ids the cohort returned. A trust that omits one is skipped for it,
+which is how a single roster can mix imaging and tabular trusts. The hub keeps the same list
+(`COHORT_SERIES_NAMES` in `flip_api/domain/schemas/private.py`) and drops any other series a trust
+sends, so adding a chart is a change on both sides.
 
 | Chart | Emitted when | Counted in |
 |---|---|---|
-| Counts / Nulls | always | rows, per column |
 | Age Distribution, Sex Distribution | the cohort projects `person_id` | distinct subjects |
 | Modality Distribution | the cohort projects `accession_id` | distinct studies |
+
+There is no series per column of the query's result, and no column name of the result appears in
+the response. A result column can be any expression under any alias, so a count per column is a
+count of whatever the query computed, labelled with text the query chose. The response carries the
+record count and the charts above, nothing else.
 
 Modality is counted in studies rather than people on purpose: it is a property of an imaging study,
 so one patient contributing a CT and an MR is one row in the age and sex charts and two here. The
@@ -484,11 +490,17 @@ otherwise dropped, so no sub-threshold count is ever published (a lone small buc
 
 ### What each route releases
 
-`/cohort` returns aggregate statistics and suppresses any count below `COHORT_QUERY_THRESHOLD`,
-including a genuine zero, so the response cannot reveal that at least one patient matched. A cohort
-whose subjects cannot be established is suppressed the same way, rather than raised, so the
-response shape never varies with the cause of a shortfall; the researcher currently sees that as a
-privacy refusal rather than a query-shape problem, which FLIP#1219 tracks.
+`/cohort` returns the cohort's record count and the fixed charts in [Cohort charts](#cohort-charts).
+A cohort covering fewer distinct subjects than `COHORT_QUERY_THRESHOLD`, including a genuine zero,
+is answered with `record_count=0`, no charts and `suppressed=true`, so the response cannot reveal
+that at least one patient matched. Above the floor the record count is exact, and each chart groups
+its own buckets below the floor into "Other". A cohort whose subjects cannot be established is
+suppressed the same way, rather than raised, so the response shape never varies with the cause of a
+shortfall; the researcher currently sees that as a privacy refusal rather than a query-shape
+problem, which FLIP#1219 tracks.
+
+The route runs the submitted query before any approval, so its outputs are what bounds it: the
+record count and the charts. Both still depend on which rows and ids the query returns.
 
 `/cohort/dataframe` is the training-data path — user FL code reaches it through
 `flip.get_dataframe(...)` — so it necessarily returns row-level records; a model trains on rows.

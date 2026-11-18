@@ -38,8 +38,12 @@ def _payload(query: str, query_id: str = "qid-1", trust_id: str = "trust_test") 
     }
 
 
+# Every series a cohort that projects person_id and accession_id comes back with.
+_FIXED_SERIES = {"Age Distribution", "Sex Distribution", "Modality Distribution"}
+
+
 def _aggregate(stats: dict[str, Any], name: str) -> dict[str, int]:
-    """Pull a single named aggregate (e.g. "Counts") out of the StatisticsResponse data list.
+    """Pull a single named aggregate (e.g. "Sex Distribution") out of the StatisticsResponse data list.
 
     Returns a ``{value: count}`` mapping. Raises if the aggregate is missing — that's
     the symptom every regression in this code path produces, so a hard failure is right.
@@ -75,11 +79,9 @@ async def test_happy_path_image_counts_and_age_sex(stub_hub_received):
     assert body["trust_id"] == "trust_test"
     assert body["record_count"] == 32
 
-    # Counts aggregate: every column counted once per non-null row. All 32 rows have
-    # values for the three projected columns, so each entry is 32. cohort.py replaces
-    # underscores in column names with newlines for plot rendering.
-    counts = _aggregate(body, "Counts")
-    assert counts == {"person\nid": 32, "modality\nconcept\nid": 32, "accession\nid": 32}
+    # The fixed distributions and nothing else: no series is named after, or counted per, a
+    # column the query projected.
+    assert {g["name"] for g in body["data"]} == _FIXED_SERIES
 
     # Sex Distribution: persons 1-20 appear in image_occurrence; 10 M, 10 F. The SQL
     # groups by gender_source_value of distinct person_id. The compose stack runs at the
@@ -110,15 +112,8 @@ async def test_multiple_aggregates_join_returns_all_groups(stub_hub_received):
     assert body["query_id"] == "qid-join"
     assert body["record_count"] == 32  # one row per image_occurrence
 
-    # Both Counts and Nulls groups should be present.
-    aggregate_names = {g["name"] for g in body["data"]}
-    assert {"Counts", "Nulls", "Sex Distribution", "Age Distribution"}.issubset(aggregate_names)
-
-    # No nulls in any of the projected columns — the join is INNER on person and the
-    # LEFT JOIN on concept always finds a hit because every modality_concept_id in the
-    # seed has a matching concept row.
-    nulls = _aggregate(body, "Nulls")
-    assert all(count == 0 for count in nulls.values())
+    # The aliases the query chose (``modality``) and the columns it projected name no series.
+    assert {g["name"] for g in body["data"]} == _FIXED_SERIES
 
 
 @pytest.mark.asyncio
@@ -170,14 +165,7 @@ async def test_realistic_cte_multi_join_shaped_query(stub_hub_received):
     # drop the other ten (CT Head) plus the four imaging-less persons (21-24) plus the MR/XR
     # rows whose procedure_occurrence_id is NULL.
     assert body["record_count"] == 10
-    aggregate_names = {g["name"] for g in body["data"]}
-    assert {"Counts", "Nulls", "Sex Distribution", "Age Distribution"}.issubset(aggregate_names)
-
-    # Counts: every projected column has 10 non-null values (column names get
-    # underscores → newlines for chart rendering, see services/cohort.get_counts).
-    counts = _aggregate(body, "Counts")
-    assert counts.get("accession\nid") == 10
-    assert counts.get("procedure\nname") == 10
+    assert {g["name"] for g in body["data"]} == _FIXED_SERIES
 
 
 # ---------------------------------------------------------------------------

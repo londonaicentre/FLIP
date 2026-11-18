@@ -20,6 +20,7 @@ from flip_api.auth.access_manager import authenticate_trust
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Projects, Queries, QueryResult, QueryStats, Trust, TrustTask
 from flip_api.domain.schemas.private import (
+    COHORT_SERIES_NAMES,
     AggregatedCohortStats,
     AggregatedFieldResult,
     AggregatedTrustFieldResult,
@@ -144,11 +145,11 @@ def _save_individual_result(db: Session, cohort_results: OmopCohortResults) -> N
         f", trust_id: {cohort_results.trust_id}"
     )
 
-    # Data to be stored in QueryResult.data column (as JSON string)
+    # Data to be stored in QueryResult.data column (as JSON string). Only the fixed series are kept.
     data_to_store = json.dumps(
         {
             "record_count": cohort_results.record_count,
-            "data": [d.model_dump() for d in cohort_results.data],
+            "data": [d.model_dump() for d in cohort_results.data if d.name in COHORT_SERIES_NAMES],
             "error": cohort_results.error,
             "suppressed": cohort_results.suppressed,
         }
@@ -277,7 +278,10 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
                 if ptd.suppressed:
                     trust_suppressed.append(trust_id_str)
 
-        all_field_names = {d.name for ptd in parsed_trust_data_list if not ptd.error for d in ptd.data or []}
+        # Intersected with the fixed list so a row stored before the list existed adds nothing else.
+        all_field_names = COHORT_SERIES_NAMES & {
+            d.name for ptd in parsed_trust_data_list if not ptd.error for d in ptd.data or []
+        }
 
         logger.debug(f"Found field names for aggregation: {all_field_names} for query_id: {query_id}")
 

@@ -223,11 +223,12 @@ execute:
 - **Small results suppressed.** A cohort with fewer distinct patients than
   ``COHORT_QUERY_THRESHOLD`` is suppressed whole. A genuine zero is deliberately
   indistinguishable from a small suppressed cohort, so a response cannot reveal that a
-  handful of patients matched the query. Above the threshold, the age, sex and modality
-  breakdowns group small categories, but the per-column counts of present and missing
-  values are released without a small-number floor. The threshold is the trust's own
-  disclosure floor (default 10), set by each trust in its deployment kit. Trusts need
-  not agree on a shared value, and the hub cannot lower it.
+  handful of patients matched the query. Above the threshold, the trust releases the
+  record count and the age, sex and modality breakdowns, which group small categories.
+  It computes those breakdowns with its own fixed queries, and releases no figure, and
+  no name, taken from a column of the researcher's result. The threshold is the trust's
+  own disclosure floor (default 10), set by each trust in its deployment kit. Trusts
+  need not agree on a shared value, and the hub cannot lower it.
 - **Row-level data only for the approved cohort.** Row-level data is released only for the
   **cohort frozen at project approval**. Each trust records the approved query and the
   patient and study identifiers it returned (no clinical values). From then on it serves
