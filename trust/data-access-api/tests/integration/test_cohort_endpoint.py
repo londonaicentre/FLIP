@@ -65,6 +65,7 @@ def test_cohort_endpoint_returns_aggregates_for_image_occurrences(http_client):
     response = http_client.post(
         "/cohort",
         json=_cohort_payload("SELECT person_id, modality_concept_id, accession_id FROM omop.image_occurrence"),
+        headers=COHORT_ADMIN_HEADERS,
     )
     assert response.status_code == 200, response.text
 
@@ -85,6 +86,7 @@ def test_cohort_endpoint_suppresses_below_threshold(http_client):
             "SELECT person_id, modality_concept_id, accession_id "
             "FROM omop.image_occurrence WHERE modality_concept_id = 4013632"
         ),
+        headers=COHORT_ADMIN_HEADERS,
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -102,6 +104,7 @@ def test_cohort_endpoint_genuine_zero_is_suppressed(http_client):
     response = http_client.post(
         "/cohort",
         json=_cohort_payload("SELECT * FROM omop.image_occurrence WHERE accession_id = 'NONEXISTENT'"),
+        headers=COHORT_ADMIN_HEADERS,
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -116,6 +119,7 @@ def test_cohort_endpoint_rejects_unsafe_sql(http_client):
     response = http_client.post(
         "/cohort",
         json=_cohort_payload("SELECT * FROM omop.image_occurrence; DROP TABLE omop.person"),
+        headers=COHORT_ADMIN_HEADERS,
     )
     assert response.status_code == 400
     # validate_query enforces "exactly one statement per request" as its first rule, so
@@ -128,6 +132,13 @@ def test_cohort_endpoint_requires_auth_header(data_access_api_url):
     with httpx.Client(base_url=data_access_api_url, timeout=30.0) as client:
         response = client.post("/cohort", json=_cohort_payload("SELECT * FROM omop.image_occurrence"))
     assert response.status_code == 401
+
+
+def test_cohort_endpoint_refuses_the_trust_internal_key_alone(http_client):
+    """Statistics also needs the cohort-admin proof, which the fl-client cannot produce.
+    ``http_client`` carries AUTH_HEADERS but not COHORT_ADMIN_HEADERS."""
+    response = http_client.post("/cohort", json=_cohort_payload("SELECT * FROM omop.image_occurrence"))
+    assert response.status_code == 403
 
 
 # ---------------------------------------------------------------------------

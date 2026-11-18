@@ -93,7 +93,7 @@ def test_receive_cohort_query_success(mock_get_statistics, mock_validate_query, 
     mock_df = pd.DataFrame({"col1": range(10)})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == sample_statistics_response
@@ -110,7 +110,7 @@ def test_receive_cohort_query_invalid_validation(mock_validate_query, mock_get_s
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
     mock_validate_query.side_effect = HTTPException(status_code=400, detail="Invalid field in query")
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Invalid field in query"
@@ -132,7 +132,7 @@ def test_receive_cohort_query_statistics_error(
     mock_df = pd.DataFrame({"col1": range(10)})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Statistics aggregation failed."
@@ -157,7 +157,7 @@ def test_receive_cohort_query_too_few_records(mock_validate_query, mock_get_sett
     mock_df = pd.DataFrame({"person_id": range(3), "col1": range(3)})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     body = response.json()
@@ -183,7 +183,7 @@ def test_receive_cohort_query_zero_records(mock_validate_query, mock_get_setting
     mock_df = pd.DataFrame({"person_id": [], "col1": []})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     body = response.json()
@@ -208,7 +208,7 @@ def test_receive_cohort_query_uncountable_cohort_is_suppressed(
     mock_get_records.return_value = pd.DataFrame({"col1": range(30)})
 
     with caplog.at_level("WARNING"):
-        response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+        response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["suppressed"] is True
@@ -233,7 +233,7 @@ def test_receive_cohort_query_zero_rows_with_person_id_is_not_misdiagnosed(
     mock_get_records.return_value = pd.DataFrame({"person_id": pd.Series([], dtype="int64"), "age": []})
 
     with caplog.at_level("WARNING"):
-        response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+        response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["suppressed"] is True
@@ -276,7 +276,7 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
         f'SELECT person_id, accession_id, person_source_value AS "{_QUERY_MARKER.lower()}_alias", '
         f'NULL AS "{_QUERY_MARKER.lower()}_empty" FROM omop.person'
     )
-    response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     body = response.json()
@@ -322,7 +322,7 @@ def test_receive_cohort_query_database_error_text_stays_in_the_database(
         response = client.post(
             "/cohort",
             json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
-            headers=AUTH_HEADERS,
+            headers=WRITE_AUTH_HEADERS,
         )
 
     assert response.status_code == expected_status
@@ -351,7 +351,7 @@ def test_receive_cohort_query_statistics_failure_is_logged_by_class(
         response = client.post(
             "/cohort",
             json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
-            headers=AUTH_HEADERS,
+            headers=WRITE_AUTH_HEADERS,
         )
 
     assert response.status_code == 500
@@ -369,7 +369,7 @@ def test_receive_cohort_query_a_non_numeric_person_id_is_not_quoted_in_the_log(m
         response = client.post(
             "/cohort",
             json={**sample_query_input, "query": "SELECT person_source_value AS person_id FROM omop.person"},
-            headers=AUTH_HEADERS,
+            headers=WRITE_AUTH_HEADERS,
         )
 
     assert response.status_code == 500
@@ -392,7 +392,7 @@ def test_receive_cohort_query_execution_error(mock_validate_query, mock_get_sett
     # However, let's see how the app is configured. Assuming standard FastAPI behavior for unhandled exceptions.
 
     with pytest.raises(Exception, match="Database connection failed"):
-        client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+        client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
 
 # Sample request input
@@ -510,11 +510,14 @@ def test_health_does_not_require_auth():
 # Cohort-admin auth — the snapshot WRITE routes require proof of possessing
 # AES_KEY_BASE64 on top of the trust-internal key (FLIP#857), so a caller that
 # holds only the shared trust-internal key (fl-client) cannot DEFINE or destroy a
-# project's frozen cohort. The read routes must stay reachable with the
-# trust-internal key alone.
+# project's frozen cohort. The statistics route requires the same proof: it runs
+# the caller's SQL before any approval, and only trust-api has reason to call it.
+# The two row-level read routes must stay reachable with the trust-internal key
+# alone.
 # ---------------------------------------------------------------------------
 
 _WRITE_ROUTES = [
+    ("/cohort", sample_query_input),
     ("/cohort/snapshot", sample_dataframe_query),
     ("/cohort/snapshot/delete", {"encrypted_project_id": "encrypted-id"}),
 ]
@@ -537,6 +540,36 @@ def test_write_routes_reject_wrong_cohort_admin_proof(path, payload):
     response = client.post(path, json=payload, headers=headers)
     assert response.status_code == 403
     assert "authorised" in response.json()["detail"].lower()
+
+
+@patch("data_access_api.routers.cohort.get_records")
+@patch("data_access_api.routers.cohort.validate_query")
+def test_statistics_runs_nothing_for_a_caller_without_the_cohort_admin_proof(mock_validate_query, mock_get_records):
+    """What job code in the fl-client holds is the trust-internal key: its query is neither parsed nor run."""
+    marker_query = {**sample_query_input, "query": "SELECT person_source_value AS person_id FROM omop.person"}
+
+    for headers in (AUTH_HEADERS, {**AUTH_HEADERS, "X-Cohort-Admin-Key": "0" * 64}):
+        response = client.post("/cohort", json=marker_query, headers=headers)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Not authorised for this cohort route."}
+
+    mock_validate_query.assert_not_called()
+    mock_get_records.assert_not_called()
+
+
+@patch("data_access_api.routers.cohort.get_records")
+def test_statistics_answers_the_caller_that_holds_the_proof(mock_get_records):
+    """trust-api sends both headers; the route behaves as before for it."""
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(3)})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["suppressed"] is True
 
 
 @pytest.mark.parametrize("path", ["/cohort/dataframe", "/cohort/accession-ids"])

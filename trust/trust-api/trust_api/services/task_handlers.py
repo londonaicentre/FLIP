@@ -61,11 +61,12 @@ def trust_internal_headers() -> dict[str, str]:
 
 
 def cohort_admin_headers() -> dict[str, str]:
-    """Headers for data-access-api's cohort-DEFINING write routes (snapshot create/delete).
+    """Headers for data-access-api's cohort-admin routes: statistics and snapshot create/delete.
 
     Those routes require the trust-internal key AND proof of possessing ``AES_KEY_BASE64``
     (FLIP#857) — the second gate is what stops fl-client's researcher code from rewriting or
-    deleting a project's frozen cohort, since fl-client holds no AES key. The proof is the
+    deleting a project's frozen cohort, or running a query of its own on the statistics route,
+    since fl-client holds no AES key. The proof is the
     SHA-256 of the key, never the key itself, so it stays off the wire and out of logs. Layers
     the cohort-admin header on top of the trust-internal one.
 
@@ -162,7 +163,9 @@ async def handle_cohort_query(payload: dict[str, Any]) -> dict[str, Any]:
             method="POST",
             url=f"{DATA_ACCESS_API_URL}/cohort",
             json_body=payload,
-            headers=trust_internal_headers(),
+            # The statistics route runs the query before any approval, so data-access-api asks
+            # for the cohort-admin proof as well as the trust-internal key.
+            headers=cohort_admin_headers(),
             timeout_seconds=get_settings().COHORT_QUERY_TIMEOUT_SECONDS,
         )
 

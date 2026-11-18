@@ -164,15 +164,17 @@ unauthenticated, so orchestrator liveness probes do not need access to the secre
 Key rotation is performed by issuing a new trust kit and restarting the trust-side
 services together, so callers and receivers change atomically.
 
-**Recording or deleting a frozen cohort needs a second proof.** The FL client
-legitimately holds the shared key, because it reads the approved cohort and pulls
-imaging. The key alone therefore cannot separate reading a project's cohort from
-*defining* it. So the two ``data-access-api`` routes that record or delete the frozen
-cohort carry a second gate on top of the shared key: proof of possessing the
-platform-wide payload-encryption key (``AES_KEY_BASE64``), which the trust also holds.
+**Recording or deleting a frozen cohort, and running a cohort query, need a second
+proof.** The FL client legitimately holds the shared key, because it reads the approved
+cohort and pulls imaging. The key alone therefore cannot separate reading a project's
+cohort from *defining* it, or from submitting a query of its own. So three
+``data-access-api`` routes carry a second gate on top of the shared key: the two that
+record or delete the frozen cohort, and the statistics route that runs a researcher's
+cohort query before approval. The gate is proof of possessing the platform-wide
+payload-encryption key (``AES_KEY_BASE64``), which the trust also holds.
 
-- ``trust-api`` sends that proof when it records an approved cohort, and
-  ``data-access-api`` checks it.
+- ``trust-api`` sends that proof when it relays a cohort query or records an approved
+  cohort, and ``data-access-api`` checks it.
 - ``imaging-api`` also holds the key but never calls these routes. The FL client does not
   hold it.
 - The proof is a one-way digest of the key, not the key itself, so the key never appears

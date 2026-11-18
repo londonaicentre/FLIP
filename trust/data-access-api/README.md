@@ -289,15 +289,18 @@ from the [`flip` Python package](https://github.com/londonaicentre/FLIP/tree/dev
 `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` and adds the header to its HTTP request. Tutorials
 and user-uploaded `client_app.py` / `server_app.py` do not deal with the header directly.
 
-**Cohort-admin gate on the write routes (FLIP#857).** Because fl-client legitimately holds the
-trust-internal key, that key alone cannot separate "may read the approved cohort" from "may
-DEFINE it". The cohort router is therefore split: `authenticate_internal_service` gates the read
-routes (`/cohort`, `/cohort/dataframe`, `/cohort/accession-ids`), while the snapshot **write**
+**Cohort-admin gate on the write routes and on statistics (FLIP#857).** Because fl-client
+legitimately holds the trust-internal key, that key alone cannot separate "may read the approved
+cohort" from "may DEFINE it", nor from "may run a query of its own". The cohort router is therefore
+split: `authenticate_internal_service` gates the two row-level read routes (`/cohort/dataframe`,
+`/cohort/accession-ids`), while the statistics route (`POST /cohort`, which runs caller-supplied
+SQL before any approval and is called by trust-api alone) and the snapshot **write**
 routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) additionally require `authenticate_cohort_admin`
 — proof of possessing `AES_KEY_BASE64`, sent as the **SHA-256 of the key** (never the key itself)
 in `COHORT_ADMIN_KEY_HEADER` (default `X-Cohort-Admin-Key`) and constant-time compared. trust-api
-holds the AES key and sends the proof when it forwards an approval-time snapshot; fl-client has no
-AES key, so researcher FL code cannot rewrite or delete a project's frozen cohort. A caller with a
+holds the AES key and sends the proof when it forwards a cohort query or an approval-time snapshot;
+fl-client has no AES key, so researcher FL code cannot rewrite or delete a project's frozen cohort,
+or have the statistics route run SQL for it. A caller with a
 valid trust-internal key but no/invalid proof is refused **403**. No new secret is provisioned — the
 gate reuses the existing AES-key possession boundary, so kit files and `register_trust` are unchanged.
 

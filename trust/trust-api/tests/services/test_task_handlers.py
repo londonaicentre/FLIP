@@ -107,6 +107,8 @@ async def test_handle_cohort_query_success(mock_make_request):
     assert "/cohort" in first_call.kwargs["url"]
     # data-access-api now requires the trust-internal service key on /cohort.
     _assert_trust_internal_auth_header(first_call)
+    # ...and, on the statistics route, the cohort-admin proof the fl-client cannot produce.
+    _assert_cohort_admin_header(first_call)
 
     # Second call should be to central hub
     second_call = mock_make_request.call_args_list[1]
