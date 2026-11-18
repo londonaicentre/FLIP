@@ -16,7 +16,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from trust_api.utils.http import make_request
+from trust_api.utils.http import UPSTREAM_ERROR_DETAIL, make_request
 
 
 # Mock httpx.AsyncClient
@@ -61,13 +61,14 @@ async def test_make_request_http_status_error(mock_client):
     with pytest.raises(HTTPException) as exc_info:
         await make_request("GET", "http://example.com")
 
+    # The status code is kept (the hub tells failures apart by it, FLIP#1022); the body is not.
     assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "Not Found"
+    assert exc_info.value.detail == UPSTREAM_ERROR_DETAIL
 
 
 @pytest.mark.asyncio
 @patch("trust_api.utils.http.httpx.AsyncClient")
-async def test_make_request_error_with_empty_body_gets_a_default_detail(mock_client):
+async def test_make_request_error_with_empty_body_gets_the_same_detail(mock_client):
     mock_response = AsyncMock()
     mock_response.status_code = 503
     mock_response.text = ""
@@ -77,7 +78,47 @@ async def test_make_request_error_with_empty_body_gets_a_default_detail(mock_cli
         await make_request("GET", "http://example.com")
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.detail == "External API error"
+    assert exc_info.value.detail == UPSTREAM_ERROR_DETAIL
+
+
+# Stands in for a value an upstream service read from its database and quoted in an error.
+_ROW_MARKER = "ROWMARK7"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 403, 422, 500, 503])
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_make_request_neither_forwards_nor_logs_an_upstream_error_body(mock_client, caplog, status_code):
+    """An upstream error is a status code and a fixed detail: its body reaches neither the caller nor the log."""
+    mock_response = AsyncMock()
+    mock_response.status_code = status_code
+    mock_response.text = f'{{"detail":"The table \'{_ROW_MARKER}\' does not exist."}}'
+    mock_response.json = Mock(return_value={"detail": f"The table '{_ROW_MARKER}' does not exist."})
+    mock_client.return_value.__aenter__.return_value.request.return_value = mock_response
+
+    with caplog.at_level("DEBUG"), pytest.raises(HTTPException) as exc_info:
+        await make_request("POST", "http://data-access-api:8000/cohort", json_body={"query": "SELECT 1"})
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == UPSTREAM_ERROR_DETAIL
+    assert _ROW_MARKER not in caplog.text
+    assert str(status_code) in caplog.text
+
+
+@pytest.mark.asyncio
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_make_request_does_not_log_a_non_json_body(mock_client, caplog):
+    mock_response = AsyncMock()
+    mock_response.status_code = 200
+    mock_response.text = f"<html>{_ROW_MARKER}</html>"
+    mock_response.json = Mock(side_effect=ValueError("not JSON"))
+    mock_client.return_value.__aenter__.return_value.request.return_value = mock_response
+
+    with caplog.at_level("DEBUG"), pytest.raises(HTTPException) as exc_info:
+        await make_request("GET", "http://example.com")
+
+    assert exc_info.value.status_code == 502
+    assert _ROW_MARKER not in caplog.text
 
 
 @pytest.mark.asyncio

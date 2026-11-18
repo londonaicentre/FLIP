@@ -220,6 +220,13 @@ execute:
   rejected.
 - **Schema and limits pinned.** Queries are pinned to the ``omop`` schema, with
   ``LIMIT``/``OFFSET`` restricted to literal values.
+- **Ordinary types only.** A cast, or any other place a query names a type, may use only
+  ordinary scalar types (numbers, text, dates, booleans). Types whose conversion reads
+  the database's own catalog are refused.
+- **Errors reported as categories.** When a query fails in the database, the trust
+  reports a fixed category. The database's own message, which can quote a value it read,
+  is not returned and is not written to the logs of the trust's API services, and the
+  trust's gateway forwards only a status code and a fixed phrase to the hub.
 - **Small results suppressed.** A cohort with fewer distinct patients than
   ``COHORT_QUERY_THRESHOLD`` is suppressed whole. A genuine zero is deliberately
   indistinguishable from a small suppressed cohort, so a response cannot reveal that a

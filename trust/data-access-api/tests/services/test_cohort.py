@@ -10,6 +10,7 @@
 # limitations under the License.
 #
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
@@ -18,7 +19,7 @@ import sqlglot
 from fastapi import HTTPException
 from pandas.errors import DatabaseError as PandasDatabaseError
 from psycopg2 import errors as pg_errors
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlglot import exp
 
@@ -281,9 +282,9 @@ def test_get_records_other_dbapi_error(mock_read_sql):
 
     query = "SELECT * FROM test_table"
 
-    # S-8: error details are category-only — raw psycopg text stays in trust
-    # logs but never reaches the HTTPException body (which the hub forwards
-    # to every project member via the cohort UI).
+    # S-8: error details are category-only — raw psycopg text never reaches the
+    # HTTPException body (which the hub forwards to every project member via
+    # the cohort UI).
     with pytest.raises(HTTPException) as exc_info:
         get_records(query)
     assert exc_info.value.detail == "query_failed"
@@ -293,7 +294,7 @@ def test_get_records_other_dbapi_error(mock_read_sql):
 @patch("pandas.read_sql")
 def test_get_records_sqlalchemy_error(mock_read_sql):
     """SQLAlchemy errors collapse to ``internal_error`` — the raw text
-    (which can include connection strings, pool internals) stays in logs.
+    (which can include connection strings, pool internals) is not returned.
     """
     mock_sqlalchemy_error = SQLAlchemyError("SQLAlchemy connection error")
     mock_read_sql.side_effect = mock_sqlalchemy_error
@@ -324,20 +325,146 @@ def test_get_records_generic_exception(mock_read_sql):
 @pytest.mark.parametrize(
     ("pg_cls", "query", "expected"),
     [
-        (pg_errors.UndefinedTable, "SELECT * FROM missing_table", "The table 'None' does not exist"),
-        (pg_errors.UndefinedColumn, "SELECT missing_column FROM test_table", "The column 'None' does not exist"),
+        (pg_errors.UndefinedTable, "SELECT * FROM missing_table", "The table does not exist."),
+        (pg_errors.UndefinedColumn, "SELECT missing_column FROM test_table", "The column does not exist."),
     ],
     ids=["table", "column"],
 )
+@pytest.mark.parametrize("extracted", [None, "unknown"])
 @patch("data_access_api.db.backend.extract_missing_identifier")
 @patch("pandas.read_sql")
-def test_get_records_undefined_identifier_with_extraction_failure(mock_read_sql, mock_extract, pg_cls, query, expected):
-    """Test get_records when the identifier name cannot be extracted from the error."""
-    mock_extract.return_value = None
+def test_get_records_undefined_identifier_with_extraction_failure(
+    mock_read_sql, mock_extract, extracted, pg_cls, query, expected
+):
+    """A name that cannot be extracted from the error is not echoed: the detail stays generic."""
+    mock_extract.return_value = extracted
     mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, "malformed error message"))
 
-    with pytest.raises(HTTPException, match=expected):
+    with pytest.raises(HTTPException) as exc_info:
         get_records(query)
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == expected
+
+
+# Stands in for a value the database read from a row and quoted in its error message.
+_ROW_MARKER = "ROWMARK7"
+
+
+@pytest.mark.parametrize("pandas_wrapped", [False, True], ids=["sqlalchemy", "pandas"])
+@pytest.mark.parametrize(
+    ("pg_cls", "message", "expected_status", "expected_detail"),
+    [
+        (pg_errors.UndefinedTable, f'relation "{_ROW_MARKER}" does not exist', 400, "The table does not exist."),
+        (pg_errors.UndefinedColumn, f'column "{_ROW_MARKER}" does not exist', 400, "The column does not exist."),
+        (
+            pg_errors.InvalidTextRepresentation,
+            f'invalid input syntax for type integer: "{_ROW_MARKER}"',
+            500,
+            "query_failed",
+        ),
+    ],
+    ids=["undefined-table", "undefined-column", "invalid-text"],
+)
+@patch("pandas.read_sql")
+def test_get_records_keeps_driver_text_out_of_the_response_and_the_log(
+    mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail, pandas_wrapped
+):
+    """A name or value the driver reports that the query does not reference is never repeated.
+
+    The query names ``omop.person`` and its columns, not the marker, so the marker can only have
+    come from the data. The log line carries the error class, and the exception that reaches the
+    caller no longer chains to the driver error, so a traceback logged later cannot print it.
+    """
+    mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message), pandas_wrapped=pandas_wrapped)
+
+    with caplog.at_level("DEBUG"), pytest.raises(HTTPException) as exc_info:
+        get_records(f'SELECT person_id, person_source_value AS "{_ROW_MARKER}" FROM omop.person')
+
+    assert exc_info.value.status_code == expected_status
+    assert exc_info.value.detail == expected_detail
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
+    assert _ROW_MARKER not in caplog.text
+    assert pg_cls.__name__ in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SQLAlchemyError(f"connection lost while reading {_ROW_MARKER}"),
+        ValueError(f"could not convert {_ROW_MARKER}"),
+        PandasDatabaseError(f"Execution failed on sql: {_ROW_MARKER}"),
+    ],
+    ids=["sqlalchemy", "generic", "pandas-without-cause"],
+)
+@patch("pandas.read_sql")
+def test_get_records_logs_the_class_of_any_other_failure(mock_read_sql, caplog, error):
+    """Errors that are not driver errors are logged by class too; their text can hold the same values."""
+    mock_read_sql.side_effect = error
+
+    with caplog.at_level("DEBUG"), pytest.raises(HTTPException) as exc_info:
+        get_records("SELECT person_id FROM omop.person")
+
+    assert exc_info.value.detail == "internal_error"
+    assert exc_info.value.__cause__ is None
+    assert _ROW_MARKER not in caplog.text
+
+
+@patch("pandas.read_sql")
+def test_get_records_logs_the_sqlstate_when_the_driver_reports_one(mock_read_sql, caplog):
+    """The SQLSTATE is a fixed code, so an operator can still tell a bad cast from a timeout."""
+
+    class DriverError(Exception):
+        pgcode = "22P02"
+
+    mock_read_sql.side_effect = _dbapi_error(DriverError(f'invalid input syntax: "{_ROW_MARKER}"'))
+
+    with caplog.at_level("ERROR"), pytest.raises(HTTPException):
+        get_records("SELECT person_id FROM omop.person")
+
+    assert "DriverError, SQLSTATE 22P02" in caplog.text
+    assert _ROW_MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("pg_cls", "message", "query"),
+    [
+        # Named in the query, but as an alias and a string, never as a table.
+        (
+            pg_errors.UndefinedTable,
+            'relation "nhs_number" does not exist',
+            "SELECT person_id AS nhs_number FROM omop.person WHERE person_source_value = 'nhs_number'",
+        ),
+        # A column of that name is not a table of that name.
+        (pg_errors.UndefinedTable, 'relation "person_id" does not exist', "SELECT person_id FROM omop.person"),
+        # A table of that name is not a column of that name.
+        (pg_errors.UndefinedColumn, 'column "person" does not exist', "SELECT person_id FROM omop.person"),
+        # Only the trailing parts of a reference match: a longer name than the query wrote does not.
+        (pg_errors.UndefinedTable, 'relation "other.omop.person" does not exist', "SELECT 1 FROM omop.person"),
+    ],
+    ids=["alias-and-literal", "column-as-table", "table-as-column", "longer-name"],
+)
+@patch("pandas.read_sql")
+def test_get_records_echoes_a_name_only_where_the_query_references_it(mock_read_sql, pg_cls, message, query):
+    """Appearing somewhere in the query text is not enough: it must be a reference of that kind."""
+    mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message))
+
+    with pytest.raises(HTTPException) as exc_info:
+        get_records(query)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail in {"The table does not exist.", "The column does not exist."}
+
+
+@patch("pandas.read_sql")
+def test_get_records_does_not_echo_a_name_for_the_services_own_sql(mock_read_sql):
+    """FLIP's own statistics SQL is not the submitter's: nothing about it is echoed."""
+    mock_read_sql.side_effect = _dbapi_error(_pg(pg_errors.UndefinedTable, 'relation "omop.person" does not exist'))
+
+    with pytest.raises(HTTPException) as exc_info:
+        get_records(text("SELECT 1 FROM omop.person"))
+
+    assert exc_info.value.detail == "The table does not exist."
 
 
 @pytest.mark.parametrize(
@@ -962,6 +1089,132 @@ def test_validate_query_rejects_non_literal_limit_or_offset(query: str):
     """
     with pytest.raises(HTTPException, match="must be a literal integer"):
         validate_query(query)
+
+
+# Type allowlist: every type a query names is an ordinary scalar.
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "regclass",
+        "regtype",
+        "regproc",
+        "regprocedure",
+        "regoper",
+        "regoperator",
+        "regnamespace",
+        "regrole",
+        "regconfig",
+        "regdictionary",
+        "regcollation",
+        "oid",
+        '"regclass"',
+        "pg_catalog.regclass",
+        "xml",
+        "json",
+        "jsonb",
+        "name",
+        "bytea",
+        "int[]",
+        "some_udt",
+    ],
+)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "SELECT person_id, CAST(person_source_value AS {target}) AS v FROM omop.person",
+        "SELECT person_id, person_source_value::{target} AS v FROM omop.person",
+        "SELECT person_id FROM omop.person WHERE CAST(CAST(person_source_value AS text) AS {target}) IS NOT NULL",
+        "SELECT person_id, (SELECT CAST(c.concept_name AS {target}) FROM omop.concept c LIMIT 1) FROM omop.person",
+    ],
+    ids=["cast", "double-colon", "nested-in-where", "subquery"],
+)
+def test_validate_query_rejects_types_outside_the_allowlist(template: str, target: str):
+    """A cast to an object-identifier, JSON, XML, array, binary or unknown type is refused wherever it sits."""
+    with pytest.raises(HTTPException) as exc_info:
+        validate_query(template.format(target=target))
+    assert exc_info.value.status_code == 400
+    assert "is not an allowed type" in exc_info.value.detail
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT regclass 'person' FROM omop.person",
+        "SELECT TRY_CAST(person_source_value AS regclass) FROM omop.person",
+        "SELECT u.a FROM omop.person, unnest(ARRAY[person_source_value]) AS u(a regclass)",
+    ],
+    ids=["typed-literal", "try-cast", "alias-column-definition"],
+)
+def test_validate_query_rejects_a_disallowed_type_outside_a_plain_cast(query: str):
+    """The rule follows the type, not the CAST keyword: other positions convert as a cast does."""
+    with pytest.raises(HTTPException) as exc_info:
+        validate_query(query)
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "'regclass' is not an allowed type."
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "int",
+        "integer",
+        "smallint",
+        "bigint",
+        "numeric",
+        "numeric(10, 2)",
+        "decimal",
+        "real",
+        "float",
+        "double precision",
+        "char(3)",
+        "varchar",
+        "varchar(20)",
+        "text",
+        "date",
+        "time",
+        "timestamp",
+        "timestamp without time zone",
+        "timestamp with time zone",
+        "timestamptz",
+        "interval",
+        "boolean",
+        "uuid",
+    ],
+)
+def test_validate_query_accepts_ordinary_scalar_types(target: str):
+    """The conversions a cohort query uses still pass, in both spellings."""
+    assert "omop.person" in validate_query(f"SELECT CAST(year_of_birth AS {target}) AS v FROM omop.person")
+    assert "omop.person" in validate_query(f"SELECT year_of_birth::{target} AS v FROM omop.person")
+
+
+def test_validate_query_accepts_typed_literals_and_intervals():
+    """``DATE '...'`` parses as a cast to DATE, and an interval literal is not a cast at all."""
+    query = (
+        "SELECT person_id FROM omop.person "
+        "WHERE birth_datetime < DATE '2000-01-01' AND birth_datetime > CURRENT_DATE - INTERVAL '90 years'"
+    )
+    assert "omop.person" in validate_query(query)
+
+
+# Every cohort query the repo ships: the tutorials' and flip-api's example. Absent when only the
+# service directory is present (the image the Docker test target runs in), where the set is empty
+# and pytest skips the case.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_SHIPPED_QUERIES = sorted(
+    [
+        *_REPO_ROOT.glob("fl-tutorials/**/query*.sql"),
+        *_REPO_ROOT.glob("fl-apps/**/query*.sql"),
+        *_REPO_ROOT.glob("flip-api/tests/example_query.sql"),
+    ]
+)
+
+
+@pytest.mark.parametrize("path", _SHIPPED_QUERIES, ids=lambda path: str(path.relative_to(_REPO_ROOT)))
+def test_validate_query_accepts_every_shipped_cohort_query(path: Path):
+    """The type allowlist does not refuse a cohort query the repo itself ships."""
+    assert validate_query(path.read_text(encoding="utf-8"))
 
 
 # Tests for get_sex_distribution / get_age_distribution without person_id

@@ -144,7 +144,8 @@ What is backend-specific:
   accepted, while `"omop"` and `"flip_trust_gstt"` name different objects and are refused.
 - **Error classification.** Missing-table / missing-column diagnostics come from the backend, not from an
   `isinstance` against psycopg2's error classes, so they do not degrade to an opaque 500 on a driver that
-  is not psycopg2.
+  is not psycopg2. What the caller is then told is the same on every backend: see
+  [Database errors](#database-errors).
 - **Result column names.** Snowflake upper-folds unquoted identifiers. Results are folded back before
   anything downstream — including the cache — sees the frame, so `flip.get_dataframe()` consumers, the
   tutorial transform chains and this service's own `df["accession_id"]` see the same names on both
@@ -353,6 +354,11 @@ It performs a single parse-validate-emit pass and enforces:
    `query_to_xml(...)`, which executes a SQL string sqlglot never parses.
 6. Literal-integer `LIMIT`/`OFFSET` (defeats blind extraction that makes the row count a function
    of a character value and reads it back through the cohort-size response).
+7. Every type the query names is an ordinary scalar on an allowlist (`_ALLOWED_DATA_TYPES`: boolean,
+   integer, numeric, float, character, date, time, timestamp, interval and UUID types). That covers
+   a `CAST` / `::` target, a typed literal and a column definition on a FROM-clause alias. A cast to
+   an object-identifier type (`regclass`, `regtype`, `regproc`, `oid`, ...) makes PostgreSQL look the
+   value up in its catalog, so those are refused, as are array, JSON, XML and user-defined types.
 
 It then returns the query **re-emitted from the AST it just checked**. Callers pass that string to
 the engine, never the caller's original — so what reaches Postgres is generated from a validated
@@ -500,7 +506,8 @@ shortfall; the researcher currently sees that as a privacy refusal rather than a
 problem, which FLIP#1219 tracks.
 
 The route runs the submitted query before any approval, so its outputs are what bounds it: the
-record count and the charts. Both still depend on which rows and ids the query returns.
+record count, the charts, and a fixed error category. The record count and the charts still depend
+on which rows and ids the query returns.
 
 `/cohort/dataframe` is the training-data path — user FL code reaches it through
 `flip.get_dataframe(...)` — so it necessarily returns row-level records; a model trains on rows.
@@ -536,8 +543,31 @@ already-approved projects.
 
 When `/cohort/accession-ids` refuses, imaging-api translates the 403 into a
 `CohortBelowThresholdError` rather than a generic transport failure, so the initial pull logs a
-clear reason and queues nothing, and the status path reports a readable message to the hub instead
-of a raw HTTP error.
+clear reason and queues nothing, and the status path answers trust-api with a readable message
+instead of a raw HTTP error. The hub receives that failure's status code, not its text (see
+[Database errors](#database-errors)).
+
+### Database errors
+
+No text the database reports leaves this service, in a response or in its log. A driver message
+can quote a row value (`invalid input syntax for type integer: "<value>"`), the response detail is
+relayed towards the hub, and the trust's logs are read more widely than its database.
+
+- A database error is answered with a fixed category: `query_failed` (500), or `internal_error`
+  (500) for a failure outside the driver.
+- A missing table or column is a 400. It names the table or column only when the query itself
+  references that name as a table (or column): such a name fails when the statement is analysed,
+  before any row is read. Any other name was produced while executing the query, and the answer is
+  the bare `The table does not exist.` / `The column does not exist.`
+- The log line carries the error class and, when the driver reports one, the SQLSTATE
+  (`Database error (InvalidTextRepresentation, SQLSTATE 22P02)`). The exception raised to the route
+  does not chain to the driver error, so a traceback logged further up cannot print its message,
+  statement or bound parameters.
+
+trust-api applies the same rule one hop on: an error from this service reaches the hub as its
+status code and one fixed detail, and the hub stores a category. The database server's own log is
+outside this rule: PostgreSQL records a failed statement and its error in the omop-db container's
+log, whatever this service does.
 
 ### Configuring the threshold
 

@@ -10,6 +10,7 @@ FastAPI gateway running on each trust. Polls the Central Hub for tasks (cohort q
 - Polling loop checks hub for pending tasks at regular intervals
 - Encrypts payloads with `AES_KEY_BASE64` before sending to hub
 - Communicates with sibling services (imaging-api, data-access-api) on the trust Docker network
+- An upstream error is its status code plus one fixed detail (`UPSTREAM_ERROR_DETAIL` in `utils/http.py::make_request`): the body is neither forwarded to the hub nor logged, because a sibling's error detail can quote its database. The hub tells failures apart by the status code (FLIP#1022); do not start relaying or logging response bodies again
 
 ## Commands
 

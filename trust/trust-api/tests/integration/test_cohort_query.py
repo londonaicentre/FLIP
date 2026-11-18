@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from trust_api.services.task_handlers import handle_cohort_query
+from trust_api.utils.http import UPSTREAM_ERROR_DETAIL
 
 
 def _payload(query: str, query_id: str = "qid-1", trust_id: str = "trust_test") -> dict[str, Any]:
@@ -242,11 +243,12 @@ async def test_sql_injection_attempt_rejected(stub_hub_received):
 
     assert result["success"] is False
     # The AST-based validate_query enforces a single-statement invariant before any DDL/
-    # DML check, so query-stacking surfaces as the "one statement per request" message.
-    assert "one sql statement" in result["error"].lower()
+    # DML check, so query-stacking is a 400. trust-api relays the status code and a fixed
+    # detail, never data-access-api's own text.
+    assert result["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"
     assert len(stub_hub_received) == 1
     body = json.loads(stub_hub_received[0]["body"])
-    assert "one sql statement" in body["error"].lower()
+    assert body["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"
 
 
 @pytest.mark.asyncio
@@ -256,12 +258,8 @@ async def test_missing_table_returns_failure(stub_hub_received):
     result = await handle_cohort_query(_payload("SELECT * FROM omop.does_not_exist"))
 
     assert result["success"] is False
-    # Apply ``.lower()`` to both halves of the OR — Postgres versions vary on identifier
-    # quoting / casing in error messages, so making both checks case-insensitive avoids
-    # a future-Postgres flake.
-    err = result["error"].lower()
-    assert "does_not_exist" in err or "does not exist" in err
+    # The status code and a fixed detail: nothing the database said travels on.
+    assert result["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"
     assert len(stub_hub_received) == 1
     body = json.loads(stub_hub_received[0]["body"])
-    err_body = body["error"].lower()
-    assert "does_not_exist" in err_body or "does not exist" in err_body
+    assert body["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"

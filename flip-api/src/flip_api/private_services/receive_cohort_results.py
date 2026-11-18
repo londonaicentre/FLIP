@@ -36,9 +36,9 @@ router = APIRouter(tags=["private_services"])
 
 # Whitelist of error categories the trust side may set on a failed cohort task.
 # Anything outside this set is collapsed to ``internal_error`` so a future
-# code path that accidentally leaks raw psycopg / SQLAlchemy text never
-# reaches the cohort UI. The trust-side mapping happens at source in
-# trust/data-access-api/data_access_api/services/cohort.py — this is
+# code path that accidentally leaks raw psycopg / SQLAlchemy text is neither
+# stored here nor shown in the cohort UI. The trust-side mapping happens at
+# source in trust/data-access-api/data_access_api/services/cohort.py — this is
 # belt-and-braces only. Update both lists together.
 _ALLOWED_TRUST_ERROR_CATEGORIES: frozenset[str] = frozenset({"query_failed", "query_timeout", "internal_error"})
 
@@ -145,12 +145,13 @@ def _save_individual_result(db: Session, cohort_results: OmopCohortResults) -> N
         f", trust_id: {cohort_results.trust_id}"
     )
 
-    # Data to be stored in QueryResult.data column (as JSON string). Only the fixed series are kept.
+    # Data to be stored in QueryResult.data column (as JSON string). Only the fixed series are kept,
+    # and an error is stored as its category: the text a trust reports can quote its database.
     data_to_store = json.dumps(
         {
             "record_count": cohort_results.record_count,
             "data": [d.model_dump() for d in cohort_results.data if d.name in COHORT_SERIES_NAMES],
-            "error": cohort_results.error,
+            "error": _redact_trust_error(cohort_results.error) if cohort_results.error else None,
             "suppressed": cohort_results.suppressed,
         }
     )
@@ -268,7 +269,8 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
             trust_id_str = fetched_data.trust_id[i]
             if ptd.error:
                 # S-8: redact to a safe category before storing. Raw psycopg
-                # text could otherwise reach project members via the UI.
+                # text could otherwise reach project members via the UI. Applied again
+                # here because a row stored by an earlier release holds the raw text.
                 trust_errors[trust_id_str] = _redact_trust_error(ptd.error)
             else:
                 trust_record_counts[trust_id_str] = ptd.record_count

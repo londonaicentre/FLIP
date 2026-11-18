@@ -204,6 +204,29 @@ class TestSaveIndividualResult:
         assert marker not in stored
         assert json.loads(stored)["data"] == [{"name": "Sex Distribution", "results": [{"value": "F", "count": 10}]}]
 
+    @pytest.mark.parametrize(
+        ("reported", "stored"),
+        [
+            ("400: The table 'ROWMARK7' does not exist.", "internal_error"),
+            ('psycopg2.errors.UndefinedTable: relation "ROWMARK7" does not exist', "internal_error"),
+            ("500: query_failed", "query_failed"),
+            (None, None),
+        ],
+        ids=["wrapped-detail", "driver-text", "known-category", "no-error"],
+    )
+    def test_save_stores_an_error_as_its_category(
+        self, mock_db_session: MagicMock, sample_cohort_dict: dict, reported, stored
+    ):
+        """The error text a trust reports is not kept: the stored row holds the category alone."""
+        mock_db_session.exec.return_value.first.return_value = None
+        payload = OmopCohortResults(**{**sample_cohort_dict, "record_count": 0, "data": [], "error": reported})
+
+        _save_individual_result(mock_db_session, payload)
+
+        row = mock_db_session.add.call_args[0][0].data
+        assert "ROWMARK7" not in row
+        assert json.loads(row)["error"] == stored
+
 
 class TestAggregateAndSaveResults:
     @pytest.fixture

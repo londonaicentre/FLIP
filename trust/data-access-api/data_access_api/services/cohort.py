@@ -149,6 +149,35 @@ _ALLOWED_TABLE_ARGS = frozenset(
     {"this", "db", "catalog", "alias", "joins", "laterals", "pivots", "sample", "only", "ordinality"}
 )
 
+# Types a query may name, in a ``CAST`` / ``::`` or anywhere else a type is written (a typed
+# literal, a column definition on a FROM-clause alias).
+# An allowlist of ordinary scalars, for the reason the function lists are allowlists: converting
+# to an object-identifier type (``regclass``, ``regtype``, ``regproc``, ``oid`` ...) looks the
+# value up in the catalog, and the next type that reads something on conversion is one release
+# away. sqlglot keeps the object-identifier types off this enum and models a type it does not
+# know as ``USERDEFINED``, so both are refused by construction, as are array, JSON and XML types.
+_ALLOWED_DATA_TYPES = frozenset(
+    {
+        exp.DataType.Type.BOOLEAN,
+        exp.DataType.Type.SMALLINT,
+        exp.DataType.Type.INT,
+        exp.DataType.Type.BIGINT,
+        exp.DataType.Type.DECIMAL,
+        exp.DataType.Type.FLOAT,
+        exp.DataType.Type.DOUBLE,
+        exp.DataType.Type.CHAR,
+        exp.DataType.Type.VARCHAR,
+        exp.DataType.Type.TEXT,
+        exp.DataType.Type.DATE,
+        exp.DataType.Type.TIME,
+        exp.DataType.Type.TIMETZ,
+        exp.DataType.Type.TIMESTAMP,
+        exp.DataType.Type.TIMESTAMPTZ,
+        exp.DataType.Type.INTERVAL,
+        exp.DataType.Type.UUID,
+    }
+)
+
 
 def _invalid_query(detail: str) -> HTTPException:
     logger.warning(f"Query validation failed: {detail}")
@@ -255,6 +284,11 @@ def validate_query(query: str) -> str:
        ``LIMIT CASE WHEN <predicate> THEN n ELSE m END`` to make the row count
        a function of a single character value, then reads it back via the
        cohort-size error message).
+    7. Every type the query names (a ``CAST`` / ``::`` target, a typed literal, a column
+       definition on a FROM-clause alias) is an ordinary scalar on ``_ALLOWED_DATA_TYPES``.
+       Object-identifier types (``regclass``, ``oid`` ...) resolve the value as a catalog
+       name on conversion, so they are refused, along with array, JSON, XML and
+       user-defined types.
 
     This function is the **authority** on cohort-query safety. The central hub
     runs its own pre-check before fanning a query out
@@ -486,6 +520,16 @@ def _validate_query_ast(query: str) -> str:
         for typed_function in stmt.find_all(*backend.refused_functions):
             raise _invalid_query(f"'{typed_function.sql_name().lower()}' is not an allowed function.")
 
+    # Every type the query names must be an ordinary scalar. Walking exp.DataType rather than
+    # exp.Cast alone covers a position that converts without a cast node: a column definition
+    # on a FROM-clause alias (``unnest(...) AS u(a regclass)``).
+    for cast in stmt.find_all(exp.Cast):
+        if not isinstance(cast.to, exp.DataType):
+            raise _invalid_query("Cast target is not an allowed type.")
+    for data_type in stmt.find_all(exp.DataType):
+        if data_type.this not in _ALLOWED_DATA_TYPES:
+            raise _invalid_query(f"'{data_type.sql(dialect=SOURCE_DIALECT).lower()}' is not an allowed type.")
+
     for clause_type, label in ((exp.Limit, "LIMIT"), (exp.Offset, "OFFSET")):
         for node in stmt.find_all(clause_type):
             value = node.expression
@@ -562,11 +606,12 @@ def get_records(
     # Error responses are deliberately category-only (S-8): the trust forwards
     # this HTTPException detail to the central hub, which surfaces it through
     # the cohort UI to every project member. Raw driver / SQLAlchemy text can
-    # leak row values, constraint names, and connection-pool internals — so we
-    # log the full error here for ops and return only a category to the caller.
-    # Missing-table / missing-column are an intentional exception: they echo
-    # back identifiers the OPERATOR typed in their own SQL (against the public
-    # OMOP CDM schema), so they leak no data while remaining a useful diagnostic.
+    # leak row values, constraint names, and connection-pool internals — so
+    # neither the response nor the log carries it: the log gets the error class
+    # and SQLSTATE, the caller a category.
+    # Missing-table / missing-column are an intentional exception: the name is
+    # echoed back when it is one the query itself references (against the public
+    # OMOP CDM schema), so it leaks no data while remaining a useful diagnostic.
     #
     # Recognising them is the BACKEND's job (``classify_error``), not an isinstance
     # against psycopg2's error classes: on a Snowflake trust there is no psycopg2 in the
@@ -577,50 +622,97 @@ def get_records(
     # of OSError, not SQLAlchemyError) with the original SQLAlchemy exception as
     # __cause__. We unwrap the cause here so the diagnostic path still works when
     # pd.read_sql is used directly.
+    #
+    # Every raise below is ``from None``: the driver exception's text (message, statement and
+    # bound parameters) must not travel with the HTTPException into a traceback a caller logs.
     except PandasDatabaseError as e:
         cause = e.__cause__
         if isinstance(cause, DBAPIError):
-            raise _database_error(backend, cause.orig, e, via_pandas=True) from e
-        logger.error(f"Pandas database error: {str(e)}")
-        raise HTTPException(status_code=500, detail="internal_error") from e
+            raise _database_error(backend, cause.orig, query) from None
+        logger.error(f"Pandas database error ({_error_class(cause)})")
+        raise HTTPException(status_code=500, detail="internal_error") from None
 
     except DBAPIError as e:
-        raise _database_error(backend, e.orig, e, via_pandas=False) from e
+        raise _database_error(backend, e.orig, query) from None
 
     except SQLAlchemyError as e:
-        logger.error(f"SQLAlchemy error: {str(e)}")
-        raise HTTPException(status_code=500, detail="internal_error") from e
+        logger.error(f"SQLAlchemy error ({_error_class(e)})")
+        raise HTTPException(status_code=500, detail="internal_error") from None
     except Exception as e:
-        logger.error(f"Unexpected error executing query: {str(e)}")
-        raise HTTPException(status_code=500, detail="internal_error") from e
+        logger.error(f"Unexpected error executing query ({_error_class(e)})")
+        raise HTTPException(status_code=500, detail="internal_error") from None
 
 
-def _database_error(
-    backend: OmopBackend,
-    orig: BaseException | None,
-    error: Exception,
-    via_pandas: bool,
-) -> HTTPException:
+def _error_class(error: BaseException | None) -> str:
+    """Name an error for the log by class and SQLSTATE, never by its message.
+
+    A driver message can quote row values (``invalid input syntax for type integer: "<value>"``),
+    and the trust's logs are readable more widely than its database.
+
+    Args:
+        error (BaseException | None): The exception to describe.
+
+    Returns:
+        str: ``<class>`` or ``<class>, SQLSTATE <code>`` when the driver reported one.
+    """
+    sqlstate = getattr(error, "pgcode", None) or getattr(error, "sqlstate", None)
+    name = type(error).__name__
+    return f"{name}, SQLSTATE {sqlstate}" if isinstance(sqlstate, str) else name
+
+
+def _query_references(kind: str, identifier: str, query: str | TextClause, backend: OmopBackend) -> bool:
+    """Whether a name the driver reported as missing is one the query itself references.
+
+    A missing table or column the submitter wrote fails when the statement is analysed, before
+    any row is read, so echoing it says nothing about the data. A name that is NOT in the query
+    was produced by the engine while executing it and may be a row value, so it is never echoed.
+    Fails closed: FLIP's own statistics SQL (a ``TextClause``) and a query that does not parse
+    reference nothing.
+
+    Args:
+        kind (str): ``"table"`` or ``"column"``.
+        identifier (str): The name the driver reported, possibly dotted.
+        query (str | TextClause): The statement that was executed.
+        backend (OmopBackend): The configured backend, for the dialect the query was emitted in.
+
+    Returns:
+        bool: True when a table (or column) reference in the query ends with ``identifier``.
+    """
+    if not isinstance(query, str):
+        return False
+    try:
+        statement = sqlglot.parse_one(query, read=backend.sqlglot_dialect)
+    except SqlglotError:
+        return False
+    reported = [part.strip('"').lower() for part in identifier.split(".")]
+    if kind == "table":
+        references = ([table.catalog, table.db, table.name] for table in statement.find_all(exp.Table))
+    else:
+        references = ([column.db, column.table, column.name] for column in statement.find_all(exp.Column))
+    return any([part.lower() for part in parts if part][-len(reported) :] == reported for parts in references)
+
+
+def _database_error(backend: OmopBackend, orig: BaseException | None, query: str | TextClause) -> HTTPException:
     """Map one driver error onto the HTTPException the caller should see.
 
     Args:
         backend (OmopBackend): The configured backend, which recognises its own driver's
             missing-table / missing-column diagnostics.
         orig (BaseException | None): The DBAPI exception SQLAlchemy wrapped.
-        error (Exception): The exception being handled, for the log line.
-        via_pandas (bool): Whether the error arrived wrapped by pandas, for the log line.
+        query (str | TextClause): The statement that failed.
 
     Returns:
-        HTTPException: A 400 naming the missing identifier, or a category-only 500.
+        HTTPException: A 400 for a missing table or column, naming it only when the query
+        references that name, or a category-only 500.
     """
-    error_msg = str(orig).strip()
-    classified = backend.classify_error(orig, error_msg)
-    if classified is not None:
-        kind, identifier = classified
-        logger.error(f"Missing {kind}: {error_msg}")
+    logger.error(f"Database error ({_error_class(orig)})")
+    classified = backend.classify_error(orig, str(orig).strip())
+    if classified is None:
+        return HTTPException(status_code=500, detail="query_failed")
+    kind, identifier = classified
+    if identifier and _query_references(kind, identifier, query, backend):
         return HTTPException(status_code=400, detail=f"The {kind} '{identifier}' does not exist.")
-    logger.error(f"Database error{' (via pandas)' if via_pandas else ''}: {error_msg or str(error)}")
-    return HTTPException(status_code=500, detail="query_failed")
+    return HTTPException(status_code=400, detail=f"The {kind} does not exist.")
 
 
 def count_distinct_subjects(df: pd.DataFrame, use_cache: bool = True) -> int | None:
@@ -1022,8 +1114,9 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
     # on a route that undertakes to answer.
     try:
         subject_count = count_distinct_subjects(df)
-    except Exception:
-        logger.exception("Subject count unavailable; suppressing the statistics response")
+    except Exception as e:
+        # Class only, here and below: an exception raised over the cohort frame can quote its values.
+        logger.error(f"Subject count unavailable ({type(e).__name__}); suppressing the statistics response")
         subject_count = None
     if subject_count is None:
         logger.warning(
@@ -1079,10 +1172,10 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         logger.info("accession_id column found in the query results; including modality distribution.")
         try:
             modality = get_modality_distribution(df)
-        except Exception:
+        except Exception as e:
             # The chart is descriptive, the response is not: a failed lookup reports no modalities
             # rather than turning a cohort this route has already agreed to answer into a 500.
-            logger.exception("Modality lookup failed; reporting no modalities")
+            logger.error(f"Modality lookup failed ({type(e).__name__}); reporting no modalities")
             modality = {"name": "Modality Distribution", "results": []}
         # Small buckets group into "Other" like every other distribution: a modality carried by one
         # study is as identifying as an age bracket carried by one patient.

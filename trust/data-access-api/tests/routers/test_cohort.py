@@ -17,6 +17,8 @@ import pandas as pd
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from psycopg2 import errors as pg_errors
+from sqlalchemy.exc import DBAPIError
 
 from data_access_api.config import get_settings
 from data_access_api.main import app
@@ -286,6 +288,93 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
         {"name": "Modality Distribution", "results": [{"value": "Computed tomography", "count": 30}]},
     ]
     assert _QUERY_MARKER.lower() not in response.text.lower()
+
+
+# Stands in for a value the database read from a row and quoted in its error message.
+_ROW_MARKER = "ROWMARK7"
+
+
+def _driver_error(pg_cls, message):
+    """The error SQLAlchemy raises when psycopg reports ``message``."""
+    orig = pg_cls()
+    orig.args = (message,)
+    return DBAPIError("statement", {"param": _ROW_MARKER}, orig)
+
+
+@pytest.mark.parametrize(
+    ("pg_cls", "message", "expected_status", "expected_detail"),
+    [
+        (pg_errors.UndefinedTable, f'relation "{_ROW_MARKER}" does not exist', 400, "The table does not exist."),
+        (pg_errors.UndefinedColumn, f'column "{_ROW_MARKER}" does not exist', 400, "The column does not exist."),
+        (pg_errors.InvalidTextRepresentation, f'invalid input syntax for type integer: "{_ROW_MARKER}"', 500, None),
+        (pg_errors.DivisionByZero, f"division by zero near {_ROW_MARKER}", 500, None),
+    ],
+    ids=["undefined-table", "undefined-column", "invalid-text", "division-by-zero"],
+)
+@patch("pandas.read_sql")
+def test_receive_cohort_query_database_error_text_stays_in_the_database(
+    mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail
+):
+    """Whatever the database says when the cohort query fails, the caller and the log get a category."""
+    mock_read_sql.side_effect = _driver_error(pg_cls, message)
+
+    with caplog.at_level("DEBUG"):
+        response = client.post(
+            "/cohort",
+            json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+            headers=AUTH_HEADERS,
+        )
+
+    assert response.status_code == expected_status
+    assert response.json() == {"detail": expected_detail or "query_failed"}
+    assert _ROW_MARKER not in response.text
+    assert _ROW_MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "lookup_error",
+    [
+        HTTPException(status_code=500, detail="query_failed"),
+        ValueError(f"invalid literal for int() with base 10: '{_ROW_MARKER}'"),
+    ],
+    ids=["database", "conversion"],
+)
+@patch("data_access_api.routers.cohort.get_records")
+def test_receive_cohort_query_statistics_failure_is_logged_by_class(
+    mock_get_records, one_subject_per_accession, caplog, lookup_error
+):
+    """A failure while building the distributions is a fixed 500, and its text is not logged."""
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(30)})
+    one_subject_per_accession.side_effect = lookup_error
+
+    with caplog.at_level("DEBUG"):
+        response = client.post(
+            "/cohort",
+            json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+            headers=AUTH_HEADERS,
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Statistics aggregation failed."}
+    assert _ROW_MARKER not in caplog.text
+    assert type(lookup_error).__name__ in caplog.text
+
+
+@patch("data_access_api.routers.cohort.get_records")
+def test_receive_cohort_query_a_non_numeric_person_id_is_not_quoted_in_the_log(mock_get_records, caplog):
+    """A query can alias any expression to ``person_id``; a value that fails conversion is not logged."""
+    mock_get_records.return_value = pd.DataFrame({"person_id": [f"{_ROW_MARKER}-{i}" for i in range(30)]})
+
+    with caplog.at_level("DEBUG"):
+        response = client.post(
+            "/cohort",
+            json={**sample_query_input, "query": "SELECT person_source_value AS person_id FROM omop.person"},
+            headers=AUTH_HEADERS,
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Statistics aggregation failed."}
+    assert _ROW_MARKER not in caplog.text
 
 
 @patch("data_access_api.routers.cohort.get_records")
