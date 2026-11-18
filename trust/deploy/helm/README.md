@@ -1047,7 +1047,8 @@ its tables and sequences (present and future), `INSERT`/`UPDATE`/`DELETE`/
 also revokes from `PUBLIC`, in this database, `TEMPORARY` and `EXECUTE` on the
 built-in functions a reader has no use for (`query_to_xml*`, `lo_*`,
 `set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend`,
-`pg_terminate_backend`). Nothing wider: everything the trust reads lives
+`pg_terminate_backend`), and `CONNECT` and `TEMPORARY` on the cluster's other
+databases (`postgres`, `template1`). Nothing wider: everything the trust reads lives
 in `omop`, and the schema pin inside data-access-api's `validate_query` is a
 second layer over that grant, not the only one.
 

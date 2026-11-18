@@ -163,3 +163,32 @@ def test_the_new_revocations_do_not_sit_behind_a_role_existence_check() -> None:
         block = sql[block_start : sql.index("$$;", sql.index(marker))]
         assert "IF NOT EXISTS" not in block
         assert "\\if" not in block
+
+
+def test_the_reader_can_connect_to_no_other_database() -> None:
+    """CONNECT and TEMPORARY on ``postgres`` / ``template1`` come through PUBLIC, like everything else it must lose."""
+    sql = _statements()
+
+    assert "REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC" in sql
+    # Every database but the OMOP one, found at run time, so a database added later is covered
+    # and the OMOP database keeps the CONNECT the reader needs.
+    assert re.search(r"FROM pg_catalog\.pg_database WHERE datname <> current_database\(\)", sql)
+    # A REVOKE that names the reader would be a no-op: it holds these through PUBLIC.
+    assert not re.search(r"REVOKE CONNECT[^;]*FROM (%I|data_analyst_reader|omop_readonly_base)\b", sql)
+
+
+def test_the_reader_keeps_connect_on_the_omop_database_by_an_explicit_grant() -> None:
+    """With PUBLIC's CONNECT gone elsewhere, the reader's own must not depend on PUBLIC here either."""
+    sql = _statements()
+
+    assert "GRANT CONNECT ON DATABASE %I TO omop_readonly_base" in sql
+    assert not re.search(r"REVOKE CONNECT[^;]*current_database\(\)\)?\s*FROM PUBLIC", sql)
+
+
+def test_the_other_database_revocation_runs_on_every_run() -> None:
+    sql = _statements()
+    marker = "REVOKE CONNECT, TEMPORARY ON DATABASE"
+    block = sql[sql.rindex("DO $$", 0, sql.index(marker)) : sql.index("$$;", sql.index(marker))]
+
+    assert "IF NOT EXISTS" not in block
+    assert "\\if" not in block

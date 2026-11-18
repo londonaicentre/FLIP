@@ -82,8 +82,13 @@ which a SELECT-only grant leaves untouched: it sets
 on built-in functions that do more than compute a value (`query_to_xml` and its
 relatives, the large-object functions, `set_config`, `pg_sleep*`, the
 advisory-lock functions, `pg_notify`, `pg_cancel_backend`,
-`pg_terminate_backend`). A superuser is subject to neither, so the loaders and
-`pg_dump` are unaffected. On a Compose trust the entrypoint runs the file at
+`pg_terminate_backend`). It also revokes `CONNECT` and `TEMPORARY` from
+`PUBLIC` on every other database of the cluster (`postgres`, `template1`, and
+any added later), so the reader can log in to the OMOP database only. The
+revokes are from `PUBLIC` because that is where the role gets these; revoking
+them from the role itself would change nothing. A superuser is subject to none
+of it, so the loaders and `pg_dump` are unaffected, and `pg_isready` never logs
+in. On a Compose trust the entrypoint runs the file at
 first initdb only; `make -C trust upgrade-trust` re-runs it in the running
 container after the recreate, and `make -C trust omop-db-roles KIT=<CODE>` does
 so on its own.

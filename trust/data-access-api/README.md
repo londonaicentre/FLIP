@@ -477,7 +477,9 @@ the connector runs one statement per call by default; sessions are not reset the
 `default_transaction_read_only = on` for `data_analyst_reader`, revokes `TEMPORARY` on the database
 from `PUBLIC`, and revokes `EXECUTE` from `PUBLIC` on the built-in functions a reader has no use
 for (`query_to_xml` and its relatives, the large-object functions, `set_config`, `pg_sleep*`, the
-advisory-lock functions, `pg_notify`, `pg_cancel_backend`, `pg_terminate_backend`). The Kubernetes
+advisory-lock functions, `pg_notify`, `pg_cancel_backend`, `pg_terminate_backend`). It also revokes
+`CONNECT` and `TEMPORARY` from `PUBLIC` on every other database of the cluster (`postgres`,
+`template1`), so the role can log in to the OMOP database and no other. The Kubernetes
 chart applies the file at every omop-db start. A Compose site gets it at first install and on every
 `upgrade-trust`, or with `make -C trust omop-db-roles KIT=<CODE>`. A trust whose OMOP is a database
 of its own, not the `omop-db` image, should apply the same statements to the role it gives this

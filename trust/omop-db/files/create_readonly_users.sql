@@ -150,8 +150,9 @@ $$;
 -- Every role is a member of PUBLIC, and PostgreSQL grants PUBLIC two things by
 -- default that a SELECT-only grant does not take away: TEMPORARY on every
 -- database, and EXECUTE on almost every built-in function. Both are withdrawn
--- from PUBLIC in this database. A superuser (the owner the loaders and pg_dump
--- connect as) is not subject to either, so only non-superuser roles lose them.
+-- from PUBLIC in this database, and CONNECT with TEMPORARY on every other
+-- database of the cluster. A superuser (the owner the loaders and pg_dump
+-- connect as) is not subject to any of it, so only non-superuser roles lose them.
 -- Applied on every run, like the block above; REVOKE of a privilege that is
 -- not held is silent.
 
@@ -202,6 +203,29 @@ BEGIN
         revoked := revoked + 1;
     END LOOP;
     RAISE NOTICE 'Revoked EXECUTE from PUBLIC on % built-in functions', revoked;
+END
+$$;
+
+-- 3. The cluster's other databases. CONNECT, like TEMPORARY, comes to every
+--    role through PUBLIC, on every database: without this the reader can log in
+--    to `postgres` or `template1` and create temporary objects there, whatever
+--    it holds on the OMOP database. Both are withdrawn from PUBLIC on every
+--    database but this one. From PUBLIC, not from the reader: it holds neither
+--    directly, so a REVOKE naming it would change nothing. The reader keeps its
+--    CONNECT here through the explicit grant to omop_readonly_base above.
+--    Everything else that logs in to this cluster does so as the superuser,
+--    which no ACL binds, and to this database; pg_isready, which the health
+--    checks use, never logs in at all.
+DO $$
+DECLARE
+    other_database name;
+BEGIN
+    FOR other_database IN
+        SELECT datname FROM pg_catalog.pg_database WHERE datname <> current_database()
+    LOOP
+        EXECUTE format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', other_database);
+        RAISE NOTICE 'Revoked CONNECT and TEMPORARY on database % from PUBLIC', other_database;
+    END LOOP;
 END
 $$;
 
