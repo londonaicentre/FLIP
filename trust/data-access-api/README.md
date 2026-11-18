@@ -669,7 +669,16 @@ relayed towards the hub, and the trust's logs are read more widely than its data
   statement or bound parameters.
 
 trust-api applies the same rule one hop on: an error from this service reaches the hub as its
-status code and one fixed detail, and the hub stores a category. The database server's own log is
+status code and one fixed detail, and the hub stores a category.
+
+**The validator's reason is the exception.** A refusal by `validate_query` (and by the same check
+at execution) is made from the submitted text alone, before any row is read, so its detail quotes
+only what the submitter wrote: `'x' is not an allowed function.` Such a response carries the header
+`X-FLIP-Refusal: invalid_query` (`_invalid_query` is the only place that sets it). trust-api
+recognises the refusal by that header, never by the wording, relays the detail for that kind only,
+and the hub stores it beside the category `invalid_query` and shows it to the project's members as
+`Invalid query: <reason>`. A database error is never marked, including the 400 that names a
+missing table, because that name came back from the database. The database server's own log is
 outside this rule: PostgreSQL records a failed statement and its error in the omop-db container's
 log, whatever this service does.
 

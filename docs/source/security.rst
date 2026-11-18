@@ -234,7 +234,11 @@ execute:
 - **Errors reported as categories.** When a query fails in the database, the trust
   reports a fixed category. The database's own message, which can quote a value it read,
   is not returned and is not written to the logs of the trust's API services, and the
-  trust's gateway forwards only a status code and a fixed phrase to the hub.
+  trust's gateway forwards only a status code and a fixed phrase to the hub. The one
+  text that does reach the researcher is the validator's reason for refusing a query,
+  such as a function that is not allowed. It is produced from the submitted query alone,
+  before anything runs, and the trust marks it so that nothing else can travel the same
+  way.
 - **Small results suppressed.** A cohort with fewer distinct patients than
   ``COHORT_QUERY_THRESHOLD`` is suppressed whole. A genuine zero is deliberately
   indistinguishable from a small suppressed cohort, so a response cannot reveal that a

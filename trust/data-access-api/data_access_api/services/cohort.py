@@ -255,9 +255,20 @@ _PLAIN_INTERVAL = re.compile(r"[0-9A-Za-z :.+-]*")
 _ALLOWED_PIVOT_FIELD_NODES = (exp.In, exp.Column, exp.Identifier, exp.Literal, exp.PivotAlias)
 
 
+# Marks a refusal that is about the query's own shape. Every such detail is made from the
+# submitted text alone, before any row is read, so it may be shown to the submitter; nothing the
+# database says is marked. trust-api recognises the refusal by this header, never by its wording,
+# and relays the detail of a response that carries it and of no other.
+REFUSAL_HEADER = "X-FLIP-Refusal"
+INVALID_QUERY = "invalid_query"
+
+# sqlglot underlines the offending token with terminal escape codes; the detail is read in a browser.
+_TERMINAL_CODES = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def _invalid_query(detail: str) -> HTTPException:
     logger.warning(f"Query validation failed: {detail}")
-    return HTTPException(status_code=400, detail=detail)
+    return HTTPException(status_code=400, detail=detail, headers={REFUSAL_HEADER: INVALID_QUERY})
 
 
 def _reject_disallowed_table_function(table: exp.Table, backend: OmopBackend) -> None:
@@ -444,7 +455,7 @@ def _validate_query_ast(query: str) -> str:
         # SqlglotError is the parent of both ParseError (e.g. "SELECT FROM") and
         # TokenError (e.g. unterminated string literals); catch the parent so a
         # tokenizer failure can't bubble up as an unhandled 500.
-        raise _invalid_query(f"Could not parse SQL query: {e}") from e
+        raise _invalid_query(f"Could not parse SQL query: {_TERMINAL_CODES.sub('', str(e))}") from e
 
     # sqlglot returns ``None`` for empty/whitespace input and for stray semicolons
     # (e.g. ``SELECT 1; ;`` parses to ``[Select, None]``). Reject if the result is

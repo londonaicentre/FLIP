@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from flip_api.auth.access_manager import authenticate_trust
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Trust
+from flip_api.domain.schemas.cohort import OmopCohortResultsResponse
 from flip_api.domain.schemas.private import (
     AggregatedCohortStats,
     AggregatedFieldResult,
@@ -226,6 +227,103 @@ class TestSaveIndividualResult:
         row = mock_db_session.add.call_args[0][0].data
         assert "ROWMARK7" not in row
         assert json.loads(row)["error"] == stored
+
+
+class TestInvalidQueryReason:
+    """The validator's reason for refusing a query is the one error text the hub keeps and shows."""
+
+    REASON = "'pg_sleep' is not an allowed function."
+
+    def _saved(self, mock_db_session: MagicMock, sample_cohort_dict: dict, **fields) -> dict:
+        mock_db_session.exec.return_value.first.return_value = None
+        payload = OmopCohortResults(**{**sample_cohort_dict, "record_count": 0, "data": [], **fields})
+        _save_individual_result(mock_db_session, payload)
+        return json.loads(mock_db_session.add.call_args[0][0].data)
+
+    def test_the_reason_is_stored_beside_the_category(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        stored = self._saved(mock_db_session, sample_cohort_dict, error="invalid_query", error_detail=self.REASON)
+
+        assert stored["error"] == "invalid_query"
+        assert stored["error_detail"] == self.REASON
+
+    @pytest.mark.parametrize(
+        "error",
+        ["query_failed", "500: query_failed", "internal_error", "400: The table 'ROWMARK7' does not exist.", "boom"],
+    )
+    def test_no_other_category_keeps_words(self, mock_db_session: MagicMock, sample_cohort_dict: dict, error):
+        """Whatever a trust sends as ``error_detail``, it is kept for an invalid query alone."""
+        stored = self._saved(
+            mock_db_session, sample_cohort_dict, error=error, error_detail="relation ROWMARK7 does not exist"
+        )
+
+        assert stored["error_detail"] is None
+        assert "ROWMARK7" not in json.dumps(stored)
+
+    def test_the_stored_reason_is_bounded_and_printable(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        stored = self._saved(
+            mock_db_session, sample_cohort_dict, error="invalid_query", error_detail="bad\x1b[4m\n" + "x" * 5000
+        )
+
+        assert len(stored["error_detail"]) == 500
+        assert stored["error_detail"].isprintable()
+
+    def test_the_reason_reaches_the_submitter_through_the_results_route(self, mock_db_session: MagicMock):
+        """Aggregated into the stats the hub stores, and served by ``GET /cohort/{query_id}``."""
+        from flip_api.cohort_services.get_cohort_query_results import get_cohort_query_results
+
+        refused, failed, answered = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        rows = [
+            (
+                "Trust A",
+                refused,
+                TrustSpecificData(
+                    record_count=0, data=[], error="invalid_query", error_detail=self.REASON
+                ).model_dump_json(),
+            ),
+            (
+                "Trust B",
+                failed,
+                # A database failure: a category, and no words even if a trust sent some.
+                TrustSpecificData(
+                    record_count=0, data=[], error="500: query_failed", error_detail="relation ROWMARK7 does not exist"
+                ).model_dump_json(),
+            ),
+            ("Trust C", answered, TrustSpecificData(record_count=12, data=[]).model_dump_json()),
+        ]
+        stats_row = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = rows
+        mock_db_session.exec.return_value.first.return_value = stats_row
+
+        _aggregate_and_save_results(mock_db_session, uuid.uuid4())
+
+        assert "ROWMARK7" not in stats_row.stats
+        read_db = MagicMock()
+        read_db.exec.side_effect = [
+            MagicMock(first=MagicMock(return_value="query-id")),
+            MagicMock(first=MagicMock(return_value=stats_row.stats)),
+        ]
+        with patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True):
+            response = get_cohort_query_results(query_id=uuid.uuid4(), db=read_db, user_id=uuid.uuid4())
+
+        assert isinstance(response, OmopCohortResultsResponse)
+        assert response.trust_errors == {
+            str(refused): f"Invalid query: {self.REASON}",
+            str(failed): "query_failed",
+        }
+        assert response.trust_record_counts == {str(answered): 12}
+        assert response.record_count == 12
+
+    def test_an_invalid_query_without_a_reason_is_shown_as_its_category(self, mock_db_session: MagicMock):
+        trust_id = uuid.uuid4()
+        stats_row = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [
+            ("T", trust_id, TrustSpecificData(record_count=0, data=[], error="invalid_query").model_dump_json())
+        ]
+        mock_db_session.exec.return_value.first.return_value = stats_row
+
+        _aggregate_and_save_results(mock_db_session, uuid.uuid4())
+
+        assert json.loads(stats_row.stats)["trust_errors"] == {str(trust_id): "invalid_query"}
 
 
 class TestAggregateAndSaveResults:

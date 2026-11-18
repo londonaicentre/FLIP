@@ -40,7 +40,31 @@ router = APIRouter(tags=["private_services"])
 # stored here nor shown in the cohort UI. The trust-side mapping happens at
 # source in trust/data-access-api/data_access_api/services/cohort.py — this is
 # belt-and-braces only. Update both lists together.
-_ALLOWED_TRUST_ERROR_CATEGORIES: frozenset[str] = frozenset({"query_failed", "query_timeout", "internal_error"})
+_ALLOWED_TRUST_ERROR_CATEGORIES: frozenset[str] = frozenset(
+    {"query_failed", "query_timeout", "internal_error", "invalid_query"}
+)
+
+# The one category that comes with words. ``invalid_query`` is the trust validator refusing the
+# query for its shape, before running it; trust-api relays the validator's reason only when
+# data-access-api marked the refusal as that kind. The reason quotes the submitter's own query
+# and nothing from the database, so it is kept and shown, bounded and printable.
+_INVALID_QUERY = "invalid_query"
+_MAX_ERROR_DETAIL = 500
+
+
+def _invalid_query_detail(category: str | None, detail: str | None) -> str | None:
+    """The reason to keep beside an error category: the validator's, for ``invalid_query`` alone.
+
+    Args:
+        category (str | None): The redacted error category.
+        detail (str | None): The ``error_detail`` the trust sent, if any.
+
+    Returns:
+        str | None: The detail, printable and bounded, or None for any other category.
+    """
+    if category != _INVALID_QUERY or not detail:
+        return None
+    return "".join(ch if ch.isprintable() else " " for ch in detail)[:_MAX_ERROR_DETAIL]
 
 
 def _redact_trust_error(raw: str | None) -> str:
@@ -147,11 +171,14 @@ def _save_individual_result(db: Session, cohort_results: OmopCohortResults) -> N
 
     # Data to be stored in QueryResult.data column (as JSON string). Only the fixed series are kept,
     # and an error is stored as its category: the text a trust reports can quote its database.
+    # The validator's reason for an invalid query is the exception, and is stored beside it.
+    category = _redact_trust_error(cohort_results.error) if cohort_results.error else None
     data_to_store = json.dumps(
         {
             "record_count": cohort_results.record_count,
             "data": [d.model_dump() for d in cohort_results.data if d.name in COHORT_SERIES_NAMES],
-            "error": _redact_trust_error(cohort_results.error) if cohort_results.error else None,
+            "error": category,
+            "error_detail": _invalid_query_detail(category, cohort_results.error_detail),
             "suppressed": cohort_results.suppressed,
         }
     )
@@ -271,7 +298,9 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
                 # S-8: redact to a safe category before storing. Raw psycopg
                 # text could otherwise reach project members via the UI. Applied again
                 # here because a row stored by an earlier release holds the raw text.
-                trust_errors[trust_id_str] = _redact_trust_error(ptd.error)
+                category = _redact_trust_error(ptd.error)
+                reason = _invalid_query_detail(category, ptd.error_detail)
+                trust_errors[trust_id_str] = f"Invalid query: {reason}" if reason else category
             else:
                 trust_record_counts[trust_id_str] = ptd.record_count
                 # A suppressed trust still "responded successfully" (count 0), so it

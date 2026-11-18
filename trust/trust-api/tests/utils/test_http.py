@@ -16,7 +16,14 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from trust_api.utils.http import UPSTREAM_ERROR_DETAIL, make_request
+from trust_api.utils.http import (
+    INVALID_QUERY,
+    MAX_REFUSAL_DETAIL,
+    REFUSAL_HEADER,
+    UPSTREAM_ERROR_DETAIL,
+    UpstreamRefusal,
+    make_request,
+)
 
 
 # Mock httpx.AsyncClient
@@ -153,3 +160,87 @@ async def test_make_request_forwards_arguments_without_mutating_headers(mock_cli
         "POST", "http://example.com", json={"a": 1}, params={"q": "1"}, headers={"X-Key": "k"}
     )
     assert request.call_args.kwargs["headers"] is not headers
+
+
+def _error_response(status_code: int, detail: object, *, marked: str | None = None) -> Mock:
+    """An upstream error response, optionally carrying the refusal header."""
+    response = Mock()
+    response.status_code = status_code
+    response.headers = {REFUSAL_HEADER: marked} if marked else {}
+    response.json = Mock(return_value={"detail": detail})
+    response.text = f'{{"detail": "{detail}"}}'
+    return response
+
+
+@pytest.mark.asyncio
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_make_request_relays_a_marked_refusal_the_caller_asked_for(mock_client, caplog):
+    """A validation refusal from data-access-api reaches the caller with its reason and its kind."""
+    reason = "'pg_sleep' is not an allowed function."
+    mock_client.return_value.__aenter__.return_value.request.return_value = _error_response(
+        400, reason, marked=INVALID_QUERY
+    )
+
+    with caplog.at_level("DEBUG"), pytest.raises(UpstreamRefusal) as exc_info:
+        await make_request("POST", "http://data-access-api:8000/cohort", relay_refusals=frozenset({INVALID_QUERY}))
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.kind == INVALID_QUERY
+    assert exc_info.value.detail == reason
+    # The reason is the submitter's to read, not the log's.
+    assert "pg_sleep" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("marked", "relay"),
+    [
+        (None, frozenset({INVALID_QUERY})),
+        (INVALID_QUERY, frozenset()),
+        ("something_else", frozenset({INVALID_QUERY})),
+    ],
+    ids=["unmarked", "not-asked-for", "another-kind"],
+)
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_make_request_relays_nothing_else(mock_client, caplog, marked, relay):
+    """Recognised by the header and the caller's request for that kind: never by the body's wording."""
+    mock_client.return_value.__aenter__.return_value.request.return_value = _error_response(
+        400, f"The table '{_ROW_MARKER}' does not exist.", marked=marked
+    )
+
+    with caplog.at_level("DEBUG"), pytest.raises(HTTPException) as exc_info:
+        await make_request("POST", "http://data-access-api:8000/cohort", relay_refusals=relay)
+
+    assert not isinstance(exc_info.value, UpstreamRefusal)
+    assert exc_info.value.detail == UPSTREAM_ERROR_DETAIL
+    assert _ROW_MARKER not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "detail", [None, "", 42, ["a"], {"msg": "x"}], ids=["none", "empty", "number", "list", "object"]
+)
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_a_marked_refusal_without_a_string_detail_falls_back_to_the_fixed_one(mock_client, detail):
+    mock_client.return_value.__aenter__.return_value.request.return_value = _error_response(
+        400, detail, marked=INVALID_QUERY
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await make_request("POST", "http://example.com", relay_refusals=frozenset({INVALID_QUERY}))
+
+    assert exc_info.value.detail == UPSTREAM_ERROR_DETAIL
+
+
+@pytest.mark.asyncio
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_a_relayed_refusal_is_bounded_and_printable(mock_client):
+    mock_client.return_value.__aenter__.return_value.request.return_value = _error_response(
+        400, "bad\x1b[4mtoken\n" + "x" * 2000, marked=INVALID_QUERY
+    )
+
+    with pytest.raises(UpstreamRefusal) as exc_info:
+        await make_request("POST", "http://example.com", relay_refusals=frozenset({INVALID_QUERY}))
+
+    assert len(exc_info.value.detail) == MAX_REFUSAL_DETAIL
+    assert exc_info.value.detail.isprintable()

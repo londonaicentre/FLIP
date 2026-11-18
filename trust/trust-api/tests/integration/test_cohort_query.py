@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from trust_api.services.task_handlers import handle_cohort_query
-from trust_api.utils.http import UPSTREAM_ERROR_DETAIL
+from trust_api.utils.http import INVALID_QUERY, UPSTREAM_ERROR_DETAIL
 
 
 def _payload(query: str, query_id: str = "qid-1", trust_id: str = "trust_test") -> dict[str, Any]:
@@ -243,12 +243,13 @@ async def test_sql_injection_attempt_rejected(stub_hub_received):
 
     assert result["success"] is False
     # The AST-based validate_query enforces a single-statement invariant before any DDL/
-    # DML check, so query-stacking is a 400. trust-api relays the status code and a fixed
-    # detail, never data-access-api's own text.
-    assert result["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"
+    # DML check, so query-stacking is a 400 that data-access-api marks as a refusal of the
+    # query itself. That is the one upstream text trust-api relays: the kind, and the reason.
+    assert result["error"] == INVALID_QUERY
     assert len(stub_hub_received) == 1
     body = json.loads(stub_hub_received[0]["body"])
-    assert body["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"
+    assert body["error"] == INVALID_QUERY
+    assert "one sql statement" in body["error_detail"].lower()
 
 
 @pytest.mark.asyncio
@@ -263,3 +264,4 @@ async def test_missing_table_returns_failure(stub_hub_received):
     assert len(stub_hub_received) == 1
     body = json.loads(stub_hub_received[0]["body"])
     assert body["error"] == f"400: {UPSTREAM_ERROR_DETAIL}"
+    assert "error_detail" not in body

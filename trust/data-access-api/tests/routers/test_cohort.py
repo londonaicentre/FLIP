@@ -24,6 +24,7 @@ from data_access_api.config import get_settings
 from data_access_api.main import app
 from data_access_api.routers.cohort import _NO_SNAPSHOT_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
+from data_access_api.services.cohort import INVALID_QUERY, REFUSAL_HEADER
 from tests.conftest import AUTH_HEADERS, WRITE_AUTH_HEADERS
 
 client = TestClient(app)
@@ -375,6 +376,71 @@ def test_receive_cohort_query_a_non_numeric_person_id_is_not_quoted_in_the_log(m
     assert response.status_code == 500
     assert response.json() == {"detail": "Statistics aggregation failed."}
     assert _ROW_MARKER not in caplog.text
+
+
+# A refusal about the query's own shape is marked; nothing the database says is.
+
+
+@pytest.mark.parametrize(
+    ("query", "reason"),
+    [
+        ("SELECT pg_sleep(1) FROM omop.person", "'pg_sleep' is not an allowed function."),
+        ("SELECT person_id FROM omop.person; SELECT 1", "Exactly one SQL statement is allowed per request."),
+        ("DELETE FROM omop.person", "Only SELECT statements are allowed."),
+        ("SELECT * FROM pg_catalog.pg_roles", "Schema 'pg_catalog' is not accessible."),
+        ("SELECT person_id::regclass FROM omop.person", "'regclass' is not an allowed type."),
+        ("SELECT person_id FROM omop.person LIMIT (SELECT 5)", "LIMIT must be a literal integer."),
+        ("SELECT person_id FROM", "Could not parse SQL query"),
+    ],
+    ids=["function", "two-statements", "not-a-select", "schema", "type", "limit", "unparseable"],
+)
+@patch("pandas.read_sql_query")
+def test_a_validation_refusal_is_marked_and_says_why(mock_read_sql, query, reason):
+    """The reason is made from the submitted text before anything runs, so it is for the submitter."""
+    response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=WRITE_AUTH_HEADERS)
+
+    assert response.status_code == 400
+    assert response.headers[REFUSAL_HEADER] == INVALID_QUERY
+    assert reason in response.json()["detail"]
+    # sqlglot underlines the offending token with terminal escape codes; none reach the detail.
+    assert "\x1b" not in response.json()["detail"]
+    mock_read_sql.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("pg_cls", "message"),
+    [
+        (pg_errors.UndefinedTable, f'relation "{_ROW_MARKER}" does not exist'),
+        (pg_errors.UndefinedTable, 'relation "omop.person" does not exist'),
+        (pg_errors.UndefinedColumn, f'column "{_ROW_MARKER}" does not exist'),
+        (pg_errors.InvalidTextRepresentation, f'invalid input syntax for type integer: "{_ROW_MARKER}"'),
+    ],
+    ids=["undefined-table", "undefined-table-named", "undefined-column", "invalid-text"],
+)
+@patch("pandas.read_sql_query")
+def test_a_database_error_is_never_marked_as_a_validation_refusal(mock_read_sql, pg_cls, message):
+    """Even the 400 that names a missing table: the name came back from the database."""
+    mock_read_sql.side_effect = _driver_error(pg_cls, message)
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code in (400, 500)
+    assert REFUSAL_HEADER not in response.headers
+    assert _ROW_MARKER not in response.text
+
+
+def test_other_refusals_of_the_route_are_not_marked():
+    """Authentication and request-shape errors are not the validator's."""
+    unauthenticated = client.post("/cohort", json=sample_query_input)
+    without_proof = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    malformed = client.post("/cohort", json={"query": "SELECT 1"}, headers=WRITE_AUTH_HEADERS)
+
+    assert [r.status_code for r in (unauthenticated, without_proof, malformed)] == [401, 403, 422]
+    assert all(REFUSAL_HEADER not in r.headers for r in (unauthenticated, without_proof, malformed))
 
 
 @patch("data_access_api.routers.cohort.get_records")

@@ -52,6 +52,10 @@ class OmopCohortResults(BaseModel):
     # decryption failure, etc.). When set, the hub records the trust as errored
     # instead of leaving its per-trust UI status stuck on "running".
     error: str | None = None
+    # Sent with ``error == "invalid_query"`` only: the trust validator's reason for refusing the
+    # query. It describes the query's own shape, so it is shown to the submitter; every other
+    # failure is a category and nothing more.
+    error_detail: str | None = None
     # True when the trust privacy-suppressed a below-threshold count. A genuine zero is
     # suppressed identically, so this never reveals whether >=1 patient matched. Set by
     # data-access-api and forwarded verbatim by trust-api. Lets the UI show a
@@ -217,6 +221,8 @@ class TrustSpecificData(BaseModel):  # Parsed from query_result.data JSON string
     record_count: int
     data: list[OmopData]
     error: str | None = None
+    # Kept for an ``invalid_query`` error only; see OmopCohortResults.error_detail.
+    error_detail: str | None = None
     # Mirrors OmopCohortResults.suppressed; persisted in QueryResult.data so the
     # aggregator can flag privacy-suppressed trusts. See issue #519.
     suppressed: bool = False
