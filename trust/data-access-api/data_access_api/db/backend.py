@@ -38,6 +38,7 @@ from typing import Any, Literal
 
 import pandas as pd
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.exc import DisconnectionError
 from sqlglot import exp
 
 from data_access_api.config import OMOP_BACKEND_SNOWFLAKE, Settings, get_settings
@@ -215,8 +216,20 @@ class PostgresOmopBackend(OmopBackend):
     allowed_functions = allowed_table_functions | frozenset({"age", "make_date"})
 
     def create_engine(self) -> Engine:
-        """Build the psycopg2 engine, exactly as before the backend seam existed."""
-        return create_engine(get_settings().OMOP_DATABASE_URL.get_secret_value(), echo=False)
+        """Build the psycopg2 engine: read-only sessions, reset every time one is handed out.
+
+        The pool keeps a handful of server sessions and gives the next request whichever is
+        free, so anything one request leaves on its session is the next request's starting
+        point. ``_POSTGRES_SESSION_OPTIONS`` sets what a clean session is, and the ``checkout``
+        hook puts each session back to it before use.
+        """
+        engine = create_engine(
+            get_settings().OMOP_DATABASE_URL.get_secret_value(),
+            echo=False,
+            connect_args={"options": _POSTGRES_SESSION_OPTIONS},
+        )
+        event.listen(engine, "checkout", _postgres_reset_session)
+        return engine
 
     def allows_catalog(self, catalog: exp.Identifier) -> bool:
         """Never: Postgres has no cross-database references, so this can only be confusion."""
@@ -292,6 +305,42 @@ class PostgresOmopBackend(OmopBackend):
     def age_years_sql(self, column: str) -> str:
         """``AGE()`` in whole years — the historical expression, kept byte for byte."""
         return f"DATE_PART('year', AGE(CURRENT_DATE, {column}))"
+
+
+# Session defaults sent in the connection's startup packet, which makes them the values
+# ``DISCARD ALL`` returns a session to.
+#   - default_transaction_read_only: every transaction on the session is READ ONLY. The role
+#     already holds no write grant; this also stops what a grant does not cover, such as the
+#     role altering its own password or settings.
+#   - standard_conforming_strings: a backslash in a plain ``'...'`` literal is a backslash.
+#     The cohort validator and pglast both read literals that way, so the server must too,
+#     whatever its own default.
+_POSTGRES_SESSION_OPTIONS = "-c default_transaction_read_only=on -c standard_conforming_strings=on"
+
+
+def _postgres_reset_session(dbapi_connection: Any, _connection_record: object, _connection_proxy: object) -> None:
+    """SQLAlchemy ``checkout`` hook: hand out a session that carries nothing from its last use.
+
+    ``DISCARD ALL`` puts every setting back to the connection's defaults and drops temporary
+    tables, prepared statements, cursors, advisory locks and LISTEN registrations. The pool's
+    own rollback on return does not: it undoes nothing that was committed. ``DISCARD ALL``
+    cannot run inside a transaction block, hence autocommit around it.
+
+    Args:
+        dbapi_connection (Any): The psycopg2 connection being checked out.
+
+    Raises:
+        DisconnectionError: When the session cannot be reset. The pool discards the connection
+            and tries another, so a session that cannot be cleaned is never used.
+    """
+    try:
+        dbapi_connection.autocommit = True
+        with dbapi_connection.cursor() as cursor:
+            cursor.execute("DISCARD ALL")
+        dbapi_connection.autocommit = False
+    except Exception as e:
+        logger.error(f"OMOP session could not be reset ({type(e).__name__}); discarding the connection")
+        raise DisconnectionError("OMOP session could not be reset") from None
 
 
 class SnowflakeOmopBackend(OmopBackend):

@@ -1042,8 +1042,12 @@ provisioned by one file, `trust/omop-db/files/create_readonly_users.sql`, which
 the `omop-db` image ships at `/flip/omop/create_readonly_users.sql`: membership
 of `omop_readonly_base` — `CONNECT`, `USAGE` on the `omop` schema, `SELECT` on
 its tables and sequences (present and future), `INSERT`/`UPDATE`/`DELETE`/
-`TRUNCATE`/`CREATE` explicitly revoked — plus a five-connection limit and a
-300-second `statement_timeout`. Nothing wider: everything the trust reads lives
+`TRUNCATE`/`CREATE` explicitly revoked — plus a five-connection limit, a
+300-second `statement_timeout` and read-only transactions by default. The file
+also revokes from `PUBLIC`, in this database, `TEMPORARY` and `EXECUTE` on the
+built-in functions a reader has no use for (`query_to_xml*`, `lo_*`,
+`set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend`,
+`pg_terminate_backend`). Nothing wider: everything the trust reads lives
 in `omop`, and the schema pin inside data-access-api's `validate_query` is a
 second layer over that grant, not the only one.
 

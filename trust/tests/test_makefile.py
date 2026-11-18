@@ -50,6 +50,21 @@ class UpgradeTrust(unittest.TestCase):
         assert "sha-badcff1" in out, out  # printed from the kit, not from TAG=
         assert_data_safe(out, "_upgrade-trust-apply")
 
+    def test_apply_phase_re_applies_the_read_only_role_after_the_recreate(self):
+        """The database outlives the upgrade, and the postgres entrypoint provisions the role at first initdb only:
+        the grants come from the image just pulled, by the script that image ships, and a failure does not stop
+        the upgrade before XNAT's."""
+        out = dry_run("_upgrade-trust-apply")
+        assert "/docker-entrypoint-initdb.d/50_create_readonly_users.sh" in out, out
+        assert out.index(" up -d") < out.index("50_create_readonly_users.sh") < out.index("upgrade-xnat"), out
+        assert "com.docker.compose.service=omop-db" in out, out
+        assert "make -C trust omop-db-roles KIT=SCR HUB=prod" in out, out
+
+    def test_the_role_target_runs_only_the_role_script(self):
+        out = dry_run("omop-db-roles")
+        assert "50_create_readonly_users.sh" in out, out
+        assert_data_safe(out, "omop-db-roles")
+
     def test_apply_phase_honours_a_cpu_only_override(self):
         """The EC2 root's upgrade passes NUM_AVAILABLE_GPUS=0: it must beat a template kit's 1 (FLIP#1204).
 

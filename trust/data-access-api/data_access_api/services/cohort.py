@@ -799,6 +799,19 @@ def get_records(
             return cached
 
     backend = get_backend()
+    engine = get_engine()
+    if isinstance(query, str):
+        # A query string is cohort SQL, and what reaches the server must be what was validated:
+        # one statement. psycopg2 sends the text with the simple protocol, in which the server
+        # runs every statement the string holds, so nothing here relies on the driver. The
+        # backend's own grammar is asked again, at the point of execution, whoever the caller.
+        refusal = backend.reject_statement(query)
+        if refusal is not None:
+            raise _invalid_query(refusal)
+        # Sent as it stands, with no parameter collection: given one, even an empty one, the
+        # driver formats the text first, so a ``%`` in a literal is an error and ``%(x)s`` a
+        # parameter. FLIP's own SQL is a TextClause with real bind parameters and is unaffected.
+        engine = engine.execution_options(no_parameters=True)
 
     try:
         # TODO: Trace the query filtering to understand what the final user can see.
@@ -807,7 +820,9 @@ def get_records(
         # Therefore, we need to validate the query is safe, e.g. only SELECT queries, and does not contain sensitive
         # data.
         # TODO check if we can check column types -- could be used to exclude primary keys, foreign keys, etc.
-        df = pd.read_sql(query, get_engine(), params=params)
+        # read_sql_query, not read_sql: given a string, read_sql first asks the catalog whether it
+        # names a table, a second statement on the server for every cohort query.
+        df = pd.read_sql_query(query, engine, params=params)
         # Fold result column names to the canonical lower case BEFORE anything downstream sees
         # the frame, including the cache. Postgres lower-folds unquoted identifiers, Snowflake
         # upper-folds them, and every consumer indexes in lower case — ``routers/cohort.py``'s
@@ -836,7 +851,7 @@ def get_records(
     # Pandas 3.x wraps SQLAlchemy errors in pandas.errors.DatabaseError (a subclass
     # of OSError, not SQLAlchemyError) with the original SQLAlchemy exception as
     # __cause__. We unwrap the cause here so the diagnostic path still works when
-    # pd.read_sql is used directly.
+    # pd.read_sql_query is used directly.
     #
     # Every raise below is ``from None``: the driver exception's text (message, statement and
     # bound parameters) must not travel with the HTTPException into a traceback a caller logs.

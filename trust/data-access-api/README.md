@@ -419,7 +419,8 @@ swallowed the next literal's quote for PostgreSQL), and because psycopg2 sends a
 simple protocol, in which the server runs every statement in the string. pglast 8 carries the
 PostgreSQL 18 grammar and omop-db runs PostgreSQL 17; statements are split the same way in both.
 It ships wheels for the image (`manylinux`, x86-64 and arm64) and for macOS, so it adds no build
-step. There is no equivalent for Snowflake: its grammar is not available as a library, and the connector runs one
+step. The same check runs again in `get_records`, just before a query string is executed. There is
+no equivalent for Snowflake: its grammar is not available as a library, and the connector runs one
 statement per call unless told otherwise.
 
 Underneath all of this the service connects as `data_analyst_reader`, a role with `SELECT`
@@ -438,6 +439,46 @@ regardless of any schema grant. Do not weaken it on the assumption the role is s
 Emitting from `validate_query` rather than from a second helper is deliberate: it keeps one parse
 and one policy, so there is no second copy of the single-statement and SELECT-shape rules to drift
 out of step.
+
+### How a validated query is executed
+
+`get_records` is the one place SQL reaches the engine. On PostgreSQL:
+
+- **One statement.** psycopg2 sends a query with PostgreSQL's simple protocol, in which the server
+  runs every statement the string holds. Nothing in the driver stops that, so the text is checked
+  instead: `reject_statement` (PostgreSQL's own parser, see above) runs on every query string just
+  before it is executed, whoever built it, and refuses anything that is not exactly one `SELECT`.
+  The query is run with `pandas.read_sql_query`, which sends it and nothing else; `read_sql` would
+  first ask the catalog whether the string names a table.
+- **No parameter collection.** Cohort SQL is executed with SQLAlchemy's `no_parameters` option.
+  Given a collection, even an empty one, psycopg2 formats the text first, so a `%` in a literal was
+  an error and `%(x)s` a parameter. FLIP's own statistics SQL is a `TextClause` with real bind
+  parameters and is unaffected.
+- **Read-only sessions.** Every session is opened with `default_transaction_read_only=on` and
+  `standard_conforming_strings=on` (`_POSTGRES_SESSION_OPTIONS`). The first makes every transaction
+  `READ ONLY`, which also covers what a missing grant does not, such as the role altering itself.
+  The second fixes how the server reads a backslash in a plain literal to what the validator and
+  pglast assume.
+- **Nothing left behind.** The pool keeps up to five sessions and hands the next request whichever
+  is free. Each one is reset with `DISCARD ALL` as it is checked out (`_postgres_reset_session`):
+  settings back to the connection's defaults, temporary tables, prepared statements, cursors,
+  advisory locks and `LISTEN` registrations dropped. A session that cannot be reset is discarded.
+
+What this does not do: it does not stop a single `SELECT` from being slow (the role's
+`statement_timeout` and five-connection limit bound that), and a session can still turn
+`default_transaction_read_only` off for itself, which needs a `SET` or `set_config` the validator
+does not let through and, with the database-side changes below, the role cannot call. On Snowflake
+the connector runs one statement per call by default; sessions are not reset there.
+
+**Database side.** `trust/omop-db/files/create_readonly_users.sql` sets
+`default_transaction_read_only = on` for `data_analyst_reader`, revokes `TEMPORARY` on the database
+from `PUBLIC`, and revokes `EXECUTE` from `PUBLIC` on the built-in functions a reader has no use
+for (`query_to_xml` and its relatives, the large-object functions, `set_config`, `pg_sleep*`, the
+advisory-lock functions, `pg_notify`, `pg_cancel_backend`, `pg_terminate_backend`). The Kubernetes
+chart applies the file at every omop-db start. A Compose site gets it at first install and on every
+`upgrade-trust`, or with `make -C trust omop-db-roles KIT=<CODE>`. A trust whose OMOP is a database
+of its own, not the `omop-db` image, should apply the same statements to the role it gives this
+service.
 
 ### The hub check is fast feedback, not security
 

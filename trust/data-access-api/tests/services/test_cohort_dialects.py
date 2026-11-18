@@ -731,7 +731,7 @@ def test_get_records_lower_cases_snowflake_columns(snowflake):
     frame = pd.DataFrame({"PERSON_ID": [1, 2], "ACCESSION_ID": ["a", "b"]})
     with (
         patch.object(cohort_service, "get_engine", return_value=MagicMock()),
-        patch("pandas.read_sql", return_value=frame),
+        patch("pandas.read_sql_query", return_value=frame),
     ):
         result = cohort_service.get_records("SELECT person_id, accession_id FROM omop.person", use_cache=False)
 
@@ -745,7 +745,7 @@ def test_get_records_reports_a_missing_snowflake_object_as_a_named_400(snowflake
     error.__str__ = lambda self: "Object 'OMOP.PERSONN' does not exist or not authorized."
     with (
         patch.object(cohort_service, "get_engine", return_value=MagicMock()),
-        patch("pandas.read_sql", side_effect=DBAPIError("statement", "params", error)),
+        patch("pandas.read_sql_query", side_effect=DBAPIError("statement", "params", error)),
     ):
         with pytest.raises(HTTPException) as raised:
             cohort_service.get_records("SELECT * FROM omop.personn", use_cache=False)

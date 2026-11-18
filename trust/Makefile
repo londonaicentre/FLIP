@@ -13,7 +13,7 @@
 .PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node restart-trust upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks tests \
-	seed-omop seed-orthanc seed seed-trusts ensure-seeded wait-omop-db wait-pacs load-synthea-ehr load-adni-cohort \
+	seed-omop seed-orthanc seed seed-trusts ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
 	reconvert-nifti
 # HUB selects the compose-file suffix (__DCKR_SUFFIX: every deployed environment
@@ -841,6 +841,11 @@ _upgrade-trust-apply:
 	$(ensure_snapshot_dir)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) pull
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
+	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
+	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
+	# fails — the services are already on the new release and the operator can run it again.
+	@$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
+	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)"
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
 	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB)
 	@echo "✅ $(KIT) is on $(DOCKER_TAG). Verify: trust-api /health reports the new version and hub_key_match=true."
@@ -983,6 +988,17 @@ wait-omop-db:
 	  if [ -n "$$c" ] && docker exec "$$c" pg_isready -h localhost -U "$(OMOP_POSTGRES_USER)" -d "$(OMOP_POSTGRES_DB)" >/dev/null 2>&1; then exit 0; fi; \
 	  sleep 2; \
 	done; echo "❌ omop-db ($(KIT)) not ready after 240s — docker logs $(call trust_container,omop-db)"; exit 1
+
+# Re-apply the read-only role's grants and settings in a RUNNING omop-db, from the script its
+# image ships (trust/omop-db/files/create_readonly_users.sql). The postgres entrypoint runs that
+# script at first initdb only, so a site that keeps its database across an upgrade would
+# otherwise keep the grants its first image gave it. upgrade-trust runs this; the Kubernetes
+# chart does the same from its omop-db postStart hook. Safe to repeat, changes no data and
+# never touches the role's password.
+#   make -C trust omop-db-roles KIT=<CODE> [HUB=<env>]
+omop-db-roles: wait-omop-db
+	@echo "🔐 Re-applying the read-only role's grants in omop-db ($(KIT))..."
+	@docker exec "$(call trust_container,omop-db)" /docker-entrypoint-initdb.d/50_create_readonly_users.sh
 
 wait-pacs:
 	$(require_kit)

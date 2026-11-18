@@ -64,7 +64,12 @@ tolerate the DICOM vocab the seed has already loaded):
   before the OMOP rows.
 - **Read-only roles are a security boundary**: `files/create_readonly_users.sql` creates
   `omop_readonly_base` + `data_analyst_reader` (SELECT-only, explicit REVOKEs) — the database half of
-  data-access-api's SQL-injection defence-in-depth (`data_access_api/services/cohort.py`). The analyst
+  data-access-api's SQL-injection defence-in-depth (`data_access_api/services/cohort.py`). It also
+  sets `default_transaction_read_only` for the reader and revokes from `PUBLIC` what a SELECT-only
+  grant leaves in place: `TEMPORARY` on the database and `EXECUTE` on `query_to_xml*`, `lo_*`,
+  `set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend` / `pg_terminate_backend`.
+  The file runs at first initdb on Compose, at every pod start on Kubernetes, and again from
+  `make -C trust upgrade-trust` / `omop-db-roles`, so every statement in it must stay re-runnable. The analyst
   password is NOT in the image — it is set at first init from `DATA_ACCESS_POSTGRES_PASSWORD` and lives
   in the pgdata volume; rotate via `ALTER ROLE` + kit update, or re-initialise the trust's data dir (and
   its `.seeded` marker) with the new kit value (see CONTRIBUTING.md).

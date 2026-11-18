@@ -92,3 +92,74 @@ def test_the_revoke_pass_drops_pg_read_all_data() -> None:
         "the defence-in-depth revoke loop no longer strips pg_read_all_data"
     )
     assert "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA omop FROM %I" in sql
+
+
+def test_the_role_is_read_only_by_default_outside_the_create_only_branch() -> None:
+    """An existing role must pick the setting up on a re-run, like its other limits."""
+    sql = _statements()
+    statement = "ALTER ROLE data_analyst_reader SET default_transaction_read_only = on;"
+
+    assert statement in sql
+    assert sql.index(statement) > sql.index("\\endif")
+
+
+def test_temporary_is_withdrawn_from_public() -> None:
+    """TEMPORARY comes to every role through PUBLIC, so that is where it has to be revoked."""
+    assert "REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC" in _statements()
+
+
+def test_execute_is_withdrawn_from_public_for_the_functions_a_reader_has_no_use_for() -> None:
+    """By name in pg_catalog, so every overload is covered, and on every run."""
+    sql = _statements()
+
+    assert "REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC" in sql
+    assert "n.nspname = 'pg_catalog'" in sql
+    for name in (
+        "set_config",
+        "pg_sleep",
+        "pg_sleep_for",
+        "pg_sleep_until",
+        "pg_notify",
+        "pg_cancel_backend",
+        "pg_terminate_backend",
+        "loread",
+        "lowrite",
+    ):
+        assert f"'{name}'" in sql, f"{name} is no longer revoked"
+    patterns = re.findall(r"p\.proname ~ '([^']+)'", sql)
+    covered = {
+        "query_to_xml": True,
+        "query_to_xmlschema": True,
+        "query_to_xml_and_xmlschema": True,
+        "cursor_to_xml": True,
+        "table_to_xml": True,
+        "schema_to_xml": True,
+        "database_to_xml_and_xmlschema": True,
+        "lo_from_bytea": True,
+        "lo_get": True,
+        "lo_put": True,
+        "lo_unlink": True,
+        "pg_advisory_lock": True,
+        "pg_advisory_xact_lock": True,
+        "pg_try_advisory_lock": True,
+        "pg_advisory_unlock_all": True,
+        # What a query needs, or reads without changing anything, stays executable.
+        "lower": False,
+        "to_char": False,
+        "generate_series": False,
+        "current_setting": False,
+        "xmlagg": False,
+    }
+    for name, expected in covered.items():
+        assert any(re.search(pattern, name) for pattern in patterns) is expected, name
+
+
+def test_the_new_revocations_do_not_sit_behind_a_role_existence_check() -> None:
+    """Both blocks must run against a database whose roles already exist: that is every upgrade."""
+    sql = _statements()
+
+    for marker in ("REVOKE TEMPORARY ON DATABASE", "REVOKE EXECUTE ON ROUTINE"):
+        block_start = sql.rindex("DO $$", 0, sql.index(marker))
+        block = sql[block_start : sql.index("$$;", sql.index(marker))]
+        assert "IF NOT EXISTS" not in block
+        assert "\\if" not in block

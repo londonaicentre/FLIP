@@ -311,7 +311,7 @@ def _driver_error(pg_cls, message):
     ],
     ids=["undefined-table", "undefined-column", "invalid-text", "division-by-zero"],
 )
-@patch("pandas.read_sql")
+@patch("pandas.read_sql_query")
 def test_receive_cohort_query_database_error_text_stays_in_the_database(
     mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail
 ):

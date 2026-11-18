@@ -75,6 +75,19 @@ against a cluster that already holds the roles, and converge an existing
 service's CI (`test_trust_omop_db.yml`) asserts every published image carries
 the file.
 
+Beyond the grants, the file narrows what the role inherits from `PUBLIC`,
+which a SELECT-only grant leaves untouched: it sets
+`default_transaction_read_only = on` for `data_analyst_reader`, revokes
+`TEMPORARY` on the database from `PUBLIC`, and revokes `EXECUTE` from `PUBLIC`
+on built-in functions that do more than compute a value (`query_to_xml` and its
+relatives, the large-object functions, `set_config`, `pg_sleep*`, the
+advisory-lock functions, `pg_notify`, `pg_cancel_backend`,
+`pg_terminate_backend`). A superuser is subject to neither, so the loaders and
+`pg_dump` are unaffected. On a Compose trust the entrypoint runs the file at
+first initdb only; `make -C trust upgrade-trust` re-runs it in the running
+container after the recreate, and `make -C trust omop-db-roles KIT=<CODE>` does
+so on its own.
+
 ### Rotating the data analyst password
 
 The `data_analyst_reader` password is **not baked into the image**: the init

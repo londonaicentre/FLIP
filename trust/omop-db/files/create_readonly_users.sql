@@ -93,6 +93,11 @@ CREATE ROLE data_analyst_reader WITH
 GRANT omop_readonly_base TO data_analyst_reader;
 ALTER ROLE data_analyst_reader CONNECTION LIMIT 5;
 ALTER ROLE data_analyst_reader SET statement_timeout = '300s';
+-- Every transaction the role opens is READ ONLY unless the session says otherwise.
+-- data-access-api asks for the same in its connection options; this covers any other
+-- client that logs in as the role. It is a default, not a lock: a session can still
+-- SET it off, which is why the role has no write grant in the first place.
+ALTER ROLE data_analyst_reader SET default_transaction_read_only = on;
 
 -- =============================================================================
 -- Revoke dangerous permissions explicitly (defense in depth)
@@ -136,6 +141,67 @@ BEGIN
 
         RAISE NOTICE 'Ensured read-only restrictions for user: %', readonly_user;
     END LOOP;
+END
+$$;
+
+-- =============================================================================
+-- Withdraw what PUBLIC holds by default and a cohort reader has no use for
+-- =============================================================================
+-- Every role is a member of PUBLIC, and PostgreSQL grants PUBLIC two things by
+-- default that a SELECT-only grant does not take away: TEMPORARY on every
+-- database, and EXECUTE on almost every built-in function. Both are withdrawn
+-- from PUBLIC in this database. A superuser (the owner the loaders and pg_dump
+-- connect as) is not subject to either, so only non-superuser roles lose them.
+-- Applied on every run, like the block above; REVOKE of a privilege that is
+-- not held is silent.
+
+-- 1. Temporary tables. One can be created inside a READ ONLY transaction, lasts
+--    for the session, and takes any name and any column names.
+DO $$
+BEGIN
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+    RAISE NOTICE 'Revoked TEMPORARY on database % from PUBLIC', current_database();
+END
+$$;
+
+-- 2. Built-in functions that do more than compute a value from their arguments:
+--      query_to_xml / cursor_to_xml / table_to_xml / schema_to_xml / database_to_xml
+--                          run a SQL string, or read a relation named at run time
+--      lo_*, loread, lowrite  large objects (the server-file ones are superuser-only already)
+--      set_config          changes a session setting from inside a SELECT
+--      pg_sleep*           holds a connection of the role's five for as long as asked
+--      pg_advisory_* / pg_try_advisory_*  session locks that outlive the statement
+--      pg_notify           writes to a channel other sessions listen on
+--      pg_cancel_backend / pg_terminate_backend  act on the role's other sessions
+--    Matched by name in pg_catalog, so every overload is covered. Left alone: the
+--    functions a query needs to compute anything (operators resolve to functions,
+--    and EXECUTE is checked for those too), and read-only introspection such as
+--    current_setting, version and the pg_stat views, which the role can read as
+--    any role can.
+DO $$
+DECLARE
+    fn regprocedure;
+    revoked integer := 0;
+BEGIN
+    FOR fn IN
+        SELECT p.oid::regprocedure
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'pg_catalog'
+          AND (
+              p.proname IN (
+                  'set_config', 'pg_sleep', 'pg_sleep_for', 'pg_sleep_until', 'pg_notify',
+                  'pg_cancel_backend', 'pg_terminate_backend', 'loread', 'lowrite'
+              )
+              OR p.proname ~ '^(query|cursor|table|schema|database)_to_xml'
+              OR p.proname ~ '^lo_'
+              OR p.proname ~ '^pg_(try_)?advisory_'
+          )
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', fn);
+        revoked := revoked + 1;
+    END LOOP;
+    RAISE NOTICE 'Revoked EXECUTE from PUBLIC on % built-in functions', revoked;
 END
 $$;
 
