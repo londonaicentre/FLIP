@@ -117,6 +117,22 @@ class OmopBackend(ABC):
         """
         return None
 
+    def reject_statement(self, sql: str) -> str | None:
+        """A reason the engine must not be sent this text, judged with the engine's own grammar.
+
+        The cohort validator works on sqlglot's reading of a query, and the engine reads the
+        emitted text with its own lexer. Where the engine's grammar is available it is asked
+        directly, on the validated text and again just before execution.
+
+        Args:
+            sql (str): The text about to be sent to the engine.
+
+        Returns:
+            str | None: The refusal reason, or None when the text is acceptable or the backend
+            has no grammar of its own to ask.
+        """
+        return None
+
     @abstractmethod
     def classify_error(self, orig: BaseException | None, message: str) -> MissingIdentifier | None:
         """Recognise a missing-table / missing-column error from this backend's driver.
@@ -208,6 +224,53 @@ class PostgresOmopBackend(OmopBackend):
 
     def pinned_catalog(self) -> str | None:
         """None — there is no catalog namespace to pin on PostgreSQL."""
+        return None
+
+    def reject_statement(self, sql: str) -> str | None:
+        """Require that PostgreSQL's own parser reads the text as one SELECT over ``omop``.
+
+        pglast wraps libpg_query, the parser the server itself is built from, so this is the
+        server's reading of the text rather than sqlglot's: how many statements it holds, and
+        which relations it names. psycopg2 sends a query with the simple protocol, where the
+        server runs every statement in the string, so "exactly one" is checked here and not
+        left to the driver. Every relation must be ``omop``-qualified, or unqualified and the
+        name of a CTE in the statement: the validator qualifies every other reference, so an
+        unqualified name that is not a CTE is text the validator did not put there.
+        """
+        from pglast import ast, parse_sql
+        from pglast.parser import ParseError
+        from pglast.visitors import Visitor
+
+        try:
+            statements = parse_sql(sql)
+        except ParseError:
+            return "Could not validate query."
+        if len(statements) != 1:
+            return "Exactly one SQL statement is allowed per request."
+        statement = statements[0].stmt
+        if not isinstance(statement, ast.SelectStmt):
+            return "Only SELECT statements are allowed."
+
+        class Relations(Visitor):
+            def __init__(self) -> None:
+                super().__init__()
+                self.ctes: set[str] = set()
+                self.relations: list[ast.RangeVar] = []
+
+            def visit_CommonTableExpr(self, ancestors: object, node: ast.CommonTableExpr) -> None:
+                if node.ctename:
+                    self.ctes.add(node.ctename)
+
+            def visit_RangeVar(self, ancestors: object, node: ast.RangeVar) -> None:
+                self.relations.append(node)
+
+        found = Relations()
+        found(statement)
+        for relation in found.relations:
+            in_omop = relation.schemaname == "omop" and relation.catalogname is None
+            is_cte = relation.schemaname is None and relation.relname in found.ctes
+            if not (in_omop or is_cte):
+                return "A table reference is outside the 'omop' schema."
         return None
 
     def classify_error(self, orig: BaseException | None, message: str) -> MissingIdentifier | None:

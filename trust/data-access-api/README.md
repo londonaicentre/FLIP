@@ -130,11 +130,15 @@ What is backend-specific:
   node class (`refused_functions`). This one is an explicit list, not an allowlist: sqlglot has several
   hundred typed functions and no common base for these. `tests/db/test_backend.py` fails when a sqlglot
   upgrade types another `AI_*` function that the list lacks. The untyped ones (`AI_COMPLETE`,
-  `SNOWFLAKE.CORTEX.*`) are refused as unrecognised.
+  `SNOWFLAKE.CORTEX.*`) are refused as unrecognised. Since the validator's node list (rule 8 under
+  [Cohort query validation](#cohort-query-validation)) every typed function it does not name is refused
+  on both backends anyway; this list is kept so these keep their own refusal and their own test.
 - **Table clauses.** On both backends a table reference may carry only an allowlisted set of clauses
   (alias, joins, `TABLESAMPLE`, `ONLY`, `PIVOT`, `WITH ORDINALITY`). Snowflake time travel
   (`AT(...)` / `BEFORE(...)`) and `CHANGES(...)` are therefore refused: they read rows as they were before
-  a patient was withdrawn.
+  a patient was withdrawn. A `PIVOT` must list literal values; `IN (ANY ...)` and a sub-query are refused
+  on both backends. `PIVOT` is not PostgreSQL and `ONLY` is not Snowflake, so each is refused on the
+  backend whose generator cannot print it back (see "The emitted text is read back").
 - **Three-part names.** `otherdb.omop.person` is rejected on PostgreSQL, which has no cross-database
   references. On Snowflake `DB.SCHEMA.TABLE` is the ordinary form, so the rule is *pin the catalog too*:
   only `SNOWFLAKE_DATABASE` is admissible, and unqualified tables are pinned to it as well as to `omop`.
@@ -352,17 +356,73 @@ It performs a single parse-validate-emit pass and enforces:
    predicate — since the schema pin only reaches `exp.Table` nodes and those positions reach
    `pg_catalog` just the same. Without this the function shape skipped every rule here — including
    `query_to_xml(...)`, which executes a SQL string sqlglot never parses.
-6. Literal-integer `LIMIT`/`OFFSET` (defeats blind extraction that makes the row count a function
-   of a character value and reads it back through the cohort-size response).
+6. Literal-integer `LIMIT`/`OFFSET`/`FETCH FIRST` (defeats blind extraction that makes the row
+   count a function of a character value and reads it back through the cohort-size response).
+   Nothing but literal integers may sit inside one of these clauses.
 7. Every type the query names is an ordinary scalar on an allowlist (`_ALLOWED_DATA_TYPES`: boolean,
    integer, numeric, float, character, date, time, timestamp, interval and UUID types). That covers
    a `CAST` / `::` target, a typed literal and a column definition on a FROM-clause alias. A cast to
    an object-identifier type (`regclass`, `regtype`, `regproc`, `oid`, ...) makes PostgreSQL look the
    value up in its catalog, so those are refused, as are array, JSON, XML and user-defined types.
+8. **Only named nodes.** Every node of the parsed tree must be one the validator names
+   (`_ALLOWED_FUNCTION_NODES` and `_ALLOWED_SYNTAX_NODES`, by sqlglot class). This replaces "refuse a
+   function sqlglot does not recognise": sqlglot types several hundred functions, and some of its
+   typed nodes print a string argument as a function name, a keyword or a unit. So the list is of
+   what is allowed, and a function, operator or clause sqlglot learns to parse later is refused
+   until it is added. A function sqlglot does not model (`exp.Anonymous`) is still checked by name
+   against the backend's list, in every position including `FROM`. What the list leaves out:
+   - the nodes that print a string as a name or keyword (`ANONYMOUS_AGG_FUNC`, `COMBINED_AGG_FUNC`,
+     the parameterised aggregates, `SHA2`, the date add / diff / trunc family);
+   - session and catalog readers (`CURRENT_USER`, `VERSION()`, `CURRENT_SCHEMA` ...);
+   - escape (`E'...'`), national, hex, bit and dollar-quoted strings, which are not re-emitted as
+     they were read: only a plain `'...'` literal is accepted;
+   - bind placeholders (`:x`, `$1`, `?`), locking clauses (`FOR UPDATE`), JSON and array operators,
+     `OPERATOR(...)`, field selection (`(p).x`).
+9. **Checked positions only.** The schema pin and the table-function list are applied scope by
+   scope, and sqlglot's scopes do not cover the whole tree: the sub-query in a set operation's
+   `FETCH FIRST` / `ORDER BY`, and the first relation of a parenthesised, aliased join
+   (`FROM (a CROSS JOIN b) AS j`), belong to none. A table reference the walk did not reach is
+   refused. Write such a join without the alias, or as a sub-query. A column written with its
+   schema or database in front (`omop.person.person_id`) carries the same pin as a table.
+10. **Fixed words and plain quantities.** A keyword argument sqlglot prints as bare text (the field
+    of `EXTRACT` / `DATE_PART`, an interval unit, a sampling method) must be one of a fixed set of
+    words (`_ALLOWED_KEYWORD_ARGUMENTS`). An `INTERVAL` quantity must be plain (`'5 years'`,
+    `'01:30:00'`), because sqlglot prints it between quotes without escaping it. `TABLESAMPLE`
+    takes literal numbers. A `PIVOT`'s `IN` list is a list of literal values: `IN (ANY ...)` and a
+    sub-query would name the result's columns after row values.
 
-It then returns the query **re-emitted from the AST it just checked**. Callers pass that string to
-the engine, never the caller's original — so what reaches Postgres is generated from a validated
-tree. Underneath all of this the service connects as `data_analyst_reader`, a role with `SELECT`
+It then returns the query **re-emitted from the AST it just checked**, without comments. Callers
+pass that string to the engine, never the caller's original — so what reaches Postgres is
+generated from a validated tree.
+
+#### The emitted text is read back
+
+Every rule above judges a tree, and the engine is sent text. The two agree only if the generator
+printed each node as what it is, so the last step (`_check_emitted`) parses the emitted text again
+and refuses the query unless:
+
+- it is exactly one statement;
+- on PostgreSQL, where the text is emitted in the dialect it was parsed in, its tree **equals the
+  validated tree**. A string that left its quotes, or a clause the generator dropped, changes the
+  tree;
+- on Snowflake, where the emit is a translation and the trees legitimately differ, its **tokens**
+  are the tokens of the same tree emitted with every string and quoted identifier replaced by a
+  placeholder. A string that left its quotes adds tokens;
+- on PostgreSQL, **PostgreSQL's own parser** reads it as one `SELECT` whose relations are all
+  `omop`-qualified, or unqualified names of a CTE in the statement
+  (`PostgresOmopBackend.reject_statement`).
+
+That last check uses [pglast](https://github.com/lelit/pglast), which wraps libpg_query: the parser
+the server is built from, compiled as a library. It is there because sqlglot's reading of a text
+and the server's can differ (an `E'a\\'` re-emitted as `e'a\'` was one statement to sqlglot and
+swallowed the next literal's quote for PostgreSQL), and because psycopg2 sends a query with the
+simple protocol, in which the server runs every statement in the string. pglast 8 carries the
+PostgreSQL 18 grammar and omop-db runs PostgreSQL 17; statements are split the same way in both.
+It ships wheels for the image (`manylinux`, x86-64 and arm64) and for macOS, so it adds no build
+step. There is no equivalent for Snowflake: its grammar is not available as a library, and the connector runs one
+statement per call unless told otherwise.
+
+Underneath all of this the service connects as `data_analyst_reader`, a role with `SELECT`
 only and `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`/`CREATE` never granted, so DDL and DML are refused by
 Postgres itself. That is why `validate_query` does not keyword-filter for `DROP` and friends.
 

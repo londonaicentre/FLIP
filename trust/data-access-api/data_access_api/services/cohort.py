@@ -11,6 +11,7 @@
 #
 
 import datetime
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -25,6 +26,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.tokens import TokenType
 
 from data_access_api.config import get_settings
 from data_access_api.db.backend import OmopBackend, get_backend
@@ -53,10 +55,12 @@ SOURCE_DIALECT = "postgres"
 # about ``SYSTEM$...``, ``RESULT_SCAN(LAST_QUERY_ID())``, external functions and stages. What
 # both share — and what makes this tractable — is the reject-unknown-by-default stance:
 # sqlglot models the ordinary cohort functions (COUNT, SUM, DATE_PART, COALESCE, SUBSTRING,
-# ...) as typed nodes and wraps everything it does not recognise in ``exp.Anonymous``, and
-# every dangerous name lands there. So an unrecognised function is rejected wherever it
-# appears — a FROM item, a LATERAL item, the select list, a WHERE predicate, a subquery —
-# unless the backend's allowlist names it. The schema pin and the FROM-clause allowlist both
+# ...) as typed nodes and wraps everything it does not recognise in ``exp.Anonymous``. So an
+# unrecognised function is rejected wherever it appears — a FROM item, a LATERAL item, the
+# select list, a WHERE predicate, a subquery — unless the backend's allowlist names it. Not
+# every dangerous name lands in ``exp.Anonymous``, though: sqlglot types several hundred
+# functions, so the typed ones are held to their own allowlist (``_ALLOWED_FUNCTION_NODES``
+# below). The schema pin and the FROM-clause allowlist both
 # key on ``exp.Table`` nodes, which is why the tree-wide Anonymous walk exists at all:
 # ``FROM LATERAL query_to_xml(...)`` is an ``exp.Lateral``, and ``SELECT pg_read_file(...)``
 # is neither. Keep each list an allowlist, never a denylist of dangerous names:
@@ -178,6 +182,78 @@ _ALLOWED_DATA_TYPES = frozenset(
     }
 )
 
+# Every node a cohort query may contain, by sqlglot class name. The validator emits nothing it
+# does not name here, so a function, operator or clause sqlglot parses today or learns to parse
+# later is refused until someone adds it. Matched on the exact class: naming ``Cast`` does not
+# admit ``TryCast``. Two sets only for reading; a node must be in one of them.
+#
+# Functions (every ``exp.Func`` subclass, which in sqlglot includes AND / OR / CASE / CAST).
+# ``Anonymous`` is a call sqlglot does not model; its name is checked against the backend's
+# list. Left out on purpose: the nodes that print a string argument as a name or keyword
+# (``AnonymousAggFunc``, ``CombinedAggFunc``, ``ParameterizedAgg``, ``CombinedParameterizedAgg``,
+# ``SHA2``, the date add / diff / trunc family, ``NextValueFor``), session and catalog readers
+# (``CurrentUser``, ``CurrentSchema``, ``CurrentVersion`` ...), and anything that pads or
+# repeats to a caller-chosen size.
+_ALLOWED_FUNCTION_NODES = frozenset(
+    {
+        # logic, conditionals and conversion
+        *("And", "Or", "Exists", "Case", "If", "Coalesce", "Nullif", "Greatest", "Least", "Cast"),
+        # aggregates
+        *("Count", "Sum", "Avg", "Min", "Max", "Stddev", "StddevPop", "StddevSamp", "Variance", "VariancePop"),
+        *("ArrayAgg", "GroupConcat", "LogicalAnd", "LogicalOr", "PercentileCont", "PercentileDisc"),
+        # window functions
+        *("RowNumber", "Rank", "DenseRank", "PercentRank", "CumeDist", "Ntile", "Lag", "Lead"),
+        *("FirstValue", "LastValue", "NthValue"),
+        # strings
+        *("Upper", "Lower", "Trim", "Length", "Substring", "Left", "Right", "Replace", "Concat", "ConcatWs"),
+        *("StrPosition", "SplitPart", "Initcap", "RegexpLike", "RegexpILike"),
+        # numbers
+        *("Abs", "Round", "Ceil", "Floor", "Trunc", "Pow", "Sqrt", "Exp", "Ln", "Log", "Sign"),
+        # dates and times
+        *("Extract", "CurrentDate", "CurrentTimestamp", "TimestampTrunc", "TimeToStr", "StrToDate", "StrToTime"),
+        # arrays and row generators
+        *("Array", "Unnest", "ExplodingGenerateSeries", "GenerateSeries", "Anonymous"),
+    }
+)
+# Everything else: statements, clauses, references, literals and operators.
+_ALLOWED_SYNTAX_NODES = frozenset(
+    {
+        # statements and clauses
+        *("Select", "Union", "Intersect", "Except", "Subquery", "With", "CTE", "From", "Join", "Lateral"),
+        *("Where", "Group", "Having", "Order", "Ordered", "Distinct", "Limit", "Offset", "Fetch", "LimitOptions"),
+        *("Rollup", "Cube", "GroupingSets", "Window", "WindowSpec", "WithinGroup", "Filter", "Values"),
+        *("TableSample", "Pivot", "PivotAlias"),
+        # references and aliases
+        *("Table", "TableAlias", "Column", "Identifier", "Star", "Alias"),
+        # values: a plain string or number, a keyword argument (see _ALLOWED_KEYWORD_ARGUMENTS), a type
+        *("Literal", "Null", "Boolean", "Var", "Interval", "DataType", "DataTypeParam", "Tuple", "Paren"),
+        # operators
+        *("EQ", "NEQ", "GT", "GTE", "LT", "LTE", "NullSafeEQ", "NullSafeNEQ", "Is", "Not", "In", "Between"),
+        *("Like", "ILike", "SimilarTo", "Escape", "Any", "All"),
+        *("Add", "Sub", "Mul", "Div", "Mod", "Neg", "DPipe", "AtTimeZone"),
+    }
+)
+_ALLOWED_NODES = _ALLOWED_FUNCTION_NODES | _ALLOWED_SYNTAX_NODES
+
+# sqlglot prints an ``exp.Var`` as bare text, and turns some string arguments into one
+# (``DATE_PART('year', d)`` is emitted ``EXTRACT(year FROM d)``). So a Var may only be one of
+# these words: the date and time fields and the two built-in sampling methods.
+_ALLOWED_KEYWORD_ARGUMENTS = frozenset(
+    {
+        *("MICROSECOND", "MICROSECONDS", "MILLISECOND", "MILLISECONDS", "SECOND", "SECONDS", "MINUTE", "MINUTES"),
+        *("HOUR", "HOURS", "DAY", "DAYS", "WEEK", "WEEKS", "MONTH", "MONTHS", "QUARTER", "YEAR", "YEARS"),
+        *("DECADE", "CENTURY", "MILLENNIUM", "EPOCH", "DOW", "DOY", "ISODOW", "ISOYEAR"),
+        *("BERNOULLI", "SYSTEM"),
+    }
+)
+
+# The quantity of an INTERVAL literal: ``'5'``, ``'90 days'``, ``'1 year 2 months'``, ``'01:30:00'``.
+_PLAIN_INTERVAL = re.compile(r"[0-9A-Za-z :.+-]*")
+
+# What may sit inside a PIVOT's IN list: the pivoted column and literal values, optionally
+# aliased. ``IN (ANY ...)`` and a sub-query make the result's column names out of row values.
+_ALLOWED_PIVOT_FIELD_NODES = (exp.In, exp.Column, exp.Identifier, exp.Literal, exp.PivotAlias)
+
 
 def _invalid_query(detail: str) -> HTTPException:
     logger.warning(f"Query validation failed: {detail}")
@@ -279,7 +355,7 @@ def validate_query(query: str) -> str:
        reach ``pg_catalog`` too and are not ``exp.Table`` nodes for the pin to
        act on. ``query_to_xml`` and friends are the reason: they execute an
        unparsed SQL string and so bypass every other rule here.
-    6. Every ``LIMIT`` and ``OFFSET`` is a literal integer (defeats the blind
+    6. Every ``LIMIT``, ``OFFSET`` and ``FETCH FIRST`` is a literal integer (defeats the blind
        data-extraction technique that abuses
        ``LIMIT CASE WHEN <predicate> THEN n ELSE m END`` to make the row count
        a function of a single character value, then reads it back via the
@@ -289,6 +365,21 @@ def validate_query(query: str) -> str:
        Object-identifier types (``regclass``, ``oid`` ...) resolve the value as a catalog
        name on conversion, so they are refused, along with array, JSON, XML and
        user-defined types.
+    8. Every node of the tree is one the validator names (``_ALLOWED_NODES``), functions
+       included. sqlglot has typed nodes that print a string argument as a function name or
+       a keyword, so "refuse what sqlglot does not recognise" is not enough; this also
+       refuses escape, national, hex, bit and dollar-quoted strings, bind placeholders and
+       locking clauses.
+    9. Every table reference sits where the scope walk of rule 5 reached it. The sub-query
+       in a set operation's ``FETCH FIRST`` / ``ORDER BY`` and the first relation of a
+       parenthesised, aliased join belong to no scope, so a reference there is refused.
+    10. A keyword argument printed as bare text (a date field, an interval unit, a sampling
+        method) is one of a fixed set of words, an ``INTERVAL`` quantity is plain, a
+        ``TABLESAMPLE`` takes literal numbers and a ``PIVOT`` lists literal values.
+
+    The emitted text is then read back (``_check_emitted``): it must be exactly one
+    statement that parses to the tree these rules were applied to, and on PostgreSQL
+    PostgreSQL's own parser must agree that it is one ``SELECT`` over ``omop``.
 
     This function is the **authority** on cohort-query safety. The central hub
     runs its own pre-check before fanning a query out
@@ -402,8 +493,10 @@ def _validate_query_ast(query: str) -> str:
     # A CTE reference and an unqualified physical table have the same exp.Table shape. Walk each
     # lexical scope so only a CTE visible from that exact SELECT is exempted; a flat set of every
     # CTE name would let an inner CTE exempt a physical table in an enclosing query.
+    checked_tables: set[int] = set()
     for scope in traverse_scope(stmt):
         for table in scope.tables:
+            checked_tables.add(id(table))
             # A reference the backend refuses whatever it is qualified with — a Snowflake stage
             # (``FROM @stage``) reads staged FILES, not a table.
             refusal = backend.reject_table_reference(table)
@@ -497,16 +590,36 @@ def _validate_query_ast(query: str) -> str:
             if pinned_catalog is not None:
                 table.set("catalog", exp.to_identifier(pinned_catalog))
 
+    # The scopes do not cover the whole tree: the sub-query in a set operation's ``FETCH FIRST``
+    # or ``ORDER BY`` belongs to none, nor does the first relation of a parenthesised, aliased
+    # join. A table reference the walk above never reached was neither pinned nor checked, so it
+    # is refused rather than emitted as written.
+    for table in stmt.find_all(exp.Table):
+        if id(table) not in checked_tables:
+            raise _invalid_query("A table reference appears in a position that cannot be checked.")
+
+    # A column may be written with its schema, and its database, in front. Those parts are held
+    # to the same pin as a table's: on Snowflake ``otherdb.sch.seq.nextval`` is a call on a
+    # sequence in another database, written as a column.
+    for column in stmt.find_all(exp.Column):
+        catalog_node, schema_node = column.args.get("catalog"), column.args.get("db")
+        if catalog_node is not None and not (
+            isinstance(catalog_node, exp.Identifier) and backend.allows_catalog(catalog_node)
+        ):
+            raise _invalid_query("Cross-database column references are not allowed.")
+        if schema_node is not None and not (
+            isinstance(schema_node, exp.Identifier) and backend.names_schema(schema_node, ALLOWED_SCHEMA)
+        ):
+            raise _invalid_query(f"Only the '{ALLOWED_SCHEMA}' schema is allowed in a column reference.")
+
     # The scope walk above only reaches functions that sqlglot parsed into an exp.Table (a bare
     # ``FROM func(...)`` item). A dangerous function reached any other way — ``FROM LATERAL
     # func(...)`` parses as exp.Lateral, and select-list / WHERE / subquery calls parse as neither
     # — never touched a Table node, so it resolved through the implicit pg_catalog unchecked. Walk
-    # every exp.Anonymous (sqlglot's node for an unrecognised function) tree-wide and allowlist it.
-    # Skip the ones an exp.Table owns: those are FROM-clause table-valued functions already handled
-    # above, and re-rejecting them here would only replace their specific message with this one.
+    # every exp.Anonymous (sqlglot's node for an unrecognised function) tree-wide and allowlist it,
+    # the ones an exp.Table owns included: a FROM-position function passed the table-function
+    # list above, which this list contains.
     for function in stmt.find_all(exp.Anonymous):
-        if isinstance(function.parent, exp.Table):
-            continue
         function_name = function.name.lower()
         if function_name not in backend.allowed_functions:
             raise _invalid_query(
@@ -530,11 +643,50 @@ def _validate_query_ast(query: str) -> str:
         if data_type.this not in _ALLOWED_DATA_TYPES:
             raise _invalid_query(f"'{data_type.sql(dialect=SOURCE_DIALECT).lower()}' is not an allowed type.")
 
-    for clause_type, label in ((exp.Limit, "LIMIT"), (exp.Offset, "OFFSET")):
-        for node in stmt.find_all(clause_type):
-            value = node.expression
-            if not isinstance(value, exp.Literal) or not value.is_int:
+    # Nothing inside a row-limiting clause but literal integers, so it cannot hold a sub-query
+    # or a function of the data. FETCH FIRST is the same clause as LIMIT under another spelling.
+    for clause_type, label in ((exp.Limit, "LIMIT"), (exp.Offset, "OFFSET"), (exp.Fetch, "FETCH")):
+        for clause in stmt.find_all(clause_type):
+            count = clause.args.get("count" if clause_type is exp.Fetch else "expression")
+            if not isinstance(count, exp.Literal) or not count.is_int:
                 raise _invalid_query(f"{label} must be a literal integer.")
+            for node in clause.walk():
+                if node is not clause and not isinstance(node, (exp.Literal, exp.LimitOptions)):
+                    raise _invalid_query(f"{label} must be a literal integer.")
+
+    # A sampling clause takes its method (checked with the other keyword arguments below) and
+    # literal numbers.
+    for sample in stmt.find_all(exp.TableSample):
+        for node in sample.walk():
+            if node is not sample and not isinstance(node, (exp.Var, exp.Literal)):
+                raise _invalid_query("TABLESAMPLE takes a method and literal numbers only.")
+
+    # A PIVOT's IN list is a list of literal values. ``IN (ANY ...)`` and a sub-query name the
+    # result's columns after whatever values the rows hold.
+    for pivot in stmt.find_all(exp.Pivot):
+        for field in pivot.args.get("fields") or []:
+            if any(not isinstance(node, _ALLOWED_PIVOT_FIELD_NODES) for node in field.walk()):
+                raise _invalid_query("PIVOT ... IN must be a list of literal values.")
+
+    # sqlglot prints an INTERVAL's quantity between quotes without escaping it, so the quantity
+    # is held to what an interval is written with: digits, unit words, signs and time separators.
+    for interval in stmt.find_all(exp.Interval):
+        quantity = interval.this
+        if isinstance(quantity, exp.Literal) and not _PLAIN_INTERVAL.fullmatch(quantity.name):
+            raise _invalid_query("INTERVAL takes a plain quantity such as '5 years'.")
+
+    for keyword in stmt.find_all(exp.Var):
+        if keyword.name.upper() not in _ALLOWED_KEYWORD_ARGUMENTS:
+            raise _invalid_query(f"'{keyword.name}' is not an allowed keyword argument.")
+
+    # Last of the tree rules, so the more specific refusals above keep their own wording: every
+    # node is one the validator names. This is what refuses a function sqlglot types, an escape,
+    # national, hex, bit or dollar-quoted string, a bind placeholder and a locking clause.
+    for node in stmt.walk():
+        if type(node).__name__ not in _ALLOWED_NODES:
+            if isinstance(node, exp.Func):
+                raise _invalid_query(f"'{node.sql_name().lower()}' is not an allowed function.")
+            raise _invalid_query(f"{type(node).__name__} syntax is not allowed in a cohort query.")
 
     # Re-emit from the AST we just validated rather than handing the caller's
     # original string to the engine. The string that reaches the database is
@@ -548,8 +700,71 @@ def _validate_query_ast(query: str) -> str:
     # hub authors one Postgres string, every trust parses and checks it identically, and each
     # emits it for its own engine. Because the string that reaches the database was always
     # generated from the checked tree rather than forwarded, transpiling here adds no new
-    # trust in the caller's text.
-    return stmt.sql(dialect=backend.sqlglot_dialect)
+    # trust in the caller's text. Comments are not emitted: nothing downstream reads them.
+    emitted = stmt.sql(dialect=backend.sqlglot_dialect, comments=False)
+    _check_emitted(stmt, emitted, backend)
+    return emitted
+
+
+def _token_shape(sql: str, dialect: str) -> list[tuple[TokenType, str]]:
+    """The tokens of ``sql``, with the content of strings and quoted identifiers left out."""
+    quoted = (TokenType.STRING, TokenType.IDENTIFIER)
+    return [(t.token_type, "" if t.token_type in quoted else t.text) for t in sqlglot.tokenize(sql, read=dialect)]
+
+
+def _check_emitted(stmt: exp.Expression, emitted: str, backend: OmopBackend) -> None:
+    """Refuse emitted text that does not read back as the statement that was validated.
+
+    Every rule above judged a tree; the engine is sent text. The two agree only if the generator
+    printed each node as what it is, so the text is parsed again and must be exactly one
+    statement. Then:
+
+    - where the emit dialect is the one the query was parsed in (PostgreSQL), its tree must
+      equal the validated tree;
+    - where the emit is a translation (Snowflake), the trees legitimately differ, so the check
+      is on tokens instead: the text must have the same tokens as the same tree emitted with
+      every string and quoted identifier replaced by a placeholder. A string whose content
+      escaped its quotes would add tokens.
+
+    The backend then gets the last word on the text, with whatever grammar of its own it has.
+
+    Args:
+        stmt (exp.Expression): The validated tree.
+        emitted (str): The text generated from it, in the backend's dialect.
+        backend (OmopBackend): The configured OMOP backend.
+
+    Raises:
+        HTTPException: 400 when the text does not read back as ``stmt``.
+    """
+    try:
+        reparsed = sqlglot.parse(emitted, read=backend.sqlglot_dialect)
+    except SqlglotError as e:
+        raise _invalid_query("Could not validate query.") from e
+    if len(reparsed) != 1 or reparsed[0] is None:
+        raise _invalid_query("Could not validate query.")
+    if backend.sqlglot_dialect == SOURCE_DIALECT:
+        if reparsed[0] != stmt:
+            raise _invalid_query("Could not validate query.")
+    else:
+        blank = stmt.copy()
+        for literal in blank.find_all(exp.Literal):
+            if literal.is_string:
+                literal.set("this", "x")
+        for identifier in blank.find_all(exp.Identifier):
+            if identifier.quoted:
+                identifier.set("this", "x")
+        try:
+            placeholder = blank.sql(dialect=backend.sqlglot_dialect, comments=False)
+            same_shape = _token_shape(emitted, backend.sqlglot_dialect) == _token_shape(
+                placeholder, backend.sqlglot_dialect
+            )
+        except SqlglotError as e:
+            raise _invalid_query("Could not validate query.") from e
+        if not same_shape:
+            raise _invalid_query("Could not validate query.")
+    refusal = backend.reject_statement(emitted)
+    if refusal is not None:
+        raise _invalid_query(refusal)
 
 
 def get_records(

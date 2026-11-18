@@ -23,10 +23,16 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlglot import exp
 
+from data_access_api.db import backend as backend_module
+from data_access_api.db.backend import SnowflakeOmopBackend, get_backend
 from data_access_api.routers.schema import CohortQueryInput
 from data_access_api.services.cohort import (
+    _ALLOWED_FUNCTION_NODES,
+    _ALLOWED_NODES,
+    _ALLOWED_SYNTAX_NODES,
     ALLOWED_SCHEMA,
     MAX_QUERY_LENGTH,
+    _check_emitted,
     count_distinct_subjects,
     get_age_distribution,
     get_modality_distribution,
@@ -39,6 +45,7 @@ from data_access_api.services.cohort import (
     verify_cardinality,
 )
 from data_access_api.services.query_cache import clear_cache
+from tests.db.test_backend import snowflake_settings
 
 
 @pytest.fixture(autouse=True)
@@ -1089,6 +1096,176 @@ def test_validate_query_rejects_non_literal_limit_or_offset(query: str):
     """
     with pytest.raises(HTTPException, match="must be a literal integer"):
         validate_query(query)
+
+
+# The node allowlist: the validator's whole vocabulary.
+
+
+def test_every_allowed_node_is_a_sqlglot_class_in_the_right_set():
+    """A name sqlglot does not have admits nothing; this fails when an upgrade renames one."""
+    for name in _ALLOWED_FUNCTION_NODES:
+        assert issubclass(getattr(exp, name), exp.Func), name
+    for name in _ALLOWED_SYNTAX_NODES:
+        assert issubclass(getattr(exp, name), exp.Expression), name
+        assert not issubclass(getattr(exp, name), exp.Func), name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "AnonymousAggFunc",
+        "CombinedAggFunc",
+        "ParameterizedAgg",
+        "CombinedParameterizedAgg",
+        "SHA2",
+        "NextValueFor",
+        "TryCast",
+        "CurrentUser",
+        "ByteString",
+        "National",
+        "HexString",
+        "BitString",
+        "RawString",
+        "Placeholder",
+        "Parameter",
+        "Lock",
+        "PivotAny",
+        "Command",
+        "Dot",
+    ],
+)
+def test_the_nodes_that_print_or_read_more_than_they_show_are_not_allowed(name: str):
+    assert hasattr(exp, name)
+    assert name not in _ALLOWED_NODES
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT p.person_id, p.year_of_birth AS yob FROM omop.person p "
+        "WHERE p.year_of_birth BETWEEN 1950 AND 2000 AND p.gender_concept_id IN (8507, 8532)",
+        "SELECT DISTINCT person_id FROM omop.condition_occurrence WHERE condition_concept_id <> 0 "
+        "AND condition_start_date >= '2020-01-01' "
+        "AND NOT (condition_end_date IS NULL OR condition_end_date < CURRENT_DATE)",
+        "SELECT person_id, COUNT(*) AS n, COUNT(DISTINCT visit_occurrence_id), SUM(quantity), AVG(value_as_number), "
+        "MIN(x), MAX(x), STDDEV(x), VARIANCE(x) FROM omop.measurement GROUP BY person_id HAVING COUNT(*) > 1 "
+        "ORDER BY n DESC NULLS LAST, person_id ASC LIMIT 100 OFFSET 10",
+        "SELECT person_id, ROW_NUMBER() OVER (PARTITION BY person_id ORDER BY measurement_date DESC) AS rn, "
+        "RANK() OVER w, DENSE_RANK() OVER w, LAG(value_as_number, 1) OVER w, LEAD(value_as_number) OVER w, "
+        "FIRST_VALUE(x) OVER w, LAST_VALUE(x) OVER w, NTILE(4) OVER w, SUM(x) OVER (PARTITION BY person_id "
+        "ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM omop.measurement "
+        "WINDOW w AS (PARTITION BY person_id ORDER BY measurement_date)",
+        "SELECT person_id, CASE WHEN year_of_birth < 1950 THEN 'old' WHEN year_of_birth < 1990 THEN 'mid' "
+        "ELSE 'young' END AS band, COALESCE(gender_source_value, 'U'), NULLIF(race_source_value, ''), "
+        "GREATEST(a, b), LEAST(a, b) FROM omop.person",
+        "SELECT person_id, UPPER(a), LOWER(a), TRIM(a), LTRIM(a), RTRIM(a), LENGTH(a), SUBSTRING(a FROM 1 FOR 3), "
+        "SUBSTR(a, 1, 3), LEFT(a, 2), RIGHT(a, 2), REPLACE(a, 'x', 'y'), CONCAT(a, b), a || b, POSITION('x' IN a), "
+        "STRPOS(a, 'x'), SPLIT_PART(a, '-', 1), INITCAP(a), CONCAT_WS('-', a, b) FROM omop.person",
+        "SELECT person_id FROM omop.person WHERE a LIKE 'x%' OR a ILIKE '%y' OR a NOT LIKE '_z' OR a SIMILAR TO 'q' "
+        "OR a ~ '^r' OR a ~* 's' OR a IS DISTINCT FROM b OR a IS NOT DISTINCT FROM b OR a IS TRUE OR a IS NOT NULL "
+        "OR a LIKE '100!%' ESCAPE '!'",
+        "SELECT person_id, ABS(x), ROUND(x, 2), ROUND(x), CEIL(x), CEILING(x), FLOOR(x), TRUNC(x), MOD(x, 2), x % 2, "
+        "POWER(x, 2), SQRT(x), EXP(x), LN(x), LOG(x), SIGN(x), x + 1, x - 1, x * 2, x / 2, -x FROM omop.measurement",
+        "SELECT person_id, EXTRACT(YEAR FROM birth_datetime), DATE_PART('year', birth_datetime), "
+        "DATE_TRUNC('month', birth_datetime), AGE(birth_datetime), AGE(CURRENT_DATE, birth_datetime), NOW(), "
+        "CURRENT_DATE, CURRENT_TIMESTAMP, birth_datetime + INTERVAL '1 year', birth_datetime - INTERVAL '6 months', "
+        "CURRENT_DATE - 30, MAKE_DATE(year_of_birth, month_of_birth, day_of_birth), "
+        "TO_CHAR(birth_datetime, 'YYYY-MM'), "
+        "TO_DATE('2020-01-01', 'YYYY-MM-DD'), CAST(x AS DATE), x::date, x::int, DATE '2020-01-01', "
+        "TIMESTAMP '2020-01-01 00:00:00', birth_datetime AT TIME ZONE 'UTC' FROM omop.person",
+        "SELECT p.person_id FROM omop.person p INNER JOIN omop.visit_occurrence v ON v.person_id = p.person_id "
+        "LEFT JOIN omop.death d USING (person_id) RIGHT JOIN omop.location l ON l.location_id = p.location_id "
+        "FULL OUTER JOIN omop.care_site c ON TRUE CROSS JOIN omop.provider pr NATURAL JOIN omop.observation_period",
+        "SELECT person_id FROM omop.person "
+        "WHERE EXISTS (SELECT 1 FROM omop.death d WHERE d.person_id = person.person_id) "
+        "AND person_id IN (SELECT person_id FROM omop.visit_occurrence) AND year_of_birth > ALL (SELECT 1900) "
+        "AND year_of_birth = ANY (SELECT year_of_birth FROM omop.person) AND person_id NOT IN (1, 2, 3)",
+        "WITH a AS (SELECT person_id FROM omop.person), b AS (SELECT person_id FROM a) SELECT person_id FROM b "
+        "UNION SELECT person_id FROM a UNION ALL SELECT person_id FROM omop.death "
+        "INTERSECT SELECT person_id FROM omop.person EXCEPT SELECT 1",
+        "WITH RECURSIVE anc AS (SELECT descendant_concept_id FROM omop.concept_ancestor WHERE ancestor_concept_id = 1 "
+        "UNION ALL SELECT ca.descendant_concept_id FROM omop.concept_ancestor ca "
+        "JOIN anc ON anc.descendant_concept_id = ca.ancestor_concept_id) "
+        "SELECT descendant_concept_id AS person_id FROM anc",
+        "SELECT s.person_id FROM (SELECT person_id FROM omop.person) AS s, LATERAL (SELECT 1 AS one) l",
+        "SELECT person_id, STRING_AGG(a, ',' ORDER BY a), ARRAY_AGG(a), BOOL_AND(b), BOOL_OR(b), "
+        "COUNT(*) FILTER (WHERE a IS NOT NULL), PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) "
+        "FROM omop.person GROUP BY 1",
+        "SELECT person_id FROM omop.person ORDER BY 1 FETCH FIRST 10 ROWS ONLY",
+        "SELECT g AS person_id FROM generate_series(1, 10) AS g",
+        "SELECT u AS person_id FROM unnest(ARRAY[1, 2, 3]) AS u",
+        "SELECT v.a AS person_id FROM (VALUES (1), (2)) AS v(a)",
+        "SELECT person_id FROM omop.person WHERE (a, b) IN ((1, 2), (3, 4)) AND x = ANY(ARRAY[1, 2]) "
+        "AND a::text = 'x' AND b IS NOT TRUE AND c = TRUE AND d != FALSE",
+        "SELECT person_id, CAST(year_of_birth AS VARCHAR(10)), CAST(x AS NUMERIC(10, 2)), x::double precision, "
+        "1.5e3, 'it''s', 'a;b', 'back\\slash', '100%', NULL, TRUE, -1 FROM omop.person",
+        "SELECT person_id FROM omop.person GROUP BY ROLLUP(person_id), CUBE(a), GROUPING SETS ((a), (b))",
+        "SELECT DISTINCT ON (person_id) person_id, a FROM omop.person ORDER BY person_id, a",
+        "SELECT person_id FROM omop.person TABLESAMPLE SYSTEM (10) REPEATABLE (42)",
+        "SELECT p.* FROM omop.person p WHERE a NOT BETWEEN 1 AND 2 AND b IN ('x') AND NOT EXISTS (SELECT 1)",
+    ],
+)
+def test_validate_query_accepts_ordinary_cohort_sql(query: str):
+    """The allowlist is wide enough for the SQL a cohort is written in; this is what pins it open."""
+    assert validate_query(query)
+
+
+# The gate on the emitted text.
+
+
+def test_the_emitted_text_must_be_a_single_statement():
+    """A generator that printed a second statement would be caught whatever the tree said."""
+    tree = sqlglot.parse_one("SELECT person_id FROM omop.person", read="postgres")
+
+    with pytest.raises(HTTPException, match="Could not validate query|Exactly one"):
+        _check_emitted(tree, "SELECT person_id FROM omop.person; SELECT pg_sleep(1)", get_backend())
+
+
+@pytest.mark.parametrize(
+    "emitted",
+    [
+        "SELECT person_id FROM omop.person WHERE 1 = 1",
+        "SELECT person_id, PG_SLEEP(1) FROM omop.person",
+        "SELECT person_id FROM omop.person, pg_roles",
+        "SELECT person_id FROM omop.person FOR UPDATE",
+        "SELECT person_id FROM omop.persons",
+        "SELECT person_id FROM",
+    ],
+    ids=["extra-predicate", "extra-function", "extra-table", "extra-clause", "other-table", "unparseable"],
+)
+def test_the_emitted_text_must_read_back_as_the_validated_tree(emitted):
+    """On PostgreSQL the re-parsed text has to equal the tree every rule was applied to."""
+    tree = sqlglot.parse_one("SELECT person_id FROM omop.person", read="postgres")
+
+    with pytest.raises(HTTPException) as exc_info:
+        _check_emitted(tree, emitted, get_backend())
+    assert exc_info.value.status_code == 400
+
+
+def test_the_emitted_text_is_accepted_when_it_reads_back_as_the_tree():
+    tree = sqlglot.parse_one("SELECT person_id FROM omop.person", read="postgres")
+
+    _check_emitted(tree, "SELECT person_id FROM omop.person", get_backend())
+
+
+def test_validate_query_refuses_what_the_generator_drops():
+    """PIVOT is not PostgreSQL: the generator leaves it out, and the read-back notices."""
+    with pytest.raises(HTTPException, match="Could not validate query"):
+        validate_query("SELECT * FROM omop.person PIVOT (MAX(year_of_birth) FOR gender_source_value IN ('M', 'F'))")
+
+
+def test_a_translated_emit_is_checked_by_its_tokens():
+    """Where the emit is a translation, a string that left its quotes changes the token stream."""
+    tree = sqlglot.parse_one("SELECT person_id FROM omop.person WHERE person_source_value = 'a'", read="postgres")
+    with patch.object(backend_module, "get_settings", return_value=snowflake_settings()):
+        backend = SnowflakeOmopBackend()
+        _check_emitted(tree, "SELECT person_id FROM omop.person WHERE person_source_value = 'a'", backend)
+        with pytest.raises(HTTPException, match="Could not validate query"):
+            _check_emitted(
+                tree,
+                "SELECT person_id FROM omop.person WHERE person_source_value = 'a' OR 1 = (SELECT 1) OR '' = ''",
+                backend,
+            )
 
 
 # Type allowlist: every type a query names is an ordinary scalar.

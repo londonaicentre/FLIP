@@ -208,6 +208,12 @@ execute:
   parsed form before execution, which breaks the injection taint chain. The same pass is
   what lets one query, authored once at the hub, run on trusts with different databases: the
   trust re-emits it for its own engine, so no researcher writes per-trust SQL.
+- **Only what is named, and read back.** The parsed query may contain only the functions,
+  operators and clauses the trust's validator names; anything else is refused, including
+  whatever a later version of the parser learns to read. The text generated for the
+  database is then parsed again and must be exactly one statement that reads back as the
+  query that was checked. On PostgreSQL it is also given to PostgreSQL's own parser, which
+  must see one ``SELECT`` reading only the ``omop`` schema.
 - **The rules do not vary by database.** Every control in this list holds on every supported
   backend. What differs is the implementation, deliberately: the set of unrecognised
   functions refused is specific to the engine, because what is dangerous in PostgreSQL's
@@ -219,7 +225,7 @@ execute:
 - **One statement per request.** Multiple statements bundled into one request are
   rejected.
 - **Schema and limits pinned.** Queries are pinned to the ``omop`` schema, with
-  ``LIMIT``/``OFFSET`` restricted to literal values.
+  ``LIMIT``/``OFFSET``/``FETCH FIRST`` restricted to literal values.
 - **Ordinary types only.** A cast, or any other place a query names a type, may use only
   ordinary scalar types (numbers, text, dates, booleans). Types whose conversion reads
   the database's own catalog are refused.

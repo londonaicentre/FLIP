@@ -335,6 +335,54 @@ def test_postgres_does_not_classify_a_snowflake_message():
     assert PostgresOmopBackend().classify_error(Exception(), "Object 'X' does not exist") is None
 
 
+# ── The engine's own grammar ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT person_id FROM omop.person",
+        "SELECT p.person_id FROM omop.person AS p JOIN omop.death AS d ON d.person_id = p.person_id",
+        "WITH c AS (SELECT person_id FROM omop.person) SELECT person_id FROM c UNION SELECT 1",
+        "SELECT person_id FROM omop.person WHERE person_source_value = 'a;b' AND note = 'x -- y'",
+        "SELECT g FROM GENERATE_SERIES(1, 10) AS g",
+        "SELECT person_id FROM (SELECT person_id FROM omop.person) AS s",
+    ],
+)
+def test_postgres_accepts_one_select_over_omop(sql):
+    assert PostgresOmopBackend().reject_statement(sql) is None
+
+
+@pytest.mark.parametrize(
+    ("sql", "reason"),
+    [
+        ("SELECT 1; SELECT pg_sleep(1)", "Exactly one"),
+        ("SELECT person_id FROM omop.person; SET statement_timeout = 0; COMMIT", "Exactly one"),
+        ("", "Exactly one"),
+        ("SET statement_timeout = 0", "Only SELECT"),
+        ("DELETE FROM omop.person", "Only SELECT"),
+        ("COPY omop.person TO STDOUT", "Only SELECT"),
+        ("SELECT person_id FROM", "Could not validate"),
+        ("SELECT rolname FROM pg_roles", "outside the 'omop' schema"),
+        ("SELECT rolname FROM pg_catalog.pg_roles", "outside the 'omop' schema"),
+        ("SELECT person_id FROM otherdb.omop.person", "outside the 'omop' schema"),
+        ("SELECT person_id FROM omop.person WHERE EXISTS (SELECT 1 FROM public.secrets)", "outside the 'omop' schema"),
+        ("SELECT person_id FROM omop.person FETCH FIRST (SELECT count(*) FROM pg_roles) ROWS ONLY", "outside"),
+        # What PostgreSQL makes of an escape string that swallows the next literal's quote.
+        (r"SELECT e'a\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", "outside the 'omop' schema"),
+    ],
+)
+def test_postgres_refuses_text_its_own_parser_reads_as_more(sql, reason):
+    """Judged with PostgreSQL's parser, so a disagreement between sqlglot and the server shows here."""
+    assert reason in (PostgresOmopBackend().reject_statement(sql) or "")
+
+
+def test_snowflake_has_no_grammar_of_its_own_to_ask(snowflake_backend):
+    backend, _ = snowflake_backend
+
+    assert backend.reject_statement("SELECT 1; SELECT 2") is None
+
+
 # ── Result column names ──────────────────────────────────────────────────────────────
 
 
