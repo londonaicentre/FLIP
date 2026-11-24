@@ -14,7 +14,7 @@
 
 """Render the AWS EC2 trust node architecture diagram from the Terraform in this directory.
 
-Diagram-as-code in the style of ``deploy/providers/AWS/architecture/central_hub.py``: nodes, clusters and edges
+Diagram-as-code in the style of ``deploy/aws/architecture/central_hub.py``: nodes, clusters and edges
 are declared with the ``diagrams`` library and rendered through graphviz, and ``TERRAFORM_ADDRESSES`` maps every
 drawn label to the Terraform addresses it stands for (``module.network.<address>`` for the network module's own
 resources). ``tests/test_architecture_diagram.py`` checks that map against the ``.tf`` files in both directions, so a
@@ -28,7 +28,7 @@ edges are optional: the network module's own VPC (only without ``subnet_id``), t
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
-    docker run --rm -v "$PWD:/work" -w /work/trust/deploy/terraform/aws/ec2 python:3.12-slim sh -c \\
+    docker run --rm -v "$PWD:/work" -w /work/trust/deploy/terraform/aws/ec2 python:3.13-slim sh -c \\
       "apt-get update -qq && apt-get install -y -qq graphviz >/dev/null && \\
        pip -q install diagrams && python -m architecture.trust_ec2 --out docs"
 """

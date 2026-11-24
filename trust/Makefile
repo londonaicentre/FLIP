@@ -15,7 +15,7 @@
 	create-networks remove-networks recreate-networks tests \
 	seed-omop seed-orthanc seed seed-trusts ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
-	reconvert-nifti
+	reconvert-nifti install-kit rotate-internal-service-key
 # HUB selects the compose-file suffix (__DCKR_SUFFIX: every deployed environment
 # runs the prod compose) and the kit-file env token (ENV: .env.<CODE>.stag / .prod,
 # the files the AWS-side register-trusts writes), both from ../deploy/env_mode.mk.
@@ -39,6 +39,9 @@ KIT_FILE := $(call kit_file,,$(KIT))
 endif
 -include $(KIT_FILE)
 KIT_FILE_LABEL = $(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),trust/$(KIT_FILE))
+# A KIT_FILE given on the command line reaches every sub-make as typed, and trust/xnat would resolve
+# a relative one against its own directory, find no kit and fall back to defaults: hand it the full path.
+XNAT_KIT_FILE_ARG = $(if $(filter command line,$(origin KIT_FILE)),KIT_FILE='$(subst ','"'"',$(abspath $(KIT_FILE)))')
 $(if $(KIT),$(call kit_hint,$(KIT_FILE_LABEL)))
 
 # Dev only: the kit's Hub-shared block is commented out (inert) — those values
@@ -158,6 +161,23 @@ define ensure_net_dirs
 	    $(prepare_host_dirs_hint); \
 	    exit 1; \
 	  done; \
+	fi
+endef
+
+# Give the FL kit to the uid its client runs as, readable by it alone (FLIP#1964): the FLARE slot
+# directory to 1000 (the client also writes local/ and transfer/), Flower's net-1/ to 49999, or
+# either to the kit's FLIP_UID:FLIP_GID, as the prod compose files run them. The packager's tarball
+# is already owner-only, so this is the chown its printed steps ask for; go-rwx also closes a kit
+# unpacked from an older, world-readable tarball. A kit not unpacked yet is left for a re-run.
+define ensure_fl_kit_owner
+	@kit="$(abspath $(FL_KIT_DIR))/net-1$(if $(filter nvflare,$(FL_BACKEND)),/services/$(FL_KIT_SLOT))"; \
+	owner="$(if $(filter flower,$(FL_BACKEND)),$(or $(FLIP_UID),49999):$(or $(FLIP_GID),49999),$(API_UID):$(API_GID))"; \
+	if [ -z "$(FL_KIT_DIR)" ]; then \
+	  echo "⚠️  FL_KIT_DIR is not set: the FL kit is left as it is."; \
+	elif [ ! -d "$$kit" ]; then \
+	  echo "⚠️  No FL kit at $$kit yet: unpack it, then run prepare-host-dirs again to give it to $$owner."; \
+	else \
+	  chown -R "$$owner" "$$kit" && chmod -R go-rwx "$$kit" && echo "🔑 $$kit is $$owner's alone, the FL client's."; \
 	fi
 endef
 # --project-directory . keeps relative paths inside the compose files (./trust-api,
@@ -340,7 +360,7 @@ define ensure_data_dirs
 	mkdir -p "$$omop" "$$pacs" || { echo "❌ cannot create $$omop or $$pacs"; $(prepare_host_dirs_hint); exit 1; }; \
 	if [ "$$($(call stat_fmt,%u) "$$pacs")" != "$(ORTHANC_UID)" ]; then \
 	  chown $(ORTHANC_UID):$(ORTHANC_GID) "$$pacs" 2>/dev/null || \
-	  $(if $(IS_DEPLOYED),,docker run --rm -v "$$(cd "$$pacs" && pwd)":/d alpine:3.20 chown $(ORTHANC_UID):$(ORTHANC_GID) /d ||) { \
+	  $(if $(IS_DEPLOYED),,docker run --rm -v "$$(cd "$$pacs" && pwd)":/d $(HOST_TOOLS_IMAGE) chown $(ORTHANC_UID):$(ORTHANC_GID) /d ||) { \
 	    echo "❌ $$pacs must be owned by uid $(ORTHANC_UID) (Orthanc) and is $$($(call stat_fmt,%u:%g) "$$pacs")"; \
 	    echo "   Fix: sudo chown $(ORTHANC_UID):$(ORTHANC_GID) $$pacs"; $(prepare_host_dirs_hint); exit 1; }; \
 	fi; \
@@ -362,7 +382,7 @@ define ensure_snapshot_dir
 	@dir="$(COHORT_SNAPSHOT_DIR_HOST)"; owner="$(COHORT_SNAPSHOT_OWNER)"; \
 	if [ -n "$$DOCKER_CONTEXT" ] && [ "$${dir#/}" != "$$dir" ]; then \
 	  name="$$(basename "$$dir")"; \
-	  docker run --rm -v "$$(dirname "$$dir")":/parent alpine:3.20 \
+	  docker run --rm -v "$$(dirname "$$dir")":/parent $(HOST_TOOLS_IMAGE) \
 	    sh -c "mkdir -p /parent/$$name && chown $$owner /parent/$$name && chmod 0750 /parent/$$name" || { \
 	    echo "❌ could not prepare the cohort membership store $$dir (owner $$owner) on the docker host"; exit 1; }; \
 	  exit 0; \
@@ -370,7 +390,7 @@ define ensure_snapshot_dir
 	mkdir -p "$$dir" || { echo "❌ cannot create $$dir"; $(prepare_host_dirs_hint); exit 1; }; \
 	if [ "$$($(call stat_fmt,%u:%g) "$$dir")" != "$$owner" ]; then \
 	  { chown "$$owner" "$$dir" && chmod 0750 "$$dir"; } 2>/dev/null || \
-	  $(if $(IS_DEPLOYED),,docker run --rm -v "$$(cd "$$dir" && pwd)":/d alpine:3.20 chown "$$owner" /d ||) { \
+	  $(if $(IS_DEPLOYED),,docker run --rm -v "$$(cd "$$dir" && pwd)":/d $(HOST_TOOLS_IMAGE) chown "$$owner" /d ||) { \
 	    echo "❌ $$dir must be owned by $$owner (data-access-api) and is $$($(call stat_fmt,%u:%g) "$$dir")"; \
 	    echo "   Fix: sudo chown $$owner $$dir"; $(prepare_host_dirs_hint); exit 1; }; \
 	fi
@@ -529,6 +549,15 @@ build:
 onboard-onprem-trust:
 	@HUB="$(HUB)" uv run --no-config deploy/scripts/onboard_onprem_trust.py $(KIT) --kit-file '$(subst ','"'"',$(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),$(CURDIR)/$(KIT_FILE)))' $(ONBOARD_ARGS)
 
+# Install a kit downloaded from the FLIP UI (FLIP#1852): decrypt it, create or update
+# trust/.env.<CODE>.<hub> and stage the FL files in its FL_KIT_DIR. The trust CODE comes from the
+# kit, so this needs no KIT and no kit file; HUB defaults to prod, as the root on-prem verbs do.
+# The passphrase is prompted for (or read from stdin), never a variable here: `ps` would show it.
+#   make -C trust install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]
+install-kit:
+	@[ -n "$(FILE)" ] || { echo "❌ FILE=<downloaded kit> is required. Usage: make -C trust install-kit FILE=<path> [HUB=stag]"; exit 1; }
+	@uv run --no-config deploy/scripts/install_kit.py '$(subst ','"'"',$(FILE))' --env $(if $(IS_DEPLOYED),$(ENV),prod) $(if $(KIT),--kit $(KIT)) $(if $(DELETE),--delete-file)
+
 # Prepare the third-party artifacts a development trust needs before `make up` (FLIP#1292): the
 # XNAT plugins its dev stack bind-mounts. They are public upstream downloads, pinned with their
 # checksums in xnat/artifacts.manifest, so no AWS access is involved. `make up` only checks the
@@ -541,7 +570,8 @@ prepare-artifacts:
 # (FLIP#1723). Setting another uid's ownership needs root, so this is the one step of an on-prem
 # bring-up that does: whoever prepares the host runs it once, as root, on the host itself; a
 # non-root bring-up then only checks. It deletes nothing and never touches xnat-db's data dir,
-# so it is safe to re-run beside a live site. The on-prem Ansible playbook does the same for
+# so it is safe to re-run beside a live site. It also gives the FL kit to its client's uid
+# (ensure_fl_kit_owner). The on-prem Ansible playbook does the same for
 # /opt/flip. The images base hands its owner to the net dirs, so whoever created it (root, or
 # the operator before the first refusal) it goes to imaging-api's uid first. A kit whose
 # FLIP_UID/FLIP_GID are the operator's own ids needs none of this: its containers run as them (FLIP#1731).
@@ -564,7 +594,8 @@ prepare-host-dirs:
 	$(call ensure_data_dirs,$(OMOP_DATA_ABS),$(ORTHANC_STORAGE_ABS))
 	$(ensure_net_dirs)
 	$(ensure_snapshot_dir)
-	$(MAKE) --no-print-directory -C xnat xnat-prepare-dirs KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) --no-print-directory -C xnat xnat-prepare-dirs KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(ensure_fl_kit_owner)
 	@echo "✅ Host directories for $(KIT) are ready; the bring-up needs only Docker access from here."
 
 # Bring up the trust stack selected by KIT (e.g. KIT=GSTT) from trust/.env.<KIT>.<env>.
@@ -594,7 +625,7 @@ up-trust: require-xnat-aetitle create-networks create-trust-network
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
 	$(MAKE) ensure-seeded KIT=$(KIT) HUB=$(HUB)
 	@echo "🩻 Starting XNAT for $(KIT)..."
-	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	$(if $(MONAILABEL_OVERRIDE),$(rebind_monailabel_archive))
 
 # Validate the trust's governance document (FLIP#1259) WITHOUT starting anything.
@@ -631,6 +662,16 @@ FL_CLIENT_INIT_PROBE = $(if $(FL_CLIENT_INIT),test -x /app/fl-client-init.sh && 
 # Azure node by `flip-node selftest <backend>`; needs no AWS and no hub.
 selftest-node:
 	@bash deploy/scripts/selftest_node.sh "$(FL_BACKEND)"
+
+# Rotate this trust's TRUST_INTERNAL_SERVICE_KEY in its kit, on the site alone (FLIP#1714). The hub never
+# checks this key, so no hub call is made and TRUST_API_KEY is untouched. It takes effect only when every
+# trust container is recreated from the kit together: a container left on the old value refuses its
+# siblings' calls. Recreate with the site's upgrade verb (`make upgrade-onprem-trust KIT=<CODE>` from the
+# repo root on compose), not `up-trust`, which is a first-install command.
+rotate-internal-service-key:
+	$(require_kit_file)
+	@python3 deploy/scripts/rotate_internal_service_key.py --kit-file "$(KIT_FILE)"
+	@echo "   Next: recreate every trust container from $(KIT_FILE_LABEL), e.g. 'make upgrade-onprem-trust KIT=$(KIT)$(if $(HUB), HUB=$(HUB))' from the repo root."
 
 check-governance:
 	$(require_kit_file)
@@ -774,7 +815,7 @@ down-trust:
 	@echo "🛑 Stopping Trust services (KIT=$(KIT))..."
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --remove-orphans
 	@echo "🩻 Stopping XNAT for $(KIT)..."
-	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
 restart-trust: down-trust up-trust
 
@@ -801,6 +842,7 @@ upgrade-trust: require-xnat-aetitle
 	$(require_kit_file)
 	$(check_slot_not_taken)
 	$(refuse_remote_governance)
+	@$(MAKE) --no-print-directory -C xnat xnat-check-ports KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	uv run --no-config deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
 	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB) DEBUG=$(DEBUG)
 
@@ -833,8 +875,8 @@ _upgrade-trust-apply:
 	$(require_kit_file)
 	$(check_slot_not_taken)
 	$(refuse_flip_uid_change)
-	$(MAKE) --no-print-directory -C xnat xnat-backup-writable KIT=$(KIT) HUB=$(HUB)
-	$(MAKE) --no-print-directory -C xnat xnat-web-dirs KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) --no-print-directory -C xnat xnat-backup-writable KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(MAKE) --no-print-directory -C xnat xnat-web-dirs KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	@echo "⬆️  Upgrading trust services (KIT=$(KIT)) to $(DOCKER_TAG) (FL client $(DOCKER_FL_TAG))..."
 	@echo "$(GPU_STATUS_MSG)"
 	# A site upgrading from before the membership store (FLIP#857) has no directory for it yet.
@@ -847,7 +889,7 @@ _upgrade-trust-apply:
 	@$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
 	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)"
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
-	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	@echo "✅ $(KIT) is on $(DOCKER_TAG). Verify: trust-api /health reports the new version and hub_key_match=true."
 
 # EC2 variant — no host-port override, --pull always. Networks and the trust's
@@ -893,7 +935,7 @@ up-trust-ec2: require-xnat-aetitle
 	$(MAKE) create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
 	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
 	@echo "🩻 Starting XNAT for $(KIT)..."
-	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
 down-trust-ec2:
 	$(require_kit)
@@ -901,7 +943,7 @@ down-trust-ec2:
 	@echo "🛑 Stopping Trust services on EC2 (KIT=$(KIT))..."
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) down --remove-orphans
 	@echo "🩻 Stopping XNAT for $(KIT)..."
-	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
 # Dev convenience: bring up every registered dev trust. The kit files
 # (trust/.env.<CODE>.$(ENV), written by `make register-trusts`) ARE the list —

@@ -89,6 +89,7 @@ from flip_api.trusts_services import (
     admin_create_trust,
     get_trust_decisions,
     get_trusts,
+    trust_kit,
     trusts_health_check,
     update_trust_status,
 )
@@ -151,6 +152,9 @@ app = FastAPI(
     openapi_url=f"{API_PREFIX}/openapi.json" if _docs_enabled else None,
     redoc_url=f"{API_PREFIX}/redoc" if _docs_enabled else None,
     swagger_ui_oauth2_redirect_url=f"{API_PREFIX}/docs/oauth2-redirect" if _docs_enabled else None,
+    # No route ends in a slash. Behind the edge flip-api does not know the viewer's scheme, so the
+    # default redirect for `/path/` would send the client to `http://`: answer 404 instead.
+    redirect_slashes=False,
 )
 
 # Rate limiter — keyed by a hash of the trust API key (falls back to client IP)
@@ -244,6 +248,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     admin_create_trust.router,
     get_trust_decisions.router,
     get_trusts.router,
+    trust_kit.router,
     trusts_health_check.router,
     update_trust_status.router,
     # User services

@@ -13,7 +13,7 @@
 
 # flip-api
 
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/downloads/)
 [![FLIP Central Hub API CI](https://github.com/londonaicentre/FLIP/actions/workflows/test_flip_api.yml/badge.svg)](https://github.com/londonaicentre/FLIP/actions/workflows/test_flip_api.yml)
 [![flip-api](https://ghcr-badge.egpl.dev/londonaicentre/flip-api/latest_tag?trim=major&label=flip-api)](https://github.com/londonaicentre/FLIP/pkgs/container/flip-api)
 [![Coverage](https://codecov.io/gh/londonaicentre/FLIP/branch/main/graph/badge.svg?flag=flip-api)](https://codecov.io/gh/londonaicentre/FLIP)
@@ -49,7 +49,7 @@ or as part of the full platform:
 make up
 ```
 
-Trusts are registered on the **running hub** with `make register-trusts` (shipped dev roster; from the repo root) or `make register-trust KIT=<CODE>` (one trust). Each inserts a `trust` row with its `api_key_hash`, claims an FL kit slot, and fills that trust's kit file `trust/.env.<CODE>.<env>` carrying `TRUST_API_KEY` and `TRUST_INTERNAL_SERVICE_KEY` — neither plaintext is stored on the hub. `make up` runs `register-trusts` automatically once the hub is up.
+Trusts are registered on the **running hub** with `make register-trusts` (shipped dev roster; from the repo root) or `make register-trust KIT=<CODE>` (one trust). Each inserts a `trust` row with its `api_key_hash`, claims an FL kit slot, and fills that trust's kit file `trust/.env.<CODE>.<env>` carrying `TRUST_API_KEY` and `TRUST_INTERNAL_SERVICE_KEY` — neither plaintext is stored on the hub. `make up` runs `register-trusts` automatically once the hub is up. A trust added with **Add Trust** in the UI (`POST /admin/trusts`) gets its row and slot but no keys: they are minted when its kit is first downloaded (`POST /trust/{trust_id}/kit`; status on `GET`, new keys on `POST .../kit/rotate`), open to that trust's Trust Admin and hub admins. The kit is built on request from the hub-shared values in flip-api's environment and the FL kits under `FL_KITS_URI`, returned encrypted with a one-time passphrase, and not stored.
 See [`.env.development.example`](../.env.development.example) for the expected format.
 
 The API is served on the port defined by `API_PORT` in [`.env.development.example`](../.env.development.example)
@@ -71,7 +71,7 @@ The flip-api is configured via environment variables. In development these are s
 | `POSTGRES_USER` | PostgreSQL username |
 | `POSTGRES_DB` | PostgreSQL database name |
 | `AWS_REGION` | AWS region for S3 (and Cognito in staging/production) |
-| `AUTH_BACKEND` | Identity provider: `keycloak` (development — the `keycloak` service in `deploy/compose.development.yml`, the only value `DevSettings` accepts) or `cognito` (staging and production, the only value `ProdSettings` accepts) |
+| `AUTH_BACKEND` | Identity provider: `keycloak` (development — the `keycloak` service in `deploy/compose/compose.development.yml`, the only value `DevSettings` accepts) or `cognito` (staging and production, the only value `ProdSettings` accepts) |
 | `AWS_COGNITO_USER_POOL_ID` | AWS Cognito User Pool ID (staging/production only) |
 | `AWS_COGNITO_APP_CLIENT_ID` | AWS Cognito App Client ID (staging/production only) |
 | `KEYCLOAK_URL` | Keycloak base URL as flip-api reaches it over the Docker network (JWKS + Admin REST API); dev default `http://keycloak:8080` |
@@ -112,6 +112,7 @@ These scheduler and task-queue settings have `config.py` defaults that should be
 | `SCHEDULER_KEEP_FL_API_SESSION_ALIVE_RATE` | `2` (minutes) | How often the scheduler pings fl-api to keep its session alive |
 | `SCHEDULER_REIMPORT_IMAGING_PROJECT_STUDIES_RATE` | `30` (minutes) | How often the scheduler checks for projects with unimported studies |
 | `SCHEDULER_MALWARE_SCAN_RECONCILE_RATE` | `1` (minute) | How often the scheduler re-checks uploads left `SCANNING` by a restart mid-scan |
+| `SCHEDULER_TRUST_KEY_EXPIRY_RATE` | `15` (minutes) | How often the scheduler clears staged trust keys past their deadline and audits `KEY_EXPIRED` (FLIP#1714). Cleanup only: an expired staged key stops authenticating at its deadline either way |
 
 ## Database migrations
 
@@ -209,7 +210,7 @@ Why moto and not LocalStack: `cognito-idp` and `sesv2` are Pro-only on LocalStac
 
 ### Keycloak-touching tests
 
-`tests/integration/test_keycloak_round_trips.py` is the twin of `test_cognito_round_trips.py` for the Keycloak provider (`src/flip_api/auth/identity/keycloak.py`): it boots the pinned Keycloak image (kept in step with `deploy/compose.development.yml`) under Testcontainers with the committed dev realm `deploy/keycloak/flip-realm.json` imported at boot, so `register_user` really creates a user, `delete_user` really removes one, and a token minted by Keycloak's password grant really passes `verify_token`. The same import proves the realm file's `${...}` placeholders resolve.
+`tests/integration/test_keycloak_round_trips.py` is the twin of `test_cognito_round_trips.py` for the Keycloak provider (`src/flip_api/auth/identity/keycloak.py`): it boots the pinned Keycloak image (kept in step with `deploy/compose/compose.development.yml`) under Testcontainers with the committed dev realm `deploy/keycloak/flip-realm.json` imported at boot, so `register_user` really creates a user, `delete_user` really removes one, and a token minted by Keycloak's password grant really passes `verify_token`. The same import proves the realm file's `${...}` placeholders resolve.
 
 `.github/workflows/local_auth_smoke.yml` is the CI proof that the hub starts, authenticates and stores files without AWS. It boots flip-db, keycloak, the RustFS object store and flip-api from the dev compose on a runner with no AWS credentials, then runs `tests/local_auth_smoke.py` (sign in as the seeded admin) and `tests/local_storage_smoke.py` (a model file through the store, FLIP#1291, plus repeated model-sized presigned POSTs, FLIP#1534).
 

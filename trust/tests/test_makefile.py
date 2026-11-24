@@ -20,6 +20,7 @@ fails here rather than on a live site.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -94,17 +95,17 @@ class UpgradeTrust(unittest.TestCase):
         assert 'COHORT_SNAPSHOT_STORAGE_DIR="/srv/flip/members"' in out, out
 
     def test_the_prepared_store_image_is_pinned(self):
-        """An unpinned alpine is a moving target and a surprise pull on a host behind a firewall."""
+        """A tag is a moving target, and a docker.io pull fails on a host that reaches only GHCR (FLIP#1784)."""
         out = dry_run("_upgrade-trust-apply")
-        assert "alpine:3.20" in out, out
-        assert " alpine " not in out.replace("alpine:3.20", ""), out
+        assert "ghcr.io/londonaicentre/mirror/library/busybox:1.36@sha256:" in out, out
+        assert "alpine" not in out, out
 
     def test_a_local_deployed_store_is_checked_not_escalated(self):
         """Only a remote DOCKER_CONTEXT prepares the store through a container; locally a non-root operator
         gets the check and the prepare-host-dirs remedy (FLIP#1723)."""
         out = dry_run("_upgrade-trust-apply")
         assert '[ -n "$DOCKER_CONTEXT" ]' in out, out
-        assert "alpine:3.20 chown" not in out, out
+        assert not re.search(r"busybox:1\.36@sha256:[0-9a-f]{64} chown", out), out
         assert "prepare-host-dirs KIT=SCR HUB=prod" in out, out
 
     def test_the_store_owner_follows_the_kits_flip_uid(self):
@@ -508,6 +509,46 @@ class DeployedPull(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("DOCKER_") and k != "MAKEFLAGS"}
         with mock.patch.dict(os.environ, env, clear=True):
             assert "up -d --pull always" in dry_run("up-trust")
+
+
+class FlKitOwner(unittest.TestCase):
+    """prepare-host-dirs gives the FL kit to its client's uid, owner-only (FLIP#1964)."""
+
+    PROBE = "probe-kit:\n\t$(ensure_fl_kit_owner)\n"
+    FLOWER = kit_with("FL_BACKEND=nvflare", "FL_BACKEND=flower")
+
+    def test_prepare_host_dirs_owns_the_kit(self):
+        assert "go-rwx" in dry_run("prepare-host-dirs"), "prepare-host-dirs no longer reaches ensure_fl_kit_owner"
+
+    def test_the_owner_and_path_follow_the_backend(self):
+        flare = run_target("probe-kit", probe=self.PROBE, dry=True).stdout
+        assert 'kit="/nonexistent/fl-kit/net-1/services/Trust_9"; owner="1000:1000"' in flare, flare
+        flower = run_target("probe-kit", kit=self.FLOWER, probe=self.PROBE, dry=True).stdout
+        assert 'kit="/nonexistent/fl-kit/net-1"; owner="49999:49999"' in flower, flower
+        uid = run_target("probe-kit", kit=self.FLOWER + "FLIP_UID=4242\nFLIP_GID=4243\n", probe=self.PROBE, dry=True)
+        assert 'owner="4242:4243"' in uid.stdout, uid.stdout
+
+    def test_a_kit_not_unpacked_yet_is_left_for_a_rerun(self):
+        result = run_target("probe-kit", probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "No FL kit at /nonexistent/fl-kit/net-1/services/Trust_9 yet" in result.stdout, result.stdout
+
+    def test_the_kit_ends_up_private_to_its_owner(self):
+        """Run for real with FLIP_UID as this user, so chown needs no root; a world-readable kit is closed."""
+        ids = f"FLIP_UID={os.getuid()}\nFLIP_GID={os.getgid()}\n"
+        for kit, sub in ((KIT, "net-1/services/Trust_9"), (self.FLOWER, "net-1")):
+            with tempfile.TemporaryDirectory() as td, self.subTest(sub=sub):
+                key = Path(td, "net-1/services/Trust_9/startup/client.key")
+                key.parent.mkdir(parents=True)
+                key.write_text("key")
+                for p in (key, *key.parents):
+                    if str(p).startswith(td + "/"):
+                        p.chmod(0o755 if p.is_dir() else 0o644)
+                kit = kit.replace("FL_KIT_DIR=/nonexistent/fl-kit", f"FL_KIT_DIR={td}") + ids
+                result = run_target("probe-kit", kit=kit, probe=self.PROBE)
+                assert result.returncode == 0, result.stdout + result.stderr
+                for p in [Path(td, sub), *Path(td, sub).rglob("*")]:
+                    assert p.stat().st_mode & 0o077 == 0, f"{p} is {oct(p.stat().st_mode & 0o777)}"
 
 
 if __name__ == "__main__":

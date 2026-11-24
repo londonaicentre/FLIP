@@ -30,7 +30,7 @@ a re-run.
   `HUB` unset for development) — scaffolds `trust/.env.<CODE>.<env>` from the base template
   (`trust/.env.example`), prepending the trust's identity (`TRUST_NAME` / `TRUST_CODE` /
   `TRUST_REGION`). Refuses to overwrite an existing kit. The root `new-trust` target also refuses when that trust still has a kit under its old, pre-FLIP#1479 file name. The result is ready for
-  registration to fill in credentials (`make -C deploy/providers/AWS register-trusts KIT=<CODE>
+  registration to fill in credentials (`make -C deploy/aws register-trusts KIT=<CODE>
   HUB=<hub>` on a deployed hub, `make register-trust KIT=<CODE>` in development).
 - **`trust_kit_lib.py`** — the single kit-file writer behind `distribute_trust_kits.py`,
   `sync_trust_kit.py`, and the AWS registration path. Merges a kit dict into a kit file while
@@ -41,11 +41,18 @@ a re-run.
   every kit file `0600`.
 - **`distribute_trust_kits.py`** — writes a trust kit file from `register_trust`'s JSON output. It reads one kit (a JSON object or a one-element array) on stdin and writes it to `--target PATH` (required). Callers:
   - the dev `register-trust` Makefile pipe (`--target trust/.env.<CODE>.<env>`);
-  - `deploy/providers/AWS/scripts/register-trusts.sh`, for stag/prod.
+  - `deploy/aws/scripts/register-trusts.sh`, for stag/prod.
 - **`sync_trust_kit.py`** (`make sync-trust-kit KIT=<CODE> HUB=<env>`) — refreshes only the
   Hub-shared block in `trust/.env.<CODE>.<env>` from the caller's environment (the root Makefile
   `include`s the right `.env.<env>` and exports it first). Credentials and operator edits are left
   untouched. Portable across dev/stag/prod — no docker compose exec, no ECS round-trip.
+- **`install_kit.py`** (`make -C trust install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]`) — installs
+  a kit downloaded from the FLIP UI on a Docker Compose trust host. Decrypts it with `openssl`
+  (the passphrase is prompted for or read from stdin, never an argument), checks every file
+  against the kit's own checksums, then creates the kit file as `new_trust.py` does (also minting
+  the XNAT credentials) or merges into the existing one through `write_kit`, and stages the FL
+  files under the kit file's `FL_KIT_DIR`, owned by the FL client's uid. An update kit leaves the
+  trust's keys alone; on an installed trust `DOCKER_TAG` / `DOCKER_FL_TAG` are left to the upgrade.
 - **`onboard_onprem_trust.py`** (`make onboard-onprem-trust KIT=<CODE>`) — a readiness checklist
   for an on-prem trust host, run as a precheck by `up-onprem-trust`. Diagnoses what's missing
   before `make up-onprem-trust` will succeed: public IP, docker swarm state, kit file presence,
