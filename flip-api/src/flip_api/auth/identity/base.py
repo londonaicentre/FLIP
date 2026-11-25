@@ -82,6 +82,9 @@ class IdentityProvider(ABC):
         cache, lock = self._cache()
         with lock:
             cache.clear()
+            # And a new dict: a lookup already under way holds the old one, so the answer it was
+            # given before this change is stored where nobody reads it.
+            self._state_cache = {}
 
     # --- directory -------------------------------------------------------------------------
 

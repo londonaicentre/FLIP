@@ -194,6 +194,20 @@ def test_disabling_a_user_invalidates_their_cached_state(provider):
     assert provider.is_enabled("alice@example.com") is False
 
 
+def test_a_lookup_in_flight_during_a_disable_does_not_cache_its_stale_answer(provider):
+    """The provider said yes, then an admin disabled the user before that answer was stored."""
+    fetch = provider._fetch_enabled
+
+    def fetch_then_be_disabled(username: str) -> bool:
+        answer = fetch(username)
+        provider.set_enabled(username, False)
+        return answer
+
+    with patch.object(provider, "_fetch_enabled", side_effect=fetch_then_be_disabled):
+        assert provider.is_enabled("alice@example.com") is True  # the request already under way
+    assert provider.is_enabled("alice@example.com") is False
+
+
 def test_enabled_and_mfa_states_are_cached_apart(provider):
     """One answer must never be served for the other question."""
     provider.mfa_enrolled.add("bob@example.com")
