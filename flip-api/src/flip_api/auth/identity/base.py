@@ -22,17 +22,19 @@ template methods here carry the behaviour every backend shares.
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import ClassVar
 from uuid import UUID
 
 from flip_api.domain.schemas.users import CognitoUser
 from flip_api.utils.logger import logger
 
-# Positive MFA state is cached briefly because ``verify_token`` asks on every
-# authenticated request. Negative state is never cached so a user finishing
-# enrolment is admitted on their very next call, and an admin reset empties
-# the cache so it takes effect in this process at once rather than after the TTL.
-_MFA_STATE_TTL_SECONDS = 60.0
+# "Enabled" and "has MFA" are cached briefly because the token dependencies ask
+# on every authenticated request. Only a yes is cached, so a user finishing
+# enrolment is admitted on their very next call, and an admin disable or MFA
+# reset empties the cache so it takes effect in this process at once. Another
+# process still serves its cached yes until the TTL runs out.
+_STATE_TTL_SECONDS = 60.0
 
 
 class IdentityProvider(ABC):
@@ -49,16 +51,37 @@ class IdentityProvider(ABC):
 
     # Created on first use rather than in __init__, so a subclass that never
     # calls super().__init__() still gets a working, per-instance cache.
-    _mfa_state_cache: dict[str, tuple[bool, float]]
-    _mfa_state_cache_lock: threading.Lock
+    _state_cache: dict[tuple[str, str], float]
+    _state_cache_lock: threading.Lock
 
-    def _mfa_cache(self) -> tuple[dict[str, tuple[bool, float]], threading.Lock]:
+    def _cache(self) -> tuple[dict[tuple[str, str], float], threading.Lock]:
         try:
-            return self._mfa_state_cache, self._mfa_state_cache_lock
+            return self._state_cache, self._state_cache_lock
         except AttributeError:
-            self._mfa_state_cache = {}
-            self._mfa_state_cache_lock = threading.Lock()
-            return self._mfa_state_cache, self._mfa_state_cache_lock
+            self._state_cache = {}
+            self._state_cache_lock = threading.Lock()
+            return self._state_cache, self._state_cache_lock
+
+    def _cached_yes(self, state: str, username: str, fetch: Callable[[str], bool]) -> bool:
+        """Answer ``fetch(username)``, serving a recent yes from the cache."""
+        cache, lock = self._cache()
+        with lock:
+            if cache.get((state, username), 0.0) > time.monotonic():
+                return True
+
+        answer = fetch(username)
+        if answer:
+            with lock:
+                cache[state, username] = time.monotonic() + _STATE_TTL_SECONDS
+        return answer
+
+    def _forget_cached_states(self) -> None:
+        # Everything, not one name's entries: the token dependencies cache under the token's
+        # username claim, which is not always the directory name an admin action is given. Each
+        # cached user costs one extra lookup.
+        cache, lock = self._cache()
+        with lock:
+            cache.clear()
 
     # --- directory -------------------------------------------------------------------------
 
@@ -80,8 +103,25 @@ class IdentityProvider(ABC):
         return self.get_user(user_id=user_id).email
 
     @abstractmethod
+    def _set_enabled(self, username: str, enabled: bool) -> None:
+        """Enable or disable sign-in for ``username`` in the backend."""
+
+    @abstractmethod
+    def _fetch_enabled(self, username: str) -> bool:
+        """Ask the backend whether ``username`` exists and may sign in."""
+
     def set_enabled(self, username: str, enabled: bool) -> None:
-        """Enable or disable sign-in for ``username``."""
+        """Enable or disable sign-in for ``username``, and make the change visible on their next request."""
+        self._set_enabled(username, enabled)
+        self._forget_cached_states()
+
+    def is_enabled(self, username: str) -> bool:
+        """Whether ``username`` may sign in, with a yes cached briefly.
+
+        A token is verified offline and outlives a disable by up to its lifetime; this is what
+        stops a disabled user's token at the hub.
+        """
+        return self._cached_yes("enabled", username, self._fetch_enabled)
 
     @abstractmethod
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:
@@ -115,28 +155,12 @@ class IdentityProvider(ABC):
 
     def is_mfa_enabled(self, username: str) -> bool:
         """Whether ``username`` has active TOTP MFA, with positive results cached briefly."""
-        cache, lock = self._mfa_cache()
-        now = time.monotonic()
-        with lock:
-            cached = cache.get(username)
-            if cached and cached[1] > now:
-                return cached[0]
-
-        enabled = self._fetch_mfa_enabled(username)
-        if enabled:
-            with lock:
-                cache[username] = (True, time.monotonic() + _MFA_STATE_TTL_SECONDS)
-        return enabled
+        return self._cached_yes("mfa", username, self._fetch_mfa_enabled)
 
     def reset_mfa(self, username: str) -> None:
         """Clear ``username``'s MFA and make the change visible on their next request."""
         self._reset_mfa(username)
-        cache, lock = self._mfa_cache()
-        with lock:
-            # Everything, not this name's entry: the gate caches under the token's username claim,
-            # which is not always the directory name a reset is given. Each cached user costs one
-            # extra lookup.
-            cache.clear()
+        self._forget_cached_states()
 
     # --- helpers shared by every backend --------------------------------------------------
 

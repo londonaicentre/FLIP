@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-"""The MFA gate in ``verify_token`` / ``verify_token_no_mfa``.
+"""The provisioned-user, enabled-account and MFA gates in ``verify_token`` / ``verify_token_no_mfa``.
 
 Token verification itself is covered by :mod:`test_token_verifier` with real
 signatures; here ``verify_access_token`` is stubbed and the identity provider
@@ -97,12 +97,30 @@ def test_verify_token_propagates_verification_failures(credentials, idp):
     idp.is_mfa_enabled.assert_not_called()
 
 
-def test_verify_token_no_mfa_skips_gate(credentials, user_sub):
-    """The bootstrap variant never consults a provider — it's for pre-enrolment callers."""
+def test_verify_token_no_mfa_skips_gate(credentials, user_sub, idp):
+    """The bootstrap variant never asks for MFA state — it's for pre-enrolment callers."""
     with patch(PATCH_VERIFY, return_value=_identity(user_sub)):
-        result = verify_token_no_mfa(credentials, session=_session())
+        result = verify_token_no_mfa(credentials, idp=idp, session=_session())
 
     assert str(result) == user_sub
+    idp.is_mfa_enabled.assert_not_called()
+
+
+@pytest.mark.parametrize("dependency", [verify_token, verify_token_no_mfa])
+@pytest.mark.parametrize("enforce_mfa", [True, False])
+def test_a_disabled_account_s_token_is_refused(credentials, user_sub, idp, dependency, enforce_mfa):
+    """A token is verified offline and outlives a disable, so the hub asks the provider: 401, the UI signs out."""
+    idp.is_enabled.return_value = False
+    with patch(PATCH_VERIFY, return_value=_identity(user_sub)), patch(PATCH_SETTINGS) as mock_get_settings:
+        mock_get_settings.return_value.ENFORCE_MFA = enforce_mfa
+        with pytest.raises(HTTPException) as exc_info:
+            dependency(credentials, idp=idp, session=_session())
+
+    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc_info.value.detail == "Account is disabled"
+    # The provider is handed the principal name from the token, never the sub.
+    idp.is_enabled.assert_called_once_with("user@example.com")
+    idp.is_mfa_enabled.assert_not_called()
 
 
 def test_verify_token_skips_mfa_gate_when_enforce_mfa_is_false(credentials, user_sub, idp):
@@ -141,14 +159,15 @@ def test_verify_token_refuses_a_subject_with_no_profile_and_no_role(credentials,
         with pytest.raises(HTTPException) as exc:
             verify_token(credentials, idp=idp, session=_session(profile=False, role=False))
     assert exc.value.status_code == status.HTTP_403_FORBIDDEN
+    idp.is_enabled.assert_not_called()
     idp.is_mfa_enabled.assert_not_called()
 
 
-def test_verify_token_no_mfa_refuses_an_unprovisioned_subject(credentials, user_sub):
+def test_verify_token_no_mfa_refuses_an_unprovisioned_subject(credentials, user_sub, idp):
     """The MFA-bootstrap dependency applies the same provisioning gate."""
     with patch(PATCH_VERIFY, return_value=_identity(user_sub)):
         with pytest.raises(HTTPException) as exc:
-            verify_token_no_mfa(credentials, session=_session(profile=False, role=False))
+            verify_token_no_mfa(credentials, idp=idp, session=_session(profile=False, role=False))
     assert exc.value.status_code == status.HTTP_403_FORBIDDEN
 
 

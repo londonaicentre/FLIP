@@ -79,6 +79,7 @@ def test_every_directory_method_is_delegated_with_its_arguments(provider, inner)
     provider.create_user("a@b.c", suppress_invite=True)
     provider.delete_user("a@b.c")
     provider.reset_password("a@b.c")
+    provider.is_enabled("a@b.c")
     provider.is_mfa_enabled("a@b.c")
     provider.reset_mfa("a@b.c")
     provider.filter_enabled_users([user_id])
@@ -92,11 +93,30 @@ def test_every_directory_method_is_delegated_with_its_arguments(provider, inner)
     inner.create_user.assert_called_once_with("a@b.c", suppress_invite=True)
     inner.delete_user.assert_called_once_with("a@b.c")
     inner.reset_password.assert_called_once_with("a@b.c")
+    inner.is_enabled.assert_called_once_with("a@b.c")
     inner.is_mfa_enabled.assert_called_once_with("a@b.c")
     inner.reset_mfa.assert_called_once_with("a@b.c")
     inner.filter_enabled_users.assert_called_once_with([user_id])
     inner.set_password.assert_called_once_with("a@b.c", "pw")
     inner.describe_target.assert_called_once_with()
+
+
+def test_the_enabled_backend_hooks_are_delegated_and_translated(provider, inner):
+    """As for the MFA hooks below: a direct call is held to the same table."""
+    inner._fetch_enabled.return_value = True
+    assert provider._fetch_enabled("a@b.c") is True
+    provider._set_enabled("a@b.c", False)
+    inner._fetch_enabled.assert_called_once_with("a@b.c")
+    inner._set_enabled.assert_called_once_with("a@b.c", False)
+
+    inner._fetch_enabled.side_effect = IdentityProviderUnavailable("Keycloak is not reachable")
+    inner._set_enabled.side_effect = UserNotFoundError("User a@b.c is not registered.")
+    with pytest.raises(HTTPException) as fetch_exc:
+        provider._fetch_enabled("a@b.c")
+    with pytest.raises(HTTPException) as set_exc:
+        provider._set_enabled("a@b.c", False)
+    assert fetch_exc.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert set_exc.value.status_code == status.HTTP_404_NOT_FOUND
 
 
 def test_the_mfa_backend_hooks_are_delegated_and_translated(provider, inner):

@@ -420,6 +420,18 @@ def test_set_enabled_for_an_unknown_user_is_not_found(provider):
         provider.set_enabled("ghost@example.com", False)
 
 
+def test_is_enabled_reflects_the_realm_s_enabled_flag(keycloak, provider):
+    keycloak.add_user("alice@example.com")
+    keycloak.add_user("bob@example.com", enabled=False)
+    assert provider.is_enabled("alice@example.com") is True
+    assert provider.is_enabled("bob@example.com") is False
+
+
+def test_a_user_missing_from_the_realm_is_not_enabled(provider):
+    """A token can outlive its user; that is a refusal, not a provider failure."""
+    assert provider.is_enabled("ghost@example.com") is False
+
+
 def test_delete_user_removes_the_user(keycloak, provider):
     keycloak.add_user("alice@example.com")
     provider.delete_user("alice@example.com")
@@ -465,6 +477,7 @@ def test_get_user_by_id_of_a_service_account_is_not_found(keycloak, provider):
         ("GET", "/users", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to look up user"),
         ("PUT", "/users/{alice}", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to update user"),
         ("DELETE", "/users/{alice}", lambda p, _: p.delete_user("alice@example.com"), "Failed to delete user"),
+        ("GET", "/users", lambda p, _: p.is_enabled("alice@example.com"), "Failed to look up user"),
         ("GET", "/credentials", lambda p, _: p.is_mfa_enabled("alice@example.com"), "Failed to fetch MFA state"),
         ("DELETE", "/credentials/{otp}", lambda p, _: p.reset_mfa("alice@example.com"), "Failed to reset user MFA"),
         ("POST", "/logout", lambda p, _: p.reset_mfa("alice@example.com"), "Failed to reset user MFA"),

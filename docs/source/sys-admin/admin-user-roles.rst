@@ -182,7 +182,7 @@ Both are in the user's **Danger Zone** in the Admin Area and need the *Manage us
      - Once the account is disabled (the button is greyed out until then). Use it when someone leaves or asks to be
        erased.
    * - Sign-in
-     - Refused until the account is re-enabled.
+     - Refused until the account is re-enabled. A user who is signed in is signed out within a minute.
      - The account is removed from the identity provider.
    * - Roles and project memberships
      - Kept.
@@ -200,6 +200,8 @@ Both are in the user's **Danger Zone** in the Admin Area and need the *Manage us
 The hub refuses a delete while the user still owns a project that is not deleted, or is a Trust Admin. The refusal
 names the projects and trusts. Transfer or delete those projects, or move the Trust Admin to another role, then delete
 the user.
+
+You cannot disable, enable or delete your own account. Ask another admin to do it.
 
 Each delete is written to the users audit trail, with the admin who made it and the user's name at the time.
 

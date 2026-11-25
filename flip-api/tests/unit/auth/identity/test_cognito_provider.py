@@ -794,6 +794,37 @@ class TestDeleteUser:
         assert exc_info.value.__cause__ is client_error
 
 
+class TestIsEnabled:
+    """``is_enabled``: the AdminGetUser lookup the token dependencies make for every caller."""
+
+    USERNAME = "user@example.com"
+
+    @pytest.mark.parametrize(
+        ("response", "expected"), [({"Enabled": True}, True), ({"Enabled": False}, False), ({}, False)]
+    )
+    def test_reflects_the_pool_s_enabled_flag(self, provider, cognito_client, response, expected):
+        cognito_client.admin_get_user.return_value = response
+
+        assert provider.is_enabled(self.USERNAME) is expected
+        cognito_client.admin_get_user.assert_called_once_with(UserPoolId=USER_POOL_ID, Username=self.USERNAME)
+
+    def test_a_user_missing_from_the_pool_is_not_enabled(self, provider, cognito_client):
+        """A token can outlive its user; that is a refusal, not a provider failure."""
+        cognito_client.admin_get_user.side_effect = _client_error("UserNotFoundException", "nope", "AdminGetUser")
+
+        assert provider.is_enabled(self.USERNAME) is False
+
+    def test_any_other_client_error_raises_identity_provider_error(self, provider, cognito_client):
+        client_error = _client_error("TooManyRequestsException", "slow down", "AdminGetUser")
+        cognito_client.admin_get_user.side_effect = client_error
+
+        with pytest.raises(IdentityProviderError) as exc_info:
+            provider.is_enabled(self.USERNAME)
+
+        assert str(exc_info.value) == "Failed to fetch account state"
+        assert exc_info.value.__cause__ is client_error
+
+
 class TestIsMfaEnabled:
     """``is_mfa_enabled``: the AdminGetUser lookup plus the base class's positive-only TTL cache."""
 

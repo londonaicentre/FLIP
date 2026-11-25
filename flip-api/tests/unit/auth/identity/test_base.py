@@ -37,6 +37,7 @@ class InMemoryProvider(IdentityProvider):
         self.mfa_enrolled = mfa_enrolled or set()
         self.mfa_fetches = 0
         self.mfa_resets: list[str] = []
+        self.enabled_fetches = 0
 
     def list_users(self) -> list[CognitoUser]:
         return list(self.users.values())
@@ -47,8 +48,13 @@ class InMemoryProvider(IdentityProvider):
                 return user
         raise UserNotFoundError(f"User with email: {email} or ID: {user_id} is not registered.")
 
-    def set_enabled(self, username: str, enabled: bool) -> None:
-        raise NotImplementedError
+    def _set_enabled(self, username: str, enabled: bool) -> None:
+        user = self.get_user(email=username)
+        self.users[user.id] = user.model_copy(update={"is_disabled": not enabled})
+
+    def _fetch_enabled(self, username: str) -> bool:
+        self.enabled_fetches += 1
+        return not self.get_user(email=username).is_disabled
 
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:
         raise NotImplementedError
@@ -155,6 +161,44 @@ def test_mfa_cache_is_per_provider_instance(alice):
     first.is_mfa_enabled("alice@example.com")
     second.is_mfa_enabled("alice@example.com")
     assert (first.mfa_fetches, second.mfa_fetches) == (1, 1)
+
+
+# --- is_enabled cache ----------------------------------------------------------------------
+
+
+def test_enabled_state_is_cached_within_the_ttl(provider):
+    """Both token dependencies ask on every request; an enabled user must not cost a provider call each time."""
+    assert provider.is_enabled("alice@example.com") is True
+    assert provider.is_enabled("alice@example.com") is True
+    assert provider.enabled_fetches == 1
+
+
+def test_disabled_state_is_never_cached(provider):
+    assert provider.is_enabled("bob@example.com") is False
+    assert provider.is_enabled("bob@example.com") is False
+    assert provider.enabled_fetches == 2
+
+
+def test_enabled_state_cache_expires_after_the_ttl(provider):
+    """A user disabled in another process, or at the provider itself, is refused here within the TTL."""
+    with patch("flip_api.auth.identity.base.time.monotonic", side_effect=[0.0, 0.0, 61.0, 61.0]):
+        provider.is_enabled("alice@example.com")
+        provider.is_enabled("alice@example.com")
+    assert provider.enabled_fetches == 2
+
+
+def test_disabling_a_user_invalidates_their_cached_state(provider):
+    """A disable must take effect on the user's very next request in this process, not after the TTL."""
+    assert provider.is_enabled("alice@example.com") is True
+    provider.set_enabled("alice@example.com", False)
+    assert provider.is_enabled("alice@example.com") is False
+
+
+def test_enabled_and_mfa_states_are_cached_apart(provider):
+    """One answer must never be served for the other question."""
+    provider.mfa_enrolled.add("bob@example.com")
+    assert provider.is_mfa_enabled("bob@example.com") is True
+    assert provider.is_enabled("bob@example.com") is False
 
 
 # --- filter_enabled_users ----------------------------------------------------------------
