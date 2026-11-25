@@ -309,6 +309,11 @@ class KeycloakIdentityProvider(IdentityProvider):
         response = self._request("PUT", f"users/{user_id}", json={"enabled": enabled})
         if response.status_code >= 400:
             raise IdentityProviderError("Failed to update user")
+        if not enabled:
+            # So a session from before the disable does not work again on re-enable.
+            response = self._request("POST", f"users/{user_id}/logout")
+            if response.status_code >= 400:
+                raise IdentityProviderError("Failed to update user")
         logger.debug(f"User {username} {'enabled' if enabled else 'disabled'}")
 
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:

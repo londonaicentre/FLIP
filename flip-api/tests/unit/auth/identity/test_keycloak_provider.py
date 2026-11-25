@@ -415,6 +415,30 @@ def test_set_enabled_updates_the_user(keycloak, provider):
     assert keycloak.users[alice]["enabled"] is True
 
 
+def test_disabling_a_user_logs_them_out_and_enabling_does_not(keycloak, provider):
+    """Otherwise a session from before the disable works again once the account is re-enabled."""
+    alice = keycloak.add_user("alice@example.com")
+    provider.set_enabled("alice@example.com", False)
+    assert keycloak.logged_out == [alice]
+    provider.set_enabled("alice@example.com", True)
+    assert keycloak.logged_out == [alice]
+
+
+def test_is_enabled_asks_for_an_exact_username_match(keycloak, provider):
+    """A prefix search could answer for an enabled near-namesake of a disabled user."""
+    keycloak.add_user("alice@example.com")
+    provider.is_enabled("alice@example.com")
+    params = parse_qs(keycloak.requests[-1].url.query.decode())
+    assert params["username"] == ["alice@example.com"]
+    assert params["exact"] == ["true"]
+
+
+def test_a_user_record_without_the_enabled_flag_is_not_enabled(keycloak, provider):
+    alice = keycloak.add_user("alice@example.com")
+    del keycloak.users[alice]["enabled"]
+    assert provider.is_enabled("alice@example.com") is False
+
+
 def test_set_enabled_for_an_unknown_user_is_not_found(provider):
     with pytest.raises(UserNotFoundError):
         provider.set_enabled("ghost@example.com", False)
@@ -476,6 +500,7 @@ def test_get_user_by_id_of_a_service_account_is_not_found(keycloak, provider):
         ("GET", "/users/{alice}", lambda p, alice: p.get_user(user_id=alice), "Failed to get user"),
         ("GET", "/users", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to look up user"),
         ("PUT", "/users/{alice}", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to update user"),
+        ("POST", "/logout", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to update user"),
         ("DELETE", "/users/{alice}", lambda p, _: p.delete_user("alice@example.com"), "Failed to delete user"),
         ("GET", "/users", lambda p, _: p.is_enabled("alice@example.com"), "Failed to look up user"),
         ("GET", "/credentials", lambda p, _: p.is_mfa_enabled("alice@example.com"), "Failed to fetch MFA state"),

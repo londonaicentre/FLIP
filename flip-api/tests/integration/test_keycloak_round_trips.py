@@ -301,33 +301,49 @@ def test_update_user_toggles_the_enabled_flag(client: TestClient, session, keycl
 def test_a_disabled_admin_s_token_stops_working_and_cannot_re_enable_the_account(
     client: TestClient, session, keycloak_backend
 ):
-    """No dependency override: Keycloak still honours the signature of a token it issued before the disable."""
+    """Real tokens, no dependency override: the old token's signature still verifies after the disable, so only
+    the enabled check refuses it."""
     provider = build_identity_provider()
     email = f"disabled-{uuid4().hex[:8]}@example.com"
     sub = provider.create_user(email, suppress_invite=True)
     provider.set_password(email, CHOSEN_PASSWORD)
     session.add(UserRole(user_id=sub, role_id=RoleRef.ADMIN.value))
+    session.add(UserRole(user_id=SEEDED_ADMIN_SUB, role_id=RoleRef.ADMIN.value))
+    session.add(Trust(name="XNAT Sync Trust"))  # update_user enqueues a task per registered trust
     session.commit()
-    bearer = {"Authorization": f"Bearer {_sign_in(keycloak_backend, email, CHOSEN_PASSWORD)['access_token']}"}
+    tokens = _sign_in(keycloak_backend, email, CHOSEN_PASSWORD)
+    bearer = {"Authorization": f"Bearer {tokens['access_token']}"}
+    other_admin = {
+        "Authorization": f"Bearer {_sign_in(keycloak_backend, ADMIN_EMAIL_1, SEEDED_PASSWORD)['access_token']}"
+    }
 
     settings = get_settings()
     original = settings.ENFORCE_MFA
     settings.ENFORCE_MFA = False
     try:
         assert client.get("/api/users/me", headers=bearer).status_code == 200
-        # Through the hub's own provider, as the update route does: another instance would leave
-        # this one serving its cached "enabled" for up to a minute.
-        _cached_provider().set_enabled(email, False)
+        disable = client.put(f"/api/users/{sub}", json={"disabled": True}, headers=other_admin)
 
         refused = client.get("/api/users/me", headers=bearer)
-        re_enable = client.put(f"/api/users/{sub}", json={"disabled": False}, headers=bearer)
+        self_enable = client.put(f"/api/users/{sub}", json={"disabled": False}, headers=bearer)
+        still_disabled = provider.get_user(user_id=sub).is_disabled
+
+        enable = client.put(f"/api/users/{sub}", json={"disabled": False}, headers=other_admin)
     finally:
         settings.ENFORCE_MFA = original
 
+    assert disable.status_code == 200, disable.text
     assert refused.status_code == 401, refused.text
     assert refused.json() == {"detail": "Account is disabled"}
-    assert re_enable.status_code == 401, re_enable.text
-    assert provider.get_user(user_id=sub).is_disabled is True
+    assert self_enable.status_code == 401, self_enable.text
+    assert still_disabled is True
+    assert enable.status_code == 200, enable.text
+    # The session from before the disable does not come back with the account.
+    refresh = httpx.post(
+        f"{keycloak_backend}/realms/flip/protocol/openid-connect/token",
+        data={"grant_type": "refresh_token", "client_id": "flip-ui", "refresh_token": tokens["refresh_token"]},
+    )
+    assert refresh.status_code == 400  # no message: a 200 body holds tokens
 
 
 def test_set_roles_for_an_unknown_user_returns_404(client: TestClient, session, keycloak_backend):

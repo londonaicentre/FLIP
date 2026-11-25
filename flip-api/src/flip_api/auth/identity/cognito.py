@@ -145,9 +145,9 @@ class CognitoIdentityProvider(IdentityProvider):
             if enabled:
                 self.client.admin_enable_user(UserPoolId=self._pool_id, Username=username)
             else:
-                # Also revokes the user's tokens at Cognito. The hub verifies tokens offline, so
-                # what stops theirs here is ``is_enabled``.
                 self.client.admin_disable_user(UserPoolId=self._pool_id, Username=username)
+                # So a refresh token from before the disable does not work again on re-enable.
+                self.client.admin_user_global_sign_out(UserPoolId=self._pool_id, Username=username)
             logger.debug(f"User {username} {'enabled' if enabled else 'disabled'}")
         except ClientError as e:
             logger.exception("Error updating user")

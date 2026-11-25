@@ -606,11 +606,28 @@ class TestSetEnabled:
         cognito_client.admin_disable_user.assert_called_once_with(UserPoolId=USER_POOL_ID, Username="user@example.com")
         cognito_client.admin_enable_user.assert_not_called()
 
+    def test_disable_revokes_the_user_s_sessions_after_disabling(self, provider, cognito_client):
+        """Otherwise a refresh token from before the disable works again once the account is re-enabled."""
+        provider.set_enabled("user@example.com", False)
+
+        assert [call[0] for call in cognito_client.method_calls] == ["admin_disable_user", "admin_user_global_sign_out"]
+        cognito_client.admin_user_global_sign_out.assert_called_once_with(
+            UserPoolId=USER_POOL_ID, Username="user@example.com"
+        )
+
+    def test_a_failed_sign_out_is_a_provider_error(self, provider, cognito_client):
+        client_error = _client_error("TooManyRequestsException", "slow down", "AdminUserGlobalSignOut")
+        cognito_client.admin_user_global_sign_out.side_effect = client_error
+
+        with pytest.raises(IdentityProviderError, match="Failed to update user"):
+            provider.set_enabled("user@example.com", False)
+
     def test_enable_routes_through_admin_enable_user(self, provider, cognito_client):
         provider.set_enabled("user@example.com", True)
 
         cognito_client.admin_enable_user.assert_called_once_with(UserPoolId=USER_POOL_ID, Username="user@example.com")
         cognito_client.admin_disable_user.assert_not_called()
+        cognito_client.admin_user_global_sign_out.assert_not_called()
 
     def test_client_error_raises_identity_provider_error(self, provider, cognito_client):
         """The ClientError text (request IDs, ARNs) is logged server-side, never echoed."""
