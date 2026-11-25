@@ -63,8 +63,9 @@ def update_user_endpoint(
         UpdateUserResponse: The updated user fields
 
     Raises:
-        HTTPException: If the user does not have permission to update a user, if the user is not found, or if there is
-        an error updating the user in Cognito or the database.
+        HTTPException: If the user does not have permission to update a user, if the user is not found, if the
+        caller tries to enable or disable their own account (409), or if there is an error updating the user in
+        Cognito or the database.
     """
     try:
         # Check if user has permission to manage users
@@ -72,6 +73,13 @@ def update_user_endpoint(
             logger.error(f"User with ID: {token_id} was unable to manage users")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail=f"User with ID: {token_id} was unable to manage users"
+            )
+
+        # A token outlives a disable by up to its lifetime, so it must not be able to undo one.
+        if user_update.disabled is not None and user_id == token_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You cannot enable or disable your own account; ask another admin to do it.",
             )
 
         # Look up the username (email). `get_username` raises 404 if the
