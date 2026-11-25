@@ -208,6 +208,55 @@ def test_a_lookup_in_flight_during_a_disable_does_not_cache_its_stale_answer(pro
     assert provider.is_enabled("alice@example.com") is False
 
 
+def test_disabling_a_user_invalidates_the_state_cached_under_another_name_for_the_user(provider, alice):
+    """The gate asks under the token's username claim, the admin route disables under the directory e-mail."""
+    token_username = str(alice.id)
+    by_email = provider._fetch_enabled
+    with patch.object(provider, "_fetch_enabled", side_effect=lambda _name: by_email("alice@example.com")):
+        assert provider.is_enabled(token_username) is True
+        provider.set_enabled("alice@example.com", False)
+        assert provider.is_enabled(token_username) is False
+
+
+def test_a_lookup_landing_while_the_disable_is_in_flight_is_not_left_cached(provider):
+    apply = provider._set_enabled
+
+    def a_request_lands_first(username: str, enabled: bool) -> None:
+        assert provider.is_enabled(username) is True
+        apply(username, enabled)
+
+    with patch.object(provider, "_set_enabled", side_effect=a_request_lands_first):
+        provider.set_enabled("alice@example.com", False)
+    assert provider.is_enabled("alice@example.com") is False
+
+
+def test_a_disable_that_raised_after_landing_still_invalidates_the_cached_state(provider):
+    """A timeout can follow a change the backend did apply; the admin sees an error, the user must not stay in."""
+    apply = provider._set_enabled
+
+    def land_then_time_out(username: str, enabled: bool) -> None:
+        apply(username, enabled)
+        raise TimeoutError
+
+    assert provider.is_enabled("alice@example.com") is True
+    with patch.object(provider, "_set_enabled", side_effect=land_then_time_out), pytest.raises(TimeoutError):
+        provider.set_enabled("alice@example.com", False)
+    assert provider.is_enabled("alice@example.com") is False
+
+
+def test_an_mfa_reset_that_raised_after_landing_still_invalidates_the_cached_state(provider):
+    reset = provider._reset_mfa
+
+    def land_then_time_out(username: str) -> None:
+        reset(username)
+        raise TimeoutError
+
+    assert provider.is_mfa_enabled("alice@example.com") is True
+    with patch.object(provider, "_reset_mfa", side_effect=land_then_time_out), pytest.raises(TimeoutError):
+        provider.reset_mfa("alice@example.com")
+    assert provider.is_mfa_enabled("alice@example.com") is False
+
+
 def test_enabled_and_mfa_states_are_cached_apart(provider):
     """One answer must never be served for the other question."""
     provider.mfa_enrolled.add("bob@example.com")

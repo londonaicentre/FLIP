@@ -114,16 +114,15 @@ class IdentityProvider(ABC):
         """Ask the backend whether ``username`` exists and may sign in."""
 
     def set_enabled(self, username: str, enabled: bool) -> None:
-        """Enable or disable sign-in for ``username``, and make the change visible on their next request."""
-        self._set_enabled(username, enabled)
-        self._forget_cached_states()
+        """Enable or disable sign-in for ``username``, and drop this process's cached states."""
+        try:
+            self._set_enabled(username, enabled)
+        finally:
+            # Also when it raised: a timeout can follow a change the backend did apply.
+            self._forget_cached_states()
 
     def is_enabled(self, username: str) -> bool:
-        """Whether ``username`` may sign in, with a yes cached briefly.
-
-        A token is verified offline and outlives a disable by up to its lifetime; this is what
-        stops a disabled user's token at the hub.
-        """
+        """Whether ``username`` exists and may sign in, with a yes cached briefly."""
         return self._cached_yes("enabled", username, self._fetch_enabled)
 
     @abstractmethod
@@ -162,8 +161,10 @@ class IdentityProvider(ABC):
 
     def reset_mfa(self, username: str) -> None:
         """Clear ``username``'s MFA and make the change visible on their next request."""
-        self._reset_mfa(username)
-        self._forget_cached_states()
+        try:
+            self._reset_mfa(username)
+        finally:
+            self._forget_cached_states()
 
     # --- helpers shared by every backend --------------------------------------------------
 
