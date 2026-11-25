@@ -101,8 +101,16 @@ def test_every_directory_method_is_delegated_with_its_arguments(provider, inner)
     inner.describe_target.assert_called_once_with()
 
 
+def test_an_unreachable_provider_during_the_enabled_check_is_a_503(provider, inner):
+    """The path every authenticated request takes."""
+    inner.is_enabled.side_effect = IdentityProviderUnavailable("Keycloak is not reachable")
+    with pytest.raises(HTTPException) as exc_info:
+        provider.is_enabled("a@b.c")
+    assert exc_info.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
 def test_the_enabled_backend_hooks_are_delegated_and_translated(provider, inner):
-    """As for the MFA hooks below: a direct call is held to the same table."""
+    """The wrapper overrides the abstract enabled hooks too, so a direct call is held to the same table."""
     inner._fetch_enabled.return_value = True
     assert provider._fetch_enabled("a@b.c") is True
     provider._set_enabled("a@b.c", False)

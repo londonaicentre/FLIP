@@ -75,7 +75,8 @@ def update_user_endpoint(
                 status_code=status.HTTP_403_FORBIDDEN, detail=f"User with ID: {token_id} was unable to manage users"
             )
 
-        # A token outlives a disable by up to its lifetime, so it must not be able to undo one.
+        # A disabled admin's token can still pass in another process for up to a minute and must
+        # not undo the disable; nor may an admin lock themselves out.
         if user_update.disabled is not None and user_id == token_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

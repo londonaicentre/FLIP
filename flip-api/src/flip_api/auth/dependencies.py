@@ -55,7 +55,7 @@ def require_enabled_account(idp: IdentityProvider, identity: VerifiedIdentity) -
     """Refuse a valid token whose account has since been disabled or removed at the identity provider.
 
     A token is verified offline, so it outlives a disable by up to its lifetime; asking the
-    provider is what makes a disable stop the user. The answer is cached briefly per process
+    provider is what makes a disable stop the user. A yes is cached briefly per process
     (:meth:`IdentityProvider.is_enabled`).
 
     Args:
@@ -67,7 +67,11 @@ def require_enabled_account(idp: IdentityProvider, identity: VerifiedIdentity) -
     """
     if not idp.is_enabled(identity.username):
         logger.warning(f"Token for disabled account {identity.sub} refused")
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is disabled")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Account is disabled",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def verify_token(
