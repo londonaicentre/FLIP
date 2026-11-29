@@ -292,8 +292,10 @@ version is now one git tag covering OMOP *and* Orthanc, so two independently pin
 no longer describe a coherent state.
 
 Helm ignores unknown keys silently, so a values file still pinning the old keys keeps installing —
-it simply stops taking effect, and the deployment follows the new default for both stores. That is
-a silent change of the deployed data version, not an error, so **check your values file before
+it simply stops taking effect, and the deployment follows the new default for both stores. Since
+FLIP#2111 the seed hook fills only an empty store, so a seeded trust keeps its data until `make reseed
+KIT=<CODE>`, but a fresh install (or an emptied store) gets the new default. That is a silent change of
+the data version it seeds, not an error, so **check your values file before
 upgrading**:
 
 | Before | After |
@@ -346,7 +348,7 @@ version fails to render. Delete the removed values from your overrides:
 | `flClient.hostAwsMount.enabled` / `.readOnly` | none — the fl-client mounts no AWS credentials |
 | `flClient.s3EndpointOverride` | none |
 | the `s3-access-key-id` / `s3-secret-access-key` / `aws-session-token` secret keys | none — drop them from your generated `values-secrets.yaml` and from any existing Secret |
-| `make patch-aws-creds` | `make stage-kit KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` |
+| `make patch-aws-creds` | `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` |
 
 The failure mode if you miss one is loud rather than silent: an unknown value is ignored by
 Helm, but a missing `flClient.kitHostPath` fails the render by name, and a kit that never

@@ -665,7 +665,8 @@ dial is set separately (FLIP#1365):
   kit's `fed_client.json`.
 - **Everything else on the trust side:** `FL_EDGE_PORT=8003` in `.env.stag`, which `sync-trust-kit` copies
   into each kit (and refuses to default for a staging kit). It drives the Flower `--superlink`, the Kubernetes
-  egress rule and the Helm Flower superlink; unset, it falls back to `FL_SERVER_PORT`, so production needs nothing.
+  egress rule, the Helm Flower superlink and, since FLIP#2051, the FLARE client's port too (fl-client-init rewrites
+  `fed_client.json`, Helm `flClient.nvflare.serverPort`); unset, it falls back to `FL_SERVER_PORT`.
   The same value is the optional Terraform input `fl_edge_port` (`TF_VAR_fl_edge_port`, exported only when
   `FL_EDGE_PORT` is set), which reaches nothing but flip-api's task env, for the kits downloaded from the UI
   (FLIP#1852). CI reads it from the optional `FL_EDGE_PORT` variable on the GitHub environment, so set that to
