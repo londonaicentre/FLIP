@@ -917,7 +917,7 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
         a specific base application to be selected. Defaults to 'standard'.
 
     Raises:
-        EnvironmentError: If the S3 bucket environment variables are not set.
+        ValueError: If config.json cannot be read from S3 or is not valid JSON.
         FileNotFoundError: If the base files are missing.
         ModelFilesError: If the model files are missing.
         ModelFilesError: If no config.json is among the scanned model files — it is required for
@@ -1133,7 +1133,7 @@ def bundle_flower_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) 
         a specific base application to be selected. Defaults to 'standard'.
 
     Raises:
-        EnvironmentError: If the S3 bucket environment variables are not set.
+        ValueError: If config.json cannot be read from S3 or is not valid JSON.
         FileNotFoundError: If the base files are missing.
         ModelFilesError: If the model files are missing.
         ModelFilesError: If no config.json is among the scanned model files — it is required for
@@ -1356,7 +1356,7 @@ def get_bundle_urls(s3_path: str) -> list[str]:
         list[str]: A list of pre-signed URLs for the bundle files.
 
     Raises:
-        ClientError: If there is an error listing objects or generating pre-signed URLs.
+        RuntimeError: If listing the objects or generating the pre-signed URLs fails.
     """
     logger.info(f"Getting bundle URLs from {s3_path}")
 
