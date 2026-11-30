@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM orthancteam/orthanc:25.12.2
+FROM orthancteam/orthanc:26.11.1
 
 # FLIP-PT-091: HTTP basic auth is always enforced. Users come from
 # ORTHANC__REGISTERED_USERS, injected at runtime — compose builds it from the
@@ -54,6 +54,6 @@ RUN chmod 666 /etc/hostid \
 USER orthanc
 
 # Setting ENTRYPOINT resets the CMD inherited from the base image — restate it
-# (base 25.12.2: ENTRYPOINT ["/docker-entrypoint.sh"], CMD ["/tmp/orthanc.json"]).
+# (base 26.11.1: ENTRYPOINT ["/docker-entrypoint.sh"], CMD ["/tmp/orthanc.json"]).
 ENTRYPOINT ["/flip-entrypoint.sh"]
 CMD ["/tmp/orthanc.json"]

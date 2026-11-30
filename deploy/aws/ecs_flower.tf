@@ -24,6 +24,14 @@
 # task registers every key each time it runs; add_fl_kits_flower.sh runs it as it is,
 # after copying new keys to EFS, against the running SuperLink.
 
+locals {
+  # EFS volumes, name → access-point key (efs.tf).
+  flower_register_keys_task_volumes = {
+    "efs-fl-net-1-certs" = "fl_server_certs"
+    "efs-fl-net-1-keys"  = "fl_server_keys"
+  }
+}
+
 resource "aws_ecs_task_definition" "flower_register_supernode_keys" {
   count                    = var.enable_efs && var.fl_backend == "flower" ? 1 : 0
   family                   = "flower-register-supernode-keys"
@@ -89,10 +97,7 @@ resource "aws_ecs_task_definition" "flower_register_supernode_keys" {
   }
 
   dynamic "volume" {
-    for_each = {
-      "efs-fl-net-1-certs" = "fl_server_certs"
-      "efs-fl-net-1-keys"  = "fl_server_keys"
-    }
+    for_each = local.flower_register_keys_task_volumes
     content {
       name = volume.key
       efs_volume_configuration {

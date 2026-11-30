@@ -828,8 +828,8 @@ The hub checks only itself; a trust is checked from its own node (`make -C trust
 
 > **Upgrading a trust deployed before the XNAT port split (FLIP#993) — every existing trust must
 > act:** `XNAT_PORT` used to mean both the DICOM receiver and the web UI. It now means the DICOM
-> receiver only, and the web UI has its own `XNAT_WEB_PORT`. Both are published on the host on
-> **every** deployment, not only where a real PACS is configured, so the two must differ. A kit
+> receiver only, and the web UI has its own `XNAT_WEB_PORT`. The two must differ on **every** kit,
+> not only where a real PACS is configured (the receiver is host-published for a real PACS, FLIP#1142). A kit
 > file that sets only `XNAT_PORT` resolves them to the same number — `XNAT_WEB_PORT` defaults to
 > `XNAT_PORT` — so the next `make up-trust` / `up-trust-ec2` / `upgrade-trust` on that kit is
 > **refused** by the collision guard, which names both values and the kit file to edit (the

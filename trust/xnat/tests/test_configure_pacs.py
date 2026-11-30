@@ -883,6 +883,7 @@ RECEIVER_DRIFTS = {
     "directArchive": ({}, {"directArchive": False}),
     "anonymizationEnabled": ({}, {"anonymizationEnabled": False}),
     "whitelistEnabled": ({}, {"whitelistEnabled": True}),
+    "whitelist": ({"PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10"}, {}),
     "routingExpressionsEnabled": ({}, {"routingExpressionsEnabled": True}),
     "projectRoutingExpression": ({}, {"projectRoutingExpression": "(0008,1030):^(.*)$:1"}),
     "subjectRoutingExpression": ({}, {"subjectRoutingExpression": "(0010,0020):^(.*)$:1"}),
@@ -907,8 +908,9 @@ def test_a_drifted_receiver_is_updated_in_place_under_the_same_id(tmp_path, env,
     )
     for field in ("enabled", "customProcessing", "directArchive", "anonymizationEnabled"):
         assert receiver[field] is True, field
-    for field in ("whitelistEnabled", "routingExpressionsEnabled"):
-        assert receiver[field] is False, field
+    assert receiver["routingExpressionsEnabled"] is False
+    senders = env.get("PACS_STORE_SENDERS", "")
+    assert (receiver["whitelistEnabled"], receiver["whitelist"]) == (bool(senders), [senders] if senders else [])
     for field in ("projectRoutingExpression", "subjectRoutingExpression", "sessionRoutingExpression"):
         assert receiver[field] == "", field
 
@@ -1117,10 +1119,46 @@ def test_scp_receiver_keeps_the_settings_the_dqr_import_path_depends_on(tmp_path
     assert receiver["customProcessing"] is True
     assert receiver["anonymizationEnabled"] is True
     assert receiver["enabled"] is True
-    # Routing/whitelisting are off deliberately: FLIP routes by DQR's identifier, and a whitelist
-    # here would silently drop studies the platform asked for.
+    # Routing is off: FLIP routes by DQR's identifier. The whitelist is off until the kit names the
+    # PACS's senders (see the PACS_STORE_SENDERS tests), since a wrong one drops the studies FLIP asked for.
     assert receiver["whitelistEnabled"] is False
+    assert receiver["whitelist"] == []
     assert receiver["routingExpressionsEnabled"] is False
+
+
+def test_store_senders_turn_the_whitelist_on_with_xnats_entries(tmp_path):
+    """PACS_STORE_SENDERS becomes XNAT's sender whitelist: entries trimmed, blanks and repeats dropped (FLIP#1143)."""
+    env = {"PACS_STORE_SENDERS": " PACSSTORE@10.0.0.10, 10.0.0.0/24 ,,PACSSTORE@10.0.0.10"}
+    code, payloads, output = run_configure(tmp_path, env)
+    assert code == 0, output
+    receiver = payload_for(payloads, "/xapi/dicomscp")
+    assert receiver["whitelistEnabled"] is True
+    assert receiver["whitelist"] == ["10.0.0.0/24", "PACSSTORE@10.0.0.10"]
+    assert "accepts C-STORE only from: 10.0.0.0/24, PACSSTORE@10.0.0.10" in output
+
+    code, payloads, output = run_configure(tmp_path / "again", env, scp_state=json.dumps(receivers_after(tmp_path)))
+    assert code == 0, output
+    assert scp_writes(payloads) == [], "the re-run rewrote a receiver that already matched"
+
+
+def test_whitelist_order_xnat_returns_is_not_drift(tmp_path):
+    """XNAT keeps the whitelist as a set and lists it in its own order; that is not a change to write."""
+    scp_state = live_receiver(whitelistEnabled=True, whitelist=["PACSSTORE@10.0.0.10", "10.0.0.0/24"])
+    env = {"PACS_STORE_SENDERS": "10.0.0.0/24,PACSSTORE@10.0.0.10"}
+    code, payloads, output = run_configure(tmp_path, env, scp_state=scp_state)
+    assert code == 0, output
+    assert scp_writes(payloads) == []
+
+
+def test_unsetting_store_senders_turns_the_whitelist_off_in_place(tmp_path):
+    """A kit that drops the setting gets an open receiver back, under the same id, with a line saying so."""
+    scp_state = live_receiver(whitelistEnabled=True, whitelist=["PACSSTORE@10.0.0.10"])
+    code, payloads, output = run_configure(tmp_path, scp_state=scp_state)
+    assert code == 0, output
+    assert scp_writes(payloads) == [("PUT", f"{SCP}/2")]
+    [receiver] = receivers_after(tmp_path)
+    assert (receiver["whitelistEnabled"], receiver["whitelist"]) == (False, [])
+    assert "accepts C-STORE from any sender that reaches port 8104" in output
 
 
 def test_site_wide_anonymization_is_uploaded_and_enabled(tmp_path):

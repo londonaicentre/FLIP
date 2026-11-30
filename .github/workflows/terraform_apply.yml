@@ -249,7 +249,9 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Log in to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
 
       # Most applies build no `sha-<short7>` image, and waiting the full budget
       # for one idles the runner, with FL quiesced on an fl_quiesced re-dispatch.
@@ -320,6 +322,7 @@ jobs:
           FLIP_DEMO_BUCKET_NAME: ${{ vars.FLIP_DEMO_BUCKET_NAME }}
           FL_SERVER_PORT: ${{ vars.FL_SERVER_PORT }}
           ENFORCE_MFA: ${{ vars.ENFORCE_MFA }}
+          AUTO_UPGRADE_TARGET_RELEASE: ${{ vars.AUTO_UPGRADE_TARGET_RELEASE }}
           FL_ADMIN_DIRECTORY: ${{ vars.FL_ADMIN_DIRECTORY }}
           TRUST_API_KEY_HEADER: ${{ vars.TRUST_API_KEY_HEADER }}
           SES_VERIFIED_EMAIL: ${{ vars.SES_VERIFIED_EMAIL }}

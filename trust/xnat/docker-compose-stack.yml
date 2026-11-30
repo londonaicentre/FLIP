@@ -17,21 +17,10 @@ services:
       placement:
         constraints: [node.role == manager]
     ports:
-      # Host-published web UI, and the DICOM SCP receiver next to it. The receiver has to be
-      # published for a real trust PACS: FLIP retrieves by DQR, so after XNAT issues C-FIND/C-MOVE
-      # the PACS opens a *new* association back to XNAT to C-STORE the studies — that return leg is
-      # inbound, and without a published port it never arrives (queries succeed, retrievals silently
-      # time out; FLIP#993). The mocked Orthanc reaches xnat-web:${XNAT_PORT} over the container
-      # network and doesn't need the publication, but every deployment gets it so development
-      # exercises the same wiring a real-PACS trust runs.
-      #
-      # XNAT_PORT is used on both sides of the mapping deliberately: DQR matches the C-MOVE
-      # destination against a registered SCP receiver by exact AE title and port, so the port the
-      # PACS connects to must be the same number XNAT binds — no translation is possible on this
-      # leg. Both ports are host-published, so XNAT_WEB_PORT and XNAT_PORT must differ; the Makefile
-      # refuses to deploy if they collide.
+      # Host-published web UI. The DICOM SCP receiver (XNAT_PORT) is published only for a trust
+      # whose kit names a real PACS, by docker-compose-stack.real-pacs.yml (FLIP#1142); the mocked
+      # Orthanc reaches xnat-web:${XNAT_PORT} over the container network.
       - ${XNAT_WEB_PORT}:8080
-      - ${XNAT_PORT}:${XNAT_PORT}
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -71,6 +60,7 @@ services:
       # A per-PACS capability, not a preference: a PACS without relational-query support
       # rejects the association unless this is false.
       - PACS_SUPPORTS_EXTENDED_NEGOTIATIONS=${PACS_SUPPORTS_EXTENDED_NEGOTIATIONS-true}
+      - PACS_STORE_SENDERS=${PACS_STORE_SENDERS-}
       # PACS throttle — a production PACS may refuse further associations after a certain volume.
       - PACS_AVAILABILITY_DAYS=${PACS_AVAILABILITY_DAYS-MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY,SATURDAY,SUNDAY}
       - PACS_AVAILABILITY_START=${PACS_AVAILABILITY_START-00:00}
