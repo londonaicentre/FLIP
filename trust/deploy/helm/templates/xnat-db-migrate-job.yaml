@@ -21,7 +21,10 @@ agent (FLIP#1644) holds no `pods/exec`, and must not. It is a pre-upgrade hook i
 
 Nothing is dumped unless the volume says so. The init container reads the volume (the image's own
 $PGDATA and $PG_MAJOR are the target) and writes `dump` or `skip` to an emptyDir both containers
-read; on a pinned xnat (xnat.image.pin) the image is the running one, so every upgrade is a `skip`.
+read. On a pinned xnat (xnat.image.pin) the image is normally the running one, so an upgrade is a
+`skip` -- unless the pin itself moves to a newer major, or the site pinned back to the older release
+after a move and that server has run since (a rollback, which is what the image's own guard refuses
+to start on): then the volume says `dump`.
 
 Why two containers rather than one: the dump needs the xnat-db image (its newer pg_dump is what can
 read the older server), which carries no kubectl and no curl, and stopping xnat-web needs the
@@ -69,7 +72,8 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation
 data:
   # Kept as files rather than inlined so they can be read, linted and tested on their own; the
-  # chart is packaged by itself, so they travel with it (.helmignore ships config/).
+  # chart is packaged by itself, and .helmignore keeps everything but Chart.yaml, templates/, the
+  # values files and config/, so they travel with it.
   xnat-db-migrate-decide.sh: |
 {{ .Files.Get "config/xnat-db-migrate-decide.sh" | indent 4 }}
   xnat-db-migrate-dump.sh: |
@@ -186,8 +190,8 @@ metadata:
     "helm.sh/hook-weight": "-5"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
-  # No retry: a second attempt would start from a half-moved volume, and the first attempt's log is
-  # the only record of why it stopped.
+  # No retry: a second attempt would re-run the dump against a volume the first one may have changed
+  # (pg<target>/ moved aside), and the first attempt's log is the only record of why it stopped.
   backoffLimit: 0
   # The backstop under the two waits inside the pod, which are the path: both are bounded by
   # migrateDump.timeoutSeconds, and the scaler restores xnat-web when its wait expires. Only a pod

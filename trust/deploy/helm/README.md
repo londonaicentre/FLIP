@@ -275,8 +275,16 @@ published chart, and the auto-upgrade agent — and needs no `pods/exec`. If the
 scales `xnat-web` back to where it was and fails, so the `helm upgrade` stops and the trust keeps
 serving on the old release; if it succeeds, `xnat-web` stays at zero and the upgrade itself brings it
 back onto the restored database. The hook does nothing when the volume is already on the image's
-major — so an ordinary release upgrade, and any upgrade with `xnat.image.pin` set, passes straight
-through it.
+major — so an ordinary release upgrade, and an upgrade with `xnat.image.pin` set to an older release,
+passes straight through it.
+
+**Helm has to wait longer than the hook can take**, or it stops waiting on a dump that is still
+running and leaves `xnat-web` at zero on an upgrade that has already failed. The hook's own ceiling is
+`xnat.db.migrateDump.timeoutSeconds` (1800 s) plus the Job's 300 s and a pull margin, so
+`HELM_TIMEOUT` defaults to 45m here and `preflight` refuses a shorter one
+(`scripts/check_helm_timeout.py`); the auto-upgrade agent derives its `--timeout` from the release's
+values the same way. A plain `helm upgrade` needs `--timeout` above that ceiling too — with the
+defaults, 40m or more.
 
 `xnat.db.persistence.pgdataSubdir` keeps its value: it now names the part of the volume xnat-db
 mounts (`subPath`) rather than setting `PGDATA`, so `pgdata` on AKS and EKS still finds the old

@@ -383,6 +383,14 @@ Turning it on or off
   PostgreSQL major, the chart stops ``xnat-web`` and dumps the ``xnat`` database beside the running cluster for the
   new server to restore on its first start. If that dump fails, nothing is upgraded: ``xnat-web`` is started again on
   the old server, the attempt is reported as *Failed*, and the Trust stays on the release it was on.
+
+  The one way out of that pattern is a helm client that stops waiting while the hook is still running: the dump would
+  finish, ``xnat-web`` would stay at zero because the upgrade is meant to bring it back, and there is no operator at
+  the cluster on this path. So the agent derives its ``--timeout`` from the release's own
+  ``xnat.db.migrateDump.timeoutSeconds`` (plus the hook's Job allowance), and the chart refuses an
+  ``autoUpgrade.activeDeadlineSeconds`` that cannot cover the hook and still leave the agent its verification time.
+  A failed attempt after a *successful* dump therefore still reports *Failed*, and that Trust's ``xnat-web`` needs
+  ``kubectl -n <namespace> scale deployment <xnat-web> --replicas=1`` by hand.
 - **What the agent checks first.** Before the window or the job list it looks at the site itself: ``trust-api``'s
   ``/health`` answering, no dead tasks, and a hub key that still matches. A Trust that fails any of those is reported
   with the failing check, rather than being upgraded on top of a problem the upgrade did not cause. The full order

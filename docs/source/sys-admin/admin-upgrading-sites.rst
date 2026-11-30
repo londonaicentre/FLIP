@@ -360,7 +360,13 @@ The old cluster stays on the volume for a rollback until
 Because the dump is a chart hook, every Helm path takes it — ``upgrade-trust-k8s``, a plain ``helm upgrade`` of the
 published chart, and automatic upgrades (:ref:`admin-trust-auto-upgrade`). If it fails, ``xnat-web`` is started again
 on the old server and the upgrade stops, leaving the site on the release it was on. After a rollback the old cluster
-has run again since the dump was taken, so ``xnat-db`` refuses that dump; the next upgrade takes a fresh one.
+has run again since the dump was taken, so ``xnat-db`` refuses that dump; the next upgrade dumps it again and moves
+the newer, now stale, cluster aside.
+
+Helm must be told to wait longer than the hook can take, or it gives up on a dump that is still running and leaves
+``xnat-web`` at zero behind a failed upgrade. ``make`` targets are covered: ``HELM_TIMEOUT`` defaults to 45m and
+``preflight`` refuses a value below the hook's ceiling. A plain ``helm upgrade`` needs ``--timeout`` of 40m or more
+(with the default ``xnat.db.migrateDump.timeoutSeconds: 1800``).
 
 If ``xnat-db`` has refused to start:
 

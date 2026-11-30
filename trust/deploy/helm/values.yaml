@@ -883,13 +883,18 @@ xnat:
     # Before an upgrade moves xnat-db to a newer PostgreSQL major, dump the xnat database beside
     # the running cluster for the new server to restore on its first start (FLIP#2071, FLIP#1812).
     # A pre-upgrade hook, so every path — `make upgrade-trust-k8s`, a plain `helm upgrade`, the
-    # auto-upgrade agent — takes the dump. It does nothing when the volume is already on the
-    # image's major (so on a pinned xnat, and on every ordinary release upgrade).
+    # auto-upgrade agent — takes the dump. It does nothing when the volume is already on the image's
+    # major: an ordinary release upgrade, or a pinned xnat whose pin has not moved to a newer major.
+    # A pin that does move, or a site that pinned back after a move and ran the old server again,
+    # is dumped again rather than served from the cluster the guard would refuse.
     migrateDump:
       enabled: true
       # Bounds both of the hook's waits: for xnat-web's pods to go, and for the dump to finish.
       # On expiry xnat-web is scaled back to where it was and the upgrade fails rather than
       # applying a release with no dump behind it. The Job's own deadline is this plus 300s.
+      # Helm has to be told to wait longer than the whole hook: the Makefile's HELM_TIMEOUT (45m)
+      # and the agent's own --timeout both derive from this value, and `make deploy` (preflight)
+      # refuses one that is shorter. A plain `helm upgrade` needs --timeout above this + 480s.
       timeoutSeconds: 1800
       # Stopping xnat-web is a Kubernetes API call, which the xnat-db image cannot make (no curl,
       # no kubectl), so that half runs in uv's image — the same mirrored digest as

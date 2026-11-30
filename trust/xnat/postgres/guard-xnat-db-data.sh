@@ -13,8 +13,9 @@
 # xnat-db's entrypoint: refuse a data dir it would mishandle, then hand over to the password guard.
 #
 # PGDATA is pg<major>/ under the volume (Dockerfile). A cluster from an older major sits one level
-# up, and the upgrade verbs leave a dump of it there (trust/xnat/scripts/xnat_db_migrate_dump.sh)
-# for the first start to restore (restore-xnat-dump.sh), which marks a finished restore in PGDATA.
+# up, and the upgrade leaves a dump of it there -- the chart's pre-upgrade hook on Kubernetes
+# (trust/deploy/helm/config/xnat-db-migrate-dump.sh), xnat_db_migrate_dump.sh on Compose -- for the
+# first start to restore (restore-xnat-dump.sh), which marks a finished restore in PGDATA.
 # Without these checks the first would start XNAT as an empty site, the second on half a database.
 set -e
 
