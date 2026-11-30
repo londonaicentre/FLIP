@@ -871,6 +871,8 @@ const upgradeFor = (trustId: string): IAutoUpgrade | null => upgradeById.value[t
 
 const UPGRADE_LABELS: Record<AutoUpgradeState, string> = {
     UP_TO_DATE: "Up to date",
+    NO_TARGET: "No release",
+    UNKNOWN: "Unknown",
     PENDING: "Pending",
     IN_PROGRESS: "Upgrading",
     SUCCEEDED: "Upgraded",
@@ -880,6 +882,8 @@ const UPGRADE_LABELS: Record<AutoUpgradeState, string> = {
 // Whole literals so the JIT emits them: a failed upgrade is the one an admin has to act on.
 const UPGRADE_CLASSES: Record<AutoUpgradeState, string> = {
     UP_TO_DATE: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    NO_TARGET: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    UNKNOWN: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
     PENDING: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
     IN_PROGRESS: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
     SUCCEEDED: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
@@ -917,6 +921,12 @@ const upgradeTitle = (view: IAutoUpgrade): string => {
         return view.lastAttempt?.detail
             ? `Failed to move to ${view.lastAttempt.release}: ${view.lastAttempt.detail}`
             : `Failed to move to ${view.lastAttempt?.release ?? view.targetRelease ?? "the next release"}`;
+    }
+    if (view.state === "NO_TARGET") {
+        return "The hub runs a development build, not a release, so there is nothing to upgrade to";
+    }
+    if (view.state === "UNKNOWN") {
+        return "This Trust reports no release (a development build), so the hub cannot tell whether it is behind";
     }
     if (view.state === "IN_PROGRESS") {
         return view.targetRelease ? `Upgrading to ${view.targetRelease}` : "Upgrading";

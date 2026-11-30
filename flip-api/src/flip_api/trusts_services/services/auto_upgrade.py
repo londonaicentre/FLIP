@@ -197,6 +197,10 @@ def view_for_admin(trust: Trust, db: Session, names: dict[UUID, str] | None = No
         state = UpgradeViewState.IN_PROGRESS
     elif failed is not None:
         state = UpgradeViewState.FAILED
+    elif target is None:
+        state = UpgradeViewState.NO_TARGET
+    elif current is None:
+        state = UpgradeViewState.UNKNOWN
     elif behind:
         state = UpgradeViewState.PENDING
         if trust.auto_upgrade_enabled:

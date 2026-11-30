@@ -355,6 +355,11 @@ two version boxes show what the Trust runs and what the hub runs. The line under
      - Meaning
    * - **Runs the hub's release**
      - Nothing to do.
+   * - **Nothing to upgrade to**
+     - The hub runs a development build (``sha-…``), not a release, and names no target. Staging shows this until
+       it follows candidates (see "Staging candidates").
+   * - **No release reported**
+     - The Trust runs a development build, so the hub cannot tell whether it is behind, and the agent does not move it.
    * - **Waiting** (since a date)
      - A newer release exists and the switch is on. The reasons it has not started are listed beneath: a job is
        running, it is outside the window, the Trust is not healthy (with the check that failed), or the agent has
@@ -435,7 +440,8 @@ The whole fleet at a glance
 
 My Trust is one Trust. A FLIP admin who runs several needs the other direction: who is behind, whose upgrade failed, and
 whose switch is off. **Connection status** carries that as an *Upgrade* column, one row per Trust, showing the same
-states the card shows — *Up to date*, *Pending*, *Upgrading*, *Upgraded*, *Failed* — with the release it is waiting for
+states the card shows — *Up to date*, *No release* (the hub names none), *Unknown* (the Trust reports none),
+*Pending*, *Upgrading*, *Upgraded*, *Failed* — with the release it is waiting for
 or failing on in the cell's tooltip. A Trust that is behind with automatic upgrades switched off (every Compose Trust,
 which upgrades by hand) shows *Behind (manual)* instead of *Pending*, so the column says whether the agent will move it
 or a person has to; the *Pending* tooltip lists what is holding the agent back (agent offline, outside the window,

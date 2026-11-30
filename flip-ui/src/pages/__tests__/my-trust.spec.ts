@@ -543,6 +543,31 @@ describe("My Trust", () => {
             expect(wrapper.find("[data-test='auto-upgrade-blockers']").exists()).toBe(false);
         });
 
+        it("says there is nothing to compare when the hub or the Trust names no release (FLIP#2173)", async () => {
+            for (const [view, key] of [
+                [{
+                    state: "NO_TARGET",
+                    targetRelease: null
+                }, "no-target"],
+                [{
+                    state: "UNKNOWN",
+                    currentRelease: null
+                }, "unknown"]
+            ] as const) {
+                autoUpgradeRef.value = autoUpgrade({
+                    ...view,
+                    blockers: []
+                });
+                const wrapper = mountPage();
+                await nextTick();
+
+                const status = wrapper.find("[data-test='auto-upgrade-status']");
+                expect(status.attributes("data-state")).toBe(key);
+                expect(status.text()).not.toContain("runs the hub's release");
+                wrapper.unmount();
+            }
+        });
+
         it("shows the captured log of a failed attempt and says nothing is retried", async () => {
             autoUpgradeRef.value = autoUpgrade({
                 state: "FAILED",
