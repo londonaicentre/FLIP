@@ -439,10 +439,12 @@ services:
     # is never deployed to stag/prod.
     volumes:
       - pgadmin_data:/var/lib/pgadmin
+    # The hub network only: a trust's services, databases included, are reachable from inside
+    # that trust and nowhere else, and a hub-side tool is no exception. Browse a trust's OMOP
+    # database from the host instead, on its loopback port (OMOP_DB_PORT in the kit file, e.g.
+    # `psql -h 127.0.0.1 -p 5434 -U <user> omop` or a desktop client).
     networks:
       - default
-      - trust-network-1
-      - trust-network-2
 
 volumes:
   pgadmin_data:
