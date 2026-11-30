@@ -240,7 +240,8 @@ export TF_VAR_FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
 export TF_VAR_ENFORCE_MFA=${ENFORCE_MFA}
 export TF_VAR_AUTO_UPGRADE_TARGET_RELEASE=${AUTO_UPGRADE_TARGET_RELEASE}
 ECS_CLUSTER ?= flip-cluster
-CENTRALHUB_ECS_SERVICES = flip-api fl-api-net-1 fl-server-net-1
+# Flower's ServerApp is a service of its own (#2162) that runs the SuperLink's image, so it moves with it.
+CENTRALHUB_ECS_SERVICES = flip-api fl-api-net-1 fl-server-net-1$(if $(filter flower,$(FL_BACKEND)), fl-serverapp-net-1)
 
 # Immutable Central Hub deploys (FLIP#751): CI publishes a `sha-<short7>` tag for every
 # image; deploy-centralhub resolves that tag from the tip of the env's branch and
@@ -431,9 +432,10 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	## check (LZA ECR pull-through cache, FLIP#749). The app container is selected BY NAME —
 	## never by index — matching the describe-tasks convention in TROUBLESHOOTING.md §1.8
 	## and staying robust to sidecar/ordering changes; only its image tag is swapped before
-	## registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy sidecar
-	## (FLIP#1517), whose allowlist must track the SuperLink's flwr: it moves to the same TAG
-	## through the same base_ref and GHCR check. Task-def tags are carried over only when non-empty
+	## registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy and
+	## runtime-proxy sidecars (FLIP#1517, #2162), whose allowlists must track the SuperLink's flwr:
+	## they move to the same TAG through the same base_ref and GHCR check. On Flower the ServerApp
+	## service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are carried over only when non-empty
 	## (register-task-definition rejects an empty tags array). Pass TAG=sha-<short7> to
 	## deploy a hotfix / feature-branch image (build it first via workflow_dispatch — see
 	## AGENTS.md); revert with `make rollback-centralhub`.
@@ -542,11 +544,14 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	  base_image=$$(base_ref "$$image" "$$service") || exit 1; \
 	  new_image="$${base_image%:*}:$$TAG"; \
 	  verify_image "$$service" "$$new_image"; \
-	  proxy=$$(printf '%s' "$$td_json" | jq -r '.taskDefinition.containerDefinitions[] | select(.name == "fleet-proxy").image'); \
-	  if [ -n "$$proxy" ]; then \
-	    proxy_base=$$(base_ref "$$proxy" "$$service fleet-proxy") || exit 1; \
-	    verify_image "$$service" "$${proxy_base%:*}:$$TAG"; \
-	  fi; \
+	  for sidecar in fleet-proxy runtime-proxy; do \
+	    proxy=$$(printf '%s' "$$td_json" | jq -r --arg name "$$sidecar" \
+	      '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
+	    if [ -n "$$proxy" ]; then \
+	      proxy_base=$$(base_ref "$$proxy" "$$service $$sidecar") || exit 1; \
+	      verify_image "$$service" "$${proxy_base%:*}:$$TAG"; \
+	    fi; \
+	  done; \
 	done; \
 	deployed=""; tmp_td=""; \
 	trap 'rm -f $$tmp_td' EXIT; \
@@ -572,19 +577,27 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	  [ -n "$$image" ] || { echo "❌ $$service: no container named '$$service' in $$current_td"; exit 1; }; \
 	  new_image=$$(base_ref "$$image" "$$service") || { warn_mixed; exit 1; }; \
 	  new_image="$${new_image%:*}:$$TAG"; \
-	  proxy=$$(printf '%s' "$$td_json" | jq -r '.taskDefinition.containerDefinitions[] | select(.name == "fleet-proxy").image'); \
-	  new_proxy=""; \
-	  if [ -n "$$proxy" ]; then \
-	    new_proxy=$$(base_ref "$$proxy" "$$service fleet-proxy") || { warn_mixed; exit 1; }; \
-	    new_proxy="$${new_proxy%:*}:$$TAG"; \
-	  fi; \
+	  new_fleet_proxy=""; new_runtime_proxy=""; \
+	  for sidecar in fleet-proxy runtime-proxy; do \
+	    proxy=$$(printf '%s' "$$td_json" | jq -r --arg name "$$sidecar" \
+	      '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
+	    [ -n "$$proxy" ] || continue; \
+	    new_proxy=$$(base_ref "$$proxy" "$$service $$sidecar") || { warn_mixed; exit 1; }; \
+	    case "$$sidecar" in \
+	    fleet-proxy) new_fleet_proxy="$${new_proxy%:*}:$$TAG";; \
+	    runtime-proxy) new_runtime_proxy="$${new_proxy%:*}:$$TAG";; \
+	    esac; \
+	  done; \
 	  jq_prog='.taskDefinition.containerDefinitions |= map(if .name == $$name then .image = $$image'; \
-	  jq_prog="$$jq_prog elif .name == \"fleet-proxy\" then .image = \$$proxy_image else . end)"; \
+	  jq_prog="$$jq_prog elif .name == \"fleet-proxy\" then .image = \$$fleet_proxy_image"; \
+	  jq_prog="$$jq_prog elif .name == \"runtime-proxy\" then .image = \$$runtime_proxy_image else . end)"; \
 	  jq_prog="$$jq_prog | (.taskDefinition | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,"; \
 	  jq_prog="$$jq_prog .compatibilities, .registeredAt, .registeredBy, .deregisteredAt))"; \
 	  jq_prog="$$jq_prog + (if ((.tags // []) | length) > 0 then {tags: .tags} else {} end)"; \
 	  tmp_td=$$(mktemp); \
-	  printf '%s' "$$td_json" | jq --arg name "$$service" --arg image "$$new_image" --arg proxy_image "$$new_proxy" "$$jq_prog" > $$tmp_td; \
+	  printf '%s' "$$td_json" | jq --arg name "$$service" --arg image "$$new_image" \
+	    --arg fleet_proxy_image "$$new_fleet_proxy" --arg runtime_proxy_image "$$new_runtime_proxy" \
+	    "$$jq_prog" > $$tmp_td; \
 	  if ! new_td_arn=$$($(_AWS_ENV) aws ecs register-task-definition --cli-input-json file://$$tmp_td \
 	      --query 'taskDefinition.taskDefinitionArn' --output text); then \
 	    echo "❌ $$service: register-task-definition failed."; \

@@ -180,26 +180,34 @@ resource "aws_efs_access_point" "flip_fl" {
 # TLS only, and each task role mounts only the access points its tasks declare,
 # never as root (FLIP-SR-075). Roles are matched on aws:PrincipalArn, not named as
 # principals, so the platform permissions boundary on them cannot deny the mount.
+# The ServerApp's role may mount but not write (#2162): it runs researcher code,
+# which holds the role's credentials, so its mounts are read-only at the IAM layer
+# as well as by the task definition's mount flag.
 
 locals {
+  efs_read_write = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
   efs_access_points_by_role = merge({
     FlApi = {
       role          = aws_iam_role.ecs_fl_api_task.arn
       access_points = values(local.fl_api_task_volumes[var.fl_backend])
+      actions       = local.efs_read_write
     }
     FlServer = {
       role          = aws_iam_role.ecs_fl_server_task.arn
       access_points = values(local.fl_server_task_volumes[var.fl_backend])
+      actions       = local.efs_read_write
     }
     FlKitProvision = {
       role          = aws_iam_role.ecs_fl_kit_provision_task.arn
       access_points = values(local.fl_kit_provision_task_volumes[var.fl_backend])
+      actions       = local.efs_read_write
     }
     },
     var.fl_backend == "flower" ? {
       FlServerApp = {
         role          = aws_iam_role.ecs_fl_serverapp_task[0].arn
         access_points = values(local.fl_serverapp_task_volumes)
+        actions       = ["elasticfilesystem:ClientMount"]
       }
     } : {},
   )
@@ -224,7 +232,7 @@ resource "aws_efs_file_system_policy" "flip_fl" {
         Sid       = "Allow${name}"
         Effect    = "Allow"
         Principal = { AWS = "*" }
-        Action    = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+        Action    = r.actions
         Resource  = aws_efs_file_system.flip_fl[0].arn
         Condition = {
           StringEquals = {

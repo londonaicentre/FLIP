@@ -263,6 +263,33 @@ def test_serverapp_role_carries_the_boundary_and_no_policy():
     )
 
 
+def _efs_role_actions() -> dict[str, str]:
+    """Each role of the EFS file system policy -> its ``actions`` expression."""
+    roles = _call(SOURCES["efs.tf"], "efs_access_points_by_role = merge(")
+    return dict(re.findall(r"(\w+) = \{[^{}]*?actions = (\S+(?: \S+)*?)\n", roles))
+
+
+def test_the_serverapp_role_may_mount_its_volumes_but_never_write_them():
+    """Researcher code holds the role's credentials and reaches EFS on 2049, so read-only cannot rest on the mount
+    flag alone: the file system policy grants the ServerApp ClientMount, never ClientWrite or ClientRootAccess."""
+    actions = _efs_role_actions()
+    assert actions["FlServerApp"] == '["elasticfilesystem:ClientMount"]'
+    statement = hcl_block(SOURCES["efs.tf"], 'resource "aws_efs_file_system_policy" "flip_fl"')
+    allow = statement[statement.index('Sid = "Allow${name}"') :]
+    assert re.search(r"Action = r\.actions\n", allow), "each Allow statement takes its role's own actions"
+
+
+def test_the_other_efs_roles_keep_their_actions():
+    """FlApi, FlServer and FlKitProvision keep exactly the pair they had, so the NVFLARE policy JSON is unchanged."""
+    efs = SOURCES["efs.tf"]
+    assert 'efs_read_write = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]' in efs
+    actions = _efs_role_actions()
+    assert set(actions) == {"FlApi", "FlServer", "FlKitProvision", "FlServerApp"}, actions
+    for role in ("FlApi", "FlServer", "FlKitProvision"):
+        assert actions[role] == "local.efs_read_write", role
+    assert "ClientRootAccess" not in efs.split('Sid = "Allow${name}"', 1)[1]
+
+
 def test_hub_secrets_come_from_terraform_not_tf_vars():
     main = SOURCES["main.tf"]
     for name in ("flower_superexec_secret", "flower_supervisor_key"):
