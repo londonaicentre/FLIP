@@ -31,7 +31,7 @@ def _values(env_file: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
 
 
-def test_mints_both_when_empty(tmp_path: Path) -> None:
+def test_mints_both_when_empty(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     env_file = tmp_path / ".env.test"
     env_file.write_text("SOME_VAR=hello\nKEYCLOAK_ADMIN_PASSWORD=\nKEYCLOAK_ADMIN_CLIENT_SECRET=\n")
     _run(env_file)
@@ -39,6 +39,9 @@ def test_mints_both_when_empty(tmp_path: Path) -> None:
     assert all(len(values[name]) >= 32 for name in NAMES)
     assert values["KEYCLOAK_ADMIN_PASSWORD"] != values["KEYCLOAK_ADMIN_CLIENT_SECRET"]
     assert values["SOME_VAR"] == "hello"
+    out = capsys.readouterr().out
+    assert out == "Generated Keycloak secrets in .env.test\n"
+    assert not any(values[name] in out for name in NAMES)
 
 
 def test_appends_when_absent(tmp_path: Path) -> None:

@@ -61,19 +61,19 @@ def main() -> None:
         sys.exit(1)
 
     lines = env_file.read_text().splitlines()
-    minted = []
+    changed = False
     for name, old_default in SECRETS.items():
         current = read_env_value(lines, name)
         if current and current != old_default and not args.force:
             continue
         lines = update_or_append(lines, name, secrets.token_urlsafe(32))
-        minted.append(name)
+        changed = True
 
-    if not minted:
+    if not changed:
         print(f"Keycloak secrets already set in {env_file.name}")
         return
     write_env_file(env_file, lines)
-    print(f"Generated {', '.join(minted)} in {env_file.name}")
+    print(f"Generated Keycloak secrets in {env_file.name}")
 
 
 if __name__ == "__main__":
