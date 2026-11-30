@@ -13,7 +13,7 @@
 
 [project]
 name = "flip-fl-api-flower"
-version = "0.16.1"
+version = "0.16.2"
 description = "FL API for Flower deployment runtime."
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -43,6 +43,10 @@ constraint-dependencies = [
     "anyio>=4.14.2",  # CVE-2026-63374, CVE-2026-64847, CVE-2026-63349; transitive via httpx, starlette, watchfiles
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
 ]
+
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
 
 [tool.coverage.report]
 exclude_lines = ["if __name__ == .__main__.:"]

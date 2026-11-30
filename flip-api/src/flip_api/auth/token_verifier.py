@@ -42,7 +42,7 @@ class VerifiedIdentity:
     Attributes:
         sub: The provider's stable user id; FLIP keys profiles and roles on it.
         username: The provider's principal name (the email in both FLIP realms),
-            which the MFA gate hands back to the identity provider.
+            which the enabled and MFA gates hand back to the identity provider.
     """
 
     sub: UUID

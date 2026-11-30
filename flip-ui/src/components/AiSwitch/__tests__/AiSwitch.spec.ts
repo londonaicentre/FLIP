@@ -210,7 +210,7 @@ describe("AiSwitch", () => {
         // handlers reachable (they never check the prop, and would flip aria-checked
         // for screen readers even with the knob and form value guarded). The native
         // attribute makes the browser deliver no events at all and drops the dead
-        // control from the tab order — jsdom dispatches events regardless, so this
+        // control from the tab order — the test DOM dispatches events regardless, so this
         // pins the attribute rather than the resulting behaviour.
         const comp = mountSwitch({
             name: "flag",

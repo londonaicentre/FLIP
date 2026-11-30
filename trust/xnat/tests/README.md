@@ -71,6 +71,9 @@ make -C trust/xnat/tests unit_test    # ruff + mypy + pytest
 
 Or run `make unit_test` from `trust/xnat/tests/`; `make test` does the same.
 
+pytest runs one worker per CPU (`pytest-xdist`, `-n auto`): most tests run a shell script as a
+subprocess, so the suite is bound by process start-up, not by Python. Pass `-n 0` to run it serially.
+
 ## When to update
 
 ### The anonymization script

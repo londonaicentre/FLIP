@@ -83,7 +83,7 @@ describe("navigation guards", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         sessionStorage.clear();
-        // jsdom's window.location.assign is a non-implemented no-op that warns;
+        // The test DOM cannot load a page through window.location.assign;
         // stub it so the reload path is observable (and silent).
         vi.stubGlobal("location", { assign: assignMock });
     });
