@@ -162,7 +162,7 @@ include ../../deploy/portable.mk
 # Who XNAT's Container Service runs its jobs (dcm2niix, export-mask) as. Under FLIP_UID the
 # archive xnat-web writes is 640 to that uid, so the jobs must be the same uid or they can read
 # nothing; empty keeps each job image's own user (1001, xnat-web's default). Read by
-# docker-compose-stack.prod.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
+# docker-compose-stack.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
 export XNAT_CS_CONTAINER_USER := $(if $(FLIP_UID),$(FLIP_UID):$(FLIP_GID))
 
 # uid/gid every XNAT bind-mount source must be owned by (XNAT_CONTAINER_UID/GID, from

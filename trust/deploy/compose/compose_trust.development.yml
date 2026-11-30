@@ -32,6 +32,9 @@ services:
       context: ./omop-db
       dockerfile: Dockerfile
     restart: always
+    # As in compose_trust.prod.yml: the kit's FLIP_UID or the image's own user, the ids trust/Makefile
+    # owns the data dirs to in both environments (FLIP#1731, FLIP#2149).
+    user: "${FLIP_UID:-0}:${FLIP_GID:-0}"
     ports:
       - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${OMOP_DB_PORT}:5432"
     security_opt:
@@ -68,6 +71,8 @@ services:
       context: ./orthanc
       dockerfile: Dockerfile
     restart: always
+    # FLIP_UID or the image's orthanc user (see omop-db).
+    user: "${FLIP_UID:-999}:${FLIP_GID:-999}"
     ports:
       - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${PACS_UI_PORT}:8042"
     security_opt:
