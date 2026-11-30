@@ -621,10 +621,10 @@ def _flip_api_constant(name: str) -> int:
 def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take():
     """Were flip-api to give up first, a run could start whose id the hub never learns.
 
-    The worst case, on the defaults: the run list, the reset to the run's trusts, on ECS a stop (an fl-api restart
-    since the upload: list + stop) and the wait for a fresh ServerApp task with one look (list + describe) in flight
-    at its deadline, `flwr run`, then on failure the reset back to idle and a stop. flip-api must also outwait one
-    return to idle the submit may queue behind.
+    The worst case, on the defaults: the run list, the reset to the run's trusts, on ECS a stop when none is
+    recorded (list + stop) and the wait for a fresh ServerApp task with one look in flight at its deadline (two lists,
+    a describe and a stop), `flwr run`, then on failure the reset back to idle and a stop. flip-api must also outwait
+    one return to idle the submit may queue behind (reset + stop), and keeps a margin over all of it.
     """
     ecs = serverapp_recycle.ECS_CALL_MAX_SECONDS
     reset = supervisor_module.RESET_TIMEOUT_SECONDS
@@ -633,11 +633,12 @@ def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take():
         + reset
         + 2 * ecs
         + serverapp_recycle.FRESH_TIMEOUT_DEFAULT
-        + 2 * ecs
+        + 4 * ecs
         + app_module.FLOWER_RUN_TIMEOUT_DEFAULT
         + reset
         + 2 * ecs
     )
-    assert worst == 960, "update the sum in flip-api's fl_service.py comment"
+    assert worst == 1020, "update the sum in flip-api's fl_service.py comment"
+    queued_return_to_idle = reset + 2 * ecs
 
-    assert _flip_api_constant("SUBMIT_JOB_TIMEOUT_SECONDS") >= worst + reset + 2 * ecs
+    assert _flip_api_constant("SUBMIT_JOB_TIMEOUT_SECONDS") - (worst + queued_return_to_idle) >= 180

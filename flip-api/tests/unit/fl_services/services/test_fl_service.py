@@ -1462,10 +1462,10 @@ def test_submit_job_persists_backend_id_on_success(mock_post, mock_add, fl_job_i
 
 def test_a_job_is_given_longer_to_reach_its_fl_server_than_upload_and_submit_may_take():
     """The job watchdog fails a job with no backend id after FL_JOB_PREPARE_TIMEOUT_MINUTES: not while the hub
-    still waits for the submit that would start it (#2162)."""
+    still waits for the submit that would start it (#2162). The margin is for bundling the app before the upload."""
     prepare = Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default * 60
 
-    assert prepare > fl_service.UPLOAD_APP_TIMEOUT_SECONDS + fl_service.SUBMIT_JOB_TIMEOUT_SECONDS
+    assert prepare - (fl_service.UPLOAD_APP_TIMEOUT_SECONDS + fl_service.SUBMIT_JOB_TIMEOUT_SECONDS) >= 300
 
 
 # --- check_server_status / check_client_status (the raw FL-API calls) ----------------------------

@@ -399,13 +399,15 @@ def _study_params(*studies: str | None) -> list[tuple[str, str]]:
 # How long the hub waits for the two FL API calls that start a job. Together they must end inside
 # FL_JOB_PREPARE_TIMEOUT_MINUTES, after which the job watchdog fails a job that has not reached its FL server.
 UPLOAD_APP_TIMEOUT_SECONDS = 900
-# Flower's submit is the longer one (#2162). Its worst case on fl-api's defaults, with one ServerApp task on ECS:
-#   flwr list 60 + reset to the run's trusts 180 + ECS stop after an fl-api restart 60 (list + stop, 30 s each)
-#   + wait for a fresh ServerApp task 180 + one ECS look in flight at its deadline 60 + flwr run 180
-#   + reset back to idle on failure 180 + ECS stop on failure 60 = 960 s.
-# Giving up first could leave a run started whose id the hub never learns. The 240 s left over is a return to idle
-# (reset 180 + ECS stop 60) the submit can queue behind. fl-api-flower's tests/test_submit_run.py checks the sum.
-SUBMIT_JOB_TIMEOUT_SECONDS = 1200
+# Flower's submit is the longer one (#2162). Its worst case on fl-api's defaults, with one ServerApp task on ECS
+# (an ECS call takes at most 30 s):
+#   flwr list 60 + reset to the run's trusts 180 + ECS stop when none is recorded 60 (list + stop)
+#   + wait for a fresh ServerApp task 180 + one ECS look in flight at its deadline 120 (two lists, describe, stop)
+#   + flwr run 180 + reset back to idle on failure 180 + ECS stop on failure 60 = 1020 s,
+# plus a return to idle the submit can queue behind (reset 180 + ECS stop 60) = 1260 s; 1500 leaves 240 s of margin.
+# Giving up first could leave a run started whose id the hub never learns. fl-api-flower's tests/test_submit_run.py
+# checks the sum and the margin.
+SUBMIT_JOB_TIMEOUT_SECONDS = 1500
 
 
 def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: str) -> Any:
