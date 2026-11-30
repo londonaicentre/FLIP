@@ -118,9 +118,9 @@ def test_ensure_object_store_dir_guards_the_bucket_names() -> None:
 
 
 def test_every_bring_up_target_prepares_the_store_dir() -> None:
-    """``restart-fl`` recreates object-store on Flower (register-supernode-keys depends on it), so it
-    needs the host dir as much as ``up`` does; without it make stopped after removing every FL
-    client (FLIP#1402). Asserted on the prerequisite list rather than ``make -n restart-fl``, whose
+    """``restart-fl`` restarts the Flower ServerApps, which upload to the object store, so it needs
+    the host dir as much as ``up`` does; without it make stopped after removing every FL client
+    (FLIP#1402). Asserted on the prerequisite list rather than ``make -n restart-fl``, whose
     ``$(MAKE) -C trust`` lines still run under ``-n`` and need the trust kits."""
     print("test_every_bring_up_target_prepares_the_store_dir")
     makefile = (REPO_ROOT / "Makefile").read_text()

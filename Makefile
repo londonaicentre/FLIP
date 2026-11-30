@@ -371,7 +371,6 @@ restart: down up
 # Restart only FL services (APIs, servers, and clients in trusts)
 # NOTE: Uses $(UP_PULL_FLAGS) — pulls fresh FL images only when DOCKER_FL_REGISTRY is set
 #       (same logic as `up`); an empty registry keeps locally built FL images.
-# NOTE: Client keys must be re-registered before starting clients (Flower only)
 # NOTE: flip-api is recreated first so its startup seeding re-applies FL_BACKEND onto the
 #       FLNets rows — the seeded backend is canonical, so this is how a framework switch
 #       (make restart-fl FL_BACKEND=...) takes effect. --no-deps leaves flip-db untouched.
@@ -381,14 +380,15 @@ restart: down up
 #       1000) then cannot mkdir inside it. The failure surfaces four layers away as a 500 on
 #       /upload_app and an opaque model ERROR, with the PermissionError only in the FL API's
 #       own log — so a tree that has never run `make up` fails every FL job until this runs.
-# NOTE: _ensure-object-store-dir likewise (FLIP#1402). On Flower, step 4's register-supernode-keys
-#       services depend on object-store, so compose recreates it from this tree; without
-#       ./object-store the bind mount is refused and make stops after step 1 has removed every
-#       FL client, leaving the stack with none. As a prerequisite it fails before anything stops.
+# NOTE: _ensure-object-store-dir likewise (FLIP#1402): the Flower ServerApps upload to the object
+#       store, and a missing ./object-store found after step 1 has removed every FL client leaves
+#       the stack with none. As a prerequisite it fails before anything stops.
 # NOTE: _check-fl-provisioned for the same reason: on a tree provisioned for the other backend
 #       alone, the servers would start on bind sources that are not there.
 # NOTE: On Flower the trusts dial `fl-server-net-<N>` on fl-net-<N>, which is the fleet proxy's
-#       alias there (FLIP#1517), so the proxies restart with the servers. Step 3's
+#       alias there (FLIP#1517), so the proxies restart with the servers, as do the ServerApp
+#       containers and their runtime proxies (#2162). The SuperLink's supervisor registers the
+#       SuperNode keys itself, so nothing registers them here. Step 3's
 #       --remove-orphans drops the other backend's leftovers, as `up` and `down` do: on a switch
 #       to NVFLARE a proxy still answering to that alias would take some of the NVFLARE
 #       clients' connections. Orphans are scoped to this compose project, whose files define
@@ -398,7 +398,8 @@ restart: down up
 #       container its predecessor's: the FLARE server's job store, or on a backend switch the
 #       other backend's /tmp. `rm -v` takes those anonymous volumes with the container.
 FL_SERVER_SERVICES := fl-server-net-1 fl-server-net-2 \
-	$(if $(filter flower,$(FL_BACKEND)),fl-fleet-proxy-net-1 fl-fleet-proxy-net-2)
+	$(if $(filter flower,$(FL_BACKEND)),fl-fleet-proxy-net-1 fl-fleet-proxy-net-2 \
+		fl-runtime-proxy-net-1 fl-runtime-proxy-net-2 fl-serverapp-net-1 fl-serverapp-net-2)
 restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🔄 Restarting FL services ($(FL_BACKEND))..."
 	@echo "🔄 Step 1: Stopping and removing old FL clients..."
@@ -409,12 +410,7 @@ restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-stor
 	@echo "🔄 Step 3: Restarting FL APIs and servers..."
 	${DOCKER_COMMAND} rm -fsv fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
 	${DOCKER_COMMAND} up -d --no-deps --remove-orphans $(UP_PULL_FLAGS) fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
-	@if [ "$(FL_BACKEND)" = "flower" ]; then \
-		echo "🔄 Step 4: Registering new client keys with FL servers (Flower only)..."; \
-		${DOCKER_COMMAND} rm -fsv register-supernode-keys-net-1 register-supernode-keys-net-2; \
-		${DOCKER_COMMAND} up $(UP_PULL_FLAGS) register-supernode-keys-net-1 register-supernode-keys-net-2; \
-	fi
-	@echo "🔄 Step 5: Starting new FL clients..."
+	@echo "🔄 Step 4: Starting new FL clients..."
 	$(MAKE) -C trust up-fl-clients
 	@echo "✅ FL services restarted successfully!"
 

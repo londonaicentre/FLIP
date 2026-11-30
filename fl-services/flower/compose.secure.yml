@@ -70,6 +70,9 @@ services:
       # per-run `uv sync` outlives Flower's task heartbeat and the run never starts (FLIP#1418).
       - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
       - WORKING_DIR=/app/runs
+      # This standalone harness runs the SuperLink without its supervisor, deliberately: every
+      # SuperNode here takes part in every run. The hub composes always supervise it (#2162).
+      - FLOWER_SUPERVISOR_DISABLED=1
     volumes:
       - ${WORKING_DIR:-/tmp/flwr-dev-runs}:/app/runs
       # Shared with fl-api: uploaded app bundles (sources + model checkpoints) live
