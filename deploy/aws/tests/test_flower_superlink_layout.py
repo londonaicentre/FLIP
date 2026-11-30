@@ -302,6 +302,8 @@ def test_hub_secrets_come_from_terraform_not_tf_vars():
     assert 'name = "flower-hub"' in secret
     assert "superexec_secret = random_password.flower_superexec_secret[0].result" in secret
     assert "supervisor_key = random_password.flower_supervisor_key[0].result" in secret
+    # A backend switch away from Flower and back must be able to create the secret again under its name.
+    assert "recovery_window_in_days = 0" in secret
     assert re.search(r"checkov:skip=CKV2_AWS_57:\S", (AWS_DIR / "main.tf").read_text())
     execution = hcl_block(SOURCES["iam_ecs.tf"], 'data "aws_iam_policy_document" "ecs_task_execution_secrets"')
     assert 'for_each = var.fl_backend == "flower" ? [module.flower_hub_secret[0].secret_arn] : []' in execution
