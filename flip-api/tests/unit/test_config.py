@@ -326,7 +326,8 @@ def test_keycloak_backend_requires_its_urls_and_admin_secret(monkeypatch):
     """A keycloak backend with no Keycloak coordinates fails at boot, naming every missing field."""
     _clear_keycloak_env(monkeypatch)
     with pytest.raises(ValidationError) as exc_info:
-        Settings(AUTH_BACKEND="keycloak")
+        # Not the developer's env file, where `make up` has minted the admin-client secret.
+        Settings(_env_file=None, AUTH_BACKEND="keycloak")
     message = str(exc_info.value)
     assert "KEYCLOAK_URL" in message
     assert "KEYCLOAK_PUBLIC_URL" in message
@@ -334,16 +335,24 @@ def test_keycloak_backend_requires_its_urls_and_admin_secret(monkeypatch):
 
 
 def test_dev_settings_carry_working_keycloak_defaults(monkeypatch):
-    """Dev needs no Keycloak lines in its env file: the defaults match the compose service."""
+    """Dev needs no Keycloak coordinates in its env file: the defaults match the compose service."""
     _clear_keycloak_env(monkeypatch)
-    settings = DevSettings(AUTH_BACKEND="keycloak")
+    settings = DevSettings(AUTH_BACKEND="keycloak", KEYCLOAK_ADMIN_CLIENT_SECRET="minted")  # pragma: allowlist secret
     assert settings.KEYCLOAK_URL == "http://keycloak:8080"
     assert settings.KEYCLOAK_PUBLIC_URL == "http://localhost:8180"
     assert settings.KEYCLOAK_REALM == "flip"
     assert settings.KEYCLOAK_CLIENT_ID == "flip-ui"
     assert settings.KEYCLOAK_AUDIENCE == "flip-api"
     assert settings.KEYCLOAK_ADMIN_CLIENT_ID == "flip-api-admin"
-    assert settings.KEYCLOAK_ADMIN_CLIENT_SECRET is not None
+
+
+@pytest.mark.parametrize("secret", [None, ""])
+def test_dev_settings_have_no_default_admin_client_secret(monkeypatch, secret):
+    """The admin-client secret is minted into the env file by ``make up``; a hub booted without one fails."""
+    _clear_keycloak_env(monkeypatch)
+    extra = {} if secret is None else {"KEYCLOAK_ADMIN_CLIENT_SECRET": secret}
+    with pytest.raises(ValidationError, match="KEYCLOAK_ADMIN_CLIENT_SECRET"):
+        DevSettings(_env_file=None, AUTH_BACKEND="keycloak", **extra)
 
 
 def test_keycloak_settings_tolerate_empty_strings():
@@ -356,11 +365,10 @@ def test_keycloak_settings_tolerate_empty_strings():
         KEYCLOAK_CLIENT_ID="",
         KEYCLOAK_AUDIENCE="",
         KEYCLOAK_ADMIN_CLIENT_ID="",
-        KEYCLOAK_ADMIN_CLIENT_SECRET="",
+        KEYCLOAK_ADMIN_CLIENT_SECRET="minted",  # pragma: allowlist secret
     )
     assert settings.KEYCLOAK_URL == "http://keycloak:8080"
     assert settings.KEYCLOAK_REALM == "flip"
-    assert settings.KEYCLOAK_ADMIN_CLIENT_SECRET is not None
 
 
 @pytest.mark.parametrize(

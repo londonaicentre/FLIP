@@ -498,16 +498,15 @@ class DevSettings(Settings):
 
     # Keycloak defaults that match the `keycloak` service in
     # deploy/compose/compose.development.yml, so a dev env file needs no KEYCLOAK_*
-    # lines at all. The admin-client secret is a dev-only placeholder shared
-    # with the realm import; it protects nothing outside a laptop and
-    # ProdSettings cannot select this backend.
+    # coordinates. The admin-client secret has no default: `make up` mints it into
+    # the env file (make generate-keycloak-secrets), the realm import and flip-api
+    # share it, and a hub booted without it fails at startup (check_auth_backend_fields).
     KEYCLOAK_URL: str | None = "http://keycloak:8080"
     # The public URL follows KEYCLOAK_PORT exactly as the compose does, so the host-side e2e smoke of a
     # second instance signs in at that instance's Keycloak, not the default one (FLIP#1604).
     KEYCLOAK_PUBLIC_URL: str | None = Field(
         default_factory=lambda: f"http://localhost:{os.environ.get('KEYCLOAK_PORT') or 8180}"
     )
-    KEYCLOAK_ADMIN_CLIENT_SECRET: SecretStr | None = SecretStr("flip-dev-admin-secret")  # pragma: allowlist secret
 
     # The dev object store's published host port, matching the `object-store`
     # service in deploy/compose/compose.development.yml (FLIP#1291): what browser-bound
