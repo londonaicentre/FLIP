@@ -103,6 +103,16 @@ def test_a_malformed_reply_is_a_502(supervisor_server, reply):
     assert exc.value.status_code == 502
 
 
+def test_a_node_map_naming_a_slot_not_asked_for_is_a_502(supervisor_server):
+    supervisor_server.answer = (200, {"nodes": {"Trust_1": "111", "Trust_3": "333"}})
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.reset_superlink(["Trust_1"])
+
+    assert exc.value.status_code == 502
+    assert "Trust_3" in exc.value.detail
+
+
 def test_an_unreachable_supervisor_is_a_502(monkeypatch):
     monkeypatch.setenv("SUPERVISOR_URL", "http://127.0.0.1:1")
     monkeypatch.setenv("FLOWER_SUPERVISOR_KEY", KEY)

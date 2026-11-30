@@ -94,7 +94,8 @@ def reset_superlink(slots: list[str] | None) -> dict[str, str]:
 
     Raises:
         HTTPException: 400 when the supervisor refuses the selection (nothing was restarted); 502 when the reset
-            failed or the supervisor could not be asked, after which the SuperLink admits no SuperNode.
+            failed, the supervisor could not be asked, or it registered a slot that was not asked for. After a 502
+            the SuperLink's keys are unknown, and the caller returns it to idle.
     """
     url = os.getenv(SUPERVISOR_URL_ENV, "").strip().rstrip("/") + "/reset"
     key = os.getenv(KEY_ENV, "")
@@ -135,7 +136,13 @@ def reset_superlink(slots: list[str] | None) -> dict[str, str]:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"The SuperLink's supervisor answered without a node map: {reply!r}",
         )
-    return {str(slot): str(node_id) for slot, node_id in nodes.items()}
+    registered = {str(slot): str(node_id) for slot, node_id in nodes.items()}
+    if slots is not None and (unasked := sorted(set(registered) - set(slots))):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor registered slots the run did not select: {', '.join(unasked)}",
+        )
+    return registered
 
 
 def _detail(err: urllib.error.HTTPError) -> str:
