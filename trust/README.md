@@ -84,7 +84,8 @@ EXPECTED_TRUST_ID=<from kit>
 plus the trust's identity (`TRUST_NAME` / `TRUST_CODE` / `TRUST_REGION`, read by `register-trust`) and its host-local ports and data directories. The optional `EXPECTED_TRUST_ID` lets trust-api self-check the hub-resolved id at startup. The same schema serves dev trusts (GSTT/KCH against a local hub), on-prem trusts (against a prod hub), and laptop-against-prod testing — operator picks the kit code (`trust/.env.<CODE>.<env>`) and `make -C trust up-trust KIT=<CODE> HUB=<env>` handles the rest.
 
 The hub-shared block names the FL endpoint (`NLB_SUBDOMAIN`) and the port the trust dials (`FL_EDGE_PORT`: 443 on
-production, 8003 on staging). A trust that must dial another port, such as `8002` over a site-to-site VPN, sets
+production, 8003 on staging). A trust that must dial another port, such as `8002` over a site-to-site VPN or through a firewall that lets FL
+out directly on 8002 only, sets
 `FL_EDGE_PORT_OVERRIDE` in its kit file; hub tooling never overwrites it. The effective port is
 `FL_EDGE_PORT_OVERRIDE`, else `FL_EDGE_PORT`, else `FL_SERVER_PORT`. On NVFLARE, `fl-client-init` writes it into the
 kit's `startup/fed_client.json` before the client starts.
@@ -515,7 +516,9 @@ make -C trust install-kit FILE=<downloaded file>   # HUB=stag for the staging hu
 ```
 
 It asks for the passphrase, writes `trust/.env.<CODE>.prod` (keys, hub-shared values, freshly minted trust-local
-and XNAT passwords) and stages the FL files under the kit's `FL_KIT_DIR`. It then prints what is left: your site's
+and XNAT passwords) and stages the FL files under the kit's `FL_KIT_DIR`. A new kit file gets
+`FLIP_DATA_ROOT=/opt/flip/<CODE>-<hub>` with the per-store lines commented out, so OMOP, Orthanc, XNAT, the image
+cache and the cohort snapshots all land under that one directory (FLIP#2113); an existing kit file keeps its lines. It then prints what is left: your site's
 own settings, sending the host's public egress IP to the hub team, and `make onboard-onprem-trust` /
 `make up-onprem-trust`. This replaces steps 1 to 4 below. Kubernetes, EC2 and Azure nodes keep the route below.
 

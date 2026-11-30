@@ -18,7 +18,7 @@ import AiCommand from "../AiCommand.vue";
 
 describe("Ai Command", () => {
     test("names the icon-only close button for assistive tech", async () => {
-        // HeadlessUI's Dialog is stubbed in the global test setup (jsdom has
+        // HeadlessUI's Dialog is stubbed in the global test setup (the test DOM has
         // no focus trap) and teleports content out of the SFC tree — render
         // the stub's slot and query document.body for the panel content.
         const wrapper = mount(AiCommand, {

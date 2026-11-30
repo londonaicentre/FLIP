@@ -50,6 +50,10 @@ python_files = ["test_*.py", "*_test.py"]
 addopts = []
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
 
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
+
 [tool.coverage.report]
 exclude_lines = ["if __name__ == .__main__.:"]
 omit = ["*.venv/*", "*/tests/*", "*/__init__.py"]

@@ -74,7 +74,9 @@ def candidates(oracle: np.ndarray, first_result: np.ndarray) -> list[tuple[bool,
     return [(True, p) for p in dict.fromkeys(positive)] + [(False, p) for p in dict.fromkeys(negative)]
 
 
-def choose(infer: Infer, oracle: np.ndarray, reference: np.ndarray, target: float = 0.95, max_extra: int = 3):
+def choose(
+    infer: Infer, oracle: np.ndarray, reference: np.ndarray, target: float = 0.95, max_extra: int = 3
+) -> list[Click]:
     """The fewest clicks reaching ``target`` Dice, in the order that tells the story best.
 
     Returns the clicks (each with the Dice after it) or raises when no set of up to 1 + max_extra clicks

@@ -78,7 +78,7 @@ def test_download_vocab_runs_the_host_side_fetch():
     assert result.returncode == 0, result.stderr
     want = "fetch-vocab-core VOCAB_CORE_BUNDLE=vocab_aicentre_core_20240916 VOCAB_S3_BUCKET=some-bucket"
     assert want in result.stdout
-    assert "stage-vocab VOCAB_DIR=" in result.stdout
+    assert "stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=" in result.stdout
 
 
 def test_stage_vocab_goes_under_the_kits_data_root(bundle, tmp_path):

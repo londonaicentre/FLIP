@@ -17,7 +17,7 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 | `src/flip_api/db/migrations/` | Alembic migrations (`env.py`, `versions/`); `alembic.ini` at the service root. **Alembic owns the schema** |
 | `src/flip_api/domain/schemas/` | Pydantic request/response schemas |
 | `src/flip_api/domain/interfaces/` | Repository interfaces (Dependency Inversion) |
-| `src/flip_api/auth/` | Provider-agnostic auth (FLIP#919): `token_verifier.py` (one generic OIDC verifier; per-backend `TokenRules` for Cognito and Keycloak), `dependencies.py` (`verify_token` + the MFA gate + `require_provisioned_user`: a signed token is accepted only for a subject with a `UserProfile` or `UserRole` row, so an identity-provider account the hub never invited gets 403; the Cognito pool also sets `allow_admin_create_user_only`), `identity/` (the `IdentityProvider` seam — `base.py` interface, `cognito.py`, `keycloak.py`, `http.py` the one error→status translation, `factory.py` selects by `AUTH_BACKEND`), access manager, trust auth, `job_callback.py` (the fl-server's status/log/metric callbacks and its results upload, `private_services/results_upload.py`, which presigns one multipart part at a time for `<model_id>/<file>.zip` so the fl-server holds no object-store credentials; the upload handle it returns is the upload id, file name and declared size sealed with `utils/encryption.py` under a per-model context, so later calls act only on an upload the hub started for that model and only within the declared size, capped by `MAX_RESULTS_FILE_BYTES` (default 50 GiB), one upload per model at a time: the calling job's own credential, hashed on `fl_job.credential_hash`, matched to the model in the path while that job is still reporting — IN_PROGRESS, or newest-and-COMPLETED with the model in ERROR, since Flower trains on after a client error; every refusal is one 403) |
+| `src/flip_api/auth/` | Provider-agnostic auth (FLIP#919): `token_verifier.py` (one generic OIDC verifier; per-backend `TokenRules` for Cognito and Keycloak), `dependencies.py` (`verify_token` + the MFA gate + `require_provisioned_user`: a signed token is accepted only for a subject with a `UserProfile` or `UserRole` row, so an identity-provider account the hub never invited gets 403; the Cognito pool also sets `allow_admin_create_user_only`; and `require_enabled_account`: tokens are verified offline and outlive a disable by up to their lifetime, so both token dependencies ask the provider's `is_enabled` (a yes cached 60 s per process, emptied by `set_enabled`, which also signs the user out at the provider) and answer 401 for an account disabled, or removed, at the provider), `identity/` (the `IdentityProvider` seam — `base.py` interface, `cognito.py`, `keycloak.py`, `http.py` the one error→status translation, `factory.py` selects by `AUTH_BACKEND`), access manager, trust auth, `job_callback.py` (the fl-server's status/log/metric callbacks and its results upload, `private_services/results_upload.py`, which presigns one multipart part at a time for `<model_id>/<file>.zip` so the fl-server holds no object-store credentials; the upload handle it returns is the upload id, file name and declared size sealed with `utils/encryption.py` under a per-model context, so later calls act only on an upload the hub started for that model and only within the declared size, capped by `MAX_RESULTS_FILE_BYTES` (default 50 GiB), one upload per model at a time: the calling job's own credential, hashed on `fl_job.credential_hash`, matched to the model in the path while that job is still reporting — IN_PROGRESS, or newest-and-COMPLETED with the model in ERROR, since Flower trains on after a client error; every refusal is one 403) |
 | `src/flip_api/scripts/` | Trust registration + deletion CLIs (`register_trust.py`, `delete_trust.py`), FL-API-key + trust-key + XNAT-credential generation, demo user seeding (`create_demo_users.py`), cohort-snapshot backfill (`backfill_cohort_snapshots.py`), env utils |
 
 ## Service Modules
@@ -203,8 +203,27 @@ as `FLIP_E2E_TOKEN` (the Cognito **AccessToken** of a TOTP-enrolled admin) plus 
 can renew it across a long training run (through Cognito: a supplied token is never sent to the local Keycloak, even
 when `.env.development` makes it the configured backend). The module also imports flip-api `Settings`, whose dev class requires
 `POSTGRES_PASSWORD` even though the smoke never opens the database — export any dummy value on an LZA env, which has
-none (IAM DB auth). Run it through the root target so `HUB` selects the env file:
+none (IAM DB auth). `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
 `FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
+The targets with no root form run the same way, `make -C flip-api e2e_smoke_spleen HUB=prod …`: flip-api's
+Makefile loads the hub's env file itself when `HUB` is set. A CPU-only trust also needs `--gpus 0` in
+`EXTRA_ARGS` and the tutorial's CPU settings (its README, "On a CPU-only trust").
+
+When the trust's XNAT is not reachable from where the smoke runs (a trust in a TRE), the label upload has to
+run on the trust host. Let the enrichment step wait for it: it writes the project id to a file, then blocks
+until a marker appears.
+
+```bash
+mkdir -p /tmp/spleen && FLIP_E2E_BASE_URL=… FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x \
+  make -C flip-api e2e_smoke_spleen HUB=prod FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>" \
+  ENRICHMENT_ARGS="--data-enrichment-cwd /tmp/spleen --data-enrichment-cmd 'echo \$\$FLIP_PROJECT_ID > /tmp/spleen/project-id; until [ -f /tmp/spleen/labels-done ]; do sleep 10; done'"
+# when /tmp/spleen/project-id appears: on the trust host, run upload_spleen_labels_to_xnat.py with that
+# --flip-project-id, the trust's own --xnat-url and --require-full-coverage; then touch /tmp/spleen/labels-done
+```
+
+A command-line `ENRICHMENT_ARGS` replaces the target's default label upload, and `make -C flip-api` expands it
+once, so its `$$FLIP_PROJECT_ID` survives (the `$`-escaping note above). `--stop-after-enrichment` in
+`EXTRA_ARGS` stops after the labels, to check the data path without training.
 
 **A trust without the OMOP vocabulary (FLIP#1390).** A Helm trust deployed with `NO_VOCAB_LOAD=1` (the AKS path)
 holds the x-ray data but only a sliver of `omop.concept`, so the x-ray tutorial's `query.sql` — which names the

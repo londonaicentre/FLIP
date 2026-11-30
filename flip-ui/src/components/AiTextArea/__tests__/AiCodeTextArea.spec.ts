@@ -23,7 +23,7 @@ import { useSiteSettings } from "@/store/siteSettingsStore";
 import AiCodeTextArea from "../AiCodeTextArea.vue";
 
 // CodeMirror measures rendered text through Range#getBoundingClientRect /
-// getClientRects, which jsdom does not implement — any mount with non-empty
+// getClientRects, which the test DOM cannot measure — any mount with non-empty
 // content throws without these zero-rect polyfills.
 beforeAll(() => {
     const zeroRect = {
