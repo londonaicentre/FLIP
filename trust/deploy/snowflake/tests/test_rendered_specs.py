@@ -461,7 +461,7 @@ def test_the_flare_client_gets_a_writable_workspace_seeded_from_the_kit(specs: d
         assert volumes[mounts[f"/app/{part}"]]["source"] == "local", part
         assert f"cp -R /app/fl-kit/{part}/. /app/{part}/" in container["command"][-1]
     assert volumes[mounts["/app/fl-kit"]]["source"] == "stage"
-    assert container["command"][-1].endswith("exec /app/entrypoint.sh")
+    assert container["command"][-1].endswith("exec /opt/flip/entrypoint.sh")
 
 
 def test_the_flower_client_reads_the_kit_at_the_mount_root(kit: dict, tmp_path: Path) -> None:

@@ -554,7 +554,7 @@ class Governance(unittest.TestCase):
         """An FL client held back to an image from before FLIP#1570 would not start under these composes."""
         for kit in (KIT, GOVERNED_KIT):
             out = dry_run("reload-governance", kit=kit)
-            preflight = out.index("test -x /app/fl-client-init.sh")
+            preflight = out.index("test -x /opt/flip/fl-client-init.sh")
             assert "grep -q -- --assert-rendered" in out, out
             assert preflight < out.index("--force-recreate"), out
         assert "test -x" not in dry_run("reload-governance", ON_FLOWER, kit=FLOWER_GOVERNED_KIT)

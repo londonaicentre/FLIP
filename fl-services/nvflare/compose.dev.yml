@@ -62,7 +62,7 @@ services:
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/fl-server-net-${NET_NUMBER}/local:/app/local
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/fl-server-net-${NET_NUMBER}/startup:/app/startup
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/fl-server-net-${NET_NUMBER}/transfer:/app/transfer
-    command: ["/bin/bash", "/app/entrypoint.sh"]
+    command: ["/bin/bash", "/opt/flip/entrypoint.sh"]
 
   flip-fl-api:
     container_name: flip-fl-api-net-${NET_NUMBER}
@@ -81,6 +81,8 @@ services:
       - DEBUG=${DEBUG}
       - LOG_LEVEL=${LOG_LEVEL}
       - FL_API_KEY=${FL_API_KEY}
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       # No BUNDLE_URL_ALLOWED_ORIGINS here on purpose: this harness has no hub, so nothing presigns
       # bundle URLs for it (jobs are submitted by folder name) and the fl-api logs the documented
       # empty-allow-list warning at startup. Every hub deployment sets it — see deploy/compose/compose.*.yml.
@@ -98,7 +100,7 @@ services:
       - ../../fl-services/nvflare/fl-api-base/fl_api:/app/fl_api
       - ../../fl-services/nvflare/fl-api-base/tests:/app/tests
       - ../../fl-services/nvflare/fl-api-base/.vscode:/app/.vscode
-    command: ["/bin/bash", "/app/entrypoint.sh"]
+    command: ["/bin/bash", "/opt/flip/entrypoint.sh"]
 
   # Every write into the clients' kits, once, before they start (FLIP#1570), so the clients mount local/
   # and startup/ read-only. Same image and uid as the clients; see fl-client/init.sh.
@@ -117,7 +119,7 @@ services:
         set -u
         ok=
         for kit in /kit/*/; do
-          if /app/fl-client-init.sh "$$kit"; then
+          if /opt/flip/fl-client-init.sh "$$kit"; then
             ok=1
           else
             # Only this kit's client is stopped: it refuses the missing or stale render (fail closed).
@@ -172,7 +174,7 @@ services:
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/Trust_1/local:/app/local:ro
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/Trust_1/startup:/app/startup:ro
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/Trust_1/transfer:/app/transfer
-    command: ["/bin/bash", "/app/entrypoint.sh"]
+    command: ["/bin/bash", "/opt/flip/entrypoint.sh"]
     depends_on:
       fl-client-init:
         condition: service_completed_successfully
@@ -208,7 +210,7 @@ services:
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/Trust_2/local:/app/local:ro
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/Trust_2/startup:/app/startup:ro
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/Trust_2/transfer:/app/transfer
-    command: ["/bin/bash", "/app/entrypoint.sh"]
+    command: ["/bin/bash", "/opt/flip/entrypoint.sh"]
     depends_on:
       fl-client-init:
         condition: service_completed_successfully

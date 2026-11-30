@@ -13,12 +13,14 @@
 # limitations under the License.
 """FL apps must not fetch anything from the internet at run time (FLIP#1206).
 
-Every weight, checkpoint or auxiliary network an app needs arrives through the scanned model-file
-upload path, so the file a Trust can inspect before training is byte-for-byte the file that runs
-— on the hub's FL server and on every trust's client. A ``pretrained=True``, ``torch.hub`` or
+Every weight, checkpoint or auxiliary network an app needs arrives through the model-file upload
+path, so the file a Trust can inspect before training is byte-for-byte the file that runs — on the
+hub's FL server and on every trust's client. A ``pretrained=True``, ``torch.hub`` or
 ``from_pretrained`` call sidesteps that, and on a platform-managed estate (or behind an NHS
-firewall) there is no internet route anyway, so the job hangs. The user guide's *Model Files*
-section is the canonical statement of the rule.
+firewall) there is no internet route anyway, so the job hangs. The upload path checks file names
+and runs a denylist scan over pickle files, which is not a guarantee: what makes loading a
+checkpoint safe is ``weights_only=True`` (enforced below) or ``.safetensors``. The user guide's
+*Model Files* section is the canonical statement of the rule.
 
 This guard walks every shipped app — the tutorials' ``app_files/`` and ``app/`` trees and the
 ``fl-apps/`` templates, discovered through ``git ls-files`` so gitignored build output and venvs

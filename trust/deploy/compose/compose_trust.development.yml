@@ -32,6 +32,9 @@ services:
       context: ./omop-db
       dockerfile: Dockerfile
     restart: always
+    # As in compose_trust.prod.yml: the kit's FLIP_UID or the image's own user, the ids trust/Makefile
+    # owns the data dirs to in both environments (FLIP#1731, FLIP#2149).
+    user: "${FLIP_UID:-0}:${FLIP_GID:-0}"
     ports:
       - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${OMOP_DB_PORT}:5432"
     security_opt:
@@ -68,6 +71,8 @@ services:
       context: ./orthanc
       dockerfile: Dockerfile
     restart: always
+    # FLIP_UID or the image's orthanc user (see omop-db).
+    user: "${FLIP_UID:-999}:${FLIP_GID:-999}"
     ports:
       - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${PACS_UI_PORT}:8042"
     security_opt:
@@ -91,6 +96,10 @@ services:
     # Pull from GHCR by default; local imaging_api/ bind-mount overlays it for
     # live reload. `make up BUILD=true` rebuilds from the build: block instead.
     image: ghcr.io/londonaicentre/imaging-api:${DOCKER_TAG}
+    # The two APIs the FL client calls, so the only trust services on its network (FLIP-SR-102).
+    networks:
+      - default
+      - fl-clients
     pull_policy: always
     # Dev-on-pull: the GHCR image bakes uid 1000 (flip); run it as the HOST uid
     # so it can write the host-owned mounts (notably ${BASE_IMAGES_DOWNLOAD_DIR}
@@ -157,6 +166,9 @@ services:
     # Pull from GHCR by default; local data_access_api/ bind-mount overlays it for
     # live reload. `make up BUILD=true` rebuilds from the build: block instead.
     image: ghcr.io/londonaicentre/data-access-api:${DOCKER_TAG}
+    networks:  # the FL client's network too: see imaging-api
+      - default
+      - fl-clients
     pull_policy: always
     # Dev-on-pull: run the uid-1000 GHCR image as the HOST uid (see imaging-api
     # note); paired with the HOME/UV_*/PYTHONPATH env below. No effect under BUILD=true.
@@ -354,6 +366,11 @@ networks:
   default:
     external: true
     name: ${TRUST_NETWORK_NAME}
+  # The FL client's own network (FLIP-SR-102). The client runs researcher-supplied training code and
+  # calls only imaging-api and data-access-api, which join it beside the trust network. On the trust network
+  # that code could reach every service, Orthanc's and XNAT's unauthenticated DICOM ports among them.
+  # Created by compose for this project (<project>_fl-clients); bridged, so the client keeps its egress.
+  fl-clients: {}
   # Hub-shared networks, created by the hub's compose project and joined here by
   # literal name — a trust is its own compose project and compose has no cross-project
   # network reference, so the name is the whole contract. Every one of them is

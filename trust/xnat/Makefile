@@ -162,7 +162,7 @@ include ../../deploy/portable.mk
 # Who XNAT's Container Service runs its jobs (dcm2niix, export-mask) as. Under FLIP_UID the
 # archive xnat-web writes is 640 to that uid, so the jobs must be the same uid or they can read
 # nothing; empty keeps each job image's own user (1001, xnat-web's default). Read by
-# docker-compose-stack.prod.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
+# docker-compose-stack.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
 export XNAT_CS_CONTAINER_USER := $(if $(FLIP_UID),$(FLIP_UID):$(FLIP_GID))
 
 # uid/gid every XNAT bind-mount source must be owned by (XNAT_CONTAINER_UID/GID, from
@@ -918,8 +918,11 @@ endif
 # rather than assume both sides derived the same FLIP_INSTANCE. A mismatch (most likely the
 # standalone path with FLIP_INSTANCE unset) otherwise deploys a healthy-looking XNAT that
 # imaging-api cannot reach, surfacing much later as an opaque image-pull failure.
+# Judged on imaging-api, the trust service that calls XNAT: not on any container of the project, since the
+# fl-client is deliberately on no trust network (FLIP-SR-102) and would read as a mismatch.
 define check_network_matches_trust
-	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" -q 2>/dev/null | head -1); \
+	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" \
+		--filter "label=com.docker.compose.service=imaging-api" -q 2>/dev/null | head -1); \
 	if [ -n "$$actual" ]; then \
 	  nets=$$(docker inspect "$$actual" --format '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' 2>/dev/null); \
 	  case " $$nets " in \

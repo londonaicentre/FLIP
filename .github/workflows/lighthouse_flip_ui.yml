@@ -107,7 +107,10 @@ jobs:
           echo "::add-mask::$aes_key"
           echo "::add-mask::$postgres_password"
           cp .env.development.example .env.development
-          sed -i "s/^UI_PORT=.*/UI_PORT=$UI_PORT/" .env.development
+          # UI_PORT, and the two dev Keycloak secrets `make up` would mint (make generate-keycloak-secrets).
+          sed -i -e "s/^UI_PORT=.*/UI_PORT=$UI_PORT/" \
+            -e "s/^KEYCLOAK_ADMIN_PASSWORD=.*/KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^KEYCLOAK_ADMIN_CLIENT_SECRET=.*/KEYCLOAK_ADMIN_CLIENT_SECRET=$(openssl rand -hex 32)/" .env.development
           {
             echo "ADMIN_USER_PASSWORD=$password"
             echo "AES_KEY_BASE64=$aes_key"

@@ -501,9 +501,9 @@ def test_the_dicom_port_check_passes_what_it_should(tmp_path, kit, held, ours):
 
 
 def test_xnat_dir_owner_follows_the_kits_flip_uid():
-    """xnat-web runs as the kit's FLIP_UID:FLIP_GID when set (the prod stack's `user:`), so that is who must
-    own its bind-mount sources; unset keeps the image's xnat user, and FLIP_GID alone unset follows FLIP_UID
-    (FLIP#1731)."""
+    """xnat-web runs as the kit's FLIP_UID:FLIP_GID when set (the stack file's `user:`, both environments), so
+    that is who must own its bind-mount sources; unset keeps the image's xnat user, and FLIP_GID alone unset
+    follows FLIP_UID (FLIP#1731)."""
     assert make_vars("XNAT_DIR_OWNER")["XNAT_DIR_OWNER"] == "1001:1001"
     assert make_vars("XNAT_DIR_OWNER", FLIP_UID="4242", FLIP_GID="4243")["XNAT_DIR_OWNER"] == "4242:4243"
     assert make_vars("XNAT_DIR_OWNER", FLIP_UID="4242")["XNAT_DIR_OWNER"] == "4242:4242"

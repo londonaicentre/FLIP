@@ -72,8 +72,8 @@ services:
       # loses its env mid-round. The ClientApp runs in the image's environment,
       # where fl-base installs flip-utils[flower,full] from /opt/flip-utils (FLIP#767):
       # every package the template app code imports, and no package index needed at run time.
-    networks:
-      - default
+    networks:  # never the trust network: see fl-clients in compose_trust.development.yml
+      - fl-clients
       - fl-net-1
     shm_size: '32gb'
     # GPU passthrough via compose_trust.development.gpu.yml overlay (gated on NUM_AVAILABLE_GPUS)
@@ -121,8 +121,8 @@ services:
       - --port
       - ${SUPERNODE_2_CLIENTAPPIO_PORT:-9095}
       # No --allow-runtime-dependency-installation -- see net-1 note (FLIP#1418).
-    networks:
-      - default
+    networks:  # never the trust network: see fl-clients in compose_trust.development.yml
+      - fl-clients
       - fl-net-2
     shm_size: '32gb'
     # GPU passthrough via compose_trust.development.gpu.yml overlay (gated on NUM_AVAILABLE_GPUS)

@@ -537,9 +537,8 @@ cohort of any size) and the statistics suppression on `/cohort` — and `1` woul
 patient. Settings are built at import, so a bad value stops the service starting instead of leaving it
 running below the floor.
 
-Note for anyone adding settings here: the service Makefile exports kit-file names with
-`sed 's/=.*//'`, which strips the value from *every* line including commented ones, so a
-commented-out entry reaches the process as an empty string. Any non-`str` setting therefore needs
+Note for anyone adding settings here: a kit-file entry with no value (`KEY=`) reaches the process
+as an empty string. Any non-`str` setting therefore needs
 an empty-string coercion validator (see `coerce_empty_cohort_query_threshold` in `config.py`), or
 the service fails at import.
 
