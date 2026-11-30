@@ -307,9 +307,9 @@ def _metadata_name(doc: str) -> str | None:
 def live_resource_name(releases: dict[int, dict], release_name: str) -> str:
     """The name of the trust Secret the release's pods read: from the latest values, else what the chart rendered."""
     latest = releases[max(releases)]
-    secrets = (latest.get("config") or {}).get("secrets") or {}
-    if secrets.get("create", True) is False and secrets.get("existingName"):
-        return secrets["existingName"]
+    settings = (latest.get("config") or {}).get("secrets") or {}
+    if settings.get("create", True) is False and settings.get("existingName"):
+        return settings["existingName"]
     # The sturdier source is the Secret document the release itself rendered: its metadata.name is what the
     # templates produced, whatever `nameOverride` and `_helpers.tpl`'s `contains $name .Release.Name` rule
     # made of it, and whatever the release is called.
@@ -428,7 +428,8 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
     # The Secret's name only — never one of its values.
     say(f"  trust Secret the pods read: {ctx['resource']} (kept; leaves the release record)")
     for rev in revs:
-        say(f"  v{rev}: values lose secrets.data, manifest loses {SECRET_TEMPLATE}, chart loses {SECRETS_VALUES_FILE}")
+        # What the cleaning removes from this revision, in the three places it kept a copy.
+        say(f"  v{rev}: the values, the manifest and the packaged chart lose their secret material")
     if state == "resume":
         if ctx["create"]:
             say(f"  a previous run stopped part-way: revision(s) {ctx['create']} still to write")
