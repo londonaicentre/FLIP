@@ -16,15 +16,16 @@ FROM ${BASE_REF} AS base
 
 FROM base AS development
 
-# Names the non-root user created in fl-base (GHSA-8465), used only for the
-# COPY --chown and USER below. Fixed at `flip` and no longer supplied per-build
-# (FLIP#1171) — see fl-base/Dockerfile. UID/GID are not declared here because
-# nothing in this file references them; the runtime uid is re-pointed by `user:`
-# in the composes, which is what has to match the host-owned bind mounts.
+# Names the non-root user created in fl-base (GHSA-8465), used only for the USER
+# below. Fixed at `flip` and no longer supplied per-build (FLIP#1171) — see
+# fl-base/Dockerfile. UID/GID are not declared here because nothing in this file
+# references them; the runtime uid is re-pointed by `user:` in the composes, which
+# is what has to match the host-owned bind mounts.
 ARG UNAME=flip
 
-# Copy entrypoint script
-COPY --chown=${UNAME}:${UNAME} fl-server/entrypoint.sh /app/entrypoint.sh
+# Copy entrypoint script. Root-owned, like the venv: the runtime user executes it
+# and can neither edit nor replace it.
+COPY fl-server/entrypoint.sh /app/entrypoint.sh
 
 # Make entrypoint script executable
 RUN chmod +x /app/entrypoint.sh

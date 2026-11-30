@@ -13,22 +13,8 @@
 FROM python:3.13-slim-bookworm AS base
 
 ARG LOCAL_DEV=false
-# PYTHONSAFEPATH stops CPython prepending the "unsafe" path — the script's directory, or the
-# current working directory under `python -m`/`python -c`. Both the server and the client are
-# started as `python3 -u -m nvflare.private.fed.app.*` from inside the FLARE workspace (/app
-# unless FL_WORKSPACE moves it), which is world-writable (the `chmod 1777` below), so without
-# this the workspace is the FIRST entry on sys.path of the long-lived FL process: a file a job
-# leaves in it shadows any module imported later, including by the next job. NVFLARE then hands
-# the parent's sys.path to every job worker it spawns verbatim
-# (nvflare.utils.job_launcher_utils.add_custom_dir_to_path builds the child's PYTHONPATH from
-# os.pathsep.join(sys.path)), so keeping the entry out of the parent is what keeps it out of the
-# workers. PYTHONPATH entries are NOT filtered by PYTHONSAFEPATH, which is why the placeholder
-# below matters: FLARE's own startup/sub_start.sh does `export PYTHONPATH=/local/custom:$PYTHONPATH`,
-# and with PYTHONPATH unset that trailing colon is an EMPTY entry — i.e. the working directory,
-# straight back onto sys.path. A non-empty, root-owned, empty directory makes that expansion
-# harmless. Keep both: neither alone closes the path.
-# PYTHONDONTWRITEBYTECODE additionally stops the runtime writing .pyc files next to the modules
-# it imports (the venv ships its bytecode, --compile-bytecode below).
+# Job code runs as the image user, so everything it imports stays root-owned. PYTHONSAFEPATH keeps the
+# working directory off sys.path; the placeholder PYTHONPATH stops sub_start.sh's trailing ':' adding it back.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONSAFEPATH=1 \
@@ -62,10 +48,7 @@ WORKDIR /app
 # 1000 also matches the ubuntu uid that EC2/on-prem trust hosts stage kits as, which
 # is why it was chosen — see deploy/aws/efs.tf.
 # USER is NOT set here — derived images (fl-server, fl-client) switch after their
-# own COPY/RUN so the user owns the files those instructions create. Created
-# before the uv sync below so the final chown lands in the same layer as the
-# venv it's chowning, rather than copying the whole (multi-GB) venv up into a
-# separate layer — see the sync+chown RUN for why that ordering matters.
+# own COPY/RUN.
 ARG UID=1000
 ARG GID=1000
 ARG UNAME=flip
@@ -73,11 +56,8 @@ RUN groupadd -g ${GID} ${UNAME} && \
     useradd -u ${UID} -g ${GID} -m -d /home/${UNAME} -s /bin/bash ${UNAME}
 
 # Sync the project into a new environment, using the frozen lockfile.
-# Copy necessary files for building the flip package. They land in /opt/flip-utils, NOT in the
-# world-writable workspace at /app and NOT owned by the runtime user — the same split the Flower
-# fl-base already makes (fl-services/flower/fl-base/Dockerfile). flip-utils is installed from
-# here as an ordinary (non-editable) package below, so this tree is build input only: nothing
-# imports it at run time, and no process can rewrite the flip package every later job imports.
+# Build input only: flip-utils is installed non-editable below, so nothing imports this tree at run
+# time, and it sits outside the world-writable workspace.
 COPY flip-utils/pyproject.toml flip-utils/uv.lock flip-utils/README.md /opt/flip-utils/
 COPY flip-utils/docs/ /opt/flip-utils/docs/
 COPY flip-utils/flip/ /opt/flip-utils/flip/
@@ -87,32 +67,11 @@ COPY flip-utils/flip/ /opt/flip-utils/flip/
 # If LOCAL_DEV is set to true, install dev dependencies as well, else --no-dev
 # --frozen ensures exact versions from uv.lock are used
 # Install the nvflare extra (this image's FL backend; FLIP#1047) and the full ML extra
-# --compile-bytecode ships the venv's .pyc files (FLIP#1782). PYTHONDONTWRITEBYTECODE
-# stops runtime writes only, so without them every FL job process compiled torch,
-# MONAI and NVFLARE from source on each start (~7-11 s, 2.6 s with them). It also means the
-# runtime never needs to write anywhere under the venv, so the venv can stay read-only to it.
-# --no-editable installs flip-utils as an ordinary package: the built wheel goes into
-# site-packages, and /opt/flip-utils (the source) does NOT go onto sys.path, which an editable
-# install would have arranged via a .pth file. `import flip` therefore resolves to the venv,
-# nothing else, and there is one copy of it to protect.
-#
-# NOTHING here is chowned to the runtime user. Everything the FL processes import — the venv and
-# its site-packages — is root-owned and read-only to them, so job code cannot rewrite a module
-# that the client/server process, or the next job, imports. The runtime user never writes inside
-# the venv (bytecode is precompiled above), so it needs no ownership of it.
-#
-# The chmods are deliberately NOT recursive (FLIP#1171): the venv is ~7GB and overlayfs copies up
-# every byte a later layer touches, so chaining them onto this RUN rather than adding a layer is
-# what keeps the image from roughly doubling. The dev composes run this image as the host user's
-# uid with this image's gid, and the only writes that then need permission are *new entries* in
-# two directories: FLARE creates /app/pid.fl and a /app/<job-id>/ workspace per run, and torch
-# creates $HOME/.cache when the model persistor builds its model. Creating an entry needs write
-# on the directory, not on its contents.
-# /app itself is world-writable, sticky: a kit's FLIP_UID (FLIP#1731) is neither this user nor in
-# its group and still has to create those entries. Sticky is what makes that safe now that /app
-# holds the venv: a non-owner cannot unlink or rename root-owned .venv, only add entries beside
-# it — and those entries are not importable, because /app is no longer on sys.path (see
-# PYTHONSAFEPATH above).
+# --compile-bytecode ships the venv's .pyc files (FLIP#1782), so the runtime never writes there.
+# --no-editable: flip goes into site-packages, so no .pth puts a source tree on sys.path. Nothing is
+# chowned — the venv, its site-packages and the scripts in /app are read-only to the runtime user.
+# The chmods stay non-recursive (FLIP#1171): a later layer would copy the ~7GB venv up. /app is 1777
+# for a kit's FLIP_UID (FLIP#1731), sticky so that uid cannot unlink or rename the root-owned venv.
 RUN cd /opt/flip-utils && \
     UV_PROJECT_ENVIRONMENT=/app/.venv uv sync --frozen --no-cache --compile-bytecode --no-editable \
       --extra nvflare --extra full $(if [ "$LOCAL_DEV" = "true" ]; then echo "--dev"; else echo "--no-dev"; fi) && \

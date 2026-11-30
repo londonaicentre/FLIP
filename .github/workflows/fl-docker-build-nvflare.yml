@@ -170,21 +170,21 @@ jobs:
 
           echo "✅ Built FL Server."
 
-      # Gate before the push, not after: an image whose import path the runtime user can rewrite
-      # must never reach the registry. The property is asserted on the built image rather than
-      # read off the Dockerfile, because it depends on the installer (editable or not), on
-      # ownership, and on the interpreter's own path rules — see the script's docstring.
-      # Both uids are covered: the image's own `flip` (1000) and an arbitrary kit FLIP_UID
-      # (FLIP#1731), which owns nothing in the image and is in no group of its files.
-      # The script is mounted under /opt/probe, not at /: without PYTHONSAFEPATH the script's own
-      # directory joins sys.path, and `/` would then be reported instead of what the image does.
+      # Gate before the push: nothing Python imports may be writable by the user the FL processes
+      # run as. Checked on the built image, as the image's own user and as an arbitrary kit FLIP_UID
+      # (FLIP#1731). This is what fails if an editable install, or a chown, comes back.
       - name: Verify the import path is read-only (FL Server)
         run: |
           for uid in 1000 1234; do
-            echo "── fl-server as uid ${uid} ──"
-            docker run --rm -u "${uid}:${uid}" \
-              -v "$PWD/fl-services/nvflare/scripts/check_import_path_readonly.py:/opt/probe/check.py:ro" \
-              --entrypoint python "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" /opt/probe/check.py
+            # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
+            # python3XX.zip, /app before a derived image adds its scripts), so both calls are
+            # guarded and the answer is the paths printed, not the status.
+            out=$(docker run --rm --user "${uid}:${uid}" --entrypoint sh "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" -c '
+              paths=$(python -c "import os, sys; print(*[p for p in sys.path if p and os.path.exists(p)])")
+              { find $paths -writable -print -quit 2>/dev/null || true
+                find /app -maxdepth 1 -name "*.sh" -writable -print -quit 2>/dev/null || true
+              }')
+            test -z "$out" || { echo "writable by the runtime user (${uid}): $out"; exit 1; }
           done
           echo "✅ FL Server import path is read-only to the runtime uid."
 
@@ -224,15 +224,19 @@ jobs:
 
           echo "✅ Built FL Client."
 
-      # Same gate as the FL Server step above, before this image is pushed. The client is where
-      # job code actually runs, so this is the one that matters most.
+      # Same gate as the FL Server step above. The client is where job code actually runs.
       - name: Verify the import path is read-only (FL Client)
         run: |
           for uid in 1000 1234; do
-            echo "── fl-client as uid ${uid} ──"
-            docker run --rm -u "${uid}:${uid}" \
-              -v "$PWD/fl-services/nvflare/scripts/check_import_path_readonly.py:/opt/probe/check.py:ro" \
-              --entrypoint python "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" /opt/probe/check.py
+            # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
+            # python3XX.zip, /app before a derived image adds its scripts), so both calls are
+            # guarded and the answer is the paths printed, not the status.
+            out=$(docker run --rm --user "${uid}:${uid}" --entrypoint sh "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" -c '
+              paths=$(python -c "import os, sys; print(*[p for p in sys.path if p and os.path.exists(p)])")
+              { find $paths -writable -print -quit 2>/dev/null || true
+                find /app -maxdepth 1 -name "*.sh" -writable -print -quit 2>/dev/null || true
+              }')
+            test -z "$out" || { echo "writable by the runtime user (${uid}): $out"; exit 1; }
           done
           echo "✅ FL Client import path is read-only to the runtime uid."
 
