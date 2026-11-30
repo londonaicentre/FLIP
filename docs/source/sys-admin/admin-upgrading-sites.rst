@@ -257,10 +257,11 @@ The upgrade never re-seeds data and never resets XNAT.
    needs imaging-api from the same release or later (see the Kubernetes note on ``xnat.image.pin`` below).
 
    Never hold the NVFLARE FL client behind the compose files or chart either. From FLIP#1570 on they mount the
-   client's kit read-only and render it in a one-shot ``fl-client-init`` step that runs ``/app/fl-client-init.sh``
-   from the fl-client image, so ``FL_TAG`` (or ``flClient.image.pin``) must name an fl-client image from that change
-   or later. An older one stops the FL client: ``fl-client-init`` finds no script, and an older client entrypoint
-   cannot write its read-only kit.
+   client's kit read-only and render it in a one-shot ``fl-client-init`` step that runs the fl-client image's init
+   script, and from FLIP#2140 on they call it and the entrypoint at ``/opt/flip/``. So ``FL_TAG`` (or
+   ``flClient.image.pin``) must name an fl-client image from the same release as the compose files or chart, or later.
+   An older one stops the FL client: ``fl-client-init`` finds no script, and an older client entrypoint cannot write
+   its read-only kit.
 
 .. list-table:: Exit codes
    :header-rows: 1

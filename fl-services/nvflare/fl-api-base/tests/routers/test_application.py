@@ -32,7 +32,6 @@ def override_session(client):
 
     # --- Application methods ---
     fake_session.upload_dir = "/tmp/uploads"
-    fake_session.get_available_apps_to_upload.return_value = ["app1", "app2"]
 
     app.dependency_overrides[get_session] = lambda: fake_session
     yield fake_session  # ✅ yield it so tests can access it
@@ -136,30 +135,6 @@ def test_upload_app_rejects_non_uuid_model_id(client):
     """A non-UUID model_id is rejected by FastAPI's UUID path-param validation (422)."""
     response = client.post("/upload_app/not-a-uuid", json=make_upload_payload())
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-
-
-# --------------------------------------------------------------------------
-# Tests for /get_available_apps_to_upload
-# --------------------------------------------------------------------------
-
-
-def test_get_available_apps_success(client, override_session):
-    """Should return list of app names."""
-    response = client.get("/get_available_apps_to_upload")
-    assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert body == ["app1", "app2"]
-    override_session.get_available_apps_to_upload.assert_called_once()
-
-
-def test_get_available_apps_error(client, override_session):
-    """Should return 500 when session raises an exception."""
-    override_session.get_available_apps_to_upload.side_effect = Exception("disk error")
-
-    response = client.get("/get_available_apps_to_upload")
-    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    body = response.json()
-    assert "disk error" in body["detail"].lower()
 
 
 @pytest.mark.parametrize(

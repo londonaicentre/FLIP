@@ -39,6 +39,10 @@ on ECS it is a `secrets` entry of every task that calls the API) and it opens no
 
 ## API docs
 
+The docs routes answer without the FL API key, so the API serves them only when `ENV=development` (the dev
+composes and the standalone harnesses set it); with any other value, or none, they are 404. Health checks use
+`/health`.
+
 The FL API's port is not published to the host. The standalone dev stack keeps it internal, and jobs are submitted with `make submit`, which execs into the container. To open the API docs from the host:
 
 1. Publish port 8000 in `fl-services/flower/compose.dev.yml`.
