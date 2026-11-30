@@ -120,7 +120,12 @@ OVERRIDES_FILE ?=
 # and marks the release failed while the Job carries on running in the cluster. Raising
 # one of those internal budgets alone therefore changes nothing about how long a deploy
 # waits — raise this too, or the extra budget is unreachable.
-HELM_TIMEOUT ?= 30m
+#
+# It also has to outlast the pre-upgrade xnat-db dump hook (FLIP#2071), whose Job can run
+# for xnat.db.migrateDump.timeoutSeconds + 300 s and whose two image pulls come first:
+# 45m covers the chart's 1800 s default with a margin. preflight refuses a shorter one
+# rather than let Helm stop waiting on a dump that leaves xnat-web at 0.
+HELM_TIMEOUT ?= 45m
 
 # GNU make runs any recipe line whose text contains "$(MAKE)" even under -n, so a sub-target
 # spelled that way would make `make -n deploy` deploy for real. Indirecting through a variable
@@ -257,6 +262,10 @@ update-deps: ## Update Helm chart dependencies
 preflight: ## Check all prerequisites before deploying (tools, cluster, files, kit)
 	@case "$(KIT_TRUST_DATA_SEED)" in true|false) ;; *) \
 		echo "❌ TRUST_DATA_SEED must be true or false in $(KIT_FILE), not '$(KIT_TRUST_DATA_SEED)'."; exit 1;; esac
+	@python3 $(CHART_DIR)/scripts/check_helm_timeout.py --helm-timeout "$(HELM_TIMEOUT)" \
+		--values $(VALUES_FILE) \
+		$(if $(strip $(SECRETS_FILE)),--values $(SECRETS_FILE)) \
+		$(foreach f,$(OVERRIDES_FILE) $(PLATFORM_VALUES),--values $(f))
 	@HUB="$(HUB)" \
 	 KIT="$(KIT)" \
 	 KIT_FILE="$(KIT_FILE)" \
@@ -493,11 +502,11 @@ XNAT_POD = -n $(NAMESPACE) -l app.kubernetes.io/instance=$(RELEASE_NAME),app.kub
 # it too (xnat.db.migrateDump, templates/xnat-db-migrate-job.yaml, FLIP#2071). Compose keeps its
 # own `xnat-db-migrate-dump` in trust/xnat/Makefile, which has no hooks to run it from.
 
-# After the helm upgrade: remove a dump the deploy did not use, because xnat-db stayed on the old
-# major (xnat.image.pin or the kit's XNAT_TAG holds an older release). helm upgrade does not wait
-# for the StatefulSet, and the pod it is replacing still answers with the dump the new one needs, so
-# the rollout comes first. After a failed deploy the old server may be the one that stays, and the
-# dump goes all the same.
+# After the helm upgrade: remove a dump this deploy did not use. A pinned release (xnat.image.pin)
+# plans `skip` in the hook, so the only way a dump is left behind is a deploy that failed: the old
+# server may be the one that stays, and the hook's dump then belongs to a move that did not happen.
+# helm upgrade does not wait for the StatefulSet, and the pod it is replacing still answers with the
+# dump the new one needs, so the rollout comes first.
 xnat-db-drop-unused-dump:
 	@set -e; \
 	sts=$$($(KUBECTL) get statefulset $(XNAT_POD)=xnat-db -o name | head -1); \

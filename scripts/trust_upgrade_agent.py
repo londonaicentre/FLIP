@@ -93,6 +93,14 @@ REPORT_RESERVE_S = 120
 # (HELM_TIMEOUT). Helm's own default is 5 minutes, less than a first XNAT start can take. Capped by
 # what is left of the agent's budget, keeping VERIFY_TIMEOUT_S for the rollout wait and the verify after.
 HELM_HOOK_TIMEOUT_S = 1800
+# The dump hook's own ceiling (xnat.db.migrateDump, templates/xnat-db-migrate-job.yaml): its
+# `timeoutSeconds` caps both of its waits, the Job's activeDeadlineSeconds adds this much on top, and a
+# pull margin covers scheduling and the two image pulls before the scaler starts its clock. Helm's
+# --timeout has to outlast all three, or helm stops waiting for a hook that is still running: on the
+# dump that then leaves xnat-web at 0 with the upgrade already failed, and nothing puts it back.
+DUMP_JOB_ALLOWANCE_S = 300
+DUMP_PULL_MARGIN_S = 180
+DUMP_TIMEOUT_DEFAULT_S = 1800
 _deadline: float | None = None
 
 
@@ -354,12 +362,53 @@ def cluster_state(cluster: Cluster) -> Local:
     return Local(current or health.version, health)
 
 
-def helm_timeout_s(now: Callable[[], float] = time.monotonic) -> int:
-    """Seconds helm may wait on each hook: HELM_HOOK_TIMEOUT_S, less if the agent's budget is shorter."""
+def release_values(cluster: Cluster) -> dict:
+    """The release's effective values (chart defaults plus the stored overrides), or {} if unreadable."""
+    out = run(
+        ["helm", "get", "values", cluster.release, "-n", cluster.namespace, "--all", "-o", "json"],
+        Path("/"),
+        env={**os.environ, "HELM_DRIVER": HELM_DRIVER},
+    )
+    if out.returncode != 0:
+        print(
+            f"could not read the release values ({out.stderr.strip()[-200:]}); assuming the chart defaults",
+            file=sys.stderr,
+        )
+        return {}
+    try:
+        values = json.loads(out.stdout or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return values if isinstance(values, dict) else {}
+
+
+def dump_hook_ceiling_s(cluster: Cluster) -> int:
+    """How long the pre-upgrade xnat-db dump hook can take, or 0 when this trust runs no such hook."""
+    xnat = release_values(cluster).get("xnat") or {}
+    db = xnat.get("db") or {}
+    dump = db.get("migrateDump") or {}
+    runs_hook = (
+        xnat.get("enabled")
+        and db.get("enabled")
+        and (db.get("persistence") or {}).get("enabled")
+        and dump.get("enabled")
+    )
+    if not runs_hook:
+        return 0
+    try:
+        seconds = int(dump.get("timeoutSeconds", DUMP_TIMEOUT_DEFAULT_S))
+    except (TypeError, ValueError):
+        seconds = DUMP_TIMEOUT_DEFAULT_S
+    return seconds + DUMP_JOB_ALLOWANCE_S + DUMP_PULL_MARGIN_S
+
+
+def helm_timeout_s(cluster: Cluster, now: Callable[[], float] = time.monotonic) -> int:
+    """Seconds helm may wait: past the xnat-db dump hook's ceiling, and inside the agent's budget."""
+    hook = max(HELM_HOOK_TIMEOUT_S, dump_hook_ceiling_s(cluster))
     budget = remaining_budget(now)
     if budget is None:
-        return HELM_HOOK_TIMEOUT_S
-    return max(60, min(HELM_HOOK_TIMEOUT_S, int(budget) - 2 * VERIFY_TIMEOUT_S))
+        return hook
+    return max(60, min(hook, int(budget) - 2 * VERIFY_TIMEOUT_S))
 
 
 def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str]:
@@ -383,6 +432,18 @@ def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str]:
     """
     env = {**os.environ, "HELM_DRIVER": HELM_DRIVER}
     version = tag[1:] if tag.startswith("v") else tag
+    timeout_s = helm_timeout_s(cluster)
+    hook_s = dump_hook_ceiling_s(cluster)
+    if timeout_s < hook_s:
+        # Starting anyway would stop helm waiting for a dump that is still running, and the dump then
+        # leaves xnat-web at 0 on a failed upgrade. The chart refuses a budget that cannot cover the
+        # hook (`autoUpgrade.activeDeadlineSeconds`, templates/upgrade-agent.yaml), so this is the
+        # tail of a hand-edited release.
+        return False, (
+            f"helm would have {timeout_s}s but the xnat-db dump hook alone can take {hook_s}s, so the "
+            "upgrade was not started: an interrupted dump hook leaves xnat-web down. Raise "
+            "autoUpgrade.activeDeadlineSeconds, or lower xnat.db.migrateDump.timeoutSeconds."
+        )
     with tempfile.TemporaryDirectory() as tmp:
         pulled = run(
             ["helm", "pull", cluster.chart_repository, "--version", version, "--untar", "--untardir", tmp],
@@ -406,7 +467,7 @@ def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str]:
                 "--set",
                 "xnat.initJob.enabled=true",
                 "--timeout",
-                f"{helm_timeout_s()}s",
+                f"{timeout_s}s",
                 "--history-max",
                 "10",
             ],

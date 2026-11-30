@@ -548,6 +548,20 @@ class ClusterState(unittest.TestCase):
         self.assertEqual(self._state("not json", health_version="v0.12.0").current_release, "v0.12.0")
 
 
+def _xnat_values(timeout_seconds: int) -> dict:
+    """What `helm get values --all` answers for a trust that runs XNAT: where the hook's ceiling comes from."""
+    return {
+        "xnat": {
+            "enabled": True,
+            "db": {
+                "enabled": True,
+                "persistence": {"enabled": True},
+                "migrateDump": {"enabled": True, "timeoutSeconds": timeout_seconds},
+            },
+        }
+    }
+
+
 class ClusterUpgrade(unittest.TestCase):
     """helm pull of the published chart, then an upgrade that keeps the live values."""
 
@@ -555,11 +569,14 @@ class ClusterUpgrade(unittest.TestCase):
         "flip-trust", "flip-trust", "oci://ghcr.io/londonaicentre/charts/flip-trust", "GSTT", "prod"
     )
 
-    def _run(self, pull_ok=True):
+    def _run(self, pull_ok=True, values=None):
+        """The two helm calls an upgrade makes, with the release's values mocked (they set the hook ceiling)."""
         calls = []
 
         def fake_run(cmd, cwd, **kw):
             calls.append((cmd, kw.get("env", {})))
+            if cmd[:3] == ["helm", "get", "values"]:
+                return mock.Mock(returncode=0, stdout=json.dumps(values if values is not None else {}), stderr="")
             ok = pull_ok or cmd[:2] != ["helm", "pull"]
             return mock.Mock(returncode=0 if ok else 1, stdout="pulled" if ok else "", stderr="boom")
 
@@ -567,16 +584,20 @@ class ClusterUpgrade(unittest.TestCase):
             result = agent.cluster_upgrade(self.CLUSTER, "v0.13.0")
         return result, calls
 
+    @staticmethod
+    def _call(calls, verb, sub):
+        return next(cmd for cmd, _ in calls if cmd[:3] == ["helm", verb, sub])
+
     def test_pulls_the_chart_version_the_release_tag_names(self):
         _, calls = self._run()
-        pull = calls[0][0]
+        pull = self._call(calls, "pull", "oci://ghcr.io/londonaicentre/charts/flip-trust")
         self.assertEqual(pull[:3], ["helm", "pull", "oci://ghcr.io/londonaicentre/charts/flip-trust"])
         # The chart's `version` is SemVer and cannot carry the release tag's leading v.
         self.assertEqual(pull[pull.index("--version") + 1], "0.13.0")
 
     def test_upgrades_the_release_and_moves_only_the_global_tag(self):
         _, calls = self._run()
-        upgrade = calls[1][0]
+        upgrade = self._call(calls, "upgrade", "flip-trust")
         self.assertEqual(upgrade[:3], ["helm", "upgrade", "flip-trust"])
         # The new chart's defaults with the stored overrides on top; plain --reuse-values would
         # render with the previous chart's defaults and drop any value the release adds.
@@ -594,26 +615,46 @@ class ClusterUpgrade(unittest.TestCase):
     def test_runs_the_xnat_init_hook_whatever_the_stored_values_say(self):
         """make deploy stores xnat.initJob.enabled=false; --reset-then-reuse-values would carry it (FLIP#2071)."""
         _, calls = self._run()
-        self.assertIn("xnat.initJob.enabled=true", self._sets(calls[1][0]))
+        self.assertIn("xnat.initJob.enabled=true", self._sets(self._call(calls, "upgrade", "flip-trust")))
 
     def test_gives_helm_long_enough_to_wait_on_the_hooks(self):
         """Helm's default 5 minutes is shorter than a first XNAT start; the timeout bounds each hook."""
         _, calls = self._run()
-        upgrade = calls[1][0]
+        upgrade = self._call(calls, "upgrade", "flip-trust")
         self.assertEqual(upgrade[upgrade.index("--timeout") + 1], f"{agent.HELM_HOOK_TIMEOUT_S}s")
+
+    def test_the_timeout_outlasts_the_xnat_dump_hook(self):
+        """Helm counts --timeout from creating the hook's Job, and the Job can run for the hook's own
+        timeout plus its deadline allowance: a timeout equal to the hook's is already too short."""
+        _, calls = self._run(values=_xnat_values(3000))
+        upgrade = self._call(calls, "upgrade", "flip-trust")
+        ceiling = 3000 + agent.DUMP_JOB_ALLOWANCE_S + agent.DUMP_PULL_MARGIN_S
+        self.assertEqual(upgrade[upgrade.index("--timeout") + 1], f"{ceiling}s")
+
+    def test_a_budget_that_cannot_cover_the_hook_starts_nothing(self):
+        """Starting would let helm stop waiting on the dump, which then leaves xnat-web at 0."""
+        values = _xnat_values(3000)
+        # A budget that is already spent: helm would get the 60 s floor, far below the hook's ceiling.
+        agent.set_budget(agent.REPORT_RESERVE_S, now=lambda: 0.0)
+        try:
+            (ok, detail), _ = self._run(values=values)
+        finally:
+            agent.set_budget(None)
+        self.assertFalse(ok)
+        self.assertIn("was not started", detail)
 
     def test_the_hook_timeout_leaves_room_for_the_rollout_wait_and_verify(self):
         agent.set_budget(agent.REPORT_RESERVE_S + 1500, now=lambda: 0.0)
         try:
-            self.assertEqual(agent.helm_timeout_s(now=lambda: 0.0), 1500 - 2 * agent.VERIFY_TIMEOUT_S)
+            self.assertEqual(agent.helm_timeout_s(self.CLUSTER, now=lambda: 0.0), 1500 - 2 * agent.VERIFY_TIMEOUT_S)
         finally:
             agent.set_budget(None)
-        self.assertEqual(agent.helm_timeout_s(), agent.HELM_HOOK_TIMEOUT_S)
+        self.assertEqual(agent.helm_timeout_s(self.CLUSTER), agent.HELM_HOOK_TIMEOUT_S)
 
     def test_it_never_installs(self):
         """A release the configmap driver cannot see must fail, not be installed a second time."""
         _, calls = self._run()
-        upgrade = calls[1][0]
+        upgrade = self._call(calls, "upgrade", "flip-trust")
         self.assertNotIn("--install", upgrade)
 
     def test_both_calls_use_the_configmap_driver(self):
@@ -625,7 +666,7 @@ class ClusterUpgrade(unittest.TestCase):
         (ok, detail), calls = self._run(pull_ok=False)
         self.assertFalse(ok)
         self.assertIn("helm pull", detail)
-        self.assertEqual(len(calls), 1)
+        self.assertFalse([cmd for cmd, _ in calls if cmd[:2] == ["helm", "upgrade"]], "nothing may be applied")
 
 
 class ClusterTick(unittest.TestCase):
