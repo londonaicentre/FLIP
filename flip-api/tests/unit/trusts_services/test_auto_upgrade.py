@@ -774,6 +774,25 @@ class TestManualMove:
             assert svc.view_for_admin(t, MagicMock()).state == "UP_TO_DATE"
 
 
+class TestNothingToCompare:
+    """Without a release on both sides the view cannot say "up to date" (FLIP#2173)."""
+
+    def test_a_hub_naming_no_release_is_no_target(self):
+        t = _trust(services_health={"trust-api": {"version": "v1.3.0"}})
+        with patch(f"{SVC}.target_release", return_value=None), patch(f"{SVC}.is_busy", return_value=False):
+            assert svc.view_for_admin(t, MagicMock()).state == "NO_TARGET"
+
+    def test_a_trust_on_a_sha_build_is_unknown(self):
+        t = _trust(services_health={"trust-api": {"version": "sha-14abf08"}})
+        with patch(f"{SVC}.target_release", return_value="v1.3.0"), patch(f"{SVC}.is_busy", return_value=False):
+            assert svc.view_for_admin(t, MagicMock()).state == "UNKNOWN"
+
+    def test_a_failure_still_shows_without_a_target(self):
+        t = _trust(last_upgrade_state="FAILED", last_upgrade_release="v1.3.0", last_upgrade_at=datetime(2026, 10, 22))
+        with patch(f"{SVC}.target_release", return_value=None), patch(f"{SVC}.is_busy", return_value=False):
+            assert svc.view_for_admin(t, MagicMock()).state == "FAILED"
+
+
 class TestAgentRoutesThroughTheApp:
     """The two routes the upgrade agent uses, driven through the app rather than called as functions.
 

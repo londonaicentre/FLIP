@@ -115,8 +115,36 @@ class Decide(unittest.TestCase):
     def test_release_key_orders_versions_numerically(self):
         self.assertLess(agent.release_key("v1.9.0"), agent.release_key("v1.10.0"))
         self.assertLess(agent.release_key("v1.3.0-rc.1"), agent.release_key("v1.3.0"))
+        self.assertLess(agent.release_key("v1.3.0-dev.9"), agent.release_key("v1.3.0-dev.10"))
+        self.assertLess(agent.release_key("v1.2.0"), agent.release_key("v1.2.1-dev.5"))
         self.assertIsNone(agent.release_key("sha-abc1234"))
+        self.assertIsNone(agent.release_key("0.0.0-dev"))
         self.assertIsNone(agent.release_key(None))
+
+    def test_a_staging_candidate_only_on_the_staging_channel(self):
+        p = policy(target_release="v1.2.1-dev.300")
+        d = agent.decide(p, CLEAN, NOW)
+        self.assertEqual(d.action, "SKIP")
+        self.assertIn("stable channel", d.reason)
+        self.assertEqual(agent.decide(p, CLEAN, NOW, "staging").action, "UPGRADE")
+        # The staging channel still takes stable releases, and still never a release candidate.
+        self.assertEqual(agent.decide(policy(), CLEAN, NOW, "staging").action, "UPGRADE")
+        self.assertEqual(agent.decide(policy(target_release="v1.3.0-rc.1"), CLEAN, NOW, "staging").action, "SKIP")
+
+    def test_never_moves_to_an_older_candidate(self):
+        on_candidate = agent.Local("v1.2.1-dev.300", agent.Health(True, "ok", "v1.2.1-dev.300", True, ()))
+        d = agent.decide(policy(target_release="v1.2.1-dev.299"), on_candidate, NOW, "staging")
+        self.assertEqual(d.action, "SKIP")
+        self.assertIn("older than", d.reason)
+        self.assertEqual(agent.decide(policy(target_release="v1.2.1"), on_candidate, NOW, "staging").action, "UPGRADE")
+
+    def test_a_build_that_is_not_a_release_is_never_moved(self):
+        """A `sha-` build cannot be ordered against the target, so moving it could be a move down."""
+        on_sha = agent.Local("sha-abc1234", agent.Health(True, "ok", "sha-abc1234", True, ()))
+        for target, channel in (("v1.3.0", "stable"), ("v1.2.1-dev.300", "staging")):
+            d = agent.decide(policy(target_release=target), on_sha, NOW, channel)
+            self.assertEqual(d.action, "SKIP", target)
+            self.assertIn("sha-abc1234 is not a release", d.reason)
 
     def test_a_failed_release_is_not_retried(self):
         d = agent.decide(policy(failed_release="v1.3.0"), CLEAN, NOW)
@@ -535,6 +563,11 @@ class ClusterState(unittest.TestCase):
     def test_reads_the_release_tag_from_app_version(self):
         local = self._state('[{"name": "flip-trust", "app_version": "v0.13.0"}]')
         self.assertEqual(local.current_release, "v0.13.0")
+
+    def test_a_chart_deployed_from_a_checkout_falls_back_to_health(self):
+        """`make deploy` packages the checkout's chart, whose appVersion is 0.0.0-dev."""
+        local = self._state('[{"name": "flip-trust", "app_version": "0.0.0-dev"}]', health_version="v0.16.2")
+        self.assertEqual(local.current_release, "v0.16.2")
 
     def test_a_helm_that_cannot_be_read_falls_back_to_health(self):
         local = self._state("", health_version="v0.12.0", returncode=1)

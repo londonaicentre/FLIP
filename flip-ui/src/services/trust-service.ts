@@ -170,6 +170,9 @@ export const isImageTag = (value: string | null | undefined): value is string =>
 /** Where a trust's automatic upgrade stands (FLIP trust auto-upgrade). */
 export type AutoUpgradeState =
     | "UP_TO_DATE"
+    // Nothing to compare: the hub names no release (it runs a sha- build), or the trust reports none.
+    | "NO_TARGET"
+    | "UNKNOWN"
     | "PENDING"
     | "IN_PROGRESS"
     | "SUCCEEDED"

@@ -43,6 +43,9 @@ class UpgradeViewState(StrEnum):
     """What My Trust shows for a trust (``GET /trust/{id}/auto-upgrade``)."""
 
     UP_TO_DATE = "UP_TO_DATE"
+    # Nothing to compare: the hub names no release (a sha- build, no override), or the trust reports none.
+    NO_TARGET = "NO_TARGET"
+    UNKNOWN = "UNKNOWN"
     PENDING = "PENDING"
     IN_PROGRESS = "IN_PROGRESS"
     SUCCEEDED = "SUCCEEDED"

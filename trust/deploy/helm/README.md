@@ -1297,6 +1297,23 @@ to find out which record carries the live release before changing either.
 pod, PVC or workload was recreated and that no password is in any ConfigMap, switches it to AUTO_UPGRADE,
 and lets one tick upgrade it.
 
+### Staging trusts: the `staging` channel
+
+`autoUpgrade.channel` is `stable` by default: the agent moves the trust to releases (`vX.Y.Z`) only. A staging
+trust sets `staging` (in its `K8S_PLATFORM_VALUES` overlay, so every deploy keeps it) to also take the staging
+candidates `staging_candidate.yml` cuts from develop (`vX.Y.Z-dev.N`, FLIP#2173), which the staging hub offers
+with `AUTO_UPGRADE_TARGET_RELEASE=latest-candidate`. The agent never moves a trust whose running build is not a
+release or candidate (a `sha-` build from `upgrade-trust-k8s TAG=sha-…`), so put such a trust on a candidate by
+hand once, from a checkout at the candidate's tag:
+`make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=stag TAG=vX.Y.Z-dev.N FL_TAG=vX.Y.Z-dev.N`.
+
+### Running a tick by hand
+
+`make upgrade-agent-tick [KUBE_CONTEXT=…] [NAMESPACE=…] [DRY_RUN=1]` runs one tick now, as a Job created from
+the trust's own upgrade-agent CronJob (`scripts/upgrade-agent-tick.sh`), and follows its log. Same image,
+ServiceAccount and arguments as the hourly tick; `DRY_RUN=1` adds the agent's `--dry-run`, which prints the
+decision and changes nothing. It exits with the Job's outcome.
+
 ### What a tick does
 
 The CronJob fires hourly (`autoUpgrade.schedule`), one Job per tick, `concurrencyPolicy: Forbid`, no

@@ -149,6 +149,16 @@ fi
 
 OUT_FILE="${1:-${DEFAULT_OUT_FILE}}"
 
+# Staging's auto-upgrade target follows the staging candidates (FLIP#2173): the value
+# `latest-candidate` becomes the newest published vX.Y.Z-dev.N, or empty before the first one.
+# Production never takes a candidate (variables.tf refuses one there too).
+if [[ "${AUTO_UPGRADE_TARGET_RELEASE:-}" == latest-candidate ]]; then
+    [[ "${HUB_VALUE}" == stag ]] || die "AUTO_UPGRADE_TARGET_RELEASE=latest-candidate is for staging only (HUB=${HUB_VALUE})."
+    AUTO_UPGRADE_TARGET_RELEASE="$(python3 "$(dirname "$0")/latest_staging_candidate.py")" ||
+        die "could not read the staging candidates from ghcr.io for AUTO_UPGRADE_TARGET_RELEASE=latest-candidate."
+    export AUTO_UPGRADE_TARGET_RELEASE
+fi
+
 # Keys required for every `make init` / `make plan` / `make apply`.
 #
 # Derived from deploy/aws/Makefile: every `${VAR}` interpolated into an

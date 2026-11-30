@@ -299,6 +299,18 @@ const statusView = computed<IStatusView>(() => {
         classes: AMBER,
         text: `Upgrading to ${a.targetRelease ?? "the hub's release"}. New training jobs wait until it finishes.`
     };
+    if (state === "NO_TARGET") return {
+        key: "no-target",
+        icon: "–",
+        classes: NEUTRAL,
+        text: "The hub runs a development build, not a release, so there is nothing to upgrade to."
+    };
+    if (state === "UNKNOWN") return {
+        key: "unknown",
+        icon: "?",
+        classes: NEUTRAL,
+        text: "This Trust reports no release (a development build), so the hub cannot tell whether it is behind."
+    };
     if (state === "PENDING" && a.enabled) return {
         key: "pending",
         icon: "⏳",

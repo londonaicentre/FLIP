@@ -534,6 +534,54 @@ describe("ConnectionStatus", () => {
         expect(byTrust.get(fixture[1].name)?.title).toContain("upgraded by hand");
     });
 
+    it("says there is nothing to compare rather than up to date (FLIP#2173)", async () => {
+        mockSwrvData.value = fixture;
+        const view = {
+            enabled: true,
+            blockers: [],
+            pendingSince: null,
+            lastAttempt: null
+        };
+        mockUpgradeFleet.value = [
+            {
+                trust_id: fixture[0].id,
+                name: fixture[0].name,
+                code: fixture[0].code,
+                view: {
+                    ...view,
+                    state: "NO_TARGET",
+                    targetRelease: null,
+                    currentRelease: "v0.12.0"
+                }
+            },
+            {
+                trust_id: fixture[1].id,
+                name: fixture[1].name,
+                code: fixture[1].code,
+                view: {
+                    ...view,
+                    state: "UNKNOWN",
+                    targetRelease: "v0.13.0",
+                    currentRelease: null
+                }
+            }
+        ];
+        const wrapper = mountPage();
+        await wrapper.vm.$nextTick();
+        const pills = new Map<string, { label: string; title: string }>();
+        for (const row of wrapper.findAll("[data-test='trust-row']")) {
+            const pill = row.find("[data-test='trust-upgrade'] span");
+            pills.set(row.find("[data-test='trust-name']").text(), {
+                label: pill.text(),
+                title: pill.attributes("title") ?? ""
+            });
+        }
+        expect(pills.get(fixture[0].name)?.label).toBe("No release");
+        expect(pills.get(fixture[0].name)?.title).toContain("development build");
+        expect(pills.get(fixture[1].name)?.label).toBe("Unknown");
+        expect(pills.get(fixture[1].name)?.title).toContain("cannot tell");
+    });
+
     it("shows no Upgrade column to a viewer who is not an admin", async () => {
         mockSwrvData.value = fixture;
         const wrapper = mountPage({ permissions: [] });

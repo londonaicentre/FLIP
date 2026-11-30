@@ -250,6 +250,21 @@ def test_a_deadline_too_short_for_the_report_is_refused():
     assert "activeDeadlineSeconds" in out.stderr
 
 
+def _channel_arg(*extra: str) -> str:
+    args = _agent(_render(*AGENT_ON, *extra), "CronJob")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    args = args["containers"][0]["args"]
+    return args[args.index("--channel") + 1]
+
+
+def test_the_channel_is_stable_unless_the_trust_opts_into_staging():
+    """Only a trust that opts in takes staging candidates (FLIP#2173); the schema refuses anything else."""
+    assert _channel_arg() == "stable"
+    assert _channel_arg("--set", "autoUpgrade.channel=staging") == "staging"
+    out = _render_result(*AGENT_ON, "--set", "autoUpgrade.channel=nightly")
+    assert out.returncode != 0
+    assert "channel" in out.stderr
+
+
 def test_kit_secret_name_overrides_the_default():
     assert _kit_secret("--set", "autoUpgrade.kitSecretName=agent-only") == "agent-only"  # pragma: allowlist secret
 
@@ -337,6 +352,7 @@ def test_the_rendered_args_are_what_the_agent_accepts():
         assert agent.main([str(a) for a in args]) == 0
     cluster, dry_run = tick.call_args.args
     assert cluster.chart_repository.startswith("oci://")
+    assert cluster.channel == "stable"
     assert dry_run is False
     agent.set_budget(None)
 
