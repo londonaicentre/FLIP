@@ -206,14 +206,16 @@ services:
       - fl-runtime-proxy-net-1:9091
       - --root-certificates
       - /certs/ca.crt
-    # Same identity as the SuperLink, for the same reasons (FLIP#1320).
+    # The host uid, like the SuperLink (FLIP#1320). No group_add: of the provisioned kit it reads only
+    # the CA certificate, which is 0644.
     user: "${UID:-1000}:49999"
-    group_add: ["${DOCKER_GID:?DOCKER_GID must be the host user's gid; make up exports it}"]
     read_only: true
     tmpfs:
       - /tmp
     volumes:
-      - ${FL_PROVISIONED_DIR}/net-1/certificates:/certs:ro
+      # The CA certificate alone: the directory also holds server.key, and ca.key in a dev kit, which the
+      # code this container runs must never read.
+      - ${FL_PROVISIONED_DIR}/net-1/certificates/ca.crt:/certs/ca.crt:ro
       # Uploaded app bundles (sources + checkpoint) under /app/src/<model_id>, written by the FL API;
       # the evaluation ServerApp reads the checkpoint from the path in the flip-job-dir run-config value.
       - ${FL_JOBS_DIR}/net-1:/app/src:ro
@@ -229,6 +231,7 @@ services:
       # The ServerApp runs in the image's environment, as on the ECS SuperLink: a cold
       # per-run `uv sync` outlives Flower's task heartbeat and the run never starts (FLIP#1418).
       - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
+      - FLWR_TELEMETRY_ENABLED=0
       - LOCAL_DEV=false
       - IMAGES_DIR=/app/data/images
       - FLIP_API_INTERNAL_URL=${FLIP_API_INTERNAL_URL}
@@ -361,12 +364,12 @@ services:
       - --root-certificates
       - /certs/ca.crt
     user: "${UID:-1000}:49999"
-    group_add: ["${DOCKER_GID:?DOCKER_GID must be the host user's gid; make up exports it}"]
     read_only: true
     tmpfs:
       - /tmp
     volumes:
-      - ${FL_PROVISIONED_DIR}/net-2/certificates:/certs:ro
+      # The CA certificate alone — see fl-serverapp-net-1 above.
+      - ${FL_PROVISIONED_DIR}/net-2/certificates/ca.crt:/certs/ca.crt:ro
       - ${FL_JOBS_DIR}/net-2:/app/src:ro
     environment:
       - NET_ID=net-2
@@ -375,6 +378,7 @@ services:
       - LOGNAME=app
       - WORKING_DIR=/tmp/runs
       - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
+      - FLWR_TELEMETRY_ENABLED=0
       - LOCAL_DEV=false
       - IMAGES_DIR=/app/data/images
       - FLIP_API_INTERNAL_URL=${FLIP_API_INTERNAL_URL}

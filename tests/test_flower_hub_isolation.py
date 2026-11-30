@@ -157,6 +157,21 @@ class FlowerHubIsolation(unittest.TestCase):
                 command = serverapp["command"]
                 assert command[command.index("--runtime-api-address") + 1] == f"fl-runtime-proxy-net-{n}:9091"
 
+    def test_serverapp_reads_no_hub_key(self):
+        """The ServerApp runs researcher code: of the provisioned kit it sees the CA certificate alone, never a
+        directory holding ``server.key`` or ``ca.key`` (#2162)."""
+        for where, svc, _, n in self.each_net():
+            with self.subTest(where, net=n):
+                serverapp = svc[f"fl-serverapp-net-{n}"]
+                mounts = {v.split(":")[1]: v.split(":")[0] for v in serverapp["volumes"]}
+                assert set(mounts) == {"/certs/ca.crt", "/app/src"}, mounts
+                assert mounts["/certs/ca.crt"].endswith(f"/net-{n}/certificates/ca.crt"), mounts
+                assert mounts["/app/src"].endswith(f"/net-{n}"), mounts
+                assert "certificates" not in mounts["/app/src"], mounts
+                assert not [s for s in mounts.values() if s.endswith(".key")], mounts
+                assert "group_add" not in serverapp, "the CA certificate is world-readable; no group is needed"
+                assert env(serverapp).get("FLWR_TELEMETRY_ENABLED") == "0"
+
     def test_runtime_proxy_serves_the_runtime_map(self):
         for where, svc, _, n in self.each_net():
             with self.subTest(where, net=n):
@@ -168,14 +183,15 @@ class FlowerHubIsolation(unittest.TestCase):
                     "FLEET_PROXY_UPSTREAM_TLS_NAME": f"fl-server-net-{n}",
                 } == env(proxy)
                 assert not proxy.get("ports"), "the Runtime API is never published"
+                assert nets(proxy) == {f"fl-control-net-{n}", f"fl-runtime-net-{n}"}, nets(proxy)
 
-    def test_fleet_proxy_leaves_the_hub_network_where_a_trust_net_exists(self):
+    def test_fleet_proxy_spans_the_control_net_and_the_trust_side(self):
         for where, svc, _, n in self.each_net():
             with self.subTest(where, net=n):
                 proxy = nets(svc[f"fl-fleet-proxy-net-{n}"])
-                assert f"fl-runtime-net-{n}" not in proxy
-                if f"fl-net-{n}" in proxy:
-                    assert proxy == {f"fl-control-net-{n}", f"fl-net-{n}"}, proxy
+                # The prod harness has no trust network: `default` carries the proxy's published port there.
+                trust_side = "default" if where == "compose.prod.flower.yml" else f"fl-net-{n}"
+                assert proxy == {f"fl-control-net-{n}", trust_side}, proxy
 
     def test_no_key_registration_one_shot_remains(self):
         for path in COMPOSES:

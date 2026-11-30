@@ -84,14 +84,16 @@ DEV_COMPOSE_FILES = (
 # Dev services that must not run as root, named rather than inferred: each reads
 # host-provisioned material and shares host-owned bind mounts with flip-api, so a root
 # process in them rewrites the operator's own files as root (FLIP#1320). Each maps to the
-# writable-path variables it must point outside /app: the SuperLink writes only its Flower
-# cache under HOME; the ServerApp, in its own container since #2162, also its output dir.
+# writable-path variables it must point outside /app, and to whether it reads the kit's 0640
+# keys and so needs the host gid. The SuperLink writes only its Flower cache under HOME and
+# reads the server key. The ServerApp, in its own container since #2162, also writes its output
+# dir, but of the kit mounts only the 0644 CA certificate, so it takes no host group.
 NON_ROOT_DEV_SERVICES = {
     "deploy/compose/compose.development.flower.yml": {
-        "fl-server-net-1": ("HOME",),
-        "fl-server-net-2": ("HOME",),
-        "fl-serverapp-net-1": ("HOME", "WORKING_DIR"),
-        "fl-serverapp-net-2": ("HOME", "WORKING_DIR"),
+        "fl-server-net-1": (("HOME",), True),
+        "fl-server-net-2": (("HOME",), True),
+        "fl-serverapp-net-1": (("HOME", "WORKING_DIR"), False),
+        "fl-serverapp-net-2": (("HOME", "WORKING_DIR"), False),
     },
 }
 
@@ -333,7 +335,7 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
             failures.append(f"{rel}: expected compose file is missing")
             continue
         services = {svc.name: svc for svc in parse_services(path)}
-        for name, writable_keys in names.items():
+        for name, (writable_keys, reads_private_keys) in names.items():
             svc = services.get(name)
             if svc is None:
                 failures.append(
@@ -354,7 +356,13 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
                     f"cannot read the host-provisioned 0640 TLS keys as their owner "
                     f"(FLIP#1320)."
                 )
-            if not svc.group_add_entries():
+            if not reads_private_keys:
+                if svc.group_add_entries():
+                    failures.append(
+                        f"{svc.where}: `group_add: {svc.group_add_entries()}` on a service that reads no 0640 "
+                        f"kit file. The host group opens the operator's provisioned keys to it (#2162)."
+                    )
+            elif not svc.group_add_entries():
                 failures.append(
                     f"{svc.where}: no `group_add:`. The provisioned TLS keys are 0640 and "
                     f"owner plus group only, so the host gid is the second route to them "

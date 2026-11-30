@@ -139,7 +139,9 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      - /opt/flip/services/net-1/certificates:/certs:ro
+      # The CA certificate alone: the directory also holds server.key, which the code this container
+      # runs must never read.
+      - /opt/flip/services/net-1/certificates/ca.crt:/certs/ca.crt:ro
       # Uploaded app bundles (sources + checkpoint) under /app/src/<model_id>, written by the FL API;
       # the evaluation ServerApp reads the checkpoint from the path in the flip-job-dir run-config value.
       - ${FL_JOBS_DIR}/net-1:/app/src:ro
@@ -152,6 +154,7 @@ services:
       # The ServerApp runs in the image's environment, as on the ECS SuperLink: a cold
       # per-run `uv sync` outlives Flower's task heartbeat and the run never starts (FLIP#1418).
       - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
+      - FLWR_TELEMETRY_ENABLED=0
       - LOCAL_DEV=false
       - IMAGES_DIR=/app/data/images
       - FLIP_API_INTERNAL_URL=${FLIP_API_INTERNAL_URL}
