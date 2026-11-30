@@ -216,6 +216,10 @@ line-length = 120
 preview = true
 select = ['I', 'F', 'E', 'W', 'PT', 'UP006', 'UP007', 'UP035', 'UP042', 'UP045']
 
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
+
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
 # Exclude subdirectories that have their own pyproject.toml and dependencies

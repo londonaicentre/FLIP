@@ -44,7 +44,7 @@ vi.mock("swrv", () => ({
 vi.mock("@/services/model-service", () => ({ getModelMetrics: vi.fn(async () => undefined) }));
 
 // AiMetricsChart pulls chart.js + Vue-Chart-3 which are heavy and noisy in
-// jsdom. Stub it down to a marker element whose attributes echo the chart
+// the test DOM. Stub it down to a marker element whose attributes echo the chart
 // payload, so tests can assert the active tab feeds it the right series.
 vi.mock("@/components/AiChart/AiModelMetricsChart.vue", () => ({
     default: {

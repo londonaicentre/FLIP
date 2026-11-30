@@ -89,7 +89,7 @@ vi.mock("@/services/file-service", () => ({
 vi.mock("@/services/model-service", () => ({ JobType: {} }));
 
 // Mock JSZip: the real package's generateAsync({ type: "blob" }) needs
-// browser File API support that jsdom doesn't fully provide. The mock
+// browser File API support that the test DOM doesn't fully provide. The mock
 // constructor records the files added via file() and returns a fake blob
 // from generateAsync so downloadAllAsZip's <a>-click plumbing runs.
 const jszipAddedFiles: string[] = [];
@@ -120,7 +120,7 @@ vi.mock("@/utils/snackbar", () => ({
     }
 }));
 
-// Helper to build a mock File (jsdom implements File natively).
+// Helper to build a mock File (the test DOM implements File natively).
 function makeFile(name: string, size = 1024, type = "text/plain"): File {
     return new File(["x".repeat(size)], name, { type });
 }
