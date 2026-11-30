@@ -19,6 +19,9 @@
 # (NGINX_ENVSUBST_FILTER), so nginx's own $variables pass through untouched.
 resolver ${FLEET_PROXY_RESOLVER} valid=10s ipv6=off;
 
+# The allowlist this proxy serves: fleet-routes.map (trusts) or runtime-routes.map (a ServerApp).
+include ${FLEET_PROXY_ROUTES_MAP};
+
 server {
     # The Flower server certificate, so trust kits, SANs and FL_SERVER_PORT are unchanged.
     listen ${FLEET_PROXY_LISTEN_PORT} ssl;
