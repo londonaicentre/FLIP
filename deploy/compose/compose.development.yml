@@ -84,7 +84,7 @@ services:
   # realm that already exists, which is why a volume would make realm-file edits
   # silently not apply (`make reset-keycloak` recreates the container).
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7.4
+    image: quay.io/keycloak/keycloak:26.8.2
     command: ["start-dev", "--import-realm"]
     ports:
       - "${HUB_BIND_ADDRESS:-127.0.0.1}:${KEYCLOAK_PORT:-8180}:8080"
