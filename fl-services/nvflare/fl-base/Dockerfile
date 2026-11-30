@@ -19,7 +19,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONSAFEPATH=1 \
     PYTHONPATH=/opt/flip/empty-pythonpath \
-    PATH="/app/.venv/bin:${PATH}"
+    PATH="/opt/flip/.venv/bin:${PATH}"
 RUN mkdir -p /opt/flip/empty-pythonpath && chmod 555 /opt/flip/empty-pythonpath
 
 # Minimal OS deps including procps for pkill
@@ -62,17 +62,17 @@ COPY flip-utils/pyproject.toml flip-utils/uv.lock flip-utils/README.md /opt/flip
 COPY flip-utils/docs/ /opt/flip-utils/docs/
 COPY flip-utils/flip/ /opt/flip-utils/flip/
 
-# Sync dependencies using uv into the venv at /app/.venv (UV_PROJECT_ENVIRONMENT; the path is
-# part of this image's contract — the chart's job-pod pruner calls /app/.venv/bin/python).
+# Sync dependencies using uv into the venv at /opt/flip/.venv (UV_PROJECT_ENVIRONMENT; the path is
+# part of this image's contract — the chart's job-pod pruner calls /opt/flip/.venv/bin/python).
 # If LOCAL_DEV is set to true, install dev dependencies as well, else --no-dev
 # --frozen ensures exact versions from uv.lock are used
 # Install the nvflare extra (this image's FL backend; FLIP#1047) and the full ML extra
 # --compile-bytecode ships the venv's .pyc files (FLIP#1782), so the runtime never writes there.
 # --no-editable: flip goes into site-packages, so no .pth puts a source tree on sys.path. Nothing is
-# chowned — the venv, its site-packages and the scripts in /app are read-only to the runtime user.
-# The chmods stay non-recursive (FLIP#1171): a later layer would copy the ~7GB venv up. /app is 1777
-# for a kit's FLIP_UID (FLIP#1731), sticky so that uid cannot unlink or rename the root-owned venv.
+# chowned — the venv and the scripts in /opt/flip are read-only to the runtime user.
+# The chmods stay non-recursive (FLIP#1171): a later layer would copy the ~7GB venv up. /app is only the
+# workspace, 1777 for a kit's FLIP_UID (FLIP#1731); it holds no code.
 RUN cd /opt/flip-utils && \
-    UV_PROJECT_ENVIRONMENT=/app/.venv uv sync --frozen --no-cache --compile-bytecode --no-editable \
+    UV_PROJECT_ENVIRONMENT=/opt/flip/.venv uv sync --frozen --no-cache --compile-bytecode --no-editable \
       --extra nvflare --extra full $(if [ "$LOCAL_DEV" = "true" ]; then echo "--dev"; else echo "--no-dev"; fi) && \
     chmod 1777 /app && chmod g+rwX /home/${UNAME}

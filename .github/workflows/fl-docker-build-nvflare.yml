@@ -177,12 +177,12 @@ jobs:
         run: |
           for uid in 1000 1234; do
             # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
-            # python3XX.zip, /app before a derived image adds its scripts), so both calls are
+            # python3XX.zip), so both calls are
             # guarded and the answer is the paths printed, not the status.
             out=$(docker run --rm --user "${uid}:${uid}" --entrypoint sh "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" -c '
               paths=$(python -c "import os, sys; print(*[p for p in sys.path if p and os.path.exists(p)])")
               { find $paths -writable -print -quit 2>/dev/null || true
-                find /app -maxdepth 1 -name "*.sh" -writable -print -quit 2>/dev/null || true
+                find /opt/flip -maxdepth 1 -writable -print -quit 2>/dev/null || true
               }')
             test -z "$out" || { echo "writable by the runtime user (${uid}): $out"; exit 1; }
           done
@@ -229,12 +229,12 @@ jobs:
         run: |
           for uid in 1000 1234; do
             # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
-            # python3XX.zip, /app before a derived image adds its scripts), so both calls are
+            # python3XX.zip), so both calls are
             # guarded and the answer is the paths printed, not the status.
             out=$(docker run --rm --user "${uid}:${uid}" --entrypoint sh "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" -c '
               paths=$(python -c "import os, sys; print(*[p for p in sys.path if p and os.path.exists(p)])")
               { find $paths -writable -print -quit 2>/dev/null || true
-                find /app -maxdepth 1 -name "*.sh" -writable -print -quit 2>/dev/null || true
+                find /opt/flip -maxdepth 1 -writable -print -quit 2>/dev/null || true
               }')
             test -z "$out" || { echo "writable by the runtime user (${uid}): $out"; exit 1; }
           done

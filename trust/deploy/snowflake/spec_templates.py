@@ -564,7 +564,7 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
             f"if [ -d /app/fl-kit/{part} ]; then cp -R /app/fl-kit/{part}/. /app/{part}/; fi"
             for part in FLARE_WORKSPACE
         )
-        container["command"] = ["/bin/sh", "-c", f"{copies} && exec /app/entrypoint.sh"]
+        container["command"] = ["/bin/sh", "-c", f"{copies} && exec /opt/flip/entrypoint.sh"]
     if int(kit.get("NUM_AVAILABLE_GPUS", "0") or 0) > 0:
         gpus = kit["NUM_AVAILABLE_GPUS"]
         container["resources"]["requests"]["nvidia.com/gpu"] = gpus

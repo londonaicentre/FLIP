@@ -25,10 +25,10 @@ ARG UNAME=flip
 
 # Copy entrypoint script. Root-owned, like the venv: the runtime user executes it
 # and can neither edit nor replace it.
-COPY fl-server/entrypoint.sh /app/entrypoint.sh
+COPY fl-server/entrypoint.sh /opt/flip/entrypoint.sh
 
 # Make entrypoint script executable
-RUN chmod +x /app/entrypoint.sh
+RUN chmod +x /opt/flip/entrypoint.sh
 
 # The paths the server writes on ECS's read-only root filesystem; must stay VOLUMEs, which is what
 # carries the owner set here onto Fargate's volumes (FLIP#1795, deploy/aws/AGENTS.md). /workspace
@@ -46,7 +46,7 @@ EXPOSE 8002
 USER ${UNAME}
 
 # Use ENTRYPOINT instead of CMD for better signal handling
-ENTRYPOINT ["/app/entrypoint.sh"]
+ENTRYPOINT ["/opt/flip/entrypoint.sh"]
 
 FROM development AS production
 
@@ -56,4 +56,4 @@ FROM development AS production
 
 # Override entrypoint and command for production
 # Use CMD instead of ENTRYPOINT for production to allow better orchestration
-CMD ["/app/entrypoint.sh"]
+CMD ["/opt/flip/entrypoint.sh"]
