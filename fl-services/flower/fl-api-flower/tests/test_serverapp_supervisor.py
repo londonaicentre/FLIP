@@ -17,7 +17,7 @@
 It runs for real with stubs on PATH: `flower-superexec` records its argv and environment, then after
 `STUB_START_DELAY` seconds starts `flwr-serverapp` (a script that lives `STUB_SERVERAPP_SECONDS`, spawning a
 sleeper that ignores SIGTERM). The supervisor is launched through a wrapper that swaps in a `ps`-based
-`serverapp_children` where `/proc` does not exist (macOS), so the same tests run everywhere.
+`direct_serverapp_children` where `/proc` does not exist (macOS), so the same tests run everywhere.
 """
 
 import os
@@ -36,9 +36,13 @@ STUB_SUPEREXEC = """#!/usr/bin/env bash
 echo $$ > "$STUB_DIR/superexec.pid"
 printf '%s\\n' "$@" > "$STUB_DIR/superexec.args"
 env > "$STUB_DIR/superexec.env"
-cat "${@: -1}" > "$STUB_DIR/superexec.secret"
+cat "${@: -1}" > "$STUB_DIR/superexec.secret.tmp"
+mv "$STUB_DIR/superexec.secret.tmp" "$STUB_DIR/superexec.secret"
 if [ -n "$STUB_START_DELAY" ]; then
   (sleep "$STUB_START_DELAY"; exec flwr-serverapp) &
+fi
+if [ -n "$STUB_SECOND_DELAY" ]; then
+  (sleep "$STUB_SECOND_DELAY"; exec flwr-serverapp) &
 fi
 if [ -n "$STUB_EXIT_AFTER" ]; then sleep "$STUB_EXIT_AFTER"; exit "${STUB_EXIT_CODE:-0}"; fi
 trap 'exit 0' TERM
@@ -48,6 +52,12 @@ while true; do sleep 0.05; done
 STUB_SERVERAPP = """#!/usr/bin/env bash
 (trap '' TERM; while true; do sleep 0.05; done) &
 echo $! > "$STUB_DIR/sleeper.pid"
+if [ -n "$STUB_DECOY" ]; then
+  # a grandchild of SuperExec that outlives this ServerApp, under the name the supervisor looks for
+  cp "$(command -v flwr-serverapp)" "$STUB_DIR/decoy/flwr-serverapp"
+  (cd "$STUB_DIR/decoy"; STUB_DECOY= STUB_SERVERAPP_SECONDS=60 ./flwr-serverapp) &
+  echo $! > "$STUB_DIR/decoy.pid"
+fi
 sleep "${STUB_SERVERAPP_SECONDS:-1}"
 """
 
@@ -62,24 +72,16 @@ if not Path("/proc").exists():
     def children(pid):
         out = subprocess.check_output(["ps", "-axo", "pid=,ppid=,command="], text=True)
         rows = [r.split(None, 2) for r in out.splitlines()]
-        kids, queue, found = {{}}, [pid], []
-        for p, pp, cmd in rows:
-            kids.setdefault(int(pp), []).append((int(p), cmd))
-        while queue:
-            for p, cmd in kids.get(queue.pop(), []):
-                queue.append(p)
-                if "flwr-serverapp" in cmd:
-                    found.append(p)
-        return found
+        return [int(p) for p, pp, cmd in rows if int(pp) == pid and "flwr-serverapp" in cmd]
 
-    s.serverapp_children = children
+    s.direct_serverapp_children = children
 s.main(sys.argv[1:])
 """
 
 
 def _env(tmp_path: Path, **overrides: str) -> dict[str, str]:
     bin_dir, stub, tmp = (tmp_path / d for d in ("bin", "stub", "tmp"))
-    for d in (bin_dir, stub, tmp):
+    for d in (bin_dir, stub, tmp, stub / "decoy"):
         d.mkdir(exist_ok=True)
     for name, body in (("flower-superexec", STUB_SUPEREXEC), ("flwr-serverapp", STUB_SERVERAPP)):
         (bin_dir / name).write_text(body)
@@ -139,7 +141,7 @@ def started(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-        for name in ("superexec.pid", "sleeper.pid"):
+        for name in ("superexec.pid", "sleeper.pid", "decoy.pid"):
             f = Path(env["STUB_DIR"]) / name
             if f.exists():
                 try:
@@ -172,6 +174,22 @@ def test_kills_leftover_processes_in_the_group(started):
     assert not _alive(sleeper)
 
 
+def test_a_decoy_descendant_does_not_keep_the_container_alive(started):
+    proc, env = started(STUB_START_DELAY="0.5", STUB_SERVERAPP_SECONDS="2", STUB_DECOY="1")
+    assert proc.wait(30) == 0
+    deadline = time.monotonic() + 5
+    decoy = _pid(env, "decoy.pid")
+    while _alive(decoy) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(decoy)
+
+
+def test_a_second_direct_child_serverapp_stops_the_container(started):
+    proc, env = started(STUB_START_DELAY="0.5", STUB_SECOND_DELAY="1.5", STUB_SERVERAPP_SECONDS="20")
+    assert proc.wait(30) == 1
+    assert not _alive(_pid(env, "superexec.pid"))
+
+
 def test_superexec_dying_alone_exits_non_zero(started):
     clean, _ = started(STUB_EXIT_AFTER="0.5", STUB_EXIT_CODE="0")
     assert clean.wait(30) == 1
@@ -180,7 +198,7 @@ def test_superexec_dying_alone_exits_non_zero(started):
 
 
 def test_secret_is_passed_as_a_file_not_env(started):
-    proc, env = started(STUB_START_DELAY="0.2", STUB_SERVERAPP_SECONDS="0.5")
+    proc, env = started(STUB_START_DELAY="0.2", STUB_SERVERAPP_SECONDS="3")
     stub = Path(env["STUB_DIR"])
     _wait_for(stub / "superexec.secret")
     args = (stub / "superexec.args").read_text().split()
@@ -199,7 +217,7 @@ def test_refuses_to_start_without_the_secret(tmp_path):
 
 
 @pytest.mark.skipif(not Path("/proc").exists(), reason="needs /proc")
-def test_serverapp_children_reads_proc(tmp_path):
+def test_direct_serverapp_children_reads_proc(tmp_path):
     sys.path.insert(0, str(SUPERVISORS))
     import serverapp_supervisor as s
 
@@ -209,10 +227,10 @@ def test_serverapp_children_reads_proc(tmp_path):
     parent = subprocess.Popen(["/bin/sh", "-c", f"{script} & wait"])
     try:
         deadline = time.monotonic() + 5
-        while not s.serverapp_children(parent.pid) and time.monotonic() < deadline:
+        while not s.direct_serverapp_children(parent.pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert len(s.serverapp_children(parent.pid)) == 1
-        assert s.serverapp_children(os.getpid()) == []
+        assert len(s.direct_serverapp_children(parent.pid)) == 1
+        assert s.direct_serverapp_children(os.getpid()) == []
     finally:
         subprocess.run(["pkill", "-P", str(parent.pid)], check=False)
         parent.kill()

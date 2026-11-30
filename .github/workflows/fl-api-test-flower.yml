@@ -30,6 +30,8 @@ on:
       - "fl-services/flower/provision/scripts/generate_creds.py"
       # The flwr/base tag and flip-utils' locked flwr, which tests/test_fleet_proxy_allowlist.py checks agree.
       - "fl-services/flower/fl-base/Dockerfile"
+      # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
+      - "fl-services/flower/supervisors/**"
       - "flip-utils/uv.lock"
       - ".github/workflows/fl-api-test-flower.yml"
   pull_request:
@@ -45,6 +47,8 @@ on:
       - "fl-services/flower/provision/scripts/generate_creds.py"
       # The flwr/base tag and flip-utils' locked flwr, which tests/test_fleet_proxy_allowlist.py checks agree.
       - "fl-services/flower/fl-base/Dockerfile"
+      # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
+      - "fl-services/flower/supervisors/**"
       - "flip-utils/uv.lock"
       - ".github/workflows/fl-api-test-flower.yml"
 # A new push to a PR cancels that PR's in-flight run. Any other run is a group of its own, so a

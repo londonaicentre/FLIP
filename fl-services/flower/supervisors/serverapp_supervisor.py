@@ -16,10 +16,11 @@
 
 The ServerApp container's entrypoint: ``serverapp_supervisor.py -- flower-superexec <args>``. It starts
 SuperExec in its own process group and watches for the ``flwr-serverapp`` process SuperExec launches for a run.
-Once one has been seen and is gone, it stops SuperExec's whole group (SIGTERM, then SIGKILL) and exits 0, so
-nothing a run leaves behind (processes, files) reaches the next one: the container is recreated. It never exits
-merely because SuperExec started or is idle. If SuperExec exits by itself, this exits with its code, 0 mapped to
-1 so that the restart policy still recycles the container.
+The first ``flwr-serverapp`` that is a direct child of SuperExec is the run's. Once it is gone, SuperExec's
+whole group is stopped (SIGTERM, then SIGKILL), whatever else is alive, and this exits 0; a second direct-child
+ServerApp stops it with status 1. So nothing a run leaves behind (processes, files) reaches the next one: the
+container is recreated. It never exits merely because SuperExec started or is idle. If SuperExec exits by
+itself, this exits with its code, 0 mapped to 1 so that the restart policy still recycles the container.
 
 ``FLOWER_SUPEREXEC_SECRET`` is required: it is written to a private file, passed as
 ``--superexec-auth-secret-file`` and dropped from SuperExec's environment. Stdlib only.
@@ -33,12 +34,13 @@ import sys
 import time
 from pathlib import Path
 
+from _process import signal_group
 from _secret import write_secret_file
 
 SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"
 SERVERAPP = "flwr-serverapp"
 STOP_TIMEOUT_SECONDS = 10
-POLL_SECONDS = 0.5
+POLL_SECONDS = 0.1
 
 
 def log(message: str) -> None:
@@ -46,38 +48,27 @@ def log(message: str) -> None:
     print(f"serverapp-supervisor: {message}", file=sys.stderr, flush=True)
 
 
-def serverapp_children(pid: int) -> list[int]:
-    """Return the descendants of a process whose command line contains ``flwr-serverapp``, from ``/proc``."""
-    parents: dict[int, int] = {}
+def direct_serverapp_children(pid: int) -> list[int]:
+    """Return the direct children of a process whose command line contains ``flwr-serverapp``, from ``/proc``.
+
+    Only a direct child of SuperExec is the run's ServerApp: a deeper process, which run code can name as it
+    likes, never counts.
+    """
+    found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
             stat = (entry / "stat").read_text()
-        except OSError:
-            continue  # gone since the listing
-        # The command name may hold spaces and parentheses, so the fields start after the last ")".
-        parents[int(entry.name)] = int(stat[stat.rindex(")") + 2 :].split()[1])
-    found, queue = [], [pid]
-    while queue:
-        parent = queue.pop()
-        for child in [p for p, pp in parents.items() if pp == parent]:
-            queue.append(child)
-            try:
-                cmdline = (Path("/proc") / str(child) / "cmdline").read_bytes()
-            except OSError:
+            # The command name may hold spaces and parentheses, so the fields start after the last ")".
+            if int(stat[stat.rindex(")") + 2 :].split()[1]) != pid:
                 continue
-            if SERVERAPP.encode() in cmdline:
-                found.append(child)
+            cmdline = (entry / "cmdline").read_bytes()
+        except (OSError, ValueError, IndexError):
+            continue  # gone since the listing, or not a process entry
+        if SERVERAPP.encode() in cmdline:
+            found.append(int(entry.name))
     return found
-
-
-def signal_group(pgid: int, signum: int) -> None:
-    """Send a signal to a process group that may already be gone."""
-    try:
-        os.killpg(pgid, signum)
-    except ProcessLookupError:
-        pass
 
 
 def stop_group(child: subprocess.Popen[bytes]) -> None:
@@ -92,19 +83,29 @@ def stop_group(child: subprocess.Popen[bytes]) -> None:
 
 
 def supervise(child: subprocess.Popen[bytes]) -> int:
-    """Wait until a ServerApp has run and ended, or SuperExec exits; return the exit status to use."""
-    seen = False
+    """Serve one run: stop SuperExec's group when its ServerApp ends; return the exit status to use.
+
+    The run's ServerApp is the first ``flwr-serverapp`` that is a direct child of SuperExec; the run ends when
+    that process does, whatever else is still running. A second one means the container is serving two runs.
+    """
+    serverapp = None
     while True:
         code = child.poll()
         if code is not None:
             log(f"flower-superexec exited by itself (status {code})")
+            stop_group(child)
             return code or 1
-        running = bool(serverapp_children(child.pid))
-        if seen and not running:
+        children = direct_serverapp_children(child.pid)
+        if serverapp is None and children:
+            serverapp = children[0]
+        elif serverapp is not None and any(c != serverapp for c in children):
+            log("a second ServerApp started; a container serves one run, so stopping SuperExec")
+            stop_group(child)
+            return 1
+        if serverapp is not None and serverapp not in children:
             log("the run's ServerApp has ended; stopping SuperExec")
             stop_group(child)
             return 0
-        seen = seen or running
         time.sleep(POLL_SECONDS)
 
 
@@ -136,11 +137,13 @@ def main(argv: list[str]) -> None:
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, shut_down)
-    code = 1
     try:
-        code = supervise(child)
+        try:
+            code = supervise(child)
+        except BaseException:
+            stop_group(child)  # supervise stops the group itself on every normal return
+            raise
     finally:
-        stop_group(child)
         secret_file.unlink(missing_ok=True)
     sys.exit(code)
 

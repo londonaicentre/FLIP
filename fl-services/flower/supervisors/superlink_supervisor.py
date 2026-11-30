@@ -48,6 +48,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from _process import signal_group
 from _secret import write_secret_file
 
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
@@ -114,14 +115,6 @@ def isolation_is_process(args: list[str]) -> bool:
         if len(name) > 2 and "--isolation".startswith(name):
             value = inline if eq else (args[i + 1] if i + 1 < len(args) else None)
     return value == "process"
-
-
-def signal_group(pgid: int, signum: int) -> None:
-    """Send a signal to a process group that may already be gone."""
-    try:
-        os.killpg(pgid, signum)
-    except ProcessLookupError:
-        pass
 
 
 class Supervisor:
