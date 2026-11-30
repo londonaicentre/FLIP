@@ -236,8 +236,12 @@ keys, so a run reaches the SuperNodes of the trusts it was approved for and no o
   `FLOWER_RUN_WATCH_SECONDS` (default 15) of the run's end.
 - **Run lifetime**: fl-api calls `POST /reset` on the supervisor (`SUPERVISOR_URL`, header
   `X-Flower-Supervisor-Key`) with the run's slots; the SuperLink restarts (its state is in memory), the
-  supervisor registers exactly those slots' keys and answers each slot's node id, and fl-api then
-  starts the run. fl-api never accepts a second run while one is active.
+  supervisor registers exactly those slots' keys and answers the new lifetime's id and each slot's node id, and
+  fl-api then starts the run. Every start of the SuperLink has a fresh lifetime id (keyed `GET /lifetime`
+  reports the one running now): fl-api checks it just before and just after `flwr run`, so a SuperLink that
+  restarted in between (booting idle with every key) gets no run, or the run is stopped and the submit fails.
+  Its run watcher adopts a SuperLink restarted outside it while idle, and ends a run lifetime whose SuperLink
+  was replaced. fl-api never accepts a second run while one is active.
 - **ServerApp**: `flower-superexec` in its own container (`fl-serverapp-net-<N>`) under
   `serverapp_supervisor.py`, which ends the container once the run's ServerApp is gone, so a fresh one
   (read-only root, `/tmp` tmpfs) serves the next run. On ECS fl-api does not rely on that. It stops the
