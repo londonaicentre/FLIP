@@ -89,8 +89,10 @@ services:
       # Colon-dash on purpose: Orthanc has no empty-AET check, so a bare-dash pass-through of an
       # explicitly-empty kit value would register an empty AE title rather than fail. The
       # explicit empty is refused by trust/Makefile (require-xnat-aetitle) before this runs.
+      # XNAT queries (C-FIND) and retrieves by C-MOVE, which delivers to XNAT's own host. It never C-GETs
+      # or C-STOREs, so a caller naming itself XNAT's AE title gets neither (FLIP-SR-102).
       ORTHANC__DICOM_MODALITIES: |
-          {"XNAT": {"AET": "${XNAT_AETITLE:-FLIP_XNAT}", "Host": "xnat-web", "Port": "${XNAT_PORT}"}}
+          {"XNAT": {"AET": "${XNAT_AETITLE:-FLIP_XNAT}", "Host": "xnat-web", "Port": "${XNAT_PORT}", "AllowGet": false, "AllowStore": false}}
 
   imaging-api:
     # Pull from GHCR by default; local imaging_api/ bind-mount overlays it for
