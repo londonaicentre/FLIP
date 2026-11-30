@@ -46,6 +46,8 @@ metadata:
     {{- include "flip-trust.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: fl-job
     flip/network: {{ .Values.flClient.netId }}
+    # Runs training code: network-policy.yaml lets it reach imaging-api, data-access-api and its parent only.
+    flip/fl-workload: "true"
 spec:
   enableServiceLinks: false
   # A job pod never calls the Kubernetes API: no token to read.

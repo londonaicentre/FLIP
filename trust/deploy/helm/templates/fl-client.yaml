@@ -101,6 +101,9 @@ spec:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: fl-client
         flip/network: {{ .Values.flClient.netId }}
+        # Runs training code: network-policy.yaml lets it reach imaging-api and data-access-api only (FLIP-SR-102).
+        # On the pod template, never the selector, which an upgrade cannot change.
+        flip/fl-workload: "true"
         {{- if include "flip-trust.sharedImagesOneNode" . }}
         flip/shared-images: "true"
         {{- end }}
