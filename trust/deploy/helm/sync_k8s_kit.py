@@ -716,6 +716,8 @@ def render_override(
         trust_dir: Directory a relative ``ACCESS_POLICY_FILE`` resolves against — the trust
             tree, which is what Compose's ``--project-directory trust`` does for its own
             mount of the same file. Only consulted when the kit names a document.
+        vocab_load: Emit the ``omopDb.vocabLoad`` block for a staged ``OMOP_VOCAB_DIR``; False leaves
+            the vocabulary load off even when the kit names a directory.
 
     Returns:
         str: The override file's contents.

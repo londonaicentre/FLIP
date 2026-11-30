@@ -66,7 +66,7 @@ class HttpIdentityProvider(IdentityProvider):
     """
 
     def __init__(self, inner: IdentityProvider) -> None:
-        # No super().__init__(): the MFA cache belongs to the inner provider.
+        # No super().__init__(): the state cache belongs to the inner provider.
         self.inner = inner
 
     @property
@@ -85,9 +85,21 @@ class HttpIdentityProvider(IdentityProvider):
         with _as_http():
             return self.inner.get_username(user_id)
 
+    def _set_enabled(self, username: str, enabled: bool) -> None:
+        with _as_http():
+            self.inner._set_enabled(username, enabled)
+
+    def _fetch_enabled(self, username: str) -> bool:
+        with _as_http():
+            return self.inner._fetch_enabled(username)
+
     def set_enabled(self, username: str, enabled: bool) -> None:
         with _as_http():
             self.inner.set_enabled(username, enabled)
+
+    def is_enabled(self, username: str) -> bool:
+        with _as_http():
+            return self.inner.is_enabled(username)
 
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:
         with _as_http():

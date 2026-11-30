@@ -291,12 +291,12 @@ download-vocab: ## Download the OMOP core vocabulary from the AI Centre bucket t
 	## folder from OHDSI Athena (trust/omop-db/README.md). Runs on this host, never in the
 	## cluster. VOCAB_S3_BUCKET overrides the bucket.
 	$(MAKE) -C $(REPO_ROOT)/trust/omop-db fetch-vocab-core VOCAB_CORE_BUNDLE=$(VOCAB_BUNDLE) $(if $(VOCAB_S3_BUCKET),VOCAB_S3_BUCKET=$(VOCAB_S3_BUCKET))
-	@echo "✅ Next: make stage-vocab VOCAB_DIR=$(REPO_ROOT)/trust/omop-db/data/$(VOCAB_BUNDLE) KUBE_CONTEXT=<ctx>"
+	@echo "✅ Next: make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=$(REPO_ROOT)/trust/omop-db/data/$(VOCAB_BUNDLE) KUBE_CONTEXT=<ctx>"
 
 stage-vocab: ## Place the unpacked OMOP core vocabulary onto the node (omopDb.vocabLoad.hostPath; run BEFORE deploy)
 	## Like stage-kit, through scripts/stage-to-node.sh (kind: docker cp; any other node: a pod):
 	##
-	##   make stage-vocab VOCAB_DIR=<folder with CONCEPT.csv, ...> KUBE_CONTEXT=<context>
+	##   make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder with CONCEPT.csv, ...> KUBE_CONTEXT=<context>
 	##
 	## With several nodes, name one with NODE=<name> and pin the load Job there
 	## (omopDb.vocabLoad.nodeSelector). It is read only for the first load. World-readable, as

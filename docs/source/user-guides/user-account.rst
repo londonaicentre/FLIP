@@ -34,8 +34,8 @@ You can ask for an account from the login page. You do not need an account to se
 3. Click **Submit your request**.
 
 An administrator reviews the request in the Admin Area and either enrols you, choosing your role, or dismisses the
-request (see :ref:`admin-project-and-user-management`). Your request is saved even if the notification email to the
-administrators fails.
+request (see :ref:`admin-project-and-user-management`). Administrators hear about new requests in a daily summary,
+so allow a working day for a reply.
 
 When you are enrolled, FLIP emails you a one-time password for your :ref:`initial-login`.
 

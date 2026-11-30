@@ -174,7 +174,7 @@ make -C trust/omop-db seed-omop-snowflake KIT=GSTT SNOW_CONNECTION=<name> DRY_RU
 make -C trust/omop-db seed-omop-snowflake KIT=GSTT SNOW_CONNECTION=<name> SOURCE_TRUST=1 PROJECTS="cxr_project"
 
 # Only into an OMOP with no IMAGE_OCCURRENCE row yet (the ensure-seeded equivalent)
-make -C trust/omop-db ensure-seeded-snowflake KIT=GSTT
+make -C trust/omop-db ensure-seeded-snowflake KIT=GSTT SNOW_CONNECTION=<name>
 
 # Take a project out, as the tables at a given revision describe it
 make -C trust/omop-db unseed-omop-snowflake KIT=GSTT SNOW_CONNECTION=<name> PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911
@@ -279,7 +279,7 @@ part of the published image, and not fetchable in CI. You do not need it to buil
    slightly from the org snapshot depending on release dates.
 
 Either folder is what the Helm chart loads too: `make -C trust/deploy/helm download-vocab` runs
-route 1 for you, and `make -C trust/deploy/helm stage-vocab VOCAB_DIR=<folder>` puts the folder
+route 1 for you, and `make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>` puts the folder
 on the node (chart README, "OMOP core vocabulary").
 
 ### The DICOM vocabulary bundle

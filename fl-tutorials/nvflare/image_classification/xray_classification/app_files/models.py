@@ -9,6 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import torch
 from monai.networks.nets.densenet import DenseNet121
 from torch import nn
 
@@ -34,5 +35,5 @@ class DenseNet(nn.Module):
         super().__init__()
         self.net = DenseNet121(spatial_dims=2, in_channels=1, out_channels=2, init_features=128, pretrained=False)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)

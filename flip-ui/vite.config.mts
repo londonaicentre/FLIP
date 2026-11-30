@@ -218,7 +218,7 @@ export default defineConfig(({ mode, command }) => {
         },
         test: {
             globals: true,
-            environment: "jsdom",
+            environment: "happy-dom",
             setupFiles: ["./test/setup.ts"],
             // A file's first test also pays for transforming the component it mounts; on a loaded host
             // (the release gates run beside a full stack) that alone can pass vitest's 5 s default.

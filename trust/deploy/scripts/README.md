@@ -61,13 +61,16 @@ a re-run.
   (the passphrase is prompted for or read from stdin, never an argument), checks every file
   against the kit's own checksums, then creates the kit file as `new_trust.py` does (also minting
   the XNAT credentials) or merges into the existing one through `write_kit`, and stages the FL
-  files under the kit file's `FL_KIT_DIR`, owned by the FL client's uid. An update kit leaves the
+  files under the kit file's `FL_KIT_DIR`, owned by the FL client's uid. A new kit file gets
+  `FLIP_DATA_ROOT=/opt/flip/<CODE>-<hub>` with its per-store lines commented out, so every store lands under
+  that one directory (FLIP#2113); an existing kit file keeps its store lines (the root moves no data). An update kit leaves the
   trust's keys alone; on an installed trust `DOCKER_TAG` / `DOCKER_FL_TAG` are left to the upgrade.
 - **`onboard_onprem_trust.py`** (`make onboard-onprem-trust KIT=<CODE>`) — a readiness checklist
   for an on-prem trust host, run as a precheck by `up-onprem-trust`. It also writes the checklist
   as a report under `CHECKS_OUT` (default `build/checks/` at the repo root). Diagnoses what's missing
   before `make up-onprem-trust` will succeed: public IP, docker swarm state, kit file presence,
-  Hub-shared block, kit credentials, `FL_KIT_DIR` contents, OMOP/Orthanc data dirs, GPU
+  Hub-shared block, kit credentials, `FL_KIT_DIR` contents, OMOP/Orthanc data dirs, the data root
+  (`FLIP_DATA_ROOT` would leave a store's data behind, or is shared with another kit — FLIP#2113), GPU
   capacity (`NUM_AVAILABLE_GPUS` vs. what the host actually exposes), and — probed outbound from
   the operator's account (FLIP#1726) — the hub API's `/health`, a TCP connect to the FL endpoint
   the client dials, and the image registries. Each check renders ✅ / ❌ /
