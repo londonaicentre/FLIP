@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import subprocess
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,11 +26,12 @@ os.environ.setdefault("FL_API_KEY", "test-fl-api-key")  # pragma: allowlist secr
 from fastapi import HTTPException  # noqa: E402
 
 from fl_api import app as app_module  # noqa: E402
-from fl_api.utils import validation  # noqa: E402
+from fl_api.utils import serverapp_recycle, validation  # noqa: E402
 
 # The real ones, before every test replaces them (an inline call; no watcher).
 REAL_RUN_IN_BACKGROUND = app_module._run_in_background
 REAL_START_RUN_WATCHER = app_module._start_run_watcher
+REAL_ECS_CLIENT = serverapp_recycle._ecs_client
 
 
 @pytest.fixture
@@ -61,12 +63,17 @@ def reset_node_mapping():
     app_module._node_trust_mapping.clear()
 
 
+def _no_ecs():
+    raise AssertionError("ECS was called on a hub that does not run the ServerApp on ECS")
+
+
 def _reset_lifetime_state() -> None:
     app_module._lifetime = "idle"
     app_module._run_slots = set()
     app_module._idle_slots = set()
     app_module._current_run_id = None
     app_module._run_models.clear()
+    app_module._serverapp_stopped_at.clear()
     app_module._idle_return_generation = None
 
 
@@ -80,6 +87,10 @@ def reset_lifetime_state(monkeypatch):
     """
     monkeypatch.delenv("SUPERVISOR_URL", raising=False)
     monkeypatch.setenv("FLOWER_SUPERVISOR_DISABLED", "1")
+    # The Compose hub's shape: no ECS, and a test that reaches for it fails (fake_ecs enables it).
+    monkeypatch.delenv(serverapp_recycle.CLUSTER_ENV, raising=False)
+    monkeypatch.delenv(serverapp_recycle.SERVICE_ENV, raising=False)
+    monkeypatch.setattr(serverapp_recycle, "_ecs_client", _no_ecs)
     monkeypatch.setattr(app_module, "_run_in_background", lambda target: target())
     monkeypatch.setattr(app_module, "_start_run_watcher", lambda: None)
     _reset_lifetime_state()
@@ -144,9 +155,104 @@ class FakeSupervisor:
         return {slot: self.node_id(slot) for slot in (self.every_slot if slots is None else slots)}
 
 
+class FakeClock:
+    """``serverapp_recycle``'s monotonic clock and sleep: a sleep only moves the clock."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.slept: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+class FakeEcs:
+    """The ECS API, faked for one service: stops and starts are appended to ``order``.
+
+    A stopped task is replaced, as the ECS service does: the replacement is PENDING at first and RUNNING from the
+    ``start_after_looks``-th look at the service's tasks after the stop. ``replace`` False leaves it stopped.
+    """
+
+    def __init__(self, order: list[str]):
+        self.order = order
+        self.tasks: dict[str, dict] = {}
+        self.calls: list[tuple[str, dict]] = []
+        self.replace = True
+        self.start_after_looks = 1
+        self.stop_sticks = True  # False: a stopped task's containers keep running (lastStatus stays RUNNING)
+        self.errors: list[Exception | None] = []  # raised by the next calls, one each (None answers)
+        self._pending: dict[str, int] = {}
+        self.start(datetime.now(UTC) - timedelta(minutes=5))
+
+    def start(self, started_at: datetime | None, last: str = "RUNNING") -> str:
+        arn = f"arn:aws:ecs:eu-west-2:000000000000:task/flip-cluster/{len(self.tasks) + 1}"
+        self.tasks[arn] = {"taskArn": arn, "lastStatus": last, "desiredStatus": "RUNNING", "startedAt": started_at}
+        if started_at is None:
+            del self.tasks[arn]["startedAt"]
+        return arn
+
+    def _call(self, name: str, **kwargs):
+        self.calls.append((name, kwargs))
+        error = self.errors.pop(0) if self.errors else None
+        if error is not None:
+            raise error
+
+    def list_tasks(self, **kwargs):
+        self._call("list_tasks", **kwargs)
+        for arn in list(self._pending):
+            self._pending[arn] -= 1
+            if self._pending[arn] <= 0:
+                del self._pending[arn]
+                # ECS's own clock: the start is recorded after the stop that caused it.
+                self.tasks[arn].update(lastStatus="RUNNING", startedAt=datetime.now(UTC) + timedelta(seconds=1))
+                self.order.append("started")
+        wanted = kwargs["desiredStatus"]
+        return {"taskArns": [arn for arn, task in self.tasks.items() if task["desiredStatus"] == wanted]}
+
+    def describe_tasks(self, **kwargs):
+        self._call("describe_tasks", **kwargs)
+        return {"tasks": [dict(self.tasks[arn]) for arn in kwargs["tasks"] if arn in self.tasks]}
+
+    def stop_task(self, **kwargs):
+        self._call("stop_task", **kwargs)
+        self.order.append("stop")
+        task = self.tasks[kwargs["task"]]
+        task["desiredStatus"] = "STOPPED"
+        if self.stop_sticks:
+            task["lastStatus"] = "STOPPED"
+        if self.replace:
+            self._pending[self.start(None, last="PENDING")] = self.start_after_looks
+        return {"task": dict(task)}
+
+    def count(self, name: str) -> int:
+        return sum(1 for call, _ in self.calls if call == name)
+
+
 @pytest.fixture
 def flwr_calls() -> list[str]:
     return []
+
+
+@pytest.fixture
+def fake_clock(monkeypatch) -> FakeClock:
+    clock = FakeClock()
+    monkeypatch.setattr(serverapp_recycle, "_monotonic", clock.monotonic)
+    monkeypatch.setattr(serverapp_recycle, "_sleep", clock.sleep)
+    return clock
+
+
+@pytest.fixture
+def fake_ecs(monkeypatch, flwr_calls, fake_clock) -> FakeEcs:
+    """The ECS hub's shape: fl-api replaces the ServerApp's ECS task around each run."""
+    fake = FakeEcs(flwr_calls)
+    monkeypatch.setenv(serverapp_recycle.CLUSTER_ENV, "flip-cluster")
+    monkeypatch.setenv(serverapp_recycle.SERVICE_ENV, "fl-serverapp-net-1")
+    monkeypatch.setattr(serverapp_recycle, "_ecs_client", lambda: fake)
+    return fake
 
 
 @pytest.fixture

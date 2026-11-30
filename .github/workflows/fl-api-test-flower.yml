@@ -30,6 +30,8 @@ on:
       - "fl-services/flower/fl-base/Dockerfile"
       # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
       - "fl-services/flower/supervisors/**"
+      # flip-api's submit timeout, which tests/test_submit_run.py holds above fl-api's worst-case submit (#2162).
+      - "flip-api/src/flip_api/fl_services/services/fl_service.py"
       - "flip-utils/uv.lock"
       - ".github/workflows/fl-api-test-flower.yml"
   pull_request:
@@ -45,6 +47,8 @@ on:
       - "fl-services/flower/fl-base/Dockerfile"
       # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
       - "fl-services/flower/supervisors/**"
+      # flip-api's submit timeout, which tests/test_submit_run.py holds above fl-api's worst-case submit (#2162).
+      - "flip-api/src/flip_api/fl_services/services/fl_service.py"
       - "flip-utils/uv.lock"
       - ".github/workflows/fl-api-test-flower.yml"
 # A new push to a PR cancels that PR's in-flight run. Any other run is a group of its own, so a

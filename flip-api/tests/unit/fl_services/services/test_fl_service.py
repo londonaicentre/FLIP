@@ -1453,9 +1453,19 @@ def test_submit_job_persists_backend_id_on_success(mock_post, mock_add, fl_job_i
     fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj", trusts=["Trust_1"])
 
     mock_post.assert_called_once_with(
-        f"endpoint/submit_job/{model_id}", timeout=300, params=[("study", "proj"), ("trusts", "Trust_1")]
+        f"endpoint/submit_job/{model_id}",
+        timeout=fl_service.SUBMIT_JOB_TIMEOUT_SECONDS,
+        params=[("study", "proj"), ("trusts", "Trust_1")],
     )
     mock_add.assert_called_once_with(fl_job_id, "backend-job-99", fake_session)
+
+
+def test_a_job_is_given_longer_to_reach_its_fl_server_than_upload_and_submit_may_take():
+    """The job watchdog fails a job with no backend id after FL_JOB_PREPARE_TIMEOUT_MINUTES: not while the hub
+    still waits for the submit that would start it (#2162)."""
+    prepare = Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default * 60
+
+    assert prepare > fl_service.UPLOAD_APP_TIMEOUT_SECONDS + fl_service.SUBMIT_JOB_TIMEOUT_SECONDS
 
 
 # --- check_server_status / check_client_status (the raw FL-API calls) ----------------------------
@@ -2795,7 +2805,7 @@ def test_submit_job_sends_the_study(mock_post, mock_add, fl_job_id, model_id, fa
 
     mock_post.assert_called_once_with(
         f"endpoint/submit_job/{model_id}",
-        timeout=300,
+        timeout=fl_service.SUBMIT_JOB_TIMEOUT_SECONDS,
         params=[("study", PROJECT_STUDY), ("trusts", "Trust_1"), ("trusts", "Trust_2")],
     )
 

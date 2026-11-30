@@ -11,6 +11,7 @@
 # limitations under the License.
 #
 
+import ast
 import json
 import os
 import subprocess
@@ -25,6 +26,7 @@ from fastapi.testclient import TestClient
 from tomlkit import parse
 
 from fl_api import app as app_module
+from fl_api.utils import serverapp_recycle
 from fl_api.utils import supervisor as supervisor_module
 
 _NUMPY_RUN_OK = (
@@ -570,3 +572,72 @@ def test_startup_does_not_wait_for_the_reset(supervised, fake_supervisor, monkey
     with TestClient(app_module.app):
         assert started == [app_module._settle_lifetime_at_startup]
         assert fake_supervisor.resets == []
+
+
+# --- The timeout chain: each hop ends inside its caller's timeout (#2162) ---
+
+FL_SERVICE = Path(__file__).resolve().parents[4] / "flip-api/src/flip_api/fl_services/services/fl_service.py"
+
+
+def _timeouts_by_subcommand(monkeypatch, fake_flwr) -> dict[str, float]:
+    seen: dict[str, float] = {}
+
+    def _run(command, *args, **kwargs):
+        seen.setdefault(command[1], kwargs["timeout"])
+        return fake_flwr(command, *args, **kwargs)
+
+    monkeypatch.setattr(app_module.subprocess, "run", _run)
+    return seen
+
+
+def test_flwr_run_has_its_own_timeout(supervised_client, src_root, fake_supervisor, fake_flwr, monkeypatch):
+    """`flwr run` builds and uploads the whole app, so it is not held to the other commands' minute."""
+    _model_dir(src_root)
+    seen = _timeouts_by_subcommand(monkeypatch, fake_flwr)
+
+    assert supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]}).status_code == 200
+
+    assert seen == {"list": app_module.FLOWER_CLI_TIMEOUT_DEFAULT, "run": app_module.FLOWER_RUN_TIMEOUT_DEFAULT}
+
+
+def test_the_flwr_timeouts_are_configurable(supervised_client, src_root, fake_supervisor, fake_flwr, monkeypatch):
+    _model_dir(src_root)
+    monkeypatch.setenv("FLOWER_CLI_TIMEOUT_SECONDS", "30")
+    monkeypatch.setenv("FLOWER_RUN_TIMEOUT_SECONDS", "900")
+    seen = _timeouts_by_subcommand(monkeypatch, fake_flwr)
+
+    assert supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]}).status_code == 200
+
+    assert seen == {"list": 30.0, "run": 900.0}
+
+
+def _flip_api_constant(name: str) -> int:
+    for node in ast.parse(FL_SERVICE.read_text()).body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == [name]:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"no {name} in {FL_SERVICE}")
+
+
+def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take():
+    """Were flip-api to give up first, a run could start whose id the hub never learns.
+
+    The worst case, on the defaults: the run list, the reset to the run's trusts, on ECS a stop (an fl-api restart
+    since the upload: list + stop) and the wait for a fresh ServerApp task with one look (list + describe) in flight
+    at its deadline, `flwr run`, then on failure the reset back to idle and a stop. flip-api must also outwait one
+    return to idle the submit may queue behind.
+    """
+    ecs = serverapp_recycle.ECS_CALL_MAX_SECONDS
+    reset = supervisor_module.RESET_TIMEOUT_SECONDS
+    worst = (
+        app_module.FLOWER_CLI_TIMEOUT_DEFAULT
+        + reset
+        + 2 * ecs
+        + serverapp_recycle.FRESH_TIMEOUT_DEFAULT
+        + 2 * ecs
+        + app_module.FLOWER_RUN_TIMEOUT_DEFAULT
+        + reset
+        + 2 * ecs
+    )
+    assert worst == 960, "update the sum in flip-api's fl_service.py comment"
+
+    assert _flip_api_constant("SUBMIT_JOB_TIMEOUT_SECONDS") >= worst + reset + 2 * ecs

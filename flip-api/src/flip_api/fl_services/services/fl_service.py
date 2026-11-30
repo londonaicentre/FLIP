@@ -396,6 +396,18 @@ def _study_params(*studies: str | None) -> list[tuple[str, str]]:
     return [("study", study) for study in studies if study]
 
 
+# How long the hub waits for the two FL API calls that start a job. Together they must end inside
+# FL_JOB_PREPARE_TIMEOUT_MINUTES, after which the job watchdog fails a job that has not reached its FL server.
+UPLOAD_APP_TIMEOUT_SECONDS = 900
+# Flower's submit is the longer one (#2162). Its worst case on fl-api's defaults, with one ServerApp task on ECS:
+#   flwr list 60 + reset to the run's trusts 180 + ECS stop after an fl-api restart 60 (list + stop, 30 s each)
+#   + wait for a fresh ServerApp task 180 + one ECS look in flight at its deadline 60 + flwr run 180
+#   + reset back to idle on failure 180 + ECS stop on failure 60 = 960 s.
+# Giving up first could leave a run started whose id the hub never learns. The 240 s left over is a return to idle
+# (reset 180 + ECS stop 60) the submit can queue behind. fl-api-flower's tests/test_submit_run.py checks the sum.
+SUBMIT_JOB_TIMEOUT_SECONDS = 1200
+
+
 def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: str) -> Any:
     """
     Upload the application to the FL server.
@@ -422,7 +434,7 @@ def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: s
     # request open for a multi-hundred-MB (up to 5 GB) transfer is fragile by design. The proper
     # fix is to make upload_app async (flip-fl-api returns 202 + a staging-status endpoint that
     # run_jobs polls, then submit_job once staged) rather than bumping the timeout. Tracked separately.
-    response = http_post(url=url, data=training_details.model_dump(), timeout=900)
+    response = http_post(url=url, data=training_details.model_dump(), timeout=UPLOAD_APP_TIMEOUT_SECONDS)
     logger.info(f"upload_app response: {response}")
     # TODO There should be some response validation here, and the return type should not be Any
     return response
@@ -500,11 +512,10 @@ def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session,
         ValueError: If the backend job ID is not returned in the response.
     """
     url = f"{endpoint}/submit_job/{model_id}"
-    # Flower's submit restarts the SuperLink and registers the selected trusts' keys before it starts the run (fl-api
-    # allows its supervisor 180 s for that). Wait longer than that: if we gave up first the run would still start
-    # but we would never learn its id.
+    # Flower's submit restarts the SuperLink for the run, and on ECS waits for a fresh ServerApp task, before it starts
+    # the run: see SUBMIT_JOB_TIMEOUT_SECONDS.
     fl_backend_job_id = http_post(
-        url, timeout=300, params=[*_study_params(study), *(("trusts", slot) for slot in trusts)]
+        url, timeout=SUBMIT_JOB_TIMEOUT_SECONDS, params=[*_study_params(study), *(("trusts", slot) for slot in trusts)]
     )
     # Validate that the fl_backend_job_id is returned and is a string
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):

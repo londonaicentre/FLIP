@@ -22,6 +22,7 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -42,6 +43,13 @@ from fl_api.schemas import (
 from fl_api.utils.auth import require_fl_api_key, warn_if_fl_api_key_missing
 from fl_api.utils.job_credential import JOB_CREDENTIAL_DIR_ENV
 from fl_api.utils.refusals import ResearcherRefusal, researcher_refusal_handler
+from fl_api.utils.serverapp_recycle import (
+    FRESH_TIMEOUT_DEFAULT,
+    FRESH_TIMEOUT_ENV,
+    recycle_enabled,
+    stop_serverapp_tasks,
+    wait_for_fresh_serverapp,
+)
 from fl_api.utils.supervisor import (
     require_supervisor_or_opt_out,
     reset_superlink,
@@ -99,6 +107,8 @@ _current_run_id: str | None = None
 # The run → model mapping: the platform run of this lifetime and the model whose job folder it runs from. In memory
 # only; after a restart the next submit's cleanup removes what it named.
 _run_models: dict[str, str] = {}
+# On ECS, when each model's upload stopped the ServerApp task: its run starts only on a task started after that.
+_serverapp_stopped_at: dict[str, datetime] = {}
 # Bumped by every lifetime change, so a `flwr list` taken before one is never read as describing what followed it.
 _lifetime_generation = 0
 # The generation whose return to idle is under way, so many looks at one ended run start one return, not one each.
@@ -108,6 +118,10 @@ _idle_return_generation: int | None = None
 _lifetime_lock = threading.Lock()
 _run_watcher: threading.Thread | None = None
 _ACTIVE_STATUSES = (JobStatus.PENDING, JobStatus.RUNNING)
+# `flwr` commands are bounded by FLOWER_CLI_TIMEOUT_SECONDS, except `flwr run`, which builds and uploads the whole app
+# and has FLOWER_RUN_TIMEOUT_SECONDS. flip-api's submit timeout is set from the worst case of a submit that uses them.
+FLOWER_CLI_TIMEOUT_DEFAULT = 60.0
+FLOWER_RUN_TIMEOUT_DEFAULT = 180.0
 _SUPERVISED_NEEDS_TRUSTS = (
     "This net's SuperLink is supervised, so every run names the trusts it admits: tutorials, which name none, run "
     "only on a net with FLOWER_SUPERVISOR_DISABLED=1 (the standalone Flower composes)."
@@ -193,7 +207,9 @@ def _extract_json_from_stdout(stdout: str) -> dict[str, Any]:
     return parsed
 
 
-def _run_flwr_command(command: list[str], cwd: Path, action_name: str) -> subprocess.CompletedProcess[str]:
+def _run_flwr_command(
+    command: list[str], cwd: Path, action_name: str, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
     # The flwr CLI is this service's own baked venv binary (flwr is a direct dependency),
     # deliberately NOT `uvx flwr`: uvx resolves its tool environment from PyPI at call
     # time, which the egress-less LZA account cannot reach (FLIP#749). Bounded, so that a SuperLink that stops
@@ -205,7 +221,7 @@ def _run_flwr_command(command: list[str], cwd: Path, action_name: str) -> subpro
             capture_output=True,
             text=True,
             check=False,
-            timeout=_get_seconds("FLOWER_CLI_TIMEOUT_SECONDS", 60.0),
+            timeout=timeout or _get_seconds("FLOWER_CLI_TIMEOUT_SECONDS", FLOWER_CLI_TIMEOUT_DEFAULT),
         )
     except Exception as err:
         logger.exception("Failed to run Flower %s command", action_name)
@@ -430,8 +446,36 @@ def _remove_other_models_files(model_id: str) -> None:
         ) from err
 
 
+def _stop_serverapp_after_run() -> None:
+    """On ECS, stop the ServerApp task once its run lifetime is over, so it does not sit through idle; no wait."""
+    if not recycle_enabled():
+        return
+    try:
+        stop_serverapp_tasks()
+    except HTTPException as err:  # the next upload stops it before it writes anything
+        logger.error("Could not stop the ServerApp task after its run: %s", err.detail)
+
+
+def _await_fresh_serverapp(model_id: str | None) -> None:
+    """On ECS, wait for a ServerApp task started after the model's upload stopped the last one.
+
+    With no stop recorded for the model (fl-api restarted after its upload), the task running now may be older than
+    the upload, so it is stopped first.
+
+    Raises:
+        HTTPException: From ``stop_serverapp_tasks`` or ``wait_for_fresh_serverapp`` (503 when none starts in time).
+    """
+    if not recycle_enabled():
+        return
+    with _node_mapping_lock:
+        stopped_at = _serverapp_stopped_at.pop(model_id, None) if model_id is not None else None
+    if stopped_at is None:
+        stopped_at = stop_serverapp_tasks()
+    wait_for_fresh_serverapp(stopped_at, _get_seconds(FRESH_TIMEOUT_ENV, FRESH_TIMEOUT_DEFAULT))
+
+
 def _return_to_idle(generation: int) -> None:
-    """End a run lifetime: reset the SuperLink to every key and delete the run's job folder.
+    """End a run lifetime: reset the SuperLink to every key, stop the ServerApp task, delete the run's job folder.
 
     Does nothing when the lifetime changed after ``generation`` was taken: a newer run's lifetime is not ended by
     what was seen of an older one.
@@ -447,6 +491,8 @@ def _return_to_idle(generation: int) -> None:
                 _reset(None)
             except HTTPException as err:
                 logger.error("Could not return the SuperLink to idle after its run: %s", err.detail)
+            # Under the lock, so it can never stop the fresh task a later upload and submit are waiting for.
+            _stop_serverapp_after_run()
             for model_id in model_ids:
                 _delete_job_folder(model_id)
     finally:
@@ -715,7 +761,9 @@ def _submit_from_job_dir(
 
 def _flwr_run(command: list[str], job_dir: Path, label: str) -> str:
     try:
-        result = _run_flwr_command(command, job_dir, "submit")
+        result = _run_flwr_command(
+            command, job_dir, "submit", _get_seconds("FLOWER_RUN_TIMEOUT_SECONDS", FLOWER_RUN_TIMEOUT_DEFAULT)
+        )
     except HTTPException as err:
         raise HTTPException(
             status_code=err.status_code,
@@ -747,8 +795,12 @@ def _flwr_run(command: list[str], job_dir: Path, label: str) -> str:
 def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: list[str], model_id: str | None) -> str:
     """Start the run on a SuperLink reset to its trusts' keys alone, under ``_lifetime_lock``.
 
-    Flower's strategy waits for its minimum number of SuperNodes itself, so nothing here waits for them. Any
-    failure after the reset was asked for returns the net to idle before it is raised.
+    Flower's strategy waits for its minimum number of SuperNodes itself, so nothing here waits for them. On ECS the
+    run starts only on a ServerApp task started after the model's upload stopped the previous one. Any failure after
+    the reset was asked for returns the net to idle, and stops the ServerApp task, before it is raised.
+
+    The wait for that task holds the lock, which costs nothing: a status route never takes it, and a return to idle
+    that a look at the runs starts meanwhile finds a newer lifetime once the lock is free and does nothing.
     """
     global _current_run_id, _lifetime_generation
     if any(job.status in _ACTIVE_STATUSES for job in _list_jobs()):
@@ -760,12 +812,14 @@ def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: 
         _reset(trusts)
         if model_id is not None:
             _remove_other_models_files(model_id)
+        _await_fresh_serverapp(model_id)
         run_id = _flwr_run(command, job_dir, label)
     except Exception:
         try:
             _reset(None)
         except HTTPException as err:
             logger.error("Could not return the SuperLink to idle after a failed submit: %s", err.detail)
+        _stop_serverapp_after_run()
         raise
     with _node_mapping_lock:
         _current_run_id = run_id
@@ -887,6 +941,11 @@ def upload_app(model_id: UUID, body: UploadAppRequest) -> dict[str, Any]:
     """
     upload_dir = _get_src_root()
     with _lifetime_lock:
+        if recycle_enabled():
+            # On ECS, before any file of the bundle is written: no ServerApp task that existed until now sees it.
+            stopped_at = stop_serverapp_tasks(wait=True)
+            with _node_mapping_lock:
+                _serverapp_stopped_at[str(model_id)] = stopped_at
         reply = upload_application(str(model_id), body, upload_dir=upload_dir)
         # The folder now belongs to the model's next run: the end of an earlier lifetime that ran it keeps it.
         with _node_mapping_lock:
