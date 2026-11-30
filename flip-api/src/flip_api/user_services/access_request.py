@@ -89,6 +89,11 @@ def request_access(request: IAccessRequest, db: Session = Depends(get_session)) 
     notification email is sent on a best-effort basis. A failure to send the
     email does NOT fail the submission (#699); a failure to persist does.
 
+    A repeat from an address that already has a pending request gets the same 204 but
+    stores nothing and sends no email (#2129), so resubmitting the public form cannot
+    flood the admin inbox. It returns sooner than a stored request, which waits on the
+    email, so the timing can show that an address has a request pending.
+
     Args:
         request (IAccessRequest): The access request details.
         db (Session): The database session.
@@ -100,6 +105,16 @@ def request_access(request: IAccessRequest, db: Session = Depends(get_session)) 
         HTTPException: 500 if the access request cannot be persisted.
     """
     logger.info("Received access request")
+
+    pending_id = db.exec(
+        select(AccessRequest.id).where(
+            func.lower(AccessRequest.email) == request.email.lower(),
+            AccessRequest.status == AccessRequestStatus.PENDING,
+        )
+    ).first()
+    if pending_id is not None:
+        logger.info(f"Access request {pending_id} is already pending for this address; ignoring the repeat")
+        return
 
     access_request = AccessRequest(
         email=request.email,
