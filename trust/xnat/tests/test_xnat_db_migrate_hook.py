@@ -300,6 +300,10 @@ def test_a_rollback_is_dumped_again_on_the_next_upgrade(stack):
 
     # As the guard's remedy tells the operator: pin the old image, let it run again, then move forward.
     _run("docker", "stop", new)
+    # The rule being tested is `postmaster.opts -nt <restore marker>`, and the image's /bin/sh is dash,
+    # which compares whole seconds: a restart in the same second as the marker reads as "not newer".
+    # A real rollback is minutes later, so put the marker a second away rather than race the runner.
+    time.sleep(2)
     _run("docker", "start", old)
     stack.wait_ready(old)
     decide = stack.hook("xnat-db-migrate-decide.sh")
