@@ -196,7 +196,7 @@ def test_the_wait_names_the_last_ecs_error_when_it_gives_up(fake_ecs, fake_clock
         serverapp_recycle.wait_for_fresh_serverapp(datetime.now(UTC), 9)
 
     assert exc.value.status_code == 503
-    assert "ecs.eu-west-2.amazonaws.com" in exc.value.detail
+    assert str(UNREACHABLE) in exc.value.detail
 
 
 # --- Around each run (the ECS hub) ---

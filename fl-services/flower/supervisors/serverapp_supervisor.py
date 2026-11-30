@@ -37,7 +37,7 @@ from pathlib import Path
 from _process import signal_group
 from _secret import write_secret_file
 
-SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"
+SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"  # pragma: allowlist secret
 SERVERAPP = "flwr-serverapp"
 STOP_TIMEOUT_SECONDS = 10
 POLL_SECONDS = 0.1

@@ -225,13 +225,17 @@ def test_direct_serverapp_children_reads_proc(tmp_path):
     script.write_text("#!/bin/sh\nsleep 30\n")
     script.chmod(0o755)
     parent = subprocess.Popen(["/bin/sh", "-c", f"{script} & wait"])
+    # A process with no flwr-serverapp child of its own; pytest itself may have children from other tests.
+    unrelated = subprocess.Popen(["sleep", "30"])
     try:
         deadline = time.monotonic() + 5
         while not s.direct_serverapp_children(parent.pid) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert len(s.direct_serverapp_children(parent.pid)) == 1
-        assert s.direct_serverapp_children(os.getpid()) == []
+        assert s.direct_serverapp_children(unrelated.pid) == []
     finally:
         subprocess.run(["pkill", "-P", str(parent.pid)], check=False)
         parent.kill()
         parent.wait()
+        unrelated.kill()
+        unrelated.wait()

@@ -82,7 +82,7 @@
                                         <span class="flex flex-row items-center gap-4 ">
                                             <icon-ph-minus-circle-duotone
                                                 v-if="isNotInRun(client)"
-                                                class="w-6 h-6 transition transform rounded-full shrink-0 text-gray-400 dark:text-gray-500 group-hover:scale-110"
+                                                class="w-6 h-6 transition transform rounded-full shrink-0 text-gray-400 dark:text-gray-300 group-hover:scale-110"
                                             />
                                             <icon-ph-check-circle-duotone
                                                 v-else-if="client.online"

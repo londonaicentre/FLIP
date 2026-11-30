@@ -55,7 +55,7 @@ from _process import signal_group
 from _secret import write_secret_file
 
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
-SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"
+SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"  # pragma: allowlist secret
 DISABLED_ENV = "FLOWER_SUPERVISOR_DISABLED"
 KEY_HEADER = "X-Flower-Supervisor-Key"
 SLOT = re.compile(r"Trust_([0-9]+)")

@@ -52,7 +52,10 @@ def test_keeps_existing_values(tmp_path: Path, capsys: pytest.CaptureFixture[str
     env_file = tmp_path / ".env.test"
     env_file.write_text("FLOWER_SUPEREXEC_SECRET=keep-a\nFLOWER_SUPERVISOR_KEY=keep-b\n")
     _run(env_file)
-    assert _values(env_file) == {"FLOWER_SUPEREXEC_SECRET": "keep-a", "FLOWER_SUPERVISOR_KEY": "keep-b"}
+    assert _values(env_file) == {
+        "FLOWER_SUPEREXEC_SECRET": "keep-a",  # pragma: allowlist secret
+        "FLOWER_SUPERVISOR_KEY": "keep-b",  # pragma: allowlist secret
+    }
     assert "already set" in capsys.readouterr().out
 
 
@@ -61,7 +64,7 @@ def test_mints_only_the_missing_one(tmp_path: Path) -> None:
     env_file.write_text("FLOWER_SUPEREXEC_SECRET=keep-a\nFLOWER_SUPERVISOR_KEY=\n")
     _run(env_file)
     values = _values(env_file)
-    assert values["FLOWER_SUPEREXEC_SECRET"] == "keep-a"
+    assert values["FLOWER_SUPEREXEC_SECRET"] == "keep-a"  # pragma: allowlist secret
     assert len(values["FLOWER_SUPERVISOR_KEY"]) >= 32
 
 
@@ -70,7 +73,7 @@ def test_force_regenerates_both(tmp_path: Path) -> None:
     env_file.write_text("FLOWER_SUPEREXEC_SECRET=old-a\nFLOWER_SUPERVISOR_KEY=old-b\n")
     _run(env_file, "--force")
     values = _values(env_file)
-    assert values["FLOWER_SUPEREXEC_SECRET"] != "old-a"
+    assert values["FLOWER_SUPEREXEC_SECRET"] != "old-a"  # pragma: allowlist secret
     assert values["FLOWER_SUPERVISOR_KEY"] != "old-b"
 
 
