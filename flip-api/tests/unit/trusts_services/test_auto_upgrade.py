@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from flip_api.db.models.main_models import Trust
+from flip_api.domain.schemas.status import DecisionMaker
 from flip_api.domain.schemas.trusts import (
     AutoUpgradeLastAttempt,
     AutoUpgradeSettings,
@@ -248,13 +249,13 @@ class TestClaim:
 
     def test_a_failed_release_may_be_retried_once_cleared(self):
         t = _trust(auto_upgrade_enabled=True, last_upgrade_state="FAILED", last_upgrade_release="v1.3.0")
-        svc.clear_failure(t, MagicMock())
+        svc.clear_failure(t, MagicMock(), changed_by=uuid.uuid4(), acted_as=DecisionMaker.SITE)
         lease, _ = self._claim(t)
         assert lease is not None
 
     def test_clearing_with_nothing_failed_is_a_conflict(self):
         with pytest.raises(HTTPException) as exc:
-            svc.clear_failure(_trust(), MagicMock())
+            svc.clear_failure(_trust(), MagicMock(), changed_by=uuid.uuid4(), acted_as=DecisionMaker.SITE)
         assert exc.value.status_code == 409
 
     def test_success_releases_the_lease_and_records_the_attempt(self):
@@ -397,8 +398,8 @@ class TestRoutes:
         client, app = self._client(t, db)
         try:
             with (
-                patch("flip_api.trusts_services.trust_auto_upgrade.has_trust_permissions", return_value=False),
-                patch("flip_api.trusts_services.trust_auto_upgrade.has_permissions", return_value=False),
+                patch("flip_api.auth.trust_authority.has_trust_permissions", return_value=False),
+                patch("flip_api.auth.trust_authority.has_permissions", return_value=False),
             ):
                 get = client.get(f"/api/trust/{t.id}/auto-upgrade")
                 put = client.put(f"/api/trust/{t.id}/auto-upgrade", json={"enabled": True})
@@ -413,7 +414,7 @@ class TestRoutes:
         client, app = self._client(t, db)
         try:
             with (
-                patch("flip_api.trusts_services.trust_auto_upgrade.has_trust_permissions", return_value=True),
+                patch("flip_api.auth.trust_authority.has_trust_permissions", return_value=True),
                 patch(f"{SVC}.target_release", return_value="v1.3.0"),
                 patch(f"{SVC}.is_busy", return_value=True),
             ):
@@ -432,8 +433,14 @@ class TestRoutes:
         client, app = self._client(t, db)
         try:
             with (
-                patch("flip_api.trusts_services.trust_auto_upgrade.has_trust_permissions", return_value=trust_admin),
-                patch("flip_api.trusts_services.trust_auto_upgrade.has_permissions", return_value=hub_admin),
+                patch("flip_api.auth.trust_authority.has_trust_permissions", return_value=trust_admin),
+                patch("flip_api.auth.trust_authority.has_permissions", return_value=hub_admin),
+                patch(
+                    f"{SVC}.changer_names",
+                    side_effect=lambda trusts, _db: dict.fromkeys(
+                        (x.auto_upgrade_changed_by for x in trusts if x.auto_upgrade_changed_by), "Ada Admin"
+                    ),
+                ),
                 patch(f"{SVC}.target_release", return_value="v1.3.0"),
                 patch(f"{SVC}.is_busy", return_value=False),
             ):
@@ -517,6 +524,63 @@ class TestRoutes:
 
         assert r.status_code == 403
         assert t.last_upgrade_state == UpgradeReportState.FAILED
+
+    def test_a_change_records_who_made_it_and_the_view_names_them(self):
+        """FLIP#2177: My Trust shows who last changed the settings, and whether as hub support."""
+        t = _trust(auto_upgrade_enabled=False)
+
+        r, _ = self._admin_call(t, "PUT", f"/api/trust/{t.id}/auto-upgrade", json={"enabled": True})
+
+        assert r.status_code == 200, r.text
+        assert t.auto_upgrade_changed_by is not None
+        assert t.auto_upgrade_changed_as == DecisionMaker.SITE
+        change = r.json()["lastChange"]
+        assert (change["by"], change["actedAs"]) == ("Ada Admin", "SITE")
+        assert change["at"].endswith("Z")
+
+    def test_a_hub_admins_change_is_recorded_as_support(self):
+        t = _trust(auto_upgrade_enabled=False)
+
+        r, _ = self._admin_call(
+            t, "PUT", f"/api/trust/{t.id}/auto-upgrade", trust_admin=False, hub_admin=True, json={"enabled": True}
+        )
+
+        assert r.status_code == 200, r.text
+        assert t.auto_upgrade_changed_as == DecisionMaker.HUB
+        assert r.json()["lastChange"]["actedAs"] == "HUB"
+
+    def test_clearing_a_failure_is_a_recorded_change(self):
+        t = _trust(last_upgrade_state=UpgradeReportState.FAILED)
+
+        r, _ = self._admin_call(
+            t, "POST", f"/api/trust/{t.id}/auto-upgrade/clear-failure", trust_admin=False, hub_admin=True
+        )
+
+        assert r.status_code == 200, r.text
+        assert t.auto_upgrade_changed_as == DecisionMaker.HUB
+
+    def test_a_trust_never_changed_shows_no_change(self):
+        r, _ = self._admin_call(_trust(), "GET", f"/api/trust/{uuid.uuid4()}/auto-upgrade")
+
+        assert r.status_code == 200, r.text
+        assert r.json()["lastChange"] is None
+
+
+class TestChangerNames:
+    def test_one_query_names_every_changer(self):
+        a, b = uuid.uuid4(), uuid.uuid4()
+        db = MagicMock()
+        db.exec.return_value.all.return_value = [(a, "Ada Admin"), (b, "Former user (Bo)")]
+        trusts = [_trust(auto_upgrade_changed_by=a), _trust(auto_upgrade_changed_by=b), _trust()]
+
+        assert svc.changer_names(trusts, db) == {a: "Ada Admin", b: "Former user (Bo)"}
+        db.exec.assert_called_once()
+
+    def test_no_change_needs_no_query(self):
+        db = MagicMock()
+
+        assert svc.changer_names([_trust()], db) == {}
+        db.exec.assert_not_called()
 
 
 class TestFleet:
@@ -622,14 +686,16 @@ class TestApplySettings:
         """A dropped zone would silently turn a window into "always open" (in_window needs all three)."""
         t = _trust()
         settings = AutoUpgradeSettings(enabled=True, windowStart="01:00", windowEnd="05:00", timezone="Europe/London")
-        svc.apply_settings(t, settings, MagicMock())
+        svc.apply_settings(t, settings, MagicMock(), changed_by=uuid.uuid4(), acted_as=DecisionMaker.SITE)
         assert t.auto_upgrade_enabled is True
         assert (t.auto_upgrade_window_start, t.auto_upgrade_window_end) == ("01:00", "05:00")
         assert t.auto_upgrade_timezone == "Europe/London"
 
     def test_clearing_the_window_stores_none(self):
         t = _trust(auto_upgrade_window_start="01:00", auto_upgrade_window_end="02:00", auto_upgrade_timezone="UTC")
-        svc.apply_settings(t, AutoUpgradeSettings(enabled=True), MagicMock())
+        svc.apply_settings(
+            t, AutoUpgradeSettings(enabled=True), MagicMock(), changed_by=uuid.uuid4(), acted_as=DecisionMaker.SITE
+        )
         assert (t.auto_upgrade_window_start, t.auto_upgrade_window_end, t.auto_upgrade_timezone) == (None, None, None)
 
 

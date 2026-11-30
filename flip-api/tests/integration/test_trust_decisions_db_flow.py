@@ -113,16 +113,42 @@ def test_the_cohort_is_not_reported_when_the_trust_never_answered(session, world
     assert item.cohort is None
 
 
-@pytest.mark.parametrize("role", [RoleRef.ADMIN, RoleRef.RESEARCHER])
-def test_only_that_trusts_admin_may_list_it(session, world, role):
+def test_a_researcher_may_not_list_a_trusts_decisions(session, world):
     caller = uuid4()
-    session.add(UserRole(user_id=caller, role_id=role.value))
+    session.add(UserRole(user_id=caller, role_id=RoleRef.RESEARCHER.value))
     session.commit()
 
     with pytest.raises(HTTPException) as exc_info:
         get_trust_decisions(world["t"].id, session, caller)
 
     assert exc_info.value.status_code == 403
+
+
+def test_a_trust_admin_may_decide_their_own_trusts_projects(session, world):
+    assert all(item.can_decide for item in get_trust_decisions(world["t"].id, session, world["admin"]))
+
+
+def test_a_hub_admin_reads_a_trust_with_an_admin_but_may_not_decide(session, world):
+    """The support view of My Trust (FLIP#2177): T has a Trust Admin, so T decides for itself."""
+    hub_admin = uuid4()
+    session.add(UserRole(user_id=hub_admin, role_id=RoleRef.ADMIN.value))
+    session.commit()
+
+    items = get_trust_decisions(world["t"].id, session, hub_admin)
+
+    assert [i.project_id for i in items] == [world["p1"].id, world["p2"].id]
+    assert not any(item.can_decide for item in items)
+
+
+def test_a_hub_admin_decides_for_a_trust_without_an_admin(session, world):
+    """U has no Trust Admin, so the hub decides there, as approving a project already allows."""
+    hub_admin = uuid4()
+    session.add(UserRole(user_id=hub_admin, role_id=RoleRef.ADMIN.value))
+    session.commit()
+
+    [item] = get_trust_decisions(world["u"].id, session, hub_admin)
+
+    assert item.can_decide is True
 
 
 def test_a_trust_admin_cannot_list_another_trust(session, world):

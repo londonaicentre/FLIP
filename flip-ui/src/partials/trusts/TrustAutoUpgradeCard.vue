@@ -113,6 +113,16 @@
             >{{ autoUpgrade.lastAttempt.detail }}</pre>
         </div>
 
+        <!-- Who last changed it (FLIP#2177): a change by hub support is visible to the trust. -->
+        <p v-if="autoUpgrade.lastChange" data-test="auto-upgrade-last-change" class="mt-2 text-[12.5px] text-gray-600 dark:text-gray-300">
+            Last changed by
+            <span class="font-semibold text-gray-900 dark:text-gray-100">{{ autoUpgrade.lastChange.by }}</span>
+            <template v-if="autoUpgrade.lastChange.actedAs === 'HUB'">
+                (FLIP support)
+            </template>,
+            {{ shortDate(autoUpgrade.lastChange.at) }}
+        </p>
+
         <!-- Maintenance window -->
         <fieldset class="pt-4 mt-5 border-t border-gray-200 dark:border-dark-border" :disabled="saving">
             <legend class="sr-only">
