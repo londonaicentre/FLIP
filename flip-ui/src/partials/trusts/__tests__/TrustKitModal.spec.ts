@@ -61,7 +61,11 @@ describe("TrustKitModal", () => {
 
     beforeEach(() => {
         writeText = vi.fn().mockResolvedValue(undefined);
-        Object.assign(navigator, { clipboard: { writeText } });
+        // navigator.clipboard is a getter in happy-dom, so it is redefined rather than assigned.
+        Object.defineProperty(navigator, "clipboard", {
+            value: { writeText },
+            configurable: true
+        });
     });
 
     it("shows the file name, the passphrase and the install command for that file", () => {

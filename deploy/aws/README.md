@@ -665,7 +665,9 @@ dial is set separately (FLIP#1365):
   kit's `fed_client.json`.
 - **Everything else on the trust side:** `FL_EDGE_PORT=8003` in `.env.stag`, which `sync-trust-kit` copies
   into each kit (and refuses to default for a staging kit). It drives the Flower `--superlink`, the Kubernetes
-  egress rule and the Helm Flower superlink; unset, it falls back to `FL_SERVER_PORT`, so production needs nothing.
+  egress rule, the Helm Flower superlink and, since FLIP#2051, the FLARE client's port too (fl-client-init rewrites
+  `fed_client.json`, Helm `flClient.nvflare.serverPort`). Unset, the Flower and Helm readers fall back to
+  `FL_SERVER_PORT`, while the Compose FLARE client keeps the port minted into its kit's `fed_client.json`.
   The same value is the optional Terraform input `fl_edge_port` (`TF_VAR_fl_edge_port`, exported only when
   `FL_EDGE_PORT` is set), which reaches nothing but flip-api's task env, for the kits downloaded from the UI
   (FLIP#1852). CI reads it from the optional `FL_EDGE_PORT` variable on the GitHub environment, so set that to
@@ -674,7 +676,8 @@ dial is set separately (FLIP#1365):
 Production's edge listens on `:443` as well as `:8002` (FLIP#2051), for trusts whose firewall passes TLS only on 443.
 Set `FL_EDGE_PORT=443` in `.env.prod` and on the production GitHub environment, and every kit dials 443: for
 FLARE, the trust's fl-client-init writes the port into the kit's `fed_client.json`. A trust that must stay on
-8002 (a site-to-site VPN, whose edge listens on 8002 alone) sets `FL_EDGE_PORT_OVERRIDE=8002` in its own kit file,
+8002 (a site-to-site VPN, whose edge listens on 8002 alone, or a firewall such as a TRE's that lets the FL
+connection out directly on 8002 only) sets `FL_EDGE_PORT_OVERRIDE=8002` in its own kit file,
 which hub tooling never overwrites. The edge admits only listed addresses on each port, so add a trust's address to
 the 443 listener before its kit dials it.
 
@@ -1888,7 +1891,7 @@ deploy/aws/
 │   │   ├── password_reset_code.html         # Password reset with verification code
 │   │   └── password_reset_link.html         # Password reset with direct link
 │   └── ses/
-│       ├── flip-access-request.html         # Access request notification
+│       ├── flip-access-request.html         # Daily access-request summary
 │       ├── flip-access-request.txt          # Plain-text fallback
 │       ├── flip-xnat-added-to-project.html  # Added-to-XNAT-project notification
 │       ├── flip-xnat-added-to-project.txt   # Plain-text fallback

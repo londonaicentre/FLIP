@@ -230,9 +230,9 @@ class AccessRequest(SQLModel, table=True):
     full_name: str = Field(max_length=255)
     reason_for_access: str = Field()
     status: AccessRequestStatus = Field(default=AccessRequestStatus.PENDING)
-    # Whether the best-effort admin-notification email was dispatched. Lets
-    # operators find requests still needing a manual follow-up when SES is down
-    # (`WHERE email_notified IS false`).
+    # Whether a daily admin summary has covered this request (FLIP#2135). The
+    # summary job picks up pending requests where this is false, so a request
+    # whose summary failed to send is covered by the next one.
     email_notified: bool = Field(default=False)
     # Cognito sub of the administrator who last enrolled/dismissed the request.
     handled_by_user_id: UUID | None = Field(default=None)

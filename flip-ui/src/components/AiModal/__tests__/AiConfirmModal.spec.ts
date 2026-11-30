@@ -51,7 +51,7 @@ describe("Ai ConfirmModal", () => {
         // The component exposes its yup schema for testing because
         // HeadlessUI's Dialog teleports content out of the SFC tree, so
         // vee-validate's validation can't be driven through wrapper.find()
-        // in jsdom. Exercising the schema directly covers the same
+        // in the test DOM. Exercising the schema directly covers the same
         // confirmation-match codepath the form would.
 
         test("rejects empty input when typingConfirmation is set", async () => {

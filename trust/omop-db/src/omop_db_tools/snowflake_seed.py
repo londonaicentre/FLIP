@@ -286,8 +286,9 @@ def sql_delete_person_rows(names: Names, person_ids: list[int], tables: list[str
         list[str]: DELETE statements. Empty when there are no ids (nothing to remove).
 
     Raises:
-        SnowflakeSeedError: A person id is not an integer -- a string there would be
-            interpolated straight into the predicate.
+        ValueError: A person id does not convert to an int -- every id is cast before it is
+            interpolated into the predicate, so a string never reaches the SQL.
+        TypeError: A person id is not a number or a string (e.g. None).
     """
     if not person_ids:
         return []

@@ -82,6 +82,22 @@ Round 0 is never selected (no aggregated model exists yet), so `BEST_MODEL_METRI
 `GLOBAL_ROUNDS >= 2` in `config.json` — platform uploads reject the combination otherwise. Remove
 both keys to skip selection (and the extra per-round validation pass).
 
+### On a CPU-only trust
+
+The trainer falls back to CPU when no GPU is visible, so the app runs on a trust with
+`NUM_AVAILABLE_GPUS=0`, but its defaults need more than 3.5 GB of memory for one training step: each step
+takes `NUM_CROPS` random 96³ crops of a volume (default 4), and every crop holds its activations through
+the network. On a CPU host with little memory, set in `config.json`:
+
+```json
+"NUM_CROPS": 1,
+"BATCH_SIZE": 1,
+"DATALOADER_WORKERS": 0
+```
+
+and request no GPUs for the run (`--gpus 0` with the e2e smoke). On a 4-CPU, 8 GB trust with 12 studies,
+a local epoch then took under a minute and the FL client peaked at 1.8 GB.
+
 ## FLIP-specific values
 
 `job.py` reads `FLIP_PROJECT_ID` and `FLIP_QUERY` from environment variables (stubs in `.env.app`)

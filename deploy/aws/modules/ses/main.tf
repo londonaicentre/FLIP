@@ -40,7 +40,7 @@ resource "aws_sesv2_email_identity_mail_from_attributes" "flip_domain" {
 
 resource "aws_ses_template" "flip_access_request" {
   name    = var.template_name_prefix == "" ? "flip-access-request" : "${var.template_name_prefix}-flip-access-request"
-  subject = "Access Request from {{name}} on FLIP"
+  subject = "FLIP: {{count}} new access requests waiting"
   html    = file("${var.templates_dir}/flip-access-request.html")
   text    = file("${var.templates_dir}/flip-access-request.txt")
 }
