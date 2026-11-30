@@ -207,8 +207,8 @@ services:
       # same filter as the three variables above: set it in one place or the other, since
       # both set stops the client. Unset = the variables decide.
       - ACCESS_POLICY_FILE=${ACCESS_POLICY_FILE:+/app/local/governance.fl_privacy.toml}
-    networks:
-      - default
+    networks:  # never the trust network: see fl-clients in compose_trust.development.yml
+      - fl-clients
       - fl-net-1
     depends_on:
       fl-client-init:
@@ -274,8 +274,8 @@ services:
       # same filter as the three variables above: set it in one place or the other, since
       # both set stops the client. Unset = the variables decide.
       - ACCESS_POLICY_FILE=${ACCESS_POLICY_FILE:+/app/local/governance.fl_privacy.toml}
-    networks:
-      - default
+    networks:  # never the trust network: see fl-clients in compose_trust.development.yml
+      - fl-clients
       - fl-net-2
     depends_on:
       fl-client-init:
