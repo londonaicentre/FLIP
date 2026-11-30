@@ -8,7 +8,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Pods that run training code reach imaging-api, data-access-api and each other, and nothing else (FLIP-SR-102).
+"""Training pods reach imaging-api and data-access-api, and a job pod its parent; nothing else (FLIP-SR-102).
 
 From anywhere in the namespace, training code read Orthanc's whole PACS mirror over DICOM by calling itself
 FLIP_XNAT. These tests evaluate the rendered NetworkPolicies for in-namespace ingress: every workload the chart
@@ -105,7 +105,7 @@ def _reachable(policies: list[dict], source: dict[str, str], target: dict[str, s
 
 
 @pytest.mark.parametrize("shape", SHAPES.values(), ids=SHAPES.keys())
-def test_training_pods_reach_only_their_two_apis_and_each_other(shape):
+def test_training_pods_reach_only_their_two_apis_and_a_job_pod_its_parent(shape):
     docs = _docs(*shape)
     policies = [d for d in docs if d["kind"] == "NetworkPolicy"]
     pods = _pods(docs)
@@ -113,7 +113,8 @@ def test_training_pods_reach_only_their_two_apis_and_each_other(shape):
     assert "fl-client" in fl, sorted(pods)
     for source_name, source in fl.items():
         for target_name, target in pods.items():
-            allowed = target_name in FL_CALLEES or target_name in fl
+            # A job pod dials its parent's cell; nothing dials a job pod, and job pods never reach one another.
+            allowed = target_name in FL_CALLEES or (source_name, target_name) == ("fl-job", "fl-client")
             assert _reachable(policies, source, target) is allowed, f"{source_name} -> {target_name}"
 
 
@@ -144,3 +145,20 @@ def test_the_label_never_enters_the_fl_client_selector():
         and d["spec"]["template"]["metadata"]["labels"].get("app.kubernetes.io/component") == "fl-client"
     )
     assert FL_LABEL not in deployment["spec"]["selector"]["matchLabels"]
+
+
+def test_a_job_pod_reaches_only_its_own_nets_parent_on_the_parent_port():
+    """Scoped to this release's net and the cell port: no other port, no other net's client."""
+    docs = _docs(*SHAPES["nvflare-job-pods"])
+    [policy] = [d for d in docs if d["kind"] == "NetworkPolicy" and "fl-job-to-parent" in d["metadata"]["name"]]
+    assert policy["spec"]["podSelector"]["matchLabels"]["flip/network"] == "net-1"
+    assert policy["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "fl-client"
+    [rule] = policy["spec"]["ingress"]
+    [peer] = rule["from"]
+    assert peer["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "fl-job"
+    assert peer["podSelector"]["matchLabels"]["flip/network"] == "net-1"
+    assert rule["ports"] == [{"port": "fl-parent", "protocol": "TCP"}]
+
+
+def test_no_job_pod_rule_without_job_pods():
+    assert not [d for d in _docs() if d["kind"] == "NetworkPolicy" and "fl-job-to-parent" in d["metadata"]["name"]]
