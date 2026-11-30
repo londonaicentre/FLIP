@@ -66,9 +66,9 @@ def extract(src: Path) -> dict[str, torch.Tensor]:
     if src.suffix == ".safetensors":
         state_dict = load_file(src)
     else:
-        # weights_only=False: the envelope pickles FLARE metadata beside the tensors. Only point this
-        # at a checkpoint you produced.
-        blob = torch.load(src, map_location="cpu", weights_only=False)
+        # The envelope is plain dicts of tensors, strings and numbers ("model", "meta_props",
+        # "train_conf"), which FLARE's own persistor also reads back with weights_only=True.
+        blob = torch.load(src, map_location="cpu", weights_only=True)
         state_dict = blob["model"] if isinstance(blob.get("model"), dict) else blob
     tensors = {key: value for key, value in state_dict.items() if key.startswith(PREFIX)}
     if not tensors:
