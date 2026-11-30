@@ -203,7 +203,7 @@ def test_add_fl_backend_job_id_updates_db(fl_job_id, fake_session):
 def test_submit_job_raises_when_no_job_id(mock_post, fl_job_id, model_id, fake_session):
     mock_post.return_value = ""
     with pytest.raises(ValueError, match="No backend job id returned"):
-        fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj")
+        fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj", trusts=["Trust_1"])
 
 
 # TODO add tests for fetch_server_status, fetch_client_status
@@ -362,6 +362,7 @@ def test_start_training_with_config(
     )
     mock_upload.assert_called_once()
     mock_submit.assert_called_once()
+    assert mock_submit.call_args.kwargs["trusts"] == ["client1"]
     mock_encrypt.assert_called_once_with("proj", context=PROJECT_ID_CONTEXT)
 
 
@@ -1449,9 +1450,11 @@ def test_submit_job_persists_backend_id_on_success(mock_post, mock_add, fl_job_i
     """A valid backend job id from the FL API is persisted against the FLJob row."""
     mock_post.return_value = "backend-job-99"
 
-    fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj")
+    fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj", trusts=["Trust_1"])
 
-    mock_post.assert_called_once_with(f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", "proj")])
+    mock_post.assert_called_once_with(
+        f"endpoint/submit_job/{model_id}", timeout=300, params=[("study", "proj"), ("trusts", "Trust_1")]
+    )
     mock_add.assert_called_once_with(fl_job_id, "backend-job-99", fake_session)
 
 
@@ -2786,9 +2789,27 @@ def test_start_training_submits_under_the_project_study(
 def test_submit_job_sends_the_study(mock_post, mock_add, fl_job_id, model_id, fake_session):
     mock_post.return_value = "backend-job-99"
 
-    fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study=PROJECT_STUDY)
+    fl_service.submit_job(
+        fl_job_id, "endpoint", model_id, fake_session, study=PROJECT_STUDY, trusts=["Trust_1", "Trust_2"]
+    )
 
-    mock_post.assert_called_once_with(f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", PROJECT_STUDY)])
+    mock_post.assert_called_once_with(
+        f"endpoint/submit_job/{model_id}",
+        timeout=300,
+        params=[("study", PROJECT_STUDY), ("trusts", "Trust_1"), ("trusts", "Trust_2")],
+    )
+
+
+def test_submit_job_sends_the_trust_slot_names():
+    with (
+        patch("flip_api.fl_services.services.fl_service.add_fl_backend_job_id"),
+        patch("flip_api.fl_services.services.fl_service.http_post", return_value="job-1") as mock_post,
+    ):
+        fl_service.submit_job(uuid4(), "endpoint", uuid4(), MagicMock(), study="proj", trusts=["Trust_1", "Trust_2"])
+
+    params = mock_post.call_args.kwargs["params"]
+    assert [v for k, v in params if k == "trusts"] == ["Trust_1", "Trust_2"]
+    assert ("study", "proj") in params
 
 
 @patch("flip_api.fl_services.services.fl_service.http_get")

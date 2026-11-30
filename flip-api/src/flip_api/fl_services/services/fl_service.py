@@ -484,7 +484,7 @@ def add_fl_backend_job_id(fl_job_id: UUID, fl_backend_job_id: str, session: Sess
     session.commit()
 
 
-def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session, study: str) -> None:
+def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session, study: str, trusts: list[str]) -> None:
     """
     Submits a job to the FL API that is going to kick off training
 
@@ -494,13 +494,18 @@ def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session,
         model_id (UUID): The ID of the model to start submit the job for.
         session (Session): An instance of the database connection.
         study (str): The model's project id, the NVFLARE study the job runs in.
+        trusts (list[str]): The kit slot names of the trusts selected for the run (Flower admits only these).
 
     Raises:
         ValueError: If the backend job ID is not returned in the response.
     """
     url = f"{endpoint}/submit_job/{model_id}"
-    # NOTE we increased the timeout here as Flower submit takes slightly longer to return a response compared to FLARE.
-    fl_backend_job_id = http_post(url, timeout=30, params=_study_params(study))
+    # Flower's submit restarts the SuperLink and registers the selected trusts' keys before it starts the run (fl-api
+    # allows its supervisor 180 s for that). Wait longer than that: if we gave up first the run would still start
+    # but we would never learn its id.
+    fl_backend_job_id = http_post(
+        url, timeout=300, params=[*_study_params(study), *(("trusts", slot) for slot in trusts)]
+    )
     # Validate that the fl_backend_job_id is returned and is a string
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):
         raise ValueError("No backend job id returned or invalid format")
@@ -848,7 +853,7 @@ def start_training(
     _log_applied_gpu_request(model_id, training_details.resources, upload_reply, session)
     _raise_if_job_aborted(fl_job_id, session)
     logger.info(f"Submitting job for training for model {model_id} with FL job ID {fl_job_id}")
-    submit_job(fl_job_id, endpoint, model_id, session, study=required_info.project_id)
+    submit_job(fl_job_id, endpoint, model_id, session, study=required_info.project_id, trusts=clients)
 
 
 def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) -> str:
