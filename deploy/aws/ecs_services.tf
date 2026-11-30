@@ -215,9 +215,11 @@ resource "aws_ecs_service" "fl_server_net_1" {
     container_port = local.fl_server_container_port
   }
 
-  health_check_grace_period_seconds  = 120
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  health_check_grace_period_seconds = 120
+  # Flower: the old SuperLink stops before the new one starts, so one Cloud Map name never answers with two
+  # SuperLinks, and a run fl-api starts lands on the one it reset (#2162).
+  deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100
+  deployment_maximum_percent         = var.fl_backend == "flower" ? 100 : 200
 
   depends_on = [
     aws_ecs_task_definition.fl_server_net_1[0],
