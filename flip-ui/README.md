@@ -225,7 +225,7 @@ npm run test:unit          # one-off run with coverage
 npm run test:unit:watch    # watch mode while iterating
 ```
 
-Unit tests live alongside source under `src/**/*.spec.ts` and run in jsdom with Pinia / Vue Router stubs.
+Unit tests live alongside source under `src/**/*.spec.ts` and run in happy-dom with Pinia / Vue Router stubs.
 
 ### End-to-end tests (Cypress)
 
