@@ -343,7 +343,7 @@ def plan(cluster: Cluster, release: str) -> tuple[str, dict]:
     cleaned = {rev: clean_release(r, secret_name) for rev, r in releases.items()}
     written = {rev: decode_record(item["data"]["release"]) for rev, item in in_configmaps.items()}
     ctx = {
-        "secrets": in_secrets,
+        "records": in_secrets,
         "wanted": {rev: configmap_for(in_secrets[rev], cleaned[rev]) for rev in in_secrets},
         "cleaned": cleaned,
         # Still to write: a run of this script may have stopped partway through creating the records.
@@ -351,7 +351,7 @@ def plan(cluster: Cluster, release: str) -> tuple[str, dict]:
         # A ConfigMap revision with no Secret is one whose Secret record a stopped run already deleted; its
         # content can no longer be compared against a Secret, so it is left alone and reported.
         "extra": sorted(set(written) - set(cleaned)),
-        "secret_name": secret_name,
+        "resource": secret_name,
     }
 
     if not in_configmaps:
@@ -383,7 +383,7 @@ def trust_secret_values(cluster: Cluster, name: str) -> list[str]:
 
 def check_clean(cluster: Cluster, ctx: dict) -> None:
     """Refuse before writing anything if a cleaned revision would still carry a secret."""
-    values = trust_secret_values(cluster, ctx["secret_name"])
+    values = trust_secret_values(cluster, ctx["resource"])
     problems = [p for rev in sorted(ctx["cleaned"]) for p in leaks(ctx["cleaned"][rev], values)]
     if problems:
         raise Refused("the cleaned records would still carry secrets, so nothing was written: " + "; ".join(problems))
@@ -391,9 +391,9 @@ def check_clean(cluster: Cluster, ctx: dict) -> None:
 
 def verify(cluster: Cluster, release: str, ctx: dict) -> None:
     in_configmaps = cluster.records("configmaps", release)
-    values = trust_secret_values(cluster, ctx["secret_name"])
+    values = trust_secret_values(cluster, ctx["resource"])
     problems = []
-    for rev in ctx["secrets"]:
+    for rev in ctx["records"]:
         if rev not in in_configmaps:
             problems.append(f"revision {rev} has no ConfigMap record")
             continue
@@ -403,17 +403,17 @@ def verify(cluster: Cluster, release: str, ctx: dict) -> None:
             problems += leaks(decode_record(in_configmaps[rev]["data"]["release"]), values)
     if problems:
         raise Refused("the ConfigMap records are not safe to switch to: " + "; ".join(problems))
-    secret_history = cluster.history(release, "secret")
+    legacy_history = cluster.history(release, "secret")
     configmap_history = cluster.history(release, "configmap")
     # With every Secret record still there, the two histories must agree exactly. A stopped delete leaves
     # ConfigMap-only revisions whose Secret is already gone, so the ConfigMap history then only has to
     # contain the Secret's.
-    missing = [h for h in secret_history if h not in configmap_history]
-    unexplained = [] if ctx["extra"] else [h for h in configmap_history if h not in secret_history]
+    missing = [h for h in legacy_history if h not in configmap_history]
+    unexplained = [] if ctx["extra"] else [h for h in configmap_history if h not in legacy_history]
     if missing or unexplained:
         raise Refused(
             "helm history differs between the drivers; the Secret records were left in place.\n"
-            f"  secret:    {secret_history}\n  configmap: {configmap_history}"
+            f"  secret:    {legacy_history}\n  configmap: {configmap_history}"
         )
 
 
@@ -423,9 +423,10 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
         say(f"{release}: already recorded in ConfigMaps (revisions {ctx['configmaps']}); nothing to do.")
         return 0
 
-    revs = sorted(ctx["secrets"])
+    revs = sorted(ctx["records"])
     say(f"{release}: recorded in Secrets, revisions {revs}.")
-    say(f"  trust Secret the pods read: {ctx['secret_name']} (kept; leaves the release record)")
+    # The Secret's name only — never one of its values.
+    say(f"  trust Secret the pods read: {ctx['resource']} (kept; leaves the release record)")
     for rev in revs:
         say(f"  v{rev}: values lose secrets.data, manifest loses {SECRET_TEMPLATE}, chart loses {SECRETS_VALUES_FILE}")
     if state == "resume":
@@ -441,7 +442,7 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
         say("Plan only. Re-run with --apply (make migrate-release-driver ... CONFIRM=1) to make these changes.")
         return 0
 
-    cluster.k("annotate", "secret", ctx["secret_name"], f"{KEEP}=keep", "--overwrite")
+    cluster.k("annotate", "secret", ctx["resource"], f"{KEEP}=keep", "--overwrite")
     if ctx["create"]:
         for rev in ctx["create"]:
             cluster.k("create", "-f", "-", stdin=json.dumps(ctx["wanted"][rev]))
@@ -449,7 +450,7 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
     verify(cluster, release, ctx)
     say("  helm history matches through both drivers; ConfigMap records carry no secret values")
     for rev in revs:
-        cluster.k("delete", "secret", ctx["secrets"][rev]["metadata"]["name"])
+        cluster.k("delete", "secret", ctx["records"][rev]["metadata"]["name"])
     say(f"  removed {len(revs)} Secret record(s). Deploy this trust with AUTO_UPGRADE=1 from now on.")
     return 0
 
