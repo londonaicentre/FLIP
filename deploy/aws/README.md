@@ -1475,6 +1475,45 @@ replacement (`desired_count` 1, `deployment_minimum_healthy_percent` 100) and th
 run is held by fl-server, not the hub. Watching it would hold nearly every apply,
 since any image-tag change updates the task definition.
 
+### Replacing a security group ([FLIP#2093](https://github.com/londonaicentre/FLIP/issues/2093))
+
+AWS cannot change a security group's name, description or VPC in place, so Terraform replaces the group. A
+group with a network interface in it (an ECS task, an EFS mount target, the RDS Proxy, a load balancer) cannot be
+deleted. Under a fixed `name`, Terraform deletes first: the group's rules go, then the delete fails with
+`DependencyViolation` after 15 minutes, and whatever the group admitted stays cut off. v0.16.0's production apply
+failed this way on `ecs_fl_api`, and flip-api could not reach the FL API until the apply was finished by hand.
+
+The three ECS groups (`ecs_sg.tf`) take a `name_prefix` and `create_before_destroy`, and so does every rule that
+names them. A replacement then creates the new group and its rules, moves the service onto it (a rolling
+deployment), and deletes the old group once the old task has stopped. The old rules still go before the old task
+stops, so a replacement costs a minute or two while the new task starts: do it in a quiet FL window. Moving
+`fl-server-net-1` or `fl-api-net-1` to a new group starts a new task, which the FL gate above holds like any other
+FL change. On NVFLARE, restart the trusts' FL clients afterwards (a client that reconnects to a restarted server
+can lose its org). On Flower the key-registration one-shot re-runs by itself.
+
+`scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
+fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).
+It runs on the PR plan, where it fails the check, and before every apply. Neither `fl_quiesced` nor a stopped
+estate releases it, because the plan is broken, not FL-disruptive. When it fires, either give that group
+`name_prefix` and `create_before_destroy` (and its rules the same lifecycle), or undo the edit that forces the
+replacement.
+
+**Moving a group to `name_prefix` replaces it once.** The first apply of FLIP#2093's change replaces all three
+ECS groups on each estate. Start staging first (`scripts/staging-power.sh start`): with the services at 0 no task
+holds a group, so the risky step would not run at all.
+
+**Recovering an apply that already failed this way** (one run from a laptop, which skips the guard): the old
+group is still there with its rules gone. For an ECS service:
+
+1. Note the service's desired count, then scale it to 0:
+   `aws ecs update-service --cluster <cluster> --service <service> --desired-count 0`.
+2. Wait until no interface is left in the old group:
+   `aws ec2 describe-network-interfaces --filters Name=group-id,Values=<sg-id> --query 'length(NetworkInterfaces)'`
+   returns 0.
+3. Re-run the apply from the laptop ([Break-glass](#break-glass)): CI's guard refuses the same plan.
+4. Scale the service back to the count from step 1. The apply does not restore it: `desired_count` is in
+   `ignore_changes` ([FLIP#1596](https://github.com/londonaicentre/FLIP/issues/1596)).
+
 ### Release applies: pinning `v<X.Y.Z>` instead of the sha (FLIP#1283)
 
 A release merge to `main` is applied twice, and the second apply is the one that

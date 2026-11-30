@@ -72,6 +72,11 @@ resource "aws_security_group_rule" "rds_proxy_ingress_flip_api" {
   description              = "PostgreSQL from ECS flip-api"
   source_security_group_id = aws_security_group.ecs_flip_api.id
   security_group_id        = aws_security_group.rds_proxy.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "rds_proxy_egress_rds" {

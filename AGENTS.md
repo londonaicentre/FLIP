@@ -575,8 +575,9 @@ job under the bootstrap module's bucket-only `AICentre-FLIPUiPublishRole` (`TF_U
 running `deploy/aws/scripts/publish-ui.sh`, the same script `make deploy-ui` runs. A held
 apply holds the UI too.
 
-Two guards make the unattended apply safe (`resolve-image-tags.sh` pins this commit's sha tag;
-`check-fl-plan-impact.sh` holds any apply that would kill an in-flight training run), and Terraform
+Three guards make the unattended apply safe (`resolve-image-tags.sh` pins this commit's sha tag;
+`check-fl-plan-impact.sh` holds any apply that would kill an in-flight training run;
+`check-sg-replacement.sh` refuses a security-group replacement that cannot work, FLIP#2093), and Terraform
 inputs reach CI through `deploy/aws/scripts/compose-ci-env.sh` — so **adding an `export TF_VAR_…` line means
 also updating that script's manifest, all three workflow `env:` blocks, and both GitHub
 environments**. Which estate a run targets is the `TF_HUB` variable on the GitHub environment

@@ -16,18 +16,36 @@
 # standalone aws_security_group with standalone aws_security_group_rule
 # resources — never inline rules — to prevent AWS provider drift between
 # plan and apply cycles.
+#
+# A running task holds its group, so a group that must be deleted before its
+# replacement exists (a fixed `name`) cannot be replaced at all: the delete
+# fails with DependencyViolation after the rules are already gone (FLIP#2093).
+# Each group therefore takes a `name_prefix` and creates its replacement first;
+# the service moves onto it in place and the old group goes last, once its task
+# has stopped. The rules that name a group (here, efs.tf, rds_proxy.tf,
+# fl_ingress_lza.tf) are created first too, so the old ones are not deleted
+# until the new ones exist. They still go before the old task stops, so a
+# replacement costs a minute or two while the new task starts. A rule edit that
+# keeps a port and source of the rule it replaces fails on InvalidPermission.Duplicate
+# before anything is removed: split it into a new rule and a removal.
+# scripts/check-sg-replacement.sh holds any plan that would replace a group the
+# other way.
 
 ############################
 # flip-api
 ############################
 
 resource "aws_security_group" "ecs_flip_api" {
-  name        = "ecs-flip-api"
+  name_prefix = "ecs-flip-api-"
   description = "ECS flip-api task - inbound HTTP from ALB"
   vpc_id      = local.vpc_id
 
   tags = {
     FlipSG = "true"
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
@@ -39,6 +57,10 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_alb_http" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.ecs_flip_api.id
   source_security_group_id = module.alb_security_group.security_group.id
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "ecs_flip_api_ingress_vpc_http" {
@@ -49,6 +71,10 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_vpc_http" {
   protocol          = "tcp"
   security_group_id = aws_security_group.ecs_flip_api.id
   cidr_blocks       = [local.vpc_cidr_block]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "ecs_flip_api_egress_all" {
@@ -59,6 +85,10 @@ resource "aws_security_group_rule" "ecs_flip_api_egress_all" {
   protocol          = "-1"
   security_group_id = aws_security_group.ecs_flip_api.id
   cidr_blocks       = ["0.0.0.0/0"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 ############################
@@ -66,12 +96,16 @@ resource "aws_security_group_rule" "ecs_flip_api_egress_all" {
 ############################
 
 resource "aws_security_group" "ecs_fl_api" {
-  name        = "ecs-fl-api"
+  name_prefix = "ecs-fl-api-"
   description = "ECS fl-api-net-1 task - inbound HTTP from flip-api"
   vpc_id      = local.vpc_id
 
   tags = {
     FlipSG = "true"
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
@@ -87,6 +121,10 @@ resource "aws_security_group_rule" "ecs_fl_api_ingress_flip_api_http" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.ecs_fl_api.id
   source_security_group_id = aws_security_group.ecs_flip_api.id
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "ecs_fl_api_ingress_self_http" {
@@ -98,6 +136,10 @@ resource "aws_security_group_rule" "ecs_fl_api_ingress_self_http" {
   protocol          = "tcp"
   security_group_id = aws_security_group.ecs_fl_api.id
   self              = true
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "ecs_fl_api_egress_all" {
@@ -108,6 +150,10 @@ resource "aws_security_group_rule" "ecs_fl_api_egress_all" {
   protocol          = "-1"
   security_group_id = aws_security_group.ecs_fl_api.id
   cidr_blocks       = ["0.0.0.0/0"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 ############################
@@ -115,12 +161,16 @@ resource "aws_security_group_rule" "ecs_fl_api_egress_all" {
 ############################
 
 resource "aws_security_group" "ecs_fl_server" {
-  name        = "ecs-fl-server"
+  name_prefix = "ecs-fl-server-"
   description = "ECS fl-server-net-1 task - inbound gRPC from NLB + HTTP from VPC"
   vpc_id      = local.vpc_id
 
   tags = {
     FlipSG = "true"
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
@@ -137,6 +187,10 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_admin" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.ecs_fl_server.id
   source_security_group_id = aws_security_group.ecs_fl_api.id
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Flower control plane (fl_backend=flower only): the fl-api submits runs to
@@ -153,6 +207,10 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_flower_exec" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.ecs_fl_server.id
   source_security_group_id = aws_security_group.ecs_fl_api.id
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # NVFLARE only. On Flower this port is the SuperLink's Control and Runtime API,
@@ -170,6 +228,10 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_vpc_http" {
   protocol          = "tcp"
   security_group_id = aws_security_group.ecs_fl_server.id
   cidr_blocks       = [local.vpc_cidr_block]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # State migration for the count added above (FLIP#1517), so the NVFLARE estates plan
@@ -187,4 +249,8 @@ resource "aws_security_group_rule" "ecs_fl_server_egress_all" {
   protocol          = "-1"
   security_group_id = aws_security_group.ecs_fl_server.id
   cidr_blocks       = ["0.0.0.0/0"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
