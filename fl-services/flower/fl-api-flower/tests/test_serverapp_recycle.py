@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import EndpointConnectionError, NoRegionError
 from fastapi import HTTPException
 
 from fl_api import app as app_module
@@ -197,6 +197,66 @@ def test_the_wait_names_the_last_ecs_error_when_it_gives_up(fake_ecs, fake_clock
 
     assert exc.value.status_code == 503
     assert str(UNREACHABLE) in exc.value.detail
+
+
+def _no_region():
+    raise NoRegionError()
+
+
+def test_a_client_that_cannot_be_made_is_a_502_for_the_stop(fake_ecs, monkeypatch):
+    monkeypatch.setattr(serverapp_recycle, "_ecs_client", _no_region)
+
+    with pytest.raises(HTTPException) as exc:
+        serverapp_recycle.stop_serverapp_tasks()
+
+    assert exc.value.status_code == 502
+    assert "region" in exc.value.detail
+
+
+def test_the_wait_looks_again_while_no_client_can_be_made(fake_ecs, fake_clock, monkeypatch):
+    monkeypatch.setattr(serverapp_recycle, "_ecs_client", _no_region)
+
+    with pytest.raises(HTTPException) as exc:
+        serverapp_recycle.wait_for_fresh_serverapp(datetime.now(UTC), 9)
+
+    assert exc.value.status_code == 503
+    assert "region" in exc.value.detail
+
+
+def test_a_listed_task_ecs_cannot_describe_holds_the_run(fake_ecs, fake_clock):
+    """A task ECS lists but does not describe may be an old one still running: the run waits."""
+    after = serverapp_recycle.stop_serverapp_tasks()
+    hidden = fake_ecs.start(after - timedelta(seconds=30))
+    fake_ecs.undescribable.add(hidden)
+
+    with pytest.raises(HTTPException) as exc:
+        serverapp_recycle.wait_for_fresh_serverapp(after, 30)
+
+    assert exc.value.status_code == 503
+
+
+def test_a_stopped_task_ecs_cannot_describe_counts_as_draining(fake_ecs, fake_clock):
+    stale = next(iter(fake_ecs.tasks))
+    fake_ecs.undescribable.add(stale)
+
+    with pytest.raises(HTTPException) as exc:
+        serverapp_recycle.stop_serverapp_tasks(wait=True)
+
+    assert exc.value.status_code == 503
+    assert stale in exc.value.detail
+
+
+def test_every_page_of_tasks_is_stopped_and_described_in_batches(fake_ecs, fake_clock):
+    for _ in range(150):
+        fake_ecs.start(datetime.now(UTC) - timedelta(minutes=5))
+    fake_ecs.replace = False
+    running = [arn for arn, task in fake_ecs.tasks.items() if task["desiredStatus"] == "RUNNING"]
+
+    serverapp_recycle.stop_serverapp_tasks(wait=True)
+
+    assert all(fake_ecs.tasks[arn]["desiredStatus"] == "STOPPED" for arn in running)
+    assert fake_ecs.count("stop_task") == len(running) == 151
+    assert all(len(kwargs["tasks"]) <= 100 for name, kwargs in fake_ecs.calls if name == "describe_tasks")
 
 
 # --- Around each run (the ECS hub) ---

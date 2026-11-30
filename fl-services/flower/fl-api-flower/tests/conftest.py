@@ -215,7 +215,8 @@ class FakeEcs:
     A stopped task is replaced, as the ECS service does: the replacement is PENDING at first and RUNNING from the
     ``start_after_looks``-th look at the service's running tasks after the stop. ``replace`` False leaves it stopped.
     A stopped task's containers end at once, or after ``drain_looks`` describes of it; ``never_drain`` keeps them
-    running.
+    running. ``list_tasks`` pages ``page_size`` ARNs at a time; ``describe_tasks`` takes at most 100 and answers a
+    failure for each ARN in ``undescribable``.
     """
 
     def __init__(self, order: list[str]):
@@ -227,6 +228,8 @@ class FakeEcs:
         self.drain_looks = 0
         self.never_drain = False
         self.errors: list[Exception | None] = []  # raised by the next calls, one each (None answers)
+        self.page_size = 100
+        self.undescribable: set[str] = set()
         self._pending: dict[str, int] = {}
         self._draining: dict[str, int] = {}
         self.start(datetime.now(UTC) - timedelta(minutes=5))
@@ -257,10 +260,33 @@ class FakeEcs:
                     # ECS's own clock: the start is recorded after the stop that caused it.
                     self.tasks[arn].update(lastStatus="RUNNING", startedAt=datetime.now(UTC) + timedelta(seconds=1))
                     self.order.append("started")
-        return {"taskArns": [arn for arn, task in self.tasks.items() if task["desiredStatus"] == wanted]}
+        arns = [arn for arn, task in self.tasks.items() if task["desiredStatus"] == wanted]
+        start = int(kwargs.get("nextToken", 0))
+        reply: dict = {"taskArns": arns[start : start + self.page_size]}
+        if start + self.page_size < len(arns):
+            reply["nextToken"] = str(start + self.page_size)
+        return reply
+
+    def get_paginator(self, name: str):
+        assert name == "list_tasks"
+        fake = self
+
+        class Paginator:
+            def paginate(self, **kwargs):
+                token = None
+                while True:
+                    page = fake.list_tasks(**kwargs, **({"nextToken": token} if token else {}))
+                    yield page
+                    token = page.get("nextToken")
+                    if not token:
+                        return
+
+        return Paginator()
 
     def describe_tasks(self, **kwargs):
         self._call("describe_tasks", **kwargs)
+        assert len(kwargs["tasks"]) <= 100, "DescribeTasks takes at most 100 tasks"
+        failures = [{"arn": arn, "reason": "MISSING"} for arn in kwargs["tasks"] if arn in self.undescribable]
         for arn in kwargs["tasks"]:
             if arn in self._draining and not self.never_drain:
                 if self._draining[arn] <= 0:
@@ -268,7 +294,8 @@ class FakeEcs:
                     self.tasks[arn]["lastStatus"] = "STOPPED"
                 else:
                     self._draining[arn] -= 1
-        return {"tasks": [dict(self.tasks[arn]) for arn in kwargs["tasks"] if arn in self.tasks]}
+        described = [arn for arn in kwargs["tasks"] if arn in self.tasks and arn not in self.undescribable]
+        return {"tasks": [dict(self.tasks[arn]) for arn in described], "failures": failures}
 
     def stop_task(self, **kwargs):
         self._call("stop_task", **kwargs)
