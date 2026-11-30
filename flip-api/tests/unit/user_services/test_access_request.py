@@ -38,10 +38,17 @@ def valid_access_request():
     return IAccessRequest(email="valid@email.com", full_name="Full Name", reason_for_access="reason for access")
 
 
+def _session(pending_id=None):
+    """A mock SQLModel Session whose pending-request lookup returns ``pending_id``."""
+    session = MagicMock(spec=Session)
+    session.exec.return_value.first.return_value = pending_id
+    return session
+
+
 @pytest.fixture
 def mock_session():
-    """A mock database session standing in for the injected SQLModel Session."""
-    return MagicMock(spec=Session)
+    """A mock database session standing in for the injected SQLModel Session, with nothing pending."""
+    return _session()
 
 
 @pytest.fixture
@@ -141,9 +148,23 @@ def test_request_access_persist_failure_raises_500(valid_access_request, mock_se
         mock_send_email.assert_not_called()
 
 
+def test_request_access_ignores_a_repeat_while_pending(valid_access_request, mocked_settings):
+    """A repeat from an address with a pending request stores nothing and sends no email (#2129)."""
+    session = _session(pending_id=uuid4())
+    with (
+        patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email,
+        patch("flip_api.user_services.access_request.logger"),
+    ):
+        assert request_access(valid_access_request, session) is None
+
+    session.add.assert_not_called()
+    session.commit.assert_not_called()
+    mock_send_email.assert_not_called()
+
+
 def test_api_endpoint_returns_204(mocked_settings):
     """The endpoint accepts an unauthenticated camelCase body and returns 204."""
-    mock_session = MagicMock(spec=Session)
+    mock_session = _session()
     app.dependency_overrides[get_session] = lambda: mock_session
     try:
         with (
