@@ -1180,7 +1180,13 @@ HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "depl
 
 
 # What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.
-GENERATED = ("FL_API_KEY", "KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_CLIENT_SECRET")
+GENERATED = (
+    "FL_API_KEY",
+    "KEYCLOAK_ADMIN_PASSWORD",
+    "KEYCLOAK_ADMIN_CLIENT_SECRET",
+    "FLOWER_SUPEREXEC_SECRET",
+    "FLOWER_SUPERVISOR_KEY",
+)
 
 
 class FirstUpFlApiKey(unittest.TestCase):
@@ -1299,9 +1305,22 @@ class FirstUpFlApiKey(unittest.TestCase):
                 assert len(written[name]) >= 32, written
                 assert seen[name] == written[name], seen
 
+    def test_up_mints_the_flower_hub_secrets_and_composes_with_them(self):
+        makefile = (REPO / "Makefile").read_text()
+        for target in ("up", "up-no-trust"):
+            with self.subTest(target=target):
+                line = re.search(rf"^{target}:(.*)$", makefile, re.M)[1]
+                assert "generate-flower-hub-secrets" in line.split(), line
+        seen, written = self.run_up_all("FL_API_KEY=k\nFLOWER_SUPEREXEC_SECRET=keep\n")
+        assert seen["FLOWER_SUPEREXEC_SECRET"] == written["FLOWER_SUPEREXEC_SECRET"] == "keep"
+        assert len(written["FLOWER_SUPERVISOR_KEY"]) >= 32
+        assert seen["FLOWER_SUPERVISOR_KEY"] == written["FLOWER_SUPERVISOR_KEY"]
+
     def test_the_example_ships_no_key(self):
         example = (REPO / ".env.development.example").read_text()
         assert re.search(r"^FL_API_KEY=$", example, re.M), "the example's key must be empty"
+        for name in ("FLOWER_SUPEREXEC_SECRET", "FLOWER_SUPERVISOR_KEY"):
+            assert re.search(rf"^{name}=$", example, re.M), f"the example's {name} must be empty"
 
 
 if __name__ == "__main__":
