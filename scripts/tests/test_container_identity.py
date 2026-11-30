@@ -101,7 +101,7 @@ FLIP_UID_COMPOSE_GLOBS = {
 # each image's own uid:gid — what the service runs as when the kit sets no FLIP_UID (FLIP#1731).
 # omop-db's is root: its entrypoint re-owns the data dir, then drops to postgres. xnat-db is absent on
 # purpose: every existing site's database is uid 70's, so it keeps the root entrypoint, which re-owns
-# it, under FLIP_UID too. xnat-web's `user:` sits in the stack file both overlays extend (FLIP#2149).
+# it, under FLIP_UID too.
 BIND_MOUNT_WRITERS = {
     ("compose_trust.prod.yml", "omop-db"): "0:0",
     ("compose_trust.prod.yml", "orthanc"): "999:999",

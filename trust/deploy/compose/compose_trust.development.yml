@@ -32,10 +32,8 @@ services:
       context: ./omop-db
       dockerfile: Dockerfile
     restart: always
-    # As in the prod compose: the kit's FLIP_UID:FLIP_GID when set, else the image's own user, root
-    # for omop-db (its entrypoint re-owns the data dir, then drops to postgres). trust/Makefile
-    # (ensure_data_dirs) owns the data dirs to the same ids in both environments, so a developer can
-    # set FLIP_UID to their own ids and bring the trust up without root (FLIP#1731, FLIP#2149).
+    # As in compose_trust.prod.yml: the kit's FLIP_UID or the image's own user, the ids trust/Makefile
+    # owns the data dirs to in both environments (FLIP#1731, FLIP#2149).
     user: "${FLIP_UID:-0}:${FLIP_GID:-0}"
     ports:
       - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${OMOP_DB_PORT}:5432"
