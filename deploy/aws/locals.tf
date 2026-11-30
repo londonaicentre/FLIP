@@ -285,6 +285,11 @@ locals {
       JOB_CREDENTIAL_DIR          = "/app/src/.job-credentials"
       # The SuperLink's supervisor, which restarts it with only a run's trusts' keys (#2162).
       SUPERVISOR_URL = "http://${local.service_discovery_names.fl_server}:${local.flower_supervisor_port}"
+      # The ServerApp service whose task fl-api replaces around each run (ecs_services.tf, #2162),
+      # through the ECS API in this region.
+      SERVERAPP_ECS_CLUSTER = aws_ecs_cluster.flip.name
+      SERVERAPP_ECS_SERVICE = "fl-serverapp-net-1"
+      AWS_REGION            = var.AWS_REGION
       # Rolls the service on a kit-date change; see fl_server's (FLIP#1738).
       FL_KIT_SOURCE = local.flower_creds_base_s3
       # Same bundle-fetch allow-list as the FLARE map (FLIP#905), and the same inert old name.

@@ -343,11 +343,11 @@ resource "aws_iam_role_policy" "ecs_flip_api_task" {
 # fl-api is internal-only and orchestrates FL training jobs against fl-server.
 # It does not read application secrets and does not need S3, Cognito, or SES.
 # CloudWatch Logs is granted via the execution role (LogConfiguration writes
-# come from the agent, not the task role). The only task-role grant is the
+# come from the agent, not the task role). Its task-role grants are the
 # ECS Exec transport (see EcsExecSsmMessages on flip-api) — without it
 # `aws ecs execute-command` into fl-api fails TargetNotConnected, so there
 # is no way to inspect a stuck FL run (e.g. read `flwr ls`/`flwr log`
-# against the SuperLink) on ECS.
+# against the SuperLink) on ECS — and, on Flower, replacing the ServerApp task.
 
 data "aws_iam_policy_document" "ecs_fl_api_task" {
   statement {
@@ -359,6 +359,38 @@ data "aws_iam_policy_document" "ecs_fl_api_task" {
       "ssmmessages:OpenDataChannel",
     ]
     resources = ["*"]
+  }
+
+  # Flower only (#2162): fl-api stops the fl-serverapp-net-1 task before each run and
+  # waits for the fresh one the service starts, so a ServerApp never outlives its run
+  # (fl_api/utils/serverapp_recycle.py). Tasks of this cluster alone.
+  dynamic "statement" {
+    for_each = var.fl_backend == "flower" ? [1] : []
+    content {
+      sid     = "ListServerAppTasks"
+      actions = ["ecs:ListTasks"]
+      # ListTasks names no task; the cluster condition is its scope.
+      resources = ["*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [aws_ecs_cluster.flip.arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.fl_backend == "flower" ? [1] : []
+    content {
+      sid       = "StopServerAppTasks"
+      actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
+      resources = ["arn:aws:ecs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.flip.name}/*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [aws_ecs_cluster.flip.arn]
+      }
+    }
   }
 }
 

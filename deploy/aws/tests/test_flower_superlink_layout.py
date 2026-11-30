@@ -146,6 +146,50 @@ def test_fl_api_reaches_the_supervisor_with_its_key():
     assert ":supervisor_key::" in flower_secrets.group(1)
 
 
+def test_fl_api_replaces_the_serverapp_task_of_its_own_service():
+    """fl-api stops the ServerApp service's task around each run and waits for a fresh one (#2162)."""
+    env = _env_map("fl_api_flower")
+    assert re.search(r"^\s*SERVERAPP_ECS_CLUSTER\s*=\s*aws_ecs_cluster\.flip\.name$", env, re.M)
+    service_name = re.search(r'name\s*=\s*"([\w-]+)"', _resource("aws_ecs_service", "fl_serverapp_net_1")).group(1)
+    assert re.search(rf'^\s*SERVERAPP_ECS_SERVICE\s*=\s*"{service_name}"$', env, re.M)
+    assert re.search(r"^\s*AWS_REGION\s*=\s*var\.AWS_REGION$", env, re.M)
+    for name in ("SERVERAPP_ECS_CLUSTER", "SERVERAPP_ECS_SERVICE", "AWS_REGION"):
+        assert name not in _env_map("fl_api"), f"the NVFLARE fl-api has no ServerApp task: {name}"
+
+
+def _fl_api_ecs_statements() -> dict[str, str]:
+    """The fl-api role's ECS statements, each its ``dynamic "statement"`` body, by sid."""
+    policy = hcl_block(SOURCES["iam_ecs.tf"], 'data "aws_iam_policy_document" "ecs_fl_api_task"')
+    actions = re.findall(r'"ecs:([A-Z]\w+)"', policy)
+    assert sorted(actions) == ["DescribeTasks", "ListTasks", "StopTask"], "the fl-api role's only ECS actions"
+    statements = {}
+    for sid in ("ListServerAppTasks", "StopServerAppTasks"):
+        start = policy.rindex('dynamic "statement"', 0, policy.index(f'sid = "{sid}"'))
+        statements[sid] = hcl_block(policy[start:], 'dynamic "statement"')
+    return statements
+
+
+def test_fl_api_role_may_list_describe_and_stop_tasks_of_the_hub_cluster_only():
+    statements = _fl_api_ecs_statements()
+    for sid, body in statements.items():
+        assert 'for_each = var.fl_backend == "flower" ? [1] : []' in body, sid
+        assert re.search(
+            r'condition \{\s*test = "ArnEquals"\s*variable = "ecs:cluster"\s*values = \[aws_ecs_cluster\.flip\.arn\]',
+            body,
+        ), sid
+    listing, stopping = statements["ListServerAppTasks"], statements["StopServerAppTasks"]
+    assert re.search(r'actions = \["ecs:ListTasks"\]', listing)
+    # ListTasks names no task: the cluster condition is its scope.
+    assert re.search(r'resources = \["\*"\]', listing)
+    assert re.search(r'actions = \["ecs:DescribeTasks", "ecs:StopTask"\]', stopping)
+    assert (
+        'resources = ["arn:aws:ecs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:task/'
+        '${aws_ecs_cluster.flip.name}/*"]'
+    ) in stopping
+    role = _resource("aws_iam_role", "ecs_fl_api_task")
+    assert "permissions_boundary = local.iam_permissions_boundary_arn" in role
+
+
 def test_no_task_definition_disables_the_supervisor():
     """Ruling 3: an unsupervised net is an operator's visible choice, never an ECS default."""
     for name, source in SOURCES.items():
