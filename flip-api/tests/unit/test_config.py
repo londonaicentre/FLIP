@@ -75,6 +75,28 @@ def test_picklescan_suffixes_default_and_parsing():
     assert Settings(PICKLESCAN_FILE_SUFFIXES="").PICKLESCAN_FILE_SUFFIXES == Settings().PICKLESCAN_FILE_SUFFIXES
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "MAX_MODEL_FILE_BYTES",
+        "MAX_RESULTS_FILE_BYTES",
+        "PRE_SIGNED_URL_EXPIRATION_SECONDS",
+        "ALLOWED_MODEL_FILE_EXTENSIONS",
+        "PICKLESCAN_FILE_SUFFIXES",
+        "PICKLESCAN_TIMEOUT_SECONDS",
+        "BANDIT_TIMEOUT_SECONDS",
+        "SCHEDULER_MALWARE_SCAN_RECONCILE_RATE",
+        "TRUST_KEY_ROTATION_GRACE_DAYS",
+    ],
+)
+def test_settings_the_dev_compose_passes_empty_keep_their_default(name):
+    """The dev compose passes each as ``${NAME:-}``: empty unless the env file sets it (FLIP#2047).
+
+    One of them rejecting the empty string would stop every development flip-api at boot.
+    """
+    assert getattr(Settings(**{name: ""}), name) == getattr(Settings(), name)
+
+
 def test_scan_int_settings_empty_string_falls_back_to_default():
     """Empty-string ints must fall back, not blow up at import time.
 
@@ -434,3 +456,20 @@ def test_s3_public_endpoint_tolerates_an_empty_string():
     """The env-file trap of ``coerce_empty_email_backend``, for the public endpoint (#1291)."""
     assert DevSettings(S3_PUBLIC_ENDPOINT_URL="").S3_PUBLIC_ENDPOINT_URL == "http://localhost:9000"
     assert Settings(S3_PUBLIC_ENDPOINT_URL="").S3_PUBLIC_ENDPOINT_URL is None
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_auto_upgrade_target_blank_is_unset(blank):
+    assert Settings(AUTO_UPGRADE_TARGET_RELEASE=blank).AUTO_UPGRADE_TARGET_RELEASE is None
+
+
+def test_auto_upgrade_target_accepts_a_stable_release():
+    assert Settings(AUTO_UPGRADE_TARGET_RELEASE=" v0.13.0 ").AUTO_UPGRADE_TARGET_RELEASE == "v0.13.0"
+
+
+@pytest.mark.parametrize("raw", ["0.13.0", "v0.13.0-rc.1", "sha-abc1234", "latest", "v0.13"])
+def test_auto_upgrade_target_refuses_anything_but_a_stable_release(raw):
+    # Failing the boot, not falling back to the hub's release: a typo must not move every
+    # opted-in trust somewhere the operator did not choose.
+    with pytest.raises(ValidationError, match="AUTO_UPGRADE_TARGET_RELEASE"):
+        Settings(AUTO_UPGRADE_TARGET_RELEASE=raw)

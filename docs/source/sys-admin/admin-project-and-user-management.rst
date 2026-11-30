@@ -109,12 +109,14 @@ Access requests
 ^^^^^^^^^^^^^^^
 
 Anyone can ask for an account from the login page (see :ref:`request-access`). Each request records the email
-address, full name and stated reason, and FLIP emails the platform's admin address about it.
+address, full name and stated reason. Once a day, at 08:00 UTC, FLIP emails the platform's admin address a summary
+with the number of new requests, and sends nothing on a day without any. The summary has no names or reasons in it.
 
 .. tip::
 
-   Work from the **Access Requests** queue, not the inbox. FLIP saves the request before it sends the email, so a
-   request is kept even when the email fails.
+   Work from the **Access Requests** queue, not the inbox. A request appears there as soon as it is submitted, and if
+   a summary fails to send, the next day's covers its requests. A repeat from an address that already has a request
+   pending is not saved again.
 
 1. Click **Access Requests** in the Admin Area's side navigation.
 2. Filter by status: **Pending** (the default), **Enrolled** or **Dismissed**.

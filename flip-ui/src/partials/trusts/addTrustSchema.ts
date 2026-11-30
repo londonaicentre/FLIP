@@ -15,7 +15,7 @@ import { object, string, TestContext } from "yup";
 
 // Validation rules for the "Add trust" form. Extracted from the component so the
 // rules can be unit-tested directly (the vee-validate form round-trip is awkward
-// to drive in jsdom). `code` is required: names are admin-chosen and non-unique,
+// to drive in the test DOM). `code` is required: names are admin-chosen and non-unique,
 // so the short code is the stable handle the hub and deploy tooling key on.
 // The rules mirror the hub's (register_trust.py TRUST_CODE and NAME_NOT_ALLOWED): name and
 // region take letters, digits, spaces, apostrophes, & and -.

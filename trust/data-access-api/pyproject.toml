@@ -12,7 +12,7 @@
 
 [project]
 name = "data-access-api"
-version = "0.16.1"
+version = "0.16.2"
 description = "flip Trust Data Access API"
 readme = "README.md"
 authors = [
@@ -69,6 +69,10 @@ python_files = ["test_*.py", "*_test.py"]
 addopts = []
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
 
+
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
 
 [tool.coverage.report]
 exclude_lines = ["if __name__ == .__main__.:"]

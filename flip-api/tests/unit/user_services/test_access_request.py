@@ -27,6 +27,8 @@ from flip_api.main import app
 from flip_api.user_services.access_request import (
     list_access_requests,
     request_access,
+    send_access_request_summary,
+    send_access_request_summary_scheduled_task,
     update_access_request_status,
 )
 from flip_api.utils.paging_utils import paging_params
@@ -38,10 +40,17 @@ def valid_access_request():
     return IAccessRequest(email="valid@email.com", full_name="Full Name", reason_for_access="reason for access")
 
 
+def _session(pending_id=None):
+    """A mock SQLModel Session whose pending-request lookup returns ``pending_id``."""
+    session = MagicMock(spec=Session)
+    session.exec.return_value.first.return_value = pending_id
+    return session
+
+
 @pytest.fixture
 def mock_session():
-    """A mock database session standing in for the injected SQLModel Session."""
-    return MagicMock(spec=Session)
+    """A mock database session standing in for the injected SQLModel Session, with nothing pending."""
+    return _session()
 
 
 @pytest.fixture
@@ -57,93 +66,109 @@ def mocked_settings():
         yield mock
 
 
-def test_request_access_persists_and_emails(valid_access_request, mock_session, mocked_settings):
-    """Happy path: the request is persisted, the admin email is sent, and email_notified is set."""
+def test_request_access_persists_without_emailing(valid_access_request, mock_session, mocked_settings):
+    """The request is stored and nothing is emailed: the admin hears of it in the daily summary (#2135)."""
     with patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email:
         assert request_access(valid_access_request, mock_session) is None
 
-        # Persisted first: an AccessRequest row was added and committed.
-        assert mock_session.add.called
-        persisted = mock_session.add.call_args_list[0].args[0]
-        assert isinstance(persisted, AccessRequest)
-        assert persisted.email == "valid@email.com"
-        assert persisted.full_name == "Full Name"
-        assert persisted.reason_for_access == "reason for access"
-        assert persisted.status == AccessRequestStatus.PENDING
-        assert mock_session.commit.called
-
-        # Admin email dispatched with the expected recipient, template + payload.
-        mock_send_email.assert_called_once()
-        call_kwargs = mock_send_email.call_args.kwargs
-        assert call_kwargs["recipient"] == "admin@example.com"
-        assert call_kwargs["template_name"] == "flip-access-request"
-        assert call_kwargs["template_data"] == {
-            "email": "valid@email.com",
-            "name": "Full Name",
-            "purpose": "reason for access",
-        }
-
-        # Flagged as notified once the email succeeds, and the row's modified
-        # timestamp is bumped to reflect that write.
-        assert persisted.email_notified is True
-        assert persisted.updated_at >= persisted.created_at
-
-
-def test_request_access_persists_even_when_ses_fails(valid_access_request, mock_session, mocked_settings):
-    """A SES failure is best-effort: it must NOT fail the submission nor lose the request (#699)."""
-    with (
-        patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email,
-        patch("flip_api.user_services.access_request.logger") as mock_logger,
-    ):
-        mock_send_email.side_effect = ClientError(
-            {"Error": {"Code": "MessageRejected", "Message": "Email address is not verified"}}, "SendEmail"
-        )
-
-        # Does not raise despite the broken email backend.
-        assert request_access(valid_access_request, mock_session) is None
-
-        # The request was still persisted...
-        persisted = mock_session.add.call_args_list[0].args[0]
-        assert isinstance(persisted, AccessRequest)
-        # ...but not flagged notified, and the failure was logged (not raised).
-        assert persisted.email_notified is False
-        mock_logger.exception.assert_called()
-        mock_session.rollback.assert_called()
-
-
-def test_request_access_swallows_unexpected_notification_error(valid_access_request, mock_session, mocked_settings):
-    """Any non-ClientError during notification is also swallowed after the request is persisted."""
-    with (
-        patch("flip_api.user_services.access_request.send_templated_email", side_effect=Exception("boom")),
-        patch("flip_api.user_services.access_request.logger") as mock_logger,
-    ):
-        assert request_access(valid_access_request, mock_session) is None
-
-        # Persisted despite the notification path blowing up entirely.
-        persisted = mock_session.add.call_args_list[0].args[0]
-        assert isinstance(persisted, AccessRequest)
-        mock_logger.exception.assert_called()
+    persisted = mock_session.add.call_args_list[0].args[0]
+    assert isinstance(persisted, AccessRequest)
+    assert persisted.email == "valid@email.com"
+    assert persisted.full_name == "Full Name"
+    assert persisted.reason_for_access == "reason for access"
+    assert persisted.status == AccessRequestStatus.PENDING
+    assert persisted.email_notified is False
+    mock_session.commit.assert_called_once()
+    mock_send_email.assert_not_called()
 
 
 def test_request_access_persist_failure_raises_500(valid_access_request, mock_session, mocked_settings):
-    """If the request cannot be persisted the submission genuinely failed — surface a 500, skip the email."""
+    """If the request cannot be persisted the submission genuinely failed: surface a 500."""
     mock_session.commit.side_effect = Exception("db down")
+    with patch("flip_api.user_services.access_request.logger"):
+        with pytest.raises(HTTPException) as exc_info:
+            request_access(valid_access_request, mock_session)
+
+    assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    mock_session.rollback.assert_called()
+
+
+def _summary_session(new_requests):
+    session = MagicMock(spec=Session)
+    session.exec.return_value.all.return_value = new_requests
+    return session
+
+
+def test_summary_sends_nothing_without_new_requests(mocked_settings):
+    session = _summary_session([])
+    with patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email:
+        assert send_access_request_summary(session) == 0
+
+    mock_send_email.assert_not_called()
+    session.commit.assert_not_called()
+
+
+def test_summary_emails_the_count_and_marks_the_requests(mocked_settings):
+    new_requests = [AccessRequest(email=f"r{i}@example.com", full_name="R", reason_for_access="x") for i in range(2)]
+    session = _summary_session(new_requests)
+    with patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email:
+        assert send_access_request_summary(session) == 2
+
+    mock_send_email.assert_called_once_with(
+        recipient="admin@example.com", template_name="flip-access-request", template_data={"count": 2}
+    )
+    assert all(r.email_notified for r in new_requests)
+    session.commit.assert_called_once()
+
+
+def test_summary_leaves_the_requests_for_tomorrow_when_the_send_fails(mocked_settings):
+    new_requests = [AccessRequest(email="r@example.com", full_name="R", reason_for_access="x")]
+    session = _summary_session(new_requests)
+    send_error = ClientError({"Error": {"Code": "Throttling", "Message": "slow down"}}, "SendEmail")
+    with patch("flip_api.user_services.access_request.send_templated_email", side_effect=send_error):
+        with pytest.raises(ClientError):
+            send_access_request_summary(session)
+
+    assert new_requests[0].email_notified is False
+    session.commit.assert_not_called()
+
+
+def test_summary_scheduled_task_logs_instead_of_raising():
+    with (
+        patch("flip_api.user_services.access_request.get_engine"),
+        patch("flip_api.user_services.access_request.Session"),
+        patch("flip_api.user_services.access_request.send_access_request_summary", side_effect=Exception("boom")),
+        patch("flip_api.user_services.access_request.logger") as mock_logger,
+    ):
+        send_access_request_summary_scheduled_task()
+
+    mock_logger.exception.assert_called_once()
+
+
+def test_request_access_ignores_a_repeat_while_pending(valid_access_request, mocked_settings):
+    """A repeat from an address with a pending request stores nothing (#2129)."""
+    session = _session(pending_id=uuid4())
     with (
         patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email,
         patch("flip_api.user_services.access_request.logger"),
     ):
-        with pytest.raises(HTTPException) as exc_info:
-            request_access(valid_access_request, mock_session)
+        assert request_access(valid_access_request, session) is None
 
-        assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        mock_session.rollback.assert_called()
-        # No email is attempted once persistence fails.
-        mock_send_email.assert_not_called()
+    session.add.assert_not_called()
+    session.commit.assert_not_called()
+    mock_send_email.assert_not_called()
+
+
+def test_the_summary_is_scheduled_daily_at_eight_utc():
+    from flip_api.scheduler.apscheduler_runner import scheduler
+
+    job = next(j for j in scheduler.get_jobs() if j.func is send_access_request_summary_scheduled_task)
+    assert str(job.trigger) == "cron[hour='8']"
 
 
 def test_api_endpoint_returns_204(mocked_settings):
     """The endpoint accepts an unauthenticated camelCase body and returns 204."""
-    mock_session = MagicMock(spec=Session)
+    mock_session = _session()
     app.dependency_overrides[get_session] = lambda: mock_session
     try:
         with (
