@@ -45,9 +45,15 @@ whether it came from the hub or the trust, in the project's audit trail.
 
 **Who decides a trust:**
 
-- A trust with **no Trust Admin** is decided by a FLIP admin, on the project page.
+- A trust with **no Trust Admin** is decided by a FLIP admin, on the project page or on that trust's **My Trust**
+  page.
 - A trust with **at least one Trust Admin** decides for itself, on its **My Trust** page (see
   :ref:`trust-admin-guide`). On the project page, a FLIP admin sees that trust's row read-only.
+
+A FLIP admin opens **My Trust** for any trust from its **Trust** picker, to support it: the trust's project requests
+(read-only where the trust has its own Trust Admin), its health, and its support settings such as
+:ref:`automatic upgrades <admin-trust-auto-upgrade>`, which the admin can change. A change made this way shows the
+Trust's admin who made it.
 
 To hand a trust's decisions to the trust, or back to the hub, see :ref:`assigning-a-trust-admin`.
 

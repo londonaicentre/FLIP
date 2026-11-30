@@ -27,10 +27,12 @@ const mutateDecisions = vi.fn();
 const autoUpgradeRef = ref<IAutoUpgrade | undefined>(undefined);
 const autoUpgradeErrorRef = ref<unknown>(null);
 const mutateAutoUpgrade = vi.fn();
+const requestedKeys: (string | null)[] = [];
 
 vi.mock("swrv", () => ({
     default: (keyFn: () => string | null) => {
         const key = typeof keyFn === "function" ? keyFn() : keyFn;
+        requestedKeys.push(key);
         // A null key fetches nothing, as in swrv itself.
         if (key === null) {
             return {
@@ -133,6 +135,7 @@ const pending = (overrides: Partial<ITrustDecision> = {}): ITrustDecision => ({
     decidedByName: null,
     decidedAt: null,
     decidedAs: null,
+    canDecide: true,
     ...overrides
 });
 
@@ -156,7 +159,7 @@ const stubs = {
     }
 };
 
-function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF) {
+function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF, permissions = ["CanCreateProjects"]) {
     return mount(MyTrustPage, {
         global: {
             plugins: [createTestingPinia({
@@ -165,7 +168,7 @@ function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF) 
                 initialState: {
                     auth: {
                         user: {
-                            permissions: ["CanCreateProjects"],
+                            permissions,
                             trustAdminOf
                         }
                     }
@@ -178,6 +181,7 @@ function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF) 
 
 beforeEach(() => {
     vi.clearAllMocks();
+    requestedKeys.length = 0;
     decisionsErrorRef.value = null;
     autoUpgradeRef.value = undefined;
     autoUpgradeErrorRef.value = null;
@@ -458,6 +462,7 @@ describe("My Trust", () => {
             blockerDetail: null,
             pendingSince: "2026-10-20T09:00:00.000Z",
             lastAttempt: null,
+            lastChange: null,
             ...overrides
         });
 
@@ -477,6 +482,30 @@ describe("My Trust", () => {
             expect(wrapper.find("[data-test='auto-upgrade-target']").text()).toBe("v1.3.0");
             expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("pending");
             expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("training job");
+        });
+
+        it("names who last changed the setting, and says when it was FLIP support (FLIP#2177)", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                lastChange: {
+                    by: "Ada Admin",
+                    at: "2026-11-30T22:31:00.000Z",
+                    asSupport: true
+                }
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            const line = wrapper.find("[data-test='auto-upgrade-last-change']").text();
+            expect(line).toContain("Ada Admin");
+            expect(line).toContain("(FLIP support)");
+        });
+
+        it("shows no change line for a setting nobody has changed", async () => {
+            autoUpgradeRef.value = autoUpgrade();
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-last-change']").exists()).toBe(false);
         });
 
         it("names the failing check beside the blocker the agent sent it for", async () => {
@@ -687,5 +716,66 @@ describe("My Trust", () => {
 
             expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Setting not saved" }));
         });
+    });
+});
+
+describe("hub support (FLIP#2177)", () => {
+    const HUB_ADMIN = ["CanApproveProjects", "CanManageDeployments"];
+    const otherTrust = {
+        id: "otb",
+        name: "Other Trust B",
+        code: "OTB",
+        region: "London",
+        last_heartbeat: new Date().toISOString(),
+        project_count: 0,
+        services: {},
+        services_updated_at: null
+    };
+
+    it("opens for a hub admin with no trust of their own, on the first trust, as support", async () => {
+        const wrapper = mountPage(null, HUB_ADMIN);
+        await flushPromises();
+
+        expect(mockViewProjects).not.toHaveBeenCalled();
+        expect(wrapper.find("[data-test='my-trust-eyebrow']").text()).toMatch(/FLIP support\s*·\s*DTA/);
+        expect(wrapper.find("[data-test='support-note']").text()).toContain("Decision Trust A");
+        expect(wrapper.find("[data-test='trust-picker']").exists()).toBe(true);
+        expect(requestedKeys).toContain("/trust/dta/decisions");
+        expect(requestedKeys).toContain("/trust/dta/auto-upgrade");
+    });
+
+    it("shows the trust a hub admin picks", async () => {
+        trustsRef.value = [...(trustsRef.value ?? []), otherTrust];
+        const wrapper = mountPage(null, HUB_ADMIN);
+        await flushPromises();
+
+        await wrapper.find("[data-test='trust-picker']").setValue("otb");
+
+        expect(wrapper.find("[data-test='my-trust-eyebrow']").text()).toMatch(/FLIP support\s*·\s*OTB/);
+        expect(wrapper.find("[data-test='trust-card']").text()).toBe("Other Trust B");
+    });
+
+    it("is not support on the admin's own trust", async () => {
+        const wrapper = mountPage(TRUST_ADMIN_OF, HUB_ADMIN);
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='my-trust-eyebrow']").text()).toMatch(/Trust admin\s*·\s*DTA/);
+        expect(wrapper.find("[data-test='support-note']").exists()).toBe(false);
+    });
+
+    it("gives a Trust Admin no picker", async () => {
+        const wrapper = mountPage();
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='trust-picker']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='support-note']").exists()).toBe(false);
+    });
+
+    it("asks for no upgrade setting a support role may not change", async () => {
+        mountPage(null, ["CanApproveProjects"]);
+        await flushPromises();
+
+        expect(requestedKeys).toContain("/trust/dta/decisions");
+        expect(requestedKeys.some(k => k?.includes("/auto-upgrade"))).toBe(false);
     });
 });

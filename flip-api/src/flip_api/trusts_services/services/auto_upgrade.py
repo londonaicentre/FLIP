@@ -27,9 +27,11 @@ from sqlmodel import Session, col, select
 
 from flip_api.config import get_settings
 from flip_api.db.models.main_models import FLJob, FLJobTrust, Trust
+from flip_api.db.models.user_models import UserProfile
 from flip_api.domain.schemas.status import JobStatus
 from flip_api.domain.schemas.trusts import (
     REPORTABLE_BLOCKERS,
+    AutoUpgradeChange,
     AutoUpgradeLastAttempt,
     AutoUpgradeSettings,
     AutoUpgradeView,
@@ -43,6 +45,7 @@ from flip_api.domain.schemas.trusts import (
 )
 from flip_api.private_services.upgrade_notifications import notify_upgrade_finished, notify_upgrade_started
 from flip_api.utils.logger import logger
+from flip_api.utils.user_roles import profile_display_name
 from flip_api.utils.version import build_identity
 
 # A claim that is never finished (the host died) frees the trust after this long.
@@ -238,24 +241,49 @@ def view_for_admin(trust: Trust, db: Session) -> AutoUpgradeView:
         blocker_detail=blocker_detail,
         pending_since=_iso(trust.upgrade_pending_since) if behind else None,
         last_attempt=last,
+        last_change=_last_change(trust, db),
     )  # type: ignore[call-arg]
 
 
-def apply_settings(trust: Trust, settings: AutoUpgradeSettings, db: Session) -> None:
-    """Store the Trust Admin's switch and window. An upgrade already running is untouched: it finishes."""
+def _last_change(trust: Trust, db: Session) -> AutoUpgradeChange | None:
+    """Who last changed the settings, by the name history shows for them (a deleted user stays named)."""
+    if trust.auto_upgrade_changed_by is None or trust.auto_upgrade_changed_at is None:
+        return None
+    name = db.exec(
+        select(profile_display_name()).where(col(UserProfile.user_id) == trust.auto_upgrade_changed_by)
+    ).first()
+    return AutoUpgradeChange(
+        by=name or "Unknown user",
+        at=_iso(trust.auto_upgrade_changed_at) or "",
+        as_support=bool(trust.auto_upgrade_changed_as_support),
+    )  # type: ignore[call-arg]
+
+
+def _record_change(trust: Trust, changed_by: UUID, as_support: bool) -> None:
+    trust.auto_upgrade_changed_by = changed_by
+    trust.auto_upgrade_changed_at = _now()
+    trust.auto_upgrade_changed_as_support = as_support
+
+
+def apply_settings(
+    trust: Trust, settings: AutoUpgradeSettings, db: Session, *, changed_by: UUID, as_support: bool
+) -> None:
+    """Store the switch and window, and who set them. An upgrade already running is untouched: it finishes."""
     trust.auto_upgrade_enabled = settings.enabled
     trust.auto_upgrade_window_start = settings.window_start
     trust.auto_upgrade_window_end = settings.window_end
     trust.auto_upgrade_timezone = settings.timezone
+    _record_change(trust, changed_by, as_support)
     db.add(trust)
     db.commit()
 
 
-def clear_failure(trust: Trust, db: Session) -> None:
+def clear_failure(trust: Trust, db: Session, *, changed_by: UUID, as_support: bool) -> None:
     """An operator has looked at a failed upgrade: allow the release to be tried again."""
     if trust.last_upgrade_state != UpgradeReportState.FAILED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There is no failed upgrade to clear.")
     trust.last_upgrade_state = None
+    _record_change(trust, changed_by, as_support)
     db.add(trust)
     db.commit()
 

@@ -25,7 +25,9 @@ manual upgrade, ``make upgrade-onprem-trust``: the switch on My Trust does nothi
 is behind the hub.
 
 The switch lives on the **My Trust** page and belongs to the Trust. A Trust Admin controls it for their own Trust; a
-FLIP admin can change it for support. Nothing on the hub can force an upgrade on a Trust that has it switched off.
+FLIP admin can change it for support, from the same page (the **Trust** picker), and the card then tells the Trust's
+admin who changed it, marked *FLIP support*. Nothing on the hub can force an upgrade on a Trust that has it switched
+off.
 
 .. admonition:: Who this page is for
    :class: note

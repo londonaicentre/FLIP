@@ -16,39 +16,69 @@
 </route>
 
 <!-- A Trust Admin's page (FLIP#1258, design_handoff_my_trust): the projects staged at their trust — awaiting their
-     decision, then decided — beside the trust itself as Connection Status shows it. -->
+     decision, then decided — beside the trust itself as Connection Status shows it. A hub admin opens it for any
+     trust from a picker (FLIP#2177): support settings work as for the trust's admin, and project decisions stay
+     with a trust that has its own admin. -->
 <template>
     <div class="flex flex-col w-full h-full">
         <div class="w-full overflow-y-auto">
             <div class="max-w-[1440px] mx-auto px-8 pt-8 pb-12">
                 <!-- Header — the Models page's spine: eyebrow, underlined title, description. -->
-                <header class="mb-6">
-                    <p
-                        data-test="my-trust-eyebrow"
-                        class="text-xs text-gray-500 dark:text-gray-300"
-                    >
-                        Trust admin · {{ trustAdminOf?.code ?? trustAdminOf?.name }}
-                    </p>
-                    <h1 class="mt-1.5 text-[28px] font-semibold font-heading">
-                        <span class="text-primary-500 underline decoration-4 decoration-primary-400/60 underline-offset-8 dark:text-white">My Trust</span>
-                    </h1>
-                    <p data-test="my-trust-description" class="mt-3.5 max-w-[620px] text-sm text-gray-500 dark:text-gray-300">
-                        Review project requests to use data held at
-                        <strong data-test="my-trust-name" class="font-semibold text-gray-900 dark:text-gray-100">{{ trustName }}</strong>,
-                        and monitor the health of the local FLIP node.
-                    </p>
+                <header class="flex flex-wrap items-end justify-between gap-4 mb-6">
+                    <div>
+                        <p
+                            data-test="my-trust-eyebrow"
+                            class="text-xs text-gray-500 dark:text-gray-300"
+                        >
+                            {{ asSupport ? "FLIP support" : "Trust admin" }} ·
+                            {{ selectedTrust?.code ?? selectedTrust?.name }}
+                        </p>
+                        <h1 class="mt-1.5 text-[28px] font-semibold font-heading">
+                            <span class="text-primary-500 underline decoration-4 decoration-primary-400/60 underline-offset-8 dark:text-white">My Trust</span>
+                        </h1>
+                        <p data-test="my-trust-description" class="mt-3.5 max-w-[620px] text-sm text-gray-500 dark:text-gray-300">
+                            Review project requests to use data held at
+                            <strong data-test="my-trust-name" class="font-semibold text-gray-900 dark:text-gray-100">{{ trustName }}</strong>,
+                            and monitor the health of the local FLIP node.
+                        </p>
+                    </div>
+                    <label v-if="canSupport" class="flex flex-col gap-1 text-note text-gray-500 dark:text-gray-300">
+                        Trust
+                        <select
+                            v-model="pickedTrustId"
+                            data-test="trust-picker"
+                            class="min-w-[260px] rounded-md border-gray-300 dark:border-dark-border dark:bg-dark-canvas text-sm text-gray-900 dark:text-gray-100 py-2 pl-3 pr-8"
+                        >
+                            <option v-for="trust in trustOptions" :key="trust.id" :value="trust.id">
+                                {{ trust.code ? `${trust.code} — ${trust.name}` : trust.name }}
+                            </option>
+                        </select>
+                    </label>
                 </header>
+
+                <p
+                    v-if="asSupport"
+                    data-test="support-note"
+                    class="flex items-start gap-2.5 px-4 py-3 mb-6 text-sm border rounded-lg text-primary-700 bg-primary-100 border-primary-200 dark:text-primary-100 dark:bg-dark-surface dark:border-dark-border"
+                >
+                    <icon-heroicons-outline-shield-check class="w-5 h-5 shrink-0" aria-hidden="true" />
+                    <span>
+                        Support view of <strong class="font-semibold">{{ trustName }}</strong>. You can change its support
+                        settings, and its admin sees each change with your name. A Trust with its own admin decides its
+                        projects itself.
+                    </span>
+                </p>
 
                 <!-- Decisions first, the page's job; the trust's own card to their right, wrapping below them on
                      narrow screens. -->
                 <div class="flex flex-wrap items-start gap-6">
                     <div class="flex-[1_1_560px] min-w-0 space-y-8">
-                        <section>
+                        <section v-if="canReadDecisions">
                             <h2
                                 data-test="pending-heading"
                                 class="flex items-baseline gap-2.5 mb-3 text-lg font-bold text-gray-900 dark:text-gray-100"
                             >
-                                Awaiting your decision
+                                {{ asSupport ? "Awaiting a decision" : "Awaiting your decision" }}
                                 <span data-test="pending-count" class="font-medium text-gray-500 dark:text-gray-300">{{ pending.length }}</span>
                             </h2>
                             <div
@@ -72,7 +102,7 @@
                             >
                                 <icon-ph-archive-duotone class="w-9 h-9 text-primary-400" aria-hidden="true" />
                                 <p class="text-sm font-semibold text-gray-700 dark:text-gray-100">
-                                    There are no requests awaiting your decision
+                                    There are no requests awaiting {{ asSupport ? "a" : "your" }} decision
                                 </p>
                                 <p class="text-note text-gray-500 dark:text-gray-300">
                                     New project requests for this Trust will appear here.
@@ -89,7 +119,7 @@
                             </div>
                         </section>
 
-                        <section>
+                        <section v-if="canReadDecisions">
                             <h2 class="flex items-baseline gap-2.5 mb-3 text-lg font-bold text-gray-900 dark:text-gray-100">
                                 Decided
                                 <span data-test="decided-count" class="font-medium text-gray-500 dark:text-gray-300">{{ decided.length }}</span>
@@ -118,7 +148,7 @@
                         >
                             This Trust's automatic upgrade setting could not be loaded. Reload the page to try again.
                         </div>
-                        <AiCard v-else-if="autoUpgrade && !autoUpgradeMissing" class="mt-6" data-test="auto-upgrade-column">
+                        <AiCard v-else-if="canManageUpgrades && autoUpgrade && !autoUpgradeMissing" class="mt-6" data-test="auto-upgrade-column">
                             <TrustAutoUpgradeCard
                                 :auto-upgrade="autoUpgrade"
                                 :saving="savingAutoUpgrade"
@@ -147,7 +177,7 @@
 <script setup lang="ts">
 import { isAxiosError } from "axios";
 import useSWRV from "swrv";
-import { computed, onBeforeMount, ref } from "vue";
+import { computed, onBeforeMount, ref, watch } from "vue";
 
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
@@ -173,26 +203,54 @@ import { Snackbar } from "@/utils/snackbar";
 
 const authStore = useAuthStore();
 const trustAdminOf = computed(() => authStore.trustAdminOf);
+// Hub support (FLIP#2177): the same grants the API checks for each card.
+const canReadAllDecisions = computed(() => authStore.hasPermissions(["CanApproveProjects"]));
+const canManageAllUpgrades = computed(() => authStore.hasPermissions(["CanManageDeployments"]));
+const canSupport = computed(() => canReadAllDecisions.value || canManageAllUpgrades.value);
 
 onBeforeMount(() => {
-    if (!trustAdminOf.value) routeChange.viewProjects();
+    if (!trustAdminOf.value && !canSupport.value) routeChange.viewProjects();
 });
 
 // Same key and cadence as Connection Status, so the two pages share one poll.
 const { data: trusts } = useTrustStatuses();
 const hubVersion = useHubVersion();
 
+// The trust on show: one a hub admin picked, else the caller's own, else the first listed.
+const trustOptions = computed(() => [...(trusts.value ?? [])].sort((a, b) =>
+    (a.code ?? a.name).localeCompare(b.code ?? b.name)));
+const pickedTrustId = ref<string | null>(null);
+const selectedTrust = computed(() => {
+    const id = pickedTrustId.value ?? trustAdminOf.value?.id ?? trustOptions.value[0]?.id;
+    const listed = trustOptions.value.find(t => t.id === id);
+    if (listed) return {
+        id: listed.id,
+        name: listed.name,
+        code: listed.code
+    };
+
+    return trustAdminOf.value?.id === id ? trustAdminOf.value : null;
+});
+// The picker shows the trust on show until someone picks another.
+watch(selectedTrust, trust => {
+    if (canSupport.value && trust && pickedTrustId.value === null) pickedTrustId.value = trust.id;
+}, { immediate: true });
+const selectedId = computed(() => selectedTrust.value?.id ?? null);
+const asSupport = computed(() => !!selectedId.value && trustAdminOf.value?.id !== selectedId.value);
+const canReadDecisions = computed(() => !asSupport.value || canReadAllDecisions.value);
+const canManageUpgrades = computed(() => !asSupport.value || canManageAllUpgrades.value);
+
 const derivedTrust = computed(() => {
-    const trust = (trusts.value ?? []).find(t => t.id === trustAdminOf.value?.id);
+    const trust = (trusts.value ?? []).find(t => t.id === selectedId.value);
 
     return trust ? deriveTrust(trust) : null;
 });
-const trustName = computed(() => trustAdminOf.value?.name ?? "your trust");
+const trustName = computed(() => selectedTrust.value?.name ?? "your trust");
 
 // The header's pending badge uses this key too, so a decision here updates it.
 const { data: decisions, error: decisionsError, mutate: refreshDecisions } = useSWRV<ITrustDecision[]>(
-    () => (trustAdminOf.value ? `/trust/${trustAdminOf.value.id}/decisions` : null),
-    () => getTrustDecisions(trustAdminOf.value!.id),
+    () => (selectedId.value && canReadDecisions.value ? `/trust/${selectedId.value}/decisions` : null),
+    () => getTrustDecisions(selectedId.value!),
     {
         dedupingInterval: 5_000,
         shouldRetryOnError: false
@@ -205,8 +263,8 @@ const decided = computed(() => (decisions.value ?? []).filter(d => d.status !== 
 // 403 for an admin without the permission, a 500, a network blip — is a real problem and gets a line
 // like the decisions card, rather than making the whole card disappear without explanation.
 const { data: autoUpgrade, error: autoUpgradeError, mutate: refreshAutoUpgrade } = useSWRV<IAutoUpgrade>(
-    () => (trustAdminOf.value ? `/trust/${trustAdminOf.value.id}/auto-upgrade` : null),
-    () => getAutoUpgrade(trustAdminOf.value!.id),
+    () => (selectedId.value && canManageUpgrades.value ? `/trust/${selectedId.value}/auto-upgrade` : null),
+    () => getAutoUpgrade(selectedId.value!),
     {
         dedupingInterval: 5_000,
         shouldRetryOnError: false,
@@ -220,10 +278,10 @@ const savingAutoUpgrade = ref(false);
 const clearingAutoUpgrade = ref(false);
 
 const clearAutoUpgrade = async () => {
-    if (!trustAdminOf.value) return;
+    if (!selectedId.value) return;
     clearingAutoUpgrade.value = true;
     try {
-        await clearAutoUpgradeFailure(trustAdminOf.value.id);
+        await clearAutoUpgradeFailure(selectedId.value);
         Snackbar.success({
             title: "Ready to retry",
             text: `${trustName.value} will try that release again when it is idle.`
@@ -241,10 +299,10 @@ const clearAutoUpgrade = async () => {
 };
 
 const saveAutoUpgrade = async (settings: IAutoUpgradeSettings) => {
-    if (!trustAdminOf.value) return;
+    if (!selectedId.value) return;
     savingAutoUpgrade.value = true;
     try {
-        await updateAutoUpgrade(trustAdminOf.value.id, settings);
+        await updateAutoUpgrade(selectedId.value, settings);
         Snackbar.success({
             title: "Automatic upgrades saved",
             text: settings.enabled
@@ -287,9 +345,9 @@ const confirmationText = computed(() => {
 });
 
 const confirmDecision = async () => {
-    if (!choice.value || !trustAdminOf.value) return;
+    if (!choice.value || !selectedId.value) return;
     const { decision, approve } = choice.value;
-    const trustId = trustAdminOf.value.id;
+    const trustId = selectedId.value;
     submitting.value = true;
     try {
         const response = await approveProject(`/step/project/${decision.projectId}/approve`, {

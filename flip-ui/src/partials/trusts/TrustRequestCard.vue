@@ -85,7 +85,7 @@
                     View query
                 </router-link>
                 <span v-else class="text-note text-gray-500 dark:text-gray-300">No cohort query</span>
-                <div class="flex gap-2 ml-auto">
+                <div v-if="decision.canDecide" class="flex gap-2 ml-auto">
                     <AiButton data-test="decline-btn" :disabled="busy" @click="emit('decide', 'decline')">
                         Decline
                     </AiButton>
@@ -93,6 +93,15 @@
                         Approve
                     </AiButton>
                 </div>
+                <!-- Support view of a trust that decides for itself (FLIP#2177). -->
+                <p
+                    v-else
+                    data-test="decided-by-trust"
+                    class="inline-flex items-center gap-1.5 ml-auto text-note text-gray-500 dark:text-gray-300"
+                >
+                    <icon-heroicons-outline-lock-closed class="w-4 h-4" aria-hidden="true" />
+                    Only this Trust's own admin decides
+                </p>
             </div>
         </div>
     </article>

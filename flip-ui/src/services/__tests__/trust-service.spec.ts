@@ -230,7 +230,8 @@ describe("trust-service", () => {
             blockers: ["OUTSIDE_WINDOW"],
             blockerDetail: null,
             pendingSince: "2026-11-20T10:00:00Z",
-            lastAttempt: null
+            lastAttempt: null,
+            lastChange: null
         };
 
         it("getAutoUpgrade GETs the trust's policy and returns the body", async () => {

@@ -248,13 +248,13 @@ class TestClaim:
 
     def test_a_failed_release_may_be_retried_once_cleared(self):
         t = _trust(auto_upgrade_enabled=True, last_upgrade_state="FAILED", last_upgrade_release="v1.3.0")
-        svc.clear_failure(t, MagicMock())
+        svc.clear_failure(t, MagicMock(), changed_by=uuid.uuid4(), as_support=False)
         lease, _ = self._claim(t)
         assert lease is not None
 
     def test_clearing_with_nothing_failed_is_a_conflict(self):
         with pytest.raises(HTTPException) as exc:
-            svc.clear_failure(_trust(), MagicMock())
+            svc.clear_failure(_trust(), MagicMock(), changed_by=uuid.uuid4(), as_support=False)
         assert exc.value.status_code == 409
 
     def test_success_releases_the_lease_and_records_the_attempt(self):
@@ -429,6 +429,8 @@ class TestRoutes:
         """Call a portal route as a Trust Admin (or a hub admin), with the release lookups stubbed."""
         db = MagicMock()
         db.get.return_value = t
+        # The name history shows for whoever last changed the settings (UserProfile, via profile_display_name).
+        db.exec.return_value.first.return_value = "Ada Admin"
         client, app = self._client(t, db)
         try:
             with (
@@ -517,6 +519,46 @@ class TestRoutes:
 
         assert r.status_code == 403
         assert t.last_upgrade_state == UpgradeReportState.FAILED
+
+    def test_a_change_records_who_made_it_and_the_view_names_them(self):
+        """FLIP#2177: My Trust shows who last changed the settings, and whether as hub support."""
+        t = _trust(auto_upgrade_enabled=False)
+
+        r, _ = self._admin_call(t, "PUT", f"/api/trust/{t.id}/auto-upgrade", json={"enabled": True})
+
+        assert r.status_code == 200, r.text
+        assert t.auto_upgrade_changed_by is not None
+        assert t.auto_upgrade_changed_as_support is False
+        change = r.json()["lastChange"]
+        assert (change["by"], change["asSupport"]) == ("Ada Admin", False)
+        assert change["at"].endswith("Z")
+
+    def test_a_hub_admins_change_is_recorded_as_support(self):
+        t = _trust(auto_upgrade_enabled=False)
+
+        r, _ = self._admin_call(
+            t, "PUT", f"/api/trust/{t.id}/auto-upgrade", trust_admin=False, hub_admin=True, json={"enabled": True}
+        )
+
+        assert r.status_code == 200, r.text
+        assert t.auto_upgrade_changed_as_support is True
+        assert r.json()["lastChange"]["asSupport"] is True
+
+    def test_clearing_a_failure_is_a_recorded_change(self):
+        t = _trust(last_upgrade_state=UpgradeReportState.FAILED)
+
+        r, _ = self._admin_call(
+            t, "POST", f"/api/trust/{t.id}/auto-upgrade/clear-failure", trust_admin=False, hub_admin=True
+        )
+
+        assert r.status_code == 200, r.text
+        assert t.auto_upgrade_changed_as_support is True
+
+    def test_a_trust_never_changed_shows_no_change(self):
+        r, _ = self._admin_call(_trust(), "GET", f"/api/trust/{uuid.uuid4()}/auto-upgrade")
+
+        assert r.status_code == 200, r.text
+        assert r.json()["lastChange"] is None
 
 
 class TestFleet:
@@ -622,14 +664,14 @@ class TestApplySettings:
         """A dropped zone would silently turn a window into "always open" (in_window needs all three)."""
         t = _trust()
         settings = AutoUpgradeSettings(enabled=True, windowStart="01:00", windowEnd="05:00", timezone="Europe/London")
-        svc.apply_settings(t, settings, MagicMock())
+        svc.apply_settings(t, settings, MagicMock(), changed_by=uuid.uuid4(), as_support=False)
         assert t.auto_upgrade_enabled is True
         assert (t.auto_upgrade_window_start, t.auto_upgrade_window_end) == ("01:00", "05:00")
         assert t.auto_upgrade_timezone == "Europe/London"
 
     def test_clearing_the_window_stores_none(self):
         t = _trust(auto_upgrade_window_start="01:00", auto_upgrade_window_end="02:00", auto_upgrade_timezone="UTC")
-        svc.apply_settings(t, AutoUpgradeSettings(enabled=True), MagicMock())
+        svc.apply_settings(t, AutoUpgradeSettings(enabled=True), MagicMock(), changed_by=uuid.uuid4(), as_support=False)
         assert (t.auto_upgrade_window_start, t.auto_upgrade_window_end, t.auto_upgrade_timezone) == (None, None, None)
 
 

@@ -62,7 +62,10 @@ export default function useNavigation(props: IAIHeaderProps): ComputedRef {
             name: "My Trust",
             href: "/my-trust",
             current: props.currentPage === "/my-trust",
-            canAccess: !!authStore.trustAdminOf,
+            // A Trust Admin's own trust, or any trust for hub support (FLIP#2177).
+            canAccess: !!authStore.trustAdminOf
+                || authStore.hasPermissions(["CanApproveProjects"])
+                || authStore.hasPermissions(["CanManageDeployments"]),
             badge: pendingCount.value
         },
         {

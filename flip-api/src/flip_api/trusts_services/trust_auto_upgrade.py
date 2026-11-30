@@ -38,25 +38,27 @@ from flip_api.utils.rate_limiter import limiter
 router = APIRouter(tags=["trusts_services"])
 
 
-def _own_trust(trust_id: UUID, user_id: UUID, db: Session) -> Trust:
+def _own_trust(trust_id: UUID, user_id: UUID, db: Session) -> tuple[Trust, bool]:
     """The trust, if the caller is its Trust Admin, or a hub admin who manages deployments (support).
 
     Unlike approving a project, an upgrade setting grants no access to the trust's data, so the hub-wide grant is
     enough here and ``has_trust_permissions``' exclusion of global roles does not apply to the second branch.
+
+    Returns:
+        tuple[Trust, bool]: The trust, and True when the caller acts as hub support rather than as its own admin.
     """
     trust = db.get(Trust, trust_id)
     if trust is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Trust {trust_id} not found")
-    if not (
-        has_trust_permissions(user_id, [PermissionRef.CAN_MANAGE_TRUST_UPGRADES], trust_id, db)
-        or has_permissions(user_id, [PermissionRef.CAN_MANAGE_DEPLOYMENTS], db)
-    ):
-        logger.error(f"User {user_id} may not manage automatic upgrades of trust {trust_id}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"User with ID: {user_id} may not manage this trust's upgrades",
-        )
-    return trust
+    if has_trust_permissions(user_id, [PermissionRef.CAN_MANAGE_TRUST_UPGRADES], trust_id, db):
+        return trust, False
+    if has_permissions(user_id, [PermissionRef.CAN_MANAGE_DEPLOYMENTS], db):
+        return trust, True
+    logger.error(f"User {user_id} may not manage automatic upgrades of trust {trust_id}")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"User with ID: {user_id} may not manage this trust's upgrades",
+    )
 
 
 @router.get(
@@ -75,7 +77,8 @@ def get_auto_upgrade(
     Raises:
         HTTPException: 404 if the trust does not exist; 403 unless the caller may manage this trust's upgrades.
     """
-    return auto_upgrade.view_for_admin(_own_trust(trust_id, user_id, db), db)
+    trust, _ = _own_trust(trust_id, user_id, db)
+    return auto_upgrade.view_for_admin(trust, db)
 
 
 @router.put(
@@ -96,9 +99,12 @@ def put_auto_upgrade(
         HTTPException: 404 if the trust does not exist; 403 unless the caller may manage this trust's upgrades;
             422 for an incomplete window or an unknown time zone.
     """
-    trust = _own_trust(trust_id, user_id, db)
-    auto_upgrade.apply_settings(trust, settings, db)
-    logger.info(f"User {user_id} set automatic upgrades of trust {trust.name}: enabled={settings.enabled}")
+    trust, as_support = _own_trust(trust_id, user_id, db)
+    auto_upgrade.apply_settings(trust, settings, db, changed_by=user_id, as_support=as_support)
+    logger.info(
+        f"User {user_id} set automatic upgrades of trust {trust.name}: enabled={settings.enabled}"
+        + (" (as hub support)" if as_support else "")
+    )
     return auto_upgrade.view_for_admin(trust, db)
 
 
@@ -118,8 +124,8 @@ def clear_auto_upgrade_failure(
     Raises:
         HTTPException: 404/403 as for the other routes; 409 if no failed upgrade is recorded.
     """
-    trust = _own_trust(trust_id, user_id, db)
-    auto_upgrade.clear_failure(trust, db)
+    trust, as_support = _own_trust(trust_id, user_id, db)
+    auto_upgrade.clear_failure(trust, db, changed_by=user_id, as_support=as_support)
     return auto_upgrade.view_for_admin(trust, db)
 
 
