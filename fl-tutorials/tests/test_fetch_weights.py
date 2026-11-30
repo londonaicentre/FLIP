@@ -58,8 +58,9 @@ def near_miss_spec(monkeypatch):
 
 # Hosts a checkpoint may be fetched from. An allowlist rather than a single hardcoded prefix,
 # because the backbones come from more than one publisher now — but still a closed set, so adding a
-# source is a visible decision in the diff rather than a URL nobody reviewed.
-TRUSTED_HOSTS = ("https://download.pytorch.org/models/", "https://huggingface.co/")
+# source is a visible decision in the diff rather than a URL nobody reviewed. Dropbox is where the
+# Ark+ authors publish their checkpoint; the pinned digest, not the host, is what is trusted.
+TRUSTED_HOSTS = ("https://download.pytorch.org/models/", "https://huggingface.co/", "https://www.dropbox.com/")
 
 
 def test_known_checkpoints_pin_a_full_digest_and_a_hash_named_file():
@@ -149,6 +150,21 @@ def test_cli_stages_the_named_checkpoint(spec, tmp_path, monkeypatch, capsys):
     fetch_weights.main(["tiny", "--out", str(tmp_path / "out")])
     assert (tmp_path / "out" / spec.filename).read_bytes() == GOOD_BYTES
     assert spec.filename in capsys.readouterr().out
+
+
+def test_cli_check_accepts_a_file_with_the_pinned_digest(spec, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fetch_weights, "download_url_to_file", lambda *a, **k: pytest.fail("must not download"))
+    copy = tmp_path / "obtained-elsewhere.pth"
+    copy.write_bytes(GOOD_BYTES)
+    fetch_weights.main(["tiny", "--check", str(copy)])
+    assert "matches" in capsys.readouterr().out
+
+
+def test_cli_check_refuses_a_file_matching_only_the_prefix(near_miss_spec, tmp_path):
+    copy = tmp_path / "obtained-elsewhere.pth"
+    copy.write_bytes(GOOD_BYTES)
+    with pytest.raises(RuntimeError, match=f"expected {NEAR_MISS_SHA256}"):
+        fetch_weights.main(["tiny", "--check", str(copy)])
 
 
 def test_cli_refuses_an_unknown_architecture(tmp_path):
