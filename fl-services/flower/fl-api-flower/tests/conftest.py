@@ -73,7 +73,8 @@ def _reset_lifetime_state() -> None:
     app_module._idle_slots = set()
     app_module._current_run_id = None
     app_module._run_models.clear()
-    app_module._serverapp_stopped_at.clear()
+    app_module._serverapp_fresh_after = None
+    serverapp_recycle._stopped_arns.clear()
     app_module._idle_return_generation = None
 
 
@@ -174,7 +175,9 @@ class FakeEcs:
     """The ECS API, faked for one service: stops and starts are appended to ``order``.
 
     A stopped task is replaced, as the ECS service does: the replacement is PENDING at first and RUNNING from the
-    ``start_after_looks``-th look at the service's tasks after the stop. ``replace`` False leaves it stopped.
+    ``start_after_looks``-th look at the service's running tasks after the stop. ``replace`` False leaves it stopped.
+    A stopped task's containers end at once, or after ``drain_looks`` describes of it; ``never_drain`` keeps them
+    running.
     """
 
     def __init__(self, order: list[str]):
@@ -183,16 +186,20 @@ class FakeEcs:
         self.calls: list[tuple[str, dict]] = []
         self.replace = True
         self.start_after_looks = 1
-        self.stop_sticks = True  # False: a stopped task's containers keep running (lastStatus stays RUNNING)
+        self.drain_looks = 0
+        self.never_drain = False
         self.errors: list[Exception | None] = []  # raised by the next calls, one each (None answers)
         self._pending: dict[str, int] = {}
+        self._draining: dict[str, int] = {}
         self.start(datetime.now(UTC) - timedelta(minutes=5))
 
     def start(self, started_at: datetime | None, last: str = "RUNNING") -> str:
+        """A task of the service; one still starting (``started_at`` None) is created now, on ECS's clock."""
         arn = f"arn:aws:ecs:eu-west-2:000000000000:task/flip-cluster/{len(self.tasks) + 1}"
-        self.tasks[arn] = {"taskArn": arn, "lastStatus": last, "desiredStatus": "RUNNING", "startedAt": started_at}
-        if started_at is None:
-            del self.tasks[arn]["startedAt"]
+        created = started_at if started_at is not None else datetime.now(UTC) + timedelta(seconds=1)
+        self.tasks[arn] = {"taskArn": arn, "lastStatus": last, "desiredStatus": "RUNNING", "createdAt": created}
+        if started_at is not None:
+            self.tasks[arn]["startedAt"] = started_at
         return arn
 
     def _call(self, name: str, **kwargs):
@@ -203,30 +210,45 @@ class FakeEcs:
 
     def list_tasks(self, **kwargs):
         self._call("list_tasks", **kwargs)
-        for arn in list(self._pending):
-            self._pending[arn] -= 1
-            if self._pending[arn] <= 0:
-                del self._pending[arn]
-                # ECS's own clock: the start is recorded after the stop that caused it.
-                self.tasks[arn].update(lastStatus="RUNNING", startedAt=datetime.now(UTC) + timedelta(seconds=1))
-                self.order.append("started")
         wanted = kwargs["desiredStatus"]
+        if wanted == "RUNNING":
+            for arn in list(self._pending):
+                self._pending[arn] -= 1
+                if self._pending[arn] <= 0:
+                    del self._pending[arn]
+                    # ECS's own clock: the start is recorded after the stop that caused it.
+                    self.tasks[arn].update(lastStatus="RUNNING", startedAt=datetime.now(UTC) + timedelta(seconds=1))
+                    self.order.append("started")
         return {"taskArns": [arn for arn, task in self.tasks.items() if task["desiredStatus"] == wanted]}
 
     def describe_tasks(self, **kwargs):
         self._call("describe_tasks", **kwargs)
+        for arn in kwargs["tasks"]:
+            if arn in self._draining and not self.never_drain:
+                if self._draining[arn] <= 0:
+                    del self._draining[arn]
+                    self.tasks[arn]["lastStatus"] = "STOPPED"
+                else:
+                    self._draining[arn] -= 1
         return {"tasks": [dict(self.tasks[arn]) for arn in kwargs["tasks"] if arn in self.tasks]}
 
     def stop_task(self, **kwargs):
         self._call("stop_task", **kwargs)
         self.order.append("stop")
-        task = self.tasks[kwargs["task"]]
-        task["desiredStatus"] = "STOPPED"
-        if self.stop_sticks:
-            task["lastStatus"] = "STOPPED"
-        if self.replace:
+        arn = kwargs["task"]
+        task = self.tasks[arn]
+        if task["desiredStatus"] == "RUNNING" and self.replace:
             self._pending[self.start(None, last="PENDING")] = self.start_after_looks
+        task["desiredStatus"] = "STOPPED"
+        if self.drain_looks == 0 and not self.never_drain:
+            task["lastStatus"] = "STOPPED"
+        else:
+            self._draining[arn] = self.drain_looks
         return {"task": dict(task)}
+
+    def live(self) -> list[str]:
+        """The tasks whose containers still run."""
+        return [arn for arn, task in self.tasks.items() if task["lastStatus"] != "STOPPED"]
 
     def count(self, name: str) -> int:
         return sum(1 for call, _ in self.calls if call == name)

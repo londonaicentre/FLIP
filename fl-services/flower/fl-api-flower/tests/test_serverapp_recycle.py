@@ -71,26 +71,28 @@ def test_stop_stops_every_running_task_of_the_service(fake_ecs):
 
 
 def test_stop_and_wait_returns_once_the_stopped_tasks_containers_have_ended(fake_ecs, fake_clock):
-    fake_ecs.stop_sticks = False
-    stale = next(iter(fake_ecs.tasks))
-    looks = []
-
-    def _describe(**kwargs):
-        looks.append(kwargs["tasks"])
-        if len(looks) == 3:
-            fake_ecs.tasks[stale]["lastStatus"] = "DEPROVISIONING"
-        return {"tasks": [dict(fake_ecs.tasks[arn]) for arn in kwargs["tasks"]]}
-
-    fake_ecs.describe_tasks = _describe
+    fake_ecs.drain_looks = 2
 
     serverapp_recycle.stop_serverapp_tasks(wait=True)
 
-    assert looks == [[stale]] * 3
+    assert fake_ecs.live() == [arn for arn in fake_ecs.tasks if fake_ecs.tasks[arn]["desiredStatus"] == "RUNNING"]
     assert fake_clock.slept == [serverapp_recycle.POLL_SECONDS] * 2
 
 
+def test_stop_and_wait_also_waits_for_a_task_an_earlier_stop_left_draining(fake_ecs, fake_clock):
+    """The end of a run stops the task without waiting; the next upload waits for it before it writes."""
+    earlier = fake_ecs.start(datetime.now(UTC) - timedelta(minutes=10))
+    fake_ecs.tasks[earlier]["desiredStatus"] = "STOPPED"
+    fake_ecs._draining[earlier] = 3
+
+    serverapp_recycle.stop_serverapp_tasks(wait=True)
+
+    assert fake_ecs.tasks[earlier]["lastStatus"] == "STOPPED"
+    assert len(fake_clock.slept) == 3
+
+
 def test_stop_and_wait_is_503_when_a_stopped_task_keeps_running(fake_ecs, fake_clock):
-    fake_ecs.stop_sticks = False
+    fake_ecs.never_drain = True
 
     with pytest.raises(HTTPException) as exc:
         serverapp_recycle.stop_serverapp_tasks(wait=True)
@@ -100,7 +102,7 @@ def test_stop_and_wait_is_503_when_a_stopped_task_keeps_running(fake_ecs, fake_c
 
 
 def test_stop_and_wait_is_502_when_ecs_cannot_say_whether_the_task_stopped(fake_ecs):
-    fake_ecs.errors = [None, None, UNREACHABLE]  # the list and the stop answer, the look at the stopped task does not
+    fake_ecs.errors = [None, None, UNREACHABLE]  # the list and the stop answer, the look at what is stopping does not
 
     with pytest.raises(HTTPException) as exc:
         serverapp_recycle.stop_serverapp_tasks(wait=True)
@@ -128,27 +130,54 @@ def test_the_wait_returns_on_a_task_started_after_the_stop(fake_ecs, fake_clock)
     assert len(fake_clock.slept) == 2
 
 
-def test_a_task_started_before_the_stop_never_satisfies_the_wait(fake_ecs, fake_clock):
-    """Here the service's one task is still the one that ran before the stop: it is never taken for a fresh one."""
-    after = datetime.now(UTC)
+def test_a_task_started_before_the_stop_is_stopped_not_taken_for_a_fresh_one(fake_ecs, fake_clock):
+    """The service's one task predates ``after``: the wait stops it, and the run waits for its replacement."""
+    stale = next(iter(fake_ecs.tasks))
+
+    serverapp_recycle.wait_for_fresh_serverapp(datetime.now(UTC), 180)
+
+    assert fake_ecs.tasks[stale]["desiredStatus"] == "STOPPED"
+    assert fake_ecs.order == ["stop", "started"]
+
+
+def test_a_stale_task_beside_a_fresh_one_holds_the_run_until_its_containers_have_ended(fake_ecs, fake_clock):
+    after = serverapp_recycle.stop_serverapp_tasks()
+    fresh = fake_ecs.start(datetime.now(UTC) + timedelta(seconds=1))
+    stale = fake_ecs.start(after - timedelta(seconds=30))  # one ECS did not list at the stop
+    fake_ecs.replace = False
+    fake_ecs.drain_looks = 2
+
+    serverapp_recycle.wait_for_fresh_serverapp(after, 180)
+
+    assert fake_ecs.tasks[stale]["desiredStatus"] == "STOPPED"
+    assert fake_ecs.tasks[stale]["lastStatus"] == "STOPPED"
+    assert fake_ecs.tasks[fresh]["desiredStatus"] == "RUNNING"
+    assert len(fake_clock.slept) >= 3
+
+
+def test_a_task_fl_api_stopped_never_counts_as_fresh_whatever_its_clock_says(fake_ecs, fake_clock):
+    """ECS may still list a task it was asked to stop as running; fl-api does not trust a timestamp for it."""
+    stale = next(iter(fake_ecs.tasks))
+    after = serverapp_recycle.stop_serverapp_tasks()
+    fake_ecs.replace = False
+    fake_ecs.tasks[stale].update(desiredStatus="RUNNING", lastStatus="RUNNING", startedAt=after + timedelta(hours=1))
+    fake_ecs.never_drain = True
+
+    with pytest.raises(HTTPException) as exc:
+        serverapp_recycle.wait_for_fresh_serverapp(after, 30)
+
+    assert exc.value.status_code == 503
+
+
+def test_the_wait_is_503_when_no_fresh_task_starts(fake_ecs, fake_clock):
+    fake_ecs.replace = False
+    after = serverapp_recycle.stop_serverapp_tasks()
 
     with pytest.raises(HTTPException) as exc:
         serverapp_recycle.wait_for_fresh_serverapp(after, 180)
 
     assert exc.value.status_code == 503
     assert fake_clock.now == 180
-    assert "stop" not in fake_ecs.order
-
-
-def test_a_task_ecs_is_stopping_never_satisfies_the_wait(fake_ecs, fake_clock):
-    after = datetime.now(UTC) - timedelta(minutes=1)
-    for task in fake_ecs.tasks.values():
-        task.update(startedAt=datetime.now(UTC), desiredStatus="STOPPED")
-
-    with pytest.raises(HTTPException) as exc:
-        serverapp_recycle.wait_for_fresh_serverapp(after, 30)
-
-    assert exc.value.status_code == 503
 
 
 def test_the_wait_looks_again_after_an_ecs_error(fake_ecs, fake_clock):
@@ -198,28 +227,65 @@ def test_upload_stops_the_serverapp_before_writing_and_submit_waits_for_a_fresh_
     response = _upload_and_submit(supervised_client)
 
     assert response.status_code == 200
-    assert fake_flwr.order == ["stop", "write", "list", "reset", "started", "run"]
+    # The upload's `flwr list` (no run in progress), its stop, then the write; the submit's list, reset, wait, run.
+    assert fake_flwr.order == ["list", "stop", "write", "list", "reset", "started", "run"]
     assert fake_ecs.tasks[stale]["desiredStatus"] == "STOPPED"
     # The upload waited for the stopped task's containers to end before it wrote anything.
-    assert [name for name, _ in fake_ecs.calls[:3]] == ["list_tasks", "stop_task", "describe_tasks"]
-    assert app_module._serverapp_stopped_at == {}
+    assert [name for name, _ in fake_ecs.calls[:4]] == ["list_tasks", "stop_task", "list_tasks", "describe_tasks"]
+
+
+@pytest.mark.parametrize("status", ["running", "pending", "starting"])
+def test_an_upload_during_a_run_is_refused_and_stops_nothing(
+    supervised_client, recorded_upload, fake_ecs, fake_flwr, status
+):
+    """The upload would otherwise stop the running run's ServerApp; it asks the SuperLink, as a submit does."""
+    fake_flwr.runs = [{"run-id": "7", "status": status}]
+
+    response = supervised_client.post(f"/upload_app/{MODEL}", json=UPLOAD)
+
+    assert response.status_code == 409
+    assert fake_flwr.order == ["list"]
+    assert fake_ecs.calls == []
+
+
+def test_an_upload_after_the_run_ended_goes_ahead(supervised_client, recorded_upload, fake_ecs, fake_flwr):
+    fake_flwr.runs = [{"run-id": "7", "status": "finished:completed"}]
+
+    assert supervised_client.post(f"/upload_app/{MODEL}", json=UPLOAD).status_code == 200
+    assert fake_flwr.order == ["list", "stop", "write"]
 
 
 def test_a_task_started_before_the_upload_never_runs_the_run(
     supervised_client, recorded_upload, fake_ecs, fake_supervisor, fake_flwr, fake_clock
 ):
-    """A task that predates the upload's stop (here one ECS did not list) fails the submit; the net returns to idle."""
-    fake_ecs.replace = False
+    """A task older than the upload's stop (here one ECS did not list) is stopped before the run starts."""
     assert supervised_client.post(f"/upload_app/{MODEL}", json=UPLOAD).status_code == 200
-    fake_ecs.start(app_module._serverapp_stopped_at[MODEL] - timedelta(seconds=1))
+    unlisted = fake_ecs.start(app_module._serverapp_fresh_after - timedelta(seconds=1))
+    fake_ecs.drain_looks = 1
+    seen_at_run = []
+    fake_flwr.on_run = lambda _command: seen_at_run.append(fake_ecs.live())
 
     response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
 
+    assert response.status_code == 200
+    assert fake_ecs.tasks[unlisted]["lastStatus"] == "STOPPED"
+    assert len(seen_at_run[0]) >= 1
+    assert unlisted not in seen_at_run[0]
+    assert all(fake_ecs.tasks[arn]["startedAt"] > app_module._serverapp_fresh_after for arn in seen_at_run[0])
+
+
+def test_no_fresh_task_fails_the_submit_and_returns_the_net_to_idle(
+    supervised_client, recorded_upload, fake_ecs, fake_supervisor, fake_flwr, fake_clock
+):
+    fake_ecs.replace = False
+
+    response = _upload_and_submit(supervised_client)
+
     assert response.status_code == 503
-    assert "fresh ServerApp" in response.json()["detail"]
+    assert "fresh task" in response.json()["detail"]
     assert "run" not in fake_flwr.order
     assert fake_supervisor.resets == [["Trust_1"], None]
-    assert fake_flwr.order[-2:] == ["reset", "stop"]
+    assert fake_flwr.order[-1] == "reset"  # the stop after it finds no task to stop
     assert app_module._lifetime == "idle"
     assert fake_clock.now >= serverapp_recycle.FRESH_TIMEOUT_DEFAULT
 
@@ -234,7 +300,7 @@ def test_the_fresh_task_wait_is_configurable(
     assert fake_clock.now == 12
 
 
-def test_a_submit_with_no_upload_seen_stops_the_serverapp_first(
+def test_a_submit_with_no_stop_since_fl_api_started_stops_the_serverapp_first(
     supervised_client, src_root, fake_ecs, fake_supervisor, fake_flwr
 ):
     """fl-api restarted between the upload and the submit: the task running now may predate the upload."""
@@ -244,6 +310,40 @@ def test_a_submit_with_no_upload_seen_stops_the_serverapp_first(
 
     assert response.status_code == 200
     assert fake_flwr.order == ["list", "reset", "stop", "started", "run"]
+
+
+def test_a_failed_end_of_run_stop_makes_the_next_submit_stop_first(
+    supervised_client, recorded_upload, fake_ecs, fake_supervisor, fake_flwr, src_root
+):
+    """Run A's container, which an ECS error kept alive past A's end, never serves the next model's run."""
+    other = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    assert _upload_and_submit(supervised_client).status_code == 200
+    ran_a = [arn for arn in fake_ecs.live() if fake_ecs.tasks[arn]["desiredStatus"] == "RUNNING"]
+    fake_flwr.runs = [{"run-id": "42", "status": "finished:completed"}]
+    fake_ecs.errors = [UNREACHABLE]  # the end-of-run stop
+    assert supervised_client.get("/list_runs").status_code == 200
+    assert app_module._serverapp_fresh_after is None
+    (src_root / other / "app").mkdir(parents=True)
+    fake_flwr.run_id = "43"
+    seen_at_run = []
+    fake_flwr.on_run = lambda _command: seen_at_run.append(fake_ecs.live())
+
+    response = supervised_client.post(f"/submit_job/{other}", params={"trusts": ["Trust_2"]})
+
+    assert response.status_code == 200
+    assert fake_flwr.order[-4:] == ["reset", "stop", "started", "run"]
+    assert ran_a
+    assert not set(ran_a) & set(seen_at_run[-1])
+
+
+def test_each_stop_moves_the_fresh_task_bar(supervised_client, recorded_upload, fake_ecs, fake_supervisor, fake_flwr):
+    assert _upload_and_submit(supervised_client).status_code == 200
+    at_upload = app_module._serverapp_fresh_after
+    fake_flwr.runs = [{"run-id": "42", "status": "finished:completed"}]
+
+    assert supervised_client.get("/list_runs").status_code == 200
+
+    assert app_module._serverapp_fresh_after > at_upload
 
 
 def test_the_end_of_the_run_stops_the_serverapp_without_waiting(
@@ -300,18 +400,19 @@ def test_an_upload_ecs_cannot_stop_for_writes_nothing(supervised_client, recorde
 
     assert response.status_code == 502
     assert "write" not in fake_flwr.order
-    assert app_module._serverapp_stopped_at == {}
+    assert app_module._serverapp_fresh_after is None
 
 
 def test_an_upload_whose_stopped_task_keeps_running_writes_nothing(
     supervised_client, recorded_upload, fake_ecs, fake_flwr
 ):
-    fake_ecs.stop_sticks = False
+    fake_ecs.never_drain = True
 
     response = supervised_client.post(f"/upload_app/{MODEL}", json=UPLOAD)
 
     assert response.status_code == 503
     assert "write" not in fake_flwr.order
+    assert app_module._serverapp_fresh_after is None
 
 
 def test_without_ecs_settings_nothing_calls_ecs(supervised_client, recorded_upload, fake_supervisor, fake_flwr):
@@ -320,4 +421,4 @@ def test_without_ecs_settings_nothing_calls_ecs(supervised_client, recorded_uplo
     fake_flwr.runs = [{"run-id": "42", "status": "finished:completed"}]
     assert supervised_client.get("/list_runs").status_code == 200
 
-    assert fake_flwr.order == ["write", "list", "reset", "run", "list", "reset"]
+    assert fake_flwr.order == ["list", "write", "list", "reset", "run", "list", "reset"]

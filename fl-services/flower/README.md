@@ -213,10 +213,12 @@ keys, so a run reaches the SuperNodes of the trusts it was approved for and no o
   starts the run. fl-api never accepts a second run while one is active.
 - **ServerApp**: `flower-superexec` in its own container (`fl-serverapp-net-<N>`) under
   `serverapp_supervisor.py`, which ends the container once the run's ServerApp is gone, so a fresh one
-  (read-only root, `/tmp` tmpfs) serves the next run. On ECS fl-api does not rely on that: it stops the
-  `fl-serverapp-net-1` task before an upload writes the run's files, starts the run only once a task started
-  after that stop is running, and stops the task when the run ends. On the Compose hub (development only) the
-  supervisor, which shares the container with the run's code, is all that replaces it: best effort. It mounts the CA certificate alone and dials
+  (read-only root, `/tmp` tmpfs) serves the next run. On ECS fl-api does not rely on that. It stops the
+  `fl-serverapp-net-1` task, and waits for its containers to end, before an upload writes the run's files; an
+  upload during a run is refused (409). It stops the task again when the run ends. A submit starts the run only
+  once every task of the service started after the latest stop, any older one having been stopped and ended; if
+  a stop failed, the submit stops the tasks first. On the Compose hub (development only) the supervisor, which
+  shares the container with the run's code, is all that replaces it: best effort. It mounts the CA certificate alone and dials
   `fl-runtime-proxy-net-<N>:9091`, the fleet-proxy image with
   `FLEET_PROXY_ROUTES_MAP=/etc/nginx/runtime-routes.map`. The provisioned server certificate names that
   service, so a kit minted before #2162 must be re-provisioned (`make -C fl-services/flower provision`
@@ -236,10 +238,10 @@ The supervisors' environment:
 | `SUPERVISOR_PORT` | SuperLink | Supervisor listen port (default `8100`) |
 | `SUPERLINK_READY_TIMEOUT_SECONDS` | SuperLink | How long a reset waits for the SuperLink to answer (default `60`) |
 | `FLOWER_RUN_WATCH_SECONDS` | fl-api | How often fl-api looks whether the run has ended, to return the net to idle (default `15`) |
-| `FLOWER_CLI_TIMEOUT_SECONDS` | fl-api | The longest a `flwr` command fl-api runs may take (default `60`), but `flwr run` |
+| `FLOWER_CLI_TIMEOUT_SECONDS` | fl-api | The longest a `flwr` command fl-api runs, except `flwr run`, may take (default `60`) |
 | `FLOWER_RUN_TIMEOUT_SECONDS` | fl-api | The longest `flwr run`, which builds and uploads the app, may take (default `180`) |
 | `SERVERAPP_ECS_CLUSTER` / `SERVERAPP_ECS_SERVICE` | fl-api (ECS) | The ServerApp's ECS cluster and service; with both set fl-api replaces its task around each run (unset on Compose) |
-| `SERVERAPP_FRESH_TIMEOUT_SECONDS` | fl-api (ECS) | How long a submit waits for a ServerApp task started after the upload's stop (default `180`); then it fails with 503 |
+| `SERVERAPP_FRESH_TIMEOUT_SECONDS` | fl-api (ECS) | How long a submit waits until the service runs only tasks started after the latest stop (default `180`); then it fails with 503 |
 | `FLEET_PROXY_ROUTES_MAP` | proxies | Allowlist map: `fleet-routes.map` (trusts) or `runtime-routes.map` (ServerApp) |
 | `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
 | `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, connected or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |

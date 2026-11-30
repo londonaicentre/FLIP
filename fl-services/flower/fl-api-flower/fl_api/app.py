@@ -107,8 +107,10 @@ _current_run_id: str | None = None
 # The run → model mapping: the platform run of this lifetime and the model whose job folder it runs from. In memory
 # only; after a restart the next submit's cleanup removes what it named.
 _run_models: dict[str, str] = {}
-# On ECS, when each model's upload stopped the ServerApp task: its run starts only on a task started after that.
-_serverapp_stopped_at: dict[str, datetime] = {}
+# On ECS, when the latest stop of the ServerApp's tasks began (upload, end of run, failed submit): a run starts only
+# once the service runs tasks started after it alone. None when the last stop failed, or none since fl-api started:
+# the next submit then stops them first.
+_serverapp_fresh_after: datetime | None = None
 # Bumped by every lifetime change, so a `flwr list` taken before one is never read as describing what followed it.
 _lifetime_generation = 0
 # The generation whose return to idle is under way, so many looks at one ended run start one return, not one each.
@@ -446,32 +448,50 @@ def _remove_other_models_files(model_id: str) -> None:
         ) from err
 
 
+def _stop_serverapp(*, wait: bool) -> datetime:
+    """Stop the ServerApp's ECS tasks and record when, or record that the stop failed, so the next submit stops them.
+
+    Raises:
+        HTTPException: From ``stop_serverapp_tasks``.
+    """
+    global _serverapp_fresh_after
+    try:
+        before = stop_serverapp_tasks(wait=wait)
+    except HTTPException:
+        with _node_mapping_lock:
+            _serverapp_fresh_after = None
+        raise
+    with _node_mapping_lock:
+        _serverapp_fresh_after = before
+    return before
+
+
 def _stop_serverapp_after_run() -> None:
     """On ECS, stop the ServerApp task once its run lifetime is over, so it does not sit through idle; no wait."""
     if not recycle_enabled():
         return
     try:
-        stop_serverapp_tasks()
-    except HTTPException as err:  # the next upload stops it before it writes anything
+        _stop_serverapp(wait=False)
+    except HTTPException as err:  # the next upload and the next submit stop it again
         logger.error("Could not stop the ServerApp task after its run: %s", err.detail)
 
 
-def _await_fresh_serverapp(model_id: str | None) -> None:
-    """On ECS, wait for a ServerApp task started after the model's upload stopped the last one.
+def _await_fresh_serverapp() -> None:
+    """On ECS, wait until the ServerApp service runs only tasks started after the latest stop, one of them running.
 
-    With no stop recorded for the model (fl-api restarted after its upload), the task running now may be older than
-    the upload, so it is stopped first.
+    With no successful stop recorded (fl-api restarted, or the last stop failed), the tasks running now are stopped
+    first. The wait itself stops any older task it finds and waits for its containers to end.
 
     Raises:
-        HTTPException: From ``stop_serverapp_tasks`` or ``wait_for_fresh_serverapp`` (503 when none starts in time).
+        HTTPException: From ``stop_serverapp_tasks`` or ``wait_for_fresh_serverapp`` (503 when not so in time).
     """
     if not recycle_enabled():
         return
     with _node_mapping_lock:
-        stopped_at = _serverapp_stopped_at.pop(model_id, None) if model_id is not None else None
-    if stopped_at is None:
-        stopped_at = stop_serverapp_tasks()
-    wait_for_fresh_serverapp(stopped_at, _get_seconds(FRESH_TIMEOUT_ENV, FRESH_TIMEOUT_DEFAULT))
+        after = _serverapp_fresh_after
+    if after is None:
+        after = _stop_serverapp(wait=False)
+    wait_for_fresh_serverapp(after, _get_seconds(FRESH_TIMEOUT_ENV, FRESH_TIMEOUT_DEFAULT))
 
 
 def _return_to_idle(generation: int) -> None:
@@ -796,8 +816,8 @@ def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: 
     """Start the run on a SuperLink reset to its trusts' keys alone, under ``_lifetime_lock``.
 
     Flower's strategy waits for its minimum number of SuperNodes itself, so nothing here waits for them. On ECS the
-    run starts only on a ServerApp task started after the model's upload stopped the previous one. Any failure after
-    the reset was asked for returns the net to idle, and stops the ServerApp task, before it is raised.
+    run starts only once the ServerApp service runs tasks started after the latest stop alone. Any failure after the
+    reset was asked for returns the net to idle, and stops the ServerApp task, before it is raised.
 
     The wait for that task holds the lock, which costs nothing: a status route never takes it, and a return to idle
     that a look at the runs starts meanwhile finds a newer lifetime once the lock is free and does nothing.
@@ -812,7 +832,7 @@ def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: 
         _reset(trusts)
         if model_id is not None:
             _remove_other_models_files(model_id)
-        _await_fresh_serverapp(model_id)
+        _await_fresh_serverapp()
         run_id = _flwr_run(command, job_dir, label)
     except Exception:
         try:
@@ -941,11 +961,15 @@ def upload_app(model_id: UUID, body: UploadAppRequest) -> dict[str, Any]:
     """
     upload_dir = _get_src_root()
     with _lifetime_lock:
+        # The same check a submit makes: the SuperLink's own runs, not fl-api's lifetime, which ends only after.
+        if supervisor_enabled() and any(job.status in _ACTIVE_STATUSES for job in _list_jobs()):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A Flower run is in progress on this net; the next app is uploaded once it has ended.",
+            )
         if recycle_enabled():
             # On ECS, before any file of the bundle is written: no ServerApp task that existed until now sees it.
-            stopped_at = stop_serverapp_tasks(wait=True)
-            with _node_mapping_lock:
-                _serverapp_stopped_at[str(model_id)] = stopped_at
+            _stop_serverapp(wait=True)
         reply = upload_application(str(model_id), body, upload_dir=upload_dir)
         # The folder now belongs to the model's next run: the end of an earlier lifetime that ran it keeps it.
         with _node_mapping_lock:

@@ -133,8 +133,9 @@ model is left as it is, and the next tick tries again.
   A SuperNode the SuperLink does not admit retries every couple of seconds instead of exiting, so a Trust joins
   the next lifetime that includes it without being restarted. The net's *Connection* card shows a Trust that is
   outside the current run as **Not in this run**. Each run's ServerApp runs in a container of its own. On the
-  AWS hub the FL API stops that container before each run, starts the run only in a fresh one, and stops it
-  again when the run ends, so no ServerApp container serves two runs. On the Compose hub, which is for
+  AWS hub the FL API stops that container before each run's files are written and again when the run ends,
+  and starts a run only once every ServerApp container was started after the latest stop and any older one has
+  ended, so no ServerApp container serves two runs. On the Compose hub, which is for
   development only, the container ends itself after its run, best effort.
 
 On both backends a selected Trust that is not connected when the job is submitted does not stop it: the model's

@@ -14,8 +14,9 @@
 
 The ServerApp container's own supervisor ends it once the run's ServerApp process has gone, but that process runs
 the run's code, which shares the container. So on ECS fl-api makes sure from outside: it stops the ServerApp
-service's tasks before an upload writes any file of the next bundle, starts a run only on a task that started
-after that stop, and stops the task again when the run ends. The ECS service starts each replacement.
+service's tasks before an upload writes any file of the next bundle, starts a run only once every task of the
+service started after the latest stop (an older one is stopped and waited out), and stops the task again when the
+run ends. The ECS service starts each replacement.
 
 Enabled when ``SERVERAPP_ECS_CLUSTER`` and ``SERVERAPP_ECS_SERVICE`` are both set (the ECS fl-api task). The Compose
 hub sets neither, so there the container's own supervisor is the only thing that replaces it.
@@ -24,8 +25,9 @@ hub sets neither, so there the container's own supervisor is the only thing that
 import functools
 import os
 import time
+from collections import deque
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import boto3
 from botocore.config import Config
@@ -50,6 +52,10 @@ _ATTEMPTS = 2
 # The longest one ECS call can take: two attempts of connect + read, and the backoff before the second (under 2 s).
 ECS_CALL_MAX_SECONDS = 30.0
 _STOPPED_STATUSES = ("DEPROVISIONING", "STOPPED")
+
+# The tasks this process has stopped, so that one ECS still lists as running is never taken for a fresh one,
+# whatever its clock says. Bounded: a run stops one or two.
+_stopped_arns: deque[str] = deque(maxlen=64)
 
 # Seams for the tests.
 _monotonic = time.monotonic
@@ -77,22 +83,46 @@ def _cluster() -> str:
     return os.environ[CLUSTER_ENV].strip()
 
 
-def _service_tasks(client: "ECSClient") -> list[str]:
-    """The ARNs of the service's tasks that ECS has not been asked to stop, starting ones included."""
-    reply = client.list_tasks(cluster=_cluster(), serviceName=os.environ[SERVICE_ENV].strip(), desiredStatus="RUNNING")
+def _service_tasks(client: "ECSClient", desired: Literal["RUNNING", "STOPPED"]) -> list[str]:
+    """The ARNs of the service's tasks whose desired status is ``desired`` (RUNNING includes starting ones)."""
+    reply = client.list_tasks(cluster=_cluster(), serviceName=os.environ[SERVICE_ENV].strip(), desiredStatus=desired)
     return list(reply["taskArns"])
 
 
 def _describe(client: "ECSClient", arns: list[str]) -> list[Any]:
+    arns = list(dict.fromkeys(arns))[:100]  # DescribeTasks takes at most 100
     return list(client.describe_tasks(cluster=_cluster(), tasks=arns)["tasks"]) if arns else []
+
+
+def _stop(client: "ECSClient", arns: list[str]) -> None:
+    for arn in arns:
+        client.stop_task(cluster=_cluster(), task=arn, reason="FLIP: new run")
+        _stopped_arns.append(arn)
+
+
+def _draining(tasks: list[Any]) -> list[str]:
+    """The tasks ECS is stopping whose containers may still run."""
+    return [
+        t["taskArn"]
+        for t in tasks
+        if t.get("desiredStatus") != "RUNNING" and t.get("lastStatus") not in _STOPPED_STATUSES
+    ]
+
+
+def _is_fresh(task: Any, after: datetime) -> bool:
+    """Whether a task started (or, still starting, was created) after ``after`` and was never stopped by fl-api."""
+    if task["taskArn"] in _stopped_arns:
+        return False
+    when = task.get("startedAt") or task.get("createdAt")
+    return when is not None and when > after
 
 
 def stop_serverapp_tasks(*, wait: bool = False) -> datetime:
     """Stop every task of the ServerApp service; the service then starts a fresh one.
 
     Args:
-        wait: Return only once the stopped tasks' containers have ended (at most ``STOPPED_TIMEOUT_SECONDS``), so
-            that nothing written afterwards is seen by them.
+        wait: Return only once no stopped task of the service has containers left running (at most
+            ``STOPPED_TIMEOUT_SECONDS``), so that nothing written afterwards is seen by them.
 
     Returns:
         The UTC time just before the tasks were listed: a task started after it never ran beside an earlier run.
@@ -103,26 +133,26 @@ def stop_serverapp_tasks(*, wait: bool = False) -> datetime:
     before = datetime.now(UTC)
     client = _ecs_client()
     try:
-        arns = _service_tasks(client)
-        for arn in arns:
-            client.stop_task(cluster=_cluster(), task=arn, reason="FLIP: new run")
+        arns = _service_tasks(client, "RUNNING")
+        _stop(client, arns)
     except (BotoCoreError, ClientError) as err:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Could not stop the ServerApp's ECS task: {err}",
         ) from err
     logger.info("Stopped the ServerApp's ECS task(s): %s", ", ".join(arns) or "none was running")
-    if wait and arns:
-        _wait_until_stopped(client, arns)
+    if wait:
+        _wait_until_drained(client, arns)
     return before
 
 
-def _wait_until_stopped(client: "ECSClient", arns: list[str]) -> None:
+def _wait_until_drained(client: "ECSClient", arns: list[str]) -> None:
+    """Wait until no task of the service that ECS is stopping, these ``arns`` or an earlier stop's, still runs."""
     deadline = _monotonic() + STOPPED_TIMEOUT_SECONDS
     while True:
         try:
             # A task ECS no longer describes has long stopped.
-            running = [t["taskArn"] for t in _describe(client, arns) if t.get("lastStatus") not in _STOPPED_STATUSES]
+            running = _draining(_describe(client, [*arns, *_service_tasks(client, "STOPPED")]))
         except (BotoCoreError, ClientError) as err:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -140,33 +170,33 @@ def _wait_until_stopped(client: "ECSClient", arns: list[str]) -> None:
 
 
 def wait_for_fresh_serverapp(after: datetime, timeout_s: float) -> None:
-    """Wait until a task of the ServerApp service started after ``after`` is running.
+    """Wait until the ServerApp service runs only tasks started after ``after``, one of them running.
 
-    A task that started earlier never counts, nor does one ECS has been asked to stop. ECS errors are retried until
-    the deadline.
+    A task of the service that is not fresh (started at or before ``after``, or stopped by fl-api) is stopped, not
+    ignored, and the wait goes on until its containers have ended too, so the run can reach no other task. ECS errors
+    are retried until the deadline.
 
     Args:
-        after: The time ``stop_serverapp_tasks`` returned.
+        after: The time the latest ``stop_serverapp_tasks`` returned.
         timeout_s: How long to wait (``SERVERAPP_FRESH_TIMEOUT_SECONDS``).
 
     Raises:
-        HTTPException: 503 when no such task is running within ``timeout_s``.
+        HTTPException: 503 when that is not so within ``timeout_s``.
     """
     client = _ecs_client()
     deadline = _monotonic() + timeout_s
     last_error = ""
     while True:
         try:
-            for task in _describe(client, _service_tasks(client)):
-                started = task.get("startedAt")
-                if (
-                    task.get("lastStatus") == "RUNNING"
-                    and task.get("desiredStatus") == "RUNNING"
-                    and started is not None
-                    and started > after
-                ):
-                    logger.info("ServerApp task %s started at %s; the run starts on it.", task["taskArn"], started)
-                    return
+            tasks = _describe(client, [*_service_tasks(client, "RUNNING"), *_service_tasks(client, "STOPPED")])
+            live = [t for t in tasks if t.get("desiredStatus") == "RUNNING"]
+            stale = [t["taskArn"] for t in live if not _is_fresh(t, after)]
+            if stale:
+                logger.info("Stopping ServerApp task(s) older than the last stop: %s", ", ".join(stale))
+                _stop(client, stale)
+            elif not _draining(tasks) and (running := [t for t in live if t.get("lastStatus") == "RUNNING"]):
+                logger.info("ServerApp task %s is fresh; the run starts on it.", running[0]["taskArn"])
+                return
         except (BotoCoreError, ClientError) as err:
             last_error = f" (last ECS error: {err})"
             logger.warning("Could not look at the ServerApp's ECS tasks: %s", err)
@@ -174,7 +204,7 @@ def wait_for_fresh_serverapp(after: datetime, timeout_s: float) -> None:
         if remaining <= 0:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"No fresh ServerApp task was running after {timeout_s:g} s, so the run was not started"
-                f"{last_error}.",
+                detail=f"The ServerApp service was not running a fresh task alone after {timeout_s:g} s, so the run "
+                f"was not started{last_error}.",
             )
         _sleep(min(POLL_SECONDS, remaining))

@@ -236,8 +236,8 @@ resource "aws_ecs_service" "fl_server_net_1" {
 
 # Each task serves one Flower run and exits (ecs_tasks.tf); the service then starts a
 # fresh one, about a minute on Fargate. fl-api does not rely on the exit: it stops the
-# task before each run's upload, starts the run only on a task started after that, and
-# stops it when the run ends (locals.tf SERVERAPP_ECS_*, iam_ecs.tf). No Cloud Map entry
+# task before each run's upload, starts a run only once every task started after the
+# latest stop, and stops it when the run ends (locals.tf SERVERAPP_ECS_*, iam_ecs.tf). No Cloud Map entry
 # and no load balancer: nothing dials the ServerApp, which dials the SuperLink task's
 # runtime proxy.
 locals {

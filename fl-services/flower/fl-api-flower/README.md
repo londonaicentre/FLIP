@@ -127,10 +127,11 @@ If `targets` are omitted, all registered trust names are returned.
 - `FLOWER_RUN_WATCH_SECONDS` (default `15`) — on a supervised net, how often fl-api looks whether the run has ended,
   so the net returns to idle within that time of the run's end rather than at the next request
 - `SERVERAPP_ECS_CLUSTER`, `SERVERAPP_ECS_SERVICE` — set on ECS only: fl-api then replaces the ServerApp's ECS task
-  around each run (`fl_api/utils/serverapp_recycle.py`). `/upload_app` stops the service's tasks and waits for them
-  to end before it writes a file; `/submit_job` starts the run only once a task started after that stop is running,
-  and fails with 503 after `SERVERAPP_FRESH_TIMEOUT_SECONDS` (default `180`); the end of a run stops the task again.
-  The region is the task's own (`AWS_REGION`)
+  around each run (`fl_api/utils/serverapp_recycle.py`). `/upload_app` refuses (409) while a run is in progress, and
+  otherwise stops the service's tasks and waits for them to end before it writes a file. `/submit_job` starts the
+  run only once every task of the service started after the latest stop (stopping any older one and waiting for it
+  to end), and fails with 503 after `SERVERAPP_FRESH_TIMEOUT_SECONDS` (default `180`). The end of a run stops the
+  task again. The region is the task's own (`AWS_REGION`)
 - `FLOWER_SUPERVISOR_DISABLED=1` — for the standalone `fl-services/flower` composes only (a hub never sets it): the
   only way to run without `SUPERVISOR_URL`, and every run is then unscoped. With
   neither set, `/submit_job` and `/submit_tutorial` answer 503
