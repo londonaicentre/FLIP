@@ -661,7 +661,7 @@ GOVERNANCE_INIT = $(if $(filter nvflare,$(FL_BACKEND)),fl-governance-init)
 # Then fl-client-init does every write into their kits, which they mount read-only (FLIP#1570).
 FL_CLIENT_INIT = $(if $(filter nvflare,$(FL_BACKEND)),fl-client-init)
 # What an fl-client image needs for that: the init script and the client's write-free check.
-FL_CLIENT_INIT_PROBE = $(if $(FL_CLIENT_INIT),test -x /app/fl-client-init.sh && python -m flip.nvflare.site_policy --help)
+FL_CLIENT_INIT_PROBE = $(if $(FL_CLIENT_INIT),test -x /opt/flip/fl-client-init.sh && python -m flip.nvflare.site_policy --help)
 
 # Hubless self-test of this host's trust stack (FLIP#1390): a kit that needs no hub, the
 # production stack as slot 1, health/seed/auth/C-STORE/FL-client checks, a report under
