@@ -102,13 +102,14 @@ module "fl_internal_nlb_security_group" {
   name        = "flip-fl-internal-nlb-sg"
   vpc_id      = local.vpc_id
   description = "Internal FL NLB - FL TCP from the networking-account edge path and in-VPC callers"
-  # Only the networking account's edge path, no VPC-wide range (FLIP#2168): a caller inside
-  # the VPC would otherwise reach flip-api past the edge's WAF and logs. The one in-VPC
-  # caller, fl-api, is admitted by its security group below. No CIDRs (a standalone apply)
-  # means no rules, since the module refuses a rule without a source.
+  # Only the networking account's edge path, no VPC-wide range (FLIP#2168): an in-VPC caller
+  # would otherwise skip the edge (CloudFront's WAF and logs for web, the central firewall for
+  # FL). fl-api, the one in-VPC caller, gets a rule naming its security group below. No CIDRs
+  # (a standalone apply) means no rules, since the module refuses a rule without a source.
   ingress_rules = length(var.networking_ingress_cidrs) == 0 ? [] : [
     {
-      # The edge-NLB → firewall → TGW path. Trust VPN CIDRs join this list when the VPN lands.
+      # The edge-NLB → firewall → TGW path. Trust VPN CIDRs, when the VPN lands, go on this
+      # rule alone (concat here), never into networking_ingress_cidrs, which the web rule shares.
       port        = var.FL_SERVER_PORT
       description = "FL TCP from the networking-account edge NLB path"
       cidr_blocks = var.networking_ingress_cidrs
@@ -125,8 +126,10 @@ module "fl_internal_nlb_security_group" {
 }
 
 # fl-api's FLARE admin kit dials the bare `fl-server-net-1` name, which resolves to this NLB
-# (fl_server_bare_name below), so fl-api is the one in-VPC caller of the FL listener.
+# (fl_server_bare_name below), so fl-api is the one in-VPC caller of the FL listener. NVFLARE
+# only: Flower's fl-api reaches the SuperLink over Cloud Map.
 resource "aws_security_group_rule" "fl_internal_nlb_ingress_fl_api" {
+  count                    = var.fl_backend == "nvflare" ? 1 : 0
   type                     = "ingress"
   description              = "FLARE admin from fl-api task (bare fl-server-net-1 name)"
   from_port                = var.FL_SERVER_PORT
@@ -175,7 +178,7 @@ module "fl_server_internal_nlb" {
     # VPC origin, which must be https-only (aicentre-lza-iac ingress_web.tf,
     # origin_tls). The policy keeps TLS 1.2, which is what that origin is
     # configured to offer. TLS ends here: the hop to the task stays HTTP, like
-    # the in-VPC callers on the same port.
+    # fl-server's job callbacks on the same port.
     "web-listener" = {
       port            = var.ALB_HTTPS_PORT
       protocol        = "TLS"

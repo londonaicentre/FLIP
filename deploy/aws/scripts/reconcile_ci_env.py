@@ -167,8 +167,9 @@ def networking_ingress_cidrs(st: State) -> str:
     """The networking account's ingress CIDRs, as the HCL list the env file carries.
 
     They are the internal NLB's rule sources (fl_ingress_lza.tf). State applied before
-    FLIP#2168 also lists the VPC's own CIDR there, so that one is dropped; '' when state has
-    either side missing.
+    FLIP#2168 also lists the VPC's own CIDR there, so that one is dropped (drop the filter once
+    both LZA states have applied it). '' when state lacks the VPC data source or the module's
+    ingress rule, which does not exist while networking_ingress_cidrs is empty.
     """
     vpc_cidr = st.attrs("aws_vpc", "lza", mode="data").get("cidr_block")
     rule = st.module_attrs("module.fl_internal_nlb_security_group", "aws_security_group_rule", "ingress")

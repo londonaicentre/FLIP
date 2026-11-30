@@ -11,34 +11,78 @@
 #
 """Static guards on who inside the hub VPC reaches flip-api and the internal NLB (FLIP#2168).
 
-Requests to flip-api pass the edge (CloudFront, its WAF and its logs) on their way to the internal NLB's
-web listener. A VPC-wide rule on either hop let anything in the VPC skip that edge, so each rule names the
-security group of its one in-VPC caller: fl-server for flip-api's job callbacks, fl-api for the NLB's FL
-listener (its FLARE admin kit dials the bare ``fl-server-net-1`` name, which resolves to the NLB).
+Requests to flip-api should pass the edge (CloudFront, its WAF and its logs). VPC-wide rules on flip-api's
+task port and on the internal NLB let anything in the VPC skip it, so in-VPC callers are named by security
+group instead: fl-server on flip-api (job callbacks), and fl-api on the NLB's FL listener (its FLARE admin
+kit dials the bare ``fl-server-net-1`` name, which resolves to the NLB).
+
+The checks work on the whole root, so a rule added in another file, or written another way, still fails.
 """
 
 import re
 from pathlib import Path
 
+import pytest
 from tf_source import hcl_block, strip_comments
 
 AWS_PROVIDER_DIR = Path(__file__).resolve().parent.parent
-RULE = re.compile(r'resource "aws_security_group_rule" "(\w+)" \{(.*?)\n\}', re.DOTALL)
+FLIP_API_SG = "aws_security_group.ecs_flip_api.id"
+NLB_SG = "module.fl_internal_nlb_security_group.security_group.id"
+RULE_HEADER = re.compile(r'resource "aws_security_group_rule" "([\w-]+)"')
+
+
+def _sources() -> dict[str, str]:
+    return {path.name: strip_comments(path.read_text()) for path in sorted(AWS_PROVIDER_DIR.glob("*.tf"))}
 
 
 def _ingress_rules_on(security_group: str) -> dict[str, str]:
     """Every standalone ingress rule in the root that attaches to ``security_group``."""
     rules = {}
-    for path in sorted(AWS_PROVIDER_DIR.glob("*.tf")):
-        for name, body in RULE.findall(strip_comments(path.read_text())):
+    for source in _sources().values():
+        for name in RULE_HEADER.findall(source):
+            body = hcl_block(source, f'resource "aws_security_group_rule" "{name}"')
             target = re.search(r"(?<!source_)security_group_id\s*=\s*(\S+)", body)
             if target and target.group(1) == security_group and re.search(r'type\s*=\s*"ingress"', body):
                 rules[name] = body
     return rules
 
 
+def test_every_reference_to_the_two_groups_is_accounted_for() -> None:
+    """A rule the discovery above cannot see (another resource type, a local, inline) still fails here."""
+    allowed = {
+        # flip-api SG: three ingress rules, one egress rule, a source for RDS Proxy and fl-api, one attachment.
+        FLIP_API_SG: 3 + 1 + 2 + 1,
+        # NLB SG: the fl-api rule, the two targets that admit it, its one attachment.
+        NLB_SG: 1 + 2 + 1,
+    }
+    for group, expected in allowed.items():
+        found = sum(source.count(group) for source in _sources().values())
+        assert found == expected, f"{group}: {found} references, expected {expected}; account for the new one"
+
+
+def test_no_ingress_written_outside_aws_security_group_rule() -> None:
+    for name, source in _sources().items():
+        assert "aws_vpc_security_group_ingress_rule" not in source, name
+    flip_api_sg = hcl_block(_sources()["ecs_sg.tf"], 'resource "aws_security_group" "ecs_flip_api"')
+    assert not re.search(r"^\s*ingress\b", flip_api_sg, re.MULTILINE), flip_api_sg
+
+
+@pytest.mark.parametrize(
+    ("file", "header", "attachment"),
+    [
+        ("ecs_services.tf", 'resource "aws_ecs_service" "flip_api"', FLIP_API_SG),
+        ("fl_ingress_lza.tf", 'module "fl_server_internal_nlb"', NLB_SG),
+    ],
+)
+def test_each_group_is_the_only_one_attached(file: str, header: str, attachment: str) -> None:
+    """A second group on the task or the NLB would carry rules these checks never look at."""
+    block = hcl_block(_sources()[file], header)
+    assert re.search(rf"security_groups\s*=\s*\[{re.escape(attachment)}\]", block), block
+
+
 def test_flip_api_admits_its_load_balancers_and_fl_server_never_a_cidr() -> None:
-    rules = _ingress_rules_on("aws_security_group.ecs_flip_api.id")
+    rules = _ingress_rules_on(FLIP_API_SG)
+    # alb_http: a leftover with no ALB behind it (main.tf); drop it here when the rule goes.
     assert set(rules) == {
         "ecs_flip_api_ingress_alb_http",
         "ecs_flip_api_ingress_fl_server_http",
@@ -46,33 +90,44 @@ def test_flip_api_admits_its_load_balancers_and_fl_server_never_a_cidr() -> None
     }, sorted(rules)
     for name, body in rules.items():
         assert "cidr_blocks" not in body, name
+        assert "prefix_list_ids" not in body, name
     callbacks = rules["ecs_flip_api_ingress_fl_server_http"]
     assert re.search(r"source_security_group_id\s*=\s*aws_security_group\.ecs_fl_server\.id", callbacks)
+    assert re.search(r"from_port\s*=\s*local\.api_container_port", callbacks)
+    assert re.search(r"to_port\s*=\s*local\.api_container_port", callbacks)
 
 
 def test_the_callback_rule_is_replaced_without_a_gap() -> None:
-    """The rule moves from a CIDR to a source SG, which replaces it: the new one must exist first."""
-    source = strip_comments((AWS_PROVIDER_DIR / "ecs_sg.tf").read_text())
+    """A changed source replaces the rule: the new one must exist before the old one goes."""
+    source = _sources()["ecs_sg.tf"]
     rule = hcl_block(source, 'resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http"')
     assert re.search(r"create_before_destroy\s*=\s*true", rule), rule
+    # The FLIP#2168 rename; drop this assertion with the moved block.
     assert re.search(
-        r"moved \{\s*from = aws_security_group_rule\.ecs_flip_api_ingress_vpc_http\s*"
-        r"to   = aws_security_group_rule\.ecs_flip_api_ingress_fl_server_http\s*\}",
+        r"moved\s*\{\s*from\s*=\s*aws_security_group_rule\.ecs_flip_api_ingress_vpc_http\s*"
+        r"to\s*=\s*aws_security_group_rule\.ecs_flip_api_ingress_fl_server_http\s*\}",
         source,
     )
 
 
-def test_internal_nlb_admits_the_edge_path_and_fl_api_only() -> None:
-    source = strip_comments((AWS_PROVIDER_DIR / "fl_ingress_lza.tf").read_text())
-    module = hcl_block(source, 'module "fl_internal_nlb_security_group"')
-    assert "vpc_cidr_block" not in module, module
-    assert len(re.findall(r"cidr_blocks\s*=\s*var\.networking_ingress_cidrs\s*$", module, re.MULTILINE)) == 2
-    # No networking CIDRs (a standalone apply) means no CIDR rules, never an open or empty one.
-    assert "length(var.networking_ingress_cidrs) == 0 ? [] :" in module
+def test_internal_nlb_cidr_rules_are_the_edge_path_only() -> None:
+    module = hcl_block(_sources()["fl_ingress_lza.tf"], 'module "fl_internal_nlb_security_group"')
+    rules = module[module.index("ingress_rules =") :]
+    cidr_lines = re.findall(r"cidr_blocks\s*=\s*(.+)$", rules, re.MULTILINE)
+    assert cidr_lines == ["var.networking_ingress_cidrs"] * 2, cidr_lines
+    ports = re.findall(r"port\s*=\s*(\S+)", rules)
+    assert sorted(ports) == ["var.ALB_HTTPS_PORT", "var.FL_SERVER_PORT"], ports
+    assert "source_security_group_id" not in rules
+    assert "prefix_list_ids" not in rules
+    # No networking CIDRs (a standalone apply) means no rules, never an empty one the module refuses.
+    assert re.search(r"length\(var\.networking_ingress_cidrs\)\s*==\s*0\s*\?\s*\[\]", module), module
 
-    rules = _ingress_rules_on("module.fl_internal_nlb_security_group.security_group.id")
+
+def test_fl_api_reaches_the_nlb_fl_port_on_nvflare_only() -> None:
+    rules = _ingress_rules_on(NLB_SG)
     assert set(rules) == {"fl_internal_nlb_ingress_fl_api"}, sorted(rules)
     fl_api = rules["fl_internal_nlb_ingress_fl_api"]
+    assert re.search(r'count\s*=\s*var\.fl_backend\s*==\s*"nvflare"\s*\?\s*1\s*:\s*0', fl_api), fl_api
     assert re.search(r"source_security_group_id\s*=\s*aws_security_group\.ecs_fl_api\.id", fl_api)
     assert re.search(r"from_port\s*=\s*var\.FL_SERVER_PORT", fl_api)
     assert re.search(r"to_port\s*=\s*var\.FL_SERVER_PORT", fl_api)
