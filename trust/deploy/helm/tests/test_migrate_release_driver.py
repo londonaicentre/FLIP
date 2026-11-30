@@ -235,7 +235,10 @@ class TestCleaning(unittest.TestCase):
 
     def test_the_cleaning_drops_the_credentials_file_from_the_packaged_chart(self):
         record = _release(1)
-        record["chart"]["files"] = [_values_secrets_file({"aes-key": PASSWORD}), _file("config/validate.sh", "#!/bin/sh\n")]
+        record["chart"]["files"] = [
+            _values_secrets_file({"aes-key": PASSWORD}),
+            _file("config/validate.sh", "#!/bin/sh\n"),
+        ]
         cleaned = subject.clean_release(record, SECRET_NAME)
         assert [f["name"] for f in cleaned["chart"]["files"]] == ["config/validate.sh"]
         assert subject.leaks(cleaned, [PASSWORD]) == []

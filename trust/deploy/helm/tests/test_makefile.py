@@ -314,6 +314,7 @@ def test_a_first_deploy_mounts_the_kit_under_the_kits_data_root(tmp_path):
     assert "--set flClient.kitHostPath=/data/flip/ABC-stag/fl-kit" in install, install
     assert '--kit-path "/data/flip/ABC-stag/fl-kit"' in out, out
 
+
 # A kubectl that serves one Secret-driver release record from $RECORDS (or none) and logs every call.
 STUB_RELEASE_KUBECTL = """#!/usr/bin/env python3
 import json, os, sys
