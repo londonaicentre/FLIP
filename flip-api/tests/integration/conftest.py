@@ -159,8 +159,14 @@ def pg_container() -> Generator[PostgresContainer, None, None]:
     Pinned to a specific minor (``postgres:16-alpine``) so a base-image bump on
     Docker Hub can't make CI suddenly red. Match the major to whatever RDS
     runs in stag/prod when you upgrade.
+
+    Durable writes are off: the data is thrown away, and syncing every per-test
+    TRUNCATE to disk was half the suite's run time (#2133).
     """
-    with PostgresContainer("postgres:16-alpine", driver="psycopg2") as container:
+    postgres = PostgresContainer("postgres:16-alpine", driver="psycopg2").with_command(
+        "postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+    )
+    with postgres as container:
         yield container
 
 
