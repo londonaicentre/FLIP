@@ -137,6 +137,11 @@ resource "aws_security_group_rule" "fl_internal_nlb_ingress_fl_api" {
   protocol                 = "tcp"
   security_group_id        = module.fl_internal_nlb_security_group.security_group.id
   source_security_group_id = aws_security_group.ecs_fl_api.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 module "fl_server_internal_nlb" {
@@ -241,6 +246,11 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_internal_nlb" {
   protocol                 = "tcp"
   source_security_group_id = module.fl_internal_nlb_security_group.security_group.id
   security_group_id        = aws_security_group.ecs_fl_server.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Same admission for flip-api: the internal NLB's web listener (relayed
@@ -255,6 +265,11 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_internal_nlb" {
   protocol                 = "tcp"
   source_security_group_id = module.fl_internal_nlb_security_group.security_group.id
   security_group_id        = aws_security_group.ecs_flip_api.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # The FLARE admin kit (provisioned from net-1_project_prod.yml) targets the

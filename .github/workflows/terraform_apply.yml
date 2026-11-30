@@ -530,6 +530,16 @@ jobs:
           set -euo pipefail
           echo "::warning title=FL gate skipped::${ACTOR} dispatched this apply with fl_quiesced=true, so the FL gate did not hold this apply (scripts/check-fl-plan-impact.sh ran advisory-only). An in-flight training run is killed if that attestation is wrong."
 
+      # FLIP#2093. A security group replaced delete-first, or under a fixed name, cannot
+      # be replaced while anything is attached to it, and the delete-first order removes
+      # its rules before failing. That is a broken plan, not an FL question, so neither
+      # fl_quiesced nor a stopped estate releases it.
+      - name: Check the plan for security group replacements that would fail
+        working-directory: deploy/aws
+        run: |
+          terraform show -json tfplan > tfplan.json
+          scripts/check-sg-replacement.sh tfplan.json
+
       # tf-via-pr moves `plan-file` onto its own working path, so hand it a copy
       # rather than the file it is about to overwrite.
       - name: Stage the reviewed plan
