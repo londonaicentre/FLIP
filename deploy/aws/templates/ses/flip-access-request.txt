@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FLIP - Federated Learning & Interoperability Platform
+FLIP - Federated Learning Interoperability Platform
 
 Hello,
 
@@ -25,4 +25,4 @@ FLIP sends this summary at most once a day, and only on days with new
 requests. Names and reasons are shown in FLIP, not in this email.
 
 The FLIP Team
-Federated Learning and Interoperability Platform
+Federated Learning Interoperability Platform
