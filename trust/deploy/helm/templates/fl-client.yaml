@@ -406,9 +406,9 @@ spec:
             - "--auth-supernode-private-key"
             - "/keys/supernode_credentials_{{ .Values.trustNumber }}"
             # flwr>=1.36 replaced --clientappio-api-address with --host/--port.
-            # --host is rendered explicitly (not left at flower-supernode's own
-            # 127.0.0.1 default) because the probes below are dialled by kubelet
-            # against the pod IP — see the values.yaml comment and FLIP#1017.
+            # Loopback by default: the API is unauthenticated and its ClientApps run
+            # in this container, so the probes below exec a connect from inside it
+            # rather than dial the pod IP (see the values.yaml comment, FLIP#1017).
             - "--host"
             - {{ .Values.flClient.flower.supernodeClientAppIoHost | quote }}
             - "--port"
@@ -561,8 +561,15 @@ spec:
                 - -c
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
 {{- else }}
-            tcpSocket:
-              port: {{ .Values.flClient.probes.liveness.port }}
+            # The ClientAppIo API listens on loopback (flClient.flower.supernodeClientAppIoHost), which
+            # a tcpSocket probe, dialled against the pod IP, cannot reach: connect from inside instead.
+            exec:
+              command:
+                - python
+                - -I
+                - -S
+                - -c
+                - "import socket; socket.create_connection(('127.0.0.1', {{ .Values.flClient.probes.liveness.port | int }}), 1).close()"
 {{- end }}
             initialDelaySeconds: {{ .Values.flClient.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.flClient.probes.liveness.periodSeconds }}
@@ -581,8 +588,15 @@ spec:
                 - -c
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
 {{- else }}
-            tcpSocket:
-              port: {{ .Values.flClient.probes.readiness.port }}
+            # The ClientAppIo API listens on loopback (flClient.flower.supernodeClientAppIoHost), which
+            # a tcpSocket probe, dialled against the pod IP, cannot reach: connect from inside instead.
+            exec:
+              command:
+                - python
+                - -I
+                - -S
+                - -c
+                - "import socket; socket.create_connection(('127.0.0.1', {{ .Values.flClient.probes.readiness.port | int }}), 1).close()"
 {{- end }}
             initialDelaySeconds: {{ .Values.flClient.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ .Values.flClient.probes.readiness.periodSeconds }}
