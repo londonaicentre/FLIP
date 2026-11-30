@@ -161,7 +161,8 @@ def test_published_ports_are_flat_references():
     """
     for compose in (COMPOSE, REAL_PACS_OVERLAY):
         for line in compose.read_text().splitlines():
-            if re.match(r"\s*(-\s+)?(target|published):", line) or line in published_ports(compose):
+            entry = line.strip().lstrip("- ").strip()
+            if re.match(r"(target|published):", entry) or entry in published_ports(compose):
                 assert not re.search(r"\$\{[^}]*\$\{", line), f"nested substitution in {compose.name}: {line}"
 
 
@@ -420,6 +421,60 @@ def test_refuses_to_publish_both_services_on_one_port(tmp_path):
     result = run_xnat_reset(tmp_path, XNAT_PORT="8104", XNAT_WEB_PORT="8104")
     assert result.returncode != 0, "the collision was accepted"
     assert "must differ" in result.stdout + result.stderr
+
+
+def run_check_ports(tmp_path, kit: str, *, held: str = "", ours: str = "") -> subprocess.CompletedProcess:
+    """Runs xnat-check-ports against a kit, with ``ss`` answering ``held`` and this stack publishing ``ours``."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ss").write_text(f"#!/bin/sh\nprintf '%s' '{held}'\n")
+    (bin_dir / "docker").write_text(
+        "#!/bin/sh\n"
+        'case "$1 $2" in\n'
+        f"  'service inspect') echo ' {ours}';;\n"
+        "  'context show') echo default;;\n"
+        "  'context inspect') echo unix:///var/run/docker.sock;;\n"
+        "esac\n"
+    )
+    for tool in ("ss", "docker"):
+        (bin_dir / tool).chmod(0o755)
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"XNAT_PORT=8104\nXNAT_WEB_PORT=8105\n{kit}")
+    return subprocess.run(
+        ["make", "xnat-check-ports", "KIT=GSTT", f"KIT_FILE={kit_file}"],
+        cwd=XNAT_DIR,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+HELD = "LISTEN 0 4096 0.0.0.0:8104 0.0.0.0:*"
+
+
+def test_a_real_pacs_deploy_refuses_a_dicom_port_another_process_holds(tmp_path):
+    """In host mode xnat-web cannot bind a held port, and Swarm would retry it forever (FLIP#1143)."""
+    result = run_check_ports(tmp_path, "PACS_HOST=pacs.trust.nhs.uk\n", held=HELD)
+    assert result.returncode != 0, result.stdout
+    assert "XNAT_PORT 8104 is already in use" in result.stdout + result.stderr
+    assert HELD in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("kit", "held", "ours"),
+    [
+        ("PACS_HOST=pacs.trust.nhs.uk\n", "", ""),
+        ("PACS_HOST=pacs.trust.nhs.uk\n", HELD, "8105 8104"),
+        ("", HELD, ""),
+        ("PACS_HOST=orthanc\n", HELD, ""),
+    ],
+    ids=["port-free", "held-by-this-stack", "mock-unset", "mock"],
+)
+def test_the_dicom_port_check_passes_what_it_should(tmp_path, kit, held, ours):
+    """A free port; this stack's own publication, which the update stops first; and the mock, which publishes none."""
+    result = run_check_ports(tmp_path, kit, held=held, ours=ours)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_xnat_dir_owner_follows_the_kits_flip_uid():

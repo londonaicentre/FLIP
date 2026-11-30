@@ -371,9 +371,20 @@ one of:
 - an AE title alone: from anywhere. The sender chooses its own AE title, so this guards against a misdirected
   sender, not a deliberate one.
 
-For example, ``PACS_STORE_SENDERS=PACSSTORE@10.0.0.10``. Every configure run applies the kit's list, and the change
-takes effect without restarting XNAT. Unset or empty, the whitelist is off and any sender that reaches the port can
-store. On a real-PACS trust the onboarding checklist warns about that, and about any entry that is an AE title alone.
+For example, ``PACS_STORE_SENDERS=PACSSTORE@10.0.0.10``. Unset or empty, the whitelist is off and any sender that
+reaches the port can store. On a real-PACS trust the onboarding checklist warns about that, and about any entry that is
+an AE title alone.
+
+To apply a changed list:
+
+- **Compose:** ``make -C trust/xnat upgrade-xnat KIT=<CODE> HUB=<hub>``. XNAT reads the list from its container's
+  environment, which only a redeploy of its stack changes, so re-running the configure step alone keeps the old list.
+  The upgrade keeps XNAT's data.
+- **Kubernetes:** ``helm upgrade`` with the new ``pacs.storeSenders``. The XNAT init job applies it.
+
+The whitelist covers every sender, so a test C-STORE from the trust's own Orthanc is refused too. While it is on, the
+checks that send one against the deployed trust skip it and say why: ``smoke-cstore`` and ``selftest`` on Kubernetes,
+and ``smoke-cstore`` on Snowflake. Verify the DICOM path by importing one study from the PACS instead.
 
 .. warning::
 

@@ -410,7 +410,16 @@ smoke-cstore: ## Send a real C-STORE through the PACS and verify XNAT received i
 	## arrival time while received.log exists and gained no line. Not a pass, and not enough
 	## to fail a deploy on, so it is surfaced as a loud warning and this target still exits 0.
 	## 1 (a real failure) and 0 (a pass) are passed straight through.
-	@NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBE_CONTEXT=$(KUBE_CONTEXT) \
+	## With pacs.storeSenders set XNAT refuses a store from the trust's own Orthanc (FLIP#1143),
+	## so the smoke is skipped, saying why, rather than reported as a broken receiver.
+	@senders=$$($(HELM) get values $(RELEASE_NAME) -n $(NAMESPACE) --all -o json 2>/dev/null \
+		| python3 $(CHART_DIR)/scripts/store_senders.py 2>/dev/null); \
+	if [ -n "$$senders" ]; then \
+		echo "⏭️  C-STORE smoke skipped: XNAT's sender whitelist is on (pacs.storeSenders: $$senders), and this"; \
+		echo "   smoke stores from the trust's own Orthanc. Verify the DICOM path by importing one study from the PACS."; \
+		exit 0; \
+	fi; \
+	NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBE_CONTEXT=$(KUBE_CONTEXT) \
 		$(CHART_DIR)/scripts/smoke-cstore.sh; \
 	status=$$?; \
 	if [ $$status -eq 2 ]; then \

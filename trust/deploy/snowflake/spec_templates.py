@@ -988,6 +988,8 @@ def _smoke_cstore(kit: dict[str, str], names: Names, digests: dict[str, str]) ->
         "XNAT_SERVICE_USER": kit.get("XNAT_SERVICE_USER", ""),
         "XNAT_AETITLE": kit.get("XNAT_AETITLE", "").strip() or "XNAT",
         "ARCHIVE_DIR": "/archive",
+        # Set, the smoke skips: the whitelist refuses a store from the trust's own Orthanc (FLIP#1143).
+        "PACS_STORE_SENDERS": kit.get("PACS_STORE_SENDERS", ""),
     }
     container = _job_container(
         "smoke-cstore", _image(names, "xnat-web", kit, digests), _script("smoke-cstore-spcs.sh"), env, names

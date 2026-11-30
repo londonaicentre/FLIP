@@ -1099,42 +1099,51 @@ def check_log_level(kit_vars: dict[str, str], kit_present: bool, kit_path: str) 
 
 
 def check_dicom_senders(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
-    """Who may C-STORE into XNAT's receiver, for a trust whose kit names a real PACS (FLIP#1143).
+    """Who may C-STORE into XNAT's receiver (PACS_STORE_SENDERS, FLIP#1143).
 
-    A real PACS publishes the receiver on the host (FLIP#1142), and DICOM has no authentication, so
-    PACS_STORE_SENDERS is the only in-FLIP bound on who stores into the archive. Unset is a WARN, never a
-    FAIL: the whitelist is opt-in, because a wrong one rejects the PACS's own C-STORE leg.
+    A real PACS publishes the receiver on the host (FLIP#1142), and DICOM has no authentication, so the
+    whitelist is the only in-FLIP bound on who stores into the archive. Unset is a WARN, never a FAIL: it is
+    opt-in, because a wrong list rejects the PACS's own C-STORE. On the mocked PACS a set list is the
+    mistake: it refuses Orthanc's C-STORE.
     """
     label = "DICOM sender whitelist"
     if not kit_present:
         return Check(label, Status.PENDING, "pending — needs kit file")
+    if "PACS_HOST" in kit_vars and not kit_vars["PACS_HOST"].strip():
+        return Check(label, Status.FAIL, "PACS_HOST is empty", [f"In {kit_path}: name the PACS, or remove the line."])
     pacs = (kit_vars.get("PACS_HOST") or "orthanc").strip()
-    if pacs == "orthanc":
-        return Check(label, Status.PASS, "mocked PACS: the receiver is not published on the host")
     entries = [e.strip() for e in (kit_vars.get("PACS_STORE_SENDERS") or "").split(",") if e.strip()]
+    hub = os.environ.get("HUB", "prod")
+    apply = f"Then `make -C trust/xnat upgrade-xnat KIT=<CODE> HUB={hub}` and check a retrieval."
+    if pacs == "orthanc":
+        if entries:
+            return Check(
+                label,
+                Status.WARN,
+                "PACS_STORE_SENDERS is set on the mocked PACS, so XNAT refuses Orthanc's C-STORE",
+                [f"In {kit_path}: remove PACS_STORE_SENDERS. {apply}"],
+            )
+        return Check(label, Status.PASS, "mocked PACS: the receiver is not published on the host")
     hints = [
-        f"In {kit_path}: PACS_STORE_SENDERS=<AE>@<IP>, the AE title the PACS stores from at its sending address,"
-        " then `make -C trust/xnat xnat-configure KIT=<CODE>` and check a retrieval.",
+        f"In {kit_path}: PACS_STORE_SENDERS=<AE>@<IP>, the AE title the PACS stores from at its sending address."
+        f" {apply}",
         f"Restrict XNAT_PORT ({kit_vars.get('XNAT_PORT') or '8104'}) to the PACS upstream of the host as well.",
     ]
     if not entries:
         return Check(label, Status.WARN, f"off: any host that reaches the receiver can store into XNAT ({pacs})", hints)
 
-    def ae_only(entry: str) -> bool:
+    def is_address(text: str) -> bool:
         try:
-            ipaddress.ip_network(entry, strict=False)
-            return False
+            ipaddress.ip_network(text, strict=False)
+            return True
         except ValueError:
-            return "@" not in entry
+            return False
 
-    weak = [e for e in entries if ae_only(e)]
+    # An entry restricts by address when it is an address, or AE@address. Anything else is an AE title alone,
+    # which the sender chooses, or a form XNAT does not take (AE@hostname, AE@).
+    weak = [e for e in entries if not (is_address(e) or ("@" in e and is_address(e.split("@", 1)[1])))]
     if weak:
-        return Check(
-            label,
-            Status.WARN,
-            f"{', '.join(weak)}: an AE title alone, which the sender chooses — use AE@IP",
-            hints,
-        )
+        return Check(label, Status.WARN, f"{', '.join(weak)}: does not restrict by address — use AE@IP", hints)
     return Check(label, Status.PASS, f"on: {', '.join(entries)}")
 
 

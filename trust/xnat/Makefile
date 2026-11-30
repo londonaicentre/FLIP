@@ -289,7 +289,8 @@ endif
 # receiver to the trust's network. The Helm chart exposes its DICOM Service on the same test. An
 # unset PACS_HOST is the mock, as in configure-xnat.sh; an empty one publishes nothing either, and
 # configure-xnat.sh refuses it.
-ifneq ($(filter-out orthanc,$(PACS_HOST)),)
+REAL_PACS := $(filter-out orthanc,$(PACS_HOST))
+ifneq ($(REAL_PACS),)
 STACK_FILES += -c docker-compose-stack.real-pacs.yml
 endif
 
@@ -520,6 +521,26 @@ xnat-check-ports:
 		echo "       Nothing was changed."; \
 		exit 1; \
 	fi
+ifneq ($(REAL_PACS),)
+	@# A real PACS's receiver is published in host mode (FLIP#1143): bound on the node, so a port another
+	@# process holds fails the xnat-web task to bind and Swarm retries it forever while the deploy waits.
+	@# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
+	@ours="$$(docker service inspect $(XNAT_STACK)_xnat-web --format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"; \
+	case "$$ours " in *" $(XNAT_PORT_EFFECTIVE) "*) exit 0;; esac; \
+	ctx="$$(docker context show 2>/dev/null)"; \
+	case "$$(docker context inspect "$$ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
+		ssh://*) on_node="ssh $$ctx";; *) on_node="";; esac; \
+	held="$$($$on_node sh -c 'command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)"' 2>/dev/null)"; \
+	if [ "$$held" = NO_SS ]; then \
+		echo "⚠️  ss is not installed on the node: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free."; \
+	elif [ -n "$$held" ]; then \
+		echo "ERROR: XNAT_PORT $(XNAT_PORT_EFFECTIVE) is already in use on the node:"; \
+		printf '%s\n' "$$held" | sed 's/^/       /'; \
+		echo "       A real PACS's DICOM receiver is published in host mode and needs the port to itself."; \
+		echo "       Free it, or give the kit ($(KIT_FILE)) another XNAT_PORT and tell the PACS team. Nothing was changed."; \
+		exit 1; \
+	fi
+endif
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
 # Move a LIVE XNAT to the kit's XNAT_TAG with its data in place: back up the database,

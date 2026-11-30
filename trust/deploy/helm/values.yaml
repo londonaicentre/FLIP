@@ -1092,7 +1092,7 @@ pacs:
   # does not support it rejects the association unless this is false. Ask the PACS team.
   supportsExtendedNegotiations: true
   # Who may C-STORE into XNAT's DICOM receiver: comma-separated AE titles, IPs/CIDRs or AE@IP entries,
-  # e.g. "PACSSTORE@10.0.0.10". Empty leaves XNAT's sender whitelist off. The NetworkPolicy ingress
+  # e.g. "PACSSTORE@10.0.0.10", or a YAML list of entries. Empty leaves XNAT's sender whitelist off. The NetworkPolicy ingress
   # rule (networkPolicies.allowedIngressCIDRsWithPorts) is the network-level control; this is the
   # second layer, and externalTrafficPolicy: Local on the DICOM Service lets XNAT see the PACS's own
   # address. Use the AE title the PACS *stores* from, which is often not the one it answers queries on:

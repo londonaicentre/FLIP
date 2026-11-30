@@ -43,6 +43,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
+
 SCRIPTS_DIR = Path(__file__).resolve().parent
 ORTHANC_URL = "http://orthanc:8042"
 # XNAT as the xnat-web pod reaches itself.
@@ -712,9 +715,15 @@ def run_checks(
     else:
         record(orthanc_seeded)
     record(orthanc_auth)
+    senders = store_senders(values)
     if nothing_to_send:
         skip("xnat c-store", f"{no_orthanc}, and it reports no instance to send")
         skip("dcm2niix conversion", f"{no_orthanc}, and it reports no instance to convert")
+    elif senders:
+        # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
+        why = f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
+        skip("xnat c-store", why)
+        skip("dcm2niix conversion", why)
     else:
         record(check_cstore(smoke))
         xnat_pod = cluster.pod("xnat-web")

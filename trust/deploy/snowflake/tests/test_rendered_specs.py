@@ -22,6 +22,7 @@ account, no credentials and no network: everything is read off the rendered file
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -545,6 +546,24 @@ def test_smoke_cstore_fails_fast_on_an_orthanc_error(specs: dict) -> None:
     """A 404 from /modalities/<m>/store once cost a 180 s wait for evidence that could not come."""
     script = containers(specs["smoke-cstore"])[0]["args"][-1]
     assert script.index(".HttpStatus") < script.index("EVIDENCE_TIMEOUT_SECONDS )")
+
+
+def test_smoke_cstore_skips_while_the_sender_whitelist_is_on(specs: dict, tmp_path: Path) -> None:
+    """PACS_STORE_SENDERS refuses a store from the trust's own Orthanc (FLIP#1143): skip, never call it broken."""
+    container = containers(specs["smoke-cstore"])[0]
+    assert container["env"]["PACS_STORE_SENDERS"] == "", "the shared test kit sets no whitelist"
+    script = tmp_path / "smoke.sh"
+    script.write_text(container["args"][-1])
+    curl = tmp_path / "bin" / "curl"
+    curl.parent.mkdir()
+    curl.write_text("#!/bin/sh\necho CURL; exit 1\n")
+    curl.chmod(0o755)
+    env = {"PATH": f"{curl.parent}:/usr/bin:/bin", "PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10"}
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)  # noqa: S603
+    assert result.returncode == 0, result.stderr
+    assert "SKIPPED" in result.stdout, result.stdout
+    assert "PACSSTORE@10.0.0.10" in result.stdout, result.stdout
+    assert "CURL" not in result.stdout
 
 
 def test_orthanc_knows_xnat_as_a_modality(specs: dict) -> None:

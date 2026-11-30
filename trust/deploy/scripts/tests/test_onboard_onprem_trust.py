@@ -1137,21 +1137,32 @@ def test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name() -> None:
 
 
 def test_67_dicom_sender_whitelist_row() -> None:
-    """Real PACS: unset or AE-only is a WARN, AE@IP or an address passes; the mocked PACS passes (FLIP#1143)."""
+    """Real PACS: unset or not address-bound is a WARN, AE@IP or an address passes; mocked PACS: set is a WARN."""
     print("\n[67] DICOM sender whitelist row")
     kit = "trust/.env.SITE.prod"
     check = mod.check_dicom_senders
     _assert(check({}, False, kit).status == mod.Status.PENDING, "no kit: pending")
     for pacs in ({}, {"PACS_HOST": "orthanc"}):
         _assert(check(pacs, True, kit).status == mod.Status.PASS, f"mocked PACS {pacs or '(unset)'}: PASS")
+    mock_set = check({"PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10"}, True, kit)
+    _assert(mock_set.status == mod.Status.WARN, "mocked PACS with a list: WARN", mock_set.detail)
+    _assert(any("upgrade-xnat" in h for h in mock_set.hints), "hint names the redeploy verb", str(mock_set))
+    _assert(check({"PACS_HOST": " "}, True, kit).status == mod.Status.FAIL, "empty PACS_HOST: FAIL")
     real = {"PACS_HOST": "pacs.trust.nhs.uk"}
     unset = check(real, True, kit)
     _assert(unset.status == mod.Status.WARN, "real PACS, unset: WARN, never FAIL", unset.detail)
     _assert(any("PACS_STORE_SENDERS=<AE>@<IP>" in h for h in unset.hints), "hint names the AE@IP form", str(unset))
-    weak = check({**real, "PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10, PACSSTORE"}, True, kit)
-    _assert(weak.status == mod.Status.WARN, "a bare AE title: WARN", weak.detail)
-    _assert("PACSSTORE:" in weak.detail, "the WARN names the entry", weak.detail)
-    for senders in ("PACSSTORE@10.0.0.10", "10.0.0.10", "10.0.0.0/24, PACSSTORE@10.0.0.10"):
+    _assert(any("upgrade-xnat" in h for h in unset.hints), "hint applies it with upgrade-xnat", str(unset))
+    _assert(not any("xnat-configure" in h for h in unset.hints), "not with xnat-configure alone", str(unset))
+    for senders, bad in (
+        ("PACSSTORE@10.0.0.10, PACSSTORE", "PACSSTORE:"),
+        ("PACSSTORE@", "PACSSTORE@:"),
+        ("PACSSTORE@pacs.trust.nhs.uk", "PACSSTORE@pacs.trust.nhs.uk:"),
+    ):
+        weak = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
+        _assert(weak.status == mod.Status.WARN, f"{senders!r}: WARN", weak.detail)
+        _assert(bad in weak.detail, f"{senders!r}: the WARN names the entry", weak.detail)
+    for senders in ("PACSSTORE@10.0.0.10", "10.0.0.10", "10.0.0.0/24, PACSSTORE@10.0.0.0/28"):
         ok = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
         _assert(ok.status == mod.Status.PASS, f"{senders!r}: PASS", ok.detail)
 
