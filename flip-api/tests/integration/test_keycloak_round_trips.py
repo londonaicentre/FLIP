@@ -25,6 +25,7 @@ with ``ADMIN_USER_PASSWORD``).
 import socket
 import time
 from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -61,9 +62,8 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-@pytest.fixture(scope="module")
-def keycloak_url() -> Generator[str, None, None]:
-    """Boot the dev realm once for the module and return its public URL.
+def _boot_keycloak() -> tuple[DockerContainer, str]:
+    """Boot the dev realm and return the running container and its public URL.
 
     The host port is chosen up front because ``KC_HOSTNAME`` (which pins the
     ``iss`` claim) has to be known before the container starts; the same URL
@@ -85,18 +85,38 @@ def keycloak_url() -> Generator[str, None, None]:
         .with_volume_mapping(str(REALM_FILE), "/opt/keycloak/data/import/flip-realm.json", "ro")
         .with_bind_ports(8080, port)
     )
-    with container:
-        deadline = time.monotonic() + 180
-        while True:
-            try:
-                if httpx.get(f"{url}/realms/flip/.well-known/openid-configuration", timeout=5).status_code == 200:
-                    break
-            except httpx.HTTPError:
-                pass
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"Keycloak did not serve the flip realm within 180 s:\n{container.get_logs()}")
-            time.sleep(2)
-        yield url
+    container.start()
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            if httpx.get(f"{url}/realms/flip/.well-known/openid-configuration", timeout=5).status_code == 200:
+                return container, url
+        except httpx.HTTPError:
+            pass
+        if time.monotonic() > deadline:
+            logs = container.get_logs()
+            container.stop()
+            raise RuntimeError(f"Keycloak did not serve the flip realm within 180 s:\n{logs}")
+        time.sleep(2)
+
+
+_boot: Future[tuple[DockerContainer, str]] | None = None
+
+
+def start_early() -> Future[tuple[DockerContainer, str]]:
+    """Start the boot in the background; the integration conftest calls this before the first test (#2133)."""
+    global _boot
+    if _boot is None:
+        _boot = ThreadPoolExecutor(max_workers=1).submit(_boot_keycloak)
+    return _boot
+
+
+@pytest.fixture(scope="module")
+def keycloak_url() -> Generator[str, None, None]:
+    """The URL of the Keycloak that ``start_early`` began booting."""
+    container, url = start_early().result()
+    yield url
+    container.stop()
 
 
 @pytest.fixture

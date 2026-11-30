@@ -75,7 +75,7 @@ describe("AuthLayout — Back to log in button", () => {
     beforeEach(() => {
         currentRoute.name = "";
         currentRoute.path = "";
-        // jsdom ignores assignments to window.location.href, so spy on
+        // The test DOM makes no real navigation on window.location.href, so spy on
         // .assign to verify the hard-navigation happens. Stash the real
         // location so we can restore it — otherwise the stub leaks into
         // any subsequent test in the same worker that touches location.

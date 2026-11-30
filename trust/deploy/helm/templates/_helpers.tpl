@@ -32,6 +32,24 @@ Usage: {{ include "flip-trust.imageTag" (dict "global" .Values.global.image.tag 
 {{- end }}
 
 {{/*
+The FLIP git ref the trust-seed hook fetches its tools from (FLIP#2118): trustData.seed.sourceRef
+when set, else the ref of the tag trust-api runs, so the tools are the ones that release shipped
+with its hook image and schema. A release tag (the shape of site_upgrade.py's _RELEASE_TAG /
+_SHA_TAG) names its own git tag, sha-<sha> its commit, and a branch-built tag its branch. Any other
+tag, a local :dev build for one, is not mapped, so the render fails rather than guess.
+*/}}
+{{- define "flip-trust.seedSourceRef" -}}
+{{- $tag := include "flip-trust.imageTag" (dict "global" .Values.global.image.tag "own" .Values.trustApi.image.tag) -}}
+{{- $branch := dict "prod" "main" "main" "main" "stag" "develop" "develop" "develop" -}}
+{{- if .Values.trustData.seed.sourceRef -}}{{ .Values.trustData.seed.sourceRef }}
+{{- else if regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+([-.][0-9A-Za-z.-]+)?$" $tag -}}{{ $tag }}
+{{- else if regexMatch "^sha-[0-9a-f]{7}$" $tag -}}{{ trimPrefix "sha-" $tag }}
+{{- else if hasKey $branch $tag -}}{{ get $branch $tag }}
+{{- else -}}{{ fail (printf "trustData.seed.sourceRef is required: the image tag %q names no FLIP git ref to fetch the seed tools from" $tag) }}
+{{- end -}}
+{{- end }}
+
+{{/*
 Expand the name of the chart.
 */}}
 {{- define "flip-trust.name" -}}
@@ -61,6 +79,18 @@ Create chart name and version as used by the chart label.
 */}}
 {{- define "flip-trust.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Labels for a StatefulSet's volumeClaimTemplates. Kubernetes never lets that field change, so they must not
+carry the chart's version: they stay what every StatefulSet installed before the chart was versioned (FLIP#1752)
+was created with, chart 0.1.0 and app 1.0, or every upgrade to a new release is refused.
+*/}}
+{{- define "flip-trust.claimTemplateLabels" -}}
+helm.sh/chart: flip-trust-0.1.0
+{{ include "flip-trust.selectorLabels" . }}
+app.kubernetes.io/version: "1.0"
+app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
 {{/*
@@ -256,6 +286,7 @@ DATA_ACCESS_API_URL: {{ .Values.trustApi.env.dataAccessApiUrl | default "http://
 IMAGING_API_URL: {{ .Values.trustApi.env.imagingApiUrl | default "http://imaging-api:8000" | quote }}
 POLL_INTERVAL_SECONDS: {{ .Values.trustApi.env.POLL_INTERVAL_SECONDS | quote }}
 TRUST_API_KEY_HEADER: {{ .Values.trustApi.env.TRUST_API_KEY_HEADER | quote }}
+EXPECTED_TRUST_ID: {{ .Values.trustApi.env.EXPECTED_TRUST_ID | default "" | quote }}
 TRUST_NAME: {{ .Values.trustName | quote }}
 ENV: {{ .Values.environment | quote }}
 LOG_LEVEL: {{ .Values.logLevel | quote }}
