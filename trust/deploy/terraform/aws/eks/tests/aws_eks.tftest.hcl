@@ -101,6 +101,55 @@ run "an_open_api_endpoint_is_refused" {
   expect_failures = [var.operator_cidrs]
 }
 
+# Each is the open range, or wider than an operator's own, written so a 0.0.0.0/ prefix check let it through.
+run "a_range_equivalent_to_an_open_endpoint_is_refused" {
+  command = plan
+
+  variables {
+    operator_cidrs = ["0.0.0.0/1"]
+  }
+
+  expect_failures = [var.operator_cidrs]
+}
+
+run "a_non_canonical_cidr_is_refused" {
+  command = plan
+
+  variables {
+    operator_cidrs = ["203.0.113.7/8"]
+  }
+
+  expect_failures = [var.operator_cidrs]
+}
+
+run "a_range_wider_than_a_24_is_refused" {
+  command = plan
+
+  variables {
+    operator_cidrs = ["203.0.112.0/23"]
+  }
+
+  expect_failures = [var.operator_cidrs]
+}
+
+run "an_ipv6_range_is_refused" {
+  command = plan
+
+  variables {
+    operator_cidrs = ["2001:db8::/120"]
+  }
+
+  expect_failures = [var.operator_cidrs]
+}
+
+run "an_operator_24_is_admitted" {
+  command = plan
+
+  variables {
+    operator_cidrs = ["203.0.113.0/24", "198.51.100.9/32"]
+  }
+}
+
 run "pods_cannot_reach_the_node_role" {
   command = plan
 
