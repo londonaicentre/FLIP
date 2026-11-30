@@ -25,18 +25,26 @@ StatefulSet, so no pod restarts and no volume moves. What it does, in order:
      ``existingName`` set to the live Secret;
    - the manifest: the chart's own Secret (``templates/secrets.yaml``) is removed, so Helm no longer
      treats that Secret as its own and a later upgrade with ``secrets.create=false`` leaves it alone
-     rather than deleting it.
+     rather than deleting it;
+   - the stored chart: ``values-secrets.yaml`` is dropped from ``chart.files`` and ``chart.templates``.
+     Every release packaged from a checkout whose ``.helmignore`` did not yet exclude that file carries
+     the whole kit — every live credential — base64, inside the record.
 3. Marks the live trust Secret ``helm.sh/resource-policy: keep``, as a second guard against step 2.
 4. Writes one ConfigMap per revision, with the same name and labels.
    ``helm upgrade --reuse-values`` also folds the previous values into the stored chart's defaults
    (``chart.values``), so ``secrets.data`` is emptied there as well.
-5. Checks, before writing and again after, that no value of the live trust Secret (plain or base64) is
-   anywhere in a cleaned record, and that ``helm history`` reads the same revisions through both drivers.
+5. Checks, before writing and again after, that no value of the live trust Secret (plain, base64,
+   JSON-escaped, or inside a file the record has packaged) is anywhere in a cleaned record, and that
+   ``helm history`` reads the same revisions through both drivers.
 6. Only then deletes the Secret records.
 
 It is a plan by default; ``--apply`` makes the changes. Running it again is safe: a release already in
-ConfigMaps is reported and left alone, and a run that stopped between steps 4 and 6 is finished only when
-the ConfigMaps it left match a fresh clean of the Secrets exactly. Anything else is refused.
+ConfigMaps is reported and left alone, and a run that stopped part-way is finished. Whichever step it
+stopped in — ``kubectl create`` failing on revision k of N leaves ConfigMaps a subset of the Secrets,
+``kubectl delete`` failing partway leaves the Secrets a subset of the ConfigMaps — the records it did
+write must match a fresh clean of the Secrets exactly, the missing ones are written, and the Secret
+records still present are removed. A revision recorded in both stores with any other content is put
+there by something else, and is refused.
 
 After it, deploy that trust with ``AUTO_UPGRADE=1`` (or ``K8S_AUTO_UPGRADE=true`` in its kit), which applies
 the trust Secret with kubectl and keeps it out of the release.
@@ -46,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import copy
 import gzip
 import json
@@ -58,6 +67,10 @@ from dataclasses import dataclass
 PREFIX = "sh.helm.release.v1."
 GZIP_MAGIC = b"\x1f\x8b\x08"
 SECRET_TEMPLATE = "templates/secrets.yaml"  # pragma: allowlist secret
+# `scripts/generate_values.py` writes the kit's live credentials to this chart-directory file, which
+# `.helmignore` keeps out of the package. A release packaged before that rule existed carries it anyway,
+# and `chart.files` is where a packaged non-template file lands.
+SECRETS_VALUES_FILE = "values-secrets.yaml"  # pragma: allowlist secret
 KEEP = "helm.sh/resource-policy"
 # Helm marks an operation in flight with these; rewriting a record under one would race it.
 PENDING = ("pending-install", "pending-upgrade", "pending-rollback", "uninstalling")
@@ -126,6 +139,16 @@ def clean_manifest(manifest: str) -> str:
     return "---\n".join(doc for doc in _documents(manifest) if not _is_chart_secret(doc))
 
 
+def packaged_files(chart: dict) -> list[dict]:
+    """The chart files and templates a release record carries, each as ``{"name", "data"}``."""
+    return [entry for key in ("files", "templates") for entry in chart.get(key) or []]
+
+
+def _is_secrets_values_file(entry: dict) -> bool:
+    # Helm names a packaged file by its chart-relative path; a template carries a nested path too.
+    return entry.get("name", "").rsplit("/", 1)[-1] == SECRETS_VALUES_FILE
+
+
 def clean_release(release: dict, secret_name: str) -> dict:
     """The revision as a ConfigMap may hold it: no secret values, and no chart-owned Secret."""
     out = copy.deepcopy(release)
@@ -134,10 +157,14 @@ def clean_release(release: dict, secret_name: str) -> dict:
     out["config"] = config
     # `helm upgrade --reuse-values` folds the previous release's values into the stored chart's defaults, so a
     # revision made that way carries secrets.data there too.
-    chart_secrets = ((out.get("chart") or {}).get("values") or {}).get("secrets")
+    chart = out.get("chart") or {}
+    chart_secrets = (chart.get("values") or {}).get("secrets")
     if isinstance(chart_secrets, dict):
         chart_secrets["create"] = False
         chart_secrets["data"] = dict.fromkeys(chart_secrets.get("data") or {}, "")
+    for key in ("files", "templates"):
+        if isinstance(chart.get(key), list):
+            chart[key] = [entry for entry in chart[key] if not _is_secrets_values_file(entry)]
     out["manifest"] = clean_manifest(release.get("manifest", ""))
     return out
 
@@ -146,26 +173,68 @@ def clean_release(release: dict, secret_name: str) -> dict:
 MIN_SECRET_LENGTH = 8
 
 
+def _b64_text(text: str) -> str | None:
+    """``text`` decoded as Helm's packaged-file encoding, or None when it is not one."""
+    try:
+        raw = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if raw.startswith(GZIP_MAGIC):
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError):
+            return None
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+def _record_texts(release: dict) -> list[str]:
+    """Everything a reader of the record can see as text: the JSON, and each packaged file decoded.
+
+    A packaged file is base64 of its bytes, so a secret inside one is invisible to a search of the JSON
+    and its base64 form only sometimes lines up; decoding first is what finds it.
+    """
+    texts = [json.dumps(release)]
+    chart = release.get("chart") or {}
+    texts += [decoded for decoded in map(_b64_text, (f.get("data", "") for f in packaged_files(chart))) if decoded]
+    if chart.get("schema"):
+        decoded = _b64_text(chart["schema"])
+        if decoded is not None:
+            texts.append(decoded)
+    return texts
+
+
+def _needles(value: str) -> list[str]:
+    """The shapes a value takes in a record: itself, JSON-escaped, and base64."""
+    escaped = json.dumps(value)[1:-1]
+    return [value, escaped, base64.b64encode(value.encode()).decode()]
+
+
 def leaks(release: dict, secret_values: list[str] = ()) -> list[str]:
     """What in a cleaned revision would still hand the agent a secret; empty when it is clean.
 
     Beyond the places this script cleans, the whole record is searched for every value of the live trust
-    Secret, plain and base64, so a copy Helm kept somewhere unexpected is caught rather than published.
+    Secret — plain, JSON-escaped and base64, and again inside every file the record has packaged — so a
+    copy Helm kept somewhere unexpected is caught rather than published.
     """
     found = []
     secrets = (release.get("config") or {}).get("secrets") or {}
     if "data" in secrets or secrets.get("create"):
         found.append(f"revision {release.get('version')}: values still set secrets.data / secrets.create")
-    text = json.dumps(release)
+    texts = _record_texts(release)
     hits = sum(
         1
         for value in secret_values
-        if len(value) >= MIN_SECRET_LENGTH and (value in text or base64.b64encode(value.encode()).decode() in text)
+        if len(value) >= MIN_SECRET_LENGTH and any(n in text for n in _needles(value) for text in texts)
     )
     if hits:
         found.append(f"revision {release.get('version')}: {hits} value(s) of the trust Secret are still in the record")
     if any(_is_chart_secret(doc) for doc in _documents(release.get("manifest", ""))):
         found.append(f"revision {release.get('version')}: manifest still renders the chart's Secret")
+    if any(_is_secrets_values_file(entry) for entry in packaged_files(release.get("chart") or {})):
+        found.append(f"revision {release.get('version')}: the packaged chart still carries {SECRETS_VALUES_FILE}")
     return found
 
 
@@ -215,14 +284,41 @@ def configmap_for(item: dict, release: dict) -> dict:
     }
 
 
+def _chart_secret_document(manifest: str) -> str | None:
+    """The chart's own Secret as the release rendered it, when it rendered one."""
+    return next((doc for doc in _documents(manifest) if _is_chart_secret(doc)), None)
+
+
+def _metadata_name(doc: str) -> str | None:
+    """``metadata.name`` of one rendered document, read without a YAML parser."""
+    lines = doc.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "metadata:"), None)
+    if start is None:
+        return None
+    for line in lines[start + 1 :]:
+        if line.strip() and not line[:1].isspace():
+            break  # the next top-level key: metadata has no name
+        entry = line.strip()
+        if entry.startswith("name:"):
+            return entry.split(":", 1)[1].strip().strip("\"'")
+    return None
+
+
 def secret_name_of(releases: dict[int, dict], release_name: str) -> str:
-    """The trust Secret the release's pods read: from the latest values, else the chart's own name."""
+    """The trust Secret the release's pods read: from the latest values, else what the chart rendered."""
     latest = releases[max(releases)]
     secrets = (latest.get("config") or {}).get("secrets") or {}
     if secrets.get("create", True) is False and secrets.get("existingName"):
         return secrets["existingName"]
-    # templates/secrets.yaml names it `<fullname>-secrets`; fullname is `<release>-flip-trust` unless
-    # overridden, and the Makefile's TRUST_SECRET_NAME assumes the same.
+    # The sturdier source is the Secret document the release itself rendered: its metadata.name is what the
+    # templates produced, whatever `nameOverride` and `_helpers.tpl`'s `contains $name .Release.Name` rule
+    # made of it, and whatever the release is called.
+    rendered = _chart_secret_document(latest.get("manifest", ""))
+    name = _metadata_name(rendered) if rendered else None
+    if name:
+        return name
+    # No document (the release renders none when `secrets.create` is off): fall back to the chart's rule,
+    # which names it `<fullname>-secrets`, with fullname `<release>-flip-trust` unless overridden.
     full = (latest.get("config") or {}).get("fullnameOverride") or f"{release_name}-flip-trust"
     return f"{full}-secrets"
 
@@ -245,20 +341,35 @@ def plan(cluster: Cluster, release: str) -> tuple[str, dict]:
         raise Refused(f"a Helm operation is in flight ({', '.join(pending)}); let it finish or roll it back first")
     secret_name = secret_name_of(releases, release)
     cleaned = {rev: clean_release(r, secret_name) for rev, r in releases.items()}
-    wanted = {rev: configmap_for(in_secrets[rev], cleaned[rev]) for rev in in_secrets}
-    ctx = {"secrets": in_secrets, "wanted": wanted, "cleaned": cleaned, "secret_name": secret_name}
+    written = {rev: decode_record(item["data"]["release"]) for rev, item in in_configmaps.items()}
+    ctx = {
+        "secrets": in_secrets,
+        "wanted": {rev: configmap_for(in_secrets[rev], cleaned[rev]) for rev in in_secrets},
+        "cleaned": cleaned,
+        # Still to write: a run of this script may have stopped partway through creating the records.
+        "create": sorted(set(cleaned) - set(written)),
+        # A ConfigMap revision with no Secret is one whose Secret record a stopped run already deleted; its
+        # content can no longer be compared against a Secret, so it is left alone and reported.
+        "extra": sorted(set(written) - set(cleaned)),
+        "secret_name": secret_name,
+    }
 
     if not in_configmaps:
         return "migrate", ctx
-    # Both stores: only a run of this script that stopped before deleting the Secrets may be finished.
-    same_revisions = set(in_configmaps) == set(in_secrets)
-    same_content = same_revisions and all(
-        decode_record(in_configmaps[rev]["data"]["release"]) == cleaned[rev] for rev in in_secrets
-    )
-    if not same_content:
+    # Both stores: a run of this script that stopped part-way may be finished, whichever step it stopped in
+    # (`kubectl create` failing on revision k leaves ConfigMaps a subset of the Secrets; `kubectl delete`
+    # failing partway leaves the Secrets a subset of the ConfigMaps) — but only what this migration writes
+    # may be there.
+    wrong = sorted(rev for rev in set(written) & set(cleaned) if written[rev] != cleaned[rev])
+    if wrong or not set(written) & set(cleaned):
+        detail = (
+            f"the ConfigMap records for revision(s) {wrong} are not what this migration writes"
+            if wrong
+            else "no revision is recorded in both stores, which a run of this migration cannot leave behind"
+        )
         raise Refused(
             f"{release} is recorded in both Secrets (revisions {sorted(in_secrets)}) and ConfigMaps "
-            f"(revisions {sorted(in_configmaps)}), and the ConfigMaps are not what this migration writes. "
+            f"(revisions {sorted(in_configmaps)}), and {detail}. "
             "Something else wrote them; find out which record carries the live release before changing either."
         )
     return "resume", ctx
@@ -287,11 +398,19 @@ def verify(cluster: Cluster, release: str, ctx: dict) -> None:
             problems.append(f"revision {rev} has no ConfigMap record")
             continue
         problems += leaks(decode_record(in_configmaps[rev]["data"]["release"]), values)
+    for rev in ctx["extra"]:
+        if rev in in_configmaps:
+            problems += leaks(decode_record(in_configmaps[rev]["data"]["release"]), values)
     if problems:
         raise Refused("the ConfigMap records are not safe to switch to: " + "; ".join(problems))
     secret_history = cluster.history(release, "secret")
     configmap_history = cluster.history(release, "configmap")
-    if secret_history != configmap_history:
+    # With every Secret record still there, the two histories must agree exactly. A stopped delete leaves
+    # ConfigMap-only revisions whose Secret is already gone, so the ConfigMap history then only has to
+    # contain the Secret's.
+    missing = [h for h in secret_history if h not in configmap_history]
+    unexplained = [] if ctx["extra"] else [h for h in configmap_history if h not in secret_history]
+    if missing or unexplained:
         raise Refused(
             "helm history differs between the drivers; the Secret records were left in place.\n"
             f"  secret:    {secret_history}\n  configmap: {configmap_history}"
@@ -308,9 +427,14 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
     say(f"{release}: recorded in Secrets, revisions {revs}.")
     say(f"  trust Secret the pods read: {ctx['secret_name']} (kept; leaves the release record)")
     for rev in revs:
-        say(f"  v{rev}: values lose secrets.data, manifest loses {SECRET_TEMPLATE}")
+        say(f"  v{rev}: values lose secrets.data, manifest loses {SECRET_TEMPLATE}, chart loses {SECRETS_VALUES_FILE}")
     if state == "resume":
-        say("  ConfigMap records already match a clean copy: a previous run stopped before removing the Secrets.")
+        if ctx["create"]:
+            say(f"  a previous run stopped part-way: revision(s) {ctx['create']} still to write")
+        if ctx["extra"]:
+            say(f"  revision(s) {ctx['extra']} have no Secret record (a previous run removed it); left as they are")
+        if not ctx["create"] and not ctx["extra"]:
+            say("  ConfigMap records already match a clean copy: a previous run stopped before removing the Secrets.")
     check_clean(cluster, ctx)
     say("  no value of the trust Secret is left in any cleaned revision")
     if not apply:
@@ -318,10 +442,10 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
         return 0
 
     cluster.k("annotate", "secret", ctx["secret_name"], f"{KEEP}=keep", "--overwrite")
-    if state == "migrate":
-        for rev in revs:
+    if ctx["create"]:
+        for rev in ctx["create"]:
             cluster.k("create", "-f", "-", stdin=json.dumps(ctx["wanted"][rev]))
-        say(f"  wrote {len(revs)} ConfigMap record(s)")
+        say(f"  wrote {len(ctx['create'])} ConfigMap record(s)")
     verify(cluster, release, ctx)
     say("  helm history matches through both drivers; ConfigMap records carry no secret values")
     for rev in revs:

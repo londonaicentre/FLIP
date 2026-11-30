@@ -84,6 +84,16 @@ def _release(version: int, status: str = "superseded", create: bool = True, reus
     }
 
 
+def _file(name: str, text: str) -> dict:
+    """One entry of Helm's `chart.files` / `chart.templates`: the file's bytes, base64."""
+    return {"name": name, "data": base64.b64encode(text.encode()).decode()}
+
+
+def _values_secrets_file(values: dict[str, str]) -> dict:
+    """`sync-kit`'s rendered credentials file, as a chart dir carries it before `.helmignore` excluded it."""
+    return _file("values-secrets.yaml", "".join(f"{k}: {v}\n" for k, v in values.items()))
+
+
 def _encode(release: dict) -> str:
     return base64.b64encode(gzip.compress(json.dumps(release).encode())).decode()
 
@@ -101,6 +111,8 @@ class FakeCluster:
         self.annotations: dict[str, str] = {}
         self.calls: list[list[str]] = []
         self.fail_on: str | None = None
+        self.fail_after_creates: int | None = None
+        self.created = 0
         # The live trust Secret the pods read, as the API returns it.
         self.trust_secret = {"omop-postgres-password": PASSWORD, "xnat-admin-user": "admin"}
         for r in releases:
@@ -148,10 +160,13 @@ class FakeCluster:
             store = self.secrets if rest[0] == "secrets" else self.configmaps
             return json.dumps({"items": list(store.values())})
         if verb == "create":
+            if self.fail_after_creates is not None and self.created >= self.fail_after_creates:
+                raise subject.Refused("`kubectl create` failed: injected")
             obj = json.loads(stdin or "")
             assert obj["kind"] == "ConfigMap"
             assert obj["metadata"]["name"] not in self.configmaps, "create must not overwrite"
             self.configmaps[obj["metadata"]["name"]] = obj
+            self.created += 1
             return ""
         if verb == "annotate":
             self.annotations[rest[1]] = rest[2]
@@ -206,6 +221,36 @@ class TestCleaning(unittest.TestCase):
         assert len(found) == 1
         assert "1 value(s) of the trust Secret" in found[0]
 
+    def test_a_packaged_file_is_decoded_before_it_is_searched(self):
+        """`chart.files` holds base64 of the file, where a value's own base64 only lines up one time in three."""
+        record = subject.clean_release(_release(1), SECRET_NAME)
+        record["chart"]["files"] = [_values_secrets_file({"omop-postgres-password": PASSWORD})]
+        # The failure this pins: the stored string is clean to a substring search for either form.
+        stored = json.dumps(record)
+        assert PASSWORD not in stored
+        assert base64.b64encode(PASSWORD.encode()).decode() not in stored
+        found = subject.leaks(record, [PASSWORD])
+        assert "1 value(s) of the trust Secret" in found[0]
+        assert "still carries values-secrets.yaml" in found[1]
+
+    def test_the_cleaning_drops_the_credentials_file_from_the_packaged_chart(self):
+        record = _release(1)
+        record["chart"]["files"] = [_values_secrets_file({"aes-key": PASSWORD}), _file("config/validate.sh", "#!/bin/sh\n")]
+        cleaned = subject.clean_release(record, SECRET_NAME)
+        assert [f["name"] for f in cleaned["chart"]["files"]] == ["config/validate.sh"]
+        assert subject.leaks(cleaned, [PASSWORD]) == []
+        assert [f["name"] for f in record["chart"]["files"]] == ["values-secrets.yaml", "config/validate.sh"]
+
+    def test_a_value_with_quotes_in_it_is_found_in_its_escaped_form(self):
+        """`orthanc-registered-users` is a JSON map held as a string, so the record carries it escaped."""
+        registered = json.dumps({"xnat": "pw-for-the-xnat-account"})  # pragma: allowlist secret (a test fixture)
+        record = subject.clean_release(_release(1), SECRET_NAME)
+        record["config"]["orthanc"] = {"registered-users": registered}
+        assert registered not in json.dumps(record)
+        assert subject.leaks(record, [registered]) == [
+            "revision 1: 1 value(s) of the trust Secret are still in the record"
+        ]
+
     def test_short_values_are_not_searched_for(self):
         """`admin` is in every record by chance (a default user name); it is not evidence of a leak."""
         record = subject.clean_release(_release(1), SECRET_NAME)
@@ -232,10 +277,21 @@ class TestSecretName(unittest.TestCase):
         r["config"]["secrets"]["existingName"] = "flip-trust-secrets"
         assert subject.secret_name_of({1: r}, REL) == "flip-trust-secrets"
 
-    def test_a_fullname_override_is_followed(self):
+    def test_the_rendered_secret_document_names_it(self):
+        """A release is not always named `trust-release`: `_helpers.tpl` folds a name it already contains."""
         r = _release(1)
+        r["manifest"] = r["manifest"].replace(f"name: {SECRET_NAME}", "name: flip-trust-gstt-secrets")
+        assert subject.secret_name_of({1: r}, "flip-trust-gstt") == "flip-trust-gstt-secrets"
+
+    def test_a_fullname_override_is_followed_when_nothing_was_rendered(self):
+        r = _release(1, create=False)
         r["config"]["fullnameOverride"] = "site"
         assert subject.secret_name_of({1: r}, REL) == "site-secrets"
+
+    def test_the_values_beat_the_rendered_document_when_they_name_an_existing_secret(self):
+        r = _release(1)
+        r["config"]["secrets"] = {"create": False, "existingName": "kit-secrets"}
+        assert subject.secret_name_of({1: r}, REL) == "kit-secrets"
 
 
 class TestMigrate(unittest.TestCase):
@@ -291,6 +347,47 @@ class TestMigrate(unittest.TestCase):
         assert rc == 0
         assert self.fake.secrets == {}
         assert any("previous run stopped" in line for line in lines)
+
+    def test_a_run_that_stopped_between_creating_the_configmaps_is_finished(self):
+        """`kubectl create` failing on revision k of N leaves the ConfigMaps a subset of the Secrets."""
+        self.fake.fail_after_creates = 1
+        with pytest.raises(subject.Refused):
+            _migrate(self.fake)
+        assert sorted(self.fake.decoded(self.fake.configmaps)) == [1]
+        assert len(self.fake.secrets) == 2
+        self.fake.fail_after_creates = None
+        rc, lines = _migrate(self.fake)
+        assert rc == 0
+        assert sorted(self.fake.decoded(self.fake.configmaps)) == [1, 2]
+        assert self.fake.secrets == {}
+        assert any("still to write" in line for line in lines)
+
+    def test_a_run_that_stopped_partway_through_deleting_the_secrets_is_finished(self):
+        """`kubectl delete` failing partway leaves the Secrets a subset of the ConfigMaps."""
+        last = f"{subject.PREFIX}{REL}.v2"
+        self.fake.fail_on = last
+        with pytest.raises(subject.Refused):
+            _migrate(self.fake)
+        assert sorted(self.fake.decoded(self.fake.configmaps)) == [1, 2]
+        assert list(self.fake.secrets) == [last]
+        self.fake.fail_on = None
+        rc, lines = _migrate(self.fake)
+        assert rc == 0
+        assert self.fake.secrets == {}
+        assert any("have no Secret record" in line for line in lines)
+
+    def test_configmaps_sharing_no_revision_with_the_secrets_are_refused(self):
+        """A stopped run cannot leave that behind, so something else wrote them."""
+        first = f"{subject.PREFIX}{REL}.v1"
+        self.fake.configmaps[first] = {
+            "metadata": {"name": first, "namespace": NS},
+            "data": {"release": _encode(subject.clean_release(_release(1), SECRET_NAME))},
+        }
+        del self.fake.secrets[first]
+        with pytest.raises(subject.Refused) as caught:
+            _migrate(self.fake)
+        assert "no revision is recorded in both stores" in str(caught.value)
+        assert len(self.fake.secrets) == 1
 
     def test_a_reuse_values_history_migrates_clean(self):
         fake = FakeCluster([_release(1), _release(2, status="deployed", reused=True)])

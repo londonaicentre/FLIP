@@ -263,7 +263,9 @@ What the move does and does not do:
   The AUTO_UPGRADE deploy then manages the Secret with ``kubectl``, outside the release.
 - **It checks before it commits.** The old records are removed only after Helm reads the same history
   through the new ones. It refuses to run while a Helm operation is in progress, and a second run does
-  nothing.
+  nothing. A run interrupted part-way is finished by the next one; records something else wrote are
+  refused rather than overwritten. The passwords also leave the copy Helm keeps of the packaged chart,
+  which an older release carries.
 
 Add ``K8S_AUTO_UPGRADE=true`` to the Trust's kit file so every later deploy keeps the new setting; a deploy
 without it is refused rather than installing a second copy.

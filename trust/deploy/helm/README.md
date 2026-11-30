@@ -1252,15 +1252,24 @@ way, because a Secret-driver release kept the trust's passwords where the agent 
 - **The stored manifest** loses the chart's own Secret (`templates/secrets.yaml`). Helm then no longer
   counts that Secret as part of the release, so the first `secrets.create=false` deploy leaves it alone
   instead of deleting it. The live Secret is also marked `helm.sh/resource-policy: keep` as a second guard.
+- **The packaged chart** loses `values-secrets.yaml`, which every revision packaged before `.helmignore`
+  excluded that file carries in `chart.files` — the whole kit, base64, including the AES key. A revision
+  packaged from a current checkout does not have it.
 
 Before writing anything, and again before the Secret records go, it reads the live trust Secret and
-searches every new record for each of its values (plain and base64, 8 characters or longer). One hit
-anywhere stops it, so a copy Helm kept somewhere this list does not name is caught rather than published.
+searches every new record for each of its values (plain, JSON-escaped and base64, 8 characters or longer),
+decoding each packaged file first so a value inside one is found rather than missed. One hit anywhere
+stops it, so a copy Helm kept somewhere this list does not name is caught rather than published.
 The Secret records are deleted only after that, and after `helm history` reads the same revisions through
 both drivers. It refuses a release with a Helm operation in flight
-(`pending-*`), and ConfigMap records it did not write itself. A second run reports "nothing to do". A run
-stopped before the last step is finished on the next run, provided the ConfigMaps it left match a fresh
-clean copy exactly.
+(`pending-*`), and ConfigMap records it did not write itself. A second run reports "nothing to do".
+
+A run that stopped part-way is finished on the next run, whichever step it stopped in: `kubectl create`
+failing on revision k of N leaves the ConfigMaps a subset of the Secrets, `kubectl delete` failing partway
+leaves the Secrets a subset of the ConfigMaps. In both cases the records it did write must match a fresh
+clean copy exactly, the missing ones are written, and the Secret records still present are removed. A
+revision in both stores with any other content is refused, naming the revisions and telling the operator
+to find out which record carries the live release before changing either.
 
 `trust/deploy/e2e/upgrade-agent/run.sh migrate` rehearses this on kind. It installs a trust the old way
 (Secret driver, chart-made Secret, two revisions), migrates it, checks that history is unchanged, that no
