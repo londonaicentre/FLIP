@@ -259,7 +259,7 @@ make -C deploy/aws add-fl-kits N=<n> HUB=<stag|prod>
 `s3://<AICENTRE_BUCKET_NAME>/fl-flower-participant-kits/<FLOWER_KIT_DATE>/` (its `FLOWER_KITS_S3_URI`),
 read at every registration. The supervisor on ECS names each node the same way, from the
 key's file name, so there is no separate slot list to keep in step (`FL_KIT_SLOT_NAMES` is a dev-only
-setting, which the dev compose stacks pass as `TRUST_NAMES`). `add-fl-kits` first checks that
+setting). `add-fl-kits` first checks that
 `FLOWER_KIT_DATE` is the date the hub runs, since it copies that date's public keys onto the hub.
 
 `add-fl-kits` (`deploy/aws/scripts/add_fl_kits_flower.sh`) works in this order, and the

@@ -119,7 +119,8 @@ If `targets` are omitted, all registered trust names are returned.
   supervisor and the key it requires. Before each run fl-api resets the SuperLink to the run's trusts' keys alone
   (`/submit_job` then needs `trusts=Trust_<N>` for each selected slot), and back to every key once the run has
   ended or been aborted (#2162)
-- `FLOWER_SUPERVISOR_DISABLED=1` — the only way to run without `SUPERVISOR_URL`: every run is then unscoped. With
+- `FLOWER_SUPERVISOR_DISABLED=1` — for the standalone `fl-services/flower` composes only (a hub never sets it): the
+  only way to run without `SUPERVISOR_URL`, and every run is then unscoped. With
   neither set, `/submit_job` and `/submit_tutorial` answer 503
 
 Flower 1.43 removed the separate gRPC health server (port 9097) the check used to call (FLIP#1914).
