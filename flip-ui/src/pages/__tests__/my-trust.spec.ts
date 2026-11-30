@@ -489,7 +489,7 @@ describe("My Trust", () => {
                 lastChange: {
                     by: "Ada Admin",
                     at: "2026-11-30T22:31:00.000Z",
-                    asSupport: true
+                    actedAs: "HUB"
                 }
             });
             const wrapper = mountPage();

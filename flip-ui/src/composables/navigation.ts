@@ -18,11 +18,13 @@ import useSWRV from "swrv";
 import { computed, ComputedRef } from "vue";
 
 import { IAIHeaderProps } from "@/components/AiHeader/AiHeader.vue";
+import { usePermissions } from "@/composables/usePermissions";
 import { getTrustDecisions } from "@/services/trust-service";
 import { useAuthStore } from "@/store/auth";
 
 export default function useNavigation(props: IAIHeaderProps): ComputedRef {
     const authStore = useAuthStore();
+    const { canSupportTrusts } = usePermissions();
 
     // A Trust Admin's count of projects awaiting their decision (FLIP#1258). A null key fetches nothing, so
     // nobody else pays for it; the My Trust page shares the key, so the two stay in step.
@@ -63,9 +65,7 @@ export default function useNavigation(props: IAIHeaderProps): ComputedRef {
             href: "/my-trust",
             current: props.currentPage === "/my-trust",
             // A Trust Admin's own trust, or any trust for hub support (FLIP#2177).
-            canAccess: !!authStore.trustAdminOf
-                || authStore.hasPermissions(["CanApproveProjects"])
-                || authStore.hasPermissions(["CanManageDeployments"]),
+            canAccess: !!authStore.trustAdminOf || canSupportTrusts.value,
             badge: pendingCount.value
         },
         {

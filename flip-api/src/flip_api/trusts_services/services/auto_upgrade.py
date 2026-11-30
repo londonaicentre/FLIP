@@ -28,7 +28,7 @@ from sqlmodel import Session, col, select
 from flip_api.config import get_settings
 from flip_api.db.models.main_models import FLJob, FLJobTrust, Trust
 from flip_api.db.models.user_models import UserProfile
-from flip_api.domain.schemas.status import JobStatus
+from flip_api.domain.schemas.status import DecisionMaker, JobStatus
 from flip_api.domain.schemas.trusts import (
     REPORTABLE_BLOCKERS,
     AutoUpgradeChange,
@@ -178,10 +178,12 @@ def fleet(db: Session) -> list[tuple[Trust, AutoUpgradeView]]:
     two are shown side by side by the same people, and a second way of deciding what "failed" means would
     drift from the first. The cost is a few small queries per trust, on a page that already polls.
     """
-    return [(trust, view_for_admin(trust, db)) for trust in db.exec(select(Trust).order_by(col(Trust.name))).all()]
+    trusts = list(db.exec(select(Trust).order_by(col(Trust.name))).all())
+    names = changer_names(trusts, db)
+    return [(trust, view_for_admin(trust, db, names)) for trust in trusts]
 
 
-def view_for_admin(trust: Trust, db: Session) -> AutoUpgradeView:
+def view_for_admin(trust: Trust, db: Session, names: dict[UUID, str] | None = None) -> AutoUpgradeView:
     """The settings and status the My Trust card shows."""
     now = _now()
     target, current = target_release(), current_release(trust)
@@ -241,49 +243,54 @@ def view_for_admin(trust: Trust, db: Session) -> AutoUpgradeView:
         blocker_detail=blocker_detail,
         pending_since=_iso(trust.upgrade_pending_since) if behind else None,
         last_attempt=last,
-        last_change=_last_change(trust, db),
+        last_change=_last_change(trust, changer_names([trust], db) if names is None else names),
     )  # type: ignore[call-arg]
 
 
-def _last_change(trust: Trust, db: Session) -> AutoUpgradeChange | None:
-    """Who last changed the settings, by the name history shows for them (a deleted user stays named)."""
+def changer_names(trusts: list[Trust], db: Session) -> dict[UUID, str]:
+    """The names history shows for whoever last changed these trusts' settings (a deleted user stays named)."""
+    ids = {t.auto_upgrade_changed_by for t in trusts if t.auto_upgrade_changed_by is not None}
+    if not ids:
+        return {}
+    rows = db.exec(select(UserProfile.user_id, profile_display_name()).where(col(UserProfile.user_id).in_(ids))).all()
+    return {user_id: name for user_id, name in rows if name}
+
+
+def _last_change(trust: Trust, names: dict[UUID, str]) -> AutoUpgradeChange | None:
     if trust.auto_upgrade_changed_by is None or trust.auto_upgrade_changed_at is None:
         return None
-    name = db.exec(
-        select(profile_display_name()).where(col(UserProfile.user_id) == trust.auto_upgrade_changed_by)
-    ).first()
     return AutoUpgradeChange(
-        by=name or "Unknown user",
+        by=names.get(trust.auto_upgrade_changed_by, "Unknown user"),
         at=_iso(trust.auto_upgrade_changed_at) or "",
-        as_support=bool(trust.auto_upgrade_changed_as_support),
+        acted_as=trust.auto_upgrade_changed_as or DecisionMaker.SITE,
     )  # type: ignore[call-arg]
 
 
-def _record_change(trust: Trust, changed_by: UUID, as_support: bool) -> None:
+def _record_change(trust: Trust, changed_by: UUID, acted_as: DecisionMaker) -> None:
     trust.auto_upgrade_changed_by = changed_by
     trust.auto_upgrade_changed_at = _now()
-    trust.auto_upgrade_changed_as_support = as_support
+    trust.auto_upgrade_changed_as = acted_as
 
 
 def apply_settings(
-    trust: Trust, settings: AutoUpgradeSettings, db: Session, *, changed_by: UUID, as_support: bool
+    trust: Trust, settings: AutoUpgradeSettings, db: Session, *, changed_by: UUID, acted_as: DecisionMaker
 ) -> None:
     """Store the switch and window, and who set them. An upgrade already running is untouched: it finishes."""
     trust.auto_upgrade_enabled = settings.enabled
     trust.auto_upgrade_window_start = settings.window_start
     trust.auto_upgrade_window_end = settings.window_end
     trust.auto_upgrade_timezone = settings.timezone
-    _record_change(trust, changed_by, as_support)
+    _record_change(trust, changed_by, acted_as)
     db.add(trust)
     db.commit()
 
 
-def clear_failure(trust: Trust, db: Session, *, changed_by: UUID, as_support: bool) -> None:
+def clear_failure(trust: Trust, db: Session, *, changed_by: UUID, acted_as: DecisionMaker) -> None:
     """An operator has looked at a failed upgrade: allow the release to be tried again."""
     if trust.last_upgrade_state != UpgradeReportState.FAILED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There is no failed upgrade to clear.")
     trust.last_upgrade_state = None
-    _record_change(trust, changed_by, as_support)
+    _record_change(trust, changed_by, acted_as)
     db.add(trust)
     db.commit()
 

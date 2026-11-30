@@ -18,11 +18,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, stat
 from sqlmodel import Session
 
 from flip_api.auth.access_manager import authenticate_trust
-from flip_api.auth.auth_utils import has_permissions, has_trust_permissions
+from flip_api.auth.auth_utils import has_permissions
 from flip_api.auth.dependencies import verify_token
+from flip_api.auth.trust_authority import acting_as
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Trust
 from flip_api.db.models.user_models import PermissionRef
+from flip_api.domain.schemas.status import DecisionMaker
 from flip_api.domain.schemas.trusts import (
     AutoUpgradeFleetRow,
     AutoUpgradeSettings,
@@ -38,27 +40,25 @@ from flip_api.utils.rate_limiter import limiter
 router = APIRouter(tags=["trusts_services"])
 
 
-def _own_trust(trust_id: UUID, user_id: UUID, db: Session) -> tuple[Trust, bool]:
-    """The trust, if the caller is its Trust Admin, or a hub admin who manages deployments (support).
+def _own_trust(trust_id: UUID, user_id: UUID, db: Session) -> tuple[Trust, DecisionMaker]:
+    """The trust, and whether the caller acts as its Trust Admin (SITE) or as hub support managing deployments (HUB).
 
     Unlike approving a project, an upgrade setting grants no access to the trust's data, so the hub-wide grant is
-    enough here and ``has_trust_permissions``' exclusion of global roles does not apply to the second branch.
-
-    Returns:
-        tuple[Trust, bool]: The trust, and True when the caller acts as hub support rather than as its own admin.
+    enough here.
     """
     trust = db.get(Trust, trust_id)
     if trust is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Trust {trust_id} not found")
-    if has_trust_permissions(user_id, [PermissionRef.CAN_MANAGE_TRUST_UPGRADES], trust_id, db):
-        return trust, False
-    if has_permissions(user_id, [PermissionRef.CAN_MANAGE_DEPLOYMENTS], db):
-        return trust, True
-    logger.error(f"User {user_id} may not manage automatic upgrades of trust {trust_id}")
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail=f"User with ID: {user_id} may not manage this trust's upgrades",
+    role = acting_as(
+        user_id, trust_id, PermissionRef.CAN_MANAGE_TRUST_UPGRADES, PermissionRef.CAN_MANAGE_DEPLOYMENTS, db
     )
+    if role is None:
+        logger.error(f"User {user_id} may not manage automatic upgrades of trust {trust_id}")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"User with ID: {user_id} may not manage this trust's upgrades",
+        )
+    return trust, role
 
 
 @router.get(
@@ -99,12 +99,9 @@ def put_auto_upgrade(
         HTTPException: 404 if the trust does not exist; 403 unless the caller may manage this trust's upgrades;
             422 for an incomplete window or an unknown time zone.
     """
-    trust, as_support = _own_trust(trust_id, user_id, db)
-    auto_upgrade.apply_settings(trust, settings, db, changed_by=user_id, as_support=as_support)
-    logger.info(
-        f"User {user_id} set automatic upgrades of trust {trust.name}: enabled={settings.enabled}"
-        + (" (as hub support)" if as_support else "")
-    )
+    trust, role = _own_trust(trust_id, user_id, db)
+    auto_upgrade.apply_settings(trust, settings, db, changed_by=user_id, acted_as=role)
+    logger.info(f"User {user_id} ({role}) set automatic upgrades of trust {trust.name}: enabled={settings.enabled}")
     return auto_upgrade.view_for_admin(trust, db)
 
 
@@ -124,8 +121,8 @@ def clear_auto_upgrade_failure(
     Raises:
         HTTPException: 404/403 as for the other routes; 409 if no failed upgrade is recorded.
     """
-    trust, as_support = _own_trust(trust_id, user_id, db)
-    auto_upgrade.clear_failure(trust, db, changed_by=user_id, as_support=as_support)
+    trust, role = _own_trust(trust_id, user_id, db)
+    auto_upgrade.clear_failure(trust, db, changed_by=user_id, acted_as=role)
     return auto_upgrade.view_for_admin(trust, db)
 
 

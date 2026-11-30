@@ -45,7 +45,7 @@
                     <label v-if="canSupport" class="flex flex-col gap-1 text-note text-gray-500 dark:text-gray-300">
                         Trust
                         <select
-                            v-model="pickedTrustId"
+                            v-model="selectedId"
                             data-test="trust-picker"
                             class="min-w-[260px] rounded-md border-gray-300 dark:border-dark-border dark:bg-dark-canvas text-sm text-gray-900 dark:text-gray-100 py-2 pl-3 pr-8"
                         >
@@ -63,9 +63,8 @@
                 >
                     <icon-heroicons-outline-shield-check class="w-5 h-5 shrink-0" aria-hidden="true" />
                     <span>
-                        Support view of <strong class="font-semibold">{{ trustName }}</strong>. You can change its support
-                        settings, and its admin sees each change with your name. A Trust with its own admin decides its
-                        projects itself.
+                        Support view of <strong class="font-semibold">{{ trustName }}</strong>. Its admin sees your name on
+                        any change you make here.
                     </span>
                 </p>
 
@@ -177,11 +176,12 @@
 <script setup lang="ts">
 import { isAxiosError } from "axios";
 import useSWRV from "swrv";
-import { computed, onBeforeMount, ref, watch } from "vue";
+import { computed, onBeforeMount, ref } from "vue";
 
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
+import { usePermissions } from "@/composables/usePermissions";
 import { useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import TrustDetailCard from "@/partials/connection/TrustDetailCard.vue";
 import TrustAutoUpgradeCard from "@/partials/trusts/TrustAutoUpgradeCard.vue";
@@ -203,10 +203,7 @@ import { Snackbar } from "@/utils/snackbar";
 
 const authStore = useAuthStore();
 const trustAdminOf = computed(() => authStore.trustAdminOf);
-// Hub support (FLIP#2177): the same grants the API checks for each card.
-const canReadAllDecisions = computed(() => authStore.hasPermissions(["CanApproveProjects"]));
-const canManageAllUpgrades = computed(() => authStore.hasPermissions(["CanManageDeployments"]));
-const canSupport = computed(() => canReadAllDecisions.value || canManageAllUpgrades.value);
+const { canReadAllDecisions, canManageAllUpgrades, canSupportTrusts: canSupport } = usePermissions();
 
 onBeforeMount(() => {
     if (!trustAdminOf.value && !canSupport.value) routeChange.viewProjects();
@@ -219,32 +216,21 @@ const hubVersion = useHubVersion();
 // The trust on show: one a hub admin picked, else the caller's own, else the first listed.
 const trustOptions = computed(() => [...(trusts.value ?? [])].sort((a, b) =>
     (a.code ?? a.name).localeCompare(b.code ?? b.name)));
-const pickedTrustId = ref<string | null>(null);
-const selectedTrust = computed(() => {
-    const id = pickedTrustId.value ?? trustAdminOf.value?.id ?? trustOptions.value[0]?.id;
-    const listed = trustOptions.value.find(t => t.id === id);
-    if (listed) return {
-        id: listed.id,
-        name: listed.name,
-        code: listed.code
-    };
-
-    return trustAdminOf.value?.id === id ? trustAdminOf.value : null;
+const picked = ref<string | null>(null);
+const selectedId = computed<string | null>({
+    get: () => picked.value ?? trustAdminOf.value?.id ?? trustOptions.value[0]?.id ?? null,
+    set: id => {
+        picked.value = id;
+    }
 });
-// The picker shows the trust on show until someone picks another.
-watch(selectedTrust, trust => {
-    if (canSupport.value && trust && pickedTrustId.value === null) pickedTrustId.value = trust.id;
-}, { immediate: true });
-const selectedId = computed(() => selectedTrust.value?.id ?? null);
+const listed = computed(() => trustOptions.value.find(t => t.id === selectedId.value));
+const selectedTrust = computed(() => listed.value
+    ?? (trustAdminOf.value?.id === selectedId.value ? trustAdminOf.value : null));
 const asSupport = computed(() => !!selectedId.value && trustAdminOf.value?.id !== selectedId.value);
 const canReadDecisions = computed(() => !asSupport.value || canReadAllDecisions.value);
 const canManageUpgrades = computed(() => !asSupport.value || canManageAllUpgrades.value);
 
-const derivedTrust = computed(() => {
-    const trust = (trusts.value ?? []).find(t => t.id === selectedId.value);
-
-    return trust ? deriveTrust(trust) : null;
-});
+const derivedTrust = computed(() => (listed.value ? deriveTrust(listed.value) : null));
 const trustName = computed(() => selectedTrust.value?.name ?? "your trust");
 
 // The header's pending badge uses this key too, so a decision here updates it.

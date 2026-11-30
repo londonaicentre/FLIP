@@ -117,7 +117,7 @@
         <p v-if="autoUpgrade.lastChange" data-test="auto-upgrade-last-change" class="mt-2 text-[12.5px] text-gray-600 dark:text-gray-300">
             Last changed by
             <span class="font-semibold text-gray-900 dark:text-gray-100">{{ autoUpgrade.lastChange.by }}</span>
-            <template v-if="autoUpgrade.lastChange.asSupport">
+            <template v-if="autoUpgrade.lastChange.actedAs === 'HUB'">
                 (FLIP support)
             </template>,
             {{ shortDate(autoUpgrade.lastChange.at) }}

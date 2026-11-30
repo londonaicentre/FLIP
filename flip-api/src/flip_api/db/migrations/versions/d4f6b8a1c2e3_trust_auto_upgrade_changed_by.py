@@ -12,9 +12,9 @@
 
 """trust auto-upgrade: who last changed it
 
-Who last changed a trust's automatic-upgrade settings or cleared a failed upgrade, when, and whether they did it as
-hub support rather than as the trust's own admin (FLIP#2177). Existing trusts have no recorded change: all three
-columns start NULL and nothing is backfilled.
+Who last changed a trust's automatic-upgrade settings or cleared a failed upgrade, when, and as whom: the trust's own
+admin (SITE) or hub support (HUB), the decisionmaker type project decisions use (FLIP#2177). Existing trusts have no
+recorded change: all three columns start NULL and nothing is backfilled.
 
 Revision ID: d4f6b8a1c2e3
 Revises: a91d3c5e7b20
@@ -25,6 +25,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "d4f6b8a1c2e3"  # pragma: allowlist secret
@@ -35,7 +36,11 @@ depends_on: str | Sequence[str] | None = None
 _COLUMNS: list[sa.Column] = [
     sa.Column("auto_upgrade_changed_by", sa.Uuid(), nullable=True),
     sa.Column("auto_upgrade_changed_at", sa.DateTime(), nullable=True),
-    sa.Column("auto_upgrade_changed_as_support", sa.Boolean(), nullable=True),
+    sa.Column(
+        "auto_upgrade_changed_as",
+        postgresql.ENUM("HUB", "SITE", name="decisionmaker", create_type=False),
+        nullable=True,
+    ),
 ]
 
 

@@ -17,15 +17,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlmodel import Session, col, select
 
-from flip_api.auth.auth_utils import has_permissions, has_trust_permissions
 from flip_api.auth.dependencies import verify_token
-from flip_api.auth.trust_authority import decision_maker_for
+from flip_api.auth.trust_authority import acting_as, trusts_with_admin
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Projects, ProjectsAudit, ProjectTrustIntersect, Queries, QueryResult, Trust
 from flip_api.db.models.user_models import PermissionRef, UserProfile
 from flip_api.domain.interfaces.trust import ITrustCohortCount, ITrustDecision
 from flip_api.domain.schemas.actions import ProjectAuditAction
-from flip_api.domain.schemas.status import TrustApprovalStatus
+from flip_api.domain.schemas.status import DecisionMaker, TrustApprovalStatus
 from flip_api.utils.logger import logger
 from flip_api.utils.user_roles import profile_display_name
 
@@ -98,10 +97,8 @@ def get_trust_decisions(
     """
     if db.get(Trust, trust_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Trust {trust_id} not found")
-    if not (
-        has_trust_permissions(user_id, [PermissionRef.CAN_APPROVE_FOR_TRUST], trust_id, db)
-        or has_permissions(user_id, [PermissionRef.CAN_APPROVE_PROJECTS], db)
-    ):
+    role = acting_as(user_id, trust_id, PermissionRef.CAN_APPROVE_FOR_TRUST, PermissionRef.CAN_APPROVE_PROJECTS, db)
+    if role is None:
         logger.error(f"User {user_id} may not list the project decisions of trust {trust_id}")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -116,7 +113,9 @@ def get_trust_decisions(
         .where(col(Projects.deleted).is_(False))
     ).all()
 
-    can_decide = decision_maker_for(user_id, trust_id, db) is not None
+    # decision_maker_for's rule, from what is already known: the trust's own admin decides it, and the hub decides
+    # only a trust that has no admin.
+    can_decide = role == DecisionMaker.SITE or not trusts_with_admin([trust_id], db)
     items = []
     for intersect, project, decider_name in rows:
         owner = db.get(UserProfile, project.owner_id)

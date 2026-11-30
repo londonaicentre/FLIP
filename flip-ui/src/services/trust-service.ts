@@ -207,11 +207,11 @@ export interface IAutoUpgrade {
         // A captured log tail on failure; an operator clears the failure in the portal before a retry.
         detail: string | null;
     } | null;
-    // Who last changed the settings or cleared a failure, and whether as hub support (FLIP#2177).
+    // Who last changed the settings or cleared a failure: the trust's own admin (SITE) or hub support (HUB), FLIP#2177.
     lastChange: {
         by: string;
         at: string;
-        asSupport: boolean;
+        actedAs: "HUB" | "SITE";
     } | null;
 }
 
