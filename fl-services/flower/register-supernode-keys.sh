@@ -208,7 +208,7 @@ if [ -n "$fl_api_address" ] && [ ${#trust_names[@]} -gt 0 ]; then
     echo "Registering node → trust name mappings with FL API at ${fl_api_address}..."
     # Same start-vs-ready race as the SuperLink above: give the FL API a moment to come up.
     for attempt in $(seq 1 "${FL_API_READY_ATTEMPTS:-30}"); do
-        if python -c "import urllib.request as u; u.urlopen('${fl_api_address}/openapi.json', timeout=3)" 2>/dev/null; then
+        if python -c "import urllib.request as u; u.urlopen('${fl_api_address}/health', timeout=3)" 2>/dev/null; then
             break
         fi
         if [ "$attempt" -eq "${FL_API_READY_ATTEMPTS:-30}" ]; then

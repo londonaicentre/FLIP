@@ -202,12 +202,28 @@ jobs:
           HUB: ${{ vars.TF_HUB }}
         run: make --no-print-directory print-tf-env >> "$GITHUB_ENV"
 
+      # tf-via-pr copies its `arg-*` inputs into the text of its own scripts, so
+      # they carry only fixed text: the backend settings go through this file,
+      # written from `env:`, and the action is handed its fixed name.
+      - name: Write the Terraform backend settings
+        working-directory: deploy/aws
+        env:
+          FLIP_TFSTATE_BUCKET_NAME: ${{ vars.FLIP_TFSTATE_BUCKET_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          [[ "${FLIP_TFSTATE_BUCKET_NAME}" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
+            { echo "::error::FLIP_TFSTATE_BUCKET_NAME is not an S3 bucket name"; exit 1; }
+          [[ "${AWS_REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ||
+            { echo "::error::AWS_REGION is not an AWS region name"; exit 1; }
+          printf 'bucket = "%s"\nregion = "%s"\n' "${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl
+
       - name: Terraform plan
         uses: op5dev/tf-via-pr@39ed2635c056ca408ed24cc5c2baf0ef4381a7a5 # v13.7.4
         with:
           command: plan
           working-directory: deploy/aws
-          arg-backend-config: bucket=${{ vars.FLIP_TFSTATE_BUCKET_NAME }},region=${{ vars.AWS_REGION }}
+          arg-backend-config: backend.hcl
           # Never take the state lock for a PR plan: an operator mid-`make apply`
           # must not be blocked by someone else opening a pull request.
           arg-lock: false
@@ -225,6 +241,15 @@ jobs:
           # diff, and terraform_apply.yml re-plans from scratch rather than
           # consuming a plan produced here.
           upload-plan: false
+
+      # FLIP#2093. Unlike the advisory below this fails the check: a plan that replaces a
+      # security group delete-first, or under a fixed name, cannot apply while anything is
+      # attached to the group, and the apply refuses it too.
+      - name: Check the plan for security group replacements that would fail
+        working-directory: deploy/aws
+        run: |
+          terraform show -json tfplan > tfplan.json
+          scripts/check-sg-replacement.sh tfplan.json
 
       # The advisory, where it is still actionable (FLIP#1199). The apply runs
       # the same script as a gate, but by then the merge has happened and the

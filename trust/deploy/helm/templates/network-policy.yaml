@@ -41,11 +41,38 @@ metadata:
     {{- include "flip-trust.labels" . | nindent 4 }}
 spec:
   podSelector: {}
+  # Every pod in the namespace but the ones that run training code (flip/fl-workload: the fl-client and
+  # NVFLARE's job pods). From anywhere in the namespace that code read Orthanc's whole PACS mirror over DICOM by
+  # calling itself FLIP_XNAT, and could store into XNAT's receiver (FLIP-SR-102). The rule below gives it the
+  # API pods it calls; a job pod's way to its parent is in fl-client-job-pods.yaml.
   ingress:
     - from:
-        - namespaceSelector:
+        - podSelector:
+            matchExpressions:
+              - key: flip/fl-workload
+                operator: DoesNotExist
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-allow-fl-workload-to-apis
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+spec:
+  # imaging-api and data-access-api: the trust services training code calls, behind the trust-internal key.
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [imaging-api, data-access-api]
+  ingress:
+    - from:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ include "flip-trust.namespace" . }}
+              flip/fl-workload: "true"
   policyTypes:
     - Ingress
 ---

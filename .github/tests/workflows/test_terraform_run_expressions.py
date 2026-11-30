@@ -17,6 +17,10 @@ the script reads it as a quoted shell variable instead. These workflows run with
 roles, so no expression at all is allowed in their ``run:`` bodies. Read as text, like the other
 workflow tests.
 
+The same holds one step removed for ``op5dev/tf-via-pr``: the action copies its ``arg-*`` inputs into
+the text of its own ``run:`` scripts, so a ``with:`` block that calls it carries no expression either.
+The backend settings reach it as a ``backend.hcl`` written from ``env:`` in an earlier step.
+
 Usage:
     python3 .github/tests/workflows/test_terraform_run_expressions.py
 """
@@ -63,6 +67,15 @@ def run_bodies(text: str) -> list[tuple[int, str]]:
     return found
 
 
+TF_VIA_PR = re.compile(r"^(?P<indent> *)(?:- )?uses: op5dev/tf-via-pr@", re.M)
+
+
+def step_from(text: str, start: int) -> str:
+    """The rest of the step whose line starts at ``start``, up to the next ``- name:``."""
+    head, rest = text[start:].split("\n", 1)
+    return head + "\n" + re.split(r"^ *- name:", rest, maxsplit=1, flags=re.M)[0]
+
+
 class TerraformRunExpressions(unittest.TestCase):
     def test_no_expression_is_interpolated_into_a_run_script(self) -> None:
         for workflow in TERRAFORM_WORKFLOWS:
@@ -71,6 +84,30 @@ class TerraformRunExpressions(unittest.TestCase):
                 assert bodies, f"{workflow}: no run: scripts found; has the parser drifted from the file?"
                 inline = [f"{workflow}:{n}: {line.strip()}" for n, line in bodies if "${{" in line]
                 assert not inline, "pass these through the step's env: block instead:\n" + "\n".join(inline)
+
+    def test_tf_via_pr_inputs_carry_no_expression(self) -> None:
+        found = 0
+        for workflow in TERRAFORM_WORKFLOWS:
+            text = (WORKFLOWS / workflow).read_text()
+            for match in TF_VIA_PR.finditer(text):
+                step = step_from(text, match.start())
+                found += 1
+                with self.subTest(workflow=workflow):
+                    assert "${{" not in step, f"{workflow}: tf-via-pr re-expands its inputs into bash:\n{step}"
+                    assert "arg-backend-config: backend.hcl\n" in step, step
+                    assert "working-directory: deploy/aws\n" in step, step
+                    assert "> backend.hcl" in text[: match.start()], f"{workflow}: no backend.hcl written before"
+        assert found == 3, f"expected tf-via-pr in plan (1) and apply (2), found {found}"
+
+    def test_the_backend_file_is_written_from_env(self) -> None:
+        for workflow in ("terraform_plan.yml", "terraform_apply.yml"):
+            with self.subTest(workflow=workflow):
+                text = (WORKFLOWS / workflow).read_text()
+                step = text[text.index("- name: Write the Terraform backend settings") :].split("- name:", 2)[1]
+                assert "working-directory: deploy/aws\n" in step
+                assert "FLIP_TFSTATE_BUCKET_NAME: ${{ vars.FLIP_TFSTATE_BUCKET_NAME }}" in step
+                assert "AWS_REGION: ${{ vars.AWS_REGION }}" in step
+                assert '"${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl' in step
 
     def test_the_parser_catches_block_and_one_line_scripts(self) -> None:
         text = (

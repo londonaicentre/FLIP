@@ -489,3 +489,42 @@ class TestMain:
         out_file = tmp_path / "recovered.env"
         self._run(monkeypatch, "stag", self.BASE, ("--out", str(out_file)))
         assert oct(out_file.stat().st_mode & 0o777) == "0o600"
+
+
+def _nlb_state(rule_cidrs: list[str] | None) -> rce.State:
+    """The VPC data source plus, unless ``rule_cidrs`` is None, the NLB module's FL rule at its current address."""
+    resources: list[dict] = [
+        {
+            "mode": "data",
+            "type": "aws_vpc",
+            "name": "lza",
+            "instances": [{"index_key": 0, "attributes": {"cidr_block": "10.20.0.0/16"}}],
+        }
+    ]
+    if rule_cidrs is not None:
+        resources.append(
+            {
+                "mode": "managed",
+                "module": "module.fl_internal_nlb_security_group",
+                "type": "aws_security_group_rule",
+                "name": "ingress",
+                "instances": [{"index_key": "8002", "attributes": {"cidr_blocks": rule_cidrs}}],
+            }
+        )
+    return rce.State({"resources": resources})
+
+
+class TestNetworkingIngressCidrsAfterFlip2168:
+    """FLIP#2168 took the VPC CIDR off the internal NLB's rules: state from either side must read the same."""
+
+    def test_state_before_the_change_drops_the_vpc_cidr(self):
+        assert rce.networking_ingress_cidrs(_nlb_state(["10.20.0.0/16", "10.12.0.0/24"])) == '["10.12.0.0/24"]'
+
+    def test_state_after_the_change_is_returned_whole(self):
+        assert rce.networking_ingress_cidrs(_nlb_state(["10.12.0.0/24", "10.13.0.0/24"])) == (
+            '["10.12.0.0/24", "10.13.0.0/24"]'
+        )
+
+    def test_no_rule_at_all_is_not_recovered(self):
+        # An empty networking_ingress_cidrs now creates no module rule, so there is nothing to read.
+        assert rce.networking_ingress_cidrs(_nlb_state(None)) == ""

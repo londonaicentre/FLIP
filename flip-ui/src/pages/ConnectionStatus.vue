@@ -181,7 +181,7 @@
                                     focus:outline-none"
                                 >
                                     <MenuItem
-                                        v-for="opt in MOBILE_SORT_OPTIONS"
+                                        v-for="opt in mobileSortOptions"
                                         :key="opt.key"
                                         v-slot="{ active }"
                                     >
@@ -252,10 +252,15 @@
                                     >
                                         {{ heartbeatText(t.last_heartbeat) }}
                                     </span>
-                                    <span class="text-gray-300 dark:text-gray-600">·</span>
-                                    <span class="text-note tabular-nums text-gray-600 dark:text-gray-300">
-                                        {{ t.project_count }} {{ t.project_count === 1 ? "project" : "projects" }}
-                                    </span>
+                                    <template v-if="showProjectCounts">
+                                        <span class="text-gray-300 dark:text-gray-600">·</span>
+                                        <span
+                                            data-test="trust-projects-mobile"
+                                            class="text-note tabular-nums text-gray-600 dark:text-gray-300"
+                                        >
+                                            {{ t.project_count }} {{ t.project_count === 1 ? "project" : "projects" }}
+                                        </span>
+                                    </template>
                                     <template v-if="jobCount(t)">
                                         <span class="text-gray-300 dark:text-gray-600">·</span>
                                         <span
@@ -395,7 +400,11 @@
                                     <td class="px-4 py-4 align-middle text-base text-gray-600 dark:text-gray-300">
                                         {{ t.region ?? "—" }}
                                     </td>
-                                    <td class="px-4 py-4 align-middle text-right text-base tabular-nums text-gray-900 dark:text-gray-100">
+                                    <td
+                                        v-if="showProjectCounts"
+                                        data-test="trust-projects"
+                                        class="px-4 py-4 align-middle text-right text-base tabular-nums text-gray-900 dark:text-gray-100"
+                                    >
                                         {{ t.project_count }}
                                     </td>
                                     <td
@@ -687,6 +696,7 @@
                                     {{ node.shortLabel }}
                                 </text>
                                 <text
+                                    v-if="showProjectCounts"
                                     :x="node.labelX"
                                     :y="node.labelY + 15"
                                     :text-anchor="node.anchor"
@@ -1028,8 +1038,12 @@ const columns = computed<IColumn[]>(() => (showKitColumn.value
 // The Jobs counts span every project, so the hub sends them to hub admins only (FLIP#1739).
 // The fleet's upgrade state likewise comes from an admin-only call.
 const ADMIN_ONLY_COLUMNS = ["Jobs", "Upgrade"];
+// The project counts span every project too: the hub sends them only to a caller who can manage
+// projects, and null to anyone else, so the Projects column, sort and labels show only when they came.
+const showProjectCounts = computed(() => (trusts.value ?? []).some(t => t.project_count != null));
 const visibleColumns = computed(() => columns.value.filter(
-    col => isAdmin.value || !ADMIN_ONLY_COLUMNS.includes(col.label)
+    col => (isAdmin.value || !ADMIN_ONLY_COLUMNS.includes(col.label))
+        && (showProjectCounts.value || col.key !== "projects")
 ));
 
 // Severity-first is the default (design 1b): failing trusts surface on load;
@@ -1048,7 +1062,7 @@ const SORT_COMPARATORS: Record<SortKey, (a: IRenderedTrust, b: IRenderedTrust) =
     name: (a, b) => a.name.localeCompare(b.name),
     region: (a, b) => (a.region ?? "").localeCompare(b.region ?? "") || a.name.localeCompare(b.name),
     heartbeat: (a, b) => heartbeatAge(a) - heartbeatAge(b) || a.name.localeCompare(b.name),
-    projects: (a, b) => a.project_count - b.project_count || a.name.localeCompare(b.name)
+    projects: (a, b) => (a.project_count ?? 0) - (b.project_count ?? 0) || a.name.localeCompare(b.name)
 };
 
 // Mobile sort menu (design 3a): the stacked rows have no column headers, so the
@@ -1075,6 +1089,10 @@ const MOBILE_SORT_OPTIONS: { key: SortKey; label: string }[] = [
         label: "Projects"
     }
 ];
+
+const mobileSortOptions = computed(() => MOBILE_SORT_OPTIONS.filter(
+    o => showProjectCounts.value || o.key !== "projects"
+));
 
 const activeSortLabel = computed(
     () => MOBILE_SORT_OPTIONS.find(o => o.key === sortKey.value)?.label ?? "Severity"
@@ -1241,7 +1259,7 @@ interface IRadialNode {
     code: string | null;
     region: string | null;
     last_heartbeat: string | null;
-    project_count: number;
+    project_count?: number | null;
     state: TrustState;
     x: number;
     y: number;
@@ -1295,9 +1313,9 @@ const radialNodes = computed<IRadialNode[]>(() => {
             Math.cos(angle) > 0.1 ? "start" : Math.cos(angle) < -0.1 ? "end" : "middle";
         // The project-count line hangs below the name, so a label centred above its
         // dot is lifted by one line to clear it as far as a label below the hub does.
-        const lift = anchor === "middle" && Math.sin(angle) < 0 ? 12 : 0;
+        const lift = showProjectCounts.value && anchor === "middle" && Math.sin(angle) < 0 ? 12 : 0;
         const labelY = radial.cy + Math.sin(angle) * (radial.R + 34) - lift;
-        const r = 9 + Math.min(t.project_count, 6) * 1.2;
+        const r = 9 + Math.min(t.project_count ?? 0, 6) * 1.2;
 
         return {
             id: t.id,

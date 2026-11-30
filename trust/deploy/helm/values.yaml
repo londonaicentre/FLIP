@@ -587,15 +587,15 @@ flClient:
   flower:
     superlink: ""
     # flwr>=1.36 split --clientappio-api-address into separate --host/--port
-    # flags. Both get a chart value: under Kubernetes the bind host is not a
-    # detail an operator can leave alone, because the tcpSocket probes below
-    # are dialled by kubelet against the POD IP, not loopback. flower-supernode's
-    # own --host default (127.0.0.1) therefore renders a SuperNode that no probe
-    # can ever reach (FLIP#1017) — deliberately NOT the compose default, where
-    # the container is the network namespace and loopback does answer. Set
-    # 0.0.0.0 here to bind the Runtime API on all pod interfaces; keep 127.0.0.1
-    # only alongside an `exec` probe override under flClient.probes.
-    supernodeClientAppIoHost: "0.0.0.0"
+    # flags. The ClientAppIo API has no authentication, and the ClientApps it
+    # serves run as subprocesses inside the fl-client container, so it binds
+    # loopback only, like the Compose trusts. A tcpSocket probe would be dialled
+    # by kubelet against the pod IP and never reach a loopback listener
+    # (FLIP#1017), so the chart renders the Flower fl-client's probes as an
+    # `exec` that connects to 127.0.0.1:<probes.*.port> from inside the
+    # container. 0.0.0.0 would bind every pod interface, where every pod in the
+    # namespace could reach it; nothing in this chart needs that.
+    supernodeClientAppIoHost: "127.0.0.1"
     supernodeClientAppIoPort: "9094"
   resources:
     requests:
@@ -1174,6 +1174,15 @@ pacs:
   # Relational queries / extended negotiation. A per-PACS capability, not a preference: a PACS that
   # does not support it rejects the association unless this is false. Ask the PACS team.
   supportsExtendedNegotiations: true
+  # Who may C-STORE into XNAT's DICOM receiver: comma-separated AE titles, IPs/CIDRs or AE@IP entries,
+  # e.g. "PACSSTORE@10.0.0.10", or a YAML list of entries. Empty leaves XNAT's sender whitelist off.
+  # With --set, a comma separates Helm keys: give several entries as a list,
+  # --set 'pacs.storeSenders={PACSSTORE@10.0.0.10,PACSSTORE@10.0.0.11}', or put them in a values file. The NetworkPolicy ingress
+  # rule (networkPolicies.allowedIngressCIDRsWithPorts) is the network-level control; this is the
+  # second layer, and externalTrafficPolicy: Local on the DICOM Service lets XNAT see the PACS's own
+  # address. Use the AE title the PACS *stores* from, which is often not the one it answers queries on:
+  # a wrong entry rejects the C-STORE return leg, and retrievals time out with nothing logged.
+  storeSenders: ""
   # Throttle. A production PACS may refuse further associations after a certain volume, and a trust
   # may want retrieval confined to out-of-hours. Agree the window with the PACS manager.
   # Every helm upgrade sets XNAT's schedule from these, reverting edits made in XNAT's UI. The window
