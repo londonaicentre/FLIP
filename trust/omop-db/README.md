@@ -279,7 +279,7 @@ part of the published image, and not fetchable in CI. You do not need it to buil
    slightly from the org snapshot depending on release dates.
 
 Either folder is what the Helm chart loads too: `make -C trust/deploy/helm download-vocab` runs
-route 1 for you, and `make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder>` puts the folder
+route 1 for you, and `make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>` puts the folder
 on the node (chart README, "OMOP core vocabulary").
 
 ### The DICOM vocabulary bundle

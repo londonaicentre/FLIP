@@ -918,6 +918,7 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
 
     Raises:
         ValueError: If config.json cannot be read from S3 or is not valid JSON.
+        UnknownJobTypeError: If config.json's job_type has no base template on this backend.
         FileNotFoundError: If the base files are missing.
         ModelFilesError: If the model files are missing.
         ModelFilesError: If no config.json is among the scanned model files — it is required for
@@ -1134,14 +1135,16 @@ def bundle_flower_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) 
 
     Raises:
         ValueError: If config.json cannot be read from S3 or is not valid JSON.
+        UnknownJobTypeError: If config.json's job_type has no base template on this backend.
         FileNotFoundError: If the base files are missing.
         ModelFilesError: If the model files are missing.
         ModelFilesError: If no config.json is among the scanned model files — it is required for
             every job type, and declares the job_type that selects the base application.
         ModelFilesError: If required files for the job type are missing.
         RuntimeError: If the required-files manifest lookup returns no files for the job type,
-            i.e. the manifest under FL_APP_BASE_DIR is missing or malformed, or if the completed
-            bundle has missing or unexpected files.
+            i.e. the manifest under FL_APP_BASE_DIR is missing or malformed, if the base template
+            yields other than exactly one app package, or if the completed bundle has missing or
+            unexpected files.
 
     Returns:
         str: The destination bucket S3 path where the bundled application is located.
