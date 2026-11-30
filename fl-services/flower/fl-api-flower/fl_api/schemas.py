@@ -108,6 +108,11 @@ _FLOWER_STATUS_MAP: dict[str, JobStatus] = {
 }
 
 
+def is_known_status(native_status: str) -> bool:
+    """Whether ``normalize_status`` maps a Flower native run status, rather than taking it for ``FAILED``."""
+    return native_status.strip().lower() in _FLOWER_STATUS_MAP
+
+
 def normalize_status(native_status: str) -> JobStatus:
     """Map a Flower native run status to the normalized ``JobStatus`` contract value.
 

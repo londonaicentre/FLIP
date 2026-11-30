@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-"""fl-api's client of the SuperLink supervisor's ``POST /reset`` (#2162), against an in-process fake supervisor."""
+"""fl-api's client of the SuperLink supervisor (#2162), against an in-process fake supervisor."""
 
 import json
 import threading
@@ -22,6 +22,7 @@ from fastapi import HTTPException
 from fl_api.utils import supervisor
 
 KEY = "test-supervisor-key"  # pragma: allowlist secret
+LIFETIME = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.fixture
@@ -29,12 +30,19 @@ def supervisor_server(monkeypatch):
     """A supervisor that records each request and answers with the status and body the test sets."""
 
     class Handler(BaseHTTPRequestHandler):
-        answer: tuple[int, dict] = (200, {"nodes": {"Trust_1": "111"}})
+        answer: tuple[int, dict] = (200, {"lifetime": LIFETIME, "nodes": {"Trust_1": "111"}})
         requests: list[dict] = []
+
+        def do_GET(self):
+            Handler.requests.append({"path": self.path, "key": self.headers.get(supervisor.KEY_HEADER)})
+            self._answer()
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             Handler.requests.append({"path": self.path, "key": self.headers.get(supervisor.KEY_HEADER), "body": body})
+            self._answer()
+
+        def _answer(self):
             code, reply = Handler.answer
             data = json.dumps(reply).encode()
             self.send_response(code)
@@ -58,10 +66,39 @@ def supervisor_server(monkeypatch):
 
 @pytest.mark.parametrize("slots", [["Trust_1", "Trust_2"], None])
 def test_reset_posts_the_slots_with_the_key_and_returns_the_nodes(supervisor_server, slots):
-    supervisor_server.answer = (200, {"nodes": {"Trust_1": 111, "Trust_2": "222"}})
+    supervisor_server.answer = (200, {"lifetime": LIFETIME, "nodes": {"Trust_1": 111, "Trust_2": "222"}})
 
-    assert supervisor.reset_superlink(slots) == {"Trust_1": "111", "Trust_2": "222"}
+    assert supervisor.reset_superlink(slots) == (LIFETIME, {"Trust_1": "111", "Trust_2": "222"}, True)
     assert supervisor_server.requests == [{"path": "/reset", "key": KEY, "body": {"slots": slots}}]
+
+
+@pytest.mark.parametrize(
+    ("slots", "idle_slots", "counted"), [(["Trust_1", "Trust_2"], 9, 2), (None, 5, 5), (None, 0, 0)]
+)
+def test_the_reset_waits_by_the_number_of_slots_it_registers(
+    supervisor_server, monkeypatch, slots, idle_slots, counted
+):
+    """The supervisor waits up to 30 s per key it registers, so the wait grows with them; null counts the idle keys."""
+    seen: list[float] = []
+    real_urlopen = supervisor.urllib.request.urlopen
+
+    def _urlopen(request, timeout):
+        seen.append(timeout)
+        return real_urlopen(request, timeout=timeout)
+
+    monkeypatch.setattr(supervisor.urllib.request, "urlopen", _urlopen)
+    supervisor_server.answer = (200, {"lifetime": LIFETIME, "nodes": {"Trust_1": "1", "Trust_2": "2"}})
+
+    supervisor.reset_superlink(slots, idle_slots=idle_slots)
+
+    assert seen == [supervisor.reset_timeout_seconds(counted)]
+    assert supervisor.reset_timeout_seconds(counted) == 180 + 30 * counted
+
+
+def test_the_reset_wait_covers_the_supervisors_worst_case():
+    """Stop (SIGTERM 10 s + SIGKILL 10 s), ready (60 s), 30 s per key; on failure the same stop and ready again."""
+    for slots in range(0, 30):
+        assert supervisor.reset_timeout_seconds(slots) >= 2 * (10 + 10 + 60) + 30 * slots
 
 
 def test_a_refused_selection_is_a_400_naming_the_slot(supervisor_server):
@@ -93,7 +130,17 @@ def test_a_failed_reset_is_a_502_with_the_supervisors_detail(supervisor_server, 
     assert detail in exc.value.detail
 
 
-@pytest.mark.parametrize("reply", [{}, {"nodes": ["Trust_1"]}, []])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {},
+        {"lifetime": LIFETIME, "nodes": ["Trust_1"]},
+        [],
+        {"nodes": {"Trust_1": "111"}},
+        {"lifetime": "", "nodes": {"Trust_1": "111"}},
+        {"lifetime": 7, "nodes": {"Trust_1": "111"}},
+    ],
+)
 def test_a_malformed_reply_is_a_502(supervisor_server, reply):
     supervisor_server.answer = (200, reply)
 
@@ -104,7 +151,7 @@ def test_a_malformed_reply_is_a_502(supervisor_server, reply):
 
 
 def test_a_node_map_naming_a_slot_not_asked_for_is_a_502(supervisor_server):
-    supervisor_server.answer = (200, {"nodes": {"Trust_1": "111", "Trust_3": "333"}})
+    supervisor_server.answer = (200, {"lifetime": LIFETIME, "nodes": {"Trust_1": "111", "Trust_3": "333"}})
 
     with pytest.raises(HTTPException) as exc:
         supervisor.reset_superlink(["Trust_1"])
@@ -161,3 +208,59 @@ def test_a_configured_supervisor_needs_no_opt_out(monkeypatch):
     monkeypatch.delenv("FLOWER_SUPERVISOR_DISABLED", raising=False)
 
     supervisor.require_supervisor_or_opt_out()
+
+
+# --- GET /lifetime: the SuperLink running now ---
+
+
+def test_read_lifetime_gets_it_with_the_key(supervisor_server):
+    supervisor_server.answer = (200, {"lifetime": LIFETIME, "nodes": {"Trust_1": 111}, "ready": True})
+
+    assert supervisor.read_lifetime() == (LIFETIME, {"Trust_1": "111"}, True)
+    assert supervisor_server.requests == [{"path": "/lifetime", "key": KEY}]
+
+
+def test_read_lifetime_while_no_superlink_is_ready(supervisor_server):
+    supervisor_server.answer = (200, {"lifetime": None, "nodes": {}, "ready": False})
+
+    assert supervisor.read_lifetime() == (None, {}, False)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {},
+        {"lifetime": LIFETIME, "nodes": {}, "ready": "yes"},
+        {"lifetime": None, "nodes": {}, "ready": True},
+        {"lifetime": LIFETIME, "nodes": [], "ready": True},
+        [],
+    ],
+)
+def test_a_malformed_lifetime_is_a_502(supervisor_server, reply):
+    supervisor_server.answer = (200, reply)
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.read_lifetime()
+
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize("code", [401, 500])
+def test_a_refused_lifetime_read_is_a_502(supervisor_server, code):
+    supervisor_server.answer = (code, {"detail": "missing or wrong X-Flower-Supervisor-Key"})
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.read_lifetime()
+
+    assert exc.value.status_code == 502
+    assert "X-Flower-Supervisor-Key" in exc.value.detail
+
+
+def test_an_unreachable_supervisor_has_no_lifetime(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("FLOWER_SUPERVISOR_KEY", KEY)
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.read_lifetime()
+
+    assert exc.value.status_code == 502

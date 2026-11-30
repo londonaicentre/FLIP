@@ -27,6 +27,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from fl_api import app as app_module  # noqa: E402
 from fl_api.utils import serverapp_recycle, validation  # noqa: E402
+from fl_api.utils.supervisor import SuperLinkLifetime  # noqa: E402
 
 # The real ones, before every test replaces them (an inline call; no watcher).
 REAL_RUN_IN_BACKGROUND = app_module._run_in_background
@@ -72,6 +73,7 @@ def _reset_lifetime_state() -> None:
     app_module._run_slots = set()
     app_module._idle_slots = set()
     app_module._current_run_id = None
+    app_module._superlink_lifetime = None
     app_module._run_models.clear()
     app_module._serverapp_fresh_after = None
     serverapp_recycle._stopped_arns.clear()
@@ -135,25 +137,61 @@ class FakeFlwr:
 
 
 class FakeSupervisor:
-    """``reset_superlink``, faked: records each reset in ``resets`` and ``order``, or raises the queued failure."""
+    """The SuperLink's supervisor, faked: ``reset_superlink`` and ``read_lifetime``.
+
+    Each reset is recorded in ``resets`` and ``order`` (with the ``idle_slots`` it was given in ``idle_counts``),
+    raises the queued failure, or starts a lifetime with a new id, ``lifetime-<n>``. ``current`` is what
+    ``read_lifetime`` reports: the SuperLink booted idle with every key, then the last reset's lifetime (none ready
+    after a failed one that restarted it). ``restart`` is a restart outside fl-api. Reads are counted in ``reads``,
+    and appended to ``order`` as ``lifetime`` when ``trace_reads`` is set.
+    """
 
     def __init__(self, order: list[str], every_slot: list[str]):
         self.order = order
         self.every_slot = every_slot
         self.resets: list[list[str] | None] = []
-        self.failures: list[HTTPException | None] = []  # consumed one per reset; None succeeds
+        self.idle_counts: list[int] = []
+        self.failures: list[Exception | None] = []  # consumed one per reset; None succeeds
+        self.read_failures: list[HTTPException | None] = []  # consumed one per read; None answers
+        self.reads = 0
+        self.trace_reads = False
+        self._started = 0
+        self.current = self.restart()
 
     @staticmethod
     def node_id(slot: str) -> str:
         return f"10{slot.removeprefix('Trust_')}"
 
-    def __call__(self, slots):
+    def _start(self, nodes: dict[str, str]) -> SuperLinkLifetime:
+        self.current = SuperLinkLifetime(f"lifetime-{self._started}", nodes, True)
+        self._started += 1
+        return self.current
+
+    def restart(self, nodes: dict[str, str] | None = None) -> SuperLinkLifetime:
+        """The SuperLink restarted outside fl-api: idle, every key, under node ids of its own."""
+        if nodes is None:
+            nodes = {slot: f"9{self._started}{slot.removeprefix('Trust_')}" for slot in self.every_slot}
+        return self._start(nodes)
+
+    def __call__(self, slots, *, idle_slots=0):
         self.resets.append(slots)
+        self.idle_counts.append(idle_slots)
         self.order.append("reset")
         failure = self.failures.pop(0) if self.failures else None
         if failure is not None:
+            if getattr(failure, "status_code", None) != 400:  # a 400 restarted nothing
+                self.current = SuperLinkLifetime(None, {}, False)
             raise failure
-        return {slot: self.node_id(slot) for slot in (self.every_slot if slots is None else slots)}
+        return self._start({slot: self.node_id(slot) for slot in (self.every_slot if slots is None else slots)})
+
+    def read(self) -> SuperLinkLifetime:
+        self.reads += 1
+        if self.trace_reads:
+            self.order.append("lifetime")
+        failure = self.read_failures.pop(0) if self.read_failures else None
+        if failure is not None:
+            raise failure
+        return self.current
 
 
 class FakeClock:
@@ -288,6 +326,7 @@ def fake_flwr(monkeypatch, flwr_calls):
 def fake_supervisor(monkeypatch, flwr_calls):
     fake = FakeSupervisor(flwr_calls, ["Trust_1", "Trust_2", "Trust_3"])
     monkeypatch.setattr(app_module, "reset_superlink", fake)
+    monkeypatch.setattr(app_module, "read_lifetime", fake.read)
     return fake
 
 
@@ -307,6 +346,8 @@ def supervised_client(supervised, fake_flwr, fake_supervisor):
         assert fake_supervisor.resets == [None]
         fake_flwr.order.clear()
         fake_supervisor.resets.clear()
+        fake_supervisor.idle_counts.clear()
+        fake_supervisor.reads = 0
         yield test_client
 
 

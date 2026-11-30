@@ -1454,18 +1454,31 @@ def test_submit_job_persists_backend_id_on_success(mock_post, mock_add, fl_job_i
 
     mock_post.assert_called_once_with(
         f"endpoint/submit_job/{model_id}",
-        timeout=fl_service.SUBMIT_JOB_TIMEOUT_SECONDS,
+        timeout=fl_service.submit_job_timeout_seconds(1),
         params=[("study", "proj"), ("trusts", "Trust_1")],
     )
     mock_add.assert_called_once_with(fl_job_id, "backend-job-99", fake_session)
 
 
-def test_a_job_is_given_longer_to_reach_its_fl_server_than_upload_and_submit_may_take():
-    """The job watchdog fails a job with no backend id after FL_JOB_PREPARE_TIMEOUT_MINUTES: not while the hub
-    still waits for the submit that would start it (#2162). The margin is for bundling the app before the upload."""
-    prepare = Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default * 60
+def test_the_submit_wait_grows_with_the_trusts_of_the_run():
+    """A Flower submit resets the SuperLink to the run's trusts' keys, each registered in up to 30 s (#2162)."""
+    assert fl_service.submit_job_timeout_seconds(1) == (
+        fl_service.SUBMIT_JOB_TIMEOUT_BASE_SECONDS + fl_service.SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS
+    )
+    assert fl_service.submit_job_timeout_seconds(3) - fl_service.submit_job_timeout_seconds(2) == (
+        fl_service.SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS
+    )
 
-    assert prepare - (fl_service.UPLOAD_APP_TIMEOUT_SECONDS + fl_service.SUBMIT_JOB_TIMEOUT_SECONDS) >= 300
+
+@pytest.mark.parametrize("trusts", range(1, 7))
+def test_a_job_is_given_longer_to_reach_its_fl_server_than_upload_and_submit_may_take(trusts):
+    """The job watchdog fails a job with no backend id after FL_JOB_PREPARE_TIMEOUT_MINUTES: not while the hub
+    still waits for the submit that would start it (#2162), for runs of up to six trusts on the default. The margin
+    is for bundling the app before the upload."""
+    prepare = Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default * 60
+    submit = fl_service.submit_job_timeout_seconds(trusts)
+
+    assert prepare - (fl_service.UPLOAD_APP_TIMEOUT_SECONDS + submit) >= 300
 
 
 # --- check_server_status / check_client_status (the raw FL-API calls) ----------------------------
@@ -2805,7 +2818,7 @@ def test_submit_job_sends_the_study(mock_post, mock_add, fl_job_id, model_id, fa
 
     mock_post.assert_called_once_with(
         f"endpoint/submit_job/{model_id}",
-        timeout=fl_service.SUBMIT_JOB_TIMEOUT_SECONDS,
+        timeout=fl_service.submit_job_timeout_seconds(2),
         params=[("study", PROJECT_STUDY), ("trusts", "Trust_1"), ("trusts", "Trust_2")],
     )
 

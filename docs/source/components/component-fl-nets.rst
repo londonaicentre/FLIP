@@ -175,8 +175,8 @@ These are Central Hub API settings. All are in minutes except the strike count.
      - Consecutive failed checks before a job is set to ``ERROR``.
      - 3
    * - ``FL_JOB_PREPARE_TIMEOUT_MINUTES``
-     - How long a job may stay in preparation after pickup.
-     - 45
+     - How long a job may stay in preparation after pickup. The default covers a Flower run of up to six trusts.
+     - 55
    * - ``FL_JOB_START_TIMEOUT_MINUTES``
      - How long after pickup the FL server may hold a job unstarted.
      - 60

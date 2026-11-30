@@ -323,7 +323,10 @@ def test_submit_without_trusts_is_400_when_supervised(supervised_client, src_roo
     assert fake_flwr.order == []
 
 
-def test_supervisor_400_fails_the_submit_and_returns_to_idle(supervised_client, src_root, fake_supervisor, fake_flwr):
+def test_supervisor_400_fails_the_submit_and_leaves_the_net_idle(
+    supervised_client, src_root, fake_supervisor, fake_flwr
+):
+    """A 400 restarted nothing: the idle SuperLink is as it was, so no second reset is asked for."""
     _model_dir(src_root)
     fake_supervisor.failures = [HTTPException(400, "unknown slot 'Trust_x': a slot is named Trust_<N>")]
 
@@ -331,7 +334,7 @@ def test_supervisor_400_fails_the_submit_and_returns_to_idle(supervised_client, 
 
     assert response.status_code == 400
     assert "Trust_x" in response.json()["detail"]
-    assert fake_supervisor.resets == [["Trust_x"], None]
+    assert fake_supervisor.resets == [["Trust_x"]]
     assert "run" not in fake_flwr.order
     assert app_module._lifetime == "idle"
 
@@ -404,7 +407,7 @@ def test_a_supervisor_reply_naming_an_unselected_slot_fails_the_submit_and_retur
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["slots"])
-            data = json.dumps({"nodes": replies.pop(0)}).encode()
+            data = json.dumps({"lifetime": f"lifetime-{len(asked)}", "nodes": replies.pop(0)}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -618,27 +621,38 @@ def _flip_api_constant(name: str) -> int:
     raise AssertionError(f"no {name} in {FL_SERVICE}")
 
 
-def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take():
+@pytest.mark.parametrize("trusts", range(1, 21))
+def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take(trusts):
     """Were flip-api to give up first, a run could start whose id the hub never learns.
 
-    The worst case, on the defaults: the run list, the reset to the run's trusts, on ECS a stop when none is
-    recorded (list + stop) and the wait for a fresh ServerApp task with one look in flight at its deadline (two lists,
-    a describe and a stop), `flwr run`, then on failure the reset back to idle and a stop. flip-api must also outwait
-    one return to idle the submit may queue behind (reset + stop), and keeps a margin over all of it.
+    The worst case, on the defaults, for a run of N trusts: the run list, the reset to the run's N keys, on ECS a
+    stop when none is recorded (list + stop) and the wait for a fresh ServerApp task with one look in flight at its
+    deadline (two lists, a describe and a stop), the lifetime check, `flwr run`, the lifetime check, then on failure
+    `flwr stop`, the reset back to idle and a stop. flip-api must also outwait what the submit may queue behind for
+    the lifetime lock: a return to idle (reset + stop) or the watcher's lifetime check. Idle resets are counted at N
+    keys, the most flip-api knows of. It keeps a margin over all of it.
     """
     ecs = serverapp_recycle.ECS_CALL_MAX_SECONDS
-    reset = supervisor_module.RESET_TIMEOUT_SECONDS
+    cli = app_module.FLOWER_CLI_TIMEOUT_DEFAULT
+    check = supervisor_module.LIFETIME_TIMEOUT_SECONDS
+    reset = supervisor_module.reset_timeout_seconds(trusts)
     worst = (
-        app_module.FLOWER_CLI_TIMEOUT_DEFAULT
+        cli
         + reset
         + 2 * ecs
         + serverapp_recycle.FRESH_TIMEOUT_DEFAULT
         + 4 * ecs
+        + check
         + app_module.FLOWER_RUN_TIMEOUT_DEFAULT
+        + check
+        + cli
         + reset
         + 2 * ecs
     )
-    assert worst == 1020, "update the sum in flip-api's fl_service.py comment"
-    queued_return_to_idle = reset + 2 * ecs
+    assert worst - 60 * trusts == 1100, "update the sum in flip-api's fl_service.py comment"
+    queued = max(reset + 2 * ecs, check)
 
-    assert _flip_api_constant("SUBMIT_JOB_TIMEOUT_SECONDS") - (worst + queued_return_to_idle) >= 180
+    allowed = _flip_api_constant("SUBMIT_JOB_TIMEOUT_BASE_SECONDS") + trusts * _flip_api_constant(
+        "SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS"
+    )
+    assert allowed - (worst + queued) >= 180

@@ -399,15 +399,23 @@ def _study_params(*studies: str | None) -> list[tuple[str, str]]:
 # How long the hub waits for the two FL API calls that start a job. Together they must end inside
 # FL_JOB_PREPARE_TIMEOUT_MINUTES, after which the job watchdog fails a job that has not reached its FL server.
 UPLOAD_APP_TIMEOUT_SECONDS = 900
-# Flower's submit is the longer one (#2162). Its worst case on fl-api's defaults, with one ServerApp task on ECS
-# (an ECS call takes at most 30 s):
-#   flwr list 60 + reset to the run's trusts 180 + ECS stop when none is recorded 60 (list + stop)
+# Flower's submit is the longer one (#2162), and grows with the run's N trusts: fl-api gives a reset 180 s + 30 s per
+# key it registers. Its worst case on fl-api's defaults, with one ServerApp task on ECS (an ECS call takes at most
+# 30 s), counting the idle resets at N keys too:
+#   flwr list 60 + reset to the run's trusts (180 + 30N) + ECS stop when none is recorded 60 (list + stop)
 #   + wait for a fresh ServerApp task 180 + one ECS look in flight at its deadline 120 (two lists, describe, stop)
-#   + flwr run 180 + reset back to idle on failure 180 + ECS stop on failure 60 = 1020 s,
-# plus a return to idle the submit can queue behind (reset 180 + ECS stop 60) = 1260 s; 1500 leaves 240 s of margin.
-# Giving up first could leave a run started whose id the hub never learns. fl-api-flower's tests/test_submit_run.py
-# checks the sum and the margin.
-SUBMIT_JOB_TIMEOUT_SECONDS = 1500
+#   + lifetime check 10 + flwr run 180 + lifetime check 10
+#   + on failure flwr stop 60 + reset back to idle (180 + 30N) + ECS stop 60 = 1100 + 60N s,
+# plus a return to idle the submit can queue behind (reset 180 + 30N + ECS stop 60) = 1340 + 90N s; 1560 + 90N leaves
+# 220 s of margin. Giving up first could leave a run started whose id the hub never learns. fl-api-flower's
+# tests/test_submit_run.py checks the sum and the margin.
+SUBMIT_JOB_TIMEOUT_BASE_SECONDS = 1560
+SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS = 90
+
+
+def submit_job_timeout_seconds(trusts: int) -> int:
+    """How long the hub waits for the FL API to start a run on ``trusts`` trusts."""
+    return SUBMIT_JOB_TIMEOUT_BASE_SECONDS + SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS * trusts
 
 
 def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: str) -> Any:
@@ -515,9 +523,11 @@ def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session,
     """
     url = f"{endpoint}/submit_job/{model_id}"
     # Flower's submit restarts the SuperLink for the run, and on ECS waits for a fresh ServerApp task, before it starts
-    # the run: see SUBMIT_JOB_TIMEOUT_SECONDS.
+    # the run: see SUBMIT_JOB_TIMEOUT_BASE_SECONDS.
     fl_backend_job_id = http_post(
-        url, timeout=SUBMIT_JOB_TIMEOUT_SECONDS, params=[*_study_params(study), *(("trusts", slot) for slot in trusts)]
+        url,
+        timeout=submit_job_timeout_seconds(len(trusts)),
+        params=[*_study_params(study), *(("trusts", slot) for slot in trusts)],
     )
     # Validate that the fl_backend_job_id is returned and is a string
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):

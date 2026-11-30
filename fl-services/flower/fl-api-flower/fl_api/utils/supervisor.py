@@ -14,7 +14,8 @@
 
 The supervisor runs inside the SuperLink container. ``POST {SUPERVISOR_URL}/reset`` restarts the SuperLink, whose
 state lives in memory, and registers exactly the SuperNode keys of the slots it is given (``None`` for every key),
-so each Flower run gets a SuperLink that admits only its selected trusts' SuperNodes.
+so each Flower run gets a SuperLink that admits only its selected trusts' SuperNodes. Every start of the SuperLink
+has its own lifetime id, which ``GET {SUPERVISOR_URL}/lifetime`` reports for the SuperLink running now.
 
 A net without ``SUPERVISOR_URL`` runs nothing unless the operator opts out with ``FLOWER_SUPERVISOR_DISABLED=1``:
 an unscoped net is a visible choice, never a missing variable.
@@ -24,7 +25,7 @@ import json
 import os
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import HTTPException, status
 
@@ -34,8 +35,25 @@ SUPERVISOR_URL_ENV = "SUPERVISOR_URL"
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
 DISABLED_ENV = "FLOWER_SUPERVISOR_DISABLED"
 KEY_HEADER = "X-Flower-Supervisor-Key"
-# Bounds the supervisor's own worst case: stopping the SuperLink, waiting for it to answer, registering each key.
-RESET_TIMEOUT_SECONDS = 180.0
+# A reset's wait covers the supervisor's worst case on its defaults: two stops (SIGTERM 10 s, SIGKILL 10 s) and two
+# waits for the SuperLink to answer (SUPERLINK_READY_TIMEOUT_SECONDS, 60 s), one being the restart after a failure,
+# then up to 30 s per key it registers.
+RESET_TIMEOUT_BASE_SECONDS = 180.0
+RESET_TIMEOUT_PER_SLOT_SECONDS = 30.0
+LIFETIME_TIMEOUT_SECONDS = 10.0
+
+
+class SuperLinkLifetime(NamedTuple):
+    """A SuperLink lifetime as the supervisor reports it: its id and node map, null and empty while none is ready."""
+
+    lifetime: str | None
+    nodes: dict[str, str]
+    ready: bool
+
+
+def reset_timeout_seconds(slots: int) -> float:
+    """How long fl-api waits for a reset that registers ``slots`` keys."""
+    return RESET_TIMEOUT_BASE_SECONDS + RESET_TIMEOUT_PER_SLOT_SECONDS * slots
 
 
 def supervisor_enabled() -> bool:
@@ -83,36 +101,24 @@ def require_supervisor_or_opt_out() -> None:
         )
 
 
-def reset_superlink(slots: list[str] | None) -> dict[str, str]:
+def reset_superlink(slots: list[str] | None, *, idle_slots: int = 0) -> SuperLinkLifetime:
     """Restart the SuperLink holding exactly the given slots' keys.
 
     Args:
         slots: The kit slots (``Trust_<N>``) whose SuperNodes the new lifetime admits, or None for every key.
+        idle_slots: For ``None``, how many keys fl-api last saw an idle SuperLink admit; the wait grows with it.
 
     Returns:
-        Each registered slot's Flower node id.
+        The new lifetime: its id and each registered slot's Flower node id.
 
     Raises:
         HTTPException: 400 when the supervisor refuses the selection (nothing was restarted); 502 when the reset
             failed, the supervisor could not be asked, or it registered a slot that was not asked for. After a 502
             the SuperLink's keys are unknown, and the caller returns it to idle.
     """
-    url = os.getenv(SUPERVISOR_URL_ENV, "").strip().rstrip("/") + "/reset"
-    key = os.getenv(KEY_ENV, "")
-    if not key:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"{KEY_ENV} is not set: the SuperLink's supervisor cannot be asked to reset it.",
-        )
-    request = urllib.request.Request(
-        url,
-        data=json.dumps({"slots": slots}).encode(),
-        method="POST",
-        headers={"Content-Type": "application/json", KEY_HEADER: key},
-    )
+    timeout = reset_timeout_seconds(len(slots) if slots is not None else idle_slots)
     try:
-        with urllib.request.urlopen(request, timeout=RESET_TIMEOUT_SECONDS) as response:
-            reply: Any = json.load(response)
+        reply = _call("/reset", {"slots": slots}, timeout)
     except urllib.error.HTTPError as err:
         detail = _detail(err)
         if err.code == status.HTTP_400_BAD_REQUEST:
@@ -124,17 +130,13 @@ def reset_superlink(slots: list[str] | None) -> dict[str, str]:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"The SuperLink's supervisor could not reset it ({err.code}): {detail}",
         ) from err
-    except (OSError, ValueError) as err:  # URLError and timeouts are OSErrors; a body that is not JSON a ValueError
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"The SuperLink's supervisor at {url} did not answer: {err}",
-        ) from err
 
+    lifetime = reply.get("lifetime") if isinstance(reply, dict) else None
     nodes = reply.get("nodes") if isinstance(reply, dict) else None
-    if not isinstance(nodes, dict):
+    if not isinstance(nodes, dict) or not isinstance(lifetime, str) or not lifetime:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"The SuperLink's supervisor answered without a node map: {reply!r}",
+            detail=f"The SuperLink's supervisor answered without a lifetime and node map: {reply!r}",
         )
     registered = {str(slot): str(node_id) for slot, node_id in nodes.items()}
     if slots is not None and (unasked := sorted(set(registered) - set(slots))):
@@ -142,7 +144,65 @@ def reset_superlink(slots: list[str] | None) -> dict[str, str]:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"The SuperLink's supervisor registered slots the run did not select: {', '.join(unasked)}",
         )
-    return registered
+    return SuperLinkLifetime(lifetime, registered, True)
+
+
+def read_lifetime() -> SuperLinkLifetime:
+    """Ask the supervisor which SuperLink lifetime is running now.
+
+    Raises:
+        HTTPException: 502 when the supervisor could not be asked or answered with anything but a lifetime.
+    """
+    try:
+        reply = _call("/lifetime", None, LIFETIME_TIMEOUT_SECONDS)
+    except urllib.error.HTTPError as err:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor did not report its lifetime ({err.code}): {_detail(err)}",
+        ) from err
+    lifetime = reply.get("lifetime") if isinstance(reply, dict) else None
+    nodes = reply.get("nodes") if isinstance(reply, dict) else None
+    ready = reply.get("ready") if isinstance(reply, dict) else None
+    if not isinstance(nodes, dict) or not isinstance(ready, bool) or (ready and not isinstance(lifetime, str)):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor answered without a lifetime: {reply!r}",
+        )
+    if not ready:
+        return SuperLinkLifetime(None, {}, False)
+    return SuperLinkLifetime(lifetime, {str(slot): str(node_id) for slot, node_id in nodes.items()}, True)
+
+
+def _call(path: str, body: dict[str, Any] | None, timeout: float) -> Any:
+    """Send one request to the supervisor with the key and return its JSON reply.
+
+    Raises:
+        urllib.error.HTTPError: The supervisor answered with an error status.
+        HTTPException: 502 when the key is unset, or the supervisor did not answer or sent no JSON.
+    """
+    url = os.getenv(SUPERVISOR_URL_ENV, "").strip().rstrip("/") + path
+    key = os.getenv(KEY_ENV, "")
+    if not key:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"{KEY_ENV} is not set: the SuperLink's supervisor cannot be asked.",
+        )
+    headers = {KEY_HEADER: key}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, method="GET" if body is None else "POST", headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError:
+        raise
+    except (OSError, ValueError) as err:  # URLError and timeouts are OSErrors; a body that is not JSON a ValueError
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor at {url} did not answer: {err}",
+        ) from err
 
 
 def _detail(err: urllib.error.HTTPError) -> str:
