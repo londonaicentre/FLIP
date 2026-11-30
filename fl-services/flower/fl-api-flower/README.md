@@ -28,7 +28,6 @@ on ECS it is a `secrets` entry of every task that calls the API) and it opens no
 ## Endpoints
 
 - `GET /health` — liveness, and `version`: the baked `FLIP_RELEASE` image tag, or the pyproject version for a local build
-- `POST /register_node`
 - `GET /check_server_status`
 - `GET /check_client_status?targets=<name>&targets=<name>`
 - `GET /list_runs`

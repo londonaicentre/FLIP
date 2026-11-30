@@ -65,10 +65,13 @@ Hub API and the FL API are not on it, and an FL client has no hub URL or hub cre
 **outbound** to the server, over TLS:
 
 - **FLARE** uses mutual TLS with the per-participant certificates in the provisioned kits.
-- **Flower** checks the SuperLink's certificate, and each SuperNode authenticates with its own key pair. A
-  one-shot job registers the SuperNodes' public keys with the SuperLink when the net starts.
+- **Flower** checks the SuperLink's certificate, and each SuperNode authenticates with its own key pair. The
+  SuperLink runs under a FLIP *supervisor* that registers the SuperNodes' public keys each time the FL API asks
+  it to start a new SuperLink lifetime (see *Which clients train* below).
   Trusts reach the SuperLink only through a *fleet proxy* that passes the SuperNodes' own API and nothing
   else: the SuperLink's run control is unauthenticated in open-source Flower, so it is never exposed to a Trust.
+  The ServerApp (the researcher's server-side code) runs in its own container for each run and reaches the
+  SuperLink only through a *runtime proxy* that passes the routes a ServerApp needs and nothing else.
 
 .. warning::
 
@@ -123,8 +126,14 @@ model is left as it is, and the next tick tries again.
   scheduler holds the job until all of them are connected. It retries for about 40 minutes, and then the job ends
   and the model is set to ``ERROR``. While no client at all is connected to the net, FLARE does not try, so the hub
   fails the job itself once it has waited ``FL_JOB_START_TIMEOUT_MINUTES``.
-- **Flower** waits until at least as many SuperNodes are connected as Trusts were selected, then trains on
-  **every SuperNode connected to the net**, selected or not.
+- **Flower** trains on exactly the Trusts selected for the run. Each run gets a fresh SuperLink lifetime: the FL
+  API asks the SuperLink's supervisor to restart it, and the new lifetime holds only the selected Trusts'
+  SuperNode keys and exactly one run. Between runs the SuperLink is *idle*: every Trust's key is registered and
+  no run exists. The run starts once as many of the selected SuperNodes are connected as Trusts were selected.
+  A SuperNode the SuperLink does not admit retries every couple of seconds instead of exiting, so a Trust joins
+  the next lifetime that includes it without being restarted. The net's *Connection* card shows a Trust that is
+  outside the current run as **Not in this run**. Each run's ServerApp starts in a container of its own, which
+  is recycled when the run ends.
 
 On both backends a selected Trust that is not connected when the job is submitted does not stop it: the model's
 log names the Trust and says what the backend does next.

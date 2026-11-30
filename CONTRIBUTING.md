@@ -261,7 +261,10 @@ cp .env.development.example .env.development
 `make up` runs `make generate-fl-api-key`, which writes `FL_API_KEY` — the key flip-api presents to the FL
 APIs — into the active env file (`MAIN_ENV_FILE`, default `.env.development`), and `make generate-keycloak-secrets`,
 which writes the dev Keycloak's admin-console password (`KEYCLOAK_ADMIN_PASSWORD`) and its `flip-api-admin` client
-secret (`KEYCLOAK_ADMIN_CLIENT_SECRET`) there too.
+secret (`KEYCLOAK_ADMIN_CLIENT_SECRET`) there too. It also runs `make generate-flower-hub-secrets`, which writes
+`FLOWER_SUPEREXEC_SECRET` (shared by the Flower SuperLink and each run's ServerApp container) and
+`FLOWER_SUPERVISOR_KEY` (what fl-api presents to the SuperLink's supervisor); they are only read when the stack runs
+`FL_BACKEND=flower`.
 
 #### Updating an existing checkout
 
@@ -275,6 +278,7 @@ These changes affect checkouts created before them. None is picked up automatica
 | `KEYCLOAK_ADMIN_PASSWORD` and `KEYCLOAK_ADMIN_CLIENT_SECRET` have no default any more | Nothing to do: the next `make up` mints both (it also replaces the old `admin` / `flip-dev-admin-secret` values if you had copied them in), and recreates Keycloak and flip-api with them. Like any Keycloak recreate, that drops users registered from the Admin Area. Until then, a compose command run by hand stops with `KEYCLOAK_ADMIN_PASSWORD must be set`; `make generate-keycloak-secrets` fixes it. The Keycloak admin console's password is now the value in your env file. |
 | pgAdmin is on the hub network only | It reaches `flip-db` as before, but no longer a trust's OMOP database. Use the trust's loopback port from the host instead (`OMOP_DB_PORT` in the kit file, e.g. `psql -h 127.0.0.1 -p 5434`). |
 | uv floor raised to **>= 0.10.0** | `uv self update` (or reinstall). Below the floor, `make lock` and the FLARE provisioning script refuse to run rather than silently re-resolving `uv.lock` without the cooldown. |
+| Flower nets run each run on its own SuperLink lifetime (#2162) | Nothing to add to the env file: the next `make up` mints `FLOWER_SUPEREXEC_SECRET` and `FLOWER_SUPERVISOR_KEY`. **Re-provision the dev Flower kit** (`make -C fl-services/flower provision NET_NUMBER=<N>`, then re-register or restage the trusts' kits): the hub certificate now also names `fl-runtime-proxy-net-<N>`, which the ServerApp container verifies. Pull the new `flower-supernode` image on the trusts first, since the SuperNode now retries instead of exiting. `register-supernode-keys-net-<N>` no longer exists, and `FLOWER_SUPERLINK_NET_<N>_PORT` is no longer read. |
 | `NUM_AVAILABLE_GPUS` defaults to `0` in the two shipped dev kit examples (`trust/.env.GSTT.development.example`, `trust/.env.KCH.development.example`) | Only those two pre-populated example kits were changed; the base template (`trust/.env.example`) that `make new-trust` scaffolds from still defaults to `1`, and an existing `trust/.env.<CODE>.<env>` keeps its own value regardless. On a GPU dev host, set `NUM_AVAILABLE_GPUS=1` in the kit to restore passthrough — `make up-trust` prints a warning naming the variable when it is zero, so this is not silent. |
 | `MIN_CLIENTS` is removed everywhere (FLIP#1230) | Nothing to add. Delete the `MIN_CLIENTS=` line from your `.env.development` and from any `trust/.env.<CODE>.<env>` kit if you like — a leftover is ignored. The FL images no longer read it: the per-job quorum is the participating-trust count, which fl-api writes into every job (`min_clients = len(trusts)` on FLARE, `flip-min-clients` on Flower), so a hub-wide value could only ever veto a legitimate project (set to 3, a 2-trust project never starts) and never lowered anything. On stag/prod the `MIN_CLIENTS` GitHub environment variable is now unread and can be deleted. |
 
