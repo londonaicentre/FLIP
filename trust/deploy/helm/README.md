@@ -249,11 +249,11 @@ from `dicom.log` and the container log alike. See
 | `trustData.version` | `20261125` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
 | `trustData.hfRepo` | `aicentreflip/trust-data` | The dataset the seed fetches from |
 | `trustData.seed.enabled` | `true` | Run the `trust-seed` post-install/post-upgrade hook (FLIP#1187): this trust's slice of `projects` into omop-db and, with `orthanc` on, Orthanc — each only while it is empty (no imaging row, no study; FLIP#2111), so an upgrade of a seeded trust loads nothing. `sync-kit` sets it `false` from the kit's `TRUST_DATA_SEED=false`, for a trust with real data (FLIP#1687), and any Makefile render or deploy naming that `KIT` passes `--set trustData.seed.enabled=false` |
-| `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
+| `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
 | `trustData.seed.omop` / `.orthanc` | `true` / `false` | Which stores to seed. Orthanc is off by default: ~2 GB of DICOM per trust, posted over REST (minutes, once) |
 | `trustData.seed.projects` | `cxr_project` | Published projects to load (`omop-csv/<project>/` + `dicom/<project>.tar.gz`). One list for both halves, so only projects the dataset carries both for; spleen and brain_mri publish tables only since FLIP#1221 and regenerate their DICOMs locally, which no in-cluster hook can do |
 | `trustData.seed.sourceTrust` | `""` (= `trustNumber`) | The dataset partition (`source_trust`) this trust receives |
-| `trustData.seed.sourceRef` | `develop` | FLIP git ref the seed tools are installed from at run time — match the ref your images were built from (`main` for `:prod`) |
+| `trustData.seed.sourceRef` | `""` (= the release's ref) | FLIP git ref the seed tools are installed from at run time. Empty takes it from the tag trust-api runs (FLIP#2118): `vX.Y.Z` (pre-releases too) as it is, `sha-<sha>` its commit, `prod`/`main` `main`, `stag`/`develop` `develop`. With seeding on, any other tag fails the render until this is set |
 | `trustData.seed.dicomVocabBundle` | `vocab_dicom_paulnagy_20260109` | The Apache-licensed DICOM vocabulary bundle loaded before the rows |
 | `trustData.seed.forceDicomVocab` | `false` | Recovery only: reload the DICOM vocabulary over one that reports itself present. The load skips on a single concept committed before the bulk load, so a Job killed between them leaves a half-loaded vocabulary every later upgrade skips. Set for one upgrade, then put it back |
 | `trustData.seed.image.*` | `ghcr.io/londonaicentre/mirror/astral-sh/uv@sha256:…` | The uv image the hook runs in: FLIP's mirror, pinned by digest (`trust/deploy/mirror-images.manifest`) |
@@ -292,8 +292,10 @@ version is now one git tag covering OMOP *and* Orthanc, so two independently pin
 no longer describe a coherent state.
 
 Helm ignores unknown keys silently, so a values file still pinning the old keys keeps installing —
-it simply stops taking effect, and the deployment follows the new default for both stores. That is
-a silent change of the deployed data version, not an error, so **check your values file before
+it simply stops taking effect, and the deployment follows the new default for both stores. Since
+FLIP#2111 the seed hook fills only an empty store, so a seeded trust keeps its data until `make reseed
+KIT=<CODE> HUB=<env>`, but a fresh install (or an emptied store) gets the new default. That is a silent change of
+the data version it seeds, not an error, so **check your values file before
 upgrading**:
 
 | Before | After |
@@ -329,7 +331,7 @@ listed projects' rows and its Orthanc half dedupes on `SOPInstanceUID`, so the f
 onto this chart re-loads the same data over what the snapshot held.
 
 The hook needs egress to `huggingface.co` (the dataset), `github.com` / `raw.githubusercontent.com`
-(the tools at `trustData.seed.sourceRef`) and PyPI (their dependencies), plus the in-cluster
+(the tools, at the release's own ref or `trustData.seed.sourceRef`) and PyPI (their dependencies), plus the in-cluster
 `omop-db` and `orthanc` services. It runs after the vocab-load hook (weight 6 after 5); on a
 cluster that never loads the licensed vocabulary the rows still land — the DICOM vocabulary is
 loaded first so their imaging concepts resolve.
@@ -346,7 +348,7 @@ version fails to render. Delete the removed values from your overrides:
 | `flClient.hostAwsMount.enabled` / `.readOnly` | none — the fl-client mounts no AWS credentials |
 | `flClient.s3EndpointOverride` | none |
 | the `s3-access-key-id` / `s3-secret-access-key` / `aws-session-token` secret keys | none — drop them from your generated `values-secrets.yaml` and from any existing Secret |
-| `make patch-aws-creds` | `make stage-kit KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` |
+| `make patch-aws-creds` | `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` |
 
 The failure mode if you miss one is loud rather than silent: an unknown value is ignored by
 Helm, but a missing `flClient.kitHostPath` fails the render by name, and a kit that never
@@ -1428,13 +1430,14 @@ Symptoms: trust-api can't reach imaging-api or data-access-api (connection timeo
 - A Helm `post-install,post-upgrade` hook that seeds only an empty store, deleted on success and kept on
   failure (`make reseed` runs the same Job once with `trustData.seed.reseed=true`, after a version bump):
   `kubectl logs -n <ns> job/<release>-flip-trust-trust-seed` after a failed release. It fetches the canonical tables (and, with `trustData.seed.orthanc`, the DICOM sets) from
-  Hugging Face at `trustData.version`, installs the loaders from FLIP at `trustData.seed.sourceRef`,
+  Hugging Face at `trustData.version`, installs the loaders from FLIP at the release's ref (or `trustData.seed.sourceRef`),
   and loads this trust's `source_trust` slice. No AWS credentials are involved.
 - `omop-db:5432 not reachable after 10 minutes` → the database never started; check the
   `omop-db` pod. A first start on an empty PVC runs the schema scripts and needs
   `data-access-postgres-password` in the secret (the read-only role), or the init aborts.
 - `uv` failing to resolve `omop-db-tools @ git+…` / the seeder URL 404-ing → the cluster has no
-  egress to github.com, or `sourceRef` names a ref that does not exist.
+  egress to github.com, or the seed ref (`sourceRef`, or the one the image tag maps to) does not
+  exist, e.g. a release candidate whose tag was deleted.
 - `Required table CSV not found` → `trustData.version` predates a project in `projects`, or
   `hfRepo` is wrong.
 - Re-running `helm upgrade` is safe: the OMOP half replaces only the listed projects' rows,

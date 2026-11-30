@@ -43,6 +43,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlmodel import Session, SQLModel, create_engine
 from sqlmodel.pool import StaticPool
+from testcontainers.core.config import testcontainers_config
+from testcontainers.core.container import Reaper
 from testcontainers.postgres import PostgresContainer
 
 import flip_api.db.database as db_module
@@ -159,9 +161,32 @@ def pg_container() -> Generator[PostgresContainer, None, None]:
     Pinned to a specific minor (``postgres:16-alpine``) so a base-image bump on
     Docker Hub can't make CI suddenly red. Match the major to whatever RDS
     runs in stag/prod when you upgrade.
+
+    Durable writes are off: the data is thrown away, and on a host where fsync is
+    slow, syncing every per-test TRUNCATE was half the suite's run time (#2133).
     """
-    with PostgresContainer("postgres:16-alpine", driver="psycopg2") as container:
+    postgres = PostgresContainer("postgres:16-alpine", driver="psycopg2").with_command(
+        "postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+    )
+    with postgres as container:
         yield container
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _start_early(request: pytest.FixtureRequest) -> None:
+    """Call ``start_early()`` in every selected test module that defines one (#2133).
+
+    A module with a slow container to boot (Keycloak) starts it here, before the first
+    test, so the boot runs behind the tests ahead of it instead of stalling its own first
+    test. Ryuk is created first, on this thread: testcontainers creates it unlocked on
+    first use, and two threads starting containers at once could each create one.
+    """
+    modules = {item.module for item in request.session.items if isinstance(item, pytest.Function)}
+    starters = [module.start_early for module in modules if hasattr(module, "start_early")]
+    if starters and not testcontainers_config.ryuk_disabled:
+        Reaper.get_instance()
+    for start in starters:
+        start()
 
 
 @pytest.fixture(scope="session")

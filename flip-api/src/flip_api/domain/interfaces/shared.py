@@ -53,7 +53,7 @@ class IAccessRequestRecord(BaseModel):
     full_name: str = Field(..., description="Requester's full name")
     reason_for_access: str = Field(..., description="Reason for requesting access")
     status: AccessRequestStatus = Field(..., description="Lifecycle state of the request")
-    email_notified: bool = Field(..., description="Whether the admin-notification email was dispatched")
+    email_notified: bool = Field(..., description="Whether a daily admin summary has covered the request")
     handled_by_user_id: UUID | None = Field(
         default=None, description="Cognito sub of the admin who last enrolled/dismissed the request"
     )

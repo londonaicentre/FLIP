@@ -47,10 +47,11 @@ def gated_app() -> FastAPI:
 
     The identity provider is a ``MagicMock`` installed as the dependency
     override and exposed on ``app.state.idp`` so each test can script
-    ``is_mfa_enabled`` — the only provider call the gate makes.
+    ``is_enabled`` and ``is_mfa_enabled`` — the provider calls the gate makes.
     """
     app = FastAPI()
     app.state.idp = MagicMock(spec=IdentityProvider)
+    app.state.idp.is_enabled.return_value = True
     app.dependency_overrides[get_identity_provider] = lambda: app.state.idp
     # Every caller in these tests is a provisioned user (has a UserProfile row).
     app.dependency_overrides[get_session] = lambda: MagicMock(**{"get.return_value": UserProfile(user_id=uuid.uuid4())})
@@ -80,8 +81,8 @@ def test_mfa_gated_route_returns_403_when_caller_has_no_active_totp(gated_app: F
         patch("flip_api.auth.dependencies.get_settings") as mock_get_settings,
     ):
         mock_decode.return_value = _payload(user_sub)
-        mock_is_enabled = gated_app.state.idp.is_mfa_enabled
-        mock_is_enabled.return_value = False
+        mock_has_mfa = gated_app.state.idp.is_mfa_enabled
+        mock_has_mfa.return_value = False
         mock_get_settings.return_value.ENFORCE_MFA = True
 
         client = TestClient(gated_app)
@@ -98,14 +99,28 @@ def test_mfa_gated_route_returns_200_when_caller_has_active_totp(gated_app: Fast
         patch("flip_api.auth.dependencies.get_settings") as mock_get_settings,
     ):
         mock_decode.return_value = _payload(user_sub)
-        mock_is_enabled = gated_app.state.idp.is_mfa_enabled
-        mock_is_enabled.return_value = True
+        mock_has_mfa = gated_app.state.idp.is_mfa_enabled
+        mock_has_mfa.return_value = True
         mock_get_settings.return_value.ENFORCE_MFA = True
 
         client = TestClient(gated_app)
         response = client.get("/gated", headers={"Authorization": "Bearer dummy"})
 
         assert response.status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/gated", "/bypass"])
+def test_a_disabled_account_gets_401_on_every_route(gated_app: FastAPI, user_sub: str, path: str) -> None:
+    """The UI signs the user out on a 401, so the status is part of the contract."""
+    with patch("flip_api.auth.dependencies.verify_access_token") as mock_decode:
+        mock_decode.return_value = _payload(user_sub)
+        gated_app.state.idp.is_enabled.return_value = False
+
+        response = TestClient(gated_app).get(path, headers={"Authorization": "Bearer dummy"})
+
+        assert response.status_code == 401
+        assert response.json() == {"detail": "Account is disabled"}
+        assert response.headers["WWW-Authenticate"] == "Bearer"
 
 
 def test_bypass_route_admits_caller_without_totp(gated_app: FastAPI, user_sub: str) -> None:
@@ -117,16 +132,16 @@ def test_bypass_route_admits_caller_without_totp(gated_app: FastAPI, user_sub: s
         patch("flip_api.auth.dependencies.verify_access_token") as mock_decode,
     ):
         mock_decode.return_value = _payload(user_sub)
-        mock_is_enabled = gated_app.state.idp.is_mfa_enabled
+        mock_has_mfa = gated_app.state.idp.is_mfa_enabled
         # Even with MFA explicitly disabled on the user, the bypass route
         # should not consult is_mfa_enabled at all.
-        mock_is_enabled.return_value = False
+        mock_has_mfa.return_value = False
 
         client = TestClient(gated_app)
         response = client.get("/bypass", headers={"Authorization": "Bearer dummy"})
 
         assert response.status_code == 200
-        mock_is_enabled.assert_not_called()
+        mock_has_mfa.assert_not_called()
 
 
 def test_mfa_gate_is_skipped_when_enforce_mfa_is_false(gated_app: FastAPI, user_sub: str) -> None:
@@ -137,15 +152,15 @@ def test_mfa_gate_is_skipped_when_enforce_mfa_is_false(gated_app: FastAPI, user_
         patch("flip_api.auth.dependencies.get_settings") as mock_get_settings,
     ):
         mock_decode.return_value = _payload(user_sub)
-        mock_is_enabled = gated_app.state.idp.is_mfa_enabled
-        mock_is_enabled.return_value = False
+        mock_has_mfa = gated_app.state.idp.is_mfa_enabled
+        mock_has_mfa.return_value = False
         mock_get_settings.return_value.ENFORCE_MFA = False
 
         client = TestClient(gated_app)
         response = client.get("/gated", headers={"Authorization": "Bearer dummy"})
 
         assert response.status_code == 200
-        mock_is_enabled.assert_not_called()
+        mock_has_mfa.assert_not_called()
 
 
 def _route_uses_dependency(route: APIRoute, target: Any) -> bool:
