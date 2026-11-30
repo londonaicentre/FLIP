@@ -16,20 +16,23 @@ The dump has to be taken with nothing writing to the database, and the sibling c
 it runs in the xnat-db image, which has no kubectl and no curl. So the Kubernetes half lives here,
 in FLIP's mirrored uv image, and talks to the API server directly over HTTPS with the pod's
 projected ServiceAccount token. Standard library only: the image carries no Kubernetes client, and
-the hook must not fetch one at 03:00 on a trust with no internet egress.
+the hook must not fetch one while it runs, on a trust with no internet egress.
 
 The contract with the dump container, through the shared ``--plan-dir`` emptyDir:
 
 * ``plan`` — written by the init container before either of us starts: ``dump`` or ``skip``.
 * ``go`` — written here once the xnat-web Deployment is at 0 replicas and no xnat-web pod is left.
-* ``abort`` — written here when it could not be stopped, so the dump container fails fast instead
-  of waiting out its timeout.
+* ``abort`` — written here when it could not be stopped, and before every ``_restore``: a dump still
+  running then is stale, so the dump container discards it rather than renaming it into place.
 * ``dump-result`` — written by the dump container: ``ok`` or ``failed``.
 
 The guarantee this ordering buys: xnat-web is only down while the dump runs, and **every** path out
-of here that stopped it either leaves a dump the new server will restore (``ok``) or scales it back
-to the replica count it had. A failure then fails the Job, the pre-upgrade hook, and with it the
-``helm upgrade`` — the site stays on the old release, serving.
+of here that stopped it — a refusal, a timeout, an unexpected exception, SIGTERM from the Job's
+deadline — either leaves a dump the new server will restore (``ok``) or scales it back to the
+replica count it had. Helm has to still be waiting when that happens: the pre-upgrade hook fails,
+the ``helm upgrade`` fails, and the site stays on the old release, serving. The agent derives its
+``--timeout`` from this hook's own ceiling (``trust_upgrade_agent.py``), and the chart refuses an
+``autoUpgrade.activeDeadlineSeconds`` that cannot cover it.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import ssl
 import sys
 import time
@@ -73,10 +77,13 @@ class KubeApi:
         try:
             with urllib.request.urlopen(request, timeout=30, context=self.context) as response:
                 return json.loads(response.read() or b"{}")
-        except urllib.error.HTTPError as error:  # pragma: no cover - exercised through read_replicas
+        except urllib.error.HTTPError as error:
             detail = error.read()[:400].decode(errors="replace")
             raise ApiError(f"{method} {path} -> HTTP {error.code}: {detail}") from error
-        except OSError as error:
+        except (OSError, ValueError) as error:
+            # OSError covers a refused connection and a truncated read; ValueError a body that is not
+            # JSON (a proxy's error page, an empty 200). Either way the wait that made the call has to
+            # see a failure it can act on, not one that escapes it.
             raise ApiError(f"{method} {path} -> {error}") from error
 
     def read_replicas(self, namespace: str, deployment: str) -> int:
@@ -118,7 +125,9 @@ def wait_for_result(plan_dir: str, deadline: float) -> str:
     while True:
         if os.path.exists(path):
             with open(path, encoding="utf-8") as handle:
-                return handle.read().strip()
+                text = handle.read().strip()
+            if text:  # an empty file is a write that has not landed yet, not a verdict
+                return text
         if time.monotonic() >= deadline:
             return "timeout"
         time.sleep(POLL_SECONDS)
@@ -140,7 +149,9 @@ def run(api: KubeApi, args: argparse.Namespace) -> int:
         return 0
     deadline = time.monotonic() + args.timeout_seconds
     try:
-        previous = api.read_replicas(args.namespace, args.deployment)
+        # Never below 1: a retry after an attempt that timed out would otherwise read xnat-web's own
+        # scale-to-0 as "where it was" and leave the site down.
+        previous = max(1, api.read_replicas(args.namespace, args.deployment))
     except ApiError as error:
         print(f"ERROR: could not read {args.deployment}: {error}", file=sys.stderr)
         _write(args.plan_dir, "abort")
@@ -148,21 +159,36 @@ def run(api: KubeApi, args: argparse.Namespace) -> int:
     print(f"xnat-db migrate (stop-xnat-web): scaling {args.deployment} from {previous} to 0 for the dump.")
     try:
         api.scale(args.namespace, args.deployment, 0)
-        wait_for_pods_gone(api, args.namespace, args.selector, deadline)
     except ApiError as error:
+        # The call was refused, so the Deployment was never touched: there is nothing to put back, and
+        # saying XNAT is down would send the operator looking for a pod that is still serving.
         print(f"ERROR: could not stop xnat-web: {error}", file=sys.stderr)
         _write(args.plan_dir, "abort")
-        _restore(api, args, previous)
         return 1
-    _write(args.plan_dir, "go")
-    result = wait_for_result(args.plan_dir, deadline)
-    if result == "ok":
-        # Left at 0 on purpose: the helm upgrade that this hook runs inside applies xnat-web's
-        # `replicas: 1` (templates/xnat-web.yaml) minutes later, onto the restored database.
-        print("xnat-db migrate (stop-xnat-web): dump taken; the upgrade brings xnat-web back.")
-        return 0
-    print(f"ERROR: the dump did not succeed ({result}); starting xnat-web again on the old server.", file=sys.stderr)
-    _restore(api, args, previous)
+    # From here xnat-web is at 0 (or on its way). Every exit — a refusal, an unexpected exception,
+    # SIGTERM from the Job's deadline — must either leave a dump behind ("ok") or put it back.
+    outcome = "not taken"
+    try:
+        wait_for_pods_gone(api, args.namespace, args.selector, deadline)
+        _write(args.plan_dir, "go")
+        outcome = wait_for_result(args.plan_dir, deadline)
+        if outcome == "ok":
+            # Left at 0 on purpose: the helm upgrade that this hook runs inside applies xnat-web's
+            # `replicas: 1` (templates/xnat-web.yaml) straight after the hook, onto the restored
+            # database.
+            print("xnat-db migrate (stop-xnat-web): dump taken; the upgrade brings xnat-web back.")
+            return 0
+        print(
+            f"ERROR: the dump did not succeed ({outcome}); starting xnat-web again on the old server.", file=sys.stderr
+        )
+    except Exception as error:  # noqa: BLE001 - every failure has to put xnat-web back
+        print(f"ERROR: could not stop xnat-web: {type(error).__name__}: {error}", file=sys.stderr)
+    finally:
+        if outcome != "ok":
+            # Before the scale: a dump that finishes while xnat-web is coming back would be renamed
+            # into place, and writes resume on the old cluster the moment it is up.
+            _write(args.plan_dir, "abort")
+            _restore(api, args, previous)
     return 1
 
 
@@ -195,8 +221,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _terminated(signum: int, _frame: object) -> None:
+    """SIGTERM (the Job's activeDeadlineSeconds, a node drain) becomes SystemExit.
+
+    ``run()``'s ``finally`` then still puts xnat-web back; the default handler would exit without
+    unwinding, leaving it at 0 with the Job failed and nobody told.
+    """
+    raise SystemExit(f"stopped by signal {signum} before the dump finished")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    signal.signal(signal.SIGTERM, _terminated)
     token = ""
     if os.path.exists(args.token_file):
         with open(args.token_file, encoding="utf-8") as handle:

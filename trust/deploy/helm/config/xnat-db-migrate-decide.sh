@@ -26,24 +26,46 @@ target=$PG_MAJOR
 say() { echo "xnat-db migrate (decide): $*"; }
 plan() { echo "$1" >"$plan_dir/plan"; }
 
-if [ -s "$PGDATA/PG_VERSION" ]; then
-  # The move already happened (or this release does not change the major).
-  say "$PGDATA already holds a PostgreSQL $(cat "$PGDATA/PG_VERSION") cluster: nothing to dump."
-  plan skip
-elif [ -s "$root/PG_VERSION" ]; then
+# The volume's mode is the host's, and the cluster may belong to another uid (a Debian postgres
+# image's 999). Unreadable must fail the hook: every test below is false on a directory this uid
+# cannot list, so the old "no cluster here" answer would apply the upgrade with no dump behind it
+# and leave the image's own guard to refuse the start afterwards.
+if [ ! -d "$root" ] || [ ! -r "$root" ] || [ ! -x "$root" ]; then
+  >&2 echo "ERROR: $root is not a directory this hook can read (uid $(id -u)), so whether xnat-db moves to a newer PostgreSQL major cannot be decided. Nothing was changed."
+  exit 1
+fi
+
+# The server at the volume root writes postmaster.opts at every start: newer than $1, it has run
+# since $1 was made. Same test as the image's own guard (trust/xnat/postgres/guard-xnat-db-data.sh).
+old_started_since() { [ -e "$1" ] && [ "$root/postmaster.opts" -nt "$1" ]; }
+
+if [ -s "$root/PG_VERSION" ]; then
   current=$(cat "$root/PG_VERSION")
   case "$current:$target" in *[!0-9:]* | :* | *:)
     >&2 echo "ERROR: cannot compare xnat-db's PostgreSQL major ('$current') with the image's ('$target'). Nothing was changed."
     exit 1
     ;;
   esac
-  if [ "$current" -lt "$target" ]; then
-    say "xnat-db moves from PostgreSQL $current to $target: xnat-web will be stopped and the xnat database dumped for the new server to restore."
-    plan dump
-  else
+  if [ "$current" -ge "$target" ]; then
     say "the cluster in $root is already PostgreSQL $current: nothing to dump."
     plan skip
+  elif [ -s "$PGDATA/PG_VERSION" ] && [ -f "$PGDATA/xnat-restored" ] && ! old_started_since "$PGDATA/xnat-restored"; then
+    # The move already happened and the older cluster has not run since: this release changes
+    # nothing, and the old cluster is left for xnat-db-remove-old-cluster.
+    say "the PostgreSQL $current cluster in $root was restored into $PGDATA and has not run since: nothing to dump."
+    plan skip
+  else
+    # Either the move has not happened, or the newer cluster in $PGDATA is out of date: a restore
+    # that did not finish, or a rollback — the site pinned back to the old image, whose server has
+    # run since (the case the image's guard refuses to start on, and whose remedy is this dump).
+    [ ! -s "$PGDATA/PG_VERSION" ] || say "$PGDATA holds a cluster that is out of date (its restore did not finish, or PostgreSQL $current has run since it was restored): dumping again."
+    say "xnat-db moves from PostgreSQL $current to $target: xnat-web will be stopped and the xnat database dumped for the new server to restore."
+    plan dump
   fi
+elif [ -s "$PGDATA/PG_VERSION" ]; then
+  # The move already happened (or this release does not change the major).
+  say "$PGDATA already holds a PostgreSQL $(cat "$PGDATA/PG_VERSION") cluster: nothing to dump."
+  plan skip
 else
   # Only a cluster at the volume root can be moved: the new image looks for the dump one level
   # above its pg<major>/, so from inside a pg<major>/ the dump would land where nothing reads it.

@@ -50,10 +50,19 @@ class _FakeApiServer:
     Role that was not applied.
     """
 
-    def __init__(self, *, replicas: int | None = 1, pods: list[list[str]] | None = None, refuse: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        replicas: int | None = 1,
+        pods: list[list[str]] | None = None,
+        refuse: bool = False,
+        garbage_pods: bool = False,
+    ) -> None:
         self.replicas = replicas
         self.pods = pods if pods is not None else [[]]
         self.refuse = refuse
+        # A 200 whose body is not JSON: a proxy's error page, which used to escape run() unhandled.
+        self.garbage_pods = garbage_pods
         self.scales: list[int] = []
         self.pod_calls = 0
         outer = self
@@ -73,6 +82,14 @@ class _FakeApiServer:
             def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler's interface
                 assert self.headers["Authorization"] == "Bearer test-token"  # pragma: allowlist secret
                 if "/pods" in self.path:
+                    if outer.garbage_pods:
+                        payload = b"<html>gateway</html>"
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html")
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.end_headers()
+                        self.wfile.write(payload)
+                        return
                     answer = outer.pods[min(outer.pod_calls, len(outer.pods) - 1)]
                     outer.pod_calls += 1
                     self._send(200, {"items": [{"metadata": {"name": name}} for name in answer]})
@@ -188,12 +205,50 @@ def test_xnat_web_pods_that_never_go_time_out_and_restore(plan_dir: Path):
         assert not (plan_dir / "go").exists()
 
 
-def test_a_refused_scale_aborts_without_claiming_xnat_web_is_down(plan_dir: Path):
+def test_a_refused_scale_aborts_without_claiming_xnat_web_is_down(plan_dir: Path, capsys):
+    """The scale was refused, so the Deployment was never touched: nothing to restore, nothing down."""
     with _FakeApiServer(refuse=True) as server:
         assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
         assert server.scales == []
         assert (plan_dir / "abort").exists()
         assert not (plan_dir / "go").exists()
+    assert "XNAT is DOWN" not in capsys.readouterr().err
+
+
+def test_a_retry_after_an_attempt_left_xnat_web_at_zero_restores_it(plan_dir: Path):
+    """`previous` is read live: the earlier attempt's own scale-to-0 must not become "where it was"."""
+    with _FakeApiServer(replicas=0, pods=[[]]) as server:
+        _answer(plan_dir, "failed")
+        assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
+        assert server.scales == [0, 1]
+
+
+def test_an_answer_that_is_not_json_still_puts_xnat_web_back(plan_dir: Path, capsys):
+    """A proxy's HTML error page is not an ApiError unless it is made one, and it used to escape run()."""
+    with _FakeApiServer(pods=[[]], garbage_pods=True) as server:
+        assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
+        assert server.scales == [0, 1]
+        assert (plan_dir / "abort").exists(), "the dump container must be told its dump is no longer wanted"
+    assert "could not stop xnat-web" in capsys.readouterr().err
+
+
+def test_a_half_written_result_is_not_a_verdict(plan_dir: Path):
+    """The dump writes `dump-result` atomically; an empty file is a write that has not landed yet."""
+    (plan_dir / "dump-result").write_text("")
+    with _FakeApiServer(pods=[[]]) as server:
+
+        def respond() -> None:
+            deadline = time.monotonic() + 10
+            while not (plan_dir / "go").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.3)
+            (plan_dir / "dump-result").write_text("ok")
+
+        responder = threading.Thread(target=respond, daemon=True)
+        responder.start()
+        assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 0
+        responder.join()
+        assert server.scales == [0], "an empty read must not be mistaken for a failed dump"
 
 
 def test_an_unreadable_deployment_stops_before_anything_is_changed(plan_dir: Path):

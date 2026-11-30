@@ -236,8 +236,12 @@ def stack(tmp_path: Path):
         stack.close()
 
 
-def test_the_hook_leaves_a_dump_the_next_image_restores(stack):
-    """The whole point, end to end: PostgreSQL 12 rows survive into the PostgreSQL 16 cluster."""
+def _move_to_the_new_major(stack):
+    """The upgrade without Kubernetes: rows in the old cluster, the hook over the network, the new image.
+
+    Returns the two containers; leaves the volume after a completed move (the old cluster still at the
+    root, as the Makefile path leaves it for ``xnat-db-remove-old-cluster``).
+    """
     old = stack.server(OLD_IMAGE, "old")
     stack.wait_ready(old)
     assert stack.psql(old, "show server_version").startswith("12"), "the old image must be the older major"
@@ -255,6 +259,16 @@ def test_the_hook_leaves_a_dump_the_next_image_restores(stack):
     dump = stack.hook("xnat-db-migrate-dump.sh")
     assert dump.returncode == 0, f"{dump.stdout}\n{dump.stderr}"
     assert (stack.plan / "dump-result").read_text().strip() == "ok"
+
+    _run("docker", "stop", old)
+    new = stack.server(NEW_IMAGE, "new")
+    stack.wait_ready(new)
+    return old, new
+
+
+def test_the_hook_leaves_a_dump_the_next_image_restores(stack):
+    """The whole point, end to end: PostgreSQL 12 rows survive into the PostgreSQL 16 cluster."""
+    _, new = _move_to_the_new_major(stack)
     root = "/var/lib/postgresql/data"
     owner, size = stack.sh(f'stat -c "%u %s" {root}/xnat-migrate.dump').split()
     assert owner == "70", "the new image reads the dump as uid 70 on its first start"
@@ -262,10 +276,6 @@ def test_the_hook_leaves_a_dump_the_next_image_restores(stack):
     assert stack.sh(f"[ {root}/xnat-migrate.dump -nt {root}/postmaster.opts ] && echo newer") == "newer", (
         "the image's guard refuses a dump older than the last start of the server it came from"
     )
-
-    _run("docker", "stop", old)
-    new = stack.server(NEW_IMAGE, "new")
-    stack.wait_ready(new)
     assert stack.psql(new, "show server_version").startswith("16")
     restored = stack.psql(new, "select id || ':' || part from accession order by id").split()
     assert restored == [f"{accession}:{part}" for accession, part in ROWS]
@@ -273,6 +283,29 @@ def test_the_hook_leaves_a_dump_the_next_image_restores(stack):
     assert marker.stdout.strip().endswith("xnat-restored")
     # The old cluster is kept for a rollback, as on the Makefile path.
     assert stack.sh(f"cat {root}/PG_VERSION") == "12"
+
+
+def test_a_rollback_is_dumped_again_on_the_next_upgrade(stack):
+    """The site pins back to the PostgreSQL 12 release, so the next upgrade must dump that server again.
+
+    The PostgreSQL 16 cluster at $PGDATA is now the stale one: the guard refuses to start on it, and the
+    only way out is a fresh dump of the cluster that has been serving since. Planning `skip` here -- which
+    is what the decide step did before it copied the guard's rule -- left the upgrade to roll out the 16
+    image against a cluster the guard then refused.
+    """
+    old, new = _move_to_the_new_major(stack)
+    decide = stack.hook("xnat-db-migrate-decide.sh")
+    assert decide.returncode == 0, decide.stderr
+    assert (stack.plan / "plan").read_text().strip() == "skip", decide.stdout
+
+    # As the guard's remedy tells the operator: pin the old image, let it run again, then move forward.
+    _run("docker", "stop", new)
+    _run("docker", "start", old)
+    stack.wait_ready(old)
+    decide = stack.hook("xnat-db-migrate-decide.sh")
+    assert decide.returncode == 0, decide.stderr
+    assert (stack.plan / "plan").read_text().strip() == "dump", decide.stdout
+    assert "has run since it was restored" in decide.stdout
 
 
 def test_the_hook_does_nothing_when_the_cluster_is_already_on_the_image_s_major(stack):
@@ -290,6 +323,9 @@ def test_the_hook_does_nothing_when_the_cluster_is_already_on_the_image_s_major(
 def test_a_dump_that_cannot_be_taken_reports_failure_rather_than_half_a_file(stack):
     """No server to dump: the hook must fail loudly, leaving nothing for the new image to restore."""
     (stack.data / "PG_VERSION").write_text("12\n")
+    # A dump an earlier attempt left: the new server would restore it on its first start, so a run that
+    # produces none has to remove it.
+    (stack.data / "xnat-migrate.dump").write_text("stale\n")
     (stack.plan / "plan").write_text("dump\n")
     (stack.plan / "go").write_text("")
     dump = stack.hook("xnat-db-migrate-dump.sh", "TIMEOUT_SECONDS=30")
@@ -308,6 +344,28 @@ def test_the_decision_refuses_a_layout_the_restore_does_not_implement(stack):
     assert not (stack.plan / "plan").exists()
 
 
+def test_the_decision_refuses_a_version_it_cannot_compare(stack):
+    """A cluster whose PG_VERSION is not a number is not guessed at: the hook stops before touching it."""
+    (stack.data / "PG_VERSION").write_text("twelve\n")
+    decide = stack.hook("xnat-db-migrate-decide.sh")
+    assert decide.returncode == 1
+    assert "cannot compare" in decide.stderr
+    assert not (stack.plan / "plan").exists()
+
+
+def test_the_decision_fails_on_a_volume_it_cannot_read(stack):
+    """Never "no cluster here": on an unreadable volume every test below is false, and the upgrade would
+    apply with no dump behind it for the image's guard to refuse afterwards."""
+    stack.data.chmod(0o000)
+    try:
+        decide = stack.hook("xnat-db-migrate-decide.sh")
+    finally:
+        stack.data.chmod(0o777)
+    assert decide.returncode == 1
+    assert "cannot be decided" in decide.stderr
+    assert not (stack.plan / "plan").exists()
+
+
 def test_the_dump_waits_for_xnat_web_and_gives_up_when_it_cannot_be_stopped(stack):
     """`abort` is how the scaler tells the dump container not to sit out its timeout."""
     (stack.plan / "plan").write_text("dump\n")
@@ -315,7 +373,9 @@ def test_the_dump_waits_for_xnat_web_and_gives_up_when_it_cannot_be_stopped(stac
     dump = stack.hook("xnat-db-migrate-dump.sh", "TIMEOUT_SECONDS=30")
     assert dump.returncode == 1
     assert "xnat-web was not stopped" in dump.stderr
-    assert not (stack.plan / "dump-result").exists()
+    assert (stack.plan / "dump-result").read_text().strip() == "failed", (
+        "the scaler is waiting on this file; without it, it waits out its whole timeout"
+    )
 
 
 def test_the_released_images_are_the_two_sides_of_the_move():

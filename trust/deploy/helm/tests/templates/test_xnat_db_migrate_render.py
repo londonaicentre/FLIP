@@ -144,6 +144,33 @@ def test_the_role_can_patch_only_xnat_web_and_never_read_secrets():
     assert "secrets" not in str(role).lower()
 
 
+def test_the_hook_role_grants_nothing_the_upgrade_agent_does_not():
+    """Kubernetes refuses a Role an identity could not hold itself.
+
+    RBAC rejects an escalating RoleBinding, so a trust whose upgrade agent creates this Role needs every
+    permission in it to be inside the agent's own Role. Without the agent the Role is created by helm, which
+    is not limited; with it, an over-granting hook Role fails *every* agent upgrade of an XNAT trust while
+    every render test still passes. Checked here as a subset, the way the API server checks it: same API
+    group, the agent's resources and verbs a superset, and no wider resourceNames.
+    """
+    sets = ("autoUpgrade.enabled=true", "secrets.create=false", "secrets.existingName=trust-release-flip-trust-secrets")
+    roles = {d["metadata"]["name"]: d for d in _render(*sets) if d.get("kind") == "Role"}
+    hook = next(role for name, role in roles.items() if name.startswith(NAME))
+    agent = next(role for name, role in roles.items() if name.endswith("-upgrade-agent"))
+    for rule in hook["rules"]:
+        covered = any(
+            rule["apiGroups"] == granted["apiGroups"]
+            and set(rule["resources"]) <= set(granted["resources"])
+            and set(rule["verbs"]) <= set(granted["verbs"])
+            and (
+                not granted.get("resourceNames")
+                or set(rule.get("resourceNames") or []) <= set(granted["resourceNames"])
+            )
+            for granted in agent["rules"]
+        )
+        assert covered, f"the upgrade agent cannot create this Role: {rule}"
+
+
 def test_the_binding_names_the_hooks_own_service_account():
     hook = _hook()
     assert hook["RoleBinding"]["roleRef"]["name"] == NAME
@@ -164,8 +191,8 @@ def test_the_api_server_policy_selects_this_pod_alone():
 def test_the_dump_reads_the_same_secret_keys_as_xnat_db():
     (container,) = [c for c in _job()["spec"]["template"]["spec"]["containers"] if c["name"] == "dump"]
     keys = {e["name"]: e["valueFrom"]["secretKeyRef"]["key"] for e in container["env"] if "valueFrom" in e}
-    assert keys["POSTGRES_PASSWORD"] == "xnat-datasource-admin-password"
-    assert keys["XNAT_DATASOURCE_PASSWORD"] == "xnat-datasource-password"
+    assert keys["POSTGRES_PASSWORD"] == "xnat-datasource-admin-password"  # pragma: allowlist secret
+    assert keys["XNAT_DATASOURCE_PASSWORD"] == "xnat-datasource-password"  # pragma: allowlist secret
     names = {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"] if "valueFrom" in e}
     assert names == {"flip-trust-secrets"}  # pragma: allowlist secret
 
