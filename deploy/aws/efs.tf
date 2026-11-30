@@ -163,6 +163,66 @@ resource "aws_efs_access_point" "flip_fl" {
 }
 
 ############################
+# File system policy
+############################
+#
+# TLS only, and each task role mounts only the access points its tasks declare,
+# never as root (FLIP-SR-075). Roles are matched on aws:PrincipalArn, not named as
+# principals, so the platform permissions boundary on them cannot deny the mount.
+
+locals {
+  efs_access_points_by_role = {
+    FlApi = {
+      role          = aws_iam_role.ecs_fl_api_task.arn
+      access_points = values(local.fl_api_task_volumes[var.fl_backend])
+    }
+    FlServer = {
+      role = aws_iam_role.ecs_fl_server_task.arn
+      access_points = concat(
+        values(local.fl_server_task_volumes[var.fl_backend]),
+        var.fl_backend == "flower" ? values(local.flower_register_keys_task_volumes) : [],
+      )
+    }
+    FlKitProvision = {
+      role          = aws_iam_role.ecs_fl_kit_provision_task.arn
+      access_points = values(local.fl_kit_provision_task_volumes[var.fl_backend])
+    }
+  }
+}
+
+resource "aws_efs_file_system_policy" "flip_fl" {
+  count          = var.enable_efs ? 1 : 0
+  file_system_id = aws_efs_file_system.flip_fl[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat(
+      [{
+        Sid       = "DenyUnencryptedTransport"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite", "elasticfilesystem:ClientRootAccess"]
+        Resource  = aws_efs_file_system.flip_fl[0].arn
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      }],
+      [for name, r in local.efs_access_points_by_role : {
+        Sid       = "Allow${name}"
+        Effect    = "Allow"
+        Principal = { AWS = "*" }
+        Action    = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+        Resource  = aws_efs_file_system.flip_fl[0].arn
+        Condition = {
+          StringEquals = {
+            "aws:PrincipalArn"                 = r.role
+            "elasticfilesystem:AccessPointArn" = [for ap in distinct(r.access_points) : aws_efs_access_point.flip_fl[ap].arn]
+          }
+        }
+      }],
+    )
+  })
+}
+
+############################
 # SG ingress: NFS from ECS tasks
 ############################
 
