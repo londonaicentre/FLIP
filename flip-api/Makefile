@@ -20,12 +20,12 @@ include ../deploy/env_mode.mk
 MAIN_ENV_FILE ?= $(ENV_FILE_NAME)
 ifneq ("$(wildcard ../$(MAIN_ENV_FILE))","")
 include ../$(MAIN_ENV_FILE)
-export $(shell sed 's/=.*//' ../$(MAIN_ENV_FILE))
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ../$(MAIN_ENV_FILE))
 endif
 # Load GITHUB secrets if they exist
 ifneq ("$(wildcard ../.env.github)","")
 include ../.env.github
-export $(shell sed 's/=.*//' ../.env.github)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ../.env.github)
 endif
 
 # COMPOSE_PROJECT for the -p below. Must follow the .env includes above, which is where

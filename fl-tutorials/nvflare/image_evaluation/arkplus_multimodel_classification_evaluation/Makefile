@@ -22,7 +22,7 @@ UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full
 # --- Load app-specific env ---
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 PROCESSED_CHECKPOINT := $(APP_DIR)/app_files/arkplus_pretrained_weights.pt

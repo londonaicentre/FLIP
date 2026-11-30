@@ -303,9 +303,8 @@ class Settings(BaseSettings):
     def coerce_empty_email_backend(cls, v: object, info: ValidationInfo) -> object:
         """Treat empty-string EMAIL_BACKEND as the per-class field default.
 
-        Same rationale as ``coerce_empty_scan_int``: a name that merely
-        appears in an env file (even commented out) is exported as an empty
-        string by the Makefile's ``export $(shell sed ...)``. Resolving via
+        Same rationale as ``coerce_empty_scan_int``: an env file line with no
+        value (``EMAIL_BACKEND=``) arrives as an empty string. Resolving via
         ``model_fields`` keeps the coercion right per class: "ses" on the
         base/ProdSettings, "console" on DevSettings.
         """
@@ -331,9 +330,8 @@ class Settings(BaseSettings):
     def coerce_empty_auth_setting(cls, v: object, info: ValidationInfo) -> object:
         """Treat an empty-string auth or object-store setting as the per-class field default.
 
-        Same env-file trap as ``coerce_empty_email_backend``: the example env
-        file carries these names commented out, and the Makefile exports the
-        bare name as an empty string. Resolving via ``model_fields`` keeps the
+        Same env-file trap as ``coerce_empty_email_backend``: a name assigned
+        no value arrives as an empty string. Resolving via ``model_fields`` keeps the
         dev defaults on DevSettings and the base values elsewhere.
         """
         if v is None or v == "":
@@ -415,12 +413,10 @@ class Settings(BaseSettings):
     def coerce_empty_scan_int(cls, v: object, info: ValidationInfo) -> object:
         """Treat an empty-string scan-timing or rotation-grace setting as the field default.
 
-        Same rationale as ``coerce_empty_max_model_file_bytes``: these arrive
-        as empty strings whenever the name appears in an env file at all —
-        including *commented out*, since the Makefile's
-        ``export $(shell sed 's/=.*//' ../.env.development)`` strips the value
-        from every line and exports the bare name. Pydantic treats that as a
-        real override and rejects it against ``int``.
+        Same rationale as ``coerce_empty_max_model_file_bytes``: CI injection
+        or an env file line with no value (``KEY=``) hands these over as empty
+        strings. Pydantic treats that as a real override and rejects it
+        against ``int``.
         """
         if v is None or v == "":
             return cls.model_fields[info.field_name].default  # type: ignore[index]
@@ -522,8 +518,8 @@ class DevSettings(Settings):
     # path (it is the recipient the console backend logs), while the sender
     # address is read only by _send_via_ses, so its default exists purely to
     # keep the field non-required. Both tolerate empty-string env values, so a
-    # stale .env.development still carrying (possibly commented-out)
-    # AWS_SES_* lines can't fail EmailStr validation.
+    # stale .env.development still carrying empty AWS_SES_* lines can't fail
+    # EmailStr validation.
     EMAIL_BACKEND: Literal["console"] = "console"
     AWS_SES_ADMIN_EMAIL_ADDRESS: EmailStr = "flip-admin@example.com"
     AWS_SES_SENDER_EMAIL_ADDRESS: EmailStr = "flip-no-reply@example.com"
