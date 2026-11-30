@@ -273,28 +273,28 @@ class TestCleaning(unittest.TestCase):
 
 class TestSecretName(unittest.TestCase):
     def test_a_chart_made_secret_is_named_after_the_release(self):
-        assert subject.secret_name_of({1: _release(1)}, REL) == SECRET_NAME
+        assert subject.live_resource_name({1: _release(1)}, REL) == SECRET_NAME
 
     def test_an_existing_secret_named_in_the_values_wins(self):
         r = _release(1, create=False)
         r["config"]["secrets"]["existingName"] = "flip-trust-secrets"
-        assert subject.secret_name_of({1: r}, REL) == "flip-trust-secrets"
+        assert subject.live_resource_name({1: r}, REL) == "flip-trust-secrets"
 
     def test_the_rendered_secret_document_names_it(self):
         """A release is not always named `trust-release`: `_helpers.tpl` folds a name it already contains."""
         r = _release(1)
         r["manifest"] = r["manifest"].replace(f"name: {SECRET_NAME}", "name: flip-trust-gstt-secrets")
-        assert subject.secret_name_of({1: r}, "flip-trust-gstt") == "flip-trust-gstt-secrets"
+        assert subject.live_resource_name({1: r}, "flip-trust-gstt") == "flip-trust-gstt-secrets"
 
     def test_a_fullname_override_is_followed_when_nothing_was_rendered(self):
         r = _release(1, create=False)
         r["config"]["fullnameOverride"] = "site"
-        assert subject.secret_name_of({1: r}, REL) == "site-secrets"
+        assert subject.live_resource_name({1: r}, REL) == "site-secrets"
 
     def test_the_values_beat_the_rendered_document_when_they_name_an_existing_secret(self):
         r = _release(1)
         r["config"]["secrets"] = {"create": False, "existingName": "kit-secrets"}
-        assert subject.secret_name_of({1: r}, REL) == "kit-secrets"
+        assert subject.live_resource_name({1: r}, REL) == "kit-secrets"
 
 
 class TestMigrate(unittest.TestCase):

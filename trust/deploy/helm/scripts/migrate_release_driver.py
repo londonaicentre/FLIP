@@ -304,8 +304,8 @@ def _metadata_name(doc: str) -> str | None:
     return None
 
 
-def secret_name_of(releases: dict[int, dict], release_name: str) -> str:
-    """The trust Secret the release's pods read: from the latest values, else what the chart rendered."""
+def live_resource_name(releases: dict[int, dict], release_name: str) -> str:
+    """The name of the trust Secret the release's pods read: from the latest values, else what the chart rendered."""
     latest = releases[max(releases)]
     secrets = (latest.get("config") or {}).get("secrets") or {}
     if secrets.get("create", True) is False and secrets.get("existingName"):
@@ -328,30 +328,30 @@ def secret_name_of(releases: dict[int, dict], release_name: str) -> str:
 
 def plan(cluster: Cluster, release: str) -> tuple[str, dict]:
     """``("done" | "migrate" | "resume", context)`` or raise Refused."""
-    in_secrets = cluster.records("secrets", release)
+    legacy = cluster.records("secrets", release)
     in_configmaps = cluster.records("configmaps", release)
-    if not in_secrets and not in_configmaps:
+    if not legacy and not in_configmaps:
         raise Refused(f"no release named {release} is recorded in namespace {cluster.namespace}")
-    if not in_secrets:
+    if not legacy:
         return "done", {"configmaps": sorted(in_configmaps)}
 
-    releases = {rev: decode_record(secret_payload(item)) for rev, item in in_secrets.items()}
+    releases = {rev: decode_record(secret_payload(item)) for rev, item in legacy.items()}
     pending = [f"v{rev} {r['info']['status']}" for rev, r in releases.items() if r["info"]["status"] in PENDING]
     if pending:
         raise Refused(f"a Helm operation is in flight ({', '.join(pending)}); let it finish or roll it back first")
-    secret_name = secret_name_of(releases, release)
-    cleaned = {rev: clean_release(r, secret_name) for rev, r in releases.items()}
+    resource_name = live_resource_name(releases, release)
+    cleaned = {rev: clean_release(r, resource_name) for rev, r in releases.items()}
     written = {rev: decode_record(item["data"]["release"]) for rev, item in in_configmaps.items()}
     ctx = {
-        "records": in_secrets,
-        "wanted": {rev: configmap_for(in_secrets[rev], cleaned[rev]) for rev in in_secrets},
+        "records": legacy,
+        "wanted": {rev: configmap_for(legacy[rev], cleaned[rev]) for rev in legacy},
         "cleaned": cleaned,
         # Still to write: a run of this script may have stopped partway through creating the records.
         "create": sorted(set(cleaned) - set(written)),
         # A ConfigMap revision with no Secret is one whose Secret record a stopped run already deleted; its
         # content can no longer be compared against a Secret, so it is left alone and reported.
         "extra": sorted(set(written) - set(cleaned)),
-        "resource": secret_name,
+        "resource": resource_name,
     }
 
     if not in_configmaps:
@@ -368,7 +368,7 @@ def plan(cluster: Cluster, release: str) -> tuple[str, dict]:
             else "no revision is recorded in both stores, which a run of this migration cannot leave behind"
         )
         raise Refused(
-            f"{release} is recorded in both Secrets (revisions {sorted(in_secrets)}) and ConfigMaps "
+            f"{release} is recorded in both Secrets (revisions {sorted(legacy)}) and ConfigMaps "
             f"(revisions {sorted(in_configmaps)}), and {detail}. "
             "Something else wrote them; find out which record carries the live release before changing either."
         )
