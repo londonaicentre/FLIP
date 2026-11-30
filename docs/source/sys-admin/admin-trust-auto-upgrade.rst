@@ -87,9 +87,11 @@ Staging candidates
 ==================
 
 Staging can also follow develop between releases. The ``Staging candidate`` workflow (``staging_candidate.yml``,
-run on demand from develop) tags develop's head as a *staging candidate*, ``vX.Y.Z-dev.N``: the last release with its
-patch bumped, and develop's commit count. It sorts above the last release and below the next, and each new
-candidate above the one before. The workflow builds every image the Trust chart deploys at that tag and, once all
+run on demand from develop) tags develop's head as a *staging candidate*, ``vX.Y.Z-dev.N``: the next minor release
+after the newest one (after v0.16.2, ``v0.17.0-dev.N``), and develop's commit count. Develop is always the next
+minor release: a patch release (v0.16.3) is cut only from a hotfix branch off main, so it never comes after a
+candidate. A candidate sorts above every release so far and below the next, and each new candidate above the one
+before. The workflow builds every image the Trust chart deploys at that tag and, once all
 of them are green, publishes the chart as ``X.Y.Z-dev.N``.
 
 Two settings, one on each side, have to agree before a Trust moves to one:

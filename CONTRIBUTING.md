@@ -1035,6 +1035,8 @@ See [flip-utils and the PyPI release path](#flip-utils-and-the-pypi-release-path
 
 FLIP follows [Semantic Versioning](https://semver.org/). The version in the **root** [`pyproject.toml`](pyproject.toml) is the FLIP release version — it is what `release.yml` reads to create the git tag.
 
+`develop` is always the **next minor** release, as `main` is in Kubernetes and Rust: a release from `develop` bumps the minor (`v0.16.2` → `v0.17.0`), and a patch release (`v0.16.3`) comes only from a hotfix branch off `main` ([Hotfixes](#hotfixes)). Staging candidates rely on it: `staging_candidate.yml` names develop's builds `v<minor + 1>.0-dev.N` after the newest release, so a candidate sorts below the next release from `develop`. A `develop` release numbered as a patch would sort *below* those candidates, and a staging trust on one would never move to it.
+
 Separately, [`flip-utils/flip/__init__.py`](flip-utils/flip/__init__.py) carries `__version__`, the version of the published `flip-utils` package. It is what `release-pypi.yml` reads, and it is **not** required to track the root version.
 
 Each service has its own version string:

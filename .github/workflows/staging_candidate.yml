@@ -13,8 +13,10 @@
 # built at it and the trust chart published as X.Y.Z-dev.N, so staging trusts on the auto-upgrade
 # `staging` channel can move themselves to develop's build before a release reaches production.
 #
-# X.Y.Z is the newest stable release with the patch bumped, N is develop's commit count: a candidate
-# sorts above the last release and below the next one, and later candidates sort higher. It reuses the
+# Develop is always the next minor release, as main is in Kubernetes and Rust: a patch release comes
+# only from a hotfix branch off main. So X.Y.Z is the newest stable release's minor + 1 (v0.16.2 and a
+# hotfix v0.16.3 both give 0.17.0), and N is develop's commit count: a candidate sorts above every
+# release so far and below the next one, and later candidates sort higher. It reuses the
 # release path: the tag is pushed with GITHUB_TOKEN, which starts no workflow, so the builds are
 # dispatched at the tag (as release.yml does) and the chart is published once they are all green.
 # Staging's hub picks the newest candidate up as its target at its next Terraform apply
@@ -68,8 +70,8 @@ jobs:
                   fi
                   base=$(git tag --list 'v*.*.*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
                   [[ -n "$base" ]] || { echo "::error::no stable release tag to base the candidate on"; exit 1; }
-                  IFS=. read -r major minor patch <<< "${base#v}"
-                  tag="v${major}.${minor}.$((patch + 1))-dev.$(git rev-list --count HEAD)"
+                  IFS=. read -r major minor _ <<< "${base#v}"
+                  tag="v${major}.$((minor + 1)).0-dev.$(git rev-list --count HEAD)"
                   echo "candidate $tag (after $base)"
                   echo "skip=false" >> "$GITHUB_OUTPUT"
                   echo "tag=$tag" >> "$GITHUB_OUTPUT"

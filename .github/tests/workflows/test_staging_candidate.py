@@ -57,7 +57,10 @@ class StagingCandidate(unittest.TestCase):
         assert "exit 1" in step_block(text, "Wait for the builds to go green")
 
     def test_the_candidate_sorts_between_the_last_release_and_the_next(self) -> None:
-        """Run the naming step's script in a scratch repo: base = newest stable tag, patch + 1, N = commit count."""
+        """Run the naming step's script in a scratch repo: newest stable tag's minor + 1, N = commit count.
+
+        Develop is always the next minor: a hotfix v0.16.3 from main still leaves develop at 0.17.0.
+        """
         script = step_block(_steps(), "Name the candidate").split("run: |", 1)[1]
         script = "\n".join(line[18:] if line.startswith(" " * 18) else line for line in script.splitlines())
         with tempfile.TemporaryDirectory() as repo:
@@ -65,15 +68,15 @@ class StagingCandidate(unittest.TestCase):
             subprocess.run(["git", "init", "-q", repo], check=True)
             for n in range(3):
                 subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", str(n)], check=True)
-            for tag in ("v0.16.1", "v0.16.2", "v0.16.3-rc.1", "v0.16.3-dev.1"):
+            for tag in ("v0.16.1", "v0.16.2", "v0.16.3", "v0.17.0-rc.1", "v0.17.0-dev.1"):
                 subprocess.run([*git, "tag", tag, "HEAD~1"], check=True)
             out = Path(repo) / "out"
             subprocess.run(
                 ["bash", "-c", script], cwd=repo, env={"GITHUB_OUTPUT": str(out), "PATH": "/usr/bin:/bin"}, check=True
             )
-            assert "tag=v0.16.3-dev.3" in out.read_text()
+            assert "tag=v0.17.0-dev.3" in out.read_text()
             # A head that already is a candidate cuts nothing.
-            subprocess.run([*git, "tag", "v0.16.3-dev.3"], check=True)
+            subprocess.run([*git, "tag", "v0.17.0-dev.3"], check=True)
             out.write_text("")
             subprocess.run(
                 ["bash", "-c", script], cwd=repo, env={"GITHUB_OUTPUT": str(out), "PATH": "/usr/bin:/bin"}, check=True
