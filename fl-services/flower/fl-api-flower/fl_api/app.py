@@ -46,13 +46,17 @@ from fl_api.utils.version import build_identity
 
 logger = logging.getLogger("uvicorn")
 
+# The route map (Swagger UI, ReDoc, the OpenAPI spec) answers without the FL API key, so it is served only where
+# ENV says development; any other value, or none, turns it off.
+_docs_enabled = os.getenv("ENV") == "development"
+
 app = FastAPI(
     title="FLIP FL API (Flower)",
     description="FL API for Flower deployment runtime.",
     version=build_identity() or "unknown",
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 app.add_exception_handler(ResearcherRefusal, researcher_refusal_handler)
 

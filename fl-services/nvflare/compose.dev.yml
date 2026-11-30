@@ -81,6 +81,8 @@ services:
       - DEBUG=${DEBUG}
       - LOG_LEVEL=${LOG_LEVEL}
       - FL_API_KEY=${FL_API_KEY}
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       # No BUNDLE_URL_ALLOWED_ORIGINS here on purpose: this harness has no hub, so nothing presigns
       # bundle URLs for it (jobs are submitted by folder name) and the fl-api logs the documented
       # empty-allow-list warning at startup. Every hub deployment sets it — see deploy/compose/compose.*.yml.
