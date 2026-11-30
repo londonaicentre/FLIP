@@ -12,7 +12,9 @@
 #
 
 import os
+import subprocess
 import threading
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -20,7 +22,7 @@ from fastapi.testclient import TestClient
 
 from fl_api import app as app_module
 from fl_api.schemas import JobMetadata
-from tests.conftest import REAL_RUN_IN_BACKGROUND
+from tests.conftest import REAL_RUN_IN_BACKGROUND, REAL_START_RUN_WATCHER
 
 
 def test_list_runs_success(client, src_root, mock_flwr_run):
@@ -234,3 +236,206 @@ def test_the_return_to_idle_runs_on_its_own_thread():
 
     assert done.wait(5)
     assert ran_on[0] is not caller
+
+
+def test_many_looks_at_an_ended_run_start_one_return_to_idle(supervised_client, src_root, fake_flwr, monkeypatch):
+    run_id = _submit(supervised_client, src_root)
+    started: list = []
+    monkeypatch.setattr(app_module, "_run_in_background", started.append)
+    fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+
+    for _ in range(3):
+        supervised_client.get("/list_runs")
+        supervised_client.get("/check_client_status")
+
+    assert len(started) == 1
+    started[0]()
+    assert app_module._lifetime == "idle"
+
+
+def test_a_return_to_idle_that_changed_nothing_may_be_tried_again(
+    supervised_client, src_root, fake_supervisor, fake_flwr
+):
+    run_id = _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+    fake_supervisor.failures = [HTTPException(400, "malformed")]  # a 400 leaves the lifetime as it was
+    fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+
+    supervised_client.get("/list_runs")
+    assert app_module._lifetime == "run"
+    supervised_client.get("/list_runs")
+
+    assert fake_supervisor.resets == [None, None]
+    assert app_module._lifetime == "idle"
+
+
+# --- The run watcher: the end of a run returns the net to idle with no request (#2162) ---
+
+
+def test_the_watcher_returns_the_net_to_idle_when_the_run_ends(supervised_client, src_root, fake_supervisor, fake_flwr):
+    run_id = _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+    fake_flwr.runs = [{"run-id": run_id, "status": "running"}]
+    stop = threading.Event()
+    watcher = threading.Thread(target=app_module._watch_run_lifetime, args=(stop, 0.01))
+    watcher.start()
+    try:
+        _wait_until(lambda: fake_flwr.order.count("list") >= 3)
+        assert app_module._lifetime == "run"
+        fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+        _wait_until(lambda: app_module._lifetime == "idle")
+    finally:
+        stop.set()
+        watcher.join(5)
+
+    assert fake_supervisor.resets == [None]
+    assert not (src_root / MODEL).exists()
+
+
+def test_the_watcher_lists_nothing_while_the_net_is_idle(supervised_client, fake_flwr):
+    stop = threading.Event()
+    watcher = threading.Thread(target=app_module._watch_run_lifetime, args=(stop, 0.01))
+    watcher.start()
+    time.sleep(0.2)
+    stop.set()
+    watcher.join(5)
+
+    assert fake_flwr.order == []
+
+
+def test_the_watcher_outlives_a_failed_look(supervised_client, src_root, fake_flwr, monkeypatch):
+    _submit(supervised_client, src_root)
+    looks: list[int] = []
+
+    def _fail():
+        looks.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(app_module, "_reconcile_run_lifetime", _fail)
+    stop = threading.Event()
+    watcher = threading.Thread(target=app_module._watch_run_lifetime, args=(stop, 0.01))
+    watcher.start()
+    try:
+        _wait_until(lambda: len(looks) >= 3)
+    finally:
+        stop.set()
+        watcher.join(5)
+
+
+def test_a_supervised_fl_api_starts_one_run_watcher(supervised, monkeypatch):
+    monkeypatch.setattr(app_module, "_start_run_watcher", REAL_START_RUN_WATCHER)
+    monkeypatch.setattr(app_module, "_run_watcher", None)
+    monkeypatch.setenv("FLOWER_RUN_WATCH_SECONDS", "7")
+    release = threading.Event()
+    intervals: list[float] = []
+
+    def _watch(stop, interval):
+        intervals.append(interval)
+        release.wait(5)
+
+    monkeypatch.setattr(app_module, "_watch_run_lifetime", _watch)
+    try:
+        with TestClient(app_module.app):
+            pass
+        with TestClient(app_module.app):
+            pass
+        _wait_until(lambda: intervals)
+        assert intervals == [7.0]
+    finally:
+        release.set()
+
+
+def test_an_unsupervised_fl_api_starts_no_run_watcher(client, monkeypatch):
+    started: list = []
+    monkeypatch.setattr(app_module, "_start_run_watcher", lambda: started.append(1))
+
+    with TestClient(app_module.app):
+        pass
+
+    assert started == []
+
+
+# --- An upload is never deleted by the end of an earlier lifetime (#2162) ---
+
+
+def _fake_upload(monkeypatch, src_root, entered: threading.Event | None = None):
+    def _upload(model_id, _body, *, upload_dir):
+        if entered is not None:
+            entered.set()
+        (upload_dir / model_id / "app").mkdir(parents=True, exist_ok=True)
+        (upload_dir / model_id / "app" / "new.txt").write_text("the re-queued run's app")
+        return {"status": "ok"}
+
+    monkeypatch.setattr(app_module, "upload_application", _upload)
+
+
+_BODY = {"project_id": "p", "cohort_query": "SELECT 1", "trusts": ["Trust_1"], "bundle_urls": []}
+
+
+def test_a_requeued_model_keeps_its_upload_when_the_previous_run_ends(
+    supervised_client, src_root, fake_supervisor, fake_flwr, monkeypatch
+):
+    run_id = _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+    _fake_upload(monkeypatch, src_root)
+    fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+
+    assert supervised_client.post(f"/upload_app/{MODEL}", json=_BODY).status_code == 200
+    supervised_client.get("/list_runs")
+
+    assert fake_supervisor.resets == [None]
+    assert app_module._lifetime == "idle"
+    assert (src_root / MODEL / "app" / "new.txt").is_file()
+
+
+def test_an_upload_waits_for_a_lifetime_change_in_progress(supervised_client, src_root, monkeypatch):
+    entered = threading.Event()
+    _fake_upload(monkeypatch, src_root, entered)
+    replies: list[int] = []
+
+    with app_module._lifetime_lock:
+        upload = threading.Thread(
+            target=lambda: replies.append(supervised_client.post(f"/upload_app/{MODEL}", json=_BODY).status_code)
+        )
+        upload.start()
+        assert not entered.wait(0.3)
+    upload.join(5)
+
+    assert replies == [200]
+
+
+# --- Every flwr command is bounded (#2162) ---
+
+
+def test_flwr_commands_are_bounded_by_the_cli_timeout(src_root, monkeypatch):
+    seen: list = []
+
+    def _run(command, **kwargs):
+        seen.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(app_module.subprocess, "run", _run)
+    monkeypatch.setenv("FLOWER_CLI_TIMEOUT_SECONDS", "5")
+
+    with pytest.raises(HTTPException) as exc:
+        app_module._list_jobs()
+
+    assert seen == [5.0]
+    assert exc.value.status_code == 500
+    assert "timed out" in exc.value.detail
+
+
+@pytest.mark.parametrize("value", ["", "0", "-1", "soon"])
+def test_the_cli_timeout_defaults_to_60_seconds(monkeypatch, value):
+    monkeypatch.setenv("FLOWER_CLI_TIMEOUT_SECONDS", value)
+
+    assert app_module._get_seconds("FLOWER_CLI_TIMEOUT_SECONDS", 60.0) == 60.0
+
+
+def _wait_until(predicate, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError("condition not met in time")

@@ -204,8 +204,9 @@ Which keys that is, is the subject of the next section.
 One SuperLink lifetime holds at most one run, and a run's lifetime holds only the selected trusts'
 keys, so a run reaches the SuperNodes of the trusts it was approved for and no others:
 
-- **Idle lifetime**: every key in `KEYS_DIR` registered, no run. This is what fl-api restores at
-  start-up and after each run.
+- **Idle lifetime**: every key in `KEYS_DIR` registered, no run. The supervisor starts the SuperLink this
+  way, and fl-api restores it at its own start-up and after each run, which it notices within
+  `FLOWER_RUN_WATCH_SECONDS` (default 15) of the run's end.
 - **Run lifetime**: fl-api calls `POST /reset` on the supervisor (`SUPERVISOR_URL`, header
   `X-Flower-Supervisor-Key`) with the run's slots; the SuperLink restarts (its state is in memory), the
   supervisor registers exactly those slots' keys and answers each slot's node id, and fl-api then
@@ -231,6 +232,8 @@ The supervisors' environment:
 | `FLOWER_SUPEREXEC_SECRET` | SuperLink, ServerApp | Shared SuperExec secret; each supervisor writes it to a private file and removes it from its child's environment |
 | `SUPERVISOR_PORT` | SuperLink | Supervisor listen port (default `8100`) |
 | `SUPERLINK_READY_TIMEOUT_SECONDS` | SuperLink | How long a reset waits for the SuperLink to answer (default `60`) |
+| `FLOWER_RUN_WATCH_SECONDS` | fl-api | How often fl-api looks whether the run has ended, to return the net to idle (default `15`) |
+| `FLOWER_CLI_TIMEOUT_SECONDS` | fl-api | The longest a `flwr` command fl-api runs may take (default `60`) |
 | `FLEET_PROXY_ROUTES_MAP` | proxies | Allowlist map: `fleet-routes.map` (trusts) or `runtime-routes.map` (ServerApp) |
 | `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
 | `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does |

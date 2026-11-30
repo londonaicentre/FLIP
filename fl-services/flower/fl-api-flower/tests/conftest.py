@@ -27,8 +27,9 @@ from fastapi import HTTPException  # noqa: E402
 from fl_api import app as app_module  # noqa: E402
 from fl_api.utils import validation  # noqa: E402
 
-# The real one, before every test replaces it with an inline call.
+# The real ones, before every test replaces them (an inline call; no watcher).
 REAL_RUN_IN_BACKGROUND = app_module._run_in_background
+REAL_START_RUN_WATCHER = app_module._start_run_watcher
 
 
 @pytest.fixture
@@ -66,18 +67,21 @@ def _reset_lifetime_state() -> None:
     app_module._idle_slots = set()
     app_module._current_run_id = None
     app_module._run_models.clear()
+    app_module._idle_return_generation = None
 
 
 @pytest.fixture(autouse=True)
 def reset_lifetime_state(monkeypatch):
     """Start every test on an idle net with no supervisor, today's behaviour by explicit opt-out (#2162).
 
-    The return to idle runs inline here, so a test sees its effects as soon as the request returns. Tests of the
-    supervised path set ``SUPERVISOR_URL`` through ``supervised_client``; the refusal test unsets the opt-out.
+    The return to idle runs inline here, so a test sees its effects as soon as the request returns, and no run
+    watcher starts, so nothing looks at runs behind a test's back. Tests of the supervised path set
+    ``SUPERVISOR_URL`` through ``supervised_client``; the refusal test unsets the opt-out.
     """
     monkeypatch.delenv("SUPERVISOR_URL", raising=False)
     monkeypatch.setenv("FLOWER_SUPERVISOR_DISABLED", "1")
     monkeypatch.setattr(app_module, "_run_in_background", lambda target: target())
+    monkeypatch.setattr(app_module, "_start_run_watcher", lambda: None)
     _reset_lifetime_state()
     yield
     _reset_lifetime_state()

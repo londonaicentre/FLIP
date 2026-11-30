@@ -80,6 +80,7 @@ def on_startup() -> None:
     warn_if_supervision_off()
     if supervisor_enabled():
         _run_in_background(_settle_lifetime_at_startup)
+        _start_run_watcher()
 
 
 _state_lock = threading.Lock()
@@ -100,9 +101,17 @@ _current_run_id: str | None = None
 _run_models: dict[str, str] = {}
 # Bumped by every lifetime change, so a `flwr list` taken before one is never read as describing what followed it.
 _lifetime_generation = 0
-# Held across every reset and the step it belongs to (a submit's list, reset, cleanup and `flwr run`).
+# The generation whose return to idle is under way, so many looks at one ended run start one return, not one each.
+_idle_return_generation: int | None = None
+# Held across every reset and the step it belongs to (a submit's list, reset, cleanup and `flwr run`), and across an
+# upload, so that the end of a lifetime never deletes a job folder while it is being written.
 _lifetime_lock = threading.Lock()
+_run_watcher: threading.Thread | None = None
 _ACTIVE_STATUSES = (JobStatus.PENDING, JobStatus.RUNNING)
+_SUPERVISED_NEEDS_TRUSTS = (
+    "This net's SuperLink is supervised, so every run names the trusts it admits: tutorials, which name none, run "
+    "only on a net with FLOWER_SUPERVISOR_DISABLED=1 (the standalone Flower composes)."
+)
 
 
 def _get_src_root() -> Path:
@@ -135,6 +144,21 @@ def _get_healthcheck_timeout_seconds() -> float:
             raw_value,
         )
         return 1.0
+
+
+def _get_seconds(name: str, default: float) -> float:
+    """A positive number of seconds from the environment, or ``default`` (with a warning) when it is not one."""
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return default
+    try:
+        seconds = float(raw_value)
+    except ValueError:
+        seconds = 0.0
+    if seconds > 0:
+        return seconds
+    logger.warning("Invalid %s='%s'. Falling back to %g seconds.", name, raw_value, default)
+    return default
 
 
 def _check_health(url: str, timeout: float) -> bool:
@@ -172,7 +196,8 @@ def _extract_json_from_stdout(stdout: str) -> dict[str, Any]:
 def _run_flwr_command(command: list[str], cwd: Path, action_name: str) -> subprocess.CompletedProcess[str]:
     # The flwr CLI is this service's own baked venv binary (flwr is a direct dependency),
     # deliberately NOT `uvx flwr`: uvx resolves its tool environment from PyPI at call
-    # time, which the egress-less LZA account cannot reach (FLIP#749).
+    # time, which the egress-less LZA account cannot reach (FLIP#749). Bounded, so that a SuperLink that stops
+    # answering cannot hold a request, the run watcher or the lifetime lock.
     try:
         return subprocess.run(
             command,
@@ -180,6 +205,7 @@ def _run_flwr_command(command: list[str], cwd: Path, action_name: str) -> subpro
             capture_output=True,
             text=True,
             check=False,
+            timeout=_get_seconds("FLOWER_CLI_TIMEOUT_SECONDS", 60.0),
         )
     except Exception as err:
         logger.exception("Failed to run Flower %s command", action_name)
@@ -316,13 +342,11 @@ def _forget_lifetime() -> None:
         _lifetime_generation += 1
 
 
-def _reset(slots: list[str] | None, *, lifetime: Literal["idle", "run"] | None = None) -> None:
+def _reset(slots: list[str] | None) -> None:
     """Reset the SuperLink to the given slots' keys and record the lifetime it begins.
 
     Args:
-        slots: The slots whose SuperNodes the new lifetime admits, or None for every key.
-        lifetime: The lifetime begun; by default "idle" for every key and "run" for a selection. A tutorial run
-            takes every key in a run lifetime.
+        slots: The slots whose SuperNodes the new lifetime admits, a run lifetime; or None for every key, idle.
 
     Raises:
         HTTPException: From ``reset_superlink``. After a 502 the SuperLink admits no SuperNode and holds no run,
@@ -335,7 +359,7 @@ def _reset(slots: list[str] | None, *, lifetime: Literal["idle", "run"] | None =
         if err.status_code != status.HTTP_400_BAD_REQUEST:
             _forget_lifetime()
         raise
-    begun = lifetime or ("idle" if slots is None else "run")
+    begun: Literal["idle", "run"] = "idle" if slots is None else "run"
     with _node_mapping_lock:
         _node_trust_mapping.clear()
         _node_trust_mapping.update({node_id: slot for slot, node_id in nodes.items()})
@@ -412,17 +436,34 @@ def _return_to_idle(generation: int) -> None:
     Does nothing when the lifetime changed after ``generation`` was taken: a newer run's lifetime is not ended by
     what was seen of an older one.
     """
-    with _lifetime_lock:
+    global _idle_return_generation
+    try:
+        with _lifetime_lock:
+            with _node_mapping_lock:
+                if _lifetime != "run" or generation != _lifetime_generation:
+                    return
+                model_ids = list(_run_models.values())
+            try:
+                _reset(None)
+            except HTTPException as err:
+                logger.error("Could not return the SuperLink to idle after its run: %s", err.detail)
+            for model_id in model_ids:
+                _delete_job_folder(model_id)
+    finally:
+        # A failed return that left the lifetime as it was may be tried again by the next look.
         with _node_mapping_lock:
-            if _lifetime != "run" or generation != _lifetime_generation:
-                return
-            model_ids = list(_run_models.values())
-        try:
-            _reset(None)
-        except HTTPException as err:
-            logger.error("Could not return the SuperLink to idle after its run: %s", err.detail)
-        for model_id in model_ids:
-            _delete_job_folder(model_id)
+            if _idle_return_generation == generation:
+                _idle_return_generation = None
+
+
+def _spawn_return_to_idle(generation: int) -> None:
+    """Return the net to idle in the background, once per generation however many looks saw its run end."""
+    global _idle_return_generation
+    with _node_mapping_lock:
+        if _idle_return_generation == generation:
+            return
+        _idle_return_generation = generation
+    _run_in_background(lambda: _return_to_idle(generation))
 
 
 def _return_to_idle_if_done(jobs: list[JobMetadata], generation: int) -> None:
@@ -442,7 +483,7 @@ def _return_to_idle_if_done(jobs: list[JobMetadata], generation: int) -> None:
     # A known run has ended once it is not active, also when the SuperLink no longer lists it (restarted outside
     # fl-api); an unknown one once no run is.
     if (run_id not in active) if run_id is not None else not active:
-        _run_in_background(lambda: _return_to_idle(generation))
+        _spawn_return_to_idle(generation)
 
 
 def _reconcile_run_lifetime() -> None:
@@ -459,6 +500,30 @@ def _reconcile_run_lifetime() -> None:
         logger.warning("Could not list runs to see whether the run has ended: %s", err.detail)
         return
     _return_to_idle_if_done(jobs, generation)
+
+
+def _watch_run_lifetime(stop: threading.Event, interval: float) -> None:
+    """Every ``interval`` seconds until ``stop`` is set, return the net to idle if its run has ended.
+
+    So the end of a run returns the net to idle within one interval, not at the next request that lists runs.
+    """
+    while not stop.wait(interval):
+        try:
+            _reconcile_run_lifetime()
+        except Exception:  # the next look tries again
+            logger.exception("Could not see whether the run has ended.")
+
+
+def _start_run_watcher() -> None:
+    """Start the one run watcher of this process (``FLOWER_RUN_WATCH_SECONDS``, default 15 s between looks)."""
+    global _run_watcher
+    if _run_watcher is not None and _run_watcher.is_alive():
+        return
+    interval = _get_seconds("FLOWER_RUN_WATCH_SECONDS", 15.0)
+    _run_watcher = threading.Thread(
+        target=_watch_run_lifetime, args=(threading.Event(), interval), name="flower-run-watcher", daemon=True
+    )
+    _run_watcher.start()
 
 
 def _settle_lifetime_at_startup() -> None:
@@ -492,7 +557,7 @@ def _end_run_lifetime(run_id: str) -> None:
         if _lifetime != "run" or _current_run_id != run_id:
             return
         generation = _lifetime_generation
-    _run_in_background(lambda: _return_to_idle(generation))
+    _spawn_return_to_idle(generation)
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -588,7 +653,7 @@ def _submit_from_job_dir(
         job_dir: The folder holding the app.
         label: How the logs and errors name the submission.
         apply_config_toml: False for a tutorial, which runs on its own pyproject.toml values.
-        trusts: The slots whose SuperNodes the run admits; None (a tutorial) admits every key.
+        trusts: The slots whose SuperNodes the run admits; required on a supervised net, None for a tutorial.
         model_id: The model whose job folder this is; None for a tutorial.
 
     Returns:
@@ -637,6 +702,8 @@ def _submit_from_job_dir(
 
         if not supervisor_enabled():
             return _flwr_run(command, job_dir, label)
+        if not trusts:  # the routes refuse this first; a supervised net never starts a run open to every trust
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUPERVISED_NEEDS_TRUSTS)
         with _lifetime_lock:
             return _run_in_own_lifetime(command, job_dir, label, trusts, model_id)
     finally:
@@ -677,9 +744,7 @@ def _flwr_run(command: list[str], job_dir: Path, label: str) -> str:
     return resp.run_id
 
 
-def _run_in_own_lifetime(
-    command: list[str], job_dir: Path, label: str, trusts: list[str] | None, model_id: str | None
-) -> str:
+def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: list[str], model_id: str | None) -> str:
     """Start the run on a SuperLink reset to its trusts' keys alone, under ``_lifetime_lock``.
 
     Flower's strategy waits for its minimum number of SuperNodes itself, so nothing here waits for them. Any
@@ -691,10 +756,8 @@ def _run_in_own_lifetime(
             status_code=status.HTTP_409_CONFLICT,
             detail="A Flower run is in progress on this net; another starts once it has ended.",
         )
-    if trusts is None:
-        logger.warning("Tutorial submit %s: the run is not scoped, every trust's SuperNode can join it.", label)
     try:
-        _reset(trusts, lifetime="run")
+        _reset(trusts)
         if model_id is not None:
             _remove_other_models_files(model_id)
         run_id = _flwr_run(command, job_dir, label)
@@ -743,9 +806,11 @@ def submit_run(job_folder: UUID, trusts: list[str] | None = Query(None)) -> str:
 def submit_tutorial(tutorial_name: str) -> str:
     # Tutorial path: pre-baked tutorial folders are submitted by name (not a UUID), e.g.
     # `xray_classification`. Charset/traversal-guarded, contained under the src root.
-    # Runs on the tutorial's own pyproject.toml values, not its platform config.toml, on a SuperLink holding
-    # every trust's key: a tutorial run is not scoped to a selection.
+    # Runs on the tutorial's own pyproject.toml values, not its platform config.toml. A tutorial selects no trusts,
+    # so it runs only on a net opted out of supervision (the standalone composes), never on a supervised one.
     require_supervisor_or_opt_out()
+    if supervisor_enabled():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUPERVISED_NEEDS_TRUSTS)
     return _submit_from_job_dir(_validate_tutorial_folder(tutorial_name), tutorial_name, apply_config_toml=False)
 
 
@@ -821,7 +886,13 @@ def upload_app(model_id: UUID, body: UploadAppRequest) -> dict[str, Any]:
         dict[str, Any]: The status of the upload, with the GPU request it recorded (never enforced on Flower).
     """
     upload_dir = _get_src_root()
-    return upload_application(str(model_id), body, upload_dir=upload_dir)
+    with _lifetime_lock:
+        reply = upload_application(str(model_id), body, upload_dir=upload_dir)
+        # The folder now belongs to the model's next run: the end of an earlier lifetime that ran it keeps it.
+        with _node_mapping_lock:
+            for run_id in [run_id for run_id, model in _run_models.items() if model == str(model_id)]:
+                del _run_models[run_id]
+    return reply
 
 
 app.include_router(router)

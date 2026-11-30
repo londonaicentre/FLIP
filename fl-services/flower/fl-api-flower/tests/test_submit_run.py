@@ -11,8 +11,11 @@
 # limitations under the License.
 #
 
+import json
 import os
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +25,7 @@ from fastapi.testclient import TestClient
 from tomlkit import parse
 
 from fl_api import app as app_module
+from fl_api.utils import supervisor as supervisor_module
 
 _NUMPY_RUN_OK = (
     '{"success": true,"run-id":"5489160741982607593",'
@@ -372,17 +376,58 @@ def test_a_failed_return_to_idle_leaves_the_net_waiting_for_the_next_look(
     assert app_module._lifetime == "idle"
 
 
-def test_tutorial_submit_resets_with_every_key(supervised_client, src_root, fake_supervisor, fake_flwr, caplog):
+@pytest.mark.parametrize("tutorial", ["numpy", "missing"])
+def test_tutorial_submit_is_refused_on_a_supervised_net(
+    supervised_client, src_root, fake_supervisor, fake_flwr, tutorial
+):
+    """A tutorial names no trusts, so it runs only on a net opted out of supervision (the standalone composes)."""
     (src_root / "cat" / "numpy").mkdir(parents=True)
 
-    response = supervised_client.post("/submit_tutorial/numpy")
+    response = supervised_client.post(f"/submit_tutorial/{tutorial}")
 
-    assert response.status_code == 200
-    assert fake_supervisor.resets == [None]
-    assert fake_flwr.order == ["list", "reset", "run"]
-    assert app_module._lifetime == "run"
-    assert app_module._run_models == {}
-    assert "not scoped" in caplog.text
+    assert response.status_code == 409
+    assert "FLOWER_SUPERVISOR_DISABLED=1" in response.json()["detail"]
+    assert fake_supervisor.resets == []
+    assert fake_flwr.order == []
+    assert app_module._lifetime == "idle"
+
+
+def test_a_supervisor_reply_naming_an_unselected_slot_fails_the_submit_and_returns_to_idle(
+    supervised_client, src_root, fake_flwr, monkeypatch
+):
+    """The real client of the supervisor, against a supervisor that registers a slot the run did not select."""
+    replies = [{"Trust_1": "101", "Trust_3": "103"}, {"Trust_1": "104", "Trust_2": "105", "Trust_3": "106"}]
+    asked: list = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["slots"])
+            data = json.dumps({"nodes": replies.pop(0)}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SUPERVISOR_URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(app_module, "reset_superlink", supervisor_module.reset_superlink)
+    _model_dir(src_root)
+    try:
+        response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert response.status_code == 502
+    assert "Trust_3" in response.json()["detail"]
+    assert asked == [["Trust_1"], None]
+    assert "run" not in fake_flwr.order
+    assert app_module._lifetime == "idle"
+    assert app_module._node_trust_mapping == {"104": "Trust_1", "105": "Trust_2", "106": "Trust_3"}
 
 
 def test_platform_submit_removes_every_other_models_files(

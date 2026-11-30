@@ -33,7 +33,7 @@ on ECS it is a `secrets` entry of every task that calls the API) and it opens no
 - `GET /list_runs`
 - `POST /upload_app/{model_id}`
 - `POST /submit_run/{job_folder}` — submit a previously uploaded application; `job_folder` is the Central Hub `model_id` (UUID). flip-api's production path (also exposed as the hidden `/submit_job` alias)
-- `POST /submit_tutorial/{tutorial_name}` — submit a pre-baked tutorial folder by name (e.g. `xray_classification`); the local tutorial harness targets this. The name is resolved to `/app/src/<category>/<name>` (mirroring `fl-tutorials/flower/<category>/<name>`) and must match exactly one folder; a flat `/app/src/<name>` is never used
+- `POST /submit_tutorial/{tutorial_name}` — submit a pre-baked tutorial folder by name (e.g. `xray_classification`); the local tutorial harness targets this. The name is resolved to `/app/src/<category>/<name>` (mirroring `fl-tutorials/flower/<category>/<name>`) and must match exactly one folder; a flat `/app/src/<name>` is never used. A tutorial names no trusts, so a supervised net (`SUPERVISOR_URL` set) answers 409: tutorials run only on the standalone composes
 - `DELETE /abort_run/{run_id}`
 
 ## API docs
@@ -111,6 +111,8 @@ If `targets` are omitted, all registered trust names are returned.
 - `SUPERLINK_ROOT_CERTIFICATES` — when set, the check is HTTPS verified against this CA; unset
   (the standalone insecure dev stack), it is plain HTTP
 - `FLOWER_HEALTHCHECK_TIMEOUT_SECONDS` (default `1.0`)
+- `FLOWER_CLI_TIMEOUT_SECONDS` (default `60`) — the longest any `flwr` command fl-api runs may take; one that takes
+  longer fails its request with a 500
 - `FL_API_KEY`, `FL_API_KEY_HEADER` — see [Authentication](#authentication)
 - `BUNDLE_URL_ALLOWED_ORIGINS` — see below
 - `JOB_CREDENTIAL_DIR` — where the job's hub credential is written for the fl-server; see
@@ -118,7 +120,10 @@ If `targets` are omitted, all registered trust names are returned.
 - `SUPERVISOR_URL` (example: `http://fl-superlink-net-1:8100`), `FLOWER_SUPERVISOR_KEY` — the SuperLink's
   supervisor and the key it requires. Before each run fl-api resets the SuperLink to the run's trusts' keys alone
   (`/submit_job` then needs `trusts=Trust_<N>` for each selected slot), and back to every key once the run has
-  ended or been aborted (#2162)
+  ended or been aborted (#2162). A supervisor reply that registers a slot the run did not select fails the submit
+  (502) and returns the net to idle
+- `FLOWER_RUN_WATCH_SECONDS` (default `15`) — on a supervised net, how often fl-api looks whether the run has ended,
+  so the net returns to idle within that time of the run's end rather than at the next request
 - `FLOWER_SUPERVISOR_DISABLED=1` — for the standalone `fl-services/flower` composes only (a hub never sets it): the
   only way to run without `SUPERVISOR_URL`, and every run is then unscoped. With
   neither set, `/submit_job` and `/submit_tutorial` answer 503
