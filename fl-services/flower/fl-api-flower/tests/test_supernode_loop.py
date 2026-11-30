@@ -38,7 +38,7 @@ exit "${STUB_EXIT:-0}"
 """
 
 
-def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0):
+def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0, heartbeat: Path | None = None):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "flower-supernode").write_text(STUB)
@@ -51,7 +51,7 @@ def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0):
         "STUB_MODE": mode,
         "STUB_EXIT": str(exit_code),
         "FLIP_SUPERNODE_RETRY_SECONDS": "0.1",
-        "FLIP_SUPERNODE_HEARTBEAT_FILE": str(tmp_path / "alive"),
+        "FLIP_SUPERNODE_HEARTBEAT_FILE": str(heartbeat or tmp_path / "alive"),
     }
     log = (tmp_path / "loop.log").open("w")
     return subprocess.Popen(["bash", str(SCRIPT), *ARGS], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -102,6 +102,19 @@ def test_logs_a_state_change_once_not_per_attempt(tmp_path):
         proc.wait(5)
     log = (tmp_path / "loop.log").read_text()
     assert log.count("supernode: waiting for the SuperLink (exit 1)") == 1
+
+
+def test_warns_once_when_the_heartbeat_cannot_be_written(tmp_path):
+    """The probes would restart the pod for a missing heartbeat; the log says why, once, and the loop runs on."""
+    heartbeat = tmp_path / "missing-dir" / "alive"
+    proc = _start(tmp_path, exit_code=1, heartbeat=heartbeat)
+    try:
+        _wait_until(lambda: len(_calls(tmp_path)) >= 5)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    log = (tmp_path / "loop.log").read_text()
+    assert log.count(f"supernode: WARNING: cannot write the heartbeat file {heartbeat}") == 1, log
 
 
 def test_sigterm_stops_the_child_and_the_loop(tmp_path):

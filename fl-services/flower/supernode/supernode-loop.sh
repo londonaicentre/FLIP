@@ -24,6 +24,7 @@ heartbeat="${FLIP_SUPERNODE_HEARTBEAT_FILE:-/tmp/supernode-loop.alive}"
 child=""
 stop=0
 state=""
+beat_warned=0
 
 # shellcheck disable=SC2329  # invoked by the trap
 on_signal() {
@@ -39,8 +40,12 @@ note() {
   echo "supernode: $2"
 }
 
+# A heartbeat that cannot be written fails the trust's probes, which restart the pod: say why, once.
 beat() {
-  touch "$heartbeat" 2>/dev/null || true
+  touch "$heartbeat" 2>/dev/null && return
+  [ "$beat_warned" -eq 1 ] && return
+  beat_warned=1
+  echo "supernode: WARNING: cannot write the heartbeat file $heartbeat; probes that check it will fail"
 }
 
 # Interruptible: a signal ends the wait, not only the sleep.
