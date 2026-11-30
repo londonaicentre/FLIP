@@ -127,7 +127,10 @@ services:
 
   # Runs each run's ServerApp (#2162): flower-superexec under its supervisor, which ends the
   # container once the run's ServerApp is gone; `restart: always` brings up a fresh one, and the
-  # read-only root and the /tmp tmpfs keep nothing from one run to the next.
+  # read-only root and the /tmp tmpfs keep nothing from one run to the next. On Compose that
+  # supervisor, which shares the container with the run's code, is the only thing that replaces it:
+  # best effort, for development only. On ECS fl-api stops the task before each run and waits for a
+  # fresh one (SERVERAPP_ECS_*, fl_api/utils/serverapp_recycle.py).
   fl-serverapp-net-1:
     image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_SERVER_NAME}:${DOCKER_FL_TAG}
     entrypoint: ["python", "/opt/flip/supervisors/serverapp_supervisor.py", "--", "flower-superexec"]

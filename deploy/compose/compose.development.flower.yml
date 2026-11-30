@@ -23,8 +23,9 @@
 #   internal network shared only with fl-api (Control API and supervisor) and the two proxies.
 # - `fl-fleet-proxy-net-<N>` forwards the Fleet API alone to the trusts' SuperNodes on `fl-net-<N>`,
 #   where it answers to `fl-server-net-<N>` (FLIP#1517).
-# - `fl-serverapp-net-<N>` runs each run's ServerApp in its own container, recycled after the run, on
-#   `fl-runtime-net-<N>` (internal), where `fl-runtime-proxy-net-<N>` forwards the Runtime API alone.
+# - `fl-serverapp-net-<N>` runs each run's ServerApp in its own container, which ends itself after the
+#   run (best effort here; on ECS fl-api replaces it), on `fl-runtime-net-<N>` (internal), where
+#   `fl-runtime-proxy-net-<N>` forwards the Runtime API alone.
 #   It keeps `default` for its callbacks to flip-api and its uploads to the object store.
 services:
   # The provisioned FL kits, read-only, so a trust's kit can be downloaded from the UI (FLIP#1852).
@@ -197,7 +198,10 @@ services:
 
   # Runs each run's ServerApp (#2162): flower-superexec under its supervisor, which ends the
   # container once the run's ServerApp is gone; `restart: always` brings up a fresh one, and the
-  # read-only root and the /tmp tmpfs keep nothing from one run to the next.
+  # read-only root and the /tmp tmpfs keep nothing from one run to the next. On Compose that
+  # supervisor, which shares the container with the run's code, is the only thing that replaces it:
+  # best effort, for development only. On ECS fl-api stops the task before each run and waits for a
+  # fresh one (SERVERAPP_ECS_*, fl_api/utils/serverapp_recycle.py).
   fl-serverapp-net-1:
     image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_SERVER_NAME}:${DOCKER_FL_TAG}
     entrypoint: ["python", "/opt/flip/supervisors/serverapp_supervisor.py", "--", "flower-superexec"]

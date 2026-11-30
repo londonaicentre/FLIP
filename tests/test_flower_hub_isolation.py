@@ -13,7 +13,7 @@
 
 Per net N, the SuperLink (``fl-server-net-N``) runs under its supervisor on ``fl-control-net-N`` alone, an
 internal network shared only with fl-api and the two proxies. The ServerApp runs in its own container
-(``fl-serverapp-net-N``), read-only and recycled after each run, on ``fl-runtime-net-N``, where its one route
+(``fl-serverapp-net-N``), read-only and ending itself after each run, on ``fl-runtime-net-N``, where its one route
 to the SuperLink is the runtime proxy serving the Runtime API routes alone. Key registration is the
 supervisor's, so no one-shot registers keys any more.
 

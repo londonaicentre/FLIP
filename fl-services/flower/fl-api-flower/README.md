@@ -111,8 +111,10 @@ If `targets` are omitted, all registered trust names are returned.
 - `SUPERLINK_ROOT_CERTIFICATES` — when set, the check is HTTPS verified against this CA; unset
   (the standalone insecure dev stack), it is plain HTTP
 - `FLOWER_HEALTHCHECK_TIMEOUT_SECONDS` (default `1.0`)
-- `FLOWER_CLI_TIMEOUT_SECONDS` (default `60`) — the longest any `flwr` command fl-api runs may take; one that takes
-  longer fails its request with a 500
+- `FLOWER_CLI_TIMEOUT_SECONDS` (default `60`) — the longest any `flwr` command fl-api runs but `flwr run` may take;
+  one that takes longer fails its request with a 500
+- `FLOWER_RUN_TIMEOUT_SECONDS` (default `180`) — the same for `flwr run`, which builds and uploads the app. flip-api's
+  submit timeout stays above a submit's worst case (`tests/test_submit_run.py` checks it)
 - `FL_API_KEY`, `FL_API_KEY_HEADER` — see [Authentication](#authentication)
 - `BUNDLE_URL_ALLOWED_ORIGINS` — see below
 - `JOB_CREDENTIAL_DIR` — where the job's hub credential is written for the fl-server; see
@@ -124,6 +126,11 @@ If `targets` are omitted, all registered trust names are returned.
   (502) and returns the net to idle
 - `FLOWER_RUN_WATCH_SECONDS` (default `15`) — on a supervised net, how often fl-api looks whether the run has ended,
   so the net returns to idle within that time of the run's end rather than at the next request
+- `SERVERAPP_ECS_CLUSTER`, `SERVERAPP_ECS_SERVICE` — set on ECS only: fl-api then replaces the ServerApp's ECS task
+  around each run (`fl_api/utils/serverapp_recycle.py`). `/upload_app` stops the service's tasks and waits for them
+  to end before it writes a file; `/submit_job` starts the run only once a task started after that stop is running,
+  and fails with 503 after `SERVERAPP_FRESH_TIMEOUT_SECONDS` (default `180`); the end of a run stops the task again.
+  The region is the task's own (`AWS_REGION`)
 - `FLOWER_SUPERVISOR_DISABLED=1` — for the standalone `fl-services/flower` composes only (a hub never sets it): the
   only way to run without `SUPERVISOR_URL`, and every run is then unscoped. With
   neither set, `/submit_job` and `/submit_tutorial` answer 503
