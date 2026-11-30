@@ -165,7 +165,7 @@ make e2e_smoke EXTRA_ARGS="--trusts <CODE>"  # HUB unset: vocabulary-free query_
 ```
 
 The spleen and prostate tutorials additionally need a **data-enrichment** step (label upload to XNAT)
-between the image pull and training; `make e2e_smoke_spleen` (also `e2e_smoke_spleen_evaluation`, both from the root) and `make -C flip-api e2e_smoke_prostate` carry it. Full flag reference, the
+between the image pull and training; `make -C flip-api e2e_smoke_spleen` and `e2e_smoke_prostate` carry it. Full flag reference, the
 enrichment contract, the `$`-escaping trap, smoking a remote (stag / prod / LZA) hub and the
 both-backends switch: [`flip-api/AGENTS.md`](flip-api/AGENTS.md#end-to-end-smoke-test).
 

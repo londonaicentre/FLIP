@@ -1145,19 +1145,35 @@ class E2eSmokeSpleenBackend(unittest.TestCase):
                 for rel in (model_dir, query):
                     assert (REPO / "flip-api" / rel).exists(), (target, backend, rel)
 
-    def test_the_root_targets_forward_to_flip_api(self):
-        """From the root, so HUB loads the env file a remote hub needs: `make -C flip-api` alone has none."""
-        for target in ("e2e_smoke_spleen", "e2e_smoke_spleen_evaluation"):
-            out = dry_run(target, "FL_BACKEND=nvflare", "EXTRA_ARGS=--trusts SCR --gpus 0", subdir=".")
-            assert "upload_spleen_labels_to_xnat.py" in out, (target, out)
-            assert "--trusts SCR --gpus 0" in out, (target, out)
-
     def test_a_command_line_enrichment_replaces_the_default_and_keeps_its_project_id(self):
-        """A trust whose XNAT is out of reach (a TRE) swaps in its own step; `$$` survives the root make."""
+        """A trust whose XNAT is out of reach (a TRE) swaps in its own step; `$$` survives one make."""
         step = "--data-enrichment-cwd /tmp/s --data-enrichment-cmd 'echo $$FLIP_PROJECT_ID > /tmp/s/id'"
-        out = dry_run("e2e_smoke_spleen", "FL_BACKEND=nvflare", f"ENRICHMENT_ARGS={step}", subdir=".")
+        out = dry_run("e2e_smoke_spleen", "FL_BACKEND=nvflare", f"ENRICHMENT_ARGS={step}", subdir="flip-api")
         assert "upload_spleen_labels_to_xnat.py" not in out, out
         assert "echo $FLIP_PROJECT_ID > /tmp/s/id" in out, out
+
+
+class FlipApiEnvFile(unittest.TestCase):
+    """`make -C flip-api` loads the env file HUB names, so a smoke against a remote hub runs with that
+    hub's settings (FLIP#2127). It used to load .env.development whatever HUB said."""
+
+    PROBE = "print-env-file:\n\t@echo MAIN_ENV_FILE=$(MAIN_ENV_FILE)\n"
+
+    def env_file(self, hub: str, env: dict[str, str] | None = None) -> str:
+        result = run_target("print-env-file", subdir="flip-api", probe=self.PROBE, hub=hub, env=env)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return re.search(r"MAIN_ENV_FILE=(\S+)", result.stdout)[1]
+
+    def test_hub_picks_the_hub_env_file(self):
+        assert self.env_file("prod") == ".env.prod"
+        assert self.env_file("stag") == ".env.stag"
+
+    def test_no_hub_keeps_the_development_file(self):
+        assert self.env_file("") == ".env.development"
+
+    def test_the_root_makefile_choice_still_wins(self):
+        """The root exports MAIN_ENV_FILE to every `make -C flip-api`, so a second dev hub keeps its file."""
+        assert self.env_file("prod", env={"MAIN_ENV_FILE": ".env.b.development"}) == ".env.b.development"
 
 
 HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")

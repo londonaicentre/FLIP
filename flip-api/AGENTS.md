@@ -153,7 +153,7 @@ The mapping is cached beside the labels dir (so a re-run needs no huggingface.co
 **`XNAT_WEB_PORT`** — 8105 (GSTT) and 8107 (KCH), not 8104/8106, which are the DICOM SCP receiver
 ports: dialling those reaches a DIMSE listener and hangs rather than refusing the connection.
 
-Through the smoke, `make e2e_smoke_spleen` (or `e2e_smoke_spleen_evaluation`; from the root, or `make -C flip-api …` against the dev hub) carries the
+Through the smoke, `make -C flip-api e2e_smoke_spleen` (or `e2e_smoke_spleen_evaluation`) carries the
 in-tree command already, targeting both dev trusts via `SPLEEN_XNAT_URLS` (override for another roster;
 `SPLEEN_LABELS_DIR` likewise). The enrichment flags ride in `ENRICHMENT_ARGS`, deliberately *not*
 `EXTRA_ARGS` — a command-line variable beats a target-specific one, so folding them together made
@@ -203,12 +203,11 @@ as `FLIP_E2E_TOKEN` (the Cognito **AccessToken** of a TOTP-enrolled admin) plus 
 can renew it across a long training run (through Cognito: a supplied token is never sent to the local Keycloak, even
 when `.env.development` makes it the configured backend). The module also imports flip-api `Settings`, whose dev class requires
 `POSTGRES_PASSWORD` even though the smoke never opens the database — export any dummy value on an LZA env, which has
-none (IAM DB auth). Run it through the root target so `HUB` selects the env file:
+none (IAM DB auth). `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
 `FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
-The spleen targets have root forms for this (`make e2e_smoke_spleen`, `make e2e_smoke_spleen_evaluation`):
-`make -C flip-api … HUB=prod` fails on missing settings before it reaches the hub, because only the root
-Makefile loads the env file. A CPU-only trust also needs `--gpus 0` in `EXTRA_ARGS` and the tutorial's CPU
-settings (its README, "On a CPU-only trust").
+The targets with no root form run the same way, `make -C flip-api e2e_smoke_spleen HUB=prod …`: flip-api's
+Makefile loads the hub's env file itself when `HUB` is set. A CPU-only trust also needs `--gpus 0` in
+`EXTRA_ARGS` and the tutorial's CPU settings (its README, "On a CPU-only trust").
 
 When the trust's XNAT is not reachable from where the smoke runs (a trust in a TRE), the label upload has to
 run on the trust host. Let the enrichment step wait for it: it writes the project id to a file, then blocks
@@ -216,14 +215,14 @@ until a marker appears.
 
 ```bash
 mkdir -p /tmp/spleen && FLIP_E2E_BASE_URL=… FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x \
-  make e2e_smoke_spleen HUB=prod FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>" \
+  make -C flip-api e2e_smoke_spleen HUB=prod FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>" \
   ENRICHMENT_ARGS="--data-enrichment-cwd /tmp/spleen --data-enrichment-cmd 'echo \$\$FLIP_PROJECT_ID > /tmp/spleen/project-id; until [ -f /tmp/spleen/labels-done ]; do sleep 10; done'"
 # when /tmp/spleen/project-id appears: on the trust host, run upload_spleen_labels_to_xnat.py with that
 # --flip-project-id, the trust's own --xnat-url and --require-full-coverage; then touch /tmp/spleen/labels-done
 ```
 
-`ENRICHMENT_ARGS` given on the root command line reaches flip-api as a command-line variable, not through the
-root recipe, so its `$$` survives (unlike a forwarded `EXTRA_ARGS`, above). `--stop-after-enrichment` in
+A command-line `ENRICHMENT_ARGS` replaces the target's default label upload, and `make -C flip-api` expands it
+once, so its `$$FLIP_PROJECT_ID` survives (the `$`-escaping note above). `--stop-after-enrichment` in
 `EXTRA_ARGS` stops after the labels, to check the data path without training.
 
 **A trust without the OMOP vocabulary (FLIP#1390).** A Helm trust deployed with `NO_VOCAB_LOAD=1` (the AKS path)
