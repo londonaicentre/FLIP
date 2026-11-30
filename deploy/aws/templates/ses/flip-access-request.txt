@@ -14,15 +14,15 @@ FLIP - Federated Learning Interoperability Platform
 
 Hello,
 
-A new access request has been submitted on FLIP.
+New access requests have been submitted on FLIP since the last summary.
 
-Request details:
-  Name: {{name}}
-  Email: {{email}}
-  Purpose: {{purpose}}
+New requests waiting: {{count}}
 
-To action this request, sign in to FLIP and open the Admin > Access Requests
-tab, where you can enrol the requester as a user or dismiss the request.
+To review them, sign in to FLIP and open the Admin > Access Requests tab,
+where you can enrol each requester as a user or dismiss the request.
+
+FLIP sends this summary at most once a day, and only on days with new
+requests. Names and reasons are shown in FLIP, not in this email.
 
 The FLIP Team
 Federated Learning Interoperability Platform

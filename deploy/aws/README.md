@@ -1891,7 +1891,7 @@ deploy/aws/
 │   │   ├── password_reset_code.html         # Password reset with verification code
 │   │   └── password_reset_link.html         # Password reset with direct link
 │   └── ses/
-│       ├── flip-access-request.html         # Access request notification
+│       ├── flip-access-request.html         # Daily access-request summary
 │       ├── flip-access-request.txt          # Plain-text fallback
 │       ├── flip-xnat-added-to-project.html  # Added-to-XNAT-project notification
 │       ├── flip-xnat-added-to-project.txt   # Plain-text fallback

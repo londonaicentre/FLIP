@@ -20,7 +20,7 @@ from sqlmodel import Session, col, select
 from flip_api.auth.auth_utils import has_permissions
 from flip_api.auth.dependencies import verify_token
 from flip_api.config import get_settings
-from flip_api.db.database import get_session
+from flip_api.db.database import get_engine, get_session
 from flip_api.db.models.user_models import AccessRequest, PermissionRef
 from flip_api.domain.interfaces.shared import (
     IAccessRequest,
@@ -36,63 +36,63 @@ from flip_api.utils.paging_utils import IPagedData, PagingInfo, get_total_pages,
 router = APIRouter(prefix="/users", tags=["user_services"])
 
 
-def _notify_admins_of_access_request(request: IAccessRequest, access_request: AccessRequest, db: Session) -> None:
-    """Send the admin-notification email for a persisted access request, best-effort.
+def send_access_request_summary(db: Session) -> int:
+    """Email the admin one summary of the pending requests no summary has covered yet (#2135).
 
-    The access request is already durably recorded before this runs, so a failure
-    here is logged and swallowed — a broken, sandboxed or throttled SES backend
-    (see #592) must never fail the user's submission or lose the request (#699).
-    On success the row's ``email_notified`` flag is set so operators can find
-    requests that still need a manual follow-up (``WHERE email_notified IS false``).
+    Sends nothing when there are none. The email carries only the count: names, addresses and
+    reasons come from an unauthenticated form and stay in the Access Requests queue. Requests are
+    marked ``email_notified`` only after the send succeeds, so a failed day is retried the next.
 
     Args:
-        request (IAccessRequest): The submitted access request (email/name/reason).
-        access_request (AccessRequest): The persisted row to flag on success.
-        db (Session): The database session used to flag successful notification.
+        db (Session): Database session; committed when a summary is sent.
 
     Returns:
-        None
+        int: How many requests the summary covered (0 when nothing was sent).
     """
-    try:
-        template_data = {
-            "email": request.email,
-            "name": request.full_name,
-            "purpose": request.reason_for_access,
-        }
-        send_templated_email(
-            recipient=get_settings().AWS_SES_ADMIN_EMAIL_ADDRESS,
-            template_name=ACCESS_REQUEST_TEMPLATE_NAME,
-            template_data=template_data,
+    new_requests = db.exec(
+        select(AccessRequest).where(
+            AccessRequest.status == AccessRequestStatus.PENDING, col(AccessRequest.email_notified).is_(False)
         )
+    ).all()
+    if not new_requests:
+        return 0
+
+    send_templated_email(
+        recipient=get_settings().AWS_SES_ADMIN_EMAIL_ADDRESS,
+        template_name=ACCESS_REQUEST_TEMPLATE_NAME,
+        template_data={"count": len(new_requests)},
+    )
+    now = datetime.utcnow()
+    for access_request in new_requests:
         access_request.email_notified = True
-        access_request.updated_at = datetime.utcnow()
+        access_request.updated_at = now
         db.add(access_request)
-        db.commit()
-        logger.info("Access request notification email dispatched to admin")
+    db.commit()
+    return len(new_requests)
+
+
+def send_access_request_summary_scheduled_task() -> None:
+    """Scheduler entry point: run ``send_access_request_summary``, logging rather than raising on failure."""
+    try:
+        with Session(get_engine()) as db:
+            count = send_access_request_summary(db)
+        if count:
+            logger.info(f"Access request summary sent to admin covering {count} request(s)")
     except Exception:
-        # Swallow: the request is already persisted. Covers SES ``ClientError``
-        # (unverified sender, sandbox, throttling) and any credential/config
-        # error. Operators recover un-notified requests from the DB. Log the row
-        # id (not the email — untrusted PII) so the failure correlates to the
-        # persisted request; ``exception`` attaches the traceback (expected in
-        # prod when SES is sandboxed/throttled — see #592).
-        db.rollback()
-        logger.exception(f"Access request {access_request.id} recorded but admin notification email not sent")
+        logger.exception("Error sending the daily access request summary")
 
 
-# [#114] ✅  [#699] persist-then-notify so a broken email backend can't lose the request
+# [#114] ✅  [#699] the request is stored here; the admin hears of it in the daily summary (#2135)
 @router.post("/access", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def request_access(request: IAccessRequest, db: Session = Depends(get_session)) -> None:
-    """Record a platform access request and notify administrators.
+    """Record a platform access request.
 
-    The request is persisted first so it is never lost, then an admin
-    notification email is sent on a best-effort basis. A failure to send the
-    email does NOT fail the submission (#699); a failure to persist does.
+    Nothing is emailed here: the admin hears of new requests in one daily summary
+    (``send_access_request_summary``), so however many requests arrive, at most one
+    admin email a day goes out (#2135).
 
     A repeat from an address that already has a pending request gets the same 204 but
-    stores nothing and sends no email (#2129), so resubmitting the public form cannot
-    flood the admin inbox. It returns sooner than a stored request, which waits on the
-    email, so the timing can show that an address has a request pending.
+    stores nothing (#2129).
 
     Args:
         request (IAccessRequest): The access request details.
@@ -131,8 +131,6 @@ def request_access(request: IAccessRequest, db: Session = Depends(get_session)) 
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to record access request. Please try again later.",
         ) from e
-
-    _notify_admins_of_access_request(request, access_request, db)
 
 
 @router.get(

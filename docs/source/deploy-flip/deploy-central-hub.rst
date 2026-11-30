@@ -646,8 +646,8 @@ the sandbox, verify each recipient address in the SES console first (*Configurat
 Email address*).
 
 - **Invitation:** register a new user in FLIP. This one comes from Cognito, so it checks Cognito's sender, not SES.
-- **Access request:** submit the *Request Access* form on the sign-in page. The notification goes to
-  ``SES_VERIFIED_EMAIL``.
+- **Access request:** submit the *Request Access* form on the sign-in page. It is covered by the next daily summary,
+  sent at 08:00 UTC to ``SES_VERIFIED_EMAIL``.
 - **XNAT invite:** create a project with that new user in it, then stage and approve it at a trust. When the trust has
   created the project in its XNAT, each project user without an XNAT account there gets an invite with a set-password
   link.
