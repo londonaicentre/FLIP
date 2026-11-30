@@ -14,10 +14,13 @@
 
 """The SuperLink supervisor restarts the SuperLink and registers exactly the keys fl-api names (#2162).
 
-The supervisor runs for real, on a free port, with a stub `flower-superlink` (records its pid, argv and
-environment, then sleeps until SIGTERM) and a stub `flwr` (logs its argv; `supernode ls` answers ready from
-its second call in each SuperLink lifetime, never while `never-ready` exists; `supernode register` hands out
-incrementing node ids) on PATH.
+The supervisor runs for real, on a free port, with stubs on PATH:
+
+- `flower-superlink` records its pid, argv and environment, starts a grandchild that ignores SIGTERM, then
+  sleeps until SIGTERM.
+- `flwr` logs its argv; `supernode ls` answers ready from its second call in each SuperLink lifetime, never
+  while `never-ready` exists; `supernode register` hands out incrementing node ids, and refuses a slot while
+  `refuse-<slot>` exists.
 """
 
 import json
@@ -39,7 +42,7 @@ import pytest
 SUPERVISOR = Path(__file__).resolve().parents[2] / "supervisors" / "superlink_supervisor.py"
 KEY = "test-supervisor-key"  # pragma: allowlist secret
 SECRET = "test-superexec-secret"  # pragma: allowlist secret
-SUPERLINK_ARGS = ["--ssl-ca-certfile", "/certs/ca.crt", "--enable-supernode-auth"]
+SUPERLINK_ARGS = ["--ssl-ca-certfile", "/certs/ca.crt", "--enable-supernode-auth", "--isolation", "process"]
 
 STUB_SUPERLINK = """#!/usr/bin/env bash
 echo $$ > "$STUB_DIR/superlink.pid"
@@ -47,6 +50,9 @@ echo $$ >> "$STUB_DIR/superlink.pids"
 printf '%s\\n' "$@" > "$STUB_DIR/superlink.args"
 env > "$STUB_DIR/superlink.env"
 rm -f "$STUB_DIR/ls.count"
+echo "superlink-start" >> "$STUB_DIR/events"
+(trap '' TERM; while true; do sleep 0.05; done) &
+echo $! >> "$STUB_DIR/grandchild.pids"
 trap 'exit 0' TERM
 while true; do sleep 0.05; done
 """
@@ -65,6 +71,11 @@ case "$2" in
       echo '{"success": false, "error-message": "Connection refused"}'
     fi ;;
   register)
+    echo "register $6" >> "$STUB_DIR/events"
+    if [ -e "$STUB_DIR/refuse-$6" ]; then
+      echo '{"success": false, "error-message": "Failed to register. [code: 23] Public key already in use."}'
+      exit 0
+    fi
     echo "start $6" >> "$STUB_DIR/register.events"
     sleep "${STUB_REGISTER_SECONDS:-0}"
     n=$(( $(cat "$STUB_DIR/node.count" 2>/dev/null || echo 100) + 1 ))
@@ -107,7 +118,7 @@ def _stub_env(tmp_path: Path, **overrides: str) -> dict[str, str]:
         (keys / f"supernode_credentials_{n}.pub").write_text("unused by the stub\n")
     (keys / "server.pub").write_text("not a SuperNode key\n")
     env = {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
         "HOME": str(tmp_path),
         "TMPDIR": str(tmp),
         "STUB_DIR": str(stub_dir),
@@ -122,11 +133,19 @@ def _stub_env(tmp_path: Path, **overrides: str) -> dict[str, str]:
     return env
 
 
-def _start(tmp_path: Path, env: dict[str, str]) -> subprocess.Popen:
+def _start(tmp_path: Path, env: dict[str, str], args: list[str] = SUPERLINK_ARGS) -> subprocess.Popen:
     log = (tmp_path / "supervisor.log").open("w")
     return subprocess.Popen(
-        [sys.executable, str(SUPERVISOR), "--", *SUPERLINK_ARGS], env=env, stdout=log, stderr=subprocess.STDOUT
+        [sys.executable, str(SUPERVISOR), "--", *args], env=env, stdout=log, stderr=subprocess.STDOUT
     )
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def _stop(proc: subprocess.Popen, stub_dir: Path) -> None:
@@ -137,12 +156,13 @@ def _stop(proc: subprocess.Popen, stub_dir: Path) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-    pids = stub_dir / "superlink.pids"
-    for pid in pids.read_text().split() if pids.exists() else []:
-        try:
-            os.kill(int(pid), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    for name in ("superlink.pids", "grandchild.pids"):
+        pids = stub_dir / name
+        for pid in pids.read_text().split() if pids.exists() else []:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 class Sup:
@@ -173,6 +193,9 @@ class Sup:
     def superlink_pid(self) -> int:
         return int((self.stub / "superlink.pid").read_text())
 
+    def grandchildren(self) -> list[int]:
+        return [int(pid) for pid in (self.stub / "grandchild.pids").read_text().split()]
+
     def superlink_starts(self) -> int:
         return len((self.stub / "superlink.pids").read_text().split())
 
@@ -187,6 +210,12 @@ class Sup:
                 assert c[6:] == ["--format", "json"], c
             return [[Path(c[2]).name, *c[4:6]] for c in calls]
         return [c[2:] for c in calls]
+
+    def registered_since_last_start(self) -> list[str]:
+        """The slots `flwr` was asked to register since the SuperLink last started."""
+        events = (self.stub / "events").read_text().splitlines()
+        last_start = len(events) - 1 - events[::-1].index("superlink-start")
+        return [e.split()[1] for e in events[last_start + 1 :]]
 
     def wait_running(self) -> None:
         def running() -> bool:
@@ -235,7 +264,9 @@ def test_null_registers_every_key_file(sup):
     assert [c[2] for c in sup.flwr_calls("register")] == ["Trust_1", "Trust_2", "Trust_3"]
 
 
-@pytest.mark.parametrize("slot", ["Trust_9", "GSTT", "trust_1", "Trust_1\n", "Trust_١", "../Trust_1", 1])
+@pytest.mark.parametrize(
+    "slot", ["Trust_9", "GSTT", "trust_1", "Trust_1\n", "Trust_١", "../Trust_1", 1, ["Trust_1"], None]
+)
 def test_unknown_slot_is_400_and_nothing_restarts(sup, slot):
     before = sup.superlink_pid()
     r = sup.post("/reset", {"slots": ["Trust_1", slot]}, key=KEY)
@@ -245,7 +276,9 @@ def test_unknown_slot_is_400_and_nothing_restarts(sup, slot):
     assert sup.flwr_calls("register") == []
 
 
-@pytest.mark.parametrize("body", [{}, {"slots": "Trust_1"}, {"nodes": ["Trust_1"]}, ["Trust_1"], None])
+@pytest.mark.parametrize(
+    "body", [{}, {"slots": "Trust_1"}, {"slots": []}, {"nodes": ["Trust_1"]}, ["Trust_1"], None, "x" * 70000]
+)
 def test_a_malformed_body_is_400_and_nothing_restarts(sup, body):
     r = sup.request("POST", "/reset", body, key=KEY)
     assert r.status == 400
@@ -263,7 +296,10 @@ def test_superlink_not_ready_is_503_then_next_reset_works(sup):
     (sup.stub / "never-ready").touch()
     r = sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY)
     assert r.status == 503
+    assert "did not answer" in r.json["detail"]
     assert sup.flwr_calls("register") == []
+    # Restarted once more with no key registered, and not reported running.
+    assert sup.superlink_starts() == 3
     assert sup.get("/health").json == {"superlink": "starting"}
     (sup.stub / "never-ready").unlink()
     r = sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY)
@@ -327,19 +363,35 @@ def test_the_flwr_cli_dials_the_local_superlink(sup):
     assert sup.flwr_calls("ls")[0] == ["local", "--format", "json"]
 
 
-def test_sigterm_stops_the_superlink(sup):
-    child = sup.superlink_pid()
+def test_sigterm_stops_the_superlink_and_everything_it_started(sup):
+    pids = [sup.superlink_pid(), *sup.grandchildren()]
     sup.proc.send_signal(signal.SIGTERM)
     sup.proc.wait(15)
+    _wait_until(lambda: not any(_alive(pid) for pid in pids))
 
-    def gone() -> bool:
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
-            return True
-        return False
 
-    _wait_until(gone)
+def test_nothing_from_a_previous_lifetime_survives_a_reset(sup):
+    # The grandchild ignores SIGTERM, so only the process group's SIGKILL ends it.
+    [grandchild] = sup.grandchildren()
+    assert _alive(grandchild)
+    assert sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY).status == 200
+    _wait_until(lambda: not _alive(grandchild))
+
+
+def test_a_refused_key_is_502_and_leaves_no_key_registered(sup):
+    (sup.stub / "refuse-Trust_2").touch()
+    r = sup.post("/reset", {"slots": ["Trust_1", "Trust_2", "Trust_3"]}, key=KEY)
+    assert r.status == 502
+    assert "Trust_2" in r.json["detail"]
+    assert "[code: 23] Public key already in use." in r.json["detail"]
+    # Trust_1 was registered before the refusal; the SuperLink was then restarted with none.
+    assert sup.superlink_starts() == 3
+    assert sup.registered_since_last_start() == []
+    assert sup.get("/health").json == {"superlink": "starting"}
+    (sup.stub / "refuse-Trust_2").unlink()
+    assert sup.post("/reset", {"slots": ["Trust_2"]}, key=KEY).status == 200
+    assert sup.registered_since_last_start() == ["Trust_2"]
+    assert sup.get("/health").json == {"superlink": "running"}
 
 
 def test_refuses_to_start_without_the_secret(tmp_path):
@@ -353,8 +405,8 @@ def test_refuses_to_start_without_the_secret(tmp_path):
     assert not (Path(env["STUB_DIR"]) / "superlink.pid").exists()
 
 
-def test_passthrough_without_a_supervisor_key(tmp_path):
-    env = _stub_env(tmp_path, FLOWER_SUPERVISOR_KEY="")
+def test_passthrough_only_when_the_supervisor_is_disabled(tmp_path):
+    env = _stub_env(tmp_path, FLOWER_SUPERVISOR_KEY="", FLOWER_SUPERVISOR_DISABLED="1")
     del env["FLOWER_SUPEREXEC_SECRET"]
     proc = _start(tmp_path, env)
     stub = Path(env["STUB_DIR"])
@@ -368,3 +420,57 @@ def test_passthrough_without_a_supervisor_key(tmp_path):
     log = (tmp_path / "supervisor.log").read_text()
     assert "WARNING" in log
     assert "not scoped" in log
+
+
+def _refuses(tmp_path: Path, env: dict[str, str], args: list[str] = SUPERLINK_ARGS) -> str:
+    """Run the supervisor, expect it to exit non-zero without starting the SuperLink, return its log."""
+    proc = _start(tmp_path, env, args)
+    try:
+        assert proc.wait(10) != 0
+    finally:
+        _stop(proc, Path(env["STUB_DIR"]))
+    assert not (Path(env["STUB_DIR"]) / "superlink.pid").exists()
+    return (tmp_path / "supervisor.log").read_text()
+
+
+@pytest.mark.parametrize("disabled", [None, "", "0", "true"])
+def test_refuses_to_start_without_key_or_opt_out(tmp_path, disabled):
+    env = _stub_env(tmp_path, FLOWER_SUPERVISOR_KEY="")
+    if disabled is not None:
+        env["FLOWER_SUPERVISOR_DISABLED"] = disabled
+    log = _refuses(tmp_path, env)
+    assert "FLOWER_SUPERVISOR_KEY" in log
+    assert "FLOWER_SUPERVISOR_DISABLED=1" in log
+
+
+@pytest.mark.parametrize(
+    "isolation",
+    [
+        [],
+        ["--isolation", "subprocess"],
+        ["--isolation", "process", "--isolation", "subprocess"],
+        ["--isolation=process", "--isol", "subprocess"],
+        ["--isolation"],
+    ],
+)
+def test_refuses_to_start_without_process_isolation(tmp_path, isolation):
+    log = _refuses(tmp_path, _stub_env(tmp_path), [*SUPERLINK_ARGS[:3], *isolation])
+    assert "--isolation process" in log
+
+
+@pytest.mark.parametrize("isolation", [["--isolation=process"], ["--isolation", "subprocess", "--isol=process"]])
+def test_accepts_every_spelling_of_process_isolation(tmp_path, isolation):
+    env = _stub_env(tmp_path)
+    proc = _start(tmp_path, env, [*SUPERLINK_ARGS[:3], *isolation])
+    try:
+        _wait_until(lambda: (Path(env["STUB_DIR"]) / "superlink.pid").exists())
+        assert proc.poll() is None
+    finally:
+        _stop(proc, Path(env["STUB_DIR"]))
+
+
+@pytest.mark.parametrize("missing", ["flwr", "flower-superlink"])
+def test_refuses_to_start_when_a_flower_binary_is_missing(tmp_path, missing):
+    env = _stub_env(tmp_path)
+    (tmp_path / "bin" / missing).unlink()
+    assert missing in _refuses(tmp_path, env)

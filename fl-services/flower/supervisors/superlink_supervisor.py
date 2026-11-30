@@ -17,22 +17,26 @@
 The SuperLink container's entrypoint: ``superlink_supervisor.py -- <flower-superlink args>``. It starts
 ``flower-superlink`` with no SuperNode key registered and serves, on ``SUPERVISOR_PORT`` (default 8100):
 
-- ``GET /health`` -> ``{"superlink": "running" | "starting"}``, no key needed.
+- ``GET /health`` -> ``{"superlink": "running" | "starting"}``, no key needed. ``running`` means the
+  SuperLink answers and holds exactly the keys the last reset asked for.
 - ``POST /reset`` with ``{"slots": ["Trust_1", ...]}``, or ``{"slots": null}`` for every key in ``KEYS_DIR``,
   and the ``X-Flower-Supervisor-Key`` header: restarts the SuperLink, whose state lives in memory, so the
   new lifetime holds no run and no node, then registers exactly those slots' keys and answers
-  ``{"nodes": {"<slot>": "<node-id>", ...}}``. 400 names a slot that is malformed or has no key file
-  (nothing is restarted), 401 is a wrong key, 503 a SuperLink that did not answer or did not take a key
-  within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60).
+  ``{"nodes": {"<slot>": "<node-id>", ...}}``. 400 is a malformed body or a slot that is malformed or has no
+  key file (nothing is restarted), 401 a wrong key, 502 a key the SuperLink refused, 503 a SuperLink that
+  did not answer within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60). After a 502 or 503 the SuperLink
+  is restarted with no key registered, so it never holds part of a selection.
 
-Without ``FLOWER_SUPERVISOR_KEY`` it execs ``flower-superlink`` unchanged and runs are not scoped. Stdlib only:
-it runs in the SuperLink image's Python, beside flwr.
+It needs ``FLOWER_SUPERVISOR_KEY``, ``FLOWER_SUPEREXEC_SECRET`` and ``--isolation process`` (the ServerApp runs
+in its own container, never beside this process). Only ``FLOWER_SUPERVISOR_DISABLED=1`` runs the SuperLink
+unsupervised, and then runs are not scoped. Stdlib only: it runs in the SuperLink image's Python, beside flwr.
 """
 
 import hmac
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -48,6 +52,7 @@ from _secret import write_secret_file
 
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
 SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"
+DISABLED_ENV = "FLOWER_SUPERVISOR_DISABLED"
 KEY_HEADER = "X-Flower-Supervisor-Key"
 SLOT = re.compile(r"Trust_([0-9]+)")
 KEY_FILE = re.compile(r"supernode_credentials_([0-9]+)\.pub")
@@ -57,7 +62,11 @@ MAX_BODY_BYTES = 64 * 1024
 
 
 class NotReadyError(Exception):
-    """The SuperLink did not answer, or did not register a key, in time."""
+    """The SuperLink did not answer in time."""
+
+
+class RefusedError(Exception):
+    """The SuperLink answered but did not register a key."""
 
 
 def log(message: str) -> None:
@@ -78,7 +87,7 @@ def slot_key_file(slot: str, keys_dir: Path) -> Path:
     Raises:
         ValueError: If the name is not ``Trust_<N>`` or the key file is missing.
     """
-    match = SLOT.fullmatch(slot) if isinstance(slot, str) else None
+    match = SLOT.fullmatch(slot)
     if match is None:
         raise ValueError(f"unknown slot {slot!r}: a slot is named Trust_<N>")
     path = keys_dir / f"supernode_credentials_{match.group(1)}.pub"
@@ -93,13 +102,42 @@ def every_slot(keys_dir: Path) -> list[str]:
     return [f"Trust_{n}" for n in numbers]
 
 
+def isolation_is_process(args: list[str]) -> bool:
+    """Whether ``flower-superlink`` would run with ``--isolation process``.
+
+    argparse takes the last occurrence and any unambiguous prefix of the option name (``--isol``), so every
+    such occurrence counts and the last one decides.
+    """
+    value = None
+    for i, arg in enumerate(args):
+        name, eq, inline = arg.partition("=")
+        if len(name) > 2 and "--isolation".startswith(name):
+            value = inline if eq else (args[i + 1] if i + 1 < len(args) else None)
+    return value == "process"
+
+
+def signal_group(pgid: int, signum: int) -> None:
+    """Send a signal to a process group that may already be gone."""
+    try:
+        os.killpg(pgid, signum)
+    except ProcessLookupError:
+        pass
+
+
 class Supervisor:
-    """Owns the ``flower-superlink`` child process; every restart goes through one lock."""
+    """Owns the ``flower-superlink`` process group; every restart goes through one lock."""
 
     def __init__(
-        self, superlink_args: list[str], env: dict[str, str], flwr_env: dict[str, str], keys_dir: Path, timeout: float
+        self,
+        superlink: list[str],
+        flwr: str,
+        env: dict[str, str],
+        flwr_env: dict[str, str],
+        keys_dir: Path,
+        timeout: float,
     ):
-        self._args = superlink_args
+        self._superlink = superlink
+        self._flwr_bin = flwr
         self._env = env
         self._flwr_env = flwr_env
         self._keys_dir = keys_dir
@@ -112,18 +150,19 @@ class Supervisor:
         """Start the SuperLink with no key registered, then wait for it to exit outside a reset.
 
         Returns:
-            The SuperLink's exit status.
+            The SuperLink's exit status (1 if it could not be started again after a failed reset).
         """
         with self._lock:
             try:
                 self._start()
+                self.ready = True
             except NotReadyError as e:
                 log(f"{e}; waiting for a reset")
         while True:
             with self._lock:
-                code = self._child.poll() if self._child else None
+                code = 1 if self._child is None else self._child.poll()
             if code is not None:
-                log(f"flower-superlink exited with status {code}")
+                log(f"flower-superlink is not running (status {code})")
                 return code
             time.sleep(0.5)
 
@@ -138,51 +177,69 @@ class Supervisor:
 
         Raises:
             ValueError: A slot is malformed or has no key file; nothing was restarted.
-            NotReadyError: The SuperLink did not answer or did not register a key in time.
+            RefusedError: The SuperLink refused a key; it was restarted with no key registered.
+            NotReadyError: The SuperLink did not answer in time; it was restarted with no key registered.
         """
         with self._lock:
             names = every_slot(self._keys_dir) if slots is None else list(dict.fromkeys(slots))
             key_files = {slot: slot_key_file(slot, self._keys_dir) for slot in names}
             self.stop()
-            self._start()
-            return {slot: self._register(slot, path) for slot, path in key_files.items()}
+            try:
+                self._start()
+                nodes = {slot: self._register(slot, path) for slot, path in key_files.items()}
+            except Exception:
+                # Never leave the SuperLink holding part of the selection.
+                self.stop()
+                try:
+                    self._start()
+                except Exception as e:
+                    log(f"the SuperLink did not restart with no key registered: {e!r}")
+                raise
+            self.ready = True
+            return nodes
 
     def stop(self) -> None:
-        """SIGTERM the SuperLink, SIGKILL it after ``STOP_TIMEOUT_SECONDS``."""
+        """SIGTERM the SuperLink's process group, then SIGKILL whatever of it is left after the SuperLink exits.
+
+        The SuperLink waits up to ``STOP_TIMEOUT_SECONDS``; nothing from its lifetime outlives this call.
+        """
         self.ready = False
-        child = self._child
-        if child is None or child.poll() is not None:
+        child, self._child = self._child, None
+        if child is None:
             return
-        child.terminate()
+        signal_group(child.pid, signal.SIGTERM)
         try:
             child.wait(STOP_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
+            pass
+        signal_group(child.pid, signal.SIGKILL)
+        child.wait()
 
     def _start(self) -> None:
-        self._child = subprocess.Popen(["flower-superlink", *self._args], env=self._env)
+        # Its own session, so that stop() reaches everything it started, not only itself.
+        self._child = child = subprocess.Popen(self._superlink, env=self._env, start_new_session=True)
         deadline = time.monotonic() + self._timeout
         while self._flwr(["ls", "local"], max(1.0, deadline - time.monotonic())).get("success") is not True:
-            if self._child.poll() is not None:
-                raise NotReadyError(f"flower-superlink exited with status {self._child.returncode}")
+            if child.poll() is not None:
+                raise NotReadyError(f"flower-superlink exited with status {child.returncode}")
             if time.monotonic() >= deadline:
                 raise NotReadyError(f"the SuperLink did not answer within {self._timeout:g} s")
             time.sleep(0.5)
-        self.ready = True
 
     def _register(self, slot: str, key_file: Path) -> str:
-        # Flower answers a refused key with exit status 0 and "success": false, so only the reply counts.
         reply = self._flwr(["register", str(key_file), "local", "--name", slot], FLWR_TIMEOUT_SECONDS)
+        if not reply:
+            raise NotReadyError(f"the SuperLink did not answer the registration of {slot}")
+        # Flower answers a refused key with exit status 0 and "success": false, so only the reply counts.
         if reply.get("success") is not True or "node-id" not in reply:
-            raise NotReadyError(f"the SuperLink did not register {slot}: {reply.get('error-message', 'no reply')}")
+            raise RefusedError(f"the SuperLink refused the key of {slot}: {reply.get('error-message', reply)}")
         return str(reply["node-id"])
 
     def _flwr(self, args: list[str], timeout: float) -> dict[str, Any]:
         """Run ``flwr supernode <args> --format json``; an empty dict when it gives no JSON object."""
         try:
             result = subprocess.run(
-                ["flwr", "supernode", *args, "--format", "json"],
+                [self._flwr_bin, "supernode", *args, "--format", "json"],
                 env=self._flwr_env,
                 capture_output=True,
                 text=True,
@@ -198,6 +255,8 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
     """Build the request handler serving ``/health`` and ``/reset``."""
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10  # a client that stops sending cannot hold a server thread
+
         def do_GET(self) -> None:
             if self.path != "/health":
                 return self._reply(404, {"detail": "not found"})
@@ -212,6 +271,9 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
                 nodes = supervisor.reset(self._slots())
             except ValueError as e:
                 return self._reply(400, {"detail": str(e)})
+            except RefusedError as e:
+                log(f"reset failed: {e}")
+                return self._reply(502, {"detail": str(e)})
             except NotReadyError as e:
                 log(f"reset failed: {e}")
                 return self._reply(503, {"detail": str(e)})
@@ -229,8 +291,13 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
             if not isinstance(body, dict) or "slots" not in body:
                 raise ValueError('the body must be {"slots": [...] | null}')
             slots = body["slots"]
-            if slots is not None and not isinstance(slots, list):
-                raise ValueError('"slots" must be a list of slot names or null')
+            if slots is None:
+                return None
+            if not isinstance(slots, list) or not slots:
+                raise ValueError('"slots" must name at least one slot, or be null for every key')
+            for slot in slots:
+                if not isinstance(slot, str):
+                    raise ValueError(f"unknown slot {slot!r}: a slot is named Trust_<N>")
             return slots
 
         def _reply(self, status: int, body: dict[str, Any]) -> None:
@@ -249,19 +316,32 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
 
 
 def main(argv: list[str]) -> None:
-    """Supervise ``flower-superlink``, or exec it unchanged when no supervisor key is set.
+    """Supervise ``flower-superlink``, or exec it unchanged when ``FLOWER_SUPERVISOR_DISABLED=1``.
 
     Args:
         argv: The arguments after the script name; everything after a leading ``--`` goes to the SuperLink.
     """
     superlink_args = argv[1:] if argv[:1] == ["--"] else argv
-    key = os.environ.get(KEY_ENV, "")
-    if not key:
+    if os.environ.get(DISABLED_ENV) == "1":
         log(
-            f"WARNING: {KEY_ENV} is not set, so this net is unsupervised: runs are not scoped to their "
-            "selected trusts, and every SuperNode key registered with the SuperLink can join any run."
+            f"WARNING: {DISABLED_ENV}=1, so this net is unsupervised: runs are not scoped to their selected "
+            "trusts, and every SuperNode key registered with the SuperLink can join any run."
         )
         os.execvp("flower-superlink", ["flower-superlink", *superlink_args])
+    key = os.environ.get(KEY_ENV, "")
+    if not key:
+        sys.exit(
+            f"superlink-supervisor: {KEY_ENV} is not set. Set it (fl-api presents the same key), or set "
+            f"{DISABLED_ENV}=1 to run the SuperLink unsupervised, with runs not scoped to their selected trusts."
+        )
+    if not isolation_is_process(superlink_args):
+        sys.exit(
+            "superlink-supervisor: the SuperLink must run with --isolation process, so that no ServerApp runs "
+            "in this container"
+        )
+    superlink, flwr = shutil.which("flower-superlink"), shutil.which("flwr")
+    if superlink is None or flwr is None:
+        sys.exit("superlink-supervisor: flower-superlink and flwr must both be on PATH")
     try:
         secret_file = write_secret_file(SECRET_ENV)
     except ValueError as e:
@@ -274,7 +354,8 @@ def main(argv: list[str]) -> None:
         f'[superlink.local]\naddress = "127.0.0.1:8000"\nroot-certificates = {json.dumps(root_certificates)}\n'
     )
     supervisor = Supervisor(
-        [*superlink_args, "--superexec-auth-secret-file", str(secret_file)],
+        [superlink, *superlink_args, "--superexec-auth-secret-file", str(secret_file)],
+        flwr,
         env,
         {**env, "FLWR_HOME": str(flwr_home)},
         Path(os.environ.get("KEYS_DIR", "/keys")),

@@ -39,6 +39,6 @@ def write_secret_file(env_name: str) -> Path:
         raise ValueError(f"{env_name} is not set")
     # mkstemp creates the file 0600, so the secret is never readable by anyone else, even briefly.
     fd, path = tempfile.mkstemp(prefix="flip-secret-")
-    with os.fdopen(fd, "w") as f:
-        f.write(value)
+    with os.fdopen(fd, "wb") as f:
+        f.write(value.encode())
     return Path(path)
