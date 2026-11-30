@@ -142,6 +142,38 @@ def test_flip_api_only_reads_the_kits():
     assert "aicentre_bucket" not in _statement(policy, "S3FlipBuckets")
 
 
+def test_flip_api_reads_only_the_files_of_a_trust_kit():
+    """The files trust_kit.py puts in a kit; no other statement reaches the kit trees."""
+    policy = _policy("ecs_flip_api_task")
+    read = _statement(policy, "S3ReadFlKits")
+    assert set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', read)) == {
+        "fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
+        "fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
+        "fl-flower-participant-kits/*/net-*/certificates/ca.crt",
+        "fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
+    }
+    statements = re.split(r"\n  statement \{", policy)[1:]
+    reaching = {re.search(r'sid\s*=\s*"(\w+)"', body)[1] for body in statements if "participant-kits" in body}
+    assert reaching == {"S3ReadFlKits", "S3ListFlKits", "DenyHubFlKits", "DenyFlCaState"}
+
+
+def test_flip_api_is_denied_the_hub_side_of_the_kit():
+    """The FL server's and FL API's kits, and Flower's server keys, stay out of reach whatever is granted."""
+    deny = _statement(_policy("ecs_flip_api_task"), "DenyHubFlKits")
+    assert re.search(r'effect\s*=\s*"Deny"', deny)
+    assert set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', deny)) == {
+        "fl-flare-participant-kits/*/services/fl-server-net-*/*",
+        "fl-flare-participant-kits/*/services/flip-fl-api-net-*/*",
+        "fl-flower-participant-kits/*/certificates/*.key",
+    }
+
+
+def test_new_flare_slots_are_named_so_flip_api_can_hand_them_out():
+    """S3ReadFlKits names Trust_*, so add-client refuses any other slot name."""
+    script = (REPO_ROOT / "fl-services" / "nvflare" / "provision" / "scripts" / "add-client.sh").read_text()
+    assert '[[ ! "${NEW_CLIENT_NAME}" =~ ^Trust_[A-Za-z0-9_-]+$ ]]' in script
+
+
 def test_the_flare_upload_keeps_the_ca_state_out_of_the_kit_prefix():
     makefile = (REPO_ROOT / "fl-services" / "nvflare" / "Makefile").read_text()
     target = makefile.split("\nupload-kits-to-s3:\n", 1)[1].split("\n\n", 1)[0]

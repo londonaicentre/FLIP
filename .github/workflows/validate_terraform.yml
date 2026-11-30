@@ -37,6 +37,8 @@ on:
       - "flip-api/Dockerfile"
       - "fl-services/*/*/Dockerfile"
       - "fl-services/nvflare/fl-server/fl-server/entrypoint.sh"
+      # test_fl_kit_iam.py checks the slot names add-client accepts match S3ReadFlKits.
+      - "fl-services/nvflare/provision/scripts/add-client.sh"
       # test_flip_api_ses_iam.py reads the sender address the SES policy must allow.
       - "flip-api/src/flip_api/utils/constants.py"
       # test_validate_terraform_paths.py matches these lists with the PR path gate's pattern rules.
@@ -86,6 +88,8 @@ on:
       - "flip-api/Dockerfile"
       - "fl-services/*/*/Dockerfile"
       - "fl-services/nvflare/fl-server/fl-server/entrypoint.sh"
+      # test_fl_kit_iam.py checks the slot names add-client accepts match S3ReadFlKits.
+      - "fl-services/nvflare/provision/scripts/add-client.sh"
       # test_flip_api_ses_iam.py reads the sender address the SES policy must allow.
       - "flip-api/src/flip_api/utils/constants.py"
       # test_validate_terraform_paths.py matches these lists with the PR path gate's pattern rules.
