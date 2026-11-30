@@ -114,6 +114,33 @@ class TestUpdateUser:
         audit_row = mock_session.add.call_args[0][0]
         assert audit_row.action == "Enabled user"
 
+    @pytest.mark.parametrize("disabled", [False, True])
+    @patch("flip_api.user_services.update_user.has_permissions")
+    def test_update_user_refuses_the_callers_own_disabled_state(
+        self, mock_has_permissions, fake_idp, mock_session, caller_id, disabled
+    ):
+        """A disabled admin's unexpired token must not re-enable the account, nor may an admin lock themselves out."""
+        mock_has_permissions.return_value = True
+
+        response = client.put(f"/api/users/{caller_id}", json={"disabled": disabled})
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert "your own account" in response.json()["detail"]
+        fake_idp.set_enabled.assert_not_called()
+        mock_session.add.assert_not_called()
+
+    @patch("flip_api.user_services.update_user.has_permissions")
+    def test_update_user_lets_the_caller_edit_their_own_profile(
+        self, mock_has_permissions, fake_idp, mock_session, caller_id
+    ):
+        mock_has_permissions.return_value = True
+        fake_idp.get_username.return_value = USERNAME
+
+        response = client.put(f"/api/users/{caller_id}", json={"name": "New Name"})
+
+        assert response.status_code == status.HTTP_200_OK
+        fake_idp.set_enabled.assert_not_called()
+
     @patch("flip_api.user_services.update_user.has_permissions")
     def test_update_user_forbidden(self, mock_has_permissions, fake_idp, sample_user_id):
         mock_has_permissions.return_value = False

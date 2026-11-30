@@ -19,7 +19,7 @@ import { nextTick } from "vue";
 import AiCohortChart from "@/components/AiChart/AiCohortChart.vue";
 import { CHART_SERIES_COLORS, chartToolbox } from "@/components/AiChart/chartTheme";
 
-// jsdom has no canvas — stub the echarts.init pipeline so the onMounted block
+// The test DOM has no canvas — stub the echarts.init pipeline so the onMounted block
 // can run without exercising a real renderer. We capture the last setOption
 // payload to assert chart wiring (series names, legend, xAxis values).
 const setOption = vi.fn();

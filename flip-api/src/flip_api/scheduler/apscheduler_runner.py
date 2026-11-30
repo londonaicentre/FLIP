@@ -10,6 +10,8 @@
 # limitations under the License.
 #
 
+from datetime import timezone
+
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from flip_api.config import get_settings
@@ -22,6 +24,7 @@ from flip_api.project_services.reimport_imaging_project_studies import (
     reimport_imaging_project_studies_scheduled_task,
 )
 from flip_api.trusts_services.expire_staged_trust_keys import expire_staged_trust_keys_scheduled_task
+from flip_api.user_services.access_request import send_access_request_summary_scheduled_task
 
 # Periodic functions to run at set intervals
 scheduler = BackgroundScheduler()
@@ -64,6 +67,9 @@ scheduler.add_job(
     "interval",
     minutes=get_settings().SCHEDULER_TRUST_KEY_EXPIRY_RATE,
 )
+# One admin email a day about new access requests, none on a day without any (FLIP#2135). UTC, so the
+# trigger needs no timezone database in the image: 08:00 in London in winter, 09:00 in summer.
+scheduler.add_job(send_access_request_summary_scheduled_task, "cron", hour=8, timezone=timezone.utc)
 
 
 def start_scheduler() -> None:

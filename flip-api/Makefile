@@ -11,9 +11,13 @@
 #
 
 # Load environment variables. MAIN_ENV_FILE is exported by the root Makefile, so
-# `make up MAIN_ENV_FILE=.env.b.development` reaches here too; the default keeps a
-# standalone `make -C flip-api …` working exactly as before.
-MAIN_ENV_FILE ?= .env.development
+# `make up MAIN_ENV_FILE=.env.b.development` reaches here too. Standalone, the env file follows
+# HUB like every other Makefile that reads it (deploy/env_mode.mk): .env.development when HUB is
+# unset, as before, and the hub's own file for `make -C flip-api <target> HUB=prod|stag` (a smoke
+# against a remote hub, FLIP#2127), which otherwise ran with no hub settings at all.
+READS_HUB_ENV_FILE := yes
+include ../deploy/env_mode.mk
+MAIN_ENV_FILE ?= $(ENV_FILE_NAME)
 ifneq ("$(wildcard ../$(MAIN_ENV_FILE))","")
 include ../$(MAIN_ENV_FILE)
 export $(shell sed 's/=.*//' ../$(MAIN_ENV_FILE))

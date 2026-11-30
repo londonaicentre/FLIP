@@ -238,7 +238,8 @@ Compose deployment, or in the Helm values for Kubernetes. The PACS team supplies
    * - ``XNAT_WEB_PORT``
      - none (Compose only)
      - Host-published port for XNAT's web UI and REST API. Unrelated to DICOM, but it must differ from
-       ``XNAT_PORT`` because the receiver is host-published too. The deploy refuses a collision
+       ``XNAT_PORT`` because a real PACS's receiver is host-published too. The deploy refuses a collision, with
+       the mocked PACS as well
      - none; every kit must set it (``8105`` in the kit template)
    * - ``PACS_SUPPORTS_EXTENDED_NEGOTIATIONS``
      - ``pacs.supportsExtendedNegotiations``
@@ -277,16 +278,17 @@ The PACS must be able to reach XNAT's DICOM receiver. How the receiver is expose
 Compose
 -------
 
-The receiver is **always published on the host**, next to the web UI, so a development deployment uses the same
-wiring as a trust with a real PACS. That is why ``XNAT_WEB_PORT`` and ``XNAT_PORT`` must differ.
+The receiver is **published on the host only when the kit names a real PACS**: ``PACS_HOST`` set to anything but
+``orthanc``, the same test the Helm chart applies. A trust on the mocked PACS publishes no DICOM port; Orthanc reaches
+the receiver over the container network. ``XNAT_WEB_PORT`` and ``XNAT_PORT`` must still differ on every kit, so a
+trust can move to a real PACS without reallocating ports.
 
-The publication binds **every interface** of the host, not just loopback, and a host firewall rule does not close
-it: XNAT runs as a Docker Swarm service, and Docker forwards the port before the host firewall sees the traffic.
-Restrict the port on the network the host sits on.
+Trusts on FLIP v0.6.0 to v0.15.0 published the receiver whatever the PACS. A trust on the mocked PACS stops publishing
+it at its next upgrade.
 
-- FLIP's cloud-hosted mock trusts, which retrieve from the mocked PACS (see `Development: the mocked PACS`_), accept
-  no inbound traffic at all, so the port reaches no further than the instance.
-- An on-prem trust host or a developer machine exposes the receiver to whatever network it is on.
+Where it is published, the publication binds **every interface** of the host, not just loopback, and a host firewall
+rule does not close it: XNAT runs as a Docker Swarm service, and Docker forwards the port before the host firewall
+sees the traffic. Restrict the port to the PACS's sending addresses on the network the host sits on.
 
 .. warning::
 
@@ -406,7 +408,7 @@ C-STORE. Only the peer differs. That is why the development defaults name it:
 * ``PACS_QR_PORT=4242``: Orthanc's DICOM port
 
 The one material difference is the network. Orthanc shares the container network with XNAT; a real PACS is outside
-it. Publishing the receiver on every Compose deployment (see `Compose`_) keeps the mocked setup on the same wiring.
+it, which is why only a real-PACS trust publishes the receiver on the host (see `Compose`_).
 
 .. note::
 

@@ -235,7 +235,7 @@ def main() -> None:
 
     num_workers = int(config.get("DATALOADER_WORKERS", 4))  # as in Ark+; persistent across rounds (FLIP#1434)
     train_loader = DataLoader(
-        Dataset(train_items, transform=get_train_transforms()),
+        Dataset(train_items, transform=get_train_transforms(int(config.get("NUM_CROPS", 4)))),
         batch_size=config["BATCH_SIZE"],
         shuffle=True,
         num_workers=num_workers,
