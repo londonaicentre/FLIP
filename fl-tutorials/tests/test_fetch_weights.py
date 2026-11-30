@@ -13,11 +13,11 @@
 # limitations under the License.
 """``datasets/weights/fetch_weights.py`` — the host-side half of the offline-apps rule (FLIP#1206).
 
-The script stages the torchvision checkpoint a tutorial ships beside its code. These tests pin
-the contract without touching the network: the hash prefix comes from the filename and is what
-the download is checked against, the file lands under the requested directory with the name
-torch.hub expects, an existing file is re-verified rather than trusted, and a failed download
-stages nothing.
+The script stages the checkpoint a tutorial ships beside its code. These tests pin the contract
+without touching the network: every entry pins a full sha256 and a file is checked against all of
+it, on a fresh download and on a file already staged, so one that only shares the eight-char
+prefix in its staged name is refused; the file lands under the requested directory with the name
+torch.hub expects, and a failed or refused download stages nothing.
 """
 
 from __future__ import annotations
@@ -30,28 +30,30 @@ from tutorial_apps import TUTORIALS_ROOT, load_module
 
 fetch_weights = load_module("fetch_weights_under_test", TUTORIALS_ROOT / "datasets" / "weights" / "fetch_weights.py")
 
-
-def _bytes_with_prefix(prefix: str) -> bytes:
-    """Some bytes whose sha256 starts with ``prefix`` — brute-forced, so keep the prefix short."""
-    for n in range(10_000_000):
-        candidate = f"checkpoint {n}".encode()
-        if hashlib.sha256(candidate).hexdigest().startswith(prefix):
-            return candidate
-    raise AssertionError("no preimage found")
+GOOD_BYTES = b"checkpoint"
+GOOD_SHA256 = hashlib.sha256(GOOD_BYTES).hexdigest()
+# Same first 63 hex chars (so the same eight-char staged name) as GOOD_SHA256, different digest.
+NEAR_MISS_SHA256 = GOOD_SHA256[:-1] + ("0" if GOOD_SHA256[-1] != "0" else "1")
 
 
-@pytest.fixture(scope="module")
-def good_bytes() -> bytes:
-    # Two hex chars are enough to exercise the check without a long search.
-    return _bytes_with_prefix("ab")
+def _register(monkeypatch, sha256: str):
+    spec = fetch_weights.Checkpoint(
+        "https://huggingface.co/org/tiny/resolve/main/tiny.pth", sha256=sha256, stage_as=f"tiny-{sha256[:8]}.pth"
+    )
+    monkeypatch.setitem(fetch_weights.CHECKPOINTS, "tiny", spec)
+    return spec
 
 
 @pytest.fixture
-def spec(monkeypatch, good_bytes):
-    """A checkpoint whose URL name carries the (short) hash prefix of ``good_bytes``."""
-    spec = fetch_weights.Checkpoint("https://download.pytorch.org/models/tiny-ab.pth")
-    monkeypatch.setitem(fetch_weights.CHECKPOINTS, "tiny", spec)
-    return spec
+def spec(monkeypatch):
+    """A checkpoint pinned to the full sha256 of ``GOOD_BYTES``."""
+    return _register(monkeypatch, GOOD_SHA256)
+
+
+@pytest.fixture
+def near_miss_spec(monkeypatch):
+    """A checkpoint whose pin shares the staged-name prefix with ``GOOD_BYTES`` but not the full digest."""
+    return _register(monkeypatch, NEAR_MISS_SHA256)
 
 
 # Hosts a checkpoint may be fetched from. An allowlist rather than a single hardcoded prefix,
@@ -60,59 +62,74 @@ def spec(monkeypatch, good_bytes):
 TRUSTED_HOSTS = ("https://download.pytorch.org/models/", "https://huggingface.co/")
 
 
-def test_known_checkpoints_carry_torch_hubs_hash_prefix():
-    """Every entry is hash-verified and staged under a name carrying that hash.
+def test_known_checkpoints_pin_a_full_digest_and_a_hash_named_file():
+    """Every entry pins its full sha256 and is staged under a name carrying its prefix.
 
     The digest is the whole integrity story: the file is fetched over the network once and then
-    trusted by every later run, so nothing may be stageable without one. Publishers that hash-name
-    their files (torchvision) supply it in the URL; those that do not (Hugging Face) must pin
-    ``sha256`` explicitly, and the staged name is rewritten to carry the prefix either way, so an
-    app can check a checkpoint against its own filename.
+    trusted by every later run, so nothing may be stageable without one. The staged name carries
+    the first eight hex chars, so an app can check a checkpoint against its own filename.
     """
     for arch, checkpoint in fetch_weights.CHECKPOINTS.items():
         assert checkpoint.url.startswith(TRUSTED_HOSTS), arch
-        assert len(checkpoint.hash_prefix) == 8, arch
+        assert len(checkpoint.sha256) == 64, arch
+        assert checkpoint.hash_prefix == checkpoint.sha256[:8], arch
         assert Path(checkpoint.filename).stem.endswith(f"-{checkpoint.hash_prefix}"), arch
-        if not fetch_weights.HASH_REGEX.search(checkpoint.url.rsplit("/", 1)[-1]):
-            # Not hash-named upstream, so the digest has to come from the pin, and the staged name
-            # has to be an explicit rewrite rather than whatever the publisher happened to call it.
-            assert checkpoint.sha256 is not None, arch
-            assert checkpoint.stage_as is not None, arch
-            assert checkpoint.sha256.startswith(checkpoint.hash_prefix), arch
-    assert "squeezenet1_1" in fetch_weights.CHECKPOINTS
     assert "medicalnet_resnet10" in fetch_weights.CHECKPOINTS
 
 
-def test_a_checkpoint_without_a_hash_prefix_is_refused():
-    with pytest.raises(ValueError, match="no hash prefix"):
-        _ = fetch_weights.Checkpoint("https://example.org/plain.pth").hash_prefix
+@pytest.mark.parametrize(
+    "sha256",
+    [GOOD_SHA256[:8], GOOD_SHA256 + "0", GOOD_SHA256.upper(), "z" * 64, ""],
+    ids=["prefix-only", "too-long", "uppercase", "not-hex", "empty"],
+)
+def test_a_checkpoint_without_a_full_sha256_is_refused(sha256):
+    with pytest.raises(ValueError, match="full 64-char"):
+        fetch_weights.Checkpoint("https://huggingface.co/org/x.pth", sha256=sha256)
 
 
-def test_stage_downloads_with_the_hash_prefix_and_renames_into_place(spec, tmp_path, monkeypatch, good_bytes):
+def test_a_checkpoint_with_no_sha256_cannot_be_defined():
+    with pytest.raises(TypeError):
+        fetch_weights.Checkpoint("https://huggingface.co/org/x.pth")  # type: ignore[call-arg]
+
+
+def test_stage_downloads_verifies_and_renames_into_place(spec, tmp_path, monkeypatch):
     calls: list[dict] = []
 
     def fake_download(url, dst, **kwargs):
         calls.append({"url": url, "hash_prefix": kwargs["hash_prefix"]})
-        Path(dst).write_bytes(good_bytes)
+        Path(dst).write_bytes(GOOD_BYTES)
 
     monkeypatch.setattr(fetch_weights, "download_url_to_file", fake_download)
     target = fetch_weights.stage("tiny", tmp_path / "weights")
-    assert target == tmp_path / "weights" / "tiny-ab.pth"
-    assert target.read_bytes() == good_bytes
-    assert calls == [{"url": spec.url, "hash_prefix": "ab"}], (
-        "the hash in the filename must be what the download checks"
-    )
-    assert sorted(p.name for p in target.parent.iterdir()) == ["tiny-ab.pth"], "no .part file left behind"
+    assert target == tmp_path / "weights" / f"tiny-{GOOD_SHA256[:8]}.pth"
+    assert target.read_bytes() == GOOD_BYTES
+    assert calls == [{"url": spec.url, "hash_prefix": GOOD_SHA256[:8]}]
+    assert sorted(p.name for p in target.parent.iterdir()) == [target.name], "no .part file left behind"
 
 
-def test_stage_reuses_an_existing_file_only_after_rehashing_it(spec, tmp_path, monkeypatch, good_bytes):
+def test_a_download_matching_only_the_prefix_is_refused_and_removed(near_miss_spec, tmp_path, monkeypatch):
+    # torch.hub's own check sees only the prefix, which this file passes; the full digest must not.
+    monkeypatch.setattr(fetch_weights, "download_url_to_file", lambda url, dst, **k: Path(dst).write_bytes(GOOD_BYTES))
+    with pytest.raises(RuntimeError, match=f"expected {NEAR_MISS_SHA256}"):
+        fetch_weights.stage("tiny", tmp_path / "weights")
+    assert list((tmp_path / "weights").iterdir()) == [], "neither the final name nor the .part may remain"
+
+
+def test_stage_reuses_an_existing_file_only_after_rehashing_it(spec, tmp_path, monkeypatch):
     monkeypatch.setattr(fetch_weights, "download_url_to_file", lambda *a, **k: pytest.fail("must not download"))
     target = tmp_path / spec.filename
-    target.write_bytes(good_bytes)
+    target.write_bytes(GOOD_BYTES)
     assert fetch_weights.stage("tiny", tmp_path) == target
 
     target.write_bytes(b"tampered")
-    with pytest.raises(RuntimeError, match="expected ab"):
+    with pytest.raises(RuntimeError, match=f"expected {GOOD_SHA256}"):
+        fetch_weights.stage("tiny", tmp_path)
+
+
+def test_a_staged_file_matching_only_the_prefix_is_refused(near_miss_spec, tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch_weights, "download_url_to_file", lambda *a, **k: pytest.fail("must not download"))
+    (tmp_path / near_miss_spec.filename).write_bytes(GOOD_BYTES)
+    with pytest.raises(RuntimeError, match=f"expected {NEAR_MISS_SHA256}"):
         fetch_weights.stage("tiny", tmp_path)
 
 
@@ -127,11 +144,11 @@ def test_a_failed_download_stages_nothing(spec, tmp_path, monkeypatch):
     assert not (tmp_path / "weights" / spec.filename).exists(), "the final name must never hold a partial file"
 
 
-def test_cli_stages_the_named_checkpoint(spec, tmp_path, monkeypatch, good_bytes, capsys):
-    monkeypatch.setattr(fetch_weights, "download_url_to_file", lambda url, dst, **k: Path(dst).write_bytes(good_bytes))
+def test_cli_stages_the_named_checkpoint(spec, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fetch_weights, "download_url_to_file", lambda url, dst, **k: Path(dst).write_bytes(GOOD_BYTES))
     fetch_weights.main(["tiny", "--out", str(tmp_path / "out")])
-    assert (tmp_path / "out" / spec.filename).read_bytes() == good_bytes
-    assert "tiny-ab.pth" in capsys.readouterr().out
+    assert (tmp_path / "out" / spec.filename).read_bytes() == GOOD_BYTES
+    assert spec.filename in capsys.readouterr().out
 
 
 def test_cli_refuses_an_unknown_architecture(tmp_path):

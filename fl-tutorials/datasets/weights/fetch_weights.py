@@ -19,15 +19,14 @@ tutorial ships beside its code through the ordinary scanned upload.
 
 Today that is MedicalNet (ResNet-50, with ResNet-10 as the lighter option), the 3-D
 perceptual-loss backbone of the autoencoder tutorial, which loads it from beside its code, and the
-published brain MRI autoencoder the latent diffusion tutorial freezes.
-``squeezenet1_1`` is torchvision's 2-D LPIPS backbone, which no tutorial ships at present. Add an
-entry to ``CHECKPOINTS`` for the next network.
+published brain MRI autoencoder the latent diffusion tutorial freezes. Add an entry to
+``CHECKPOINTS`` for the next network.
 
-Every checkpoint URL carries the first eight sha256 hex chars in its filename (torch.hub's
-convention, ``HASH_REGEX``), and the file is fetched with that prefix as ``hash_prefix`` — the
-same check torch.hub applies to its own downloads — so a tampered or truncated download is
-refused rather than staged. A file already in ``--out`` is re-hashed before it is reused, which
-is more than torch.hub does for its cache.
+Every entry pins the checkpoint's full sha256, and a file is checked against all of it: a fresh
+download before it is renamed into place, and a file already in ``--out`` before it is reused. A
+tampered or truncated file is refused rather than staged. The staged name carries the first eight
+hex chars in torch.hub's ``<arch>-<hex>.<ext>`` form, so an app can match a checkpoint against its
+own name; that short form is a label, not the check.
 """
 
 from __future__ import annotations
@@ -35,22 +34,28 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from torch.hub import HASH_REGEX, download_url_to_file
+from torch.hub import download_url_to_file
+
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
 class Checkpoint:
     url: str
-    #: Full sha256, for publishers that do not put a hash in the filename. torchvision does, so
-    #: its entries leave this unset and the digest is read back out of the name instead.
-    sha256: str | None = None
+    #: The file's full sha256 (64 lowercase hex chars), which every staged file is checked against.
+    sha256: str
     #: Filename to stage under, when the published name carries no hash. The staged name always
     #: ends up in torch.hub's ``<arch>-<first 8 sha256 hex>.<ext>`` form, so an app can check a
     #: checkpoint against its own name without consulting anything else.
     stage_as: str | None = None
+
+    def __post_init__(self) -> None:
+        if not _SHA256_HEX.fullmatch(self.sha256):
+            raise ValueError(f"{self.url}: sha256 must be the full 64-char lowercase hex digest, got {self.sha256!r}")
 
     @property
     def filename(self) -> str:
@@ -58,17 +63,11 @@ class Checkpoint:
 
     @property
     def hash_prefix(self) -> str:
-        """The sha256 prefix torch.hub embeds in the filename (``name-<hex>.pth``)."""
-        if self.sha256 is not None:
-            return self.sha256[:8]
-        match = HASH_REGEX.search(self.filename)
-        if match is None:
-            raise ValueError(f"{self.filename} carries no hash prefix; only hash-named checkpoints are stageable")
-        return match.group(1)
+        """The sha256 prefix torch.hub's naming carries (``name-<hex>.pth``): a label, not the check."""
+        return self.sha256[:8]
 
 
 CHECKPOINTS: dict[str, Checkpoint] = {
-    "squeezenet1_1": Checkpoint("https://download.pytorch.org/models/squeezenet1_1-b8a52dc0.pth"),
     # MedicalNet (Chen, Ma and Zheng, arXiv:1904.00625; Tencent, MIT licence), the 3-D perceptual
     # backbone the autoencoder tutorial ships (ResNet-50; ResNet-10 the lighter option). Published
     # on the Hugging Face hub without a hash in the filename, so the digest is pinned here and the
@@ -94,13 +93,11 @@ CHECKPOINTS: dict[str, Checkpoint] = {
 }
 
 
-def verify(path: Path, hash_prefix: str) -> None:
-    """Raise unless ``path``'s sha256 starts with ``hash_prefix``."""
+def verify(path: Path, sha256: str) -> None:
+    """Raise unless ``path``'s sha256 is exactly ``sha256``, the full digest."""
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if not digest.startswith(hash_prefix):
-        raise RuntimeError(
-            f"{path} has sha256 {digest[: len(hash_prefix)]}…, expected {hash_prefix}…; delete it and re-run"
-        )
+    if digest != sha256:
+        raise RuntimeError(f"{path} has sha256 {digest}, expected {sha256}")
 
 
 def stage(arch: str, out_dir: Path) -> Path:
@@ -108,13 +105,19 @@ def stage(arch: str, out_dir: Path) -> Path:
     spec = CHECKPOINTS[arch]
     target = out_dir / spec.filename
     if target.is_file():
-        verify(target, spec.hash_prefix)
+        verify(target, spec.sha256)
         return target
     out_dir.mkdir(parents=True, exist_ok=True)
     # Download to a sibling and rename into place, so an interrupted fetch never leaves a
     # partial file under the final name for the next run (or `make`) to trust.
     partial = target.with_name(target.name + ".part")
     download_url_to_file(spec.url, str(partial), hash_prefix=spec.hash_prefix, progress=False)
+    # torch.hub checks only the prefix, so the full digest is checked here before the rename.
+    try:
+        verify(partial, spec.sha256)
+    except RuntimeError:
+        partial.unlink()
+        raise
     os.replace(partial, target)
     return target
 
