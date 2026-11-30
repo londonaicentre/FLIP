@@ -102,25 +102,38 @@ module "fl_internal_nlb_security_group" {
   name        = "flip-fl-internal-nlb-sg"
   vpc_id      = local.vpc_id
   description = "Internal FL NLB - FL TCP from the networking-account edge path and in-VPC callers"
-  ingress_rules = [
+  # Only the networking account's edge path, no VPC-wide range (FLIP#2168): a caller inside
+  # the VPC would otherwise reach flip-api past the edge's WAF and logs. The one in-VPC
+  # caller, fl-api, is admitted by its security group below. No CIDRs (a standalone apply)
+  # means no rules, since the module refuses a rule without a source.
+  ingress_rules = length(var.networking_ingress_cidrs) == 0 ? [] : [
     {
-      # VPC CIDR: in-VPC verification (probe curls, fl-api). The networking
-      # ingress CIDRs are the edge-NLB → firewall → TGW path. Trust VPN
-      # CIDRs join this list when the VPN lands.
+      # The edge-NLB → firewall → TGW path. Trust VPN CIDRs join this list when the VPN lands.
       port        = var.FL_SERVER_PORT
-      description = "FL TCP from the networking-account edge NLB path and VPC-internal callers"
-      cidr_blocks = concat([local.vpc_cidr_block], var.networking_ingress_cidrs)
+      description = "FL TCP from the networking-account edge NLB path"
+      cidr_blocks = var.networking_ingress_cidrs
     },
     {
       # Web leg: the networking-account relay NLB (CloudFront VPC origin →
-      # relay → firewall → TGW) dials the internal NLB's web listener. Same
-      # sources as the FL rule; the VPC CIDR keeps in-VPC probe curls working.
+      # relay → firewall → TGW) dials the internal NLB's web listener.
       port        = var.ALB_HTTPS_PORT
-      description = "Web from the networking-account relay NLB path and VPC-internal callers"
-      cidr_blocks = concat([local.vpc_cidr_block], var.networking_ingress_cidrs)
+      description = "Web from the networking-account relay NLB path"
+      cidr_blocks = var.networking_ingress_cidrs
     }
   ]
   tags = { FlipSG = "true" }
+}
+
+# fl-api's FLARE admin kit dials the bare `fl-server-net-1` name, which resolves to this NLB
+# (fl_server_bare_name below), so fl-api is the one in-VPC caller of the FL listener.
+resource "aws_security_group_rule" "fl_internal_nlb_ingress_fl_api" {
+  type                     = "ingress"
+  description              = "FLARE admin from fl-api task (bare fl-server-net-1 name)"
+  from_port                = var.FL_SERVER_PORT
+  to_port                  = var.FL_SERVER_PORT
+  protocol                 = "tcp"
+  security_group_id        = module.fl_internal_nlb_security_group.security_group.id
+  source_security_group_id = aws_security_group.ecs_fl_api.id
 }
 
 module "fl_server_internal_nlb" {
@@ -199,7 +212,7 @@ resource "aws_ssm_parameter" "lza_fl_port" {
 resource "aws_ssm_parameter" "lza_web_nlb_dns_name" {
   # checkov:skip=CKV2_AWS_34:non-secret networking value read CROSS-ACCOUNT by the networking account's edge stack (aicentre-lza-iac) — an AWS-managed CMK cannot be decrypted from another account
   name        = "/flip/networking/web_nlb_dns_name"
-  description = "Internal NLB DNS name - informational (in-VPC verification, e.g. curl from a task); the networking-account edge does not consume it - it targets the static IPs in fl_nlb_private_ips"
+  description = "Internal NLB DNS name - informational; the networking-account edge does not consume it - it targets the static IPs in fl_nlb_private_ips"
   type        = "String"
   value       = module.fl_server_internal_nlb.dns_name
 }

@@ -41,14 +41,28 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_alb_http" {
   source_security_group_id = module.alb_security_group.security_group.id
 }
 
-resource "aws_security_group_rule" "ecs_flip_api_ingress_vpc_http" {
-  type              = "ingress"
-  description       = "HTTP from VPC (fl-server callbacks via Service Discovery)"
-  from_port         = local.api_container_port
-  to_port           = local.api_container_port
-  protocol          = "tcp"
-  security_group_id = aws_security_group.ecs_flip_api.id
-  cidr_blocks       = [local.vpc_cidr_block]
+# fl-server is the only caller inside the VPC: the job callbacks (FLIP_API_INTERNAL_URL over
+# Cloud Map). Every other request comes through the internal NLB's web listener, so it has
+# passed the edge. A VPC-wide rule let anything in the VPC skip the edge (FLIP#2168).
+resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http" {
+  type                     = "ingress"
+  description              = "HTTP from fl-server task (job callbacks via Service Discovery)"
+  from_port                = local.api_container_port
+  to_port                  = local.api_container_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.ecs_flip_api.id
+  source_security_group_id = aws_security_group.ecs_fl_server.id
+
+  # The new source forces a replacement: add this rule before the VPC-wide one goes, so a
+  # running job's callbacks never meet a gap.
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+moved {
+  from = aws_security_group_rule.ecs_flip_api_ingress_vpc_http
+  to   = aws_security_group_rule.ecs_flip_api_ingress_fl_server_http
 }
 
 resource "aws_security_group_rule" "ecs_flip_api_egress_all" {

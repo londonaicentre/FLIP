@@ -166,8 +166,9 @@ def env_of(container: dict) -> dict[str, str]:
 def networking_ingress_cidrs(st: State) -> str:
     """The networking account's ingress CIDRs, as the HCL list the env file carries.
 
-    The internal NLB's rules admit them beside the VPC's own CIDR (fl_ingress_lza.tf),
-    so they are the rules' sources less that one; '' when state has either side missing.
+    They are the internal NLB's rule sources (fl_ingress_lza.tf). State applied before
+    FLIP#2168 also lists the VPC's own CIDR there, so that one is dropped; '' when state has
+    either side missing.
     """
     vpc_cidr = st.attrs("aws_vpc", "lza", mode="data").get("cidr_block")
     rule = st.module_attrs("module.fl_internal_nlb_security_group", "aws_security_group_rule", "ingress")
