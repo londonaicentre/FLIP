@@ -37,13 +37,22 @@
 {{- if .Values.secrets.create }}
 {{- fail "autoUpgrade.enabled needs the trust Secret managed outside the release: set secrets.create=false and secrets.existingName (make -C trust/deploy/helm deploy AUTO_UPGRADE=1 does both). With secrets.create the passwords are stored in the release record the agent can read, and the agent cannot patch the chart's Secret." }}
 {{- end }}
-{{- /* Until FLIP#2071 the agent runs neither xnat-init nor the xnat-db dump a PostgreSQL major-version change needs, so
-     a trust that runs XNAT (every production trust) is upgraded by hand. FLIP#2071 removes this guard. */}}
-{{- if .Values.xnat.enabled }}
-{{- fail "autoUpgrade.enabled cannot be used with XNAT until FLIP#2071: the agent runs neither xnat-init nor the xnat-db dump a PostgreSQL major-version change needs. Upgrade this trust by hand (make -C trust/deploy/helm upgrade-trust-k8s)." }}
-{{- end }}
 {{- if le (int .Values.autoUpgrade.activeDeadlineSeconds) 600 }}
 {{- fail "autoUpgrade.activeDeadlineSeconds must be more than 600: the agent keeps 300 s of it to report before the Job is stopped" }}
+{{- end }}
+{{- /* The pre-upgrade xnat-db dump hook can run for xnat.db.migrateDump.timeoutSeconds + 300 s (the Job's own
+       activeDeadlineSeconds), and helm counts its --timeout from the moment it creates that Job: the agent
+       derives the timeout from the release's values (scripts/trust_upgrade_agent.py), so the tick's deadline
+       has to leave room for the hook and still cover the rest of the upgrade. What is left after the hook
+       must cover two VERIFY_TIMEOUT_S waits (600 s each), the 300 s the chart withholds for the Job's stop and
+       the 120 s report reserve. Below that helm would stop waiting on a dump that is still running, and the
+       dump then leaves xnat-web at 0 on an upgrade that has already failed. */}}
+{{- if and .Values.xnat.enabled .Values.xnat.db.enabled .Values.xnat.db.persistence.enabled .Values.xnat.db.migrateDump.enabled }}
+{{- $hook := add (int .Values.xnat.db.migrateDump.timeoutSeconds) 480 }}
+{{- $needed := add $hook 1620 }}
+{{- if lt (int .Values.autoUpgrade.activeDeadlineSeconds) $needed }}
+{{- fail (printf "autoUpgrade.activeDeadlineSeconds=%d cannot cover the xnat-db dump hook: with xnat.db.migrateDump.timeoutSeconds=%d the hook can run for %ds, and the agent still needs 1620s of its deadline to wait for the rollout, verify the site and report. Raise autoUpgrade.activeDeadlineSeconds to at least %d, or lower xnat.db.migrateDump.timeoutSeconds." (int .Values.autoUpgrade.activeDeadlineSeconds) (int .Values.xnat.db.migrateDump.timeoutSeconds) $hook $needed) }}
+{{- end }}
 {{- end }}
 {{- $fullname := include "flip-trust.fullname" . }}
 {{- $ns := include "flip-trust.namespace" . }}
