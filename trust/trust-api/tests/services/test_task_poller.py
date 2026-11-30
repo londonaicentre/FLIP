@@ -343,7 +343,8 @@ async def test_report_task_result_error():
     mock_client.post.side_effect = Exception("Network error")
 
     # Should not raise
-    await _report_task_result(mock_client, "task-123", {"success": True})
+    with patch("trust_api.services.task_poller.asyncio.sleep", new_callable=AsyncMock):
+        await _report_task_result(mock_client, "task-123", {"success": True})
     # Should have retried 3 times
     assert mock_client.post.call_count == 3
 
