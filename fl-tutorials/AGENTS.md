@@ -8,8 +8,10 @@ built on the templates in `fl-apps/`; the images they run on are built from
 |------|---------|
 | `nvflare/image_*` | FLARE imaging tutorials — all Client-API apps |
 | `nvflare/tabular_classification` | FLARE tabular (OMOP-only) EHR risk-prediction tutorial |
+| `nvflare/tabular_causal_discovery` | FLARE tabular (OMOP-only) biomarker causal-discovery tutorial: bootstrapped FCI federated through the ordinary FedAvg job (`federated_fci.py` — pooled sufficient statistics, or FedPC-style layer voting); the cohort is real ADNI data the user obtains under their own licence and converts with `datasets/ad_biomarkers/make_adni_cohort.py` (`convert-adni-cohort`) — ADNI is access-controlled, so the repo ships the converter, never rows |
 | `flower/{image_classification/xray_classification,image_segmentation/{3d_spleen_segmentation,3d_prostate_segmentation},image_evaluation/3d_spleen_segmentation_evaluation}` | Flower imaging tutorials (prostate: nnU-Net-planned DynUNet on PI-CAI, three scans per study, masks as enrichment — `prepare-prostate-local-data` for the simulator) |
 | `flower/tabular_classification/ehr_risk_prediction` | Flower tabular (OMOP-only) EHR risk-prediction tutorial |
+| `flower/tabular_causal_discovery/biomarker_causal_discovery` | Flower twin of the causal-discovery tutorial (shared module, model, config and query byte-identical with the NVFLARE copy via `scripts/check_tutorial_sync.sh`) |
 | `datasets/` | Shared dataset tooling (download/derive/enrich), one copy for both backends |
 | `datasets/utils/` | The OMOP CDM contract shared by the per-dataset generation chains (#1092): schemas, concept mappings, per-project surrogate-key blocks (`omop_ids.py`), and the one verification gate (`verify_omop_tables.py --project <name>`) |
 | `data/` | Gitignored output of the dataset targets |
@@ -58,11 +60,13 @@ the stream and asks the SuperLink (`flwr ls`) for the terminal status, because `
 returns 0 whatever became of the run — and it refuses to start while a local SuperLink it did not
 start still listens on `127.0.0.1:${FLWR_LOCAL_SUPERLINK_HTTP_API_PORT:-39091}` (#1249): `flwr run . local`
 reuses whatever is there, so a SuperLink another worktree left behind would run the app in *that*
-checkout's environment with nothing in the output saying so. The stale-process cleanup deliberately
+checkout's environment with nothing in the output saying so. Each checkout also keeps its own `FLWR_HOME` (`<checkout>/.flwr`, gitignored, #2069): flwr keeps the local SuperLink's database there, and shared, a SuperLink another checkout started on *another* port would pick this checkout's run up from it. The stale-process cleanup deliberately
 spares other checkouts (it matches this checkout's `flip-utils/` venv path, so the main checkout never
 matches a worktree nested under it), so the fix is to stop the named pid (or run from that checkout);
 an `ss` that cannot probe the port counts as taken, never as free. The tabular EHR tutorial maps
-`DEV_DATAFRAME` only (`fl-tutorials/data/synthea/dataframe.csv`, from `download-synthea-data`).
+`DEV_DATAFRAME` only (`fl-tutorials/data/synthea/dataframe.csv`, from `download-synthea-data`), as does the
+causal-discovery one (`fl-tutorials/data/ad_biomarkers/dataframe.csv`, from `convert-adni-cohort ADNI_DIR=<the user's
+own ADNI download>` — there is no public or synthetic stand-in; the tutorial README has the application steps).
 
 The three FLARE Ark+ tutorials (`arkplus_fine_tuning` and the two `arkplus_*_evaluation` apps) cap
 the dataframe rows each simulated site reads with `MAX_SAMPLES` (Makefile default `128`, a
@@ -84,6 +88,7 @@ verified against the published export by one shared gate
 make -C fl-tutorials reproduce-spleen-omop          # fetch -> build -> verify, chained
 make -C fl-tutorials reproduce-brain-mri-omop       # same three for brain_mri_project
 make -C fl-tutorials reproduce-cxr-omop             # same three for cxr_project
+make -C fl-tutorials reproduce-arkplus-omop         # same three for arkplus_project (FLIP#2084)
 make -C fl-tutorials fetch-spleen-metadata-table    # or step by step: pinned metadata table
 make -C fl-tutorials build-spleen-omop-tables       # -> omop/<trust>/spleen_project/*.csv
 make -C fl-tutorials verify-spleen-omop-tables      # diff against the published export
@@ -105,7 +110,10 @@ seeded from the local tree (`seed-<dataset> KIT=`, both halves local, which also
 before a data version is tagged). **cxr carries only the OMOP conversion** — the synthetic chest X-rays,
 their DICOM write and their metadata extraction live in the private `londonaicentre/xraycat` repo, so
 the in-tree provenance chain starts at the published metadata table and its DICOM set is still
-re-hosted (`dicom/cxr_project.tar.gz`).
+re-hosted (`dicom/cxr_project.tar.gz`). **arkplus** (FLIP#2084) is the Ark+ tutorials' public HF dataset
+as a seedable project: its metadata table is built from the downloaded DICOMs and labels, its DICOM set
+is published with three required tags filled (`prepare-arkplus-dicom`), and `source_trust` is the
+dataset's own site (`site1` → 1, `site2` → 2), a non-IID split by design — see `datasets/arkplus/README.md`.
 
 See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for all three chains, the shared
 contract in `datasets/utils/`, and the `download-<dataset>-msd-raw` regeneration-path first step.

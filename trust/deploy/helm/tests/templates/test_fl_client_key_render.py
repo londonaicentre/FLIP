@@ -31,13 +31,13 @@ FL_CLIENT_KEY = "a388d819a22203daba57bef3eaa6fbd4abb10a6a720f7630a91756672adce47
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 
 
-def _render(template: str) -> list[dict]:
+def _render(template: str, *extra: str) -> list[dict]:
     args = [
         "helm", "template", "trust-release", str(CHART_DIR),
         "--set", "flClient.kitHostPath=/opt/flip/fl-kit",
         "--set", "secrets.create=true",
         "--set", f"secrets.data.trust-internal-service-key={INTERNAL_KEY}",
-        "--show-only", template,
+        "--show-only", template, *extra,
     ]  # fmt: skip
     rendered = subprocess.run(args, capture_output=True, text=True, check=True).stdout
     return [doc for doc in yaml.safe_load_all(rendered) if doc]
@@ -56,3 +56,15 @@ def test_fl_client_gets_only_the_derived_key():
         if container["name"] == "fl-client":
             env = {e["name"]: e for e in container["env"]}
             assert env["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "trust-fl-client-key"
+
+
+def test_under_job_pods_only_the_job_pods_get_the_derived_key():
+    """The parent runs no researcher code, and its launcher reads imaging-api's /projects/ routes."""
+    job_pods = ("--set", "flBackend=nvflare", "--set", "flClient.nvflare.jobPods.enabled=true")
+    (deployment,) = [d for d in _render("templates/fl-client.yaml", *job_pods) if d["kind"] == "Deployment"]
+    (parent,) = [c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "fl-client"]
+    env = {e["name"]: e for e in parent["env"]}
+    assert env["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "trust-internal-service-key"
+    template = yaml.safe_dump(_render("templates/fl-client-job-pods.yaml", *job_pods))
+    assert "key: trust-fl-client-key" in template
+    assert "key: trust-internal-service-key\n" not in template

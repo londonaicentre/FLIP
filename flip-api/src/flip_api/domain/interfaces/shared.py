@@ -11,26 +11,16 @@
 #
 
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
 from pydantic.alias_generators import to_camel
-from sqlalchemy.orm import declarative_base
 
-from flip_api.domain.schemas.status import (
-    AccessRequestStatus,
-    FileUploadStatus,
-    FileUploadTag,
-)
-
-Base = declarative_base()
+from flip_api.domain.schemas.status import AccessRequestStatus
 
 # ---------------------------
 # Core Types
 # ---------------------------
-
-ProcessEnv = dict[str, str | None]
 
 
 class IId(BaseModel):
@@ -40,26 +30,6 @@ class IId(BaseModel):
 # ---------------------------
 # Data Models
 # ---------------------------
-
-
-class IFileInfo:
-    name: str
-    status: FileUploadStatus
-    size: int
-    type: str
-    tag: FileUploadTag | None
-
-
-class SQLArray:
-    array: list[str]
-
-
-class ICount:
-    count: int
-
-
-class IContext:
-    dbConnection: Any  # Replace with actual Sequelize equivalent
 
 
 class IAccessRequest(BaseModel):
@@ -83,7 +53,7 @@ class IAccessRequestRecord(BaseModel):
     full_name: str = Field(..., description="Requester's full name")
     reason_for_access: str = Field(..., description="Reason for requesting access")
     status: AccessRequestStatus = Field(..., description="Lifecycle state of the request")
-    email_notified: bool = Field(..., description="Whether the admin-notification email was dispatched")
+    email_notified: bool = Field(..., description="Whether a daily admin summary has covered the request")
     handled_by_user_id: UUID | None = Field(
         default=None, description="Cognito sub of the admin who last enrolled/dismissed the request"
     )

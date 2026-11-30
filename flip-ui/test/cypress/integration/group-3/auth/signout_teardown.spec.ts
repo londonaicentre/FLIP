@@ -18,7 +18,7 @@
  * sign-out, so an SPA route push to /auth/login left the previous account's projects,
  * models and cohort results in memory for the next person to sign in on the same tab.
  * The unit test src/store/__tests__/signout-teardown.spec.ts reproduces that with the real
- * swrv. jsdom cannot prove the fix, because the fix is a real navigation: this spec does.
+ * swrv. The unit tests' DOM cannot prove the fix, because the fix is a real navigation: this spec does.
  *
  * The proof is a heap marker. A property planted on `window` survives any amount of
  * in-app routing and store resetting — it can only disappear if the document itself is

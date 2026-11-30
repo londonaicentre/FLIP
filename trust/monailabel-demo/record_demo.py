@@ -28,11 +28,12 @@ import re
 import subprocess
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import SimpleITK as sitk
-from choose_clicks import Click, choose
-from playwright.sync_api import Locator, Page, sync_playwright
+from choose_clicks import Click, Point, choose
+from playwright.sync_api import APIRequestContext, Locator, Page, Playwright, sync_playwright
 
 XNAT = os.environ.get("XNAT_URL", "http://127.0.0.1:8105").rstrip("/")
 USER = os.environ.get("XNAT_USER", "admin")
@@ -167,13 +168,13 @@ class Demo:
         self.page.wait_for_timeout(1500)  # the mask paints after the response
 
 
-def xnat_api(pw):
+def xnat_api(pw: Playwright) -> APIRequestContext:
     return pw.request.new_context(
         base_url=XNAT, http_credentials={"username": USER, "password": PASSWORD, "send": "always"}
     )
 
 
-def seg_files(api, experiment: str) -> dict[str, list[str]]:
+def seg_files(api: APIRequestContext, experiment: str) -> dict[str, list[str]]:
     """Every ROI collection on the session -> the files in its SEG resource."""
     url = f"/data/experiments/{experiment}/assessors?format=json"
     assessors = [a["ID"] for a in api.get(url).json()["ResultSet"]["Result"] if a["xsiType"] == "icr:roiCollectionData"]
@@ -184,7 +185,7 @@ def seg_files(api, experiment: str) -> dict[str, list[str]]:
     }  # fmt: skip
 
 
-def plan(api, experiment: str) -> dict:
+def plan(api: APIRequestContext, experiment: str) -> dict:
     """Off camera: the slice to annotate, the clicks to make there, and each click in patient space.
 
     Asks MONAI Label for segmentation_spleen's mask (where the spleen is), picks its largest slice,
@@ -197,7 +198,9 @@ def plan(api, experiment: str) -> dict:
     image = f"{fields['project']}/{fields['subject_ID']}/{experiment}/{scan}"
     workdir = Path(tempfile.mkdtemp())
 
-    def infer(model: str, positive=(), negative=(), z: int | None = None) -> sitk.Image:
+    def infer(
+        model: str, positive: Sequence[Point] = (), negative: Sequence[Point] = (), z: int | None = None
+    ) -> sitk.Image:
         params = {"result_extension": ".nii.gz", "result_dtype": "uint8", "result_compress": True,
                   "foreground": [[*p, z] for p in positive], "background": [[*p, z] for p in negative]}  # fmt: skip
         response = api.post(f"{MONAI_LABEL}/infer/{model}", params={"image": image, "output": "image"},
@@ -212,13 +215,12 @@ def plan(api, experiment: str) -> dict:
     assert oracle.any(), f"segmentation_spleen found no spleen on {experiment}"
     z = int(oracle.sum(axis=(1, 2)).argmax())
 
-    files = api.get(f"/data/experiments/{experiment}/scans/{scan}/resources/NIFTI/files?format=json").json()
+    nifti_files = f"/data/experiments/{experiment}/scans/{scan}/resources/NIFTI/files"
+    files = api.get(f"{nifti_files}?format=json").json()
     labels = [f["Name"] for f in files["ResultSet"]["Result"] if f["Name"].startswith("label_")]
     if labels:
         path = workdir / labels[0]
-        path.write_bytes(
-            api.get(f"/data/experiments/{experiment}/scans/{scan}/resources/NIFTI/files/{labels[0]}").body()
-        )
+        path.write_bytes(api.get(f"{nifti_files}/{labels[0]}").body())
         truth = sitk.Resample(sitk.ReadImage(str(path)), oracle_image, sitk.Transform(), sitk.sitkNearestNeighbor, 0)
         reference, against = sitk.GetArrayFromImage(truth)[z] > 0, "the expert's label"
     else:
@@ -232,7 +234,7 @@ def plan(api, experiment: str) -> dict:
     return {"nz": oracle.shape[0], "z": z, "clicks": clicks, "lps": lps, "against": against}
 
 
-def wait_for_converted_mask(api, experiment: str, before: set[str]) -> tuple[str, str]:
+def wait_for_converted_mask(api: APIRequestContext, experiment: str, before: set[str]) -> tuple[str, str]:
     """The new ROI collection and the NIfTI export_mask put beside its DICOM-SEG; fails on timeout."""
     deadline = time.monotonic() + CONVERT_TIMEOUT_S
     while time.monotonic() < deadline:
@@ -244,7 +246,7 @@ def wait_for_converted_mask(api, experiment: str, before: set[str]) -> tuple[str
     raise SystemExit(f"export_mask produced no NIfTI on {experiment} within {CONVERT_TIMEOUT_S}s")
 
 
-def record(pw) -> Path:
+def record(pw: Playwright) -> Path:
     api = xnat_api(pw)
     before = set(seg_files(api, EXPERIMENT))
     steps_plan = plan(api, EXPERIMENT)
@@ -277,7 +279,9 @@ def record(pw) -> Path:
     return video
 
 
-def steps(page: Page, demo: Demo, api, before: set[str], plan: dict):
+def steps(
+    page: Page, demo: Demo, api: APIRequestContext, before: set[str], plan: dict
+) -> tuple[str, str, float, Frames]:
     """The recorded part: from the login page to the converted mask."""
 
     # Off camera: the login page and its fonts, so the video opens on a settled frame.

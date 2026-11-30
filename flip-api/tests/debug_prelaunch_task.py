@@ -12,6 +12,7 @@
 
 import json
 import warnings
+from pathlib import Path
 
 import requests
 from requests.models import Response
@@ -19,9 +20,9 @@ from requests.models import Response
 from flip_api.domain.schemas.projects import ProjectDetails
 from flip_api.utils import constants
 from tests.integration.utils import admin_authentication
+from tests.query_files import read_query_file
 
-with open("tests/example_query.sql", "r") as f:
-    QUERY = f.read()
+QUERY = read_query_file(Path("tests/example_query.sql"))
 
 try:
     AUTH_TOKEN = admin_authentication()
@@ -37,7 +38,7 @@ def create_new_project(client, project_data: ProjectDetails) -> Response | None:
     print(f"  🏗️ Creating new project: {project_data.name}")
     try:
         response = client.post(
-            f"{constants.BASE_URL}/projects/",
+            f"{constants.BASE_URL}/projects",
             json=project_data.model_dump(),
             headers=AUTH_TOKEN,
             timeout=30,
@@ -62,7 +63,7 @@ def add_project_query(client, query_info: dict) -> Response | None:
     print(f"  📝 Adding query to project: {query_info.get('name', 'Unnamed Query')}")
     try:
         response = client.post(
-            f"{constants.BASE_URL}/cohort/save/",
+            f"{constants.BASE_URL}/cohort/save",
             json=query_info,
             headers=AUTH_TOKEN,
             timeout=30,
@@ -87,7 +88,7 @@ def submit_query_to_trusts(client, query_info: dict) -> Response | None:
     print("  📤 Submitting query to trusts...")
     try:
         response = client.post(
-            f"{constants.BASE_URL}/cohort/submit/",
+            f"{constants.BASE_URL}/cohort/submit",
             json=query_info,
             headers=AUTH_TOKEN,
             timeout=30,  # 30 second timeout
@@ -117,7 +118,7 @@ def client_approve_project(client, project_id: str, trust_ids: list[str]) -> Res
     print(f"  ✅ Approving project {project_id} for {len(trust_ids)} trusts")
     try:
         response = client.post(
-            f"{constants.BASE_URL}/step/project/{project_id}/approve/",
+            f"{constants.BASE_URL}/step/project/{project_id}/approve",
             json={"trusts": trust_ids},
             headers=AUTH_TOKEN,
             timeout=30,
@@ -228,7 +229,7 @@ def create_staged_project(
 
     print("  🏥 Getting available trusts...")
     try:
-        trusts_response = client.get(f"{constants.BASE_URL}/trust/", headers=admin_authentication(), timeout=30)
+        trusts_response = client.get(f"{constants.BASE_URL}/trust", headers=admin_authentication(), timeout=30)
 
         if trusts_response.status_code < 300:
             trusts = trusts_response.json()
@@ -248,7 +249,7 @@ def create_staged_project(
     print("  📋 Staging project...")
     try:
         stage_response = client.post(
-            f"{constants.BASE_URL}/projects/{project_id}/stage/",
+            f"{constants.BASE_URL}/projects/{project_id}/stage",
             json={"trusts": [trust["id"] for trust in trusts]},
             headers=admin_authentication(),
             timeout=30,
@@ -283,7 +284,7 @@ def create_approved_project(
 
     print("  🏥 Getting available trusts for approval...")
     try:
-        trusts_response = client.get(f"{constants.BASE_URL}/trust/", headers=admin_authentication(), timeout=30)
+        trusts_response = client.get(f"{constants.BASE_URL}/trust", headers=admin_authentication(), timeout=30)
 
         if trusts_response.status_code < 300:
             trusts = trusts_response.json()

@@ -51,6 +51,10 @@ record() { # <name> <ok:true|false> <detail>
     printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "${CHECKS_FILE}"
     if [ "$2" = true ]; then echo "  ✅ $1"; else echo "  ❌ $1: $3"; fi
 }
+skip() { # <name> <reason>: a pass that says why the check did not run
+    record "$1" true "skipped: $2" >/dev/null
+    echo "  ⏭️  $1: skipped, $2"
+}
 
 if [ "${BACKEND}" = nvflare ]; then
     DEV_KIT_DIR="${SELFTEST_DEV_KIT_DIR:-${REPO_ROOT}/fl-services/nvflare/provision/workspace-dev}"
@@ -114,6 +118,10 @@ KIT_ARGS=(--backend "${BACKEND}" --fl-kit-dir "${FL_KIT_DIR}" --data-root "${DAT
 if [ -n "${SELFTEST_KIT_TEMPLATE:-}" ]; then
     KIT_ARGS+=(--template "${SELFTEST_KIT_TEMPLATE}")
 fi
+# false: no sample data, for a node with no route to Hugging Face or PyPI.
+if [ -n "${SELFTEST_TRUST_DATA_SEED:-}" ]; then
+    KIT_ARGS+=(--trust-data-seed "${SELFTEST_TRUST_DATA_SEED}")
+fi
 if python3 "${REPO_ROOT}/trust/deploy/scripts/selftest_kit.py" "${KIT_ARGS[@]}" >/dev/null; then
     record "kit file" true "${KIT_OUT}"
 else
@@ -141,16 +149,6 @@ health trust-api 8020
 health imaging-api 8001
 health data-access-api 8010
 
-marker() { # <name> <path>
-    if [ -s "$2" ] && grep -q '^version=' "$2"; then
-        record "$1 seeded" true "$2"
-    else
-        record "$1 seeded" false "missing or empty seed marker $2"
-    fi
-}
-marker omop "${DATA_ROOT}/omop/.seeded"
-marker orthanc "${DATA_ROOT}/.orthanc-storage.seeded"
-
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:8042/" 2>/dev/null || true)"
 if [ "${code}" = 401 ]; then
     record "orthanc requires auth" true "401 without credentials"
@@ -163,13 +161,37 @@ fi
 # received.log, which XNAT's SCP writes one line per object it accepts; dicom.log is scanned
 # for the importer failures the Helm chart's smoke-cstore looks for. dicom.log alone is no
 # evidence: XNAT writes it only when something goes wrong, so a working store leaves it empty.
-ORTHANC_AUTH="$(grep -E '^ORTHANC_USERNAME=' "${KIT_OUT}" 2>/dev/null | cut -d= -f2-):$(grep -E '^ORTHANC_PASSWORD=' "${KIT_OUT}" 2>/dev/null | cut -d= -f2-)"
+kit_value() { sed -n "s/^$1=//p" "${KIT_OUT}" 2>/dev/null | tail -1; }
+ORTHANC_AUTH="$(kit_value ORTHANC_USERNAME):$(kit_value ORTHANC_PASSWORD)"
 # curl against Orthanc with the credentials in a config read from stdin, never in argv, where
 # any process on the node could read them. Base64 needs no quoting (as check_status.py does).
 ORTHANC_TOKEN="$(printf '%s' "${ORTHANC_AUTH}" | base64 | tr -d '\n')"
 orthanc_curl() {
     printf 'header = "Authorization: Basic %s"\n' "${ORTHANC_TOKEN}" | curl -fsS -K - "$@"
 }
+
+# Seeded means the stores hold the sample data: an imaging row in OMOP, a study in Orthanc — the
+# two probes trust/Makefile's ensure-seeded makes, kept in step with it (FLIP#2111).
+NO_SAMPLE_DATA=""
+if [ "$(kit_value TRUST_DATA_SEED)" = false ]; then
+    NO_SAMPLE_DATA="TRUST_DATA_SEED=false, so the stack holds no sample data"
+    skip "omop seeded" "${NO_SAMPLE_DATA}"
+    skip "orthanc seeded" "${NO_SAMPLE_DATA}"
+else
+    OMOP_CTR="$(docker ps --filter status=running --format '{{.Names}}' | grep -E 'omop-db' | head -1)"
+    if [ -n "${OMOP_CTR}" ] && docker exec "${OMOP_CTR}" psql -U "$(kit_value OMOP_POSTGRES_USER)" \
+        -d "$(kit_value OMOP_POSTGRES_DB)" -tAc 'SELECT 1 FROM omop.image_occurrence LIMIT 1' 2>/dev/null | grep -qx 1; then
+        record "omop seeded" true "omop.image_occurrence holds rows (${OMOP_CTR})"
+    else
+        record "omop seeded" false "no imaging row in omop.image_occurrence (${OMOP_CTR:-no running omop-db})"
+    fi
+    if orthanc_curl --max-time 10 "http://127.0.0.1:8042/statistics" 2>/dev/null |
+        grep -Eq '"CountStudies"[[:space:]]*:[[:space:]]*[1-9]'; then
+        record "orthanc seeded" true "Orthanc holds studies"
+    else
+        record "orthanc seeded" false "Orthanc on :8042 holds no study"
+    fi
+fi
 XNAT_CTR="$(docker ps --filter status=running --format '{{.Names}}' | grep -E 'xnat-web' | head -1)"
 RECEIVED_LOG=/data/xnat/home/logs/received.log
 DICOM_LOG=/data/xnat/home/logs/dicom.log
@@ -180,32 +202,40 @@ log_lines() {
     count="$(docker exec "${XNAT_CTR}" sh -c "wc -l < $1 2>/dev/null || echo 0" 2>/dev/null | tr -dc '0-9')"
     echo "${count:-0}"
 }
-before="$(log_lines "${RECEIVED_LOG}")"
-dicom_before="$(log_lines "${DICOM_LOG}")"
+# Orthanc's own answer, not TRUST_DATA_SEED, decides whether there is an instance to send: a node whose Orthanc
+# holds studies all the same still proves its DICOM path end to end.
 instance="$(orthanc_curl "http://127.0.0.1:8042/instances?since=0&limit=1" 2>/dev/null | tr -d '[]" \n')"
-store="$(orthanc_curl -X POST "http://127.0.0.1:8042/modalities/XNAT/store" \
-    -d "{\"Resources\":[\"${instance}\"],\"Synchronous\":true}" 2>/dev/null || true)"
-# XNAT records the receipt after the store has returned, so poll for it rather than read once
-# (the Helm smoke sleeps a fixed SETTLE_SECONDS for the same reason).
-after="$(log_lines "${RECEIVED_LOG}")"
-for ((waited = 0; waited < ${SELFTEST_CSTORE_SETTLE_SECONDS:-30} && after <= before; waited++)); do
-    sleep 1
-    after="$(log_lines "${RECEIVED_LOG}")"
-done
-errors="$(docker exec "${XNAT_CTR}" sh -c "tail -n +$((dicom_before + 1)) ${DICOM_LOG} 2>/dev/null" 2>/dev/null |
-    grep -cE 'AbstractMethodError|NoSuchMethodError|unable to read DICOM object null' || true)"
 if [ -z "${XNAT_CTR}" ]; then
     record "xnat c-store" false "no running xnat-web container"
 elif [ -z "${instance}" ]; then
-    record "xnat c-store" false "Orthanc has no instance to send (did seeding run?)"
-elif [[ "${store}" != *'"FailedInstancesCount" : 0'* && "${store}" != *'"FailedInstancesCount":0'* ]]; then
-    record "xnat c-store" false "Orthanc's store to XNAT did not succeed: ${store:0:160}"
-elif [ "${errors:-0}" -gt 0 ]; then
-    record "xnat c-store" false "XNAT's importer logged ${errors} failure(s) in dicom.log"
-elif [ "${after}" -le "${before}" ]; then
-    record "xnat c-store" false "XNAT never recorded the object: received.log stayed at ${before} lines"
+    if [ -n "${NO_SAMPLE_DATA}" ]; then
+        skip "xnat c-store" "${NO_SAMPLE_DATA}, and Orthanc has no instance to send"
+    else
+        record "xnat c-store" false "Orthanc has no instance to send (did seeding run?)"
+    fi
 else
-    record "xnat c-store" true "1 instance received (received.log ${before}->${after}); no importer error in dicom.log"
+    before="$(log_lines "${RECEIVED_LOG}")"
+    dicom_before="$(log_lines "${DICOM_LOG}")"
+    store="$(orthanc_curl -X POST "http://127.0.0.1:8042/modalities/XNAT/store" \
+        -d "{\"Resources\":[\"${instance}\"],\"Synchronous\":true}" 2>/dev/null || true)"
+    # XNAT records the receipt after the store has returned, so poll for it rather than read once
+    # (the Helm smoke sleeps a fixed SETTLE_SECONDS for the same reason).
+    after="$(log_lines "${RECEIVED_LOG}")"
+    for ((waited = 0; waited < ${SELFTEST_CSTORE_SETTLE_SECONDS:-30} && after <= before; waited++)); do
+        sleep 1
+        after="$(log_lines "${RECEIVED_LOG}")"
+    done
+    errors="$(docker exec "${XNAT_CTR}" sh -c "tail -n +$((dicom_before + 1)) ${DICOM_LOG} 2>/dev/null" 2>/dev/null |
+        grep -cE 'AbstractMethodError|NoSuchMethodError|unable to read DICOM object null' || true)"
+    if [[ "${store}" != *'"FailedInstancesCount" : 0'* && "${store}" != *'"FailedInstancesCount":0'* ]]; then
+        record "xnat c-store" false "Orthanc's store to XNAT did not succeed: ${store:0:160}"
+    elif [ "${errors:-0}" -gt 0 ]; then
+        record "xnat c-store" false "XNAT's importer logged ${errors} failure(s) in dicom.log"
+    elif [ "${after}" -le "${before}" ]; then
+        record "xnat c-store" false "XNAT never recorded the object: received.log stayed at ${before} lines"
+    else
+        record "xnat c-store" true "1 instance received (received.log ${before}->${after}); no importer error in dicom.log"
+    fi
 fi
 
 # A container on `restart: unless-stopped` is briefly "running" between crashes, so one look

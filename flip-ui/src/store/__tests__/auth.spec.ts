@@ -40,7 +40,7 @@ vi.mock("@/router", () => ({
 }));
 
 // signOut ends the session by discarding the document (see
-// utils/session-teardown.ts). jsdom cannot navigate, so the helper is
+// utils/session-teardown.ts). The test DOM cannot navigate, so the helper is
 // stubbed and the tests assert that it — not a router push — is what
 // signOut calls, and that notices are queued for the reload rather than
 // shown into a page that is about to be unloaded.

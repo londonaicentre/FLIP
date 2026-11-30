@@ -15,7 +15,6 @@ import logging
 from pathlib import Path
 
 import nibabel as nib
-import numpy as np
 import nvflare.client as flare
 import pandas as pd
 import torch
@@ -131,7 +130,8 @@ def build_datalist(flip: FLIP, dataframe: pd.DataFrame, project_id: str) -> list
 
 def split_datalist(datalist: list, val_split: float) -> tuple:
     """Deterministic train/validation split — no shuffling, matching the legacy trainer."""
-    train_items, val_items = np.split(datalist, [int((1 - val_split) * len(datalist))])
+    cut = int((1 - val_split) * len(datalist))
+    train_items, val_items = datalist[:cut], datalist[cut:]
     logger.info("Split → train=%d, val=%d", len(train_items), len(val_items))
     return train_items, val_items
 
@@ -235,7 +235,7 @@ def main() -> None:
 
     num_workers = int(config.get("DATALOADER_WORKERS", 4))  # as in Ark+; persistent across rounds (FLIP#1434)
     train_loader = DataLoader(
-        Dataset(train_items, transform=get_train_transforms()),
+        Dataset(train_items, transform=get_train_transforms(int(config.get("NUM_CROPS", 4)))),
         batch_size=config["BATCH_SIZE"],
         shuffle=True,
         num_workers=num_workers,

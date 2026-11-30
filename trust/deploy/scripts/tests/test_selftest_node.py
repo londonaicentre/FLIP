@@ -74,7 +74,7 @@ def _run(
     *,
     backend: str = "nvflare",
     failing_port: str = "",
-    write_markers: bool = True,
+    seeded: bool = True,
     fl_states: tuple[str, str] = ("true false 0", "true false 0"),
     store_ok: bool = True,
     wc_reply: str = "",
@@ -84,19 +84,19 @@ def _run(
     no_kit: bool = False,
     abort_in_sleep: bool = False,
     keep_up: bool = False,
+    seed: str = "",
+    xnat_up: bool = True,
+    instances: str = '["abc123"]',
+    template_line: str = "",
 ) -> tuple[subprocess.CompletedProcess, dict | None, Path, Path]:
     tmp = Path(tempfile.mkdtemp(prefix=f"selftest-{case}-"))
     bin_dir, out, data = tmp / "bin", tmp / "out", tmp / "data"
     bin_dir.mkdir()
     calls = tmp / "calls.log"
-    marker_body = "projects=cxr_project\\nsource_trust=1\\nversion=x\\n"
-    markers = (
-        f'mkdir -p "{data}/omop"; printf "{marker_body}" > "{data}/omop/.seeded"; '
-        f'printf "{marker_body}" > "{data}/.orthanc-storage.seeded"'
-        if write_markers
-        else ":"
-    )
-    _stub(bin_dir, "make", f'echo "make $*" >> "{calls}"; case "$*" in *up-trust*) {markers};; esac; exit 0')
+    # up-trust (stubbed make) seeds the stores; the stubbed docker and curl then answer from that.
+    flag = tmp / "stores-seeded"
+    seed_them = f'touch "{flag}"' if seeded else ":"
+    _stub(bin_dir, "make", f'echo "make $*" >> "{calls}"; case "$*" in *up-trust*) {seed_them};; esac; exit 0')
     for tool in ("chown", "chgrp"):
         _stub(bin_dir, tool, f'echo "{tool} $*" >> "{calls}"; exit 0')
     # abort_in_sleep: the first sleep (the FL settle wait, with the stack up) kills the runner.
@@ -110,8 +110,9 @@ def _run(
         f'if [ -n "{failing_port}" ]; then case "$*" in *":{failing_port}/health"*) exit 22;; esac; fi\n'
         'case "$*" in\n'
         '  *"%{http_code}"*) echo 401;;\n'
-        '  *"/instances?"*) echo \'["abc123"]\';;\n'
+        f"  *\"/instances?\"*) echo '{instances}';;\n"
         f"  *\"/modalities/XNAT/store\"*) echo '{store_reply}';;\n"
+        f'  *"/statistics"*) n=0; [ -f "{flag}" ] && n=3; echo "{{ \\"CountStudies\\" : $n }}";;\n'
         '  *) echo \'{"status":"ok"}\';;\n'
         "esac\nexit 0",
     )
@@ -134,11 +135,13 @@ def _run(
         bin_dir,
         "docker",
         f'echo "docker $*" >> "{calls}"\n'
-        'if [ "$1" = ps ]; then echo trust1_xnat-web.1; echo trust1-fl-client-net-1-1; fi\n'
+        f'if [ "$1" = ps ]; then {"echo trust1_xnat-web.1; " if xnat_up else ""}echo trust1-omop-db-1; '
+        "echo trust1-fl-client-net-1-1; fi\n"
         f'if [ "$1" = inspect ]; then head -1 "{states}"; '
         f'tail -n +2 "{states}" > "{states}.n"; mv "{states}.n" "{states}"; fi\n'
         'if [ "$1" = logs ]; then echo "fl-client log line"; fi\n'
         'if [ "$1" = exec ]; then case "$*" in\n'
+        f'  *psql*) [ -f "{flag}" ] && echo 1;;\n'
         f"{wc_arm}"
         '  *tail*) echo "INFO stored instance";;\n'
         "esac; fi\nexit 0",
@@ -159,9 +162,15 @@ def _run(
     }
     if keep_up:
         env["SELFTEST_KEEP_UP"] = "1"
+    if seed:
+        env["SELFTEST_TRUST_DATA_SEED"] = seed
     if bad_template:
         template = tmp / "template"
         template.write_text("SOMETHING_NEW=<run-make-register-trust>\n")
+        env["SELFTEST_KIT_TEMPLATE"] = str(template)
+    if template_line:
+        template = tmp / "template"
+        template.write_text((SCRIPT.parents[2] / ".env.example").read_text() + template_line + "\n")
         env["SELFTEST_KIT_TEMPLATE"] = str(template)
     result = subprocess.run(["bash", str(SCRIPT), backend], env=env, capture_output=True, text=True, timeout=120)
     reports = sorted(out.glob(f"selftest-{backend}-*.json")) if out.exists() else []
@@ -272,14 +281,50 @@ def main() -> int:
     _assert("up-trust" not in calls.read_text(), "and the stack is not started")
     _assert("down-trust" not in calls.read_text(), "so there is nothing to tear down")
 
+    print("sample_data_off_skips_what_needs_it")
+    result, report, calls, tmp = _run("noseed", seed="false", seeded=False, instances="[]")
+    _assert(result.returncode == 0 and report is not None and report["ok"] is True, "passes", result.stdout)
+    _assert("TRUST_DATA_SEED=false" in (tmp / ".env.SELFTEST.prod").read_text(), "the kit turns the seed off")
+    for name in ("omop seeded", "orthanc seeded", "xnat c-store"):
+        detail = _check(report, name).get("detail", "")
+        _assert(detail.startswith("skipped: TRUST_DATA_SEED=false"), f"'{name}' says why it is skipped", detail)
+    _assert(_check(report, "orthanc requires auth").get("ok") is True, "orthanc auth is still checked")
+    _assert("/modalities/XNAT/store" not in calls.read_text(), "no store is attempted")
+
+    print("seeded_orthanc_with_no_instance_fails_without_storing")
+    result, report, calls, _ = _run("seeded-empty", instances="[]")
+    cstore = _check(report, "xnat c-store")
+    _assert(cstore.get("ok") is False and "did seeding run?" in cstore.get("detail", ""), "fails", str(cstore))
+    _assert("/modalities/XNAT/store" not in calls.read_text(), "and no store is attempted")
+
+    print("sample_data_off_still_stores_an_instance_orthanc_holds")
+    # Orthanc's answer decides, not the setting: a broken DICOM import must not hide behind a skip.
+    result, report, calls, _ = _run("noseed-held", seed="false", seeded=False)
+    cstore = _check(report, "xnat c-store")
+    stored = cstore.get("ok") is True and "1 instance received" in cstore.get("detail", "")
+    _assert(stored, "the store runs", str(cstore))
+    _assert("/modalities/XNAT/store" in calls.read_text(), "and is attempted")
+    _assert(_check(report, "omop seeded").get("detail", "").startswith("skipped:"), "the seeded checks stay skipped")
+
+    print("sample_data_off_in_the_template_reads_as_make_reads_it")
+    # up-trust (make) reads both spellings as false and seeds nothing, so empty stores are the expected state.
+    for line in ('TRUST_DATA_SEED="false"', "TRUST_DATA_SEED=false  # real trust"):
+        result, report, _, _ = _run("spelt", seeded=False, instances="[]", template_line=line)
+        detail = _check(report, "omop seeded").get("detail", "")
+        _assert(result.returncode == 0 and detail.startswith("skipped:"), f"{line!r}: seeded checks skipped", detail)
+
+    print("sample_data_off_still_needs_xnat_running")
+    result, report, _, _ = _run("noseed-noxnat", seed="false", seeded=False, xnat_up=False)
+    _assert(result.returncode != 0 and _check(report, "xnat c-store").get("ok") is False, "no xnat-web is a failure")
+
     print("health_failure_fails_run")
     result, report, _, _ = _run("health", failing_port="8010")
     _assert(result.returncode != 0, "exits non-zero")
     _assert(report is not None and report["ok"] is False, "report ok=false")
     _assert(_check(report, "data-access-api health").get("ok") is False, "names the failing service")
 
-    print("missing_seed_marker_fails_run")
-    result, report, _, _ = _run("seed", write_markers=False)
+    print("empty_stores_fail_run")
+    result, report, _, _ = _run("seed", seeded=False)
     _assert(result.returncode != 0 and _check(report, "omop seeded").get("ok") is False, "unseeded OMOP is a failure")
 
     print("stopped_fl_client_fails_run")

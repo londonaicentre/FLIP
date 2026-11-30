@@ -16,7 +16,7 @@ import { checkViteE2e } from "./scripts/check-build-flags.mjs";
 import iconStubPlugin from "./test/iconStubPlugin";
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode, command, isPreview }) => {
+export default defineConfig(({ mode, command }) => {
 
     const env = loadEnv(mode, process.cwd());
 
@@ -29,12 +29,10 @@ export default defineConfig(({ mode, command, isPreview }) => {
         throw new Error(checkViteE2e(mode, command));
     }
 
-    // Public Ark+ demo build (`vite --mode demo` / `vite build --mode demo`).
-    // The deployable build (and `vite preview`, which serves that build) lives
-    // under /ark_demo/; the dev server stays at "/" so local eyeballing needs
-    // no path juggling.
+    // Public demo build (`vite --mode demo` / `vite build --mode demo`).
+    // It is served at the root of its own origin (FLIP#2012) and builds into
+    // dist-demo/ (where `vite preview` serves it), so dist/ never carries it.
     const isDemo = mode === "demo";
-    const demoBase = isDemo && (command === "build" || isPreview);
 
     // Belt-and-braces guard for `vite build` invoked directly (bypassing
     // the npm prebuild hook in package.json). Vite inlines VITE_LOCAL at
@@ -79,7 +77,6 @@ export default defineConfig(({ mode, command, isPreview }) => {
     );
 
     return {
-        base: demoBase ? "/ark_demo/" : "/",
         plugins: [
             progress(),
             vue(
@@ -162,17 +159,9 @@ export default defineConfig(({ mode, command, isPreview }) => {
             "import.meta.env.VITE_DEMO": JSON.stringify(isDemo ? "true" : "false")
         },
         build: {
+            outDir: isDemo ? "dist-demo" : "dist",
             sourcemap: false,
             chunkSizeWarningLimit: 1024,
-            // Demo build only: Vite's default assetsDir ("assets") would put the
-            // SPA's own JS/CSS/font bundle at /ark_demo/assets/*, colliding with
-            // the CloudFront behavior that routes /ark_demo/assets/* to the
-            // separate demo-downloads S3 bucket (deploy/providers/AWS/cloudfront.tf,
-            // "Public Ark+ demo download assets"). That behavior would intercept
-            // the bundle's own JS/CSS requests and 403 them against the wrong
-            // bucket, breaking the app before Vue ever mounts. Non-demo builds
-            // keep Vite's default.
-            assetsDir: isDemo ? "static" : "assets",
             rolldownOptions: {
                 output: {
                     manualChunks: (id) => {
@@ -229,7 +218,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
         },
         test: {
             globals: true,
-            environment: "jsdom",
+            environment: "happy-dom",
             setupFiles: ["./test/setup.ts"],
             // A file's first test also pays for transforming the component it mounts; on a loaded host
             // (the release gates run beside a full stack) that alone can pass vitest's 5 s default.

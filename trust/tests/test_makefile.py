@@ -11,8 +11,8 @@
 #
 """trust/Makefile's upgrade verb never reaches a first-install step (FLIP#1204).
 
-`up-trust` re-seeds OMOP / Orthanc whenever the seed markers differ from the kit and runs
-`xnat-reset`; `upgrade-trust` exists so a live site can move to a release without either. These
+`up-trust` seeds an empty OMOP / Orthanc and runs `xnat-reset`; `upgrade-trust` exists so a live
+site can move to a release without either. These
 dry-run the targets against a scratch kit, so a refactor that reuses up-trust's prerequisites
 fails here rather than on a live site.
 """
@@ -20,6 +20,8 @@ fails here rather than on a live site.
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +35,9 @@ from make_dry_run import KIT, assert_data_safe, dry_run, kit_with, main, run_tar
 
 # fl_client_key("abc-123_x"), pinned alike in the services, the trust Makefile and the Helm chart.
 PINNED_FL_CLIENT_KEY = "a388d819a22203daba57bef3eaa6fbd4abb10a6a720f7630a91756672adce472"  # pragma: allowlist secret
+
+# The scratch kit as a site that never set the two data dirs.
+DATA_DIRS_UNSET = kit_with("ORTHANC_STORAGE_DIR=/nonexistent/orthanc\nOMOP_DATA_DIR=/nonexistent/omop\n", "")
 
 
 class UpgradeTrust(unittest.TestCase):
@@ -51,6 +56,19 @@ class UpgradeTrust(unittest.TestCase):
         assert "upgrade-xnat" in out, out
         assert "sha-badcff1" in out, out  # printed from the kit, not from TAG=
         assert_data_safe(out, "_upgrade-trust-apply")
+
+    def test_apply_phase_claims_only_what_it_did(self):
+        """`up -d` returns before any container is healthy, so the last line names the checks still owed."""
+        last = dry_run("_upgrade-trust-apply").split("upgrade-xnat", 1)[1]
+        for overclaim in ("is on sha-badcff1", "✅"):
+            assert overclaim not in last, last
+        for needle in (
+            "kit pinned to sha-badcff1",
+            "were not checked",
+            "docker compose -p trust9 ps",
+            "hub_key_match=true",
+        ):
+            assert needle in last, (needle, last)
 
     def test_apply_phase_honours_a_cpu_only_override(self):
         """The EC2 root's upgrade passes NUM_AVAILABLE_GPUS=0: it must beat a template kit's 1 (FLIP#1204).
@@ -80,11 +98,124 @@ class UpgradeTrust(unittest.TestCase):
         assert 'dir="/srv/flip/members"' in out, out
         assert 'COHORT_SNAPSHOT_STORAGE_DIR="/srv/flip/members"' in out, out
 
-    def test_the_prepared_store_image_is_pinned(self):
-        """An unpinned alpine is a moving target and a surprise pull on a host behind a firewall."""
+    def test_omop_and_orthanc_dirs_have_one_default_and_compose_is_handed_it(self):
+        """An unset OMOP_DATA_DIR / ORTHANC_STORAGE_DIR on a deployed kit is the prod compose's own fallback, which
+        a running site already mounts, and compose is handed the path the Makefile prepared (FLIP#2047)."""
+        omop, pacs = "/opt/flip/omop/db_data", "/opt/flip/orthanc/orthanc-storage"
+        compose = (Path(__file__).resolve().parents[1] / "deploy" / "compose" / "compose_trust.prod.yml").read_text()
+        assert f"${{OMOP_DATA_DIR:-{omop}}}:" in compose, "the prod compose's OMOP fallback moved"
+        assert f"${{ORTHANC_STORAGE_DIR:-{pacs}}}:" in compose, "the prod compose's Orthanc fallback moved"
+        out = dry_run("up-trust", kit=DATA_DIRS_UNSET)
+        assert f'omop="{omop}"; pacs="{pacs}"' in out, out
+        up = next(line for line in out.splitlines() if "docker compose" in line and " up -d" in line)
+        assert f'OMOP_DATA_DIR="{omop}"' in up, up
+        assert f'ORTHANC_STORAGE_DIR="{pacs}"' in up, up
+
+    def test_a_line_the_kit_sets_reaches_compose_from_the_kit_alone(self):
+        """Make and compose parse a kit line differently (make keeps quotes and does not expand ~), and the
+        shell environment beats --env-file: handing compose make's reading could move a live site's mount."""
+        quoted = kit_with("OMOP_DATA_DIR=/nonexistent/omop", 'OMOP_DATA_DIR="/srv/flip/omop"')
+        pacs = "ORTHANC_STORAGE_DIR=/nonexistent/orthanc"  # pragma: allowlist secret
+        for kit in (KIT, quoted, kit_with(pacs, "ORTHANC_STORAGE_DIR=~/pacs")):
+            for target in ("up-trust", "_upgrade-trust-apply"):
+                out = dry_run(target, kit=kit)
+                up = next(line for line in out.splitlines() if "docker compose" in line and " up -d" in line)
+                assert "--env-file" in up, up
+                for var in ("OMOP_DATA_DIR=", "ORTHANC_STORAGE_DIR="):
+                    assert var not in up, (var, up)
+
+    def test_build_without_a_kit_gets_no_kit_data_dirs(self):
+        result = run_target("build", "KIT=", dry=True, hub="")
+        assert result.returncode == 0, result.stderr
+        build = next(line for line in result.stdout.splitlines() if "docker compose" in line)
+        assert "OMOP_DATA_DIR=" not in build, build
+        assert build.count("ORTHANC_STORAGE_DIR=") == 1, build
+
+    def test_development_keeps_its_per_slot_dirs_inside_the_checkout(self):
+        result = run_target("up-trust", kit=DATA_DIRS_UNSET, dry=True, hub="")
+        assert result.returncode == 0, result.stderr
+        out = result.stdout
+        assert '/trust/omop-db/volumes/Trust_9/db_data"; pacs="' in out, out
+        assert '/trust/orthanc/orthanc-storage-trust9"' in out, out
+        assert "/opt/flip/omop" not in out, out
+        assert "/opt/flip/orthanc" not in out, out
+
+    def test_flip_data_root_holds_every_store_the_kit_does_not_name(self):
+        """One kit line moves every store (FLIP#2113): what the recipes prepare and what compose mounts agree."""
+        stores = ("ORTHANC_STORAGE_DIR", "OMOP_DATA_DIR", "XNAT_DATA_DIR", "BASE_IMAGES_DOWNLOAD_DIR")
+        kit = "".join(line + "\n" for line in KIT.splitlines() if line.split("=", 1)[0] not in stores)
+        out = dry_run("_upgrade-trust-apply", kit=kit + "FLIP_DATA_ROOT=/srv/SCR-prod/\n")
+        for env in ("OMOP_DATA_DIR", "ORTHANC_STORAGE_DIR", "BASE_IMAGES_DOWNLOAD_DIR", "COHORT_SNAPSHOT_STORAGE_DIR"):
+            folder = {"OMOP_DATA_DIR": "omop", "ORTHANC_STORAGE_DIR": "orthanc", "BASE_IMAGES_DOWNLOAD_DIR": "images"}
+            assert f'{env}="/srv/SCR-prod/{folder.get(env, "cohort-snapshots")}"' in out, out
+        assert 'dir="/srv/SCR-prod/cohort-snapshots"' in out, out
+        assert "/srv/SCR-prod/xnat" in out, out  # upgrade-xnat names the data dir it keeps
+        assert "/opt/flip" not in out, out
+
+    def test_a_store_key_beats_flip_data_root_and_no_root_changes_nothing(self):
+        out = dry_run("_upgrade-trust-apply", kit=KIT + "FLIP_DATA_ROOT=/srv/SCR-prod\n")
+        assert 'OMOP_DATA_DIR="/nonexistent/omop"' in out, out
+        assert "/nonexistent/xnat" in out, out
+        assert "/srv/SCR-prod/xnat" not in out, out
+        assert 'dir="/srv/SCR-prod/cohort-snapshots"' in out, out  # the kit names no store for it
         out = dry_run("_upgrade-trust-apply")
-        assert "alpine:3.20" in out, out
-        assert " alpine " not in out.replace("alpine:3.20", ""), out
+        assert 'OMOP_DATA_DIR="' not in out, f"compose is handed a path the kit did not ask for:\n{out}"
+
+    def test_a_relative_flip_data_root_is_refused(self):
+        result = run_target("_upgrade-trust-apply", kit=KIT + "FLIP_DATA_ROOT=data/SCR-prod\n", dry=True)
+        assert result.returncode != 0, result.stdout
+        assert "FLIP_DATA_ROOT must be an absolute path" in result.stderr, result.stderr
+
+    def test_the_prepared_store_image_is_pinned(self):
+        """A tag is a moving target, and a docker.io pull fails on a host that reaches only GHCR (FLIP#1784)."""
+        out = dry_run("_upgrade-trust-apply")
+        assert "ghcr.io/londonaicentre/mirror/library/busybox:1.36@sha256:" in out, out
+        assert "alpine" not in out, out
+
+    def test_a_local_deployed_store_is_checked_not_escalated(self):
+        """Only a remote DOCKER_CONTEXT prepares the store through a container; locally a non-root operator
+        gets the check and the prepare-host-dirs remedy (FLIP#1723)."""
+        out = dry_run("_upgrade-trust-apply")
+        assert '[ -n "$DOCKER_CONTEXT" ]' in out, out
+        assert not re.search(r"busybox:1\.36@sha256:[0-9a-f]{64} chown", out), out
+        assert "prepare-host-dirs KIT=SCR HUB=prod" in out, out
+
+    def test_the_store_owner_follows_the_kits_flip_uid(self):
+        """data-access-api runs as the kit's FLIP_UID when set, so that is who must own the store (FLIP#1731)."""
+        out = dry_run("_upgrade-trust-apply", kit=KIT + "FLIP_UID=4242\nFLIP_GID=4243\n")
+        assert 'owner="4242:4243"' in out, out
+        assert 'owner="1000:1000"' not in out, out
+
+    def test_apply_phase_refuses_a_flip_uid_the_data_dirs_do_not_carry(self):
+        """FLIP_UID is a first-install choice: turned on, changed or cleared afterwards, the recreated Orthanc and
+        APIs would own none of their files. The apply phase checks the data dirs' owner before pulling anything
+        (FLIP#1731): all three under FLIP_UID, and the Orthanc dir (999 on the image-uid route) either way."""
+        out = dry_run("_upgrade-trust-apply", kit=KIT + "FLIP_UID=4242\nFLIP_GID=4243\n")
+        assert '[ "$owner" = "4242" ]' in out, out
+        assert '"/nonexistent/omop"' in out, out
+        assert out.index("FLIP_UID is a first-install choice") < out.index(" pull"), out
+        assert out.index("which writes the XNAT backup") < out.index(" pull"), "the backup dir is checked first too"
+        assert out.index("could not create the XNAT data dirs") < out.index(" pull"), "and XNAT's mount sources made"
+        unset = dry_run("_upgrade-trust-apply")
+        assert '[ "$owner" = "999" ]' in unset, unset
+        assert '"/nonexistent/omop"' not in unset, unset
+        with tempfile.TemporaryDirectory() as td:
+            for d in ("omop", "pacs", "images/net-1"):
+                Path(td, d).mkdir(parents=True)
+            kit = KIT.replace("/nonexistent/omop", f"{td}/omop").replace("/nonexistent/orthanc", f"{td}/pacs")
+            kit = kit.replace("/nonexistent/images", f"{td}/images")
+            assert kit.count(td) == 3, kit
+            other_uid = f"FLIP_UID={os.getuid() + 1}\nFLIP_GID={os.getgid()}\n"
+            changed = run_target("_upgrade-trust-apply", kit=kit + other_uid)
+            cleared = run_target("_upgrade-trust-apply", kit=kit)  # installed as this user, FLIP_UID since removed
+            remote = run_target("_upgrade-trust-apply", kit=kit, env={"DOCKER_CONTEXT": "ec2-node"})
+        assert changed.returncode != 0, changed.stdout
+        assert f"{td}/omop is owned by uid {os.getuid()}" in changed.stdout, changed.stdout
+        assert " pull" not in changed.stdout, "refused before anything was pulled"
+        assert cleared.returncode != 0, cleared.stdout
+        assert f"leaves FLIP_UID unset (the image uids), but {td}/pacs is owned by uid {os.getuid()}" in cleared.stdout
+        assert " pull" not in cleared.stdout, "refused before anything was pulled"
+        assert "FLIP_UID is a first-install choice" not in remote.stdout, "a remote host's dirs are not here"
 
     def test_up_trust_is_still_the_first_install_verb(self):
         """The guard would be meaningless if up-trust had quietly stopped seeding and resetting."""
@@ -93,7 +224,210 @@ class UpgradeTrust(unittest.TestCase):
         assert "up-xnat" in out, out
 
 
+class SampleDataOff(unittest.TestCase):
+    """TRUST_DATA_SEED=false: a real trust's first install asks, fetches and loads nothing (FLIP#1687)."""
+
+    KIT_OFF = KIT + "TRUST_DATA_SEED=false\n"
+    SEED_STEPS = ("seed-omop", "seed-orthanc", "image_occurrence", "/statistics", "pg_isready")
+
+    def test_a_first_install_loads_nothing_even_after_a_data_version_bump(self):
+        for extra in ((), ("HF_TRUST_DATA_REVISION=main",)):
+            out = dry_run("up-trust", *extra, kit=self.KIT_OFF)
+            assert "Sample data is off for SCR" in out, out
+            for step in self.SEED_STEPS:
+                assert step not in out, f"{step!r} with the sample data off:\n{out}"
+
+    def test_unset_or_true_still_seeds(self):
+        for kit in (KIT, KIT + "TRUST_DATA_SEED=true\n"):
+            out = dry_run("ensure-seeded", kit=kit)
+            assert "seed-omop" in out, out
+            assert "seed-orthanc" in out, out
+
+    def test_any_other_value_is_refused_rather_than_read_as_true(self):
+        for value in ("no", "False"):
+            result = run_target("ensure-seeded", kit=KIT + f"TRUST_DATA_SEED={value}\n")
+            assert result.returncode != 0, result.stdout
+            assert "TRUST_DATA_SEED must be true or false" in result.stdout, result.stdout + result.stderr
+
+    def test_up_trust_refuses_a_bad_value_before_any_container_starts(self):
+        out = dry_run("up-trust", kit=KIT + "TRUST_DATA_SEED=no\n")
+        assert out.index("TRUST_DATA_SEED must be true or false") < out.index(" up -d"), out
+
+    def test_quotes_and_a_trailing_comment_read_as_sync_kit_reads_them(self):
+        for line in ('TRUST_DATA_SEED="false"', "TRUST_DATA_SEED='false'", "TRUST_DATA_SEED=false  # real trust"):
+            out = dry_run("ensure-seeded", kit=KIT + line + "\n")
+            assert "Sample data is off for SCR" in out, f"{line}:\n{out}"
+
+    def test_the_explicit_seed_verbs_refuse_a_trust_with_the_sample_data_off_unless_forced(self):
+        for target in ("seed", "seed-omop", "seed-orthanc", "unseed-omop", "unseed-orthanc", "remove-stray-studies"):
+            result = run_target(target, kit=self.KIT_OFF)
+            assert result.returncode != 0, f"{target} ran with the sample data off:\n{result.stdout}"
+            assert "has TRUST_DATA_SEED=false" in result.stdout, result.stdout + result.stderr
+            assert "TRUST_INDEX" not in result.stdout, result.stdout
+        out = dry_run("seed", "FORCE_SEED=1", kit=self.KIT_OFF)
+        assert "seed-omop TRUST_INDEX" in out, out
+        assert "seed-orthanc TRUST_INDEX" in out, out
+
+    def test_the_seed_verbs_refuse_what_they_cannot_read_as_true_or_false(self):
+        """A mistyped value, or a kit file that is not there, must not read as "sample data on"."""
+        for target in ("seed-omop", "seed-orthanc", "unseed-omop", "unseed-orthanc", "remove-stray-studies"):
+            mistyped = run_target(target, kit=KIT + "TRUST_DATA_SEED=False\n")
+            assert mistyped.returncode != 0, f"{target} ran on TRUST_DATA_SEED=False:\n{mistyped.stdout}"
+            assert "TRUST_DATA_SEED must be true or false" in mistyped.stdout, mistyped.stdout + mistyped.stderr
+            no_kit = run_target(target, "KIT=NOPE")
+            assert no_kit.returncode != 0, f"{target} ran without a kit file:\n{no_kit.stdout}"
+            assert "not found" in no_kit.stdout, no_kit.stdout + no_kit.stderr
+            for result in (mistyped, no_kit):
+                assert "TRUST_INDEX" not in result.stdout, result.stdout
+
+    def test_a_plain_force_from_an_outer_make_does_not_open_the_guard(self):
+        """FORCE=1 belongs to upgrade-onprem-trust and release-instance, and make hands it to every sub-make."""
+        result = run_target("outer", "FORCE=1", kit=self.KIT_OFF, probe="outer:\n\t$(MAKE) seed-omop\n")
+        assert result.returncode != 0, result.stdout
+        assert "FORCE_SEED=1 runs it anyway" in result.stdout, result.stdout + result.stderr
+        assert "seed-omop TRUST_INDEX" not in result.stdout, result.stdout
+
+    def test_a_dry_run_passes_only_where_it_writes_nothing(self):
+        """seed-orthanc, unseed-orthanc, remove-stray-studies honour DRY_RUN=1; seed-omop, unseed-omop write."""
+        for target in ("seed-orthanc", "unseed-orthanc", "remove-stray-studies"):
+            result = run_target(target, "DRY_RUN=1", kit=self.KIT_OFF)
+            assert "has TRUST_DATA_SEED=false" not in result.stdout, f"{target}:\n{result.stdout}"
+            assert f"{target} TRUST_INDEX" in result.stdout, f"{target} never ran:\n{result.stdout}{result.stderr}"
+        for target in ("seed-omop", "unseed-omop"):
+            result = run_target(target, "DRY_RUN=1", kit=self.KIT_OFF)
+            assert result.returncode != 0, f"{target} ran:\n{result.stdout}"
+            assert "has TRUST_DATA_SEED=false" in result.stdout, f"{target}:\n{result.stdout}"
+
+    def test_the_guard_needs_the_kit_file_not_a_complete_one(self):
+        """A kit still waiting on the hub's values can seed its own stores, as before the guard (needs only KIT)."""
+        kit = KIT + "SOMETHING=<run-make-sync-trust-kit>\n"
+        result = run_target("guard", kit=kit, probe="guard:\n\t$(refuse_seed_when_off)\n\t@echo GUARD-PASSED\n")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "GUARD-PASSED" in result.stdout, result.stdout
+
+
+def _command(out: str, start: str) -> str:
+    """The make invocation in ``out`` beginning ``start``, its backslash-continued lines joined."""
+    match = re.search(re.escape(start) + r"(?:[^\n]*\\\n)*[^\n]*", out)
+    assert match, f"no {start!r} in:\n{out}"
+    return match.group(0)
+
+
+class EnsureSeeded(unittest.TestCase):
+    """ensure-seeded loads only an empty store, asking the store itself rather than a marker file (FLIP#2111)."""
+
+    KIT_DB = KIT + "OMOP_POSTGRES_USER=site_user\nOMOP_POSTGRES_DB=site_db\n"
+    KIT_DB += "ORTHANC_USERNAME=o\nORTHANC_PASSWORD=p\n"  # pragma: allowlist secret
+
+    def _ensure(self, omop_row: str, studies: str, *extra: str) -> tuple[str, str]:
+        """`make -n ensure-seeded` against stub stores: what the probes asked, and the recipe that followed.
+
+        ``omop_row`` is what psql prints for the image_occurrence probe ("" for an empty table) and
+        ``studies`` Orthanc's CountStudies ("" for an Orthanc that does not answer).
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, asked = Path(tmp), Path(tmp) / "asked.log"
+            docker = f'echo "docker $*" >> "{asked}"; [ "$1" = ps ] && echo cid; [ "$1" = exec ] && echo "{omop_row}"'
+            curl = f'echo "curl $*" >> "{asked}"; [ -n "{studies}" ] && echo \'{{ "CountStudies" : {studies} }}\''
+            for name, body in (("docker", docker), ("curl", curl)):
+                (stub / name).write_text(f"#!/bin/sh\n{body}\nexit 0\n")
+                (stub / name).chmod(0o755)
+            env = {"PATH": f"{stub}:{os.environ['PATH']}"}
+            result = run_target("ensure-seeded", *extra, kit=self.KIT_DB, dry=True, env=env)
+            assert result.returncode == 0, result.stdout + result.stderr
+            return (asked.read_text() if asked.exists() else ""), result.stdout
+
+    # Under -n the recipe is printed as well as run, so a dispatch is told apart by the sub-make's own line.
+    OMOP_SEED = "make -C ./omop-db seed-omop TRUST_INDEX=9"
+    PACS_SEED = "make -C ./orthanc seed-orthanc TRUST_INDEX=9"
+
+    def test_empty_stores_are_seeded_after_probes_with_the_kit_login_and_port(self):
+        """Image rows, not persons: load-synthea-ehr adds persons to a database no project was seeded into."""
+        asked, out = self._ensure("", "0")
+        # This trust's own omop-db (slot 9, project trust9): a second trust on the host must not read
+        # the first one's database as its own and skip its seed.
+        assert "ps -q -f label=com.docker.compose.project=trust9 -f label=com.docker.compose.service=omop-db" in asked
+        assert "exec cid psql -U site_user -d site_db -tAc SELECT 1 FROM omop.image_occurrence LIMIT 1" in asked
+        assert "-u o:p http://127.0.0.1:8099/statistics" in asked, asked
+        assert self.OMOP_SEED in out, out
+        assert self.PACS_SEED in out, out
+        assert "CLEAR=" not in _command(out, self.PACS_SEED), "an empty PACS has nothing to clear"
+
+    def test_stores_that_hold_data_are_left_alone_even_after_a_data_version_bump(self):
+        """A seeded trust re-seeds only when asked: the release checklist names the step when the pin moves."""
+        for extra in ((), ("HF_TRUST_DATA_REVISION=main",), ("PROJECTS=cxr_project arkplus_project",)):
+            _, out = self._ensure("1", "12", *extra)
+            assert self.OMOP_SEED not in out, f"{extra}:\n{out}"
+            assert self.PACS_SEED not in out, f"{extra}:\n{out}"
+            assert "\n✅ OMOP (SCR) already holds data" in out, out
+            assert "\n✅ PACS (SCR) already holds studies" in out, out
+
+    def test_each_store_is_judged_on_its_own(self):
+        _, out = self._ensure("1", "0")
+        assert self.OMOP_SEED not in out, out
+        assert self.PACS_SEED in out, out
+
+    def test_a_store_that_does_not_answer_is_seeded_and_so_fails_loudly(self):
+        """An unreachable store is never read as a seeded one: the seed's own error says what is wrong."""
+        _, out = self._ensure("", "")
+        assert self.OMOP_SEED in out, out
+        assert self.PACS_SEED in out, out
+
+
+class ReseedClearsThePacs(unittest.TestCase):
+    """`seed … CLEAR=1` is how a Compose trust moves to a new data version (FLIP#2111): Orthanc never
+    overwrites an instance it holds, so without --clear-projects the PACS stays on the old cut."""
+
+    def test_clear_reaches_seed_orthanc(self):
+        out = dry_run("seed", "CLEAR=1", kit=EnsureSeeded.KIT_DB)
+        assert "CLEAR=1" in _command(out, EnsureSeeded.PACS_SEED), out
+
+    def test_the_orthanc_seeder_is_told_to_clear(self):
+        orthanc = Path(__file__).resolve().parents[1] / "orthanc"
+        result = subprocess.run(
+            ["make", "-n", "-C", str(orthanc), "seed-orthanc", "CLEAR=1", "PROJECTS=cxr_project"],
+            capture_output=True, text=True, timeout=60,
+            env={k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "MAKELEVEL", "MFLAGS"}},
+        )  # fmt: skip
+        assert result.returncode == 0, result.stderr
+        assert "seed_orthanc.py --trust-index 1 --projects cxr_project" in result.stdout, result.stdout
+        assert "--clear-projects" in result.stdout, result.stdout
+
+
 MONAI_KIT = KIT.replace("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
+
+
+class SyntheaEhr(unittest.TestCase):
+    """load-synthea-ehr reads the trust's kit like the seed verbs (FLIP#2107): its OMOP login, port and half."""
+
+    KIT_DB = KIT + "OMOP_POSTGRES_USER=site_user\nOMOP_POSTGRES_PASSWORD=rotated pw\nOMOP_POSTGRES_DB=site_db\n"
+
+    def test_a_kit_hands_the_loader_its_login_port_and_slot(self):
+        """Without them the loader logs in with the dev template's password and loads half 1 on every trust."""
+        out = dry_run("load-synthea-ehr", kit=self.KIT_DB)
+        assert "load-synthea-ehr TRUST_INDEX=9 OMOP_DB_PORT=5499" in out, out
+        login = "OMOP_POSTGRES_USER=site_user OMOP_POSTGRES_PASSWORD='rotated pw'"  # pragma: allowlist secret
+        assert login in out, out
+        assert "OMOP_POSTGRES_DB=site_db" in out, out
+
+    def test_the_half_follows_source_trust_and_an_explicit_index_wins(self):
+        assert "TRUST_INDEX=1 " in dry_run("load-synthea-ehr", "SOURCE_TRUST=1", kit=self.KIT_DB)
+        assert "TRUST_INDEX=2 " in dry_run("load-synthea-ehr", "SOURCE_TRUST=1", "TRUST_INDEX=2", kit=self.KIT_DB)
+
+    def test_without_a_kit_the_dev_usage_is_unchanged(self):
+        """The documented dev call passes the index and port by hand and needs no kit file."""
+        out = dry_run("load-synthea-ehr", "KIT=", "TRUST_INDEX=2", "OMOP_DB_PORT=5436")
+        assert "load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436" in out, out
+        assert "OMOP_POSTGRES_" not in out, out
+        assert "TRUST_DATA_SEED" not in out, out
+
+    def test_a_trust_with_the_sample_data_off_is_refused_unless_forced(self):
+        """A working login could otherwise put synthetic persons into a trust's own data."""
+        result = run_target("load-synthea-ehr", kit=self.KIT_DB + "TRUST_DATA_SEED=false\n")
+        assert result.returncode != 0, result.stdout
+        assert "has TRUST_DATA_SEED=false" in result.stdout, result.stdout + result.stderr
+        out = dry_run("load-synthea-ehr", "FORCE_SEED=1", kit=self.KIT_DB + "TRUST_DATA_SEED=false\n")
+        assert "load-synthea-ehr TRUST_INDEX=9" in out, out
 
 
 class MonaiLabelArchive(unittest.TestCase):
@@ -142,7 +476,7 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_on_nvflare_re_extracts_for_the_clients(self):
         out = dry_run("reload-governance", kit=GOVERNED_KIT)
-        assert "fl-governance-init" in out, out
+        assert "fl-governance-init fl-client-init $clients" in out, out
         assert "--force-recreate --pull never" in out, out
         assert "[governance]" in out, out  # waits for the startup line
         assert_data_safe(out, "reload-governance")
@@ -151,6 +485,7 @@ class Governance(unittest.TestCase):
         """Nothing on Flower reads the document, so recreating its clients only killed their jobs."""
         out = dry_run("reload-governance", ON_FLOWER, kit=FLOWER_GOVERNED_KIT)
         assert "fl-governance-init" not in out, out
+        assert "fl-client-init" not in out, out
         assert 'services="data-access-api"' in out, out
         assert 'if [ -n "" ]' in out, out  # the client branch is compiled out
 
@@ -163,7 +498,18 @@ class Governance(unittest.TestCase):
     def test_up_fl_clients_kit_runs_the_extract_first(self):
         """--no-deps skips dependencies, so the init must be named or the clients start on a stale extract."""
         out = dry_run("up-fl-clients-kit", kit=GOVERNED_KIT)
-        assert "fl-governance-init fl-client-net-1 fl-client-net-2" in out, out
+        assert "fl-governance-init fl-client-init $clients" in out, out
+
+    def test_up_fl_clients_kit_renders_an_ungoverned_kit_too(self):
+        """fl-client-init renders resources.json and the FL_SITE_PRIVACY_* policy with or without a document."""
+        out = dry_run("up-fl-clients-kit", kit=KIT)
+        assert "fl-governance-init fl-client-init $clients" in out, out
+
+    def test_up_fl_clients_kit_on_flower_names_no_flare_init(self):
+        """The Flower composes have no fl-client-init, and `up` would refuse an unknown service."""
+        out = dry_run("up-fl-clients-kit", ON_FLOWER, kit=KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flower"))
+        assert "fl-client-init" not in out, out
+        assert "fl-governance-init" not in out, out
 
     def test_a_governance_document_is_refused_over_a_remote_daemon(self):
         """Compose resolves the document on this machine and the trust host would mount a path it
@@ -204,6 +550,15 @@ class Governance(unittest.TestCase):
         recreate = out.index("--force-recreate")
         assert preflight < recreate, out
 
+    def test_reload_governance_refuses_an_fl_image_without_the_init_step_before_recreating(self):
+        """An FL client held back to an image from before FLIP#1570 would not start under these composes."""
+        for kit in (KIT, GOVERNED_KIT):
+            out = dry_run("reload-governance", kit=kit)
+            preflight = out.index("test -x /app/fl-client-init.sh")
+            assert "grep -q -- --assert-rendered" in out, out
+            assert preflight < out.index("--force-recreate"), out
+        assert "test -x" not in dry_run("reload-governance", ON_FLOWER, kit=FLOWER_GOVERNED_KIT)
+
     def test_a_remote_daemon_without_a_document_is_not_refused(self):
         out = run_target("upgrade-trust", "YES=1", dry=True, env={"DOCKER_HOST": "ssh://flip-trust"})
         assert out.returncode == 0, out.stdout + out.stderr
@@ -226,6 +581,7 @@ class DevelopmentFlRegistry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for rel in (
+                "deploy/data_root.mk",
                 "deploy/env_mode.mk",
                 "deploy/fl_backend.mk",
                 "deploy/instance.mk",
@@ -298,6 +654,48 @@ class ReconvertNifti(unittest.TestCase):
         assert "--project" not in out, out
 
 
+@unittest.skipUnless(shutil.which("docker"), "docker CLI not installed")
+class FlClientList(unittest.TestCase):
+    """up/down-fl-clients-kit act on the fl-clients the composed stack defines (FLIP#1677).
+
+    Development runs one per FL net, a deployed trust only net-1: a hardcoded net-2 made both
+    targets fail on every deployed Compose trust. Renders the real compose files (config only).
+    """
+
+    PROBE = 'fl-clients: ; @$(resolve_fl_clients); echo "[$$clients]"\n'
+
+    def clients(self, hub: str, backend: str, gpus: str = "0") -> list[str]:
+        kit = KIT.replace("FL_BACKEND=nvflare", f"FL_BACKEND={backend}").replace(
+            "NUM_AVAILABLE_GPUS=0", f"NUM_AVAILABLE_GPUS={gpus}"
+        )
+        result = run_target("fl-clients", hub=hub, kit=kit, probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        listed = next(line for line in result.stdout.splitlines() if line.startswith("["))
+        return sorted(listed.strip("[ ]").split())
+
+    def test_development_runs_a_client_per_net_and_production_one(self):
+        for backend in ("nvflare", "flower"):
+            for gpus in ("0", "1"):
+                with self.subTest(backend=backend, gpus=gpus):
+                    assert self.clients("", backend, gpus) == ["fl-client-net-1", "fl-client-net-2"]
+                    assert self.clients("prod", backend, gpus) == ["fl-client-net-1"]
+
+    def test_no_client_in_the_config_fails_instead_of_acting_on_every_service(self):
+        with tempfile.TemporaryDirectory() as stub_dir:
+            stub = Path(stub_dir) / "docker"
+            stub.write_text("#!/bin/sh\necho trust-api\n")
+            stub.chmod(0o755)
+            result = run_target("fl-clients", probe=self.PROBE, env={"PATH": f"{stub_dir}:{os.environ['PATH']}"})
+        assert result.returncode != 0, result.stdout
+        assert "No fl-client-net-N service" in result.stdout, result.stdout
+
+    def test_the_targets_take_the_list_from_the_config(self):
+        for target in ("up-fl-clients-kit", "down-fl-clients-kit"):
+            out = dry_run(target)
+            assert "config --services" in out, out
+            assert "fl-client-net-2" not in out.replace('"$base/net-2"', ""), out
+
+
 class DeployedPull(unittest.TestCase):
     def test_a_deployed_trust_without_a_kit_registry_still_pulls_fresh(self):
         """Kits carry no registry since FLIP#1480; the FL client's `--pull always` must not go with it."""
@@ -324,6 +722,46 @@ class FlClientKey(unittest.TestCase):
                 text = (compose_dir / f"compose_trust.{name}.{backend}.yml").read_text()
                 assert "TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY}" in text, f"{name}.{backend}"
                 assert "${TRUST_INTERNAL_SERVICE_KEY}" not in text, f"{name}.{backend}"
+
+
+class FlKitOwner(unittest.TestCase):
+    """prepare-host-dirs gives the FL kit to its client's uid, owner-only (FLIP#1964)."""
+
+    PROBE = "probe-kit:\n\t$(ensure_fl_kit_owner)\n"
+    FLOWER = kit_with("FL_BACKEND=nvflare", "FL_BACKEND=flower")
+
+    def test_prepare_host_dirs_owns_the_kit(self):
+        assert "go-rwx" in dry_run("prepare-host-dirs"), "prepare-host-dirs no longer reaches ensure_fl_kit_owner"
+
+    def test_the_owner_and_path_follow_the_backend(self):
+        flare = run_target("probe-kit", probe=self.PROBE, dry=True).stdout
+        assert 'kit="/nonexistent/fl-kit/net-1/services/Trust_9"; owner="1000:1000"' in flare, flare
+        flower = run_target("probe-kit", kit=self.FLOWER, probe=self.PROBE, dry=True).stdout
+        assert 'kit="/nonexistent/fl-kit/net-1"; owner="49999:49999"' in flower, flower
+        uid = run_target("probe-kit", kit=self.FLOWER + "FLIP_UID=4242\nFLIP_GID=4243\n", probe=self.PROBE, dry=True)
+        assert 'owner="4242:4243"' in uid.stdout, uid.stdout
+
+    def test_a_kit_not_unpacked_yet_is_left_for_a_rerun(self):
+        result = run_target("probe-kit", probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "No FL kit at /nonexistent/fl-kit/net-1/services/Trust_9 yet" in result.stdout, result.stdout
+
+    def test_the_kit_ends_up_private_to_its_owner(self):
+        """Run for real with FLIP_UID as this user, so chown needs no root; a world-readable kit is closed."""
+        ids = f"FLIP_UID={os.getuid()}\nFLIP_GID={os.getgid()}\n"
+        for kit, sub in ((KIT, "net-1/services/Trust_9"), (self.FLOWER, "net-1")):
+            with tempfile.TemporaryDirectory() as td, self.subTest(sub=sub):
+                key = Path(td, "net-1/services/Trust_9/startup/client.key")
+                key.parent.mkdir(parents=True)
+                key.write_text("key")
+                for p in (key, *key.parents):
+                    if str(p).startswith(td + "/"):
+                        p.chmod(0o755 if p.is_dir() else 0o644)
+                kit = kit.replace("FL_KIT_DIR=/nonexistent/fl-kit", f"FL_KIT_DIR={td}") + ids
+                result = run_target("probe-kit", kit=kit, probe=self.PROBE)
+                assert result.returncode == 0, result.stdout + result.stderr
+                for p in [Path(td, sub), *Path(td, sub).rglob("*")]:
+                    assert p.stat().st_mode & 0o077 == 0, f"{p} is {oct(p.stat().st_mode & 0o777)}"
 
 
 if __name__ == "__main__":

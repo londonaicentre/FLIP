@@ -15,7 +15,8 @@ The Kubernetes form of the VM node self-test (FLIP#1406), the acceptance checkli
 every trust shape runs: the release is ready, the FL client has its kit, the three APIs are
 healthy, OMOP and Orthanc are seeded, Orthanc refuses anonymous requests, XNAT accepts a real
 C-STORE (smoke-cstore.sh), dcm2niix converts a stored series to NIfTI, and the FL client stays
-up. It needs no hub: an unreachable hub or FL server is not a failure. It runs from the
+up. A check that needs sample data the release does not load passes as skipped, saying why. It needs
+no hub: an unreachable hub or FL server is not a failure. It runs from the
 operator's machine through kubectl, as `status` and `smoke-cstore` do, and writes the same JSON
 and markdown report as the node self-test.
 
@@ -73,6 +74,7 @@ class Cluster(Protocol):
     def container_port(self, pod: str) -> int | None: ...
     def orthanc_credentials(self) -> str | None: ...
     def container_state(self, pod: str) -> tuple[bool, int]: ...
+    def mounts(self, pod: str, container: str) -> list[dict]: ...
     def exec(self, pod: str, script: str, stdin: str | None = None) -> tuple[bool, str]: ...
 
 
@@ -154,6 +156,10 @@ class KubectlCluster:
             return False, -1
         return "running" in statuses[0].get("state", {}), int(statuses[0].get("restartCount", 0))
 
+    def mounts(self, pod: str, container: str) -> list[dict]:
+        containers = self._pod_json(pod).get("spec", {}).get("containers", [])
+        return next((c.get("volumeMounts", []) for c in containers if c.get("name") == container), [])
+
     def orthanc_credentials(self) -> str | None:
         """user:password of the first Orthanc user, from the Secret its Deployment reads."""
         deploys = self._json(
@@ -225,16 +231,30 @@ def check_release_ready(cluster: Cluster) -> Check:
     return Check("release ready", True, f"{len(items)} workloads ready")
 
 
+def nvflare_startup_dir(cluster: Cluster, pod: str) -> str | None:
+    """The fl-client's mount of the kit's startup/ folder, read from the pod (FLIP#1958).
+
+    templates/fl-client.yaml mounts it at /app/startup, or with job pods under the workspace the parent runs NVFLARE
+    in. Reading the pod follows the chart wherever it puts the kit.
+    """
+    mounts = cluster.mounts(pod, "fl-client")
+    return next((m["mountPath"] for m in mounts if m.get("subPath") == "startup"), None)
+
+
 def check_fl_kit(cluster: Cluster, backend: str) -> Check:
     """The FL client sees its participant kit where the image reads it (templates/fl-client.yaml)."""
     pod = cluster.pod("fl-client")
     if not pod:
         return Check("fl kit delivered", False, "no running fl-client pod")
     if backend == "nvflare":
-        where, script = "/app/startup/fed_client.json", "test -s /app/startup/fed_client.json"
+        startup = nvflare_startup_dir(cluster, pod)
+        if not startup:
+            return Check("fl kit delivered", False, f"{pod} mounts no startup/ folder from the kit")
+        where = f"{startup}/fed_client.json"
+        ok, _ = cluster.exec(pod, f"test -s {shlex.quote(where)}")
     else:
-        where, script = "/certs/ca.crt and /keys", 'test -s /certs/ca.crt && [ -n "$(ls -A /keys)" ]'
-    ok, _ = cluster.exec(pod, script)
+        where = "/certs/ca.crt and /keys"
+        ok, _ = cluster.exec(pod, 'test -s /certs/ca.crt && [ -n "$(ls -A /keys)" ]')
     return Check("fl kit delivered", ok, f"{where} in {pod}" if ok else f"{pod} has no kit at {where}")
 
 
@@ -260,19 +280,24 @@ def check_health(cluster: Cluster, component: str) -> Check:
 
 
 def check_omop_seeded(cluster: Cluster) -> Check:
-    """omop-db holds people: the seed hook loaded this trust's slice of the dataset."""
+    """omop-db holds imaging rows: the seed hook loaded this trust's slice of the dataset.
+
+    Image rows, not persons, as Compose's `make -C trust ensure-seeded` asks (FLIP#2111): Synthea
+    adds persons with no imaging.
+    """
     pod = cluster.pod("omop-db")
     if not pod:
         return Check("omop seeded", False, "no running omop-db pod")
-    ok, out = cluster.exec(pod, 'psql -X -tAc "select count(*) from omop.person" -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
-    count = out.strip()
-    if ok and count.isdigit() and int(count) > 0:
-        return Check("omop seeded", True, f"{count} rows in omop.person")
-    return Check("omop seeded", False, f"omop.person is empty or unreadable ({count[:120]})")
+    ok, out = cluster.exec(
+        pod, 'psql -X -tAc "SELECT 1 FROM omop.image_occurrence LIMIT 1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    )
+    if ok and out.strip() == "1":
+        return Check("omop seeded", True, "omop.image_occurrence holds rows")
+    return Check("omop seeded", False, f"no imaging row in omop.image_occurrence ({out.strip()[:120]})")
 
 
 def check_orthanc(cluster: Cluster) -> tuple[Check, Check]:
-    """Orthanc holds studies, and refuses a request without credentials.
+    """Orthanc holds studies (CountStudies, as ensure-seeded asks), and refuses a request without credentials.
 
     Both asked from the xnat-web pod, which the chart's NetworkPolicies already let reach Orthanc
     (it is the C-STORE receiver smoke-cstore drives from there).
@@ -291,13 +316,13 @@ def check_orthanc(cluster: Cluster) -> tuple[Check, Check]:
             pod, f'read -r creds; exec curl -fsS --max-time 30 -u "$creds" {ORTHANC_URL}/statistics', stdin=creds
         )
         try:
-            instances = int(json.loads(out).get("CountInstances", 0)) if ok else 0
+            studies = int(json.loads(out).get("CountStudies", 0)) if ok else 0
         except (json.JSONDecodeError, AttributeError, ValueError):
-            instances = 0
+            studies = 0
         seeded = (
-            Check("orthanc seeded", True, f"{instances} instances")
-            if instances > 0
-            else Check("orthanc seeded", False, f"Orthanc holds no instances ({out[:120]})")
+            Check("orthanc seeded", True, f"{studies} studies")
+            if studies > 0
+            else Check("orthanc seeded", False, f"Orthanc holds no study ({out[:120]})")
         )
 
     _, code = cluster.exec(pod, f"curl -s -o /dev/null -w '%{{http_code}}' --max-time 10 {ORTHANC_URL}/")
@@ -633,6 +658,75 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def missing_sample_data(values: dict) -> tuple[str, str]:
+    """Why OMOP, and why Orthanc, hold no sample data for the checks that need it: empty when the release seeds it.
+
+    A real trust turns the seed off (trustData.seed.enabled, from the kit's TRUST_DATA_SEED, FLIP#1687), and the
+    chart seeds Orthanc only with trustData.seed.orthanc, which is off by default.
+    """
+    seed = values.get("trustData", {}).get("seed", {})
+    if not seed.get("enabled", True):
+        reason = "trustData.seed.enabled=false, so the release holds no sample data"
+        return reason, reason
+    omop = "" if seed.get("omop", True) else "trustData.seed.omop=false, so OMOP holds no sample data"
+    orthanc = "" if seed.get("orthanc", False) else "trustData.seed.orthanc=false, so Orthanc holds no sample studies"
+    return omop, orthanc
+
+
+def run_checks(
+    cluster: Cluster,
+    values: dict,
+    smoke: Callable[[], tuple[int, str, str]],
+    conversion_timeout: int,
+    fl_settle_seconds: int,
+) -> list[Check]:
+    """Every check, in report order, printing each as it lands; a check with no data to work on is skipped."""
+    backend = values.get("flBackend", "nvflare")
+    fl_enabled = values.get("flClient", {}).get("enabled", True)
+    no_omop, no_orthanc = missing_sample_data(values)
+    checks: list[Check] = []
+
+    def record(check: Check) -> None:
+        checks.append(check)
+        print(f"  ✅ {check.name}" if check.ok else f"  ❌ {check.name}: {check.detail}")
+
+    def skip(name: str, reason: str) -> None:
+        checks.append(Check(name, True, f"skipped: {reason}"))
+        print(f"  ⏭️  {name}: skipped, {reason}")
+
+    record(check_release_ready(cluster))
+    if fl_enabled:
+        record(check_fl_kit(cluster, backend))
+    for component in API_COMPONENTS:
+        record(check_health(cluster, component))
+    if no_omop:
+        skip("omop seeded", no_omop)
+    else:
+        record(check_omop_seeded(cluster))
+    # Orthanc's own count, not the seed values, decides whether there is a study to send: a release whose Orthanc
+    # holds studies all the same (loaded another way, or a trust's own) still proves its DICOM path end to end.
+    orthanc_seeded, orthanc_auth = check_orthanc(cluster)
+    nothing_to_send = no_orthanc and not orthanc_seeded.ok
+    if nothing_to_send:
+        skip("orthanc seeded", no_orthanc)
+    else:
+        record(orthanc_seeded)
+    record(orthanc_auth)
+    if nothing_to_send:
+        skip("xnat c-store", f"{no_orthanc}, and it reports no instance to send")
+        skip("dcm2niix conversion", f"{no_orthanc}, and it reports no instance to convert")
+    else:
+        record(check_cstore(smoke))
+        xnat_pod = cluster.pod("xnat-web")
+        if xnat_pod:
+            record(check_conversion(XnatPod(cluster, xnat_pod), cluster.orthanc_credentials(), conversion_timeout))
+        else:
+            record(Check("dcm2niix conversion", False, "no running xnat-web pod"))
+    if fl_enabled:
+        record(check_fl_client(cluster, fl_settle_seconds))
+    return checks
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--namespace", default="flip-trust")
@@ -650,33 +744,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ no release {args.release} in {args.namespace} (helm get values failed)", file=sys.stderr)
         return 2
     backend = values.get("flBackend", "nvflare")
-    fl_enabled = values.get("flClient", {}).get("enabled", True)
 
     started, stamp = now(), datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     print(f"== Kubernetes self-test ({backend}) of {args.release} in {args.namespace}, started {started}")
-    checks: list[Check] = []
-
-    def record(check: Check) -> None:
-        checks.append(check)
-        print(f"  ✅ {check.name}" if check.ok else f"  ❌ {check.name}: {check.detail}")
-
-    record(check_release_ready(cluster))
-    if fl_enabled:
-        record(check_fl_kit(cluster, backend))
-    for component in API_COMPONENTS:
-        record(check_health(cluster, component))
-    record(check_omop_seeded(cluster))
-    for check in check_orthanc(cluster):
-        record(check)
-    record(check_cstore(lambda: run_smoke(args.namespace, args.release, args.context)))
-    xnat_pod = cluster.pod("xnat-web")
-    if xnat_pod:
-        record(check_conversion(XnatPod(cluster, xnat_pod), cluster.orthanc_credentials(), args.conversion_timeout))
-    else:
-        record(Check("dcm2niix conversion", False, "no running xnat-web pod"))
-    if fl_enabled:
-        record(check_fl_client(cluster, args.fl_settle_seconds))
-
+    checks = run_checks(
+        cluster,
+        values,
+        lambda: run_smoke(args.namespace, args.release, args.context),
+        args.conversion_timeout,
+        args.fl_settle_seconds,
+    )
     return 0 if write_report(checks, args.out, backend, started, now(), stamp) else 1
 
 

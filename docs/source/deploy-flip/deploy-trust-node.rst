@@ -19,8 +19,26 @@ A **trust node** is FLIP's footprint inside a participating trust: trust-api, im
 client, an OMOP database, XNAT, a PACS (mocked by Orthanc until you connect your own) and a logging stack. It polls
 the Central Hub for work over HTTPS. **All traffic to the hub is outbound**; no inbound port is opened for it.
 
-Read this page first. It covers what every trust node needs, whatever it runs on. Then follow
-:doc:`onboarding-a-trust`, which sends you to your platform's page for the install.
+If your trust is still deciding whether it can join, start with :doc:`trust-readiness-checklist`. It lists the
+prerequisites for the data, PACS, network and host teams in plain language, by owner and in order.
+
+Then read this page, which covers what every trust node needs whatever it runs on. Finally follow
+:doc:`onboarding-a-trust`, which sends you to your platform's install page.
+
+.. toctree::
+   :maxdepth: 1
+   :hidden:
+
+   trust-readiness-checklist
+   onboarding-a-trust
+   deploy-flip-node-on-prem
+   deploy-flip-node-kubernetes
+   deploy-flip-node-aws-ec2
+   deploy-flip-node-aws-eks
+   deploy-flip-node-azure
+   deploy-flip-node-azure-aks
+   deploy-flip-node-in-tre
+   deploy-flip-node-snowflake
 
 .. contents:: On this page
    :local:
@@ -46,6 +64,9 @@ Onboarding is split between two people. Neither needs access to the other's mach
      - The trust's host or cluster; no AWS access
      - Installs the kit, starts the node, loads the OMOP vocabulary.
 
+On a Docker Compose host the site's Trust Admin downloads the kit from the FLIP UI instead of receiving it from the
+FLIP admin (:ref:`onboarding-kit-from-ui`). Kubernetes, AWS EC2 and Azure nodes still receive it from the FLIP admin.
+
 What is a kit?
 ==============
 
@@ -54,7 +75,8 @@ A trust's **kit** is everything it needs to join one FLIP network:
 - **The kit file**, ``trust/.env.<CODE>.<hub>`` (``<CODE>`` is the trust's short code). It holds four blocks:
 
   - *Hub-shared* settings, the same for every trust on the hub (encryption key, hub URL, FL backend, image tags);
-  - *Kit credentials*, this trust's own keys and FL slot, written when the trust is registered;
+  - *Kit credentials*, this trust's own keys and FL slot, written when the trust is registered from the command line
+    or when its kit is first downloaded from the FLIP UI;
   - *Host-local profile*, ports and directories for this host;
   - *Trust-local credentials*, passwords for the node's own databases and services.
 
@@ -87,10 +109,10 @@ Choose your platform
      - The trust runs an Ubuntu host (physical or VM) with governed access to its own OMOP database and PACS. The
        common case.
      - :doc:`deploy-flip-node-on-prem`
-   * - **Azure VM**
-     - The trust builds the node from code in its own Azure subscription. It is a Docker Compose host on a VM
-       that configures itself and accepts no inbound connection.
-     - :doc:`deploy-flip-node-azure`
+   * - **Existing Kubernetes cluster**
+     - The trust's platform team runs Kubernetes. The Helm chart is validated on single-node k3s, AKS and Amazon
+       EKS; read its known limitations first.
+     - :doc:`deploy-flip-node-kubernetes`
    * - **AWS EC2**
      - The trust builds the node from code in its own AWS account and VPC. It is a Docker Compose host on an
        EC2 instance with no public IP and no inbound rule, reached through SSM only.
@@ -99,17 +121,27 @@ Choose your platform
      - The trust builds a small EKS cluster from code in its own AWS account and runs the ``flip-trust`` Helm
        chart on it. Nodes have no public IP; the API endpoint admits the operator's address only.
      - :doc:`deploy-flip-node-aws-eks`
-   * - **Kubernetes**
-     - The trust's platform team runs Kubernetes. The Helm chart is validated on single-node k3s; read its known
-       limitations first.
-     - :doc:`deploy-flip-node-kubernetes`
+   * - **Azure VM**
+     - The trust builds the node from code in its own Azure subscription. It is a Docker Compose host on a VM
+       that configures itself and accepts no inbound connection.
+     - :doc:`deploy-flip-node-azure`
+   * - **Azure AKS**
+     - The trust builds a one-node AKS cluster from code in its own Azure subscription and runs the ``flip-trust``
+       Helm chart on it. Sign-in is through Entra; the API server admits the operator's address and the nodes'
+       egress only.
+     - :doc:`deploy-flip-node-azure-aks`
    * - **Inside a TRE**
      - Governance requires data access through a Trusted Research Environment loaded with a project-specific
        subset. The node itself installs as a Docker Compose host.
      - :doc:`deploy-flip-node-in-tre`
+   * - **Snowflake Snowpark**
+     - The trust already keeps its data in Snowflake, or would rather not run a host: the node runs as Snowpark
+       Container Services with OMOP in native tables. Needs an Enterprise account, and an On-Demand one to reach
+       a hub.
+     - :doc:`deploy-flip-node-snowflake`
 
-A trust on AWS, in any account, is :doc:`deploy-flip-node-aws-ec2` or :doc:`deploy-flip-node-aws-eks`. The Central
-Hub deployment creates no trust of its own.
+To run a trust on AWS, in any account, use :doc:`deploy-flip-node-aws-ec2` or :doc:`deploy-flip-node-aws-eks`.
+Deploying the Central Hub does not create a trust node.
 
 ****************
 Before you start
@@ -147,8 +179,7 @@ Central Hub
 ===========
 
 The hub must be deployed in AWS (:doc:`deploy-central-hub-aws-lza`) before a trust can be registered and receive its
-FL participant kit. The FL entry point is the networking account's edge. Shared prerequisites are in
-:doc:`deploy-central-hub`.
+FL participant kit. Shared prerequisites are in :doc:`deploy-central-hub`.
 
 .. _deploy-trust-node-network:
 
@@ -169,6 +200,10 @@ different load balancers, so allow both. This is everything a node connects out 
    status) for each one it cannot reach. That output is the evidence to hand your network team. It says only
    "reachable from this host": a firewall that filters one direction answers the probe while blocking nothing.
 
+   When the FL endpoint probe times out, the checklist also asks ``checkip.amazonaws.com`` for the public address
+   this host leaves from and prints it. Nothing depends on that lookup: if it is blocked, the hint appears without
+   the address.
+
 .. list-table::
    :header-rows: 1
    :widths: 26 14 13 35 12
@@ -184,62 +219,84 @@ different load balancers, so allow both. This is everything a node connects out 
      - Task polling, heartbeats and results (HTTPS, API key)
      - Yes, Oct 2026
    * - The hub's FL endpoint, for example ``fl.app.flip.aicentre.co.uk``
-     - Your kit's FL port: 8002 on production, 8003 on staging
+     - Your kit's FL port: 443 on production (8002 stays open for trusts set up before), 8003 on staging
      - Always
-     - Federated training, over mutual TLS. **Exempt it from TLS inspection**: a proxy that re-signs the traffic
+     - Federated training, over TLS. **Exempt it from TLS inspection**: a proxy that re-signs the traffic
        breaks the client's certificate check. It has a fixed IP, so a firewall that filters by name only in HTTP
-       rules (Azure Firewall Basic, for example) can allow it by address
+       rules (Azure Firewall Basic, for example) can allow it by address. The hub may admit connections here only
+       from registered sites: **give the hub team the public address your node leaves from before going live**
      - Yes, Oct 2026
    * - ``ghcr.io`` **and** ``pkg-containers.githubusercontent.com``
      - 443
      - Always
-     - FLIP's container images, pulled on every deploy and upgrade. The second host serves the image layers, so
-       ``ghcr.io`` alone fails every pull
-     - Yes, Oct 2026
-   * - ``registry-1.docker.io``, ``auth.docker.io``, ``production.cloudfront.docker.com``
-     - 443
-     - Always
-     - The logging stack (Grafana, Loki, Alloy) and XNAT's Docker socket proxy, from Docker Hub
+     - Every container image the node runs, pulled on every deploy and upgrade: FLIP's own, and FLIP's mirrors of
+       the third-party ones (Grafana, Loki, Alloy, XNAT's Docker socket proxy, the chart's ``uv`` and ``busybox``
+       helpers). Nothing
+       comes from Docker Hub. The second host serves the image layers, so ``ghcr.io`` alone fails every pull
      - Yes, Oct 2026
    * - ``huggingface.co`` **and** ``*.hf.co``
      - 443
      - First install
      - FLIP's sample trust data, which the first install loads by default. Downloads redirect to ``*.hf.co``, so
-       ``huggingface.co`` alone fails
-     - Not yet
+       ``huggingface.co`` alone fails. Not needed with ``TRUST_DATA_SEED=false`` in the kit, unless you load the
+       DICOM vocabulary (:ref:`onprem-core-vocabulary`).
+     - Yes, Nov 2026
    * - ``pypi.org``, ``files.pythonhosted.org``
      - 443
      - First install
-     - The Python packages the sample-data loaders run
-     - Not yet
+     - The Python packages the sample-data loaders run. The same exceptions apply as for Hugging Face; a Kubernetes
+       deployment host also fetches PyYAML for ``sync-kit``
+     - Yes, Nov 2026
    * - Ubuntu's package mirrors, or your own
      - 80
      - Provisioning and updates
      - OS packages and their security updates. ``esm.ubuntu.com`` is not expected to be needed
-     - Not yet
+     - Yes, Nov 2026
    * - ``download.docker.com``
      - 443
      - Provisioning and updates
      - Docker Engine and its updates, where FLIP's provisioning installs it
-     - Not yet
+     - Yes, Nov 2026
 
-*Measured* means a node ran behind a firewall that denied everything not listed (an Azure node, October 2026).
+*Measured* means a node ran behind a firewall that denied everything not listed: an Azure node in October 2026,
+and an EC2 node in the hub's own Landing Zone Accelerator account in November 2026, which installed from scratch and
+completed an FL round. That firewall also dropped the host's own background calls, none of which a
+node needs: Ubuntu's (``api.snapcraft.io``, ``motd.ubuntu.com``, ``changelogs.ubuntu.com``, ``entropy.ubuntu.com``,
+``contracts.canonical.com``, ``cdn.fwupd.org``) and the EC2 Instance Connect agent's. Expect them in your
+firewall's log, and leave them blocked. Grafana and XNAT's JavaMelody also called home in that run; the trust
+now turns both off.
 
-The hub keeps no per-trust allowlist: the networking account's edge decides what reaches the FL server, and the kit's
-mTLS certificates decide who gets in, so a changed public IP needs no hub-side change.
+A registry allowlist works by host name, so it admits every public package on GHCR, not only FLIP's. What the
+node runs is fixed by the image references instead: FLIP's images by release tag, the third-party ones by digest
+from ``ghcr.io/londonaicentre/mirror/`` (:gh:`trust/deploy/mirror-images.manifest`, byte-identical copies of
+upstream's images).
+
+The hub identifies a trust by its API key and the credentials in its FL kit, not by its address, so the node needs no fixed
+public address. The hub's FL edge does, however, admit only declared trust addresses: **before going live, give the
+FLIP team the public address the node's traffic leaves from**, and tell them whenever it changes.
+
+A connection that opens and then drops is a different problem from a blocked port, and needs a different request.
+Check it from the node, with the FL endpoint and port from the kit:
+
+.. code-block:: shell
+
+   openssl s_client -connect <FL endpoint>:<FL port> -servername <FL endpoint> </dev/null
+
+- A server certificate chain comes back: the path is open. On production
+  (``fl.app.flip.aicentre.co.uk:443``) it is ``CN = fl.app.flip.aicentre.co.uk``, issued by ``CN = net-1``. The
+  handshake then fails for want of a client certificate, which is expected outside the kit.
+- ``Connection timed out`` or ``Connection refused``: a blocked port, no route, or an address the hub's FL edge has
+  not admitted yet.
+- The connection is reset with nothing read back after the TLS hello: an application-aware firewall rejecting TLS
+  on a non-default port. Dial 443, the production default. A trust that must dial another port needs the network
+  team to allow the ``ssl`` application on it. The :ref:`pre-onboarding check <readiness-fl-port-check>` shows
+  whether a site's firewall does this, before its address is admitted.
 
 The deploy commands always pull, so the registries are needed in a TRE too (see :doc:`deploy-flip-node-in-tre`). Some
 platforms add destinations of their own: the Kubernetes chart (:doc:`deploy-flip-node-kubernetes`), the Azure VM's
-first boot and AKS (:doc:`deploy-flip-node-azure`), and the AWS services an EC2 node uses
+first boot (:doc:`deploy-flip-node-azure`), AKS (:doc:`deploy-flip-node-azure-aks`), and the AWS services an EC2 node uses
 (:doc:`deploy-flip-node-aws-ec2`).
 
-.. toctree::
-   :maxdepth: 1
-
-   onboarding-a-trust
-   deploy-flip-node-on-prem
-   deploy-flip-node-azure
-   deploy-flip-node-aws-ec2
-   deploy-flip-node-aws-eks
-   deploy-flip-node-kubernetes
-   deploy-flip-node-in-tre
+A trust whose OMOP lives in Snowflake rather than on the node needs one further outbound destination, HTTPS 443
+to ``<account>.snowflakecomputing.com``, and its egress proxy configured for the connector if it has one. Still
+no inbound rule. See :ref:`omop-backends`.

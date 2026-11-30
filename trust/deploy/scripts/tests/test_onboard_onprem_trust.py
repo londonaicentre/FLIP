@@ -18,8 +18,8 @@ Regression cover for the on-prem onboarding crash: a trust data dir
 (OMOP_DATA_DIR / ORTHANC_STORAGE_DIR) owned by a container after a previous
 `up` — the omop-db postgres image leaves PGDATA mode 0700 owned by its own
 uid — made check_data_dir raise an uncaught PermissionError instead of
-rendering a clean checklist row. The dir must now be reported as a
-non-blocking WARN.
+rendering a clean checklist row. The dir is in use, so it passes; only a
+root-owned one (a mount source Docker created) warns.
 
 A real 0700 dir can't be exercised under CI's root user (root bypasses mode
 bits), so the unreadable case monkeypatches Path.iterdir to raise
@@ -92,9 +92,9 @@ def _check(path: Path):
     )
 
 
-def test_1_unreadable_dir_warns_not_crashes() -> None:
-    """Container-owned dir we can't list -> non-blocking WARN, never raises/FAILs."""
-    print("▶ unreadable (container-owned) data dir -> WARN, no crash")
+def test_1_unreadable_dir_passes_not_crashes() -> None:
+    """Container-owned dir we can't list -> PASS (a running site's normal state), never raises/FAILs."""
+    print("▶ unreadable (container-owned) data dir -> PASS, no crash; root-owned -> WARN")
     with tempfile.TemporaryDirectory() as td:
         d = Path(td) / "db_data"
         d.mkdir()
@@ -108,8 +108,48 @@ def test_1_unreadable_dir_warns_not_crashes() -> None:
                 raised = True
                 print(f"    raised: {type(exc).__name__}: {exc}")
         _assert(not raised, "does not raise on PermissionError (the regression)")
-        _assert(result is not None and result.status == mod.Status.WARN, "status is WARN (non-blocking)")
-        _assert(result is not None and result.status != mod.Status.FAIL, "not a blocking FAIL")
+        _assert(result is not None and result.status == mod.Status.PASS, "status is PASS", str(result))
+        real = d.stat()
+        as_root = os.stat_result((real.st_mode, real.st_ino, real.st_dev, real.st_nlink, 0, *real[5:]))
+        with (
+            mock.patch.object(mod.Path, "iterdir", side_effect=denied),
+            mock.patch.object(mod.Path, "stat", return_value=as_root),
+        ):
+            rooted = _check(d)
+        _assert(rooted.status == mod.Status.WARN and "root" in rooted.detail, "root-owned: WARN", str(rooted))
+
+        def as_uid(uid: int):
+            return os.stat_result((real.st_mode, real.st_ino, real.st_dev, real.st_nlink, uid, *real[5:]))
+
+        def orthanc(owner: int, **kit: str):
+            kit_vars = {"ORTHANC_STORAGE_DIR": str(d), **kit}
+            with (
+                mock.patch.object(mod.Path, "iterdir", side_effect=denied),
+                mock.patch.object(mod.Path, "stat", return_value=as_uid(owner)),
+            ):
+                return mod.check_data_dir(
+                    "Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit_vars, True, SCRIPTS_DIR.parents[2], image_uid=999
+                )
+
+        # The owner must be the uid the container runs as: FLIP_UID, else the image's (FLIP#1731).
+        _assert(orthanc(999).status == mod.Status.PASS, "Orthanc dir owned by the image uid: PASS")
+        _assert(orthanc(4242, FLIP_UID="4242").status == mod.Status.PASS, "owned by FLIP_UID: PASS")
+        stale = orthanc(999, FLIP_UID="4242")
+        _assert(stale.status == mod.Status.WARN and "uid 4242" in stale.detail, "left at 999: WARN", str(stale))
+        _assert(orthanc(1234).status == mod.Status.WARN, "any other owner: WARN")
+        with (
+            mock.patch.object(mod.Path, "iterdir", side_effect=denied),
+            mock.patch.object(mod.Path, "is_dir", return_value=True),
+            mock.patch.object(mod.Path, "stat", side_effect=PermissionError(13, "Permission denied")),
+        ):
+            unknown = _check(d)
+        _assert(unknown.status == mod.Status.WARN, "owner unreadable: WARN, nothing is known", str(unknown))
+        with (
+            mock.patch.object(mod.Path, "iterdir", side_effect=denied),
+            mock.patch.object(mod.Path, "stat", return_value=as_uid(70)),
+        ):
+            postgres = _check(d)
+        _assert(postgres.status == mod.Status.PASS, "OMOP dir without FLIP_UID: Postgres's uid is not fixed, PASS")
 
 
 def test_2_populated_dir_passes() -> None:
@@ -539,11 +579,12 @@ def test_29_ready_command_preserves_and_quotes_the_selected_kit() -> None:
         Path('/opt/operator kits/$HOME `echo unsafe` "file"'),
     )
     for selected in selected_paths:
-        for hub in (None, "prod", "stag"):
+        for hub, sudo_user in ((None, None), ("prod", None), ("stag", None), ("prod", "operator")):
+            env = {k: v for k, v in (("HUB", hub), ("SUDO_USER", sudo_user)) if v is not None}
             out = io.StringIO()
             exit_code = None
             with (
-                mock.patch.dict(os.environ, {} if hub is None else {"HUB": hub}, clear=True),
+                mock.patch.dict(os.environ, env, clear=True),
                 mock.patch.object(sys, "argv", ["prog", "SITE", "--kit-file", str(selected)]),
                 mock.patch.object(sys, "stdout", out),
                 mock.patch.object(mod, "run_checks", return_value=[mod.Check("x", mod.Status.PASS, "mocked")]),
@@ -553,9 +594,11 @@ def test_29_ready_command_preserves_and_quotes_the_selected_kit() -> None:
                 except SystemExit as error:
                     exit_code = error.code
             text = out.getvalue().replace(mod.BOLD, "").replace(mod.RESET, "")
-            command = next(line.strip() for line in text.splitlines() if "sudo -E make up-onprem-trust" in line)
+            command = next(line.strip() for line in text.splitlines() if "make up-onprem-trust" in line)
             _assert(exit_code == 0, f"{selected.name}: READY exits 0")
-            expected = ["sudo", "-E", "make", "up-onprem-trust", "KIT=SITE", f"KIT_FILE={selected}".replace("$", "$$")]
+            # Docker socket access is the requirement; sudo appears only when the checklist ran under it.
+            expected = ["sudo", "-E"] if sudo_user else []
+            expected += ["make", "up-onprem-trust", "KIT=SITE", f"KIT_FILE={selected}".replace("$", "$$")]
             if hub and hub != "prod":
                 expected.append(f"HUB={hub}")
             _assert(
@@ -613,14 +656,16 @@ def test_31_unrotated_passwords_compare_against_the_kit_template() -> None:
     defaults = mod.read_kit_vars(repo_root / "trust" / ".env.example")
     rotated = {key: "rotated-secret" for key in mod.TRUST_LOCAL_PASSWORD_KEYS}  # pragma: allowlist secret
     unrotated = {"ORTHANC_PASSWORD": defaults["ORTHANC_PASSWORD"]}
-    for kit_vars, root, kit_path, status in (
-        (unrotated, repo_root, "trust/.env.SITE.development", mod.Status.WARN),
-        (unrotated, repo_root, "trust/.env.SITE.stag", mod.Status.FAIL),  # a deployed kit: refuse
-        (unrotated, repo_root, "trust/.env.SITE.prod", mod.Status.FAIL),
-        (rotated, repo_root, "trust/.env.SITE.prod", mod.Status.PASS),
-        (rotated, Path(tempfile.mkdtemp()), "trust/.env.SITE.prod", mod.Status.WARN),  # no template: say so, never PASS
+    for kit_vars, root, hub, status in (
+        (unrotated, repo_root, "", mod.Status.WARN),
+        (unrotated, repo_root, "stag", mod.Status.FAIL),  # a deployed kit: refuse
+        (unrotated, repo_root, "prod", mod.Status.FAIL),
+        (rotated, repo_root, "prod", mod.Status.PASS),
+        (rotated, Path(tempfile.mkdtemp()), "prod", mod.Status.WARN),  # no template: say so, never PASS
     ):
-        check = mod.check_unrotated_passwords(kit_vars, True, root, "SITE", kit_path)
+        kit_path = f"trust/.env.SITE.{hub or 'development'}"
+        with mock.patch.dict(os.environ, {"HUB": hub}):
+            check = mod.check_unrotated_passwords(kit_vars, True, root, "SITE", kit_path)
         _assert(check.status == status, f"{kit_path} -> {status.name}: {check.detail}", str(check))
 
 
@@ -652,8 +697,10 @@ def test_32_hub_reachable_reports_the_release_or_the_failure() -> None:
 
 
 def test_33_fl_endpoint_comes_from_what_the_client_dials() -> None:
-    """FLARE: the kit slice's fed_client.json target when on disk, else the kit's NLB_SUBDOMAIN;
-    Flower: the kit's NLB_SUBDOMAIN with FL_EDGE_PORT over FL_SERVER_PORT. Probed by a plain TCP connect."""
+    """FLARE: the kit slice's fed_client.json host when on disk, else the kit's NLB_SUBDOMAIN;
+    Flower: the kit's NLB_SUBDOMAIN. The port is FL_EDGE_PORT_OVERRIDE, else FL_EDGE_PORT (fl-client-init
+    writes it into FLARE's fed_client.json, FLIP#2051), else the slice's or FL_SERVER_PORT. Probed by a
+    plain TCP connect."""
     print("\n[33] FL endpoint reachable: source per backend, TCP probe, TLS-inspection hint on FAIL")
     with tempfile.TemporaryDirectory() as tmp:
         kit_dir = Path(tmp)
@@ -672,9 +719,17 @@ def test_33_fl_endpoint_comes_from_what_the_client_dials() -> None:
         }
         from_slice = mod.fl_endpoint(flare)
         _assert(
-            from_slice == ("fl.hub.example", 8002, "startup/fed_client.json"),
-            "FLARE with the slice on disk dials fed_client.json's target",
+            from_slice == ("fl.hub.example", 8012, "startup/fed_client.json"),
+            "FLARE with the slice on disk dials fed_client.json's host on the kit's FL_EDGE_PORT",
             str(from_slice),
+        )
+        no_edge = {k: v for k, v in flare.items() if k != "FL_EDGE_PORT"}
+        _assert(mod.fl_endpoint(no_edge)[1] == 8002, "FLARE without FL_EDGE_PORT keeps the slice's port")
+        pinned = mod.fl_endpoint({**flare, "FL_EDGE_PORT_OVERRIDE": "8002"})
+        _assert(pinned[1] == 8002, "the site's FL_EDGE_PORT_OVERRIDE beats the hub's port", str(pinned))
+        _assert(
+            mod.fl_endpoint({**flare, "FL_BACKEND": "flower", "FL_EDGE_PORT_OVERRIDE": "443"})[1] == 443,
+            "Flower honours the override too",
         )
         no_slice = mod.fl_endpoint({**flare, "FL_KIT_SLOT": "Trust_6"})
         _assert(
@@ -693,12 +748,16 @@ def test_33_fl_endpoint_comes_from_what_the_client_dials() -> None:
         with mock.patch.object(mod, "probe_tcp", return_value=None) as probe:
             ok = mod.check_fl_endpoint_reachable(flare, True)
         _assert(ok.status == mod.Status.PASS, "connects -> PASS", str(ok))
-        _assert(probe.call_args.args == ("fl.hub.example", 8002), "probed the dialled host:port", str(probe.call_args))
-        with mock.patch.object(mod, "probe_tcp", return_value="timed out (blackholed or filtered)"):
+        _assert(probe.call_args.args == ("fl.hub.example", 8012), "probed the dialled host:port", str(probe.call_args))
+        with (
+            mock.patch.object(mod, "probe_tcp", return_value="timed out (blackholed or filtered)"),
+            mock.patch.object(mod, "lookup_egress_ip", return_value="203.0.113.7"),
+        ):
             bad = mod.check_fl_endpoint_reachable(flare, True)
         _assert(bad.status == mod.Status.FAIL, "cannot connect -> FAIL", str(bad))
-        _assert("fl.hub.example:8002" in bad.detail, "FAIL names host:port", bad.detail)
+        _assert("fl.hub.example:8012" in bad.detail, "FAIL names host:port", bad.detail)
         _assert(any("TLS-inspection" in h for h in bad.hints), "hint covers the TLS-inspection proxy case")
+        _assert("leaves from: 203.0.113.7." in bad.hints[-1], "timeout hint names this host's egress address")
         pending = mod.check_fl_endpoint_reachable({"FL_BACKEND": "flower"}, True)
         _assert(pending.status == mod.Status.PENDING, "no endpoint yet -> PENDING", str(pending))
 
@@ -748,11 +807,623 @@ def test_35_the_checklist_carries_the_three_rows_and_gates_on_the_hub() -> None:
     _assert(registries.status == mod.Status.PASS, "registries probed through probe_tcp", str(registries))
 
 
+def _paths(**kit: str):
+    return mod.check_data_dir_paths(kit, True, "trust/.env.SITE.prod")
+
+
+def test_36_relative_data_dirs_warn() -> None:
+    """The kit template's development paths resolve inside the checkout on a deployed trust (FLIP#1723)."""
+    print("▶ relative data dir paths -> WARN naming them")
+    with tempfile.TemporaryDirectory() as td:
+        check = _paths(
+            OMOP_DATA_DIR=f"{td}/omop",
+            ORTHANC_STORAGE_DIR="./orthanc/orthanc-storage-trust1",
+            BASE_IMAGES_DOWNLOAD_DIR="./data/trust",
+            COHORT_SNAPSHOT_STORAGE_DIR=f"{td}/snapshots",
+            XNAT_DATA_DIR=f"{td}/xnat",
+        )
+    _assert(check.status == mod.Status.WARN, "WARN", f"{check.status}: {check.detail}")
+    _assert("ORTHANC_STORAGE_DIR, BASE_IMAGES_DOWNLOAD_DIR" in check.detail, "names both", check.detail)
+    _assert("trust/.env.SITE.prod" in check.hints[0], "hint names the kit", check.hints[0])
+
+
+def test_37_uncreatable_data_dir_fails() -> None:
+    """A dir the bring-up's mkdir cannot create fails here, not halfway through `up` (FLIP#1723).
+
+    Every dir counts, the membership store and XNAT's tree included: on an on-prem host they are
+    plain mkdirs as this user too. An unset one is judged at its /opt/flip default for the kit's slot."""
+    print("▶ data dir under an unwritable parent -> FAIL, store and XNAT included; unset -> the slot default")
+    with tempfile.TemporaryDirectory() as td:
+        locked = Path(td) / "locked"
+        locked.mkdir()
+        (locked / "pacs").mkdir()  # exists, under a parent this user cannot write: nothing is created there
+        writable = lambda path, mode: Path(path) != locked  # noqa: E731 — root ignores mode bits, so fake it
+        with mock.patch.object(mod.os, "access", side_effect=writable):
+            existing = _paths(OMOP_DATA_DIR=f"{td}/omop", ORTHANC_STORAGE_DIR=f"{locked}/pacs")
+            check = _paths(
+                OMOP_DATA_DIR=f"{locked}/omop",
+                ORTHANC_STORAGE_DIR=f"{td}/orthanc",
+                BASE_IMAGES_DOWNLOAD_DIR=f"{td}/images",
+                COHORT_SNAPSHOT_STORAGE_DIR=f"{locked}/snapshots",
+                XNAT_DATA_DIR=f"{td}/xnat",
+            )
+            unset = _paths(OMOP_DATA_DIR=f"{td}/omop", ORTHANC_STORAGE_DIR=f"{td}/orthanc", FL_KIT_SLOT_NUMBER="3")
+    _assert(check.status == mod.Status.FAIL, "FAIL", f"{check.status}: {check.detail}")
+    _assert(f"OMOP_DATA_DIR ({locked} is not writable)" in check.detail, "names the var and parent", check.detail)
+    _assert(f"COHORT_SNAPSHOT_STORAGE_DIR ({locked} is not writable)" in check.detail, "store counted", check.detail)
+    # Nothing is written beside a data dir any more (FLIP#2111): an existing dir under a root-owned parent is fine.
+    _assert(existing.status == mod.Status.PASS, "an existing dir's parent is not checked", str(existing))
+    _assert(unset.status == mod.Status.PASS, "unset dirs judged at their /opt/flip defaults", str(unset))
+
+
+def test_38_absolute_creatable_data_dirs_pass() -> None:
+    print("▶ absolute, creatable data dirs -> PASS")
+    with tempfile.TemporaryDirectory() as td:
+        check = _paths(**{var: f"{td}/{var.lower()}" for var in mod.DATA_DIR_VARS})
+    _assert(check.status == mod.Status.PASS, "PASS", f"{check.status}: {check.detail}")
+
+
+def test_41_untraversable_parent_is_a_fail_not_a_crash() -> None:
+    """Path.exists re-raises EACCES; a kit path under a 700 mount of another uid must not kill the checklist."""
+    print("▶ data dir under a parent this user cannot traverse -> FAIL naming it")
+    if os.getuid() == 0:
+        print("  (skipped as root: every directory is traversable)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        locked = Path(td) / "locked"
+        locked.mkdir(mode=0o000)
+        try:
+            check = _paths(
+                OMOP_DATA_DIR=f"{locked}/opt/flip/omop",
+                ORTHANC_STORAGE_DIR=f"{td}/orthanc",
+                BASE_IMAGES_DOWNLOAD_DIR=f"{td}/images",
+                COHORT_SNAPSHOT_STORAGE_DIR=f"{td}/snapshots",
+                XNAT_DATA_DIR=f"{td}/xnat",
+            )
+        finally:
+            locked.chmod(0o755)
+    _assert(check.status == mod.Status.FAIL, "FAIL", f"{check.status}: {check.detail}")
+    _assert("OMOP_DATA_DIR" in check.detail and "not traversable" in check.detail, "names the var", check.detail)
+
+
+def test_42_rows_judge_the_sudo_user_not_root() -> None:
+    """Under `sudo -E` the operator's own ids come from SUDO_UID/SUDO_GID, as the next-step prefix already does."""
+    print("▶ container uid and data-dir rows judge SUDO_UID under sudo")
+    with mock.patch.dict(os.environ, {"SUDO_UID": "4242", "SUDO_GID": "4243", "SUDO_USER": "op"}):
+        check = mod.check_container_uid({"FLIP_UID": "4242", "FLIP_GID": "4243"}, True, "trust/.env.SITE.prod")
+        hint = mod.check_data_dir_paths({"FLIP_UID": "4242", "ORTHANC_STORAGE_DIR": "./p"}, True, "k").hints[0]
+    _assert(check.status == mod.Status.PASS and "this user" in check.detail, "sudo user's ids PASS", str(check))
+    _assert("mkdir -p" in hint, "data-dir hint says mkdir for the sudo user", hint)
+
+
+def test_39_trust_health_probe_ignores_the_proxy() -> None:
+    """Behind a TRE proxy with NO_PROXY unset, urllib would send 127.0.0.1 to the proxy (FLIP#1723)."""
+    print("▶ local trust-api probe bypasses http_proxy")
+    import http.server
+    import threading
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 — http.server's name
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok"}')
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}):
+            try:
+                body = mod.fetch_local_trust_health(str(server.server_address[1]))
+            except OSError as error:
+                body = {"error": str(error)}
+    finally:
+        server.shutdown()
+    _assert(body == {"status": "ok"}, "answers directly", str(body))
+
+
+def test_40_container_uid_row() -> None:
+    """FLIP_UID/FLIP_GID: unset keeps the image users, this user's ids PASS, another's WARN, FLIP_GID alone
+    or a non-number FAIL, and FLIP_UID alone takes FLIP_GID=FLIP_UID as deploy/portable.mk does."""
+    print("▶ container uid row")
+    me = {"FLIP_UID": str(os.getuid()), "FLIP_GID": str(os.getgid())}
+    cases = (
+        ({}, mod.Status.PASS, "each image's own user"),
+        (me, mod.Status.PASS, "this user"),
+        ({"FLIP_UID": str(os.getuid() + 1), "FLIP_GID": str(os.getgid())}, mod.Status.WARN, "is not this user"),
+        ({"FLIP_GID": str(os.getgid())}, mod.Status.FAIL, "FLIP_UID must be set"),
+        ({"FLIP_UID": "alex", "FLIP_GID": "1"}, mod.Status.FAIL, "FLIP_UID must be set"),
+    )
+    for kit, status, words in cases:
+        check = mod.check_container_uid(kit, True, "trust/.env.SITE.prod")
+        _assert(check.status == status and words in check.detail, f"{status.name}: {check.detail}", str(check))
+    uid_only = mod.check_container_uid({"FLIP_UID": "4242"}, True, "trust/.env.SITE.prod")
+    _assert(uid_only.status == mod.Status.WARN and "4242:4242" in uid_only.detail, "gid follows uid", str(uid_only))
+    pending = mod.check_container_uid({}, False, "trust/.env.SITE.prod")
+    _assert(pending.status == mod.Status.PENDING, "PENDING without the kit")
+    hint = mod.check_data_dir_paths({**me, "ORTHANC_STORAGE_DIR": "./pacs"}, True, "trust/.env.SITE.prod").hints[0]
+    _assert("mkdir -p" in hint and "prepare-host-dirs" not in hint, "data-dir hint says mkdir when run as me", hint)
+
+
+def test_43_fl_kit_contents_warn_when_the_client_uid_cannot_read_its_key() -> None:
+    """The kit's private key is 600/660 to whoever extracted it; the client runs as FLIP_UID (FLIP#1731)."""
+    print("▶ FL kit contents: a key the client's uid cannot read -> WARN naming the chown")
+    me, other = str(os.getuid()), str(os.getuid() + 1)
+    with tempfile.TemporaryDirectory() as td:
+        slot = Path(td) / "net-1" / "services" / "Trust_1"
+        for d in ("local", "startup", "transfer"):
+            (slot / d).mkdir(parents=True)
+        key = slot / "startup" / "client.key"
+        key.write_text("secret")
+        key.chmod(0o600)
+        base = {"FL_KIT_DIR": td, "FL_BACKEND": "nvflare", "FL_KIT_SLOT": "Trust_1", "FL_KIT_SLOT_NUMBER": "1"}
+        mine = mod.check_fl_kit_contents({**base, "FLIP_UID": me, "FLIP_GID": str(os.getgid())}, True)
+        theirs = mod.check_fl_kit_contents({**base, "FLIP_UID": other, "FLIP_GID": other}, True)
+        image = mod.check_fl_kit_contents(base, True)  # the image's uid 1000 is not this user either
+        (Path(td) / "net-1" / "certificates").mkdir()
+        cred = Path(td) / "net-1" / "keys" / "supernode_credentials_1"
+        cred.parent.mkdir()
+        cred.write_text("secret")
+        cred.chmod(0o600)
+        flower = mod.check_fl_kit_contents({**base, "FL_BACKEND": "flower", "FLIP_UID": other}, True)
+    _assert(mine.status == mod.Status.PASS, "my key, my uid: PASS", str(mine))
+    _assert(theirs.status == mod.Status.WARN, "other uid: WARN", str(theirs))
+    _assert(f"runs as uid {other}" in theirs.detail, "names the client uid", theirs.detail)
+    _assert(f"chown -R <that uid> {slot}" in theirs.hints[0], "hint names the slot dir", theirs.hints[0])
+    expected = mod.Status.PASS if os.getuid() == 1000 else mod.Status.WARN
+    _assert(image.status == expected, "the image's uid 1000 is judged the same way", str(image))
+    _assert(flower.status == mod.Status.WARN and "supernode_credentials_1" in flower.detail, "flower too", str(flower))
+
+
+def test_44_fl_kit_contents_survives_a_non_numeric_flip_uid() -> None:
+    """The Container uid row reports a non-numeric FLIP_UID; the kit row, run first, must not raise on it."""
+    print("▶ FL kit contents: FLIP_UID=alice -> no traceback, the Container uid row FAILs it")
+    with tempfile.TemporaryDirectory() as td:
+        slot = Path(td) / "net-1" / "services" / "Trust_1"
+        for d in ("local", "startup", "transfer"):
+            (slot / d).mkdir(parents=True)
+        (slot / "startup" / "client.key").write_text("secret")
+        kit = {"FL_KIT_DIR": td, "FL_BACKEND": "nvflare", "FL_KIT_SLOT": "Trust_1", "FLIP_UID": "alice"}
+        try:
+            row = mod.check_fl_kit_contents(kit, True)
+        except ValueError as exc:
+            _assert(False, "no traceback", repr(exc))
+            return
+    _assert(row.status == mod.Status.PASS, "the kit row judges the layout only", str(row))
+    uid_row = mod.check_container_uid(kit, True, "trust/.env.SITE.prod")
+    _assert(uid_row.status == mod.Status.FAIL, "the Container uid row FAILs it", str(uid_row))
+
+
+def test_45_fl_kit_contents_warn_when_the_client_cannot_enter_the_mount_root() -> None:
+    """startup/ is the bind-mount root, so the client must enter it; it never walks the dirs above it."""
+    print("▶ FL kit contents: a world-readable key in a 0700 startup/ -> WARN naming the dir")
+    with tempfile.TemporaryDirectory() as td:
+        slot = Path(td) / "net-1" / "services" / "Trust_1"
+        for d in ("local", "startup", "transfer"):
+            (slot / d).mkdir(parents=True)
+        key = slot / "startup" / "client.key"
+        key.write_text("secret")
+        key.chmod(0o644)
+        (slot / "startup").chmod(0o755)
+        base = {"FL_KIT_DIR": td, "FL_BACKEND": "nvflare", "FL_KIT_SLOT": "Trust_1", "FLIP_UID": str(os.getuid() + 1)}
+        Path(td).chmod(0o700)  # above the mount root: never walked by the client
+        open_root = mod.check_fl_kit_contents(base, True)
+        (slot / "startup").chmod(0o700)
+        closed_root = mod.check_fl_kit_contents(base, True)
+        (slot / "startup").chmod(0o755)
+    _assert(open_root.status == mod.Status.PASS, "0700 above the mount root: PASS", str(open_root))
+    _assert(closed_root.status == mod.Status.WARN, "0700 mount root: WARN", str(closed_root))
+    _assert(f"{slot / 'startup'} (mode 700) cannot be entered" in closed_root.detail, "names it", closed_root.detail)
+
+
+def test_46_swarm_worker_fails_naming_the_manager() -> None:
+    """`docker stack deploy` (up-xnat) needs a swarm manager, so an active worker is not a PASS."""
+    print("▶ Docker swarm: active manager PASS, active worker FAIL naming the manager")
+
+    def state(stdout: str) -> str:
+        done = subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+        with mock.patch.object(mod.subprocess, "run", return_value=done):
+            return mod.docker_swarm_state()
+
+    _assert(state("active true\n") == "active", "manager: active")
+    _assert(state("active false\n") == "worker", "worker: worker")
+    _assert(state("inactive false\n") == "inactive", "inactive stays inactive")
+    with mock.patch.object(mod, "docker_swarm_state", return_value="worker"):
+        row = mod.check_swarm()
+    _assert(row.status == mod.Status.FAIL and "needs a manager" in row.detail, "worker FAILs", str(row))
+    _assert("docker node promote" in row.hints[0], "hint names the promotion", row.hints[0])
+
+
+def test_47_empty_dir_with_sample_data_off_says_nothing_is_seeded() -> None:
+    """TRUST_DATA_SEED=false: an empty store is still a WARN, but the hint no longer promises a seed (FLIP#1687)."""
+    print("\n[47] empty data dir with TRUST_DATA_SEED=false -> WARN, no seed promised")
+    with tempfile.TemporaryDirectory() as td:
+        for value in ("false", '"false"', "false  # real trust"):
+            kit_vars = {"OMOP_DATA_DIR": td, "TRUST_DATA_SEED": value}
+            result = mod.check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, True, SCRIPTS_DIR.parent)
+            _assert(result.status == mod.Status.WARN, f"{value!r}: status is WARN", result.detail)
+            _assert(any("TRUST_DATA_SEED=false" in h for h in result.hints), "hint says the sample data is off")
+            _assert(not any("seeds it" in h for h in result.hints), "and does not say up-trust seeds it", str(result))
+
+
+def test_49_a_sample_data_value_up_trust_refuses_fails_the_checklist() -> None:
+    """TRUST_DATA_SEED other than true/false/unset: up-trust refuses it, so the gate fails first (FLIP#1687)."""
+    print("\n[49] TRUST_DATA_SEED=no -> Sample data FAIL, and no data-dir hint promises a seed")
+    with tempfile.TemporaryDirectory() as td:
+        for value, status in (("", mod.Status.PASS), ("true", mod.Status.PASS), ('"false"', mod.Status.PASS)):
+            row = mod.check_sample_data({"TRUST_DATA_SEED": value} if value else {}, True, "trust/.env.SITE.prod")
+            _assert(row.status == status, f"{value or 'unset'!r}: {status.name}", f"{row.status}: {row.detail}")
+        for value in ("no", "False"):
+            row = mod.check_sample_data({"TRUST_DATA_SEED": value}, True, "trust/.env.SITE.prod")
+            _assert(row.status == mod.Status.FAIL and "TRUST_DATA_SEED" in row.detail, f"{value!r}: FAIL", str(row))
+            kit_vars = {"OMOP_DATA_DIR": td, "TRUST_DATA_SEED": value}
+            data_dir = mod.check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, True, SCRIPTS_DIR.parent)
+            _assert(not any("seeds it" in h for h in data_dir.hints), f"{value!r}: no seed promised", str(data_dir))
+        pending = mod.check_sample_data({}, False, "trust/.env.SITE.prod")
+        _assert(pending.status == mod.Status.PENDING, "PENDING without the kit", str(pending))
+
+
+def test_50_fl_endpoint_timeout_hints_at_the_hub_source_address_list() -> None:
+    print("\n[50] FL endpoint: a timeout asks for the site's egress address; the lookup never fails the row")
+    kit = {"FL_BACKEND": "flower", "NLB_SUBDOMAIN": "fl.hub.example", "FL_EDGE_PORT": "8002"}
+    timed_out = mock.patch.object(mod, "probe_tcp", return_value="timed out (blackholed or filtered)")
+
+    with timed_out, mock.patch.object(mod, "lookup_egress_ip", return_value=None):
+        unknown = mod.check_fl_endpoint_reachable(kit, True)
+    _assert(unknown.status == mod.Status.FAIL, "lookup failed -> still the same FAIL", str(unknown))
+    _assert("your network team knows it" in unknown.hints[-1], "hint survives without the address", unknown.hints[-1])
+
+    for failure in (None, "connection refused"):
+        with (
+            mock.patch.object(mod, "probe_tcp", return_value=failure),
+            mock.patch.object(mod, "lookup_egress_ip") as lookup,
+        ):
+            row = mod.check_fl_endpoint_reachable(kit, True)
+        _assert(not lookup.called, f"no lookup when the probe says {failure or 'connected'}")
+        _assert(not any("leaves from" in h for h in row.hints), f"no address hint on {failure or 'PASS'}")
+
+    def answer(body: bytes) -> mock.MagicMock:
+        opened = mock.MagicMock()
+        opened.__enter__.return_value.read.return_value = body
+        return opened
+
+    with mock.patch.object(mod.urllib.request, "urlopen", return_value=answer(b"203.0.113.7\n")) as urlopen:
+        _assert(mod.lookup_egress_ip() == "203.0.113.7", "lookup returns the address")
+    _assert(urlopen.call_args.kwargs["timeout"] == mod.PROBE_TIMEOUT_SECONDS, "lookup is bounded by the probe timeout")
+    with mock.patch.object(mod.urllib.request, "urlopen", return_value=answer(b"<html>Blocked by proxy</html>")):
+        _assert(mod.lookup_egress_ip() is None, "an intercepted answer is not printed as an address")
+    for error in (urllib.error.URLError("blocked"), TimeoutError(), RuntimeError("anything")):
+        with mock.patch.object(mod.urllib.request, "urlopen", side_effect=error):
+            _assert(mod.lookup_egress_ip() is None, f"{type(error).__name__} -> None, not a crash")
+
+
+def test_51_log_level_debug_fails_a_deployed_kit() -> None:
+    """FLIP-SR-050: a prod/stag kit left at TRUST_LOG_LEVEL=DEBUG is a blocking FAIL."""
+    print("\n[51] TRUST_LOG_LEVEL=DEBUG on a deployed kit -> FAIL")
+    for env in ("prod", "stag"):
+        with mock.patch.dict(os.environ, {"HUB": env}):
+            result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, f"trust/.env.SITE.{env}")
+        _assert(result.status == mod.Status.FAIL, f".{env} at DEBUG is a FAIL", result.detail)
+        _assert(any("INFO" in h for h in result.hints), "hint names INFO", result.detail)
+        _assert(any("rotate" in h for h in result.hints), "hint says to rotate the keys")
+
+
+def test_52_log_level_debug_warns_a_development_kit() -> None:
+    """DEBUG on a development kit is a non-blocking WARN (mock data, throwaway creds)."""
+    print("\n[52] TRUST_LOG_LEVEL=DEBUG on a development kit -> WARN")
+    with mock.patch.dict(os.environ, {"HUB": ""}):
+        result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, "trust/.env.SITE.development")
+    _assert(result.status == mod.Status.WARN, "development at DEBUG is a WARN, not a blocker", result.detail)
+
+
+def test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name() -> None:
+    """A prod kit under a pre-#1479 name, a bare name or a KIT_FILE= path is still a deployed kit (FLIP#2047)."""
+    print("\n[65] deployed kit: HUB decides, whatever the file is called")
+    debug = {"TRUST_LOG_LEVEL": "DEBUG"}
+    for name in ("trust/.env.GSTT.development", "trust/.env.GSTT", "/srv/kits/gstt.env"):
+        for hub in ("prod", "stag"):
+            with mock.patch.dict(os.environ, {"HUB": hub}):
+                _assert(mod.check_log_level(debug, True, name).status == mod.Status.FAIL, f"HUB={hub} {name}: FAIL")
+        # What `make -C trust onboard-onprem-trust` passes in development.
+        with mock.patch.dict(os.environ, {"HUB": ""}):
+            _assert(mod.check_log_level(debug, True, name).status == mod.Status.WARN, f"HUB= {name}: WARN")
+    without_hub = {k: v for k, v in os.environ.items() if k != "HUB"}
+    with mock.patch.dict(os.environ, without_hub, clear=True):  # run by hand: prod, as make defaults
+        check = mod.check_log_level(debug, True, "trust/.env.GSTT.development")
+    _assert(check.status == mod.Status.FAIL, "no HUB: deployed", check.detail)
+    _assert(any("HUB=prod" in h and "run with HUB=" in h for h in check.hints), "says how it was judged", str(check))
+
+
+def test_66_an_unset_data_dir_fails_naming_the_shared_fallback() -> None:
+    """The deployed fallback is real but one directory for every trust on the host, so the line stays required
+    and the row names the path, which must be the prod compose's (FLIP#2047)."""
+    print("\n[66] unset OMOP / Orthanc dir -> FAIL naming the compose fallback")
+    compose = (SCRIPTS_DIR.parent / "compose" / "compose_trust.prod.yml").read_text()
+    for var, label in (("OMOP_DATA_DIR", "OMOP data dir"), ("ORTHANC_STORAGE_DIR", "Orthanc storage dir")):
+        fallback = mod.PRE_ROOT_DEFAULTS[var]
+        _assert(f"${{{var}:-{fallback}}}:" in compose, f"{var}: the fallback named is the prod compose's", fallback)
+        check = mod.check_data_dir(label, var, {}, True, SCRIPTS_DIR.parents[2])
+        _assert(check.status == mod.Status.FAIL, f"{var} unset is still a FAIL", check.detail)
+        hints = "\n".join(check.hints)
+        shared = f"On a deployed trust, unset mounts {fallback}, shared by every trust"
+        _assert(shared in hints, "names the deployed fallback and that it is shared", hints)
+        _assert(f"{var}={fallback}" in hints, "tells a running site the line that keeps its data", hints)
+        _assert("trust/.env.example" in hints, "points at the template's line", hints)
+
+
+def test_53_log_level_info_passes_and_unset_warns() -> None:
+    """INFO (any non-DEBUG level) passes; an unset level is a WARN naming the variable."""
+    print("\n[53] TRUST_LOG_LEVEL=INFO -> PASS; unset -> WARN")
+    ok = mod.check_log_level({"TRUST_LOG_LEVEL": "info"}, True, "trust/.env.SITE.prod")
+    _assert(ok.status == mod.Status.PASS, "INFO passes (case-insensitive)", ok.detail)
+    unset = mod.check_log_level({}, True, "trust/.env.SITE.prod")
+    _assert(unset.status == mod.Status.WARN, "unset level is a WARN", unset.detail)
+
+
+def test_60_log_level_passes_only_a_level_quieter_than_debug() -> None:
+    """NOTSET and a numeric level log everything, as DEBUG does, so only the named quiet levels pass."""
+    print("\n[60] TRUST_LOG_LEVEL: only INFO / WARNING / ERROR / CRITICAL pass")
+    for level in ("INFO", "warning", "ERROR", "CRITICAL"):
+        result = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
+        _assert(result.status == mod.Status.PASS, f"{level} passes", result.detail)
+    for level in ("NOTSET", "0", "5", "TRACE"):
+        with mock.patch.dict(os.environ, {"HUB": "prod"}):
+            deployed = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
+        _assert(deployed.status == mod.Status.FAIL, f"{level} on a deployed kit is a FAIL", deployed.detail)
+        with mock.patch.dict(os.environ, {"HUB": ""}):
+            dev = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.development")
+        _assert(dev.status == mod.Status.WARN, f"{level} on a development kit is a WARN", dev.detail)
+
+
+def test_61_an_empty_trust_local_password_is_not_a_rotated_one() -> None:
+    """A password set to nothing was not rotated; a key the kit does not carry at all is left to the other checks."""
+    print("\n[61] Trust-local passwords: an empty value is unrotated")
+    repo_root = SCRIPTS_DIR.parents[2]
+    rotated = {key: "rotated-secret" for key in mod.TRUST_LOCAL_PASSWORD_KEYS}  # pragma: allowlist secret
+    emptied = {**rotated, "GRAFANA_ADMIN_PASSWORD": ""}
+    check = mod.check_unrotated_passwords(emptied, True, repo_root, "SITE", "trust/.env.SITE.prod")
+    _assert(check.status == mod.Status.FAIL, "an empty password fails a deployed kit", str(check))
+    _assert(any("GRAFANA_ADMIN_PASSWORD" in hint for hint in check.hints), "the hint names the empty key", str(check))
+    absent = {key: value for key, value in rotated.items() if key != "GRAFANA_ADMIN_PASSWORD"}
+    check = mod.check_unrotated_passwords(absent, True, repo_root, "SITE", "trust/.env.SITE.prod")
+    _assert(check.status == mod.Status.PASS, "a key the kit does not carry is not counted", str(check))
+
+
+def test_54_hub_shared_allows_the_other_backends_kit_date_empty() -> None:
+    """Only the running backend's kit date is required (FLIP#1476); a placeholder still fails."""
+    print("▶ hub-shared row: the other backend's kit date may be empty")
+    base = {k: "x" for k in mod.HUB_SHARED_KEYS}
+    for backend, other, own in (
+        ("nvflare", "FLOWER_KIT_DATE", "FLARE_KIT_DATE"),
+        ("flower", "FLARE_KIT_DATE", "FLOWER_KIT_DATE"),
+    ):
+        check = mod.check_hub_shared({**base, "FL_BACKEND": backend, other: ""}, True)
+        _assert(check.status == mod.Status.PASS, f"{backend}: empty {other} passes", check.detail)
+        check = mod.check_hub_shared({**base, "FL_BACKEND": backend, other: "<run-make-register-trust>"}, True)
+        _assert(check.status == mod.Status.FAIL, f"{backend}: placeholder {other} fails", check.detail)
+        check = mod.check_hub_shared({**base, "FL_BACKEND": backend, own: ""}, True)
+        _assert(check.status == mod.Status.FAIL and own in check.detail, f"{backend}: empty {own} fails", check.detail)
+
+
+def test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones() -> None:
+    print("55. The checklist's Hub-shared keys are trust_kit_lib's, minus FL_EDGE_PORT")
+    expected = (
+        "AES_KEY_BASE64",
+        "CENTRAL_HUB_API_URL",
+        "TRUST_API_KEY_HEADER",
+        "FL_BACKEND",
+        "FLOWER_KIT_DATE",
+        "FLARE_KIT_DATE",
+        "DOCKER_TAG",
+        "DOCKER_FL_TAG",
+        "NLB_SUBDOMAIN",
+        "FL_SERVER_PORT",
+    )
+    _assert(mod.HUB_SHARED_KEYS == expected, "the ten required keys, in order", repr(mod.HUB_SHARED_KEYS))
+    _assert("FL_EDGE_PORT" not in mod.HUB_SHARED_KEYS, "FL_EDGE_PORT is not required")
+    check = mod.check_hub_shared({}, False)
+    _assert(check.label == "Hub-shared block (10 keys)", "the row label still counts ten keys", check.label)
+
+
+def test_56_fl_kit_contents_a_kit_private_to_another_uid_is_not_called_missing() -> None:
+    """The kit is private to the FL client's uid (FLIP#1964); an operator who is not that uid cannot list it, and
+    its subdirectories must not be reported missing. CI runs as root, which bypasses mode bits, so the access
+    check itself is patched."""
+    print("▶ FL kit contents: a slot dir this uid cannot enter -> WARN 'not checked', not FAIL 'missing'")
+    with tempfile.TemporaryDirectory() as td:
+        slot = Path(td) / "net-1" / "services" / "Trust_1"
+        for d in ("local", "startup", "transfer"):
+            (slot / d).mkdir(parents=True)
+        (Path(td) / "net-1" / "certificates").mkdir()
+        base = {"FL_KIT_DIR": td, "FL_BACKEND": "nvflare", "FL_KIT_SLOT": "Trust_1", "FL_KIT_SLOT_NUMBER": "1"}
+        sealed: set[str] = set()
+        real_access = os.access
+
+        def access(path, mode):
+            return False if str(path) in sealed else real_access(path, mode)
+
+        with mock.patch.object(mod.os, "access", side_effect=access):
+            sealed = {str(slot)}
+            flare = mod.check_fl_kit_contents(base, True)
+            sealed = {str(Path(td) / "net-1")}
+            flower = mod.check_fl_kit_contents({**base, "FL_BACKEND": "flower"}, True)
+        open_kit = mod.check_fl_kit_contents(base, True)
+    _assert(flare.status == mod.Status.WARN, "nvflare: WARN, not FAIL", str(flare))
+    _assert(flare.detail.startswith(f"not checked: {slot} belongs to uid"), "names the slot dir", flare.detail)
+    _assert("sudo -E make onboard-onprem-trust" in flare.hints[0], "says how to check it", flare.hints[0])
+    _assert(flower.status == mod.Status.WARN and "net-1 belongs to uid" in flower.detail, "flower too", str(flower))
+    _assert(open_kit.status == mod.Status.PASS, "a kit this uid can enter is still checked", str(open_kit))
+
+
+def test_57_fl_kit_contents_a_closed_folder_above_the_slot_is_named_not_crashed_on() -> None:
+    """A closed net-1 above the slot (a `chown -R` one level too high): before Python 3.14 pathlib raises on every
+    path below it, and from 3.14 answers False. Both are simulated here, so the row must come from os.access
+    alone and name net-1, on every interpreter."""
+    print("▶ FL kit contents: a net-1 this uid cannot enter, above the slot -> WARN naming net-1, no traceback")
+    with tempfile.TemporaryDirectory() as td:
+        net = Path(td) / "net-1"
+        slot = net / "services" / "Trust_1"
+        for d in ("local", "startup", "transfer"):
+            (slot / d).mkdir(parents=True)
+        (net / "keys").mkdir()
+        (net / "keys" / "supernode_credentials_1").touch()
+        base = {"FL_KIT_DIR": td, "FL_BACKEND": "nvflare", "FL_KIT_SLOT": "Trust_1", "FL_KIT_SLOT_NUMBER": "1"}
+        real_access, real_is_dir, real_is_file = os.access, mod.Path.is_dir, mod.Path.is_file
+
+        def below_net(path) -> bool:
+            return str(path).startswith(f"{net}/")
+
+        def access(path, mode):
+            return False if str(path) == str(net) else real_access(path, mode)
+
+        def raises(real):  # Python 3.12 and 3.13
+            def probe(self, *args, **kwargs):
+                if below_net(self):
+                    raise PermissionError(13, "Permission denied", str(self))
+                return real(self, *args, **kwargs)
+
+            return probe
+
+        def answers_false(real):  # Python 3.14 on
+            return lambda self, *args, **kwargs: False if below_net(self) else real(self, *args, **kwargs)
+
+        rows = []
+        with mock.patch.object(mod.os, "access", side_effect=access):
+            for backend in ("nvflare", "flower"):
+                for pathlib_says in (raises, answers_false):
+                    with (
+                        mock.patch.object(mod.Path, "is_dir", pathlib_says(real_is_dir)),
+                        mock.patch.object(mod.Path, "is_file", pathlib_says(real_is_file)),
+                    ):
+                        rows.append(mod.check_fl_kit_contents({**base, "FL_BACKEND": backend}, True))
+    for row in rows:
+        _assert(row.status == mod.Status.WARN, "WARN, not FAIL or a traceback", str(row))
+        _assert(row.detail.startswith(f"not checked: {net} belongs to uid"), "names net-1", row.detail)
+
+
+def test_58_a_site_without_the_membership_store_dir_is_told_the_exact_root_step() -> None:
+    """An upgrade from before FLIP#857: the kit has no COHORT_SNAPSHOT_STORAGE_DIR and its /opt/flip default
+    is root's. The row names the default and only that variable, and the root step carries KIT and HUB:
+    run bare, `make -C trust prepare-host-dirs` prepares the development paths."""
+    print("▶ unset store dir under a root-owned /opt/flip -> FAIL naming the default and the full root step")
+    with tempfile.TemporaryDirectory() as td:
+        kit = {
+            "FL_KIT_SLOT_NUMBER": "2",
+            "OMOP_DATA_DIR": "./omop-db/volumes/Trust_2/db_data",
+            "BASE_IMAGES_DOWNLOAD_DIR": f"{td}/images",
+            "XNAT_DATA_DIR": f"{td}/xnat",
+        }
+        # /opt/flip is root's on the BDMS host; root ignores mode bits, so fake it (and / when there is no /opt).
+        writable = lambda path, mode: str(path) not in {"/", "/opt", "/opt/flip"}  # noqa: E731
+        with (
+            mock.patch.dict(os.environ, {"HUB": "prod"}),
+            mock.patch.object(mod.os, "access", side_effect=writable),
+        ):
+            check = mod.check_data_dir_paths(kit, True, "trust/.env.BDMS.prod", "BDMS")
+            uid_row = mod.check_container_uid({}, True, "trust/.env.BDMS.prod", "BDMS")
+    store = "/opt/flip/cohort-snapshots/trust-2"
+    _assert(check.status == mod.Status.FAIL, "FAIL", str(check))
+    _assert(f"COHORT_SNAPSHOT_STORAGE_DIR (unset, so {store};" in check.detail, "names the default", check.detail)
+    command = "sudo -E make -C trust prepare-host-dirs KIT=BDMS HUB=prod"
+    _assert(command in check.hints[0], "the root step carries KIT and HUB", check.hints[0])
+    _assert(check.hints[1].startswith("or set COHORT_SNAPSHOT_STORAGE_DIR in"), "names only that var", check.hints[1])
+    _assert(command in uid_row.detail or os.getuid() == 0, "the container uid row too", uid_row.detail)
+
+
+def test_62_flip_data_root_holds_every_store_the_kit_does_not_name() -> None:
+    """One kit line moves every store (FLIP#2113): the checklist judges the folders deploy/data_root.mk resolves."""
+    print("▶ FLIP_DATA_ROOT -> unset stores judged under it, a store's own key still wins, relative refused")
+    with tempfile.TemporaryDirectory() as td:
+        root = f"{td}/locked/aicp-prod"
+        (Path(td) / "locked").mkdir()
+        writable = lambda path, mode: Path(path) != Path(td) / "locked"  # noqa: E731 — root ignores mode bits
+        with mock.patch.object(mod.os, "access", side_effect=writable):
+            blocked = _paths(FLIP_DATA_ROOT=root, XNAT_DATA_DIR=f"{td}/xnat")
+        omop = mod.check_data_dir("OMOP data dir", "OMOP_DATA_DIR", {"FLIP_DATA_ROOT": root + "/"}, True, Path(td))
+        relative = _paths(FLIP_DATA_ROOT="data/aicp-prod")
+    _assert(blocked.status == mod.Status.FAIL, "FAIL", f"{blocked.status}: {blocked.detail}")
+    for var, folder in mod.DATA_ROOT_FOLDERS.items():
+        if var != "XNAT_DATA_DIR":
+            _assert(f"{var} (unset, so {root}/{folder};" in blocked.detail, f"{var} under the root", blocked.detail)
+    _assert("XNAT_DATA_DIR" not in blocked.detail, "a store's own key beats the root", blocked.detail)
+    _assert(f"{root}/omop" in omop.detail, "OMOP unset is not a FAIL under a root", f"{omop.status}: {omop.detail}")
+    _assert(relative.status == mod.Status.FAIL and "relative" in relative.detail, "relative root", str(relative))
+
+
+def test_63_a_data_root_never_strands_a_store_or_is_shared() -> None:
+    """FLIP_DATA_ROOT moves no data (FLIP#2113): a store in use must not restart on an empty folder."""
+    print("▶ Data root -> FAIL on a store left behind, FAIL on a root another kit has, inline comment dropped")
+    with tempfile.TemporaryDirectory() as td:
+        kit_file = Path(td) / ".env.SITE.prod"
+        kit_file.write_text("")
+        old = Path(td) / "old-xnat"
+        (old / "archive").mkdir(parents=True)
+        root = f"{td}/root"
+        kit = {"FLIP_DATA_ROOT": f"{root}  # data disk", "FL_KIT_SLOT_NUMBER": "1"}
+        defaults = {**mod.PRE_ROOT_DEFAULTS, "XNAT_DATA_DIR": str(old)}
+        with mock.patch.object(mod, "PRE_ROOT_DEFAULTS", defaults):
+            stranded = mod.check_data_root(kit, True, kit_file, "trust/.env.SITE.prod")
+            kept = mod.check_data_root({**kit, "XNAT_DATA_DIR": str(old)}, True, kit_file, "trust/.env.SITE.prod")
+            (Path(root) / "xnat" / "archive").mkdir(parents=True)
+            moved = mod.check_data_root(kit, True, kit_file, "trust/.env.SITE.prod")
+        (Path(td) / ".env.OTHER.prod").write_text(f"FLIP_DATA_ROOT={root}/\n")
+        (Path(td) / ".env.example").write_text(f"FLIP_DATA_ROOT={root}\n")
+        shared = mod.check_data_root(kit, True, kit_file, "trust/.env.SITE.prod")
+    _assert(stranded.status == mod.Status.FAIL, "a store left behind FAILs", str(stranded))
+    _assert(f"XNAT_DATA_DIR ({old} → {root}/xnat)" in stranded.detail, "it names both paths", stranded.detail)
+    _assert(kept.status == mod.Status.PASS, "the store's own key keeps it where it is", str(kept))
+    _assert(moved.status == mod.Status.PASS, "data moved under the root passes", str(moved))
+    _assert(shared.status == mod.Status.FAIL and ".env.OTHER.prod" in shared.detail, "a shared root", str(shared))
+    _assert(".env.example" not in shared.detail, "a template is not a trust", shared.detail)
+    _assert(mod.data_root_error({"FLIP_DATA_ROOT": "/"}) == "is / itself", "/ is refused", "")
+    _assert("spaces" in mod.data_root_error({"FLIP_DATA_ROOT": "/mnt/Data Disk"}), "spaces are refused", "")
+
+
+def test_64_a_data_dir_below_a_closed_directory_names_it() -> None:
+    """Python 3.13 raised from is_dir and 3.14 answers False ("does not exist yet"): both must name the closed dir."""
+    print("▶ OMOP data dir below a directory this user cannot enter -> FAIL naming that directory")
+    if os.geteuid() == 0:
+        print("  (skipped as root: root enters every directory)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        closed = Path(td) / "closed"
+        closed.mkdir()
+        closed.chmod(0)
+        try:
+            kit = {"OMOP_DATA_DIR": f"{closed}/omop"}
+            check = mod.check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit, True, Path(td))
+        finally:
+            closed.chmod(0o700)
+    _assert(check.status == mod.Status.FAIL, "FAIL, not a traceback or a WARN", str(check))
+    _assert(f"{closed} is not traversable" in check.detail, "names the closed directory", check.detail)
+
+
+def test_59_standalone_ready_also_names_the_upgrade() -> None:
+    """The checklist is the first step of a site upgrade too, where up-onprem-trust would reset XNAT."""
+    print("▶ READY footer, standalone: names upgrade-onprem-trust beside the first install")
+    out = io.StringIO()
+    with (
+        mock.patch.object(sys, "argv", ["prog", "BDMS"]),
+        mock.patch.object(sys, "stdout", out),
+        mock.patch.dict(os.environ, {"HUB": "prod"}),
+        mock.patch.object(mod, "run_checks", return_value=[mod.Check("x", mod.Status.PASS, "")]),
+    ):
+        try:
+            mod.main()
+        except SystemExit:
+            pass
+    footer = out.getvalue().split("Status: READY", 1)[1]
+    _assert("make upgrade-onprem-trust KIT=BDMS" in footer, "names the upgrade", footer)
+    _assert("reset XNAT" in footer, "says why", footer)
+
+
 def main() -> None:
     if not SCRIPT.is_file():
         sys.exit(f"❌ {SCRIPT} not found")
 
-    test_1_unreadable_dir_warns_not_crashes()
+    test_1_unreadable_dir_passes_not_crashes()
     test_2_populated_dir_passes()
     test_3_empty_dir_warns()
     test_4_missing_dir_warns()
@@ -787,6 +1458,36 @@ def main() -> None:
     test_33_fl_endpoint_comes_from_what_the_client_dials()
     test_34_registries_warn_and_name_the_mirror()
     test_35_the_checklist_carries_the_three_rows_and_gates_on_the_hub()
+    test_36_relative_data_dirs_warn()
+    test_37_uncreatable_data_dir_fails()
+    test_38_absolute_creatable_data_dirs_pass()
+    test_39_trust_health_probe_ignores_the_proxy()
+    test_40_container_uid_row()
+    test_41_untraversable_parent_is_a_fail_not_a_crash()
+    test_42_rows_judge_the_sudo_user_not_root()
+    test_43_fl_kit_contents_warn_when_the_client_uid_cannot_read_its_key()
+    test_44_fl_kit_contents_survives_a_non_numeric_flip_uid()
+    test_45_fl_kit_contents_warn_when_the_client_cannot_enter_the_mount_root()
+    test_46_swarm_worker_fails_naming_the_manager()
+    test_47_empty_dir_with_sample_data_off_says_nothing_is_seeded()
+    test_49_a_sample_data_value_up_trust_refuses_fails_the_checklist()
+    test_50_fl_endpoint_timeout_hints_at_the_hub_source_address_list()
+    test_51_log_level_debug_fails_a_deployed_kit()
+    test_52_log_level_debug_warns_a_development_kit()
+    test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name()
+    test_66_an_unset_data_dir_fails_naming_the_shared_fallback()
+    test_53_log_level_info_passes_and_unset_warns()
+    test_54_hub_shared_allows_the_other_backends_kit_date_empty()
+    test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones()
+    test_56_fl_kit_contents_a_kit_private_to_another_uid_is_not_called_missing()
+    test_57_fl_kit_contents_a_closed_folder_above_the_slot_is_named_not_crashed_on()
+    test_58_a_site_without_the_membership_store_dir_is_told_the_exact_root_step()
+    test_59_standalone_ready_also_names_the_upgrade()
+    test_60_log_level_passes_only_a_level_quieter_than_debug()
+    test_61_an_empty_trust_local_password_is_not_a_rotated_one()
+    test_62_flip_data_root_holds_every_store_the_kit_does_not_name()
+    test_63_a_data_root_never_strands_a_store_or_is_shared()
+    test_64_a_data_dir_below_a_closed_directory_names_it()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")

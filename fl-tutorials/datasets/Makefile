@@ -58,7 +58,7 @@ PROSTATE_UV := uv run --project prostate
 .PHONY: download-xray-data download-weights \
 	download-spleen-data download-spleen-msd-data \
 	download-spleen-checkpoint download-arkplus-finetuning-data \
-	download-arkplus-eval-data download-synthea-data upload-spleen-labels \
+	download-arkplus-eval-data download-synthea-data convert-adni-cohort upload-spleen-labels \
 	fetch-spleen-metadata-table download-spleen-msd-raw convert-spleen-to-dicom \
 	create-spleen-metadata-table build-spleen-omop-tables verify-spleen-omop-tables \
 	reproduce-spleen-omop build-spleen-canonical verify-spleen-dicom seed-spleen \
@@ -70,7 +70,10 @@ PROSTATE_UV := uv run --project prostate
 	download-prostate-data convert-prostate-to-dicom convert-prostate-to-nifti partition-prostate-data \
 	prepare-prostate-local-data upload-prostate-labels \
 	create-prostate-metadata-table fetch-prostate-metadata-table build-prostate-omop-tables \
-	verify-prostate-omop-tables reproduce-prostate-omop build-prostate-canonical package-prostate-dicom
+	verify-prostate-omop-tables reproduce-prostate-omop build-prostate-canonical package-prostate-dicom \
+	create-arkplus-metadata-table fetch-arkplus-metadata-table build-arkplus-omop-tables \
+	verify-arkplus-omop-tables reproduce-arkplus-omop build-arkplus-canonical prepare-arkplus-dicom \
+	package-arkplus-dicom seed-arkplus
 
 # Download the x-ray reference dataset from Hugging Face and normalise it into the layout
 # both harnesses read (data/xrays_mini_300/, gitignored). Idempotent — safe to re-run.
@@ -151,6 +154,22 @@ download-synthea-data:
 	@$(SYNTHEA_UV) python synthea/build_synthea_dataframe.py --output-dir $(DATA_DIR)/synthea
 	@echo "✅ Synthea data ready at $(abspath $(DATA_DIR))/synthea/ — make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction"
 
+# Build the biomarker_causal_discovery tutorial's cohort from the user's OWN ADNI download: the five
+# IDA study tables in ADNI_DIR (PTDEMOG, APOERES, ADAS, UCSFFSX7, UPENN_PLASMA_FUJIREBIO_QUANTERIX,
+# matched by prefix) become dataframe.csv + site1/ + site2/ (person_id-modulo splits) + a counts-only
+# summary under OUT (an absolute path; default: the gitignored data/ad_biomarkers/, where both
+# simulators look). ADNI is access-controlled (the tutorial README's "Data" section), so the repository
+# ships the converter, never the cohort: the converter refuses an OUT inside a git checkout that git does
+# not ignore (symlinks resolved), and prints counts, never a row. Runs in ad_biomarkers/'s own uv project.
+AD_BIOMARKERS_UV := uv run --project ad_biomarkers
+convert-adni-cohort: OUT ?= $(DATA_DIR)/ad_biomarkers
+convert-adni-cohort:
+	@test -n "$(ADNI_DIR)" || { echo "❌ ADNI_DIR=<directory of the five IDA table downloads> is required"; exit 2; }
+	@echo "🧬 Building the biomarker cohort from the ADNI tables in $(ADNI_DIR)..."
+	@$(AD_BIOMARKERS_UV) python ad_biomarkers/make_adni_cohort.py --adni-dir "$(ADNI_DIR)" --output-dir "$(OUT)" \
+		$(if $(NUM_SITES),--num-sites $(NUM_SITES))
+	@echo "✅ Cohort ready at $(abspath $(OUT))/ (never commit it) — make -C fl-tutorials run-tutorial TUTORIAL=biomarker_causal_discovery"
+
 # Download the PI-CAI bpMRI dataset (images + whole-gland/zonal labels + clinical marksheet)
 # and convert/partition it for the 3d_prostate_segmentation tutorial (Flower). Script + README
 # live in prostate/ (see its README). Runs in prostate/'s own uv project for MONAI/SimpleITK.
@@ -167,7 +186,7 @@ download-prostate-data:
 # (and the published set). PROSTATE_MODALITIES="t2w adc hbv sag cor" converts everything.
 PROSTATE_MODALITIES ?= t2w adc hbv
 convert-prostate-to-dicom:
-	@$(PROSTATE_UV) python prostate/convert_mha_to_dicom.py \
+	@PYTHONPATH=. $(PROSTATE_UV) python prostate/convert_mha_to_dicom.py \
 		--input $(DATA_DIR)/prostate/images --output $(DATA_DIR)/prostate/dicom \
 		--modalities $(PROSTATE_MODALITIES)
 
@@ -189,12 +208,14 @@ partition-prostate-data:
 # image — plus dataframe.csv with query.sql's columns, written straight from the .mha download (no
 # dcm2niix, no Docker). Downloads PROSTATE_LOCAL_FOLDS first (fold 0 = 300 studies, 5 GB) and takes
 # the first NUM_CASES complete studies. PROSTATE_SITE_TREE=<dir> also lays the same files out per
-# contributing centre in the PicaiDataset layout `make plan` reads.
+# contributing centre in the PicaiDataset layout `make plan` reads; a relative path is taken from
+# fl-tutorials/, like DATA_DIR, wherever make was called from.
 PROSTATE_LOCAL_FOLDS ?= 0
+PROSTATE_SITE_TREE_ABS = $(abspath $(if $(filter /%,$(PROSTATE_SITE_TREE)),,../)$(PROSTATE_SITE_TREE))
 prepare-prostate-local-data:
 	@$(MAKE) --no-print-directory download-prostate-data FOLDS="$(PROSTATE_LOCAL_FOLDS)"
 	@PYTHONPATH=. $(PROSTATE_UV) python prostate/prepare_prostate_local_data.py --data-dir $(abspath $(DATA_DIR))/prostate \
-		$(if $(NUM_CASES),--num-cases $(NUM_CASES)) $(if $(PROSTATE_SITE_TREE),--site-tree $(abspath $(PROSTATE_SITE_TREE)))
+		$(if $(NUM_CASES),--num-cases $(NUM_CASES)) $(if $(PROSTATE_SITE_TREE),--site-tree $(PROSTATE_SITE_TREE_ABS))
 	@echo "✅ prostate simulator data ready — make -C fl-tutorials sim-tutorial TUTORIAL=3d_prostate_segmentation FL_BACKEND=flower"
 
 # Data enrichment for a real FLIP project: both picai_labels masks (whole gland -> label_*, zonal
@@ -549,3 +570,73 @@ package-prostate-dicom:
 	@cd ../../trust/orthanc && uv run publish_dicom.py --project prostate_project \
 		--tables-dir $(PROSTATE_DATA)/canonical --source $(PROSTATE_DATA)/dicom \
 		--out $(PROSTATE_DATA)/dist/dicom/prostate_project.tar.gz
+
+# ---------------------------------------------------------------------------------------------
+# arkplus_project OMOP tables + DICOM set (FLIP#2084)
+#
+# The Ark+ chest X-ray cohorts (the preprint's UK and Thai synthetic sets) as a seedable project, so a
+# trust loads them with `make -C trust seed PROJECTS=arkplus_project` like any other. source_trust is
+# the dataset's own site: site1 (+ holdout) -> 1, site2 (+ holdout) -> 2 — non-IID by design. Full
+# chain, from the two downloads above:
+#   download-arkplus-finetuning-data download-arkplus-eval-data -> create-arkplus-metadata-table
+#     -> build-arkplus-omop-tables -> build-arkplus-canonical -> prepare-arkplus-dicom
+#     -> package-arkplus-dicom -> make -C trust publish-trust-data VERSION=... OMOP_CSV=... DICOM=...
+# Reproducible path, the same shape as cxr's and prostate's:
+#   fetch-arkplus-metadata-table -> build-arkplus-omop-tables -> verify-arkplus-omop-tables
+# or `reproduce-arkplus-omop` for the three. Everything lands under DATA_DIR/arkplus/.
+ARKPLUS_DATA := $(abspath $(DATA_DIR))/arkplus
+ARKPLUS_UV := uv run --project arkplus
+ARKPLUS_OMOP_UV := uv run --project datasets/arkplus
+ARKPLUS_METADATA_URL := $(HF_TRUST_DATA_BASE)/omop-csv/arkplus_project/source/dicom_metadata.csv
+
+# The four downloaded site folders -> source/dicom_metadata.csv (one row per accession, its labels and
+# source_trust). This is the published input of the conversion.
+create-arkplus-metadata-table:
+	@$(ARKPLUS_UV) python arkplus/create_arkplus_metadata_table.py --data-dir $(ARKPLUS_DATA) \
+		--output $(ARKPLUS_DATA)/source/dicom_metadata.csv
+
+# Reproducible path: the published input at the pinned data version.
+fetch-arkplus-metadata-table:
+	@mkdir -p $(ARKPLUS_DATA)/source && curl -fsSL "$(ARKPLUS_METADATA_URL)" -o $(ARKPLUS_DATA)/source/dicom_metadata.csv
+	@echo "✅ arkplus metadata table at $(ARKPLUS_DATA)/source (revision $(TRUST_DATA_REVISION))"
+
+# source/ -> omop/arkplus_project/*.csv (every row, trust column) + omop/<trust>/arkplus_project/.
+build-arkplus-omop-tables:
+	@cd .. && PYTHONPATH=datasets $(ARKPLUS_OMOP_UV) python datasets/arkplus/omop_convert_arkplus.py \
+		--metadata $(ARKPLUS_DATA)/source/dicom_metadata.csv --omop-root $(ARKPLUS_DATA)
+
+verify-arkplus-omop-tables:
+	@cd .. && $(ARKPLUS_OMOP_UV) python datasets/utils/verify_omop_tables.py --project arkplus_project \
+		--generated-dir $(ARKPLUS_DATA)/omop --revision $(TRUST_DATA_REVISION)
+
+reproduce-arkplus-omop: fetch-arkplus-metadata-table build-arkplus-omop-tables verify-arkplus-omop-tables
+
+# The canonical (source_trust) form publish-trust-data's OMOP_CSV= takes, with the metadata table beside it.
+build-arkplus-canonical:
+	@cd ../../trust/omop-db && uv run python -m omop_db_tools.dataset build \
+		--trust-dirs $(ARKPLUS_DATA)/omop/trust_1 $(ARKPLUS_DATA)/omop/trust_2 \
+		--dest $(ARKPLUS_DATA)/canonical --projects arkplus_project
+	@mkdir -p $(ARKPLUS_DATA)/canonical/arkplus_project/source \
+		&& cp $(ARKPLUS_DATA)/source/dicom_metadata.csv $(ARKPLUS_DATA)/canonical/arkplus_project/source/
+	@echo "✅ canonical tables at $(ARKPLUS_DATA)/canonical/arkplus_project"
+
+# The downloaded DICOMs with the tags the platform requires filled (prepare_arkplus_dicom.py says which).
+prepare-arkplus-dicom:
+	@$(ARKPLUS_UV) python arkplus/prepare_arkplus_dicom.py --data-dir $(ARKPLUS_DATA) \
+		--metadata $(ARKPLUS_DATA)/source/dicom_metadata.csv --out $(ARKPLUS_DATA)/dicom
+
+# Verified both ways against the canonical tables, then packaged as dicom/arkplus_project.tar.gz.
+package-arkplus-dicom:
+	@cd ../../trust/orthanc && uv run publish_dicom.py --project arkplus_project \
+		--tables-dir $(ARKPLUS_DATA)/canonical --source $(ARKPLUS_DATA)/dicom \
+		--out $(ARKPLUS_DATA)/dist/dicom/arkplus_project.tar.gz
+
+# Seed a running trust from the LOCAL tree — proves the pull before a data version is tagged. Once
+# published, `make -C trust seed KIT=<CODE> PROJECTS=arkplus_project` replaces it.
+seed-arkplus:
+	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make seed-arkplus KIT=GSTT [DRY_RUN=1] [CLEAR=1]"; exit 1)
+	$(if $(DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=arkplus_project \
+		CANONICAL_DIR=$(ARKPLUS_DATA)/canonical)
+	$(MAKE) -C ../../trust seed-orthanc KIT=$(KIT) PROJECTS=arkplus_project \
+		DICOM_SOURCE=$(ARKPLUS_DATA)/dicom TABLES_DIR=$(ARKPLUS_DATA)/canonical \
+		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))

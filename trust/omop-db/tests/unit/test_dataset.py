@@ -26,6 +26,7 @@ from omop_db_tools.dataset import (
     build_canonical,
     canonical_table_url,
     fetch_canonical,
+    main,
     split_for_trust,
 )
 
@@ -251,6 +252,22 @@ class TestBuildCanonical:
         with pytest.raises(FileNotFoundError, match="does not exist"):
             build_canonical([trust_dirs[0], tmp_path / "trsut_2"], tmp_path / "canonical")
 
+    def test_all_digit_accession_ids_keep_their_leading_zeros(self, tmp_path):
+        """An AccessionNumber is text: "017355643737" read as a number no longer matches its DICOM (FLIP#2084)."""
+        trust_dirs = self._write_trust_dirs(tmp_path)
+        image = trust_dirs[0] / "cxr_project" / "image_occurrence.csv"
+        frame = pd.read_csv(image)
+        frame["accession_id"] = ["017355643737", "100000001001"]
+        frame.to_csv(image, index=False)
+        other = trust_dirs[1] / "cxr_project" / "image_occurrence.csv"
+        pd.read_csv(other).assign(accession_id=["000047445493", "999999631315"]).to_csv(other, index=False)
+
+        build_canonical(trust_dirs, tmp_path / "canonical", projects=["cxr_project"])
+
+        merged = (tmp_path / "canonical" / "cxr_project" / "image_occurrence.csv").read_text()
+        assert "017355643737" in merged
+        assert "000047445493" in merged
+
     def test_table_missing_from_one_source_rejected(self, tmp_path):
         trust_dirs = self._write_trust_dirs(tmp_path)
         (trust_dirs[1] / "cxr_project" / "person.csv").unlink()
@@ -336,3 +353,32 @@ class TestFetchCanonical:
 
         with pytest.raises(RuntimeError, match="HTML, not CSV"):
             fetch_canonical("v1", tmp_path, projects=["cxr_project"])
+
+
+class TestMain:
+    def test_build_merges_the_named_projects(self, tmp_path):
+        trust_dirs = TestBuildCanonical()._write_trust_dirs(tmp_path)
+        dest = tmp_path / "canonical"
+
+        main(["build", "--trust-dirs", *map(str, trust_dirs), "--dest", str(dest), "--projects", "cxr_project"])
+
+        merged = pd.read_csv(dest / "cxr_project" / "person.csv")
+        assert merged[SOURCE_TRUST_COLUMN].tolist() == [1, 1, 2, 2]
+
+    def test_fetch_uses_the_given_revision_and_repo(self, tmp_path, monkeypatch):
+        seen: list[str] = []
+
+        def opener(url, timeout=0):
+            seen.append(url)
+            return _fake_response(TestFetchCanonical.CSV)
+
+        monkeypatch.setattr(urllib.request, "urlopen", opener)
+
+        main(["fetch", "--revision", "v7", "--dest", str(tmp_path), "--projects", "cxr_project", "--repo", "org/other"])
+
+        assert seen[0] == canonical_table_url("v7", "cxr_project", "person", repo="org/other")
+        assert (tmp_path / "cxr_project" / "person.csv").read_bytes() == TestFetchCanonical.CSV
+
+    def test_a_command_is_required(self):
+        with pytest.raises(SystemExit):
+            main([])

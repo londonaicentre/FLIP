@@ -101,9 +101,23 @@ load-synthea-ehr:
 		--trust-index $(TRUST_INDEX) --num-trusts $(NUM_TRUSTS) \
 		--base-url $(SYNTHEA_EHR_BASE_URL) --cache-dir $(SYNTHEA_EHR_CACHE_DIR)
 
+# Load a licence holder's converted ADNI biomarker cohort into a RUNNING trust omop-db — the populate
+# side of the biomarker causal-discovery tutorial on a LOCAL dev stack. Downloads nothing: ADNI_COHORT
+# is the dataframe.csv that `make -C fl-tutorials convert-adni-cohort` built from the user's own IDA
+# download (gitignored, never committed). Appends this trust's person_id-modulo slice (ids shifted
+# clear of the imaging and Synthea bands) as person + measurement + observation rows; idempotent by
+# provenance (person_source_value 'adni-cohort-…'). Local dev trusts only (the tutorial README's
+# "Data" section has what the ADNI agreement allows); the loader refuses a remote host or HUB.
+#   make load-adni-cohort TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
+#   make load-adni-cohort TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+ADNI_COHORT ?= ../../fl-tutorials/data/ad_biomarkers/dataframe.csv
+load-adni-cohort:
+	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.adni_cohort \
+		--cohort "$(ADNI_COHORT)" --trust-index $(TRUST_INDEX) --num-trusts $(NUM_TRUSTS)
+
 # Seed a RUNNING trust omop-db with the listed projects' rows for this trust
-# (FLIP#1100). Idempotent to re-run; `make -C trust ensure-seeded` runs it at
-# bring-up and again on a .data_version bump. Scoped, not destructive — only the
+# (FLIP#1100). Idempotent to re-run; `make -C trust ensure-seeded` runs it at a
+# first bring-up, on an empty database. Scoped, not destructive — only the
 # listed projects' own rows are replaced (by their person_ids), so Synthea EHR
 # rows and other projects stay. Loads by `source_trust`, the same column the
 # per-project DICOM sets are keyed on, so this trust's OMOP rows and the studies
@@ -115,28 +129,19 @@ load-synthea-ehr:
 # supplies TRUST_INDEX, SOURCE_TRUST, the port and the credentials from the kit;
 # direct use:
 #   make seed-omop TRUST_INDEX=2 OMOP_DB_PORT=5436 PROJECTS="spleen_project cxr_project"
-# Writes a .seeded marker BESIDE the trust's db_data (so it follows the data,
-# whichever checkout runs the scripts) recording projects, partition and data
-# version — what ensure-seeded compares against to decide whether to re-seed.
-# TRUST_INDEX names the TRUST — its FL kit slot, and so its volume and marker.
+# TRUST_INDEX names the TRUST — its FL kit slot.
 # SOURCE_TRUST names the OMOP PARTITION to load into it. They are two axes that
 # coincide by convention on the shipped GSTT/KCH roster, not by construction:
 # kit slots are claimed from a pool in registration order, so a re-registered or
 # third trust can hold slot 2 while its data is partition 1. Separating them
-# leaves an override for that case; overriding TRUST_INDEX instead would move
-# the volume and the marker along with the partition.
+# leaves an override for that case.
 TRUST_INDEX ?= 1
 SOURCE_TRUST ?= $(TRUST_INDEX)
 PROJECTS ?= cxr_project spleen_project
-# OMOP_DATA_DIR_TRUST_<N> arrives absolute from trust/Makefile; the default is this
-# directory's own volumes tree (direct use). Either way the marker lands beside db_data.
-SEED_DATA_DIR = $(or $(OMOP_DATA_DIR_TRUST_$(TRUST_INDEX)),volumes/Trust_$(TRUST_INDEX)/db_data)
-SEED_MARKER = $(dir $(SEED_DATA_DIR)).seeded
 
 # CANONICAL_DIR=<dir> loads from a local canonical tree (<dir>/<project>/<table>.csv, what
 # `omop_db_tools.dataset build` writes) instead of fetching the published tag — how a project
-# is proven on a running trust BEFORE its data version is tagged (FLIP#1221). The marker then
-# records source=<dir> in place of version=, since no published revision produced those rows.
+# is proven on a running trust BEFORE its data version is tagged (FLIP#1221).
 CANONICAL_DIR ?=
 SEED_DATA_SOURCE = $(or $(CANONICAL_DIR),data/canonical)
 SEED_PROVENANCE = $(if $(CANONICAL_DIR),source=$(CANONICAL_DIR),version=$(HF_TRUST_DATA_REVISION))
@@ -151,18 +156,93 @@ seed-omop: $(if $(CANONICAL_DIR),,fetch-dataset) load-dicom-vocab
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.import_tables \
 		--trust-index $(SOURCE_TRUST) --num-trusts $(NUM_TRUSTS) --partition $(PARTITION) \
 		--clean $(CLEAN) --projects $(PROJECTS) --data-dir $(SEED_DATA_SOURCE)
-	@mkdir -p $(dir $(SEED_MARKER)) && printf 'projects=%s\nsource_trust=%s\n%s\n' "$(PROJECTS)" "$(SOURCE_TRUST)" "$(SEED_PROVENANCE)" > $(SEED_MARKER)
-	@echo "✅ Seeded trust $(TRUST_INDEX) on port $(OMOP_DB_PORT) with: $(PROJECTS) (source_trust $(SOURCE_TRUST); marker: $(SEED_MARKER))"
+	@echo "✅ Seeded trust $(TRUST_INDEX) on port $(OMOP_DB_PORT) with: $(PROJECTS) (source_trust $(SOURCE_TRUST); $(SEED_PROVENANCE))"
 
 # Unseed: take the listed projects' rows OUT of a running trust, as the tables at
 # HF_TRUST_DATA_REVISION describe them (or CANONICAL_DIR=), and load nothing. The move off a
 # re-cut project whose person ids all changed — e.g. `make unseed-omop PROJECTS=spleen_project
 # HF_TRUST_DATA_REVISION=20260911` removes the pre-FLIP#1221 spleen cut, then `seed-omop` loads
-# the new one — without `CLEAN=all`'s wipe of every other project. Marker left as is.
+# the new one — without `CLEAN=all`'s wipe of every other project.
 unseed-omop: $(if $(CANONICAL_DIR),,fetch-dataset)
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.import_tables \
 		--trust-index $(SOURCE_TRUST) --remove-only --projects $(PROJECTS) --data-dir $(SEED_DATA_SOURCE)
 	@echo "✅ Unseeded $(PROJECTS) from trust $(TRUST_INDEX) on port $(OMOP_DB_PORT) ($(SEED_PROVENANCE))"
+
+# Remove strays: the persons holding the listed projects' studies (by accession_id) under person
+# ids the project's tables do not give — rows another loader wrote, such as the pre-FLIP#2084 Ark+
+# loader on AICP and BDMS, which the seed's clean (by the project's person ids) never finds.
+# Loads nothing; DRY_RUN=1 only counts. Mock-data trusts only.
+#   make remove-stray-studies PROJECTS=arkplus_project DRY_RUN=1
+remove-stray-studies: $(if $(CANONICAL_DIR),,fetch-dataset)
+	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.import_tables \
+		--trust-index $(SOURCE_TRUST) --remove-strays --projects $(PROJECTS) --data-dir $(SEED_DATA_SOURCE) \
+		$(if $(filter 1 true,$(DRY_RUN)),--dry-run,)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Snowflake-hosted OMOP (FLIP#1580)
+# ─────────────────────────────────────────────────────────────────────────────
+# The Snowflake twin of seed-omop/unseed-omop above: same canonical source, same
+# source_trust selection, a different load mechanism
+# (internal stage + COPY INTO instead of INSERT). It lives here rather than in
+# trust/deploy/snowflake/ so that the dataset fetch and the partition split have
+# exactly one implementation; the node shape's Makefile (FLIP#1582) forwards to
+# these targets rather than reimplementing them.
+#
+# Nothing here needs a Snowflake account: DRY_RUN=1 prints the SQL and runs
+# nothing, which is how the seed is reviewed and how its unit tests exercise it.
+#
+#   make seed-omop-snowflake KIT=GSTT SNOW_CONNECTION=<name> SOURCE_TRUST=1 PROJECTS="cxr_project"
+#   make seed-omop-snowflake KIT=GSTT SNOW_CONNECTION=<name> DRY_RUN=1
+#   make unseed-omop-snowflake KIT=GSTT SNOW_CONNECTION=<name> PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911
+#
+# KIT is the trust code from the kit file, upper-cased into the FLIP_<CODE>_*
+# object names. SNOW_CONNECTION (required) names a `snow connection add` entry:
+# a connection name, never a credential, and no default, so a forgotten one
+# fails instead of seeding whichever account a default points at.
+KIT ?=
+SNOW_CONNECTION ?=
+SNOW ?= snow
+DRY_RUN ?=
+SNOWFLAKE_SEED_ARGS = --code $(KIT) --connection $(SNOW_CONNECTION) --snow $(SNOW) \
+	--projects $(PROJECTS) --source-trust $(SOURCE_TRUST) --num-trusts $(NUM_TRUSTS) \
+	--partition $(PARTITION) --data-dir $(SEED_DATA_SOURCE) \
+	$(if $(filter 1 true,$(DRY_RUN)),--dry-run,)
+
+check-kit:
+	@if [ -z "$(KIT)" ]; then \
+		echo "❌ KIT is required: the trust code the FLIP_<CODE>_* Snowflake objects are named after,"; \
+		echo "   e.g. make seed-omop-snowflake KIT=GSTT"; \
+		exit 1; \
+	fi
+	@if [ -z "$(SNOW_CONNECTION)" ]; then \
+		echo "❌ SNOW_CONNECTION is required: the name of your \`snow connection add\` entry"; \
+		exit 1; \
+	fi
+
+# fetch-vocab-dicom is unconditional for the same reason as on Postgres (#1187):
+# the DICOM vocabulary is free and is fetched whether or not the trust-data tag
+# is being used. The seeder skips the load when the vocabulary is already in the
+# trust's OMOP, so the fetched bundle is simply unused in that case.
+seed-omop-snowflake: check-kit $(if $(CANONICAL_DIR),,fetch-dataset) fetch-vocab-dicom
+	uv run python -m omop_db_tools.snowflake_seed $(SNOWFLAKE_SEED_ARGS) \
+		--vocab-dir data/$(VOCAB_DICOM_BUNDLE)
+
+# The ensure-seeded equivalent (FLIP#2111): asks the trust's OMOP first, so a seeded one fetches
+# nothing, and seeds only one that holds no imaging row yet. A probe that cannot ask (a bad
+# connection) stops here rather than read as empty. After a .data_version bump, re-seed with
+# seed-omop-snowflake, which always seeds. DRY_RUN=1 asks nothing and prints the whole seed.
+ensure-seeded-snowflake: check-kit
+	@if [ -n "$(filter 1 true,$(DRY_RUN))" ]; then $(MAKE) seed-omop-snowflake KIT=$(KIT); exit; fi; \
+	held=$$(uv run python -m omop_db_tools.snowflake_seed --code $(KIT) --connection $(SNOW_CONNECTION) \
+	  --snow $(SNOW) --holds-data) || exit 1; \
+	if [ "$$held" = yes ]; then \
+	  echo "✅ OMOP (FLIP_TRUST_$(KIT)) already holds data, left as it is (re-seed: make seed-omop-snowflake KIT=$(KIT))"; \
+	else \
+	  $(MAKE) seed-omop-snowflake KIT=$(KIT); \
+	fi
+
+unseed-omop-snowflake: check-kit $(if $(CANONICAL_DIR),,fetch-dataset)
+	uv run python -m omop_db_tools.snowflake_seed $(SNOWFLAKE_SEED_ARGS) --remove-only
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Image build + populate pipeline (standalone; see README "Building the image")
@@ -182,7 +262,7 @@ VOCAB_S3_BUCKET ?= flip-lza-stag-aicentre
 # committed; the DICOM bundle and the canonical CSV dataset are public.
 # NOTE when bumping VOCAB_CORE_BUNDLE, update the same bundle name pinned in
 # the Ansible vocab-load role (trust/deploy/ansible/roles/flip_omop_vocab) and the Helm
-# omopDb.vocabLoad.bundleName default — the Dockerfile needs no change (the
+# chart Makefile's VOCAB_BUNDLE (download-vocab) — the Dockerfile needs no change (the
 # image is vocab-free).
 VOCAB_CORE_BUNDLE = vocab_aicentre_core_20240916
 VOCAB_DICOM_BUNDLE = vocab_dicom_paulnagy_20260109
@@ -218,9 +298,8 @@ build:
 
 # Docker creates a missing bind-mount source itself — as root — so a build stack
 # started before anything else touched volumes/ leaves volumes/ and
-# volumes/Trust_<N>/ root-owned, and seed-omop, which writes its per-trust marker
-# beside db_data, then fails with "Permission denied". Create the sources as the
-# invoking user first; postgres
+# volumes/Trust_<N>/ root-owned, which the invoking user can then neither reuse nor
+# remove. Create the sources as the invoking user first; postgres
 # still chowns db_data itself to uid 999 at init, only the parents need to be
 # ours. A parent we cannot write to fails loudly here rather than one target
 # later, with the fix spelled out.

@@ -47,7 +47,9 @@ the root `Makefile`). Your work is the judgement around them: scope, the notes' 
    that PR once the cooldown expires, or ship without it and name it in the report. It bumps the versions, runs
    `make lock` and empties *Release checks*.
 3. **Notes and the draft PR.** Curate `.github/RELEASE_NOTES_TEMPLATE.md`, especially *Site upgrade* (required or
-   not, hub/site order or one Deployment-Mode window, refreshed kit or not), from the merged PRs. Commit (signed
+   not, hub/site order or one Deployment-Mode window, refreshed kit or not), from the merged PRs. When the release
+   moves `trust/.data_version`, *Site upgrade* also gives sample-data sites the re-seed command: nothing re-seeds a
+   trust that holds data (FLIP#2111), and `release-main-check` lists the same step after the merge. Commit (signed
    off), push, and open the draft `Release v<X.Y.Z>` → `develop` with the `release` label, which keeps release
    plumbing out of the generated notes. The gates run at its head; if the head moves,
    rerun the gates it affects.
@@ -97,8 +99,10 @@ The merge triggers two prod Terraform applies: the push apply at `sha-`, then th
 
 Then check that the Release page, GHCR `:v<X.Y.Z>` (every image the fourteen builds publish) and PyPI (if bumped)
 are correct, and that prod `/api/health` reports `v<X.Y.Z>`. The release apply publishes flip-ui itself (#1186):
-check that its *Publish flip-ui (prod)* job passed. Sites upgrade themselves: point operators to *Site upgrade* and
-`docs/source/sys-admin/admin-upgrading-sites.rst`.
+check that its *Publish flip-ui (prod)* jobs passed. The same run publishes the public demo to its own host (#2012),
+and staging has served the same demo since its `develop` merge: open the live demo host (`DEMO_SITE_URL`) and see
+that it loads.
+Sites upgrade themselves: point operators to *Site upgrade* and `docs/source/sys-admin/admin-upgrading-sites.rst`.
 
 Last, write the team announcement for the core team's `#aic-flip` Slack channel, from the published notes: a
 `:flip-logo-gif-alpha-med: FLIP v<X.Y.Z> is out` line, one short bullet per *Highlights* item (its bold title, then

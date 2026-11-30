@@ -30,10 +30,9 @@ derivation is one-way, so its key opens the job routes and nothing else, and
 services that hold the trust-internal key derive it rather than carry a second
 secret; rotating the trust-internal key rotates both.
 
-This is the trust-side analogue of ``flip-api``'s ``INTERNAL_SERVICE_KEY``
-(which protects fl-server → flip-api on the Central Hub). The two keys are
-deliberately distinct: a leaked trust key only compromises that trust's
-APIs, and a leaked hub key cannot drive any trust.
+It is deliberately distinct from the per-job credential that protects
+fl-server → flip-api on the Central Hub: a leaked trust key only compromises
+that trust's APIs, and a hub credential cannot drive any trust.
 """
 
 import hashlib

@@ -88,7 +88,7 @@ spec:
       {{- end }}
       containers:
         - name: grafana
-          image: "{{ .Values.observability.grafana.image.repository }}:{{ .Values.observability.grafana.image.tag }}"
+          image: "{{ .Values.observability.grafana.image.repository }}:{{ .Values.observability.grafana.image.tag }}{{ with .Values.observability.grafana.image.digest }}@{{ . }}{{ end }}"
           imagePullPolicy: {{ .Values.observability.grafana.image.pullPolicy }}
           ports:
             - name: http
@@ -100,6 +100,13 @@ spec:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
                   key: grafana-admin-password
+            # No calls home: a trust's firewall drops them (FLIP#1784).
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_UPDATES
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES
+              value: "false"
           volumeMounts:
             - name: datasources
               mountPath: /etc/grafana/provisioning/datasources
