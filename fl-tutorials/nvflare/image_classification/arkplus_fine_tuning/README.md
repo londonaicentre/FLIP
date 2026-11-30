@@ -169,7 +169,10 @@ cohort dataframe, so a mislabelled figure fails rather than ships.
 1. Get the raw Ark6 checkpoint (`Ark6_swinLarge768_ep50.pth.tar`) with `make download-raw-checkpoint`,
    or request access via [this form](https://forms.gle/qkoDGXNiKRPTDdCe8). The download, and any file
    `RAW_CHECKPOINT` points at, is refused unless its sha256 matches the one pinned in
-   `fl-tutorials/datasets/weights/fetch_weights.py`.
+   `fl-tutorials/datasets/weights/fetch_weights.py`. A copy an earlier version downloaded to
+   `models/Ark6_swinLarge768_ep50.pth.tar` still works:
+   `make prepare-checkpoint RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar` checks it the same way, and you can
+   delete it once the backbone `.pt` exists.
 2. Derive the backbone checkpoint with `make prepare-checkpoint` (it does nothing if
    `app_files/pretrained_weights.pt` already exists).
 

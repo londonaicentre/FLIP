@@ -133,6 +133,9 @@ The zero-shot Ark+ checkpoint is produced from the raw Ark6 training output
    `fl-tutorials/datasets/weights/fetch_weights.py`. If you already have the file, point `RAW_CHECKPOINT` at it
    instead; `prepare-checkpoint` checks it against the same digest before loading it. Request access with the
    [Ark+ checkpoint access form](https://forms.gle/qkoDGXNiKRPTDdCe8).
+   A copy an earlier version downloaded to `models/Ark6_swinLarge768_ep50.pth.tar` still works:
+   `make prepare-checkpoint RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar` checks it the same way, and you can
+   delete it once the backbone `.pt` exists.
 
 2. **Prepare it** — done automatically by `make run`/`make export`, or on demand with
    `make prepare-checkpoint`, which converts the raw checkpoint into the clean

@@ -107,7 +107,9 @@ prepare-checkpoint:
 	elif [ ! -f "$(RAW_CHECKPOINT)" ]; then \
 		echo "❌ Raw Ark+ checkpoint not found at: $(RAW_CHECKPOINT)"; \
 		echo ""; \
-		echo "Fetch it automatically with: make download-raw-checkpoint"; \
+		echo "Fetch it automatically with: make download-raw-checkpoint, which stages it at"; \
+		echo "fl-tutorials/data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth (the default RAW_CHECKPOINT in .env.app),"; \
+		echo "then drop the RAW_CHECKPOINT override or point it there."; \
 		echo "Or request access to Ark6_swinLarge768_ep50.pth.tar: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
 		exit 1; \
 	else \

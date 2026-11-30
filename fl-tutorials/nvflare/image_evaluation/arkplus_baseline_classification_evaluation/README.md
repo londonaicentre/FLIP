@@ -112,6 +112,9 @@ Ark6 training output (`Ark6_swinLarge768_ep50.pth.tar`) in two steps:
    If you already have the file, point `RAW_CHECKPOINT` at it instead; `prepare-checkpoint` checks it against
    the same digest before loading it. Access to the raw checkpoint is via
    [this form](https://forms.gle/qkoDGXNiKRPTDdCe8).
+   A copy an earlier version downloaded to `models/Ark6_swinLarge768_ep50.pth.tar` still works:
+   `make prepare-checkpoint RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar` checks it the same way, and you can
+   delete it once the backbone `.pt` exists.
 
 2. **Prepare (pre-process) it** — done automatically by `make run`/`make export`, or on demand:
 
