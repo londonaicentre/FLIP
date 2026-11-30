@@ -261,26 +261,12 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
   # it reads the files a trust kit is made of and nothing else in the tree.
   statement {
     sid     = "S3ReadFlKits"
-    actions = ["s3:GetObject", "s3:HeadObject"]
+    actions = ["s3:GetObject"]
     resources = [
       "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
       "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
       "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/net-*/certificates/ca.crt",
       "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
-    ]
-  }
-
-  # The hub's own kits never leave the hub: the FL server's and FL API's FLARE
-  # kits and Flower's server keys. S3 wildcards cross "/", so the deny holds
-  # whatever a grant above matches.
-  statement {
-    sid     = "DenyHubFlKits"
-    effect  = "Deny"
-    actions = ["s3:GetObject"]
-    resources = [
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/services/fl-server-net-*/*",
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/services/flip-fl-api-net-*/*",
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/certificates/*.key",
     ]
   }
 

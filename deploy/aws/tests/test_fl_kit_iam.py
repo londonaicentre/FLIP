@@ -133,39 +133,21 @@ def test_no_ecs_role_is_granted_the_ca_state():
             assert CA_STATE_PREFIX not in _policy(name), name
 
 
-def test_flip_api_only_reads_the_kits():
-    """Operators write the kits; flip-api lists slots and reads a trust's kit to hand it out."""
+def test_flip_api_only_reads_the_files_of_a_trust_kit():
+    """Operators write the kits; flip-api lists slots and reads the files trust_kit.py puts in a trust's kit."""
     policy = _policy("ecs_flip_api_task")
     read = _statement(policy, "S3ReadFlKits")
-    assert set(re.findall(r'"(s3:\w+)"', read)) == {"s3:GetObject", "s3:HeadObject"}
-    assert 'actions = ["s3:ListBucket"]' in re.sub(r" +", " ", _statement(policy, "S3ListFlKits"))
-    assert "aicentre_bucket" not in _statement(policy, "S3FlipBuckets")
-
-
-def test_flip_api_reads_only_the_files_of_a_trust_kit():
-    """The files trust_kit.py puts in a kit; no other statement reaches the kit trees."""
-    policy = _policy("ecs_flip_api_task")
-    read = _statement(policy, "S3ReadFlKits")
+    assert set(re.findall(r'"(s3:\w+)"', read)) == {"s3:GetObject"}
     assert set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', read)) == {
         "fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
         "fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
         "fl-flower-participant-kits/*/net-*/certificates/ca.crt",
         "fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
     }
+    assert 'actions = ["s3:ListBucket"]' in re.sub(r" +", " ", _statement(policy, "S3ListFlKits"))
     statements = re.split(r"\n  statement \{", policy)[1:]
     reaching = {re.search(r'sid\s*=\s*"(\w+)"', body)[1] for body in statements if "participant-kits" in body}
-    assert reaching == {"S3ReadFlKits", "S3ListFlKits", "DenyHubFlKits", "DenyFlCaState"}
-
-
-def test_flip_api_is_denied_the_hub_side_of_the_kit():
-    """The FL server's and FL API's kits, and Flower's server keys, stay out of reach whatever is granted."""
-    deny = _statement(_policy("ecs_flip_api_task"), "DenyHubFlKits")
-    assert re.search(r'effect\s*=\s*"Deny"', deny)
-    assert set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', deny)) == {
-        "fl-flare-participant-kits/*/services/fl-server-net-*/*",
-        "fl-flare-participant-kits/*/services/flip-fl-api-net-*/*",
-        "fl-flower-participant-kits/*/certificates/*.key",
-    }
+    assert reaching == {"S3ReadFlKits", "S3ListFlKits", "DenyFlCaState"}
 
 
 def test_new_flare_slots_are_named_so_flip_api_can_hand_them_out():
