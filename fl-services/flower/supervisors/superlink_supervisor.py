@@ -16,8 +16,8 @@
 
 The SuperLink container's entrypoint: ``superlink_supervisor.py -- <flower-superlink args>``. It starts
 ``flower-superlink`` idle, a fresh SuperLink holding no run, with every SuperNode key in ``KEYS_DIR`` registered, so
-a SuperLink restarted outside fl-api (a deploy, a crash) admits every trust as fl-api expects of an idle net. It
-serves, on ``SUPERVISOR_PORT`` (default 8100):
+a SuperLink restarted outside fl-api (a deploy, a crash) admits every trust as fl-api expects of an idle net. Only
+then, so that no reset can be overtaken by the start-up's, it serves on ``SUPERVISOR_PORT`` (default 8100):
 
 - ``GET /health`` -> ``{"superlink": "running" | "starting"}``, no key needed. ``running`` means the
   SuperLink answers and holds exactly the keys the start-up or the last reset asked for. A start-up whose
@@ -142,12 +142,8 @@ class Supervisor:
         self._child: subprocess.Popen[bytes] | None = None
         self.ready = False
 
-    def run(self) -> int:
-        """Start the SuperLink idle with every key registered, then wait for it to exit outside a reset.
-
-        Returns:
-            The SuperLink's exit status (1 if it could not be started again after a failed reset).
-        """
+    def start_idle(self) -> None:
+        """Start the SuperLink idle, with every key registered; on failure, with none, to wait for a reset."""
         try:
             nodes = self.reset(None)
             log(f"started idle: registered {', '.join(nodes) or 'no slot'}")
@@ -159,6 +155,13 @@ class Supervisor:
                         self._start()
                     except NotReadyError as err:
                         log(f"{err}; waiting for a reset")
+
+    def run(self) -> int:
+        """Wait for the SuperLink to exit outside a reset.
+
+        Returns:
+            The SuperLink's exit status (1 if it could not be started again after a failed reset).
+        """
         while True:
             with self._lock:
                 code = 1 if self._child is None else self._child.poll()
@@ -362,10 +365,6 @@ def main(argv: list[str]) -> None:
         Path(os.environ.get("KEYS_DIR", "/keys")),
         float(os.environ.get("SUPERLINK_READY_TIMEOUT_SECONDS", "60")),
     )
-    port = int(os.environ.get("SUPERVISOR_PORT", "8100"))
-    server = ThreadingHTTPServer(("0.0.0.0", port), handler_for(supervisor, key))
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def shut_down(signum: int, frame: FrameType | None) -> None:
         raise SystemExit(0)
@@ -373,6 +372,12 @@ def main(argv: list[str]) -> None:
     signal.signal(signal.SIGTERM, shut_down)
     code = 0
     try:
+        # Idle before the first request is served: a reset fl-api asks for is never followed by the start-up's.
+        supervisor.start_idle()
+        port = int(os.environ.get("SUPERVISOR_PORT", "8100"))
+        server = ThreadingHTTPServer(("0.0.0.0", port), handler_for(supervisor, key))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
         code = supervisor.run()
     finally:
         supervisor.stop()

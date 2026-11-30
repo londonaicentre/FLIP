@@ -217,14 +217,15 @@ class Sup:
         last_start = len(events) - 1 - events[::-1].index("superlink-start")
         return [e.split()[1] for e in events[last_start + 1 :]]
 
-    def wait_running(self) -> None:
-        def running() -> bool:
-            try:
-                return self.get("/health").json == {"superlink": "running"}
-            except OSError:
-                return False
+    def health(self) -> dict | None:
+        """The /health reply, or None while the supervisor serves nothing."""
+        try:
+            return self.get("/health").json
+        except OSError:
+            return None
 
-        _wait_until(running)
+    def wait_running(self) -> None:
+        _wait_until(lambda: self.health() == {"superlink": "running"})
 
 
 @pytest.fixture
@@ -253,14 +254,35 @@ def test_the_container_starts_idle_with_every_key_registered(sup):
     assert sup.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
 
 
-def test_health_is_starting_until_the_start_up_registration_completes(tmp_path):
+def test_nothing_is_served_until_the_start_up_registration_completes(tmp_path):
     env = _stub_env(tmp_path, STUB_REGISTER_SECONDS="0.5")
     s = Sup(tmp_path, env)
     try:
         _wait_until(lambda: (s.stub / "register.events").exists())
-        assert s.get("/health").json == {"superlink": "starting"}
+        assert s.health() is None
         s.wait_running()
         assert s.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
+    finally:
+        _stop(s.proc, s.stub)
+
+
+def test_the_earliest_reset_is_never_followed_by_the_start_ups_registration(tmp_path):
+    """A run's selection, asked for as soon as the supervisor answers, is not widened to every key after it."""
+    env = _stub_env(tmp_path, STUB_REGISTER_SECONDS="0.2")
+    s = Sup(tmp_path, env)
+    try:
+
+        def reset_selection() -> bool:
+            try:
+                return s.post("/reset", {"slots": ["Trust_2"]}, key=KEY).status == 200
+            except OSError:
+                return False
+
+        _wait_until(reset_selection)
+        time.sleep(1)  # time enough for any later registration to show
+        assert s.registered_since_last_start() == ["Trust_2"]
+        assert s.superlink_starts() == 2
+        assert s.health() == {"superlink": "running"}
     finally:
         _stop(s.proc, s.stub)
 
@@ -271,10 +293,11 @@ def test_a_failed_start_up_registration_leaves_no_key_and_waits_for_a_reset(tmp_
     s = Sup(tmp_path, env)
     try:
         # Started, Trust_1 registered, Trust_2 refused: restarted with no key, never reported running.
-        _wait_until(lambda: "could not start idle" in (tmp_path / "supervisor.log").read_text())
+        _wait_until(lambda: s.health() is not None)
+        assert "could not start idle" in (tmp_path / "supervisor.log").read_text()
         assert s.superlink_starts() == 2
         assert s.registered_since_last_start() == []
-        assert s.get("/health").json == {"superlink": "starting"}
+        assert s.health() == {"superlink": "starting"}
         assert s.proc.poll() is None
         (s.stub / "refuse-Trust_2").unlink()
         assert s.post("/reset", {"slots": None}, key=KEY).status == 200
@@ -287,10 +310,10 @@ def test_an_unreadable_keys_directory_starts_the_superlink_with_no_key(tmp_path)
     env = _stub_env(tmp_path, KEYS_DIR=str(tmp_path / "missing"))
     s = Sup(tmp_path, env)
     try:
-        _wait_until(lambda: len(s.flwr_calls("ls")) >= 2)
+        _wait_until(lambda: s.health() is not None)
         assert s.superlink_starts() == 1
         assert s.flwr_calls("register") == []
-        assert s.get("/health").json == {"superlink": "starting"}
+        assert s.health() == {"superlink": "starting"}
         assert s.proc.poll() is None
     finally:
         _stop(s.proc, s.stub)
