@@ -788,11 +788,11 @@ make -C trust/deploy/helm validate
 make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>
 
 # The OMOP core vocabulary (FLIP#923): download it on this host (AI Centre bucket access, your
-# AWS CLI profile; otherwise an OHDSI Athena export), then place the folder onto the node and set
-# OMOP_VOCAB_DIR=/opt/flip/omop-vocab in the kit (sync-kit turns it into omopDb.vocabLoad.hostPath;
-# without it no load runs)
+# AWS CLI profile; otherwise an OHDSI Athena export), then place the folder onto the node (omop-vocab/
+# under the kit's FLIP_DATA_ROOT, else /opt/flip/omop-vocab) and set OMOP_VOCAB_DIR in the kit to the
+# path stage-vocab printed (sync-kit turns it into omopDb.vocabLoad.hostPath; without it no load runs)
 make -C trust/deploy/helm download-vocab
-make -C trust/deploy/helm stage-vocab VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>
+make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>
 
 # Regenerate k8s-trust-<KIT>.yaml from the kit (validates its governance document, FLIP#1259)
 # without patching the cluster Secret; deploy-trust-k8s KIT= runs it first
