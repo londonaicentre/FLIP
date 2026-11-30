@@ -182,6 +182,13 @@ def test_fl_api_role_may_list_describe_and_stop_tasks_of_the_hub_cluster_only():
     # ListTasks names no task: the cluster condition is its scope.
     assert re.search(r'resources = \["\*"\]', listing)
     assert re.search(r'actions = \["ecs:DescribeTasks", "ecs:StopTask"\]', stopping)
+    # Of that cluster's tasks, only those of the ServerApp service: never flip-api's or the SuperLink's.
+    assert re.search(
+        r'condition \{\s*test = "StringEquals"\s*variable = "aws:ResourceTag/flip:role"\s*'
+        r'values = \[local\.flower_serverapp_tag\["flip:role"\]\]',
+        stopping,
+    )
+    assert "aws:ResourceTag" not in listing
     assert (
         'resources = ["arn:aws:ecs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:task/'
         '${aws_ecs_cluster.flip.name}/*"]'
@@ -282,6 +289,18 @@ def test_serverapp_service_has_no_cloud_map_entry_or_load_balancer():
     assert "security_groups = [aws_security_group.ecs_fl_serverapp[0].id]" in service
     assert "enable_execute_command = false" in service
     assert re.search(r"ignore_changes\s*=\s*\[desired_count\]", service)
+
+
+def test_serverapp_tasks_carry_the_tag_fl_apis_stop_grant_names():
+    """ECS copies the service's tags onto each task it starts; a tag change redeploys, so the running task has it."""
+    assert re.search(r'flower_serverapp_tag = \{ "flip:role" = "flower-serverapp" \}', SOURCES["ecs_services.tf"])
+    service = _resource("aws_ecs_service", "fl_serverapp_net_1")
+    assert 'propagate_tags = "SERVICE"' in service
+    assert "tags = local.flower_serverapp_tag" in service
+    assert "force_new_deployment = true" in service
+    assert "triggers = local.flower_serverapp_tag" in service
+    for name in ("flip_api", "fl_api_net_1", "fl_server_net_1"):
+        assert "flower_serverapp_tag" not in _resource("aws_ecs_service", name), name
 
 
 def test_serverapp_sg_has_no_ingress():

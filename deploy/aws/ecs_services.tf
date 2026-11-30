@@ -240,6 +240,11 @@ resource "aws_ecs_service" "fl_server_net_1" {
 # stops it when the run ends (locals.tf SERVERAPP_ECS_*, iam_ecs.tf). No Cloud Map entry
 # and no load balancer: nothing dials the ServerApp, which dials the SuperLink task's
 # runtime proxy.
+locals {
+  # The one tag that marks a task as the Flower ServerApp's, for fl-api's StopTask grant.
+  flower_serverapp_tag = { "flip:role" = "flower-serverapp" }
+}
+
 resource "aws_ecs_service" "fl_serverapp_net_1" {
   count = var.enable_service_discovery && var.fl_backend == "flower" ? 1 : 0
 
@@ -266,6 +271,15 @@ resource "aws_ecs_service" "fl_serverapp_net_1" {
   # one, so two never wait for the same run.
   deployment_minimum_healthy_percent = 0
   deployment_maximum_percent         = 100
+
+  # fl-api may describe and stop only tasks carrying this tag (iam_ecs.tf
+  # StopServerAppTasks), and ECS copies the service's tags onto every task it starts.
+  # A task keeps the tags it started with, so a change of the tag redeploys the
+  # service (triggers + force_new_deployment) and the running task carries it too.
+  propagate_tags       = "SERVICE"
+  tags                 = local.flower_serverapp_tag
+  force_new_deployment = true
+  triggers             = local.flower_serverapp_tag
 
   depends_on = [
     aws_ecs_task_definition.fl_serverapp_net_1[0],

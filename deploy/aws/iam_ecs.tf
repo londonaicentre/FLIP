@@ -363,7 +363,9 @@ data "aws_iam_policy_document" "ecs_fl_api_task" {
 
   # Flower only (#2162): fl-api stops the fl-serverapp-net-1 task before each run and
   # waits for the fresh one the service starts, so a ServerApp never outlives its run
-  # (fl_api/utils/serverapp_recycle.py). Tasks of this cluster alone.
+  # (fl_api/utils/serverapp_recycle.py). Listing is scoped to this cluster: ListTasks is
+  # authorised against container instances, of which Fargate has none, so no tag can
+  # narrow it. Describing and stopping are scoped to the ServerApp's own tasks.
   dynamic "statement" {
     for_each = var.fl_backend == "flower" ? [1] : []
     content {
@@ -389,6 +391,13 @@ data "aws_iam_policy_document" "ecs_fl_api_task" {
         test     = "ArnEquals"
         variable = "ecs:cluster"
         values   = [aws_ecs_cluster.flip.arn]
+      }
+      # The ServerApp service's tasks alone, by the tag it propagates (ecs_services.tf),
+      # never flip-api's or the SuperLink's.
+      condition {
+        test     = "StringEquals"
+        variable = "aws:ResourceTag/flip:role"
+        values   = [local.flower_serverapp_tag["flip:role"]]
       }
     }
   }
