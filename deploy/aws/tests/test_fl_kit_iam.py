@@ -41,8 +41,18 @@ def _policy(name: str) -> str:
     return hcl_block(IAM_ECS, f'data "aws_iam_policy_document" "{name}"')
 
 
+def _statements(policy: str) -> dict[str, str]:
+    """Each statement's body, by its sid."""
+    bodies = re.split(r"\n  statement \{", policy)[1:]
+    return {re.search(r'sid\s*=\s*"(\w+)"', body)[1]: body for body in bodies}
+
+
 def _statement(policy: str, sid: str) -> str:
-    return next(body for body in re.split(r"\n  statement \{", policy) if f'sid = "{sid}"' in re.sub(r" +", " ", body))
+    return _statements(policy)[sid]
+
+
+def _kit_paths(statement: str) -> set[str]:
+    return set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', statement))
 
 
 def test_the_fl_server_role_reaches_nothing_in_the_kit_bucket():
@@ -105,8 +115,7 @@ def test_only_the_provisioning_task_runs_under_the_kit_role():
 
 def test_the_kit_role_reads_only_the_hub_side_of_the_kit():
     read = _statement(_policy("ecs_fl_kit_provision_task"), "S3ReadFlKit")
-    paths = set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', read))
-    assert paths == {
+    assert _kit_paths(read) == {
         "fl-flare-participant-kits/*/net-1/services/fl-server-net-1/*",
         "fl-flare-participant-kits/*/net-1/services/flip-fl-api-net-1/*",
         "fl-flower-participant-kits/*/net-1/certificates/*",
@@ -138,22 +147,22 @@ def test_flip_api_only_reads_the_files_of_a_trust_kit():
     policy = _policy("ecs_flip_api_task")
     read = _statement(policy, "S3ReadFlKits")
     assert set(re.findall(r'"(s3:\w+)"', read)) == {"s3:GetObject"}
-    assert set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', read)) == {
+    assert _kit_paths(read) == {
         "fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
         "fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
         "fl-flower-participant-kits/*/net-*/certificates/ca.crt",
         "fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
     }
     assert 'actions = ["s3:ListBucket"]' in re.sub(r" +", " ", _statement(policy, "S3ListFlKits"))
-    statements = re.split(r"\n  statement \{", policy)[1:]
-    reaching = {re.search(r'sid\s*=\s*"(\w+)"', body)[1] for body in statements if "participant-kits" in body}
+    assert "aicentre_bucket" not in _statement(policy, "S3FlipBuckets")
+    reaching = {sid for sid, body in _statements(policy).items() if "participant-kits" in body}
     assert reaching == {"S3ReadFlKits", "S3ListFlKits", "DenyFlCaState"}
 
 
-def test_new_flare_slots_are_named_so_flip_api_can_hand_them_out():
-    """S3ReadFlKits names Trust_*, so add-client refuses any other slot name."""
-    script = (REPO_ROOT / "fl-services" / "nvflare" / "provision" / "scripts" / "add-client.sh").read_text()
-    assert '[[ ! "${NEW_CLIENT_NAME}" =~ ^Trust_[A-Za-z0-9_-]+$ ]]' in script
+def test_flip_api_offers_only_the_slots_it_can_read():
+    """S3ReadFlKits names services/Trust_*, so the slot resolver offers no other FLARE slot."""
+    resolver = (REPO_ROOT / "flip-api/src/flip_api/db/seed/fl_kit_slots.py").read_text()
+    assert re.search(r'^TRUST_SLOT_PREFIX = "Trust_"$', resolver, re.M)
 
 
 def test_the_flare_upload_keeps_the_ca_state_out_of_the_kit_prefix():

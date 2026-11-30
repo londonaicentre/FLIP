@@ -48,12 +48,6 @@ SERVER_DEST="fl-server-net-${NET_NUMBER}"
 
 # --- Preconditions ------------------------------------------------------------
 
-# The hub reads only Trust_* kits to hand them out (S3ReadFlKits in deploy/aws/iam_ecs.tf).
-if [[ ! "${NEW_CLIENT_NAME}" =~ ^Trust_[A-Za-z0-9_-]+$ ]]; then
-    echo "Error: client name '${NEW_CLIENT_NAME}' must be Trust_ followed by letters, digits, _ or - (e.g. Trust_3)." >&2
-    exit 1
-fi
-
 if [[ ! -f "${PROJECT_YAML}" ]]; then
     echo "Error: project YAML not found: ${PROJECT_YAML}" >&2
     exit 1

@@ -257,8 +257,7 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
   }
 
   # The FL participant kits, read-only: operators write them, and flip-api only
-  # lists kit slots and reads a trust's own kit to hand it out (trust_kit.py), so
-  # it reads the files a trust kit is made of and nothing else in the tree.
+  # lists kit slots and reads a trust's own kit files to hand them out (trust_kit.py).
   statement {
     sid     = "S3ReadFlKits"
     actions = ["s3:GetObject"]
