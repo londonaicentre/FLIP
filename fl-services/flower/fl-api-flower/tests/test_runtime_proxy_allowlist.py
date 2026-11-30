@@ -15,7 +15,9 @@ FLEET_PROXY_ROUTES_MAP. These tests read flwr's own Runtime router, so a Flower 
 or drops a route fails here, and a route that schedules automations or creates tasks stays refused.
 """
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -88,3 +90,40 @@ def test_the_image_defaults_to_the_fleet_map_and_ships_both():
     assert "FLEET_PROXY_ROUTES_MAP=/etc/nginx/fleet-routes.map" in dockerfile
     assert "COPY runtime-routes.map /etc/nginx/runtime-routes.map" in dockerfile
     assert "include /etc/nginx/fleet-routes.map;" not in _read(PROXY_DIR / "nginx.conf")
+
+
+@pytest.mark.parametrize(
+    ("routes_map", "map_file", "path"),
+    [
+        (None, "fleet-routes.map", "/v1/fleet/get-run"),
+        ("/etc/nginx/fleet-routes.map", "fleet-routes.map", "/v1/fleet/get-run"),
+        ("/etc/nginx/runtime-routes.map", "runtime-routes.map", "/v1/runtime/acquire-task"),
+    ],
+)
+def test_the_health_check_probes_a_route_the_active_map_allows(tmp_path, routes_map, map_file, path):
+    script = PROXY_DIR / "healthcheck.sh"
+    _read(script)
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\necho "$@" > "$CURL_ARGS"\nprintf 401\n')
+    curl.chmod(0o755)
+    args = tmp_path / "args"
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "CURL_ARGS": str(args)}
+    env.pop("FLEET_PROXY_ROUTES_MAP", None)
+    if routes_map:
+        env["FLEET_PROXY_ROUTES_MAP"] = routes_map
+    result = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert args.read_text().strip().endswith(path)
+    assert f'"POST {path}" 1;' in _read(PROXY_DIR / map_file)
+
+
+def test_the_health_check_names_the_proxy_mode_that_failed(tmp_path):
+    script = PROXY_DIR / "healthcheck.sh"
+    curl = tmp_path / "curl"
+    curl.write_text("#!/bin/sh\nprintf 404\n")
+    curl.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    env["FLEET_PROXY_ROUTES_MAP"] = "/etc/nginx/runtime-routes.map"
+    result = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "runtime proxy" in result.stderr

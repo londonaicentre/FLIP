@@ -13,7 +13,8 @@
 # SuperLink API (health, Control, Fleet, Runtime) from one HTTP app on one port, and
 # open-source Flower authenticates neither Control nor, in subprocess isolation, Runtime.
 # So trusts never reach that port: they reach this proxy, which forwards only the Fleet
-# routes in fleet-routes.map and answers everything else 404.
+# routes in fleet-routes.map and answers everything else 404. The same image fronts a
+# ServerApp container with runtime-routes.map instead (FLEET_PROXY_ROUTES_MAP).
 #
 # The base image's entrypoint substitutes only variables named FLEET_PROXY_*
 # (NGINX_ENVSUBST_FILTER), so nginx's own $variables pass through untouched.
