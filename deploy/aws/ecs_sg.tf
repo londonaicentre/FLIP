@@ -63,18 +63,29 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_alb_http" {
   }
 }
 
-resource "aws_security_group_rule" "ecs_flip_api_ingress_vpc_http" {
-  type              = "ingress"
-  description       = "HTTP from VPC (fl-server callbacks via Service Discovery)"
-  from_port         = local.api_container_port
-  to_port           = local.api_container_port
-  protocol          = "tcp"
-  security_group_id = aws_security_group.ecs_flip_api.id
-  cidr_blocks       = [local.vpc_cidr_block]
+# fl-server is the only caller inside the VPC: the job callbacks (FLIP_API_INTERNAL_URL over
+# Cloud Map). Every other request comes through the internal NLB's web listener, so it has
+# passed the edge. A VPC-wide rule let anything in the VPC skip the edge (FLIP#2168). The ALB
+# rule above is a leftover with no ALB behind it (main.tf).
+resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http" {
+  type                     = "ingress"
+  description              = "HTTP from fl-server task (job callbacks via Service Discovery)"
+  from_port                = local.api_container_port
+  to_port                  = local.api_container_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.ecs_flip_api.id
+  source_security_group_id = aws_security_group.ecs_fl_server.id
 
+  # A changed source replaces the rule: create the new one first, so job callbacks never meet a gap.
   lifecycle {
     create_before_destroy = true
   }
+}
+
+# FLIP#2168 rename. Safe to remove once both LZA states have been applied.
+moved {
+  from = aws_security_group_rule.ecs_flip_api_ingress_vpc_http
+  to   = aws_security_group_rule.ecs_flip_api_ingress_fl_server_http
 }
 
 resource "aws_security_group_rule" "ecs_flip_api_egress_all" {
@@ -174,11 +185,10 @@ resource "aws_security_group" "ecs_fl_server" {
   }
 }
 
-# fl-api (the FLARE admin client) connects directly to fl-server on the
-# admin port (same 8002 as the client port; FLARE serves admin and client
-# traffic on one port). It does NOT go through the
-# NLB - that path is reserved for off-VPC FL clients on trusts. Without
-# this rule fl-api startup hangs in `try_connect` until the 20s timeout.
+# fl-api is the FLARE admin client (admin and client traffic share port 8002). Its admin kit
+# dials the bare `fl-server-net-1` name, which resolves to the internal NLB, so on LZA it
+# arrives through ecs_fl_server_ingress_internal_nlb and needs fl_internal_nlb_ingress_fl_api
+# (fl_ingress_lza.tf). This direct rule only serves a caller that uses the Cloud Map name.
 resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_admin" {
   type                     = "ingress"
   description              = "NVFLARE admin from fl-api task (direct, not via NLB)"
