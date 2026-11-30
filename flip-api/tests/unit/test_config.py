@@ -100,9 +100,7 @@ def test_settings_the_dev_compose_passes_empty_keep_their_default(name):
 def test_scan_int_settings_empty_string_falls_back_to_default():
     """Empty-string ints must fall back, not blow up at import time.
 
-    The Makefile exports env-file keys with ``sed 's/=.*//'``, which strips the
-    value from *every* line — including commented-out ones — so a setting that
-    merely appears in `.env.development.example` as a comment arrives as an
+    CI injection or an env file line with no value hands a setting over as an
     empty string. Pydantic treats that as a real override, which took down the
     whole app at import (CI, 2026-07-29).
     """
@@ -154,10 +152,9 @@ def test_ses_email_backend_is_rejected_in_development():
 def test_email_backend_empty_string_falls_back_to_the_per_class_default():
     """Same env-file empty-string trap as the scan ints, resolved per class.
 
-    Not hypothetical: a stale developer ``.env.development`` may still carry a
-    commented ``# EMAIL_BACKEND=`` line, and the root Makefile's unanchored
-    ``sed 's/=.*//'`` exports the bare name from it, so the file hands flip-api
-    an empty ``EMAIL_BACKEND``.
+    Not hypothetical: a stale developer ``.env.development`` may still carry an
+    empty ``EMAIL_BACKEND=`` line, so the file hands flip-api an empty
+    ``EMAIL_BACKEND``.
     """
     assert Settings(EMAIL_BACKEND="").EMAIL_BACKEND == "ses"
     assert DevSettings(EMAIL_BACKEND="").EMAIL_BACKEND == "console"
@@ -184,9 +181,8 @@ def test_empty_env_resolves_to_development_and_therefore_the_console_backend():
 
     ``config.py`` selects ``DevSettings`` when ``Settings().ENV`` reads
     ``"development"``, and ``coerce_empty_env`` is the only thing mapping an
-    unset or empty ``ENV`` onto that name — the Makefile's unanchored
-    ``export $(shell sed ...)`` exports bare names, so an absent ``ENV``
-    arrives as an empty string rather than as missing. That reasoning is
+    unset or empty ``ENV`` onto that name — CI injects empty strings, so an
+    unset ``ENV`` can arrive as an empty string rather than as missing. That reasoning is
     load-bearing for the whole email gate but lives only as a comment, and a
     regression in it would leave every other test in this module green.
     """
@@ -236,9 +232,9 @@ def test_dev_ses_addresses_are_optional_with_defaults():
 def test_dev_ses_addresses_tolerate_empty_strings():
     """Empty strings matter as much as absent values.
 
-    A stale ``.env.development`` that still carries (even commented-out)
-    ``AWS_SES_*`` lines exports the bare name, and ``EmailStr`` would otherwise
-    reject the empty value and take flip-api down at import.
+    A stale ``.env.development`` that still carries empty ``AWS_SES_*`` lines
+    hands over empty strings, and ``EmailStr`` would otherwise reject them and
+    take flip-api down at import.
     """
     blanked = DevSettings(AWS_SES_ADMIN_EMAIL_ADDRESS="", AWS_SES_SENDER_EMAIL_ADDRESS="")
     assert blanked.AWS_SES_ADMIN_EMAIL_ADDRESS == "flip-admin@example.com"
@@ -356,7 +352,7 @@ def test_dev_settings_have_no_default_admin_client_secret(monkeypatch, secret):
 
 
 def test_keycloak_settings_tolerate_empty_strings():
-    """Commented ``# KEYCLOAK_*`` lines in the env example export bare names — fall back per class."""
+    """Empty ``KEYCLOAK_*`` values fall back per class."""
     settings = DevSettings(
         AUTH_BACKEND="keycloak",
         KEYCLOAK_URL="",
@@ -420,7 +416,7 @@ def test_the_base_settings_build_without_cognito_ids():
 
 
 def test_keycloak_development_needs_no_cognito_ids():
-    """The example env file comments the ids out; the Makefile exports the bare names as empty strings."""
+    """Empty Cognito ids are as good as absent under Keycloak."""
     settings = DevSettings(AUTH_BACKEND="keycloak", AWS_COGNITO_USER_POOL_ID="", AWS_COGNITO_APP_CLIENT_ID="")
     assert settings.AWS_COGNITO_USER_POOL_ID is None
 
