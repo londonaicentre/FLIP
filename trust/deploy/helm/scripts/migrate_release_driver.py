@@ -270,7 +270,8 @@ class Cluster:
         return sorted(tuple(h.get(f) for f in fields) for h in json.loads(text))
 
 
-def secret_payload(item: dict) -> str:
+def record_text(item: dict) -> str:
+    """The release record a Secret-driver record carries: base64 of Helm's gzip(json), as a string."""
     return base64.b64decode(item["data"]["release"]).decode()
 
 
@@ -335,7 +336,7 @@ def plan(cluster: Cluster, release: str) -> tuple[str, dict]:
     if not legacy:
         return "done", {"configmaps": sorted(in_configmaps)}
 
-    releases = {rev: decode_record(secret_payload(item)) for rev, item in legacy.items()}
+    releases = {rev: decode_record(record_text(item)) for rev, item in legacy.items()}
     pending = [f"v{rev} {r['info']['status']}" for rev, r in releases.items() if r["info"]["status"] in PENDING]
     if pending:
         raise Refused(f"a Helm operation is in flight ({', '.join(pending)}); let it finish or roll it back first")
