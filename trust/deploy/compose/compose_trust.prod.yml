@@ -88,6 +88,10 @@ services:
 
   imaging-api:
     image: ghcr.io/londonaicentre/imaging-api:${DOCKER_TAG}
+    # The two APIs the FL client calls, so the only trust services on its network (FLIP-SR-102).
+    networks:
+      - default
+      - fl-clients
     # A site must come back after a daemon restart or host reboot without an operator's
     # `up`: omop-db / orthanc / observability already carry `always`; the APIs and the
     # fl-client did not, which is how AICP sat half-dead for weeks (FLIP#1204).
@@ -145,6 +149,9 @@ services:
 
   data-access-api:
     image: ghcr.io/londonaicentre/data-access-api:${DOCKER_TAG}
+    networks:  # the FL client's network too: see imaging-api
+      - default
+      - fl-clients
     # A site must come back after a daemon restart or host reboot without an operator's
     # `up`: omop-db / orthanc / observability already carry `always`; the APIs and the
     # fl-client did not, which is how AICP sat half-dead for weeks (FLIP#1204).
@@ -301,6 +308,11 @@ networks:
   default:
     external: true
     name: ${TRUST_NETWORK_NAME}
+  # The FL client's own network (FLIP-SR-102). The client runs researcher-supplied training code and
+  # calls only imaging-api and data-access-api, which join it beside the trust network. On the trust network
+  # that code could reach every service, Orthanc's and XNAT's unauthenticated DICOM ports among them.
+  # Created by compose for this project (<project>_fl-clients); bridged, so the client keeps its egress.
+  fl-clients: {}
 
 # Docker-managed named volumes for the observability stack. Defaults baked
 # into the loki / grafana mounts above point at these names so a fresh

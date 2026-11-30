@@ -849,6 +849,35 @@ def test_xnat_network_guard_refuses_a_trust_on_a_different_instance(tmp_path: Pa
     assert "b-trust1 is on: deploy_trust-network-1" in combined, combined
 
 
+def test_xnat_network_guard_reads_imaging_api_not_the_fl_client(tmp_path: Path) -> None:
+    """The fl-client is on its own network, on no trust network (FLIP-SR-102), so it is no evidence.
+
+    The guard used to read whichever container of the project `docker ps` listed first; with the
+    fl-client listed first it refused every bring-up of a correctly placed XNAT.
+    """
+    trust_dir = _kit_tree(tmp_path)
+    bin_dir = tmp_path / "docker-stub-bin"
+    bin_dir.mkdir()
+    _write_executable(
+        bin_dir / "docker",
+        "#!/bin/sh\n"
+        'case "$1 $*" in\n'
+        '  "ps "*"service=imaging-api"*) echo imagingapi0001 ;;\n'
+        '  "ps "*"compose.project="*) echo flclient00001; echo imagingapi0001 ;;\n'
+        "  \"inspect \"*flclient00001*) echo 'trust1_fl-clients ' ;;\n"
+        "  \"inspect \"*imagingapi0001*) echo 'deploy_trust-network-1 trust1_fl-clients ' ;;\n"
+        "esac\nexit 0\n",
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    env.pop("FLIP_INSTANCE", None)
+
+    result = _run_kit_target(REPO_ROOT / "trust" / "xnat" / "Makefile", "create-xnat-network", trust_dir / "xnat", env)
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, f"the fl-client's network was read as the trust's\n{combined}"
+    assert "XNAT would use" not in combined, combined
+
+
 def test_xnat_network_guard_ignores_another_instances_trust(tmp_path: Path) -> None:
     """The guard must read *our* instance's trust, not whoever owns the unprefixed project.
 

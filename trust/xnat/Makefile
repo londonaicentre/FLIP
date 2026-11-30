@@ -918,8 +918,11 @@ endif
 # rather than assume both sides derived the same FLIP_INSTANCE. A mismatch (most likely the
 # standalone path with FLIP_INSTANCE unset) otherwise deploys a healthy-looking XNAT that
 # imaging-api cannot reach, surfacing much later as an opaque image-pull failure.
+# Judged on imaging-api, the trust service that calls XNAT: not on any container of the project, since the
+# fl-client is deliberately on no trust network (FLIP-SR-102) and would read as a mismatch.
 define check_network_matches_trust
-	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" -q 2>/dev/null | head -1); \
+	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" \
+		--filter "label=com.docker.compose.service=imaging-api" -q 2>/dev/null | head -1); \
 	if [ -n "$$actual" ]; then \
 	  nets=$$(docker inspect "$$actual" --format '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' 2>/dev/null); \
 	  case " $$nets " in \
