@@ -29,6 +29,7 @@ from flip_api.user_services.access_request import (
     request_access,
     update_access_request_status,
 )
+from flip_api.utils.constants import ACCESS_REQUEST_EMAILS_PER_DAY
 from flip_api.utils.paging_utils import paging_params
 
 
@@ -38,10 +39,11 @@ def valid_access_request():
     return IAccessRequest(email="valid@email.com", full_name="Full Name", reason_for_access="reason for access")
 
 
-def _session(pending_id=None):
-    """A mock SQLModel Session whose pending-request lookup returns ``pending_id``."""
+def _session(pending_id=None, emailed_today=0):
+    """A mock SQLModel Session: the pending lookup returns ``pending_id``, the daily count ``emailed_today``."""
     session = MagicMock(spec=Session)
     session.exec.return_value.first.return_value = pending_id
+    session.exec.return_value.one.return_value = emailed_today
     return session
 
 
@@ -159,6 +161,21 @@ def test_request_access_ignores_a_repeat_while_pending(valid_access_request, moc
 
     session.add.assert_not_called()
     session.commit.assert_not_called()
+    mock_send_email.assert_not_called()
+
+
+def test_request_access_stores_but_does_not_email_past_the_daily_cap(valid_access_request, mocked_settings):
+    """At the daily cap the request is stored, not emailed, and left un-notified (#2131)."""
+    session = _session(emailed_today=ACCESS_REQUEST_EMAILS_PER_DAY)
+    with (
+        patch("flip_api.user_services.access_request.send_templated_email") as mock_send_email,
+        patch("flip_api.user_services.access_request.logger"),
+    ):
+        assert request_access(valid_access_request, session) is None
+
+    persisted = session.add.call_args_list[0].args[0]
+    assert isinstance(persisted, AccessRequest)
+    assert persisted.email_notified is False
     mock_send_email.assert_not_called()
 
 

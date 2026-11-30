@@ -10,7 +10,8 @@
 # limitations under the License.
 #
 
-"""Repeat access requests against Postgres (FLIP#2129): one pending request per address, matched ignoring case."""
+"""The access-request form's limits against Postgres: one pending request per address, matched ignoring case
+(FLIP#2129), and at most ``ACCESS_REQUEST_EMAILS_PER_DAY`` admin emails a day (FLIP#2131)."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +21,7 @@ from sqlmodel import select
 from flip_api.config import get_settings
 from flip_api.db.models.user_models import AccessRequest
 from flip_api.domain.schemas.status import AccessRequestStatus
+from flip_api.utils.constants import ACCESS_REQUEST_EMAILS_PER_DAY
 
 
 @pytest.fixture(autouse=True)
@@ -58,3 +60,13 @@ def test_a_dismissed_request_does_not_block_a_new_one(client: TestClient, sessio
 
     statuses = sorted(row.status for row in _rows(session, "rae.again@example.com"))
     assert statuses == [AccessRequestStatus.DISMISSED, AccessRequestStatus.PENDING]
+
+
+def test_past_the_daily_cap_a_request_is_stored_but_not_emailed(client: TestClient, session):
+    for i in range(ACCESS_REQUEST_EMAILS_PER_DAY):
+        _submit(client, f"flood{i}@example.com")
+
+    _submit(client, "one.too.many@example.com")
+
+    assert _rows(session, "flood0@example.com")[0].email_notified is True
+    assert _rows(session, "one.too.many@example.com")[0].email_notified is False

@@ -114,7 +114,9 @@ address, full name and stated reason, and FLIP emails the platform's admin addre
 .. tip::
 
    Work from the **Access Requests** queue, not the inbox. FLIP saves the request before it sends the email, so a
-   request is kept even when the email fails.
+   request is kept even when the email fails. FLIP also sends at most 20 of these emails in any 24 hours, so a flood
+   of requests cannot use up the email quota that invitations and password resets share. Requests past that limit
+   appear only in the queue. A repeat from an address that already has a request pending is not saved again.
 
 1. Click **Access Requests** in the Admin Area's side navigation.
 2. Filter by status: **Pending** (the default), **Enrolled** or **Dismissed**.

@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -28,7 +28,7 @@ from flip_api.domain.interfaces.shared import (
     IUpdateAccessRequestStatus,
 )
 from flip_api.domain.schemas.status import AccessRequestStatus
-from flip_api.utils.constants import ACCESS_REQUEST_TEMPLATE_NAME
+from flip_api.utils.constants import ACCESS_REQUEST_EMAILS_PER_DAY, ACCESS_REQUEST_TEMPLATE_NAME
 from flip_api.utils.email_sender import send_templated_email
 from flip_api.utils.logger import logger
 from flip_api.utils.paging_utils import IPagedData, PagingInfo, get_total_pages, paging_params
@@ -44,6 +44,8 @@ def _notify_admins_of_access_request(request: IAccessRequest, access_request: Ac
     (see #592) must never fail the user's submission or lose the request (#699).
     On success the row's ``email_notified`` flag is set so operators can find
     requests that still need a manual follow-up (``WHERE email_notified IS false``).
+    Past ``ACCESS_REQUEST_EMAILS_PER_DAY`` emails in 24 hours the request is left
+    un-notified, so a flood of the public form cannot use up the SES quota (#2131).
 
     Args:
         request (IAccessRequest): The submitted access request (email/name/reason).
@@ -54,6 +56,15 @@ def _notify_admins_of_access_request(request: IAccessRequest, access_request: Ac
         None
     """
     try:
+        emailed_today = db.exec(
+            select(func.count())
+            .select_from(AccessRequest)
+            .where(col(AccessRequest.email_notified), AccessRequest.created_at >= datetime.utcnow() - timedelta(days=1))
+        ).one()
+        if emailed_today >= ACCESS_REQUEST_EMAILS_PER_DAY:
+            logger.warning(f"Access request {access_request.id} recorded but not emailed: daily cap reached")
+            return
+
         template_data = {
             "email": request.email,
             "name": request.full_name,
