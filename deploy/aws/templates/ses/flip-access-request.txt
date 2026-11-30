@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FLIP - Federated Learning & Interoperability Platform
+FLIP - Federated Learning Interoperability Platform
 
 Hello,
 
@@ -25,4 +25,4 @@ To action this request, sign in to FLIP and open the Admin > Access Requests
 tab, where you can enrol the requester as a user or dismiss the request.
 
 The FLIP Team
-Federated Learning and Interoperability Platform
+Federated Learning Interoperability Platform
