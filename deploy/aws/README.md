@@ -676,7 +676,8 @@ dial is set separately (FLIP#1365):
 Production's edge listens on `:443` as well as `:8002` (FLIP#2051), for trusts whose firewall passes TLS only on 443.
 Set `FL_EDGE_PORT=443` in `.env.prod` and on the production GitHub environment, and every kit dials 443: for
 FLARE, the trust's fl-client-init writes the port into the kit's `fed_client.json`. A trust that must stay on
-8002 (a site-to-site VPN, whose edge listens on 8002 alone) sets `FL_EDGE_PORT_OVERRIDE=8002` in its own kit file,
+8002 (a site-to-site VPN, whose edge listens on 8002 alone, or a firewall such as a TRE's that lets the FL
+connection out directly on 8002 only) sets `FL_EDGE_PORT_OVERRIDE=8002` in its own kit file,
 which hub tooling never overwrites. The edge admits only listed addresses on each port, so add a trust's address to
 the 443 listener before its kit dials it.
 

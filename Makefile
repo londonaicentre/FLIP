@@ -619,6 +619,15 @@ e2e_smoke_ehr:
 e2e_smoke_causal:
 	$(MAKE) -C flip-api e2e_smoke_causal $(if $(FL_BACKEND),FL_BACKEND=$(FL_BACKEND)) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
 
+# Spleen segmentation training / evaluation, with the label upload between the image pull and training.
+# From the root so HUB selects the env file: a remote hub needs it, and `make -C flip-api` alone has none.
+# SPLEEN_XNAT_URLS, SPLEEN_LABELS_DIR and ENRICHMENT_ARGS given here reach flip-api as command-line variables.
+e2e_smoke_spleen:
+	$(MAKE) -C flip-api e2e_smoke_spleen $(if $(FL_BACKEND),FL_BACKEND=$(FL_BACKEND)) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
+
+e2e_smoke_spleen_evaluation:
+	$(MAKE) -C flip-api e2e_smoke_spleen_evaluation $(if $(FL_BACKEND),FL_BACKEND=$(FL_BACKEND)) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
+
 # Record the end-to-end demo video against the running dev stack: six
 # Playwright segments over the live UI (real sign-ins, trusts, uploads,
 # FL training) with the slow waits handled off-camera between segments, then

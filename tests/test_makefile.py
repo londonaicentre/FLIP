@@ -1145,6 +1145,20 @@ class E2eSmokeSpleenBackend(unittest.TestCase):
                 for rel in (model_dir, query):
                     assert (REPO / "flip-api" / rel).exists(), (target, backend, rel)
 
+    def test_the_root_targets_forward_to_flip_api(self):
+        """From the root, so HUB loads the env file a remote hub needs: `make -C flip-api` alone has none."""
+        for target in ("e2e_smoke_spleen", "e2e_smoke_spleen_evaluation"):
+            out = dry_run(target, "FL_BACKEND=nvflare", "EXTRA_ARGS=--trusts SCR --gpus 0", subdir=".")
+            assert "upload_spleen_labels_to_xnat.py" in out, (target, out)
+            assert "--trusts SCR --gpus 0" in out, (target, out)
+
+    def test_a_command_line_enrichment_replaces_the_default_and_keeps_its_project_id(self):
+        """A trust whose XNAT is out of reach (a TRE) swaps in its own step; `$$` survives the root make."""
+        step = "--data-enrichment-cwd /tmp/s --data-enrichment-cmd 'echo $$FLIP_PROJECT_ID > /tmp/s/id'"
+        out = dry_run("e2e_smoke_spleen", "FL_BACKEND=nvflare", f"ENRICHMENT_ARGS={step}", subdir=".")
+        assert "upload_spleen_labels_to_xnat.py" not in out, out
+        assert "echo $FLIP_PROJECT_ID > /tmp/s/id" in out, out
+
 
 HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")
 
