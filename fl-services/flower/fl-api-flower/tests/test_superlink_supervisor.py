@@ -19,8 +19,10 @@ The supervisor runs for real, on a free port, with stubs on PATH:
 - `flower-superlink` records its pid, argv and environment, starts a grandchild that ignores SIGTERM, then
   sleeps until SIGTERM.
 - `flwr` logs its argv; `supernode ls` answers ready from its second call in each SuperLink lifetime, never
-  while `never-ready` exists; `supernode register` hands out incrementing node ids, and refuses a slot while
-  `refuse-<slot>` exists.
+  while `never-ready` exists; `supernode register` hands out incrementing node ids, refuses a slot while
+  `refuse-<slot>` exists, and prints no JSON (exit status 3, a line on stderr) while `garbage-<slot>` exists.
+
+The key files are real OpenSSH ECDSA public keys, as the kit's generate_creds.py writes them.
 """
 
 import json
@@ -38,8 +40,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
-SUPERVISOR = Path(__file__).resolve().parents[2] / "supervisors" / "superlink_supervisor.py"
+SUPERVISORS = Path(__file__).resolve().parents[2] / "supervisors"
+SUPERVISOR = SUPERVISORS / "superlink_supervisor.py"
 KEY = "test-supervisor-key"  # pragma: allowlist secret
 SECRET = "test-superexec-secret"  # pragma: allowlist secret
 SUPERLINK_ARGS = ["--ssl-ca-certfile", "/certs/ca.crt", "--enable-supernode-auth", "--isolation", "process"]
@@ -72,6 +77,11 @@ case "$2" in
     fi ;;
   register)
     echo "register $6" >> "$STUB_DIR/events"
+    if [ -e "$STUB_DIR/garbage-$6" ]; then
+      echo "Traceback: grpc failed" >&2
+      echo "not json"
+      exit 3
+    fi
     if [ -e "$STUB_DIR/refuse-$6" ]; then
       echo '{"success": false, "error-message": "Failed to register. [code: 23] Public key already in use."}'
       exit 0
@@ -84,6 +94,14 @@ case "$2" in
     echo "{\\"success\\": true, \\"node-id\\": $n}" ;;
 esac
 """
+
+
+def _openssh_public_key(key) -> str:
+    return key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+
+
+def _ecdsa_key(curve: ec.EllipticCurve | None = None) -> str:
+    return _openssh_public_key(ec.generate_private_key(curve or ec.SECP384R1())) + "\n"
 
 
 @dataclass
@@ -115,7 +133,7 @@ def _stub_env(tmp_path: Path, **overrides: str) -> dict[str, str]:
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     for n in (1, 2, 3):
-        (keys / f"supernode_credentials_{n}.pub").write_text("unused by the stub\n")
+        (keys / f"supernode_credentials_{n}.pub").write_text(_ecdsa_key())
     (keys / "server.pub").write_text("not a SuperNode key\n")
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
@@ -184,8 +202,8 @@ class Sup:
         except urllib.error.HTTPError as e:
             return Response(e.code, json.loads(e.read()))
 
-    def get(self, path: str) -> Response:
-        return self.request("GET", path)
+    def get(self, path: str, key: str | None = None) -> Response:
+        return self.request("GET", path, key=key)
 
     def post(self, path: str, body: object, key: str | None = None) -> Response:
         return self.request("POST", path, body, key)
@@ -330,7 +348,7 @@ def test_null_registers_every_key_file(sup):
     r = sup.post("/reset", {"slots": None}, key=KEY)
     assert r.status == 200
     # The start-up's registrations took node ids 101-103.
-    assert r.json == {"nodes": {"Trust_1": "104", "Trust_2": "105", "Trust_3": "106"}}
+    assert r.json["nodes"] == {"Trust_1": "104", "Trust_2": "105", "Trust_3": "106"}
     assert sup.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
 
 
@@ -546,3 +564,215 @@ def test_refuses_to_start_when_a_flower_binary_is_missing(tmp_path, missing):
     env = _stub_env(tmp_path)
     (tmp_path / "bin" / missing).unlink()
     assert missing in _refuses(tmp_path, env)
+
+
+# --- Lifetimes: each start of the SuperLink is a new lifetime, with its own id (#2162) ---
+
+
+def test_every_reset_starts_a_lifetime_with_a_fresh_id(sup):
+    first = sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY)
+    second = sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY)
+
+    assert first.status == second.status == 200
+    for reply in (first, second):
+        assert len(reply.json["lifetime"]) == 32
+        int(reply.json["lifetime"], 16)
+    assert first.json["lifetime"] != second.json["lifetime"]
+
+
+def test_lifetime_reports_the_superlink_running_now(sup):
+    booted = sup.get("/lifetime", key=KEY)
+    assert booted.status == 200
+    assert booted.json["ready"] is True
+    assert set(booted.json["nodes"]) == {"Trust_1", "Trust_2", "Trust_3"}
+
+    reset = sup.post("/reset", {"slots": ["Trust_2"]}, key=KEY)
+    now = sup.get("/lifetime", key=KEY)
+
+    assert reset.json["lifetime"] != booted.json["lifetime"]
+    assert now.json == {"lifetime": reset.json["lifetime"], "nodes": reset.json["nodes"], "ready": True}
+
+
+@pytest.mark.parametrize("key", [None, "", "wrong"])
+def test_lifetime_needs_the_key(sup, key):
+    assert sup.get("/lifetime", key=key).status == 401
+
+
+def test_lifetime_is_null_while_no_superlink_is_ready(sup):
+    (sup.stub / "never-ready").touch()
+    assert sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY).status == 503
+
+    assert sup.get("/lifetime", key=KEY).json == {"lifetime": None, "nodes": {}, "ready": False}
+
+
+def test_lifetime_answers_while_a_reset_is_under_way(tmp_path):
+    """A reset holds the supervisor's lock for up to minutes; the lifetime is read without it."""
+    env = _stub_env(tmp_path, STUB_REGISTER_SECONDS="1")
+    s = Sup(tmp_path, env)
+    try:
+        s.wait_running()
+        reset = threading.Thread(target=lambda: s.post("/reset", {"slots": ["Trust_1", "Trust_2"]}, KEY))
+        reset.start()
+        _wait_until(lambda: s.superlink_starts() == 2)
+        started = time.monotonic()
+        during = s.get("/lifetime", key=KEY)
+        assert time.monotonic() - started < 0.5
+        assert during.json == {"lifetime": None, "nodes": {}, "ready": False}
+        reset.join(15)
+        assert s.get("/lifetime", key=KEY).json["ready"] is True
+    finally:
+        _stop(s.proc, s.stub)
+
+
+# --- The SuperLink's arguments must keep key scoping meaningful ---
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--ssl-ca-certfile", "/certs/ca.crt", "--isolation", "process"],
+        ["--auth-list-public-keys", "/keys/keys.csv", "--isolation", "process"],
+    ],
+)
+def test_refuses_to_start_without_supernode_auth(tmp_path, args):
+    log = _refuses(tmp_path, _stub_env(tmp_path), args)
+    assert "--enable-supernode-auth" in log
+
+
+def test_accepts_an_abbreviated_supernode_auth(tmp_path):
+    env = _stub_env(tmp_path)
+    proc = _start(tmp_path, env, ["--enable-supernode", "--isolation", "process"])
+    try:
+        _wait_until(lambda: (Path(env["STUB_DIR"]) / "superlink.pid").exists())
+        assert proc.poll() is None
+    finally:
+        _stop(proc, Path(env["STUB_DIR"]))
+
+
+@pytest.mark.parametrize(
+    "database",
+    [
+        ["--database", "/state/superlink.db"],
+        ["--database=/state/superlink.db"],
+        ["--datab", "state.db"],
+        ["--database", ":flwr-in-memory:", "--database", "state.db"],
+        ["--database", "sqlite:///:memory:"],
+        ["--database"],
+    ],
+)
+def test_refuses_a_database_that_outlives_the_superlink(tmp_path, database):
+    log = _refuses(tmp_path, _stub_env(tmp_path), [*SUPERLINK_ARGS, *database])
+    assert "--database" in log
+    assert ":flwr-in-memory:" in log
+
+
+@pytest.mark.parametrize(
+    "database", [["--database", ":flwr-in-memory:"], ["--database=state.db", "--data=:flwr-in-memory:"]]
+)
+def test_accepts_the_in_memory_database(tmp_path, database):
+    env = _stub_env(tmp_path)
+    proc = _start(tmp_path, env, [*SUPERLINK_ARGS, *database])
+    try:
+        _wait_until(lambda: (Path(env["STUB_DIR"]) / "superlink.pid").exists())
+        assert proc.poll() is None
+    finally:
+        _stop(proc, Path(env["STUB_DIR"]))
+
+
+# --- A key file the SuperLink would refuse never takes the running SuperLink down ---
+
+
+def _ed25519_key() -> str:
+    return _openssh_public_key(ed25519.Ed25519PrivateKey.generate()) + "\n"
+
+
+def _mislabelled_key() -> str:
+    """A P-384 key whose type field claims P-256."""
+    return _ecdsa_key().replace("ecdsa-sha2-nistp384", "ecdsa-sha2-nistp256", 1)
+
+
+def _pem_key() -> str:
+    key = ec.generate_private_key(ec.SECP384R1()).public_key()
+    return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("unused by the stub\n", id="text"),
+        pytest.param("ecdsa-sha2-nistp384 !!!notbase64\n", id="not-base64"),
+        pytest.param(_mislabelled_key(), id="type-mismatch"),
+        pytest.param(_ed25519_key(), id="ed25519"),
+        pytest.param(_pem_key(), id="pem"),
+    ],
+)
+@pytest.mark.parametrize("slots", [["Trust_1", "Trust_2"], None])
+def test_a_key_file_the_superlink_would_refuse_is_400_and_nothing_restarts(sup, content, slots):
+    (sup.tmp_path / "keys" / "supernode_credentials_2.pub").write_text(content)
+    before = sup.superlink_pid()
+
+    r = sup.post("/reset", {"slots": slots}, key=KEY)
+
+    assert r.status == 400
+    assert "supernode_credentials_2.pub" in r.json["detail"]
+    assert sup.superlink_pid() == before
+    assert sup.get("/health").json == {"superlink": "running"}
+
+
+@pytest.mark.parametrize("curve", [ec.SECP256R1(), ec.SECP521R1()])
+def test_every_nist_curve_flwr_accepts_is_accepted(sup, curve):
+    (sup.tmp_path / "keys" / "supernode_credentials_2.pub").write_text(_ecdsa_key(curve))
+
+    assert sup.post("/reset", {"slots": ["Trust_2"]}, key=KEY).status == 200
+
+
+def test_an_idle_reset_with_no_key_file_is_503_and_restarts_nothing(sup):
+    for key in (sup.tmp_path / "keys").glob("supernode_credentials_*.pub"):
+        key.unlink()
+
+    r = sup.post("/reset", {"slots": None}, key=KEY)
+
+    assert r.status == 503
+    assert "no SuperNode key" in r.json["detail"]
+    assert sup.superlink_starts() == 1
+    assert "ERROR" in (sup.tmp_path / "supervisor.log").read_text()
+
+
+# --- A failure after the SuperLink was stopped is never reported as "nothing restarted" ---
+
+
+def test_a_superlink_that_cannot_be_started_again_is_503(sup):
+    (sup.tmp_path / "bin" / "flower-superlink").chmod(0o644)
+
+    r = sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY)
+
+    assert r.status == 503
+    assert sup.get("/health").json == {"superlink": "starting"}
+
+
+def test_a_registration_that_prints_no_json_is_502_with_flwrs_status_and_stderr_logged(sup):
+    (sup.stub / "garbage-Trust_2").touch()
+
+    r = sup.post("/reset", {"slots": ["Trust_1", "Trust_2"]}, key=KEY)
+
+    assert r.status == 502
+    assert "Trust_2" in r.json["detail"]
+    assert "no JSON" in r.json["detail"]
+    log = (sup.tmp_path / "supervisor.log").read_text()
+    assert "status 3" in log
+    assert "Traceback: grpc failed" in log
+
+
+def test_a_registration_that_times_out_is_reported_as_a_timeout(tmp_path, monkeypatch):
+    sys.path.insert(0, str(SUPERVISORS))
+    import superlink_supervisor as s
+
+    flwr = tmp_path / "flwr"
+    flwr.write_text("#!/usr/bin/env bash\nsleep 5\n")
+    flwr.chmod(0o755)
+    monkeypatch.setattr(s, "FLWR_TIMEOUT_SECONDS", 0.3)
+    supervisor = s.Supervisor([], str(flwr), {}, {}, tmp_path, 1.0)
+
+    with pytest.raises(s.NotReadyError, match=r"Trust_1 within 0.3 s"):
+        supervisor._register("Trust_1", tmp_path / "supernode_credentials_1.pub")

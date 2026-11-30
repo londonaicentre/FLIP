@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-from _process import signal_group
+from _process import stop_group as _stop_group
 from _secret import write_secret_file
 
 SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"  # pragma: allowlist secret
@@ -73,13 +73,7 @@ def direct_serverapp_children(pid: int) -> list[int]:
 
 def stop_group(child: subprocess.Popen[bytes]) -> None:
     """SIGTERM SuperExec's process group, then SIGKILL whatever of it is left once SuperExec has exited."""
-    signal_group(child.pid, signal.SIGTERM)
-    try:
-        child.wait(STOP_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        pass
-    signal_group(child.pid, signal.SIGKILL)
-    child.wait()
+    _stop_group(child, STOP_TIMEOUT_SECONDS, log)
 
 
 def supervise(child: subprocess.Popen[bytes]) -> int:

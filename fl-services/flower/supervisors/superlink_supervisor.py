@@ -25,20 +25,31 @@ then, so that no reset can be overtaken by the start-up's, it serves on ``SUPERV
 - ``POST /reset`` with ``{"slots": ["Trust_1", ...]}``, or ``{"slots": null}`` for every key in ``KEYS_DIR``,
   and the ``X-Flower-Supervisor-Key`` header: restarts the SuperLink, whose state lives in memory, so the
   new lifetime holds no run and no node, then registers exactly those slots' keys and answers
-  ``{"nodes": {"<slot>": "<node-id>", ...}}``. 400 is a malformed body or a slot that is malformed or has no
-  key file (nothing is restarted), 401 a wrong key, 502 a key the SuperLink refused, 503 a SuperLink that
-  did not answer within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60). After a 502 or 503 the SuperLink
-  is restarted with no key registered, so it never holds part of a selection.
+  ``{"lifetime": "<id>", "nodes": {"<slot>": "<node-id>", ...}}``. 400 is a malformed body, or a slot that is
+  malformed or whose key file is missing or not a key the SuperLink accepts (nothing is restarted), 401 a
+  wrong key, 502 a key the SuperLink refused or a registration ``flwr`` gave no JSON for, 503 a SuperLink that
+  did not answer within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60), or ``null`` with no key file at all
+  (nothing is restarted). After a 502 or 503 the SuperLink is restarted with no key registered, so it never
+  holds part of a selection.
+- ``GET /lifetime`` with the same header -> ``{"lifetime": "<id>" | null, "nodes": {...}, "ready": bool}``:
+  the id and node map of the SuperLink running now, null and empty while none is ready. Every start of
+  ``flower-superlink`` (start-up, each reset, the restart after a failed one) has a fresh random id, so a
+  caller that compares ids before and after a step knows whether the SuperLink restarted in between.
 
-It needs ``FLOWER_SUPERVISOR_KEY``, ``FLOWER_SUPEREXEC_SECRET`` and ``--isolation process`` (the ServerApp runs
-in its own container, never beside this process). Only ``FLOWER_SUPERVISOR_DISABLED=1`` runs the SuperLink
-unsupervised, and then runs are not scoped. Stdlib only: it runs in the SuperLink image's Python, beside flwr.
+It needs ``FLOWER_SUPERVISOR_KEY``, ``FLOWER_SUPEREXEC_SECRET``, ``--isolation process`` (the ServerApp runs
+in its own container, never beside this process), ``--enable-supernode-auth`` and the in-memory database (no
+``--database`` but ``:flwr-in-memory:``), without which registering keys would not limit who joins a lifetime.
+Only ``FLOWER_SUPERVISOR_DISABLED=1`` runs the SuperLink unsupervised, and then runs are not scoped. Stdlib only:
+it runs in the SuperLink image's Python, beside flwr.
 """
 
+import base64
+import binascii
 import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -51,7 +62,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from _process import signal_group
+from _process import stop_group
 from _secret import write_secret_file
 
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
@@ -63,6 +74,10 @@ KEY_FILE = re.compile(r"supernode_credentials_([0-9]+)\.pub")
 STOP_TIMEOUT_SECONDS = 10
 FLWR_TIMEOUT_SECONDS = 30
 MAX_BODY_BYTES = 64 * 1024
+# flwr's own name for the SuperLink's default state, which lives and dies with the process.
+IN_MEMORY_DATABASE = ":flwr-in-memory:"
+# The key types `flwr supernode register` loads: an OpenSSH EC public key on a NIST curve.
+KEY_TYPES = ("ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521")
 
 
 class NotReadyError(Exception):
@@ -71,6 +86,18 @@ class NotReadyError(Exception):
 
 class RefusedError(Exception):
     """The SuperLink answered but did not register a key."""
+
+
+class NoKeyError(Exception):
+    """A reset to every key found no key to register; nothing was restarted."""
+
+
+class FlwrTimeoutError(Exception):
+    """A ``flwr`` command did not finish in time."""
+
+
+class FlwrOutputError(Exception):
+    """A ``flwr`` command printed no JSON object."""
 
 
 def log(message: str) -> None:
@@ -97,7 +124,30 @@ def slot_key_file(slot: str, keys_dir: Path) -> Path:
     path = keys_dir / f"supernode_credentials_{match.group(1)}.pub"
     if not path.is_file():
         raise ValueError(f"no key file for slot {slot!r}: {path.name} is not in {keys_dir}")
+    check_key_file(path)
     return path
+
+
+def check_key_file(path: Path) -> None:
+    """Check that a file holds a key ``flwr supernode register`` loads: an OpenSSH ECDSA key on a NIST curve.
+
+    Raises:
+        ValueError: Naming the file, when it cannot be read or holds anything else.
+    """
+    try:
+        fields = path.read_text().split()
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"{path.name} cannot be read: {e}") from e
+    if len(fields) < 2 or fields[0] not in KEY_TYPES:
+        raise ValueError(f"{path.name} is not an OpenSSH ECDSA public key ({', '.join(KEY_TYPES)})")
+    try:
+        blob = base64.b64decode(fields[1], validate=True)
+    except binascii.Error as e:
+        raise ValueError(f"{path.name} does not hold a base64 key: {e}") from e
+    # The blob opens with its own key type, length-prefixed; a key labelled with another curve is refused.
+    name = fields[0].encode()
+    if blob[:4] != len(name).to_bytes(4, "big") or blob[4 : 4 + len(name)] != name:
+        raise ValueError(f"{path.name} holds a key that is not the {fields[0]} key it is labelled as")
 
 
 def every_slot(keys_dir: Path) -> list[str]:
@@ -106,18 +156,34 @@ def every_slot(keys_dir: Path) -> list[str]:
     return [f"Trust_{n}" for n in numbers]
 
 
-def isolation_is_process(args: list[str]) -> bool:
-    """Whether ``flower-superlink`` would run with ``--isolation process``.
+def _given(args: list[str], option: str) -> tuple[bool, str | None]:
+    """Whether ``flower-superlink`` would see an option, and the value it would take.
 
     argparse takes the last occurrence and any unambiguous prefix of the option name (``--isol``), so every
     such occurrence counts and the last one decides.
     """
-    value = None
+    given, value = False, None
     for i, arg in enumerate(args):
         name, eq, inline = arg.partition("=")
-        if len(name) > 2 and "--isolation".startswith(name):
-            value = inline if eq else (args[i + 1] if i + 1 < len(args) else None)
-    return value == "process"
+        if len(name) > 2 and option.startswith(name):
+            given, value = True, inline if eq else (args[i + 1] if i + 1 < len(args) else None)
+    return given, value
+
+
+def isolation_is_process(args: list[str]) -> bool:
+    """Whether ``flower-superlink`` would run with ``--isolation process``."""
+    return _given(args, "--isolation")[1] == "process"
+
+
+def supernode_auth_enabled(args: list[str]) -> bool:
+    """Whether ``flower-superlink`` would admit only registered SuperNode keys (``--enable-supernode-auth``)."""
+    return _given(args, "--enable-supernode-auth")[0]
+
+
+def database_is_in_memory(args: list[str]) -> bool:
+    """Whether ``flower-superlink`` would keep its state in memory, flwr's default, so a restart forgets it."""
+    given, value = _given(args, "--database")
+    return not given or value == IN_MEMORY_DATABASE
 
 
 class Supervisor:
@@ -140,15 +206,26 @@ class Supervisor:
         self._timeout = timeout
         self._lock = threading.Lock()
         self._child: subprocess.Popen[bytes] | None = None
+        # What /lifetime reports, read without the reset lock, which a reset holds for minutes.
+        self._state_lock = threading.Lock()
+        self._lifetime: str | None = None
+        self._nodes: dict[str, str] = {}
         self.ready = False
+
+    def lifetime(self) -> dict[str, Any]:
+        """The id and node map of the SuperLink running now; null and empty while none is ready."""
+        with self._state_lock:
+            if not self.ready:
+                return {"lifetime": None, "nodes": {}, "ready": False}
+            return {"lifetime": self._lifetime, "nodes": dict(self._nodes), "ready": True}
 
     def start_idle(self) -> None:
         """Start the SuperLink idle, with every key registered; on failure, with none, to wait for a reset."""
         try:
-            nodes = self.reset(None)
+            _, nodes = self.reset(None)
             log(f"started idle: registered {', '.join(nodes) or 'no slot'}")
         except Exception as e:  # the SuperLink is left with no key registered, as after a failed reset
-            log(f"could not start idle ({e!r}); waiting for a reset")
+            log(f"ERROR: could not start idle ({e!r}); waiting for a reset")
             with self._lock:
                 if self._child is None:  # nothing was started: the keys directory could not be read
                     try:
@@ -170,77 +247,114 @@ class Supervisor:
                 return code
             time.sleep(0.5)
 
-    def reset(self, slots: list[str] | None) -> dict[str, str]:
+    def reset(self, slots: list[str] | None) -> tuple[str, dict[str, str]]:
         """Restart the SuperLink and register exactly the given slots' keys.
+
+        Everything that can be checked is checked before the SuperLink is stopped.
 
         Args:
             slots: The slots to register, or None for every key file in the keys directory.
 
         Returns:
-            Each slot's node id.
+            The new lifetime's id, and each slot's node id.
 
         Raises:
-            ValueError: A slot is malformed or has no key file; nothing was restarted.
-            RefusedError: The SuperLink refused a key; it was restarted with no key registered.
-            NotReadyError: The SuperLink did not answer in time; it was restarted with no key registered.
+            ValueError: A slot is malformed, or its key file is missing or not a key; nothing was restarted.
+            NoKeyError: ``None`` found no key file; nothing was restarted.
+            RefusedError: The SuperLink refused a key, or ``flwr`` printed no JSON for it; it was restarted with
+                no key registered.
+            NotReadyError: The SuperLink did not answer in time or could not be started; it was restarted with no
+                key registered.
         """
         with self._lock:
-            names = every_slot(self._keys_dir) if slots is None else list(dict.fromkeys(slots))
+            names = self._every_slot() if slots is None else list(dict.fromkeys(slots))
             key_files = {slot: slot_key_file(slot, self._keys_dir) for slot in names}
             self.stop()
             try:
                 self._start()
                 nodes = {slot: self._register(slot, path) for slot, path in key_files.items()}
-            except Exception:
+            except Exception as e:
                 # Never leave the SuperLink holding part of the selection.
                 self.stop()
                 try:
                     self._start()
-                except Exception as e:
-                    log(f"the SuperLink did not restart with no key registered: {e!r}")
-                raise
-            self.ready = True
-            return nodes
+                except Exception as err:
+                    log(f"the SuperLink did not restart with no key registered: {err!r}")
+                if isinstance(e, (RefusedError, NotReadyError)):
+                    raise
+                # Anything else also happened after the stop: never reported as "nothing restarted".
+                raise NotReadyError(f"the SuperLink could not be restarted: {e!r}") from e
+            with self._state_lock:
+                self._nodes = nodes
+                self.ready = True
+                return str(self._lifetime), nodes
+
+    def _every_slot(self) -> list[str]:
+        try:
+            names = every_slot(self._keys_dir)
+        except OSError as e:
+            raise NoKeyError(f"the keys directory {self._keys_dir} cannot be read: {e}") from e
+        if not names:
+            raise NoKeyError(f"no SuperNode key file (supernode_credentials_<N>.pub) is in {self._keys_dir}")
+        return names
 
     def stop(self) -> None:
         """SIGTERM the SuperLink's process group, then SIGKILL whatever of it is left after the SuperLink exits.
 
         The SuperLink waits up to ``STOP_TIMEOUT_SECONDS``; nothing from its lifetime outlives this call.
         """
-        self.ready = False
+        with self._state_lock:
+            self.ready, self._lifetime, self._nodes = False, None, {}
         child, self._child = self._child, None
-        if child is None:
-            return
-        signal_group(child.pid, signal.SIGTERM)
-        try:
-            child.wait(STOP_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
-        signal_group(child.pid, signal.SIGKILL)
-        child.wait()
+        if child is not None:
+            stop_group(child, STOP_TIMEOUT_SECONDS, log)
 
     def _start(self) -> None:
+        with self._state_lock:
+            self._lifetime = secrets.token_hex(16)
         # Its own session, so that stop() reaches everything it started, not only itself.
         self._child = child = subprocess.Popen(self._superlink, env=self._env, start_new_session=True)
         deadline = time.monotonic() + self._timeout
-        while self._flwr(["ls", "local"], max(1.0, deadline - time.monotonic())).get("success") is not True:
+        last = ""
+        while True:
+            try:
+                reply = self._flwr(["ls", "local"], max(1.0, deadline - time.monotonic()))
+                if reply.get("success") is True:
+                    return
+                last = str(reply.get("error-message", reply))
+            except (FlwrTimeoutError, FlwrOutputError) as e:
+                last = str(e)
             if child.poll() is not None:
                 raise NotReadyError(f"flower-superlink exited with status {child.returncode}")
             if time.monotonic() >= deadline:
-                raise NotReadyError(f"the SuperLink did not answer within {self._timeout:g} s")
+                raise NotReadyError(f"the SuperLink did not answer within {self._timeout:g} s ({last})")
             time.sleep(0.5)
 
     def _register(self, slot: str, key_file: Path) -> str:
-        reply = self._flwr(["register", str(key_file), "local", "--name", slot], FLWR_TIMEOUT_SECONDS)
-        if not reply:
-            raise NotReadyError(f"the SuperLink did not answer the registration of {slot}")
+        command = ["register", str(key_file), "local", "--name", slot]
+        try:
+            reply = self._flwr(command, FLWR_TIMEOUT_SECONDS)
+        except FlwrTimeoutError as e:
+            log(f"registering {slot}: {e}")
+            raise NotReadyError(f"the SuperLink did not answer the registration of {slot} within {e}") from e
+        except FlwrOutputError as e:
+            log(f"registering {slot}: {e}")
+            raise RefusedError(f"flwr printed no JSON for the registration of {slot}: {e}") from e
         # Flower answers a refused key with exit status 0 and "success": false, so only the reply counts.
         if reply.get("success") is not True or "node-id" not in reply:
             raise RefusedError(f"the SuperLink refused the key of {slot}: {reply.get('error-message', reply)}")
         return str(reply["node-id"])
 
     def _flwr(self, args: list[str], timeout: float) -> dict[str, Any]:
-        """Run ``flwr supernode <args> --format json``; an empty dict when it gives no JSON object."""
+        """Run ``flwr supernode <args> --format json`` and return the JSON object it prints.
+
+        Its arguments and output hold no secret: the key file is a public key, and the CLI's config names only
+        the local address and the CA certificate.
+
+        Raises:
+            FlwrTimeoutError: It did not finish within ``timeout``.
+            FlwrOutputError: It printed no JSON object; the message gives its status and stderr.
+        """
         try:
             result = subprocess.run(
                 [self._flwr_bin, "supernode", *args, "--format", "json"],
@@ -249,10 +363,16 @@ class Supervisor:
                 text=True,
                 timeout=timeout,
             )
+        except subprocess.TimeoutExpired as e:
+            raise FlwrTimeoutError(f"{timeout:g} s") from e
+        try:
             reply = json.loads(result.stdout)
-        except (subprocess.TimeoutExpired, json.JSONDecodeError):
-            return {}
-        return reply if isinstance(reply, dict) else {}
+        except json.JSONDecodeError:
+            reply = None
+        if not isinstance(reply, dict):
+            stderr = result.stderr.strip()[-500:] or "nothing"
+            raise FlwrOutputError(f"no JSON object (status {result.returncode}, stderr: {stderr})")
+        return reply
 
 
 def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler]:
@@ -262,19 +382,26 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
         timeout = 10  # a client that stops sending cannot hold a server thread
 
         def do_GET(self) -> None:
-            if self.path != "/health":
+            if self.path == "/health":
+                return self._reply(200, {"superlink": "running" if supervisor.ready else "starting"})
+            if self.path != "/lifetime":
                 return self._reply(404, {"detail": "not found"})
-            self._reply(200, {"superlink": "running" if supervisor.ready else "starting"})
+            if not self._authorised():
+                return self._reply(401, {"detail": f"missing or wrong {KEY_HEADER}"})
+            self._reply(200, supervisor.lifetime())
 
         def do_POST(self) -> None:
             if self.path != "/reset":
                 return self._reply(404, {"detail": "not found"})
-            if not hmac.compare_digest(self.headers.get(KEY_HEADER, "").encode(), key.encode()):
+            if not self._authorised():
                 return self._reply(401, {"detail": f"missing or wrong {KEY_HEADER}"})
             try:
-                nodes = supervisor.reset(self._slots())
+                lifetime, nodes = supervisor.reset(self._slots())
             except ValueError as e:
                 return self._reply(400, {"detail": str(e)})
+            except NoKeyError as e:
+                log(f"ERROR: reset failed: {e}")
+                return self._reply(503, {"detail": str(e)})
             except RefusedError as e:
                 log(f"reset failed: {e}")
                 return self._reply(502, {"detail": str(e)})
@@ -285,7 +412,10 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
                 log(f"reset failed: {e!r}")
                 return self._reply(500, {"detail": "the reset failed; see the supervisor's log"})
             log(f"reset: registered {', '.join(nodes) or 'no slot'}")
-            self._reply(200, {"nodes": nodes})
+            self._reply(200, {"lifetime": lifetime, "nodes": nodes})
+
+        def _authorised(self) -> bool:
+            return hmac.compare_digest(self.headers.get(KEY_HEADER, "").encode(), key.encode())
 
         def _slots(self) -> list[str] | None:
             length = int(self.headers.get("Content-Length") or 0)
@@ -342,6 +472,16 @@ def main(argv: list[str]) -> None:
         sys.exit(
             "superlink-supervisor: the SuperLink must run with --isolation process, so that no ServerApp runs "
             "in this container"
+        )
+    if not supernode_auth_enabled(superlink_args):
+        sys.exit(
+            "superlink-supervisor: the SuperLink must run with --enable-supernode-auth, so that it admits only "
+            "the SuperNode keys a reset registers"
+        )
+    if not database_is_in_memory(superlink_args):
+        sys.exit(
+            f"superlink-supervisor: the SuperLink must keep its state in memory (no --database, or --database "
+            f"{IN_MEMORY_DATABASE}), so that a reset starts a lifetime with no run and no key"
         )
     superlink, flwr = shutil.which("flower-superlink"), shutil.which("flwr")
     if superlink is None or flwr is None:
