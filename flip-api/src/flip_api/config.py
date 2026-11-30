@@ -233,7 +233,8 @@ class Settings(BaseSettings):
     # The release trusts with automatic upgrades switched on are moved to (FLIP#1644). Unset is the
     # normal case: the target is the release this hub itself runs. Set it to hold a release back, to
     # offer one to a few trusts first, or on staging, whose hub runs `sha-` builds and so names no
-    # release by itself. Only a stable `vX.Y.Z` is accepted; empty means unset.
+    # release by itself. A stable `vX.Y.Z`, or a staging candidate `vX.Y.Z-dev.N` (FLIP#2173: Terraform
+    # allows it on staging only, and a trust takes one only on the staging channel); empty means unset.
     AUTO_UPGRADE_TARGET_RELEASE: str | None = None
 
     # Which email backend send_templated_email (utils/email_sender.py) uses.
@@ -263,7 +264,7 @@ class Settings(BaseSettings):
     @field_validator("AUTO_UPGRADE_TARGET_RELEASE", mode="before")
     @classmethod
     def parse_auto_upgrade_target(cls, v: str | None) -> str | None:
-        """Empty is unset (CI injects empty strings); anything else must be a stable ``vX.Y.Z``.
+        """Empty is unset (CI injects empty strings); otherwise ``vX.Y.Z`` or a candidate ``vX.Y.Z-dev.N``.
 
         A malformed value fails the boot rather than being ignored: falling back to the hub's own
         release would silently move every opted-in trust somewhere the operator did not choose.
@@ -271,8 +272,8 @@ class Settings(BaseSettings):
         normalised = "" if v is None else str(v).strip()
         if not normalised:
             return None
-        if not re.fullmatch(r"v\d+\.\d+\.\d+", normalised):
-            raise ValueError(f"AUTO_UPGRADE_TARGET_RELEASE={v!r} is not a stable release tag (vX.Y.Z)")
+        if not re.fullmatch(r"v\d+\.\d+\.\d+(-dev\.\d+)?", normalised):
+            raise ValueError(f"AUTO_UPGRADE_TARGET_RELEASE={v!r} is not a release (vX.Y.Z) or candidate (vX.Y.Z-dev.N)")
         return normalised
 
     @field_validator("ENFORCE_MFA", mode="before")

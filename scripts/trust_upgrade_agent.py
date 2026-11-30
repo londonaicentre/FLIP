@@ -128,17 +128,28 @@ def _terminated(signum: int, _frame: object) -> None:
 LEASE_RENEW_EVERY_S = 20 * 60
 # Same shape the hub and flip-ui accept as a comparable release identity.
 RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$")
-# What an unattended upgrade may move TO: a stable release only, whatever the hub offers.
+# What an unattended upgrade may move TO: a stable release, whatever the hub offers, and on the staging
+# channel also a staging candidate cut from develop by staging_candidate.yml (FLIP#2173).
 STABLE_RELEASE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+STAGING_CANDIDATE = re.compile(r"^v\d+\.\d+\.\d+-dev\.\d+$")
+CHANNELS = ("stable", "staging")
 _VERSION = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(.*)$")
 
 
-def release_key(tag: str | None) -> tuple[int, int, int, int] | None:
-    """Sortable key for a ``vX.Y.Z[suffix]`` tag; a pre-release sorts below its release. None if unparseable."""
+def release_key(tag: str | None) -> tuple[int, int, int, int, int] | None:
+    """Sortable key for a ``vX.Y.Z[suffix]`` tag, or None if unparseable.
+
+    A pre-release sorts below its release, and pre-releases of one version by their trailing number
+    (``-dev.195`` < ``-dev.200``).
+    """
     m = _VERSION.match(tag or "")
     if not m:
         return None
-    return int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if m.group(4) else 1
+    major, minor, patch, suffix = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+    if not suffix:
+        return major, minor, patch, 1, 0
+    number = re.search(r"(\d+)$", suffix)
+    return major, minor, patch, 0, int(number.group(1)) if number else 0
 
 
 # The one blocker only the agent can see, reported to the hub with what failed.
@@ -192,6 +203,7 @@ class Cluster:
     kit_name: str
     hub: str
     kit_dir: Path = CLUSTER_KIT_DIR
+    channel: str = "stable"  # autoUpgrade.channel: "staging" also takes staging candidates
 
 
 @dataclass(frozen=True)
@@ -217,7 +229,7 @@ def in_window(now_utc: datetime, window: dict | None, tz_name: str | None) -> bo
     return start <= here < end if start < end else here >= start or here < end
 
 
-def decide(policy: dict, local: Local, now_utc: datetime) -> Decision:
+def decide(policy: dict, local: Local, now_utc: datetime, channel: str = "stable") -> Decision:
     """Every rule for one tick, in the order an operator would check them."""
     if not policy.get("enabled"):
         return Decision("SKIP", "automatic upgrades are off")
@@ -226,7 +238,9 @@ def decide(policy: dict, local: Local, now_utc: datetime) -> Decision:
     target = policy.get("target_release")
     if not target or not RELEASE_TAG.match(target):
         return Decision("SKIP", "the hub runs no release tag to move to")
-    if not STABLE_RELEASE.match(target):
+    if STAGING_CANDIDATE.match(target) and channel != "staging":
+        return Decision("SKIP", f"{target} is a staging candidate and this trust is on the {channel} channel")
+    if not STABLE_RELEASE.match(target) and not STAGING_CANDIDATE.match(target):
         return Decision("SKIP", f"{target} is not a stable release; only vX.Y.Z is applied unattended")
     # Helm's record says what was applied, not what came up: after a failed attempt the release is
     # recorded on the target while trust-api still serves the old build. A trust-api that answers
@@ -238,7 +252,11 @@ def decide(policy: dict, local: Local, now_utc: datetime) -> Decision:
     # Never follow the hub down: a hub rollback must not walk every opted-in site back across
     # migrations it has already run. Moving down is an operator's decision.
     here, there = release_key(local.current_release), release_key(target)
-    if here is not None and there is not None and there < here:
+    # A build that is not a release (a `sha-` build deployed by hand) cannot be ordered, so moving it
+    # could be a move down; an operator puts it on a release or candidate once, by hand.
+    if here is None:
+        return Decision("SKIP", f"the running build {local.current_release or 'unknown'} is not a release to move from")
+    if there is not None and there < here:
         return Decision("SKIP", f"{target} is older than {local.current_release}; not moving a site down")
     if policy.get("failed_release") == target:
         return Decision("SKIP", f"{target} failed earlier; an operator must clear it in the portal")
@@ -343,7 +361,8 @@ def cluster_state(cluster: Cluster) -> Local:
     ``app_version`` is the release tag (the chart's ``version`` is SemVer and cannot carry the ``v``,
     so the release tag rides on ``appVersion``). Two sources can disagree for a moment after an
     upgrade: Helm's record is the fact the next upgrade acts on, so it wins, and ``/health`` is only
-    the fallback when the record cannot be read.
+    the fallback when the record cannot be read or names no release (a chart deployed from a checkout
+    records ``0.0.0-dev``; its images still name the build they are).
     """
     health = read_health(cluster_kit(cluster))
     out = run(
@@ -357,8 +376,8 @@ def cluster_state(cluster: Cluster) -> Local:
             releases = json.loads(out.stdout or "[]")
         except json.JSONDecodeError:
             releases = []
-        if releases:
-            current = releases[0].get("app_version") or None
+        if releases and release_key(releases[0].get("app_version")) is not None:
+            current = releases[0]["app_version"]
     return Local(current or health.version, health)
 
 
@@ -711,7 +730,7 @@ def tick(cluster: Cluster, dry_run: bool) -> int:
         return 2
     assert policy is not None
     state = cluster_state(cluster)
-    decision = decide(policy, state, datetime.now(timezone.utc).replace(tzinfo=None))
+    decision = decide(policy, state, datetime.now(timezone.utc).replace(tzinfo=None), cluster.channel)
     print(f"{decision.action}: {decision.reason}")
     if decision.action == "SKIP" or dry_run:
         return 0
@@ -786,6 +805,9 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--kit-name", required=True, help="TRUST_CODE, for the hub's log line")
     t.add_argument("--hub", required=True, help="prod | stag (the kit token, not the URL)")
     t.add_argument(
+        "--channel", choices=CHANNELS, default="stable", help="staging also moves to staging candidates (vX.Y.Z-dev.N)"
+    )
+    t.add_argument(
         "--budget-seconds",
         type=int,
         help="finish (and report) within this many seconds; the chart passes the Job deadline minus a margin",
@@ -796,7 +818,9 @@ def main(argv: list[str] | None = None) -> int:
             t.error(f"--budget-seconds must be more than the {REPORT_RESERVE_S}s kept for the report")
         set_budget(args.budget_seconds)
         signal.signal(signal.SIGTERM, _terminated)
-    cluster = Cluster(args.namespace, args.release, args.chart_repository, args.kit_name, args.hub)
+    cluster = Cluster(
+        args.namespace, args.release, args.chart_repository, args.kit_name, args.hub, channel=args.channel
+    )
     return tick(cluster, args.dry_run)
 
 

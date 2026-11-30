@@ -71,10 +71,11 @@ def _iso(value: datetime | None) -> str | None:
 def target_release() -> str | None:
     """The release a trust upgrades to, or ``None`` for "none".
 
-    ``AUTO_UPGRADE_TARGET_RELEASE`` wins when the hub operator sets it (validated as a stable
-    ``vX.Y.Z`` at boot): that is how staging, whose hub runs ``sha-`` builds, exercises the feature
-    before production, and how a release is held back. Otherwise it is the release this hub runs, and
-    only if that is a stable release tag: a ``sha-`` build or a local build names no release a site can
+    ``AUTO_UPGRADE_TARGET_RELEASE`` wins when the hub operator sets it (validated at boot as a stable
+    ``vX.Y.Z``, or on staging a candidate ``vX.Y.Z-dev.N``): that is how staging, whose hub runs ``sha-``
+    builds, exercises the feature before production, and how a release is held back. Otherwise it is
+    the release this hub runs, and only if that is a stable release tag: a ``sha-`` build or a local
+    build names no release a site can
     check out, and a release candidate (``vX.Y.Z-rc.N``) is not something to move a site to unattended.
     """
     override = get_settings().AUTO_UPGRADE_TARGET_RELEASE

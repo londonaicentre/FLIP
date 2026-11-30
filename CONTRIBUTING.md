@@ -826,6 +826,9 @@ make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>
 # NVFLARE job pods: not needed since v0.16, the launcher builds each project's study entry at launch
 # (FLIP#1678); this writes only the operator's study file
 make -C trust/deploy/helm sync-project-studies KUBE_CONTEXT=<ctx>
+
+# Auto-upgrade trusts: run one agent tick now instead of waiting for the hourly one (DRY_RUN=1: decision only)
+make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1
 ```
 
 `make -C trust/deploy/helm deploy` (and `deploy-trust-k8s`) take `HELM_TIMEOUT` (default

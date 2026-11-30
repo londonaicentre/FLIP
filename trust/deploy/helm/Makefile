@@ -242,7 +242,7 @@ ifneq ($(strip $(TAG)),)
 	VALUES_OPTS := $(VALUES_OPTS) --set global.image.tag=$(TAG)
 endif
 
-.PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
+.PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 help: ## Display this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
@@ -296,6 +296,9 @@ apply-trust-secret: ## (AUTO_UPGRADE) Apply the trust Secret from values-secrets
 migrate-release-driver: ## (AUTO_UPGRADE) Move an existing trust's Helm release record from Secrets to ConfigMaps; CONFIRM=1 applies
 	python3 $(CHART_DIR)/scripts/migrate_release_driver.py --release $(RELEASE_NAME) --namespace $(NAMESPACE) \
 		--kubectl "$(KUBECTL)" --helm "$(HELM)" $(if $(filter 1,$(CONFIRM)),--apply)
+
+upgrade-agent-tick: ## (AUTO_UPGRADE) Run one auto-upgrade tick now from the trust's own CronJob; DRY_RUN=1 prints the decision only
+	KUBECTL="$(KUBECTL)" $(CHART_DIR)/scripts/upgrade-agent-tick.sh --namespace $(NAMESPACE) $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
 kit-secret: ## Put this trust's FL kit in a Secret for flClient.kit.source=secret (managed node pools, e.g. AKS)
 	@[ -n "$(KIT_SRC)" ] || { echo "❌ KIT_SRC=<the slot's kit directory: local/ startup/ … or certificates/ keys/> is required"; exit 1; }

@@ -65,7 +65,8 @@ Three rules hold in both states:
   running. If the Trust is busy it waits and tries again on the next hourly check.
 - **Only forward, only to a stable release.** The target is a stable ``vX.Y.Z``, never a release candidate, and
   the agent refuses a target older than what the Trust already runs, so rolling the hub back does not walk the
-  Trusts back with it.
+  Trusts back with it. A Trust running a build that is not a release (a ``sha-`` build deployed by hand) is
+  never moved: its age cannot be compared, so an operator puts it on a release once, by hand.
 
 Choosing the target
 ===================
@@ -81,6 +82,25 @@ environment variable of the same name, which Terraform passes to flip-api. Use i
   then clear it.
 
 A value that is not a stable release tag stops flip-api from starting, rather than being ignored.
+
+Staging candidates
+==================
+
+Staging can also follow develop between releases. The ``Staging candidate`` workflow (``staging_candidate.yml``,
+run on demand from develop) tags develop's head as a *staging candidate*, ``vX.Y.Z-dev.N``: the last release with its
+patch bumped, and develop's commit count. It sorts above the last release and below the next, and each new
+candidate above the one before. The workflow builds every image the Trust chart deploys at that tag and, once all
+of them are green, publishes the chart as ``X.Y.Z-dev.N``.
+
+Two settings, one on each side, have to agree before a Trust moves to one:
+
+- **The hub offers it.** Staging sets ``AUTO_UPGRADE_TARGET_RELEASE=latest-candidate``, which each Terraform apply
+  resolves to the newest published candidate. Terraform refuses a candidate, or that value, on production.
+- **The Trust takes it.** The chart value ``autoUpgrade.channel: staging`` (default ``stable``). A Trust on the
+  stable channel ignores a candidate whatever the hub offers.
+
+A staging Trust on the staging channel still takes stable releases, and moves from the last candidate to the next
+release like any other.
 
 ***********************
 How the three parts fit
@@ -269,6 +289,21 @@ What the move does and does not do:
 
 Add ``K8S_AUTO_UPGRADE=true`` to the Trust's kit file so every later deploy keeps the new setting; a deploy
 without it is refused rather than installing a second copy.
+
+Running a check now
+-------------------
+
+The operator does not have to wait for the hourly check. This runs one now, as a Job made from the Trust's own
+agent CronJob, so it uses the same image, identity and rules, and prints its log:
+
+.. code-block:: bash
+
+   make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1   # what it would do, changes nothing
+   make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx>             # the check, upgrading if due
+
+The dry run prints the decision, for example ``SKIP: a job holds this Trust`` or
+``UPGRADE: v1.2.0 -> v1.3.0``. Without it the check claims the upgrade and applies it exactly as the hourly one
+would, so a running training job or a closed maintenance window still holds it back.
 
 Off
 ===
