@@ -168,7 +168,8 @@ only read. Editing, staging or deleting the project itself stays with the owner 
 Disabling or deleting users
 ***************************
 
-Both are in the user's **Danger Zone** in the Admin Area and need the *Manage users* permission.
+Both are in the user's **Danger Zone** in the Admin Area and need the *Manage users* permission. The hub refuses to
+disable, enable or delete your own account. Ask another admin to do it.
 
 .. list-table::
    :header-rows: 1
@@ -182,7 +183,8 @@ Both are in the user's **Danger Zone** in the Admin Area and need the *Manage us
      - Once the account is disabled (the button is greyed out until then). Use it when someone leaves or asks to be
        erased.
    * - Sign-in
-     - Refused until the account is re-enabled.
+     - Refused until the account is re-enabled. A user who is already signed in loses access within a minute, and
+       signs in again after a re-enable.
      - The account is removed from the identity provider.
    * - Roles and project memberships
      - Kept.

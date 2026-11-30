@@ -25,6 +25,7 @@ with ``ADMIN_USER_PASSWORD``).
 import socket
 import time
 from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -61,9 +62,8 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-@pytest.fixture(scope="module")
-def keycloak_url() -> Generator[str, None, None]:
-    """Boot the dev realm once for the module and return its public URL.
+def _boot_keycloak() -> tuple[DockerContainer, str]:
+    """Boot the dev realm and return the running container and its public URL.
 
     The host port is chosen up front because ``KC_HOSTNAME`` (which pins the
     ``iss`` claim) has to be known before the container starts; the same URL
@@ -85,18 +85,38 @@ def keycloak_url() -> Generator[str, None, None]:
         .with_volume_mapping(str(REALM_FILE), "/opt/keycloak/data/import/flip-realm.json", "ro")
         .with_bind_ports(8080, port)
     )
-    with container:
-        deadline = time.monotonic() + 180
-        while True:
-            try:
-                if httpx.get(f"{url}/realms/flip/.well-known/openid-configuration", timeout=5).status_code == 200:
-                    break
-            except httpx.HTTPError:
-                pass
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"Keycloak did not serve the flip realm within 180 s:\n{container.get_logs()}")
-            time.sleep(2)
-        yield url
+    container.start()
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            if httpx.get(f"{url}/realms/flip/.well-known/openid-configuration", timeout=5).status_code == 200:
+                return container, url
+        except httpx.HTTPError:
+            pass
+        if time.monotonic() > deadline:
+            logs = container.get_logs()
+            container.stop()
+            raise RuntimeError(f"Keycloak did not serve the flip realm within 180 s:\n{logs}")
+        time.sleep(2)
+
+
+_boot: Future[tuple[DockerContainer, str]] | None = None
+
+
+def start_early() -> Future[tuple[DockerContainer, str]]:
+    """Start the boot in the background; the integration conftest calls this before the first test (#2133)."""
+    global _boot
+    if _boot is None:
+        _boot = ThreadPoolExecutor(max_workers=1).submit(_boot_keycloak)
+    return _boot
+
+
+@pytest.fixture(scope="module")
+def keycloak_url() -> Generator[str, None, None]:
+    """The URL of the Keycloak that ``start_early`` began booting."""
+    container, url = start_early().result()
+    yield url
+    container.stop()
 
 
 @pytest.fixture
@@ -296,6 +316,54 @@ def test_update_user_toggles_the_enabled_flag(client: TestClient, session, keycl
     response = client.put(f"/api/users/{sub}", json={"disabled": True})
     assert response.status_code == 200, response.text
     assert provider.get_user(user_id=sub).is_disabled is True
+
+
+def test_a_disabled_admin_s_token_stops_working_and_cannot_re_enable_the_account(
+    client: TestClient, session, keycloak_backend
+):
+    """Real tokens, no dependency override: the old token's signature still verifies after the disable, so only
+    the enabled check refuses it."""
+    provider = build_identity_provider()
+    email = f"disabled-{uuid4().hex[:8]}@example.com"
+    sub = provider.create_user(email, suppress_invite=True)
+    provider.set_password(email, CHOSEN_PASSWORD)
+    session.add(UserRole(user_id=sub, role_id=RoleRef.ADMIN.value))
+    session.add(UserRole(user_id=SEEDED_ADMIN_SUB, role_id=RoleRef.ADMIN.value))
+    session.add(Trust(name="XNAT Sync Trust"))  # update_user enqueues a task per registered trust
+    session.commit()
+    tokens = _sign_in(keycloak_backend, email, CHOSEN_PASSWORD)
+    bearer = {"Authorization": f"Bearer {tokens['access_token']}"}
+    other_admin = {
+        "Authorization": f"Bearer {_sign_in(keycloak_backend, ADMIN_EMAIL_1, SEEDED_PASSWORD)['access_token']}"
+    }
+
+    settings = get_settings()
+    original = settings.ENFORCE_MFA
+    settings.ENFORCE_MFA = False
+    try:
+        assert client.get("/api/users/me", headers=bearer).status_code == 200
+        disable = client.put(f"/api/users/{sub}", json={"disabled": True}, headers=other_admin)
+
+        refused = client.get("/api/users/me", headers=bearer)
+        self_enable = client.put(f"/api/users/{sub}", json={"disabled": False}, headers=bearer)
+        still_disabled = provider.get_user(user_id=sub).is_disabled
+
+        enable = client.put(f"/api/users/{sub}", json={"disabled": False}, headers=other_admin)
+    finally:
+        settings.ENFORCE_MFA = original
+
+    assert disable.status_code == 200, disable.text
+    assert refused.status_code == 401, refused.text
+    assert refused.json() == {"detail": "Account is disabled"}
+    assert self_enable.status_code == 401, self_enable.text
+    assert still_disabled is True
+    assert enable.status_code == 200, enable.text
+    # The session from before the disable does not come back with the account.
+    refresh = httpx.post(
+        f"{keycloak_backend}/realms/flip/protocol/openid-connect/token",
+        data={"grant_type": "refresh_token", "client_id": "flip-ui", "refresh_token": tokens["refresh_token"]},
+    )
+    assert refresh.status_code == 400  # no message: a 200 body holds tokens
 
 
 def test_set_roles_for_an_unknown_user_returns_404(client: TestClient, session, keycloak_backend):

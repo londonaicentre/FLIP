@@ -118,10 +118,11 @@ XNAT_NETWORK := $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)
 # plain `trust<N>` and reports on a trust that is not ours.
 TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
 # XNAT_PORT is the DICOM SCP receiver port: the port XNAT binds, registers on its dicomscp
-# receiver, advertises as the C-MOVE destination, and publishes on the host so a PACS outside the
-# host can complete the C-STORE return leg of a DQR retrieval (FLIP#993). XNAT_WEB_PORT is the
-# host-published web UI port. Both are host-published, so every kit must give them distinct values
-# (the guard in xnat-reset refuses a collision); the shipped dev allocation is 8104/8105 (GSTT) and
+# receiver, advertises as the C-MOVE destination, and, for a real PACS only, publishes on the host
+# so the PACS can complete the C-STORE return leg of a DQR retrieval (FLIP#993, FLIP#1142; see
+# STACK_FILES below). XNAT_WEB_PORT is the host-published web UI port. Every kit must give them
+# distinct values, so a kit can move to a real PACS without reallocating ports (the guard in
+# xnat-check-ports refuses a collision); the shipped dev allocation is 8104/8105 (GSTT) and
 # 8106/8107 (KCH). The web port deliberately defaults to XNAT_PORT rather than to its own literal:
 # the two were one variable until the FLIP#993 split, so a kit that predates it sets only XNAT_PORT
 # — deriving the web port from it routes that kit into the collision guard, a loud instruction to
@@ -280,6 +281,16 @@ XNAT_PLUGINS_FROM_HOST = 1
 # The development overlay caps xnat-web at 8G, which .env's 8192m heap would fill: keep the heap to
 # three quarters of it, leaving the rest for the JVM's own memory (FLIP#1880).
 XNAT_MAX_HEAP = 6144m
+endif
+
+# Publish the DICOM receiver on the host only when the kit names a real PACS (FLIP#1142): a PACS
+# outside the host needs it for the C-STORE return leg of a retrieval, while the mocked Orthanc
+# reaches XNAT over the container network, so publishing it there only opens an unauthenticated
+# receiver to the trust's network. The Helm chart exposes its DICOM Service on the same test. An
+# unset PACS_HOST is the mock, as in configure-xnat.sh; an empty one publishes nothing either, and
+# configure-xnat.sh refuses it.
+ifneq ($(filter-out orthanc,$(PACS_HOST)),)
+STACK_FILES += -c docker-compose-stack.real-pacs.yml
 endif
 
 # Guard: a KIT-selected target needs KIT set.
@@ -483,9 +494,11 @@ define require_one_xnat_web_container
 	esac
 endef
 
-# The web UI and the DICOM receiver are both host-published, so their ports must differ. A kit
-# written before the FLIP#993 split sets only XNAT_PORT (then the web UI's port), so the web port
-# derives from it and the stack would publish one port twice: xnat-web never starts. Checked before
+# The web UI is host-published, and so is the DICOM receiver whenever the kit names a real PACS, so
+# their ports must differ. Refused for a mocked-PACS kit too, so it can move to a real PACS without
+# reallocating ports. A kit written before the FLIP#993 split sets only XNAT_PORT (then the web UI's
+# port), so the web port derives from it and the stack would publish one port twice: xnat-web never
+# starts. Checked before
 # the first install wipes anything and before an upgrade changes anything (trust/Makefile upgrade-trust).
 # The ports come from the kit, and `-include` skips one it cannot find: without this refusal both
 # fall back to 8104 and the message below would blame ports that are fine.
@@ -500,7 +513,7 @@ xnat-check-ports:
 		echo "ERROR: XNAT_WEB_PORT must be numeric for KIT=$(KIT), got '$(XNAT_WEB_PORT_EFFECTIVE)'"; exit 1; \
 	fi
 	@if [ "$(XNAT_PORT_EFFECTIVE)" = "$(XNAT_WEB_PORT_EFFECTIVE)" ]; then \
-		echo "ERROR: the web UI and the DICOM receiver are both published on the host, so"; \
+		echo "ERROR: the web UI and, for a real PACS, the DICOM receiver are published on the host, so"; \
 		echo "       XNAT_WEB_PORT ($(XNAT_WEB_PORT_EFFECTIVE)) and XNAT_PORT ($(XNAT_PORT_EFFECTIVE)) must differ."; \
 		echo "       They were one variable until FLIP#993, when XNAT_PORT was the web UI's port: set both in"; \
 		echo "       the kit file ($(KIT_FILE)), e.g. XNAT_PORT=8104 (DICOM) and XNAT_WEB_PORT=8105 (web UI)."; \

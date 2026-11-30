@@ -38,6 +38,7 @@ XNAT_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = XNAT_DIR.parents[1]
 SCRIPT = XNAT_DIR / "xnat" / "config" / "configure-xnat.sh"
 COMPOSE = XNAT_DIR / "docker-compose-stack.yml"
+REAL_PACS_OVERLAY = XNAT_DIR / "docker-compose-stack.real-pacs.yml"
 TRUST_DIR = XNAT_DIR.parent
 INIT_JOB = TRUST_DIR / "deploy" / "helm" / "templates" / "xnat-init-job.yaml"
 # The trust-core compose files: the AE title's consumers outside the XNAT stack.
@@ -131,11 +132,11 @@ def test_compose_defaults_do_not_cancel_the_scripts_empty_check():
     assert not offenders, f"these cancel the script's guard by defaulting an empty value: {sorted(offenders)}"
 
 
-def published_ports() -> list[str]:
-    """The compose file's ``ports:`` entries, comments and blanks skipped."""
+def published_ports(compose: Path = COMPOSE) -> list[str]:
+    """A compose file's ``ports:`` entries, comments and blanks skipped."""
     entries = []
     in_ports = False
-    for line in COMPOSE.read_text().splitlines():
+    for line in compose.read_text().splitlines():
         if re.match(r"\s*ports:\s*$", line):
             in_ports = True
             continue
@@ -158,22 +159,57 @@ def test_published_ports_are_flat_references():
     ``${XNAT_WEB_PORT:-${XNAT_PORT}}:8080`` fails the whole deploy with "Does not match format
     'ports'" — the fallback has to be resolved by the Makefile, not by compose.
     """
-    for entry in published_ports():
-        assert not re.search(r"\$\{[^}]*\$\{", entry), f"nested substitution in a ports entry: {entry}"
+    for compose in (COMPOSE, REAL_PACS_OVERLAY):
+        for entry in published_ports(compose):
+            assert not re.search(r"\$\{[^}]*\$\{", entry), f"nested substitution in {compose.name}: {entry}"
 
 
-def test_dicom_receiver_is_published_on_the_port_xnat_binds():
-    """The receiver is published unconditionally, and on the same number both sides of the mapping.
+def test_base_stack_publishes_only_the_web_ui():
+    """The DICOM receiver accepts C-STORE from anyone who reaches it, so the base stack keeps it unpublished.
+
+    The mocked Orthanc reaches xnat-web over the container network; only a real PACS needs the host
+    port (FLIP#1142).
+    """
+    assert published_ports() == ["${XNAT_WEB_PORT}:8080"]
+
+
+def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():
+    """Same number both sides of the mapping.
 
     FLIP retrieves by DQR: after the C-MOVE the PACS opens a new association back to XNAT to
     C-STORE the studies, and DQR matches that destination against a registered receiver by exact
-    AE title and port — so no host:container translation is possible on this leg. It used to be an
-    opt-in overlay; now every deployment publishes it so development runs the same wiring a
-    real-PACS trust relies on.
+    AE title and port, so no host:container translation is possible on this leg.
     """
-    entries = published_ports()
-    assert "${XNAT_PORT}:${XNAT_PORT}" in entries, f"DICOM receiver not published: {entries}"
-    assert "${XNAT_WEB_PORT}:8080" in entries, f"web UI not published: {entries}"
+    assert published_ports(REAL_PACS_OVERLAY) == ["${XNAT_PORT}:${XNAT_PORT}"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "published"),
+    [
+        ({}, False),
+        ({"PACS_HOST": "orthanc"}, False),
+        ({"PACS_HOST": ""}, False),
+        ({"PACS_HOST": "pacs.trust.nhs.uk"}, True),
+        ({"PACS_HOST": "10.20.30.40"}, True),
+        ({"PACS_HOST": "pacs.trust.nhs.uk", "HUB": "prod"}, True),
+        ({"HUB": "prod"}, False),
+    ],
+)
+def test_receiver_is_published_only_for_a_real_pacs(overrides, published):
+    """PACS_HOST other than the mocked ``orthanc`` is a real PACS, the Helm chart's test too.
+
+    An empty value publishes nothing: configure-xnat.sh refuses it, and the safe failure is closed.
+    """
+    stack_files = make_vars("STACK_FILES", **overrides)["STACK_FILES"]
+    assert ("docker-compose-stack.real-pacs.yml" in stack_files) is published, stack_files
+
+
+def test_receiver_publication_reads_the_kit_file(tmp_path):
+    """PACS_HOST comes from the kit on a site, not the command line."""
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text("PACS_HOST=pacs.trust.nhs.uk\n")
+    stack_files = make_vars("STACK_FILES", KIT_FILE=str(kit_file))["STACK_FILES"]
+    assert "docker-compose-stack.real-pacs.yml" in stack_files
 
 
 def test_web_port_defaults_to_the_dicom_port():
@@ -367,7 +403,9 @@ def test_valid_ports_are_accepted(tmp_path):
 
 
 def test_refuses_to_publish_both_services_on_one_port(tmp_path):
-    """The DICOM receiver is published alongside the web UI; one host port cannot serve both.
+    """For a real PACS the DICOM receiver is published alongside the web UI; one host port cannot serve both.
+
+    Refused for a mocked-PACS kit too, so the kit can later name a real PACS without reallocating.
 
     This is also the fate of a kit that predates the FLIP#993 split and sets only XNAT_PORT: the
     web port derives from it (see test_web_port_defaults_to_the_dicom_port), so the deploy stops

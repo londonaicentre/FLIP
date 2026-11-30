@@ -11,7 +11,7 @@
 #
 
 """
-FLIP - Federated Learning and Interoperability Platform
+FLIP - Federated Learning Interoperability Platform
 
 This package provides the core functionality for federated learning in the FLIP platform.
 
