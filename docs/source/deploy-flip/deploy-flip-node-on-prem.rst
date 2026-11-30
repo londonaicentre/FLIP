@@ -271,8 +271,8 @@ the admin manages them.
      - Path to the extracted ``fl-kit/`` folder (the one that contains ``net-1/``). Already set by ``install-kit``.
      - Yes
    * - ``XNAT_PORT`` and ``XNAT_WEB_PORT``
-     - XNAT's DICOM receiver port and its web UI port. Both are published on the host, so they **must differ**
-       (shipped defaults: 8104 and 8105).
+     - XNAT's DICOM receiver port and its web UI port. The web UI is published on the host, and so is the
+       receiver when ``PACS_HOST`` names a real PACS, so they **must differ** (shipped defaults: 8104 and 8105).
      - Yes
    * - Other host ports, e.g. ``OMOP_DB_PORT``, ``TRUST_API_PORT``, ``GRAFANA_PORT``
      - The stack publishes these on the host's loopback interface only (``TRUST_BIND_ADDRESS``, default

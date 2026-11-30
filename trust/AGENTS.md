@@ -12,7 +12,7 @@ Trust services run at each healthcare institution (cloud EC2 or on-prem). All tr
 | fl-client | — | FL participant (connects outbound to FL server via NLB) |
 | omop-db | 5432 | Mocked OMOP patient database (PostgreSQL); dir also holds the image build source + populate tooling (#834, see `omop-db/AGENTS.md`) and the `seed-omop` loader (#1100) |
 | orthanc | 8042 | Mocked DICOM PACS server (UI/REST behind HTTP basic auth — kit file's `ORTHANC_USERNAME`/`ORTHANC_PASSWORD`; DICOM port 4242 is internal to the trust network and not bound to the host) |
-| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI. Both are host-published — the receiver so a real PACS can C-STORE back in, dev included so it runs the same wiring — so the two must differ; the deploy refuses a collision (FLIP#993) |
+| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI. The web UI is host-published; the receiver only when `PACS_HOST` names a real PACS, so it can C-STORE back in (`docker-compose-stack.real-pacs.yml`, FLIP#1142). The two must differ on every kit; the deploy refuses a collision (FLIP#993) |
 | observability | 3000/3100 | Grafana + Loki monitoring stack |
 
 ## Kit file structure
@@ -198,9 +198,11 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
   why host 8104 served Tomcat while the DICOM receiver's 8104 was an unpublished container port
   (FLIP#993). `XNAT_AETITLE` is applied to the SCP receiver, `dqrCallingAe`, and the C-MOVE
   destination in `ImportStudyRequest` — DQR matches that destination against a registered receiver by
-  exact `AE:port`, so all three must agree and no translation is possible on that leg. Both ports are
-  host-published — the receiver so a real PACS can complete the C-STORE return leg of a retrieval,
-  and dev keeps the same wiring — so they must differ; `xnat-check-ports` refuses a collision before
+  exact `AE:port`, so all three must agree and no translation is possible on that leg. The web UI is
+  host-published, and the receiver too when `PACS_HOST` is anything but `orthanc`, so a real PACS can
+  complete the C-STORE return leg of a retrieval (the `docker-compose-stack.real-pacs.yml` overlay,
+  FLIP#1142; the mocked Orthanc reaches it over the container network). They must differ on every kit,
+  so a trust can move to a real PACS without reallocating; `xnat-check-ports` refuses a collision before
   a first install (`xnat-reset`) or an upgrade (`upgrade-trust`, `upgrade-xnat`) changes anything. Dev allocation: 8104/8105 (GSTT), 8106/8107 (KCH).
 - `PACS_HOST` / `PACS_AETITLE` / `PACS_QR_PORT` / `PACS_LABEL` — the upstream PACS, defaulting to the
   mocked Orthanc (`orthanc` / `ORTHANC` / `4242`). `PACS_QR_PORT` must be reachable *from the XNAT
