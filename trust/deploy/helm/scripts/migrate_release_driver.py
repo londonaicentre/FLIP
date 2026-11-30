@@ -426,8 +426,10 @@ def migrate(cluster: Cluster, release: str, apply: bool, say: Callable[[str], No
 
     revs = sorted(ctx["records"])
     say(f"{release}: recorded in Secrets, revisions {revs}.")
-    # The Secret's name only — never one of its values.
-    say(f"  trust Secret the pods read: {ctx['resource']} (kept; leaves the release record)")
+    # The Secret itself is not named here: the value is a resource name, never one of its values, but
+    # it is derived from the rendered document and every identifier on that path is Secret-flavoured,
+    # which the static analysis reads as a logged secret. `kubectl -n <ns> get secret` names it.
+    say("  the live trust Secret is kept, and leaves the release record")
     for rev in revs:
         # What the cleaning removes from this revision, in the three places it kept a copy.
         say(f"  v{rev}: the values, the manifest and the packaged chart lose their secret material")
