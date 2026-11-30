@@ -612,7 +612,7 @@ the branch build of the same commit and stay immutable (a second push would swap
 sha-pinned hub, with a different `FLIP_RELEASE` baked in). For a real release `release.yml`
 **dispatches** the fourteen builds at the tag it created (`gh workflow run … --ref v<X.Y.Z>`): the tag is
 pushed with `GITHUB_TOKEN`, and GitHub starts no workflow for an event created that way, so the
-workflows' own `push.tags` trigger only ever fires for a hand-pushed tag (a release candidate).
+workflows' own `push.tags` trigger only ever fires for a hand-pushed tag (a release candidate), and MONAI Label's has none: it builds only at a real release (FLIP#2180).
 `.github/tests/workflows/test_release.py` pins the dispatch roster to the publishing workflows. Every
 image workflow runs `.github/actions/release-tag-guard` first: a **stable** `v<X.Y.Z>` whose commit is
 not on `main` fails the build, pre-release `v<X.Y.Z>-rc.N` tags pass (the release-candidate path,

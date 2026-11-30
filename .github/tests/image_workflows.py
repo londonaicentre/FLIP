@@ -72,6 +72,11 @@ TAG_TRIGGER = re.compile(
 )
 
 
+# Built at a release only by release.yml's dispatch: a hand-pushed tag (a release or staging candidate)
+# skips them. MONAI Label is ~10 GB and no staging trust runs it (FLIP#2180).
+RELEASE_DISPATCH_ONLY = {"docker_build_monailabel.yml"}
+
+
 class ReleaseTagContract:
     """The release-tag contract every image workflow in ``workflows`` must meet; mixed into a TestCase.
 
@@ -87,7 +92,10 @@ class ReleaseTagContract:
             with self.subTest(workflow=wf.name):
                 # Plain asserts with a short message: an assertRegex/assertIn failure would dump
                 # the whole workflow file, burying the one line that matters.
-                assert TAG_TRIGGER.search(text), f"{wf.name}: no `push.tags: ['v*.*.*']` trigger"
+                if wf.name in RELEASE_DISPATCH_ONLY:
+                    assert not TAG_TRIGGER.search(text), f"{wf.name}: builds on a hand-pushed tag"
+                else:
+                    assert TAG_TRIGGER.search(text), f"{wf.name}: no `push.tags: ['v*.*.*']` trigger"
                 assert "refs/tags/v" in text, f"{wf.name}: the tag step never branches on refs/tags/v*"
 
     def test_release_tag_never_moves_prod_or_stag(self) -> None:
