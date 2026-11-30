@@ -216,10 +216,13 @@ jobs:
 
       - name: Terraform init
         working-directory: deploy/aws
+        env:
+          FLIP_TFSTATE_BUCKET_NAME: ${{ vars.FLIP_TFSTATE_BUCKET_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
           terraform init \
-            -backend-config="bucket=${{ vars.FLIP_TFSTATE_BUCKET_NAME }}" \
-            -backend-config="region=${{ vars.AWS_REGION }}" \
+            -backend-config="bucket=${FLIP_TFSTATE_BUCKET_NAME}" \
+            -backend-config="region=${AWS_REGION}" \
             -reconfigure
 
       - name: Terraform plan
