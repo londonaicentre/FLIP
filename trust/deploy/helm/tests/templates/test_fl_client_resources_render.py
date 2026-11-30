@@ -14,9 +14,10 @@
 Provisioning ships each client kit a ``local/resources.template.json`` with the GPU count left as
 ``${NUM_AVAILABLE_GPUS}``. The chart used to copy ``resources.json.default`` instead, which holds whatever provisioning
 wrote, so a job that declares a GPU could not schedule on a Kubernetes trust. The render is now the fl-client-init
-init container's (``/opt/flip/fl-client-init.sh``, shared with Compose), and the client mounts ``local/`` read-only. These
-tests render the chart to pin that wiring, and run the init script against a scratch kit with ``python`` stubbed out
-(the site policy has its own tests in flip-utils). Skipped without helm; the chart workflow's helm-template job runs it.
+init container's (``/opt/flip/fl-client-init.sh``, shared with Compose), and the client mounts ``local/`` read-only.
+These tests render the chart to pin that wiring, and run the init script against a scratch kit with ``python``
+stubbed out (the site policy has its own tests in flip-utils). Skipped without helm; the chart workflow's
+helm-template job runs it.
 """
 
 import json
