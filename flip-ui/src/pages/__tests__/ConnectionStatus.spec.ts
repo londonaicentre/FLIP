@@ -914,6 +914,43 @@ describe("ConnectionStatus", () => {
         expect(row.find("svg[data-icon='ph:caret-right']").exists()).toBe(true);
     });
 
+    describe("project counts", () => {
+        // The hub sends project_count only to a caller who can manage projects, and null to anyone else.
+        const withoutCounts = fixture.map(t => ({
+            ...t,
+            project_count: null
+        }));
+
+        it("hides the Projects column, its sort and every count label when the hub sends no counts", async () => {
+            const wrapper = await mountLoaded(withoutCounts, { permissions: [] });
+
+            expect(wrapper.find("[data-test='sort-header-projects']").exists()).toBe(false);
+            expect(wrapper.findAll("th")).toHaveLength(6);
+            expect(wrapper.find("[data-test='trust-row']").findAll("td")).toHaveLength(6);
+            expect(wrapper.find("[data-test='trust-projects']").exists()).toBe(false);
+            expect(wrapper.find("[data-test='trust-projects-mobile']").exists()).toBe(false);
+            expect(wrapper.find("[data-test='trust-row-mobile']").text()).not.toContain("project");
+
+            await wrapper.find("[data-test='mobile-sort-btn']").trigger("click");
+            expect(wrapper.find("[data-test='mobile-sort-name']").exists()).toBe(true);
+            expect(wrapper.find("[data-test='mobile-sort-projects']").exists()).toBe(false);
+
+            await wrapper.find("[data-test='view-toggle-radial']").trigger("click");
+            expect(wrapper.find("[data-test='connection-radial-svg']").text()).not.toContain("project");
+        });
+
+        it("shows the Projects column and the counts when the hub sends them", async () => {
+            const wrapper = await mountLoaded(fixture, { permissions: [] });
+
+            expect(wrapper.find("[data-test='sort-header-projects']").exists()).toBe(true);
+            const counts = wrapper.findAll("[data-test='trust-projects']").map(td => td.text());
+            expect(counts.sort()).toEqual(["1", "3", "7"]);
+
+            await wrapper.find("[data-test='view-toggle-radial']").trigger("click");
+            expect(wrapper.find("[data-test='connection-radial-svg']").text()).toContain("7 projects");
+        });
+    });
+
     describe("download column (FLIP#1852)", () => {
         it("gives a hub admin a Download column with the kit button on every row", async () => {
             mockSwrvData.value = fixture;

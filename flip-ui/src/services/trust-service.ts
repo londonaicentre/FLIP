@@ -42,7 +42,9 @@ export interface ITrustResponse {
     code: string | null;
     region: string | null;
     last_heartbeat: string | null;
-    project_count: number;
+    // Projects staged on the trust. They span every project, so only a caller who can manage projects gets
+    // them: null for others.
+    project_count?: number | null;
     // FL jobs this trust takes part in that are waiting or running (FLIP#1739). Hub admins only: null for others.
     jobs_queued?: number | null;
     jobs_in_progress?: number | null;
