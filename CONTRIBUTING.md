@@ -259,7 +259,9 @@ cp .env.development.example .env.development
 ```
 
 `make up` runs `make generate-fl-api-key`, which writes `FL_API_KEY` — the key flip-api presents to the FL
-APIs — into the active env file (`MAIN_ENV_FILE`, default `.env.development`).
+APIs — into the active env file (`MAIN_ENV_FILE`, default `.env.development`), and `make generate-keycloak-secrets`,
+which writes the dev Keycloak's admin-console password (`KEYCLOAK_ADMIN_PASSWORD`) and its `flip-api-admin` client
+secret (`KEYCLOAK_ADMIN_CLIENT_SECRET`) there too.
 
 #### Updating an existing checkout
 
@@ -270,6 +272,7 @@ These changes affect checkouts created before them. None is picked up automatica
 | --- | --- |
 | `NLB_SUBDOMAIN`, `AICENTRE_BUCKET_NAME` and `DEMO_*_PASSWORD` are commented out in `.env.development.example` | Nothing to do: the `scripts/check_env_vars.py` pre-commit hook no longer requires them, and a leftover line is harmless. A dev stack never reads the first two; set the demo passwords only to run `make demo-users`. |
 | `FL_API_KEY` is new in `.env.development.example` | Nothing to do: the next `make up` mints it. Add an empty `FL_API_KEY=` line if `scripts/check_env_vars.py` asks for it. The FL APIs refuse every call without it, so a stack brought up by hand needs `make generate-fl-api-key` first. |
+| `KEYCLOAK_ADMIN_PASSWORD` and `KEYCLOAK_ADMIN_CLIENT_SECRET` have no default any more | Nothing to do: the next `make up` mints both (it also replaces the old `admin` / `flip-dev-admin-secret` values if you had copied them in), and recreates Keycloak and flip-api with them. Like any Keycloak recreate, that drops users registered from the Admin Area. Until then, a compose command run by hand stops with `KEYCLOAK_ADMIN_PASSWORD must be set`; `make generate-keycloak-secrets` fixes it. The Keycloak admin console's password is now the value in your env file. |
 | pgAdmin is on the hub network only | It reaches `flip-db` as before, but no longer a trust's OMOP database. Use the trust's loopback port from the host instead (`OMOP_DB_PORT` in the kit file, e.g. `psql -h 127.0.0.1 -p 5434`). |
 | uv floor raised to **>= 0.10.0** | `uv self update` (or reinstall). Below the floor, `make lock` and the FLARE provisioning script refuse to run rather than silently re-resolving `uv.lock` without the cooldown. |
 | `NUM_AVAILABLE_GPUS` defaults to `0` in the two shipped dev kit examples (`trust/.env.GSTT.development.example`, `trust/.env.KCH.development.example`) | Only those two pre-populated example kits were changed; the base template (`trust/.env.example`) that `make new-trust` scaffolds from still defaults to `1`, and an existing `trust/.env.<CODE>.<env>` keeps its own value regardless. On a GPU dev host, set `NUM_AVAILABLE_GPUS=1` in the kit to restore passthrough — `make up-trust` prints a warning naming the variable when it is zero, so this is not silent. |
@@ -340,8 +343,8 @@ real invite and password-reset emails.
 **Sign-in in development goes through Keycloak** (FLIP#919). `make up` starts a `keycloak` service that imports the
 dev realm `deploy/keycloak/flip-realm.json` at every boot and keeps no volume. Sign in as any well-known dev identity
 from `flip-api/src/flip_api/utils/constants.py` (e.g. `aicentreflip@gmail.com`) with `ADMIN_USER_PASSWORD`; roles are
-granted by flip-api's boot seed as before. Keycloak's admin console is `http://localhost:8180/admin` (`admin`/`admin`
-unless `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` are set; `KEYCLOAK_PORT` moves the host port). After
+granted by flip-api's boot seed as before. Keycloak's admin console is `http://localhost:8180/admin` (user `admin`,
+password `KEYCLOAK_ADMIN_PASSWORD` from your env file; `KEYCLOAK_PORT` moves the host port). After
 editing the realm run `make reset-keycloak` — the import skips a realm that already exists. Not available in-app under
 Keycloak, because the browser uses the OIDC password grant, which has no equivalent: TOTP enrolment/challenge (keep
 `ENFORCE_MFA=false`, which the dev compose sets — `true` only logs a warning and locks browser users out),

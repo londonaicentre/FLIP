@@ -89,9 +89,11 @@ services:
     ports:
       - "${HUB_BIND_ADDRESS:-127.0.0.1}:${KEYCLOAK_PORT:-8180}:8080"
     environment:
-      # Admin console login (http://localhost:${KEYCLOAK_PORT}/admin): dev-only.
+      # Admin console login (http://localhost:${KEYCLOAK_PORT}/admin): dev-only. The password
+      # and the admin client's secret below have no default: `make up` mints both into the env
+      # file (make generate-keycloak-secrets).
       - KC_BOOTSTRAP_ADMIN_USERNAME=${KEYCLOAK_ADMIN_USERNAME:-admin}
-      - KC_BOOTSTRAP_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set in the env file (make generate-keycloak-secrets)}
       - KC_HEALTH_ENABLED=true
       - KC_HTTP_ENABLED=true
       # Hostname v2, full-URL form: the ONE frontend URL, the one the browser
@@ -106,7 +108,7 @@ services:
       # Resolved inside the realm file (${...} placeholders): the seeded dev
       # users' password, the admin client's secret, and the UI origin.
       - ADMIN_USER_PASSWORD=${ADMIN_USER_PASSWORD:?ADMIN_USER_PASSWORD must be set in the env file}
-      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:-flip-dev-admin-secret}
+      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET must be set in the env file (make generate-keycloak-secrets)}
       - UI_PORT=${UI_PORT:?UI_PORT must be set in the env file}
     volumes:
       - ./keycloak/flip-realm.json:/opt/keycloak/data/import/flip-realm.json:ro
@@ -330,7 +332,7 @@ services:
       - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-}
       - KEYCLOAK_AUDIENCE=${KEYCLOAK_AUDIENCE:-}
       - KEYCLOAK_ADMIN_CLIENT_ID=${KEYCLOAK_ADMIN_CLIENT_ID:-}
-      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
+      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET must be set in the env file (make generate-keycloak-secrets)}
       # Email dispatch: DevSettings pins the console backend (the would-be message
       # is logged, never sent), so neither EMAIL_BACKEND nor the AWS_SES_* addresses
       # are passed — SES is stag/prod only (FLIP#1081, FLIP#919).
