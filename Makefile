@@ -138,10 +138,12 @@ UP_PULL_FLAGS=
 endif
 
 # Build the Docker images
-build:
+# generate-keycloak-secrets: compose refuses every command, build and down included, while a
+# `${VAR:?}` in the dev compose is unset, so a new or pre-existing checkout mints them first.
+build: generate-keycloak-secrets
 	@echo "🛠️ Building Docker images..."
 	@echo "UI_PORT = $(UI_PORT)"
-	${DOCKER_COMMAND} build --no-cache
+	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} build --no-cache
 	$(MAKE) -C trust build
 	$(MAKE) -C trust/xnat build
 	@echo "✅ Docker images built successfully!"
@@ -319,14 +321,14 @@ onboard-onprem-trust:
 	@$(MAKE) -C trust onboard-onprem-trust KIT=$(or $(KIT),Trust_2) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
 
 # Stop all containers
-down: _check-compose-project-owner
+down: _check-compose-project-owner generate-keycloak-secrets
 	@echo "🛑 Stopping all services..."
 	$(MAKE) -C trust down
 
 	@# `down` leaves anonymous volumes behind, and these services' images declare their scratch
 	@# paths as volumes (FLIP#1795): remove those with their containers first.
-	${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
-	${DOCKER_COMMAND} down --remove-orphans
+	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
+	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --remove-orphans
 	@echo "🛌 All services stopped successfully!"
 
 # Pre-create the object store's bucket directories, host-owned, before RustFS starts

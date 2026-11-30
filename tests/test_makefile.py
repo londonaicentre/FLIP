@@ -1274,6 +1274,19 @@ class FirstUpFlApiKey(unittest.TestCase):
                 assert compose, recipe
                 assert all("$(FRESH_FL_API_KEY)" in line for line in compose), recipe
 
+    def test_every_target_that_mints_the_keycloak_secrets_composes_with_them(self):
+        # Compose refuses any command (down and build too) while a `${VAR:?}` is unset, so the targets
+        # a new or pre-existing checkout runs first mint the secrets, and their compose lines read them
+        # fresh: the env file was exported before the generator ran. A sub-make re-reads it itself.
+        makefile = (REPO / "Makefile").read_text()
+        targets = re.findall(r"^([\w-]+):[^=\n]*\bgenerate-keycloak-secrets\b", makefile, re.M)
+        assert {"up", "up-no-trust", "down", "build", "central-hub"} <= set(targets), targets
+        for target in targets:
+            recipe = re.search(rf"^{re.escape(target)}:.*\n((?:\t.*\n|\n)+)", makefile, re.M)[1]
+            compose = [line for line in recipe.splitlines() if COMPOSE_COMMAND.search(line)]
+            with self.subTest(target=target):
+                assert all("$(FRESH_FL_API_KEY)" in line for line in compose), recipe
+
     def test_compose_gets_the_keycloak_secrets_the_generator_wrote(self):
         # An empty password and the old shipped client secret: both minted afresh.
         stale = (
