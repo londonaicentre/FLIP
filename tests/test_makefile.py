@@ -1291,5 +1291,52 @@ class FirstUpFlApiKey(unittest.TestCase):
         assert re.search(r"^FL_API_KEY=$", example, re.M), "the example's key must be empty"
 
 
+class EnvExampleProseComments(unittest.TestCase):
+    """A prose comment in the env example must not name a new variable the file does not assign.
+
+    flip-api's and trust-api's Makefiles still run `export $(shell sed 's/=.*//' <env file>)`, which turns every
+    word of a comment line without an `=` into an `export` name, and GNU make defines an unset exported name as
+    empty. A comment naming OMOP_DB_PORT therefore exported it empty to trust-api's tests, overriding the value
+    they set themselves. A name the file assigns keeps its value, so only the others count. The ones below were
+    already there and are harmless; reword a comment rather than add to them.
+    """
+
+    KNOWN = frozenset(
+        {
+            "AUTH_BACKEND",
+            "AWS_ENDPOINT_URL_S3",
+            "BASE_IMAGES_DOWNLOAD_DIR",
+            "DATA_ACCESS_DEBUG_PORT",
+            "DOCKER_FL_API_NAME",
+            "DOCKER_FL_CLIENT_NAME",
+            "DOCKER_FL_SERVER_NAME",
+            "EMAIL_BACKEND",
+            "FLIP_INSTANCE",
+            "FL_APP_BASE_DIR",
+            "FL_PROVISIONED_DIR",
+            "MAX_PRESIGNED_URL_TTL_SECONDS",
+            "NLB_SUBDOMAIN",
+            "OBJECT_STORE_PORT",
+            "SCHEDULER_MALWARE_SCAN_RECONCILE_RATE",
+            "SES_VERIFIED_EMAIL",
+            "TRUST_CODE",
+            "TRUST_LOG_LEVEL",
+        }
+    )
+
+    def test_no_prose_comment_exports_a_new_variable(self):
+        text = (REPO / ".env.development.example").read_text()
+        assigned = set(re.findall(r"^([A-Za-z_]\w*)=", text, re.M))
+        exported = {
+            (number, word)
+            for number, line in enumerate(text.splitlines(), 1)
+            if line.lstrip().startswith("#") and "=" not in line
+            for word in line.split()
+            if re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", word) and word not in assigned
+        }
+        new = sorted((number, word) for number, word in exported if word not in self.KNOWN)
+        assert not new, f"reword these comment lines (line, name), the service Makefiles export each name empty: {new}"
+
+
 if __name__ == "__main__":
     main()
