@@ -14,9 +14,10 @@
 # compose.prod.yml) — not a deployment target. The canonical production equivalent is the Flower
 # branch of the ECS task definitions (deploy/aws/ecs_tasks.tf with fl_backend=flower, FLIP#566),
 # which mirrors this overlay: SuperLink 8000 behind the fleet proxy on 9092 (FLIP#1517; its own
-# container here, an ECS sidecar there) and TLS + SuperNode-auth command flags. Here the SuperLink
-# already runs under its supervisor with the ServerApp in its own container behind the runtime
-# proxy (#2162; see compose.development.flower.yml's header), which the ECS tasks do not yet.
+# container here, an ECS sidecar there) and TLS + SuperNode-auth command flags. The SuperLink runs
+# under its supervisor with the ServerApp in its own container behind the runtime proxy (#2162;
+# see compose.development.flower.yml's header): on ECS the ServerApp is the fl-serverapp-net-1
+# service and the runtime proxy another sidecar of the SuperLink's task.
 
 # NOTE Important: any sections specified in base configs will be overridden if you specify the same sections in the
 # inheriting service configs below

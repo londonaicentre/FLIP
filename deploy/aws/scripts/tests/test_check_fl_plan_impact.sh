@@ -150,8 +150,10 @@ expect_mentions "deployment mode" "points at the quiesce runbook"
 for entry in \
     "aws_ecs_service fl_server_net_1" \
     "aws_ecs_service fl_api_net_1" \
+    "aws_ecs_service fl_serverapp_net_1" \
     "aws_ecs_task_definition fl_server_net_1" \
-    "aws_ecs_task_definition fl_api_net_1"; do
+    "aws_ecs_task_definition fl_api_net_1" \
+    "aws_ecs_task_definition fl_serverapp_net_1"; do
     read -r rtype rname <<<"${entry}"
     run_on "${rtype}.${rname} update holds" "$(plan_with "${rtype} ${rname} ${rtype}.${rname}[0] update")"
     expect_rc 1 "held"
@@ -165,9 +167,8 @@ run_on "flip-api task definition update passes" "$(plan_with \
     "aws_ecs_service flip_api aws_ecs_service.flip_api[0] update")"
 expect_rc 0 "safe to apply"
 
-# 7. Nor the one-shot provisioning tasks.
+# 7. Nor the one-shot provisioning task.
 run_on "one-shot provisioning task changes pass" "$(plan_with \
-    "aws_ecs_task_definition flower_register_supernode_keys aws_ecs_task_definition.flower_register_supernode_keys update" \
     "aws_ecs_task_definition efs_provision aws_ecs_task_definition.efs_provision update")"
 expect_rc 0 "safe to apply"
 

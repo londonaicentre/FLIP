@@ -22,7 +22,7 @@
 #
 # The Flower scenarios at the end drive add_fl_kits_flower.sh through the same entry
 # point, with their own `aws` / `make` stubs: numbering, the order that keeps a slot
-# unclaimable until the SuperLink has registered its key, and the abort reporting.
+# unclaimable until its key is on the hub and the fl-api has restarted, and the abort reporting.
 #
 # Usage:
 #     bash deploy/aws/scripts/tests/test_add_fl_kits.sh
@@ -369,13 +369,12 @@ mkdir -p "${FLOWER_MOCKBIN}"
 #   keys            — one object name per line under <net>/keys/ (s3 ls of it)
 #   minted          — the minted_slot_names record, when the bucket holds one
 #   keycount.<key>  — override the never-overwrite KeyCount probe; default 0 (empty)
-#   register.exit   — exit code of the registration task's container; default 0
-#   no-sync / no-success / no-ok — the copy to the hub delivers nothing / the registration
-#                     log lacks its closing line / lacks the per-key "OK:" lines
+#   copy.exit       — exit code of the copy task's container; default 0
 #   deployed        — the FLOWER_KITS_S3_URI in flip-api's live task definition; default
 #                     the kit date the case runs with
-#   keys.fail / minted.fail / logs.fail — that read fails with an AWS error
+#   keys.fail / minted.fail — that read fails with an AWS error
 #   runtask.<family> — ECS refuses to start that task, with this reason
+#   restart.fail / stable.fail — the fl-api's new deployment is refused / does not settle
 #   calls           — written by the mock: one line per write or task, in order
 cat > "${FLOWER_MOCKBIN}/aws" <<'MOCK_AWS'
 #!/usr/bin/env bash
@@ -444,34 +443,35 @@ if [[ "$1" == "ecs" && "$2" == "run-task" ]]; then
         printf 'None\t%s\n' "$(xargs < "${fx}/runtask.${family}")"
         exit 0
     fi
-    # The copy to the hub: what the registration task will find on EFS.
-    if [[ "$family" == efs-provision-certs && ! -f "${fx}/no-sync" ]]; then
-        { grep '\.pub$' "${fx}/keys"; sed -n 's/^upload \(.*\.pub\)$/\1/p' "${fx}/calls"; } > "${fx}/efs"
-    fi
     echo "arn:aws:ecs:eu-west-2:000000000000:task/flip-cluster/${family}-task"
+    exit 0
+fi
+if [[ "$1" == "ecs" && "$2" == "update-service" ]]; then
+    service="" force=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+        --service) service="$2" ;;
+        --force-new-deployment) force="$1" ;;
+        esac
+        shift
+    done
+    echo "update-service ${service} ${force}" >> "${fx}/calls"
+    [[ -f "${fx}/restart.fail" ]] && { echo "An error occurred (AccessDeniedException)" >&2; exit 254; }
+    echo "${service}"
+    exit 0
+fi
+if [[ "$1" == "ecs" && "$2" == "wait" && "$3" == "services-stable" ]]; then
+    service=""
+    while [[ $# -gt 0 ]]; do [[ "$1" == "--services" ]] && service="$2"; shift; done
+    echo "wait services-stable ${service}" >> "${fx}/calls"
+    [[ -f "${fx}/stable.fail" ]] && { echo "Waiter ServicesStable failed: Max attempts exceeded" >&2; exit 255; }
     exit 0
 fi
 if [[ "$1" == "ecs" && "$2" == "wait" ]]; then
     exit 0
 fi
 if [[ "$1" == "ecs" && "$2" == "describe-tasks" ]]; then
-    if [[ "$*" == *flower-register-supernode-keys-task* && -f "${fx}/register.exit" ]]; then
-        cat "${fx}/register.exit"
-    else
-        echo 0
-    fi
-    exit 0
-fi
-if [[ "$1" == "logs" && "$2" == "get-log-events" ]]; then
-    [[ -f "${fx}/logs.fail" ]] && { echo "An error occurred (AccessDeniedException)" >&2; exit 254; }
-    while read -r n; do
-        [[ -n "$n" ]] || continue
-        printf '  Registering /keys/%s...\t' "$n"
-        [[ -f "${fx}/no-ok" ]] || printf '    OK: %s node_id=1\t' "$n"
-    done < "${fx}/efs"
-    [[ -f "${fx}/no-success" ]] || printf 'All SuperNode keys registered successfully.'
-    [[ -f "${fx}/mapping-error" ]] && printf '\tERROR: FL API at http://fl-api did not take the mapping for: Trust_3'
-    echo
+    if [[ -f "${fx}/copy.exit" ]]; then cat "${fx}/copy.exit"; else echo 0; fi
     exit 0
 fi
 echo "mock aws: unexpected call: $*" >&2
@@ -505,13 +505,12 @@ run_flower_case() {
     printf '%s\n' ${nets} > "${FX}/nets"
     printf '%s\n' ${keys} > "${FX}/keys"
     : > "${FX}/calls"
-    : > "${FX}/efs"
     for spec in "${FLOWER_FIXTURES[@]:-}"; do
         [[ -n "${spec}" ]] && printf '%s\n' ${spec#*=} > "${FX}/${spec%%=*}"
     done
     LAST_OUT="$(printf 'n\n' | env PATH="${FLOWER_MOCKBIN}:${PATH}" \
         N="${N}" ENV_NAME=stag AICENTRE_BUCKET_NAME=testbucket FLOWER_KIT_DATE=2026-01-01 \
-        FL_BACKEND="${FLOWER_BACKEND:-flower}" FIXTURE_DIR="${FX}" YES="${YES_MODE}" LOG_POLL_SECONDS=0 \
+        FL_BACKEND="${FLOWER_BACKEND:-flower}" FIXTURE_DIR="${FX}" YES="${YES_MODE}" \
         bash "${SCRIPT}" 2>&1)"
     LAST_RC=$?
     echo "── ${name}"
@@ -566,82 +565,63 @@ check_contains "rejects FL_BACKEND=fedml" 1 "FL_BACKEND must be 'nvflare' or 'fl
 # --- Mint scenarios (YES=1, past the confirmation prompt) -----------------------------
 
 SYNC_TASK="run-task efs-provision-certs awsvpcConfiguration={subnets=[subnet-a,subnet-b],securityGroups=[sg-fl-server-net-1],assignPublicIp=DISABLED} {\"containerOverrides\":[{\"name\":\"provision-efs-certs\",\"command\":[\"aws s3 sync s3://testbucket/fl-flower-participant-kits/2026-01-01/net-1/keys/ /mnt/flower-keys/ --exclude '*' --include '*.pub'\"]}]}"
-REGISTER_TASK="run-task flower-register-supernode-keys awsvpcConfiguration={subnets=[subnet-a,subnet-b],securityGroups=[sg-fl-api-net-1],assignPublicIp=DISABLED} "
+RESTART="update-service fl-api-net-1 --force-new-deployment
+wait services-stable fl-api-net-1"
 
 # Full run. The order is the contract: the names are recorded first, the public keys
-# reach S3, then the hub, then the SuperLink, and only then do the private keys go up —
-# so flip-api never counts a slot whose SuperNode the SuperLink would refuse. The copy
-# to the hub is the key sync alone (the task's own command wipes the certificates),
-# and the registration task runs as Terraform defines it.
+# reach S3, then the hub, then the fl-api restarts (its start-up resets the SuperLink to
+# idle with every key on the hub), and only then do the private keys go up. The copy to
+# the hub is the key sync alone (the task's own command wipes the certificates).
 YES_MODE=1
 run_flower_case "flower: full mint run (N=2)" 2 "net-1" "${PAIRS_1_2}"
 check_contains "run succeeds and reports the mint" 0 "Minted Trust_3 Trust_4"
-check_calls "names recorded, public keys, hub copy, registration, private keys last" \
+check_calls "names recorded, public keys, hub copy, fl-api restart, private keys last" \
 "record Trust_1 Trust_2 Trust_3 Trust_4 
 upload supernode_credentials_3.pub
 upload supernode_credentials_4.pub
 ${SYNC_TASK}
-${REGISTER_TASK}
+${RESTART}
 upload supernode_credentials_3
 upload supernode_credentials_4"
 
-# The registration task fails: no private key is uploaded, so no new slot is claimable,
-# and the abort says which public keys to delete.
+# The copy task fails: no private key is uploaded, so no new slot is claimable, and the
+# abort says which public keys to delete.
 YES_MODE=1
-FLOWER_FIXTURES=("register.exit=1")
-run_flower_case "flower: failed registration leaves the slot unclaimable (N=1)" 1 "net-1" "${PAIRS_1_2}"
-check_contains "reports the failed task" 1 "The flower-register-supernode-keys task flower-register-supernode-keys-task failed (exit code '1':"
+FLOWER_FIXTURES=("copy.exit=1")
+run_flower_case "flower: a failed copy to the hub leaves the slot unclaimable (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "reports the failed task" 1 "The efs-provision-certs task efs-provision-certs-task failed (exit code '1':"
 check_contains "names the orphan public key" 1 "Public keys uploaded this run whose slot is NOT claimable: net-1/supernode_credentials_3.pub"
 check_contains "says what to delete" 1 "aws s3 rm s3://testbucket/fl-flower-participant-kits/2026-01-01/net-1/keys/supernode_credentials_<n>.pub"
-check_calls "the private key never reached S3" \
+check_lacks "the key never reached the hub" "already on the hub's EFS"
+check_calls "the fl-api was not restarted and the private key never reached S3" \
 "record Trust_1 Trust_2 Trust_3 
 upload supernode_credentials_3.pub
-${SYNC_TASK}
-${REGISTER_TASK}"
+${SYNC_TASK}"
 
-# The task registered every key but the fl-api did not take the node → trust mappings (exit
-# code 3, FLIP#2047): the SuperLink admits the new key, so its private key is still released,
-# and the run then fails saying what is left to redo. Nothing is to be deleted or minted again.
-for mapping_failure in "register.exit=3" "mapping-error=1"; do
-    YES_MODE=1
-    FLOWER_FIXTURES=("${mapping_failure}")
-    run_flower_case "flower: a mapping-only failure still releases the slot, then fails (${mapping_failure}, N=1)" 1 "net-1" "${PAIRS_1_2}"
-    check_contains "says the mappings are missing" 1 "Minted Trust_3 (claimable), but the fl-api did not take every"
-    check_contains "says how to redo the mapping alone" 1 "terraform taint 'null_resource.flower_register_supernode_keys[0]'"
-    check_lacks "the abort advice for an orphan key is not given" "add-fl-kits aborted"
-    check_calls "the private key reached S3" \
-"record Trust_1 Trust_2 Trust_3 
-upload supernode_credentials_3.pub
-${SYNC_TASK}
-${REGISTER_TASK}
-upload supernode_credentials_3"
-done
-
-# Exit code 0 is not enough (Fargate has reported it for a failed one-off container):
-# the task's log must say every key was registered.
+# The fl-api's restart is refused, or does not settle: the key is on the hub, but no private
+# key goes up, and the abort says the hub keeps the public key.
 YES_MODE=1
-FLOWER_FIXTURES=("no-success=1")
-run_flower_case "flower: exit 0 without the registration's own report is a failure (N=1)" 1 "net-1" "${PAIRS_1_2}"
-check_contains "refuses to trust the exit code alone" 1 "did not report every key registered"
+FLOWER_FIXTURES=("restart.fail=1")
+run_flower_case "flower: a refused fl-api restart leaves the slot unclaimable (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "says the restart was refused" 1 "Could not start a new deployment of the fl-api-net-1 service"
 check_contains "names the orphan public key" 1 "NOT claimable: net-1/supernode_credentials_3.pub"
-
-# The registration ran but the new key never reached the hub: it registered the old keys only.
-YES_MODE=1
-FLOWER_FIXTURES=("no-sync=1")
-run_flower_case "flower: a key the registration never saw is a failure (N=1)" 1 "net-1" "${PAIRS_1_2}"
-check_contains "names the key that was not registered" 1 "did not register supernode_credentials_3.pub"
-
-# The task reports success but has no registration line for the new key (a reply it did not
-# recognise, say): seeing the key is not enough, so the slot is not released.
-YES_MODE=1
-FLOWER_FIXTURES=("no-ok=1")
-run_flower_case "flower: a key with no registration line is a failure (N=1)" 1 "net-1" "${PAIRS_1_2}"
-check_contains "names the key that was not registered" 1 "did not register supernode_credentials_3.pub"
+check_contains "says the hub keeps it" 1 "They are already on the hub's EFS"
 check_calls "the private key never reached S3" \
 "record Trust_1 Trust_2 Trust_3 
 upload supernode_credentials_3.pub
 ${SYNC_TASK}
-${REGISTER_TASK}"
+update-service fl-api-net-1 --force-new-deployment"
+
+YES_MODE=1
+FLOWER_FIXTURES=("stable.fail=1")
+run_flower_case "flower: an fl-api that does not settle leaves the slot unclaimable (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "names the service that did not settle" 1 "The fl-api-net-1 service did not settle after its restart"
+check_contains "says the hub keeps it" 1 "They are already on the hub's EFS"
+check_calls "the private key never reached S3" \
+"record Trust_1 Trust_2 Trust_3 
+upload supernode_credentials_3.pub
+${SYNC_TASK}
+${RESTART}"
 
 # The env file's kit date is not the one the hub runs (mid-rotation, or stale): the copy to the
 # hub would put that date's keys on the live EFS, so nothing is touched.
@@ -655,14 +635,6 @@ YES_MODE=1
 FLOWER_FIXTURES=("runtask.efs-provision-certs=Capacity is unavailable at this time")
 run_flower_case "flower: a task ECS would not start is reported with its reason (N=1)" 1 "net-1" "${PAIRS_1_2}"
 check_contains "gives ECS's reason" 1 "ECS did not start the efs-provision-certs task: Capacity is unavailable at this time."
-check_contains "names the orphan public key" 1 "NOT claimable: net-1/supernode_credentials_3.pub"
-
-# The registration log cannot be read (a missing logs:GetLogEvents, say): said as such, not as a
-# failed registration, and still no slot is released.
-YES_MODE=1
-FLOWER_FIXTURES=("logs.fail=1")
-run_flower_case "flower: an unreadable registration log is reported as such (N=1)" 1 "net-1" "${PAIRS_1_2}"
-check_contains "gives the AWS error" 1 "Could not read the registration task's log (/ecs/fl-server-net-1): An error occurred (AccessDeniedException)"
 check_contains "names the orphan public key" 1 "NOT claimable: net-1/supernode_credentials_3.pub"
 
 # The two reads the numbering depends on fail closed: nothing is written.
@@ -684,7 +656,7 @@ check_calls "record keeps Trust_7, then the rest of the run" \
 "record Trust_1 Trust_2 Trust_7 Trust_8 
 upload supernode_credentials_8.pub
 ${SYNC_TASK}
-${REGISTER_TASK}
+${RESTART}
 upload supernode_credentials_8"
 
 # Two slots, the second refused: the report names only the public key that did go up.

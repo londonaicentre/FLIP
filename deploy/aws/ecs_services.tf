@@ -14,7 +14,8 @@
 
 # ECS Fargate services — one per Central Hub component. Each service:
 #   - Runs the corresponding task definition from ecs_tasks.tf
-#   - Registers with AWS Cloud Map (Service Discovery) under flip.local
+#   - Registers with AWS Cloud Map (Service Discovery) under flip.local, but the
+#     Flower ServerApp, which nothing dials
 #   - Runs in the app subnets (AWS APIs and image pulls via the estate's central endpoints)
 #   - Assigns a public IP only if explicitly enabled (never by default)
 
@@ -54,6 +55,11 @@ data "aws_ecs_task_definition" "fl_api_net_1" {
 data "aws_ecs_task_definition" "fl_server_net_1" {
   count           = var.enable_efs ? 1 : 0
   task_definition = aws_ecs_task_definition.fl_server_net_1[0].family
+}
+
+data "aws_ecs_task_definition" "fl_serverapp_net_1" {
+  count           = var.enable_efs && var.fl_backend == "flower" ? 1 : 0
+  task_definition = aws_ecs_task_definition.fl_serverapp_net_1[0].family
 }
 
 ############################
@@ -215,6 +221,51 @@ resource "aws_ecs_service" "fl_server_net_1" {
 
   depends_on = [
     aws_ecs_task_definition.fl_server_net_1[0],
+    null_resource.provision_efs_certs[0],
+  ]
+
+  # desired_count is operational state after create (FLIP#1596, see flip-api above).
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
+}
+
+############################
+# fl-serverapp-net-1 (Flower only)
+############################
+
+# Each task serves one Flower run and exits (ecs_tasks.tf); the service then starts a
+# fresh one, about a minute on Fargate. No Cloud Map entry and no load balancer:
+# nothing dials the ServerApp, which dials the SuperLink task's runtime proxy.
+resource "aws_ecs_service" "fl_serverapp_net_1" {
+  count = var.enable_service_discovery && var.fl_backend == "flower" ? 1 : 0
+
+  name    = "fl-serverapp-net-1"
+  cluster = aws_ecs_cluster.flip.id
+  # Track whichever revision is newer: Terraform's or the live one deployed by
+  # `make deploy-centralhub` (see the revision-tracking block above, FLIP#751).
+  task_definition = "${aws_ecs_task_definition.fl_serverapp_net_1[0].family}:${max(
+    aws_ecs_task_definition.fl_serverapp_net_1[0].revision,
+    data.aws_ecs_task_definition.fl_serverapp_net_1[0].revision,
+  )}"
+  desired_count = 1
+  launch_type   = "FARGATE"
+  # It runs researcher code: no ECS Exec, and its root filesystem stays read-only.
+  enable_execute_command = false
+
+  network_configuration {
+    subnets          = local.app_subnet_ids
+    security_groups  = [aws_security_group.ecs_fl_serverapp[0].id]
+    assign_public_ip = false
+  }
+
+  # One ServerApp at a time: a deployment stops the old task before it starts the new
+  # one, so two never wait for the same run.
+  deployment_minimum_healthy_percent = 0
+  deployment_maximum_percent         = 100
+
+  depends_on = [
+    aws_ecs_task_definition.fl_serverapp_net_1[0],
     null_resource.provision_efs_certs[0],
   ]
 

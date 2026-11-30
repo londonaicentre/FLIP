@@ -21,24 +21,24 @@
 #      role reads that prefix), and record the new names there before anything else
 #   2. mint the next supernode_credentials_<n> key pairs (via make) and upload ONLY the
 #      new public keys (additive `aws s3 cp`; never `sync --delete`)
-#   3. copy the public keys to the hub's EFS and register them with the RUNNING
-#      SuperLink, by running the two one-shot task definitions Terraform already owns
-#      (`aws ecs run-task`); nothing is replaced or restarted
+#   3. copy the public keys to the hub's EFS, with the provisioning task definition
+#      Terraform already owns (`aws ecs run-task`), then start a new deployment of the
+#      fl-api: its start-up resets the SuperLink to idle with every key on EFS, or does
+#      so when the run in progress ends (#2162). The SuperLink and a run are untouched.
 #   4. upload the private keys, last
 #
 # flip-api's pool is every slot whose key pair is complete (FLIP#1942), and it reads S3
 # at every trust registration, so the slots are claimable at the next one — no
-# Terraform, no restart. A SuperNode key is not signed by the CA, so the CA, the server
+# Terraform apply. A SuperNode key is not signed by the CA, so the CA, the server
 # certificate and every key already handed out are untouched.
 #
 # Safety invariants (live trusts' keys are sacred):
 #   - never writes over an existing S3 key; the emptiness check fails CLOSED
 #     (an S3 error aborts the run, it is never read as "empty")
 #   - never uses `upload-creds-to-s3` (`aws s3 sync --delete` over the whole net)
-#   - a slot's private key is uploaded only once the SuperLink has registered its public
-#     key (the task's exit code AND its log), so a slot is never claimable before its
-#     SuperNode is admitted. The fl-api not taking the node → trust mappings does not hold
-#     a key back (the SuperLink admits it): the run releases the slots and then fails
+#   - a slot's private key is uploaded only once its public key is on the hub's EFS and
+#     the fl-api's new deployment is stable, so the SuperLink admits the key at the next
+#     idle reset; a SuperNode that starts before then retries until it is admitted
 #   - a name is recorded before its key is minted, so it is never reused under this kit
 #     date: not after a failed run, and not after its key was deleted from S3 to withdraw
 #     it (the record is per kit date, so a new kit date starts from its own keys alone)
@@ -60,10 +60,9 @@ KEY_PREFIX="fl-flower-participant-kits/${FLOWER_KIT_DATE}"
 BASE_S3="s3://${AICENTRE_BUCKET_NAME}/${KEY_PREFIX}"
 MINTED_KEY="fl-flower-kit-state/${FLOWER_KIT_DATE}/minted_slot_names"
 MINTED_S3="s3://${AICENTRE_BUCKET_NAME}/${MINTED_KEY}"
-# The one SuperLink ECS runs, and the task definitions that serve it (ecs_flower.tf,
-# ecs_efs_provision.tf).
+# The one SuperLink ECS runs, the copy task's definition (ecs_efs_provision.tf) and its log.
 NET="net-1"
-REGISTER_LOG_GROUP="/ecs/fl-server-${NET}"
+TASK_LOG_GROUP="/ecs/fl-server-${NET}"
 
 log() { echo "🧩 $*"; }
 
@@ -72,7 +71,7 @@ log() { echo "🧩 $*"; }
 # message through the same reporting (an explicit `exit 1` bypasses the trap, which
 # would lose it on exactly the partial-run paths).
 UPLOADED=()
-REGISTERED=""
+ON_HUB=""
 on_error() {
     echo "" >&2
     echo "❌ add-fl-kits aborted." >&2
@@ -83,10 +82,10 @@ on_error() {
         echo "     aws s3 rm ${BASE_S3}/${NET}/keys/supernode_credentials_<n>.pub" >&2
         echo "   Then re-run add-fl-kits with the number of slots still needed: it numbers past" >&2
         echo "   every name already minted, so these names are not reused." >&2
-        if [[ -n "${REGISTERED}" ]]; then
-            echo "   They are already on the hub's EFS and registered with the SuperLink: deleting them" >&2
-            echo "   from S3 removes neither, and every later registration run registers them again." >&2
-            echo "   With no private key, no SuperNode can use them." >&2
+        if [[ -n "${ON_HUB}" ]]; then
+            echo "   They are already on the hub's EFS: deleting them from S3 does not remove them there," >&2
+            echo "   and every reset of the SuperLink to idle registers them. With no private key, no" >&2
+            echo "   SuperNode can use them." >&2
         fi
     else
         echo "   No key was left half-uploaded; re-run once the underlying error is fixed." >&2
@@ -105,8 +104,8 @@ die() {
 # Run one of the hub's one-shot task definitions to completion, in the subnets and
 # security groups of a live service, as the Terraform apply does. The task's own
 # container, by name: describe-tasks also lists the GuardDuty sidecar (FLIP#1447).
-run_one_shot() { # <task family> <container> <service whose network to use> [overrides JSON] [exit code accepted beside 0]
-    local family="$1" container="$2" service="$3" overrides="${4:-}" accepted="${5:-0}"
+run_one_shot() { # <task family> <container> <service whose network to use> [overrides JSON]
+    local family="$1" container="$2" service="$3" overrides="${4:-}"
     local subnets groups public_ip run_output task_arn failure describe_output exit_code stopped_reason
     # shellcheck disable=SC2016 # the backticks are JMESPath literals, not a command
     read -r subnets groups public_ip < <(aws ecs describe-services --cluster "${ECS_CLUSTER}" --services "${service}" \
@@ -133,10 +132,9 @@ run_one_shot() { # <task family> <container> <service whose network to use> [ove
         --query "tasks[0].[containers[?name=='${container}'].exitCode | [0], stoppedReason]" --output text)" ||
         describe_output=""
     IFS=$'\t' read -r exit_code stopped_reason <<< "${describe_output}" || true
-    [[ "${exit_code:-}" == "0" || "${exit_code:-}" == "${accepted}" ]] ||
+    [[ "${exit_code:-}" == "0" ]] ||
         die "❌ The ${family} task ${TASK_ID} failed (exit code '${exit_code:-unknown}': ${stopped_reason:-no reason given})" \
-            "   — see its log in ${REGISTER_LOG_GROUP}."
-    TASK_EXIT_CODE="${exit_code}"
+            "   — see its log in ${TASK_LOG_GROUP}."
 }
 
 # --- 1. Check the kit date, discover the net + compute the new slot names --------
@@ -262,7 +260,7 @@ for number in "${MINT_NUMBERS[@]}"; do
     aws s3 cp "${work_dir}/keys/${key}.pub" "${BASE_S3}/${NET}/keys/${key}.pub" --only-show-errors
 done
 
-# --- 3. Copy the public keys to the hub and register them with the SuperLink ----
+# --- 3. Copy the public keys to the hub; the fl-api's restart registers them ----
 
 # The EFS provisioning task, with the key sync alone as its command: additive, where
 # the task's own command wipes and re-syncs the certificates a running SuperLink holds.
@@ -270,43 +268,17 @@ log "${NET}: copying the public keys to the hub (efs-provision-certs task)..."
 sync_command="aws s3 sync ${BASE_S3}/${NET}/keys/ /mnt/flower-keys/ --exclude '*' --include '*.pub'"
 run_one_shot efs-provision-certs provision-efs-certs "fl-server-${NET}" \
     "{\"containerOverrides\":[{\"name\":\"provision-efs-certs\",\"command\":[\"${sync_command}\"]}]}"
+ON_HUB=1
 
-# The registration task as Terraform defines it: it registers every key on EFS (the
-# ones already registered are skipped) and maps the node ids on the fl-api. Exit code 3 is
-# register-supernode-keys.sh's "every key registered, but the fl-api did not take the
-# mappings" (FLIP#2047): the SuperLink admits the new keys, so they are still released
-# below (the log checks decide that, as for exit 0) and the run fails at the end instead.
-log "${NET}: registering the keys with the running SuperLink (flower-register-supernode-keys task)..."
-run_one_shot flower-register-supernode-keys register-supernode-keys "fl-api-${NET}" "" 3
-
-# The exit code of a one-off Fargate task has been seen to read 0 for a failed container,
-# so the private keys below also wait on the task's own account of what it registered.
-register_log=""
-log_error=""
-for attempt in 1 2 3 4 5 6; do
-    if register_log="$(aws logs get-log-events --log-group-name "${REGISTER_LOG_GROUP}" \
-        --log-stream-name "register-supernode-keys/register-supernode-keys/${TASK_ID}" \
-        --start-from-head --query 'events[].message' --output text 2>"${work_dir}/logs.err")"; then
-        log_error=""
-    else
-        register_log="" log_error="$(cat "${work_dir}/logs.err")"
-    fi
-    [[ "${register_log}" == *"All SuperNode keys registered successfully."* ]] && break
-    [[ "${attempt}" == 6 ]] || sleep "${LOG_POLL_SECONDS:-5}"
-done
-[[ -z "${log_error}" ]] ||
-    die "❌ Could not read the registration task's log (${REGISTER_LOG_GROUP}): ${log_error}" \
-        "   The keys may well be registered, but without the log this run cannot tell, so no slot is released."
-[[ "${register_log}" == *"All SuperNode keys registered successfully."* ]] ||
-    die "❌ The registration task ${TASK_ID} did not report every key registered — see its log in ${REGISTER_LOG_GROUP}."
-# A key minted by this run is new to the SuperLink: it must have been registered now, with a
-# node id, not skipped or merely seen.
-for number in "${MINT_NUMBERS[@]}"; do
-    [[ "${register_log}" == *"OK: supernode_credentials_${number}.pub node_id="* ]] ||
-        die "❌ The registration task ${TASK_ID} did not register supernode_credentials_${number}.pub" \
-            "   (the copy to the hub did not deliver it, or the SuperLink did not take it) — see its log in ${REGISTER_LOG_GROUP}."
-done
-REGISTERED=1
+# The SuperLink's supervisor registers every key on EFS whenever fl-api resets it to idle,
+# which the fl-api does at start-up, or once the run in progress ends (#2162). A new
+# deployment of the fl-api is that start-up; the SuperLink and any run keep going.
+log "${NET}: restarting the fl-api, which resets the SuperLink to idle with every key..."
+aws ecs update-service --cluster "${ECS_CLUSTER}" --service "fl-api-${NET}" --force-new-deployment \
+    --query 'service.serviceName' --output text > /dev/null ||
+    die "❌ Could not start a new deployment of the fl-api-${NET} service — see the AWS error above."
+aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "fl-api-${NET}" ||
+    die "❌ The fl-api-${NET} service did not settle after its restart — check its events and log (/ecs/fl-api-${NET})."
 
 # --- 4. Private keys last: only now does flip-api count the slots complete ------
 
@@ -318,14 +290,6 @@ for number in "${MINT_NUMBERS[@]}"; do
     UPLOADED=("${UPLOADED[@]:1}")
 done
 
-# An explicit exit, not die(): nothing is half-uploaded, so the abort report does not apply.
-if [[ "${TASK_EXIT_CODE}" == "3" || "${register_log}" == *"ERROR: FL API at "* ]]; then
-    echo "" >&2
-    echo "❌ Minted ${MINT_NAMES[*]} (claimable), but the fl-api did not take every node → trust name mapping," >&2
-    echo "   so trusts show as disconnected (task ${TASK_ID}, log in ${REGISTER_LOG_GROUP}). Check the fl-api runs with" >&2
-    echo "   the task's FL_API_KEY, then: terraform taint 'null_resource.flower_register_supernode_keys[0]' and apply." >&2
-    exit 1
-fi
-
 echo ""
-log "Minted ${MINT_NAMES[*]}: claimable at the next trust registration — no Terraform apply, no restart."
+log "Minted ${MINT_NAMES[*]}: claimable at the next trust registration — no Terraform apply."
+log "The SuperLink admits them now, or once the run in progress ends."

@@ -30,10 +30,10 @@ _HUB_KIT_FILES = frozenset({"fed_server.json", "fed_admin.json"})
 _KIT_KEY_RE = re.compile(r"(net-\d+)/(?:services/([^/]+)/(?:startup/([^/]+)$)?)?")
 
 # A Flower slot is complete on a net once both halves of its SuperNode key pair are there
-# (FLIP#1942). add_fl_kits_flower.sh uploads the private key last, after the SuperLink has
-# registered the public one, so a slot is never claimable before its SuperNode is admitted.
-# Slot Trust_<N> is keys/supernode_credentials_<N>{,.pub}: the name
-# register-supernode-keys.sh gives the same key at the SuperLink.
+# (FLIP#1942). add_fl_kits_flower.sh uploads the private key last, after the public one is on
+# the hub, where the SuperLink's supervisor registers it at its next reset to idle.
+# Slot Trust_<N> is keys/supernode_credentials_<N>{,.pub}: the name the supervisor
+# gives the same key at the SuperLink (#2162).
 _FLOWER_KEY_RE = re.compile(r"(net-\d+)/(?:keys/(supernode_credentials_(\d+)(?:\.pub)?)$)?")
 
 _SLOT_NUMBER_RE = re.compile(r"_(\d+)$")

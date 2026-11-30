@@ -20,12 +20,10 @@ on:
   push:
     branches: [main, develop]
     paths:
-      # The whole service (its pyproject/uv.lock pin the flwr the tests import), the
-      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517),
-      # and the key-registration one-shot tests/test_register_supernode_keys.py runs (FLIP#1738).
+      # The whole service (its pyproject/uv.lock pin the flwr the tests import) and the
+      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517).
       - "fl-services/flower/fl-api-flower/**"
       - "fl-services/flower/fleet-proxy/**"
-      - "fl-services/flower/register-supernode-keys.sh"
       # tests/test_generate_creds.py runs the credential generator's --add-supernode (FLIP#1942).
       - "fl-services/flower/provision/scripts/generate_creds.py"
       # The flwr/base tag and flip-utils' locked flwr, which tests/test_fleet_proxy_allowlist.py checks agree.
@@ -37,12 +35,10 @@ on:
   pull_request:
     branches: [main, develop]
     paths:
-      # The whole service (its pyproject/uv.lock pin the flwr the tests import), the
-      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517),
-      # and the key-registration one-shot tests/test_register_supernode_keys.py runs (FLIP#1738).
+      # The whole service (its pyproject/uv.lock pin the flwr the tests import) and the
+      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517).
       - "fl-services/flower/fl-api-flower/**"
       - "fl-services/flower/fleet-proxy/**"
-      - "fl-services/flower/register-supernode-keys.sh"
       # tests/test_generate_creds.py runs the credential generator's --add-supernode (FLIP#1942).
       - "fl-services/flower/provision/scripts/generate_creds.py"
       # The flwr/base tag and flip-utils' locked flwr, which tests/test_fleet_proxy_allowlist.py checks agree.

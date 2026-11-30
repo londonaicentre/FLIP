@@ -127,7 +127,7 @@ variable "AES_KEY_BASE64" {
 }
 
 variable "FL_API_KEY" {
-  description = "Key flip-api presents to the FL API (fl-api-net-1), which requires it on every route but /health. Stored in Secrets Manager (FLIP_API secret, key fl_api_key) and consumed via the secrets block by the flip-api, fl-api and Flower key-registration task definitions. Dedicated to that hop."
+  description = "Key flip-api presents to the FL API (fl-api-net-1), which requires it on every route but /health. Stored in Secrets Manager (FLIP_API secret, key fl_api_key) and consumed via the secrets block by the flip-api and fl-api task definitions. Dedicated to that hop."
   type        = string
   sensitive   = true
 }

@@ -101,29 +101,6 @@ def test_check_health_false_when_ca_file_missing(monkeypatch, tmp_path):
     assert app_module._check_health("https://127.0.0.1:1/health", 0.5) is False
 
 
-# ── register_node ─────────────────────────────────────────────────────────────
-
-
-def test_register_node(client):
-    app_module._node_trust_mapping.clear()
-
-    response = client.post("/register_node", json={"name": "Trust_1", "node_id": "111"})
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "registered"}
-    assert app_module._node_trust_mapping == {"111": "Trust_1"}
-
-
-def test_register_node_updates_existing(client):
-    app_module._node_trust_mapping.clear()
-    app_module._node_trust_mapping["111"] = "Trust_OLD"
-
-    response = client.post("/register_node", json={"name": "Trust_1", "node_id": "111"})
-
-    assert response.status_code == 200
-    assert app_module._node_trust_mapping == {"111": "Trust_1"}
-
-
 # ── check_client_status (federation list) ─────────────────────────────────────
 
 
@@ -206,31 +183,6 @@ def test_check_client_status_empty_mapping(client, src_root, mock_flwr_run):
 
     assert response.status_code == 200
     assert response.json() == []
-
-
-@pytest.mark.parametrize(
-    ("nodes", "expected"),
-    [
-        pytest.param(
-            {"999": "online", "888": "online"}, {"Trust_1": "CONNECTED", "Trust_2": "CONNECTED"}, id="all-online"
-        ),
-        # Trust_2's node hasn't connected yet, so it is not in the federation list.
-        pytest.param({"999": "online"}, {"Trust_1": "CONNECTED", "Trust_2": "DISCONNECTED"}, id="partial-online"),
-    ],
-)
-def test_check_client_status_with_preregistered_nodes(client, src_root, mock_flwr_run, nodes, expected):
-    """Nodes registered before SuperNodes connect (via register-supernode-keys.sh) are resolved when the
-    federation list later reports them, and show DISCONNECTED while they are not yet in it."""
-    app_module._node_trust_mapping.clear()
-
-    # Simulate what register-supernode-keys.sh does: register node mappings
-    # before SuperNodes connect to the SuperLink
-    client.post("/register_node", json={"name": "Trust_1", "node_id": "999"})
-    client.post("/register_node", json={"name": "Trust_2", "node_id": "888"})
-
-    mock_flwr_run(stdout=_federation_json(nodes))
-
-    _assert_statuses(client.get("/check_client_status"), expected)
 
 
 # ── check_client_status on a supervised net (#2162) ───────────────────────────

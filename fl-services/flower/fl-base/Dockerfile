@@ -64,10 +64,6 @@ RUN cd /opt/flip-utils \
  && python -m pip check \
  && rm -r /tmp/flip-utils.txt /tmp/dist
 
-# Copy register-supernode-keys.sh (used by the secure / central-hub topology to
-# register SuperNode public keys with the SuperLink).
-COPY --chown=app:app fl-services/flower/register-supernode-keys.sh /scripts/register-supernode-keys.sh
-
 # The SuperLink's supervisor (#2162), and the SuperNode's once it has one. COPY's default root ownership
 # is deliberate, as for /opt/flip-utils above: ServerApps and ClientApps run as `app` in images built FROM
 # this one and must not be able to change the process that decides which SuperNodes a run admits. The

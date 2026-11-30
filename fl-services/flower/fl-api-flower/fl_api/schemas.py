@@ -44,13 +44,6 @@ class ClientInfoModel(BaseModel):
     status: str
 
 
-class NodeRegistrationRequest(BaseModel):
-    """Request body for SuperNode self-registration with the FL API."""
-
-    name: str
-    node_id: str
-
-
 # Sanity cap on a job's GPU count — the same contract as the FLARE fl-api's (FLIP#70).
 MAX_GPUS_PER_SITE = 8
 

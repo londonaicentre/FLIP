@@ -196,7 +196,7 @@ class FlowerHubIsolation(unittest.TestCase):
     def test_no_key_registration_one_shot_remains(self):
         for path in COMPOSES:
             with self.subTest(path.name):
-                assert not [n for n in _load(path)["services"] if n.startswith("register-supernode-keys")]
+                assert not [n for n in _load(path)["services"] if n.startswith("register-supernode")]
 
 
 if __name__ == "__main__":

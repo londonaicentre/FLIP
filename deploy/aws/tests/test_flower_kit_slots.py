@@ -12,9 +12,9 @@
 """A Flower kit slot is its SuperNode key pair in S3, on the hub and at the SuperLink alike (FLIP#1942).
 
 Three places name the slot of ``keys/supernode_credentials_<N>{,.pub}`` as ``Trust_<N>``: flip-api (the pool
-it claims from), ``add_fl_kits_flower.sh`` (the names it mints) and ``register-supernode-keys.sh`` (the name
-the SuperLink knows the node by). The ECS registration task therefore carries no slot list of its own, and
-is replayed whenever Terraform replaces the SuperLink, which keeps registrations in memory.
+it claims from), ``add_fl_kits_flower.sh`` (the names it mints) and the SuperLink's supervisor (the name it
+registers the key under, #2162). The keys are therefore the only slot list: the supervisor registers every key
+on EFS at each reset to idle, and the SuperLink keeps registrations in memory, so nothing replays them.
 """
 
 import re
@@ -24,11 +24,10 @@ from tf_source import hcl_block, strip_comments
 
 AWS_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = AWS_DIR.parents[1]
-ECS_FLOWER = strip_comments((AWS_DIR / "ecs_flower.tf").read_text())
 EFS_PROVISION = strip_comments((AWS_DIR / "ecs_efs_provision.tf").read_text())
 LOCALS = strip_comments((AWS_DIR / "locals.tf").read_text())
 ADD_KITS = (AWS_DIR / "scripts" / "add_fl_kits_flower.sh").read_text()
-REGISTER = (REPO_ROOT / "fl-services" / "flower" / "register-supernode-keys.sh").read_text()
+SUPERVISOR = (REPO_ROOT / "fl-services" / "flower" / "supervisors" / "superlink_supervisor.py").read_text()
 RESOLVER = (REPO_ROOT / "flip-api" / "src" / "flip_api" / "db" / "seed" / "fl_kit_slots.py").read_text()
 
 
@@ -37,26 +36,26 @@ def test_the_three_sides_name_a_key_and_its_slot_alike():
     assert r"keys/(supernode_credentials_(\d+)(?:\.pub)?)$" in RESOLVER
     assert 'MINT_NAMES+=("Trust_$((max_num + i))")' in ADD_KITS
     assert 'key="supernode_credentials_${number}"' in ADD_KITS
-    assert r"/supernode_credentials_([0-9]+)\.pub$ ]]" in REGISTER
-    assert 'trust_names+=("Trust_${BASH_REMATCH[1]}")' in REGISTER
+    assert r'KEY_FILE = re.compile(r"supernode_credentials_([0-9]+)\.pub")' in SUPERVISOR
+    assert 'return [f"Trust_{n}" for n in numbers]' in SUPERVISOR
 
 
-def test_the_registration_task_takes_its_names_from_the_keys():
-    task = hcl_block(ECS_FLOWER, 'resource "aws_ecs_task_definition" "flower_register_supernode_keys"')
-    assert "TRUST_NAMES" not in task
-    assert "FL_KIT_SLOT_NAMES" not in ECS_FLOWER
+def test_the_superlink_takes_its_slots_from_the_keys():
+    """The supervisor reads the keys from the directory the task mounts them at; no slot list is configured."""
+    superlink = hcl_block(hcl_block(LOCALS, "ecs_task_env = {"), "fl_server_flower = merge(")
+    assert re.search(r'^\s*KEYS_DIR\s*=\s*"/keys"$', superlink, re.M)
+    for path in AWS_DIR.glob("*.tf"):
+        text = strip_comments(path.read_text())
+        assert "TRUST_NAMES" not in text, path.name
+        assert "FL_KIT_SLOT_NAMES" not in text, path.name
 
 
-def test_a_new_superlink_or_fl_api_task_definition_replays_the_registration():
-    """The SuperLink runs without --database and the fl-api keeps its node → trust name map in memory: a
-    replaced task of either has lost what the registration wrote."""
+def test_the_superlink_keeps_its_state_in_memory():
+    """Every supervisor restart starts a SuperLink with no run and no key: the reset registers them afresh."""
     superlink = hcl_block(
         strip_comments((AWS_DIR / "ecs_tasks.tf").read_text()), 'resource "aws_ecs_task_definition" "fl_server_net_1"'
     )
     assert "--database" not in superlink
-    register = hcl_block(ECS_FLOWER, 'resource "null_resource" "flower_register_supernode_keys"')
-    assert re.search(r"superlink\s*=\s*aws_ecs_task_definition\.fl_server_net_1\[0\]\.arn", register)
-    assert re.search(r"fl_api\s*=\s*aws_ecs_task_definition\.fl_api_net_1\[0\]\.arn", register)
 
 
 def test_flip_api_is_told_the_flower_kit_prefix_on_a_flower_hub_only():
@@ -74,42 +73,26 @@ def test_add_fl_kits_copies_keys_to_the_hub_with_the_provisioning_tasks_own_sync
     assert "--delete" not in re.sub(r"(?m)^\s*#.*$", "", ADD_KITS)
 
 
-def test_add_fl_kits_runs_the_task_definitions_terraform_owns():
+def test_add_fl_kits_runs_the_task_definition_terraform_owns():
     families = dict(re.findall(r"run_one_shot (\S+) (\S+) ", re.sub(r"(?m)^\s*#.*$", "", ADD_KITS)))
-    assert families == {
-        "efs-provision-certs": "provision-efs-certs",
-        "flower-register-supernode-keys": "register-supernode-keys",
-    }
-    for source, family, container in (
-        (EFS_PROVISION, "efs-provision-certs", "provision-efs-certs"),
-        (ECS_FLOWER, "flower-register-supernode-keys", "register-supernode-keys"),
-    ):
-        assert re.search(rf'family\s*=\s*"{family}"', source)
-        assert re.search(rf'name\s*=\s*"{container}"', source)
+    assert families == {"efs-provision-certs": "provision-efs-certs"}
+    assert re.search(r'family\s*=\s*"efs-provision-certs"', EFS_PROVISION)
+    assert re.search(r'name\s*=\s*"provision-efs-certs"', EFS_PROVISION)
 
 
-def test_add_fl_kits_reads_the_registration_tasks_own_report():
-    """add-fl-kits releases a slot only on the registration task's own log lines, read from where the
-    task definition sends them: a rename on either side would stop every run."""
-    task = hcl_block(ECS_FLOWER, 'resource "aws_ecs_task_definition" "flower_register_supernode_keys"')
-    assert "awslogs-group         = aws_cloudwatch_log_group.ecs_fl_server_net_1.name" in task
-    assert 'awslogs-stream-prefix = "register-supernode-keys"' in task
-    ecs = strip_comments((AWS_DIR / "ecs.tf").read_text())
-    log_group = hcl_block(ecs, 'resource "aws_cloudwatch_log_group" "ecs_fl_server_net_1"')
-    assert 'name              = "/ecs/fl-server-net-1"' in log_group
-    assert 'REGISTER_LOG_GROUP="/ecs/fl-server-${NET}"' in ADD_KITS
-    assert '"register-supernode-keys/register-supernode-keys/${TASK_ID}"' in ADD_KITS
-
-    assert 'echo "All SuperNode keys registered successfully."' in REGISTER
-    assert '*"All SuperNode keys registered successfully."*' in ADD_KITS
-    assert 'echo "    OK: ${pub_key##*/} node_id=${node_id}"' in REGISTER
-    assert '*"OK: supernode_credentials_${number}.pub node_id="*' in ADD_KITS
-
-    # A mapping-only failure: exit 3 and an "ERROR: FL API at" line, which add-fl-kits accepts and reports.
-    assert REGISTER.count("exit 3") == 2
-    assert REGISTER.count('echo "ERROR: FL API at ${fl_api_address} ') == 2
-    assert 'run_one_shot flower-register-supernode-keys register-supernode-keys "fl-api-${NET}" "" 3' in ADD_KITS
-    assert '"${TASK_EXIT_CODE}" == "3" || "${register_log}" == *"ERROR: FL API at "*' in ADD_KITS
+def test_add_fl_kits_restarts_the_fl_api_service_terraform_owns():
+    """The fl-api's start-up resets the SuperLink to idle with every key on EFS, so a new deployment of the
+    service Terraform names is what registers the new keys; the private keys wait for it to settle."""
+    code = re.sub(r"(?m)^\s*#.*$", "", ADD_KITS)
+    restart = code.index(
+        'aws ecs update-service --cluster "${ECS_CLUSTER}" --service "fl-api-${NET}" --force-new-deployment'
+    )
+    stable = code.index('aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "fl-api-${NET}"')
+    private_keys = code.index('aws s3 cp "${work_dir}/keys/${key}" "${BASE_S3}/${NET}/keys/${key}"')
+    assert code.index("run_one_shot efs-provision-certs") < restart < stable < private_keys
+    services = strip_comments((AWS_DIR / "ecs_services.tf").read_text())
+    assert 'name    = "fl-api-net-1"' in hcl_block(services, 'resource "aws_ecs_service" "fl_api_net_1"')
+    assert "run-task" not in code.replace("aws ecs run-task --cluster", "")
 
 
 def test_the_copy_tasks_command_override_runs_in_a_shell():

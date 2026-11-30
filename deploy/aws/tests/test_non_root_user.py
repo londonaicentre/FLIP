@@ -59,7 +59,8 @@ CONTAINERS = {
         "flower": SUPERLINK,
     },
     ("fl_server_net_1", "fleet-proxy"): {"flower": "fl-services/flower/fleet-proxy/Dockerfile"},
-    ("flower_register_supernode_keys", "register-supernode-keys"): {"flower": SUPERLINK},
+    ("fl_server_net_1", "runtime-proxy"): {"flower": "fl-services/flower/fleet-proxy/Dockerfile"},
+    ("fl_serverapp_net_1", "fl-serverapp-net-1"): {"flower": SUPERLINK},
     ("efs_provision", "provision-efs-certs"): dict.fromkeys(BACKENDS, EFS_ACCESS_POINT_USER),
 }
 

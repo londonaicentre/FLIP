@@ -35,7 +35,6 @@ from fl_api.schemas import (
     HealthResponse,
     JobMetadata,
     JobStatus,
-    NodeRegistrationRequest,
     ServerInfoModel,
     UploadAppRequest,
     normalize_status,
@@ -516,22 +515,6 @@ def check_server_status() -> ServerInfoModel:
 
     is_running = _check_health(superlink_health_url, timeout_seconds)
     return ServerInfoModel(status="RUNNING" if is_running else "STOPPED")
-
-
-@router.post(
-    "/register_node",
-    status_code=status.HTTP_200_OK,
-)
-def register_node(body: NodeRegistrationRequest) -> dict[str, str]:
-    """Register a SuperNode's Flower node_id → trust name mapping.
-
-    Called by each SuperNode at startup so that check_client_status can resolve
-    Flower node IDs to human-readable trust names.
-    """
-    with _node_mapping_lock:
-        _node_trust_mapping[body.node_id] = body.name
-    logger.info("Registered node %s as '%s'", body.node_id, body.name)
-    return {"status": "registered"}
 
 
 @router.get(
