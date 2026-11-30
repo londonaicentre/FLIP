@@ -68,6 +68,12 @@ RUN cd /opt/flip-utils \
 # register SuperNode public keys with the SuperLink).
 COPY --chown=app:app fl-services/flower/register-supernode-keys.sh /scripts/register-supernode-keys.sh
 
+# The SuperLink's supervisor (#2162), and the SuperNode's once it has one. COPY's default root ownership
+# is deliberate, as for /opt/flip-utils above: ServerApps and ClientApps run as `app` in images built FROM
+# this one and must not be able to change the process that decides which SuperNodes a run admits. The
+# sources are 0644 in git and the directories COPY creates 0755; no RUN chmod, since this build runs as `app`.
+COPY fl-services/flower/supervisors/*.py /opt/flip/supervisors/
+
 # HOME is /app (the flwr/base image's own). A kit's FLIP_UID (FLIP#1731) owns nothing here, so
 # the SuperNode's ~/.flwr and the caches under ~/.cache need /app writable by any uid, sticky.
 RUN mkdir -p /app/.cache && chmod 1777 /app /app/.cache
