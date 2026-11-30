@@ -173,6 +173,12 @@ Things worth knowing before touching any of it:
   private subnet — so the plan is asked instead.
   Release a held apply by re-dispatching `terraform_apply.yml` with the
   `fl_quiesced: true` input; a plain re-run reads the same plan and holds again.
+- **A production apply is never re-run.** On `main` the apply job refuses a run whose
+  `run_attempt` is above 1, and one whose commit is no longer the tip of `main` (asked
+  of the API), before any AWS call: a re-run keeps its run's commit, so re-running an
+  older apply would roll production back. A failed or held production apply is
+  re-dispatched on `main` instead, with `fl_quiesced` and/or `release_tag` as the case
+  needs. Staging (`develop`) re-runs as before.
 - **A plan that touches the LZA FL ingress gets an advisory, never a hold**
   (`WATCHED_LZA_INGRESS_PREFIXES` in the same script: the internal FL NLB, its
   security group and ingress rules, and the `/flip/networking/*` edge-handoff
