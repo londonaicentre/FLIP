@@ -18,15 +18,16 @@ why). So the download happens HERE, on a developer machine, once, and the result
 tutorial ships beside its code through the ordinary scanned upload.
 
 Today that is MedicalNet (ResNet-50, with ResNet-10 as the lighter option), the 3-D
-perceptual-loss backbone of the autoencoder tutorial, which loads it from beside its code, and the
-published brain MRI autoencoder the latent diffusion tutorial freezes. Add an entry to
-``CHECKPOINTS`` for the next network.
+perceptual-loss backbone of the autoencoder tutorial, which loads it from beside its code, the
+published brain MRI autoencoder the latent diffusion tutorial freezes, and the raw Ark+ checkpoint
+the three Ark+ tutorials convert host-side. Add an entry to ``CHECKPOINTS`` for the next network.
 
 Every entry pins the checkpoint's full sha256, and a file is checked against all of it: a fresh
 download before it is renamed into place, and a file already in ``--out`` before it is reused. A
-tampered or truncated file is refused rather than staged. The staged name carries the first eight
-hex chars in torch.hub's ``<arch>-<hex>.<ext>`` form, so an app can match a checkpoint against its
-own name; that short form is a label, not the check.
+tampered or truncated file is refused rather than staged. ``--check FILE`` holds a copy obtained
+some other way to the same digest, before anything loads it. The staged name carries the first
+eight hex chars in torch.hub's ``<arch>-<hex>.<ext>`` form, so an app can match a checkpoint against
+its own name; that short form is a label, not the check.
 """
 
 from __future__ import annotations
@@ -90,12 +91,22 @@ CHECKPOINTS: dict[str, Checkpoint] = {
         sha256="84a3ece437de82b03aea6a35e0bea27273f925647a84f09cb758ab2402d6cf45",  # pragma: allowlist secret
         stage_as="brain_mri_autoencoder_v3.1-84a3ece4.safetensors",
     ),
+    # Ark+, the Swin-Large chest X-ray foundation model the three Ark+ tutorials start from, published
+    # by its authors on Dropbox. Each tutorial's `make prepare-checkpoint` checks it here (`--check`),
+    # then converts it host-side into the backbone `.pt` the app uploads.
+    "arkplus_ark6_swinlarge768": Checkpoint(
+        "https://www.dropbox.com/scl/fo/joycn8m93nvlrc8yjme40/ABBtPc5oaalYZ7kzmERpjhU/Ark%2B_Nature/"
+        "Ark6_swinLarge768_ep50.pth.tar?rlkey=p3lphqvtgmiphw1n0u039jpjn&dl=1",
+        sha256="8b06c9c9c8febd3a6a3106ae070ab7cab34b7b10f69c1bff1c3627994e79764e",  # pragma: allowlist secret
+        stage_as="Ark6_swinLarge768_ep50-8b06c9c9.pth",
+    ),
 }
 
 
 def verify(path: Path, sha256: str) -> None:
     """Raise unless ``path``'s sha256 is exactly ``sha256``, the full digest."""
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as f:  # streamed: some checkpoints are several GB
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
     if digest != sha256:
         raise RuntimeError(f"{path} has sha256 {digest}, expected {sha256}")
 
@@ -125,9 +136,15 @@ def stage(arch: str, out_dir: Path) -> Path:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("arch", choices=sorted(CHECKPOINTS), help="which checkpoint to stage")
-    parser.add_argument("--out", type=Path, required=True, help="directory to drop the checkpoint into")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path, help="directory to drop the checkpoint into")
+    target.add_argument("--check", type=Path, metavar="FILE", help="check FILE against the pinned sha256 instead")
     args = parser.parse_args(argv)
-    print(f"✅ {args.arch} → {stage(args.arch, args.out)}")
+    if args.check:
+        verify(args.check, CHECKPOINTS[args.arch].sha256)
+        print(f"✅ {args.check} matches {args.arch}'s pinned sha256")
+    else:
+        print(f"✅ {args.arch} → {stage(args.arch, args.out)}")
 
 
 if __name__ == "__main__":

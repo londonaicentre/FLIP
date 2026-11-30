@@ -167,7 +167,9 @@ cohort dataframe, so a mislabelled figure fails rather than ships.
 `make run` and `make export` need the backbone checkpoint at `app_files/pretrained_weights.pt`:
 
 1. Get the raw Ark6 checkpoint (`Ark6_swinLarge768_ep50.pth.tar`) with `make download-raw-checkpoint`,
-   or request access via [this form](https://forms.gle/qkoDGXNiKRPTDdCe8).
+   or request access via [this form](https://forms.gle/qkoDGXNiKRPTDdCe8). The download, and any file
+   `RAW_CHECKPOINT` points at, is refused unless its sha256 matches the one pinned in
+   `fl-tutorials/datasets/weights/fetch_weights.py`.
 2. Derive the backbone checkpoint with `make prepare-checkpoint` (it does nothing if
    `app_files/pretrained_weights.pt` already exists).
 
