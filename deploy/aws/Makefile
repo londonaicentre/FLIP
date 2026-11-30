@@ -368,13 +368,13 @@ apply-cert: ## Apply only the ACM certificate (step 1 of 2 for HTTPS)
 add-fl-kits: ## Mint N more claimable FL kit slots (both FL backends; HUB=stag|prod)
 	## Wraps scripts/add_fl_kits.sh. FLARE: restore/fingerprint-verify each net's CA workspace,
 	## mint the next Trust_<n> names, upload only the new kits (never sync --delete).
-	## Flower (FLIP#1942): mint the next SuperNode key pairs, register them with the running
-	## SuperLink through the two one-shot ECS tasks, upload the private keys last.
+	## Flower (FLIP#1942, #2162): mint the next SuperNode key pairs, copy the public keys to the
+	## hub and restart the fl-api, whose start-up reset registers them (refused during a run
+	## unless FORCE=1; the outcome is read from its log), upload the private keys last.
 	## flip-api's pool is every kit (FLARE, FLIP#1720) or key pair (Flower) complete on every
-	## net, so the slots are claimable at the next trust registration — no Terraform apply,
-	## no restart.
+	## net, so the slots are claimable at the next trust registration — no Terraform apply.
 	@[ -n "$(N)" ] || { echo "❌ N is required, e.g. make add-fl-kits N=2 HUB=prod"; exit 1; }
-	@$(_AWS_ENV) N=$(N) YES=$(YES) FL_BACKEND=$(FL_BACKEND) ENV_NAME=$(ENV_CLASS) ./scripts/add_fl_kits.sh
+	@$(_AWS_ENV) N=$(N) YES=$(YES) FORCE=$(FORCE) FL_BACKEND=$(FL_BACKEND) ENV_NAME=$(ENV_CLASS) ./scripts/add_fl_kits.sh
 
 .PHONY: destroy-cert
 destroy-cert: ## Destroy only the ACM certificate (use with caution - will break HTTPS)

@@ -23,9 +23,15 @@
 #      new public keys (additive `aws s3 cp`; never `sync --delete`)
 #   3. copy the public keys to the hub's EFS, with the provisioning task definition
 #      Terraform already owns (`aws ecs run-task`), then start a new deployment of the
-#      fl-api: its start-up resets the SuperLink to idle with every key on EFS, or does
-#      so when the run in progress ends (#2162). The SuperLink and a run are untouched.
+#      fl-api, whose start-up resets the SuperLink to idle with every key on EFS (#2162),
+#      and read the outcome of that reset from the new fl-api's log: it must list every
+#      new slot, or say that a run in progress defers it to the run's end
 #   4. upload the private keys, last
+#
+# The fl-api is not restarted during a run: the script reads the running fl-api's own
+# log (CloudWatch, /ecs/fl-api-net-1), and refuses while its latest SuperLink lifetime
+# is a run's, or cannot be told, unless FORCE=1. That covers a run from the reset that
+# starts it; an app upload still in flight before that reset is not seen.
 #
 # flip-api's pool is every slot whose key pair is complete (FLIP#1942), and it reads S3
 # at every trust registration, so the slots are claimable at the next one — no
@@ -37,8 +43,8 @@
 #     (an S3 error aborts the run, it is never read as "empty")
 #   - never uses `upload-creds-to-s3` (`aws s3 sync --delete` over the whole net)
 #   - a slot's private key is uploaded only once its public key is on the hub's EFS and
-#     the fl-api's new deployment is stable, so the SuperLink admits the key at the next
-#     idle reset; a SuperNode that starts before then retries until it is admitted
+#     the new fl-api's start-up reset registered it, or deferred it to the end of the run
+#     in progress; a SuperNode that starts before then retries until it is admitted
 #   - a name is recorded before its key is minted, so it is never reused under this kit
 #     date: not after a failed run, and not after its key was deleted from S3 to withdraw
 #     it (the record is per kit date, so a new kit date starts from its own keys alone)
@@ -51,7 +57,12 @@ set -Eeuo pipefail
 AICENTRE_BUCKET_NAME="${AICENTRE_BUCKET_NAME:?AICENTRE_BUCKET_NAME must be set (run via make with HUB=<env>)}"
 FLOWER_KIT_DATE="${FLOWER_KIT_DATE:?FLOWER_KIT_DATE must be set (run via make with HUB=<env>)}"
 YES="${YES:-}"
+FORCE="${FORCE:-}"
 ECS_CLUSTER="${ECS_CLUSTER:-flip-cluster}"
+# How long to wait for the new fl-api to log the outcome of its start-up reset (a reset
+# waits 180 s + 30 s per key), and how often to look.
+STARTUP_RESET_WAIT_SECONDS="${FLOWER_STARTUP_RESET_WAIT_SECONDS:-900}"
+STARTUP_RESET_POLL_SECONDS=10
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
@@ -63,6 +74,8 @@ MINTED_S3="s3://${AICENTRE_BUCKET_NAME}/${MINTED_KEY}"
 # The one SuperLink ECS runs, the copy task's definition (ecs_efs_provision.tf) and its log.
 NET="net-1"
 TASK_LOG_GROUP="/ecs/fl-server-${NET}"
+FL_API_SERVICE="fl-api-${NET}"
+FL_API_LOG_GROUP="/ecs/${FL_API_SERVICE}"
 
 log() { echo "🧩 $*"; }
 
@@ -137,6 +150,21 @@ run_one_shot() { # <task family> <container> <service whose network to use> [ove
             "   — see its log in ${TASK_LOG_GROUP}."
 }
 
+# The latest line matching a filter pattern in the running fl-api task's own log stream
+# (awslogs prefix and container are both the service name), "None" when there is none.
+fl_api_log_line() { # <filter pattern> [start time, epoch ms]
+    local pattern="$1" start="${2:-}" arns arn streams=()
+    arns="$(aws ecs list-tasks --cluster "${ECS_CLUSTER}" --service-name "${FL_API_SERVICE}" \
+        --desired-status RUNNING --query 'taskArns' --output text)" || return 1
+    for arn in ${arns}; do
+        [[ "${arn}" == arn:* ]] && streams+=("${FL_API_SERVICE}/${FL_API_SERVICE}/${arn##*/}")
+    done
+    [[ ${#streams[@]} -gt 0 ]] || return 1
+    aws logs filter-log-events --log-group-name "${FL_API_LOG_GROUP}" --log-stream-names "${streams[@]}" \
+        ${start:+--start-time "${start}"} --filter-pattern "${pattern}" \
+        --query 'sort_by(events, &timestamp)[-1].message' --output text
+}
+
 # --- 1. Check the kit date, discover the net + compute the new slot names --------
 
 # The kit date comes from the operator's env file, and the copy to the hub below syncs
@@ -158,6 +186,28 @@ if [[ "${deployed_kits_uri%/}" != "${BASE_S3}" ]]; then
     echo "❌ The hub serves its Flower kits from '${deployed_kits_uri}', but FLOWER_KIT_DATE gives ${BASE_S3}." >&2
     echo "   Set FLOWER_KIT_DATE to the hub's date (finish or roll back a kit rotation first)." >&2
     exit 1
+fi
+
+# Restarting the fl-api during a run would cut off the run's submit and the hub's view of
+# it, so the fl-api's latest SuperLink lifetime must be idle. fl-api logs each one
+# ("... lifetime admitting ...") and the outcome of its start-up reset ("Start-up reset").
+if [[ "${FORCE}" == "1" ]]; then
+    log "FORCE=1: not checking whether a Flower run is in progress."
+else
+    lifetime_line="$(fl_api_log_line '?"lifetime admitting" ?"Start-up reset"')" || lifetime_line=""
+    case "${lifetime_line}" in
+    *"idle lifetime admitting"* | *"Start-up reset: "*) ;;
+    *"run lifetime admitting"* | *"Start-up reset deferred"*)
+        echo "❌ A Flower run is in progress on ${NET} (the fl-api's log: ${lifetime_line})." >&2
+        echo "   Minting restarts the fl-api; run this once the run has ended, or set FORCE=1 to go ahead." >&2
+        exit 1
+        ;;
+    *)
+        echo "❌ Could not tell whether a Flower run is in progress on ${NET}: the running fl-api's log" >&2
+        echo "   (${FL_API_LOG_GROUP}) gave '${lifetime_line:-no answer}'. Check it, then set FORCE=1 to go ahead." >&2
+        exit 1
+        ;;
+    esac
 fi
 
 nets_listing="$(aws s3 ls "${BASE_S3}/")" || {
@@ -274,11 +324,40 @@ ON_HUB=1
 # which the fl-api does at start-up, or once the run in progress ends (#2162). A new
 # deployment of the fl-api is that start-up; the SuperLink and any run keep going.
 log "${NET}: restarting the fl-api, which resets the SuperLink to idle with every key..."
-aws ecs update-service --cluster "${ECS_CLUSTER}" --service "fl-api-${NET}" --force-new-deployment \
+restart_ms="$(($(date +%s) * 1000))"
+aws ecs update-service --cluster "${ECS_CLUSTER}" --service "${FL_API_SERVICE}" --force-new-deployment \
     --query 'service.serviceName' --output text > /dev/null ||
-    die "❌ Could not start a new deployment of the fl-api-${NET} service — see the AWS error above."
-aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "fl-api-${NET}" ||
-    die "❌ The fl-api-${NET} service did not settle after its restart — check its events and log (/ecs/fl-api-${NET})."
+    die "❌ Could not start a new deployment of the ${FL_API_SERVICE} service — see the AWS error above."
+aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "${FL_API_SERVICE}" ||
+    die "❌ The ${FL_API_SERVICE} service did not settle after its restart — check its events and log (${FL_API_LOG_GROUP})."
+
+# The start-up reset runs once the new fl-api serves, so its outcome may come after the
+# service is stable.
+deadline=$((SECONDS + STARTUP_RESET_WAIT_SECONDS))
+while :; do
+    outcome="$(fl_api_log_line '"Start-up reset"' "${restart_ms}")" || outcome=""
+    [[ -n "${outcome}" && "${outcome}" != "None" ]] && break
+    ((SECONDS < deadline)) ||
+        die "❌ The new fl-api did not log the outcome of its start-up reset within ${STARTUP_RESET_WAIT_SECONDS} s" \
+            "   — see ${FL_API_LOG_GROUP}."
+    sleep "${STARTUP_RESET_POLL_SECONDS}"
+done
+case "${outcome}" in
+*"Start-up reset: "*)
+    admitted=" ${outcome//[,.]/ } "
+    for name in "${MINT_NAMES[@]}"; do
+        [[ "${admitted}" == *" ${name} "* ]] ||
+            die "❌ The fl-api's start-up reset did not register ${name}: ${outcome}"
+    done
+    log "${NET}: ${outcome##*Start-up reset: }"
+    ;;
+*"Start-up reset deferred"*)
+    log "${NET}: a run is in progress; the SuperLink registers ${MINT_NAMES[*]} once the run in progress ends."
+    ;;
+*)
+    die "❌ The fl-api's start-up reset failed: ${outcome}"
+    ;;
+esac
 
 # --- 4. Private keys last: only now does flip-api count the slots complete ------
 
@@ -292,4 +371,3 @@ done
 
 echo ""
 log "Minted ${MINT_NAMES[*]}: claimable at the next trust registration — no Terraform apply."
-log "The SuperLink admits them now, or once the run in progress ends."

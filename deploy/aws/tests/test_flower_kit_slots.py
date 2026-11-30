@@ -82,16 +82,25 @@ def test_add_fl_kits_runs_the_task_definition_terraform_owns():
 
 def test_add_fl_kits_restarts_the_fl_api_service_terraform_owns():
     """The fl-api's start-up resets the SuperLink to idle with every key on EFS, so a new deployment of the
-    service Terraform names is what registers the new keys; the private keys wait for it to settle."""
+    service Terraform names is what registers the new keys; the private keys wait for it to settle and for its
+    log to say the reset registered them. The script reads that log from the stream the task definition names."""
     code = re.sub(r"(?m)^\s*#.*$", "", ADD_KITS)
+    assert 'FL_API_SERVICE="fl-api-${NET}"' in code
+    assert 'FL_API_LOG_GROUP="/ecs/${FL_API_SERVICE}"' in code
+    assert '"${FL_API_SERVICE}/${FL_API_SERVICE}/${arn##*/}"' in code
     restart = code.index(
-        'aws ecs update-service --cluster "${ECS_CLUSTER}" --service "fl-api-${NET}" --force-new-deployment'
+        'aws ecs update-service --cluster "${ECS_CLUSTER}" --service "${FL_API_SERVICE}" --force-new-deployment'
     )
-    stable = code.index('aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "fl-api-${NET}"')
+    stable = code.index('aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "${FL_API_SERVICE}"')
+    outcome = code.index('fl_api_log_line \'"Start-up reset"\' "${restart_ms}"')
     private_keys = code.index('aws s3 cp "${work_dir}/keys/${key}" "${BASE_S3}/${NET}/keys/${key}"')
-    assert code.index("run_one_shot efs-provision-certs") < restart < stable < private_keys
+    assert code.index("run_one_shot efs-provision-certs") < restart < stable < outcome < private_keys
     services = strip_comments((AWS_DIR / "ecs_services.tf").read_text())
     assert 'name    = "fl-api-net-1"' in hcl_block(services, 'resource "aws_ecs_service" "fl_api_net_1"')
+    tasks = (AWS_DIR / "ecs_tasks.tf").read_text()
+    assert 'awslogs-stream-prefix = "fl-api-net-1"' in tasks
+    assert 'name              = "fl-api-net-1"' in tasks
+    assert 'name              = "/ecs/fl-api-net-1"' in (AWS_DIR / "ecs.tf").read_text()
     assert "run-task" not in code.replace("aws ecs run-task --cluster", "")
 
 

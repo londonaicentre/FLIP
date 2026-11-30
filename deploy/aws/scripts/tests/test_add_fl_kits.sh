@@ -375,7 +375,12 @@ mkdir -p "${FLOWER_MOCKBIN}"
 #   keys.fail / minted.fail — that read fails with an AWS error
 #   runtask.<family> — ECS refuses to start that task, with this reason
 #   restart.fail / stable.fail — the fl-api's new deployment is refused / does not settle
+#   lifetime        — the latest SuperLink-lifetime line in the running fl-api's log; default idle
+#   startup         — the new fl-api's "Start-up reset" line; default it admits Trust_1-4 and Trust_8;
+#                     "None" when it has logged none
+#   logs.fail / fltasks.fail — reading the fl-api's log / listing its tasks fails
 #   calls           — written by the mock: one line per write or task, in order
+#   reads           — written by the mock: the log streams each read of the fl-api's log named
 cat > "${FLOWER_MOCKBIN}/aws" <<'MOCK_AWS'
 #!/usr/bin/env bash
 fx="${FIXTURE_DIR}"
@@ -474,6 +479,33 @@ if [[ "$1" == "ecs" && "$2" == "describe-tasks" ]]; then
     if [[ -f "${fx}/copy.exit" ]]; then cat "${fx}/copy.exit"; else echo 0; fi
     exit 0
 fi
+if [[ "$1" == "ecs" && "$2" == "list-tasks" ]]; then
+    [[ -f "${fx}/fltasks.fail" ]] && { echo "An error occurred (AccessDeniedException)" >&2; exit 254; }
+    echo "arn:aws:ecs:eu-west-2:000000000000:task/flip-cluster/fltask1"
+    exit 0
+fi
+if [[ "$1" == "logs" && "$2" == "filter-log-events" ]]; then
+    [[ -f "${fx}/logs.fail" ]] && { echo "An error occurred (AccessDeniedException)" >&2; exit 254; }
+    group="" streams="" start=""
+    shift 2
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+        --log-group-name) group="$2" ;;
+        --log-stream-names) while [[ $# -gt 1 && "$2" != --* ]]; do streams+="$2 "; shift; done ;;
+        --start-time) start="$2" ;;
+        esac
+        shift
+    done
+    echo "${group} ${streams}" >> "${fx}/reads"
+    if [[ -n "${start}" ]]; then
+        if [[ -f "${fx}/startup" ]]; then paste -sd" " "${fx}/startup"; else
+            echo "INFO:     Start-up reset: the SuperLink admits Trust_1, Trust_2, Trust_3, Trust_4, Trust_8."
+        fi
+    elif [[ -f "${fx}/lifetime" ]]; then paste -sd" " "${fx}/lifetime"; else
+        echo "INFO:     SuperLink reset to an idle lifetime admitting Trust_1, Trust_2."
+    fi
+    exit 0
+fi
 echo "mock aws: unexpected call: $*" >&2
 exit 1
 MOCK_AWS
@@ -510,13 +542,14 @@ run_flower_case() {
     done
     LAST_OUT="$(printf 'n\n' | env PATH="${FLOWER_MOCKBIN}:${PATH}" \
         N="${N}" ENV_NAME=stag AICENTRE_BUCKET_NAME=testbucket FLOWER_KIT_DATE=2026-01-01 \
-        FL_BACKEND="${FLOWER_BACKEND:-flower}" FIXTURE_DIR="${FX}" YES="${YES_MODE}" \
-        bash "${SCRIPT}" 2>&1)"
+        FL_BACKEND="${FLOWER_BACKEND:-flower}" FIXTURE_DIR="${FX}" YES="${YES_MODE}" FORCE="${FORCE_MODE:-}" \
+        FLOWER_STARTUP_RESET_WAIT_SECONDS=0 bash "${SCRIPT}" 2>&1)"
     LAST_RC=$?
     echo "── ${name}"
     FLOWER_FIXTURES=()
     FLOWER_BACKEND=""
     YES_MODE=""
+    FORCE_MODE=""
 }
 
 check_calls() {  # assert the mock's call log: every write and task, in order
@@ -583,6 +616,85 @@ ${SYNC_TASK}
 ${RESTART}
 upload supernode_credentials_3
 upload supernode_credentials_4"
+check_contains "reports the start-up reset that registered them" 0 "admits Trust_1, Trust_2, Trust_3, Trust_4"
+check_reads() {  # assert the fl-api's log was read from its running task's own stream, before and after the restart
+    local got
+    got="$(cat "${FX}/reads")"
+    if [[ "${got}" == "$1" ]]; then
+        echo "   ✅ the fl-api's log is read from its running task's stream"
+        PASS=$((PASS + 1))
+    else
+        echo "   ❌ the fl-api's log is read from its running task's stream"
+        echo "      wanted: $1"
+        echo "      got: ${got}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+check_reads "/ecs/fl-api-net-1 fl-api-net-1/fl-api-net-1/fltask1 
+/ecs/fl-api-net-1 fl-api-net-1/fl-api-net-1/fltask1 "
+
+# --- The fl-api restart: refused during a run, and its outcome checked (#2162) ---------
+
+# A run lifetime (or a start-up that deferred its reset to a run) is the latest the fl-api logged: restarting it
+# would cut the run's submit or status off. Nothing is written.
+for line in "INFO: SuperLink reset to a run lifetime admitting Trust_1." \
+    "INFO: Start-up reset deferred: run 7 is in progress; the SuperLink admits every key once it ends." \
+    "WARNING: The SuperLink restarted outside fl-api; adopted its run lifetime admitting Trust_2."; do
+    YES_MODE=1
+    FLOWER_FIXTURES=("lifetime=${line}")
+    run_flower_case "flower: a run in progress refuses the mint (N=1)" 1 "net-1" "${PAIRS_1_2}"
+    check_contains "says a run is in progress and how to go ahead" 1 "set FORCE=1"
+    check_contains "quotes the log" 1 "${line}"
+    check_calls "nothing written" ""
+done
+
+# The fl-api's state cannot be told (its log unreadable, no line, a failed start-up reset): refused too.
+for spec in "logs.fail=1" "fltasks.fail=1" "lifetime=None" "lifetime=ERROR: Start-up reset failed: boom"; do
+    YES_MODE=1
+    FLOWER_FIXTURES=("${spec}")
+    run_flower_case "flower: an fl-api whose lifetime cannot be told refuses the mint (N=1)" 1 "net-1" "${PAIRS_1_2}"
+    check_contains "says why and how to go ahead" 1 "Could not tell whether a Flower run is in progress"
+    check_calls "nothing written" ""
+done
+
+# FORCE=1 goes ahead during a run; the new fl-api defers its reset to the run's end, which the run reports.
+YES_MODE=1
+FORCE_MODE=1
+FLOWER_FIXTURES=("lifetime=INFO: SuperLink reset to a run lifetime admitting Trust_1."
+    "startup=INFO: Start-up reset deferred: run 7 is in progress; the SuperLink admits every key once it ends.")
+run_flower_case "flower: FORCE=1 mints during a run, registration deferred (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "run succeeds" 0 "Minted Trust_3"
+check_contains "says the registration is deferred" 0 "registers Trust_3 once the run in progress ends"
+check_calls "the whole mint ran" \
+"record Trust_1 Trust_2 Trust_3 
+upload supernode_credentials_3.pub
+${SYNC_TASK}
+${RESTART}
+upload supernode_credentials_3"
+
+# The start-up reset admits the old keys but not the new one (an EFS copy the SuperLink did not see):
+# the private key never goes up.
+YES_MODE=1
+FLOWER_FIXTURES=("startup=INFO: Start-up reset: the SuperLink admits Trust_1, Trust_2, Trust_30.")
+run_flower_case "flower: a start-up reset that missed the new key fails the run (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "names the missing slot" 1 "did not register Trust_3"
+check_contains "says the hub keeps it" 1 "They are already on the hub's EFS"
+check_calls "the private key never reached S3" \
+"record Trust_1 Trust_2 Trust_3 
+upload supernode_credentials_3.pub
+${SYNC_TASK}
+${RESTART}"
+
+YES_MODE=1
+FLOWER_FIXTURES=("startup=ERROR: Start-up reset failed: The SuperLink's supervisor could not reset it (503)")
+run_flower_case "flower: a failed start-up reset fails the run with its error (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "gives the logged error" 1 "The SuperLink's supervisor could not reset it (503)"
+check_lacks "no private key" "Minted Trust_3"
+
+YES_MODE=1
+FLOWER_FIXTURES=("startup=None")
+run_flower_case "flower: no start-up outcome logged in time fails the run (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "says what it waited for" 1 "did not log the outcome of its start-up reset"
 
 # The copy task fails: no private key is uploaded, so no new slot is claimable, and the
 # abort says which public keys to delete.
