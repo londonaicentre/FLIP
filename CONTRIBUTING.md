@@ -167,7 +167,7 @@ the version used in the service's Dockerfile.
 Every image a trust node runs comes from `ghcr.io/londonaicentre/`: FLIP's own, and byte-identical copies of the
 third-party ones (Grafana, Loki, Alloy, XNAT's Docker socket proxy, the chart's `uv` and `busybox` helpers) under
 `ghcr.io/londonaicentre/mirror/`, listed with their digests in `trust/deploy/mirror-images.manifest` and pinned
-`<name>:<tag>@<digest>` in the compose files, the Helm chart and the Ansible seed role
+`<name>:<tag>@<digest>` in the compose files, the Helm chart and the Ansible roles
 (`scripts/tests/test_mirror_images.py` fails on drift). A site's proxy allowlist is by host name and cannot be
 narrowed to FLIP's packages, so one registry is the smallest ask and the digest is the control. Never add a
 `docker.io` image to anything a trust runs. To bump one: `docker buildx imagetools inspect <upstream>` for the new
@@ -388,11 +388,13 @@ compose file — avoid hardcoding values in Dockerfiles or compose files directl
 
 - `TRUST_API_KEY_HEADER` — HTTP header name for trust-to-hub authentication.
 - `TRUST_KEY_ROTATION_GRACE_DAYS` — how long a staged rotated trust key may stay unused before the
-  hub drops it (default 14). A deployed hub has no Terraform passthrough for it and uses the default.
+  hub drops it (default 14). Read from the env file by the development compose only; a deployed hub
+  has no Terraform passthrough for it and uses the default.
 - `TRUST_API_KEY` — single per-trust plaintext API key. Lives only in that trust's kit file
   (`trust/.env.<CODE>.<env>`), written by `make register-trusts`; never on the hub.
 - `FL_API_KEY` — the key flip-api sends to every FL API (`fl-api-net-N`) in the `FL_API_KEY_HEADER` header
-  (default `X-FL-API-Key`); every FL API route but `/health` requires it. Minted by `make up`; on ECS a
+  (default `X-FL-API-Key`, a code default on both sides that no compose file or ECS task passes);
+  every FL API route but `/health` requires it. Minted by `make up`; on ECS a
   Secrets Manager field.
 - `TRUST_INTERNAL_SERVICE_KEY_HEADER` — HTTP header name for trust-internal service auth (default
   `X-Trust-Internal-Service-Key`). Sent by every caller (trust-api, imaging-api, fl-client) on every
@@ -783,14 +785,14 @@ make -C trust/deploy/helm template-all-backends
 make -C trust/deploy/helm validate
 
 # Place this trust's FL participant kit onto the node, BEFORE deploying
-make -C trust/deploy/helm stage-kit KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>
+make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>
 
 # The OMOP core vocabulary (FLIP#923): download it on this host (AI Centre bucket access, your
-# AWS CLI profile; otherwise an OHDSI Athena export), then place the folder onto the node and set
-# OMOP_VOCAB_DIR=/opt/flip/omop-vocab in the kit (sync-kit turns it into omopDb.vocabLoad.hostPath;
-# without it no load runs)
+# AWS CLI profile; otherwise an OHDSI Athena export), then place the folder onto the node (omop-vocab/
+# under the kit's FLIP_DATA_ROOT, else /opt/flip/omop-vocab) and set OMOP_VOCAB_DIR in the kit to the
+# path stage-vocab printed (sync-kit turns it into omopDb.vocabLoad.hostPath; without it no load runs)
 make -C trust/deploy/helm download-vocab
-make -C trust/deploy/helm stage-vocab VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>
+make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>
 
 # Regenerate k8s-trust-<KIT>.yaml from the kit (validates its governance document, FLIP#1259)
 # without patching the cluster Secret; deploy-trust-k8s KIT= runs it first
@@ -812,8 +814,8 @@ make -C trust/deploy/helm kit-secret KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
 # steady; writes a JSON + markdown report under build/selftest/ and needs no hub
 make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>
 
-# NVFLARE job pods: give each approved project its entry in the site's NVFLARE study file (FLIP#1678);
-# run after the first deploy, each project approval and each upgrade
+# NVFLARE job pods: not needed since v0.16, the launcher builds each project's study entry at launch
+# (FLIP#1678); this writes only the operator's study file
 make -C trust/deploy/helm sync-project-studies KUBE_CONTEXT=<ctx>
 ```
 
@@ -1132,7 +1134,7 @@ gh workflow run docker_build_trust_trust_api.yml --ref <branch-name>
 
 Wait for green completion, then point your `.env` file's `DOCKER_TAG` at the sanitized branch name (the per-service workflows publish a `:<branch>` tag on every push).
 
-**The whole stack at one tag — a release candidate** (FLIP#1204). Push a *pre-release* tag at the release PR's head, `v<X.Y.Z>-rc.<N>`; every image workflow builds and pushes `:v<X.Y.Z>-rc.<N>`, exactly as the stable tag will, and a staging site can pin it with `make upgrade-onprem-trust … TAG=v<X.Y.Z>-rc.<N>`. Delete the git tag once the candidate is judged (`git push origin --delete v<X.Y.Z>-rc.<N>`): `release.yml` and the release-notes preview find the previous release with `git tag --list 'v*.*.*'`, and a leftover candidate would become the next release's `PREV_TAG`, shrinking its changelog to the span since the rc. The images can stay — they are plainly pre-release and nothing points sites at them.
+**The whole stack at one tag — a release candidate** (FLIP#1204). Push a *pre-release* tag at the release PR's head, `v<X.Y.Z>-rc.<N>`; every image workflow builds and pushes `:v<X.Y.Z>-rc.<N>`, exactly as the stable tag will, and a staging site can pin it with `make upgrade-onprem-trust … TAG=v<X.Y.Z>-rc.<N>`. Delete the git tag once the candidate is judged (`git push origin --delete v<X.Y.Z>-rc.<N>`): `release.yml` and the release-notes preview find the previous release with `git tag --list 'v*.*.*'`, and a leftover candidate would become the next release's `PREV_TAG`, shrinking its changelog to the span since the rc. The images can stay — they are plainly pre-release. Move every staging site off the candidate first: a Helm trust fetches its seed tools at the git tag its image tag names (FLIP#2118), so one still on a deleted candidate fails its next deploy at the seed hook.
 
 A tag push is not gated by branch protection — anyone with write access can push a `v*` tag at any commit — so every image workflow checks **what a stable tag may point at** itself (`.github/actions/release-tag-guard`): a `v<X.Y.Z>` whose commit is not on `main` fails the build rather than publishing release-looking images from unreleased code. Pre-release tags pass — that is the candidate path above. `.github/tests/actions/test_release_tag_guard.py` holds every image workflow to it. *Who* may create a `v*` tag is deliberately left to write access (a repository tag ruleset could restrict it to admins, but GitHub does not let the built-in Actions app bypass one, so `release.yml` would need its own GitHub App token first — not worth it for the current roster).
 

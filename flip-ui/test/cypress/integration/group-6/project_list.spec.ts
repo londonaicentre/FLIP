@@ -134,7 +134,7 @@ describe("project list", () => {
     });
 
     // The facts this guards — column x-offsets, rendered font weight, the dot's actual hue
-    // — are all computed style. jsdom compiles no Tailwind, so the unit tests can only
+    // — are all computed style. The unit tests' DOM compiles no Tailwind, so the unit tests can only
     // assert classes; this is the only layer that sees the real thing. All three are
     // batched into one visit deliberately.
     it("aligns the description column, drops the anchor's bold, and ties the staged dot to the spine", () => {

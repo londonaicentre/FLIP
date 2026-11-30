@@ -186,7 +186,8 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
 >
 > - **Where it is:** the kit file's `XNAT_DATA_DIR` wins. Every scaffolded kit sets it:
 >   `trust/.env.example` (copied by `make new-trust`) has `XNAT_DATA_DIR=./xnat-data`, i.e.
->   `<checkout>/trust/xnat/xnat-data`. If the kit omits it, the default is per-slot:
+>   `<checkout>/trust/xnat/xnat-data`. If the kit omits it, the default is `<FLIP_DATA_ROOT>/xnat` when the
+>   kit sets `FLIP_DATA_ROOT` (FLIP#2113), else per-slot:
 >   `/opt/flip/xnat-trust$(TRUST_NUM)` under `HUB=stag|prod` (`TRUST_NUM` = the kit's
 >   `FL_KIT_SLOT_NUMBER`), `./xnat-data-trust<N>` in dev. This keeps two trusts on one host isolated.
 > - **What to chown:** the kit's `XNAT_DATA_DIR` itself, to `1001:1001`. The live tree under it is
@@ -276,18 +277,18 @@ Install it as shown in [Direct usage](#onpremyml) (from `deploy/aws/`, where `uv
 The host/network firewall must allow outbound to **two separate Central Hub hosts** (different load balancers — both must be allowlisted):
 
 - **`app.flip.aicentre.co.uk`** — the edge CloudFront (HTTPS API, port 443).
-- **`fl.app.flip.aicentre.co.uk`** — the edge NLB (FL gRPC, default port 8002).
+- **`fl.app.flip.aicentre.co.uk`** — the edge NLB (FL traffic over TLS, on the kit's FL port: 443 on production (8002 stays open for trusts set up before FLIP#2051, or that set `FL_EDGE_PORT_OVERRIDE=8002`), 8003 on staging).
 
 ### Dynamic Public IP
 
-The hub keeps no per-trust allowlist, so a changed public IP (common with residential broadband) needs no hub-side change.
+The hub identifies a trust by its API key and FL kit credentials, not its address, so the hub API needs no change when the public IP changes (common with residential broadband). The hub's FL edge, however, admits only declared trust addresses on each port: give the FLIP team the new public address, or FL traffic times out.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
 | Trust not polling hub | Trust stack running? (`sudo docker ps` on trust host). Check trust-api logs for polling errors. |
-| `Connection timed out` (FL) or other outbound failures | Host/router firewall must allow outbound HTTPS (443) and gRPC (8002) to the two hosts in [Port Forwarding (NAT)](#port-forwarding-nat) |
+| `Connection timed out` (FL) or other outbound failures | Host/router firewall must allow outbound HTTPS (443) and the kit's FL port (443 on production, 8002 for a trust set up before FLIP#2051 or with `FL_EDGE_PORT_OVERRIDE=8002`, 8003 on staging) to the two hosts in [Port Forwarding (NAT)](#port-forwarding-nat) |
 | Ansible `Permission denied` | SSH key correct? User has sudo? `ANSIBLE_BECOME_PASS` set for local mode? |
 
 ## Related Documentation

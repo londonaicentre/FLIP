@@ -26,10 +26,13 @@ describe("AiRouteProgress", () => {
     });
 
     it("stays hidden, and out of the accessibility tree, while no navigation is in flight", () => {
-        const bar = mount(AiRouteProgress).find("[data-test=route-progress]");
+        // Attached: happy-dom computes no style for a detached element, so isVisible() would miss v-show.
+        const wrapper = mount(AiRouteProgress, { attachTo: document.body });
+        const bar = wrapper.find("[data-test=route-progress]");
 
         expect(bar.isVisible()).toBe(false);
         expect(bar.attributes("aria-hidden")).toBe("true");
+        wrapper.unmount();
     });
 
     it("shows the bar at the router's progress width", async () => {
