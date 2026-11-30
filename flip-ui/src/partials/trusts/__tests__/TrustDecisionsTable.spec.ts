@@ -36,6 +36,7 @@ const decided = (overrides: Partial<ITrustDecision> = {}): ITrustDecision => ({
     decidedByName: "Ada Admin",
     decidedAt: "2026-09-26T09:00:00.000Z",
     decidedAs: "SITE",
+    canDecide: true,
     ...overrides
 });
 

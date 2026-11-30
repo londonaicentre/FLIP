@@ -329,6 +329,11 @@ class Trust(SQLModel, table=True):
     auto_upgrade_window_start: str | None = Field(default=None)
     auto_upgrade_window_end: str | None = Field(default=None)
     auto_upgrade_timezone: str | None = Field(default=None)
+    # Who last changed those settings or cleared a failure, when, and as whom: the trust's own admin (SITE) or hub
+    # support (HUB) (FLIP#2177). My Trust names them, so a trust sees what support changed.
+    auto_upgrade_changed_by: UUID | None = Field(default=None)
+    auto_upgrade_changed_at: datetime | None = Field(default=None)
+    auto_upgrade_changed_as: DecisionMaker | None = Field(default=None)
     # The lease the upgrade agent claims before it recreates anything: while `upgrade_lease_expires_at` is in the
     # future the scheduler assigns no job to this trust. It expires by itself so a dead agent cannot wedge a trust.
     upgrade_lease_expires_at: datetime | None = Field(default=None)

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from flip_api.domain.schemas.status import DecisionMaker
 from flip_api.domain.schemas.types import TrimStr
 
 # ---------------------------------------------------------------------------
@@ -113,6 +114,16 @@ class AutoUpgradeLastAttempt(BaseModel):
     detail: str | None = None
 
 
+class AutoUpgradeChange(BaseModel):
+    """Who last changed the settings or cleared a failure, as the trust's admin (SITE) or hub support (HUB)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    by: str
+    at: str
+    acted_as: DecisionMaker = Field(alias="actedAs")
+
+
 class AutoUpgradeView(BaseModel):
     """A trust's auto-upgrade settings and status as its Trust Admin sees them (``GET /trust/{id}/auto-upgrade``)."""
 
@@ -131,6 +142,7 @@ class AutoUpgradeView(BaseModel):
     blocker_detail: str | None = Field(default=None, alias="blockerDetail")
     pending_since: str | None = Field(default=None, alias="pendingSince")
     last_attempt: AutoUpgradeLastAttempt | None = Field(default=None, alias="lastAttempt")
+    last_change: AutoUpgradeChange | None = Field(default=None, alias="lastChange")
 
 
 class AutoUpgradeFleetRow(BaseModel):
