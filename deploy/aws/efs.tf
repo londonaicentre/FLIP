@@ -258,6 +258,11 @@ resource "aws_security_group_rule" "efs_ingress_ecs_fl_api" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.efs_mount_target.id
   source_security_group_id = aws_security_group.ecs_fl_api.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "efs_ingress_ecs_fl_server" {
@@ -269,6 +274,11 @@ resource "aws_security_group_rule" "efs_ingress_ecs_fl_server" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.efs_mount_target.id
   source_security_group_id = aws_security_group.ecs_fl_server.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "efs_ingress_ecs_fl_serverapp" {
@@ -280,4 +290,8 @@ resource "aws_security_group_rule" "efs_ingress_ecs_fl_serverapp" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.efs_mount_target.id
   source_security_group_id = aws_security_group.ecs_fl_serverapp[0].id
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

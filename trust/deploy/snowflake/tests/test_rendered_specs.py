@@ -580,6 +580,8 @@ def test_orthanc_knows_xnat_as_a_modality(specs: dict) -> None:
     # Orthanc refused the full SPCS name as too long; the bare name resolves via the search list.
     assert modalities["XNAT"]["Host"] == "xnat-web"
     assert modalities["XNAT"]["Port"] == env["XNAT_PORT"]
+    # XNAT never C-GETs or C-STOREs, so a caller naming itself XNAT gets neither (FLIP-SR-102).
+    assert (modalities["XNAT"]["AllowGet"], modalities["XNAT"]["AllowStore"]) == (False, False)
 
 
 # --- found on the live account (review of #1600, #1710, #1756) ------------------------------------

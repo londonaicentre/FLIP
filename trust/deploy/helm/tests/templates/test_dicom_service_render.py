@@ -174,6 +174,8 @@ def test_orthanc_modality_resolves_to_the_rendered_dicom_service() -> None:
 
     xnat_modality = yaml.safe_load(modalities)["XNAT"]
     host, port = xnat_modality["Host"], xnat_modality["Port"]
+    # XNAT never C-GETs or C-STOREs, so a caller naming itself XNAT gets neither (FLIP-SR-102).
+    assert (xnat_modality["AllowGet"], xnat_modality["AllowStore"]) == (False, False)
     services = {doc["metadata"]["name"]: doc for doc in docs if doc.get("kind") == "Service"}
 
     assert host in services, f"Orthanc dials {host!r}, which the chart does not render"

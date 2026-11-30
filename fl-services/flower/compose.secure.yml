@@ -137,7 +137,7 @@ services:
   # slot (supernode_credentials_<N>.pub is Trust_<N>). The hub's SuperLinks have a supervisor that
   # registers keys itself (#2162). It waits for the Control API first: the SuperLink takes a few
   # seconds to accept connections after it starts.
-  supernode-keys:
+  register-keys:
     image: flwr/base:1.43.0-py3.13-ubuntu24.04
     volumes:
       - ${FLOWER_TLS_CERTS_DIR:-./provision/creds/net-1/certificates}:/certs:ro
@@ -204,7 +204,7 @@ services:
         limits:
           cpus: "4"
     depends_on:
-      supernode-keys:
+      register-keys:
         condition: service_completed_successfully
       fleet-proxy:
         condition: service_started
@@ -257,7 +257,7 @@ services:
         limits:
           cpus: "4"
     depends_on:
-      supernode-keys:
+      register-keys:
         condition: service_completed_successfully
       fleet-proxy:
         condition: service_started

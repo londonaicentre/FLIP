@@ -43,8 +43,9 @@ on:
       - "deploy/data_root.mk"
       # sync_k8s_kit.py reads the kit's TRUST_DATA_SEED through it.
       - "trust/deploy/scripts/trust_kit_lib.py"
-      # xnat-db-migrate-dump reads the PostgreSQL major from .env and pipes these scripts in
-      # (tests/test_makefile.py, FLIP#1812).
+      # Compose's xnat-db-migrate-dump reads the PostgreSQL major from .env and pipes these scripts in
+      # (tests/test_makefile.py, FLIP#1812). On Helm the chart's own pre-upgrade hook replaces that step,
+      # so the scripts still decide what a Compose upgrade does and the chart no longer invokes them.
       - "trust/xnat/.env"
       - "trust/xnat/scripts/xnat_db_*.sh"
       # The fl-client-init script the chart's init container runs (tests/templates/test_fl_client_resources_render.py).

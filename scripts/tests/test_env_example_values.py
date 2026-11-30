@@ -104,8 +104,8 @@ def _values_through_make(path: Path, names: list[str]) -> dict[str, str]:
     return dict(re.findall(r"^([A-Za-z_][A-Za-z0-9_]*)=\[(.*)\]$", run.stdout, re.M))
 
 
-def test_example(rel: str) -> None:
-    print(f"test_example({rel})")
+def _check_example(rel: str) -> None:
+    print(f"check_example({rel})")
     path = REPO_ROOT / rel
     assignments = _assignments(path)
     _assert(bool(assignments), f"{rel} has assignments (parser sanity)", detail="none found — file moved?")
@@ -129,6 +129,11 @@ def test_example(rel: str) -> None:
     )
 
 
+def test_every_example() -> None:
+    for rel in ENV_EXAMPLES:
+        _check_example(rel)
+
+
 def test_guard_catches_an_inline_comment() -> None:
     """The make-side check sees the padding this test exists for (it would pass vacuously otherwise)."""
     print("test_guard_catches_an_inline_comment")
@@ -141,9 +146,13 @@ def test_guard_catches_an_inline_comment() -> None:
 
 
 def main() -> None:
-    test_guard_catches_an_inline_comment()
-    for rel in ENV_EXAMPLES:
-        test_example(rel)
+    # Discovered rather than listed, so a new test function cannot run nowhere while the suite reports green.
+    tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
+    if not tests:
+        print("no tests discovered")
+        sys.exit(1)
+    for test in tests:
+        test()
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
     sys.exit(0 if FAIL == 0 else 1)

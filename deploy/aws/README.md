@@ -1476,6 +1476,45 @@ replacement (`desired_count` 1, `deployment_minimum_healthy_percent` 100) and th
 run is held by fl-server, not the hub. Watching it would hold nearly every apply,
 since any image-tag change updates the task definition.
 
+### Replacing a security group ([FLIP#2093](https://github.com/londonaicentre/FLIP/issues/2093))
+
+AWS cannot change a security group's name, description or VPC in place, so Terraform replaces the group. A
+group with a network interface in it (an ECS task, an EFS mount target, the RDS Proxy, a load balancer) cannot be
+deleted. Under a fixed `name`, Terraform deletes first: the group's rules go, then the delete fails with
+`DependencyViolation` after 15 minutes, and whatever the group admitted stays cut off. v0.16.0's production apply
+failed this way on `ecs_fl_api`, and flip-api could not reach the FL API until the apply was finished by hand.
+
+The three ECS groups (`ecs_sg.tf`) take a `name_prefix` and `create_before_destroy`, and so does every rule that
+names them. A replacement then creates the new group and its rules, moves the service onto it (a rolling
+deployment), and deletes the old group once the old task has stopped. The old rules still go before the old task
+stops, so a replacement costs a minute or two while the new task starts: do it in a quiet FL window. Moving
+`fl-server-net-1` or `fl-api-net-1` to a new group starts a new task, which the FL gate above holds like any other
+FL change. On NVFLARE, restart the trusts' FL clients afterwards (a client that reconnects to a restarted server
+can lose its org). On Flower the key-registration one-shot re-runs by itself.
+
+`scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
+fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).
+It runs on the PR plan, where it fails the check, and before every apply. Neither `fl_quiesced` nor a stopped
+estate releases it, because the plan is broken, not FL-disruptive. When it fires, either give that group
+`name_prefix` and `create_before_destroy` (and its rules the same lifecycle), or undo the edit that forces the
+replacement.
+
+**Moving a group to `name_prefix` replaces it once.** The first apply of FLIP#2093's change replaces all three
+ECS groups on each estate. Start staging first (`scripts/staging-power.sh start`): with the services at 0 no task
+holds a group, so the risky step would not run at all.
+
+**Recovering an apply that already failed this way** (one run from a laptop, which skips the guard): the old
+group is still there with its rules gone. For an ECS service:
+
+1. Note the service's desired count, then scale it to 0:
+   `aws ecs update-service --cluster <cluster> --service <service> --desired-count 0`.
+2. Wait until no interface is left in the old group:
+   `aws ec2 describe-network-interfaces --filters Name=group-id,Values=<sg-id> --query 'length(NetworkInterfaces)'`
+   returns 0.
+3. Re-run the apply from the laptop ([Break-glass](#break-glass)): CI's guard refuses the same plan.
+4. Scale the service back to the count from step 1. The apply does not restore it: `desired_count` is in
+   `ignore_changes` ([FLIP#1596](https://github.com/londonaicentre/FLIP/issues/1596)).
+
 ### Release applies: pinning `v<X.Y.Z>` instead of the sha (FLIP#1283)
 
 A release merge to `main` is applied twice, and the second apply is the one that
@@ -1716,10 +1755,10 @@ commit a re-render whose only change is the graphviz that made it.
 - **Network**: the accelerator-provisioned VPC, discovered by Name tag (`network_lza.tf`): compute in its TGW-routed **app** subnets, RDS in the isolated **data** subnets. No IGW and no NAT — AWS APIs go through the estate's central interface endpoints, images through the in-account ECR pull-through cache.
 - **ECS Fargate cluster**: Runs the Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) as awsvpc tasks in the **app subnets**. Task definitions, services, and per-service security groups live in `ecs*.tf` and `iam_ecs.tf`.
 - **Central Hub SSM bastion**: t3.micro instance with a 10 GB root volume in a **private subnet**. It carries only the SSM managed IAM policy and a PostgreSQL client for ad-hoc RDS operations; application workloads run on ECS Fargate.
-- **Internal NLB** (`module.fl_server_internal_nlb`, `fl_ingress_lza.tf`): one static private IP per app subnet, which the networking account's edge registers once as targets. A `:443` web listener forwards to the `ecs-flip-api-lza` target group (TLS on the ACM certificate, ending at the NLB) and an `FL_SERVER_PORT` listener to the `fl-server-net-1` target group. Its security group admits the networking ingress CIDRs and the VPC CIDR. **Why an NLB?** FLARE FL traffic is end-to-end mutual TLS (a WebSocket inside it), and a Layer 7 load balancer terminates TLS, which breaks FLARE's own certificate handshake. An NLB (Layer 4) does raw TCP pass-through, so the FL client and FL server complete their mTLS handshake untouched.
+- **Internal NLB** (`module.fl_server_internal_nlb`, `fl_ingress_lza.tf`): one static private IP per app subnet, which the networking account's edge registers once as targets. A `:443` web listener forwards to the `ecs-flip-api-lza` target group (TLS on the ACM certificate, ending at the NLB) and an `FL_SERVER_PORT` listener to the `fl-server-net-1` target group. Its security group admits the networking ingress CIDRs, plus, on NVFLARE, fl-api's security group on the FL port (its FLARE admin kit dials the bare `fl-server-net-1` name, which resolves here); nothing else in the VPC, the bastion included. **Why an NLB?** FLARE FL traffic is end-to-end mutual TLS (a WebSocket inside it), and a Layer 7 load balancer terminates TLS, which breaks FLARE's own certificate handshake. An NLB (Layer 4) does raw TCP pass-through, so the FL client and FL server complete their mTLS handshake untouched. The driver being called `http` does not change this: the WebSocket runs inside that mutual TLS, and the server checks each trust's client certificate against FLIP's root CA in the handshake. NVFLARE's `connection_security: tls` would let an ALB or CloudFront end TLS, but the server would then stop asking for a client certificate and a trust's identity would rest on NVFLARE's own registration tokens alone, so FLIP keeps `mtls`. A Flower SuperNode authenticates in the application layer and its fleet proxy ends TLS itself, so it would survive an L7 front; it shares the NLB to keep one FL path for both backends.
 - **Edge (networking account)**: CloudFront with its WAF, serving the UI bucket over cross-account OAC and relaying `/api/*`, and an internet-facing edge NLB for FL traffic — declared in aicentre-lza-iac, not here.
 - **ACM**: one `eu-west-2` certificate for the web listener, issued into the account by `aicentre-lza-iac`.
-- **Route53**: a private hosted zone resolving the FL server's bare name to the internal NLB for in-VPC callers; the public records live in the networking account.
+- **Route53**: a private hosted zone resolving the FL server's bare name to the internal NLB for fl-api's FLARE admin kit; the public records live in the networking account.
 - **EFS**: Shared file systems and access points used by the FL services for workspace volumes (configs, certs, transfer dir). Mount targets live in the **app subnets**.
 - **Cloud Map (Service Discovery)**: Private DNS namespace `flip.local` used for ECS task-to-task resolution (e.g. `fl-api-net-1.flip.local`).
 - **RDS**: PostgreSQL 17 managed database (Terraform default, see `var.postgres_version`), in the **data subnets**. Subnet group + security group ingress restricted to the Central Hub bastion SG and the `flip-api` ECS task SG.
@@ -1752,12 +1791,12 @@ Ingress at the internal NLB (not at any EC2 SG — the bastion has no inbound ru
 | Port | Load balancer | Status | Source allow-list | Purpose |
 | ---- | ------------- | ------ | ----------------- | ------- |
 | **22** | — | 🔴 **CLOSED everywhere** | n/a | SSH never exposed — remote access is via SSM Session Manager tunnel |
-| **443** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the VPC CIDR | `/api/*` relayed from the edge CloudFront to `flip-api` (TLS, ending at the NLB) |
-| **`FL_SERVER_PORT`** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the VPC CIDR | TCP pass-through (TLS) from the edge NLB to the `fl-server-net-1` Fargate task |
+| **443** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` | `/api/*` relayed from the edge CloudFront to `flip-api` (TLS, ending at the NLB) |
+| **`FL_SERVER_PORT`** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the `ecs-fl-api` SG (NVFLARE admin) | TCP pass-through (TLS) from the edge NLB to the `fl-server-net-1` Fargate task |
 
 Ports referenced internally only (no internet-facing ingress; reached only from inside the VPC or from the load balancers):
 
-- **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally.
+- **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks) reach it.
 - **8000** — `fl-api-net-1` ECS task port (`local.api_container_port`). Cloud Map internal only; no LB and no external ingress.
 - **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG and the `flip-api` ECS task SG.
 - **Trust API** — no inbound port needed; trusts poll the hub outbound.

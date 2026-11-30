@@ -205,8 +205,8 @@ ability to rewrite every workload in that namespace, so it is an opt-in rather t
 or set ``K8S_AUTO_UPGRADE=true`` in the kit file so every later deploy keeps it. This records the release in
 ConfigMaps, applies the Trust's Secret outside the release (so no password is stored where the agent can read it),
 and switches the agent on. The deploy refuses to run when the release is recorded the other way, because it would
-install a second copy; a Trust deployed before this setting existed needs its release record moved first (see the
-chart's README).
+install a second copy; a Trust deployed before this setting existed needs its release record moved first (see
+:ref:`auto-upgrade-existing-trust`).
 
 How the agent behaves:
 
@@ -232,11 +232,43 @@ How the agent behaves:
   are not in ``helm get values``, so reading them takes a deliberate act that the cluster's audit log records, not a
   side effect of finding the release. Treat the agent's ServiceAccount as one that can reach the namespace's Secrets.
 
-.. warning::
+.. _auto-upgrade-existing-trust:
 
-   A Kubernetes Trust whose release is still recorded the old way (Helm's Secret driver) cannot be upgraded by the
-   agent; it will report **Failed** instead. Moving such a Trust across is a deliberate one-off migration, not
-   something a chart upgrade does to a live site.
+Switching on an existing Kubernetes Trust
+-----------------------------------------
+
+A Trust deployed before automatic upgrades existed has its Helm release recorded in Secrets, Helm's default.
+The agent reads only ConfigMaps, because its identity is not allowed to read Secrets. Until the record is
+moved it cannot see the release and reports **Failed**. Check which applies:
+
+.. code-block:: bash
+
+   python3 trust/deploy/helm/scripts/release_driver.py --release trust-release --namespace flip-trust
+
+Exit code 1 means the move is needed. It is a one-off step per Trust, run by the operator, in three commands:
+
+.. code-block:: bash
+
+   make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx>             # prints the plan, changes nothing
+   make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx> CONFIRM=1   # moves the record
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> AUTO_UPGRADE=1
+
+What the move does and does not do:
+
+- **It changes only Helm's record of the release.** No pod, volume, StatefulSet or Service is touched, so
+  nothing restarts and no data moves. Every past revision is kept, so ``helm history`` and ``helm rollback``
+  still work.
+- **It takes the passwords out of the record.** The old record held the Trust's passwords; the new one
+  points at the existing Trust Secret instead, and that Secret is marked so that Helm never deletes it.
+  The AUTO_UPGRADE deploy then manages the Secret with ``kubectl``, outside the release.
+- **It checks before it commits.** The old records are removed only after Helm reads the same history
+  through the new ones. It refuses to run while a Helm operation is in progress, and a second run does
+  nothing. A run interrupted part-way is finished by the next one; records something else wrote are
+  refused rather than overwritten. The passwords also leave the copy Helm keeps of the packaged chart,
+  which an older release carries.
+
+Add ``K8S_AUTO_UPGRADE=true`` to the Trust's kit file so every later deploy keeps the new setting; a deploy
+without it is refused rather than installing a second copy.
 
 Off
 ===
@@ -375,16 +407,22 @@ admin-only: a Trust Admin's own Trust is on My Trust.
 Turning it on or off
 ********************
 
-.. warning::
-
-   Until FLIP#2071 lands, the agent runs neither ``xnat-init``
-   nor the xnat-db dump that must precede a PostgreSQL major-version change. **Do not switch it on for a Trust that
-   runs XNAT** — which is every production Trust. The chart refuses ``autoUpgrade.enabled`` while ``xnat.enabled`` is
-   set, so a deploy with the agent on fails until then. Upgrade those Trusts by hand (:ref:`admin-upgrading-sites`).
-
 - **Defaults.** The agent is off in the chart and the switch is off on the hub, so every Trust starts **off** — no
   live site is surprised. The operator enables the agent at deploy time, then a Trust Admin opts in from My Trust,
   and the setting can be turned off there at any time.
+- **XNAT.** A Trust that runs XNAT is upgraded like any other. The agent runs ``xnat-init`` on every upgrade, so a
+  release that changes XNAT's configuration takes effect; and before a release that moves ``xnat-db`` to a new
+  PostgreSQL major, the chart stops ``xnat-web`` and dumps the ``xnat`` database beside the running cluster for the
+  new server to restore on its first start. If that dump fails, nothing is upgraded: ``xnat-web`` is started again on
+  the old server, the attempt is reported as *Failed*, and the Trust stays on the release it was on.
+
+  The one way out of that pattern is a helm client that stops waiting while the hook is still running: the dump would
+  finish, ``xnat-web`` would stay at zero because the upgrade is meant to bring it back, and there is no operator at
+  the cluster on this path. So the agent derives its ``--timeout`` from the release's own
+  ``xnat.db.migrateDump.timeoutSeconds`` (plus the hook's Job allowance), and the chart refuses an
+  ``autoUpgrade.activeDeadlineSeconds`` that cannot cover the hook and still leave the agent its verification time.
+  A failed attempt after a *successful* dump therefore still reports *Failed*, and that Trust's ``xnat-web`` needs
+  ``kubectl -n <namespace> scale deployment <xnat-web> --replicas=1`` by hand.
 - **What the agent checks first.** Before the window or the job list it looks at the site itself: ``trust-api``'s
   ``/health`` answering, no dead tasks, and a hub key that still matches. A Trust that fails any of those is reported
   with the failing check, rather than being upgraded on top of a problem the upgrade did not cause. The full order
