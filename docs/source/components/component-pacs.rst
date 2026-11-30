@@ -380,7 +380,9 @@ To apply a changed list:
 - **Compose:** ``make -C trust/xnat upgrade-xnat KIT=<CODE> HUB=<hub>``. XNAT reads the list from its container's
   environment, which only a redeploy of its stack changes, so re-running the configure step alone keeps the old list.
   The upgrade keeps XNAT's data.
-- **Kubernetes:** ``helm upgrade`` with the new ``pacs.storeSenders``. The XNAT init job applies it.
+- **Kubernetes:** ``helm upgrade`` with the new ``pacs.storeSenders``. The XNAT init job applies it. Give several
+  entries as a list in a values file, or ``--set 'pacs.storeSenders={A@10.0.0.10,B@10.0.0.11}'``: in a plain
+  ``--set``, Helm reads a comma as the start of another key.
 
 The whitelist covers every sender, so a test C-STORE from the trust's own Orthanc is refused too. While it is on, the
 checks that send one against the deployed trust skip it and say why: ``smoke-cstore`` and ``selftest`` on Kubernetes,
@@ -394,6 +396,12 @@ and ``smoke-cstore`` on Snowflake. Verify the DICOM path by importing one study 
 
 The whitelist is a second layer, not a replacement for restricting ``XNAT_PORT`` on the network to the PACS's
 sending addresses.
+
+.. note::
+
+   An address entry only works where XNAT sees the PACS's own address. FLIP arranges that on Compose (host-mode
+   publishing) and Kubernetes (``externalTrafficPolicy: Local``). It has not been checked for a Snowflake trust: before
+   relying on an IP entry there, send one study and read the sender address in XNAT's ``received.log``.
 
 Scheduling and throughput
 =========================

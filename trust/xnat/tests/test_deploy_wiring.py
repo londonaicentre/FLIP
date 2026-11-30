@@ -423,20 +423,30 @@ def test_refuses_to_publish_both_services_on_one_port(tmp_path):
     assert "must differ" in result.stdout + result.stderr
 
 
-def run_check_ports(tmp_path, kit: str, *, held: str = "", ours: str = "") -> subprocess.CompletedProcess:
-    """Runs xnat-check-ports against a kit, with ``ss`` answering ``held`` and this stack publishing ``ours``."""
+def run_check_ports(
+    tmp_path, kit: str, *, held: str = "", ours: str = "", remote: str = ""
+) -> subprocess.CompletedProcess:
+    """Runs xnat-check-ports against a kit, with ``ss`` answering ``held`` and this stack publishing ``ours``.
+
+    ``remote`` puts the docker context on ssh: ``reach`` runs the one command string ssh is handed (as the
+    node's shell would), ``fail`` exits as an unreachable or prompting ssh does.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "ss").write_text(f"#!/bin/sh\nprintf '%s' '{held}'\n")
+    (bin_dir / "ss").write_text(f"#!/bin/sh\nprintf '%s\\n' '{held}' | grep -v '^$'\nexit 0\n")
+    endpoint = "ssh://node" if remote else "unix:///var/run/docker.sock"
     (bin_dir / "docker").write_text(
         "#!/bin/sh\n"
         'case "$1 $2" in\n'
         f"  'service inspect') echo ' {ours}';;\n"
-        "  'context show') echo default;;\n"
-        "  'context inspect') echo unix:///var/run/docker.sock;;\n"
+        "  'context show') echo node;;\n"
+        f"  'context inspect') echo {endpoint};;\n"
         "esac\n"
     )
-    for tool in ("ss", "docker"):
+    # ssh hands the remote shell one string; a stub that ran its arguments separately would hide the bug.
+    ssh = 'while [ "$1" = -o ]; do shift 2; done; shift; exec sh -c "$*"' if remote == "reach" else "exit 255"
+    (bin_dir / "ssh").write_text(f"#!/bin/sh\n{ssh}\n")
+    for tool in ("ss", "docker", "ssh"):
         (bin_dir / tool).chmod(0o755)
     kit_file = tmp_path / "kit.env"
     kit_file.write_text(f"XNAT_PORT=8104\nXNAT_WEB_PORT=8105\n{kit}")
@@ -459,6 +469,19 @@ def test_a_real_pacs_deploy_refuses_a_dicom_port_another_process_holds(tmp_path)
     assert result.returncode != 0, result.stdout
     assert "XNAT_PORT 8104 is already in use" in result.stdout + result.stderr
     assert HELD in result.stdout
+
+
+def test_the_dicom_port_check_reaches_a_remote_node_over_ssh(tmp_path):
+    """An EC2 node's upgrade runs from the admin workstation: the probe must run on the node, as one command."""
+    result = run_check_ports(tmp_path, "PACS_HOST=pacs.trust.nhs.uk\n", held=HELD, remote="reach")
+    assert result.returncode != 0, result.stdout
+    assert "XNAT_PORT 8104 is already in use" in result.stdout
+
+
+def test_a_dicom_port_probe_that_cannot_run_warns_rather_than_passing_silently(tmp_path):
+    result = run_check_ports(tmp_path, "PACS_HOST=pacs.trust.nhs.uk\n", held=HELD, remote="fail")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "the probe did not run on the node: not checking that XNAT_PORT 8104 is free" in result.stdout
 
 
 @pytest.mark.parametrize(

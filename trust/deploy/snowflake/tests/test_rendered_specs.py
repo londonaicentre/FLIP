@@ -566,6 +566,12 @@ def test_smoke_cstore_skips_while_the_sender_whitelist_is_on(specs: dict, tmp_pa
     assert "CURL" not in result.stdout
 
 
+@pytest.mark.parametrize(("value", "expected"), [(" , ,", ""), (" A@10.0.0.1, ,B ", "A@10.0.0.1,B")])
+def test_store_senders_reach_the_specs_as_configure_reads_them(value: str, expected: str) -> None:
+    """Blanks and empty entries leave the whitelist off, so the smoke must not skip on them."""
+    assert spec_templates._store_senders({"PACS_STORE_SENDERS": value}) == expected
+
+
 def test_orthanc_knows_xnat_as_a_modality(specs: dict) -> None:
     """Without ORTHANC__DICOM_MODALITIES, a C-STORE to XNAT is a 404 (live account)."""
     env = containers(specs["orthanc"])[0]["env"]

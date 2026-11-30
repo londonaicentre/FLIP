@@ -43,10 +43,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
 from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
 ORTHANC_URL = "http://orthanc:8042"
 # XNAT as the xnat-web pod reaches itself.
 XNAT_URL = "http://127.0.0.1:8080"

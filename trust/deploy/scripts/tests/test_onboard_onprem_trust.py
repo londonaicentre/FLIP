@@ -1158,6 +1158,8 @@ def test_67_dicom_sender_whitelist_row() -> None:
         ("PACSSTORE@10.0.0.10, PACSSTORE", "PACSSTORE:"),
         ("PACSSTORE@", "PACSSTORE@:"),
         ("PACSSTORE@pacs.trust.nhs.uk", "PACSSTORE@pacs.trust.nhs.uk:"),
+        ("PACSSTORE@0.0.0.0/0", "PACSSTORE@0.0.0.0/0:"),
+        ("::/0", "::/0:"),
     ):
         weak = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
         _assert(weak.status == mod.Status.WARN, f"{senders!r}: WARN", weak.detail)

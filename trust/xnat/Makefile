@@ -527,12 +527,18 @@ ifneq ($(REAL_PACS),)
 	@# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
 	@ours="$$(docker service inspect $(XNAT_STACK)_xnat-web --format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"; \
 	case "$$ours " in *" $(XNAT_PORT_EFFECTIVE) "*) exit 0;; esac; \
+	probe='command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)" && echo PROBED'; \
 	ctx="$$(docker context show 2>/dev/null)"; \
 	case "$$(docker context inspect "$$ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
-		ssh://*) on_node="ssh $$ctx";; *) on_node="";; esac; \
-	held="$$($$on_node sh -c 'command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)"' 2>/dev/null)"; \
-	if [ "$$held" = NO_SS ]; then \
-		echo "⚠️  ss is not installed on the node: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free."; \
+		ssh://*) held="$$(ssh -o BatchMode=yes "$$ctx" "$$probe" 2>/dev/null)";; \
+		*) held="$$(sh -c "$$probe" 2>/dev/null)";; \
+	esac; \
+	case "$$held" in \
+		NO_SS) why="ss is not installed on the node";; *PROBED) why="";; *) why="the probe did not run on the node";; \
+	esac; \
+	held="$$(printf '%s\n' "$$held" | grep -v '^PROBED$$')"; \
+	if [ -n "$$why" ]; then \
+		echo "⚠️  $$why: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free. If something holds it, xnat-web cannot bind it."; \
 	elif [ -n "$$held" ]; then \
 		echo "ERROR: XNAT_PORT $(XNAT_PORT_EFFECTIVE) is already in use on the node:"; \
 		printf '%s\n' "$$held" | sed 's/^/       /'; \

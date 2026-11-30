@@ -1120,7 +1120,8 @@ def check_dicom_senders(kit_vars: dict[str, str], kit_present: bool, kit_path: s
             return Check(
                 label,
                 Status.WARN,
-                "PACS_STORE_SENDERS is set on the mocked PACS, so XNAT refuses Orthanc's C-STORE",
+                "PACS_STORE_SENDERS is set on the mocked PACS: XNAT refuses Orthanc's C-STORE, so every imaging"
+                " retrieval times out",
                 [f"In {kit_path}: remove PACS_STORE_SENDERS. {apply}"],
             )
         return Check(label, Status.PASS, "mocked PACS: the receiver is not published on the host")
@@ -1134,8 +1135,7 @@ def check_dicom_senders(kit_vars: dict[str, str], kit_present: bool, kit_path: s
 
     def is_address(text: str) -> bool:
         try:
-            ipaddress.ip_network(text, strict=False)
-            return True
+            return ipaddress.ip_network(text, strict=False).prefixlen > 0  # /0 is every address
         except ValueError:
             return False
 
