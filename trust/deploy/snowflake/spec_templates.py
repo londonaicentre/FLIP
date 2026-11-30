@@ -802,6 +802,9 @@ def _orthanc(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Rend
                                     "AET": aet,
                                     "Host": names.short_dns("xnat-web"),
                                     "Port": kit.get("XNAT_PORT", "8104"),
+                                    # XNAT queries and retrieves by C-MOVE; never C-GET or C-STORE (FLIP-SR-102).
+                                    "AllowGet": False,
+                                    "AllowStore": False,
                                 }
                                 for aet in [kit.get("XNAT_AETITLE", "").strip() or "XNAT"]
                             }

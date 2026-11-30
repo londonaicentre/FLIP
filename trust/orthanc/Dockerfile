@@ -27,6 +27,12 @@ FROM orthancteam/orthanc:26.11.1
 # /orthanc/ proxy.
 ENV ORTHANC__AUTHENTICATION_ENABLED=true
 
+# DICOM: an AE title Orthanc does not know may not C-STORE (FLIP-SR-102). FLIP's one peer, XNAT,
+# only queries and retrieves; the studies reach Orthanc by its REST API (seeding), never by C-STORE.
+# A site that relays from a hospital PACS through Orthanc must register that PACS's storing AE title
+# as a modality. C-FIND, C-MOVE and C-GET from an unknown AE are refused by Orthanc's own defaults.
+ENV ORTHANC__DICOM_ALWAYS_ALLOW_STORE=false
+
 COPY --chmod=0755 flip-entrypoint.sh /flip-entrypoint.sh
 
 # The container also runs as a kit's FLIP_UID (FLIP#1731), which owns neither /etc/hostid nor
