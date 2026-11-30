@@ -160,8 +160,9 @@ def test_published_ports_are_flat_references():
     'ports'" — the fallback has to be resolved by the Makefile, not by compose.
     """
     for compose in (COMPOSE, REAL_PACS_OVERLAY):
-        for entry in published_ports(compose):
-            assert not re.search(r"\$\{[^}]*\$\{", entry), f"nested substitution in {compose.name}: {entry}"
+        for line in compose.read_text().splitlines():
+            if re.match(r"\s*(-\s+)?(target|published):", line) or line in published_ports(compose):
+                assert not re.search(r"\$\{[^}]*\$\{", line), f"nested substitution in {compose.name}: {line}"
 
 
 def test_base_stack_publishes_only_the_web_ui():
@@ -173,14 +174,19 @@ def test_base_stack_publishes_only_the_web_ui():
     assert published_ports() == ["${XNAT_WEB_PORT}:8080"]
 
 
-def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():
-    """Same number both sides of the mapping.
+def test_real_pacs_overlay_publishes_the_receiver_in_host_mode_on_the_port_xnat_binds():
+    """Same number both sides of the mapping, bound on the node rather than through the routing mesh.
 
     FLIP retrieves by DQR: after the C-MOVE the PACS opens a new association back to XNAT to
     C-STORE the studies, and DQR matches that destination against a registered receiver by exact
-    AE title and port, so no host:container translation is possible on this leg.
+    AE title and port, so no host:container translation is possible on this leg. Host mode keeps the
+    PACS's own address, which the sender whitelist's AE@IP entries match (FLIP#1143): through the
+    mesh XNAT sees Swarm's ingress address for every sender.
     """
-    assert published_ports(REAL_PACS_OVERLAY) == ["${XNAT_PORT}:${XNAT_PORT}"]
+    entry = re.search(r"^    ports:\n((?:      .*\n)+)", REAL_PACS_OVERLAY.read_text(), re.M)
+    assert entry, "the overlay has no ports block"
+    fields = dict(re.findall(r"^\s*-?\s*(\w+):\s*(\S+)\s*$", entry.group(1), re.M))
+    assert fields == {"target": "${XNAT_PORT}", "published": "${XNAT_PORT}", "protocol": "tcp", "mode": "host"}
 
 
 @pytest.mark.parametrize(

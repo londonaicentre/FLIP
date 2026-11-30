@@ -1098,6 +1098,46 @@ def check_log_level(kit_vars: dict[str, str], kit_present: bool, kit_path: str) 
     )
 
 
+def check_dicom_senders(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
+    """Who may C-STORE into XNAT's receiver, for a trust whose kit names a real PACS (FLIP#1143).
+
+    A real PACS publishes the receiver on the host (FLIP#1142), and DICOM has no authentication, so
+    PACS_STORE_SENDERS is the only in-FLIP bound on who stores into the archive. Unset is a WARN, never a
+    FAIL: the whitelist is opt-in, because a wrong one rejects the PACS's own C-STORE leg.
+    """
+    label = "DICOM sender whitelist"
+    if not kit_present:
+        return Check(label, Status.PENDING, "pending — needs kit file")
+    pacs = (kit_vars.get("PACS_HOST") or "orthanc").strip()
+    if pacs == "orthanc":
+        return Check(label, Status.PASS, "mocked PACS: the receiver is not published on the host")
+    entries = [e.strip() for e in (kit_vars.get("PACS_STORE_SENDERS") or "").split(",") if e.strip()]
+    hints = [
+        f"In {kit_path}: PACS_STORE_SENDERS=<AE>@<IP>, the AE title the PACS stores from at its sending address,"
+        " then `make -C trust/xnat xnat-configure KIT=<CODE>` and check a retrieval.",
+        f"Restrict XNAT_PORT ({kit_vars.get('XNAT_PORT') or '8104'}) to the PACS upstream of the host as well.",
+    ]
+    if not entries:
+        return Check(label, Status.WARN, f"off: any host that reaches the receiver can store into XNAT ({pacs})", hints)
+
+    def ae_only(entry: str) -> bool:
+        try:
+            ipaddress.ip_network(entry, strict=False)
+            return False
+        except ValueError:
+            return "@" not in entry
+
+    weak = [e for e in entries if ae_only(e)]
+    if weak:
+        return Check(
+            label,
+            Status.WARN,
+            f"{', '.join(weak)}: an AE title alone, which the sender chooses — use AE@IP",
+            hints,
+        )
+    return Check(label, Status.PASS, f"on: {', '.join(entries)}")
+
+
 def check_sample_data(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
     """TRUST_DATA_SEED (FLIP#1687): on or off, or a FAIL for a value up-trust would refuse."""
     if not kit_present:
@@ -1521,6 +1561,7 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
         check_governance_document(kit_vars, kit_present, kit, repo_root, kit_file),
         check_unrotated_passwords(kit_vars, kit_present, repo_root, kit, kit_path),
         check_log_level(kit_vars, kit_present, kit_path),
+        check_dicom_senders(kit_vars, kit_present, kit_path),
         check_sample_data(kit_vars, kit_present, kit_path),
         check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
         check_data_dir("Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit_vars, kit_present, repo_root, image_uid=999),

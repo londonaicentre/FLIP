@@ -116,6 +116,9 @@ turn out to matter.
      - The details XNAT dials. The port must be reachable from the XNAT container
    * - Whether C-MOVE is served by a **different AE** to the query service
      - Some PACS separate the query and retrieve roles; if so, both must be known
+   * - The **AE title and address the PACS sends C-STORE from**
+     - FLIP's receiver accepts only these when ``PACS_STORE_SENDERS`` is set (see `Restricting who may send`_).
+       They are often not the query AE title or host
    * - Confirmation that STUDY-level matching on Accession Number ``(0008,0050)`` is supported
      - This is the only key FLIP queries by. Without it, nothing resolves
    * - Whether relational queries / extended negotiation are supported
@@ -235,6 +238,11 @@ Compose deployment, or in the Helm values for Kubernetes. The PACS team supplies
      - Query/retrieve port on the trust PACS. Must be reachable *from the XNAT container*; this is not a
        host-published port
      - ``4242``
+   * - ``PACS_STORE_SENDERS``
+     - ``pacs.storeSenders``
+     - Who may C-STORE into XNAT's receiver: comma-separated ``AE@IP``, IP/CIDR or AE title entries (see
+       `Restricting who may send`_)
+     - empty: any sender
    * - ``XNAT_WEB_PORT``
      - none (Compose only)
      - Host-published port for XNAT's web UI and REST API. Unrelated to DICOM, but it must differ from
@@ -290,12 +298,14 @@ Where it is published, the publication binds **every interface** of the host, no
 rule does not close it: XNAT runs as a Docker Swarm service, and Docker forwards the port before the host firewall
 sees the traffic. Restrict the port to the PACS's sending addresses on the network the host sits on.
 
+The receiver is published in Docker's host mode, bound on the node itself rather than through Swarm's routing mesh,
+so XNAT sees each sender's real address and ``PACS_STORE_SENDERS`` can restrict by it.
+
 .. warning::
 
-   **The receiver accepts an association from any calling AE.** DICOM networking carries no authentication, and FLIP
-   registers the receiver with its calling-AE whitelist off and archives what it receives directly. Only the
-   surrounding network confines C-STORE to the trust's own PACS. Treat the DICOM port as an unauthenticated write
-   path into the archive when writing its firewall rules.
+   **We recommend Kubernetes, not Compose, for a trust with a real hospital PACS.** On Compose the only controls on
+   the DICOM port are the network in front of the host and XNAT's sender whitelist; the chart adds a NetworkPolicy
+   that the deploy refuses to leave open.
 
 Kubernetes
 ----------
@@ -347,6 +357,32 @@ NetworkPolicy matches after the node has translated the NodePort back.
    ``Local`` keeps the source address only behind a pass-through load balancer (MetalLB, an AWS NLB). A proxying
    load balancer rewrites it regardless, so scope the rule to the proxy's address instead. ``Local`` also means only
    nodes running the pod answer, which suits the single-pod trust deployment.
+
+Restricting who may send
+------------------------
+
+DICOM networking carries no authentication, and XNAT archives what its receiver accepts. ``PACS_STORE_SENDERS``
+(``pacs.storeSenders`` on Helm) turns on XNAT's sender whitelist, so only the listed senders can store. Each entry is
+one of:
+
+- ``AE@IP``: that AE title, from that address or CIDR. **Use this form.** It is the only one that restricts both
+  who the sender claims to be and where it connects from;
+- an IP address or CIDR: any AE title from that address;
+- an AE title alone: from anywhere. The sender chooses its own AE title, so this guards against a misdirected
+  sender, not a deliberate one.
+
+For example, ``PACS_STORE_SENDERS=PACSSTORE@10.0.0.10``. Every configure run applies the kit's list, and the change
+takes effect without restarting XNAT. Unset or empty, the whitelist is off and any sender that reaches the port can
+store. On a real-PACS trust the onboarding checklist warns about that, and about any entry that is an AE title alone.
+
+.. warning::
+
+   **Use the AE title and address the PACS stores from.** These are often not ``PACS_AETITLE`` or ``PACS_HOST``,
+   which answer queries. A wrong list rejects the PACS's own C-STORE: queries succeed and retrievals time out, with
+   nothing logged on the PACS side. After setting it, import one study (see `Verification`_).
+
+The whitelist is a second layer, not a replacement for restricting ``XNAT_PORT`` on the network to the PACS's
+sending addresses.
 
 Scheduling and throughput
 =========================

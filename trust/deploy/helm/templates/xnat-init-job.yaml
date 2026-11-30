@@ -157,6 +157,8 @@ spec:
               value: {{ .Values.pacs.label | quote }}
             - name: PACS_SUPPORTS_EXTENDED_NEGOTIATIONS
               value: {{ .Values.pacs.supportsExtendedNegotiations | quote }}
+            - name: PACS_STORE_SENDERS
+              value: {{ .Values.pacs.storeSenders | quote }}
             # Throttle: a production PACS may refuse further associations after a certain volume.
             - name: PACS_AVAILABILITY_DAYS
               value: {{ .Values.pacs.availability.days | quote }}

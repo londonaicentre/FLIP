@@ -1136,6 +1136,26 @@ def test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name() -> None:
     _assert(any("HUB=prod" in h and "run with HUB=" in h for h in check.hints), "says how it was judged", str(check))
 
 
+def test_67_dicom_sender_whitelist_row() -> None:
+    """Real PACS: unset or AE-only is a WARN, AE@IP or an address passes; the mocked PACS passes (FLIP#1143)."""
+    print("\n[67] DICOM sender whitelist row")
+    kit = "trust/.env.SITE.prod"
+    check = mod.check_dicom_senders
+    _assert(check({}, False, kit).status == mod.Status.PENDING, "no kit: pending")
+    for pacs in ({}, {"PACS_HOST": "orthanc"}):
+        _assert(check(pacs, True, kit).status == mod.Status.PASS, f"mocked PACS {pacs or '(unset)'}: PASS")
+    real = {"PACS_HOST": "pacs.trust.nhs.uk"}
+    unset = check(real, True, kit)
+    _assert(unset.status == mod.Status.WARN, "real PACS, unset: WARN, never FAIL", unset.detail)
+    _assert(any("PACS_STORE_SENDERS=<AE>@<IP>" in h for h in unset.hints), "hint names the AE@IP form", str(unset))
+    weak = check({**real, "PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10, PACSSTORE"}, True, kit)
+    _assert(weak.status == mod.Status.WARN, "a bare AE title: WARN", weak.detail)
+    _assert("PACSSTORE:" in weak.detail, "the WARN names the entry", weak.detail)
+    for senders in ("PACSSTORE@10.0.0.10", "10.0.0.10", "10.0.0.0/24, PACSSTORE@10.0.0.10"):
+        ok = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
+        _assert(ok.status == mod.Status.PASS, f"{senders!r}: PASS", ok.detail)
+
+
 def test_66_an_unset_data_dir_fails_naming_the_shared_fallback() -> None:
     """The deployed fallback is real but one directory for every trust on the host, so the line stays required
     and the row names the path, which must be the prod compose's (FLIP#2047)."""
@@ -1476,6 +1496,7 @@ def main() -> None:
     test_52_log_level_debug_warns_a_development_kit()
     test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name()
     test_66_an_unset_data_dir_fails_naming_the_shared_fallback()
+    test_67_dicom_sender_whitelist_row()
     test_53_log_level_info_passes_and_unset_warns()
     test_54_hub_shared_allows_the_other_backends_kit_date_empty()
     test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones()
