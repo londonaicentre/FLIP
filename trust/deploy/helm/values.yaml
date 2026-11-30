@@ -589,14 +589,20 @@ flClient:
     # flwr>=1.36 split --clientappio-api-address into separate --host/--port
     # flags. The ClientAppIo API has no authentication, and the ClientApps it
     # serves run as subprocesses inside the fl-client container, so it binds
-    # loopback only, like the Compose trusts. A tcpSocket probe would be dialled
-    # by kubelet against the pod IP and never reach a loopback listener
-    # (FLIP#1017), so the chart renders the Flower fl-client's probes as an
-    # `exec` that connects to 127.0.0.1:<probes.*.port> from inside the
-    # container. 0.0.0.0 would bind every pod interface, where every pod in the
-    # namespace could reach it; nothing in this chart needs that.
+    # loopback only, like the Compose trusts. 0.0.0.0 would bind every pod
+    # interface, where every pod in the namespace could reach it; nothing in
+    # this chart needs that.
     supernodeClientAppIoHost: "127.0.0.1"
     supernodeClientAppIoPort: "9094"
+    # The Flower fl-client's probes check that the SuperNode's retry loop is
+    # alive, not its port (#2162): a trust a run did not select is refused all
+    # run long, and its SuperNode, retried every 2 s, listens only between a
+    # start and the refusal. The loop touches heartbeatFile every retry
+    # interval (FLIP_SUPERNODE_RETRY_SECONDS, default 2), and a probe fails
+    # once it is older than heartbeatMaxAgeSeconds. Ready means "this trust's
+    # FL client is alive", not "admitted to the current run".
+    heartbeatFile: /tmp/supernode-loop.alive
+    heartbeatMaxAgeSeconds: 10
   resources:
     requests:
       memory: "8Gi"
@@ -625,11 +631,9 @@ flClient:
       enabled: false
   probes:
     liveness:
-      port: 9094
       initialDelaySeconds: 60
       periodSeconds: 30
     readiness:
-      port: 9094
       initialDelaySeconds: 30
       periodSeconds: 15
   serviceAccount:

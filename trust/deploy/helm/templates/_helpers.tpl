@@ -312,3 +312,17 @@ Deployment.
 - name: FL_SITE_PRIVACY_GAMMA
   value: {{ .Values.flClient.nvflare.sitePrivacy.gamma | quote }}
 {{- end }}
+
+{{/*
+The Flower fl-client's liveness and readiness command (#2162): succeeds while supernode-loop.sh has touched
+flClient.flower.heartbeatFile within flClient.flower.heartbeatMaxAgeSeconds; a missing file fails it.
+*/}}
+{{- define "flip-trust.flowerHeartbeatProbe" -}}
+- python
+- -I
+- -S
+- -c
+- "import os, sys, time; sys.exit(time.time() - os.stat(sys.argv[1]).st_mtime > float(sys.argv[2]))"
+- {{ .Values.flClient.flower.heartbeatFile | quote }}
+- {{ .Values.flClient.flower.heartbeatMaxAgeSeconds | quote }}
+{{- end }}

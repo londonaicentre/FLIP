@@ -13,9 +13,14 @@
 # Runs flower-supernode forever. The SuperLink refuses a SuperNode it was not started for and loses its
 # in-memory state on restart; flwr then exits (with status 0 even so), so any exit means "try again".
 # Only SIGTERM/SIGINT stop the loop, and they reach the child first.
+#
+# The loop touches $FLIP_SUPERNODE_HEARTBEAT_FILE every retry interval, connected or not: a trust that a run
+# did not select is refused all run long, so its SuperNode's own port is closed most of the time, and the
+# trust's probes check this file instead.
 set -u
 
 interval="${FLIP_SUPERNODE_RETRY_SECONDS:-2}"
+heartbeat="${FLIP_SUPERNODE_HEARTBEAT_FILE:-/tmp/supernode-loop.alive}"
 child=""
 stop=0
 state=""
@@ -34,21 +39,36 @@ note() {
   echo "supernode: $2"
 }
 
-while [ "$stop" -eq 0 ]; do
-  flower-supernode "$@" &
-  child=$!
+beat() {
+  touch "$heartbeat" 2>/dev/null || true
+}
+
+# Interruptible: a signal ends the wait, not only the sleep.
+pause() {
   sleep "$interval" &
   wait $!
+}
+
+while [ "$stop" -eq 0 ]; do
+  beat
+  flower-supernode "$@" &
+  child=$!
+  pause
   # Still running after a full retry interval: the SuperLink accepted it.
   if [ "$stop" -eq 0 ] && kill -0 "$child" 2>/dev/null; then
     note connected "connected"
   fi
-  code=0
-  while wait "$child"; code=$?; [ "$code" -ge 128 ] && [ "$stop" -eq 0 ] && kill -0 "$child" 2>/dev/null; do :; done
+  # Beat while the SuperNode runs; a run can last hours.
+  while [ "$stop" -eq 0 ] && kill -0 "$child" 2>/dev/null; do
+    beat
+    pause
+  done
   [ "$stop" -eq 0 ] || { wait "$child" 2>/dev/null; break; }
+  wait "$child"
+  code=$?
   child=""
   note waiting "waiting for the SuperLink (exit $code)"
-  sleep "$interval" &
-  wait $!
+  beat
+  pause
 done
 exit 0

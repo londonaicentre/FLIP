@@ -51,6 +51,7 @@ def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0):
         "STUB_MODE": mode,
         "STUB_EXIT": str(exit_code),
         "FLIP_SUPERNODE_RETRY_SECONDS": "0.1",
+        "FLIP_SUPERNODE_HEARTBEAT_FILE": str(tmp_path / "alive"),
     }
     log = (tmp_path / "loop.log").open("w")
     return subprocess.Popen(["bash", str(SCRIPT), *ARGS], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -118,3 +119,47 @@ def test_sigterm_stops_the_child_and_the_loop(tmp_path):
         return False
 
     _wait_until(gone)
+
+
+def _beats(tmp_path: Path, count: int = 3) -> None:
+    """Wait until the heartbeat file has been touched ``count`` more times."""
+    beat = tmp_path / "alive"
+    _wait_until(beat.exists)
+    for _ in range(count):
+        before = beat.stat().st_mtime_ns
+        _wait_until(lambda: beat.stat().st_mtime_ns != before)
+
+
+def test_beats_while_the_supernode_is_refused(tmp_path):
+    """A trust a run did not select is refused all run long; its probes must still see the loop alive."""
+    proc = _start(tmp_path, exit_code=0)
+    try:
+        _beats(tmp_path)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+
+
+def test_beats_while_the_supernode_runs(tmp_path):
+    proc = _start(tmp_path, mode="sleep")
+    try:
+        _wait_until(lambda: (tmp_path / "stub.pid").exists())
+        _beats(tmp_path)
+        assert len(_calls(tmp_path)) == 1  # the same SuperNode all along
+    finally:
+        proc.terminate()
+        proc.wait(5)
+
+
+def test_a_restart_follows_the_exit_of_a_supernode_that_had_connected(tmp_path):
+    proc = _start(tmp_path, mode="sleep")
+    try:
+        _wait_until(lambda: (tmp_path / "stub.pid").exists())
+        _wait_until(lambda: "supernode: connected" in (tmp_path / "loop.log").read_text())
+        first = int((tmp_path / "stub.pid").read_text())
+        os.kill(first, signal.SIGKILL)
+        _wait_until(lambda: len(_calls(tmp_path)) == 2)
+        assert "waiting for the SuperLink (exit 137)" in (tmp_path / "loop.log").read_text()
+    finally:
+        proc.terminate()
+        proc.wait(5)

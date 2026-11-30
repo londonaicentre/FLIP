@@ -9,16 +9,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Flower SuperNode's ClientAppIo API binds loopback, and its probes reach it from inside the container.
+"""The Flower SuperNode's ClientAppIo API binds loopback, and its probes check the SuperNode's retry loop.
 
 The API has no authentication and its ClientApps run as subprocesses of the SuperNode, so nothing outside the
-fl-client container needs it. A tcpSocket probe is dialled against the pod IP and cannot reach a loopback listener
-(FLIP#1017), so the chart renders an ``exec`` probe instead. Skipped without helm; the chart workflow's
-helm-template job runs it.
+fl-client container needs it (FLIP#1017). The probes do not dial it either (#2162): a trust a run did not select is
+refused all run long and its SuperNode listens only between retries, so the probes check the heartbeat file that
+supernode-loop.sh touches every retry interval. Skipped without helm; the chart workflow's helm-template job runs it.
 """
 
+import os
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -49,13 +52,52 @@ def test_the_clientappio_api_binds_loopback_by_default():
 
 
 @pytest.mark.parametrize("probe", ["livenessProbe", "readinessProbe"])
-def test_the_flower_probes_connect_from_inside_the_container(probe):
-    container = _container("--set", "flBackend=flower", "--set", f"flClient.probes.{probe[:-5]}.port=9123")
+def test_the_flower_probes_check_the_retry_loops_heartbeat(probe):
+    container = _container(
+        "--set",
+        "flBackend=flower",
+        "--set",
+        "flClient.flower.heartbeatFile=/tmp/beat",
+        "--set",
+        "flClient.flower.heartbeatMaxAgeSeconds=12",
+    )
     rendered = container[probe]
     assert "tcpSocket" not in rendered, rendered
     command = rendered["exec"]["command"]
     assert command[0] == "python"
-    assert "('127.0.0.1', 9123)" in command[-1]
+    assert "9094" not in " ".join(command)
+    assert command[-2:] == ["/tmp/beat", "12"]
+    # The loop beats where the probes look.
+    assert {"name": "FLIP_SUPERNODE_HEARTBEAT_FILE", "value": "/tmp/beat"} in container["env"]
+
+
+@pytest.mark.parametrize(("age", "passes"), [(0, True), (9, True), (11, False)])
+def test_the_flower_probe_command_fails_on_a_stale_heartbeat(tmp_path, age, passes):
+    command = _container("--set", "flBackend=flower", "--set", f"flClient.flower.heartbeatFile={tmp_path}/beat")[
+        "livenessProbe"
+    ]["exec"]["command"]
+    beat = tmp_path / "beat"
+    beat.touch()
+    stamp = time.time() - age
+    os.utime(beat, (stamp, stamp))
+    result = subprocess.run([sys.executable, *command[1:]], capture_output=True, timeout=30)
+    assert (result.returncode == 0) is passes
+
+
+def test_the_flower_probe_command_fails_without_a_heartbeat(tmp_path):
+    command = _container("--set", "flBackend=flower", "--set", f"flClient.flower.heartbeatFile={tmp_path}/beat")[
+        "readinessProbe"
+    ]["exec"]["command"]
+    assert subprocess.run([sys.executable, *command[1:]], capture_output=True, timeout=30).returncode != 0
+
+
+def test_the_nvflare_probes_are_unchanged():
+    container = _container("--set", "flBackend=nvflare")
+    for probe in ("livenessProbe", "readinessProbe"):
+        assert container[probe]["exec"]["command"][-1] == (
+            "pgrep -f nvflare.private.fed.app.client.client_train > /dev/null"
+        )
+    assert not [e for e in container.get("env", []) if e["name"] == "FLIP_SUPERNODE_HEARTBEAT_FILE"]
 
 
 def test_an_operator_exec_probe_still_wins():

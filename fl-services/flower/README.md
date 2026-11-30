@@ -236,6 +236,7 @@ The supervisors' environment:
 | `FLOWER_CLI_TIMEOUT_SECONDS` | fl-api | The longest a `flwr` command fl-api runs may take (default `60`) |
 | `FLEET_PROXY_ROUTES_MAP` | proxies | Allowlist map: `fleet-routes.map` (trusts) or `runtime-routes.map` (ServerApp) |
 | `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
+| `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, connected or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |
 | `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does |
 
 A hub dev stack mints the two secrets with `make generate-flower-hub-secrets` (run by `make up`).
