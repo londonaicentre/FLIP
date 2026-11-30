@@ -101,6 +101,7 @@ registered node mappings to return one item per trust:
 
 - `{"name": "<target>", "status": "CONNECTED"}` when the node is online
 - `{"name": "<target>", "status": "DISCONNECTED"}` otherwise
+- `{"name": "<target>", "status": "NOT_IN_RUN"}` during a run, for a trust the run did not select
 
 If `targets` are omitted, all registered trust names are returned.
 
@@ -115,6 +116,12 @@ If `targets` are omitted, all registered trust names are returned.
 - `BUNDLE_URL_ALLOWED_ORIGINS` — see below
 - `JOB_CREDENTIAL_DIR` — where the job's hub credential is written for the fl-server; see
   [`fl-services/AGENTS.md`](../../AGENTS.md#environment-variables)
+- `SUPERVISOR_URL` (example: `http://fl-superlink-net-1:8100`), `FLOWER_SUPERVISOR_KEY` — the SuperLink's
+  supervisor and the key it requires. Before each run fl-api resets the SuperLink to the run's trusts' keys alone
+  (`/submit_job` then needs `trusts=Trust_<N>` for each selected slot), and back to every key once the run has
+  ended or been aborted (#2162)
+- `FLOWER_SUPERVISOR_DISABLED=1` — the only way to run without `SUPERVISOR_URL`: every run is then unscoped. With
+  neither set, `/submit_job` and `/submit_tutorial` answer 503
 
 Flower 1.43 removed the separate gRPC health server (port 9097) the check used to call (FLIP#1914).
 

@@ -34,6 +34,12 @@ class ServerInfoModel(BaseModel):
 
 
 class ClientInfoModel(BaseModel):
+    """One trust's SuperNode on the net.
+
+    ``status`` is ``CONNECTED``, ``DISCONNECTED``, or ``NOT_IN_RUN``: during a run, a trust the run did not select,
+    whose key this lifetime's SuperLink does not hold (#2162).
+    """
+
     name: str
     status: str
 

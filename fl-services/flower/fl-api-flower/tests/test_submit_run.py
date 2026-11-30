@@ -11,12 +11,14 @@
 # limitations under the License.
 #
 
+import os
 import subprocess
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from tomlkit import parse
 
 from fl_api import app as app_module
@@ -254,3 +256,272 @@ def test_resolve_tutorial_dir_names_where_it_looked_when_nothing_matches(src_roo
     assert exc.value.status_code == 400
     assert "<category>/" in str(exc.value.detail)
     assert "found: none" in str(exc.value.detail)
+
+
+# --- Supervised nets: each run gets a SuperLink holding only its trusts' keys (#2162) ---
+
+MODEL = "6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b"
+
+
+def _model_dir(src_root: Path, model_id: str = MODEL) -> Path:
+    job_dir = src_root / model_id / "app"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    return job_dir.parent
+
+
+def test_submit_resets_to_the_selected_trusts_before_flwr_run(supervised_client, src_root, fake_supervisor, fake_flwr):
+    _model_dir(src_root)
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1", "Trust_2"]})
+
+    assert response.status_code == 200
+    assert response.json() == "42"
+    assert fake_supervisor.resets == [["Trust_1", "Trust_2"]]
+    assert fake_flwr.order == ["list", "reset", "run"]
+    assert app_module._lifetime == "run"
+    assert app_module._run_slots == {"Trust_1", "Trust_2"}
+    assert app_module._run_models == {"42": MODEL}
+    assert app_module._node_trust_mapping == {"101": "Trust_1", "102": "Trust_2"}
+
+
+@pytest.mark.parametrize("status", ["running", "pending", "starting"])
+def test_submit_refuses_while_a_run_is_in_progress(supervised_client, src_root, fake_supervisor, fake_flwr, status):
+    _model_dir(src_root)
+    fake_flwr.runs = [{"run-id": "7", "status": status}]
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 409
+    assert fake_supervisor.resets == []
+    assert fake_flwr.order == ["list"]
+
+
+def test_submit_after_an_ended_run_starts_the_next_lifetime(supervised_client, src_root, fake_supervisor, fake_flwr):
+    _model_dir(src_root)
+    fake_flwr.runs = [{"run-id": "7", "status": "finished:completed"}]
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 200
+    assert fake_supervisor.resets == [["Trust_1"]]
+
+
+@pytest.mark.parametrize("params", [{}, {"trusts": []}])
+def test_submit_without_trusts_is_400_when_supervised(supervised_client, src_root, fake_supervisor, fake_flwr, params):
+    _model_dir(src_root)
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params=params)
+
+    assert response.status_code == 400
+    assert "trusts" in response.json()["detail"]
+    assert fake_flwr.order == []
+
+
+def test_supervisor_400_fails_the_submit_and_returns_to_idle(supervised_client, src_root, fake_supervisor, fake_flwr):
+    _model_dir(src_root)
+    fake_supervisor.failures = [HTTPException(400, "unknown slot 'Trust_x': a slot is named Trust_<N>")]
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_x"]})
+
+    assert response.status_code == 400
+    assert "Trust_x" in response.json()["detail"]
+    assert fake_supervisor.resets == [["Trust_x"], None]
+    assert "run" not in fake_flwr.order
+    assert app_module._lifetime == "idle"
+
+
+def test_supervisor_unreachable_is_502(supervised_client, src_root, fake_supervisor, fake_flwr):
+    _model_dir(src_root)
+    fake_supervisor.failures = [HTTPException(502, "The SuperLink's supervisor did not answer: refused")]
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 502
+    assert fake_supervisor.resets == [["Trust_1"], None]
+    assert "run" not in fake_flwr.order
+
+
+def test_a_failed_flwr_run_returns_the_net_to_idle(supervised_client, src_root, fake_supervisor, fake_flwr):
+    _model_dir(src_root)
+    fake_flwr.run_returncode = 1
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 500
+    assert fake_supervisor.resets == [["Trust_1"], None]
+    assert fake_flwr.order == ["list", "reset", "run", "reset"]
+    assert app_module._lifetime == "idle"
+    assert app_module._run_models == {}
+
+
+def test_a_failed_return_to_idle_leaves_the_net_waiting_for_the_next_look(
+    supervised_client, src_root, fake_supervisor, fake_flwr
+):
+    """A reset that fails leaves the SuperLink with no key and no run; the next list returns the net to idle."""
+    _model_dir(src_root)
+    fake_flwr.run_returncode = 1
+    fake_supervisor.failures = [None, HTTPException(502, "The SuperLink did not answer")]
+
+    assert supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]}).status_code == 500
+    assert app_module._lifetime == "run"
+    assert app_module._current_run_id is None
+    assert app_module._node_trust_mapping == {}
+
+    assert supervised_client.get("/list_runs").status_code == 200
+    assert fake_supervisor.resets == [["Trust_1"], None, None]
+    assert app_module._lifetime == "idle"
+
+
+def test_tutorial_submit_resets_with_every_key(supervised_client, src_root, fake_supervisor, fake_flwr, caplog):
+    (src_root / "cat" / "numpy").mkdir(parents=True)
+
+    response = supervised_client.post("/submit_tutorial/numpy")
+
+    assert response.status_code == 200
+    assert fake_supervisor.resets == [None]
+    assert fake_flwr.order == ["list", "reset", "run"]
+    assert app_module._lifetime == "run"
+    assert app_module._run_models == {}
+    assert "not scoped" in caplog.text
+
+
+def test_platform_submit_removes_every_other_models_files(
+    supervised_client, src_root, fake_supervisor, fake_flwr, monkeypatch, tmp_path
+):
+    """Only the run's own job folder and credential remain once its SuperLink lifetime has begun."""
+    own, other = _model_dir(src_root), _model_dir(src_root, "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+    (other / "app" / "model.pt").write_text("weights")
+    tutorial = src_root / "cat" / "numpy"
+    tutorial.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("keep")
+    linked = src_root / "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    linked.symlink_to(outside)
+    credentials = src_root / ".job-credentials"
+    credentials.mkdir()
+    (credentials / MODEL).write_text("own")
+    (credentials / other.name).write_text("other")
+    monkeypatch.setenv("JOB_CREDENTIAL_DIR", str(credentials))
+    seen_at_run: list[set[str]] = []
+    fake_flwr.on_run = lambda _command: seen_at_run.append({p.name for p in src_root.iterdir()})
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 200
+    assert seen_at_run == [{MODEL, "cat", ".job-credentials"}]
+    assert own.is_dir()
+    assert tutorial.is_dir()
+    assert (outside / "keep").read_text() == "keep"
+    assert sorted(p.name for p in credentials.iterdir()) == [MODEL]
+
+
+def test_a_failed_cleanup_fails_the_submit_and_returns_to_idle(
+    supervised_client, src_root, fake_supervisor, fake_flwr, monkeypatch
+):
+    _model_dir(src_root)
+    _model_dir(src_root, "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+
+    def _refuse(_path):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(app_module, "_remove_path", _refuse)
+
+    response = supervised_client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 500
+    assert "read-only" in response.json()["detail"]
+    assert "run" not in fake_flwr.order
+    assert fake_supervisor.resets == [["Trust_1"], None]
+
+
+@pytest.mark.parametrize("runs", [[], [{"run-id": "7", "status": "finished:completed"}]])
+def test_startup_resets_to_idle_without_a_run(supervised, fake_supervisor, fake_flwr, runs):
+    fake_flwr.runs = runs
+
+    with TestClient(app_module.app):
+        assert fake_supervisor.resets == [None]
+        assert app_module._lifetime == "idle"
+        assert app_module._idle_slots == {"Trust_1", "Trust_2", "Trust_3"}
+
+
+def test_startup_during_a_run_does_not_reset(supervised, fake_supervisor, fake_flwr):
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+
+    with TestClient(app_module.app):
+        assert fake_supervisor.resets == []
+        assert app_module._lifetime == "run"
+        assert app_module._current_run_id == "7"
+
+
+def test_startup_that_cannot_list_runs_returns_to_idle_at_the_next_look(
+    supervised, fake_supervisor, fake_flwr, monkeypatch
+):
+    """A SuperLink not yet answering at start-up leaves the lifetime unknown; the first list that works settles it."""
+    failed: list[list[str]] = []
+
+    def _first_list_fails(command, *args, **kwargs):
+        if command[1] == "list" and not failed:
+            failed.append(command)
+            return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="not ready")
+        return fake_flwr(command, *args, **kwargs)
+
+    monkeypatch.setattr(app_module.subprocess, "run", _first_list_fails)
+
+    with TestClient(app_module.app) as test_client:
+        test_client.headers["X-FL-API-Key"] = os.environ["FL_API_KEY"]
+        assert fake_supervisor.resets == []
+        assert app_module._lifetime == "run"
+        assert app_module._current_run_id is None
+
+        assert test_client.get("/list_runs").status_code == 200
+        assert fake_supervisor.resets == [None]
+        assert app_module._lifetime == "idle"
+
+
+# --- Without a supervisor: refused, unless the operator opts out (Ruling 3) ---
+
+
+@pytest.mark.parametrize("path", [f"/submit_job/{MODEL}", "/submit_tutorial/numpy"])
+def test_submit_is_refused_without_a_supervisor_or_the_opt_out(client, src_root, fake_flwr, monkeypatch, path):
+    monkeypatch.delenv("FLOWER_SUPERVISOR_DISABLED")
+    _model_dir(src_root)
+    (src_root / "cat" / "numpy").mkdir(parents=True)
+
+    response = client.post(path, params={"trusts": ["Trust_1"]})
+
+    assert response.status_code == 503
+    assert "SUPERVISOR_URL" in response.json()["detail"]
+    assert fake_flwr.order == []
+
+
+def test_the_opt_out_submits_as_before(client, src_root, fake_flwr, fake_supervisor):
+    other = _model_dir(src_root, "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+    _model_dir(src_root)
+
+    assert client.post(f"/submit_job/{MODEL}").status_code == 200
+    assert client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]}).status_code == 200
+    assert fake_supervisor.resets == []
+    assert fake_flwr.order == ["run", "run"]
+    assert other.is_dir()
+    assert app_module._lifetime == "idle"
+
+
+def test_the_opt_out_is_logged_once_at_startup(src_root, caplog):
+    with caplog.at_level("WARNING"), TestClient(app_module.app):
+        pass
+
+    warnings = [r for r in caplog.records if "FLOWER_SUPERVISOR_DISABLED" in r.getMessage()]
+    assert len(warnings) == 1
+    assert warnings[0].levelname == "WARNING"
+    assert "not scoped" in warnings[0].getMessage()
+
+
+def test_startup_does_not_wait_for_the_reset(supervised, fake_supervisor, monkeypatch):
+    """A reset can take minutes; the FL API serves /health meanwhile, and a submit waits for the lifetime lock."""
+    started: list = []
+    monkeypatch.setattr(app_module, "_run_in_background", started.append)
+
+    with TestClient(app_module.app):
+        assert started == [app_module._settle_lifetime_at_startup]
+        assert fake_supervisor.resets == []

@@ -12,10 +12,13 @@
 #
 
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from fl_api import app as app_module
 from fl_api.schemas import ClientInfoModel, ServerInfoModel
@@ -228,3 +231,86 @@ def test_check_client_status_with_preregistered_nodes(client, src_root, mock_flw
     mock_flwr_run(stdout=_federation_json(nodes))
 
     _assert_statuses(client.get("/check_client_status"), expected)
+
+
+# ── check_client_status on a supervised net (#2162) ───────────────────────────
+
+MODEL = "6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b"
+
+
+def _submit(client, src_root, trusts):
+    (src_root / MODEL / "app").mkdir(parents=True)
+    response = client.post(f"/submit_job/{MODEL}", params={"trusts": trusts})
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_idle_net_reports_every_trust(supervised_client, fake_flwr):
+    fake_flwr.nodes = {"101": "online", "102": "online"}
+
+    _assert_statuses(
+        supervised_client.get("/check_client_status"),
+        {"Trust_1": "CONNECTED", "Trust_2": "CONNECTED", "Trust_3": "DISCONNECTED"},
+    )
+
+
+def test_unselected_slots_report_not_in_run_during_a_run(supervised_client, src_root, fake_flwr):
+    run_id = _submit(supervised_client, src_root, ["Trust_1", "Trust_2"])
+    fake_flwr.runs = [{"run-id": run_id, "status": "running"}]
+    fake_flwr.nodes = {"101": "online"}
+
+    _assert_statuses(
+        supervised_client.get("/check_client_status"),
+        {"Trust_1": "CONNECTED", "Trust_2": "DISCONNECTED", "Trust_3": "NOT_IN_RUN"},
+    )
+    targeted = supervised_client.get("/check_client_status", params={"targets": ["Trust_3", "Trust_1"]})
+    assert targeted.json() == [
+        {"name": "Trust_3", "status": "NOT_IN_RUN"},
+        {"name": "Trust_1", "status": "CONNECTED"},
+    ]
+
+
+def test_client_status_returns_to_idle_once_the_run_has_ended(supervised_client, src_root, fake_flwr, fake_supervisor):
+    run_id = _submit(supervised_client, src_root, ["Trust_1"])
+    fake_supervisor.resets.clear()
+    fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+    fake_flwr.nodes = {"101": "online", "103": "online"}
+
+    _assert_statuses(
+        supervised_client.get("/check_client_status"),
+        {"Trust_1": "CONNECTED", "Trust_2": "DISCONNECTED", "Trust_3": "CONNECTED"},
+    )
+    assert fake_supervisor.resets == [None]
+
+
+def test_idle_net_status_does_not_list_runs(supervised_client, fake_flwr):
+    supervised_client.get("/check_client_status")
+
+    assert fake_flwr.order == ["federation"]
+
+
+def test_startup_whose_reset_fails_returns_to_idle_at_the_next_status(supervised, fake_supervisor, fake_flwr):
+    fake_supervisor.failures = [HTTPException(502, "The SuperLink's supervisor did not answer")]
+
+    with TestClient(app_module.app) as test_client:
+        test_client.headers["X-FL-API-Key"] = os.environ["FL_API_KEY"]
+        assert app_module._lifetime == "run"
+        fake_flwr.nodes = {"101": "online"}
+
+        statuses = test_client.get("/check_client_status").json()
+
+    assert fake_supervisor.resets == [None, None]
+    assert app_module._lifetime == "idle"
+    assert {s["name"]: s["status"] for s in statuses}["Trust_1"] == "CONNECTED"
+
+
+def test_a_failed_runs_list_leaves_the_status_answering(supervised_client, src_root, fake_flwr, fake_supervisor):
+    _submit(supervised_client, src_root, ["Trust_1"])
+    fake_supervisor.resets.clear()
+    fake_flwr.list_returncode = 1
+
+    response = supervised_client.get("/check_client_status")
+
+    assert response.status_code == 200
+    assert fake_supervisor.resets == []
+    assert app_module._lifetime == "run"

@@ -1,0 +1,153 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+"""fl-api's client of the SuperLink supervisor's ``POST /reset`` (#2162), against an in-process fake supervisor."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+from fastapi import HTTPException
+
+from fl_api.utils import supervisor
+
+KEY = "test-supervisor-key"  # pragma: allowlist secret
+
+
+@pytest.fixture
+def supervisor_server(monkeypatch):
+    """A supervisor that records each request and answers with the status and body the test sets."""
+
+    class Handler(BaseHTTPRequestHandler):
+        answer: tuple[int, dict] = (200, {"nodes": {"Trust_1": "111"}})
+        requests: list[dict] = []
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            Handler.requests.append({"path": self.path, "key": self.headers.get(supervisor.KEY_HEADER), "body": body})
+            code, reply = Handler.answer
+            data = json.dumps(reply).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    Handler.requests = []
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SUPERVISOR_URL", f"http://127.0.0.1:{server.server_port}/")
+    monkeypatch.setenv("FLOWER_SUPERVISOR_KEY", KEY)
+    yield Handler
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("slots", [["Trust_1", "Trust_2"], None])
+def test_reset_posts_the_slots_with_the_key_and_returns_the_nodes(supervisor_server, slots):
+    supervisor_server.answer = (200, {"nodes": {"Trust_1": 111, "Trust_2": "222"}})
+
+    assert supervisor.reset_superlink(slots) == {"Trust_1": "111", "Trust_2": "222"}
+    assert supervisor_server.requests == [{"path": "/reset", "key": KEY, "body": {"slots": slots}}]
+
+
+def test_a_refused_selection_is_a_400_naming_the_slot(supervisor_server):
+    supervisor_server.answer = (400, {"detail": "unknown slot 'Trust_x': a slot is named Trust_<N>"})
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.reset_superlink(["Trust_x"])
+
+    assert exc.value.status_code == 400
+    assert "Trust_x" in exc.value.detail
+
+
+@pytest.mark.parametrize(
+    ("code", "detail"),
+    [
+        (401, "missing or wrong X-Flower-Supervisor-Key"),
+        (502, "the SuperLink refused the key of Trust_1: bad key"),
+        (503, "the SuperLink did not answer within 60 s"),
+        (500, "the reset failed; see the supervisor's log"),
+    ],
+)
+def test_a_failed_reset_is_a_502_with_the_supervisors_detail(supervisor_server, code, detail):
+    supervisor_server.answer = (code, {"detail": detail})
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.reset_superlink(["Trust_1"])
+
+    assert exc.value.status_code == 502
+    assert detail in exc.value.detail
+
+
+@pytest.mark.parametrize("reply", [{}, {"nodes": ["Trust_1"]}, []])
+def test_a_malformed_reply_is_a_502(supervisor_server, reply):
+    supervisor_server.answer = (200, reply)
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.reset_superlink(None)
+
+    assert exc.value.status_code == 502
+
+
+def test_an_unreachable_supervisor_is_a_502(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("FLOWER_SUPERVISOR_KEY", KEY)
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.reset_superlink(None)
+
+    assert exc.value.status_code == 502
+    assert "127.0.0.1:1" in exc.value.detail
+
+
+def test_a_missing_key_is_a_502_without_calling_the_supervisor(supervisor_server, monkeypatch):
+    monkeypatch.delenv("FLOWER_SUPERVISOR_KEY")
+
+    with pytest.raises(HTTPException) as exc:
+        supervisor.reset_superlink(None)
+
+    assert exc.value.status_code == 502
+    assert "FLOWER_SUPERVISOR_KEY" in exc.value.detail
+    assert supervisor_server.requests == []
+
+
+@pytest.mark.parametrize(("url", "enabled"), [("http://fl-superlink-net-1:8100", True), ("", False), (" ", False)])
+def test_supervisor_enabled_follows_supervisor_url(monkeypatch, url, enabled):
+    monkeypatch.setenv("SUPERVISOR_URL", url)
+
+    assert supervisor.supervisor_enabled() is enabled
+
+
+def test_supervisor_disabled_only_by_the_explicit_opt_out(monkeypatch):
+    monkeypatch.delenv("SUPERVISOR_URL", raising=False)
+    for value, refused in (("1", False), ("0", True), ("true", True), ("", True)):
+        monkeypatch.setenv("FLOWER_SUPERVISOR_DISABLED", value)
+        if refused:
+            with pytest.raises(HTTPException) as exc:
+                supervisor.require_supervisor_or_opt_out()
+            assert exc.value.status_code == 503
+            assert "SUPERVISOR_URL" in exc.value.detail
+            assert "FLOWER_SUPERVISOR_DISABLED=1" in exc.value.detail
+        else:
+            supervisor.require_supervisor_or_opt_out()
+
+
+def test_a_configured_supervisor_needs_no_opt_out(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_URL", "http://fl-superlink-net-1:8100")
+    monkeypatch.delenv("FLOWER_SUPERVISOR_DISABLED", raising=False)
+
+    supervisor.require_supervisor_or_opt_out()

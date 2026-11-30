@@ -41,6 +41,9 @@ services:
       - SUPERLINK_ADDRESS=${SUPERLINK_ADDRESS:-superlink:8000}
       - FLOWER_SRC_ROOT=/app/src
       - FL_API_KEY=${FL_API_KEY}
+      # Its SuperLink runs unsupervised (below), so fl-api submits without resetting it: every SuperNode
+      # here takes part in every run (#2162).
+      - FLOWER_SUPERVISOR_DISABLED=1
       # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
       - ENV=development
       # No BUNDLE_URL_ALLOWED_ORIGINS here on purpose: this harness has no hub, so nothing presigns

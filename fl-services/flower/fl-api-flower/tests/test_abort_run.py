@@ -13,6 +13,7 @@
 
 import pytest
 
+from fl_api import app as app_module
 from fl_api.schemas import JobMetadata
 
 # `flwr stop --format json` emits {"success": true, "run-id": ...} on success — there is
@@ -81,3 +82,62 @@ def test_abort_run_rejects_non_numeric_run_id(client, src_root):
     response = client.delete("/abort_run/not-a-number")
 
     assert response.status_code == 422
+
+
+# --- Supervised nets: an aborted run's lifetime ends with it (#2162) ---
+
+MODEL = "6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b"
+
+
+def _submit(client, src_root):
+    (src_root / MODEL / "app").mkdir(parents=True)
+    response = client.post(f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"]})
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_abort_returns_to_idle(supervised_client, src_root, fake_supervisor, fake_flwr):
+    run_id = _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+
+    response = supervised_client.delete(f"/abort_run/{run_id}")
+
+    assert response.json() == {"job_id": run_id, "status": "STOPPED"}
+    assert fake_supervisor.resets == [None]
+    assert app_module._lifetime == "idle"
+    assert not (src_root / MODEL).exists()
+
+
+def test_abort_of_an_already_ended_run_returns_to_idle(supervised_client, src_root, fake_supervisor, fake_flwr):
+    run_id = _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+    fake_flwr.stop_returncode = 1
+    fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+
+    assert supervised_client.delete(f"/abort_run/{run_id}").status_code == 200
+
+    assert fake_supervisor.resets == [None]
+    assert app_module._lifetime == "idle"
+
+
+def test_abort_of_another_run_keeps_the_lifetime(supervised_client, src_root, fake_supervisor, fake_flwr):
+    _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+
+    assert supervised_client.delete("/abort_run/7").status_code == 200
+
+    assert fake_supervisor.resets == []
+    assert app_module._lifetime == "run"
+    assert (src_root / MODEL).is_dir()
+
+
+def test_a_failed_abort_keeps_the_lifetime(supervised_client, src_root, fake_supervisor, fake_flwr):
+    run_id = _submit(supervised_client, src_root)
+    fake_supervisor.resets.clear()
+    fake_flwr.stop_returncode = 1
+    fake_flwr.runs = [{"run-id": run_id, "status": "running"}]
+
+    assert supervised_client.delete(f"/abort_run/{run_id}").status_code == 500
+
+    assert fake_supervisor.resets == []
+    assert app_module._lifetime == "run"

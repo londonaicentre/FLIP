@@ -14,14 +14,16 @@
 import json
 import logging
 import os
+import shutil
 import ssl
 import subprocess
 import tempfile
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
@@ -39,7 +41,14 @@ from fl_api.schemas import (
     normalize_status,
 )
 from fl_api.utils.auth import require_fl_api_key, warn_if_fl_api_key_missing
+from fl_api.utils.job_credential import JOB_CREDENTIAL_DIR_ENV
 from fl_api.utils.refusals import ResearcherRefusal, researcher_refusal_handler
+from fl_api.utils.supervisor import (
+    require_supervisor_or_opt_out,
+    reset_superlink,
+    supervisor_enabled,
+    warn_if_supervision_off,
+)
 from fl_api.utils.upload import upload_application
 from fl_api.utils.validation import safe_join, validate_tutorial_folder_name, warn_if_bundle_url_allow_list_empty
 from fl_api.utils.version import build_identity
@@ -66,9 +75,12 @@ router = APIRouter(dependencies=[Depends(require_fl_api_key)])
 
 @app.on_event("startup")
 def on_startup() -> None:
-    """Report an empty bundle-fetch allow-list and a missing FL API key where an operator looks first: the boot log."""
+    """Report what an operator must know from the boot log, then learn which lifetime a supervised SuperLink is in."""
     warn_if_bundle_url_allow_list_empty()
     warn_if_fl_api_key_missing()
+    warn_if_supervision_off()
+    if supervisor_enabled():
+        _run_in_background(_settle_lifetime_at_startup)
 
 
 _state_lock = threading.Lock()
@@ -76,6 +88,22 @@ _submission_in_progress = False
 
 _node_mapping_lock = threading.Lock()
 _node_trust_mapping: dict[str, str] = {}  # Flower node_id → trust name
+
+# The supervised SuperLink's lifetime (#2162), under _node_mapping_lock. "idle": every trust's key is registered and
+# no run is held. "run": only the selected trusts' keys (`_run_slots`), and at most one run, `_current_run_id` once
+# known. A run lifetime with no known run (fl-api started during one, or a reset failed) ends when no run is active.
+_lifetime: Literal["idle", "run"] = "idle"
+_run_slots: set[str] = set()
+_idle_slots: set[str] = set()
+_current_run_id: str | None = None
+# The run → model mapping: the platform run of this lifetime and the model whose job folder it runs from. In memory
+# only; after a restart the next submit's cleanup removes what it named.
+_run_models: dict[str, str] = {}
+# Bumped by every lifetime change, so a `flwr list` taken before one is never read as describing what followed it.
+_lifetime_generation = 0
+# Held across every reset and the step it belongs to (a submit's list, reset, cleanup and `flwr run`).
+_lifetime_lock = threading.Lock()
+_ACTIVE_STATUSES = (JobStatus.PENDING, JobStatus.RUNNING)
 
 
 def _get_src_root() -> Path:
@@ -266,6 +294,208 @@ def _parse_runs_payload(payload: dict[str, Any]) -> list[JobMetadata]:
     return jobs
 
 
+def _list_jobs() -> list[JobMetadata]:
+    result = _run_flwr_command(["flwr", "list", "local", "--format", "json"], _get_src_root(), "list")
+    return _parse_runs_payload(_parse_flwr_payload(result, "list"))
+
+
+# ── SuperLink lifetimes (#2162) ───────────────────────────────────────────────
+
+
+def _lifetime_snapshot() -> int:
+    with _node_mapping_lock:
+        return _lifetime_generation
+
+
+def _forget_lifetime() -> None:
+    """Record a SuperLink in an unknown lifetime: a run lifetime with no known run, ended by the next look at runs."""
+    global _lifetime, _run_slots, _current_run_id, _lifetime_generation
+    with _node_mapping_lock:
+        _node_trust_mapping.clear()
+        _lifetime, _run_slots, _current_run_id = "run", set(), None
+        _run_models.clear()
+        _lifetime_generation += 1
+
+
+def _reset(slots: list[str] | None, *, lifetime: Literal["idle", "run"] | None = None) -> None:
+    """Reset the SuperLink to the given slots' keys and record the lifetime it begins.
+
+    Args:
+        slots: The slots whose SuperNodes the new lifetime admits, or None for every key.
+        lifetime: The lifetime begun; by default "idle" for every key and "run" for a selection. A tutorial run
+            takes every key in a run lifetime.
+
+    Raises:
+        HTTPException: From ``reset_superlink``. After a 502 the SuperLink admits no SuperNode and holds no run,
+            which is recorded as an unknown lifetime; a 400 restarted nothing and changes nothing here.
+    """
+    global _lifetime, _run_slots, _idle_slots, _current_run_id, _lifetime_generation
+    try:
+        nodes = reset_superlink(slots)
+    except HTTPException as err:
+        if err.status_code != status.HTTP_400_BAD_REQUEST:
+            _forget_lifetime()
+        raise
+    begun = lifetime or ("idle" if slots is None else "run")
+    with _node_mapping_lock:
+        _node_trust_mapping.clear()
+        _node_trust_mapping.update({node_id: slot for slot, node_id in nodes.items()})
+        _lifetime = begun
+        if begun == "idle":
+            _idle_slots, _run_slots = set(nodes), set()
+        else:
+            _run_slots = set(nodes)
+        _current_run_id = None
+        _run_models.clear()
+        _lifetime_generation += 1
+    logger.info("SuperLink reset to a %s lifetime admitting %s.", begun, ", ".join(sorted(nodes)) or "no trust")
+
+
+def _run_in_background(target: Callable[[], None]) -> None:
+    # A reset takes seconds to minutes; neither start-up nor the request that noticed a run's end waits for it.
+    threading.Thread(target=target, name="flower-superlink-lifetime", daemon=True).start()
+
+
+def _remove_path(path: Path) -> None:
+    """Remove a file, a link (never what it points to) or a directory tree (whose links rmtree does not follow)."""
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path)
+
+
+def _is_model_folder(name: str) -> bool:
+    # /upload_app names a model's job folder by its canonical UUID; anything else under the root is not one.
+    try:
+        return str(UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def _delete_job_folder(model_id: str) -> None:
+    """Delete a model's job folder once its run's lifetime is over; the next run of the model uploads it again."""
+    if not _is_model_folder(model_id):
+        return
+    try:
+        _remove_path(_get_src_root() / model_id)
+    except OSError as err:
+        logger.warning("Could not delete the job folder of model %s: %s", model_id, err)
+
+
+def _remove_other_models_files(model_id: str) -> None:
+    """Leave the run's own job folder and credential as the only ones its ServerApp can see.
+
+    Removes every other model's job folder under ``FLOWER_SRC_ROOT`` and every other credential in
+    ``JOB_CREDENTIAL_DIR``. Entries that are not a model's (tutorial folders, the credential directory) stay.
+
+    Raises:
+        HTTPException: 500 when one cannot be removed, so the run does not start beside it.
+    """
+    targets = [p for p in _get_src_root().iterdir() if p.name != model_id and _is_model_folder(p.name)]
+    credential_root = os.getenv(JOB_CREDENTIAL_DIR_ENV)
+    if credential_root and Path(credential_root).is_dir():
+        targets += [
+            p for p in Path(credential_root).iterdir() if p.name != model_id and (p.is_symlink() or not p.is_dir())
+        ]
+    try:
+        for target in targets:
+            _remove_path(target)
+    except OSError as err:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Could not remove another model's files before the run: {err}",
+        ) from err
+
+
+def _return_to_idle(generation: int) -> None:
+    """End a run lifetime: reset the SuperLink to every key and delete the run's job folder.
+
+    Does nothing when the lifetime changed after ``generation`` was taken: a newer run's lifetime is not ended by
+    what was seen of an older one.
+    """
+    with _lifetime_lock:
+        with _node_mapping_lock:
+            if _lifetime != "run" or generation != _lifetime_generation:
+                return
+            model_ids = list(_run_models.values())
+        try:
+            _reset(None)
+        except HTTPException as err:
+            logger.error("Could not return the SuperLink to idle after its run: %s", err.detail)
+        for model_id in model_ids:
+            _delete_job_folder(model_id)
+
+
+def _return_to_idle_if_done(jobs: list[JobMetadata], generation: int) -> None:
+    """Return the net to idle, in the background, when ``jobs`` shows its run lifetime's run has ended.
+
+    Args:
+        jobs: The runs the SuperLink listed.
+        generation: ``_lifetime_generation`` from before that list was taken.
+    """
+    if not supervisor_enabled():
+        return
+    with _node_mapping_lock:
+        if _lifetime != "run" or generation != _lifetime_generation:
+            return
+        run_id = _current_run_id
+    active = {job.job_id for job in jobs if job.status in _ACTIVE_STATUSES}
+    # A known run has ended once it is not active, also when the SuperLink no longer lists it (restarted outside
+    # fl-api); an unknown one once no run is.
+    if (run_id not in active) if run_id is not None else not active:
+        _run_in_background(lambda: _return_to_idle(generation))
+
+
+def _reconcile_run_lifetime() -> None:
+    """In a run lifetime, look at the runs and return to idle if the run has ended."""
+    if not supervisor_enabled():
+        return
+    with _node_mapping_lock:
+        if _lifetime != "run":
+            return
+        generation = _lifetime_generation
+    try:
+        jobs = _list_jobs()
+    except HTTPException as err:
+        logger.warning("Could not list runs to see whether the run has ended: %s", err.detail)
+        return
+    _return_to_idle_if_done(jobs, generation)
+
+
+def _settle_lifetime_at_startup() -> None:
+    """Return an idle or ended net to idle, and leave a run that is under way running."""
+    global _lifetime, _current_run_id, _lifetime_generation
+    with _lifetime_lock:
+        try:
+            jobs = _list_jobs()
+        except HTTPException as err:
+            logger.warning("Could not list runs at start-up (%s); the net goes idle once none is active.", err.detail)
+            _forget_lifetime()
+            return
+        active = [job.job_id for job in jobs if job.status in _ACTIVE_STATUSES]
+        if active:
+            with _node_mapping_lock:
+                _lifetime, _current_run_id = "run", active[0]
+                _lifetime_generation += 1
+            logger.info("Started during run %s; the net returns to idle when it ends.", active[0])
+            return
+        try:
+            _reset(None)
+        except HTTPException as err:
+            logger.error("Could not reset the SuperLink to idle at start-up: %s", err.detail)
+
+
+def _end_run_lifetime(run_id: str) -> None:
+    """Return the net to idle, in the background, after its run lifetime's run was stopped."""
+    if not supervisor_enabled():
+        return
+    with _node_mapping_lock:
+        if _lifetime != "run" or _current_run_id != run_id:
+            return
+        generation = _lifetime_generation
+    _run_in_background(lambda: _return_to_idle(generation))
+
+
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     return HealthResponse(status="ok", version=build_identity() or "unknown")
@@ -312,6 +542,7 @@ def register_node(body: NodeRegistrationRequest) -> dict[str, str]:
 def check_client_status(
     targets: list[str] | None = Query(None),
 ) -> list[ClientInfoModel]:
+    _reconcile_run_lifetime()
     src_root = _get_src_root()
     nodes = _get_federation_nodes(src_root)
 
@@ -325,6 +556,8 @@ def check_client_status(
     # Build name → online using the in-memory node_id → trust_name mapping
     with _node_mapping_lock:
         mapping = dict(_node_trust_mapping)
+        # A trust the run did not select has no key on this lifetime's SuperLink: it is not offline, just not in it.
+        not_in_run = _idle_slots - _run_slots if _lifetime == "run" and _run_slots else set()
 
     name_online: dict[str, bool] = {}
     for nid, name in mapping.items():
@@ -337,32 +570,47 @@ def check_client_status(
             logger.debug("Federation node %s has no registered trust name.", nid)
 
     # If targets are specified, filter; otherwise return all registered names
-    target_names = targets if targets is not None else sorted(name_online.keys())
+    target_names = targets if targets is not None else sorted(name_online.keys() | not_in_run)
 
     result: list[ClientInfoModel] = []
     for name in target_names:
-        is_connected = name_online.get(name, False)
-        result.append(
-            ClientInfoModel(
-                name=name,
-                status="CONNECTED" if is_connected else "DISCONNECTED",
-            )
-        )
+        if name in not_in_run:
+            client_status = "NOT_IN_RUN"
+        else:
+            client_status = "CONNECTED" if name_online.get(name, False) else "DISCONNECTED"
+        result.append(ClientInfoModel(name=name, status=client_status))
     return result
 
 
 @router.get("/list_runs", status_code=status.HTTP_200_OK, response_model=list[JobMetadata])
 @router.get("/list_jobs", include_in_schema=False)  # alias, hide from docs
 def list_runs() -> list[JobMetadata]:
-    src_root = _get_src_root()
-    command = ["flwr", "list", "local", "--format", "json"]
-
-    result = _run_flwr_command(command, src_root, "list")
-    payload = _parse_flwr_payload(result, "list")
-    return _parse_runs_payload(payload)
+    generation = _lifetime_snapshot()
+    jobs = _list_jobs()
+    _return_to_idle_if_done(jobs, generation)
+    return jobs
 
 
-def _submit_from_job_dir(job_dir: Path, label: str, *, apply_config_toml: bool = True) -> str:
+def _submit_from_job_dir(
+    job_dir: Path,
+    label: str,
+    *,
+    apply_config_toml: bool = True,
+    trusts: list[str] | None = None,
+    model_id: str | None = None,
+) -> str:
+    """Submit the app in ``job_dir`` with `flwr run`, on a supervised net in a SuperLink lifetime of its own.
+
+    Args:
+        job_dir: The folder holding the app.
+        label: How the logs and errors name the submission.
+        apply_config_toml: False for a tutorial, which runs on its own pyproject.toml values.
+        trusts: The slots whose SuperNodes the run admits; None (a tutorial) admits every key.
+        model_id: The model whose job folder this is; None for a tutorial.
+
+    Returns:
+        The Flower run id.
+    """
     global _submission_in_progress
 
     # config.toml holds the run-config overrides for this app. It may sit on a
@@ -404,36 +652,10 @@ def _submit_from_job_dir(job_dir: Path, label: str, *, apply_config_toml: bool =
             Path(run_config_path).write_text(dumps(run_config_doc))
             command += ["--run-config", run_config_path]
 
-        try:
-            result = _run_flwr_command(command, job_dir, "submit")
-        except HTTPException as err:
-            raise HTTPException(
-                status_code=err.status_code,
-                detail=f"Failed to submit job from folder {label}: {err.detail}",
-            ) from err
-
-        response_payload = _parse_flwr_payload(result, "submit")
-        logger.info("Raw Flower submit response payload: %s", response_payload)
-
-        # Check if Flower reported a failure
-        if not response_payload.get("success", True):
-            error_msg = response_payload.get("error-message") or response_payload.get(
-                "error", "Unknown error from Flower"
-            )
-            logger.error("Flower run command failed: %s", error_msg)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Flower run failed: {error_msg}",
-            )
-
-        resp = FlowerSubmitRunCommandResponse.model_validate(response_payload)
-
-        logger.info(
-            "Submitted Flower job from '%s' using command: %s",
-            label,
-            " ".join(command),
-        )
-        return resp.run_id
+        if not supervisor_enabled():
+            return _flwr_run(command, job_dir, label)
+        with _lifetime_lock:
+            return _run_in_own_lifetime(command, job_dir, label, trusts, model_id)
     finally:
         with _state_lock:
             _submission_in_progress = False
@@ -441,9 +663,75 @@ def _submit_from_job_dir(job_dir: Path, label: str, *, apply_config_toml: bool =
             os.unlink(run_config_path)
 
 
+def _flwr_run(command: list[str], job_dir: Path, label: str) -> str:
+    try:
+        result = _run_flwr_command(command, job_dir, "submit")
+    except HTTPException as err:
+        raise HTTPException(
+            status_code=err.status_code,
+            detail=f"Failed to submit job from folder {label}: {err.detail}",
+        ) from err
+
+    response_payload = _parse_flwr_payload(result, "submit")
+    logger.info("Raw Flower submit response payload: %s", response_payload)
+
+    # Check if Flower reported a failure
+    if not response_payload.get("success", True):
+        error_msg = response_payload.get("error-message") or response_payload.get("error", "Unknown error from Flower")
+        logger.error("Flower run command failed: %s", error_msg)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Flower run failed: {error_msg}",
+        )
+
+    resp = FlowerSubmitRunCommandResponse.model_validate(response_payload)
+
+    logger.info(
+        "Submitted Flower job from '%s' using command: %s",
+        label,
+        " ".join(command),
+    )
+    return resp.run_id
+
+
+def _run_in_own_lifetime(
+    command: list[str], job_dir: Path, label: str, trusts: list[str] | None, model_id: str | None
+) -> str:
+    """Start the run on a SuperLink reset to its trusts' keys alone, under ``_lifetime_lock``.
+
+    Flower's strategy waits for its minimum number of SuperNodes itself, so nothing here waits for them. Any
+    failure after the reset was asked for returns the net to idle before it is raised.
+    """
+    global _current_run_id, _lifetime_generation
+    if any(job.status in _ACTIVE_STATUSES for job in _list_jobs()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A Flower run is in progress on this net; another starts once it has ended.",
+        )
+    if trusts is None:
+        logger.warning("Tutorial submit %s: the run is not scoped, every trust's SuperNode can join it.", label)
+    try:
+        _reset(trusts, lifetime="run")
+        if model_id is not None:
+            _remove_other_models_files(model_id)
+        run_id = _flwr_run(command, job_dir, label)
+    except Exception:
+        try:
+            _reset(None)
+        except HTTPException as err:
+            logger.error("Could not return the SuperLink to idle after a failed submit: %s", err.detail)
+        raise
+    with _node_mapping_lock:
+        _current_run_id = run_id
+        if model_id is not None:
+            _run_models[run_id] = model_id
+        _lifetime_generation += 1
+    return run_id
+
+
 @router.post("/submit_run/{job_folder}", status_code=status.HTTP_200_OK, response_model=str)
 @router.post("/submit_job/{job_folder}", include_in_schema=False)  # alias flip-api calls with a UUID
-def submit_run(job_folder: UUID) -> str:
+def submit_run(job_folder: UUID, trusts: list[str] | None = Query(None)) -> str:
     """Submit the uploaded application in ``job_folder`` to the Flower control plane.
 
     Args:
@@ -452,18 +740,29 @@ def submit_run(job_folder: UUID) -> str:
             submit "job folder" and the upload "model_id" are the same UUID — flip-api calls
             this via the ``/submit_job`` alias. FastAPI rejects any non-UUID path segment
             with 422 before the handler runs, so the folder name is guaranteed safe.
+        trusts (list[str] | None): The kit slots (``Trust_<N>``) selected for the run. Required on a
+            supervised net, whose SuperLink then admits only their SuperNodes; ignored on an opted-out one.
 
     Returns:
         str: The Flower run id of the submitted job.
     """
-    return _submit_from_job_dir(_resolve_job_dir(str(job_folder)), str(job_folder))
+    require_supervisor_or_opt_out()
+    if supervisor_enabled() and not trusts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="trusts must name at least one trust slot (Trust_<N>): the run admits only their SuperNodes.",
+        )
+    model_id = str(job_folder)
+    return _submit_from_job_dir(_resolve_job_dir(model_id), model_id, trusts=trusts, model_id=model_id)
 
 
 @router.post("/submit_tutorial/{tutorial_name}", status_code=status.HTTP_200_OK, response_model=str)
 def submit_tutorial(tutorial_name: str) -> str:
     # Tutorial path: pre-baked tutorial folders are submitted by name (not a UUID), e.g.
     # `xray_classification`. Charset/traversal-guarded, contained under the src root.
-    # Runs on the tutorial's own pyproject.toml values, not its platform config.toml.
+    # Runs on the tutorial's own pyproject.toml values, not its platform config.toml, on a SuperLink holding
+    # every trust's key: a tutorial run is not scoped to a selection.
+    require_supervisor_or_opt_out()
     return _submit_from_job_dir(_validate_tutorial_folder(tutorial_name), tutorial_name, apply_config_toml=False)
 
 
@@ -511,18 +810,19 @@ def abort_run(run_id: int) -> JobMetadata:
         # A successful `flwr stop` means the run is stopped. `flwr stop --format json`
         # emits {"success": true, "run-id": ...} with no status field, so the post-abort
         # status is unconditionally STOPPED — same as fl-api-base's /abort_job.
-        return JobMetadata(job_id=run_id_str, status=JobStatus.STOPPED)
-
-    # `flwr stop` failed: the run may already be terminal. Aborting an already-terminal
-    # run must be idempotent — fall back to `flwr list` and return its terminal status.
-    terminal = _find_terminal_run(src_root, run_id_str)
-    if terminal is not None:
-        return terminal
-
-    raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail=f"Failed to abort job {run_id_str}: {result.stderr.strip()}",
-    )
+        outcome = JobMetadata(job_id=run_id_str, status=JobStatus.STOPPED)
+    else:
+        # `flwr stop` failed: the run may already be terminal. Aborting an already-terminal
+        # run must be idempotent — fall back to `flwr list` and return its terminal status.
+        terminal = _find_terminal_run(src_root, run_id_str)
+        if terminal is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to abort job {run_id_str}: {result.stderr.strip()}",
+            )
+        outcome = terminal
+    _end_run_lifetime(run_id_str)
+    return outcome
 
 
 @router.post("/upload_app/{model_id}", status_code=status.HTTP_200_OK)
