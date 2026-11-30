@@ -10,6 +10,11 @@
 services:
   xnat-web:
     image: ${DOCKER_REGISTRY}xnat-web:${XNAT_TAG}
+    # The kit's FLIP_UID:FLIP_GID when set, else the image's xnat user (FLIP#1731), in both
+    # environments: trust/xnat/Makefile owns the XNAT tree to the same ids whichever overlay runs
+    # (FLIP#2149). xnat-db keeps its root entrypoint: every existing site's database is uid 70's,
+    # the image's postgres user, which the entrypoint keeps it.
+    user: "${FLIP_UID:-1001}:${FLIP_GID:-1001}"
     deploy:
       replicas: 1
       restart_policy:
@@ -78,6 +83,10 @@ services:
       - XNAT_DATASOURCE_NAME=${XNAT_DATASOURCE_NAME}
       - XNAT_DATASOURCE_USERNAME=${XNAT_DATASOURCE_USERNAME}
       - XNAT_DATASOURCE_PASSWORD=${XNAT_DATASOURCE_PASSWORD}
+      # Who the Container Service runs its jobs (dcm2niix, export-mask) as: the same uid as
+      # xnat-web, or they cannot read the 640 files it archives. trust/xnat/Makefile derives it
+      # from FLIP_UID; empty keeps each job image's own user, 1001 (FLIP#1731).
+      - XNAT_CS_CONTAINER_USER=${XNAT_CS_CONTAINER_USER:-}
       - XNAT_SMTP_ENABLED=${XNAT_SMTP_ENABLED}
       - XNAT_SMTP_HOSTNAME=${XNAT_SMTP_HOSTNAME}
       - XNAT_SMTP_PORT=${XNAT_SMTP_PORT}

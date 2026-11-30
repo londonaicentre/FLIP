@@ -68,6 +68,14 @@
 # other FL-affecting apply does. That is deliberate: a platform release is an
 # attended event, and the gate is not weakened for it.
 #
+# A production apply runs only as a run's first attempt, at the current tip of
+# main. A re-run keeps the original run's commit, so re-running an older
+# production apply would re-apply that commit over whatever main has deployed
+# since; the "Refuse a stale production apply" step fails such a run before any
+# AWS call. A failed or held production apply is therefore re-dispatched on main
+# (with `fl_quiesced` and/or `release_tag` as the case needs), never re-run.
+# Staging (develop) is unchanged.
+#
 # The UI (FLIP#1186). The `ui` job publishes flip-ui from the same commit once
 # the apply has succeeded (publish_ui.yml), so the UI never reaches users ahead
 # of the API it calls: a held apply holds the UI too, and the re-dispatch that
@@ -203,6 +211,29 @@ jobs:
           # Full history and tags: the release-tag check below resolves
           # release_tag to a commit, which a shallow clone cannot.
           fetch-depth: 0
+
+      # Production only (see the header). A re-run keeps its run's commit, and a
+      # run queued or held for approval may start after main has moved on, so
+      # either would apply an older commit over the newer one main has deployed.
+      # The release-tag check below compares the tag with this run's own commit
+      # only; this compares the commit with main as it is now, which is what the
+      # held-apply and release dispatches already satisfy (both run at main's tip).
+      - name: Refuse a stale production apply
+        if: github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_RUN_ATTEMPT}" != "1" ]]; then
+            echo "::error title=Production apply re-run refused::This is attempt ${GITHUB_RUN_ATTEMPT} of run ${GITHUB_RUN_ID}, which would re-apply ${GITHUB_SHA}. Re-dispatch terraform_apply.yml on main instead (add fl_quiesced=true for a held apply, and release_tag=v<X.Y.Z> if this was a release apply): gh workflow run terraform_apply.yml --repo ${GITHUB_REPOSITORY} --ref refs/heads/main"
+            exit 1
+          fi
+          MAIN_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha')"
+          if [[ "${MAIN_SHA}" != "${GITHUB_SHA}" ]]; then
+            echo "::error title=Stale production apply refused::This run would apply ${GITHUB_SHA}, but main is now ${MAIN_SHA}. Applying it would roll production back; the apply of ${MAIN_SHA} (its push run, or a fresh dispatch on main) is the one to run."
+            exit 1
+          fi
+          echo "Applying ${GITHUB_SHA}, the current tip of main (attempt ${GITHUB_RUN_ATTEMPT})."
 
       # Validated here as well as in the resolver, because the two reject
       # different things: the resolver only ever sees the string, while the
@@ -383,6 +414,22 @@ jobs:
           HUB: ${{ vars.TF_HUB }}
         run: make --no-print-directory print-tf-env >> "$GITHUB_ENV"
 
+      # tf-via-pr copies its `arg-*` inputs into the text of its own scripts, so
+      # they carry only fixed text: the backend settings go through this file,
+      # written from `env:`, and the action is handed its fixed name.
+      - name: Write the Terraform backend settings
+        working-directory: deploy/aws
+        env:
+          FLIP_TFSTATE_BUCKET_NAME: ${{ vars.FLIP_TFSTATE_BUCKET_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          [[ "${FLIP_TFSTATE_BUCKET_NAME}" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
+            { echo "::error::FLIP_TFSTATE_BUCKET_NAME is not an S3 bucket name"; exit 1; }
+          [[ "${AWS_REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ||
+            { echo "::error::AWS_REGION is not an AWS region name"; exit 1; }
+          printf 'bucket = "%s"\nregion = "%s"\n' "${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl
+
       # Plan first and apply *that file*, never `apply -auto-approve` against a
       # fresh plan: the gate below has to inspect the same plan that gets applied,
       # or it is checking something else.
@@ -391,7 +438,7 @@ jobs:
         with:
           command: plan
           working-directory: deploy/aws
-          arg-backend-config: bucket=${{ vars.FLIP_TFSTATE_BUCKET_NAME }},region=${{ vars.AWS_REGION }}
+          arg-backend-config: backend.hcl
           validate: true
           format: true
           # preserve-plan keeps the file in the working directory, which the FL
@@ -486,7 +533,7 @@ jobs:
         with:
           command: apply
           working-directory: deploy/aws
-          arg-backend-config: bucket=${{ vars.FLIP_TFSTATE_BUCKET_NAME }},region=${{ vars.AWS_REGION }}
+          arg-backend-config: backend.hcl
           plan-file: deploy/aws/tfplan.gated
           # Belt and braces. Today tf-via-pr only uploads for `command: plan`, so
           # this step would not publish anything — but the state-in-plaintext
@@ -536,10 +583,11 @@ jobs:
   # reviewers would have to approve it on every production apply, so the apply job
   # compares and only its verdict crosses over.
   #
-  # The remedy it prints is a re-run of the branch's newest apply run: a re-run keeps
-  # that run's commit, so an older one would roll the environment back, and a dispatch
-  # on main without release_tag would pin sha images over a release (see "Release
-  # applies" in the header).
+  # The remedy it prints depends on the branch. On develop it is a re-run of the
+  # branch's newest apply run: a re-run keeps that run's commit, so an older one would
+  # roll the environment back. On main a re-run is refused (see the header), so it is a
+  # fresh dispatch on main carrying the release_tag of the release main is at, since a
+  # dispatch without it would pin sha images over that release (see "Release applies").
   ui-cognito-ids:
     name: Check the UI's Cognito ids against Terraform
     needs: apply
@@ -553,6 +601,11 @@ jobs:
         run: |
           set -euo pipefail
           step="the apply job's step \"Compare the UI's Cognito ids with Terraform\""
+          if [[ "${GITHUB_REF_NAME:-}" == "main" ]]; then
+            remedy="dispatch terraform_apply.yml on main with release_tag set to the release main is at (a production apply is never re-run; a dispatch without release_tag would take production off the release's images)"
+          else
+            remedy="re-run all jobs of the newest apply run on this branch (every later run fails this check until they are fixed; an older run would roll the environment back to its commit)"
+          fi
           case "${VERDICT}" in
             match)
               echo "The UI's Cognito ids match Terraform."
@@ -561,7 +614,7 @@ jobs:
               echo "::warning title=UI Cognito ids not set::AWS_COGNITO_USER_POOL_ID and AWS_COGNITO_APP_CLIENT_ID are not set on this environment, as on a first apply. Set them from terraform output CognitoUserPoolId / CognitoAppClientId before the UI can be published."
               ;;
             mismatch)
-              echo "::error title=UI Cognito ids differ::This environment's AWS_COGNITO_USER_POOL_ID / AWS_COGNITO_APP_CLIENT_ID do not match terraform output CognitoUserPoolId / CognitoAppClientId (${step} says which). A UI built from them cannot sign anyone in, so it is not published: set the variables to Terraform's values, then re-run all jobs of the newest apply run on this branch (every later run fails this check until they are fixed; an older run would roll the environment back to its commit). Do not dispatch a new apply on main without release_tag: it would take production off the release's images."
+              echo "::error title=UI Cognito ids differ::This environment's AWS_COGNITO_USER_POOL_ID / AWS_COGNITO_APP_CLIENT_ID do not match terraform output CognitoUserPoolId / CognitoAppClientId (${step} says which). A UI built from them cannot sign anyone in, so it is not published: set the variables to Terraform's values, then ${remedy}."
               exit 1
               ;;
             *)

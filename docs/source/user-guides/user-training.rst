@@ -168,7 +168,8 @@ PACS/DICOM link. Its state follows from those reports:
 
 The list can also be shown as a radial topology. The **Services** column has one status dot per container. Hub
 administrators also see a **Jobs** column, which counts the training jobs each Trust is taking part in across every
-project: those in progress and those queued behind them. Click a Trust's row to open a drawer listing each container's
+project: those in progress and those queued behind them. Administrators also see a **Projects** column with the number
+of projects staged on each Trust, which likewise counts every project. Click a Trust's row to open a drawer listing each container's
 status, running version and probe response time, which tells you *why* a Trust is degraded without access to its
 network. Under the containers the drawer gives the version of the Trust's FL client.
 

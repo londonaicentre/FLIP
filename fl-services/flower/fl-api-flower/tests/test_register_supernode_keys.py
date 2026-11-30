@@ -236,7 +236,7 @@ def _failing_fl_api(tmp_path: Path, case: str) -> None:
 
 def test_an_fl_api_that_never_answers_fails_the_run(one_shot, tmp_path):
     keys = _keys(tmp_path, 1)
-    _failing_fl_api(tmp_path, "*openapi.json*) exit 1 ;;")
+    _failing_fl_api(tmp_path, "*fl-api:8000/health*) exit 1 ;;")
     result, _ = one_shot(
         [HOST], TRUST_NAMES="", KEYS_DIR=str(keys), FL_API_ADDRESS="http://fl-api:8000", FL_API_READY_ATTEMPTS="1"
     )
