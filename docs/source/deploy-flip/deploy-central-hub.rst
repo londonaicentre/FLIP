@@ -340,10 +340,11 @@ keeps the number from being used again, and the hub's log then lists that slot a
 
 .. note::
 
-   A Flower SuperLink holds its registered SuperNodes in memory, and its supervisor starts it with none: the FL API
-   registers every key when it starts and when a run ends, and only a run's Trusts when the run starts. After a
-   Terraform apply, ``deploy-centralhub``, a rollback, staging power-on or a crash, a run therefore admits its
-   Trusts at its own start, and Trusts that are not in it keep retrying. :gh:`fl-services/flower/README.md` has
+   A Flower SuperLink holds its registered SuperNodes in memory. Its supervisor starts it idle, admitting every
+   Trust, and the FL API resets it to every Trust when the FL API starts and when a run ends, and to only a run's
+   Trusts when the run starts. After a Terraform apply, ``deploy-centralhub``, a rollback, staging power-on or a
+   crash, the SuperLink therefore comes back admitting every Trust; a run admits only its own, and Trusts that are
+   not in it keep retrying until it ends. :gh:`fl-services/flower/README.md` has
    the detail.
 
 .. seealso::

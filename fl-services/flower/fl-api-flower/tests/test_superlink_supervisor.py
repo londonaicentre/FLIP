@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The SuperLink supervisor restarts the SuperLink and registers exactly the keys fl-api names (#2162).
+"""The SuperLink supervisor starts the SuperLink idle, then restarts it holding exactly the keys fl-api names (#2162).
 
 The supervisor runs for real, on a free port, with stubs on PATH:
 
@@ -242,12 +242,58 @@ def test_reset_registers_exactly_the_given_slots(sup):
     r = sup.post("/reset", {"slots": ["Trust_2"]}, key=KEY)
     assert r.status == 200
     assert set(r.json["nodes"]) == {"Trust_2"}
-    assert sup.flwr_calls("register") == [["supernode_credentials_2.pub", "--name", "Trust_2"]]
+    assert sup.registered_since_last_start() == ["Trust_2"]
+    assert sup.flwr_calls("register")[-1] == ["supernode_credentials_2.pub", "--name", "Trust_2"]
 
 
-def test_the_container_starts_with_no_key_registered(sup):
-    assert sup.flwr_calls("register") == []
+def test_the_container_starts_idle_with_every_key_registered(sup):
+    """A SuperLink restarted outside fl-api holds no run, so it starts as fl-api expects an idle net: every key."""
     assert sup.superlink_starts() == 1
+    assert [c[2] for c in sup.flwr_calls("register")] == ["Trust_1", "Trust_2", "Trust_3"]
+    assert sup.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
+
+
+def test_health_is_starting_until_the_start_up_registration_completes(tmp_path):
+    env = _stub_env(tmp_path, STUB_REGISTER_SECONDS="0.5")
+    s = Sup(tmp_path, env)
+    try:
+        _wait_until(lambda: (s.stub / "register.events").exists())
+        assert s.get("/health").json == {"superlink": "starting"}
+        s.wait_running()
+        assert s.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
+    finally:
+        _stop(s.proc, s.stub)
+
+
+def test_a_failed_start_up_registration_leaves_no_key_and_waits_for_a_reset(tmp_path):
+    env = _stub_env(tmp_path)
+    (Path(env["STUB_DIR"]) / "refuse-Trust_2").touch()
+    s = Sup(tmp_path, env)
+    try:
+        # Started, Trust_1 registered, Trust_2 refused: restarted with no key, never reported running.
+        _wait_until(lambda: "could not start idle" in (tmp_path / "supervisor.log").read_text())
+        assert s.superlink_starts() == 2
+        assert s.registered_since_last_start() == []
+        assert s.get("/health").json == {"superlink": "starting"}
+        assert s.proc.poll() is None
+        (s.stub / "refuse-Trust_2").unlink()
+        assert s.post("/reset", {"slots": None}, key=KEY).status == 200
+        assert s.get("/health").json == {"superlink": "running"}
+    finally:
+        _stop(s.proc, s.stub)
+
+
+def test_an_unreadable_keys_directory_starts_the_superlink_with_no_key(tmp_path):
+    env = _stub_env(tmp_path, KEYS_DIR=str(tmp_path / "missing"))
+    s = Sup(tmp_path, env)
+    try:
+        _wait_until(lambda: len(s.flwr_calls("ls")) >= 2)
+        assert s.superlink_starts() == 1
+        assert s.flwr_calls("register") == []
+        assert s.get("/health").json == {"superlink": "starting"}
+        assert s.proc.poll() is None
+    finally:
+        _stop(s.proc, s.stub)
 
 
 def test_reset_restarts_the_superlink(sup):
@@ -260,8 +306,9 @@ def test_reset_restarts_the_superlink(sup):
 def test_null_registers_every_key_file(sup):
     r = sup.post("/reset", {"slots": None}, key=KEY)
     assert r.status == 200
-    assert r.json == {"nodes": {"Trust_1": "101", "Trust_2": "102", "Trust_3": "103"}}
-    assert [c[2] for c in sup.flwr_calls("register")] == ["Trust_1", "Trust_2", "Trust_3"]
+    # The start-up's registrations took node ids 101-103.
+    assert r.json == {"nodes": {"Trust_1": "104", "Trust_2": "105", "Trust_3": "106"}}
+    assert sup.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
 
 
 @pytest.mark.parametrize(
@@ -269,11 +316,12 @@ def test_null_registers_every_key_file(sup):
 )
 def test_unknown_slot_is_400_and_nothing_restarts(sup, slot):
     before = sup.superlink_pid()
+    registered = sup.flwr_calls("register")
     r = sup.post("/reset", {"slots": ["Trust_1", slot]}, key=KEY)
     assert r.status == 400
     assert repr(slot) in r.json["detail"]
     assert sup.superlink_pid() == before
-    assert sup.flwr_calls("register") == []
+    assert sup.flwr_calls("register") == registered
 
 
 @pytest.mark.parametrize(
@@ -297,7 +345,7 @@ def test_superlink_not_ready_is_503_then_next_reset_works(sup):
     r = sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY)
     assert r.status == 503
     assert "did not answer" in r.json["detail"]
-    assert sup.flwr_calls("register") == []
+    assert sup.registered_since_last_start() == []
     # Restarted once more with no key registered, and not reported running.
     assert sup.superlink_starts() == 3
     assert sup.get("/health").json == {"superlink": "starting"}
@@ -312,6 +360,7 @@ def test_resets_are_serialised(tmp_path):
     s = Sup(tmp_path, env)
     try:
         s.wait_running()
+        (s.stub / "register.events").unlink()  # the start-up's registrations
         results: list[int] = []
         threads = [
             threading.Thread(target=lambda slots=slots: results.append(s.post("/reset", {"slots": slots}, KEY).status))

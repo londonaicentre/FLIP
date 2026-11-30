@@ -297,12 +297,13 @@ it), and flip-api then logs the slot as not claimable at every registration, whi
 given `DRYRUN=`.
 
 **Registrations are per lifetime.** The SuperLink runs without `--database`, so its registrations are
-in memory, and its supervisor starts it with none. fl-api registers them: every key on EFS when it starts
-and when a run ends, only the run's slots at each run's start. So there is no registration task to replay
-or `terraform taint` to run: after any restart of the SuperLink alone (a rollback, staging power-on, a
-crash) the next run's reset admits its trusts' SuperNodes, which retry until then; restarting the fl-api
-(`aws ecs update-service --force-new-deployment` on `fl-api-net-1`) returns the net to idle with every key
-at once.
+in memory. Its supervisor starts it idle, with every key on EFS registered, and fl-api resets it: to every
+key when fl-api starts and when a run ends, to only the run's slots at each run's start. So there is no
+registration task to replay or `terraform taint` to run: a SuperLink restarted alone (a rollback, staging
+power-on, a crash) comes back idle, admitting every trust's SuperNode; one restarted during a run loses that
+run, and fl-api returns the net to idle once it sees the run gone. Restarting the fl-api
+(`aws ecs update-service --force-new-deployment` on `fl-api-net-1`) also returns the net to idle with every
+key.
 
 ## The fleet proxy: what a trust can reach (FLIP#1517)
 

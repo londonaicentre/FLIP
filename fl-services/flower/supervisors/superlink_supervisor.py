@@ -15,10 +15,13 @@
 """Runs the SuperLink so that each lifetime admits only the SuperNodes fl-api names (#2162).
 
 The SuperLink container's entrypoint: ``superlink_supervisor.py -- <flower-superlink args>``. It starts
-``flower-superlink`` with no SuperNode key registered and serves, on ``SUPERVISOR_PORT`` (default 8100):
+``flower-superlink`` idle, a fresh SuperLink holding no run, with every SuperNode key in ``KEYS_DIR`` registered, so
+a SuperLink restarted outside fl-api (a deploy, a crash) admits every trust as fl-api expects of an idle net. It
+serves, on ``SUPERVISOR_PORT`` (default 8100):
 
 - ``GET /health`` -> ``{"superlink": "running" | "starting"}``, no key needed. ``running`` means the
-  SuperLink answers and holds exactly the keys the last reset asked for.
+  SuperLink answers and holds exactly the keys the start-up or the last reset asked for. A start-up whose
+  registration fails leaves the SuperLink with no key registered, reported ``starting`` until a reset works.
 - ``POST /reset`` with ``{"slots": ["Trust_1", ...]}``, or ``{"slots": null}`` for every key in ``KEYS_DIR``,
   and the ``X-Flower-Supervisor-Key`` header: restarts the SuperLink, whose state lives in memory, so the
   new lifetime holds no run and no node, then registers exactly those slots' keys and answers
@@ -140,17 +143,22 @@ class Supervisor:
         self.ready = False
 
     def run(self) -> int:
-        """Start the SuperLink with no key registered, then wait for it to exit outside a reset.
+        """Start the SuperLink idle with every key registered, then wait for it to exit outside a reset.
 
         Returns:
             The SuperLink's exit status (1 if it could not be started again after a failed reset).
         """
-        with self._lock:
-            try:
-                self._start()
-                self.ready = True
-            except NotReadyError as e:
-                log(f"{e}; waiting for a reset")
+        try:
+            nodes = self.reset(None)
+            log(f"started idle: registered {', '.join(nodes) or 'no slot'}")
+        except Exception as e:  # the SuperLink is left with no key registered, as after a failed reset
+            log(f"could not start idle ({e!r}); waiting for a reset")
+            with self._lock:
+                if self._child is None:  # nothing was started: the keys directory could not be read
+                    try:
+                        self._start()
+                    except NotReadyError as err:
+                        log(f"{err}; waiting for a reset")
         while True:
             with self._lock:
                 code = 1 if self._child is None else self._child.poll()

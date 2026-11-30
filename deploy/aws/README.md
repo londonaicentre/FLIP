@@ -447,11 +447,11 @@ On a hub that grew its pool under the other backend, the first names minted can 
 the run says they are claimable and registration still finds no free slot. Mint enough to pass the highest slot
 the hub has assigned. A hub that stays on one backend never meets this.
 
-The SuperLink keeps registrations in memory, and its supervisor starts it with none: fl-api registers every key
-on EFS when it starts and when a run ends, and only a run's slots when it starts one (FLIP#2162). No task replays
-anything, and a SuperLink restarted any way (`make deploy-centralhub`, a rollback, staging power-on, a crash)
-admits a run's trusts at that run's start; a new deployment of `fl-api-net-1` returns the net to idle with every
-key at once (see the [Flower README](../../fl-services/flower/README.md#per-run-superlinks-2162)).
+The SuperLink keeps registrations in memory; its supervisor starts it idle, with every key on EFS registered, and
+fl-api resets it to every key when fl-api starts and when a run ends, and to only a run's slots when it starts one
+(FLIP#2162). No task replays anything: a SuperLink restarted any way (`make deploy-centralhub`, a rollback, staging
+power-on, a crash) comes back idle, admitting every trust, and a run it was holding ends with it, after which fl-api
+returns the net to idle; a new deployment of `fl-api-net-1` also returns the net to idle with every key (see the [Flower README](../../fl-services/flower/README.md#per-run-superlinks-2162)).
 
 The scripts have a black-box test harness (`scripts/tests/test_add_fl_kits.sh`, `aws`/`make`/`openssl`
 stubbed — no credentials or network) that CI runs in the `Deploy script tests` job of
