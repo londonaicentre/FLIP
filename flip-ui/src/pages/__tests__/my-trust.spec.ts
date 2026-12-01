@@ -16,7 +16,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 
-import type { ITrustDecision } from "@/services/trust-service";
+import type { IAutoUpgrade, ITrustDecision } from "@/services/trust-service";
 
 import MyTrustPage from "../my-trust.vue";
 
@@ -24,10 +24,25 @@ const trustsRef = ref<unknown[] | undefined>(undefined);
 const decisionsRef = ref<ITrustDecision[] | undefined>(undefined);
 const decisionsErrorRef = ref<unknown>(null);
 const mutateDecisions = vi.fn();
+const autoUpgradeRef = ref<IAutoUpgrade | undefined>(undefined);
+const autoUpgradeErrorRef = ref<unknown>(null);
+const mutateAutoUpgrade = vi.fn();
+const kitStatusRef = ref<Record<string, unknown> | undefined>(undefined);
+const flStatusRef = ref<unknown[] | undefined>(undefined);
+const requestedKeys: (string | null)[] = [];
+
+// The page reads ?trust= and ?settings= once, at setup.
+const routerState = vi.hoisted(() => ({ query: {} as Record<string, string> }));
+vi.mock("vue-router", () => ({ useRoute: () => routerState }));
+
+// Each key's fetcher, so a test can check what the page would ask the hub.
+const fetchers = new Map<string, () => unknown>();
 
 vi.mock("swrv", () => ({
-    default: (keyFn: () => string | null) => {
+    default: (keyFn: () => string | null, fetcher?: () => unknown) => {
         const key = typeof keyFn === "function" ? keyFn() : keyFn;
+        requestedKeys.push(key);
+        if (key !== null && fetcher) fetchers.set(key, fetcher);
         // A null key fetches nothing, as in swrv itself.
         if (key === null) {
             return {
@@ -41,6 +56,27 @@ vi.mock("swrv", () => ({
                 data: decisionsRef,
                 mutate: mutateDecisions,
                 error: decisionsErrorRef
+            };
+        }
+        if (typeof key === "string" && key.includes("/auto-upgrade")) {
+            return {
+                data: autoUpgradeRef,
+                mutate: mutateAutoUpgrade,
+                error: autoUpgradeErrorRef
+            };
+        }
+        if (typeof key === "string" && key.endsWith("/kit")) {
+            return {
+                data: kitStatusRef,
+                mutate: vi.fn(),
+                error: ref(null)
+            };
+        }
+        if (key === "fl/status") {
+            return {
+                data: flStatusRef,
+                mutate: vi.fn(),
+                error: ref(null)
             };
         }
         if (key === "hub-health") {
@@ -66,6 +102,20 @@ vi.mock("@/services/project-service", async (importOriginal) => {
     return {
         ...actual,
         approveProject: (...args: unknown[]) => mockApproveProject(...args)
+    };
+});
+
+const mockUpdateAutoUpgrade = vi.fn();
+const mockClearAutoUpgradeFailure = vi.fn();
+const mockGetTrustKitStatus = vi.fn();
+vi.mock("@/services/trust-service", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/services/trust-service")>();
+
+    return {
+        ...actual,
+        updateAutoUpgrade: (...args: unknown[]) => mockUpdateAutoUpgrade(...args),
+        clearAutoUpgradeFailure: (...args: unknown[]) => mockClearAutoUpgradeFailure(...args),
+        getTrustKitStatus: (...args: unknown[]) => mockGetTrustKitStatus(...args)
     };
 });
 
@@ -111,6 +161,7 @@ const pending = (overrides: Partial<ITrustDecision> = {}): ITrustDecision => ({
     decidedByName: null,
     decidedAt: null,
     decidedAs: null,
+    canDecide: true,
     ...overrides
 });
 
@@ -119,9 +170,21 @@ const stubs = {
         props: ["to"],
         template: "<a :data-to='to' v-bind='$attrs'><slot /></a>"
     },
-    TrustDetailCard: {
-        props: ["trust", "hubVersion"],
-        template: "<div data-test='trust-card'>{{ trust.name }}</div>"
+    TrustDetailDrawer: {
+        props: ["trust", "show", "hubVersion"],
+        emits: ["close"],
+        template: "<div v-if='show' data-test='health-drawer'><span data-test='health-name'>{{ trust?.name }}</span>"
+            + "<button data-test='health-close' @click=\"$emit('close')\">Close</button></div>"
+    },
+    TrustSettingsDrawer: {
+        props: ["show", "trustLabel"],
+        emits: ["close"],
+        template: "<div v-if='show' data-test='settings-drawer'><p data-test='settings-label'>{{ trustLabel }}</p><slot />"
+            + "<button data-test='settings-close' @click=\"$emit('close')\">Close</button></div>"
+    },
+    TrustKitSection: {
+        props: ["trust"],
+        template: "<div data-test='kit-section'>{{ trust.code }}</div>"
     },
     AiConfirmModal: {
         props: ["dialog", "continueAction", "confirmationText", "title", "continueButtonText"],
@@ -134,7 +197,7 @@ const stubs = {
     }
 };
 
-function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF) {
+function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF, permissions = ["CanCreateProjects"]) {
     return mount(MyTrustPage, {
         global: {
             plugins: [createTestingPinia({
@@ -143,7 +206,7 @@ function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF) 
                 initialState: {
                     auth: {
                         user: {
-                            permissions: ["CanCreateProjects"],
+                            permissions,
                             trustAdminOf
                         }
                     }
@@ -156,7 +219,13 @@ function mountPage(trustAdminOf: typeof TRUST_ADMIN_OF | null = TRUST_ADMIN_OF) 
 
 beforeEach(() => {
     vi.clearAllMocks();
+    requestedKeys.length = 0;
+    routerState.query = {};
+    kitStatusRef.value = undefined;
+    flStatusRef.value = undefined;
     decisionsErrorRef.value = null;
+    autoUpgradeRef.value = undefined;
+    autoUpgradeErrorRef.value = null;
     trustsRef.value = [
         {
             id: "dta",
@@ -184,26 +253,137 @@ beforeEach(() => {
 });
 
 describe("My Trust", () => {
-    it("heads the page with the Trust Admin eyebrow, title and description", async () => {
+    it("is titled with the Trust's name, its code, region and the viewer's role beneath (FLIP#2182)", async () => {
         const wrapper = mountPage();
         await nextTick();
 
-        expect(wrapper.find("[data-test='my-trust-eyebrow']").text()).toBe("Trust admin · DTA");
-        expect(wrapper.find("h1").text()).toBe("My Trust");
-        const description = wrapper.find("[data-test='my-trust-description']");
-        expect(description.text().replace(/\s+/g, " ")).toBe(
-            "Review project requests to use data held at Decision Trust A, and monitor the health of the local FLIP node."
-        );
-        expect(description.find("strong").text()).toBe("Decision Trust A");
+        expect(wrapper.find("h1").text()).toBe("Decision Trust A");
+        expect(wrapper.findAll("[data-test='my-trust-meta'] span").map(s => s.text()))
+            .toEqual(["DTA", "London", "You are this Trust's admin"]);
     });
 
-    it("shows the Trust Admin's own trust card beside the decisions", async () => {
+    it("opens the node's side panel from the summary strip, and closes it", async () => {
         const wrapper = mountPage();
         await nextTick();
 
-        expect(wrapper.find("[data-test='trust-card']").text()).toBe("Decision Trust A");
-        const html = wrapper.html();
-        expect(html.indexOf("data-test=\"trust-card\"")).toBeGreaterThan(html.indexOf("data-test=\"decided-list\""));
+        expect(wrapper.find("[data-test='health-drawer']").exists()).toBe(false);
+        await wrapper.find("[data-test='summary-node']").trigger("click");
+
+        expect(wrapper.find("[data-test='health-name']").text()).toBe("Decision Trust A");
+
+        await wrapper.find("[data-test='health-close']").trigger("click");
+        expect(wrapper.find("[data-test='health-drawer']").exists()).toBe(false);
+    });
+
+    it("asks for the kit status of the trust on show, for the gear's dot", async () => {
+        mountPage();
+        await nextTick();
+
+        fetchers.get("/trust/dta/kit")?.();
+
+        expect(mockGetTrustKitStatus).toHaveBeenCalledWith("dta");
+    });
+
+    it("closes Trust settings", async () => {
+        routerState.query = { settings: "1" };
+        const wrapper = mountPage();
+        await nextTick();
+
+        await wrapper.find("[data-test='settings-close']").trigger("click");
+
+        expect(wrapper.find("[data-test='settings-drawer']").exists()).toBe(false);
+    });
+
+    it("puts an fl-client dot per net beside the service dots in the strip", async () => {
+        trustsRef.value = [{
+            ...(trustsRef.value as Record<string, unknown>[])[0],
+            services: {
+                "fl-client": {
+                    status: "unknown",
+                    version: "v0.16.2",
+                    response_ms: null,
+                    job_mode: "process"
+                }
+            }
+        }];
+        flStatusRef.value = [{
+            name: "net-1",
+            fl_backend: "nvflare",
+            online: true,
+            clients: [{
+                name: "Decision Trust A",
+                code: "DTA",
+                online: false,
+                status: "no_reply"
+            }]
+        }];
+        const wrapper = mountPage();
+        await nextTick();
+
+        const dots = wrapper.findAll("[data-test='summary-fl-client-dot']");
+        expect(dots.map(d => d.attributes("title"))).toEqual(["fl-client (net-1) · down"]);
+        expect(wrapper.find("[data-test='summary-node']").attributes("aria-label")).toContain("1 services affected");
+    });
+
+    it("opens Trust settings, the kit first, from the gear and from the release", async () => {
+        const wrapper = mountPage();
+        await nextTick();
+
+        expect(wrapper.find("[data-test='settings-drawer']").exists()).toBe(false);
+        await wrapper.find("[data-test='settings-btn']").trigger("click");
+        expect(wrapper.find("[data-test='settings-label']").text()).toBe("Decision Trust A · DTA");
+        expect(wrapper.find("[data-test='kit-section']").text()).toBe("DTA");
+
+        const other = mountPage();
+        await nextTick();
+        await other.find("[data-test='summary-release']").trigger("click");
+        expect(other.find("[data-test='settings-drawer']").exists()).toBe(true);
+    });
+
+    it("opens Trust settings at once when sent with ?settings=1", async () => {
+        routerState.query = { settings: "1" };
+        const wrapper = mountPage();
+        await nextTick();
+
+        expect(wrapper.find("[data-test='settings-drawer']").exists()).toBe(true);
+    });
+
+    it.each([
+        [{ update_available: true }, null, true],
+        [{ update_available: false }, null, false],
+        [{ update_available: false }, {
+            state: "FAILED",
+            enabled: true
+        }, true],
+        [{ update_available: false }, {
+            state: "PENDING",
+            enabled: false
+        }, true],
+        [{ update_available: false }, {
+            state: "PENDING",
+            enabled: true
+        }, false]
+    ])("marks the gear when the kit is %j and the upgrade %j", async (kit, upgrade, marked) => {
+        kitStatusRef.value = kit;
+        autoUpgradeRef.value = upgrade
+            ? {
+                targetRelease: "v1.3.0",
+                currentRelease: "v1.2.0",
+                windowStart: null,
+                windowEnd: null,
+                timezone: null,
+                blockers: [],
+                blockerDetail: null,
+                pendingSince: null,
+                lastAttempt: null,
+                lastChange: null,
+                ...upgrade
+            } as IAutoUpgrade
+            : undefined;
+        const wrapper = mountPage();
+        await nextTick();
+
+        expect(wrapper.find("[data-test='settings-attention']").exists()).toBe(marked);
     });
 
     it("sends anyone who is not a Trust Admin back to Projects", async () => {
@@ -279,8 +459,43 @@ describe("My Trust", () => {
         const row = wrapper.find("[data-test='decided-list'] [data-test='decision-row']");
         expect(row.text()).toContain("EHR risk prediction");
         expect(row.find("[data-test='decision-pill']").text()).toBe("Approved");
-        expect(row.find("[data-test='decision-rail']").classes()).toContain("bg-emerald-500");
         expect(row.text()).toContain("Ada Admin");
+    });
+
+    it("filters past decisions by outcome, with a count on each chip", async () => {
+        decisionsRef.value = [
+            pending({
+                projectId: "a1",
+                projectName: "Approved one",
+                status: "APPROVED",
+                decidedByName: "Ada Admin",
+                decidedAt: "2026-09-01T12:00:00.000Z"
+            }),
+            pending({
+                projectId: "d1",
+                projectName: "Declined one",
+                status: "DECLINED",
+                decidedByName: "Ada Admin",
+                decidedAt: "2026-09-02T12:00:00.000Z"
+            })
+        ];
+        const wrapper = mountPage();
+        await nextTick();
+
+        const chip = (key: string) => wrapper.find(`[data-test='decision-filter-${key}']`);
+        expect(chip("all").text()).toBe("All 2");
+        expect(chip("approved").text()).toBe("Approved 1");
+        expect(chip("declined").text()).toBe("Declined 1");
+        // Nothing was closed at upgrade, so there is no "Not approved" chip.
+        expect(chip("closed").exists()).toBe(false);
+        expect(chip("all").attributes("aria-pressed")).toBe("true");
+
+        await chip("declined").trigger("click");
+
+        expect(chip("declined").attributes("aria-pressed")).toBe("true");
+        const rows = wrapper.findAll("[data-test='decision-row']");
+        expect(rows).toHaveLength(1);
+        expect(rows[0].text()).toContain("Declined one");
     });
 
     it("shows a trust closed at upgrade as not approved rather than declined", async () => {
@@ -420,5 +635,389 @@ describe("My Trust", () => {
 
         expect(mockSnackbarWarning).toHaveBeenCalled();
         expect(mockSnackbarSuccess).not.toHaveBeenCalled();
+    });
+    describe("automatic upgrades", () => {
+        const autoUpgrade = (overrides: Partial<IAutoUpgrade> = {}): IAutoUpgrade => ({
+            enabled: true,
+            targetRelease: "v1.3.0",
+            currentRelease: "v1.2.0",
+            windowStart: null,
+            windowEnd: null,
+            timezone: null,
+            state: "PENDING",
+            blockers: ["JOBS_RUNNING"],
+            blockerDetail: null,
+            pendingSince: "2026-10-20T09:00:00.000Z",
+            lastAttempt: null,
+            lastChange: null,
+            ...overrides
+        });
+
+        // The section lives in Trust settings; open it on arrival, as Add Trust's link does.
+        beforeEach(() => {
+            routerState.query = { settings: "1" };
+        });
+
+        it("renders no card when the hub does not answer for auto-upgrade", async () => {
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-card']").exists()).toBe(false);
+        });
+
+        it("shows both releases and why a pending upgrade is waiting", async () => {
+            autoUpgradeRef.value = autoUpgrade();
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-current']").text()).toBe("v1.2.0");
+            expect(wrapper.find("[data-test='auto-upgrade-target']").text()).toBe("v1.3.0");
+            expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("pending");
+            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("training job");
+        });
+
+        it("names who last changed the setting, and says when it was FLIP support (FLIP#2177)", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                lastChange: {
+                    by: "Ada Admin",
+                    at: "2026-11-30T22:31:00.000Z",
+                    actedAs: "HUB"
+                }
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            const line = wrapper.find("[data-test='auto-upgrade-last-change']").text();
+            expect(line).toContain("Ada Admin");
+            expect(line).toContain("(FLIP support)");
+        });
+
+        it("shows no change line for a setting nobody has changed", async () => {
+            autoUpgradeRef.value = autoUpgrade();
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-last-change']").exists()).toBe(false);
+        });
+
+        it("names the failing check beside the blocker the agent sent it for", async () => {
+            // "not healthy" alone sends the admin to the site operator to ask which check failed.
+            autoUpgradeRef.value = autoUpgrade({
+                blockers: ["SITE_UNHEALTHY"],
+                blockerDetail: "trust-api reported dead_tasks=3"
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("dead_tasks=3");
+        });
+
+        it("does not staple the detail onto an unrelated blocker", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                blockers: ["JOBS_RUNNING"],
+                blockerDetail: "trust-api reported dead_tasks=3"
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).not.toContain("dead_tasks=3");
+        });
+
+        it("tells a Trust with the switch off that it is behind", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                enabled: false,
+                blockers: []
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("behind");
+            expect(wrapper.find("[data-test='auto-upgrade-blockers']").exists()).toBe(false);
+        });
+
+        it("says there is nothing to compare when the hub or the Trust names no release (FLIP#2173)", async () => {
+            for (const [view, key] of [
+                [{
+                    state: "NO_TARGET",
+                    targetRelease: null
+                }, "no-target"],
+                [{
+                    state: "UNKNOWN",
+                    currentRelease: null
+                }, "unknown"]
+            ] as const) {
+                autoUpgradeRef.value = autoUpgrade({
+                    ...view,
+                    blockers: []
+                });
+                const wrapper = mountPage();
+                await nextTick();
+
+                const status = wrapper.find("[data-test='auto-upgrade-status']");
+                expect(status.attributes("data-state")).toBe(key);
+                expect(status.text()).not.toContain("runs the hub's release");
+                wrapper.unmount();
+            }
+        });
+
+        it("shows the captured log of a failed attempt and says nothing is retried", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                state: "FAILED",
+                blockers: [],
+                lastAttempt: {
+                    state: "FAILED",
+                    release: "v1.3.0",
+                    at: "2026-10-21T02:10:00.000Z",
+                    detail: "xnat-web did not become healthy"
+                }
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("failed");
+            expect(wrapper.find("[data-test='auto-upgrade-failure-detail']").text()).toBe("xnat-web did not become healthy");
+        });
+
+        it("saves the switch at once, keeping the saved window", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                windowStart: "01:00",
+                windowEnd: "05:00",
+                timezone: "Europe/London"
+            });
+            mockUpdateAutoUpgrade.mockResolvedValue({});
+            const wrapper = mountPage();
+            await nextTick();
+
+            await wrapper.find("[data-test='auto-upgrade-switch']").trigger("click");
+            await flushPromises();
+
+            expect(mockUpdateAutoUpgrade).toHaveBeenCalledWith("dta", {
+                enabled: false,
+                windowStart: "01:00",
+                windowEnd: "05:00",
+                timezone: "Europe/London"
+            });
+            expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "Automatic upgrades saved" }));
+        });
+
+        it("refuses a half-set window and saves a complete one", async () => {
+            autoUpgradeRef.value = autoUpgrade();
+            mockUpdateAutoUpgrade.mockResolvedValue({});
+            const wrapper = mountPage();
+            await nextTick();
+
+            await wrapper.find("[data-test='auto-upgrade-window-start']").setValue("01:00");
+            expect(wrapper.find("[data-test='auto-upgrade-window-error']").exists()).toBe(true);
+            expect(wrapper.find("[data-test='auto-upgrade-save']").attributes("disabled")).toBeDefined();
+
+            await wrapper.find("[data-test='auto-upgrade-window-end']").setValue("05:00");
+            await wrapper.find("[data-test='auto-upgrade-timezone']").setValue("Europe/London");
+            await wrapper.find("[data-test='auto-upgrade-save']").trigger("click");
+            await flushPromises();
+
+            expect(mockUpdateAutoUpgrade).toHaveBeenCalledWith("dta", {
+                enabled: true,
+                windowStart: "01:00",
+                windowEnd: "05:00",
+                timezone: "Europe/London"
+            });
+        });
+
+
+        it("stays hidden on a 404, which is a hub that predates the feature", async () => {
+            autoUpgradeRef.value = undefined;
+            autoUpgradeErrorRef.value = {
+                isAxiosError: true,
+                response: { status: 404 }
+            };
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-card']").exists()).toBe(false);
+            expect(wrapper.find("[data-test='auto-upgrade-error']").exists()).toBe(false);
+        });
+
+        it("says so when the setting could not be loaded for any other reason", async () => {
+            // A 403 (an admin without the permission), a 500 and a network blip all used to make the
+            // card vanish silently, which reads as "this Trust has no such setting".
+            autoUpgradeRef.value = undefined;
+            autoUpgradeErrorRef.value = {
+                isAxiosError: true,
+                response: { status: 403 }
+            };
+            const wrapper = mountPage();
+            await nextTick();
+
+            expect(wrapper.find("[data-test='auto-upgrade-error']").exists()).toBe(true);
+            expect(wrapper.find("[data-test='auto-upgrade-card']").exists()).toBe(false);
+        });
+
+        it("clears both times to null so a saved window can be removed", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                windowStart: "01:00",
+                windowEnd: "05:00",
+                timezone: "Europe/London"
+            });
+            mockUpdateAutoUpgrade.mockResolvedValue({});
+            const wrapper = mountPage();
+            await nextTick();
+
+            await wrapper.find("[data-test='auto-upgrade-window-start']").setValue("");
+            await wrapper.find("[data-test='auto-upgrade-window-end']").setValue("");
+            await wrapper.find("[data-test='auto-upgrade-save']").trigger("click");
+            await flushPromises();
+
+            // "" is what the input gives back, but the hub stores no window as NULL and rejects
+            // an empty string as a time, so an unnormalised save came back 422.
+            expect(mockUpdateAutoUpgrade).toHaveBeenCalledWith("dta", {
+                enabled: true,
+                windowStart: null,
+                windowEnd: null,
+                timezone: "Europe/London"
+            });
+        });
+
+        it("offers the operator a way to clear a failure", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                state: "FAILED",
+                blockers: [],
+                lastAttempt: {
+                    state: "FAILED",
+                    release: "v1.3.0",
+                    at: "2026-10-21T02:10:00.000Z",
+                    detail: "xnat-web did not become healthy"
+                }
+            });
+            mockClearAutoUpgradeFailure.mockResolvedValue({});
+            const wrapper = mountPage();
+            await nextTick();
+
+            const button = wrapper.find("[data-test='auto-upgrade-clear-failure']");
+            expect(button.exists()).toBe(true);
+            await button.trigger("click");
+            await flushPromises();
+
+            expect(mockClearAutoUpgradeFailure).toHaveBeenCalledWith("dta");
+            expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "Ready to retry" }));
+        });
+
+        it("shows the hub's reason when clearing is refused", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                state: "FAILED",
+                blockers: [],
+                lastAttempt: {
+                    state: "FAILED",
+                    release: "v1.3.0",
+                    at: "2026-10-21T02:10:00.000Z",
+                    detail: null
+                }
+            });
+            mockClearAutoUpgradeFailure.mockRejectedValue(new Error("boom"));
+            const wrapper = mountPage();
+            await nextTick();
+
+            await wrapper.find("[data-test='auto-upgrade-clear-failure']").trigger("click");
+            await flushPromises();
+
+            expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not clear the failure" }));
+        });
+
+        it("reports a failed save as an error", async () => {
+            autoUpgradeRef.value = autoUpgrade();
+            mockUpdateAutoUpgrade.mockRejectedValue(new Error("boom"));
+            const wrapper = mountPage();
+            await nextTick();
+
+            await wrapper.find("[data-test='auto-upgrade-switch']").trigger("click");
+            await flushPromises();
+
+            expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Setting not saved" }));
+        });
+    });
+});
+
+describe("hub support (FLIP#2177)", () => {
+    const HUB_ADMIN = ["CanApproveProjects", "CanManageDeployments"];
+    const otherTrust = {
+        id: "otb",
+        name: "Other Trust B",
+        code: "OTB",
+        region: "London",
+        last_heartbeat: new Date().toISOString(),
+        project_count: 0,
+        services: {},
+        services_updated_at: null
+    };
+
+    it("opens for a hub admin with no trust of their own, on the first trust, as support", async () => {
+        const wrapper = mountPage(null, HUB_ADMIN);
+        await flushPromises();
+
+        expect(mockViewProjects).not.toHaveBeenCalled();
+        expect(wrapper.find("h1").text()).toBe("Decision Trust A");
+        expect(wrapper.find("[data-test='my-trust-meta']").text()).toContain("FLIP support view");
+        expect(wrapper.find("[data-test='support-note']").text()).toContain("Decision Trust A");
+        expect(wrapper.find("[data-test='trust-picker']").exists()).toBe(true);
+        expect(requestedKeys).toContain("/trust/dta/decisions");
+        expect(requestedKeys).toContain("/trust/dta/auto-upgrade");
+    });
+
+    it("shows the trust a hub admin picks", async () => {
+        trustsRef.value = [...(trustsRef.value ?? []), otherTrust];
+        const wrapper = mountPage(null, HUB_ADMIN);
+        await flushPromises();
+
+        await wrapper.find("[data-test='trust-picker']").setValue("otb");
+
+        expect(wrapper.find("h1").text()).toBe("Other Trust B");
+        expect(wrapper.find("[data-test='my-trust-meta']").text()).toContain("OTB");
+        await wrapper.find("[data-test='summary-node']").trigger("click");
+        expect(wrapper.find("[data-test='health-name']").text()).toBe("Other Trust B");
+    });
+
+    it("opens on the trust Add Trust sent a hub admin to (?trust=), with its settings open", async () => {
+        trustsRef.value = [...(trustsRef.value ?? []), otherTrust];
+        routerState.query = {
+            trust: "otb",
+            settings: "1"
+        };
+        const wrapper = mountPage(null, HUB_ADMIN);
+        await flushPromises();
+
+        expect(wrapper.find("h1").text()).toBe("Other Trust B");
+        expect(wrapper.find("[data-test='kit-section']").text()).toBe("OTB");
+    });
+
+    it("ignores ?trust= for a Trust Admin, who sees only their own trust", async () => {
+        trustsRef.value = [...(trustsRef.value ?? []), otherTrust];
+        routerState.query = { trust: "otb" };
+        const wrapper = mountPage();
+        await flushPromises();
+
+        expect(wrapper.find("h1").text()).toBe("Decision Trust A");
+    });
+
+    it("is not support on the admin's own trust", async () => {
+        const wrapper = mountPage(TRUST_ADMIN_OF, HUB_ADMIN);
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='my-trust-meta']").text()).toContain("You are this Trust's admin");
+        expect(wrapper.find("[data-test='support-note']").exists()).toBe(false);
+    });
+
+    it("gives a Trust Admin no picker", async () => {
+        const wrapper = mountPage();
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='trust-picker']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='support-note']").exists()).toBe(false);
+    });
+
+    it("asks for no upgrade setting a support role may not change", async () => {
+        mountPage(null, ["CanApproveProjects"]);
+        await flushPromises();
+
+        expect(requestedKeys).toContain("/trust/dta/decisions");
+        expect(requestedKeys.some(k => k?.includes("/auto-upgrade"))).toBe(false);
     });
 });

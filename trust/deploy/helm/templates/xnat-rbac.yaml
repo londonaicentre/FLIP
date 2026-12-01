@@ -34,7 +34,7 @@ metadata:
   name: {{ include "flip-trust.fullname" . }}-xnat-web
   namespace: {{ include "flip-trust.namespace" . }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: xnat-web
 rules:
   - apiGroups: [""]
@@ -53,7 +53,7 @@ metadata:
   name: {{ include "flip-trust.fullname" . }}-xnat-web
   namespace: {{ include "flip-trust.namespace" . }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: xnat-web
 roleRef:
   apiGroup: rbac.authorization.k8s.io

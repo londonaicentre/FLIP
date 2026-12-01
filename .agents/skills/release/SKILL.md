@@ -40,7 +40,9 @@ the root `Makefile`). Your work is the judgement around them: scope, the notes' 
 1. **State.** Fetch; note `develop`/`main` heads and the latest `v*.*.*` and `flip-utils-v*.*.*` tags. Work in a new
    worktree off `origin/develop` (branch `release-v<X.Y.Z>`); leave the main checkout's untracked files alone.
    `develop` CI must be green and every intended PR merged.
-2. **`make release-prepare TAG=v<X.Y.Z>`** (`DRY_RUN=1` first). It refuses while a merged PR is unlabelled — label
+2. **`make release-prepare TAG=v<X.Y.Z>`** (`DRY_RUN=1` first). A release from `develop` is always the next
+   **minor** (`v0.16.2` → `v0.17.0`); a patch comes only from a hotfix branch (CONTRIBUTING § Versioning), or staging
+   trusts on `v0.17.0-dev.N` candidates would never move to it. It refuses while a merged PR is unlabelled — label
    it from `.github/release.yml`'s categories and rerun. It prints the open Dependabot alerts: fix every actionable one
    **together, in one** `v<X.Y.Z> dependency fixes` PR (never one PR per package, and never in the bump PR), merged
    before the gates run so they test it. A fix still inside the 72 h install cooldown is not installable: add it to

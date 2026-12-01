@@ -257,13 +257,15 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
   }
 
   # The FL participant kits, read-only: operators write them, and flip-api only
-  # lists kit slots and reads a trust's own kit to hand it out.
+  # lists kit slots and reads a trust's own kit files to hand them out (trust_kit.py).
   statement {
     sid     = "S3ReadFlKits"
-    actions = ["s3:GetObject", "s3:HeadObject"]
+    actions = ["s3:GetObject"]
     resources = [
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*",
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/net-*/certificates/ca.crt",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
     ]
   }
 

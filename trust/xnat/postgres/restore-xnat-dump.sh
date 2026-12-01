@@ -10,8 +10,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# First initdb only: restore the xnat database from the dump the upgrade verbs took of the
-# older-major cluster this one replaces (FLIP#1812). Runs after XNAT.sql has created the role and
+# First initdb only: restore the xnat database from the dump an upgrade took of the older-major
+# cluster this one replaces -- the chart's pre-upgrade hook on Kubernetes, xnat-db-migrate-dump on
+# Compose (FLIP#1812, FLIP#2071). Runs after XNAT.sql has created the role and
 # database, and before the server listens on TCP, so xnat-web never sees the empty database.
 # guard-xnat-db-data.sh refuses a restart that finds the dump but no xnat-restored marker.
 set -eu

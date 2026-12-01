@@ -259,7 +259,9 @@ cp .env.development.example .env.development
 ```
 
 `make up` runs `make generate-fl-api-key`, which writes `FL_API_KEY` — the key flip-api presents to the FL
-APIs — into the active env file (`MAIN_ENV_FILE`, default `.env.development`).
+APIs — into the active env file (`MAIN_ENV_FILE`, default `.env.development`), and `make generate-keycloak-secrets`,
+which writes the dev Keycloak's admin-console password (`KEYCLOAK_ADMIN_PASSWORD`) and its `flip-api-admin` client
+secret (`KEYCLOAK_ADMIN_CLIENT_SECRET`) there too.
 
 #### Updating an existing checkout
 
@@ -270,6 +272,8 @@ These changes affect checkouts created before them. None is picked up automatica
 | --- | --- |
 | `NLB_SUBDOMAIN`, `AICENTRE_BUCKET_NAME` and `DEMO_*_PASSWORD` are commented out in `.env.development.example` | Nothing to do: the `scripts/check_env_vars.py` pre-commit hook no longer requires them, and a leftover line is harmless. A dev stack never reads the first two; set the demo passwords only to run `make demo-users`. |
 | `FL_API_KEY` is new in `.env.development.example` | Nothing to do: the next `make up` mints it. Add an empty `FL_API_KEY=` line if `scripts/check_env_vars.py` asks for it. The FL APIs refuse every call without it, so a stack brought up by hand needs `make generate-fl-api-key` first. |
+| `KEYCLOAK_ADMIN_PASSWORD` and `KEYCLOAK_ADMIN_CLIENT_SECRET` have no default any more | Nothing to do: the next `make up` mints both (it also replaces the old `admin` / `flip-dev-admin-secret` values if you had copied them in), and recreates Keycloak and flip-api with them. Like any Keycloak recreate, that drops users registered from the Admin Area. Until then, a compose command run by hand stops with `KEYCLOAK_ADMIN_PASSWORD must be set`; `make generate-keycloak-secrets` fixes it. The Keycloak admin console's password is now the value in your env file. |
+| pgAdmin is on the hub network only | It reaches `flip-db` as before, but no longer a trust's OMOP database. Use the trust's loopback port from the host instead (`OMOP_DB_PORT` in the kit file, e.g. `psql -h 127.0.0.1 -p 5434`). |
 | uv floor raised to **>= 0.10.0** | `uv self update` (or reinstall). Below the floor, `make lock` and the FLARE provisioning script refuse to run rather than silently re-resolving `uv.lock` without the cooldown. |
 | `NUM_AVAILABLE_GPUS` defaults to `0` in the two shipped dev kit examples (`trust/.env.GSTT.development.example`, `trust/.env.KCH.development.example`) | Only those two pre-populated example kits were changed; the base template (`trust/.env.example`) that `make new-trust` scaffolds from still defaults to `1`, and an existing `trust/.env.<CODE>.<env>` keeps its own value regardless. On a GPU dev host, set `NUM_AVAILABLE_GPUS=1` in the kit to restore passthrough — `make up-trust` prints a warning naming the variable when it is zero, so this is not silent. |
 | `MIN_CLIENTS` is removed everywhere (FLIP#1230) | Nothing to add. Delete the `MIN_CLIENTS=` line from your `.env.development` and from any `trust/.env.<CODE>.<env>` kit if you like — a leftover is ignored. The FL images no longer read it: the per-job quorum is the participating-trust count, which fl-api writes into every job (`min_clients = len(trusts)` on FLARE, `flip-min-clients` on Flower), so a hub-wide value could only ever veto a legitimate project (set to 3, a 2-trust project never starts) and never lowered anything. On stag/prod the `MIN_CLIENTS` GitHub environment variable is now unread and can be deleted. |
@@ -339,8 +343,8 @@ real invite and password-reset emails.
 **Sign-in in development goes through Keycloak** (FLIP#919). `make up` starts a `keycloak` service that imports the
 dev realm `deploy/keycloak/flip-realm.json` at every boot and keeps no volume. Sign in as any well-known dev identity
 from `flip-api/src/flip_api/utils/constants.py` (e.g. `aicentreflip@gmail.com`) with `ADMIN_USER_PASSWORD`; roles are
-granted by flip-api's boot seed as before. Keycloak's admin console is `http://localhost:8180/admin` (`admin`/`admin`
-unless `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` are set; `KEYCLOAK_PORT` moves the host port). After
+granted by flip-api's boot seed as before. Keycloak's admin console is `http://localhost:8180/admin` (user `admin`,
+password `KEYCLOAK_ADMIN_PASSWORD` from your env file; `KEYCLOAK_PORT` moves the host port). After
 editing the realm run `make reset-keycloak` — the import skips a realm that already exists. Not available in-app under
 Keycloak, because the browser uses the OIDC password grant, which has no equivalent: TOTP enrolment/challenge (keep
 `ENFORCE_MFA=false`, which the dev compose sets — `true` only logs a warning and locks browser users out),
@@ -814,6 +818,11 @@ make -C trust/deploy/helm smoke-cstore
 # file's K8S_PLATFORM_VALUES, which every deploy and upgrade of that KIT then applies)
 make -C trust/deploy/helm kit-secret KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
 
+# Automatic upgrades (FLIP#1644): ConfigMap release records, the trust Secret applied outside the
+# release (apply-trust-secret, run by deploy-release), the agent on. Or K8S_AUTO_UPGRADE=true in the
+# kit. Refused while the release is still recorded in Secrets (release_driver.py --deploy-driver).
+make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> AUTO_UPGRADE=1
+
 # The trust self-test against the deployed release (FLIP#1390): release ready, FL kit, API
 # health, OMOP/Orthanc seeded, Orthanc auth, a real C-STORE, a dcm2niix conversion, FL client
 # steady; writes a JSON + markdown report under build/selftest/ and needs no hub
@@ -822,6 +831,9 @@ make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>
 # NVFLARE job pods: not needed since v0.16, the launcher builds each project's study entry at launch
 # (FLIP#1678); this writes only the operator's study file
 make -C trust/deploy/helm sync-project-studies KUBE_CONTEXT=<ctx>
+
+# Auto-upgrade trusts: run one agent tick now instead of waiting for the hourly one (DRY_RUN=1: decision only)
+make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1
 ```
 
 `make -C trust/deploy/helm deploy` (and `deploy-trust-k8s`) take `HELM_TIMEOUT` (default
@@ -1028,6 +1040,8 @@ See [flip-utils and the PyPI release path](#flip-utils-and-the-pypi-release-path
 
 FLIP follows [Semantic Versioning](https://semver.org/). The version in the **root** [`pyproject.toml`](pyproject.toml) is the FLIP release version — it is what `release.yml` reads to create the git tag.
 
+`develop` is always the **next minor** release, as `main` is in Kubernetes and Rust: a release from `develop` bumps the minor (`v0.16.2` → `v0.17.0`), and a patch release (`v0.16.3`) comes only from a hotfix branch off `main` ([Hotfixes](#hotfixes)). Staging candidates rely on it: `staging_candidate.yml` names develop's builds `v<minor + 1>.0-dev.N` after the newest release, so a candidate sorts below the next release from `develop`. A `develop` release numbered as a patch would sort *below* those candidates, and a staging trust on one would never move to it.
+
 Separately, [`flip-utils/flip/__init__.py`](flip-utils/flip/__init__.py) carries `__version__`, the version of the published `flip-utils` package. It is what `release-pypi.yml` reads, and it is **not** required to track the root version.
 
 Each service has its own version string:
@@ -1139,7 +1153,7 @@ gh workflow run docker_build_trust_trust_api.yml --ref <branch-name>
 
 Wait for green completion, then point your `.env` file's `DOCKER_TAG` at the sanitized branch name (the per-service workflows publish a `:<branch>` tag on every push).
 
-**The whole stack at one tag — a release candidate** (FLIP#1204). Push a *pre-release* tag at the release PR's head, `v<X.Y.Z>-rc.<N>`; every image workflow builds and pushes `:v<X.Y.Z>-rc.<N>`, exactly as the stable tag will, and a staging site can pin it with `make upgrade-onprem-trust … TAG=v<X.Y.Z>-rc.<N>`. Delete the git tag once the candidate is judged (`git push origin --delete v<X.Y.Z>-rc.<N>`): `release.yml` and the release-notes preview find the previous release with `git tag --list 'v*.*.*'`, and a leftover candidate would become the next release's `PREV_TAG`, shrinking its changelog to the span since the rc. The images can stay — they are plainly pre-release. Move every staging site off the candidate first: a Helm trust fetches its seed tools at the git tag its image tag names (FLIP#2118), so one still on a deleted candidate fails its next deploy at the seed hook.
+**The whole stack at one tag — a release candidate** (FLIP#1204). Push a *pre-release* tag at the release PR's head, `v<X.Y.Z>-rc.<N>`; every image workflow but MONAI Label's builds and pushes `:v<X.Y.Z>-rc.<N>`, exactly as the stable tag will (MONAI Label, ~10 GB and run by no staging site, builds only at a real release; for an rc of a site that runs it, `gh workflow run docker_build_monailabel.yml --ref v<X.Y.Z>-rc.<N>`, FLIP#2180), and a staging site can pin it with `make upgrade-onprem-trust … TAG=v<X.Y.Z>-rc.<N>`. Delete the git tag once the candidate is judged (`git push origin --delete v<X.Y.Z>-rc.<N>`): `release.yml` and the release-notes preview find the previous release with `git tag --list 'v*.*.*'`, and a leftover candidate would become the next release's `PREV_TAG`, shrinking its changelog to the span since the rc. The images can stay — they are plainly pre-release. Move every staging site off the candidate first: a Helm trust fetches its seed tools at the git tag its image tag names (FLIP#2118), so one still on a deleted candidate fails its next deploy at the seed hook.
 
 A tag push is not gated by branch protection — anyone with write access can push a `v*` tag at any commit — so every image workflow checks **what a stable tag may point at** itself (`.github/actions/release-tag-guard`): a `v<X.Y.Z>` whose commit is not on `main` fails the build rather than publishing release-looking images from unreleased code. Pre-release tags pass — that is the candidate path above. `.github/tests/actions/test_release_tag_guard.py` holds every image workflow to it. *Who* may create a `v*` tag is deliberately left to write access (a repository tag ruleset could restrict it to admins, but GitHub does not let the built-in Actions app bypass one, so `release.yml` would need its own GitHub App token first — not worth it for the current roster).
 

@@ -1080,6 +1080,55 @@ def check_log_level(kit_vars: dict[str, str], kit_present: bool, kit_path: str) 
     )
 
 
+def check_dicom_senders(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
+    """Who may C-STORE into XNAT's receiver (PACS_STORE_SENDERS, FLIP#1143).
+
+    A real PACS publishes the receiver on the host (FLIP#1142), and DICOM has no authentication, so the
+    whitelist is the only in-FLIP bound on who stores into the archive. Unset is a WARN, never a FAIL: it is
+    opt-in, because a wrong list rejects the PACS's own C-STORE. On the mocked PACS a set list is the
+    mistake: it refuses Orthanc's C-STORE.
+    """
+    label = "DICOM sender whitelist"
+    if not kit_present:
+        return Check(label, Status.PENDING, "pending — needs kit file")
+    if "PACS_HOST" in kit_vars and not kit_vars["PACS_HOST"].strip():
+        return Check(label, Status.FAIL, "PACS_HOST is empty", [f"In {kit_path}: name the PACS, or remove the line."])
+    pacs = (kit_vars.get("PACS_HOST") or "orthanc").strip()
+    entries = [e.strip() for e in (kit_vars.get("PACS_STORE_SENDERS") or "").split(",") if e.strip()]
+    hub = os.environ.get("HUB", "prod")
+    apply = f"Then `make -C trust/xnat upgrade-xnat KIT=<CODE> HUB={hub}` and check a retrieval."
+    if pacs == "orthanc":
+        if entries:
+            return Check(
+                label,
+                Status.WARN,
+                "PACS_STORE_SENDERS is set on the mocked PACS: XNAT refuses Orthanc's C-STORE, so every imaging"
+                " retrieval times out",
+                [f"In {kit_path}: remove PACS_STORE_SENDERS. {apply}"],
+            )
+        return Check(label, Status.PASS, "mocked PACS: the receiver is not published on the host")
+    hints = [
+        f"In {kit_path}: PACS_STORE_SENDERS=<AE>@<IP>, the AE title the PACS stores from at its sending address."
+        f" {apply}",
+        f"Restrict XNAT_PORT ({kit_vars.get('XNAT_PORT') or '8104'}) to the PACS upstream of the host as well.",
+    ]
+    if not entries:
+        return Check(label, Status.WARN, f"off: any host that reaches the receiver can store into XNAT ({pacs})", hints)
+
+    def is_address(text: str) -> bool:
+        try:
+            return ipaddress.ip_network(text, strict=False).prefixlen > 0  # /0 is every address
+        except ValueError:
+            return False
+
+    # An entry restricts by address when it is an address, or AE@address. Anything else is an AE title alone,
+    # which the sender chooses, or a form XNAT does not take (AE@hostname, AE@).
+    weak = [e for e in entries if not (is_address(e) or ("@" in e and is_address(e.split("@", 1)[1])))]
+    if weak:
+        return Check(label, Status.WARN, f"{', '.join(weak)}: does not restrict by address — use AE@IP", hints)
+    return Check(label, Status.PASS, f"on: {', '.join(entries)}")
+
+
 def check_sample_data(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
     """TRUST_DATA_SEED (FLIP#1687): on or off, or a FAIL for a value up-trust would refuse."""
     if not kit_present:
@@ -1503,6 +1552,7 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
         check_governance_document(kit_vars, kit_present, kit, repo_root, kit_file),
         check_unrotated_passwords(kit_vars, kit_present, repo_root, kit, kit_path),
         check_log_level(kit_vars, kit_present, kit_path),
+        check_dicom_senders(kit_vars, kit_present, kit_path),
         check_sample_data(kit_vars, kit_present, kit_path),
         check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
         check_data_dir("Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit_vars, kit_present, repo_root, image_uid=999),

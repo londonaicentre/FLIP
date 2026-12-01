@@ -16,7 +16,9 @@ This single list-of-trusts endpoint powers both the trust pickers and the
 Connection Status page. It is deliberately NOT admin-gated: every authenticated
 role (Researcher, Viewer, Admin) may read it. The fields it returns are benign
 trust metadata — no secrets. Creating a trust (POST /admin/trusts) remains
-admin-only.
+admin-only. The counts that span every project are kept to the callers allowed
+to see every project: project counts to CAN_MANAGE_PROJECTS, job counts to hub
+admins.
 """
 
 import json
@@ -31,6 +33,7 @@ from fastapi.testclient import TestClient
 from flip_api.auth.dependencies import verify_token
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Trust
+from flip_api.db.models.user_models import PermissionRef
 from flip_api.domain.schemas.private import ServiceHealthEntry, ServiceHealthStatus
 from flip_api.domain.schemas.status import JobStatus
 from flip_api.main import app
@@ -40,10 +43,18 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def is_hub_admin():
-    """The caller's admin check, mocked: False unless a test sets ``is_hub_admin.return_value``."""
-    with patch("flip_api.trusts_services.get_trusts.has_permissions", return_value=False) as check:
-        yield check
+def granted():
+    """The caller's hub-wide permissions, mocked: none (a user with no role) unless a test adds some."""
+    held: set[PermissionRef] = set()
+    with patch(
+        "flip_api.trusts_services.get_trusts.has_permissions",
+        side_effect=lambda _user_id, permissions, _db: all(p in held for p in permissions),
+    ):
+        yield held
+
+
+# What a hub admin holds of the two permissions the list checks.
+HUB_ADMIN = {PermissionRef.CAN_MANAGE_PROJECTS, PermissionRef.CAN_ACCESS_ADMIN_PANEL}
 
 
 def _make_trust(name: str = "GSTT", code: str = "GST", region: str = "London") -> Trust:
@@ -74,8 +85,8 @@ class TestAsUtcIso:
 
 
 def _db_with_trusts_and_counts(trusts, count_rows, job_rows=()):
-    """Return a session mock whose three `.exec(...).all()` calls drive the
-    endpoint's three queries (trust list, per-trust project counts, per-trust job counts).
+    """Return a session mock whose `.exec(...).all()` calls drive the endpoint's queries, in order:
+    the trust list, then the per-trust project counts and job counts for a caller allowed each.
     """
     db = MagicMock()
     trust_exec = MagicMock()
@@ -88,7 +99,8 @@ def _db_with_trusts_and_counts(trusts, count_rows, job_rows=()):
     return db
 
 
-def test_get_trusts_returns_serialised_trusts_with_project_counts():
+def test_get_trusts_returns_serialised_trusts_with_project_counts(granted):
+    granted.add(PermissionRef.CAN_MANAGE_PROJECTS)
     trust_a = _make_trust("Trust A", "TA", "London")
     trust_b = _make_trust("Trust B", "TB", "Manchester")
     db = _db_with_trusts_and_counts(
@@ -109,9 +121,9 @@ def test_get_trusts_returns_serialised_trusts_with_project_counts():
     assert by_id[trust_b.id].project_count == 0
 
 
-def test_get_trusts_counts_each_trusts_queued_and_in_progress_jobs_for_a_hub_admin(is_hub_admin):
+def test_get_trusts_counts_each_trusts_queued_and_in_progress_jobs_for_a_hub_admin(granted):
     """The Jobs column (FLIP#1739): counts across every project, so for hub admins only."""
-    is_hub_admin.return_value = True
+    granted.update(HUB_ADMIN)
     busy = _make_trust("Busy", "BSY", "London")
     idle = _make_trust("Idle", "IDL", "London")
     db = _db_with_trusts_and_counts(
@@ -136,7 +148,31 @@ def test_get_trusts_keeps_job_counts_from_a_caller_who_is_not_a_hub_admin():
     (result,) = get_trusts(db=db, user_id=uuid.uuid4())
 
     assert (result.jobs_queued, result.jobs_in_progress) == (None, None)
-    assert db.exec.call_count == 2, "the job counts are not even queried"
+    assert db.exec.call_count == 1, "the job counts are not even queried"
+
+
+def test_get_trusts_keeps_project_counts_from_a_caller_who_cannot_manage_projects():
+    """A user with no role, a viewer or a researcher must not learn how many projects are staged on a trust."""
+    trust = _make_trust("Staged", "STG", "London")
+    db = _db_with_trusts_and_counts(trusts=[trust], count_rows=[(trust.id, 4)])
+
+    (result,) = get_trusts(db=db, user_id=uuid.uuid4())
+
+    assert result.project_count is None
+    assert db.exec.call_count == 1, "the project counts are not even queried"
+
+
+def test_get_trusts_gives_project_counts_to_a_project_manager_who_is_not_a_hub_admin(granted):
+    granted.add(PermissionRef.CAN_MANAGE_PROJECTS)
+    trust = _make_trust("Staged", "STG", "London")
+    db = _db_with_trusts_and_counts(
+        trusts=[trust], count_rows=[(trust.id, 4)], job_rows=[(trust.id, JobStatus.QUEUED, 2)]
+    )
+
+    (result,) = get_trusts(db=db, user_id=uuid.uuid4())
+
+    assert result.project_count == 4
+    assert (result.jobs_queued, result.jobs_in_progress) == (None, None)
 
 
 def test_get_trusts_tags_heartbeat_as_utc():
@@ -217,10 +253,11 @@ def test_get_trusts_nulls_services_when_never_reported():
     assert result[0].services_updated_at is None
 
 
-def test_get_trusts_drops_null_trust_ids_from_count_aggregation():
+def test_get_trusts_drops_null_trust_ids_from_count_aggregation(granted):
     """The count query is a left-join-style group_by; a NULL `trust_id` row
     is a join orphan and must not poison the counts map.
     """
+    granted.add(PermissionRef.CAN_MANAGE_PROJECTS)
     trust = _make_trust("Solo", "SOLO", "South")
     db = _db_with_trusts_and_counts(
         trusts=[trust],
@@ -269,7 +306,8 @@ def test_get_trusts_re_raises_inner_http_exception():
 def test_endpoint_is_accessible_to_authenticated_non_admin():
     """Regression for #557: a non-admin (no admin permission anywhere in the
     call) must get a 200 with the trust list — never a 403. The endpoint has no
-    admin gate, so verifying the token is the only requirement.
+    admin gate, so verifying the token is the only requirement. The counts that
+    span every project come back null.
     """
     trust = _make_trust("Researcher-visible", "RV", "London")
     db = _db_with_trusts_and_counts(trusts=[trust], count_rows=[(trust.id, 2)])
@@ -288,9 +326,27 @@ def test_endpoint_is_accessible_to_authenticated_non_admin():
     assert body[0]["name"] == "Researcher-visible"
     assert body[0]["code"] == "RV"
     assert body[0]["region"] == "London"
-    assert body[0]["project_count"] == 2
+    assert body[0]["project_count"] is None
     assert body[0]["jobs_queued"] is None
     assert body[0]["jobs_in_progress"] is None
+
+
+def test_endpoint_returns_project_counts_to_a_hub_admin(granted):
+    granted.update(HUB_ADMIN)
+    trust = _make_trust("Admin-visible", "AV", "London")
+    db = _db_with_trusts_and_counts(trusts=[trust], count_rows=[(trust.id, 2)], job_rows=[])
+
+    app.dependency_overrides[get_session] = lambda: db
+    app.dependency_overrides[verify_token] = lambda: uuid.uuid4()
+    try:
+        response = client.get("/api/trust")
+    finally:
+        del app.dependency_overrides[get_session]
+        del app.dependency_overrides[verify_token]
+
+    assert response.status_code == 200
+    (row,) = response.json()
+    assert (row["project_count"], row["jobs_queued"], row["jobs_in_progress"]) == (2, 0, 0)
 
 
 def test_endpoint_returns_generic_500_detail_on_database_error():

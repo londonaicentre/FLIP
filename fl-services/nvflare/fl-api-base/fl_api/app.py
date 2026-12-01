@@ -10,6 +10,7 @@
 # limitations under the License.
 #
 
+import os
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
@@ -35,12 +36,17 @@ from fl_api.utils.study_sessions import StudySessions
 from fl_api.utils.validation import warn_if_bundle_url_allow_list_empty
 from fl_api.utils.version import build_identity
 
+# The route map (Swagger UI, ReDoc, the OpenAPI spec) answers without the FL API key, so it is served only where
+# ENV says development; any other value, or none, turns it off.
+_docs_enabled = os.getenv("ENV") == "development"
+
 app = FastAPI(
     title="FLIP FL API (FLARE)",
     description="FL API for FLARE deployment runtime.",
     version=build_identity() or "unknown",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
 app.add_exception_handler(ResearcherRefusal, researcher_refusal_handler)

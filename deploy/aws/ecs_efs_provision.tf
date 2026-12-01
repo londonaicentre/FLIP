@@ -39,6 +39,22 @@ locals {
   # Root of this deployment's Flower kits: also flip-api's FLOWER_KITS_S3_URI (locals.tf).
   flower_kits_base_s3  = "s3://${aws_s3_bucket.aicentre_bucket.id}/fl-flower-participant-kits/${var.flower_kit_date}"
   flower_creds_base_s3 = "${local.flower_kits_base_s3}/net-1"
+
+  # EFS volumes per backend, name → access-point key (efs.tf).
+  fl_kit_provision_task_volumes = {
+    nvflare = {
+      "efs-fl-api-local"       = "fl_api_local"
+      "efs-fl-api-startup"     = "fl_api_startup"
+      "efs-fl-server-local"    = "fl_server_local"
+      "efs-fl-server-startup"  = "fl_server_startup"
+      "efs-fl-server-transfer" = "fl_server_transfer"
+    }
+    flower = {
+      "efs-flower-certs" = "fl_server_certs"
+      "efs-flower-keys"  = "fl_server_keys"
+      "efs-flower-jobs"  = "fl_jobs"
+    }
+  }
 }
 
 resource "null_resource" "provision_efs_certs" {
@@ -273,17 +289,7 @@ resource "aws_ecs_task_definition" "efs_provision" {
   # branch does not mount the certs/keys access points (its kit carries the
   # SSL files under local/site-1/ssl-*); the Flower branch syncs them.
   dynamic "volume" {
-    for_each = var.fl_backend == "flower" ? {
-      "efs-flower-certs" = "fl_server_certs"
-      "efs-flower-keys"  = "fl_server_keys"
-      "efs-flower-jobs"  = "fl_jobs"
-      } : {
-      "efs-fl-api-local"       = "fl_api_local"
-      "efs-fl-api-startup"     = "fl_api_startup"
-      "efs-fl-server-local"    = "fl_server_local"
-      "efs-fl-server-startup"  = "fl_server_startup"
-      "efs-fl-server-transfer" = "fl_server_transfer"
-    }
+    for_each = local.fl_kit_provision_task_volumes[var.fl_backend]
     content {
       name = volume.key
       efs_volume_configuration {
