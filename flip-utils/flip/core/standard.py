@@ -443,6 +443,10 @@ class FLIPStandardProd(FLIPBase):
             resource_id (str): Type of resource that is being uploaded (e.g. NIFTI)
             files (list[str]): Paths of the files to upload, relative to this net's upload folder,
                 ``IMAGES_DIR/NET_ID/upload``: write each file there first. The same on both transports.
+
+        Raises:
+            FileExistsError: If a file of the same name is already in the resource (imaging-api answers 409).
+            requests.HTTPError: If imaging-api answers with any other error status.
         """
         if not isinstance(project_id, str):
             raise TypeError(f"expect project id to be string, but got {type(project_id)}")
@@ -492,6 +496,8 @@ class FLIPStandardProd(FLIPBase):
                 headers=_trust_internal_headers(),
             )
 
+        if response.status_code == 409:  # XNAT kept a file of the same name (FLIP#1488)
+            raise FileExistsError(f"imaging-api did not upload to {accession_id}: {response.text[:200]}")
         response.raise_for_status()
 
         self.logger.info(
