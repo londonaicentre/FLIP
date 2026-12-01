@@ -830,6 +830,9 @@ make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>
 # NVFLARE job pods: not needed since v0.16, the launcher builds each project's study entry at launch
 # (FLIP#1678); this writes only the operator's study file
 make -C trust/deploy/helm sync-project-studies KUBE_CONTEXT=<ctx>
+
+# Auto-upgrade trusts: run one agent tick now instead of waiting for the hourly one (DRY_RUN=1: decision only)
+make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1
 ```
 
 `make -C trust/deploy/helm deploy` (and `deploy-trust-k8s`) take `HELM_TIMEOUT` (default
@@ -1036,6 +1039,8 @@ See [flip-utils and the PyPI release path](#flip-utils-and-the-pypi-release-path
 
 FLIP follows [Semantic Versioning](https://semver.org/). The version in the **root** [`pyproject.toml`](pyproject.toml) is the FLIP release version — it is what `release.yml` reads to create the git tag.
 
+`develop` is always the **next minor** release, as `main` is in Kubernetes and Rust: a release from `develop` bumps the minor (`v0.16.2` → `v0.17.0`), and a patch release (`v0.16.3`) comes only from a hotfix branch off `main` ([Hotfixes](#hotfixes)). Staging candidates rely on it: `staging_candidate.yml` names develop's builds `v<minor + 1>.0-dev.N` after the newest release, so a candidate sorts below the next release from `develop`. A `develop` release numbered as a patch would sort *below* those candidates, and a staging trust on one would never move to it.
+
 Separately, [`flip-utils/flip/__init__.py`](flip-utils/flip/__init__.py) carries `__version__`, the version of the published `flip-utils` package. It is what `release-pypi.yml` reads, and it is **not** required to track the root version.
 
 Each service has its own version string:
@@ -1147,7 +1152,7 @@ gh workflow run docker_build_trust_trust_api.yml --ref <branch-name>
 
 Wait for green completion, then point your `.env` file's `DOCKER_TAG` at the sanitized branch name (the per-service workflows publish a `:<branch>` tag on every push).
 
-**The whole stack at one tag — a release candidate** (FLIP#1204). Push a *pre-release* tag at the release PR's head, `v<X.Y.Z>-rc.<N>`; every image workflow builds and pushes `:v<X.Y.Z>-rc.<N>`, exactly as the stable tag will, and a staging site can pin it with `make upgrade-onprem-trust … TAG=v<X.Y.Z>-rc.<N>`. Delete the git tag once the candidate is judged (`git push origin --delete v<X.Y.Z>-rc.<N>`): `release.yml` and the release-notes preview find the previous release with `git tag --list 'v*.*.*'`, and a leftover candidate would become the next release's `PREV_TAG`, shrinking its changelog to the span since the rc. The images can stay — they are plainly pre-release. Move every staging site off the candidate first: a Helm trust fetches its seed tools at the git tag its image tag names (FLIP#2118), so one still on a deleted candidate fails its next deploy at the seed hook.
+**The whole stack at one tag — a release candidate** (FLIP#1204). Push a *pre-release* tag at the release PR's head, `v<X.Y.Z>-rc.<N>`; every image workflow but MONAI Label's builds and pushes `:v<X.Y.Z>-rc.<N>`, exactly as the stable tag will (MONAI Label, ~10 GB and run by no staging site, builds only at a real release; for an rc of a site that runs it, `gh workflow run docker_build_monailabel.yml --ref v<X.Y.Z>-rc.<N>`, FLIP#2180), and a staging site can pin it with `make upgrade-onprem-trust … TAG=v<X.Y.Z>-rc.<N>`. Delete the git tag once the candidate is judged (`git push origin --delete v<X.Y.Z>-rc.<N>`): `release.yml` and the release-notes preview find the previous release with `git tag --list 'v*.*.*'`, and a leftover candidate would become the next release's `PREV_TAG`, shrinking its changelog to the span since the rc. The images can stay — they are plainly pre-release. Move every staging site off the candidate first: a Helm trust fetches its seed tools at the git tag its image tag names (FLIP#2118), so one still on a deleted candidate fails its next deploy at the seed hook.
 
 A tag push is not gated by branch protection — anyone with write access can push a `v*` tag at any commit — so every image workflow checks **what a stable tag may point at** itself (`.github/actions/release-tag-guard`): a `v<X.Y.Z>` whose commit is not on `main` fails the build rather than publishing release-looking images from unreleased code. Pre-release tags pass — that is the candidate path above. `.github/tests/actions/test_release_tag_guard.py` holds every image workflow to it. *Who* may create a `v*` tag is deliberately left to write access (a repository tag ruleset could restrict it to admins, but GitHub does not let the built-in Actions app bypass one, so `release.yml` would need its own GitHub App token first — not worth it for the current roster).
 

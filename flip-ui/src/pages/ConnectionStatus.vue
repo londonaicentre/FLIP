@@ -291,6 +291,14 @@
                                             class="inline-block w-[7px] h-[7px] rounded-full"
                                             :class="SERVICE_DOT_CLASSES[svc.status]"
                                         />
+                                        <span
+                                            v-for="row in t._flClients"
+                                            :key="flClientLabel(row)"
+                                            data-test="fl-client-dot"
+                                            :title="`${flClientLabel(row)} · ${row.status}`"
+                                            class="inline-block w-[7px] h-[7px] rounded-full"
+                                            :class="SERVICE_DOT_CLASSES[row.status]"
+                                        />
                                     </span>
                                 </div>
                             </div>
@@ -309,8 +317,7 @@
                              max-w-0) takes what is left and truncates. The minimum width keeps Trust readable
                              on a narrow screen, where the wrapper scrolls instead. -->
                         <table
-                            class="w-full ring-0 shadow-none"
-                            :class="showKitColumn ? 'min-w-[1080px]' : 'min-w-[880px]'"
+                            class="w-full ring-0 shadow-none min-w-[880px]"
                         >
                             <thead>
                                 <tr class="bg-gray-50 dark:bg-dark-surface border-b border-gray-200 dark:border-dark-border">
@@ -423,6 +430,14 @@
                                                 class="inline-block w-[7px] h-[7px] rounded-full"
                                                 :class="SERVICE_DOT_CLASSES[svc.status]"
                                             />
+                                            <span
+                                                v-for="row in t._flClients"
+                                                :key="flClientLabel(row)"
+                                                data-test="fl-client-dot"
+                                                :title="`${flClientLabel(row)} · ${row.status}`"
+                                                class="inline-block w-[7px] h-[7px] rounded-full"
+                                                :class="SERVICE_DOT_CLASSES[row.status]"
+                                            />
                                         </div>
                                     </td>
                                     <td v-if="isAdmin" class="px-4 py-4 align-middle" data-test="trust-upgrade">
@@ -443,9 +458,6 @@
                                     >
                                         <span v-for="line in jobLines(t)" :key="line" class="block">{{ line }}</span>
                                         <span v-if="!jobCount(t)">—</span>
-                                    </td>
-                                    <td v-if="showKitColumn" class="px-4 py-4 align-middle" data-test="trust-kit">
-                                        <TrustKitSection compact :trust="t" />
                                     </td>
                                     <td class="px-4 py-4 align-middle">
                                         <icon-ph-caret-right
@@ -805,14 +817,14 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/vue";
 import useSWRV from "swrv";
 import { computed, nextTick, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
-import { useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
+import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
-import TrustKitSection from "@/partials/connection/TrustKitSection.vue";
 import AddTrustModal from "@/partials/trusts/AddTrustModal.vue";
 import { ICreatedTrust } from "@/services/admin-trusts-service";
 import { AutoUpgradeBlocker,
@@ -820,20 +832,22 @@ import { AutoUpgradeBlocker,
     getAutoUpgradeFleet,
     IAutoUpgrade,
     IAutoUpgradeFleetRow,
-    ITrustResponse,
-    ServiceStatus } from "@/services/trust-service";
+    ITrustResponse } from "@/services/trust-service";
 import { useAuthStore } from "@/store/auth";
 import { deriveTrust,
     deriveTrustState,
+    flClientLabel,
     heartbeatText,
     IDerivedTrust,
     jobLines,
     PILL_CLASSES,
+    SERVICE_DOT_CLASSES,
     STATE_LABELS,
     TrustState } from "@/utils/connection-health";
 
 const authStore = useAuthStore();
 const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
+const router = useRouter();
 
 const showAddTrustModal = ref(false);
 
@@ -841,7 +855,10 @@ type ViewMode = "list" | "radial";
 const viewMode = ref<ViewMode>("list");
 const hoverTrustId = ref<string | null>(null);
 
-const { data: trusts, mutate: refresh } = useTrustStatuses();
+const { data: trusts } = useTrustStatuses();
+// The FL nets card's poll (same key): each trust's fl-client per net, as that net's FL server sees it, which
+// deriveTrust turns into its dots and, when one is down, a Degraded state (FLIP#2182).
+const { data: flNets } = useFLStatus();
 // What the header shows and what the drawer flags trust versions against.
 const hubVersion = useHubVersion();
 
@@ -871,6 +888,8 @@ const upgradeFor = (trustId: string): IAutoUpgrade | null => upgradeById.value[t
 
 const UPGRADE_LABELS: Record<AutoUpgradeState, string> = {
     UP_TO_DATE: "Up to date",
+    NO_TARGET: "No release",
+    UNKNOWN: "Unknown",
     PENDING: "Pending",
     IN_PROGRESS: "Upgrading",
     SUCCEEDED: "Upgraded",
@@ -880,6 +899,8 @@ const UPGRADE_LABELS: Record<AutoUpgradeState, string> = {
 // Whole literals so the JIT emits them: a failed upgrade is the one an admin has to act on.
 const UPGRADE_CLASSES: Record<AutoUpgradeState, string> = {
     UP_TO_DATE: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    NO_TARGET: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    UNKNOWN: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
     PENDING: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
     IN_PROGRESS: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
     SUCCEEDED: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
@@ -918,6 +939,12 @@ const upgradeTitle = (view: IAutoUpgrade): string => {
             ? `Failed to move to ${view.lastAttempt.release}: ${view.lastAttempt.detail}`
             : `Failed to move to ${view.lastAttempt?.release ?? view.targetRelease ?? "the next release"}`;
     }
+    if (view.state === "NO_TARGET") {
+        return "The hub runs a development build, not a release, so there is nothing to upgrade to";
+    }
+    if (view.state === "UNKNOWN") {
+        return "This Trust reports no release (a development build), so the hub cannot tell whether it is behind";
+    }
     if (view.state === "IN_PROGRESS") {
         return view.targetRelease ? `Upgrading to ${view.targetRelease}` : "Upgrading";
     }
@@ -936,14 +963,6 @@ const DOT_CLASSES: Record<TrustState, string> = {
 };
 const dotClass = (s: TrustState): string => DOT_CLASSES[s];
 
-// Per-service dot colors for the Services column (whole literal Tailwind
-// classes so the JIT compiler emits them). unknown = "no data", not a failure.
-const SERVICE_DOT_CLASSES: Record<ServiceStatus, string> = {
-    healthy: "bg-emerald-600",
-    degraded: "bg-amber-500",
-    down: "bg-red-500",
-    unknown: "bg-gray-400"
-};
 
 // Left row-accent strip (design 1b): amber for degraded, red for offline,
 // transparent when online so the row reads calm.
@@ -1025,23 +1044,14 @@ const BASE_COLUMNS: IColumn[] = [
     }
 ];
 
-// The kit column (FLIP#1852) exists only for viewers who can download some trust's kit: hub admins, on
-// every row, and a Trust Admin, on their own trust's row. It sits before the drawer chevron.
-const showKitColumn = computed(() => isAdmin.value || !!authStore.trustAdminOf);
-const columns = computed<IColumn[]>(() => (showKitColumn.value
-    ? [...BASE_COLUMNS.slice(0, -1), {
-        label: "Download",
-        width: "w-px"
-    }, ...BASE_COLUMNS.slice(-1)]
-    : BASE_COLUMNS));
-
 // The Jobs counts span every project, so the hub sends them to hub admins only (FLIP#1739).
 // The fleet's upgrade state likewise comes from an admin-only call.
 const ADMIN_ONLY_COLUMNS = ["Jobs", "Upgrade"];
 // The project counts span every project too: the hub sends them only to a caller who can manage
 // projects, and null to anyone else, so the Projects column, sort and labels show only when they came.
 const showProjectCounts = computed(() => (trusts.value ?? []).some(t => t.project_count != null));
-const visibleColumns = computed(() => columns.value.filter(
+// The trust kit is downloaded from My Trust's settings panel, not from here (FLIP#2182).
+const visibleColumns = computed(() => BASE_COLUMNS.filter(
     col => (isAdmin.value || !ADMIN_ONLY_COLUMNS.includes(col.label))
         && (showProjectCounts.value || col.key !== "projects")
 ));
@@ -1114,7 +1124,7 @@ const toggleSort = (key: SortKey) => {
 // the service registry, so memoising here saves it running per cell).
 const sortedTrusts = computed<IRenderedTrust[]>(() => {
     if (!trusts.value) return [];
-    const arr: IRenderedTrust[] = trusts.value.map(t => deriveTrust(t));
+    const arr: IRenderedTrust[] = trusts.value.map(t => deriveTrust(t, undefined, flNets.value));
     const cmp = SORT_COMPARATORS[sortKey.value];
     arr.sort(sortDir.value === "asc" ? cmp : (a, b) => cmp(b, a));
 
@@ -1324,7 +1334,7 @@ const radialNodes = computed<IRadialNode[]>(() => {
             region: t.region,
             last_heartbeat: t.last_heartbeat,
             project_count: t.project_count,
-            state: deriveTrustState(t),
+            state: deriveTrustState(t, undefined, flNets.value),
             x,
             y,
             labelX,
@@ -1346,11 +1356,15 @@ const hoveredTrust = computed<IRenderedTrust | null>(
     () => sortedTrusts.value.find(t => t.id === hoverTrustId.value) ?? null
 );
 
-// The new trust's drawer carries its Trust kit section, where the admin downloads the kit. Wait for the list
-// first: the drawer resolves its trust from it.
+// The new trust's first kit is downloaded from My Trust's settings panel (FLIP#2182), so take the admin there.
 const onTrustCreated = async (newTrust: ICreatedTrust) => {
     showAddTrustModal.value = false;
-    await refresh();
-    openDrawer(newTrust.id);
+    await router.push({
+        path: "/my-trust",
+        query: {
+            trust: newTrust.id,
+            settings: "1"
+        }
+    });
 };
 </script>

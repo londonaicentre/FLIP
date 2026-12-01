@@ -115,8 +115,36 @@ class Decide(unittest.TestCase):
     def test_release_key_orders_versions_numerically(self):
         self.assertLess(agent.release_key("v1.9.0"), agent.release_key("v1.10.0"))
         self.assertLess(agent.release_key("v1.3.0-rc.1"), agent.release_key("v1.3.0"))
+        self.assertLess(agent.release_key("v1.3.0-dev.9"), agent.release_key("v1.3.0-dev.10"))
+        self.assertLess(agent.release_key("v1.2.0"), agent.release_key("v1.2.1-dev.5"))
         self.assertIsNone(agent.release_key("sha-abc1234"))
+        self.assertIsNone(agent.release_key("0.0.0-dev"))
         self.assertIsNone(agent.release_key(None))
+
+    def test_a_staging_candidate_only_on_the_staging_channel(self):
+        p = policy(target_release="v1.2.1-dev.300")
+        d = agent.decide(p, CLEAN, NOW)
+        self.assertEqual(d.action, "SKIP")
+        self.assertIn("stable channel", d.reason)
+        self.assertEqual(agent.decide(p, CLEAN, NOW, "staging").action, "UPGRADE")
+        # The staging channel still takes stable releases, and still never a release candidate.
+        self.assertEqual(agent.decide(policy(), CLEAN, NOW, "staging").action, "UPGRADE")
+        self.assertEqual(agent.decide(policy(target_release="v1.3.0-rc.1"), CLEAN, NOW, "staging").action, "SKIP")
+
+    def test_never_moves_to_an_older_candidate(self):
+        on_candidate = agent.Local("v1.2.1-dev.300", agent.Health(True, "ok", "v1.2.1-dev.300", True, ()))
+        d = agent.decide(policy(target_release="v1.2.1-dev.299"), on_candidate, NOW, "staging")
+        self.assertEqual(d.action, "SKIP")
+        self.assertIn("older than", d.reason)
+        self.assertEqual(agent.decide(policy(target_release="v1.2.1"), on_candidate, NOW, "staging").action, "UPGRADE")
+
+    def test_a_build_that_is_not_a_release_is_never_moved(self):
+        """A `sha-` build cannot be ordered against the target, so moving it could be a move down."""
+        on_sha = agent.Local("sha-abc1234", agent.Health(True, "ok", "sha-abc1234", True, ()))
+        for target, channel in (("v1.3.0", "stable"), ("v1.2.1-dev.300", "staging")):
+            d = agent.decide(policy(target_release=target), on_sha, NOW, channel)
+            self.assertEqual(d.action, "SKIP", target)
+            self.assertIn("sha-abc1234 is not a release", d.reason)
 
     def test_a_failed_release_is_not_retried(self):
         d = agent.decide(policy(failed_release="v1.3.0"), CLEAN, NOW)
@@ -178,7 +206,9 @@ class Tick(unittest.TestCase):
         drift.start()
         self.addCleanup(drift.stop)
 
-    def _run(self, claim_status=200, upgrade_result=(True, ""), pol=None, dry_run=False, verified=(True, "on v1.3.0")):
+    def _run(
+        self, claim_status=200, upgrade_result=(True, "", True), pol=None, dry_run=False, verified=(True, "on v1.3.0")
+    ):
         calls = []
 
         def hub(kit, method, route, body=None):
@@ -205,7 +235,7 @@ class Tick(unittest.TestCase):
         up.assert_called_once()
 
     def test_failure_reports_the_log_tail_and_exits_nonzero(self):
-        code, calls, _ = self._run(upgrade_result=(False, "boom"))
+        code, calls, _ = self._run(upgrade_result=(False, "boom", True))
         self.assertEqual(code, 1)
         report = calls[-1][2]
         self.assertEqual((report["state"], report["release"]), ("FAILED", "v1.3.0"))
@@ -276,7 +306,7 @@ class Tick(unittest.TestCase):
             mock.patch.object(agent, "cluster_state", return_value=CLEAN),
             mock.patch.object(agent, "ready_fl_clients", return_value=""),
             mock.patch.object(agent, "wait_core_rollout", return_value=(True, "rolled out")),
-            mock.patch.object(agent, "cluster_upgrade", return_value=(False, "boom")),
+            mock.patch.object(agent, "cluster_upgrade", return_value=(False, "boom", True)),
             mock.patch.object(agent.time, "sleep"),
         ):
             self.assertEqual(agent.tick(CLUSTER, False), 1)
@@ -437,22 +467,30 @@ class TickStops(unittest.TestCase):
         return rc, reports, up
 
     def test_a_failed_upgrade_stops_and_reports_failed(self):
-        rc, reports, up = self._tick((False, "apply failed"))
+        rc, reports, up = self._tick((False, "apply failed", True))
         assert rc == 1
         assert [c.args[1] for c in up.call_args_list] == ["v0.13.0"]
         assert reports[-1]["state"] == "FAILED"
         assert "apply failed" in reports[-1]["detail"]
         assert "on v0.12.0" in reports[-1]["detail"]
 
+    def test_a_stop_before_helm_says_nothing_was_changed(self):
+        """An RBAC change or a failed pull never touched the site, so the report must not say it may be partly moved."""
+        rc, reports, _ = self._tick((False, "v0.13.0 changes RBAC the agent cannot write (Role/r)", False))
+        self.assertEqual(rc, 1)
+        detail = reports[-1]["detail"]
+        self.assertIn("nothing was changed", detail)
+        self.assertNotIn("partly", detail)
+
     def test_a_site_that_does_not_come_up_is_left_where_it_is(self):
-        rc, reports, up = self._tick((True, "applied"), verify_result=(False, "never came back"))
+        rc, reports, up = self._tick((True, "applied", True), verify_result=(False, "never came back"))
         assert rc == 1
         assert up.call_count == 1
         assert reports[-1]["state"] == "FAILED"
         assert "nothing was rolled back" in reports[-1]["detail"]
 
     def test_a_successful_upgrade_reports_succeeded(self):
-        rc, reports, up = self._tick((True, "applied"), verify_result=(True, "v0.13.0"))
+        rc, reports, up = self._tick((True, "applied", True), verify_result=(True, "v0.13.0"))
         assert rc == 0
         assert up.call_count == 1
         assert reports[-1]["state"] == "SUCCEEDED"
@@ -536,6 +574,11 @@ class ClusterState(unittest.TestCase):
         local = self._state('[{"name": "flip-trust", "app_version": "v0.13.0"}]')
         self.assertEqual(local.current_release, "v0.13.0")
 
+    def test_a_chart_deployed_from_a_checkout_falls_back_to_health(self):
+        """`make deploy` packages the checkout's chart, whose appVersion is 0.0.0-dev."""
+        local = self._state('[{"name": "flip-trust", "app_version": "0.0.0-dev"}]', health_version="v0.16.2")
+        self.assertEqual(local.current_release, "v0.16.2")
+
     def test_a_helm_that_cannot_be_read_falls_back_to_health(self):
         local = self._state("", health_version="v0.12.0", returncode=1)
         self.assertEqual(local.current_release, "v0.12.0")
@@ -569,24 +612,61 @@ class ClusterUpgrade(unittest.TestCase):
         "flip-trust", "flip-trust", "oci://ghcr.io/londonaicentre/charts/flip-trust", "GSTT", "prod"
     )
 
-    def _run(self, pull_ok=True, values=None):
-        """The two helm calls an upgrade makes, with the release's values mocked (they set the hook ceiling)."""
+    def _run(self, pull_ok=True, values=None, deployed=(), target=(), live=(), fail=None, stderr=None):
+        """The helm and kubectl calls an upgrade makes, with the release's values and its RBAC mocked.
+
+        ``deployed`` / ``target`` / ``live``: the objects in the deployed revision's manifest, the dry run's
+        and the cluster. ``fail`` names one call that exits non-zero.
+        """
         calls = []
+        manifests = {"DEPLOYED": list(deployed), "TARGET": list(target)}
+
+        def reply(name, stdout):
+            failed = fail == name
+            return mock.Mock(returncode=1 if failed else 0, stdout="" if failed else stdout, stderr=stderr or "boom")
 
         def fake_run(cmd, cwd, **kw):
             calls.append((cmd, kw.get("env", {})))
+            if cmd[:2] == ["helm", "pull"]:
+                return reply("pull", "pulled")
+            if cmd[:2] == ["helm", "history"]:
+                return reply(
+                    "history",
+                    json.dumps(
+                        [
+                            {"revision": 4, "status": "superseded"},
+                            {"revision": 5, "status": "deployed"},
+                            {"revision": 6, "status": "failed"},
+                        ]
+                    ),
+                )
             if cmd[:3] == ["helm", "get", "values"]:
-                return mock.Mock(returncode=0, stdout=json.dumps(values if values is not None else {}), stderr="")
-            ok = pull_ok or cmd[:2] != ["helm", "pull"]
-            return mock.Mock(returncode=0 if ok else 1, stdout="pulled" if ok else "", stderr="boom")
+                return reply("values", json.dumps(values if values is not None else {}))
+            if cmd[:3] == ["helm", "get", "manifest"]:
+                return reply("manifest", "DEPLOYED")
+            if cmd[:2] == ["helm", "upgrade"] and "--dry-run=client" in cmd:
+                return reply("dry-run", json.dumps({"manifest": "TARGET", "hooks": []}))
+            if cmd[:2] == ["kubectl", "create"]:
+                # As kubectl prints several objects: one JSON document after another, not a List.
+                return reply("kubectl-create", "\n".join(json.dumps(o, indent=4) for o in manifests[kw["input"]]))
+            if cmd[:3] == ["kubectl", "get", "roles,rolebindings"]:
+                return reply("kubectl-get", json.dumps({"items": list(live)}))
+            return reply("upgrade", "upgraded")
 
+        if not pull_ok:
+            fail = "pull"
         with mock.patch.object(agent, "run", fake_run):
             result = agent.cluster_upgrade(self.CLUSTER, "v0.13.0")
         return result, calls
 
     @staticmethod
     def _call(calls, verb, sub):
-        return next(cmd for cmd, _ in calls if cmd[:3] == ["helm", verb, sub])
+        """The first such helm call; for ``upgrade``, the real one rather than the dry run."""
+        return next(cmd for cmd, _ in calls if cmd[:3] == ["helm", verb, sub] and "--dry-run=client" not in cmd)
+
+    @staticmethod
+    def _upgraded(calls):
+        return [cmd for cmd, _ in calls if cmd[:2] == ["helm", "upgrade"] and "--dry-run=client" not in cmd]
 
     def test_pulls_the_chart_version_the_release_tag_names(self):
         _, calls = self._run()
@@ -611,6 +691,139 @@ class ClusterUpgrade(unittest.TestCase):
     @staticmethod
     def _sets(cmd):
         return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--set"]
+
+    def test_a_pin_that_tracks_the_release_moves_with_it(self):
+        """make upgrade-trust-k8s pins the FL client to the release it moved to; that pin follows (FLIP#2186)."""
+        values = {"global": {"image": {"tag": "v0.12.0"}}, "flClient": {"image": {"pin": "v0.12.0"}}}
+        _, calls = self._run(values=values)
+        self.assertEqual(
+            self._sets(self._call(calls, "upgrade", "flip-trust")),
+            ["global.image.tag=v0.13.0", "xnat.initJob.enabled=true", "flClient.image.pin=v0.13.0"],
+        )
+
+    def test_a_pin_that_holds_an_image_back_stays(self):
+        values = {"global": {"image": {"tag": "v0.12.0"}}, "flClient": {"image": {"pin": "sha-14abf08"}}}
+        _, calls = self._run(values=values)
+        self.assertEqual(
+            self._sets(self._call(calls, "upgrade", "flip-trust")),
+            ["global.image.tag=v0.13.0", "xnat.initJob.enabled=true"],
+        )
+
+    def test_the_operator_pins_never_move(self):
+        """omop-db, orthanc and XNAT pins are set only by an operator, so one equal to the release is still a hold."""
+        tag = {"image": {"pin": "v0.12.0"}}
+        values = {"global": {"image": {"tag": "v0.12.0"}}, "omopDb": tag, "orthanc": tag, "xnat": tag}
+        self.assertEqual(agent.moving_pins(values), [])
+
+    def test_no_release_tag_moves_no_pin(self):
+        self.assertEqual(agent.moving_pins({"flClient": {"image": {"pin": None}}}), [])
+
+    def test_the_check_runs_the_upgrade_it_guards(self):
+        """The dry run is the same helm upgrade, so the check sees the values and the chart the upgrade will use."""
+        values = {"global": {"image": {"tag": "v0.12.0"}}, "flClient": {"image": {"pin": "v0.12.0"}}}
+        _, calls = self._run(values=values)
+        dry = next(cmd for cmd, _ in calls if "--dry-run=client" in cmd)
+        upgrade = self._call(calls, "upgrade", "flip-trust")
+        self.assertEqual(dry[: dry.index("--dry-run=client")], upgrade[: upgrade.index("--timeout")])
+
+    def test_it_compares_against_the_deployed_revision(self):
+        """Helm patches from the last deployed revision, not a later failed one."""
+        _, calls = self._run()
+        for verb in ("values", "manifest"):
+            cmd = self._call(calls, "get", verb)
+            self.assertEqual(cmd[cmd.index("--revision") + 1], "5")
+
+    ROLE = {"kind": "Role", "metadata": {"name": "r", "labels": {"a": "1"}}, "rules": [{"verbs": ["get"]}]}
+    BINDING = {"kind": "RoleBinding", "metadata": {"name": "r"}, "roleRef": {"name": "r"}, "subjects": []}
+
+    def _changed(self, deployed, target, live):
+        (ok, detail, started), calls = self._run(deployed=deployed, target=target, live=live)
+        return ok, detail, started, calls
+
+    def test_an_rbac_change_stops_before_helm_upgrade(self):
+        """Kubernetes refuses the agent a Role it does not hold; helm would half-apply first (FLIP#2185)."""
+        target = {**self.ROLE, "rules": [{"verbs": ["list"]}]}
+        ok, detail, started, calls = self._changed(
+            [self.ROLE, self.BINDING], [target, self.BINDING], [self.ROLE, self.BINDING]
+        )
+        self.assertEqual((ok, started), (False, False))
+        self.assertIn("Role/r", detail)
+        self.assertNotIn("RoleBinding/r", detail)
+        self.assertFalse(self._upgraded(calls))
+
+    def test_a_dropped_label_is_a_change(self):
+        """The migration every trust makes once: the release stops setting helm.sh/chart, so Helm removes it."""
+        old = {**self.ROLE, "metadata": {"name": "r", "labels": {"a": "1", "helm.sh/chart": "flip-trust-0.16.2"}}}
+        ok, detail, started, _ = self._changed([old], [self.ROLE], [old])
+        self.assertEqual((ok, started), (False, False))
+        self.assertIn("Role/r", detail)
+
+    def test_an_annotation_change_is_a_change(self):
+        """Kubernetes checks every Role write but a garbage-collection one, annotations included."""
+        new = {**self.ROLE, "metadata": {**self.ROLE["metadata"], "annotations": {"x": "1"}}}
+        _, detail, started, _ = self._changed([self.ROLE], [new], [self.ROLE])
+        self.assertFalse(started)
+        self.assertIn("Role/r", detail)
+
+    def test_a_new_role_is_a_change_and_a_removed_one_is_not(self):
+        """Creating a Role needs its rules too; deleting one needs only the delete verb the agent holds."""
+        added = {**self.ROLE, "metadata": {"name": "new"}}
+        self.assertFalse(self._changed([self.ROLE], [self.ROLE, added], [self.ROLE])[2])
+        self.assertTrue(self._changed([self.ROLE, added], [self.ROLE], [self.ROLE, added])[2])
+
+    def test_a_live_object_drifted_from_the_release_is_a_change(self):
+        drifted = {**self.ROLE, "rules": [{"verbs": ["*"]}]}
+        self.assertFalse(self._changed([self.ROLE], [self.ROLE], [drifted])[2])
+
+    def test_labels_others_added_and_helms_own_fields_are_no_change(self):
+        """Velero, policy engines and Helm itself add metadata Helm leaves alone on an unchanged object."""
+        meta = {
+            **self.ROLE["metadata"],
+            "uid": "x",
+            "labels": {"a": "1", "velero.io/restore-name": "r1"},
+            "annotations": {"meta.helm.sh/release-name": "t", "meta.helm.sh/release-namespace": "t"},
+        }
+        ok, _, started, calls = self._changed([self.ROLE], [self.ROLE], [{**self.ROLE, "metadata": meta}])
+        self.assertEqual((ok, started), (True, True))
+        self.assertTrue(self._upgraded(calls))
+
+    def test_every_failed_check_stops_with_nothing_changed(self):
+        """Fail closed: a check that cannot run is a stop before helm upgrade, never a go."""
+        for name in ("history", "values", "dry-run", "manifest", "kubectl-create", "kubectl-get"):
+            with self.subTest(failed=name):
+                (ok, detail, started), calls = self._run(fail=name)
+                self.assertEqual((ok, started), (False, False))
+                self.assertIn("could not check", detail)
+                self.assertFalse(self._upgraded(calls))
+
+    def test_a_failed_check_names_its_own_error(self):
+        """Not a warning another call printed: the failing call's own stderr."""
+        (_, detail, _), _ = self._run(fail="kubectl-get", stderr="forbidden")
+        self.assertIn("kubectl get roles,rolebindings failed: forbidden", detail)
+
+    def test_garbage_from_kubectl_is_a_stop(self):
+        def fake_run(cmd, cwd, **kw):
+            if cmd[:2] == ["helm", "history"]:
+                return mock.Mock(returncode=0, stdout=json.dumps([{"revision": 1, "status": "deployed"}]), stderr="")
+            if cmd[:2] == ["helm", "upgrade"]:
+                return mock.Mock(returncode=0, stdout=json.dumps({"manifest": "x"}), stderr="")
+            stdout = {"create": "{not json", "get": '{"items": []}'}.get(cmd[1], "{}") if cmd[0] == "kubectl" else "{}"
+            return mock.Mock(returncode=0, stdout=stdout, stderr="")
+
+        with mock.patch.object(agent, "run", fake_run):
+            ok, detail, started = agent.cluster_upgrade(self.CLUSTER, "v0.13.0")
+        self.assertEqual((ok, started), (False, False))
+        self.assertIn("JSONDecodeError", detail)
+
+    def test_the_manifest_parser_reads_a_stream_and_a_list(self):
+        objects = [{"kind": "Role", "metadata": {"name": "a"}}, {"kind": "RoleBinding", "metadata": {"name": "b"}}]
+        for stdout in (
+            "\n\n".join(json.dumps(o, indent=2) for o in objects),
+            json.dumps({"kind": "List", "items": objects}),
+        ):
+            with mock.patch.object(agent, "run", return_value=mock.Mock(returncode=0, stdout=stdout, stderr="")):
+                self.assertEqual(agent.manifest_objects("kind: Role"), objects)
+        self.assertEqual(agent.manifest_objects("  \n"), [])
 
     def test_runs_the_xnat_init_hook_whatever_the_stored_values_say(self):
         """make deploy stores xnat.initJob.enabled=false; --reset-then-reuse-values would carry it (FLIP#2071)."""
@@ -637,7 +850,7 @@ class ClusterUpgrade(unittest.TestCase):
         # A budget that is already spent: helm would get the 60 s floor, far below the hook's ceiling.
         agent.set_budget(agent.REPORT_RESERVE_S, now=lambda: 0.0)
         try:
-            (ok, detail), _ = self._run(values=values)
+            (ok, detail, _), _ = self._run(values=values)
         finally:
             agent.set_budget(None)
         self.assertFalse(ok)
@@ -657,14 +870,24 @@ class ClusterUpgrade(unittest.TestCase):
         upgrade = self._call(calls, "upgrade", "flip-trust")
         self.assertNotIn("--install", upgrade)
 
-    def test_both_calls_use_the_configmap_driver(self):
+    def test_no_kubectl_call_sets_its_own_request_timeout(self):
+        """With --request-timeout kubectl ignores the pod's ServiceAccount and dials localhost:8080 (FLIP#2191)."""
+        _, calls = self._run()
+        kubectl = [cmd for cmd, _ in calls if cmd[0] == "kubectl"]
+        self.assertTrue(kubectl)
+        for cmd in kubectl:
+            self.assertFalse([a for a in cmd if a.startswith("--request-timeout")], cmd)
+
+    def test_every_helm_call_uses_the_configmap_driver(self):
         _, calls = self._run()
         for cmd, env in calls:
-            self.assertEqual(env.get("HELM_DRIVER"), "configmap", cmd)
+            if cmd[0] == "helm":
+                self.assertEqual(env.get("HELM_DRIVER"), "configmap", cmd)
 
     def test_a_failed_pull_never_reaches_helm_upgrade(self):
-        (ok, detail), calls = self._run(pull_ok=False)
+        (ok, detail, started), calls = self._run(pull_ok=False)
         self.assertFalse(ok)
+        self.assertFalse(started)
         self.assertIn("helm pull", detail)
         self.assertFalse([cmd for cmd, _ in calls if cmd[:2] == ["helm", "upgrade"]], "nothing may be applied")
 
@@ -697,7 +920,7 @@ class ClusterTick(unittest.TestCase):
             mock.patch.object(agent, "cluster_state", return_value=local),
             mock.patch.object(agent, "ready_fl_clients", return_value=""),
             mock.patch.object(agent, "wait_core_rollout", return_value=(True, "rolled out")),
-            mock.patch.object(agent, "cluster_upgrade", return_value=(True, "fine")) as upgrade,
+            mock.patch.object(agent, "cluster_upgrade", return_value=(True, "fine", True)) as upgrade,
             mock.patch.object(agent, "verify", return_value=(True, "v0.13.0")),
             mock.patch.object(agent, "governance_drift", return_value=None),
             mock.patch.object(agent, "LeaseRenewal"),
@@ -793,7 +1016,7 @@ class TickChecksGovernance(unittest.TestCase):
             mock.patch.object(agent, "cluster_state", return_value=local),
             mock.patch.object(agent, "ready_fl_clients", return_value=""),
             mock.patch.object(agent, "wait_core_rollout", return_value=(True, "rolled out")),
-            mock.patch.object(agent, "cluster_upgrade", return_value=(True, "applied")) as up,
+            mock.patch.object(agent, "cluster_upgrade", return_value=(True, "applied", True)) as up,
             mock.patch.object(agent, "verify", return_value=(True, "up")),
             mock.patch.object(agent, "governance_drift", return_value=drift),
             mock.patch.object(agent, "LeaseRenewal"),
@@ -961,7 +1184,7 @@ class TickWaitsForTheRollout(unittest.TestCase):
             mock.patch.object(agent, "cluster_state", return_value=local),
             mock.patch.object(agent, "ready_fl_clients", return_value="deployment/fl-client-net-1"),
             mock.patch.object(agent, "wait_core_rollout", return_value=rollout) as waited,
-            mock.patch.object(agent, "cluster_upgrade", return_value=(True, "applied")),
+            mock.patch.object(agent, "cluster_upgrade", return_value=(True, "applied", True)),
             mock.patch.object(agent, "verify", return_value=(True, "on v1.3.0")) as verified,
             mock.patch.object(agent, "governance_drift", return_value=None),
             mock.patch.object(agent, "LeaseRenewal"),
@@ -980,6 +1203,17 @@ class TickWaitsForTheRollout(unittest.TestCase):
         rc, reports, waited, _ = self._tick((True, "rolled out"))
         self.assertEqual((rc, reports[-1]["state"]), (0, "SUCCEEDED"))
         waited.assert_called_once_with(CLUSTER, "deployment/fl-client-net-1")
+
+
+class ReportStatus(unittest.TestCase):
+    def test_a_detail_loses_its_url_schemes(self):
+        """The hub's edge refuses a body with http(s):// and an IP or localhost; the outcome is lost (FLIP#2191)."""
+        sent = []
+        with mock.patch.object(agent, "hub_call", lambda kit, method, route, body=None: sent.append(body)):
+            detail = 'Get "http://localhost:8080/api": refused; Get https://10.43.0.1:443/version'
+            self.assertTrue(agent.report_status(KIT, {"state": "FAILED", "release": "v1.3.0", "detail": detail}))
+        self.assertEqual(sent[0]["detail"], 'Get "localhost:8080/api": refused; Get 10.43.0.1:443/version')
+        self.assertEqual(sent[0]["state"], "FAILED")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@
 import { createTestingPinia } from "@pinia/testing";
 import { mount } from "@vue/test-utils";
 import { vi } from "vitest";
+import { computed, ref } from "vue";
 
 import { routeChange } from "@/router";
 
@@ -26,6 +27,10 @@ vi.mock("@/router", () => ({
     routeChange: { changePassword: vi.fn() },
     default: { push: vi.fn() }
 }));
+
+const hubVersion = ref<string | null>(null);
+
+vi.mock("@/composables/useTrustPolls", () => ({ useHubVersion: () => computed(() => hubVersion.value) }));
 
 describe("Ai UserDropdown", () => {
     const mountDropdown = (props?: InstanceType<typeof AiUserDropdown>["$props"]) =>
@@ -38,6 +43,34 @@ describe("Ai UserDropdown", () => {
                 })]
             }
         });
+
+    describe("versions", () => {
+        const versionsShown = async (ui: string, api: string | null) => {
+            window.RELEASE_VERSION = ui;
+            hubVersion.value = api;
+            const comp = mountDropdown({ isDark: false });
+            await comp.find("[data-test='account-menu-btn']").trigger("click");
+
+            return comp.findAll("[data-test='app-version']").map(line => line.text());
+        };
+
+        afterEach(() => {
+            window.RELEASE_VERSION = "";
+            hubVersion.value = null;
+        });
+
+        it("shows one version when the UI and the API run the same build", async () => {
+            expect(await versionsShown("v0.16.2", "v0.16.2")).toEqual(["v0.16.2"]);
+        });
+
+        it("names both builds when they differ, as on staging (FLIP#2195)", async () => {
+            expect(await versionsShown("sha-5075d82", "sha-6392d12")).toEqual(["UI sha-5075d82", "API sha-6392d12"]);
+        });
+
+        it("shows the UI's build alone while the hub does not answer", async () => {
+            expect(await versionsShown("sha-5075d82", null)).toEqual(["sha-5075d82"]);
+        });
+    });
 
     it("Renders Component", () => {
         const comp = mountDropdown();
@@ -62,6 +95,29 @@ describe("Ai UserDropdown", () => {
         // there — focus:* classes on the inner div never fire.
         const trigger = comp.find("[data-test='account-menu-btn']");
         expect(trigger.classes().some(c => c.startsWith("focus-visible:ring"))).toBe(true);
+    });
+
+    it("shows the user's role-tinted initials avatar on the trigger", () => {
+        const comp = mountDropdown({
+            isDark: false,
+            displayName: "Ada Lovelace",
+            emailAddress: "ada@example.com",
+            role: "Admin"
+        });
+
+        const avatar = comp.find("[data-test='account-menu-btn'] [data-test='user-avatar']");
+        expect(avatar.text()).toBe("AL");
+        expect(avatar.attributes("style")).toContain("background-color: #FCE7F1");
+    });
+
+    it("derives the avatar initials from the email when the display name is the email", () => {
+        const comp = mountDropdown({
+            isDark: false,
+            displayName: "tomas.ribeiro@nhs.uk",
+            emailAddress: "tomas.ribeiro@nhs.uk"
+        });
+
+        expect(comp.find("[data-test='user-avatar']").text()).toBe("TR");
     });
 
     it("offers Light Mode with the sun icon while dark mode is active", async () => {

@@ -39,8 +39,7 @@
 {{- end }}
 {{- if le (int .Values.autoUpgrade.activeDeadlineSeconds) 600 }}
 {{- fail "autoUpgrade.activeDeadlineSeconds must be more than 600: the agent keeps 300 s of it to report before the Job is stopped" }}
-{{- end }}
-{{- /* The pre-upgrade xnat-db dump hook can run for xnat.db.migrateDump.timeoutSeconds + 300 s (the Job's own
+{{- end }}{{- /* The pre-upgrade xnat-db dump hook can run for xnat.db.migrateDump.timeoutSeconds + 300 s (the Job's own
        activeDeadlineSeconds), and helm counts its --timeout from the moment it creates that Job: the agent
        derives the timeout from the release's values (scripts/trust_upgrade_agent.py), so the tick's deadline
        has to leave room for the hook and still cover the rest of the upgrade. What is left after the hook
@@ -74,7 +73,7 @@ metadata:
   name: {{ $fullname }}-upgrade-agent
   namespace: {{ $ns }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: upgrade-agent
 rules:
   # Everything a `helm upgrade` of this chart has to create, patch or delete. `get`/`list` are
@@ -114,7 +113,7 @@ metadata:
   name: {{ $fullname }}-upgrade-agent
   namespace: {{ $ns }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: upgrade-agent
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -185,6 +184,8 @@ spec:
                 - {{ .Values.trustName }}
                 - --hub
                 - {{ .Values.environment | replace "production" "prod" | replace "staging" "stag" }}
+                - --channel
+                - {{ .Values.autoUpgrade.channel }}
                 # The agent's own clock, five minutes inside the Job's: it stops its helm calls and
                 # health wait in time to report FAILED, rather than being killed holding the lease.
                 - --budget-seconds

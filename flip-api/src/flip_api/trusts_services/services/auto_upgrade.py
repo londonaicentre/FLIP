@@ -27,9 +27,11 @@ from sqlmodel import Session, col, select
 
 from flip_api.config import get_settings
 from flip_api.db.models.main_models import FLJob, FLJobTrust, Trust
-from flip_api.domain.schemas.status import JobStatus
+from flip_api.db.models.user_models import UserProfile
+from flip_api.domain.schemas.status import DecisionMaker, JobStatus
 from flip_api.domain.schemas.trusts import (
     REPORTABLE_BLOCKERS,
+    AutoUpgradeChange,
     AutoUpgradeLastAttempt,
     AutoUpgradeSettings,
     AutoUpgradeView,
@@ -43,6 +45,7 @@ from flip_api.domain.schemas.trusts import (
 )
 from flip_api.private_services.upgrade_notifications import notify_upgrade_finished, notify_upgrade_started
 from flip_api.utils.logger import logger
+from flip_api.utils.user_roles import profile_display_name
 from flip_api.utils.version import build_identity
 
 # A claim that is never finished (the host died) frees the trust after this long.
@@ -71,10 +74,11 @@ def _iso(value: datetime | None) -> str | None:
 def target_release() -> str | None:
     """The release a trust upgrades to, or ``None`` for "none".
 
-    ``AUTO_UPGRADE_TARGET_RELEASE`` wins when the hub operator sets it (validated as a stable
-    ``vX.Y.Z`` at boot): that is how staging, whose hub runs ``sha-`` builds, exercises the feature
-    before production, and how a release is held back. Otherwise it is the release this hub runs, and
-    only if that is a stable release tag: a ``sha-`` build or a local build names no release a site can
+    ``AUTO_UPGRADE_TARGET_RELEASE`` wins when the hub operator sets it (validated at boot as a stable
+    ``vX.Y.Z``, or on staging a candidate ``vX.Y.Z-dev.N``): that is how staging, whose hub runs ``sha-``
+    builds, exercises the feature before production, and how a release is held back. Otherwise it is
+    the release this hub runs, and only if that is a stable release tag: a ``sha-`` build or a local
+    build names no release a site can
     check out, and a release candidate (``vX.Y.Z-rc.N``) is not something to move a site to unattended.
     """
     override = get_settings().AUTO_UPGRADE_TARGET_RELEASE
@@ -175,10 +179,12 @@ def fleet(db: Session) -> list[tuple[Trust, AutoUpgradeView]]:
     two are shown side by side by the same people, and a second way of deciding what "failed" means would
     drift from the first. The cost is a few small queries per trust, on a page that already polls.
     """
-    return [(trust, view_for_admin(trust, db)) for trust in db.exec(select(Trust).order_by(col(Trust.name))).all()]
+    trusts = list(db.exec(select(Trust).order_by(col(Trust.name))).all())
+    names = changer_names(trusts, db)
+    return [(trust, view_for_admin(trust, db, names)) for trust in trusts]
 
 
-def view_for_admin(trust: Trust, db: Session) -> AutoUpgradeView:
+def view_for_admin(trust: Trust, db: Session, names: dict[UUID, str] | None = None) -> AutoUpgradeView:
     """The settings and status the My Trust card shows."""
     now = _now()
     target, current = target_release(), current_release(trust)
@@ -191,6 +197,10 @@ def view_for_admin(trust: Trust, db: Session) -> AutoUpgradeView:
         state = UpgradeViewState.IN_PROGRESS
     elif failed is not None:
         state = UpgradeViewState.FAILED
+    elif target is None:
+        state = UpgradeViewState.NO_TARGET
+    elif current is None:
+        state = UpgradeViewState.UNKNOWN
     elif behind:
         state = UpgradeViewState.PENDING
         if trust.auto_upgrade_enabled:
@@ -238,24 +248,54 @@ def view_for_admin(trust: Trust, db: Session) -> AutoUpgradeView:
         blocker_detail=blocker_detail,
         pending_since=_iso(trust.upgrade_pending_since) if behind else None,
         last_attempt=last,
+        last_change=_last_change(trust, changer_names([trust], db) if names is None else names),
     )  # type: ignore[call-arg]
 
 
-def apply_settings(trust: Trust, settings: AutoUpgradeSettings, db: Session) -> None:
-    """Store the Trust Admin's switch and window. An upgrade already running is untouched: it finishes."""
+def changer_names(trusts: list[Trust], db: Session) -> dict[UUID, str]:
+    """The names history shows for whoever last changed these trusts' settings (a deleted user stays named)."""
+    ids = {t.auto_upgrade_changed_by for t in trusts if t.auto_upgrade_changed_by is not None}
+    if not ids:
+        return {}
+    rows = db.exec(select(UserProfile.user_id, profile_display_name()).where(col(UserProfile.user_id).in_(ids))).all()
+    return {user_id: name for user_id, name in rows if name}
+
+
+def _last_change(trust: Trust, names: dict[UUID, str]) -> AutoUpgradeChange | None:
+    if trust.auto_upgrade_changed_by is None or trust.auto_upgrade_changed_at is None:
+        return None
+    return AutoUpgradeChange(
+        by=names.get(trust.auto_upgrade_changed_by, "Unknown user"),
+        at=_iso(trust.auto_upgrade_changed_at) or "",
+        acted_as=trust.auto_upgrade_changed_as or DecisionMaker.SITE,
+    )  # type: ignore[call-arg]
+
+
+def _record_change(trust: Trust, changed_by: UUID, acted_as: DecisionMaker) -> None:
+    trust.auto_upgrade_changed_by = changed_by
+    trust.auto_upgrade_changed_at = _now()
+    trust.auto_upgrade_changed_as = acted_as
+
+
+def apply_settings(
+    trust: Trust, settings: AutoUpgradeSettings, db: Session, *, changed_by: UUID, acted_as: DecisionMaker
+) -> None:
+    """Store the switch and window, and who set them. An upgrade already running is untouched: it finishes."""
     trust.auto_upgrade_enabled = settings.enabled
     trust.auto_upgrade_window_start = settings.window_start
     trust.auto_upgrade_window_end = settings.window_end
     trust.auto_upgrade_timezone = settings.timezone
+    _record_change(trust, changed_by, acted_as)
     db.add(trust)
     db.commit()
 
 
-def clear_failure(trust: Trust, db: Session) -> None:
+def clear_failure(trust: Trust, db: Session, *, changed_by: UUID, acted_as: DecisionMaker) -> None:
     """An operator has looked at a failed upgrade: allow the release to be tried again."""
     if trust.last_upgrade_state != UpgradeReportState.FAILED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There is no failed upgrade to clear.")
     trust.last_upgrade_state = None
+    _record_change(trust, changed_by, acted_as)
     db.add(trust)
     db.commit()
 

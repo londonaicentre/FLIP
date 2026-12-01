@@ -331,6 +331,7 @@ make -C trust check-governance KIT=<CODE>   # Validate the trust's governance do
 make -C trust reload-governance KIT=<CODE>  # Apply an edited document to a LIVE trust: data-access-api (+ FLARE clients), checks the logged digest
 make -C trust reconvert-nifti KIT=<CODE> [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_ATTEMPTS=<n>] [RELAUNCH_UNFINISHED=1]  # Convert archived scans with DICOM and no NIfTI by Container Service bulk launch; report only without LAUNCH (trust/deploy/helm/TROUBLESHOOTING.md §2.3e)
 make -C trust/deploy/helm sync-project-studies [PROJECTS="<id> ..."] [FL_NET=net-1]  # Not needed since v0.16: NVFLARE job pods build each project's study entry at launch; writes only the operator's study file (FLIP#1678)
+make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts: one agent tick now, from the trust's own CronJob; DRY_RUN=1 prints the decision only (FLIP#2173)
 ```
 
 ### Release pipeline (FLIP#1608)
@@ -570,7 +571,9 @@ OIDC-authenticated workflows drive real state — no long-lived AWS keys in GitH
 (plan staging on every PR touching `deploy/aws/**`), `terraform_apply.yml` (every push to
 `develop` → stag, which starts staging first and stops it again after a hold; every push to `main` → **prod**),
 `terraform_drift.yml` (nightly plan, one issue per environment; it stands down while staging is stopped), and
-`staging_lifecycle.yml` (staging-only power on/off plus a 03:30 UTC nightly stop guard, FLIP#1596). **Merging to `main` changes production infrastructure.** After a successful apply the
+`staging_lifecycle.yml` (staging-only power on/off plus a 03:30 UTC nightly stop guard, FLIP#1596), and
+`staging_candidate.yml` (dispatch only, from develop: tags develop's head `vX.Y.Z-dev.N`, builds the trust images at it and
+publishes the trust chart, so staging trusts on the auto-upgrade `staging` channel follow develop, FLIP#2173). **Merging to `main` changes production infrastructure.** After a successful apply the
 `ui` job calls the reusable `publish_ui.yml` (FLIP#1186): a credential-free build job, then a publish
 job under the bootstrap module's bucket-only `AICentre-FLIPUiPublishRole` (`TF_UI_PUBLISH_ROLE_ARN`)
 running `deploy/aws/scripts/publish-ui.sh`, the same script `make deploy-ui` runs. A held
@@ -610,7 +613,7 @@ the branch build of the same commit and stay immutable (a second push would swap
 sha-pinned hub, with a different `FLIP_RELEASE` baked in). For a real release `release.yml`
 **dispatches** the fourteen builds at the tag it created (`gh workflow run … --ref v<X.Y.Z>`): the tag is
 pushed with `GITHUB_TOKEN`, and GitHub starts no workflow for an event created that way, so the
-workflows' own `push.tags` trigger only ever fires for a hand-pushed tag (a release candidate).
+workflows' own `push.tags` trigger only ever fires for a hand-pushed tag (a release candidate), and MONAI Label's has none: it builds only at a real release (FLIP#2180).
 `.github/tests/workflows/test_release.py` pins the dispatch roster to the publishing workflows. Every
 image workflow runs `.github/actions/release-tag-guard` first: a **stable** `v<X.Y.Z>` whose commit is
 not on `main` fails the build, pre-release `v<X.Y.Z>-rc.N` tags pass (the release-candidate path,

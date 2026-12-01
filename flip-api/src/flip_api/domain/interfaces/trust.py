@@ -250,5 +250,7 @@ class ITrustDecision(BaseModel):
     decided_by_name: str | None = Field(default=None, alias="decidedByName")
     decided_at: str | None = Field(default=None, alias="decidedAt")
     decided_as: DecisionMaker | None = Field(default=None, alias="decidedAs")
+    # Whether the caller may decide it: the trust's own admin, or a hub admin when the trust has none (FLIP#2177).
+    can_decide: bool = Field(default=False, alias="canDecide")
 
     model_config = ConfigDict(populate_by_name=True)

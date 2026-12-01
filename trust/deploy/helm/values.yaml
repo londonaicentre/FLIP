@@ -1135,6 +1135,9 @@ autoUpgrade:
     # Empty means the release tag (which is what the agent moves the site to anyway).
     tag: ""
     pullPolicy: IfNotPresent
+  # What the agent moves this trust to: `stable` takes only releases (vX.Y.Z). `staging` also takes the
+  # staging candidates cut from develop (vX.Y.Z-dev.N, FLIP#2173), and is for staging trusts only.
+  channel: stable
   # The published chart, pulled per release. Its --version is the release tag without the leading v.
   chartRepository: oci://ghcr.io/londonaicentre/charts/flip-trust
   # The Secret holding this trust's API key, under `trust-api-key`. Empty means the Secret the trust

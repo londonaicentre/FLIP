@@ -21,6 +21,7 @@
             "pullPolicy": {"type": "string", "enum": ["Always", "IfNotPresent", "Never"]}
           }
         },
+        "channel": {"type": "string", "enum": ["stable", "staging"]},
         "chartRepository": {"type": "string"},
         "kitSecretName": {"type": "string"},
         "backoffLimit": {"type": "integer", "minimum": 0},

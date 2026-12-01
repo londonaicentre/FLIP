@@ -1219,6 +1219,7 @@ turns on.
 | Cannot read Secrets | The Role grants no `secrets` verb at all. The trust's API key reaches the pod as a projected volume with an `items:` list — one key, mounted by the kubelet without consulting the ServiceAccount. The pod never holds the OMOP, XNAT or Grafana passwords. |
 | Namespace-scoped only | One Role and one RoleBinding in the trust's namespace. No ClusterRole, no cluster-scoped resource. |
 | Enumerated kinds, not `*` | The Role lists the kinds this chart renders. `tests/test_upgrade_agent_rbac.py` re-renders the chart across its value variants and fails when a template renders a kind the Role does not cover, so the list cannot silently rot. |
+| Cannot rewrite RBAC it does not hold | Kubernetes refuses a Role or RoleBinding write unless the writer holds its rules. The chart keeps versions out of their labels so upgrades leave them alone, and the agent stops before `helm upgrade` when a release would write one (FLIP#2185). |
 | Writes its own release records | `HELM_DRIVER=configmap`. Helm's Secret driver finds a release by *listing* Secrets with a label selector, and RBAC cannot narrow a list to a name — a list returns contents. ConfigMap records cost this identity configmap write, which is the smaller exposure. |
 
 That last point is a real trade, not a free win: an identity that can write ConfigMaps can rewrite
@@ -1297,6 +1298,23 @@ to find out which record carries the live release before changing either.
 pod, PVC or workload was recreated and that no password is in any ConfigMap, switches it to AUTO_UPGRADE,
 and lets one tick upgrade it.
 
+### Staging trusts: the `staging` channel
+
+`autoUpgrade.channel` is `stable` by default: the agent moves the trust to releases (`vX.Y.Z`) only. A staging
+trust sets `staging` (in its `K8S_PLATFORM_VALUES` overlay, so every deploy keeps it) to also take the staging
+candidates `staging_candidate.yml` cuts from develop (`vX.Y.Z-dev.N`, FLIP#2173), which the staging hub offers
+with `AUTO_UPGRADE_TARGET_RELEASE=latest-candidate`. The agent never moves a trust whose running build is not a
+release or candidate (a `sha-` build from `upgrade-trust-k8s TAG=sha-…`), so put such a trust on a candidate by
+hand once, from a checkout at the candidate's tag:
+`make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=stag TAG=vX.Y.Z-dev.N FL_TAG=vX.Y.Z-dev.N`.
+
+### Running a tick by hand
+
+`make upgrade-agent-tick [KUBE_CONTEXT=…] [NAMESPACE=…] [DRY_RUN=1]` runs one tick now, as a Job created from
+the trust's own upgrade-agent CronJob (`scripts/upgrade-agent-tick.sh`), and follows its log. Same image,
+ServiceAccount and arguments as the hourly tick; `DRY_RUN=1` adds the agent's `--dry-run`, which prints the
+decision and changes nothing. It exits with the Job's outcome.
+
 ### What a tick does
 
 The CronJob fires hourly (`autoUpgrade.schedule`), one Job per tick, `concurrencyPolicy: Forbid`, no
@@ -1306,10 +1324,12 @@ get only what is left, so it reports FAILED before the Job is stopped instead of
 SIGTERM on the deadline itself is turned into the same report. It asks the hub whether to
 move; when it does, it claims the lease, pulls the chart at the target release, upgrades with
 `--reset-then-reuse-values` so the new chart's defaults apply, the live per-trust values are kept on top,
-and only `global.image.tag` moves, then waits
-for `trust-api /health` to report the new release before telling the hub it succeeded. The per-image
-pins (`omopDb`, `orthanc`, `xnat`, `flClient`) are deliberately *not* touched: those are kit settings,
-not upgrades.
+and `global.image.tag` moves, then waits
+for `trust-api /health` to report the new release before telling the hub it succeeded. The FL client's
+pin moves with it when it equals the release being left (`make upgrade-trust-k8s` pins it that way); a
+pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds and stay. Before
+`helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
+write a Role or RoleBinding (FLIP#2185).
 
 ## Architecture
 

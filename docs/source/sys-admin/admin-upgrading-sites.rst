@@ -98,8 +98,9 @@ If you were sent a refreshed kit, open the new ``.env.<CODE>.prod`` and copy **o
 profile (ports, data directories, ``FL_KIT_DIR``) and your Trust-local credentials. Do not copy the whole file over
 yours.
 
-On a Docker Compose host you can fetch the refreshed kit yourself. The trust's card in the FLIP UI shows *Kit update
-available*; its Trust Admin clicks **Download kit**, and on the trust host, with no FL job running:
+On a Docker Compose host you can fetch the refreshed kit yourself. **Trust settings** on the trust's My Trust page
+shows *Update available* (and a dot on the gear that opens it); its Trust Admin clicks **Download kit**, and on the
+trust host, with no FL job running:
 
 .. code-block:: shell
 
@@ -519,7 +520,7 @@ Then mark *Refreshed kit needed: yes* in the release's Site upgrade section, wit
 replace the block before upgrading.
 
 A site on a Docker Compose host needs none of these three steps. Once the hub runs the new values, the site's Trust
-Admin downloads an update kit from the trust's card and the operator installs it with ``make -C trust install-kit``
+Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``make -C trust install-kit``
 (step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own settings, not from
 your env file.
 
@@ -570,7 +571,7 @@ What can go wrong
 
 ``this kit's AES key differs from the hub's``
    Your Hub-shared block is stale. Ask the admin for a refreshed kit (see `Refreshing site kits`_) and replace the
-   block, or download an update kit from the trust's card and install it (step 2). Once the kit carries the hub's key, the row becomes a warning that trust-api still runs the old key, and the
+   block, or download an update kit from Trust settings on My Trust and install it (step 2). Once the kit carries the hub's key, the row becomes a warning that trust-api still runs the old key, and the
    upgrade recreates it.
 
 ``Could not ask the registry whether … is published``
