@@ -17,7 +17,7 @@
 The supervisor runs for real, on a free port, with stubs on PATH:
 
 - `flower-superlink` records its pid, argv and environment, starts a grandchild that ignores SIGTERM, then
-  sleeps until SIGTERM.
+  sleeps until SIGTERM, or exits by itself with the status in `exit-code` once that file exists.
 - `flwr` logs its argv; `supernode ls` answers ready from its second call in each SuperLink lifetime, never
   while `never-ready` exists; `supernode register` hands out incrementing node ids, refuses a slot while
   `refuse-<slot>` exists, and prints no JSON (exit status 3, a line on stderr) while `garbage-<slot>` exists.
@@ -25,6 +25,7 @@ The supervisor runs for real, on a free port, with stubs on PATH:
 The key files are real OpenSSH ECDSA public keys, as the kit's generate_creds.py writes them.
 """
 
+import base64
 import json
 import os
 import signal
@@ -59,7 +60,8 @@ echo "superlink-start" >> "$STUB_DIR/events"
 (trap '' TERM; while true; do sleep 0.05; done) &
 echo $! >> "$STUB_DIR/grandchild.pids"
 trap 'exit 0' TERM
-while true; do sleep 0.05; done
+while [ ! -e "$STUB_DIR/exit-code" ]; do sleep 0.05; done
+exit "$(cat "$STUB_DIR/exit-code")"
 """
 
 STUB_FLWR = """#!/usr/bin/env bash
@@ -607,6 +609,7 @@ def test_a_lifetime_says_whether_it_is_idle_or_a_selection(sup):
 
     assert booted["slots"] is None
     assert selection["slots"] == ["Trust_3", "Trust_1"]
+    assert set(selection["nodes"]) == {"Trust_3", "Trust_1"}
     assert idle["slots"] is None
     assert sup.get("/lifetime", key=KEY).json["slots"] is None
 
@@ -643,6 +646,7 @@ def test_lifetime_answers_while_a_reset_is_under_way(tmp_path):
         assert time.monotonic() - started < 0.5
         assert during.json["ready"] is False
         assert during.json["lifetime"] is None
+        assert s.get("/health").json == {"superlink": "starting"}
         reset.join(15)
         assert s.get("/lifetime", key=KEY).json["ready"] is True
     finally:
@@ -716,6 +720,12 @@ def _mislabelled_key() -> str:
     return _ecdsa_key().replace("ecdsa-sha2-nistp384", "ecdsa-sha2-nistp256", 1)
 
 
+def _truncated_key() -> str:
+    """A P-384 key cut short: its label, base64 and the type name inside it are intact, the point is not."""
+    kind, blob = _ecdsa_key().split()[:2]
+    return f"{kind} {base64.b64encode(base64.b64decode(blob)[:60]).decode()}\n"
+
+
 def _pem_key() -> str:
     key = ec.generate_private_key(ec.SECP384R1()).public_key()
     return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
@@ -730,6 +740,7 @@ def _pem_key() -> str:
         pytest.param(_mislabelled_key(), id="type-mismatch"),
         pytest.param(_ed25519_key(), id="ed25519"),
         pytest.param(_pem_key(), id="pem"),
+        pytest.param(_truncated_key(), id="truncated"),
     ],
 )
 @pytest.mark.parametrize("slots", [["Trust_1", "Trust_2"], None])
@@ -801,3 +812,87 @@ def test_a_registration_that_times_out_is_reported_as_a_timeout(tmp_path, monkey
 
     with pytest.raises(s.NotReadyError, match=r"Trust_1 within 0.3 s"):
         supervisor._register("Trust_1", tmp_path / "supernode_credentials_1.pub")
+
+
+def test_a_duplicate_slot_is_registered_once(sup):
+    r = sup.post("/reset", {"slots": ["Trust_2", "Trust_2"]}, key=KEY)
+
+    assert r.status == 200
+    assert r.json["slots"] == ["Trust_2"]
+    assert sup.registered_since_last_start() == ["Trust_2"]
+
+
+def _supervisor_module():
+    sys.path.insert(0, str(SUPERVISORS))
+    import superlink_supervisor
+
+    return superlink_supervisor
+
+
+def test_without_cryptography_the_key_is_checked_by_its_form_alone(tmp_path, monkeypatch):
+    """flwr ships cryptography; were it missing, the label and the type name inside the key are still checked."""
+    s = _supervisor_module()
+    truncated = tmp_path / "supernode_credentials_1.pub"
+    truncated.write_text(_truncated_key())
+    with pytest.raises(ValueError, match="supernode_credentials_1.pub"):
+        s.check_key_file(truncated)
+
+    monkeypatch.setattr(s, "serialization", None)
+    s.check_key_file(truncated)
+    (tmp_path / "supernode_credentials_2.pub").write_text(_mislabelled_key())
+    with pytest.raises(ValueError, match="not the ecdsa-sha2-nistp256 key"):
+        s.check_key_file(tmp_path / "supernode_credentials_2.pub")
+
+
+# --- The SuperLink exiting by itself ends the supervisor, so the container restarts idle ---
+
+
+def test_a_superlink_that_exits_by_itself_ends_the_supervisor_with_its_status(sup):
+    args = (sup.stub / "superlink.args").read_text().splitlines()
+    secret_file = Path(args[args.index("--superexec-auth-secret-file") + 1])
+    assert secret_file.exists()
+
+    (sup.stub / "exit-code").write_text("3")
+
+    assert sup.proc.wait(15) == 3
+    assert not secret_file.exists()
+    assert "flower-superlink is not running (status 3)" in (sup.tmp_path / "supervisor.log").read_text()
+
+
+def test_health_stops_saying_running_once_the_superlink_has_exited(tmp_path):
+    s = _supervisor_module()
+    supervisor = s.Supervisor([], "flwr", {}, {}, tmp_path, 1.0)
+    supervisor._child = subprocess.Popen(["sh", "-c", "exit 3"])
+    supervisor.ready = True
+
+    assert supervisor.run() == 3
+    assert supervisor.ready is False
+    assert supervisor.lifetime()["ready"] is False
+
+
+def test_an_unexpected_failure_of_a_reset_is_a_500(tmp_path):
+    """The caller gets an answer, never a dropped connection, and the log has the error."""
+    s = _supervisor_module()
+
+    class Broken:
+        ready = True
+
+        def reset(self, slots):
+            raise RuntimeError("boom")
+
+    server = s.ThreadingHTTPServer(("127.0.0.1", 0), s.handler_for(Broken(), KEY))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_address[1]}/reset",
+            data=json.dumps({"slots": ["Trust_1"]}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "X-Flower-Supervisor-Key": KEY},
+        )
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=10)
+        assert err.value.code == 500
+        assert json.loads(err.value.read()) == {"detail": "the reset failed; see the supervisor's log"}
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -67,6 +67,13 @@ from typing import Any
 from _process import stop_group
 from _secret import write_secret_file
 
+try:  # flwr depends on cryptography, so it is in the SuperLink image
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
+except ImportError:  # the key's form alone is checked
+    serialization = None  # type: ignore[assignment]
+
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
 SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"  # pragma: allowlist secret
 DISABLED_ENV = "FLOWER_SUPERVISOR_DISABLED"
@@ -142,9 +149,10 @@ def check_key_file(path: Path) -> None:
         ValueError: Naming the file, when it cannot be read or holds anything else.
     """
     try:
-        fields = path.read_text().split()
+        text = path.read_text()
     except (OSError, UnicodeDecodeError) as e:
         raise ValueError(f"{path.name} cannot be read: {e}") from e
+    fields = text.split()
     if len(fields) < 2 or fields[0] not in KEY_TYPES:
         raise ValueError(f"{path.name} is not an OpenSSH ECDSA public key ({', '.join(KEY_TYPES)})")
     try:
@@ -155,6 +163,15 @@ def check_key_file(path: Path) -> None:
     name = fields[0].encode()
     if blob[:4] != len(name).to_bytes(4, "big") or blob[4 : 4 + len(name)] != name:
         raise ValueError(f"{path.name} holds a key that is not the {fields[0]} key it is labelled as")
+    if serialization is None:
+        return
+    # Loaded as flwr loads it, so a truncated or corrupt key is refused too.
+    try:
+        key = serialization.load_ssh_public_key(text.encode())
+    except (ValueError, UnsupportedAlgorithm) as e:
+        raise ValueError(f"{path.name} does not hold a key that loads: {e}") from e
+    if not isinstance(key, EllipticCurvePublicKey):
+        raise ValueError(f"{path.name} does not hold an EC public key")
 
 
 def every_slot(keys_dir: Path) -> list[str]:
@@ -247,7 +264,7 @@ class Supervisor:
                         log(f"{err}; waiting for a reset")
 
     def run(self) -> int:
-        """Wait for the SuperLink to exit outside a reset.
+        """Wait for the SuperLink to exit outside a reset; from then on it is reported not ready.
 
         Returns:
             The SuperLink's exit status (1 if it could not be started again after a failed reset).
@@ -255,6 +272,9 @@ class Supervisor:
         while True:
             with self._lock:
                 code = 1 if self._child is None else self._child.poll()
+                if code is not None:
+                    with self._state_lock:
+                        self.ready, self._lifetime, self._nodes, self._slots = False, None, {}, None
             if code is not None:
                 log(f"flower-superlink is not running (status {code})")
                 return code
