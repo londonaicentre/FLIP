@@ -42,7 +42,9 @@ export interface ITrustResponse {
     code: string | null;
     region: string | null;
     last_heartbeat: string | null;
-    project_count: number;
+    // Projects staged on the trust. They span every project, so only a caller who can manage projects gets
+    // them: null for others.
+    project_count?: number | null;
     // FL jobs this trust takes part in that are waiting or running (FLIP#1739). Hub admins only: null for others.
     jobs_queued?: number | null;
     jobs_in_progress?: number | null;
@@ -82,6 +84,8 @@ export interface ITrustDecision {
     decidedByName: string | null;
     decidedAt: string | null;
     decidedAs: "HUB" | "SITE" | null;
+    // Whether the caller may decide it: the trust's own admin, or a hub admin when the trust has none (FLIP#2177).
+    canDecide: boolean;
 }
 
 export async function getTrustDecisions(trustId: string): Promise<ITrustDecision[]> {
@@ -162,3 +166,100 @@ const IMAGE_TAG = /^(v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7})$/;
 
 export const isImageTag = (value: string | null | undefined): value is string =>
     typeof value === "string" && IMAGE_TAG.test(value);
+
+/** Where a trust's automatic upgrade stands (FLIP trust auto-upgrade). */
+export type AutoUpgradeState =
+    | "UP_TO_DATE"
+    // Nothing to compare: the hub names no release (it runs a sha- build), or the trust reports none.
+    | "NO_TARGET"
+    | "UNKNOWN"
+    | "PENDING"
+    | "IN_PROGRESS"
+    | "SUCCEEDED"
+    | "FAILED";
+
+/** Why a pending upgrade has not started yet; empty when nothing holds it back. */
+export type AutoUpgradeBlocker =
+    | "JOBS_RUNNING"
+    | "OUTSIDE_WINDOW"
+    | "SITE_UNHEALTHY"
+    | "AGENT_OFFLINE";
+
+/** The auto-upgrade policy and status of one trust, as its Trust Admin sees it. */
+export interface IAutoUpgrade {
+    enabled: boolean;
+    // The release the hub runs, i.e. what the trust upgrades to; null until the hub reports one.
+    targetRelease: string | null;
+    // The release the trust's FL client reports; null when the trust has not reported one.
+    currentRelease: string | null;
+    // "HH:MM" in `timezone`; both null means any time of day.
+    windowStart: string | null;
+    windowEnd: string | null;
+    timezone: string | null;
+    state: AutoUpgradeState;
+    blockers: AutoUpgradeBlocker[];
+    // The agent's own words for the current blocker, when it sent any: the code says a check
+    // failed, this says which one. Null when there is no blocker or the agent sent no detail.
+    blockerDetail: string | null;
+    // Set from the moment a newer release is waiting.
+    pendingSince: string | null;
+    lastAttempt: {
+        state: "SUCCEEDED" | "FAILED";
+        release: string;
+        at: string;
+        // A captured log tail on failure; an operator clears the failure in the portal before a retry.
+        detail: string | null;
+    } | null;
+    // Who last changed the settings or cleared a failure: the trust's own admin (SITE) or hub support (HUB), FLIP#2177.
+    lastChange: {
+        by: string;
+        at: string;
+        actedAs: "HUB" | "SITE";
+    } | null;
+}
+
+/** The part of the policy a Trust Admin edits. */
+export interface IAutoUpgradeSettings {
+    enabled: boolean;
+    windowStart: string | null;
+    windowEnd: string | null;
+    timezone: string | null;
+}
+
+export async function getAutoUpgrade(trustId: string): Promise<IAutoUpgrade> {
+    const response = await _http.get<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade`);
+
+    return response.data;
+}
+
+export async function updateAutoUpgrade(trustId: string, settings: IAutoUpgradeSettings): Promise<IAutoUpgrade> {
+    const response = await _http.put<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade`, settings);
+
+    return response.data;
+}
+
+/** Release a FAILED attempt so the agent may try that release again, once an operator has checked the Trust. */
+/**
+ * One row of the Connection page's upgrade column: every trust's state in one call.
+ *
+ * Admins only — a Trust Admin reads their own trust through `getAutoUpgrade`. The view is the same
+ * object My Trust renders, so the column and the card cannot disagree about what a state means.
+ */
+export interface IAutoUpgradeFleetRow {
+    trust_id: string;
+    name: string;
+    code: string | null;
+    view: IAutoUpgrade;
+}
+
+export async function getAutoUpgradeFleet(): Promise<IAutoUpgradeFleetRow[]> {
+    const response = await _http.get<IAutoUpgradeFleetRow[]>("/trusts/auto-upgrade");
+
+    return response.data;
+}
+
+export async function clearAutoUpgradeFailure(trustId: string): Promise<IAutoUpgrade> {
+    const response = await _http.post<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade/clear-failure`);
+
+    return response.data;
+}

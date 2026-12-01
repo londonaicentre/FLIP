@@ -10,9 +10,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Runs INSIDE the running xnat-db, piped in by xnat-db-migrate-dump (trust/xnat and
-# trust/deploy/helm Makefiles) once xnat-web is stopped (FLIP#1812). Dumps the xnat database
-# beside this cluster, where an image of the newer major $1 restores it on first start.
+# Runs INSIDE the running xnat-db, piped in by xnat-db-migrate-dump in trust/xnat/Makefile (the
+# Compose stack) once xnat-web is stopped (FLIP#1812). Dumps the xnat database beside this cluster,
+# where an image of the newer major $1 restores it on first start. A Kubernetes trust takes the same
+# dump from the chart's pre-upgrade hook instead (trust/deploy/helm/config/xnat-db-migrate-dump.sh,
+# FLIP#2071), which has no `kubectl exec` to pipe this one through.
 # Not baked into the image: it has to run in the old one.
 set -eu
 

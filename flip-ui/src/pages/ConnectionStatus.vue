@@ -181,7 +181,7 @@
                                     focus:outline-none"
                                 >
                                     <MenuItem
-                                        v-for="opt in MOBILE_SORT_OPTIONS"
+                                        v-for="opt in mobileSortOptions"
                                         :key="opt.key"
                                         v-slot="{ active }"
                                     >
@@ -252,10 +252,15 @@
                                     >
                                         {{ heartbeatText(t.last_heartbeat) }}
                                     </span>
-                                    <span class="text-gray-300 dark:text-gray-600">·</span>
-                                    <span class="text-note tabular-nums text-gray-600 dark:text-gray-300">
-                                        {{ t.project_count }} {{ t.project_count === 1 ? "project" : "projects" }}
-                                    </span>
+                                    <template v-if="showProjectCounts">
+                                        <span class="text-gray-300 dark:text-gray-600">·</span>
+                                        <span
+                                            data-test="trust-projects-mobile"
+                                            class="text-note tabular-nums text-gray-600 dark:text-gray-300"
+                                        >
+                                            {{ t.project_count }} {{ t.project_count === 1 ? "project" : "projects" }}
+                                        </span>
+                                    </template>
                                     <template v-if="jobCount(t)">
                                         <span class="text-gray-300 dark:text-gray-600">·</span>
                                         <span
@@ -267,6 +272,15 @@
                                     </template>
                                     <span class="flex-1" />
                                     <span
+                                        v-if="isAdmin && upgradeFor(t.id)"
+                                        data-test="trust-upgrade-mobile"
+                                        class="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0"
+                                        :class="upgradeClass(upgradeFor(t.id)!)"
+                                        :title="upgradeTitle(upgradeFor(t.id)!)"
+                                    >
+                                        {{ upgradeLabel(upgradeFor(t.id)!) }}
+                                    </span>
+                                    <span
                                         data-test="trust-services-mobile"
                                         class="inline-flex items-center gap-[5px] shrink-0"
                                     >
@@ -276,6 +290,14 @@
                                             :title="`${svc.label} · ${svc.status}`"
                                             class="inline-block w-[7px] h-[7px] rounded-full"
                                             :class="SERVICE_DOT_CLASSES[svc.status]"
+                                        />
+                                        <span
+                                            v-for="row in t._flClients"
+                                            :key="flClientLabel(row)"
+                                            data-test="fl-client-dot"
+                                            :title="`${flClientLabel(row)} · ${row.status}`"
+                                            class="inline-block w-[7px] h-[7px] rounded-full"
+                                            :class="SERVICE_DOT_CLASSES[row.status]"
                                         />
                                     </span>
                                 </div>
@@ -295,8 +317,7 @@
                              max-w-0) takes what is left and truncates. The minimum width keeps Trust readable
                              on a narrow screen, where the wrapper scrolls instead. -->
                         <table
-                            class="w-full ring-0 shadow-none"
-                            :class="showKitColumn ? 'min-w-[1080px]' : 'min-w-[880px]'"
+                            class="w-full ring-0 shadow-none min-w-[880px]"
                         >
                             <thead>
                                 <tr class="bg-gray-50 dark:bg-dark-surface border-b border-gray-200 dark:border-dark-border">
@@ -386,7 +407,11 @@
                                     <td class="px-4 py-4 align-middle text-base text-gray-600 dark:text-gray-300">
                                         {{ t.region ?? "—" }}
                                     </td>
-                                    <td class="px-4 py-4 align-middle text-right text-base tabular-nums text-gray-900 dark:text-gray-100">
+                                    <td
+                                        v-if="showProjectCounts"
+                                        data-test="trust-projects"
+                                        class="px-4 py-4 align-middle text-right text-base tabular-nums text-gray-900 dark:text-gray-100"
+                                    >
                                         {{ t.project_count }}
                                     </td>
                                     <td
@@ -405,7 +430,26 @@
                                                 class="inline-block w-[7px] h-[7px] rounded-full"
                                                 :class="SERVICE_DOT_CLASSES[svc.status]"
                                             />
+                                            <span
+                                                v-for="row in t._flClients"
+                                                :key="flClientLabel(row)"
+                                                data-test="fl-client-dot"
+                                                :title="`${flClientLabel(row)} · ${row.status}`"
+                                                class="inline-block w-[7px] h-[7px] rounded-full"
+                                                :class="SERVICE_DOT_CLASSES[row.status]"
+                                            />
                                         </div>
+                                    </td>
+                                    <td v-if="isAdmin" class="px-4 py-4 align-middle" data-test="trust-upgrade">
+                                        <span
+                                            v-if="upgradeFor(t.id)"
+                                            class="inline-block px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap"
+                                            :class="upgradeClass(upgradeFor(t.id)!)"
+                                            :title="upgradeTitle(upgradeFor(t.id)!)"
+                                        >
+                                            {{ upgradeLabel(upgradeFor(t.id)!) }}
+                                        </span>
+                                        <span v-else class="text-gray-400 dark:text-gray-300">—</span>
                                     </td>
                                     <td
                                         v-if="isAdmin"
@@ -414,9 +458,6 @@
                                     >
                                         <span v-for="line in jobLines(t)" :key="line" class="block">{{ line }}</span>
                                         <span v-if="!jobCount(t)">—</span>
-                                    </td>
-                                    <td v-if="showKitColumn" class="px-4 py-4 align-middle" data-test="trust-kit">
-                                        <TrustKitSection compact :trust="t" />
                                     </td>
                                     <td class="px-4 py-4 align-middle">
                                         <icon-ph-caret-right
@@ -667,6 +708,7 @@
                                     {{ node.shortLabel }}
                                 </text>
                                 <text
+                                    v-if="showProjectCounts"
                                     :x="node.labelX"
                                     :y="node.labelY + 15"
                                     :text-anchor="node.anchor"
@@ -773,30 +815,39 @@
 
 <script setup lang="ts">
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/vue";
+import useSWRV from "swrv";
 import { computed, nextTick, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
-import { useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
+import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
-import TrustKitSection from "@/partials/connection/TrustKitSection.vue";
 import AddTrustModal from "@/partials/trusts/AddTrustModal.vue";
 import { ICreatedTrust } from "@/services/admin-trusts-service";
-import { ITrustResponse, ServiceStatus } from "@/services/trust-service";
+import { AutoUpgradeBlocker,
+    AutoUpgradeState,
+    getAutoUpgradeFleet,
+    IAutoUpgrade,
+    IAutoUpgradeFleetRow,
+    ITrustResponse } from "@/services/trust-service";
 import { useAuthStore } from "@/store/auth";
 import { deriveTrust,
     deriveTrustState,
+    flClientLabel,
     heartbeatText,
     IDerivedTrust,
     jobLines,
     PILL_CLASSES,
+    SERVICE_DOT_CLASSES,
     STATE_LABELS,
     TrustState } from "@/utils/connection-health";
 
 const authStore = useAuthStore();
 const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
+const router = useRouter();
 
 const showAddTrustModal = ref(false);
 
@@ -804,9 +855,102 @@ type ViewMode = "list" | "radial";
 const viewMode = ref<ViewMode>("list");
 const hoverTrustId = ref<string | null>(null);
 
-const { data: trusts, mutate: refresh } = useTrustStatuses();
+const { data: trusts } = useTrustStatuses();
+// The FL nets card's poll (same key): each trust's fl-client per net, as that net's FL server sees it, which
+// deriveTrust turns into its dots and, when one is down, a Degraded state (FLIP#2182).
+const { data: flNets } = useFLStatus();
 // What the header shows and what the drawer flags trust versions against.
 const hubVersion = useHubVersion();
+
+// The fleet's upgrade state (one admin-only call, not one per row). A Trust Admin has no fleet to see —
+// the API refuses them — so ask only when the page is showing the fleet column to an admin, and treat
+// an empty answer as "no column data" rather than an error worth a toast.
+const { data: upgradeFleet } = useSWRV<IAutoUpgradeFleetRow[]>(
+    "auto-upgrade-fleet",
+    () => (isAdmin.value ? getAutoUpgradeFleet() : Promise.resolve([])),
+    {
+        dedupingInterval: 15_000,
+        shouldRetryOnError: false,
+        refreshInterval: 60_000
+    }
+);
+
+const upgradeById = computed<Record<string, IAutoUpgrade>>(() => {
+    const byId: Record<string, IAutoUpgrade> = {};
+    for (const row of upgradeFleet.value ?? []) {
+        byId[row.trust_id] = row.view;
+    }
+
+    return byId;
+});
+
+const upgradeFor = (trustId: string): IAutoUpgrade | null => upgradeById.value[trustId] ?? null;
+
+const UPGRADE_LABELS: Record<AutoUpgradeState, string> = {
+    UP_TO_DATE: "Up to date",
+    NO_TARGET: "No release",
+    UNKNOWN: "Unknown",
+    PENDING: "Pending",
+    IN_PROGRESS: "Upgrading",
+    SUCCEEDED: "Upgraded",
+    FAILED: "Failed"
+};
+
+// Whole literals so the JIT emits them: a failed upgrade is the one an admin has to act on.
+const UPGRADE_CLASSES: Record<AutoUpgradeState, string> = {
+    UP_TO_DATE: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    NO_TARGET: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    UNKNOWN: "bg-gray-100 text-gray-600 dark:bg-dark-surface dark:text-gray-300",
+    PENDING: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
+    IN_PROGRESS: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+    SUCCEEDED: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
+    FAILED: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+};
+
+// PENDING only says "behind the hub's release". With the switch off nothing will move the trust (every Compose
+// trust after every release), so that case gets its own label: the agent will do it vs a person has to.
+const isManual = (view: IAutoUpgrade): boolean => view.state === "PENDING" && !view.enabled;
+const MANUAL_CLASSES = "bg-gray-100 text-amber-700 dark:bg-dark-surface dark:text-amber-300";
+const upgradeLabel = (view: IAutoUpgrade): string => (isManual(view) ? "Behind (manual)" : UPGRADE_LABELS[view.state]);
+const upgradeClass = (view: IAutoUpgrade): string => (isManual(view) ? MANUAL_CLASSES : UPGRADE_CLASSES[view.state]);
+
+const BLOCKER_SHORT: Record<AutoUpgradeBlocker, string> = {
+    JOBS_RUNNING: "a training job is running",
+    OUTSIDE_WINDOW: "outside the maintenance window",
+    SITE_UNHEALTHY: "the site is not healthy",
+    AGENT_OFFLINE: "the agent has not checked in"
+};
+
+// What the pill cannot say in two words: which release, what holds it back, and for a failure, what went wrong.
+const upgradeTitle = (view: IAutoUpgrade): string => {
+    if (view.state === "PENDING") {
+        if (!view.enabled) {
+            const behind = view.targetRelease ? `Behind the hub's ${view.targetRelease}` : "Behind the hub's release";
+
+            return `${behind}; automatic upgrades are off, so it is upgraded by hand`;
+        }
+        const waiting = view.targetRelease ? `Waiting to move to ${view.targetRelease}` : "Waiting to move";
+        const blockers = (view.blockers ?? []).map(b => BLOCKER_SHORT[b] ?? b);
+
+        return blockers.length ? `${waiting}: ${blockers.join("; ")}` : waiting;
+    }
+    if (view.state === "FAILED") {
+        return view.lastAttempt?.detail
+            ? `Failed to move to ${view.lastAttempt.release}: ${view.lastAttempt.detail}`
+            : `Failed to move to ${view.lastAttempt?.release ?? view.targetRelease ?? "the next release"}`;
+    }
+    if (view.state === "NO_TARGET") {
+        return "The hub runs a development build, not a release, so there is nothing to upgrade to";
+    }
+    if (view.state === "UNKNOWN") {
+        return "This Trust reports no release (a development build), so the hub cannot tell whether it is behind";
+    }
+    if (view.state === "IN_PROGRESS") {
+        return view.targetRelease ? `Upgrading to ${view.targetRelease}` : "Upgrading";
+    }
+
+    return view.currentRelease ? `On ${view.currentRelease}` : "";
+};
 
 // Labels + pill classes are shared with the drawer via connection-health.ts.
 const stateLabel = (s: TrustState): string => STATE_LABELS[s];
@@ -819,14 +963,6 @@ const DOT_CLASSES: Record<TrustState, string> = {
 };
 const dotClass = (s: TrustState): string => DOT_CLASSES[s];
 
-// Per-service dot colors for the Services column (whole literal Tailwind
-// classes so the JIT compiler emits them). unknown = "no data", not a failure.
-const SERVICE_DOT_CLASSES: Record<ServiceStatus, string> = {
-    healthy: "bg-emerald-600",
-    degraded: "bg-amber-500",
-    down: "bg-red-500",
-    unknown: "bg-gray-400"
-};
 
 // Left row-accent strip (design 1b): amber for degraded, red for offline,
 // transparent when online so the row reads calm.
@@ -860,7 +996,7 @@ interface IColumn {
 
 // Header config drives both the rendered <th>s and the per-column sort handler.
 // Keys correspond to entries in `SORT_COMPARATORS`; columns without a key
-// (Services dots, Jobs, drawer chevron) render as inert headers.
+// (Services dots, Upgrade, Jobs, drawer chevron) render as inert headers.
 const BASE_COLUMNS: IColumn[] = [
     {
         key: "severity",
@@ -893,6 +1029,12 @@ const BASE_COLUMNS: IColumn[] = [
         width: "w-px"
     },
     {
+        // Only an admin's fleet call fills this in, so like Jobs it is shown to admins only; a Trust Admin
+        // sees the same status for their own trust on My Trust.
+        label: "Upgrade",
+        width: "w-px"
+    },
+    {
         label: "Jobs",
         width: "w-px"
     },
@@ -902,18 +1044,17 @@ const BASE_COLUMNS: IColumn[] = [
     }
 ];
 
-// The kit column (FLIP#1852) exists only for viewers who can download some trust's kit: hub admins, on
-// every row, and a Trust Admin, on their own trust's row. It sits before the drawer chevron.
-const showKitColumn = computed(() => isAdmin.value || !!authStore.trustAdminOf);
-const columns = computed<IColumn[]>(() => (showKitColumn.value
-    ? [...BASE_COLUMNS.slice(0, -1), {
-        label: "Download",
-        width: "w-px"
-    }, ...BASE_COLUMNS.slice(-1)]
-    : BASE_COLUMNS));
-
 // The Jobs counts span every project, so the hub sends them to hub admins only (FLIP#1739).
-const visibleColumns = computed(() => columns.value.filter(col => col.label !== "Jobs" || isAdmin.value));
+// The fleet's upgrade state likewise comes from an admin-only call.
+const ADMIN_ONLY_COLUMNS = ["Jobs", "Upgrade"];
+// The project counts span every project too: the hub sends them only to a caller who can manage
+// projects, and null to anyone else, so the Projects column, sort and labels show only when they came.
+const showProjectCounts = computed(() => (trusts.value ?? []).some(t => t.project_count != null));
+// The trust kit is downloaded from My Trust's settings panel, not from here (FLIP#2182).
+const visibleColumns = computed(() => BASE_COLUMNS.filter(
+    col => (isAdmin.value || !ADMIN_ONLY_COLUMNS.includes(col.label))
+        && (showProjectCounts.value || col.key !== "projects")
+));
 
 // Severity-first is the default (design 1b): failing trusts surface on load;
 // admins can re-sort via the column headers when triaging.
@@ -931,7 +1072,7 @@ const SORT_COMPARATORS: Record<SortKey, (a: IRenderedTrust, b: IRenderedTrust) =
     name: (a, b) => a.name.localeCompare(b.name),
     region: (a, b) => (a.region ?? "").localeCompare(b.region ?? "") || a.name.localeCompare(b.name),
     heartbeat: (a, b) => heartbeatAge(a) - heartbeatAge(b) || a.name.localeCompare(b.name),
-    projects: (a, b) => a.project_count - b.project_count || a.name.localeCompare(b.name)
+    projects: (a, b) => (a.project_count ?? 0) - (b.project_count ?? 0) || a.name.localeCompare(b.name)
 };
 
 // Mobile sort menu (design 3a): the stacked rows have no column headers, so the
@@ -959,6 +1100,10 @@ const MOBILE_SORT_OPTIONS: { key: SortKey; label: string }[] = [
     }
 ];
 
+const mobileSortOptions = computed(() => MOBILE_SORT_OPTIONS.filter(
+    o => showProjectCounts.value || o.key !== "projects"
+));
+
 const activeSortLabel = computed(
     () => MOBILE_SORT_OPTIONS.find(o => o.key === sortKey.value)?.label ?? "Severity"
 );
@@ -979,7 +1124,7 @@ const toggleSort = (key: SortKey) => {
 // the service registry, so memoising here saves it running per cell).
 const sortedTrusts = computed<IRenderedTrust[]>(() => {
     if (!trusts.value) return [];
-    const arr: IRenderedTrust[] = trusts.value.map(t => deriveTrust(t));
+    const arr: IRenderedTrust[] = trusts.value.map(t => deriveTrust(t, undefined, flNets.value));
     const cmp = SORT_COMPARATORS[sortKey.value];
     arr.sort(sortDir.value === "asc" ? cmp : (a, b) => cmp(b, a));
 
@@ -1124,7 +1269,7 @@ interface IRadialNode {
     code: string | null;
     region: string | null;
     last_heartbeat: string | null;
-    project_count: number;
+    project_count?: number | null;
     state: TrustState;
     x: number;
     y: number;
@@ -1178,9 +1323,9 @@ const radialNodes = computed<IRadialNode[]>(() => {
             Math.cos(angle) > 0.1 ? "start" : Math.cos(angle) < -0.1 ? "end" : "middle";
         // The project-count line hangs below the name, so a label centred above its
         // dot is lifted by one line to clear it as far as a label below the hub does.
-        const lift = anchor === "middle" && Math.sin(angle) < 0 ? 12 : 0;
+        const lift = showProjectCounts.value && anchor === "middle" && Math.sin(angle) < 0 ? 12 : 0;
         const labelY = radial.cy + Math.sin(angle) * (radial.R + 34) - lift;
-        const r = 9 + Math.min(t.project_count, 6) * 1.2;
+        const r = 9 + Math.min(t.project_count ?? 0, 6) * 1.2;
 
         return {
             id: t.id,
@@ -1189,7 +1334,7 @@ const radialNodes = computed<IRadialNode[]>(() => {
             region: t.region,
             last_heartbeat: t.last_heartbeat,
             project_count: t.project_count,
-            state: deriveTrustState(t),
+            state: deriveTrustState(t, undefined, flNets.value),
             x,
             y,
             labelX,
@@ -1211,11 +1356,15 @@ const hoveredTrust = computed<IRenderedTrust | null>(
     () => sortedTrusts.value.find(t => t.id === hoverTrustId.value) ?? null
 );
 
-// The new trust's drawer carries its Trust kit section, where the admin downloads the kit. Wait for the list
-// first: the drawer resolves its trust from it.
+// The new trust's first kit is downloaded from My Trust's settings panel (FLIP#2182), so take the admin there.
 const onTrustCreated = async (newTrust: ICreatedTrust) => {
     showAddTrustModal.value = false;
-    await refresh();
-    openDrawer(newTrust.id);
+    await router.push({
+        path: "/my-trust",
+        query: {
+            trust: newTrust.id,
+            settings: "1"
+        }
+    });
 };
 </script>

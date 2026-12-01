@@ -106,7 +106,7 @@ hands the PACS, so all three agree and the PACS's return-leg association is addr
 `up-trust` / `up-trust-ec2` run a `require-xnat-aetitle` guard first: the variable may be absent
 (the default `FLIP_XNAT` applies) but **must not be present-and-empty** — that fails the bring-up naming
 the kit file, before any data fixture is fetched. The remaining `PACS_*` and `DQR_*` variables
-(`PACS_LABEL`, `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS`, `PACS_AVAILABILITY_DAYS`/`_START`/`_END`,
+(`PACS_LABEL`, `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS`, `PACS_STORE_SENDERS`, `PACS_AVAILABILITY_DAYS`/`_START`/`_END`,
 `PACS_THREADS`, `PACS_UTILIZATION_PERCENT`, `DQR_MAX_PACS_REQUEST_ATTEMPTS`,
 `DQR_RETRY_WAIT_SECONDS`) default to the mocked Orthanc plus an unthrottled retrieval window; a
 real trust agrees them with its PACS manager.
@@ -581,7 +581,7 @@ and upgrades XNAT in place (database dump first, no reset); it never runs
 it asks the registry for every image at the target and refuses a tag any of them was
 never built at (each `sha-` build is path-filtered; a release tag builds them all —
 for a `sha-` move, `FL_TAG=` holds the FL client at its own build — on NVFLARE never one older than
-this checkout's compose files, which from FLIP#1570 on need the fl-client image's `/app/fl-client-init.sh`
+this checkout's compose files, which from FLIP#1570 on need the fl-client image's `/opt/flip/fl-client-init.sh`
 and stop an older client — and `OMOP_DB_TAG` /
 `ORTHANC_TAG` in the kit do the same for those data services). `XNAT_TAG` pins all three
 XNAT images together; their builds no longer share `sha-` tags. Set it to a release tag

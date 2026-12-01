@@ -26,8 +26,12 @@ through ``.github/workflows/pr_paths_changed.yml``. Its answer is the whole poli
   proven against every suite it gates.
 
 The changed-file list comes from ``gh api .../pulls/N/files`` — the list GitHub shows on
-the PR, so the decision matches what a reviewer sees. Patterns use GitHub's own filter
-syntax (``*`` stops at ``/``, ``**`` does not) so the two lists can be identical text.
+the PR, so the decision matches what a reviewer sees. A renamed file counts under both its
+old and its new name, so moving a file out of a service tree still runs that service's
+suite. That API lists at most 3000 files; when the listing reaches that limit, or lists
+fewer files than the PR reports changing, the gate cannot see the whole diff and runs.
+Patterns use GitHub's own filter syntax (``*`` stops at ``/``, ``**`` does not) so the two
+lists can be identical text.
 
 Deliberately stdlib-only: the runner has no project venv, only ``python3`` and ``gh``.
 """
@@ -51,6 +55,9 @@ GATE_FILES = (
 # PRs into this branch always run the full suite: it is the release branch, and a release
 # is judged on everything, not on the diff.
 FULL_SUITE_BASE_REFS = ("main",)
+
+# The most files ``GET /pulls/{n}/files`` returns, however it is paginated.
+FILES_API_LIMIT = 3000
 
 
 def glob_to_regex(pattern: str) -> re.Pattern[str]:
@@ -102,12 +109,29 @@ def first_match(changed_files: Iterable[str], patterns: Iterable[str]) -> tuple[
     return None
 
 
-def decide(event: str, base_ref: str, changed_files: list[str] | None, patterns: list[str]) -> tuple[bool, str]:
-    """Return ``(run, reason)``. ``changed_files`` may be None for non-PR events."""
+def listing_incomplete(listed: int, total: int) -> bool:
+    """True when the files API did not list every file the PR changes."""
+    return listed >= FILES_API_LIMIT or total > listed
+
+
+def decide(
+    event: str,
+    base_ref: str,
+    changed_files: list[str] | None,
+    patterns: list[str],
+    incomplete: bool = False,
+) -> tuple[bool, str]:
+    """Return ``(run, reason)``. ``changed_files`` may be None for non-PR events.
+
+    ``incomplete`` says the changed-file listing may be missing files, in which case a
+    non-match proves nothing and the suite runs.
+    """
     if event != "pull_request":
         return True, f"event is {event!r}, not a pull request"
     if base_ref in FULL_SUITE_BASE_REFS:
         return True, f"pull request targets {base_ref!r}: full suite always runs"
+    if incomplete:
+        return True, "the changed-file listing is incomplete (GitHub lists at most 3000 files): full suite runs"
     hit = first_match(changed_files or [], list(patterns) + list(GATE_FILES))
     if hit is not None:
         path, pattern = hit
@@ -115,15 +139,35 @@ def decide(event: str, base_ref: str, changed_files: list[str] | None, patterns:
     return False, f"none of the {len(changed_files or [])} changed file(s) match the workflow's paths"
 
 
-def fetch_changed_files(repo: str, pr_number: str) -> list[str]:
-    """The PR's changed files as GitHub lists them, following pagination."""
-    out = subprocess.run(
-        ["gh", "api", f"repos/{repo}/pulls/{pr_number}/files", "--paginate", "--jq", ".[].filename"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return [line for line in out.splitlines() if line]
+def _gh_api(*args: str) -> str:
+    return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+
+
+def paths_from_listing(lines: Iterable[str]) -> tuple[list[str], int]:
+    """Parse the files listing, one JSON array per file: ``[filename]`` or, for a rename,
+    ``[filename, previous_filename]``. Returns every path named and the number of files."""
+    paths: list[str] = []
+    listed = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        listed += 1
+        paths.extend(json.loads(line))
+    return paths, listed
+
+
+def fetch_changed_files(repo: str, pr_number: str) -> tuple[list[str], bool]:
+    """The PR's changed paths as GitHub lists them, following pagination, renames under
+    both names, and whether that listing is incomplete."""
+    out = _gh_api(
+        f"repos/{repo}/pulls/{pr_number}/files",
+        "--paginate",
+        "--jq",
+        ".[] | [.filename, (.previous_filename // empty)] | @json",
+    )
+    paths, listed = paths_from_listing(out.splitlines())
+    total = int(_gh_api(f"repos/{repo}/pulls/{pr_number}", "--jq", ".changed_files").strip())
+    return paths, listing_incomplete(listed, total)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -146,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     changed: list[str] | None = None
+    incomplete = False
     if args.event == "pull_request" and args.base_ref not in FULL_SUITE_BASE_REFS:
         if args.changed_files_json is not None:
             changed = json.loads(args.changed_files_json)
@@ -153,9 +198,9 @@ def main(argv: list[str] | None = None) -> int:
             if not (args.repo and args.pr_number):
                 print("::error::--repo and --pr-number are required for pull_request events", file=sys.stderr)
                 return 2
-            changed = fetch_changed_files(args.repo, args.pr_number)
+            changed, incomplete = fetch_changed_files(args.repo, args.pr_number)
 
-    run, reason = decide(args.event, args.base_ref, changed, patterns)
+    run, reason = decide(args.event, args.base_ref, changed, patterns, incomplete)
     print(f"run={'true' if run else 'false'}: {reason}")
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:

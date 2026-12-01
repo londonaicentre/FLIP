@@ -56,7 +56,7 @@ jobs:
       REGISTRY: ghcr.io
       IMAGE_NAME: londonaicentre/xnat-nginx
       BUILD_ARGS: |
-        --build-arg NGINX_VERSION=1.30.6-alpine-perl
+        --build-arg NGINX_VERSION=1.30.8-alpine-perl
     steps:
       - name: Checkout code
         uses: actions/checkout@v5

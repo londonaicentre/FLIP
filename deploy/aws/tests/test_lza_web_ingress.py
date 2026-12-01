@@ -103,7 +103,8 @@ def test_no_alb_or_public_nlb_comes_back():
 def test_nlb_security_group_admits_web_port_from_networking_ingress():
     sg = strip_comments(hcl_block(FL_INGRESS_LZA_TF, 'module "fl_internal_nlb_security_group"'))
     assert re.search(r"port\s*=\s*var\.ALB_HTTPS_PORT", sg)
-    assert sg.count("var.networking_ingress_cidrs") == 2, "both the FL and the web rule admit the relay path"
+    rules = re.findall(r"cidr_blocks\s*=\s*var\.networking_ingress_cidrs\s*$", sg, re.MULTILINE)
+    assert len(rules) == 2, "both the FL and the web rule admit the relay path"
 
 
 def test_flip_api_task_admits_the_internal_nlb():

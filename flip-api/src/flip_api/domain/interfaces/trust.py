@@ -44,7 +44,9 @@ class ITrustStatus(BaseModel):
     # values are written via datetime.now(timezone.utc), so they're already UTC —
     # we just need to tag it on the wire.
     last_heartbeat: str | None = None
-    project_count: int = 0
+    # Projects staged on this trust. It counts every project, so only a caller with CAN_MANAGE_PROJECTS gets it:
+    # None for every other caller of this list.
+    project_count: int | None = None
     # FL jobs this trust takes part in that are waiting or running (FLIP#1739). They count every
     # project's jobs, so only a hub admin gets them: None for every other caller of this list.
     jobs_queued: int | None = None
@@ -248,5 +250,7 @@ class ITrustDecision(BaseModel):
     decided_by_name: str | None = Field(default=None, alias="decidedByName")
     decided_at: str | None = Field(default=None, alias="decidedAt")
     decided_as: DecisionMaker | None = Field(default=None, alias="decidedAs")
+    # Whether the caller may decide it: the trust's own admin, or a hub admin when the trust has none (FLIP#2177).
+    can_decide: bool = Field(default=False, alias="canDecide")
 
     model_config = ConfigDict(populate_by_name=True)

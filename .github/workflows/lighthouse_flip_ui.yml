@@ -107,7 +107,10 @@ jobs:
           echo "::add-mask::$aes_key"
           echo "::add-mask::$postgres_password"
           cp .env.development.example .env.development
-          sed -i "s/^UI_PORT=.*/UI_PORT=$UI_PORT/" .env.development
+          # UI_PORT, and the two dev Keycloak secrets `make up` would mint (make generate-keycloak-secrets).
+          sed -i -e "s/^UI_PORT=.*/UI_PORT=$UI_PORT/" \
+            -e "s/^KEYCLOAK_ADMIN_PASSWORD=.*/KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^KEYCLOAK_ADMIN_CLIENT_SECRET=.*/KEYCLOAK_ADMIN_CLIENT_SECRET=$(openssl rand -hex 32)/" .env.development
           {
             echo "ADMIN_USER_PASSWORD=$password"
             echo "AES_KEY_BASE64=$aes_key"
@@ -118,13 +121,23 @@ jobs:
           } >> .env.development
 
       - name: Start flip-db, keycloak, the object store and flip-api
+        # The build and boot (~1.5 min, mostly Keycloak's health wait) run in the
+        # background while npm ci and the bundle build, which need nothing from
+        # the hub. The runner reaps background processes only at job end; the
+        # wait step reads the exit status and log this leaves behind. Every fd
+        # goes to the log, or the step would wait on the open output pipe.
         working-directory: .
         run: |
           make create-networks-centralhub
           make -C trust create-networks-core
           make _ensure-object-store-dir
-          $COMPOSE --env-file .env.development build flip-api
-          $COMPOSE --env-file .env.development up -d --no-build flip-db keycloak object-store flip-api
+          {
+            status=0
+            { $COMPOSE --env-file .env.development build flip-api \
+                && $COMPOSE --env-file .env.development up -d --no-build flip-db keycloak object-store flip-api
+            } || status=$?
+            echo "$status" > "$RUNNER_TEMP/hub-boot.status"
+          } > "$RUNNER_TEMP/hub-boot.log" 2>&1 < /dev/null &
 
       - name: Install dependencies
         # Cypress desktop binary isn't needed here; skip its flaky CDN download.
@@ -165,6 +178,13 @@ jobs:
         # a real row; it stays unapproved, which no audited page needs.
         working-directory: .
         run: |
+          for _ in $(seq 1 100); do
+            test -f "$RUNNER_TEMP/hub-boot.status" && break
+            sleep 3
+          done
+          cat "$RUNNER_TEMP/hub-boot.log"
+          test "$(cat "$RUNNER_TEMP/hub-boot.status" 2>/dev/null)" = 0 \
+            || { echo "::error::the hub's build or compose up failed or did not finish"; exit 1; }
           for _ in $(seq 1 90); do
             curl -fsS http://localhost:8080/api/health >/dev/null && break
             sleep 3

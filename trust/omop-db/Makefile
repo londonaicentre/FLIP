@@ -15,7 +15,7 @@
 KIT_ENV_FILE=../.env.GSTT.development.example
 ifneq ("$(wildcard $(KIT_ENV_FILE))","")
 include $(KIT_ENV_FILE)
-export $(shell sed 's/=.*//' $(KIT_ENV_FILE))
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' $(KIT_ENV_FILE))
 endif
 
 # Build-pipeline config (gitignored; cp .env.build.example .env.build). Included
@@ -23,7 +23,7 @@ endif
 BUILD_ENV_FILE=.env.build
 ifneq ("$(wildcard $(BUILD_ENV_FILE))","")
 include $(BUILD_ENV_FILE)
-export $(shell sed 's/=.*//' $(BUILD_ENV_FILE))
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' $(BUILD_ENV_FILE))
 endif
 
 network1 = deploy_trust-network-1

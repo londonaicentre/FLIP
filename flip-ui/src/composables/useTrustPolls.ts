@@ -14,7 +14,20 @@
 import useSWRV from "swrv";
 import { computed, ComputedRef } from "vue";
 
+import { getFLStatus, IFLStatus } from "@/services/fl-service";
 import { getHubHealth, getTrustStatuses, IHubHealth, ITrustResponse } from "@/services/trust-service";
+
+// Every net's FL server and the clients it sees: the FL nets card, and each trust's fl-client rows, dots and state
+// (deriveTrust) on Connection Status and My Trust, share this key and its poll.
+export const useFLStatus = () => useSWRV<IFLStatus[]>(
+    "fl/status",
+    getFLStatus,
+    {
+        dedupingInterval: 5_000,
+        shouldRetryOnError: false,
+        refreshInterval: 10_000
+    }
+);
 
 // One key and cadence for every page, so Connection Status and My Trust share one poll.
 // SWRV handles 5s dedupe + 15s polling so the heartbeat column stays fresh

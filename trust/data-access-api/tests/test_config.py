@@ -31,9 +31,8 @@ def test_cohort_query_threshold_defaults_to_ten():
 def test_cohort_query_threshold_coerces_empty_to_default(value):
     """An empty value must fall back to the default rather than fail validation.
 
-    The service Makefile exports kit-file names with ``sed 's/=.*//'``, stripping the value
-    from every line including commented ones — so a commented-out entry reaches the process
-    as an empty string. Without coercion pydantic rejects it against ``int`` at import,
+    A kit line with no value reaches the process as an empty string. Without coercion
+    pydantic rejects it against ``int`` at import,
     which takes down the service and every test that imports it.
     """
     assert Settings(COHORT_QUERY_THRESHOLD=value).COHORT_QUERY_THRESHOLD == DEFAULT_COHORT_QUERY_THRESHOLD
@@ -158,5 +157,5 @@ def test_no_document_means_no_policy(reload_config):
 
 @pytest.mark.parametrize("value", ["", None])
 def test_snapshot_max_bytes_coerces_empty_to_default(value):
-    """A commented-out kit-file entry arrives empty and must fall back to the shipped cap."""
+    """A kit-file entry with no value arrives empty and must fall back to the shipped cap."""
     assert Settings(SNAPSHOT_MAX_BYTES=value).SNAPSHOT_MAX_BYTES == Settings().SNAPSHOT_MAX_BYTES
