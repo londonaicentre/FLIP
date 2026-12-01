@@ -25,6 +25,7 @@ branch shows in no plan CI makes, and the NVFLARE branch must plan no change.
 import re
 from pathlib import Path
 
+import pytest
 from tf_source import hcl_block, strip_comments
 
 AWS_DIR = Path(__file__).resolve().parents[1]
@@ -281,13 +282,15 @@ def test_serverapp_sees_the_ca_certificate_alone():
     assert '"efs-flower-ca" = "fl_server_ca"' in hcl_block(SOURCES["ecs_efs_provision.tf"], "flower = {")
 
 
-def test_two_flower_superlinks_never_run_at_once():
-    """A deploy of the Flower SuperLink stops the old task before it starts the new one: two SuperLinks behind one
-    Cloud Map name could take a run on one fl-api never reset. NVFLARE keeps its rolling deploy."""
-    service = _resource("aws_ecs_service", "fl_server_net_1")
+@pytest.mark.parametrize("service", ["fl_server_net_1", "fl_api_net_1"])
+def test_two_flower_superlinks_or_fl_apis_never_run_at_once(service):
+    """A deploy of the Flower SuperLink, or of its fl-api, stops the old task before it starts the new one. Two
+    SuperLinks behind one Cloud Map name could take a run on one fl-api never reset, and two fl-apis share neither
+    their lifetime lock nor their one-submission guard. NVFLARE keeps its rolling deploy."""
+    body = _resource("aws_ecs_service", service)
 
-    assert 'deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100' in service
-    assert 'deployment_maximum_percent = var.fl_backend == "flower" ? 100 : 200' in service
+    assert 'deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100' in body
+    assert 'deployment_maximum_percent = var.fl_backend == "flower" ? 100 : 200' in body
 
 
 def test_serverapp_service_has_no_cloud_map_entry_or_load_balancer():

@@ -160,8 +160,11 @@ resource "aws_ecs_service" "fl_api_net_1" {
     registry_arn = aws_service_discovery_service.fl_api[0].arn
   }
 
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  # Flower: the old fl-api stops before the new one starts, so two never share the SuperLink: neither one's
+  # lifetime lock nor its one-submission guard would hold across them (#2162). A deploy leaves the net without an
+  # fl-api for the new task's start.
+  deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100
+  deployment_maximum_percent         = var.fl_backend == "flower" ? 100 : 200
 
   depends_on = [
     aws_ecs_task_definition.fl_api_net_1[0],

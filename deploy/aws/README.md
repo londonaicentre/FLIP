@@ -452,6 +452,9 @@ fl-api resets it to every key when fl-api starts and when a run ends, and to onl
 (FLIP#2162). No task replays anything: a SuperLink restarted any way (`make deploy-centralhub`, a rollback, staging
 power-on, a crash) comes back idle, admitting every trust, and a run it was holding ends with it, after which fl-api
 returns the net to idle; a new deployment of `fl-api-net-1` also returns the net to idle with every key (see the [Flower README](../../fl-services/flower/README.md#per-run-superlinks-2162)).
+On Flower, `fl-server-net-1` and `fl-api-net-1` deploy at 0/100 % instead of 100/200 %: the old task stops before
+the new one starts, so two SuperLinks or two fl-apis never run at once, and each deploy leaves the net without that
+service until the new task has started.
 
 The scripts have a black-box test harness (`scripts/tests/test_add_fl_kits.sh`, `aws`/`make`/`openssl`
 stubbed — no credentials or network) that CI runs in the `Deploy script tests` job of
