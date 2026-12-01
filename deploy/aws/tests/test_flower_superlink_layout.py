@@ -424,7 +424,7 @@ def test_nvflare_branch_is_unchanged():
     )
     superlink = _superlink()
     assert re.search(r'memoryReservation = var\.fl_backend == "flower" \? \d+ : 8192', superlink)
-    assert 'cpu = "2048"' in superlink
+    assert 'cpu = "1024"' in superlink
     assert 'memory = "8192"' in superlink
     assert 'secrets = var.fl_backend == "flower" ? [' in superlink
     assert "] : null" in superlink

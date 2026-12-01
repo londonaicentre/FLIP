@@ -362,10 +362,13 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
   requires_compatibilities = ["FARGATE"]
   # 8 GiB: the fl-server's EvaluationModelLocator torch-loads the staged eval
   # checkpoint(s) into memory (the ~759 MiB Ark+ weights; multimodel loads two),
-  # which OOM'd the 2 GiB task (FLIP#695). On Flower that is the ServerApp's
-  # task now (fl_serverapp_net_1); the SuperLink keeps this size until its own
-  # use is measured on a Flower estate.
-  cpu                = "2048"
+  # which OOM'd the 2 GiB task (FLIP#695). Measured for FLIP#2199, the Ark+
+  # multimodel evaluation peaks at 5.0 / 6.3 / 7.0 GiB with 1 / 2 / 4 clients, so
+  # the memory stays. One vCPU is enough: Container Insights never saw more than
+  # ~1.1 vCPU for a few minutes, and that evaluation runs on one CPU. On Flower the
+  # evaluation is the ServerApp's task now (fl_serverapp_net_1); the SuperLink
+  # keeps this size until its own use is measured on a Flower estate.
+  cpu                = "1024"
   memory             = "8192"
   execution_role_arn = aws_iam_role.ecs_task_execution.arn
   task_role_arn      = aws_iam_role.ecs_fl_server_task.arn
@@ -374,7 +377,7 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
     {
       name  = "fl-server-net-1"
       image = local.fl_server_image
-      cpu   = 2048
+      cpu   = 1024
       # The two Flower proxies below reserve the remaining 256 MiB of the task.
       memoryReservation = var.fl_backend == "flower" ? 7936 : 8192
       # The image's own user: flip in FLARE's (nvflare/fl-base), flwr/base's app in the SuperLink.
