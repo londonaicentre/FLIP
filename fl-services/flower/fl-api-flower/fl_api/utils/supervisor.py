@@ -35,11 +35,14 @@ SUPERVISOR_URL_ENV = "SUPERVISOR_URL"
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
 DISABLED_ENV = "FLOWER_SUPERVISOR_DISABLED"
 KEY_HEADER = "X-Flower-Supervisor-Key"
-# A reset's wait covers the supervisor's worst case on its defaults: two stops (SIGTERM 10 s, SIGKILL 10 s) and two
-# waits for the SuperLink to answer (SUPERLINK_READY_TIMEOUT_SECONDS, 60 s), one being the restart after a failure,
-# then up to 30 s per key it registers.
+# A reset's wait is a function of the slots it registers (reset_timeout_seconds): it covers the supervisor's worst
+# case on its defaults, two stops (SIGTERM 10 s, then up to 10 s after SIGKILL) and two waits for the SuperLink to
+# answer (SUPERLINK_READY_TIMEOUT_SECONDS, 60 s, overrunning by up to one poll and one check), one being the restart
+# after a failure, plus up to 30 s per key it registers. A reset to every key counts the keys fl-api expects the
+# supervisor to hold (fl_api/app.py `_reset`).
 RESET_TIMEOUT_BASE_SECONDS = 180.0
 RESET_TIMEOUT_PER_SLOT_SECONDS = 30.0
+# How long fl-api waits for GET /lifetime.
 LIFETIME_TIMEOUT_SECONDS = 10.0
 
 
@@ -117,7 +120,7 @@ def reset_superlink(slots: list[str] | None, *, idle_slots: int = 0) -> SuperLin
 
     Args:
         slots: The kit slots (``Trust_<N>``) whose SuperNodes the new lifetime admits, or None for every key.
-        idle_slots: For ``None``, how many keys fl-api last saw an idle SuperLink admit; the wait grows with it.
+        idle_slots: For ``None``, how many keys fl-api expects the supervisor to register; the wait grows with it.
 
     Returns:
         The new lifetime: its id and each registered slot's Flower node id.

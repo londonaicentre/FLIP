@@ -272,9 +272,9 @@ The supervisors' environment:
 
 | Variable | Where | Meaning |
 |---|---|---|
-| `SUPERVISOR_URL` | fl-api | Base URL of the SuperLink's supervisor (`http://fl-superlink-net-<N>:8100`; on ECS the `fl-server-net-1` Cloud Map name) |
+| `SUPERVISOR_URL` | fl-api | Base URL of the SuperLink's supervisor (`http://fl-superlink-net-<N>:8100`, where `fl-superlink-net-<N>` is an alias of the `fl-server-net-<N>` service on `fl-control-net-<N>`; on ECS the `fl-server-net-1` Cloud Map name) |
 | `FLOWER_SUPERVISOR_KEY` | fl-api, SuperLink | What fl-api presents to the supervisor; the supervisor refuses to start without it |
-| `FLOWER_SUPEREXEC_SECRET` | SuperLink, ServerApp | Shared SuperExec secret; each supervisor writes it to a private file and removes it from its child's environment |
+| `FLOWER_SUPEREXEC_SECRET` | SuperLink, ServerApp | Shared SuperExec secret; each supervisor writes it to a 0600 file and removes it from its child's environment. In the ServerApp container the run's code runs as the same user and can read that file: on ECS each task serves one run and is replaced; on Compose the container recycles itself after its run, best effort (development only) |
 | `SUPERVISOR_PORT` | SuperLink | Supervisor listen port (default `8100`) |
 | `SUPERLINK_READY_TIMEOUT_SECONDS` | SuperLink | How long a reset waits for the SuperLink to answer (default `60`) |
 | `FLOWER_RUN_WATCH_SECONDS` | fl-api | How often fl-api looks whether the run has ended, to return the net to idle (default `15`) |
@@ -286,7 +286,7 @@ The supervisors' environment:
 | `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
 | `FLIP_SUPERNODE_FAST_EXIT_SECONDS` / `FLIP_SUPERNODE_MAX_FAST_FAILURES` / `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` | SuperNode | The loop stops (non-zero) after this many failures in a row (default `10`), each an exit other than 0 or a refusal within the first seconds (default `10`), lasting at least this long (default `300` s) |
 | `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, connected or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |
-| `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does |
+| `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does. A tutorial names no trusts, so fl-api refuses `/submit_tutorial` (409) on a supervised net |
 
 A hub dev stack mints the two secrets with `make generate-flower-hub-secrets` (run by `make up`).
 

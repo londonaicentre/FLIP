@@ -97,10 +97,10 @@ RUN cd /opt/flip-utils \
  && chmod -R go-w $PREFIXES
 USER app
 
-# The SuperLink's supervisor (#2162), and the SuperNode's once it has one. COPY's default root ownership
-# is deliberate, as for /opt/flip-utils above: ServerApps and ClientApps run as `app` in images built FROM
-# this one and must not be able to change the process that decides which SuperNodes a run admits. The
-# sources are 0644 in git and the directories COPY creates 0755; no RUN chmod, since this build runs as `app`.
+# The SuperLink's and the ServerApp's supervisors (#2162). COPY's default root ownership is deliberate,
+# as for /opt/flip-utils above: root-owned so images built FROM this one, running as `app`, use the
+# supervisors as they are. The sources are 0644 in git and the directories COPY creates 0755; no RUN
+# chmod, since this build runs as `app`.
 COPY fl-services/flower/supervisors/*.py /opt/flip/supervisors/
 
 # HOME is /app (the flwr/base image's own). A kit's FLIP_UID (FLIP#1731) owns nothing here, so

@@ -49,7 +49,9 @@ POLL_SECONDS = 3.0
 _CONNECT_TIMEOUT_SECONDS = 3
 _READ_TIMEOUT_SECONDS = 10
 _ATTEMPTS = 2
-# The longest one ECS call can take: two attempts of connect + read, and the backoff before the second (under 2 s).
+# The longest one ECS call can take, derived from the client's connect and read timeouts, its attempts and the
+# backoff between them (under 2 s): 2 x (3 + 10) + 2 = 28, rounded up. flip-api's fl_service.py counts ECS calls at
+# this in its submit wait: keep the two in step.
 ECS_CALL_MAX_SECONDS = 30.0
 _STOPPED_STATUSES = ("DEPROVISIONING", "STOPPED")
 

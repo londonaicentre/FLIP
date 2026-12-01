@@ -129,7 +129,8 @@ model is left as it is, and the next tick tries again.
 - **Flower** trains on exactly the Trusts selected for the run. Each run gets a fresh SuperLink lifetime: the FL
   API asks the SuperLink's supervisor to restart it, and the new lifetime holds only the selected Trusts'
   SuperNode keys and exactly one run. Between runs the SuperLink is *idle*: every Trust's key is registered and
-  no run exists. The run starts once as many of the selected SuperNodes are connected as Trusts were selected.
+  no run exists. The run starts once as many of the selected SuperNodes are connected as Trusts were selected:
+  the FL API sets the run's ``flip-min-clients`` quorum to the number of selected Trusts.
   A SuperNode the SuperLink does not admit retries every couple of seconds instead of exiting, so a Trust joins
   the next lifetime that includes it without being restarted. The net's *Connection* card shows a Trust that is
   outside the current run as **Not in this run**. Each run's ServerApp runs in a container of its own. On the

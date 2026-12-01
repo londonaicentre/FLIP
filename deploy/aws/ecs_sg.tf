@@ -137,9 +137,8 @@ resource "aws_security_group" "ecs_fl_api" {
   }
 }
 
-# The FL API drives the whole net (submit, abort, shut down), so only its caller reaches it:
-# flip-api (NET_ENDPOINTS). A VPC-wide rule handed every route to anything in the VPC, the
-# optional cloud trust EC2 included.
+# The FL API drives the whole net (submit, abort, shut down), and its one caller, flip-api
+# (NET_ENDPOINTS), is the only source this rule admits; nothing else in the VPC reaches it.
 resource "aws_security_group_rule" "ecs_fl_api_ingress_flip_api_http" {
   type                     = "ingress"
   description              = "HTTP from flip-api task"
@@ -255,12 +254,11 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_serverapp_runtime" {
   }
 }
 
-# NVFLARE only. On Flower this port is the SuperLink's Control and Runtime API,
-# which open-source Flower does not authenticate, so it is open to its one caller
-# alone, the fl-api (ecs_fl_server_ingress_fl_api_flower_exec); the ServerApp reaches
-# the Runtime API through the runtime proxy (9091) instead.
-# A VPC-wide rule would hand it to anything in the VPC and route around the fleet
-# proxy (FLIP#1517), including the optional cloud trust EC2.
+# NVFLARE only. On Flower this port is the SuperLink's Control and Runtime API, which
+# Flower serves without authentication; the fl-api alone reaches it
+# (ecs_fl_server_ingress_fl_api_flower_exec), the ServerApp reaches the Runtime API
+# through the runtime proxy (9091), and trusts reach the SuperLink through the fleet
+# proxy (FLIP#1517) alone.
 resource "aws_security_group_rule" "ecs_fl_server_ingress_vpc_http" {
   count             = var.fl_backend == "flower" ? 0 : 1
   type              = "ingress"

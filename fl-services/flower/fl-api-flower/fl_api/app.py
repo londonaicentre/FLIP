@@ -97,9 +97,11 @@ def on_startup() -> None:
         _start_run_watcher()
 
 
+# Guards _submission_in_progress, set while a submit runs, so a second one is refused (409).
 _state_lock = threading.Lock()
 _submission_in_progress = False
 
+# Guards the node map and every lifetime global below it.
 _node_mapping_lock = threading.Lock()
 _node_trust_mapping: dict[str, str] = {}  # Flower node_id → trust name
 # Whether the client status route has said why an unsupervised net lists no trust; it says so once.
@@ -109,8 +111,11 @@ _warned_no_node_map = False
 # no run is held. "run": only the selected trusts' keys (`_run_slots`), and at most one run, `_current_run_id` once
 # known. A run lifetime with no known run (fl-api started during one, or a reset failed) ends when no run is active.
 _lifetime: Literal["idle", "run"] = "idle"
+# The slots the run lifetime admits; empty while idle.
 _run_slots: set[str] = set()
+# The slots the idle SuperLink admits (or the supervisor's keys), last seen; a run reports the rest NOT_IN_RUN.
 _idle_slots: set[str] = set()
+# The run of the run lifetime, once `flwr run` has started it; None while idle or not known.
 _current_run_id: str | None = None
 # The supervisor's id of the SuperLink lifetime fl-api last began or adopted; None when it does not know it.
 _superlink_lifetime: str | None = None
@@ -137,7 +142,9 @@ LIFETIME_READ_RETRY_SECONDS = 2.0
 # Held across every reset and the step it belongs to (a submit's list, reset, cleanup and `flwr run`), and across an
 # upload, so that the end of a lifetime never deletes a job folder while it is being written.
 _lifetime_lock = threading.Lock()
+# The one watcher thread of this process (_start_run_watcher).
 _run_watcher: threading.Thread | None = None
+# The statuses a lifetime decision counts as active, besides any status fl-api does not know.
 _ACTIVE_STATUSES = (JobStatus.PENDING, JobStatus.RUNNING)
 # `flwr` commands are bounded by FLOWER_CLI_TIMEOUT_SECONDS, except `flwr run`, which builds and uploads the whole app
 # and has FLOWER_RUN_TIMEOUT_SECONDS. flip-api's submit timeout is set from the worst case of a submit that uses them.
@@ -235,8 +242,7 @@ def _run_flwr_command(
 ) -> subprocess.CompletedProcess[str]:
     # The flwr CLI is this service's own baked venv binary (flwr is a direct dependency),
     # deliberately NOT `uvx flwr`: uvx resolves its tool environment from PyPI at call
-    # time, which the egress-less LZA account cannot reach (FLIP#749). Bounded, so that a SuperLink that stops
-    # answering cannot hold a request, the run watcher or the lifetime lock.
+    # time, which the egress-less LZA account cannot reach (FLIP#749).
     try:
         return subprocess.run(
             command,
@@ -244,6 +250,8 @@ def _run_flwr_command(
             capture_output=True,
             text=True,
             check=False,
+            # Bounded, so that a SuperLink that stops answering cannot hold a request, the run watcher or the
+            # lifetime lock.
             timeout=timeout or _get_seconds("FLOWER_CLI_TIMEOUT_SECONDS", FLOWER_CLI_TIMEOUT_DEFAULT),
         )
     except Exception as err:
@@ -425,8 +433,9 @@ def _reset(slots: list[str] | None) -> str:
         The supervisor's id of the new lifetime.
 
     Raises:
-        HTTPException: From ``reset_superlink``. After a 502 the SuperLink admits no SuperNode and holds no run,
-            which is recorded as an unknown lifetime; a 400 restarted nothing and changes nothing here.
+        HTTPException: From ``reset_superlink``. A 400 restarted nothing and changes nothing here. After any other
+            error, a 502 included, the SuperLink's state is unknown, and it is recorded as an unknown run lifetime
+            (``_forget_lifetime``), which ends once no run is active.
     """
     global _lifetime, _run_slots, _idle_slots, _current_run_id, _superlink_lifetime, _lifetime_generation
     with _node_mapping_lock:

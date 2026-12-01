@@ -137,10 +137,9 @@ locals {
       perms = "0775"
     }
     },
-    # Flower only (#2162): the CA certificate alone, for the ServerApp, which runs
-    # researcher code and so must not see fl_server_certs (server.key) or
-    # fl_server_keys. The EFS provisioning task copies ca.crt here from the
-    # certificates it syncs (ecs_efs_provision.tf).
+    # Flower only (#2162): the CA certificate alone, for the ServerApp, which mounts
+    # neither fl_server_certs (server.key) nor fl_server_keys. The EFS provisioning
+    # task copies ca.crt here from the certificates it syncs (ecs_efs_provision.tf).
     var.fl_backend == "flower" ? {
       fl_server_ca = {
         path  = "/fl-server-net-1/ca"
@@ -180,9 +179,8 @@ resource "aws_efs_access_point" "flip_fl" {
 # TLS only, and each task role mounts only the access points its tasks declare,
 # never as root (FLIP-SR-075). Roles are matched on aws:PrincipalArn, not named as
 # principals, so the platform permissions boundary on them cannot deny the mount.
-# The ServerApp's role may mount but not write (#2162): it runs researcher code,
-# which holds the role's credentials, so its mounts are read-only at the IAM layer
-# as well as by the task definition's mount flag.
+# The ServerApp's role may mount but not write (#2162): its mounts are read-only at
+# the IAM layer as well as by the task definition's mount flag.
 
 locals {
   efs_read_write = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]

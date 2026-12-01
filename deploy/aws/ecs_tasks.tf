@@ -96,7 +96,7 @@ locals {
       "efs-fl-net-1-keys"  = "fl_server_keys"
     }
   }
-  # The ServerApp runs researcher code, so of the kit it sees the CA certificate alone: its
+  # Of the kit the ServerApp sees the CA certificate alone: its
   # access point holds ca.crt and nothing else (efs.tf, copied by ecs_efs_provision.tf), never
   # a directory with server.key or the SuperNode keys.
   fl_serverapp_task_volumes = {
@@ -629,9 +629,9 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
 # flower-superexec under its supervisor, which ends the container once the run's
 # ServerApp is gone. The container is essential, so the task stops with it, taking
 # anything the run left behind, and the service (ecs_services.tf) starts a fresh one.
-# It runs researcher code: a read-only root, /tmp scratch, the jobs volume read-only,
-# the CA certificate alone of the kit, and its one route to the SuperLink is the
-# runtime proxy sidecar of the SuperLink's task.
+# It has a read-only root, /tmp scratch, the jobs volume read-only and the CA
+# certificate alone of the kit, and its one route to the SuperLink is the runtime
+# proxy sidecar of the SuperLink's task.
 resource "aws_ecs_task_definition" "fl_serverapp_net_1" {
   count                    = var.enable_efs && var.fl_backend == "flower" ? 1 : 0
   family                   = "fl-serverapp-net-1"

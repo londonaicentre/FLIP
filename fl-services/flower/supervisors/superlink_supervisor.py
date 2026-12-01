@@ -19,30 +19,41 @@ The SuperLink container's entrypoint: ``superlink_supervisor.py -- <flower-super
 a SuperLink restarted outside fl-api (a deploy, a crash) admits every trust as fl-api expects of an idle net. Only
 then, so that no reset can be overtaken by the start-up's, it serves on ``SUPERVISOR_PORT`` (default 8100):
 
-- ``GET /health`` -> ``{"superlink": "running" | "starting"}``, no key needed. ``running`` means the
+- ``GET /health`` -> 200 ``{"superlink": "running" | "starting"}``, no key needed. ``running`` means the
   SuperLink answers and holds exactly the keys the start-up or the last reset asked for. A start-up whose
-  registration fails leaves the SuperLink with no key registered, reported ``starting`` until a reset works.
+  registration fails leaves the SuperLink with no key registered, reported ``starting`` until a reset works;
+  a reset under way, and a SuperLink that exited by itself, are ``starting`` too.
 - ``POST /reset`` with ``{"slots": ["Trust_1", ...]}``, or ``{"slots": null}`` for every key in ``KEYS_DIR``,
   and the ``X-Flower-Supervisor-Key`` header: restarts the SuperLink, whose state lives in memory, so the
-  new lifetime holds no run and no node, then registers exactly those slots' keys and answers
+  new lifetime holds no run and no node, then registers exactly those slots' keys and answers 200
   ``{"lifetime": "<id>", "nodes": {"<slot>": "<node-id>", ...}, "slots": [...] | null}``, ``slots`` being the
-  selection the lifetime was started with, null for an idle one. 400 is a malformed body, or a slot that is
-  malformed or whose key file is missing or not a key the SuperLink accepts (nothing is restarted), 401 a
-  wrong key, 502 a key the SuperLink refused or a registration ``flwr`` gave no JSON for, 503 a SuperLink that
-  did not answer within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60), or ``null`` with no key file at all
-  (nothing is restarted). After a 502 or 503 the SuperLink is restarted with no key registered, so it never
-  holds part of a selection.
-- ``GET /lifetime`` with the same header -> ``{"lifetime": "<id>" | null, "nodes": {...}, "slots": [...] | null,
-  "keys": [...], "ready": bool}``: the id, node map and selection (null: idle) of the SuperLink running now, null
-  and empty while none is ready, and the slot of every key in ``KEYS_DIR``. Every start of
-  ``flower-superlink`` (start-up, each reset, the restart after a failed one) has a fresh random id, so a
-  caller that compares ids before and after a step knows whether the SuperLink restarted in between.
+  selection the lifetime was started with (duplicates dropped), null for an idle one. Its errors:
+
+  - 400: a malformed body, or a slot that is malformed or whose key file is missing or does not load as an
+    OpenSSH EC key on a NIST curve; nothing is restarted.
+  - 401: a missing or wrong key.
+  - 404: any other path.
+  - 502: a key the SuperLink refused, or a registration ``flwr`` printed no JSON for.
+  - 503: a SuperLink that did not answer within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60), or a
+    registration that did not finish within 30 s; or ``null`` with no key file at all, or a keys directory that
+    cannot be read (nothing is restarted).
+  - 500: any other failure, which can only come before the SuperLink is stopped; the error is in the log.
+
+  Any failure after the stop is a 502 or 503, and the SuperLink is then restarted with no key registered, so it
+  never holds part of a selection.
+- ``GET /lifetime`` with the same header -> 200 ``{"lifetime": "<id>" | null, "nodes": {...}, "slots": [...] |
+  null, "keys": [...], "ready": bool}`` (401 without the key): the id, node map and selection (null: idle) of
+  the SuperLink running now, null and empty while none is ready, and the slot of every key in ``KEYS_DIR``.
+  Every start of ``flower-superlink`` (start-up, each reset, the restart after a failed one) has a fresh random
+  id, so a caller that compares ids before and after a step knows whether the SuperLink restarted in between.
+
+If the SuperLink exits outside a reset, the supervisor exits with its status, so the container restarts idle.
 
 It needs ``FLOWER_SUPERVISOR_KEY``, ``FLOWER_SUPEREXEC_SECRET``, ``--isolation process`` (the ServerApp runs
 in its own container, never beside this process), ``--enable-supernode-auth`` and the in-memory database (no
 ``--database`` but ``:flwr-in-memory:``), without which registering keys would not limit who joins a lifetime.
-Only ``FLOWER_SUPERVISOR_DISABLED=1`` runs the SuperLink unsupervised, and then runs are not scoped. Stdlib only:
-it runs in the SuperLink image's Python, beside flwr.
+Only ``FLOWER_SUPERVISOR_DISABLED=1`` runs the SuperLink unsupervised, and then runs are not scoped. It runs in
+the SuperLink image's Python, beside flwr: the standard library, and flwr's own ``cryptography`` to load keys.
 """
 
 import base64

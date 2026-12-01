@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Five task roles (the ServerApp's on Flower only) + one execution role. Per-service task roles enforce least
+# Four task roles, plus the ServerApp's on Flower, + one execution role. Per-service task roles enforce least
 # privilege at the IAM layer: even if fl-server is compromised via an untrusted
 # FL client connection, its role cannot read AES_KEY_BASE64, trust API key
 # hashes, or any other flip-api-only secret because those ARNs are absent
@@ -423,9 +423,9 @@ resource "aws_iam_role_policy" "ecs_fl_api_task" {
 # fl-server task role
 ############################
 #
-# fl-server is reachable from untrusted FL clients via the NLB and, on NVFLARE,
-# runs FL job code, so its role grants ECS Exec and nothing else: no bucket, no
-# KMS key, no secret. A job's hub credential reaches it on the volume it shares
+# fl-server takes FL clients' connections through the NLB and, on NVFLARE, runs
+# FL job code. Its role grants ECS Exec and nothing else: no bucket, no KMS key,
+# no secret. A job's hub credential reaches it on the volume it shares
 # with the fl-api. The Flower SuperLink's supervisor key and SuperExec secret are
 # task-definition secrets, which the execution role resolves, not this role.
 
@@ -468,8 +468,7 @@ resource "aws_iam_role_policy" "ecs_fl_server_task" {
 # fl-serverapp task role (Flower only)
 ############################
 #
-# The ServerApp runs researcher code (#2162), so its role carries no policy at
-# all: it calls flip-api over Cloud Map with its job's credential, uploads results
+# The ServerApp's role carries no policy at all (#2162): it calls flip-api over Cloud Map with its job's credential, uploads results
 # through URLs flip-api presigns, and is never exec'd into. The EFS file system
 # policy (efs.tf) names it for the two access points it mounts.
 

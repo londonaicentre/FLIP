@@ -23,8 +23,9 @@ container is then replaced (ECS) or restarted on its read-only root with a fresh
 process of a run reaches the next one. It never exits merely because SuperExec started or is idle. If SuperExec
 exits by itself, this exits with its code, 0 mapped to 1 so that the exit shows as a failure.
 
-``FLOWER_SUPEREXEC_SECRET`` is required: it is written to a private file, passed as
-``--superexec-auth-secret-file`` and dropped from SuperExec's environment. Stdlib only.
+``FLOWER_SUPEREXEC_SECRET`` is required: it is written to a 0600 file, passed as
+``--superexec-auth-secret-file`` and dropped from SuperExec's environment. The run's code runs as the same user
+and can read that file; the container serves that one run. Stdlib only.
 """
 
 import os

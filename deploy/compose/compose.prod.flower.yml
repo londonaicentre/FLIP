@@ -126,11 +126,11 @@ services:
     init: true
 
   # Runs each run's ServerApp (#2162): flower-superexec under its supervisor, which ends the
-  # container once the run's ServerApp is gone; `restart: always` brings up a fresh one, and the
-  # read-only root and the /tmp tmpfs keep nothing from one run to the next. On Compose that
-  # supervisor, which shares the container with the run's code, is the only thing that replaces it:
-  # best effort, for development only. On ECS fl-api stops the task before each run and waits for a
-  # fresh one (SERVERAPP_ECS_*, fl_api/utils/serverapp_recycle.py).
+  # container once the run's ServerApp is gone; `restart: always` restarts it, and the read-only
+  # root and the /tmp tmpfs keep nothing from one run to the next. On Compose that supervisor, which
+  # shares the container with the run's code, is the only thing that recycles it: best effort, for
+  # development only. On ECS fl-api stops the task before each run and waits for a fresh one
+  # (SERVERAPP_ECS_*, fl_api/utils/serverapp_recycle.py).
   fl-serverapp-net-1:
     image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_SERVER_NAME}:${DOCKER_FL_TAG}
     entrypoint: ["python", "/opt/flip/supervisors/serverapp_supervisor.py", "--", "flower-superexec"]
@@ -143,8 +143,8 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      # The CA certificate alone: the directory also holds server.key, which the code this container
-      # runs must never read.
+      # The CA certificate alone: server.key beside it is not mounted here; the container needs the CA
+      # certificate alone.
       - /opt/flip/services/net-1/certificates/ca.crt:/certs/ca.crt:ro
       # Uploaded app bundles (sources + checkpoint) under /app/src/<model_id>, written by the FL API;
       # the evaluation ServerApp reads the checkpoint from the path in the flip-job-dir run-config value.
@@ -164,7 +164,9 @@ services:
       - FLIP_API_INTERNAL_URL=${FLIP_API_INTERNAL_URL}
       # Per-job hub credentials, on the volume the FL API and the ServerApp share (never deployed to clients).
       - JOB_CREDENTIAL_DIR=/app/src/.job-credentials
-      # The supervisor hands it to SuperExec as a file and drops it from its environment (#2162).
+      # The supervisor hands it to SuperExec as a 0600 file and drops it from SuperExec's environment
+      # (#2162). The run's code runs as the same user and can read that file; the container serves one
+      # run and then recycles itself (above).
       - FLOWER_SUPEREXEC_SECRET=${FLOWER_SUPEREXEC_SECRET}
     depends_on:
       - fl-runtime-proxy-net-1

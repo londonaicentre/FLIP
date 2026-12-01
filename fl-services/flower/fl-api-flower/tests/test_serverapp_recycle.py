@@ -482,3 +482,10 @@ def test_without_ecs_settings_nothing_calls_ecs(supervised_client, recorded_uplo
     assert supervised_client.get("/list_runs").status_code == 200
 
     assert fake_flwr.order == ["list", "write", "list", "reset", "run", "list", "reset"]
+
+
+def test_one_ecs_call_is_counted_at_its_longest():
+    """Every attempt's connect and read timeouts, and the backoff between attempts (under 2 s)."""
+    attempts = serverapp_recycle._ATTEMPTS
+    each = serverapp_recycle._CONNECT_TIMEOUT_SECONDS + serverapp_recycle._READ_TIMEOUT_SECONDS
+    assert serverapp_recycle.ECS_CALL_MAX_SECONDS >= attempts * each + 2 * (attempts - 1)
