@@ -664,7 +664,9 @@ resource "aws_ecs_task_definition" "fl_serverapp_net_1" {
 
       environment = [for k, v in local.ecs_task_env.fl_serverapp_flower : { name = k, value = v }]
 
-      # The supervisor hands it to SuperExec as a file and drops it from its environment.
+      # The supervisor hands it to SuperExec as a 0600 file and drops it from SuperExec's
+      # environment. The run's code runs as the same user and can read that file; each task
+      # serves one run and is replaced.
       secrets = [
         { name = "FLOWER_SUPEREXEC_SECRET", valueFrom = "${module.flower_hub_secret[0].secret_arn}:superexec_secret::" },
       ]
