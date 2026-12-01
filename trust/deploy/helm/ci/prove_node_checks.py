@@ -14,9 +14,11 @@
 A check that always passes proves nothing, so each is run against a node it must pass and a node it must not:
 
 1. the release as installed: no drift; its network is open, which the egress row must report as a warning
-2. one Deployment changed by hand: the drift row must fail and name it
+2. a field added to a Deployment by hand: the drift row must fail and name it (the API server's field ownership)
 3. the change undone: the drift row must pass again
-4. the release upgraded to a policy that allows DNS only: the egress row must pass, which also shows that this
+4. a Deployment's image changed by hand: the drift row must fail, naming the object `kubectl diff` reports
+5. that rollout undone: the drift row must pass again
+6. the release upgraded to a policy that allows DNS only: the egress row must pass, which also shows that this
    cluster enforces NetworkPolicy at all
 
 Each run's report is kept under --out. The CI release has no XNAT and no FL client, so the self-test's other rows
@@ -44,12 +46,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--namespace", default="flip-trust")
     parser.add_argument("--release", default="trust-release")
-    parser.add_argument("--context", default=None)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    context = ["--context", args.context] if args.context else []
-    kubectl = ["kubectl", *context, "-n", args.namespace]
-    helm = ["helm", *(["--kube-context", args.context] if args.context else []), "-n", args.namespace]
+    kubectl = ["kubectl", "-n", args.namespace]
+    helm = ["helm", "-n", args.namespace]
     deployment = f"deployment/{args.release}-flip-trust-trust-api"
     failures: list[str] = []
 
@@ -61,7 +61,7 @@ def main() -> int:
         """Run the self-test and return its rows by name. Its exit code is not read: other rows fail here."""
         out = args.out / case
         subprocess.run(
-            [sys.executable, str(CHART / "scripts" / "selftest_k8s.py"), *context, "--namespace", args.namespace]
+            [sys.executable, str(CHART / "scripts" / "selftest_k8s.py"), "--namespace", args.namespace]
             + ["--release", args.release, "--out", str(out), "--fl-settle-seconds", "0", "--conversion-timeout", "30"],
             check=False,
         )
@@ -87,10 +87,24 @@ def main() -> int:
     run(*kubectl, "rollout", "status", deployment, "--timeout=180s")
     expect("the change undone", rows("3-undone")[DRIFT], "pass")
 
+    # A field Helm also writes, changed: only `kubectl diff` sees it. The image cannot be pulled, so the old pod keeps
+    # serving and the rollout is not waited for.
+    container = subprocess.run(
+        [*kubectl, "get", deployment, "-o", "jsonpath={.spec.template.spec.containers[0].name}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    run(*kubectl, "set", "image", deployment, f"{container}=registry.invalid/drift-proof:1")
+    expect("an image changed by hand", rows("4-image")[DRIFT], "fail", "differs from the release's manifest")
+    run(*kubectl, "rollout", "undo", deployment)
+    run(*kubectl, "rollout", "status", deployment, "--timeout=180s")
+    expect("the image change undone", rows("5-image-undone")[DRIFT], "pass")
+
     # The sample data is loaded already, and its loader could not download anything through this policy.
     seed_off = ["--set", "trustData.seed.enabled=false"]
     run(*helm, "upgrade", args.release, str(CHART), "--reuse-values", *DNS_ONLY, *seed_off, "--wait", "--timeout", "5m")
-    confined = rows("4-dns-only")
+    confined = rows("6-dns-only")
     expect("egress allows DNS only", confined[EGRESS], "pass", "a sample, not a proof")
     expect("egress allows DNS only", confined[DRIFT], "pass")
 
