@@ -10,21 +10,40 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Runs flower-supernode forever. The SuperLink refuses a SuperNode it was not started for and loses its
-# in-memory state on restart; flwr then exits (with status 0 even so), so any exit means "try again".
-# Only SIGTERM/SIGINT stop the loop, and they reach the child first.
+# Runs flower-supernode until it is stopped, or until it cannot run. The SuperLink refuses a SuperNode it was not
+# started for (all run long, for a trust the run did not select) and loses its in-memory state on restart; flwr
+# then exits, so such an exit means "try again". Only SIGTERM/SIGINT stop the loop cleanly, and they reach the
+# child first.
 #
-# The loop touches $FLIP_SUPERNODE_HEARTBEAT_FILE every retry interval, connected or not: a trust that a run
+# The loop exits non-zero, so that Compose and Kubernetes show the failure, when flower-supernode cannot be run
+# (126, 127) or is given arguments it does not take (2), and once it has failed fast (within
+# $FLIP_SUPERNODE_FAST_EXIT_SECONDS of starting) $FLIP_SUPERNODE_MAX_FAST_FAILURES times in a row over at least
+# $FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS. A refusal is not a failure: flwr says so with its connection
+# error's code, "Exit Code: 305", which the loop reads from the SuperNode's output as it passes it through.
+# A clean exit (0) is not one either.
+#
+# The loop touches $FLIP_SUPERNODE_HEARTBEAT_FILE every retry interval, admitted or not: a trust that a run
 # did not select is refused all run long, so its SuperNode's own port is closed most of the time, and the
 # trust's probes check this file instead.
 set -u
 
 interval="${FLIP_SUPERNODE_RETRY_SECONDS:-2}"
 heartbeat="${FLIP_SUPERNODE_HEARTBEAT_FILE:-/tmp/supernode-loop.alive}"
+fast_exit="${FLIP_SUPERNODE_FAST_EXIT_SECONDS:-10}"
+max_fast="${FLIP_SUPERNODE_MAX_FAST_FAILURES:-10}"
+fast_window="${FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS:-300}"
 child=""
 stop=0
 state=""
 beat_warned=0
+fast_failures=0
+first_failure=0
+# The last SuperNode's output, to tell a refusal from a failure; without it every exit counts as a refusal.
+output=$(mktemp "${TMPDIR:-/tmp}/supernode-loop.XXXXXX" 2>/dev/null) || {
+  output=""
+  echo "supernode: WARNING: cannot create a temporary file; a SuperNode that keeps failing is retried regardless"
+}
+trap '[ -n "$output" ] && rm -f "$output" "$output.done"' EXIT
 
 # shellcheck disable=SC2329  # invoked by the trap
 on_signal() {
@@ -54,14 +73,32 @@ pause() {
   wait $!
 }
 
+# Whether the last SuperNode's output has flwr's connection error, which it prints just before exiting. The copy
+# ends a moment after the SuperNode, or later while a process it started holds its output open: wait up to 2 s.
+refused() {
+  [ -n "$output" ] || return 0
+  local waited=0
+  while [ ! -e "$output.done" ] && [ "$waited" -lt 40 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+  grep -q "Exit Code: 305" "$output"
+}
+
 while [ "$stop" -eq 0 ]; do
   beat
-  flower-supernode "$@" &
+  started=$SECONDS
+  if [ -n "$output" ]; then
+    rm -f "$output.done"
+    flower-supernode "$@" > >(tee "$output"; touch "$output.done") 2>&1 &
+  else
+    flower-supernode "$@" &
+  fi
   child=$!
   pause
-  # Still running after a full retry interval: the SuperLink accepted it.
+  # Still running after a full retry interval: started, which is not yet admitted to a run.
   if [ "$stop" -eq 0 ] && kill -0 "$child" 2>/dev/null; then
-    note connected "connected"
+    note started "started"
   fi
   # Beat while the SuperNode runs; a run can last hours.
   while [ "$stop" -eq 0 ] && kill -0 "$child" 2>/dev/null; do
@@ -72,7 +109,24 @@ while [ "$stop" -eq 0 ]; do
   wait "$child"
   code=$?
   child=""
-  note waiting "waiting for the SuperLink (exit $code)"
+  case "$code" in
+    126 | 127 | 2)
+      echo "supernode: flower-supernode cannot run (exit $code); stopping"
+      exit "$code"
+      ;;
+  esac
+  if [ "$code" -ne 0 ] && [ $((SECONDS - started)) -lt "$fast_exit" ] && ! refused; then
+    [ "$fast_failures" -eq 0 ] && first_failure=$started
+    fast_failures=$((fast_failures + 1))
+    if [ "$fast_failures" -ge "$max_fast" ] && [ $((SECONDS - first_failure)) -ge "$fast_window" ]; then
+      echo "supernode: flower-supernode failed $fast_failures times in a row, each within ${fast_exit} s of" \
+        "starting, over $((SECONDS - first_failure)) s (last exit $code); stopping"
+      exit "$code"
+    fi
+  else
+    fast_failures=0
+  fi
+  note "waiting:$code" "waiting for the SuperLink (exit $code)"
   beat
   pause
 done

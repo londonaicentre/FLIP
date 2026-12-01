@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""supernode-loop.sh keeps the SuperNode running whatever its exit status.
+"""supernode-loop.sh keeps the SuperNode running through refusals, and stops when it cannot run.
 
-A SuperNode the SuperLink refuses (or whose SuperLink restarted) exits, and flwr reports status 0 even
-then, so the loop restarts it regardless. The script runs for real with a stub `flower-supernode` on PATH.
+A SuperNode the SuperLink refuses exits with flwr's connection error (status 1, "Exit Code: 305"), and one whose
+SuperLink restarted under it exits too; the loop starts it again. A SuperNode that cannot be run at all (126, 127),
+is given bad arguments (2), or keeps failing fast for another reason stops the loop with a non-zero status, so the
+container shows the failure. The script runs for real with a stub `flower-supernode` on PATH.
 """
 
 import os
@@ -24,21 +26,36 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[2] / "supernode" / "supernode-loop.sh"
 ARGS = ["--superlink", "h:9092", "--root-certificates", "/certs/ca.crt"]
 
-# Appends its arguments to $CALLS, then behaves as $STUB_MODE says.
+# Appends its arguments to $CALLS, then behaves as $STUB_MODE says. It prints $STUB_SAY to stderr, and exits with
+# the next of $STUB_EXITS (the last one from then on), or $STUB_EXIT.
 STUB = """#!/usr/bin/env bash
 echo "$@" >> "$CALLS"
 if [ "${STUB_MODE:-exit}" = "sleep" ]; then
   echo $$ > "$STUB_PID"
   exec sleep 60
 fi
+[ -n "${STUB_SAY:-}" ] && echo "$STUB_SAY" >&2
+if [ -n "${STUB_EXITS:-}" ]; then
+  n=$(( $(wc -l < "$CALLS") ))
+  set -- $STUB_EXITS
+  [ "$n" -le "$#" ] || n=$#
+  eval "exit \\${$n}"
+fi
 exit "${STUB_EXIT:-0}"
 """
 
+# What flwr prints when the SuperLink refuses the SuperNode or cannot be reached; it then exits with status 1.
+REFUSED = "Exit Code: 305\nFailed to initialize the connection to the SuperLink."
 
-def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0, heartbeat: Path | None = None):
+
+def _start(
+    tmp_path: Path, mode: str = "exit", exit_code: int = 0, heartbeat: Path | None = None, **env_overrides: str
+):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "flower-supernode").write_text(STUB)
@@ -52,6 +69,8 @@ def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0, heartbeat: Pa
         "STUB_EXIT": str(exit_code),
         "FLIP_SUPERNODE_RETRY_SECONDS": "0.1",
         "FLIP_SUPERNODE_HEARTBEAT_FILE": str(heartbeat or tmp_path / "alive"),
+        "TMPDIR": str(tmp_path),
+        **env_overrides,
     }
     log = (tmp_path / "loop.log").open("w")
     return subprocess.Popen(["bash", str(SCRIPT), *ARGS], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -71,16 +90,87 @@ def _wait_until(predicate, timeout: float = 5.0) -> None:
     raise AssertionError("condition not met in time")
 
 
-def test_restarts_after_any_exit_status(tmp_path):
-    for code in (0, 1):
-        sub = tmp_path / f"exit{code}"
-        sub.mkdir()
-        proc = _start(sub, exit_code=code)
-        try:
-            _wait_until(lambda sub=sub: len(_calls(sub)) >= 3)
-        finally:
-            proc.terminate()
-        assert proc.wait(5) == 0
+def _log(tmp_path: Path) -> str:
+    return (tmp_path / "loop.log").read_text()
+
+
+# Stop after three fast failures, however soon.
+STOP_SOON = {"FLIP_SUPERNODE_MAX_FAST_FAILURES": "3", "FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS": "0"}
+
+
+@pytest.mark.parametrize(("code", "say"), [(1, REFUSED), (0, "")], ids=["refused", "clean-exit"])
+def test_restarts_after_a_refusal_or_a_clean_exit(tmp_path, code, say):
+    """The SuperLink refuses a trust a run did not select all run long: that is never a failure."""
+    proc = _start(tmp_path, exit_code=code, STUB_SAY=say, **STOP_SOON)
+    try:
+        _wait_until(lambda: len(_calls(tmp_path)) >= 8)
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+    assert proc.wait(5) == 0
+
+
+@pytest.mark.parametrize("code", [126, 127, 2])
+def test_stops_when_flower_supernode_cannot_run(tmp_path, code):
+    """Not executable, not found, or arguments it does not take: retrying cannot help."""
+    proc = _start(tmp_path, exit_code=code)
+
+    assert proc.wait(5) == code
+    assert len(_calls(tmp_path)) == 1
+    assert f"flower-supernode cannot run (exit {code}); stopping" in _log(tmp_path)
+
+
+def test_stops_after_repeated_fast_failures(tmp_path):
+    proc = _start(tmp_path, exit_code=1, STUB_SAY="Traceback: no such key file", **STOP_SOON)
+
+    assert proc.wait(5) == 1
+    assert len(_calls(tmp_path)) == 3
+    assert "failed 3 times in a row" in _log(tmp_path)
+
+
+def test_fast_failures_stop_the_loop_only_once_they_have_lasted_the_window(tmp_path):
+    proc = _start(
+        tmp_path,
+        exit_code=1,
+        FLIP_SUPERNODE_MAX_FAST_FAILURES="3",
+        FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS="3600",
+    )
+    try:
+        _wait_until(lambda: len(_calls(tmp_path)) >= 8)
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+    assert proc.wait(5) == 0
+
+
+def test_only_a_fast_exit_counts_as_a_failure(tmp_path):
+    proc = _start(tmp_path, exit_code=1, FLIP_SUPERNODE_FAST_EXIT_SECONDS="0", **STOP_SOON)
+    try:
+        _wait_until(lambda: len(_calls(tmp_path)) >= 8)
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+    assert proc.wait(5) == 0
+
+
+def test_a_refusal_starts_the_count_again(tmp_path):
+    """Two failures, a refusal, two failures: never three in a row."""
+    proc = _start(tmp_path, STUB_EXITS="1 1 0 1 1 0 1 1 0 0 0 0", **STOP_SOON)
+    try:
+        _wait_until(lambda: len(_calls(tmp_path)) >= 10)
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+    assert proc.wait(5) == 0
+
+
+def test_passes_the_supernodes_output_through(tmp_path):
+    proc = _start(tmp_path, exit_code=1, STUB_SAY=REFUSED)
+    try:
+        _wait_until(lambda: "Exit Code: 305" in _log(tmp_path))
+    finally:
+        proc.terminate()
+        proc.wait(5)
 
 
 def test_passes_arguments_through(tmp_path):
@@ -94,14 +184,25 @@ def test_passes_arguments_through(tmp_path):
 
 
 def test_logs_a_state_change_once_not_per_attempt(tmp_path):
-    proc = _start(tmp_path, exit_code=1)
+    proc = _start(tmp_path, exit_code=1, STUB_SAY=REFUSED)
     try:
         _wait_until(lambda: len(_calls(tmp_path)) >= 5)
     finally:
         proc.terminate()
         proc.wait(5)
-    log = (tmp_path / "loop.log").read_text()
-    assert log.count("supernode: waiting for the SuperLink (exit 1)") == 1
+    assert _log(tmp_path).count("supernode: waiting for the SuperLink (exit 1)") == 1
+
+
+def test_logs_every_change_of_exit_status(tmp_path):
+    proc = _start(tmp_path, STUB_EXITS="1 1 0 0 1 1")
+    try:
+        _wait_until(lambda: len(_calls(tmp_path)) >= 7)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    log = _log(tmp_path)
+    assert log.count("supernode: waiting for the SuperLink (exit 1)") == 2, log
+    assert log.count("supernode: waiting for the SuperLink (exit 0)") == 1, log
 
 
 def test_warns_once_when_the_heartbeat_cannot_be_written(tmp_path):
@@ -168,7 +269,7 @@ def test_a_restart_follows_the_exit_of_a_supernode_that_had_connected(tmp_path):
     proc = _start(tmp_path, mode="sleep")
     try:
         _wait_until(lambda: (tmp_path / "stub.pid").exists())
-        _wait_until(lambda: "supernode: connected" in (tmp_path / "loop.log").read_text())
+        _wait_until(lambda: "supernode: started" in (tmp_path / "loop.log").read_text())
         first = int((tmp_path / "stub.pid").read_text())
         os.kill(first, signal.SIGKILL)
         _wait_until(lambda: len(_calls(tmp_path)) == 2)
@@ -176,3 +277,11 @@ def test_a_restart_follows_the_exit_of_a_supernode_that_had_connected(tmp_path):
     finally:
         proc.terminate()
         proc.wait(5)
+
+
+def test_the_refusal_the_loop_reads_is_flwrs_connection_error():
+    """flwr's exit message names its code as "Exit Code: <code>"; the loop matches its connection error's."""
+    from flwr.supercore.exit import ExitCode
+
+    assert ExitCode.SUPERNODE_CONNECTION_ERROR == 305
+    assert '"Exit Code: 305"' in SCRIPT.read_text()

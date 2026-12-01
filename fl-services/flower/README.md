@@ -257,9 +257,16 @@ keys, so a run reaches the SuperNodes of the trusts it was approved for and no o
   service, so a kit minted before #2162 must be re-provisioned (`make -C fl-services/flower provision`
   for a dev stack) before the runtime proxy verifies.
 - **SuperNode**: `supernode/supernode-loop.sh` runs `flower-supernode` in a loop, because the SuperLink
-  refuses a SuperNode it was not started for and loses its state on restart; flwr exits then, so any exit
-  means "try again" after `FLIP_SUPERNODE_RETRY_SECONDS` (default 2). A trust therefore needs the new
-  client image **before** the hub upgrades.
+  refuses a SuperNode it was not started for and loses its state on restart; flwr exits then, and the loop
+  tries again after `FLIP_SUPERNODE_RETRY_SECONDS` (default 2). A trust therefore needs the new client image
+  **before** the hub upgrades. The loop stops with a non-zero status, so the container shows the failure, when
+  `flower-supernode` cannot run (exit 126 or 127) or rejects its arguments (2), and after
+  `FLIP_SUPERNODE_MAX_FAST_FAILURES` (default 10) failures in a row, each within
+  `FLIP_SUPERNODE_FAST_EXIT_SECONDS` (default 10) of starting, over at least
+  `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` (default 300). A refusal is not a failure: the loop passes the
+  SuperNode's output through and reads flwr's connection error from it (`Exit Code: 305`), which is also what a
+  SuperNode whose key the hub never registered, or whose CA does not match, keeps printing. It logs each new
+  exit status once, and `started` once a SuperNode has run for a retry interval, which is not yet admitted.
 
 The supervisors' environment:
 
@@ -277,6 +284,7 @@ The supervisors' environment:
 | `SERVERAPP_FRESH_TIMEOUT_SECONDS` | fl-api (ECS) | How long a submit waits until the service runs only tasks started after the latest stop (default `180`); then it fails with 503 |
 | `FLEET_PROXY_ROUTES_MAP` | proxies | Allowlist map: `fleet-routes.map` (trusts) or `runtime-routes.map` (ServerApp) |
 | `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
+| `FLIP_SUPERNODE_FAST_EXIT_SECONDS` / `FLIP_SUPERNODE_MAX_FAST_FAILURES` / `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` | SuperNode | The loop stops (non-zero) after this many failures in a row (default `10`), each an exit other than 0 or a refusal within the first seconds (default `10`), lasting at least this long (default `300` s) |
 | `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, connected or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |
 | `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does |
 

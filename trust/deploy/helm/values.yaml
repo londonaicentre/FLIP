@@ -600,7 +600,9 @@ flClient:
     # start and the refusal. The loop touches heartbeatFile every retry
     # interval (FLIP_SUPERNODE_RETRY_SECONDS, default 2), and a probe fails
     # once it is older than heartbeatMaxAgeSeconds. Ready means "this trust's
-    # FL client is alive", not "admitted to the current run".
+    # FL client is alive", not "admitted to the current run". A SuperNode that
+    # cannot run, or keeps failing, ends the loop with a non-zero status, so
+    # the container restarts rather than reporting ready.
     heartbeatFile: /tmp/supernode-loop.alive
     heartbeatMaxAgeSeconds: 10
   resources:
