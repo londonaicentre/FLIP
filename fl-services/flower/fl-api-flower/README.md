@@ -182,6 +182,13 @@ Bundle-fetch logs and errors show the URL's origin and file name, without creden
 or fragments. Download errors name the exception type rather than repeating its URL-bearing message.
 The signed URL is preserved for the actual fetch.
 
+## Dependencies
+
+Besides FastAPI and `flwr` (whose CLI it runs for every SuperLink call), it depends on `boto3`: on the ECS hub it
+stops the Flower ServerApp's ECS task before each run's upload and waits for a fresh one before the run starts
+(`fl_api/utils/serverapp_recycle.py`, #2162). It calls ECS only when `SERVERAPP_ECS_CLUSTER` and
+`SERVERAPP_ECS_SERVICE` are set, which the Compose hubs never do.
+
 ## Development startup with Docker Compose
 
 Use the standalone Flower dev stack under `fl-services/flower/`:

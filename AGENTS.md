@@ -94,6 +94,7 @@ make ui                    # Start UI only
 make ui-off                # Stop the UI container (no-op message when HUB is set — flip-ui runs from S3+CloudFront)
 make up-pgadmin            # Start pgadmin only
 make reset-keycloak        # Recreate the dev identity provider from deploy/keycloak/flip-realm.json (after editing it)
+make generate-flower-hub-secrets  # Mint FLOWER_SUPEREXEC_SECRET + FLOWER_SUPERVISOR_KEY into the env file (run by `make up`; FORCE=1 rotates)
 make clean                 # Remove all stopped containers, networks, and images
 make clean-object-store    # Empty the dev object store (stop RustFS, remove ./object-store/)
 make recreate-networks     # Remove + recreate all networks (bridge, except the two trust networks: overlay, for the XNAT swarm stack)
