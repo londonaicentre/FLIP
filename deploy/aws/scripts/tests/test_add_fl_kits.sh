@@ -376,6 +376,7 @@ mkdir -p "${FLOWER_MOCKBIN}"
 #   runtask.<family> — ECS refuses to start that task, with this reason
 #   restart.fail / stable.fail — the fl-api's new deployment is refused / does not settle
 #   lifetime        — the latest SuperLink-lifetime line in the running fl-api's log; default idle
+#   lifetime.pages  — the lifetime lines as the CLI prints them, pages separated by | ("None" for an empty page)
 #   lifetime.<n>    — that line at the n-th look (1: before the plan, 2: just before the restart)
 #   startup         — the new fl-api's "Start-up reset" line; default it admits Trust_1-4 and Trust_8;
 #                     "None" when it has logged none
@@ -505,7 +506,8 @@ if [[ "$1" == "logs" && "$2" == "filter-log-events" ]]; then
     else
         look=$(($(cat "${fx}/lifetime.count" 2>/dev/null || echo 0) + 1))
         echo "${look}" > "${fx}/lifetime.count"
-        if [[ -f "${fx}/lifetime.${look}" ]]; then paste -sd" " "${fx}/lifetime.${look}"
+        if [[ -f "${fx}/lifetime.pages" ]]; then paste -sd" " "${fx}/lifetime.pages" | tr '|' '\n' | sed 's/^ *//;s/ *$//'
+        elif [[ -f "${fx}/lifetime.${look}" ]]; then paste -sd" " "${fx}/lifetime.${look}"
         elif [[ -f "${fx}/lifetime" ]]; then paste -sd" " "${fx}/lifetime"
         else echo "INFO:     SuperLink reset to an idle lifetime admitting Trust_1, Trust_2."
         fi
@@ -667,6 +669,19 @@ for line in "INFO: SuperLink reset to a run lifetime admitting Trust_1." \
     check_contains "quotes the log" 1 "${line}"
     check_calls "nothing written" ""
 done
+
+# The CLI's --query runs per result page: an earlier page's idle line must not hide the run line on the last, and
+# empty pages ("None") read as no line.
+YES_MODE=1
+FLOWER_FIXTURES=("lifetime.pages=INFO: SuperLink reset to an idle lifetime admitting Trust_1. | None | INFO: SuperLink reset to a run lifetime admitting Trust_1.")
+run_flower_case "flower: a run line on a later result page refuses the mint (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "says a run is in progress" 1 "A Flower run is in progress on net-1"
+check_calls "nothing written" ""
+
+YES_MODE=1
+FLOWER_FIXTURES=("lifetime.pages=None | None")
+run_flower_case "flower: only empty result pages read as no line (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "says it could not tell" 1 "Could not tell whether a Flower run is in progress"
 
 # The fl-api's state cannot be told (its log unreadable, no line, a failed start-up reset): refused too.
 for spec in "logs.fail=1" "fltasks.fail=1" "lifetime=None" "lifetime=ERROR: Start-up reset failed: boom"; do

@@ -155,6 +155,8 @@ run_one_shot() { # <task family> <container> <service whose network to use> [ove
 
 # The latest line matching a filter pattern in the running fl-api task's own log stream
 # (awslogs prefix and container are both the service name), "None" when there is none.
+# A text-output --query runs once per result page, so each page's line (or "None") is
+# printed and the last real one, the latest event, is kept.
 fl_api_log_line() { # <filter pattern> [start time, epoch ms]
     local pattern="$1" start="${2:-}" arns arn streams=()
     arns="$(aws ecs list-tasks --cluster "${ECS_CLUSTER}" --service-name "${FL_API_SERVICE}" \
@@ -163,9 +165,12 @@ fl_api_log_line() { # <filter pattern> [start time, epoch ms]
         [[ "${arn}" == arn:* ]] && streams+=("${FL_API_SERVICE}/${FL_API_SERVICE}/${arn##*/}")
     done
     [[ ${#streams[@]} -gt 0 ]] || return 1
-    aws logs filter-log-events --log-group-name "${FL_API_LOG_GROUP}" --log-stream-names "${streams[@]}" \
+    local pages line
+    pages="$(aws logs filter-log-events --log-group-name "${FL_API_LOG_GROUP}" --log-stream-names "${streams[@]}" \
         ${start:+--start-time "${start}"} --filter-pattern "${pattern}" \
-        --query 'sort_by(events, &timestamp)[-1].message' --output text
+        --query 'sort_by(events, &timestamp)[-1].message' --output text)" || return 1
+    line="$(printf '%s\n' "${pages}" | awk '$0 != "None" && $0 != ""' | tail -n 1)"
+    echo "${line:-None}"
 }
 
 # Why the fl-api must not be restarted now; nothing when its latest SuperLink lifetime is
