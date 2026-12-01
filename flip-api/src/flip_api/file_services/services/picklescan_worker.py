@@ -34,10 +34,18 @@ process itself is never the one that grows.
 Exhaustion needs care: picklescan walks a pickle inside ``except Exception``
 (``scanner.py::_list_globals``), so a ``MemoryError`` is swallowed there and
 the file comes back as *not a pickle at all* — ``ScanResult([], scan_err=False)``,
-which is a CLEAN verdict. So this worker first walks the same streams itself
-(``_verify_pickle_streams``), building the same opcode list so the walk needs
-the same memory: exhaustion that would have been hidden is raised here and
-reported as a failed scan instead.
+which is a CLEAN verdict. So this worker watches picklescan's own log for the
+error it swallows (``_SwallowedMemoryError``) and fails the scan when it sees
+one. Watching the exception picklescan actually caught is what makes this
+exact; an earlier version walked the pickle streams itself first, and that
+only stood in for the scan while both happened to need the same memory — a
+``BINBYTES`` argument is one exact-size allocation, so a file sized into the
+few MiB between the two came back CLEAN. The walk was also wrong twice in
+the other direction: it walked a legacy ``.pt`` to EOF, past the last pickle
+into the raw tensor bytes (a random length there is exhaustion, so a good
+checkpoint would have failed), and it only looked at members selected by
+suffix, while picklescan also scans members selected by pickle magic and
+``.npy`` members with an object dtype.
 
 On success a single JSON object is written to stdout::
 
@@ -47,20 +55,14 @@ Any other outcome is a non-zero exit, deliberately with no verdict to parse.
 """
 
 import json
-import pickletools
+import logging
 import resource
 import sys
-import zipfile
 
 # Exit codes. Anything non-zero is a failed scan to the caller; the distinct
 # values only make a failure legible in the logs.
 EXIT_USAGE = 2
 EXIT_SCAN_ERROR = 3
-
-# The member names picklescan treats as pickle streams inside a zip container,
-# copied from its own ``_pickle_file_extensions`` (``scanner.py``): the
-# verification below has to walk exactly the streams the scan will.
-_PICKLE_MEMBER_SUFFIXES = (".pkl", ".pickle", ".joblib", ".dat", ".data")
 
 
 def _apply_limits(address_space_bytes: int, cpu_seconds: int) -> None:
@@ -96,59 +98,51 @@ def _claim_the_oom_kill() -> None:
         pass
 
 
-def _walk_streams(stream) -> None:
-    """Read every pickle in a stream into opcode tuples, as picklescan does.
+class _SwallowedMemoryError(logging.Handler):
+    """Notice the exhaustion picklescan catches and reports as a clean file.
 
-    One tuple per opcode, collected into a list, because picklescan collects
-    them into a list: the walk has to need the same memory as the scan it
-    stands in for, or it would pass where the scan blows up. ``genops`` stops
-    at ``STOP``, so the position is read back to continue with the next pickle
-    in the stream, which is how picklescan finds more than one.
+    ``_list_globals`` wraps its opcode walk in ``except Exception`` and logs
+    the error with ``exc_info`` at DEBUG before swallowing it; with no GLOBAL
+    collected before that point, ``scan_pickle_bytes`` turns it into
+    ``ScanResult([], scan_err=False)``. A record whose exception is a
+    ``MemoryError`` is therefore the one case where the scan did not finish
+    and cannot say so itself, and the caller is told to fail closed instead.
 
-    Args:
-        stream (IO[bytes]): Binary stream to walk.
+    Only ``MemoryError``: picklescan also logs swallowed parse errors for
+    tensor storages whose first bytes look like pickle magic, and failing on
+    those would reject real checkpoints.
     """
-    while True:
-        list(pickletools.genops(stream))
-        position = stream.tell()
-        if stream.read(1) == b"":
-            return
-        stream.seek(position)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hit = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Flag a record carrying an exhausted ``MemoryError``.
+
+        Args:
+            record (logging.LogRecord): The record picklescan logged.
+        """
+        exception = record.exc_info[0] if record.exc_info else None
+        if exception is not None and issubclass(exception, MemoryError):
+            self.hit = True
 
 
-def _verify_pickle_streams(path: str) -> str | None:
-    """Walk every pickle stream picklescan will visit; report exhaustion.
+def _watch_for_swallowed_exhaustion() -> _SwallowedMemoryError:
+    """Attach the handler to picklescan's logger and unmute it.
 
-    A ``MemoryError`` under the address-space cap is what this exists to
-    catch: picklescan swallows it and reports the file as not-a-pickle, i.e.
-    clean. Here it is a failed scan. Only exhaustion is reported — any other
-    parse error is left to picklescan, whose verdict for those bytes (a
-    partial parse is ``scan_err``, already fail-closed in the parent) counts.
-
-    Args:
-        path (str): Absolute path of the file to walk.
+    The level has to be DEBUG: ``_log.debug(..., exc_info=True)`` builds the
+    record only when the logger is enabled for it, so a handler alone would
+    see nothing.
 
     Returns:
-        str | None: Why the walk could not complete under the limits, or None
-        when every stream parsed.
+        _SwallowedMemoryError: The handler to ask after the scan.
     """
-    try:
-        if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as archive:
-                for member in archive.namelist():
-                    if member.lower().endswith(_PICKLE_MEMBER_SUFFIXES):
-                        with archive.open(member) as stream:
-                            _walk_streams(stream)
-            return None
-        with open(path, "rb") as stream:
-            _walk_streams(stream)
-    except (MemoryError, RecursionError) as e:
-        return f"the pickle walk ran out of memory ({type(e).__name__})"
-    except Exception:
-        # Not a pickle stream (or not a readable container): picklescan's own
-        # verdict for these bytes stands.
-        return None
-    return None
+    handler = _SwallowedMemoryError()
+    scan_log = logging.getLogger("picklescan")
+    scan_log.setLevel(logging.DEBUG)
+    scan_log.addHandler(handler)
+    return handler
 
 
 def main(argv: list[str]) -> int:
@@ -179,14 +173,11 @@ def main(argv: list[str]) -> int:
     _apply_limits(address_space_bytes, cpu_seconds)
     _claim_the_oom_kill()
 
-    exhausted = _verify_pickle_streams(path)
-    if exhausted is not None:
-        print(f"picklescan would not complete: {exhausted}", file=sys.stderr)
-        return EXIT_SCAN_ERROR
-
     # Imported after the limits are in place, and inside main() so that
     # importing this module (e.g. for its exit codes) never pulls picklescan in.
     from picklescan.scanner import scan_file_path
+
+    exhaustion = _watch_for_swallowed_exhaustion()
 
     try:
         result = scan_file_path(path)
@@ -195,6 +186,11 @@ def main(argv: list[str]) -> int:
         # stderr says nothing the parent can use, and under a hit address-space
         # limit even formatting one can fail. The exit code is the signal.
         print(f"picklescan failed: {type(e).__name__}", file=sys.stderr)
+        return EXIT_SCAN_ERROR
+    if exhaustion.hit:
+        # The scan came back with counters that mean "clean" only because the
+        # parse it could not finish was swallowed. No verdict to parse.
+        print("picklescan ran out of memory while parsing", file=sys.stderr)
         return EXIT_SCAN_ERROR
     json.dump(
         {
