@@ -18,7 +18,7 @@ each trust, and keeps the masks there. Nothing is trained and nothing is scored:
 there are no labels. It is the worked example of the `inference` job type.
 
 The server sends one task to every trust. Each trust predicts a mask per scan, stores it beside the scan, and replies
-with three counts.
+with four counts.
 
 ## At a glance
 
@@ -35,10 +35,11 @@ with three counts.
 
 ![A CT slice, and the same slice with TotalSegmentator's mask over it](docs/ct_and_mask.png)
 
-*One coronal slice of a CT from the local dataset, and the mask a simulator run stored for it. Each colour is one
-structure; the twenty colours repeat.*
+*One coronal slice of a CT from the local dataset, and the mask a simulator run stored for it: the back muscles
+(autochthon) above and the gluteal muscles below, left and right. Each colour is one structure.*
 
-The `total` task outlines 117 structures: organs, bones, muscles and vessels. A mask holds one value per structure, in
+The `total` task outlines 117 structures: organs, bones, muscles and vessels. The tutorial asks for 11 of them
+(`roi_subset` in `app_files/config.json`). A mask holds one value per structure, in
 TotalSegmentator's own numbering (`totalsegmentator.map_to_binary.class_map["total"]`), on the voxel grid of the image
 it was predicted from.
 
@@ -160,8 +161,9 @@ There is no curve: the job is one pass with no training. A normal simulator run 
 
 | | Reference run |
 |---|---|
-| Result | `FINISHED:COMPLETED`, each site `studies_predicted: 2`, `studies_failed: 0`, `masks_saved: 2` |
-| Time | 3 minutes in all; 57 to 100 s per scan with the two sites sharing one GPU |
+| Result | `FINISHED:COMPLETED`, each site `studies_predicted: 2`, `studies_failed: 0`, `masks_saved: 2`, `masks_empty: 0` |
+| Time | 2 minutes 20 seconds in all; 28 to 72 s per scan with the two sites sharing one GPU |
+| Structures found | all 11 in one scan, 7 in one and 5 in two: these abdominal CTs mostly stop above the gluteal muscles |
 | Hardware | one 24 GB NVIDIA TITAN RTX |
 
 What a failed run looks like:

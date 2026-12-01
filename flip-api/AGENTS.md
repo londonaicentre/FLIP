@@ -180,7 +180,7 @@ shared `fl-tutorials/datasets/spleen/` tree either way.)
 `make -C flip-api e2e_smoke_totalsegmentator_inference` runs the `inference` job type on the same spleen
 cohort: no labels, so no enrichment step, and no checkpoint, because TotalSegmentator and its weights are
 in the FLARE client image (FLIP#1945). FLARE only. Each mask is stored on its scan in the trust's XNAT as
-`pred_*.nii.gz` in a `TOTALSEG` resource, which refuses a second file of the same name, so a re-run on
+`pred_*.nii.gz` with a `labels.json` in the `NIFTI_SEG` resource (`flip.add_mask`), which refuses a second file of the same name, so a re-run on
 the same project reports `masks_saved` as 0.
 
 **Prostate.** `make -C flip-api e2e_smoke_prostate FL_BACKEND=flower` does the same for the PI-CAI
