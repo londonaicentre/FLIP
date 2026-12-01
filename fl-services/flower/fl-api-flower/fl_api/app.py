@@ -93,6 +93,8 @@ def on_startup() -> None:
     warn_if_fl_api_key_missing()
     warn_if_supervision_off()
     if supervisor_enabled():
+        # Held until the lifetime is settled, so no request acts on the default "idle" before then.
+        _lifetime_lock.acquire()
         _run_in_background(_settle_lifetime_at_startup)
         _start_run_watcher()
 
@@ -834,6 +836,14 @@ def _start_run_watcher() -> None:
 
 
 def _settle_lifetime_at_startup() -> None:
+    """Settle the lifetime (below) under the lock on_startup took, and release it at the end."""
+    try:
+        _settle_lifetime()
+    finally:
+        _lifetime_lock.release()
+
+
+def _settle_lifetime() -> None:
     """Return an idle or ended net to idle, and leave a run that is under way on its own selection running.
 
     The SuperLink running now is read first: during a run it gives the run's selection and every key, and
@@ -842,64 +852,63 @@ def _settle_lifetime_at_startup() -> None:
     reads after it restarts fl-api.
     """
     global _lifetime, _current_run_id, _idle_slots, _lifetime_generation
-    with _lifetime_lock:
-        # Read before the runs are listed: a SuperLink replaced between the two is a lifetime id that changed in a
-        # run lifetime, which the watcher's next look ends.
+    # Read before the runs are listed: a SuperLink replaced between the two is a lifetime id that changed in a
+    # run lifetime, which the watcher's next look ends.
+    current = _read_lifetime_at_startup()
+    try:
+        active = _active_runs()
+    except HTTPException as err:
+        logger.error(
+            "Start-up reset failed: could not list runs (%s); the net returns to idle once none is active.",
+            err.detail,
+        )
+        _forget_lifetime()
+        return
+    for _ in range(LIFETIME_READ_ATTEMPTS - 1):
+        if not active or current is not None:
+            break
+        time.sleep(LIFETIME_READ_RETRY_SECONDS)
         current = _read_lifetime_at_startup()
-        try:
-            active = _active_runs()
-        except HTTPException as err:
-            logger.error(
-                "Start-up reset failed: could not list runs (%s); the net returns to idle once none is active.",
-                err.detail,
-            )
-            _forget_lifetime()
-            return
-        for _ in range(LIFETIME_READ_ATTEMPTS - 1):
-            if not active or current is not None:
-                break
-            time.sleep(LIFETIME_READ_RETRY_SECONDS)
-            current = _read_lifetime_at_startup()
-        if active and current is None:
-            # A run may be on an idle lifetime, open to every trust, with nothing to tell: it is stopped.
-            logger.error(
-                "Start-up reset failed: could not read the SuperLink's lifetime, so run(s) %s were stopped.",
-                ", ".join(active),
-            )
-            _stop_runs(active)
-            _forget_lifetime()
-            return
-        # A run is kept only on a selection.
-        if active and current is not None and current.slots is not None:
-            with _node_mapping_lock:
-                _adopt(current)
-                _lifetime, _current_run_id = "run", active[0]
-                _lifetime_generation += 1
-            logger.info(
-                "Start-up reset deferred: run %s is in progress; the SuperLink admits every key once it ends.",
-                active[0],
-            )
-            return
-        if active:
-            logger.error(
-                "Run(s) %s are active on an idle SuperLink lifetime, which admits every trust; ending them.",
-                ", ".join(active),
-            )
-        if current is not None:
-            with _node_mapping_lock:
-                _idle_slots = set(current.keys) or set(current.nodes)
-        try:
-            _reset(None)
-        except HTTPException as err:
-            logger.error("Start-up reset failed: %s", err.detail)
-            if active:
-                _stop_runs(active)
-            return
-        if active:
-            _attempt("stop the ServerApp task", _stop_serverapp_after_run)
+    if active and current is None:
+        # A run may be on an idle lifetime, open to every trust, with nothing to tell: it is stopped.
+        logger.error(
+            "Start-up reset failed: could not read the SuperLink's lifetime, so run(s) %s were stopped.",
+            ", ".join(active),
+        )
+        _stop_runs(active)
+        _forget_lifetime()
+        return
+    # A run is kept only on a selection.
+    if active and current is not None and current.slots is not None:
         with _node_mapping_lock:
-            admitted = ", ".join(sorted(_idle_slots)) or "no trust"
-        logger.info("Start-up reset: the SuperLink admits %s.", admitted)
+            _adopt(current)
+            _lifetime, _current_run_id = "run", active[0]
+            _lifetime_generation += 1
+        logger.info(
+            "Start-up reset deferred: run %s is in progress; the SuperLink admits every key once it ends.",
+            active[0],
+        )
+        return
+    if active:
+        logger.error(
+            "Run(s) %s are active on an idle SuperLink lifetime, which admits every trust; ending them.",
+            ", ".join(active),
+        )
+    if current is not None:
+        with _node_mapping_lock:
+            _idle_slots = set(current.keys) or set(current.nodes)
+    try:
+        _reset(None)
+    except HTTPException as err:
+        logger.error("Start-up reset failed: %s", err.detail)
+        if active:
+            _stop_runs(active)
+        return
+    if active:
+        _attempt("stop the ServerApp task", _stop_serverapp_after_run)
+    with _node_mapping_lock:
+        admitted = ", ".join(sorted(_idle_slots)) or "no trust"
+    logger.info("Start-up reset: the SuperLink admits %s.", admitted)
 
 
 def _read_lifetime_at_startup() -> SuperLinkLifetime | None:

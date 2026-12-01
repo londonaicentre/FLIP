@@ -577,6 +577,29 @@ def test_startup_does_not_wait_for_the_reset(supervised, fake_supervisor, monkey
     with TestClient(app_module.app):
         assert started == [app_module._settle_lifetime_at_startup]
         assert fake_supervisor.resets == []
+        started[0]()  # the settle, which releases the lock start-up took
+
+
+def test_the_lifetime_lock_is_held_from_startup_until_the_lifetime_is_settled(supervised, fake_supervisor, monkeypatch):
+    """No request acts on the default "idle" record before the start-up reset has settled the real lifetime."""
+    started: list = []
+    monkeypatch.setattr(app_module, "_run_in_background", started.append)
+
+    with TestClient(app_module.app):
+        assert app_module._lifetime_lock.locked()
+        started[0]()
+        assert not app_module._lifetime_lock.locked()
+
+
+def test_the_lifetime_lock_is_released_when_the_settle_fails(supervised, monkeypatch):
+    monkeypatch.setattr(app_module, "_run_in_background", lambda target: None)
+    monkeypatch.setattr(app_module, "_settle_lifetime", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with TestClient(app_module.app):
+        assert app_module._lifetime_lock.locked()
+        with pytest.raises(RuntimeError):
+            app_module._settle_lifetime_at_startup()
+        assert not app_module._lifetime_lock.locked()
 
 
 # --- The timeout chain: each hop ends inside its caller's timeout (#2162) ---
