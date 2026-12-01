@@ -477,6 +477,21 @@ def test_68_a_checklist_that_breaks_is_not_ready_and_exits_2() -> None:
     _assert("Fix the" not in said, "and does not tell the operator to fix rows that did not fail")
 
 
+def test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report() -> None:
+    print("▶ one row raises: that row could not run, every other row still reports")
+
+    def check_registries_reachable():
+        raise RuntimeError("endpoints.toml broke")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with mock.patch.object(mod, "check_registries_reachable", check_registries_reachable):
+            checks = mod.run_checks("Trust_9", Path(tmp))
+    errors = [c for c in checks if c.status == mod.Status.ERROR]
+    _assert(len(errors) == 1 and "endpoints.toml broke" in errors[0].detail, "one ERROR row, saying why", str(errors))
+    _assert(errors[0].name == "registries reachable", "named after its check", errors[0].name)
+    _assert(len(checks) > 20, "the other rows still ran", str(len(checks)))
+
+
 def test_19_hub_on_its_release_sha_build_is_not_behind() -> None:
     """A CI-applied hub reports the sha build of its release commit; from that release's checkout the
     kit pinning the release is current, not "behind"."""
@@ -1575,6 +1590,7 @@ def main() -> None:
     test_64_a_data_dir_below_a_closed_directory_names_it()
     test_67_out_writes_the_checklist_as_a_report_and_never_fails_on_it()
     test_68_a_checklist_that_breaks_is_not_ready_and_exits_2()
+    test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")

@@ -52,6 +52,7 @@ from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, rea
 from trust_checks import Check, failed, passed, skipped, verdict  # noqa: E402
 
 ORTHANC_URL = "http://orthanc:8042"
+ORTHANC_EMPTY = "Orthanc holds no study"
 # XNAT as the xnat-web pod reaches itself.
 XNAT_URL = "http://127.0.0.1:8080"
 # The throwaway project the conversion check imports into, deleted when the check ends. Its name
@@ -294,43 +295,42 @@ def check_omop_seeded(cluster: Cluster) -> Check:
     return failed("omop seeded", f"no imaging row in omop.image_occurrence ({out.strip()[:120]})")
 
 
-def check_orthanc(cluster: Cluster) -> tuple[Check, Check]:
-    """Orthanc holds studies (CountStudies, as ensure-seeded asks), and refuses a request without credentials.
+def check_orthanc_seeded(cluster: Cluster) -> Check:
+    """Orthanc holds studies (CountStudies, as ensure-seeded asks), asked from the xnat-web pod.
 
-    Both asked from the xnat-web pod, which the chart's NetworkPolicies already let reach Orthanc
-    (it is the C-STORE receiver smoke-cstore drives from there).
+    The chart's NetworkPolicies already let that pod reach Orthanc (it is the C-STORE receiver smoke-cstore drives
+    from there). Only Orthanc saying it holds nothing gives the detail ORTHANC_EMPTY; a count that could not be
+    read is a plain failure.
     """
     pod = cluster.pod("xnat-web")
     if not pod:
-        missing = "no running xnat-web pod to ask Orthanc from"
-        return failed("orthanc seeded", missing), failed("orthanc requires auth", missing)
-
+        return failed("orthanc seeded", "no running xnat-web pod to ask Orthanc from")
     creds = cluster.orthanc_credentials()
     if not creds:
-        seeded = failed("orthanc seeded", "could not read an Orthanc user from its Secret")
-    else:
-        # The credential travels on stdin, never in argv, where the pod's process list would show it.
-        ok, out = cluster.exec(
-            pod, f'read -r creds; exec curl -fsS --max-time 30 -u "$creds" {ORTHANC_URL}/statistics', stdin=creds
-        )
-        try:
-            studies = int(json.loads(out).get("CountStudies", 0)) if ok else 0
-        except (json.JSONDecodeError, AttributeError, ValueError):
-            studies = 0
-        seeded = (
-            passed("orthanc seeded", f"{studies} studies")
-            if studies > 0
-            else failed("orthanc seeded", f"Orthanc holds no study ({out[:120]})")
-        )
+        return failed("orthanc seeded", "could not read an Orthanc user from its Secret")
+    # The credential travels on stdin, never in argv, where the pod's process list would show it.
+    ok, out = cluster.exec(
+        pod, f'read -r creds; exec curl -fsS --max-time 30 -u "$creds" {ORTHANC_URL}/statistics', stdin=creds
+    )
+    try:
+        studies = int(json.loads(out)["CountStudies"]) if ok else None
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        studies = None
+    if studies is None:
+        return failed("orthanc seeded", f"Orthanc did not say what it holds ({out[:120]})")
+    return passed("orthanc seeded", f"{studies} studies") if studies else failed("orthanc seeded", ORTHANC_EMPTY)
 
+
+def check_orthanc_auth(cluster: Cluster) -> Check:
+    """Orthanc refuses a request without credentials, asked from the xnat-web pod."""
+    pod = cluster.pod("xnat-web")
+    if not pod:
+        return failed("orthanc requires auth", "no running xnat-web pod to ask Orthanc from")
     _, code = cluster.exec(pod, f"curl -s -o /dev/null -w '%{{http_code}}' --max-time 10 {ORTHANC_URL}/")
     code = code.strip()
-    auth = (
-        passed("orthanc requires auth", "401 without credentials")
-        if code == "401"
-        else failed("orthanc requires auth", f"expected 401 from {ORTHANC_URL}/, got {code or 'no answer'}")
-    )
-    return seeded, auth
+    if code == "401":
+        return passed("orthanc requires auth", "401 without credentials")
+    return failed("orthanc requires auth", f"expected 401 from {ORTHANC_URL}/, got {code or 'no answer'}")
 
 
 def run_smoke(namespace: str, release: str, context: str | None) -> tuple[int, str, str]:
@@ -688,17 +688,14 @@ def run_checks(
         attempt("omop seeded", lambda: check_omop_seeded(cluster))
     # Orthanc's own count, not the seed values, decides whether there is a study to send: a release whose Orthanc
     # holds studies all the same (loaded another way, or a trust's own) still proves its DICOM path end to end.
-    try:
-        orthanc_seeded, orthanc_auth = check_orthanc(cluster)
-    except Exception as error:  # noqa: BLE001 — as trust_checks.run: neither row could be checked
-        orthanc_seeded = trust_checks.could_not_run("orthanc seeded", error)
-        orthanc_auth = trust_checks.could_not_run("orthanc requires auth", error)
-    nothing_to_send = no_orthanc and not orthanc_seeded.ok
+    orthanc_seeded = trust_checks.run("orthanc seeded", lambda: check_orthanc_seeded(cluster))
+    # Skipped only when Orthanc itself said it is empty: a count that could not be read stays a failure.
+    nothing_to_send = bool(no_orthanc) and orthanc_seeded.detail == ORTHANC_EMPTY
     if nothing_to_send:
         skip("orthanc seeded", no_orthanc)
     else:
         record(orthanc_seeded)
-    record(orthanc_auth)
+    attempt("orthanc requires auth", lambda: check_orthanc_auth(cluster))
     senders = store_senders(values)
     if nothing_to_send:
         skip("xnat c-store", f"{no_orthanc}, and it reports no instance to send")

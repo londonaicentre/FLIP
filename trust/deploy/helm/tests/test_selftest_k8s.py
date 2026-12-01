@@ -265,7 +265,7 @@ def test_omop_without_imaging_rows_is_not_seeded(row):
 def test_orthanc_holding_studies_is_seeded_and_the_credential_goes_on_stdin():
     cluster = FakeCluster()
 
-    seeded, _auth = selftest.check_orthanc(cluster)
+    seeded = selftest.check_orthanc_seeded(cluster)
 
     assert seeded.ok, seeded.detail
     stats_call = next(call for call in cluster.exec_log if "/statistics" in call[1])
@@ -274,16 +274,40 @@ def test_orthanc_holding_studies_is_seeded_and_the_credential_goes_on_stdin():
 
 
 def test_an_empty_orthanc_is_not_seeded():
-    seeded, _ = selftest.check_orthanc(FakeCluster(orthanc_statistics='{"CountInstances": 0, "CountStudies": 0}'))
+    seeded = selftest.check_orthanc_seeded(FakeCluster(orthanc_statistics='{"CountInstances": 0, "CountStudies": 0}'))
 
     assert not seeded.ok
+    assert seeded.detail == selftest.ORTHANC_EMPTY
+
+
+def test_an_unreadable_orthanc_count_fails_and_is_not_called_empty():
+    seeded = selftest.check_orthanc_seeded(FakeCluster(orthanc_statistics="<html>502</html>"))
+
+    assert not seeded.ok
+    assert seeded.detail != selftest.ORTHANC_EMPTY
+
+
+def test_an_orthanc_that_cannot_be_asked_reports_its_rows_instead_of_skipping_them():
+    """An error reading Orthanc is no evidence it is empty: nothing is skipped as 'reports no instance'."""
+
+    class Broken(FakeCluster):
+        def orthanc_credentials(self):
+            raise RuntimeError("Secret unreadable")
+
+    checks = {
+        c.name: c for c in selftest.run_checks(Broken(), _values(orthanc=False), lambda: (0, "C-STORE sent", ""), 0, 0)
+    }
+
+    assert checks["orthanc seeded"].status is selftest.trust_checks.Status.ERROR
+    assert checks["orthanc requires auth"].ok, "the auth check needs no credentials"
+    assert checks["xnat c-store"].status is not selftest.trust_checks.Status.SKIPPED
 
 
 # ── Orthanc auth ────────────────────────────────────────────────────────────────────
 
 
 def test_orthanc_refusing_an_anonymous_request_passes():
-    _, auth = selftest.check_orthanc(FakeCluster())
+    auth = selftest.check_orthanc_auth(FakeCluster())
 
     assert auth.ok, auth.detail
     assert auth.name == "orthanc requires auth"
@@ -291,7 +315,7 @@ def test_orthanc_refusing_an_anonymous_request_passes():
 
 @pytest.mark.parametrize("code", ["200", "000", ""])
 def test_orthanc_answering_anonymously_or_not_at_all_fails(code):
-    _, auth = selftest.check_orthanc(FakeCluster(orthanc_anonymous_code=code))
+    auth = selftest.check_orthanc_auth(FakeCluster(orthanc_anonymous_code=code))
 
     assert not auth.ok
 
