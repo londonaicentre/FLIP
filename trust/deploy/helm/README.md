@@ -43,14 +43,14 @@ The commands, from the repo root:
 ```bash
 # Hub side, once (FLIP admin) — produces trust/.env.<CODE>.<env>
 make new-trust TRUST_CODE=<CODE> TRUST_NAME="<Human Name>" HUB=<env>
-make -C deploy/providers/AWS register-trusts KIT=<CODE> HUB=<env>
+make -C deploy/aws register-trusts KIT=<CODE> HUB=<env>
 make sync-trust-kit KIT=<CODE> HUB=<env>
 
 # Cluster side (trust operator)
 python3 trust/deploy/helm/scripts/generate_values.py \
   --env-file trust/.env.<CODE>.<env> --output-dir trust/deploy/helm
-make -C trust/deploy/helm stage-kit KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
-make -C trust/deploy/helm stage-vocab VOCAB_DIR=<vocabulary folder> KUBE_CONTEXT=<ctx>  # "OMOP core vocabulary"
+make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
+make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<vocabulary folder> KUBE_CONTEXT=<ctx>  # "OMOP core vocabulary"
 make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
 make -C trust/deploy/helm status && make -C trust/deploy/helm smoke-cstore
 ```
@@ -97,12 +97,20 @@ images that exist.
   (`trust-release-flip-trust-secrets`) over kubectl's TLS channel — never to disk — and writes the
   secret-free override `k8s-trust-<CODE>.yaml` (hub URL, FL backend, AWS region, `flClient.kitHostPath`
   from the kit's `FL_KIT_DIR`). It stamps a newly created Secret with Helm ownership metadata so the
-  first install can adopt it, and regenerates the FL-server egress port (and, for Flower,
-  `flClient.flower.superlink`) on every run so upgrades never lose them. `sync-kit-override` writes only
-  the override; `patch-kit-secrets` only patches the Secret and restarts the three API deployments.
+  first install can adopt it, and regenerates the FL-server egress port (and `flClient.nvflare.serverPort` or,
+  for Flower, `flClient.flower.superlink`) on every run so upgrades never lose them. The port is the kit's
+  `FL_EDGE_PORT_OVERRIDE`, else `FL_EDGE_PORT`, else `FL_SERVER_PORT`. `sync-kit-override` writes only
+  the override; `patch-kit-secrets` only patches the Secret and restarts what reads it: the API
+  deployments the release has (trust-api, data-access-api, imaging-api) every time, and an FL client only when
+  the Secret's trust-internal service key or header name is no longer what that client was last restarted with
+  (it says which), so a routine redeploy leaves a running FL job alone. It tells by a sha256 of the two entries
+  kept in the annotation `flip/internal-service-key-sha256` on the client's Deployment, so a key that `sync-kit`
+  patched earlier still restarts the client here; a client with nothing recorded yet is restarted only if this
+  run changed the Secret. An FL client that was not ready, awaiting its kit or a free GPU, is restarted but not
+  waited on. A Secret that cannot be read stops the target before anything is restarted.
 - **`deploy-trust-k8s KIT=`** runs `sync-kit-override`, then `deploy-release` and `xnat-init` with that
   override, then `patch-kit-secrets` — even when a step failed, so trust-api never polls with a stale key
-  (#595) — and fails if either step did, naming which one. Without `KIT=` it is plain `deploy`, which is also all the repo-root
+  (#595) — and fails if any of the three did, naming which one. Without `KIT=` it is plain `deploy`, which is also all the repo-root
   `make deploy-trust-k8s` forwards to.
 - **`deploy`** is `deploy-release` then `xnat-init`. **`deploy-release`** depends on `preflight` (`scripts/preflight.sh`: tools and versions, cluster reachability,
   the chart files, the kit when `KIT=` is given, `helm lint`) and passes `--timeout $(HELM_TIMEOUT)` but
@@ -125,10 +133,10 @@ images that exist.
   `deploy/env_mode.mk`'s `kit_file` and passes it to `scripts/preflight.sh` as `KIT_FILE` and to
   `sync_k8s_kit.py` as `--kit-file`, so the checklist reads the kit the site actually has.
 - **`stage-kit`** detects the backend from the kit's shape (FLARE `startup/`, Flower `certificates/` +
-  `keys/`), chowns to that image's uid (1000 / 49999), empties `KIT_DEST` before the copy so a
+  `keys/`), chowns to that image's uid (1000 / 49999), empties the kit path (the kit file's `FL_KIT_DIR`) before the copy so a
   re-stage leaves no stale credentials, and pre-creates the subPath directories the chart mounts. On a
   kind node it copies with `docker cp`; on any other node (k3s, a VM) through a short-lived root pod pinned
-  to the node with `KIT_DEST` as a hostPath, and `kubectl cp` (`scripts/stage-to-node.sh`, FLIP#1958).
+  to the node with that path as a hostPath, and `kubectl cp` (`scripts/stage-to-node.sh`, FLIP#1958).
   That needs RBAC to read nodes and to create and exec into the pod, as good as root on the node. A cluster that
   will not run the pod (the image out of reach, an admission policy) gets the same steps printed as one command
   to run as root on the node (FLIP#1477). Under Pod Security `baseline` the chart's own hostPath mounts are refused
@@ -238,13 +246,14 @@ from `dicom.log` and the container log alike. See
 | `imagePullSecrets` | `[]` | Registry credentials for private images |
 | `namespace.create` | `false` | Whether the chart creates the namespace (with the `podSecurity.*` labels). `make deploy` creates it with kubectl instead, without those labels |
 | `namespace.name` | `""` | Namespace name (defaults to release namespace) |
-| `trustData.version` | `20261019` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
+| `trustData.version` | `20261125` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
 | `trustData.hfRepo` | `aicentreflip/trust-data` | The dataset the seed fetches from |
-| `trustData.seed.enabled` | `true` | Run the `trust-seed` post-install/post-upgrade hook (FLIP#1187): this trust's slice of `projects` into omop-db and, with `orthanc` on, Orthanc. `sync-kit` sets it `false` from the kit's `TRUST_DATA_SEED=false`, for a trust with real data (FLIP#1687), and any Makefile render or deploy naming that `KIT` passes `--set trustData.seed.enabled=false` |
+| `trustData.seed.enabled` | `true` | Run the `trust-seed` post-install/post-upgrade hook (FLIP#1187): this trust's slice of `projects` into omop-db and, with `orthanc` on, Orthanc — each only while it is empty (no imaging row, no study; FLIP#2111), so an upgrade of a seeded trust loads nothing. `sync-kit` sets it `false` from the kit's `TRUST_DATA_SEED=false`, for a trust with real data (FLIP#1687), and any Makefile render or deploy naming that `KIT` passes `--set trustData.seed.enabled=false` |
+| `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
 | `trustData.seed.omop` / `.orthanc` | `true` / `false` | Which stores to seed. Orthanc is off by default: ~2 GB of DICOM per trust, posted over REST (minutes, once) |
 | `trustData.seed.projects` | `cxr_project` | Published projects to load (`omop-csv/<project>/` + `dicom/<project>.tar.gz`). One list for both halves, so only projects the dataset carries both for; spleen and brain_mri publish tables only since FLIP#1221 and regenerate their DICOMs locally, which no in-cluster hook can do |
 | `trustData.seed.sourceTrust` | `""` (= `trustNumber`) | The dataset partition (`source_trust`) this trust receives |
-| `trustData.seed.sourceRef` | `develop` | FLIP git ref the seed tools are installed from at run time — match the ref your images were built from (`main` for `:prod`) |
+| `trustData.seed.sourceRef` | `""` (= the release's ref) | FLIP git ref the seed tools are installed from at run time. Empty takes it from the tag trust-api runs (FLIP#2118): `vX.Y.Z` (pre-releases too) as it is, `sha-<sha>` its commit, `prod`/`main` `main`, `stag`/`develop` `develop`. With seeding on, any other tag fails the render until this is set |
 | `trustData.seed.dicomVocabBundle` | `vocab_dicom_paulnagy_20260109` | The Apache-licensed DICOM vocabulary bundle loaded before the rows |
 | `trustData.seed.forceDicomVocab` | `false` | Recovery only: reload the DICOM vocabulary over one that reports itself present. The load skips on a single concept committed before the bulk load, so a Job killed between them leaves a half-loaded vocabulary every later upgrade skips. Set for one upgrade, then put it back |
 | `trustData.seed.image.*` | `ghcr.io/londonaicentre/mirror/astral-sh/uv@sha256:…` | The uv image the hook runs in: FLIP's mirror, pinned by digest (`trust/deploy/mirror-images.manifest`) |
@@ -253,27 +262,44 @@ from `dicom.log` and the container log alike. See
 #### Upgrading: xnat-db moves from PostgreSQL 12 to 16 (FLIP#1812)
 
 PostgreSQL 16 cannot open a PostgreSQL 12 cluster, so this upgrade has to dump and restore XNAT's
-database. `make upgrade-trust-k8s` does it: before `helm upgrade`, `xnat-db-migrate-dump` scales
-`xnat-web` to zero and writes a dump of the `xnat` database beside the running cluster on the
-`xnat-db` volume. The new image keeps its cluster in `pg16/` below the mount, restores the dump
-there on its first start before it accepts connections, and leaves the PostgreSQL 12 cluster in
-place for a rollback. `make xnat-db-remove-old-cluster` shows it, and `YES=1` deletes it once the
+database. The chart does it: a **pre-upgrade hook** (`xnat.db.migrateDump`,
+`templates/xnat-db-migrate-job.yaml`) reads the volume, and when the release's xnat-db image is on a
+newer major it scales `xnat-web` to zero and writes a dump of the `xnat` database beside the running
+cluster on the `xnat-db` volume. The new image keeps its cluster in `pg16/` below the mount, restores
+the dump there on its first start before it accepts connections, and leaves the PostgreSQL 12 cluster
+in place for a rollback. `make xnat-db-remove-old-cluster` shows it, and `YES=1` deletes it once the
 site is confirmed.
+
+Being a hook, it is taken by every Helm path — `make upgrade-trust-k8s`, a plain `helm upgrade` of the
+published chart, and the auto-upgrade agent — and needs no `pods/exec`. If the dump fails, the hook
+scales `xnat-web` back to where it was and fails, so the `helm upgrade` stops and the trust keeps
+serving on the old release; if it succeeds, `xnat-web` stays at zero and the upgrade itself brings it
+back onto the restored database. The hook does nothing when the volume is already on the image's
+major — so an ordinary release upgrade, and an upgrade with `xnat.image.pin` set to an older release,
+passes straight through it.
+
+**Helm has to wait longer than the hook can take**, or it stops waiting on a dump that is still
+running and leaves `xnat-web` at zero on an upgrade that has already failed. The hook's own ceiling is
+`xnat.db.migrateDump.timeoutSeconds` (1800 s) plus the Job's 300 s and a pull margin, so
+`HELM_TIMEOUT` defaults to 45m here and `preflight` refuses a shorter one
+(`scripts/check_helm_timeout.py`); the auto-upgrade agent derives its `--timeout` from the release's
+values the same way. A plain `helm upgrade` needs `--timeout` above that ceiling too — with the
+defaults, 40m or more.
 
 `xnat.db.persistence.pgdataSubdir` keeps its value: it now names the part of the volume xnat-db
 mounts (`subPath`) rather than setting `PGDATA`, so `pgdata` on AKS and EKS still finds the old
-cluster where it was. A plain `helm upgrade` takes no dump. The new xnat-db then refuses to start beside the old cluster, rather than start XNAT empty. To recover:
+cluster where it was. With the hook switched off (`xnat.db.migrateDump.enabled=false`) no dump is
+taken, and the new xnat-db then refuses to start beside the old cluster rather than start XNAT
+empty. To recover:
 
 1. Roll back with `xnat.image.pin` (or `XNAT_TAG` in the kit) and redeploy.
 2. Delete the `xnat-db` pod. The StatefulSet is `OrderedReady`, so Kubernetes does not replace a crash-looping pod with the pinned image on its own.
-3. Once xnat-db is up on the old release, remove the pin and upgrade through `upgrade-trust-k8s`. With the pin left in, the upgrade keeps xnat-db on 12.
+3. Once xnat-db is up on the old release, remove the pin and upgrade again. With the pin left in, the upgrade keeps xnat-db on 12.
 
-The same holds after a rollback: the old cluster has run again, so
-the earlier dump and `pg16/` are out of date, and xnat-db refuses them until `upgrade-trust-k8s`
-takes a new dump, moving that `pg16/` aside as `pg16.replaced-<timestamp>/` for
-`xnat-db-remove-old-cluster` to delete. Resume an upgrade that failed or was interrupted with
-`upgrade-trust-k8s` too, never a plain `helm upgrade`: xnat-db may have run on since the dump was
-taken. The first start's restore runs inside the postStart hook's wait, which is now an hour.
+After a rollback the old cluster has run again, so the earlier dump and `pg16/` are out of date and
+xnat-db refuses them; the next upgrade's hook takes a fresh dump and moves that `pg16/` aside as
+`pg16.replaced-<timestamp>/` for `xnat-db-remove-old-cluster` to delete. The first start's restore
+runs inside the postStart hook's wait, which is now an hour.
 
 #### Upgrading: `trustData.version` replaces the two per-store pins (FLIP#1100)
 
@@ -283,8 +309,10 @@ version is now one git tag covering OMOP *and* Orthanc, so two independently pin
 no longer describe a coherent state.
 
 Helm ignores unknown keys silently, so a values file still pinning the old keys keeps installing —
-it simply stops taking effect, and the deployment follows the new default for both stores. That is
-a silent change of the deployed data version, not an error, so **check your values file before
+it simply stops taking effect, and the deployment follows the new default for both stores. Since
+FLIP#2111 the seed hook fills only an empty store, so a seeded trust keeps its data until `make reseed
+KIT=<CODE> HUB=<env>`, but a fresh install (or an emptied store) gets the new default. That is a silent change of
+the data version it seeds, not an error, so **check your values file before
 upgrading**:
 
 | Before | After |
@@ -320,7 +348,7 @@ listed projects' rows and its Orthanc half dedupes on `SOPInstanceUID`, so the f
 onto this chart re-loads the same data over what the snapshot held.
 
 The hook needs egress to `huggingface.co` (the dataset), `github.com` / `raw.githubusercontent.com`
-(the tools at `trustData.seed.sourceRef`) and PyPI (their dependencies), plus the in-cluster
+(the tools, at the release's own ref or `trustData.seed.sourceRef`) and PyPI (their dependencies), plus the in-cluster
 `omop-db` and `orthanc` services. It runs after the vocab-load hook (weight 6 after 5); on a
 cluster that never loads the licensed vocabulary the rows still land — the DICOM vocabulary is
 loaded first so their imaging concepts resolve.
@@ -337,7 +365,7 @@ version fails to render. Delete the removed values from your overrides:
 | `flClient.hostAwsMount.enabled` / `.readOnly` | none — the fl-client mounts no AWS credentials |
 | `flClient.s3EndpointOverride` | none |
 | the `s3-access-key-id` / `s3-secret-access-key` / `aws-session-token` secret keys | none — drop them from your generated `values-secrets.yaml` and from any existing Secret |
-| `make patch-aws-creds` | `make stage-kit KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` |
+| `make patch-aws-creds` | `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` |
 
 The failure mode if you miss one is loud rather than silent: an unknown value is ignored by
 Helm, but a missing `flClient.kitHostPath` fails the render by name, and a kit that never
@@ -546,10 +574,11 @@ loaded** (`helm install` prints a warning).
    export the vocabularies from [OHDSI Athena](https://athena.ohdsi.org/) (plus
    [NHS TRUD](https://isd.digital.nhs.uk/) for the UK ones) and unzip the export into a
    folder — `trust/omop-db/README.md`, "The core vocabulary bundle".
-2. **Stage it onto the node** at `/opt/flip/omop-vocab` (`VOCAB_DEST=` to change it):
+2. **Stage it onto the node** at `omop-vocab/` under the kit's `FLIP_DATA_ROOT`, else
+   `/opt/flip/omop-vocab` (`VOCAB_DEST=` to change it):
 
    ```sh
-   make -C trust/deploy/helm stage-vocab VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>
+   make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>
    ```
 
    On kind it copies with `docker cp`, on any other node through a short-lived pod (as `stage-kit`).
@@ -557,9 +586,9 @@ loaded** (`helm install` prints a warning).
    guess. For the kit that is the FL client's node (imaging-api's unless `flClient.affinity` says
    otherwise). `stage-vocab` empties the destination first, so a re-stage leaves no file of the previous
    bundle behind.
-3. **Point the chart at it**: `OMOP_VOCAB_DIR=/opt/flip/omop-vocab` in the kit file
+3. **Point the chart at it**: `OMOP_VOCAB_DIR=<the path stage-vocab printed>` in the kit file
    (`sync-kit` writes `omopDb.vocabLoad.hostPath` from it), or
-   `--set omopDb.vocabLoad.hostPath=/opt/flip/omop-vocab`, then deploy as usual.
+   `--set omopDb.vocabLoad.hostPath=<that path>`, then deploy as usual.
 
 `hostPath` resolves on whichever node runs the Job: with more than one node, pin the Job to the
 node holding the folder with `omopDb.vocabLoad.nodeSelector` (e.g. `kubernetes.io/hostname: <node>`).
@@ -729,35 +758,18 @@ client runs `python -m flip.nvflare.k8s_job_mode`, which switches the kit's laun
 pool. Each job runs in the fl-client image.
 
 Each FLIP project is an NVFLARE study (FLIP#1678), and NVFLARE takes a study's job image and pod template
-from the site's `local/study_runtime.yaml`, which the site's operator maintains and its launcher re-reads at
-every launch. The fl-client only reads it: the file is a ConfigMap (`<release>-fl-studies-<net>`) that the
-chart mounts and never writes, so a `helm upgrade` leaves it alone. Fill it, and refresh it, with:
+from its entry. The fl-client's launcher (`flip.nvflare.project_launcher`) builds a project's entry when the
+project's job starts: the template above, the kit's job image and, with `images: project`, a read-only mount of the
+project's own folder, or with `images: archive` of its directory of XNAT's archive once XNAT has archived one of its
+sessions (until then its jobs stream). Nothing is synced after an approval, an upgrade or a change of
+`jobPods.images`: every job gets the entry its project needs at that moment. The trust keeps its own gate: the
+entry, with its mount, is built only for a project whose XNAT project imaging-api created when this trust approved
+it. Any other project's job, and any job while imaging-api cannot answer, mounts nothing and streams, through
+download routes that serve only the approved cohort. The template itself mounts no images,
+so a job from a hub that predates studies, which lands in the default study, streams its studies.
 
-```bash
-make sync-project-studies                       # every project whose approved cohort this trust holds
-make sync-project-studies PROJECTS="<id> ..."   # or exactly these
-```
-
-It builds one entry per project from the template above and replaces the ConfigMap; the client picks the
-change up within a minute or so, with no restart. When it finds no approved project (data-access-api's snapshot
-folder empty or not mounted) it stops and replaces nothing, since an empty file would stop every project's jobs. Run it after the first deploy, after each project is
-approved at this trust, after an upgrade (the entries carry the job image and the pod template), after
-changing `jobPods.images`, and, with `images: archive`, after a project's first imaging pull (until XNAT has
-archived one of its sessions there is no directory to mount, so its entry streams; the sync prints a line for
-each project that streams, and why): the file outlives a redeploy, so until it is synced again every project keeps
-the entries of the previous mode. Until
-a project has its entry NVFLARE has no job image for its study and does not start its jobs. The template
-itself mounts no images, so a job from a hub that predates studies, which lands in the default study,
-streams its studies.
-
-**Leaving `images: archive`** (for `project` or `stream`) takes three steps, in this order, because the
-entries already synced keep mounting XNAT's archive until the next sync, and the chart checks
-`COHORT_RECONCILE_MINUTES` only while the mode is still `archive`:
-
-1. Upgrade with the new `jobPods.images`, leaving `imagingApi.env.COHORT_RECONCILE_MINUTES` as it is.
-2. Run `make sync-project-studies`. Until it has run, the fl-client logs an error at every start naming the
-   projects whose entries still mount the archive (`kubectl logs <fl-client pod> -c fl-client-init`).
-3. Only then, if you mean to, set `COHORT_RECONCILE_MINUTES` to 0 in a later upgrade.
+`make sync-project-studies` still writes the operator's study file (the ConfigMap `<release>-fl-studies-<net>`,
+which the chart mounts but never creates), but a project's job does not use it.
 
 Prerequisites and trade-offs:
 
@@ -1000,8 +1012,8 @@ kubectl rollout status statefulset/<release>-flip-trust-xnat-db
 kubectl rollout restart deployment/<release>-flip-trust-xnat-web
 ```
 
-`make patch-kit-secrets` restarts `imaging-api`, `trust-api` and
-`data-access-api` but neither `xnat-db` nor `xnat-web`, so running it alone
+`make patch-kit-secrets` restarts `imaging-api`, `trust-api`,
+`data-access-api` (and an FL client whose trust-internal service key or header name changed) but neither `xnat-db` nor `xnat-web`, so running it alone
 during a rotation still leaves those two on the old password — restart
 `xnat-db` and `xnat-web` yourself, in that order, around it.
 
@@ -1168,6 +1180,162 @@ the same rule as for xnat-db applies: the reason is in the container log
 such file` means the image predates FLIP#834, which first shipped the file
 there; the omop-db image CI asserts every published image carries it.
 
+## Automatic upgrades
+
+The chart can carry the auto-upgrade agent (#1644) as a CronJob in this namespace. Automatic upgrades
+are for Kubernetes trusts only; a Docker Compose trust keeps `make upgrade-onprem-trust`. "Current
+release" comes from the Helm record and "upgrade" is `helm pull` + `helm upgrade`. The policy, the
+lease, the report, the maintenance window and the failed-release latch are the hub's.
+
+```bash
+make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> AUTO_UPGRADE=1
+# or K8S_AUTO_UPGRADE=true in the kit file, so every later deploy and upgrade keeps it
+```
+
+`AUTO_UPGRADE=1` changes three things together, because the agent needs all three:
+
+- **The release is recorded in ConfigMaps** (`HELM_DRIVER=configmap`), where an identity with no `secrets`
+  verbs can find it.
+- **The trust Secret moves out of the release.** `apply-trust-secret` renders the chart's own Secret from
+  `values-secrets.yaml` and applies it with `kubectl`, and the chart gets `secrets.create=false` with
+  `secrets.existingName` pointing at it. With `secrets.create` the AES key and the OMOP, XNAT and Orthanc
+  passwords would be values of the release, stored in a record the agent reads (`helm get values` returns
+  them), and the agent could not patch the chart's Secret anyway. The chart refuses `autoUpgrade.enabled`
+  together with `secrets.create`.
+- **`autoUpgrade.enabled=true`.**
+
+A trust that runs XNAT needs nothing extra: the agent passes `--set xnat.initJob.enabled=true`, so
+`xnat-init` runs on every upgrade, and the `xnat-db` dump a PostgreSQL major change needs is a
+pre-upgrade hook of the chart (below), not a step of the Makefile.
+
+`preflight` refuses a deploy whose driver cannot see the live release (`release_driver.py
+--deploy-driver`): `helm upgrade --install` would otherwise put a second release on top of the running one.
+That holds both ways — an existing Secret-recorded trust cannot be deployed with `AUTO_UPGRADE=1` until its
+record is moved (below), and a trust that is on cannot be deployed without it.
+
+**Off by default.** Enabling it hands a ServiceAccount the ability to rewrite every workload in the
+namespace, so it is an opt-in with a written-down blast radius rather than something a chart update
+turns on.
+
+### What the identity can and cannot do
+
+| | |
+|---|---|
+| Cannot read Secrets | The Role grants no `secrets` verb at all. The trust's API key reaches the pod as a projected volume with an `items:` list — one key, mounted by the kubelet without consulting the ServiceAccount. The pod never holds the OMOP, XNAT or Grafana passwords. |
+| Namespace-scoped only | One Role and one RoleBinding in the trust's namespace. No ClusterRole, no cluster-scoped resource. |
+| Enumerated kinds, not `*` | The Role lists the kinds this chart renders. `tests/test_upgrade_agent_rbac.py` re-renders the chart across its value variants and fails when a template renders a kind the Role does not cover, so the list cannot silently rot. |
+| Cannot rewrite RBAC it does not hold | Kubernetes refuses a Role or RoleBinding write unless the writer holds its rules. The chart keeps versions out of their labels so upgrades leave them alone, and the agent stops before `helm upgrade` when a release would write one (FLIP#2185). |
+| Writes its own release records | `HELM_DRIVER=configmap`. Helm's Secret driver finds a release by *listing* Secrets with a label selector, and RBAC cannot narrow a list to a name — a list returns contents. ConfigMap records cost this identity configmap write, which is the smaller exposure. |
+
+That last point is a real trade, not a free win: an identity that can write ConfigMaps can rewrite
+the rendered governance document. It is still strictly smaller than read-every-credential, and it is
+the reason the driver is pinned in `values.yaml`, asserted in the chart tests, and repeated here.
+
+The trade is **checked**, not just documented. Before the agent reports an upgrade as done it compares
+the live governance ConfigMap with the `governance.document` in the release's own values (a 4-space
+indentation difference does not count, content does). If they differ — a rewrite by anything holding
+that access, including the agent itself — the tick reports FAILED naming both digests instead of
+SUCCEEDED, so the change cannot pass unnoticed as a healthy upgrade. It deliberately does *not* roll
+back: the document is not something the upgrade changed, and reverting it would discard whatever the
+site meant to say. Set no `governance.document` and there is nothing to compare, and no extra read.
+
+### The deploy side has to agree on the driver
+
+The agent runs `helm upgrade` with `HELM_DRIVER=configmap`, so it can only see a release *recorded*
+that way. A release still recorded as Secrets is invisible to it: the agent's `helm upgrade` has no
+`--install`, so it fails the tick and reports FAILED rather than installing a second copy underneath
+the running one. Moving an existing trust across therefore needs a one-off driver migration, which is
+a deliberate flag day, not something this chart does to a live site on a `helm upgrade`.
+
+Before pointing an agent at a trust, ask which store that trust's release is in — read-only, nothing
+to install:
+
+```bash
+python3 trust/deploy/helm/scripts/release_driver.py --release flip-trust --namespace flip-trust
+```
+
+It reads both stores and answers `configmap` (the agent can upgrade this trust), `secret` (it cannot;
+the migration has to run first, and the agent would report Failed until it does), `none`, or — for a
+migration that was started and not finished — both, with both revision numbers, which is the case
+worth stopping on rather than guessing about. Exit code 1 means "this trust needs the migration".
+
+To move a trust across, run the migration. It is a plan unless `CONFIRM=1`:
+
+```bash
+make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx>              # what it would do
+make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx> CONFIRM=1    # do it
+make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> AUTO_UPGRADE=1
+```
+
+(`scripts/migrate_release_driver.py` is the script behind the target.) It rewrites the release *record*
+and nothing else: no workload, Service, PVC or StatefulSet is created, changed or deleted, so no pod
+restarts. Every revision moves, so `helm history` and `helm rollback` keep working. Each is cleaned on the
+way, because a Secret-driver release kept the trust's passwords where the agent must not read them:
+
+- **The values** lose `secrets.data`. `secrets` becomes `create: false` with `existingName` set to the live
+  trust Secret (`<release>-flip-trust-secrets`, the name the AUTO_UPGRADE deploy expects). A revision made
+  with `helm upgrade --reuse-values` also holds a copy in the stored chart's defaults (`chart.values`); that
+  is emptied too.
+- **The stored manifest** loses the chart's own Secret (`templates/secrets.yaml`). Helm then no longer
+  counts that Secret as part of the release, so the first `secrets.create=false` deploy leaves it alone
+  instead of deleting it. The live Secret is also marked `helm.sh/resource-policy: keep` as a second guard.
+- **The packaged chart** loses `values-secrets.yaml`, which every revision packaged before `.helmignore`
+  excluded that file carries in `chart.files` — the whole kit, base64, including the AES key. A revision
+  packaged from a current checkout does not have it.
+
+Before writing anything, and again before the Secret records go, it reads the live trust Secret and
+searches every new record for each of its values (plain, JSON-escaped and base64, 8 characters or longer),
+decoding each packaged file first so a value inside one is found rather than missed. One hit anywhere
+stops it, so a copy Helm kept somewhere this list does not name is caught rather than published.
+The Secret records are deleted only after that, and after `helm history` reads the same revisions through
+both drivers. It refuses a release with a Helm operation in flight
+(`pending-*`), and ConfigMap records it did not write itself. A second run reports "nothing to do".
+
+A run that stopped part-way is finished on the next run, whichever step it stopped in: `kubectl create`
+failing on revision k of N leaves the ConfigMaps a subset of the Secrets, `kubectl delete` failing partway
+leaves the Secrets a subset of the ConfigMaps. In both cases the records it did write must match a fresh
+clean copy exactly, the missing ones are written, and the Secret records still present are removed. A
+revision in both stores with any other content is refused, naming the revisions and telling the operator
+to find out which record carries the live release before changing either.
+
+`trust/deploy/e2e/upgrade-agent/run.sh migrate` rehearses this on kind. It installs a trust the old way
+(Secret driver, chart-made Secret, two revisions), migrates it, checks that history is unchanged, that no
+pod, PVC or workload was recreated and that no password is in any ConfigMap, switches it to AUTO_UPGRADE,
+and lets one tick upgrade it.
+
+### Staging trusts: the `staging` channel
+
+`autoUpgrade.channel` is `stable` by default: the agent moves the trust to releases (`vX.Y.Z`) only. A staging
+trust sets `staging` (in its `K8S_PLATFORM_VALUES` overlay, so every deploy keeps it) to also take the staging
+candidates `staging_candidate.yml` cuts from develop (`vX.Y.Z-dev.N`, FLIP#2173), which the staging hub offers
+with `AUTO_UPGRADE_TARGET_RELEASE=latest-candidate`. The agent never moves a trust whose running build is not a
+release or candidate (a `sha-` build from `upgrade-trust-k8s TAG=sha-…`), so put such a trust on a candidate by
+hand once, from a checkout at the candidate's tag:
+`make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=stag TAG=vX.Y.Z-dev.N FL_TAG=vX.Y.Z-dev.N`.
+
+### Running a tick by hand
+
+`make upgrade-agent-tick [KUBE_CONTEXT=…] [NAMESPACE=…] [DRY_RUN=1]` runs one tick now, as a Job created from
+the trust's own upgrade-agent CronJob (`scripts/upgrade-agent-tick.sh`), and follows its log. Same image,
+ServiceAccount and arguments as the hourly tick; `DRY_RUN=1` adds the agent's `--dry-run`, which prints the
+decision and changes nothing. It exits with the Job's outcome.
+
+### What a tick does
+
+The CronJob fires hourly (`autoUpgrade.schedule`), one Job per tick, `concurrencyPolicy: Forbid`, no
+retries (`backoffLimit: 0`) and a deadline under the hub's two-hour lease (`activeDeadlineSeconds`). The agent
+runs on its own clock five minutes inside that deadline (`--budget-seconds`): its helm calls and its health wait
+get only what is left, so it reports FAILED before the Job is stopped instead of dying holding the lease, and a
+SIGTERM on the deadline itself is turned into the same report. It asks the hub whether to
+move; when it does, it claims the lease, pulls the chart at the target release, upgrades with
+`--reset-then-reuse-values` so the new chart's defaults apply, the live per-trust values are kept on top,
+and `global.image.tag` moves, then waits
+for `trust-api /health` to report the new release before telling the hub it succeeded. The FL client's
+pin moves with it when it equals the release being left (`make upgrade-trust-k8s` pins it that way); a
+pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds and stay. Before
+`helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
+write a Role or RoleBinding (FLIP#2185).
+
 ## Architecture
 
 ### Service Dependencies
@@ -1269,7 +1437,7 @@ make -C trust/deploy/helm test
 ### What a failed `make deploy` means
 
 `helm upgrade` exiting non-zero used to be ambiguous: it was usually the `xnat-init`
-post-upgrade hook timing out (#565) on a release that had deployed perfectly well, but it
+post-upgrade hook timing out on a release that had deployed perfectly well, but it
 could equally be a genuine failure where nothing reached the cluster. Telling the two apart
 meant reading the output. Since FLIP#1645 the ambiguity is removed at the source rather than
 classified after the fact: `xnat-init` is the one hook that produces it, so `make deploy`
@@ -1286,7 +1454,7 @@ code the recipe returned, so no code can carry a distinction through make. An un
 |------|---------|------------|
 | none | The upgrade landed: applied, every core workload rolled out, every hook succeeded and `xnat-init` completed. | Nothing. |
 | `deploy-release` | Helm failed, or a core workload did not roll out within `HELM_TIMEOUT`, or a hook (`omop-vocab-load`, `trust-seed`) failed. | Read the helm error; the failing hook is named for you. If helm rejected the apply the trust is on its previous release; after a rollout timeout or a failed hook the new spec is already live, so look at which workloads or hooks are short. |
-| `xnat-init` | The release is live and every core workload rolled out, but `xnat-init` did not complete (or the chart could not be rendered for it). | The trust is on the new release; re-run `make -C trust/deploy/helm xnat-init`, raising `HELM_TIMEOUT` if the job simply needed longer. |
+| `xnat-init` | The release is live and every core workload rolled out, but `xnat-init` did not complete (or the chart could not be rendered for it). | The trust is on the new release; re-run `make -C trust/deploy/helm xnat-init` as the message prints it (no values: see [Running the XNAT init job by hand](#running-the-xnat-init-job-by-hand)), raising `HELM_TIMEOUT` if the job simply needed longer. |
 
 #### Why the rollout wait is scoped, and not `helm --wait`
 
@@ -1330,7 +1498,7 @@ The hook annotation itself is unchanged, so a plain `helm install` of the chart 
 
 XNAT's post-install init job normally runs as part of the chart. When it is
 disabled (`xnat.initJob.enabled=false`, e.g. because XNAT web was not ready in
-time — #565), run it once XNAT is up:
+time), or a deploy reported that `xnat-init` did not complete, run it once XNAT is up:
 
 ```bash
 make -C trust/deploy/helm xnat-init
@@ -1340,6 +1508,16 @@ It re-renders only the `xnat-init` job from the chart (`--set
 xnat.initJob.enabled=true`, applied with the
 `app.kubernetes.io/component=xnat-init` selector), waits up to `HELM_TIMEOUT` (default
 `30m`) for it to complete or fail, and on failure tails the job's logs before exiting non-zero.
+
+Run without `OVERRIDES_FILE` (like that, or with `KIT=<CODE> HUB=<env>`, which names no override
+file), the job is rendered from the values the release was deployed with (`helm get values`), so
+XNAT is configured for the same PACS, schedule and image tag as the deploy that preceded it.
+Anything else you pass is applied over the release's values and wins: a `VALUES_FILE`,
+`PLATFORM_VALUES` (with `KIT`, the kit's `K8S_PLATFORM_VALUES`), then `TAG`. Add `KUBE_CONTEXT`,
+`NAMESPACE` or `RELEASE_NAME` if the deploy named them; the failure messages print the command with
+them. If the release's values cannot be read, or there is no such release, the target stops rather
+than render from the chart defaults, which would point XNAT at the mocked PACS. With `OVERRIDES_FILE` (as `deploy-trust-k8s` and `upgrade-trust-k8s` call it) the
+release is not read and the job is rendered from that file and the rest of what was passed.
 
 Two things worth knowing now that `make deploy` calls this target itself:
 
@@ -1391,13 +1569,13 @@ page is [Trust node on Kubernetes](../../../docs/source/troubleshooting/trust-no
 
 ### FL client won't connect
 
-1. **Kit not on the node**: The pod stays `Pending` with a `hostPath type check failed` event naming `flClient.kitHostPath`. Stage the kit first — `make stage-kit KIT_SRC=<local kit dir> KUBE_CONTEXT=<context>` — then re-deploy. The chart holds no AWS credentials and cannot fetch it.
+1. **Kit not on the node**: The pod stays `Pending` with a `hostPath type check failed` event naming `flClient.kitHostPath`. Stage the kit first — `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<local kit dir> KUBE_CONTEXT=<context>` — then re-deploy. It goes to the kit file's `FL_KIT_DIR`, the path a deploy of that kit mounts. The chart holds no AWS credentials and cannot fetch it.
    A kit that IS on the node but was staged with the wrong owner (a Flower SuperNode logging `Permission denied` on `/certs` or `/keys`) means `stage-kit` chowned it for the other backend — it reads the backend off the kit's shape, so re-stage from the slot's own kit directory (or pass `FL_BACKEND=flower` explicitly).
 2. **Kit path mismatch**: Verify `flClient.kitHostPath` points at the directory ON THE NODE holding this trust's provisioned kit, and that it contains the slot's contents (FLARE: `local/`, `startup/`, `transfer/`; Flower: `certificates/` and `keys/` with this slot's credential). The chart never fetches the kit — it is delivered out-of-band and placed on the node before the workload starts. A missing path fails scheduling with the path named.
 3. **Network policy blocking**: Check egress CIDRs allow reaching the Central Hub and FL server. Temporarily disable policies with `--set networkPolicies.enabled=false` to isolate.
 4. **GPU not visible**: Check the fl-client container requests `nvidia.com/gpu` (`flClient.gpu.allocation: devicePlugin`) and the node lists it in its allocatable, or, with `allocation: runtime`, that `NVIDIA_VISIBLE_DEVICES=0` is set and the node's default runtime is `nvidia`. `CUDA_VISIBLE_DEVICES=0` is set in both modes by `flClient.gpu.enabled: true`.
 5. **Jobs never start ("waiting for resources")**: the FL server logs `sites without the requested resources: {'<slot>': {'num_of_gpus': 1}}`. The trust offers fewer GPUs than the job asks for: `grep num_of_gpus` in the client's `local/resources.json` shows 0 while `flClient.gpu.enabled` is false. Enable the GPU, or use job pods (`flClient.nvflare.jobPods`) on a GPU pool.
-6. **Flower superlink**: For Flower backend, verify `flClient.flower.superlink` is a reachable gRPC endpoint and root certificates are in the kit.
+6. **Flower superlink**: For Flower backend, verify `flClient.flower.superlink` is a reachable endpoint and root certificates are in the kit.
 7. **Staged kit unreadable**: Verify the node directory at `flClient.kitHostPath` is readable by the client's runtime uid (FLARE 1000, Flower 49999). On FLARE its `local/` must also be writable.
 
 ### Network policy blocking intra-service traffic
@@ -1427,15 +1605,17 @@ Symptoms: trust-api can't reach imaging-api or data-access-api (connection timeo
 
 **Mock-data seed** (`trust-seed`, FLIP#1187):
 
-- A Helm `post-install,post-upgrade` hook, deleted on success and kept on failure:
+- A Helm `post-install,post-upgrade` hook that seeds only an empty store, deleted on success and kept on
+  failure (`make reseed` runs the same Job once with `trustData.seed.reseed=true`, after a version bump):
   `kubectl logs -n <ns> job/<release>-flip-trust-trust-seed` after a failed release. It fetches the canonical tables (and, with `trustData.seed.orthanc`, the DICOM sets) from
-  Hugging Face at `trustData.version`, installs the loaders from FLIP at `trustData.seed.sourceRef`,
+  Hugging Face at `trustData.version`, installs the loaders from FLIP at the release's ref (or `trustData.seed.sourceRef`),
   and loads this trust's `source_trust` slice. No AWS credentials are involved.
 - `omop-db:5432 not reachable after 10 minutes` → the database never started; check the
   `omop-db` pod. A first start on an empty PVC runs the schema scripts and needs
   `data-access-postgres-password` in the secret (the read-only role), or the init aborts.
 - `uv` failing to resolve `omop-db-tools @ git+…` / the seeder URL 404-ing → the cluster has no
-  egress to github.com, or `sourceRef` names a ref that does not exist.
+  egress to github.com, or the seed ref (`sourceRef`, or the one the image tag maps to) does not
+  exist, e.g. a release candidate whose tag was deleted.
 - `Required table CSV not found` → `trustData.version` predates a project in `projects`, or
   `hfRepo` is wrong.
 - Re-running `helm upgrade` is safe: the OMOP half replaces only the listed projects' rows,

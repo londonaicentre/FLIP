@@ -172,7 +172,6 @@
 // chunk now that highlight.js is no longer a global plugin (#716).
 import "@/assets/styles/highlightjs.css";
 
-import useSWRV from "swrv";
 import { computed, ref } from "vue";
 
 import AiAlert from "@/components/AiAlert/AiAlert.vue";
@@ -180,7 +179,8 @@ import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiCommand from "@/components/AiCommand/AiCommand.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
-import { getFLStatus, getNetDetailedStatus, IFLStatusClients } from "@/services/fl-service";
+import { useFLStatus } from "@/composables/useTrustPolls";
+import { getNetDetailedStatus, IFLStatusClients } from "@/services/fl-service";
 import { ITrustResponse } from "@/services/trust-service";
 import { jobModeLabel } from "@/utils/connection-health";
 import { vHighlightjs } from "@/utils/highlightJson";
@@ -196,15 +196,7 @@ const showDetails = ref(false);
 const details = ref<string | undefined>(undefined);
 const detailsError = ref<boolean>(false);
 
-const { data: flStatus } = useSWRV(
-    "fl/status",
-    getFLStatus,
-    {
-        dedupingInterval: 5_000,
-        shouldRetryOnError: false,
-        refreshInterval: 10_000
-    }
-);
+const { data: flStatus } = useFLStatus();
 
 const hideDetails = () => {
     showDetails.value = false;

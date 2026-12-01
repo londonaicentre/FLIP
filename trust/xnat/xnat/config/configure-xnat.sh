@@ -56,6 +56,13 @@ PACS_LABEL="${PACS_LABEL-Test PACS instance}"
 # every PACS we have integrated with support it, but it is a genuine per-PACS capability: a PACS
 # that does not support it must have this off or it rejects the association (FLIP#993).
 PACS_SUPPORTS_EXTENDED_NEGOTIATIONS="${PACS_SUPPORTS_EXTENDED_NEGOTIATIONS-true}"
+# Who may C-STORE into the receiver (FLIP#1143): comma-separated entries in XNAT's whitelist formats,
+# an AE title, an IP or CIDR, or AE@IP. DICOM has no authentication and the sender chooses its own
+# AE title, so AE@IP (the PACS's sending AE title at its sending address) is the entry that actually
+# restricts. Empty, the default, leaves the whitelist off: a wrong list rejects the PACS's own C-STORE
+# leg, and retrievals then time out with nothing logged on the PACS side. A PACS often stores from a
+# different AE title, or host, than the one that answers queries.
+PACS_STORE_SENDERS="${PACS_STORE_SENDERS-}"
 
 # DQR retry behaviour and the PACS availability schedule — the throttle for a production PACS, which
 # may refuse further associations after a certain volume (FLIP#993). Defaults are today's values.
@@ -547,7 +554,8 @@ fi
 # study to the project DQR requested it for, and it is also what marks the receiver as FLIP-owned. The
 # body never carries an id: the PUT merges every property of the body into the stored receiver, an id
 # included.
-scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" '{
+scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" --arg senders "${PACS_STORE_SENDERS}" '
+  ($senders | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | unique) as $whitelist | {
     aeTitle: $ae,
     port: $port,
     enabled: true,
@@ -555,7 +563,8 @@ scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" '{
     directArchive: true,
     identifier: "dqrObjectIdentifier",
     anonymizationEnabled: true,
-    whitelistEnabled: false,
+    whitelistEnabled: ($whitelist | length > 0),
+    whitelist: $whitelist,
     routingExpressionsEnabled: false,
     projectRoutingExpression: "",
     subjectRoutingExpression: "",
@@ -563,10 +572,12 @@ scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" '{
   }')
 
 # Drift is any field of the payload that differs. A routing expression XNAT returns as null is the
-# empty one the kit sends, or a receiver made another way would drift on every run.
+# empty one the kit sends, or a receiver made another way would drift on every run. XNAT keeps the
+# whitelist as a set, so its order is not the kit's: both sides are compared sorted (scp_norm).
 # shellcheck disable=SC2016 # jq's variables, not the shell's
 scp_jq_defs="$XNAT_JQ_DRIFT"'
 def owned: .identifier == "dqrObjectIdentifier" or .aeTitle == "XNAT";
+def scp_norm: .whitelist |= ((. // []) | unique);
 '
 
 scp_keep=$(printf '%s' "$response" | jq -c --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" \
@@ -600,7 +611,7 @@ if [[ -z "$scp_keep_id" ]]; then
     scp_written=true
 else
     scp_drift=$(jq -cn --argjson entry "$scp_keep" --argjson desired "$scp_payload" \
-      "$scp_jq_defs"'drift($entry; $desired)')
+      "$scp_jq_defs"'drift($entry | scp_norm; $desired)')
     if [[ "$scp_drift" == "[]" ]]; then
         echo "SCP receiver '${XNAT_AETITLE}:${XNAT_PORT}' (id ${scp_keep_id}) already matches the kit" \
              "— leaving as-is."
@@ -626,13 +637,18 @@ if [[ "$scp_written" == true ]]; then
           map(select(owned)) as $ours
           | if ($ours | length) != 1 then "\($ours | length) receivers this script owns are left, not one"
             elif $keep != null and $ours[0].id != $keep then "its id changed from \($keep) to \($ours[0].id)"
-            else drift($ours[0]; $desired) | select(length > 0) | "it still differs on \(join(", "))"
+            else drift($ours[0] | scp_norm; $desired) | select(length > 0) | "it still differs on \(join(", "))"
             end')
     if [[ -n "$scp_problem" ]]; then
         echo "ERROR: the DICOM SCP receiver did not converge on '${XNAT_AETITLE}:${XNAT_PORT}': ${scp_problem}" >&2
         exit 1
     fi
     echo "SCP receiver '${XNAT_AETITLE}:${XNAT_PORT}' is configured."
+fi
+if [[ "$(printf '%s' "$scp_payload" | jq '.whitelistEnabled')" == true ]]; then
+    echo "SCP receiver accepts C-STORE only from: $(printf '%s' "$scp_payload" | jq -r '.whitelist | join(", ")')."
+else
+    echo "SCP receiver accepts C-STORE from any sender that reaches port ${XNAT_PORT} (PACS_STORE_SENDERS unset)."
 fi
 
 # Configure OHIF viewer

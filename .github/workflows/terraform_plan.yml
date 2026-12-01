@@ -27,7 +27,7 @@
 #   * Declaring an environment also changes the OIDC `sub` claim to
 #     `repo:ORG/REPO:environment:aws-stag`, which carries no ref. What keeps a PR
 #     from assuming the *apply* role is the `job_workflow_ref` condition in
-#     deploy/providers/AWS/modules/terraform_ci_bootstrap, not the ref in `sub`.
+#     deploy/aws/modules/terraform_ci_bootstrap, not the ref in `sub`.
 #
 # The image tags are resolved, not read from configuration. `vars.DOCKER_TAG` is
 # the mutable `:stag`, while an apply writes the immutable `sha-<short7>` pin
@@ -51,7 +51,7 @@ on:
   pull_request:
     branches: [main, develop]
     paths:
-      - "deploy/providers/AWS/**"
+      - "deploy/aws/**"
       - ".github/workflows/terraform_plan.yml"
 
 permissions:
@@ -104,7 +104,7 @@ jobs:
           FALLBACK_DOCKER_FL_TAG: ${{ vars.DOCKER_FL_TAG }}
           FL_BACKEND: ${{ vars.FL_BACKEND }}
           RESOLVE_SHA_TAG: "false"
-        run: deploy/providers/AWS/scripts/resolve-image-tags.sh >> "$GITHUB_ENV"
+        run: deploy/aws/scripts/resolve-image-tags.sh >> "$GITHUB_ENV"
 
       # The Makefile reads its inputs from ../../../.env.stag. Composing that file
       # rather than exporting TF_VAR_* directly keeps the Makefile as the single
@@ -131,6 +131,7 @@ jobs:
           FLIP_DEMO_BUCKET_NAME: ${{ vars.FLIP_DEMO_BUCKET_NAME }}
           FL_SERVER_PORT: ${{ vars.FL_SERVER_PORT }}
           ENFORCE_MFA: ${{ vars.ENFORCE_MFA }}
+          AUTO_UPGRADE_TARGET_RELEASE: ${{ vars.AUTO_UPGRADE_TARGET_RELEASE }}
           FL_ADMIN_DIRECTORY: ${{ vars.FL_ADMIN_DIRECTORY }}
           TRUST_API_KEY_HEADER: ${{ vars.TRUST_API_KEY_HEADER }}
           SES_VERIFIED_EMAIL: ${{ vars.SES_VERIFIED_EMAIL }}
@@ -162,7 +163,7 @@ jobs:
           FL_API_KEY: ${{ secrets.FL_API_KEY }}
           POSTGRES_DB: ${{ vars.POSTGRES_DB }}
           POSTGRES_USER: ${{ vars.POSTGRES_USER }}
-        run: deploy/providers/AWS/scripts/compose-ci-env.sh
+        run: deploy/aws/scripts/compose-ci-env.sh
 
       # aws_key_pair.public_key is ForceNew and the keypair is not behind a
       # `count`, so a runner without this file plans a replacement of
@@ -177,7 +178,7 @@ jobs:
             --name /flip/ci/host_aws_public_key \
             --query Parameter.Value --output text > "$HOME/.ssh/host-aws.pub"; then
             echo "::error::/flip/ci/host_aws_public_key is missing. It is declared in" \
-                 "deploy/providers/AWS/parameter_store.tf and created by the first" \
+                 "deploy/aws/parameter_store.tf and created by the first" \
                  "laptop apply of that root in this account."
             exit 1
           fi
@@ -194,19 +195,35 @@ jobs:
       # selection). tf-via-pr calls terraform directly, so hand it those values
       # rather than re-deriving them here and drifting from a laptop plan.
       - name: Export the Terraform variables
-        working-directory: deploy/providers/AWS
+        working-directory: deploy/aws
         env:
           # The compose step's HUB, so `make` reads the env file it wrote and maps
           # it onto TF_VAR_* exactly as a laptop plan would.
           HUB: ${{ vars.TF_HUB }}
         run: make --no-print-directory print-tf-env >> "$GITHUB_ENV"
 
+      # tf-via-pr copies its `arg-*` inputs into the text of its own scripts, so
+      # they carry only fixed text: the backend settings go through this file,
+      # written from `env:`, and the action is handed its fixed name.
+      - name: Write the Terraform backend settings
+        working-directory: deploy/aws
+        env:
+          FLIP_TFSTATE_BUCKET_NAME: ${{ vars.FLIP_TFSTATE_BUCKET_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          [[ "${FLIP_TFSTATE_BUCKET_NAME}" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
+            { echo "::error::FLIP_TFSTATE_BUCKET_NAME is not an S3 bucket name"; exit 1; }
+          [[ "${AWS_REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ||
+            { echo "::error::AWS_REGION is not an AWS region name"; exit 1; }
+          printf 'bucket = "%s"\nregion = "%s"\n' "${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl
+
       - name: Terraform plan
         uses: op5dev/tf-via-pr@39ed2635c056ca408ed24cc5c2baf0ef4381a7a5 # v13.7.4
         with:
           command: plan
-          working-directory: deploy/providers/AWS
-          arg-backend-config: bucket=${{ vars.FLIP_TFSTATE_BUCKET_NAME }},region=${{ vars.AWS_REGION }}
+          working-directory: deploy/aws
+          arg-backend-config: backend.hcl
           # Never take the state lock for a PR plan: an operator mid-`make apply`
           # must not be blocked by someone else opening a pull request.
           arg-lock: false
@@ -225,6 +242,15 @@ jobs:
           # consuming a plan produced here.
           upload-plan: false
 
+      # FLIP#2093. Unlike the advisory below this fails the check: a plan that replaces a
+      # security group delete-first, or under a fixed name, cannot apply while anything is
+      # attached to the group, and the apply refuses it too.
+      - name: Check the plan for security group replacements that would fail
+        working-directory: deploy/aws
+        run: |
+          terraform show -json tfplan > tfplan.json
+          scripts/check-sg-replacement.sh tfplan.json
+
       # The advisory, where it is still actionable (FLIP#1199). The apply runs
       # the same script as a gate, but by then the merge has happened and the
       # apply is already running — and for a REMOVED or REPLACED ingress the
@@ -239,7 +265,7 @@ jobs:
       # the detail goes to the job summary.
       - name: Advisory — LZA FL ingress and FL impact
         continue-on-error: true
-        working-directory: deploy/providers/AWS
+        working-directory: deploy/aws
         env:
           ADVISORY_ONLY: "true"
         run: |

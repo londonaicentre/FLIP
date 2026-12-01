@@ -12,7 +12,7 @@
 # Flower fleet proxy (FLIP#1517): the SuperLink's only trust-facing listener. See
 # templates/fleet-proxy.conf.template for why it exists and fleet-routes.map for what it lets through.
 
-ARG NGINX_VERSION=1.30.1-alpine
+ARG NGINX_VERSION=1.30.8-alpine
 FROM nginx:${NGINX_VERSION}
 
 # Defaults fit the ECS task, where the proxy shares the SuperLink's network namespace;
@@ -37,7 +37,7 @@ RUN rm -f /etc/nginx/conf.d/default.conf \
     && chmod 644 /etc/nginx/nginx.conf /etc/nginx/fleet-routes.map \
     && chmod 755 /usr/local/bin/fleet-proxy-healthcheck
 
-# Must stay a VOLUME for ECS's read-only root filesystem (FLIP#1795, deploy/providers/AWS/AGENTS.md).
+# Must stay a VOLUME for ECS's read-only root filesystem (FLIP#1795, deploy/aws/AGENTS.md).
 VOLUME ["/tmp"]
 
 # The SuperLink's own uid/gid (flwr/base's `app`), so the proxy reads the server key

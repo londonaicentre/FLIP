@@ -57,20 +57,6 @@ def _safe_email_for_filter(email: str) -> str:
     return validated
 
 
-def _safe_uuid_for_filter(user_id: str | UUID) -> str:
-    """Coerce ``user_id`` to its canonical string UUID form.
-
-    A valid UUID's string form is hex+hyphen only, so once normalised it can
-    be interpolated into Cognito's filter syntax without escaping.
-    """
-    if isinstance(user_id, UUID):
-        return str(user_id)
-    try:
-        return str(UUID(user_id))
-    except (ValueError, AttributeError, TypeError) as exc:
-        raise InvalidIdentifierError("Invalid user ID format") from exc
-
-
 class CognitoIdentityProvider(IdentityProvider):
     """The Cognito user pool behind ``AWS_COGNITO_USER_POOL_ID``.
 
@@ -131,7 +117,7 @@ class CognitoIdentityProvider(IdentityProvider):
     def list_users(self) -> list[CognitoUser]:
         return self._list()
 
-    def get_user(self, *, user_id: UUID | str | None = None, email: str | None = None) -> CognitoUser:
+    def get_user(self, *, user_id: UUID | None = None, email: str | None = None) -> CognitoUser:
         if not email and not user_id:
             logger.error("No user email address or ID provided")
             raise InvalidIdentifierError("No user email address or ID provided")
@@ -139,8 +125,8 @@ class CognitoIdentityProvider(IdentityProvider):
         if email:
             filter_expr = f'email = "{_safe_email_for_filter(email)}"'
         else:
-            assert user_id is not None  # guaranteed by the guard above
-            filter_expr = f'sub = "{_safe_uuid_for_filter(user_id)}"'
+            # A UUID's string form is hex and hyphens, so it needs no escaping in the filter.
+            filter_expr = f'sub = "{user_id}"'
 
         users = self._list(Filter=filter_expr, Limit=1)
         if not users:
@@ -148,22 +134,34 @@ class CognitoIdentityProvider(IdentityProvider):
             raise UserNotFoundError(f"User with email: {email} or ID: {user_id} is not registered.")
         return users[0]
 
-    def get_username(self, user_id: UUID | str) -> str:
+    def get_username(self, user_id: UUID) -> str:
         try:
             return super().get_username(user_id)
         except UserNotFoundError as exc:
             raise UserNotFoundError(f"User with ID {user_id} is not registered.") from exc
 
-    def set_enabled(self, username: str, enabled: bool) -> None:
+    def _set_enabled(self, username: str, enabled: bool) -> None:
         try:
             if enabled:
                 self.client.admin_enable_user(UserPoolId=self._pool_id, Username=username)
             else:
                 self.client.admin_disable_user(UserPoolId=self._pool_id, Username=username)
+                # So a refresh token from before the disable does not work again on re-enable.
+                self.client.admin_user_global_sign_out(UserPoolId=self._pool_id, Username=username)
             logger.debug(f"User {username} {'enabled' if enabled else 'disabled'}")
         except ClientError as e:
             logger.exception("Error updating user")
             raise IdentityProviderError("Failed to update user") from e
+
+    def _fetch_enabled(self, username: str) -> bool:
+        try:
+            response = self.client.admin_get_user(UserPoolId=self._pool_id, Username=username)
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "UserNotFoundException":
+                return False
+            logger.exception(f"Error fetching account state for user {username}")
+            raise IdentityProviderError("Failed to fetch account state") from e
+        return response.get("Enabled") is True
 
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:
         logger.debug("Attempting to register the user...")
@@ -256,7 +254,7 @@ class CognitoIdentityProvider(IdentityProvider):
 
         The same Cognito app client that authenticates UI logins already
         enumerates the trusted UI origins per environment (see
-        ``deploy/providers/AWS/services.tf``); reusing it keeps "where users
+        ``deploy/aws/services.tf``); reusing it keeps "where users
         can sign in" and "where the UI may call this API" in lockstep.
         """
         try:

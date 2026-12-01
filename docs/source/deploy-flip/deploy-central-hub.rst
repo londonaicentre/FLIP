@@ -6,7 +6,7 @@ Deploy the Central Hub
 
 The Central Hub is the cloud-hosted side of FLIP. It manages projects and users, runs the federated learning server
 and serves the web UI. It runs on AWS and is provisioned with Terraform (or OpenTofu) from one root module,
-``deploy/providers/AWS/``.
+``deploy/aws/``.
 
 This page covers what every hub deployment shares; :doc:`deploy-central-hub-aws-lza` has the architecture and the
 runbook. To deploy a trust, see :doc:`deploy-trust-node`.
@@ -111,9 +111,9 @@ Prerequisites
         ssh-keygen -t ed25519 -f ~/.ssh/host-aws -C "<your email>"
 
    - the **AWS Session Manager plugin**, needed for ``ssh flip``. See
-     "Remote Access via SSM Session Manager" in :gh:`deploy/providers/AWS/README.md`.
+     "Remote Access via SSM Session Manager" in :gh:`deploy/aws/README.md`.
 
-**Choose the hub with** ``HUB``, which every target in ``deploy/providers/AWS`` requires:
+**Choose the hub with** ``HUB``, which every target in ``deploy/aws`` requires:
 
 .. list-table::
    :header-rows: 1
@@ -258,7 +258,7 @@ team runs.
 
    .. code-block:: shell
 
-      make -C deploy/providers/AWS register-trusts KIT=<CODE> HUB=<hub>
+      make -C deploy/aws register-trusts KIT=<CODE> HUB=<hub>
 
    Leave out ``KIT`` to register every kit file present for the environment. This writes the trust's
    **credentials** (API key, trust-internal service key and FL kit slot) into the kit file, and mints the trust's
@@ -284,7 +284,7 @@ file are kept.
 
   .. code-block:: shell
 
-     make -C deploy/providers/AWS package-onprem-trust-kit KIT=<CODE> HUB=<hub>
+     make -C deploy/aws package-onprem-trust-kit KIT=<CODE> HUB=<hub>
 
 If registration fails
 =====================
@@ -307,7 +307,7 @@ nothing to add, so try again and check the hub's log.) One command adds more, on
 
 .. code-block:: shell
 
-   make -C deploy/providers/AWS add-fl-kits N=2 HUB=<stag|prod>
+   make -C deploy/aws add-fl-kits N=2 HUB=<stag|prod>
 
 ``N`` is the number of new kits to make. Existing kits are never touched and no CA is rotated.
 
@@ -358,14 +358,14 @@ Rotating keys
 *************
 
 *Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host, the trust's Trust Admin
-or a FLIP admin can do this from the trust's card instead, with **Issue new keys** ("Later — issue new keys" on
+or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new keys** ("Later — issue new keys" on
 :doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
 any key a command-line rotation had staged; the points under "Two more things to plan for" apply to both routes. From the command line, a trust's API key and
 trust-internal service key are reissued in place, without re-registering it:
 
 .. code-block:: shell
 
-   make -C deploy/providers/AWS rotate-trust-keys KIT=<CODE> HUB=<env>
+   make -C deploy/aws rotate-trust-keys KIT=<CODE> HUB=<env>
 
 ``KIT`` is required, and exactly one trust rotates per run. The trust keeps its id, its code and its FL kit slot,
 and the change is recorded as a ``ROTATED`` entry in the trust audit log. The new credentials are written into
@@ -381,13 +381,17 @@ again and deliver the newer kit. A kit lost in transit is recovered the same way
 lost one, and the site never stopped working.
 
 ``TRUST_KEY_ROTATION_GRACE_DAYS`` is a flip-api setting with no Terraform passthrough, so a deployed hub always uses
-the 14-day default; only a local hub reads it from ``.env.<hub>``.
+the 14-day default; only a local development hub reads it from ``.env.development``. The same holds for the other
+flip-api settings the env example lists as commented lines (upload size caps, presigned-URL lifetime, allowed file
+types, scan timings): a deployed hub runs the code defaults, except ``MAX_MODEL_FILE_BYTES``, which the ECS task
+definition fixes at 5,000,000,000 bytes. ``LOG_LEVEL``, ``NET_ENDPOINTS`` and ``DB_PORT`` in ``.env.<hub>`` are not
+read by a deployed hub either: it logs at ``INFO``, and Terraform sets the other two.
 
 **For a key known to be leaked, cut it off at once** with ``REVOKE_OLD=1``:
 
 .. code-block:: shell
 
-   make -C deploy/providers/AWS rotate-trust-keys KIT=<CODE> HUB=<env> REVOKE_OLD=1
+   make -C deploy/aws rotate-trust-keys KIT=<CODE> HUB=<env> REVOKE_OLD=1
 
 The hub then refuses the old key the moment the rotation commits, and the trust is offline until its containers are
 recreated from the new kit. Plan that as a short outage for the site.
@@ -411,9 +415,9 @@ Two more things to plan for:
 
     .. code-block:: shell
 
-       make -C deploy/providers/AWS package-onprem-trust-kit KIT=<CODE> HUB=<env>
+       make -C deploy/aws package-onprem-trust-kit KIT=<CODE> HUB=<env>
 
-  Do **not** use that root's ``deploy``: it is a first-install command that re-seeds the trust's data and resets XNAT.
+  Do **not** use that root's ``deploy``: it is a first-install command that resets XNAT.
 
   The hub never checks the trust-internal service key, so a site on a Docker Compose host can also rotate it on its
   own, without the hub and without touching its API key:
@@ -454,7 +458,7 @@ and publishes the UI. Every deploy pins an immutable image tag.
 
    .. code-block:: shell
 
-      make -C deploy/providers/AWS deploy-centralhub HUB=<hub>
+      make -C deploy/aws deploy-centralhub HUB=<hub>
 
    This deploys the build of the tip of ``origin/main`` (``HUB=prod``) or ``origin/develop`` (``HUB=stag``), tagged
    ``sha-<short7>``. It checks that every service has an image at that tag **before** changing anything, so a
@@ -479,12 +483,12 @@ Rolling back
 
 .. code-block:: shell
 
-   make -C deploy/providers/AWS rollback-centralhub HUB=<hub>
+   make -C deploy/aws rollback-centralhub HUB=<hub>
 
 This points each service back at its previous revision in seconds, with no rebuild, and retires the revision it
 rolled away from so a later Terraform apply cannot bring it back.
 
-- **The UI does not move.** Re-run ``make -C deploy/providers/AWS deploy-ui HUB=<hub>`` from the matching commit if
+- **The UI does not move.** Re-run ``make -C deploy/aws deploy-ui HUB=<hub>`` from the matching commit if
   it must.
 - **On a FLARE hub** it first resets the FL server's local state on EFS and re-syncs the kit, which takes a
   minute or two. If that step fails, nothing is rolled back. ``SKIP_FL_LOCAL_RESET=1`` skips it.
@@ -520,8 +524,7 @@ one maintenance window.
 2. **Redeploy the hub and every trust** in the same window: ``deploy-centralhub`` for the hub (see
    :ref:`deploy-central-hub-deploys`), and the upgrade command for each trust's platform (``upgrade-onprem-trust``,
    ``upgrade-trust-k8s``, or an EC2 node's ``make upgrade``; see :ref:`admin-upgrading-sites`). Do not use a
-   first-install command (``up-onprem-trust``, an EC2 node's ``make deploy``) here: it re-seeds the trust's data and
-   resets XNAT.
+   first-install command (``up-onprem-trust``, an EC2 node's ``make deploy``) here: it resets XNAT.
 3. **Resume.** Disable Deployment Mode.
 
 .. warning::
@@ -535,7 +538,7 @@ one maintenance window.
 
    ``AES_KEY_BASE64`` must be identical on the hub and on every trust, and decode to exactly 32 bytes. On staging and
    production, the hub's value is the one CI wrote into Secrets Manager, which may differ from your checked-out
-   ``.env.<hub>``. Recover the deployed value with ``deploy/providers/AWS/scripts/reconcile_ci_env.py`` before you
+   ``.env.<hub>``. Recover the deployed value with ``deploy/aws/scripts/reconcile_ci_env.py`` before you
    create or refresh trust kits.
 
    A mismatched key fails closed: the trust reports every task as ``Invalid payload: failed authentication``, and
@@ -594,7 +597,7 @@ If SES is still in its sandbox, request production access from the SES console. 
 verified addresses.
 
 **If the verification link has expired**, delete the FLIP identity in the SES console (*Configuration → Identities*),
-then run ``make -C deploy/providers/AWS plan apply HUB=<hub>`` to create it again and send a new link.
+then run ``make -C deploy/aws plan apply HUB=<hub>`` to create it again and send a new link.
 
 Sending from your own domain
 ============================
@@ -651,8 +654,8 @@ the sandbox, verify each recipient address in the SES console first (*Configurat
 Email address*).
 
 - **Invitation:** register a new user in FLIP. This one comes from Cognito, so it checks Cognito's sender, not SES.
-- **Access request:** submit the *Request Access* form on the sign-in page. The notification goes to
-  ``SES_VERIFIED_EMAIL``.
+- **Access request:** submit the *Request Access* form on the sign-in page. It is covered by the next daily summary,
+  sent at 08:00 UTC to ``SES_VERIFIED_EMAIL``.
 - **XNAT invite:** create a project with that new user in it, then stage and approve it at a trust. When the trust has
   created the project in its XNAT, each project user without an XNAT account there gets an invite with a set-password
   link.
@@ -695,7 +698,7 @@ who has lost their **own** authenticator cannot use it.
 
    .. code-block:: shell
 
-      cd deploy/providers/AWS
+      cd deploy/aws
       USER_POOL_ID=$(terraform output -raw CognitoUserPoolId)
 
 2. **Clear the administrator's TOTP setting.**
@@ -764,7 +767,7 @@ old state would destroy it. Move the hub instead:
    new either way, so invite every user again and re-grant their roles.
 4. **Re-onboard each trust** against the new hub from Step 1 of :ref:`onboarding-a-trust`. The hub URL, AES key and
    FL kit all change. On a trust host that is already running, install the new kit and FL kit and upgrade the trust;
-   do not use the first-install commands, which re-seed its data and reset XNAT.
+   do not use the first-install commands, which reset XNAT.
 5. **Destroy the old account's stack** once no trust points at it, from a checkout of a release that still has that mode
    (``v0.13.2`` or earlier) with its ``PROD=`` setting and the old account's AWS profile. ``make destroy`` keeps
    the Cognito pool, the ``FLIP_API`` secret and the S3 buckets: delete them by hand, or close the account.

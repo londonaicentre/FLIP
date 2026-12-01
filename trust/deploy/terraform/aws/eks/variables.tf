@@ -39,8 +39,13 @@ variable "operator_cidrs" {
   type        = list(string)
 
   validation {
-    condition     = length(var.operator_cidrs) > 0 && alltrue([for c in var.operator_cidrs : can(cidrhost(c, 0)) && !startswith(c, "0.0.0.0/")])
-    error_message = "operator_cidrs must name the operator's own addresses, never 0.0.0.0/0."
+    # Written out in canonical form (so 00.0.0.0/0 or 10.0.0.1/8 cannot stand in for a wider range), IPv4 (cidrhost
+    # alone admits IPv6) and no wider than a /24, which also rules out 0.0.0.0/0 and its halves.
+    condition = length(var.operator_cidrs) > 0 && alltrue([for c in var.operator_cidrs : try(
+      c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}" && length(split(".", c)) == 4 && tonumber(split("/", c)[1]) >= 24,
+      false
+    )])
+    error_message = "operator_cidrs must name the operator's own IPv4 addresses, in canonical form and no wider than a /24 (the Makefile passes <your IP>/32)."
   }
 }
 

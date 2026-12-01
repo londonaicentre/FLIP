@@ -133,13 +133,13 @@ bundled with the app and sent to the participating Trusts, with two exceptions:
    - **It does not work where the app runs.** The FL server on a platform-managed estate and a Trust's training host
      behind an NHS firewall have no internet route. The download hangs and the run dies: on FLARE the Trust reports
      ``cannot sync with server Runner``; on Flower the run never starts a round.
-   - **It bypasses the checks.** Uploaded files are checked once and then sent exactly as uploaded, so a Trust can
-     inspect what will run. A URL fetched later can serve different bytes, and loading a swapped ``.pt`` checkpoint runs
-     whatever it contains, on the FL server and next to a Trust's data.
+   - **It skips the upload path.** Uploaded files are sent exactly as uploaded, so a Trust can inspect what will run.
+     A URL fetched later can serve different bytes that nobody has seen, on the FL server and next to a Trust's data.
 
-   Upload the weights instead, as ``.safetensors`` where you can (tensors only, nothing to execute) or as
-   ``.pt``/``.pth``, which the platform scans (see :ref:`upload-model-files`). Build the model with
-   ``pretrained=False`` and load the file from beside your code. The
+   Upload the weights instead, as ``.safetensors`` where you can (tensors only, nothing to execute). A ``.pt``/``.pth``
+   file is pickle data: the platform scans it (see :ref:`upload-model-files`), but a scan cannot prove a pickle safe,
+   so load it with ``torch.load(path, weights_only=True)``, which refuses anything but tensors and plain containers.
+   Build the model with ``pretrained=False`` and load the file from beside your code. The
    :gh:`autoencoder tutorial <fl-tutorials/nvflare/image_generation/brain_mri_ldm_stage1_autoencoder>`
    shows how to ship a network a library would otherwise fetch through ``torch.hub``.
 
@@ -177,8 +177,10 @@ Every upload waits in a staging area until it has been checked. Until then it ca
 sent to a Trust.
 
 - Files that carry Python pickle data (``.pt``, ``.pth``, ``.pkl``), including model checkpoints, are
-  **scanned for unsafe content**, because loading one runs whatever it contains. A file that fails is marked with a
-  red virus icon and deleted from storage. Delete the entry and upload a corrected file.
+  **scanned for known unsafe content**, because unpickling one in full runs whatever it contains. The scan looks
+  only for what it knows to be dangerous, so passing it does not prove a file safe: load checkpoints with
+  ``weights_only=True`` in your code, or use ``.safetensors``. A file that fails is marked with a red virus icon and
+  deleted from storage. Delete the entry and upload a corrected file.
 - Python files are checked for file type, then released and run as they are at every participating Trust (see the
   warning below).
 
@@ -205,8 +207,8 @@ Upload limits:
        ``.safetensors``. Anything else, including archives such as ``.zip``, is refused with a message listing the
        accepted types.
    * - File size
-     - **5 GiB** per file (the deployment's ``MAX_MODEL_FILE_BYTES``). The page checks the size before the upload
-       starts, and storage rejects an oversized file.
+     - **5 GB** (5,000,000,000 bytes) per file (the deployment's ``MAX_MODEL_FILE_BYTES``). The page checks the
+       size before the upload starts, and storage rejects an oversized file.
    * - Upload time
      - **30 minutes**. The upload authorisation expires after that, so a single large upload must finish within it.
 

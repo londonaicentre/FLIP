@@ -598,6 +598,38 @@ def test_make_smoke_cstore_maps_exit_2_to_a_warning_and_passes_0_and_1_through(
         assert "INCONCLUSIVE" in result.stderr, "an inconclusive run is swallowed silently"
 
 
+def test_make_smoke_cstore_skips_when_the_sender_whitelist_is_on() -> None:
+    """pacs.storeSenders refuses Orthanc's store (FLIP#1143): the target says so and never runs the smoke."""
+    make = shutil.which("make")
+    if make is None:
+        pytest.skip("make not installed")  # pragma: no cover - make is present in CI and on dev boxes
+        raise AssertionError  # pragma: no cover - unreachable; narrows `make` for type checkers
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "scripts").mkdir()
+        shutil.copy(CHART_DIR / "scripts" / "store_senders.py", root / "scripts")
+        stub = root / "scripts" / "smoke-cstore.sh"
+        stub.write_text("#!/bin/sh\necho RAN; exit 1\n")
+        stub.chmod(0o755)
+        helm = root / "helm"
+        helm.write_text('#!/bin/sh\necho \'{"pacs": {"storeSenders": ["PACSSTORE@10.0.0.10"]}}\'\n')
+        helm.chmod(0o755)
+        mk = root / "Makefile"
+        mk.write_text(
+            f"CHART_DIR := {root}\nHELM := {helm}\nNAMESPACE := ns\nRELEASE_NAME := rel\nKUBE_CONTEXT :=\n\n"
+            f"{_smoke_recipe()}\n"
+        )
+        result = subprocess.run(  # noqa: S603
+            [make, "-f", str(mk), "smoke-cstore"], capture_output=True, text=True, check=False, cwd=tmp
+        )
+
+    assert result.returncode == 0, result.stderr
+    assert "skipped" in result.stdout, result.stdout
+    assert "PACSSTORE@10.0.0.10" in result.stdout, result.stdout
+    assert "RAN" not in result.stdout, "the smoke ran against a whitelist that refuses it"
+
+
 # ── The shell script that gathers the evidence ───────────────────────────────────────
 
 

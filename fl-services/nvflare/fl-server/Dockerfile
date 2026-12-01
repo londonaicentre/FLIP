@@ -16,21 +16,22 @@ FROM ${BASE_REF} AS base
 
 FROM base AS development
 
-# Names the non-root user created in fl-base (GHSA-8465), used only for the
-# COPY --chown and USER below. Fixed at `flip` and no longer supplied per-build
-# (FLIP#1171) — see fl-base/Dockerfile. UID/GID are not declared here because
-# nothing in this file references them; the runtime uid is re-pointed by `user:`
-# in the composes, which is what has to match the host-owned bind mounts.
+# Names the non-root user created in fl-base (GHSA-8465), used only for the USER
+# below. Fixed at `flip` and no longer supplied per-build (FLIP#1171) — see
+# fl-base/Dockerfile. UID/GID are not declared here because nothing in this file
+# references them; the runtime uid is re-pointed by `user:` in the composes, which
+# is what has to match the host-owned bind mounts.
 ARG UNAME=flip
 
-# Copy entrypoint script
-COPY --chown=${UNAME}:${UNAME} fl-server/entrypoint.sh /app/entrypoint.sh
+# Copy entrypoint script. Root-owned, like the venv: the runtime user executes it
+# and can neither edit nor replace it.
+COPY fl-server/entrypoint.sh /opt/flip/entrypoint.sh
 
 # Make entrypoint script executable
-RUN chmod +x /app/entrypoint.sh
+RUN chmod +x /opt/flip/entrypoint.sh
 
 # The paths the server writes on ECS's read-only root filesystem; must stay VOLUMEs, which is what
-# carries the owner set here onto Fargate's volumes (FLIP#1795, deploy/providers/AWS/AGENTS.md). /workspace
+# carries the owner set here onto Fargate's volumes (FLIP#1795, deploy/aws/AGENTS.md). /workspace
 # is the FLARE workspace there (FL_WORKSPACE, see the entrypoint). ~/.cache is group-writable for
 # the composes' host-uid `user:`, which keeps the image's group.
 RUN mkdir -p /workspace /home/${UNAME}/.cache \
@@ -45,7 +46,7 @@ EXPOSE 8002
 USER ${UNAME}
 
 # Use ENTRYPOINT instead of CMD for better signal handling
-ENTRYPOINT ["/app/entrypoint.sh"]
+ENTRYPOINT ["/opt/flip/entrypoint.sh"]
 
 FROM development AS production
 
@@ -55,4 +56,4 @@ FROM development AS production
 
 # Override entrypoint and command for production
 # Use CMD instead of ENTRYPOINT for production to allow better orchestration
-CMD ["/app/entrypoint.sh"]
+CMD ["/opt/flip/entrypoint.sh"]

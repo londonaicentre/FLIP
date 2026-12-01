@@ -397,12 +397,6 @@ def test_get_user_rejects_malformed_emails_before_calling_keycloak(keycloak, pro
     assert _admin_calls(keycloak) == []
 
 
-def test_get_user_rejects_a_non_uuid_id(keycloak, provider):
-    with pytest.raises(InvalidIdentifierError):
-        provider.get_user(user_id="not-a-uuid")
-    assert _admin_calls(keycloak) == []
-
-
 def test_get_user_requires_an_identifier(provider):
     with pytest.raises(InvalidIdentifierError):
         provider.get_user()
@@ -421,9 +415,45 @@ def test_set_enabled_updates_the_user(keycloak, provider):
     assert keycloak.users[alice]["enabled"] is True
 
 
+def test_disabling_a_user_logs_them_out_and_enabling_does_not(keycloak, provider):
+    """Otherwise a session from before the disable works again once the account is re-enabled."""
+    alice = keycloak.add_user("alice@example.com")
+    provider.set_enabled("alice@example.com", False)
+    assert keycloak.logged_out == [alice]
+    provider.set_enabled("alice@example.com", True)
+    assert keycloak.logged_out == [alice]
+
+
+def test_is_enabled_asks_for_an_exact_username_match(keycloak, provider):
+    """A prefix search could answer for an enabled near-namesake of a disabled user."""
+    keycloak.add_user("alice@example.com")
+    provider.is_enabled("alice@example.com")
+    params = parse_qs(keycloak.requests[-1].url.query.decode())
+    assert params["username"] == ["alice@example.com"]
+    assert params["exact"] == ["true"]
+
+
+def test_a_user_record_without_the_enabled_flag_is_not_enabled(keycloak, provider):
+    alice = keycloak.add_user("alice@example.com")
+    del keycloak.users[alice]["enabled"]
+    assert provider.is_enabled("alice@example.com") is False
+
+
 def test_set_enabled_for_an_unknown_user_is_not_found(provider):
     with pytest.raises(UserNotFoundError):
         provider.set_enabled("ghost@example.com", False)
+
+
+def test_is_enabled_reflects_the_realm_s_enabled_flag(keycloak, provider):
+    keycloak.add_user("alice@example.com")
+    keycloak.add_user("bob@example.com", enabled=False)
+    assert provider.is_enabled("alice@example.com") is True
+    assert provider.is_enabled("bob@example.com") is False
+
+
+def test_a_user_missing_from_the_realm_is_not_enabled(provider):
+    """A token can outlive its user; that is a refusal, not a provider failure."""
+    assert provider.is_enabled("ghost@example.com") is False
 
 
 def test_delete_user_removes_the_user(keycloak, provider):
@@ -470,7 +500,9 @@ def test_get_user_by_id_of_a_service_account_is_not_found(keycloak, provider):
         ("GET", "/users/{alice}", lambda p, alice: p.get_user(user_id=alice), "Failed to get user"),
         ("GET", "/users", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to look up user"),
         ("PUT", "/users/{alice}", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to update user"),
+        ("POST", "/logout", lambda p, _: p.set_enabled("alice@example.com", False), "Failed to update user"),
         ("DELETE", "/users/{alice}", lambda p, _: p.delete_user("alice@example.com"), "Failed to delete user"),
+        ("GET", "/users", lambda p, _: p.is_enabled("alice@example.com"), "Failed to look up user"),
         ("GET", "/credentials", lambda p, _: p.is_mfa_enabled("alice@example.com"), "Failed to fetch MFA state"),
         ("DELETE", "/credentials/{otp}", lambda p, _: p.reset_mfa("alice@example.com"), "Failed to reset user MFA"),
         ("POST", "/logout", lambda p, _: p.reset_mfa("alice@example.com"), "Failed to reset user MFA"),
@@ -506,6 +538,22 @@ def test_create_user_registers_the_email_and_sends_the_set_password_email(keyclo
     assert actions == ["UPDATE_PASSWORD"]
     assert params["client_id"] == "flip-ui"
     assert keycloak.password_resets == []
+
+
+def test_create_user_whose_invite_fails_does_not_leave_the_account_behind(keycloak):
+    """The caller is told the registration failed; a leftover account would turn its retry into a 409."""
+
+    def invite_times_out(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/execute-actions-email"):
+            raise httpx.ReadTimeout("timed out", request=request)
+        return keycloak.handler(request)
+
+    provider = KeycloakIdentityProvider(_settings(), transport=httpx.MockTransport(invite_times_out))
+
+    with pytest.raises(IdentityProviderUnavailable):
+        provider.create_user("new@example.com")
+
+    assert not any(user["email"] == "new@example.com" for user in keycloak.users.values())
 
 
 def test_create_user_with_suppress_invite_sends_nothing(keycloak, provider):

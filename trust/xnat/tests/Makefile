@@ -14,7 +14,7 @@
 
 lint_command = uv run ruff check .
 mypy_command = uv run mypy . --ignore-missing-imports
-pytest_command = uv run pytest --tb=short
+pytest_command = uv run pytest -n auto --tb=short
 
 lint:
 	$(lint_command)

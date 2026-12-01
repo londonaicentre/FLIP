@@ -15,7 +15,7 @@
 KIT_ENV_FILE=../.env.GSTT.development.example
 ifneq ("$(wildcard $(KIT_ENV_FILE))","")
 include $(KIT_ENV_FILE)
-export $(shell sed 's/=.*//' $(KIT_ENV_FILE))
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' $(KIT_ENV_FILE))
 endif
 
 service_name = data-access-api
