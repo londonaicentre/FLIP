@@ -53,9 +53,7 @@ exit "${STUB_EXIT:-0}"
 REFUSED = "Exit Code: 305\nFailed to initialize the connection to the SuperLink."
 
 
-def _start(
-    tmp_path: Path, mode: str = "exit", exit_code: int = 0, heartbeat: Path | None = None, **env_overrides: str
-):
+def _start(tmp_path: Path, mode: str = "exit", exit_code: int = 0, heartbeat: Path | None = None, **env_overrides: str):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "flower-supernode").write_text(STUB)
