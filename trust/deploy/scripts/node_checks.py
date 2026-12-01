@@ -63,13 +63,17 @@ ROWS = (
 # A sample: a node that blocks both may still allow others. test_trust_endpoints.py keeps them off the declared list.
 UNDECLARED = ("example.com", "www.wikipedia.org")
 EGRESS_REFS = ("SATRE 5.5.01", "SATRE 2.2.11")
+# The requirements a row tests, set on the row whatever it reports (an ERROR or an early FAIL included).
+ROW_REFS = {"declared endpoints reachable": EGRESS_REFS, "undeclared destinations blocked": EGRESS_REFS}
 # Run inside a container: says for each target what answered. A URL goes the way the container's own traffic
-# does (its proxy settings included); a host:port is dialled directly with a TLS hello, which is what a firewall
-# that filters by server name judges. Reads the targets as JSON on its last line and prints {target: answer}:
+# does (its proxy settings included); a host:port gets a TLS hello, which is what a firewall that filters by
+# server name judges, sent through the container's proxy only when asked to (the Flower client uses it, the
+# NVFLARE client dials directly). Reads {"targets": [...], "proxied": bool} as JSON on its last line and prints
+# {target: answer}:
 # "reached" (a 2xx, or a completed handshake), "answered …" (something replied, but not that: an HTTP error, a
 # certificate the container does not trust, a refused hello), or the reason nothing did. `answered()` reads it.
 PROBE = r"""
-import json, socket, ssl, sys, urllib.error, urllib.request
+import http.client, json, socket, ssl, sys, urllib.error, urllib.parse, urllib.request
 
 UNTRUSTED = "answered with a certificate this container does not trust"
 
@@ -85,10 +89,20 @@ def url(url):
         return f"{type(reason).__name__}: {reason}"
     return "reached"
 
-def tls(target):
+def dial(host, port, proxied):
+    proxy = urllib.request.getproxies().get("https") if proxied else None
+    if not proxy or urllib.request.proxy_bypass(host):
+        return socket.create_connection((host, port), timeout=8)
+    via = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    tunnel = http.client.HTTPConnection(via.hostname, via.port or 80, timeout=8)
+    tunnel.set_tunnel(host, port)
+    tunnel.connect()  # a refused CONNECT raises "Tunnel connection failed: 403"
+    return tunnel.sock
+
+def tls(target, proxied):
     host, _, port = target.rpartition(":")
     try:
-        with socket.create_connection((host, int(port)), timeout=8) as raw:
+        with dial(host, int(port), proxied) as raw:
             with ssl.create_default_context().wrap_socket(raw, server_hostname=host):
                 pass
     except ssl.SSLCertVerificationError:
@@ -102,8 +116,8 @@ def tls(target):
         return f"{type(error).__name__}: {error}"
     return "reached"
 
-targets = json.loads(sys.stdin.readlines()[-1])
-print(json.dumps({t: url(t) if t.startswith("http") else tls(t) for t in targets}))
+asked = json.loads(sys.stdin.readlines()[-1])
+print(json.dumps({t: url(t) if t.startswith("http") else tls(t, asked["proxied"]) for t in asked["targets"]}))
 """
 
 
@@ -211,10 +225,13 @@ def check_hub_heartbeat(
     )
 
 
-def probe(node: Node, pod: str, targets: list[str]) -> dict[str, str]:
-    """What answered from inside a container: {target: "reached" or why not}. Raises when the probe cannot run."""
+def probe(node: Node, pod: str, targets: list[str], proxied: bool = False) -> dict[str, str]:
+    """What answered from inside a container: {target: "reached" or why not}. Raises when the probe cannot run.
+
+    ``proxied`` sends a host:port target's TLS hello through the container's proxy, as the Flower client's is.
+    """
     script = f"python3 -c {shlex.quote(PROBE)}"
-    ok, out = node.exec(pod, script, stdin=json.dumps(targets))
+    ok, out = node.exec(pod, script, stdin=json.dumps({"targets": targets, "proxied": proxied}))
     try:
         answers = json.loads(out.strip().splitlines()[-1]) if ok else None
     except (json.JSONDecodeError, IndexError):
@@ -271,13 +288,13 @@ def check_declared_reachable(node: Node, backend: str, fl_enabled: bool) -> Chec
         target = fl_server(node, client, backend)
         if not target:
             return failed(name, f"could not read the FL server's address from {client}")
-        answer = probe(node, client, [target])[target]
+        answer = probe(node, client, [target], proxied=backend == "flower")[target]
         found.append(f"FL server {target}")
         if not answered(answer):
             problems.append(f"FL server {target}: {answer}")
     if problems:
-        return Check(name, trust_checks.Status.FAIL, "; ".join(problems), refs=EGRESS_REFS)
-    return Check(name, trust_checks.Status.PASS, ", ".join(found) + " answered", refs=EGRESS_REFS)
+        return failed(name, "; ".join(problems))
+    return passed(name, ", ".join(found) + " answered")
 
 
 def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
@@ -289,32 +306,31 @@ def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
     was learned about it. A pass gives the reason each attempt failed, so "blocked" can be told from "no DNS".
     """
     name = "undeclared destinations blocked"
-    pods = [node.pod("trust-api"), node.pod("fl-client") if fl_enabled else "skip"]
+    pods = [node.pod(component) for component in ("trust-api", *(["fl-client"] if fl_enabled else []))]
     if not all(pods):
         return failed(name, "trust-api or the fl-client is not running, so its network could not be sampled")
-    targets = [f"https://{host}/" for host in UNDECLARED]
-    reached, reasons = [], []
+    targets = {f"https://{host}/": host for host in UNDECLARED}
+    reached, middlebox, blocked = [], [], []
     for pod in pods:
-        if pod == "skip":
-            continue
-        for host, answer in zip(UNDECLARED, probe(node, pod, targets).values()):
-            (reached if answered(answer) else reasons).append(
-                f"{host} from {pod}" + ("" if answered(answer) else f": {answer}")
-            )
+        for target, answer in probe(node, pod, list(targets)).items():
+            where = f"{targets[target]} from {pod}"
+            # Both sample hosts serve a 2xx under a public certificate: anything else that answered is a firewall's
+            # block page or a TLS-inspecting proxy, which is the network saying no.
+            if answer == "reached":
+                reached.append(where)
+            elif answered(answer):
+                middlebox.append(f"{where}: {answer}")
+            else:
+                blocked.append(f"{where}: {answer}")
     if reached:
         return Check(
             name,
             trust_checks.Status.WARN,
             "answered on 443: " + ", ".join(reached) + ". The node's network allows destinations outside FLIP's list",
             hints=("FLIP's list: docs → Deploy a trust node → Network requirements",),
-            refs=EGRESS_REFS,
         )
-    return Check(
-        name,
-        trust_checks.Status.PASS,
-        "none answered (a sample, not a proof): " + "; ".join(reasons),
-        refs=EGRESS_REFS,
-    )
+    found = blocked + [f"{m} (a middlebox answered)" for m in middlebox]
+    return passed(name, "none answered (a sample, not a proof): " + "; ".join(found))
 
 
 def check_omop_seeded(node: Node) -> Check:
@@ -669,7 +685,7 @@ def run_checks(
     checks: list[Check] = []
 
     def record(check: Check) -> None:
-        checks.append(check)
+        checks.append(replace(check, refs=ROW_REFS[check.name]) if check.name in ROW_REFS else check)
         is_pass = check.status is trust_checks.Status.PASS
         print(f"  ✅ {check.name}" if is_pass else f"  {check.status.glyph} {check.name}: {check.detail}")
 
@@ -677,7 +693,7 @@ def run_checks(
         record(trust_checks.run(name, check))
 
     def skip(name: str, reason: str) -> None:
-        checks.append(skipped(name, reason))
+        checks.append(replace(skipped(name, reason), refs=ROW_REFS.get(name, ())))
         print(f"  ⏭️  {name}: skipped, {reason}")
 
     attempt("services ready", ready)

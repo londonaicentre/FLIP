@@ -109,7 +109,8 @@ class FakeCluster:
     def exec(self, pod, script, stdin=None):
         self.exec_log.append((pod, script, stdin))
         if "urllib.error" in script:  # the egress probe: its targets arrive on stdin
-            answers = {t: "TimeoutError: timed out" if t in self.unreachable else "reached" for t in json.loads(stdin)}
+            targets = json.loads(stdin)["targets"]
+            answers = {t: "TimeoutError: timed out" if t in self.unreachable else "reached" for t in targets}
             return True, json.dumps({t: self.answers.get(t, answer) for t, answer in answers.items()})
         if script == "printenv CENTRAL_HUB_API_URL":
             return True, self.hub_url
@@ -953,8 +954,11 @@ def test_declared_endpoints_are_asked_from_the_containers_that_use_them(backend)
     assert "hub API https://hub.example/api/health" in check.detail
     assert "FL server fl.hub.example:8002" in check.detail
     probes = [(pod, json.loads(stdin)) for pod, script, stdin in cluster.exec_log if "urllib.error" in script]
-    assert probes == [("trust-api-0", ["https://hub.example/api/health"]), ("fl-client-0", ["fl.hub.example:8002"])]
-    assert "SATRE 2.2.11" in check.refs
+    assert probes == [
+        ("trust-api-0", {"targets": ["https://hub.example/api/health"], "proxied": False}),
+        # The Flower client dials through the container's proxy; the NVFLARE client ignores it.
+        ("fl-client-0", {"targets": ["fl.hub.example:8002"], "proxied": backend == "flower"}),
+    ]
 
 
 def test_a_declared_endpoint_that_does_not_answer_is_a_failure_naming_it():
@@ -1017,21 +1021,29 @@ def test_a_node_whose_network_blocks_the_sample_passes_and_says_it_is_a_sample()
     assert "example.com from trust-api-0: TimeoutError: timed out" in check.detail, "each attempt's reason is kept"
 
 
-def test_an_error_page_from_an_undeclared_host_still_means_the_network_let_it_out():
-    cluster = FakeCluster(
-        unreachable={"https://www.wikipedia.org/"}, answers={"https://example.com/": "answered HTTP 403"}
-    )
+@pytest.mark.parametrize(
+    "answer",
+    ["answered HTTP 403", "answered with a certificate this container does not trust"],
+    ids=["a block page", "a TLS-inspecting proxy"],
+)
+def test_a_middlebox_answering_for_an_undeclared_host_is_the_network_saying_no(answer):
+    """Both sample hosts serve a 2xx under a public certificate: anything else came from in between (FLIP#2094)."""
+    cluster = FakeCluster(unreachable={"https://www.wikipedia.org/"}, answers={"https://example.com/": answer})
     check = selftest.node_checks.check_undeclared_blocked(cluster, fl_enabled=False)
-    assert check.status.value == "warn"
-    assert "example.com from trust-api-0" in check.detail
+    assert check.status.value == "pass", check
+    assert f"example.com from trust-api-0: {answer} (a middlebox answered)" in check.detail
 
 
 # The probe itself, run for real against sockets on this machine: the fakes above answer in its place.
 
 
-def _probe(targets):
+def _probe(targets, proxied=False, env=None):
     out = subprocess.run(
-        [sys.executable, "-c", selftest.node_checks.PROBE], input=json.dumps(targets), capture_output=True, text=True
+        [sys.executable, "-c", selftest.node_checks.PROBE],
+        input=json.dumps({"targets": targets, "proxied": proxied}),
+        capture_output=True,
+        text=True,
+        env=env,
     )
     return json.loads(out.stdout)
 
@@ -1073,6 +1085,36 @@ def test_the_probe_tells_an_answer_from_silence():
     assert list(judged.values()) == [True, True, False, True, False, False]
 
 
+def test_a_proxied_tls_hello_goes_through_the_containers_proxy():
+    """The Flower client's own traffic takes HTTPS_PROXY, so its probe does too; a refused CONNECT says so."""
+    import os
+    import socket
+    import threading
+
+    proxy = socket.socket()
+    proxy.bind(("127.0.0.1", 0))
+    proxy.listen(1)
+    asked = []
+
+    def refuse():
+        connection, _ = proxy.accept()
+        asked.append(connection.recv(4096).split(b"\r\n", 1)[0].decode())
+        connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        connection.close()
+
+    threading.Thread(target=refuse, daemon=True).start()
+    env = {**os.environ, "HTTPS_PROXY": f"http://127.0.0.1:{proxy.getsockname()[1]}", "NO_PROXY": ""}
+    env.pop("no_proxy", None)
+    target = "fl.hub.example:9092"
+
+    answer = _probe([target], proxied=True, env=env)[target]
+
+    assert asked == [f"CONNECT {target} HTTP/1.1"]
+    assert "Tunnel connection failed: 403" in answer
+    assert not selftest.node_checks.answered(answer)
+    proxy.close()
+
+
 def test_an_open_network_is_a_warning_that_names_what_answered_and_never_fails_the_run():
     cluster = FakeCluster(unreachable={"https://www.wikipedia.org/"})
     check = selftest.node_checks.check_undeclared_blocked(cluster, fl_enabled=True)
@@ -1080,7 +1122,19 @@ def test_an_open_network_is_a_warning_that_names_what_answered_and_never_fails_t
     assert check.ok
     assert "example.com from trust-api-0, example.com from fl-client-0" in check.detail
     assert "wikipedia" not in check.detail
-    assert check.refs == ("SATRE 5.5.01", "SATRE 2.2.11")
+
+
+def test_the_egress_rows_cite_satre_whatever_they_report():
+    """An early failure or an error is still the row that tests SATRE 5.5.01 and 2.2.11."""
+    cluster = FakeCluster(hub_url="", health='{"status":"ok","hub_key_match":true}')
+    cluster.pods.pop("fl-client")
+    checks = {c.name: c for c in selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)}
+    for name in ("declared endpoints reachable", "undeclared destinations blocked"):
+        assert checks[name].status.value in ("fail", "error"), checks[name]
+        assert checks[name].refs == ("SATRE 5.5.01", "SATRE 2.2.11"), checks[name]
+    skipped = _checks(_values(), smoke=lambda: (0, "ok", ""))["declared endpoints reachable"]
+    assert skipped.status.value == "skipped"
+    assert skipped.refs == ("SATRE 5.5.01", "SATRE 2.2.11")
 
 
 def test_a_probe_that_cannot_run_could_not_run():
