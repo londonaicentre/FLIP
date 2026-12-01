@@ -146,8 +146,10 @@ and it refuses the claim if a job arrived in between. A claim that is never fini
 itself after about two hours, so a dead agent cannot lock the Trust out of training.
 
 **6–7.** The agent pulls the published chart for the target release and runs ``helm upgrade
---reset-then-reuse-values``: the new release's defaults apply, the Trust's live values are kept on top, and only the
-image tag moves. It then waits for ``trust-api`` to come back healthy and report the target release.
+--reset-then-reuse-values``: the new release's defaults apply, the Trust's live values are kept on top, and the image
+tag moves (with the FL client's pin when it only tracks the release). If the release would write a Role or
+RoleBinding, the agent stops first and reports **Failed**, having changed nothing. It then waits for ``trust-api`` to
+come back healthy and report the target release.
 
 **8–9.** The agent reports success or failure. My Trust shows the result.
 
@@ -250,6 +252,20 @@ How the agent behaves:
   Secrets means *listing* them, and a list returns their contents. That write access reaches the Trust's
   governance document too, so before reporting an upgrade as done the agent compares the live document with the
   one the release carries and reports **Failed** if they differ, leaving the release as it is.
+- **It cannot write RBAC, so a release that changes RBAC is moved by hand.** Kubernetes lets only someone who
+  already holds a Role's rules write that Role, and the agent holds few of the chart's (never ``secrets``). The chart
+  keeps versions out of its Roles' and RoleBindings' labels, so an upgrade normally leaves them alone. Before
+  ``helm upgrade``, the agent runs the same upgrade as a dry run and compares its Roles and RoleBindings with the
+  deployed release and the live cluster. If Helm would write one, it reports **Failed** naming them, with nothing
+  changed: upgrade that Trust by hand (``make upgrade-trust-k8s``), then clear the failure.
+- **Move each Kubernetes Trust by hand to the first release with this check.** Until then the agent that runs is the
+  previous release's, which has no such check and fails part-way through that upgrade, because the new chart drops
+  the version labels from every Role. Switch automatic upgrades off, or upgrade the Trust by hand, before its hub
+  offers that release.
+- **The FL client moves with the release.** ``make upgrade-trust-k8s`` pins the FL client image to the release it
+  moves to (``flClient.image.pin``, from the kit's ``DOCKER_FL_TAG``), so a pin equal to the release being left only
+  tracks it and the agent moves it too. To hold the FL client back, pin it to a different build; the omop-db, orthanc
+  and XNAT pins are always holds and never move.
 - **What the narrow identity does and does not buy.** The Role can create and patch Deployments and Jobs, and in
   Kubernetes permission to create workloads amounts to permission to read Secrets: the agent's identity could start a
   pod that mounts any Secret in the namespace. What it does buy is that the credentials are not one ``list`` away and
