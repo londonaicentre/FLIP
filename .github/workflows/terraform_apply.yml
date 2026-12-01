@@ -291,7 +291,8 @@ jobs:
       # The resolver waits per image group: the hub (flip-api) and FL (fl-server,
       # fl-api and Flower's proxy: one workflow, so one budget). A group gets
       # GHCR_WAIT_SECONDS only while its build workflow has a queued, running or
-      # green push run for this commit; otherwise it probes once (an API error
+      # green push run on this branch for this commit (a tag's run publishes no
+      # sha- image, FLIP#2184); otherwise it probes once (an API error
       # waits in full). A push and a dispatch get the same answer (FLIP#1811,
       # scripts/image-wait-budgets.sh).
       - name: Decide how long to wait for this commit's images

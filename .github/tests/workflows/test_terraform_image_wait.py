@@ -54,7 +54,7 @@ wf="${2#*/actions/workflows/}"
 wf="${wf%%/*}"
 echo "$wf" >>"$ASKED"
 if [[ "$wf" == "$ACTIVE" ]]; then
-    echo '{"workflow_runs":[{"status":"queued","conclusion":null}]}'
+    echo '{"workflow_runs":[{"status":"queued","conclusion":null,"head_branch":"develop"}]}'
 else
     echo '{"workflow_runs":[]}'
 fi
@@ -149,6 +149,7 @@ class TheWaitFollowsTheBuilds(unittest.TestCase):
                 "ACTIVE": active,
                 "GITHUB_REPOSITORY": "londonaicentre/FLIP",
                 "GITHUB_SHA": "a" * 40,
+                "GITHUB_REF_NAME": "develop",
                 "FL_BACKEND": backend,
                 "GHCR_WAIT_SECONDS": "900",
                 "RELEASE_TAG": "",
