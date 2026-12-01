@@ -41,6 +41,8 @@ services:
       - ${FL_JOBS_DIR}/net-1:/app/src
     environment:
       - DEBUG=${DEBUG}
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       - SUPERLINK_ADDRESS=fl-server-net-1:8000
       - FL_API_KEY=${FL_API_KEY}
       # Origin allow-list for the server-side bundle fetch (FLIP#905, #1291): the only origin the
@@ -69,7 +71,7 @@ services:
       - default
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -82,6 +84,8 @@ services:
       - ${FL_JOBS_DIR}/net-2:/app/src
     environment:
       - DEBUG=${DEBUG}
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       - SUPERLINK_ADDRESS=fl-server-net-2:8000
       - FL_API_KEY=${FL_API_KEY}
       # Bundle-fetch origin allow-list: the dev object store, like fl-api-net-1 (FLIP#905, #1291).
@@ -102,7 +106,7 @@ services:
       - default
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -233,10 +237,10 @@ services:
       - SUPERLINK_ADDRESS=fl-server-net-1:8000
       # Service name (`fl-api-net-1`), which is the only name that resolves: with no
       # container_name the container is named by the compose project, and the old
-      # `flip-fl-api-net-1` spelling is not a DNS name in any stack. Getting this wrong
-      # fails SILENTLY — register-supernode-keys.sh swallows the DNS error and still exits
-      # 0, leaving SuperNode keys unlabelled and FL metrics attributed to unknown_client
-      # (FLIP#957).
+      # `flip-fl-api-net-1` spelling is not a DNS name in any stack. Getting this wrong makes
+      # the one-shot exit 3 with the error in its log (FLIP#2047), but nothing waits on it:
+      # `make up` and `restart-fl` still return 0, with SuperNode keys unlabelled and FL
+      # metrics attributed to unknown_client (FLIP#957). Check `docker compose ps -a`.
       - FL_API_ADDRESS=http://fl-api-net-1:8000
       - FL_API_KEY=${FL_API_KEY}
       # The script reads ${TRUST_NAMES} as a label list, but the underlying identity it's

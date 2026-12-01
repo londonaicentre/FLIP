@@ -106,6 +106,7 @@ class EmailTemplateTester:
                 f'font-weight: 600; font-size: 16px;">{self.test_user.reset_link_text}</a>'
             ),
             # SES placeholders
+            "{{count}}": "3",
             "{{name}}": self.test_ses.name,
             "{{email}}": self.test_ses.email,
             "{{purpose}}": self.test_ses.purpose,

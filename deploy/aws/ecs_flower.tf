@@ -24,6 +24,14 @@
 # task registers every key each time it runs; add_fl_kits_flower.sh runs it as it is,
 # after copying new keys to EFS, against the running SuperLink.
 
+locals {
+  # EFS volumes, name → access-point key (efs.tf).
+  flower_register_keys_task_volumes = {
+    "efs-fl-net-1-certs" = "fl_server_certs"
+    "efs-fl-net-1-keys"  = "fl_server_keys"
+  }
+}
+
 resource "aws_ecs_task_definition" "flower_register_supernode_keys" {
   count                    = var.enable_efs && var.fl_backend == "flower" ? 1 : 0
   family                   = "flower-register-supernode-keys"
@@ -89,10 +97,7 @@ resource "aws_ecs_task_definition" "flower_register_supernode_keys" {
   }
 
   dynamic "volume" {
-    for_each = {
-      "efs-fl-net-1-certs" = "fl_server_certs"
-      "efs-fl-net-1-keys"  = "fl_server_keys"
-    }
+    for_each = local.flower_register_keys_task_volumes
     content {
       name = volume.key
       efs_volume_configuration {
@@ -120,16 +125,21 @@ resource "aws_ecs_task_definition" "flower_register_supernode_keys" {
 # the EFS re-sync and the FL services' rollout (their task definitions carry the
 # kit as FL_KIT_SOURCE, locals.tf), so it registers against a SuperLink already
 # serving the new kit's certificates (FLIP#1738); tainting re-runs it alone. A new
-# SuperLink task definition that Terraform registers re-runs it too: the replacement
-# task starts with no registered SuperNode. A SuperLink restarted any other way (a
-# revision made by deploy-centralhub, staging power-on, a crash) is not covered: FLIP#1947.
+# SuperLink or fl-api task definition that Terraform registers re-runs it too: the
+# replacement task starts with no registered SuperNode, or no node → trust name map.
+# So does a new security group for either service (FLIP#2093), which moves it onto a
+# fresh task. One restarted any other way (a revision made by deploy-centralhub,
+# staging power-on, a crash) is not covered: FLIP#1947.
 resource "null_resource" "flower_register_supernode_keys" {
   count = var.enable_service_discovery && var.enable_efs && var.fl_backend == "flower" ? 1 : 0
 
   triggers = {
     task_def  = aws_ecs_task_definition.flower_register_supernode_keys[0].arn
     superlink = aws_ecs_task_definition.fl_server_net_1[0].arn
+    fl_api    = aws_ecs_task_definition.fl_api_net_1[0].arn
     creds     = local.flower_creds_base_s3
+    server_sg = aws_security_group.ecs_fl_server.id
+    fl_api_sg = aws_security_group.ecs_fl_api.id
   }
 
   provisioner "local-exec" {

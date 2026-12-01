@@ -12,7 +12,7 @@
 # Flower fleet proxy (FLIP#1517): the SuperLink's only trust-facing listener. See
 # templates/fleet-proxy.conf.template for why it exists and fleet-routes.map for what it lets through.
 
-ARG NGINX_VERSION=1.30.1-alpine
+ARG NGINX_VERSION=1.30.8-alpine
 FROM nginx:${NGINX_VERSION}
 
 # Defaults fit the ECS task, where the proxy shares the SuperLink's network namespace;

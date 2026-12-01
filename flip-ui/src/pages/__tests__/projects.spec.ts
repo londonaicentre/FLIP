@@ -537,7 +537,7 @@ describe("Projects Page", () => {
     });
 
     // The row and the card are both <a>, and main.css bolds every non-nav anchor, so
-    // anything inside without its own weight class inherited semibold. jsdom compiles no
+    // anything inside without its own weight class inherited semibold. The test DOM compiles no
     // Tailwind, so this asserts the guard is on the anchor and the description sits under
     // it; the rendered weight itself is asserted in the group-6 Cypress spec.
     test.each([

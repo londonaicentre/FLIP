@@ -36,6 +36,7 @@ const request = (overrides: Partial<ITrustDecision> = {}): ITrustDecision => ({
     decidedByName: null,
     decidedAt: null,
     decidedAs: null,
+    canDecide: true,
     ...overrides
 });
 
@@ -59,6 +60,14 @@ const mountCard = (decision: ITrustDecision, busy = false) =>
     });
 
 describe("TrustRequestCard (FLIP#1258)", () => {
+    it("shows no decision buttons to a caller who may not decide, and says why (FLIP#2177)", () => {
+        const wrapper = mountCard(request({ canDecide: false }));
+
+        expect(wrapper.find("[data-test='approve-btn']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='decline-btn']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='decided-by-trust']").text()).toBe("Only this Trust's own admin decides");
+    });
+
     it("shows an imaging request with its owner, staging date, cohort and a link to the query", () => {
         const wrapper = mountCard(request());
 

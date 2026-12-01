@@ -45,8 +45,10 @@ import: they live only in that container.
 
 ## Admin console
 
-The admin console is `http://localhost:${KEYCLOAK_PORT:-8180}/admin` (`admin`/`admin`
-unless `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` are set). Use it for what the password grant cannot do in the app:
+The admin console is `http://localhost:${KEYCLOAK_PORT:-8180}/admin`: user `admin` (or
+`KEYCLOAK_ADMIN_USERNAME`), password `KEYCLOAK_ADMIN_PASSWORD` from the hub env file. That password and
+`KEYCLOAK_ADMIN_CLIENT_SECRET` have no default: `make up` mints both into the env file
+(`make generate-keycloak-secrets`; `FORCE=1` rotates them). Use it for what the password grant cannot do in the app:
 
 - enrol or clear a TOTP credential;
 - reset a password.

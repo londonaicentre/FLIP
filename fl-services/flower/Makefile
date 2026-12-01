@@ -46,7 +46,7 @@ APP              ?= xray_classification
 export WORKING_DIR := $(REPO_ROOT)/fl-services/flower/runs
 
 .PHONY: build provision provision-add-supernode upload-creds-to-s3 generate-tls-certificates-net-1 generate-tls-certificates-net-2 \
-        up up-secure down submit _ensure-dev-dirs
+        up up-secure down submit check-env-readonly _ensure-dev-dirs
 
 # Build the flower-* images, tagged $(FL_BUILD_TAG) (:dev unless DOCKER_FL_TAG is given). flwr-base builds first (own invocation) — a plain
 # FROM flower-fl-base in the derived Dockerfiles is invisible to Compose's build graph.
@@ -56,6 +56,16 @@ build:
 	@echo "🛠️  Building flower-{fl-api,superlink,supernode,fleet-proxy}:$(FL_BUILD_TAG)..."
 	$(DEV_COMPOSE) build fl-api superlink supernode-1
 	$(SECURE_COMPOSE) build fleet-proxy
+
+# Assert that the user apps run as cannot write the images' import path (FLIP#1573). CI runs the
+# same script per image, after each build and before the push; this is the local equivalent over the
+# images `build` just produced. Only the images that execute app code are checked: the fleet proxy
+# ships no interpreter and the FL API image runs FLIP's own service code only.
+check-env-readonly:
+	@bash $(REPO_ROOT)/fl-services/flower/scripts/check_image_env_readonly.sh \
+		flower-fl-base:$(FL_BUILD_TAG) \
+		flower-superlink:$(FL_BUILD_TAG) \
+		flower-supernode:$(FL_BUILD_TAG)
 
 # How many SuperNode credentials a provisioning run mints. Defaults to the size of
 # FL_KIT_SLOT_NAMES, the dev slot pool, so a dev kit covers every slot the hub can hand
@@ -91,8 +101,10 @@ provision-add-supernode:
 # For a hub deployment the server cert must carry the ECS hostnames — e.g.:
 #   FLOWER_EXTRA_SERVER_SANS="fl-server-net-1.flip.local,fl.stag.flip.aicentre.co.uk" \
 #     make provision NET_NUMBER=1
-#   make upload-creds-to-s3 NET_NUMBER=1 HUB=stag
+#   make upload-creds-to-s3 NET_NUMBER=1 HUB=stag DRYRUN=
+# Defaults to a dry run, as nvflare's does — pass DRYRUN= to upload for real.
 # For a NEW kit date only: `--delete` removes every key add-fl-kits put under a live one.
+DRYRUN ?= --dryrun
 upload-creds-to-s3:
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }
 	@[ -n "$(FLOWER_KIT_DATE)" ] || { echo "❌ FLOWER_KIT_DATE not set — add it to the env file (e.g. 20260811)"; exit 1; }
@@ -112,8 +124,13 @@ _ensure-dev-dirs:
 up: _ensure-dev-dirs
 	$(DEV_COMPOSE) -p flwr up --remove-orphans
 
-# Standalone SECURE (TLS + SuperNode auth) stack. Needs `make provision` first.
+# Standalone SECURE (TLS + SuperNode auth) stack. Needs `make provision` first, and FL_API_KEY:
+# the SuperNodes wait on the key-registration one-shot, which an fl-api with no key answers 401.
 up-secure: _ensure-dev-dirs
+	@if [ -z "$(FL_API_KEY)" ]; then \
+		echo "❌ FL_API_KEY is not set: no SuperNode would start. Pass FL_API_KEY=<any value>, or set it in $(MAIN_ENV_FILE)."; \
+		exit 1; \
+	fi
 	@if [ ! -f "$(REPO_ROOT)/fl-services/flower/provision/creds/net-$(NET_NUMBER)/certificates/ca.crt" ]; then \
 		echo "❌ Flower TLS certs (net-$(NET_NUMBER)) not found. Run 'make provision NET_NUMBER=$(NET_NUMBER)' first."; \
 		exit 1; \

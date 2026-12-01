@@ -31,7 +31,7 @@ make -C trust up-trust KIT=GSTT              # dev
 make -C trust up-trust KIT=<CODE> HUB=prod   # against a remote hub
 ```
 
-`up-trust` is the first-install verb: it re-seeds on a data-version bump and resets XNAT. To move a live site to a new release, run `make upgrade-onprem-trust KIT=<CODE>` from the repo root instead: it runs the readiness checklist, then the underlying `make -C trust upgrade-trust KIT=<CODE> HUB=<env>`. See [Upgrading a site](../../docs/source/sys-admin/admin-upgrading-sites.rst).
+`up-trust` is the first-install verb: it seeds an empty OMOP or PACS and resets XNAT. To move a live site to a new release, run `make upgrade-onprem-trust KIT=<CODE>` from the repo root instead: it runs the readiness checklist, then the underlying `make -C trust upgrade-trust KIT=<CODE> HUB=<env>`. See [Upgrading a site](../../docs/source/sys-admin/admin-upgrading-sites.rst).
 
 ## File matrix
 
@@ -91,6 +91,13 @@ them (the repo-root `make create-networks` forwards to it), and `up-trust` runs 
 | `${TRUST_NETWORK_NAME}` (`deploy_trust-network-<N>`) | `create-networks-trust-1` / `-2` | this trust's own services |
 | `deploy_central-hub-trust-apis-network` | `create-networks-core` | trust-api ↔ flip-api |
 | `deploy_fl-net-1`, `deploy_fl-net-2` | `create-networks-core` | fl-client ↔ fl-server (FL data plane) |
+
+One more network is the trust project's own and is created by compose, not by `create-networks`:
+`<trust project>_fl-clients` (e.g. `trust1_fl-clients`). The fl-client sits on it **instead of** the trust
+network, beside imaging-api and data-access-api, the only two trust services it calls. Training code runs in
+the fl-client, and on the trust network it could reach every trust service, Orthanc's and XNAT's
+unauthenticated DICOM ports among them (FLIP-SR-102). `scripts/tests/test_fl_client_network.py` holds the
+membership to those three.
 
 So if you hit `network deploy_fl-net-1 declared as external, but could not be found`, the fix is
 `make -C trust create-networks` — starting the hub stack cannot help, and a remote trust operator has no

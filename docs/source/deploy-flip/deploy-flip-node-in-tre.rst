@@ -166,6 +166,24 @@ Central Hub for new instructions:
 - Results (cohort statistics, project status) are pushed outbound from the Trust API to the
   Central Hub.
 
+The Trust API makes exactly four calls to the hub, which is the list a TRE's security team needs in
+order to allow the hub narrowly (a forward proxy that inspects HTTPS can limit it to these):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Call
+     - What it carries
+   * - ``GET /api/tasks/pending``
+     - Nothing; the reply lists the trust's pending tasks.
+   * - ``POST /api/trust/heartbeat``
+     - The trust's health and versions.
+   * - ``POST /api/tasks/{id}/result``
+     - A task's outcome (status, and errors without patient data).
+   * - ``POST /api/cohort/results``
+     - Aggregate cohort statistics, released only above the trust's disclosure threshold.
+
 The Trust API polls every few seconds (``POLL_INTERVAL_SECONDS``, default 5). The settings it
 polls with, and how the hub authenticates it, are on :ref:`trust-authentication`.
 
@@ -248,14 +266,33 @@ with the Ansible playbook:
 - PostgreSQL client libraries (``postgresql-client``)
 - Make
 
-At minimum, provide one NVIDIA GPU for inference and evaluation. For FL training, GPU
-memory requirements depend on the model architecture.
+A GPU is needed for imaging training at any useful scale; its memory requirement depends on the model
+architecture. A CPU-only node (``NUM_AVAILABLE_GPUS=0``) can still run federated evaluation and tabular
+training: on 4 CPUs and 8 GB of memory, the spleen evaluation tutorial scored 12 CT studies in about a
+minute, using under 1 GB, once its data loader ran in-process. Imaging training on such a node needs the
+tutorial's CPU settings (fewer crops per step, no loader workers). Cap the FL client's memory there (a
+``mem_limit`` in a compose override; ``docker update --memory`` lasts only until the container is recreated),
+so a job that overruns ends itself rather than the node's other services.
+
+**A host where you cannot install software.** Some TREs give the operator Docker but not root, and an
+older Python. The FLIP node runs without root (:ref:`onprem-operator-access`): set ``FLIP_UID`` and
+``FLIP_GID`` in the kit to your own ids before the first install, not on the command line for some services
+only, or the FL client and imaging-api end up under different uids and the client cannot clean the image
+cache. The upgrade command (``make upgrade-onprem-trust``) runs its release check through ``uv``, so it fails
+on a host without ``uv``. There, upgrade by hand: check out the release tag, set ``DOCKER_TAG`` and
+``DOCKER_FL_TAG`` in the kit, and pull and recreate the services with ``docker compose`` and the same
+compose files and project name the bring-up used. XNAT's in-place upgrade (``make -C trust/xnat
+upgrade-xnat``) needs only ``make`` and Docker.
 
 Networking
 ----------
 
 Settle the questions on :ref:`readiness-network` first. Then allow the outbound connections
 in :ref:`deploy-trust-node-network`. No inbound connections are needed.
+
+The FL connection goes direct, not through an inspecting proxy (see below). If the TRE's firewall can
+allow it direct on 8002 but not on 443, the production default, set ``FL_EDGE_PORT_OVERRIDE=8002`` in the
+kit file; hub tooling never overwrites that key.
 
 The two FL frameworks look different on the wire:
 
@@ -300,9 +337,9 @@ reading AzureTRE v0.29.1 (September 2026) and cover what differs from the requir
   Docker from cloud-init on Ubuntu 22.04; a workspace service of its own is the longer-lived option. FLIP's Azure
   VM Terraform (:doc:`deploy-flip-node-azure`) does not drop in, because it creates its own network and kit drop.
 - **Open the FL port at both layers.** A workspace's network security group allows outbound internet traffic on
-  443 only, so the kit's FL port (8002 on production, 8003 on staging) needs an outbound NSG rule as well as a
-  firewall rule. The firewall runs no DNS proxy, so that rule names the FL endpoint's fixed IP addresses, not its
-  hostname.
+  443 only. That covers the production FL port (443); any other (8003 on staging, or an ``FL_EDGE_PORT_OVERRIDE``)
+  needs an outbound NSG rule. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
+  that rule names the FL endpoint's fixed IP addresses, not its hostname.
 - **Allow the HTTPS hosts in the firewall.** Add the 443 hosts from :ref:`deploy-trust-node-network` as rules in
   the template's ``pipeline`` section (AzureTRE's
   `firewall rules guide <https://github.com/microsoft/AzureTRE/blob/main/docs/tre-workspace-authors/firewall-rules.md>`_).

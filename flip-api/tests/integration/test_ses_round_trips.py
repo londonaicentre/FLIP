@@ -45,6 +45,7 @@ from flip_api.db.models.main_models import (
     XNATProjectStatus,
 )
 from flip_api.private_services.imaging_notifications import handle_imaging_task_completed
+from flip_api.user_services.access_request import send_access_request_summary
 from flip_api.utils.constants import (
     ACCESS_REQUEST_TEMPLATE_NAME,
     IMAGING_INVITE_TEMPLATE_NAME,
@@ -57,32 +58,28 @@ from flip_api.utils.encryption import XNAT_SETUP_PATH_CONTEXT, encrypt
 # ---------------------------------------------------------------------------
 
 
-def test_request_access_dispatches_templated_email_to_admin(client: TestClient, ses_send_email_recorder):
-    """Access-request endpoint sends one templated email to the admin."""
-    response = client.post(
-        "/api/users/access",
-        json={
-            "email": "applicant@example.com",
-            "full_name": "Ada Applicant",
-            "reason_for_access": "Researching FLIP for ICU project",
-        },
-    )
+def test_access_request_summary_dispatches_one_templated_email_to_admin(
+    client: TestClient, session, ses_send_email_recorder
+):
+    """Submitting sends nothing; the daily summary sends one templated email with the count (FLIP#2135)."""
+    for email in ("ada@example.com", "bob@example.com"):
+        response = client.post(
+            "/api/users/access",
+            json={"email": email, "full_name": "Applicant", "reason_for_access": "Researching FLIP"},
+        )
+        assert response.status_code == 204, response.text
+    assert ses_send_email_recorder == []
 
-    assert response.status_code == 204, response.text
+    assert send_access_request_summary(session) == 2
+
     assert len(ses_send_email_recorder) == 1, f"expected 1 send_email; saw {len(ses_send_email_recorder)}"
-
     call = ses_send_email_recorder[0]
     settings = get_settings()
     assert call["FromEmailAddress"] == settings.AWS_SES_SENDER_EMAIL_ADDRESS
     assert call["Destination"]["ToAddresses"] == [settings.AWS_SES_ADMIN_EMAIL_ADDRESS]
     template = call["Content"]["Template"]
     assert template["TemplateName"] == ACCESS_REQUEST_TEMPLATE_NAME
-    template_data = json.loads(template["TemplateData"])
-    assert template_data == {
-        "email": "applicant@example.com",
-        "name": "Ada Applicant",
-        "purpose": "Researching FLIP for ICU project",
-    }
+    assert json.loads(template["TemplateData"]) == {"count": 2}
 
 
 def test_request_access_validates_email_shape(client: TestClient, ses_send_email_recorder):

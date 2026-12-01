@@ -17,7 +17,7 @@
 | `ecs.tf` | ECS cluster, capacity providers, ECS CloudWatch log groups (the target groups live in `main.tf`, the NLB in `fl_ingress_lza.tf`) |
 | `ecs_services.tf` | ECS Fargate services (flip-api, FL services) |
 | `ecs_tasks.tf` | ECS task definitions for Central Hub services (flip-api + FL) |
-| `efs.tf` | EFS file system, mount targets, and access points (FL workspace) |
+| `efs.tf` | EFS file system, mount targets, access points (FL workspace), and the file system policy (TLS only, each FL task role mounts only its own access points) |
 | `ecs_efs_provision.tf` | ECS provisioning task that pre-populates the FL EFS workspace (FLARE kit or Flower creds, by `fl_backend`) |
 | `ecs_flower.tf` | Flower-only register-supernode-keys one-shot task + run-task trigger (FLIP#566) |
 | `ecs_sg.tf` | ECS security groups |
@@ -97,7 +97,8 @@ Things worth knowing before touching any of it:
   script's manifest, to all three workflow `env:` blocks, and to both GitHub
   environments — `scripts/tests/test_compose_ci_env.sh` fails the build otherwise.
   `FL_EDGE_PORT` (`TF_VAR_fl_edge_port`, FLIP#1852) is an optional key there: unset,
-  the kits flip-api issues carry `FL_SERVER_PORT`, so the staging environment must set it.
+  the kits flip-api issues carry `FL_SERVER_PORT`, so the staging environment must set it (8003), and production
+  sets it to 443 once its trusts dial that listener (FLIP#2051; see the README beside it).
 - **flip-api's task env carries the hub-shared kit values** (`locals.tf`, FLIP#1852):
   `FL_KITS_URI` (the kit bucket prefix of the active backend's kit date),
   `CENTRAL_HUB_API_URL`, both kit dates, `DOCKER_TAG`, `DOCKER_FL_TAG`, `NLB_SUBDOMAIN`,
@@ -129,8 +130,9 @@ Things worth knowing before touching any of it:
   An apply waits for this commit's image per group, `GHCR_WAIT_SECONDS_HUB` and
   `GHCR_WAIT_SECONDS_FL` (each defaulting to `GHCR_WAIT_SECONDS`), which
   `terraform_apply.yml` sets with `scripts/image-wait-budgets.sh`: the full budget only
-  while the group's build workflow has a queued, running or green push run for the
-  commit, else one probe; an API error waits in full (FLIP#1811). fl-server and fl-api
+  while the group's build workflow has a queued, running or green push run on the
+  apply's branch for the commit (a tag pushed on it publishes no `sha-` image, FLIP#2184),
+  else one probe; an API error waits in full (FLIP#1811). fl-server and fl-api
   share the FL budget: once one exhausts it the other probes once. A build started by
   hand after a red push run is not seen: re-dispatch the apply once it is green.
 - **`RELEASE_TAG` (`v<X.Y.Z>`, FLIP#1283) makes the resolver release-aware.** When
@@ -172,6 +174,18 @@ Things worth knowing before touching any of it:
   private subnet — so the plan is asked instead.
   Release a held apply by re-dispatching `terraform_apply.yml` with the
   `fl_quiesced: true` input; a plain re-run reads the same plan and holds again.
+- **A plan that replaces a security group delete-first, or under a fixed name, fails**
+  (`scripts/check-sg-replacement.sh`, FLIP#2093): on the PR plan and before every
+  apply, and neither `fl_quiesced` nor a stopped estate releases it. An attached group
+  cannot be deleted, so such a replacement strands its rules. A group an ECS service
+  runs in takes `name_prefix` + `create_before_destroy`, and so does every rule that
+  names it (`tests/test_ecs_sg_create_before_destroy.py`).
+- **A production apply is never re-run.** On `main` the apply job refuses a run whose
+  `run_attempt` is above 1, and one whose commit is no longer the tip of `main` (asked
+  of the API), before any AWS call: a re-run keeps its run's commit, so re-running an
+  older apply would roll production back. A failed or held production apply is
+  re-dispatched on `main` instead, with `fl_quiesced` and/or `release_tag` as the case
+  needs. Staging (`develop`) re-runs as before.
 - **A plan that touches the LZA FL ingress gets an advisory, never a hold**
   (`WATCHED_LZA_INGRESS_PREFIXES` in the same script: the internal FL NLB, its
   security group and ingress rules, and the `/flip/networking/*` edge-handoff

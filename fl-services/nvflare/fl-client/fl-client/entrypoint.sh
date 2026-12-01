@@ -24,7 +24,7 @@ fi
 ###### Kit check ################################################
 #################################################################
 # The kit's local/ and startup/ are mounted read-only (FLIP#1570): fl-client-init
-# (/app/fl-client-init.sh) rendered resources.json, log_config.json and the site
+# (/opt/flip/fl-client-init.sh) rendered resources.json, log_config.json and the site
 # privacy policy before this container started. Start without writing to the kit,
 # and refuse to start on a render that is missing or does not match this container's
 # configuration (fail closed): an unfiltered client must never run.

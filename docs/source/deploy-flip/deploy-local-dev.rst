@@ -335,7 +335,8 @@ Step 8 — Sign in and check
 
 - UI: ``http://localhost:<UI_PORT>``
 - API docs: ``http://localhost:8080/api/docs``
-- Keycloak console: ``http://localhost:8180/admin`` (``admin`` / ``admin``)
+- Keycloak console: ``http://localhost:8180/admin`` (user ``admin``, password
+  ``KEYCLOAK_ADMIN_PASSWORD`` from ``.env.development``, which ``make up`` generates)
 - Object store console: ``http://localhost:9001`` (access key ``flip-dev``,
   secret key ``flip-dev-object-store`` unless you set
   ``OBJECT_STORE_ACCESS_KEY`` / ``OBJECT_STORE_SECRET_KEY``)
@@ -411,8 +412,9 @@ Day-to-day use
    * - ``make down``
      - Stop everything (data is kept)
    * - ``make restart-no-trust``
-     - Restart the hub API. Runs in the foreground, and removes the running
-       FL API and FL server containers; ``make up-no-trust`` brings them back.
+     - Recreate the hub API container alone, in the background. The database,
+       the FL services and the trusts keep running; a stopped database, Keycloak
+       or object store is started first.
    * - ``make up BUILD=true``
      - Rebuild images after a dependency or Dockerfile change. Ordinary
        source edits are bind-mounted and reload live (see

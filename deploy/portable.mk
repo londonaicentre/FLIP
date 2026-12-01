@@ -33,7 +33,7 @@ prepare_host_dirs_hint = echo "   or have the host owner run, as root: make -C t
 # Who runs each container that writes a bind mount (FLIP#1731). A kit may set FLIP_UID and
 # FLIP_GID to the operator's own ids: those containers then run as them, so directories the
 # operator creates with mkdir are already right and nothing needs chown. Unset, each image keeps
-# its own user. The prod composes carry the same defaults (`${FLIP_UID:-1000}` …), so Make and
+# its own user. Their compose services carry the same defaults (`${FLIP_UID:-1000}` …), so Make and
 # compose cannot disagree about who must own a directory. FLIP_GID follows FLIP_UID when the kit
 # sets only FLIP_UID (the checklist's Container uid row applies the same default), and is exported
 # because compose reads it from the environment. FLIP_UID is a first-install choice: a site's data

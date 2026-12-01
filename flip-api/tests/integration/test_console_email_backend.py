@@ -32,6 +32,7 @@ from flip_api.config import get_settings
 from flip_api.db.models.main_models import Queries, TaskStatus, TaskType, TrustTask
 from flip_api.db.models.user_models import AccessRequest
 from flip_api.private_services.imaging_notifications import handle_imaging_task_completed
+from flip_api.user_services.access_request import send_access_request_summary
 from flip_api.utils.constants import (
     ACCESS_REQUEST_TEMPLATE_NAME,
     IMAGING_INVITE_TEMPLATE_NAME,
@@ -56,26 +57,27 @@ def console_backend(monkeypatch):
     monkeypatch.setattr(get_settings(), "EMAIL_BACKEND", "console")
 
 
-def test_request_access_succeeds_and_logs_instead_of_sending(client: TestClient, session, caplog):
-    """The access request is persisted and flagged notified with no SES call."""
-    with caplog.at_level(logging.INFO, logger="uvicorn"):
-        response = client.post(
-            "/api/users/access",
-            json={
-                "email": "applicant@example.com",
-                "full_name": "Ada Applicant",
-                "reason_for_access": "Researching FLIP for ICU project",
-            },
-        )
-
+def test_access_request_summary_logs_instead_of_sending(client: TestClient, session, caplog):
+    """A stored request reaches the daily summary, which the console backend logs and flags notified."""
+    response = client.post(
+        "/api/users/access",
+        json={
+            "email": "applicant@example.com",
+            "full_name": "Ada Applicant",
+            "reason_for_access": "Researching FLIP for ICU project",
+        },
+    )
     assert response.status_code == 204, response.text
+
+    with caplog.at_level(logging.INFO, logger="uvicorn"):
+        assert send_access_request_summary(session) == 1
+
     assert ACCESS_REQUEST_TEMPLATE_NAME in caplog.text
     assert get_settings().AWS_SES_ADMIN_EMAIL_ADDRESS in caplog.text
-
     persisted = session.exec(select(AccessRequest).where(AccessRequest.email == "applicant@example.com")).one()
-    # The console backend "succeeds", so the row is flagged notified — in dev
-    # there is no operator working the WHERE email_notified IS false queue.
+    # The console backend "succeeds", so the row is flagged notified and the next summary skips it.
     assert persisted.email_notified is True
+    assert send_access_request_summary(session) == 0
 
 
 def test_imaging_notifications_log_both_templates_without_leaking_the_invite_link(

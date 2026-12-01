@@ -88,15 +88,16 @@ governance:
 # and silently stops taking effect — see README "Upgrading: trustData.version replaces the two
 # per-store pins".
 trustData:
-  version: "20261019"
+  version: "20261125"
   hfRepo: "aicentreflip/trust-data"
   # Seeding (FLIP#1187). The trust-seed post-install/post-upgrade hook loads this trust's slice
   # of `projects` from the dataset into the running omop-db (rows, plus the DICOM vocabulary)
   # and — when `orthanc` is on — the matching studies into Orthanc over its REST API. It
   # replaced the pgdata / Orthanc volume snapshots (the former omopDb.initJob / orthanc.initJob):
-  # both stores start on empty PVCs and are filled here. Idempotent on every upgrade: only the
-  # listed projects' rows are replaced, the vocabulary load skips itself when present, Orthanc
-  # dedupes on SOPInstanceUID. The licensed core vocabulary is still omopDb.vocabLoad.
+  # both stores start on empty PVCs and are filled here. Each half seeds only a store that is still
+  # empty (FLIP#2111): an omop-db with no imaging row, an Orthanc with no study. So an upgrade of a
+  # seeded trust fetches and loads nothing, and a trustData.version bump reaches it only through an
+  # explicit `make -C trust/deploy/helm reseed KIT=<CODE>`. The licensed core vocabulary is still omopDb.vocabLoad.
   seed:
     enabled: true
     omop: true
@@ -114,9 +115,9 @@ trustData:
     numTrusts: 2
     # The FLIP git ref the seed tools (trust/omop-db's omop_db_tools, trust/orthanc/
     # seed_orthanc.py) are installed from at run time — the chart ships no copy and no
-    # image of them. Use the ref your service images were built from: `main` for :prod
-    # tags, `develop` for :stag, a sha for a pinned deploy.
-    sourceRef: "develop"
+    # image of them. Empty = the ref of the tag trust-api runs (flip-trust.seedSourceRef,
+    # FLIP#2118). Set it to seed with other tools, or when the render asks for it.
+    sourceRef: ""
     # uv's official image (python + uv, Debian slim), from FLIP's GHCR mirror. Upstream carries
     # floating tags only, so the digest is what pins it: with `digest` set the image is
     # `<repository>@<digest>` and `tag` is documentation. The digest is the manifest's
@@ -134,8 +135,13 @@ trustData:
     # killed between them leaves a database that reports itself loaded while holding an
     # incomplete vocabulary, which every later upgrade then skips. Set true for one upgrade to
     # reload over it (it duplicates concept_relationship rows, which has no unique key), then
-    # put it back.
+    # put it back. On a database that already holds data that reload is all it does; an empty one
+    # is seeded as usual.
     forceDicomVocab: false
+    # Seed a store that already holds data, Orthanc clearing the listed projects' studies first.
+    # Leave false: `make -C trust/deploy/helm reseed KIT=<CODE>` sets it for one run of the seed Job,
+    # which is how a trust moves to a new trustData.version.
+    reseed: false
     # Scratch for the fetched tables, the vocabulary zip and — with `orthanc` on — the DICOM
     # sets and their extraction (~2 GB + ~2 GB for the two default projects).
     workDirSize: 8Gi
@@ -268,8 +274,12 @@ trustApi:
     # HTTP header the hub reads the per-trust API key from. Must match the hub's
     # TRUST_API_KEY_HEADER; the platform default (.env.development.example, the
     # prod/dev compose, and register_trust's Hub-shared block) is "Authorization".
-    # A mismatch makes the hub answer 401 "API key is missing".
+    # A mismatch makes the hub answer 401 "API key is missing". `make sync-kit`
+    # writes the kit's value over this one.
     TRUST_API_KEY_HEADER: "Authorization"  # pragma: allowlist secret
+    # The kit's wrong-host self-check (`make sync-kit` writes the kit's EXPECTED_TRUST_ID):
+    # trust-api exits when the hub resolves it as another trust. Empty leaves the check off.
+    EXPECTED_TRUST_ID: ""
     POLL_INTERVAL_SECONDS: "5"
 
 # ---------------------------------------------------------------------------
@@ -494,6 +504,10 @@ flClient:
     pin: ""
     pullPolicy: Always
   nvflare:
+    # The FL server port the client dials (FLIP#2051), written into the kit's startup/fed_client.json by
+    # the fl-client-init init container. sync-kit fills it from the kit's FL_EDGE_PORT_OVERRIDE, else
+    # FL_EDGE_PORT. Empty keeps the kit's own port.
+    serverPort: ""
     # Site-enforced privacy policy (FLIP#851): rendered into the kit's local/privacy.json
     # by the fl-client-init init container (`python -m flip.nvflare.site_policy`, whose
     # errors are in that container's log) and checked, without writing, by the client's
@@ -573,15 +587,15 @@ flClient:
   flower:
     superlink: ""
     # flwr>=1.36 split --clientappio-api-address into separate --host/--port
-    # flags. Both get a chart value: under Kubernetes the bind host is not a
-    # detail an operator can leave alone, because the tcpSocket probes below
-    # are dialled by kubelet against the POD IP, not loopback. flower-supernode's
-    # own --host default (127.0.0.1) therefore renders a SuperNode that no probe
-    # can ever reach (FLIP#1017) — deliberately NOT the compose default, where
-    # the container is the network namespace and loopback does answer. Set
-    # 0.0.0.0 here to bind the Runtime API on all pod interfaces; keep 127.0.0.1
-    # only alongside an `exec` probe override under flClient.probes.
-    supernodeClientAppIoHost: "0.0.0.0"
+    # flags. The ClientAppIo API has no authentication, and the ClientApps it
+    # serves run as subprocesses inside the fl-client container, so it binds
+    # loopback only, like the Compose trusts. A tcpSocket probe would be dialled
+    # by kubelet against the pod IP and never reach a loopback listener
+    # (FLIP#1017), so the chart renders the Flower fl-client's probes as an
+    # `exec` that connects to 127.0.0.1:<probes.*.port> from inside the
+    # container. 0.0.0.0 would bind every pod interface, where every pod in the
+    # namespace could reach it; nothing in this chart needs that.
+    supernodeClientAppIoHost: "127.0.0.1"
     supernodeClientAppIoPort: "9094"
   resources:
     requests:
@@ -866,6 +880,37 @@ xnat:
     # connections at once and a restarted xnat-web briefly doubles them (FLIP#662).
     maxConnections: 300
     sharedBuffers: "512MB"
+    # Before an upgrade moves xnat-db to a newer PostgreSQL major, dump the xnat database beside
+    # the running cluster for the new server to restore on its first start (FLIP#2071, FLIP#1812).
+    # A pre-upgrade hook, so every path — `make upgrade-trust-k8s`, a plain `helm upgrade`, the
+    # auto-upgrade agent — takes the dump. It does nothing when the volume is already on the image's
+    # major: an ordinary release upgrade, or a pinned xnat whose pin has not moved to a newer major.
+    # A pin that does move, or a site that pinned back after a move and ran the old server again,
+    # is dumped again rather than served from the cluster the guard would refuse.
+    migrateDump:
+      enabled: true
+      # Bounds both of the hook's waits: for xnat-web's pods to go, and for the dump to finish.
+      # On expiry xnat-web is scaled back to where it was and the upgrade fails rather than
+      # applying a release with no dump behind it. The Job's own deadline is this plus 300s.
+      # Helm has to be told to wait longer than the whole hook: the Makefile's HELM_TIMEOUT (45m)
+      # and the agent's own --timeout both derive from this value, and `make deploy` (preflight)
+      # refuses one that is shorter. A plain `helm upgrade` needs --timeout above this + 480s.
+      timeoutSeconds: 1800
+      # Stopping xnat-web is a Kubernetes API call, which the xnat-db image cannot make (no curl,
+      # no kubectl), so that half runs in uv's image — the same mirrored digest as
+      # trustData.seed.image, standard library only, nothing installed at run time.
+      image:
+        repository: ghcr.io/londonaicentre/mirror/astral-sh/uv
+        tag: "python3.13-bookworm-slim"
+        digest: "sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca"
+        pullPolicy: IfNotPresent
+      resources:
+        requests:
+          cpu: "50m"
+          memory: "128Mi"
+        limits:
+          cpu: "500m"
+          memory: "512Mi"
     image:
       repository: ghcr.io/londonaicentre/xnat-db
       tag: stag
@@ -1054,6 +1099,61 @@ autoscaling:
   targetMemoryUtilizationPercentage: 80
 
 # ---------------------------------------------------------------------------
+# Automatic upgrade agent (#1644) — the Kubernetes half of the auto-upgrade epic
+# ---------------------------------------------------------------------------
+# Automatic upgrades are for Kubernetes trusts only: the tick runs as a CronJob in this namespace,
+# against the hub's policy, lease and report endpoints. Compose trusts upgrade by hand.
+#
+# OFF by default, and deliberately so: enabling it hands a ServiceAccount the ability to rewrite
+# every workload in this namespace. Read README.md "Automatic upgrades" before switching it on.
+#
+# What the identity can and cannot do:
+#   - no `secrets` verbs at all; the trust's API key reaches the pod through a projected Secret
+#     volume that carries that one key (items:), which the kubelet mounts without RBAC
+#   - Helm release records live in ConfigMaps (HELM_DRIVER=configmap), because Helm's Secret driver
+#     LISTS secrets by label and a list returns their contents
+#   - the Role enumerates the kinds this chart renders instead of using `*`; the chart's test suite
+#     fails if a template ever renders a kind the Role does not cover
+#
+# The deploy side must agree on the driver: `make deploy` sets HELM_DRIVER=configmap too, and a
+# release still recorded as Secrets is invisible to this agent (it fails the tick rather than
+# installing a second copy underneath the running one).
+autoUpgrade:
+  enabled: false
+  # Hourly. One tick is one decision; a tick that has nothing to
+  # do costs a hub call and exits.
+  schedule: "17 * * * *"
+  suspend: false
+  image:
+    repository: ghcr.io/londonaicentre/trust-upgrade-agent
+    # Empty means the release tag (which is what the agent moves the site to anyway).
+    tag: ""
+    pullPolicy: IfNotPresent
+  # What the agent moves this trust to: `stable` takes only releases (vX.Y.Z). `staging` also takes the
+  # staging candidates cut from develop (vX.Y.Z-dev.N, FLIP#2173), and is for staging trusts only.
+  channel: stable
+  # The published chart, pulled per release. Its --version is the release tag without the leading v.
+  chartRepository: oci://ghcr.io/londonaicentre/charts/flip-trust
+  # The Secret holding this trust's API key, under `trust-api-key`. Empty means the Secret the trust
+  # services read: `secrets.existingName`, or <fullname>-secrets when `secrets.create` is true.
+  # Only that one key is projected into the pod.
+  kitSecretName: ""
+  # The Kubernetes API server's ports as pods reach them after the `kubernetes` Service's DNAT
+  # (`kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes`). The egress
+  # NetworkPolicy opens only these, only while the agent is enabled.
+  apiServerPorts: [443, 6443]
+  backoffLimit: 0
+  # Under the hub's 2h lease, so a stuck tick reports FAILED instead of dying holding the lease.
+  activeDeadlineSeconds: 6600
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+# ---------------------------------------------------------------------------
 # Pod Disruption Budget
 # ---------------------------------------------------------------------------
 podDisruptionBudget:
@@ -1077,6 +1177,15 @@ pacs:
   # Relational queries / extended negotiation. A per-PACS capability, not a preference: a PACS that
   # does not support it rejects the association unless this is false. Ask the PACS team.
   supportsExtendedNegotiations: true
+  # Who may C-STORE into XNAT's DICOM receiver: comma-separated AE titles, IPs/CIDRs or AE@IP entries,
+  # e.g. "PACSSTORE@10.0.0.10", or a YAML list of entries. Empty leaves XNAT's sender whitelist off.
+  # With --set, a comma separates Helm keys: give several entries as a list,
+  # --set 'pacs.storeSenders={PACSSTORE@10.0.0.10,PACSSTORE@10.0.0.11}', or put them in a values file. The NetworkPolicy ingress
+  # rule (networkPolicies.allowedIngressCIDRsWithPorts) is the network-level control; this is the
+  # second layer, and externalTrafficPolicy: Local on the DICOM Service lets XNAT see the PACS's own
+  # address. Use the AE title the PACS *stores* from, which is often not the one it answers queries on:
+  # a wrong entry rejects the C-STORE return leg, and retrievals time out with nothing logged.
+  storeSenders: ""
   # Throttle. A production PACS may refuse further associations after a certain volume, and a trust
   # may want retrieval confined to out-of-hours. Agree the window with the PACS manager.
   # Every helm upgrade sets XNAT's schedule from these, reverting edits made in XNAT's UI. The window
