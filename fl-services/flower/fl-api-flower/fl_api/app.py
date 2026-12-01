@@ -1354,7 +1354,9 @@ def abort_run(run_id: NonNegativeInt) -> JobMetadata:
     # stop` argv, closing the command-line-injection surface; downstream code keeps using
     # the string form.
     src_root = _get_src_root()
-    run_id_str = str(run_id)
+    # FastAPI validates the constraint; explicit conversion also makes the numeric
+    # boundary visible to static analysis before the value enters the command line.
+    run_id_str = str(int(run_id))
     command = ["flwr", "stop", run_id_str, "local", "--format", "json"]
     result = _run_flwr_command(command, src_root, "stop")
 
