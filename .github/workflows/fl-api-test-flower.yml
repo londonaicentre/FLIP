@@ -30,6 +30,8 @@ on:
       - "fl-services/flower/fl-base/Dockerfile"
       # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
       - "fl-services/flower/supervisors/**"
+      # The loop tests/test_supernode_loop.py runs (FLIP#2162).
+      - "fl-services/flower/supernode/**"
       # flip-api's submit timeout, which tests/test_submit_run.py holds above fl-api's worst-case submit (#2162).
       - "flip-api/src/flip_api/fl_services/services/fl_service.py"
       # The log lines add_fl_kits_flower.sh looks for, which tests/test_superlink_lifetime.py holds to fl-api's (#2162).
@@ -49,6 +51,8 @@ on:
       - "fl-services/flower/fl-base/Dockerfile"
       # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
       - "fl-services/flower/supervisors/**"
+      # The loop tests/test_supernode_loop.py runs (FLIP#2162).
+      - "fl-services/flower/supernode/**"
       # flip-api's submit timeout, which tests/test_submit_run.py holds above fl-api's worst-case submit (#2162).
       - "flip-api/src/flip_api/fl_services/services/fl_service.py"
       # The log lines add_fl_kits_flower.sh looks for, which tests/test_superlink_lifetime.py holds to fl-api's (#2162).
