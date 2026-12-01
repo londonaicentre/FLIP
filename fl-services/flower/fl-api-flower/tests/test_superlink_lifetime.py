@@ -396,6 +396,55 @@ def test_the_watcher_looks_for_runs_while_idle(supervised_client, fake_superviso
     assert fake_supervisor.resets[0] is None
 
 
+def test_the_watcher_stops_the_runs_of_an_unknown_run_lifetime_it_cannot_read(
+    supervised_client, fake_supervisor, fake_flwr, monkeypatch
+):
+    """An unknown run lifetime whose supervisor stays unreadable may hold a run open to every trust."""
+    app_module._forget_lifetime()
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    fake_supervisor.read_failures = [UNREADABLE] * 10
+    stopped: list[int] = []
+    monkeypatch.setattr(app_module, "_stop_serverapp_after_run", lambda: stopped.append(1))
+
+    for _ in range(app_module.UNREADABLE_LOOKS_BEFORE_STOP - 1):
+        app_module._follow_superlink_lifetime()
+    assert fake_flwr.order == []
+
+    app_module._follow_superlink_lifetime()
+
+    assert fake_flwr.order == ["list", "stop"]
+    assert stopped == [1]
+    assert fake_supervisor.resets == []
+
+
+def test_a_readable_lifetime_starts_the_count_again(supervised_client, fake_supervisor, fake_flwr):
+    app_module._forget_lifetime()
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    fake_supervisor.select({"Trust_2": "202"})
+    fake_supervisor.read_failures = [UNREADABLE, None, UNREADABLE]
+
+    for _ in range(3):
+        app_module._follow_superlink_lifetime()
+
+    assert "stop" not in fake_flwr.order
+
+
+@pytest.mark.parametrize("lifetime", ["idle", "run"])
+def test_an_unreadable_supervisor_never_stops_a_lifetime_fl_api_knows(
+    supervised_client, src_root, fake_supervisor, fake_flwr, lifetime
+):
+    if lifetime == "run":
+        assert _submit(supervised_client, src_root).status_code == 200
+    fake_flwr.order.clear()
+    fake_flwr.runs = [{"run-id": "42", "status": "running"}] if lifetime == "run" else []
+    fake_supervisor.read_failures = [UNREADABLE] * 10
+
+    for _ in range(app_module.UNREADABLE_LOOKS_BEFORE_STOP + 1):
+        app_module._follow_superlink_lifetime()
+
+    assert "stop" not in fake_flwr.order
+
+
 def test_the_watcher_looks_nothing_up_during_a_lifetime_change(supervised_client, fake_supervisor):
     with app_module._lifetime_lock:
         app_module._follow_superlink_lifetime()
@@ -470,12 +519,62 @@ def test_startup_with_a_run_on_an_idle_lifetime_ends_it(supervised, fake_supervi
     assert "stop" not in fake_flwr.order
 
 
-def test_startup_stops_a_run_on_an_idle_lifetime_when_the_reset_fails(supervised, fake_supervisor, fake_flwr):
+def test_startup_stops_a_run_on_an_idle_lifetime_when_the_reset_fails(
+    supervised, fake_supervisor, fake_flwr, monkeypatch
+):
     fake_flwr.runs = [{"run-id": "7", "status": "running"}]
     fake_supervisor.failures = [HTTPException(502, "The SuperLink did not answer")]
+    stopped: list[int] = []
+    monkeypatch.setattr(app_module, "_stop_serverapp_after_run", lambda: stopped.append(1))
 
     with TestClient(app_module.app):
         assert fake_flwr.order[-2:] == ["reset", "stop"]
+        assert stopped == [1]
+
+
+UNREADABLE = HTTPException(502, "The SuperLink's supervisor answered without a lifetime: {}")
+
+
+@pytest.fixture
+def no_read_retry_wait(monkeypatch):
+    monkeypatch.setattr(app_module, "LIFETIME_READ_RETRY_SECONDS", 0.0)
+
+
+@pytest.mark.parametrize("unreadable", ["error", "not-ready"])
+def test_startup_stops_the_runs_of_a_superlink_whose_lifetime_cannot_be_read(
+    supervised, fake_supervisor, fake_flwr, no_read_retry_wait, monkeypatch, caplog, unreadable
+):
+    """With the lifetime unknown, a run may be on an idle lifetime, open to every trust: it is stopped."""
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    if unreadable == "error":
+        fake_supervisor.read_failures = [UNREADABLE] * app_module.LIFETIME_READ_ATTEMPTS
+    else:
+        fake_supervisor.current = SuperLinkLifetime(None, {}, False, None, ())
+    stopped: list[int] = []
+    monkeypatch.setattr(app_module, "_stop_serverapp_after_run", lambda: stopped.append(1))
+
+    with caplog.at_level(logging.INFO, logger="uvicorn"), TestClient(app_module.app):
+        assert fake_supervisor.reads == app_module.LIFETIME_READ_ATTEMPTS
+        assert fake_flwr.order == ["list", "stop"]
+        assert stopped == [1]
+        assert fake_supervisor.resets == []
+        assert app_module._lifetime == "run"
+        assert app_module._superlink_lifetime is None
+
+    assert any(r.getMessage().startswith("Start-up reset failed:") for r in caplog.records)
+
+
+def test_startup_reads_the_lifetime_again_before_it_gives_up(
+    supervised, fake_supervisor, fake_flwr, no_read_retry_wait
+):
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    fake_supervisor.select({"Trust_2": "202"})
+    fake_supervisor.read_failures = [UNREADABLE]
+
+    with TestClient(app_module.app):
+        assert fake_supervisor.reads == 2
+        assert "stop" not in fake_flwr.order
+        assert app_module._run_slots == {"Trust_2"}
 
 
 def test_startup_waits_for_the_idle_reset_as_long_as_its_keys_need(supervised, fake_supervisor, fake_flwr):

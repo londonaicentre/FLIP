@@ -20,6 +20,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Collection
@@ -121,6 +122,13 @@ _serverapp_fresh_after: datetime | None = None
 _lifetime_generation = 0
 # The generation whose return to idle is under way, so many looks at one ended run start one return, not one each.
 _idle_return_generation: int | None = None
+# Consecutive watcher looks, in a run lifetime fl-api knows nothing of, at which the supervisor could not name the
+# SuperLink running; at UNREADABLE_LOOKS_BEFORE_STOP its runs are stopped. Under _node_mapping_lock.
+_unreadable_looks = 0
+UNREADABLE_LOOKS_BEFORE_STOP = 2
+# At start-up with runs active, the lifetime is read up to this many times before they are stopped.
+LIFETIME_READ_ATTEMPTS = 3
+LIFETIME_READ_RETRY_SECONDS = 2.0
 # Held across every reset and the step it belongs to (a submit's list, reset, cleanup and `flwr run`), and across an
 # upload, so that the end of a lifetime never deletes a job folder while it is being written.
 _lifetime_lock = threading.Lock()
@@ -473,13 +481,20 @@ def _attempt(what: str, step: Callable[[], object]) -> bool:
     return False
 
 
+def _stop_runs(run_ids: Collection[str]) -> None:
+    """Stop runs with ``flwr stop``, which asks the SuperLink, not its supervisor; then stop the ServerApp task."""
+    for run_id in run_ids:
+        _attempt(f"stop run {run_id}", functools.partial(_stop_flwr_run, run_id))
+    _attempt("stop the ServerApp task", _stop_serverapp_after_run)
+
+
 def _end_runs(run_ids: Collection[str]) -> None:
     """End runs on a SuperLink lifetime that must hold none: reset it to idle, which ends them with its in-memory
     state at once; stop them with ``flwr stop`` only if the reset failed. Then stop the ServerApp task."""
-    if not _attempt("reset the SuperLink to idle", lambda: _reset(None)):
-        for run_id in run_ids:
-            _attempt(f"stop run {run_id}", functools.partial(_stop_flwr_run, run_id))
-    _attempt("stop the ServerApp task", _stop_serverapp_after_run)
+    if _attempt("reset the SuperLink to idle", lambda: _reset(None)):
+        _attempt("stop the ServerApp task", _stop_serverapp_after_run)
+    else:
+        _stop_runs(run_ids)
 
 
 def _remove_path(path: Path) -> None:
@@ -704,29 +719,40 @@ def _follow_superlink_lifetime() -> None:
     A SuperLink restarted outside fl-api (a crash, a deploy) boots idle with every key, under node ids of its own.
     Idle, or in a run lifetime fl-api knows nothing of, fl-api takes it on as the kind the supervisor says it is:
     idle, where ``_end_runs_on_idle_lifetime`` ends any run it holds, or a selection, whose runs then say whether it
-    has ended. In a run lifetime fl-api began, the run's SuperLink is gone, so the run has ended. Skipped while a
+    has ended. In a run lifetime fl-api began, the run's SuperLink is gone, so the run has ended. In a run lifetime
+    fl-api knows nothing of, a supervisor that cannot name a ready SuperLink for ``UNREADABLE_LOOKS_BEFORE_STOP``
+    looks in a row leaves no way to tell a selection from an idle lifetime, so its runs are stopped. Skipped while a
     reset, submit or upload holds the lifetime lock: the next look sees what it left.
     """
+    global _unreadable_looks
     if not supervisor_enabled() or not _lifetime_lock.acquire(blocking=False):
         return
     ended: int | None = None
     adopted: Literal["idle", "run"] | None = None
     try:
         try:
-            now = read_lifetime()
+            now: SuperLinkLifetime | None = read_lifetime()
         except HTTPException as err:
             logger.warning("Could not read the SuperLink's lifetime: %s", err.detail)
-            return
+            now = None
         with _node_mapping_lock:
-            if not now.ready or now.lifetime == _superlink_lifetime:
+            unknown_run = _lifetime == "run" and _superlink_lifetime is None
+            _unreadable_looks = _unreadable_looks + 1 if unknown_run and (now is None or not now.ready) else 0
+            stop_runs = _unreadable_looks >= UNREADABLE_LOOKS_BEFORE_STOP
+            if stop_runs:
+                _unreadable_looks = 0
+            elif now is None or not now.ready or now.lifetime == _superlink_lifetime:
                 return
-            if _lifetime == "run" and _superlink_lifetime is not None:
+            elif _lifetime == "run" and _superlink_lifetime is not None:
                 ended = _lifetime_generation
             else:
                 adopted = _adopt(now)
+                admitted = ", ".join(sorted(now.nodes)) or "no trust"
+        if stop_runs:
+            _stop_runs_of_unknown_lifetime()
+            return
     finally:
         _lifetime_lock.release()
-    admitted = ", ".join(sorted(now.nodes)) or "no trust"
     if ended is not None:
         logger.warning("The SuperLink restarted outside fl-api during a run lifetime: its run has ended.")
         _spawn_return_to_idle(ended)
@@ -734,6 +760,21 @@ def _follow_superlink_lifetime() -> None:
         logger.warning("The SuperLink restarted outside fl-api; adopted its idle lifetime admitting %s.", admitted)
     elif adopted == "run":
         logger.warning("A SuperLink lifetime fl-api did not begin; adopted its run lifetime admitting %s.", admitted)
+
+
+def _stop_runs_of_unknown_lifetime() -> None:
+    """Stop the active runs of a SuperLink whose lifetime cannot be read. Under the lifetime lock."""
+    try:
+        active = _active_runs()
+    except HTTPException as err:
+        logger.warning("Could not list the runs of a SuperLink whose lifetime cannot be read: %s", err.detail)
+        return
+    if active:
+        logger.error(
+            "Could not tell whether run(s) %s are on a selection or an idle SuperLink lifetime; stopping them.",
+            ", ".join(active),
+        )
+        _stop_runs(active)
 
 
 def _watch_run_lifetime(stop: threading.Event, interval: float) -> None:
@@ -772,13 +813,9 @@ def _settle_lifetime_at_startup() -> None:
     """
     global _lifetime, _current_run_id, _idle_slots, _lifetime_generation
     with _lifetime_lock:
-        try:
-            current: SuperLinkLifetime | None = read_lifetime()
-        except HTTPException as err:
-            logger.warning("Could not read the SuperLink's lifetime at start-up: %s", err.detail)
-            current = None
-        if current is not None and not current.ready:
-            current = None
+        # Read before the runs are listed: a SuperLink replaced between the two is a lifetime id that changed in a
+        # run lifetime, which the watcher's next look ends.
+        current = _read_lifetime_at_startup()
         try:
             active = _active_runs()
         except HTTPException as err:
@@ -788,11 +825,24 @@ def _settle_lifetime_at_startup() -> None:
             )
             _forget_lifetime()
             return
-        # A run is kept on a selection, or while the supervisor cannot say (the watcher decides once it can).
-        if active and (current is None or current.slots is not None):
+        for _ in range(LIFETIME_READ_ATTEMPTS - 1):
+            if not active or current is not None:
+                break
+            time.sleep(LIFETIME_READ_RETRY_SECONDS)
+            current = _read_lifetime_at_startup()
+        if active and current is None:
+            # A run may be on an idle lifetime, open to every trust, with nothing to tell: it is stopped.
+            logger.error(
+                "Start-up reset failed: could not read the SuperLink's lifetime, so run(s) %s were stopped.",
+                ", ".join(active),
+            )
+            _stop_runs(active)
+            _forget_lifetime()
+            return
+        # A run is kept only on a selection.
+        if active and current is not None and current.slots is not None:
             with _node_mapping_lock:
-                if current is not None:
-                    _adopt(current)
+                _adopt(current)
                 _lifetime, _current_run_id = "run", active[0]
                 _lifetime_generation += 1
             logger.info(
@@ -812,14 +862,24 @@ def _settle_lifetime_at_startup() -> None:
             _reset(None)
         except HTTPException as err:
             logger.error("Start-up reset failed: %s", err.detail)
-            for run_id in active:
-                _attempt(f"stop run {run_id}", functools.partial(_stop_flwr_run, run_id))
+            if active:
+                _stop_runs(active)
             return
         if active:
             _attempt("stop the ServerApp task", _stop_serverapp_after_run)
         with _node_mapping_lock:
             admitted = ", ".join(sorted(_idle_slots)) or "no trust"
         logger.info("Start-up reset: the SuperLink admits %s.", admitted)
+
+
+def _read_lifetime_at_startup() -> SuperLinkLifetime | None:
+    """The SuperLink's lifetime, or None when the supervisor cannot name a ready one."""
+    try:
+        current = read_lifetime()
+    except HTTPException as err:
+        logger.warning("Could not read the SuperLink's lifetime at start-up: %s", err.detail)
+        return None
+    return current if current.ready else None
 
 
 def _end_run_lifetime(run_id: str) -> None:

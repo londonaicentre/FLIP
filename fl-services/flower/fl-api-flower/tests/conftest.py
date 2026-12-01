@@ -74,6 +74,7 @@ def _reset_lifetime_state() -> None:
     app_module._idle_slots = set()
     app_module._current_run_id = None
     app_module._superlink_lifetime = None
+    app_module._unreadable_looks = 0
     app_module._run_models.clear()
     app_module._serverapp_fresh_after = None
     serverapp_recycle._stopped_arns.clear()
