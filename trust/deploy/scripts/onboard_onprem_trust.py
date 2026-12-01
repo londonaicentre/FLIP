@@ -333,7 +333,6 @@ def fetch_local_trust_health(port: str, timeout: float = 3.0) -> dict:
 PROBE_TIMEOUT_SECONDS = 4.0
 # Both hosts of the one registry a trust pulls from (FLIP#1721): ghcr.io alone passes while every
 # pull fails on the layer host.
-REGISTRY_HOSTS: tuple[str, ...] = trust_endpoints.hosts("image-registry")
 EGRESS_DOC = "the egress list on docs → Deploy a trust node → Network requirements"
 EGRESS_IP_URL = "https://checkip.amazonaws.com"
 
@@ -466,11 +465,12 @@ def check_fl_endpoint_reachable(kit_vars: dict[str, str], kit_present: bool) -> 
 def check_registries_reachable() -> Check:
     """WARN, never FAIL: an offline image mirror is a supported shape (FLIP#1721)."""
     label = "Image registries reachable"
-    with ThreadPoolExecutor(max_workers=len(REGISTRY_HOSTS)) as pool:
-        failures = dict(zip(REGISTRY_HOSTS, pool.map(lambda host: probe_tcp(host, 443), REGISTRY_HOSTS)))
+    registry = trust_endpoints.endpoint("image-registry")
+    with ThreadPoolExecutor(max_workers=len(registry.hosts)) as pool:
+        failures = dict(zip(registry.hosts, pool.map(lambda host: probe_tcp(host, registry.port), registry.hosts)))
     unreachable = {host: why for host, why in failures.items() if why is not None}
     if not unreachable:
-        return Check(label, Status.PASS, f"tcp 443 to {len(REGISTRY_HOSTS)} registry hosts connects")
+        return Check(label, Status.PASS, f"tcp {registry.port} to {len(registry.hosts)} registry hosts connects")
     return Check(
         label,
         Status.WARN,

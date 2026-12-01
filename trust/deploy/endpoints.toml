@@ -92,4 +92,4 @@ platform = "aks"
 hosts = []
 port = 443
 when = "always"
-why = "Microsoft's outbound rules for AKS: the AzureKubernetesService FQDN tag, and AzureCloud.<region> on TCP/UDP 443, 1194, 9000 plus NTP"
+why = "Microsoft's outbound rules for AKS (the AzureKubernetesService FQDN tag) on 443. One row holds one port: the same rules also need UDP 1194, TCP 9000 and NTP to AzureCloud.<region>"
