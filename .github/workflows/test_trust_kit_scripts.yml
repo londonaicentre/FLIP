@@ -132,3 +132,27 @@ jobs:
             echo "== $test_file"
             python "$test_file" || exit 1
           done
+
+  # The trust host scripts promise Python 3.10, Ubuntu 22.04's python3, and install-kit is the first
+  # command a new site runs. The job above runs 3.13 alone, so a 3.11-only import reachable from
+  # install_kit.py passed it (FLIP#2201). This runs the host scripts' tests on the oldest Python they
+  # claim; UV_PYTHON holds the scripts the tests start through `uv run` to it too.
+  host-scripts-oldest-python:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install uv
+        run: pip install uv
+      - name: Run trust/deploy/scripts/ on Python 3.10
+        run: |
+          for test_file in trust/deploy/scripts/tests/test_*.py; do
+            echo "== $test_file"
+            python "$test_file" || exit 1
+          done
