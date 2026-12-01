@@ -185,6 +185,12 @@ def check_key_file(path: Path) -> None:
         raise ValueError(f"{path.name} does not hold an EC public key")
 
 
+def warn_if_keys_checked_by_form() -> None:
+    """Say at start-up when ``cryptography`` cannot be imported, so key files are checked by their form alone."""
+    if serialization is None:
+        log("WARNING: cryptography cannot be imported, so key files are checked by their form alone")
+
+
 def every_slot(keys_dir: Path) -> list[str]:
     """Return the slot of every ``supernode_credentials_<N>.pub`` in the directory, by number."""
     numbers = sorted((m.group(1) for p in keys_dir.iterdir() if (m := KEY_FILE.fullmatch(p.name))), key=int)
@@ -528,6 +534,7 @@ def main(argv: list[str]) -> None:
             f"superlink-supervisor: the SuperLink must keep its state in memory (no --database, or --database "
             f"{IN_MEMORY_DATABASE}), so that a reset starts a lifetime with no run and no key"
         )
+    warn_if_keys_checked_by_form()
     superlink, flwr = shutil.which("flower-superlink"), shutil.which("flwr")
     if superlink is None or flwr is None:
         sys.exit("superlink-supervisor: flower-superlink and flwr must both be on PATH")
