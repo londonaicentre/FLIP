@@ -44,11 +44,22 @@ LIFETIME_TIMEOUT_SECONDS = 10.0
 
 
 class SuperLinkLifetime(NamedTuple):
-    """A SuperLink lifetime as the supervisor reports it: its id and node map, null and empty while none is ready."""
+    """A SuperLink lifetime as the supervisor reports it: its id and node map, null and empty while none is ready;
+    ``slots``, the selection a run lifetime was started with, None for an idle one (every key); and ``keys``, the
+    slot of every key file the supervisor holds (``read_lifetime`` only)."""
 
     lifetime: str | None
     nodes: dict[str, str]
     ready: bool
+    slots: list[str] | None = None
+    keys: tuple[str, ...] = ()
+
+
+def _slot_list(value: Any) -> list[str] | None:
+    """``value`` when it is a list of slot names, else None."""
+    if isinstance(value, list) and all(isinstance(slot, str) for slot in value):
+        return value
+    return None
 
 
 def reset_timeout_seconds(slots: int) -> float:
@@ -133,10 +144,17 @@ def reset_superlink(slots: list[str] | None, *, idle_slots: int = 0) -> SuperLin
 
     lifetime = reply.get("lifetime") if isinstance(reply, dict) else None
     nodes = reply.get("nodes") if isinstance(reply, dict) else None
-    if not isinstance(nodes, dict) or not isinstance(lifetime, str) or not lifetime:
+    if not isinstance(nodes, dict) or not isinstance(lifetime, str) or not lifetime or "slots" not in reply:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"The SuperLink's supervisor answered without a lifetime and node map: {reply!r}",
+            detail=f"The SuperLink's supervisor answered without a lifetime, node map and selection: {reply!r}",
+        )
+    selection = _slot_list(reply["slots"])
+    # The new lifetime must be of the kind asked for: idle for None, else exactly that selection.
+    if reply["slots"] is not None if slots is None else selection is None or set(selection) != set(slots):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor started a lifetime for {reply['slots']!r}, not for {slots!r}.",
         )
     registered = {str(slot): str(node_id) for slot, node_id in nodes.items()}
     if slots is not None and (unasked := sorted(set(registered) - set(slots))):
@@ -144,7 +162,7 @@ def reset_superlink(slots: list[str] | None, *, idle_slots: int = 0) -> SuperLin
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"The SuperLink's supervisor registered slots the run did not select: {', '.join(unasked)}",
         )
-    return SuperLinkLifetime(lifetime, registered, True)
+    return SuperLinkLifetime(lifetime, registered, True, selection)
 
 
 def read_lifetime() -> SuperLinkLifetime:
@@ -160,17 +178,25 @@ def read_lifetime() -> SuperLinkLifetime:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"The SuperLink's supervisor did not report its lifetime ({err.code}): {_detail(err)}",
         ) from err
-    lifetime = reply.get("lifetime") if isinstance(reply, dict) else None
-    nodes = reply.get("nodes") if isinstance(reply, dict) else None
-    ready = reply.get("ready") if isinstance(reply, dict) else None
-    if not isinstance(nodes, dict) or not isinstance(ready, bool) or (ready and not isinstance(lifetime, str)):
+    fields = reply if isinstance(reply, dict) else {}
+    lifetime, nodes, ready = fields.get("lifetime"), fields.get("nodes"), fields.get("ready")
+    slots, keys = _slot_list(fields.get("slots")), _slot_list(fields.get("keys"))
+    if (
+        not isinstance(nodes, dict)
+        or not isinstance(ready, bool)
+        or (ready and not isinstance(lifetime, str))
+        or "slots" not in fields
+        or (slots is None and fields["slots"] is not None)
+        or keys is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"The SuperLink's supervisor answered without a lifetime: {reply!r}",
         )
     if not ready:
-        return SuperLinkLifetime(None, {}, False)
-    return SuperLinkLifetime(lifetime, {str(slot): str(node_id) for slot, node_id in nodes.items()}, True)
+        return SuperLinkLifetime(None, {}, False, None, tuple(keys))
+    registered = {str(slot): str(node_id) for slot, node_id in nodes.items()}
+    return SuperLinkLifetime(lifetime, registered, True, slots, tuple(keys))
 
 
 def _call(path: str, body: dict[str, Any] | None, timeout: float) -> Any:

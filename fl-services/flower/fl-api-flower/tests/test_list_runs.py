@@ -144,6 +144,7 @@ def test_a_list_taken_before_the_lifetime_changed_is_ignored(supervised_client, 
 
 def test_startup_during_a_run_returns_to_idle_when_it_ends(supervised, src_root, fake_supervisor, fake_flwr):
     fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    fake_supervisor.select({"Trust_1": "101"})
 
     with TestClient(app_module.app) as test_client:
         test_client.headers["X-FL-API-Key"] = os.environ["FL_API_KEY"]
@@ -292,7 +293,8 @@ def test_the_watcher_returns_the_net_to_idle_when_the_run_ends(supervised_client
     assert not (src_root / MODEL).exists()
 
 
-def test_the_watcher_lists_nothing_while_the_net_is_idle(supervised_client, fake_flwr):
+def test_the_watcher_only_lists_runs_while_the_net_is_idle(supervised_client, fake_supervisor, fake_flwr):
+    """While idle it looks for a run on the idle lifetime, and never resets one that holds none."""
     stop = threading.Event()
     watcher = threading.Thread(target=app_module._watch_run_lifetime, args=(stop, 0.01))
     watcher.start()
@@ -300,7 +302,8 @@ def test_the_watcher_lists_nothing_while_the_net_is_idle(supervised_client, fake
     stop.set()
     watcher.join(5)
 
-    assert fake_flwr.order == []
+    assert set(fake_flwr.order) == {"list"}
+    assert fake_supervisor.resets == []
 
 
 def test_the_watcher_outlives_a_failed_look(supervised_client, src_root, fake_flwr, monkeypatch):

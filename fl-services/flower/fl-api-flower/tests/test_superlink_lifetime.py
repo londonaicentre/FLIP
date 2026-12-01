@@ -19,7 +19,9 @@ during a run learns the run's trusts from the supervisor.
 
 import logging
 import os
+import re
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -76,25 +78,24 @@ def test_a_superlink_restart_seen_after_flwr_run_stops_the_run(supervised_client
     assert response.status_code == 503
     assert "restarted before the run started" in response.json()["detail"]
     assert "42" in response.json()["detail"]
-    assert fake_flwr.order == ["list", "reset", "run", "stop", "reset"]
+    # The reset ends the run with the SuperLink's in-memory state, at once: no `flwr stop` before it.
+    assert fake_flwr.order == ["list", "reset", "run", "reset"]
     assert fake_supervisor.resets == [["Trust_1"], None]
     assert app_module._lifetime == "idle"
     assert app_module._current_run_id is None
     assert app_module._run_models == {}
 
 
-def test_a_run_that_cannot_be_stopped_still_returns_the_net_to_idle(
+def test_a_run_on_a_restarted_superlink_is_stopped_when_the_reset_fails(
     supervised_client, src_root, fake_supervisor, fake_flwr
 ):
-    """The reset to idle ends whatever the SuperLink holds, the run included."""
     fake_flwr.on_run = lambda _command: fake_supervisor.restart()
-    fake_flwr.stop_returncode = 1
+    fake_supervisor.failures = [None, HTTPException(502, "The SuperLink did not answer")]
 
     response = _submit(supervised_client, src_root)
 
     assert response.status_code == 503
-    assert fake_flwr.order == ["list", "reset", "run", "stop", "reset"]
-    assert app_module._lifetime == "idle"
+    assert fake_flwr.order == ["list", "reset", "run", "reset", "stop"]
 
 
 @pytest.mark.parametrize(
@@ -133,6 +134,7 @@ def test_an_unreachable_supervisor_after_flwr_run_stops_the_run(
     response = _submit(supervised_client, src_root)
 
     assert response.status_code == 503
+    # The SuperLink could not be named, so the run is stopped first, then the reset.
     assert fake_flwr.order == ["list", "reset", "run", "stop", "reset"]
     assert app_module._lifetime == "idle"
 
@@ -279,11 +281,12 @@ def test_the_watcher_waits_for_a_superlink_that_is_not_ready(supervised_client, 
     assert fake_supervisor.resets == []
 
 
-def test_the_watcher_adopts_the_superlink_of_an_unknown_run_lifetime(supervised_client, fake_supervisor):
+def test_the_watcher_adopts_the_selection_of_an_unknown_run_lifetime(supervised_client, fake_supervisor):
     """A run lifetime fl-api knows nothing of (a failed reset, a list that failed at start-up) is never reset by the
-    watcher on the strength of the lifetime alone: the runs say whether it has ended."""
+    watcher on the strength of the lifetime alone: the runs say whether it has ended. Its trusts are the selection
+    the supervisor started it with."""
     app_module._forget_lifetime()
-    current = fake_supervisor.restart({"Trust_2": "202"})
+    current = fake_supervisor.select({"Trust_2": "202"})
 
     app_module._follow_superlink_lifetime()
 
@@ -291,7 +294,106 @@ def test_the_watcher_adopts_the_superlink_of_an_unknown_run_lifetime(supervised_
     assert app_module._lifetime == "run"
     assert app_module._superlink_lifetime == current.lifetime
     assert app_module._run_slots == {"Trust_2"}
+    assert app_module._idle_slots == {"Trust_1", "Trust_2", "Trust_3"}
     assert app_module._node_trust_mapping == {"202": "Trust_2"}
+
+
+def test_an_unknown_run_lifetime_on_an_idle_superlink_is_idle_and_its_runs_end(
+    supervised_client, fake_supervisor, fake_flwr, caplog
+):
+    """The supervisor says the SuperLink admits every key: a run on it is ended, not adopted."""
+    app_module._forget_lifetime()
+    app_module._current_run_id = "7"
+    idle = fake_supervisor.restart()
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+
+    app_module._follow_superlink_lifetime()
+
+    assert app_module._lifetime == "idle"
+    assert app_module._superlink_lifetime == idle.lifetime
+    assert app_module._current_run_id is None
+    with caplog.at_level(logging.ERROR, logger="uvicorn"):
+        app_module._end_runs_on_idle_lifetime()
+    assert fake_supervisor.resets == [None]
+    assert any(r.levelname == "ERROR" and "7" in r.getMessage() for r in caplog.records)
+
+
+def test_an_idle_fl_api_adopts_a_selection_it_did_not_begin_as_a_run_lifetime(supervised_client, fake_supervisor):
+    current = fake_supervisor.select({"Trust_1": "301"})
+
+    app_module._follow_superlink_lifetime()
+
+    assert app_module._lifetime == "run"
+    assert app_module._superlink_lifetime == current.lifetime
+    assert app_module._run_slots == {"Trust_1"}
+    assert fake_supervisor.resets == []
+
+
+# --- A run on an idle lifetime, which admits every trust, is ended ---
+
+
+def test_a_run_active_on_an_idle_lifetime_is_ended(supervised_client, fake_supervisor, fake_flwr, caplog):
+    """An fl-api process that stopped between `flwr run` and its checks can leave a run on an idle lifetime."""
+    fake_flwr.runs = [{"run-id": "9", "status": "running"}]
+
+    with caplog.at_level(logging.ERROR, logger="uvicorn"):
+        app_module._end_runs_on_idle_lifetime()
+
+    assert fake_supervisor.resets == [None]
+    assert fake_flwr.order == ["list", "reset"]  # the reset ends the run; no `flwr stop` before it
+    assert app_module._lifetime == "idle"
+    assert any(r.levelname == "ERROR" and "9" in r.getMessage() for r in caplog.records)
+
+
+def test_a_run_on_an_idle_lifetime_is_stopped_when_the_reset_fails(supervised_client, fake_supervisor, fake_flwr):
+    fake_flwr.runs = [{"run-id": "9", "status": "running"}]
+    fake_supervisor.failures = [HTTPException(502, "The SuperLink did not answer")]
+
+    app_module._end_runs_on_idle_lifetime()
+
+    assert fake_flwr.order == ["list", "reset", "stop"]
+
+
+@pytest.mark.parametrize("runs", [[], [{"run-id": "9", "status": "finished:completed"}]])
+def test_an_idle_lifetime_without_an_active_run_is_left_alone(supervised_client, fake_supervisor, fake_flwr, runs):
+    fake_flwr.runs = runs
+
+    app_module._end_runs_on_idle_lifetime()
+
+    assert fake_supervisor.resets == []
+    assert fake_flwr.order == ["list"]
+
+
+def test_the_idle_check_waits_for_a_lifetime_change_under_way(supervised_client, fake_flwr):
+    with app_module._lifetime_lock:
+        app_module._end_runs_on_idle_lifetime()
+
+    assert fake_flwr.order == []
+
+
+def test_a_list_that_shows_a_run_on_an_idle_lifetime_ends_it(supervised_client, fake_supervisor, fake_flwr):
+    fake_flwr.runs = [{"run-id": "9", "status": "running"}]
+
+    assert supervised_client.get("/list_runs").status_code == 200
+
+    assert fake_supervisor.resets == [None]
+
+
+def test_the_watcher_looks_for_runs_while_idle(supervised_client, fake_supervisor, fake_flwr):
+    fake_flwr.runs = [{"run-id": "9", "status": "running"}]
+    stop = threading.Event()
+    watcher = threading.Thread(target=app_module._watch_run_lifetime, args=(stop, 0.01))
+    watcher.start()
+    try:
+        for _ in range(500):
+            if fake_supervisor.resets:
+                break
+            stop.wait(0.01)
+    finally:
+        stop.set()
+        watcher.join(5)
+
+    assert fake_supervisor.resets[0] is None
 
 
 def test_the_watcher_looks_nothing_up_during_a_lifetime_change(supervised_client, fake_supervisor):
@@ -325,16 +427,17 @@ def test_the_watcher_looks_at_the_lifetime_while_idle(supervised_client, fake_su
         watcher.join(5)
 
     assert fake_supervisor.reads >= 3
-    assert fake_flwr.order == []
+    assert set(fake_flwr.order) <= {"list"}
 
 
 # --- fl-api restarted: what start-up learns from the supervisor ---
 
 
 def test_startup_during_a_run_restores_its_trusts(supervised, fake_supervisor, fake_flwr):
+    """The run's trusts are the supervisor's selection, and every other key's trust is not in the run."""
     fake_flwr.runs = [{"run-id": "7", "status": "running"}]
     fake_flwr.nodes = {"202": "online"}
-    run_lifetime = fake_supervisor._start({"Trust_2": "202"})
+    run_lifetime = fake_supervisor.select({"Trust_2": "202"})
 
     with TestClient(app_module.app) as test_client:
         test_client.headers["X-FL-API-Key"] = os.environ["FL_API_KEY"]
@@ -345,7 +448,34 @@ def test_startup_during_a_run_restores_its_trusts(supervised, fake_supervisor, f
         assert app_module._superlink_lifetime == run_lifetime.lifetime
         reply = test_client.get("/check_client_status")
 
-    assert reply.json() == [{"name": "Trust_2", "status": "CONNECTED"}]
+    assert reply.json() == [
+        {"name": "Trust_1", "status": "NOT_IN_RUN"},
+        {"name": "Trust_2", "status": "CONNECTED"},
+        {"name": "Trust_3", "status": "NOT_IN_RUN"},
+    ]
+
+
+def test_startup_with_a_run_on_an_idle_lifetime_ends_it(supervised, fake_supervisor, fake_flwr, caplog):
+    """An idle lifetime admits every trust: a run found on it at start-up is ended by the reset to idle."""
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+
+    with caplog.at_level(logging.INFO, logger="uvicorn"), TestClient(app_module.app):
+        assert fake_supervisor.resets == [None]
+        assert app_module._lifetime == "idle"
+        assert app_module._current_run_id is None
+
+    messages = [(r.levelname, r.getMessage()) for r in caplog.records]
+    assert any(level == "ERROR" and "7" in message for level, message in messages)
+    assert any(message.startswith("Start-up reset: the SuperLink admits") for _, message in messages)
+    assert "stop" not in fake_flwr.order
+
+
+def test_startup_stops_a_run_on_an_idle_lifetime_when_the_reset_fails(supervised, fake_supervisor, fake_flwr):
+    fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    fake_supervisor.failures = [HTTPException(502, "The SuperLink did not answer")]
+
+    with TestClient(app_module.app):
+        assert fake_flwr.order[-2:] == ["reset", "stop"]
 
 
 def test_startup_waits_for_the_idle_reset_as_long_as_its_keys_need(supervised, fake_supervisor, fake_flwr):
@@ -381,8 +511,33 @@ def test_startup_logs_the_outcome_of_its_reset(supervised, fake_supervisor, fake
     """add_fl_kits_flower.sh reads these lines from the fl-api's log after its restart."""
     fake_flwr.runs = runs
     fake_supervisor.failures = list(failures)
+    if runs:
+        fake_supervisor.select({"Trust_1": "101"})
 
     with caplog.at_level(logging.INFO, logger="uvicorn"), TestClient(app_module.app):
         pass
 
     assert any(r.getMessage().startswith(line) for r in caplog.records), [r.getMessage() for r in caplog.records]
+
+
+# --- add_fl_kits_flower.sh reads fl-api's log lines; they must say what it looks for ---
+
+ADD_KITS = Path(__file__).resolve().parents[4] / "deploy/aws/scripts/add_fl_kits_flower.sh"
+APP = Path(app_module.__file__)
+
+
+def test_every_line_add_fl_kits_looks_for_is_one_fl_api_logs():
+    script = ADD_KITS.read_text()
+    matched = set(re.findall(r'\*"([^"$]+)"\*', script))  # the case arms' literal text, not its variables
+    for pattern in re.findall(r"fl_api_log_line '([^']+)'", script):
+        matched |= set(re.findall(r'"([^"]+)"', pattern))
+    source = APP.read_text()
+
+    assert {
+        "idle lifetime admitting",
+        "run lifetime admitting",
+        "Start-up reset: ",
+        "Start-up reset deferred",
+    } <= matched
+    for text in matched:
+        assert text in source, f"add_fl_kits_flower.sh looks for {text!r}, which fl-api never logs"

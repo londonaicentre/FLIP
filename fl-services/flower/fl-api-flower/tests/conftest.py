@@ -140,9 +140,10 @@ class FakeSupervisor:
     """The SuperLink's supervisor, faked: ``reset_superlink`` and ``read_lifetime``.
 
     Each reset is recorded in ``resets`` and ``order`` (with the ``idle_slots`` it was given in ``idle_counts``),
-    raises the queued failure, or starts a lifetime with a new id, ``lifetime-<n>``. ``current`` is what
-    ``read_lifetime`` reports: the SuperLink booted idle with every key, then the last reset's lifetime (none ready
-    after a failed one that restarted it). ``restart`` is a restart outside fl-api. Reads are counted in ``reads``,
+    raises the queued failure, or starts a lifetime with a new id, ``lifetime-<n>``, idle (``slots`` None) or for
+    the selection. ``current`` is what ``read_lifetime`` reports: the SuperLink booted idle with every key, then the
+    last reset's lifetime (none ready after a failed one that restarted it). ``restart`` is a restart outside fl-api;
+    ``select`` a run lifetime started by another fl-api. Reads are counted in ``reads``,
     and appended to ``order`` as ``lifetime`` when ``trace_reads`` is set.
     """
 
@@ -162,10 +163,14 @@ class FakeSupervisor:
     def node_id(slot: str) -> str:
         return f"10{slot.removeprefix('Trust_')}"
 
-    def _start(self, nodes: dict[str, str]) -> SuperLinkLifetime:
-        self.current = SuperLinkLifetime(f"lifetime-{self._started}", nodes, True)
+    def _start(self, nodes: dict[str, str], slots: list[str] | None = None) -> SuperLinkLifetime:
+        self.current = SuperLinkLifetime(f"lifetime-{self._started}", nodes, True, slots, tuple(self.every_slot))
         self._started += 1
         return self.current
+
+    def select(self, nodes: dict[str, str]) -> SuperLinkLifetime:
+        """A run lifetime for the slots of ``nodes``."""
+        return self._start(nodes, list(nodes))
 
     def restart(self, nodes: dict[str, str] | None = None) -> SuperLinkLifetime:
         """The SuperLink restarted outside fl-api: idle, every key, under node ids of its own."""
@@ -180,9 +185,11 @@ class FakeSupervisor:
         failure = self.failures.pop(0) if self.failures else None
         if failure is not None:
             if getattr(failure, "status_code", None) != 400:  # a 400 restarted nothing
-                self.current = SuperLinkLifetime(None, {}, False)
+                self.current = SuperLinkLifetime(None, {}, False, None, tuple(self.every_slot))
             raise failure
-        return self._start({slot: self.node_id(slot) for slot in (self.every_slot if slots is None else slots)})
+        if slots is None:
+            return self._start({slot: self.node_id(slot) for slot in self.every_slot})
+        return self.select({slot: self.node_id(slot) for slot in slots})
 
     def read(self) -> SuperLinkLifetime:
         self.reads += 1

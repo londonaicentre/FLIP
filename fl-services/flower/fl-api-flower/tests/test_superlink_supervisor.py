@@ -590,7 +590,25 @@ def test_lifetime_reports_the_superlink_running_now(sup):
     now = sup.get("/lifetime", key=KEY)
 
     assert reset.json["lifetime"] != booted.json["lifetime"]
-    assert now.json == {"lifetime": reset.json["lifetime"], "nodes": reset.json["nodes"], "ready": True}
+    assert now.json == {
+        "lifetime": reset.json["lifetime"],
+        "nodes": reset.json["nodes"],
+        "slots": ["Trust_2"],
+        "keys": ["Trust_1", "Trust_2", "Trust_3"],
+        "ready": True,
+    }
+
+
+def test_a_lifetime_says_whether_it_is_idle_or_a_selection(sup):
+    """``slots`` is null for an idle lifetime (every key) and the selection a run lifetime was started with."""
+    booted = sup.get("/lifetime", key=KEY).json
+    selection = sup.post("/reset", {"slots": ["Trust_3", "Trust_1", "Trust_3"]}, key=KEY).json
+    idle = sup.post("/reset", {"slots": None}, key=KEY).json
+
+    assert booted["slots"] is None
+    assert selection["slots"] == ["Trust_3", "Trust_1"]
+    assert idle["slots"] is None
+    assert sup.get("/lifetime", key=KEY).json["slots"] is None
 
 
 @pytest.mark.parametrize("key", [None, "", "wrong"])
@@ -602,7 +620,13 @@ def test_lifetime_is_null_while_no_superlink_is_ready(sup):
     (sup.stub / "never-ready").touch()
     assert sup.post("/reset", {"slots": ["Trust_1"]}, key=KEY).status == 503
 
-    assert sup.get("/lifetime", key=KEY).json == {"lifetime": None, "nodes": {}, "ready": False}
+    assert sup.get("/lifetime", key=KEY).json == {
+        "lifetime": None,
+        "nodes": {},
+        "slots": None,
+        "keys": ["Trust_1", "Trust_2", "Trust_3"],
+        "ready": False,
+    }
 
 
 def test_lifetime_answers_while_a_reset_is_under_way(tmp_path):
@@ -617,7 +641,8 @@ def test_lifetime_answers_while_a_reset_is_under_way(tmp_path):
         started = time.monotonic()
         during = s.get("/lifetime", key=KEY)
         assert time.monotonic() - started < 0.5
-        assert during.json == {"lifetime": None, "nodes": {}, "ready": False}
+        assert during.json["ready"] is False
+        assert during.json["lifetime"] is None
         reset.join(15)
         assert s.get("/lifetime", key=KEY).json["ready"] is True
     finally:

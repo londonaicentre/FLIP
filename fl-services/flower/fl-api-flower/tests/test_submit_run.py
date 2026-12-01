@@ -407,7 +407,8 @@ def test_a_supervisor_reply_naming_an_unselected_slot_fails_the_submit_and_retur
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["slots"])
-            data = json.dumps({"lifetime": f"lifetime-{len(asked)}", "nodes": replies.pop(0)}).encode()
+            reply = {"lifetime": f"lifetime-{len(asked)}", "nodes": replies.pop(0), "slots": asked[-1]}
+            data = json.dumps(reply).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -497,6 +498,7 @@ def test_startup_resets_to_idle_without_a_run(supervised, fake_supervisor, fake_
 
 def test_startup_during_a_run_does_not_reset(supervised, fake_supervisor, fake_flwr):
     fake_flwr.runs = [{"run-id": "7", "status": "running"}]
+    fake_supervisor.select({"Trust_1": "101"})
 
     with TestClient(app_module.app):
         assert fake_supervisor.resets == []

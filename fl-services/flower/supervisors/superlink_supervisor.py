@@ -25,14 +25,16 @@ then, so that no reset can be overtaken by the start-up's, it serves on ``SUPERV
 - ``POST /reset`` with ``{"slots": ["Trust_1", ...]}``, or ``{"slots": null}`` for every key in ``KEYS_DIR``,
   and the ``X-Flower-Supervisor-Key`` header: restarts the SuperLink, whose state lives in memory, so the
   new lifetime holds no run and no node, then registers exactly those slots' keys and answers
-  ``{"lifetime": "<id>", "nodes": {"<slot>": "<node-id>", ...}}``. 400 is a malformed body, or a slot that is
+  ``{"lifetime": "<id>", "nodes": {"<slot>": "<node-id>", ...}, "slots": [...] | null}``, ``slots`` being the
+  selection the lifetime was started with, null for an idle one. 400 is a malformed body, or a slot that is
   malformed or whose key file is missing or not a key the SuperLink accepts (nothing is restarted), 401 a
   wrong key, 502 a key the SuperLink refused or a registration ``flwr`` gave no JSON for, 503 a SuperLink that
   did not answer within ``SUPERLINK_READY_TIMEOUT_SECONDS`` (default 60), or ``null`` with no key file at all
   (nothing is restarted). After a 502 or 503 the SuperLink is restarted with no key registered, so it never
   holds part of a selection.
-- ``GET /lifetime`` with the same header -> ``{"lifetime": "<id>" | null, "nodes": {...}, "ready": bool}``:
-  the id and node map of the SuperLink running now, null and empty while none is ready. Every start of
+- ``GET /lifetime`` with the same header -> ``{"lifetime": "<id>" | null, "nodes": {...}, "slots": [...] | null,
+  "keys": [...], "ready": bool}``: the id, node map and selection (null: idle) of the SuperLink running now, null
+  and empty while none is ready, and the slot of every key in ``KEYS_DIR``. Every start of
   ``flower-superlink`` (start-up, each reset, the restart after a failed one) has a fresh random id, so a
   caller that compares ids before and after a step knows whether the SuperLink restarted in between.
 
@@ -73,6 +75,11 @@ SLOT = re.compile(r"Trust_([0-9]+)")
 KEY_FILE = re.compile(r"supernode_credentials_([0-9]+)\.pub")
 STOP_TIMEOUT_SECONDS = 10
 FLWR_TIMEOUT_SECONDS = 30
+# The wait for a started SuperLink to answer (SUPERLINK_READY_TIMEOUT_SECONDS), looked at every READY_POLL_SECONDS
+# with a `flwr` call of at least READY_CHECK_MIN_SECONDS, so it can overrun by their sum.
+READY_TIMEOUT_DEFAULT = 60.0
+READY_POLL_SECONDS = 0.5
+READY_CHECK_MIN_SECONDS = 1.0
 MAX_BODY_BYTES = 64 * 1024
 # flwr's own name for the SuperLink's default state, which lives and dies with the process.
 IN_MEMORY_DATABASE = ":flwr-in-memory:"
@@ -210,19 +217,25 @@ class Supervisor:
         self._state_lock = threading.Lock()
         self._lifetime: str | None = None
         self._nodes: dict[str, str] = {}
+        self._slots: list[str] | None = None
         self.ready = False
 
     def lifetime(self) -> dict[str, Any]:
-        """The id and node map of the SuperLink running now; null and empty while none is ready."""
+        """The SuperLink running now (null and empty while none is ready), and the slot of every key file."""
+        try:
+            keys = every_slot(self._keys_dir)
+        except OSError:
+            keys = []
         with self._state_lock:
             if not self.ready:
-                return {"lifetime": None, "nodes": {}, "ready": False}
-            return {"lifetime": self._lifetime, "nodes": dict(self._nodes), "ready": True}
+                return {"lifetime": None, "nodes": {}, "slots": None, "keys": keys, "ready": False}
+            slots = None if self._slots is None else list(self._slots)
+            return {"lifetime": self._lifetime, "nodes": dict(self._nodes), "slots": slots, "keys": keys, "ready": True}
 
     def start_idle(self) -> None:
         """Start the SuperLink idle, with every key registered; on failure, with none, to wait for a reset."""
         try:
-            _, nodes = self.reset(None)
+            _, nodes, _ = self.reset(None)
             log(f"started idle: registered {', '.join(nodes) or 'no slot'}")
         except Exception as e:  # the SuperLink is left with no key registered, as after a failed reset
             log(f"ERROR: could not start idle ({e!r}); waiting for a reset")
@@ -247,7 +260,7 @@ class Supervisor:
                 return code
             time.sleep(0.5)
 
-    def reset(self, slots: list[str] | None) -> tuple[str, dict[str, str]]:
+    def reset(self, slots: list[str] | None) -> tuple[str, dict[str, str], list[str] | None]:
         """Restart the SuperLink and register exactly the given slots' keys.
 
         Everything that can be checked is checked before the SuperLink is stopped.
@@ -256,7 +269,7 @@ class Supervisor:
             slots: The slots to register, or None for every key file in the keys directory.
 
         Returns:
-            The new lifetime's id, and each slot's node id.
+            The new lifetime's id, each slot's node id, and the selection it was started with (None: idle).
 
         Raises:
             ValueError: A slot is malformed, or its key file is missing or not a key; nothing was restarted.
@@ -284,10 +297,11 @@ class Supervisor:
                     raise
                 # Anything else also happened after the stop: never reported as "nothing restarted".
                 raise NotReadyError(f"the SuperLink could not be restarted: {e!r}") from e
+            selection = None if slots is None else names
             with self._state_lock:
-                self._nodes = nodes
+                self._nodes, self._slots = nodes, selection
                 self.ready = True
-                return str(self._lifetime), nodes
+                return str(self._lifetime), nodes, selection
 
     def _every_slot(self) -> list[str]:
         try:
@@ -304,7 +318,7 @@ class Supervisor:
         The SuperLink waits up to ``STOP_TIMEOUT_SECONDS``; nothing from its lifetime outlives this call.
         """
         with self._state_lock:
-            self.ready, self._lifetime, self._nodes = False, None, {}
+            self.ready, self._lifetime, self._nodes, self._slots = False, None, {}, None
         child, self._child = self._child, None
         if child is not None:
             stop_group(child, STOP_TIMEOUT_SECONDS, log)
@@ -318,7 +332,7 @@ class Supervisor:
         last = ""
         while True:
             try:
-                reply = self._flwr(["ls", "local"], max(1.0, deadline - time.monotonic()))
+                reply = self._flwr(["ls", "local"], max(READY_CHECK_MIN_SECONDS, deadline - time.monotonic()))
                 if reply.get("success") is True:
                     return
                 last = str(reply.get("error-message", reply))
@@ -328,7 +342,7 @@ class Supervisor:
                 raise NotReadyError(f"flower-superlink exited with status {child.returncode}")
             if time.monotonic() >= deadline:
                 raise NotReadyError(f"the SuperLink did not answer within {self._timeout:g} s ({last})")
-            time.sleep(0.5)
+            time.sleep(READY_POLL_SECONDS)
 
     def _register(self, slot: str, key_file: Path) -> str:
         command = ["register", str(key_file), "local", "--name", slot]
@@ -396,7 +410,7 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
             if not self._authorised():
                 return self._reply(401, {"detail": f"missing or wrong {KEY_HEADER}"})
             try:
-                lifetime, nodes = supervisor.reset(self._slots())
+                lifetime, nodes, selection = supervisor.reset(self._slots())
             except ValueError as e:
                 return self._reply(400, {"detail": str(e)})
             except NoKeyError as e:
@@ -412,7 +426,7 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
                 log(f"reset failed: {e!r}")
                 return self._reply(500, {"detail": "the reset failed; see the supervisor's log"})
             log(f"reset: registered {', '.join(nodes) or 'no slot'}")
-            self._reply(200, {"lifetime": lifetime, "nodes": nodes})
+            self._reply(200, {"lifetime": lifetime, "nodes": nodes, "slots": selection})
 
         def _authorised(self) -> bool:
             return hmac.compare_digest(self.headers.get(KEY_HEADER, "").encode(), key.encode())
@@ -503,7 +517,7 @@ def main(argv: list[str]) -> None:
         env,
         {**env, "FLWR_HOME": str(flwr_home)},
         Path(os.environ.get("KEYS_DIR", "/keys")),
-        float(os.environ.get("SUPERLINK_READY_TIMEOUT_SECONDS", "60")),
+        float(os.environ.get("SUPERLINK_READY_TIMEOUT_SECONDS", READY_TIMEOUT_DEFAULT)),
     )
 
     def shut_down(signum: int, frame: FrameType | None) -> None:
