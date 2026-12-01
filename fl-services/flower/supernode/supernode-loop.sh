@@ -39,12 +39,15 @@ beat_warned=0
 fast_failures=0
 first_failure=0
 # flwr's refusal line from the last SuperNode's output, if it printed one, and nothing else of it; without this
-# file every exit counts as a refusal.
+# file every exit counts as a refusal. Each SuperNode gets its own pair of files ($current, $current.done): a
+# filter that outlives its SuperNode cannot touch the next one's.
 output=$(mktemp "${TMPDIR:-/tmp}/supernode-loop.XXXXXX" 2>/dev/null) || {
   output=""
   echo "supernode: WARNING: cannot create a temporary file; a SuperNode that keeps failing is retried regardless"
 }
-trap '[ -n "$output" ] && rm -f "$output" "$output.done"' EXIT
+iteration=0
+current=""
+trap '[ -n "$output" ] && rm -f "$output" "$output".*' EXIT
 
 # shellcheck disable=SC2329  # invoked by the trap
 on_signal() {
@@ -79,19 +82,22 @@ pause() {
 refused() {
   [ -n "$output" ] || return 0
   local waited=0
-  while [ ! -e "$output.done" ] && [ "$waited" -lt 40 ]; do
+  while [ ! -e "$current.done" ] && [ "$waited" -lt 40 ]; do
     sleep 0.05
     waited=$((waited + 1))
   done
-  grep -q "Exit Code: 305" "$output"
+  grep -q "Exit Code: 305" "$current"
 }
 
 while [ "$stop" -eq 0 ]; do
   beat
   started=$SECONDS
   if [ -n "$output" ]; then
-    rm -f "$output.done"
-    flower-supernode "$@" > >(tee >(grep -F "Exit Code: 305" > "$output"; touch "$output.done")) 2>&1 &
+    iteration=$((iteration + 1))
+    current="$output.$iteration"
+    rm -f "$output.$((iteration - 1))" "$output.$((iteration - 1)).done"
+    flower-supernode "$@" > >(tee >(grep --line-buffered -F "Exit Code: 305" > "$current"
+      touch "$current.done")) 2>&1 &
   else
     flower-supernode "$@" &
   fi

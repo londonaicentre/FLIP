@@ -42,6 +42,11 @@ if [ "${STUB_MODE:-exit}" = "sleep" ]; then
 fi
 [ -n "${STUB_CHATTY:-}" ] && seq -f "training log line %g" "$STUB_CHATTY"
 [ -n "${STUB_SAY:-}" ] && echo "$STUB_SAY" >&2
+# On the first call only: flwr's refusal, and a process that outlives the SuperNode holding its output open.
+if [ -n "${STUB_HOLD:-}" ] && [ "$(wc -l < "$CALLS")" -eq 1 ]; then
+  echo "Exit Code: 305" >&2
+  sleep "$STUB_HOLD" &
+fi
 if [ -n "${STUB_REFUSE_EVERY:-}" ] && [ $(( $(wc -l < "$CALLS") % STUB_REFUSE_EVERY )) -eq 0 ]; then
   printf 'Exit Code: 305\\nFailed to initialize the connection to the SuperLink.\\n' >&2
 fi
@@ -213,10 +218,21 @@ def test_keeps_only_the_refusal_of_the_supernodes_output(tmp_path):
     proc = _start(tmp_path, exit_code=1, STUB_CHATTY="20000", STUB_SAY=REFUSED)
     try:
         _wait_until(lambda: _log(tmp_path).count("training log line 20000") >= 2, timeout=15)
-        copies = [f for f in tmp_path.glob("supernode-loop.*") if not f.name.endswith(".done")]
+        copies = [f for f in tmp_path.glob("supernode-loop.*.*") if not f.name.endswith(".done")]
         assert len(copies) == 1
         assert copies[0].stat().st_size < 100
         assert proc.poll() is None
+    finally:
+        proc.terminate()
+        proc.wait(5)
+
+
+def test_an_earlier_supernodes_lingering_output_does_not_refuse_the_next(tmp_path):
+    """Each SuperNode has its own copy of its refusal: the first one's filter outliving it cannot mark the second."""
+    proc = _start(tmp_path, STUB_EXITS="1 1 1", STUB_HOLD="1")
+    try:
+        _wait_until(lambda: "waiting for the SuperLink (exit 1)" in _log(tmp_path), timeout=10)
+        assert "not admitted by the SuperLink" in _log(tmp_path)
     finally:
         proc.terminate()
         proc.wait(5)
