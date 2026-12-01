@@ -274,6 +274,10 @@ are created here, not there.
 it: the `xnat-configure` job signs in as the service account and sets the password when XNAT refuses
 the kit's.
 
+A Snowflake kit carries `TRUST_PLATFORM=snowflake`, and that is what refuses the full rotation from
+`make -C trust rotate-xnat-passwords`: without it the refusal cannot tell this kit from a Compose or
+Kubernetes one, which are expected to rotate both passwords.
+
 This is the only form here. These specs carry `XNAT_ADMIN_PASSWORD` and `XNAT_SERVICE_PASSWORD` but
 never `XNAT_ADMIN_PREVIOUS_PASSWORD`, and `configure-xnat.sh` needs that previous value to change the
 admin password — so a full rotation would write a new admin password the job cannot apply, and every

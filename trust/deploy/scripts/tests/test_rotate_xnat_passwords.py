@@ -104,6 +104,25 @@ class RotateXnatPasswords(unittest.TestCase):
         assert after["XNAT_ADMIN_PASSWORD"] != after["XNAT_ADMIN_PREVIOUS_PASSWORD"]
         assert after["XNAT_SERVICE_PASSWORD"] != after["XNAT_ADMIN_PREVIOUS_PASSWORD"]
 
+    def test_a_snowflake_kit_refuses_a_full_rotation(self) -> None:
+        """Its specs carry no XNAT_ADMIN_PREVIOUS_PASSWORD, so the configure job could not apply the
+        new admin password and every restart would then fail on the missing previous value."""
+        kit = self._kit(KIT + "TRUST_PLATFORM=snowflake\n")
+        before = kit.read_text()
+
+        assert rotation.main(["--kit-file", str(kit)]) == 1
+
+        assert kit.read_text() == before
+
+    def test_a_snowflake_kit_still_rotates_the_service_password(self) -> None:
+        kit = self._kit(KIT + "TRUST_PLATFORM=snowflake\n")
+
+        assert rotation.main(["--kit-file", str(kit), "--service-only"]) == 0
+
+        after = _values(kit)
+        assert after["XNAT_SERVICE_PASSWORD"] != "shared-old"  # pragma: allowlist secret
+        assert after["XNAT_ADMIN_PASSWORD"] == "shared-old"  # pragma: allowlist secret
+
     def test_the_kit_ends_up_owner_only(self) -> None:
         kit = self._kit()
         rotation.main(["--kit-file", str(kit)])
