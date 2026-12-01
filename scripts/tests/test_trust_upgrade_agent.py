@@ -870,6 +870,14 @@ class ClusterUpgrade(unittest.TestCase):
         upgrade = self._call(calls, "upgrade", "flip-trust")
         self.assertNotIn("--install", upgrade)
 
+    def test_no_kubectl_call_sets_its_own_request_timeout(self):
+        """With --request-timeout kubectl ignores the pod's ServiceAccount and dials localhost:8080 (FLIP#2191)."""
+        _, calls = self._run()
+        kubectl = [cmd for cmd, _ in calls if cmd[0] == "kubectl"]
+        self.assertTrue(kubectl)
+        for cmd in kubectl:
+            self.assertFalse([a for a in cmd if a.startswith("--request-timeout")], cmd)
+
     def test_every_helm_call_uses_the_configmap_driver(self):
         _, calls = self._run()
         for cmd, env in calls:
@@ -1195,6 +1203,17 @@ class TickWaitsForTheRollout(unittest.TestCase):
         rc, reports, waited, _ = self._tick((True, "rolled out"))
         self.assertEqual((rc, reports[-1]["state"]), (0, "SUCCEEDED"))
         waited.assert_called_once_with(CLUSTER, "deployment/fl-client-net-1")
+
+
+class ReportStatus(unittest.TestCase):
+    def test_a_detail_loses_its_url_schemes(self):
+        """The hub's edge refuses a body with http(s):// and an IP or localhost; the outcome is lost (FLIP#2191)."""
+        sent = []
+        with mock.patch.object(agent, "hub_call", lambda kit, method, route, body=None: sent.append(body)):
+            detail = 'Get "http://localhost:8080/api": refused; Get https://10.43.0.1:443/version'
+            self.assertTrue(agent.report_status(KIT, {"state": "FAILED", "release": "v1.3.0", "detail": detail}))
+        self.assertEqual(sent[0]["detail"], 'Get "localhost:8080/api": refused; Get 10.43.0.1:443/version')
+        self.assertEqual(sent[0]["state"], "FAILED")
 
 
 if __name__ == "__main__":
