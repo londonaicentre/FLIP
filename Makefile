@@ -12,7 +12,7 @@
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
 		restart restart-fl restart-no-trust ci tests debug create-networks remove-networks recreate-networks \
-		check-aws-access generate-fl-api-key generate-xnat-credentials _check-compose-project-owner \
+		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
 		deploy-trust-k8s undeploy-trust-k8s \
@@ -70,11 +70,12 @@ export DOCKER_GID := $(shell id -g)
 UID ?= $(shell id -u)
 export UID
 
-COMMON_COMPOSE_FILE := deploy/compose.$(__DCKR_SUFFIX).yml
-FL_BACKEND_COMPOSE_FILE := deploy/compose.$(__DCKR_SUFFIX).$(FL_BACKEND).yml
+COMMON_COMPOSE_FILE := deploy/compose/compose.$(__DCKR_SUFFIX).yml
+FL_BACKEND_COMPOSE_FILE := deploy/compose/compose.$(__DCKR_SUFFIX).$(FL_BACKEND).yml
 
-# Resolve FL_PROVISIONED_DIR / FL_JOBS_DIR (from .env, or overridden at the CLI) to
-# absolute paths against the repo root — see abs_or_relative_to in deploy/fl_backend.mk.
+# Resolve FL_PROVISIONED_DIR / FL_JOBS_DIR (assigned in deploy/fl_backend.mk, which overrides
+# any .env value; only the command line outranks it) to absolute paths against the repo
+# root — see abs_or_relative_to in deploy/fl_backend.mk.
 MAKEFILE_DIR := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 override FL_PROVISIONED_DIR := $(call abs_or_relative_to,$(FL_PROVISIONED_DIR),$(MAKEFILE_DIR))
 override FL_JOBS_DIR := $(call abs_or_relative_to,$(FL_JOBS_DIR),$(MAKEFILE_DIR))
@@ -100,13 +101,19 @@ endif
 export OBJECT_STORE_DIR
 
 export COMPOSE_BAKE=true
-DOCKER_COMMAND=docker compose -p $(COMPOSE_PROJECT) -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE)
+# --project-directory deploy: the compose files' relative paths, their .env lookup and the working_dir label
+# _check-compose-project-owner compares all stay at deploy/, where the files lived before deploy/compose/ (FLIP#1438).
+DOCKER_COMMAND=docker compose -p $(COMPOSE_PROJECT) --project-directory deploy -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE)
 # FL_API_KEY is exported at parse time, before `up`'s generator can rewrite it,
 # so `up`/`up-no-trust` re-read it from KEY_ENV_FILE when compose runs (FLIP#1501).
+# The dev Keycloak's two secrets ride along for the same reason.
 KEY_ENV_FILE = $(abspath $(or $(ENV_FILE),$(MAIN_ENV_FILE)))
 read_key_env = $$(sed -n 's/^$1=//p' '$(KEY_ENV_FILE)' | head -n 1 | tr -d '\r')
-FRESH_FL_API_KEY = FL_API_KEY="$(call read_key_env,FL_API_KEY)"
-DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMMAND) -f deploy/compose.development.debug.override.yml
+FRESH_FL_API_KEY = FL_API_KEY="$(call read_key_env,FL_API_KEY)" \
+	$(if $(IS_DEPLOYED),,$(foreach name,KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET,$(name)="$(call read_key_env,$(name))"))
+# The Flower hub's two secrets are re-read the same way (generate-flower-hub-secrets).
+FRESH_FLOWER_HUB_SECRETS = $(foreach name,FLOWER_SUPEREXEC_SECRET FLOWER_SUPERVISOR_KEY,$(name)="$(call read_key_env,$(name))")
+DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMMAND) -f deploy/compose/compose.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the `up` targets.
 #
@@ -133,10 +140,12 @@ UP_PULL_FLAGS=
 endif
 
 # Build the Docker images
-build:
+# generate-keycloak-secrets: compose refuses every command, build and down included, while a
+# `${VAR:?}` in the dev compose is unset, so a new or pre-existing checkout mints them first.
+build: generate-keycloak-secrets
 	@echo "🛠️ Building Docker images..."
 	@echo "UI_PORT = $(UI_PORT)"
-	${DOCKER_COMMAND} build --no-cache
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} build --no-cache
 	$(MAKE) -C trust build
 	$(MAKE) -C trust/xnat build
 	@echo "✅ Docker images built successfully!"
@@ -162,11 +171,11 @@ build-fl:
 # Run all services
 # Pull/build behaviour is governed by $(UP_PULL_FLAGS): pulls fresh FL images
 # when DOCKER_FL_REGISTRY is set, builds from source on BUILD=true, no-op otherwise.
-up: _check-compose-project-owner generate-fl-api-key create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
+up: _check-compose-project-owner generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting all services..."
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
-	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
 	@echo "🔑 Registering trusts and writing kit files..."
 	$(MAKE) register-trusts
 	@echo "🚢 Starting trust services (each trust brings up its own XNAT)..."
@@ -198,10 +207,10 @@ _ensure-fl-jobs-dir:
 		done; \
 	fi
 
-# Fail fast (FLARE) when the per-net startup kits are missing — delegated to
-# scripts/check-fl-provisioned.sh (see that script for the why/how). Net IDs
-# come from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir); the check is a no-op
-# for non-FLARE backends. In development it also checks that the FLARE FL API can read its
+# Fail fast when the selected backend's per-net credentials are missing (FLARE startup kits,
+# Flower TLS certs) — delegated to scripts/check-fl-provisioned.sh (see that script for the
+# why/how). Net IDs come from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir).
+# In development it also checks that the FLARE FL API can read its
 # admin key through the host group (FL_API_KEY_GID, FLIP#1384).
 _check-fl-provisioned:
 	@FL_BACKEND='$(FL_BACKEND)' NET_ENDPOINTS='$(NET_ENDPOINTS)' FL_PROVISIONED_DIR='$(FL_PROVISIONED_DIR)' \
@@ -235,10 +244,10 @@ _check-compose-project-owner:
 	fi
 
 # Minimal $(MAKE) up
-up-no-trust: _check-compose-project-owner generate-fl-api-key create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
+up-no-trust: _check-compose-project-owner generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
-	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
 
 up-trusts: create-networks
 	@echo "🔑 Registering trusts and writing kit files (hub must already be up)..."
@@ -252,7 +261,7 @@ up-trust-ec2: create-networks
 	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
 	@echo "✅ Trust services started successfully!"
 
-central-hub: _check-compose-project-owner create-networks-centralhub _ensure-object-store-dir
+central-hub: _check-compose-project-owner generate-keycloak-secrets create-networks-centralhub _ensure-object-store-dir
 	$(MAKE) -C flip-api up
 
 # On-prem operator flow — start a trust on the local host pointing at a
@@ -280,7 +289,7 @@ up-onprem-trust:
 # ALLOW_CHECKOUT_DRIFT=1 overrides for a deliberate mismatch (testing a branch).
 upgrade-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
-	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS=--gate
+	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS="--gate"
 	$(MAKE) -C trust upgrade-trust KIT=$(KIT) HUB=$(or $(HUB),prod) TAG=$(TAG) FL_TAG=$(FL_TAG) FORCE=$(FORCE) YES=$(YES) ALLOW_CHECKOUT_DRIFT=$(ALLOW_CHECKOUT_DRIFT)
 
 # Symmetric down for the on-prem flow. Wraps trust/Makefile's down-trust
@@ -314,14 +323,14 @@ onboard-onprem-trust:
 	@$(MAKE) -C trust onboard-onprem-trust KIT=$(or $(KIT),Trust_2) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
 
 # Stop all containers
-down: _check-compose-project-owner
+down: _check-compose-project-owner generate-keycloak-secrets
 	@echo "🛑 Stopping all services..."
 	$(MAKE) -C trust down
 
 	@# `down` leaves anonymous volumes behind, and these services' images declare their scratch
 	@# paths as volumes (FLIP#1795): remove those with their containers first.
-	${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
-	${DOCKER_COMMAND} down --remove-orphans
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --remove-orphans
 	@echo "🛌 All services stopped successfully!"
 
 # Pre-create the object store's bucket directories, host-owned, before RustFS starts
@@ -362,7 +371,6 @@ restart: down up
 # Restart only FL services (APIs, servers, and clients in trusts)
 # NOTE: Uses $(UP_PULL_FLAGS) — pulls fresh FL images only when DOCKER_FL_REGISTRY is set
 #       (same logic as `up`); an empty registry keeps locally built FL images.
-# NOTE: Client keys must be re-registered before starting clients (Flower only)
 # NOTE: flip-api is recreated first so its startup seeding re-applies FL_BACKEND onto the
 #       FLNets rows — the seeded backend is canonical, so this is how a framework switch
 #       (make restart-fl FL_BACKEND=...) takes effect. --no-deps leaves flip-db untouched.
@@ -372,12 +380,15 @@ restart: down up
 #       1000) then cannot mkdir inside it. The failure surfaces four layers away as a 500 on
 #       /upload_app and an opaque model ERROR, with the PermissionError only in the FL API's
 #       own log — so a tree that has never run `make up` fails every FL job until this runs.
-# NOTE: _ensure-object-store-dir likewise (FLIP#1402). On Flower, step 4's register-supernode-keys
-#       services depend on object-store, so compose recreates it from this tree; without
-#       ./object-store the bind mount is refused and make stops after step 1 has removed every
-#       FL client, leaving the stack with none. As a prerequisite it fails before anything stops.
+# NOTE: _ensure-object-store-dir likewise (FLIP#1402): the Flower ServerApps upload to the object
+#       store, and a missing ./object-store found after step 1 has removed every FL client leaves
+#       the stack with none. As a prerequisite it fails before anything stops.
+# NOTE: _check-fl-provisioned for the same reason: on a tree provisioned for the other backend
+#       alone, the servers would start on bind sources that are not there.
 # NOTE: On Flower the trusts dial `fl-server-net-<N>` on fl-net-<N>, which is the fleet proxy's
-#       alias there (FLIP#1517), so the proxies restart with the servers. Step 3's
+#       alias there (FLIP#1517), so the proxies restart with the servers, as do the ServerApp
+#       containers and their runtime proxies (#2162). The SuperLink's supervisor registers the
+#       SuperNode keys itself, so nothing registers them here. Step 3's
 #       --remove-orphans drops the other backend's leftovers, as `up` and `down` do: on a switch
 #       to NVFLARE a proxy still answering to that alias would take some of the NVFLARE
 #       clients' connections. Orphans are scoped to this compose project, whose files define
@@ -387,8 +398,9 @@ restart: down up
 #       container its predecessor's: the FLARE server's job store, or on a backend switch the
 #       other backend's /tmp. `rm -v` takes those anonymous volumes with the container.
 FL_SERVER_SERVICES := fl-server-net-1 fl-server-net-2 \
-	$(if $(filter flower,$(FL_BACKEND)),fl-fleet-proxy-net-1 fl-fleet-proxy-net-2)
-restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-store-dir
+	$(if $(filter flower,$(FL_BACKEND)),fl-fleet-proxy-net-1 fl-fleet-proxy-net-2 \
+		fl-runtime-proxy-net-1 fl-runtime-proxy-net-2 fl-serverapp-net-1 fl-serverapp-net-2)
+restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🔄 Restarting FL services ($(FL_BACKEND))..."
 	@echo "🔄 Step 1: Stopping and removing old FL clients..."
 	$(MAKE) -C trust down-fl-clients
@@ -398,52 +410,50 @@ restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-stor
 	@echo "🔄 Step 3: Restarting FL APIs and servers..."
 	${DOCKER_COMMAND} rm -fsv fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
 	${DOCKER_COMMAND} up -d --no-deps --remove-orphans $(UP_PULL_FLAGS) fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
-	@if [ "$(FL_BACKEND)" = "flower" ]; then \
-		echo "🔄 Step 4: Registering new client keys with FL servers (Flower only)..."; \
-		${DOCKER_COMMAND} rm -fsv register-supernode-keys-net-1 register-supernode-keys-net-2; \
-		${DOCKER_COMMAND} up $(UP_PULL_FLAGS) register-supernode-keys-net-1 register-supernode-keys-net-2; \
-	fi
-	@echo "🔄 Step 5: Starting new FL clients..."
+	@echo "🔄 Step 4: Starting new FL clients..."
 	$(MAKE) -C trust up-fl-clients
 	@echo "✅ FL services restarted successfully!"
 
-# Stop and start all services except the trust services related services
-restart-no-trust: _check-compose-project-owner
-	@echo "Debug mode: '${DEBUG}'"
-	@echo "Passing DEBUG=${DEBUG} to the downstream $(MAKE) commands..."
-	$(MAKE) -e DEBUG=$(DEBUG) -C flip-api restart
+# Recreate flip-api alone. Not `make -C flip-api restart`: it names this project with the
+# common compose file only, so its --remove-orphans removes every FL overlay service, and it
+# takes flip-db down too. --no-recreate leaves running dependencies as they are and starts a
+# stopped one, waiting on its depends_on condition; a pulled dependency image is not applied.
+restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
+	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
+	${DOCKER_COMMAND} rm -fsv flip-api
+	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
 ci:
 	act --env-file .env.development
-# Runs the script directly; `make -C deploy/providers/AWS lint` runs it too, with
+# Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
-	bash deploy/providers/AWS/scripts/checkov_lint.sh
-# Static tflint lint over deploy/providers/AWS: unused declarations, missing provider
+	bash deploy/aws/scripts/checkov_lint.sh
+# Static tflint lint over deploy/aws: unused declarations, missing provider
 # version constraints, AWS argument values the API would reject. Credential-free;
 # needs tflint at the version pinned in the script, and downloads the pinned AWS
 # ruleset plugin on first run. Runs the script directly, like checkov-lint.
 tflint-lint:
-	bash deploy/providers/AWS/scripts/tflint_lint.sh
+	bash deploy/aws/scripts/tflint_lint.sh
 # Copy the third-party images a trust node runs (trust/deploy/mirror-images.manifest) into
 # ghcr.io/londonaicentre/mirror/ by digest (FLIP#1721). CI does this on develop/main
 # (.github/workflows/mirror_images.yml); locally it needs a GHCR login with write:packages.
 # CHECK=1 pushes nothing and fails on a missing or drifted mirror.
 mirror-images:
 	bash scripts/mirror_images.sh $(if $(CHECK),--check)
-# Re-render the two committed Central Hub AWS diagrams under deploy/providers/AWS/docs/
-# (central-hub-aws-lza-{network,data}.png) from deploy/providers/AWS/architecture/central_hub.py (the ReadTheDocs copies are rendered at docs
+# Re-render the two committed Central Hub AWS diagrams under deploy/aws/docs/
+# (central-hub-aws-lza-{network,data}.png) from deploy/aws/architecture/central_hub.py (the ReadTheDocs copies are rendered at docs
 # build time instead). Uses the local graphviz when `dot` is installed; the dev hosts have none,
 # so it otherwise runs the identical render in a throwaway python:3.13-slim container. The two
 # paths are not byte-identical: the committed copies are the container render (byte-stable across
 # runs), and a host `dot` of another graphviz version produces a different file for an unchanged
 # diagram, so don't commit a re-render that only differs by graphviz. Runs the script directly
-# rather than via deploy/providers/AWS/Makefile, whose env guards need the gitignored deploy env
+# rather than via deploy/aws/Makefile, whose env guards need the gitignored deploy env
 # file for any goal but its static lint ones.
 aws-diagram:
 ifneq ($(shell command -v dot 2>/dev/null),)
-	cd deploy/providers/AWS && uv run --no-project --with diagrams python -m architecture.central_hub --out docs
+	cd deploy/aws && uv run --no-project --with diagrams python -m architecture.central_hub --out docs
 else
-	docker run --rm -v "$(CURDIR):/work" -w /work/deploy/providers/AWS python:3.13-slim sh -c \
+	docker run --rm -v "$(CURDIR):/work" -w /work/deploy/aws python:3.13-slim sh -c \
 	  "apt-get update -qq >/dev/null && apt-get install -y -qq graphviz >/dev/null && \
 	   pip -q install --root-user-action=ignore diagrams >/dev/null && \
 	   python -m architecture.central_hub --out docs && chown -R $(shell id -u):$(shell id -g) docs"
@@ -454,7 +464,7 @@ ifeq ($(IS_DEPLOYED),)
 	$(DOCKER_COMMAND) up --remove-orphans -d flip-ui
 else
 	@echo "ℹ️  flip-ui is served from S3 + CloudFront when HUB=$(HUB); no container to start."
-	@echo "    CI publishes it after each apply; to publish by hand, run \`make -C deploy/providers/AWS deploy-ui HUB=$(HUB)\`."
+	@echo "    CI publishes it after each apply; to publish by hand, run \`make -C deploy/aws deploy-ui HUB=$(HUB)\`."
 endif
 ui-off: _check-compose-project-owner
 ifeq ($(IS_DEPLOYED),)
@@ -526,9 +536,7 @@ debug-off: _check-compose-project-owner
 	@case "$(SERVICE)" in \
 		data-access-api|imaging-api|trust-api) \
 			DEBUG=false $(MAKE) -C trust debug-$(SERVICE)-off ;; \
-		flip-api) \
-			DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
-		fl-api) \
+		flip-api|fl-api-net-1) \
 			DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
 		*) \
 			echo "❌ Unknown service: $(SERVICE)"; exit 1 ;; \
@@ -582,7 +590,7 @@ release-main-check: _release-tag
 	@python3 scripts/release/main_check.py --tag "$(TAG)" $(if $(PR),--pr "$(PR)") $(if $(OWED),--owed "$(OWED)")
 
 # Python projects managed by uv; each has its own pyproject.toml + uv.lock.
-UV_PROJECTS := . flip-api docs trust/trust-api trust/imaging-api trust/data-access-api trust/omop-db trust/xnat/tests trust/xnat/export-mask trust/xnat/nifti-to-seg deploy/providers/AWS flip-utils fl-services/flower/fl-api-flower fl-services/nvflare/fl-api-base
+UV_PROJECTS := . flip-api docs trust/trust-api trust/imaging-api trust/data-access-api trust/omop-db trust/xnat/tests trust/xnat/export-mask trust/xnat/nifti-to-seg deploy/aws flip-utils fl-services/flower/fl-api-flower fl-services/nvflare/fl-api-base
 
 # Regenerate every uv.lock so it matches its pyproject.toml. Run after changing
 # dependencies in any service, or to refresh all lockfiles in one pass.
@@ -654,6 +662,20 @@ seed-demo-projects:
 generate-fl-api-key:
 	$(MAKE) -C flip-api generate-fl-api-key ENV_FILE=$(KEY_ENV_FILE) $(if $(FORCE),FORCE=$(FORCE))
 
+# The two secrets the Flower SuperLink / SuperExec / supervisor share (FLOWER_SUPEREXEC_SECRET,
+# FLOWER_SUPERVISOR_KEY), into the same env file.
+generate-flower-hub-secrets:
+	$(MAKE) -C flip-api generate-flower-hub-secrets ENV_FILE=$(KEY_ENV_FILE) $(if $(FORCE),FORCE=$(FORCE))
+
+# The dev Keycloak's admin-console password and its flip-api-admin client secret, which the dev
+# compose has no default for. Into the same env file; a no-op for a deployed hub, which has no Keycloak.
+generate-keycloak-secrets:
+ifeq ($(IS_DEPLOYED),)
+	$(MAKE) -C flip-api generate-keycloak-secrets ENV_FILE=$(KEY_ENV_FILE) $(if $(FORCE),FORCE=$(FORCE))
+else
+	@:
+endif
+
 # Poll flip-api /api/health before registering. The entrypoint seeds the DB —
 # including the FL kit-slot pool that register_trust claims from — *before* the
 # API answers, so a healthy /api/health is a safe "seed complete" signal.
@@ -670,7 +692,7 @@ _wait-for-hub:
 # A deployed hub runs on ECS, out of reach of the local flip-api these targets exec into: they
 # would mint keys in the local database and write them into the real kit (FLIP#938).
 _refuse-deployed-hub:
-	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ HUB=$(HUB) is the ECS hub: run 'make -C deploy/providers/AWS $(AWS_TARGET) KIT=$(or $(KIT),<CODE>) HUB=$(HUB)$(if $(filter 1,$(REVOKE_OLD)), REVOKE_OLD=1)'"; exit 1; }
+	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ HUB=$(HUB) is the ECS hub: run 'make -C deploy/aws $(AWS_TARGET) KIT=$(or $(KIT),<CODE>) HUB=$(HUB)$(if $(filter 1,$(REVOKE_OLD)), REVOKE_OLD=1)'"; exit 1; }
 
 # REVOKE_OLD is the leaked-key switch (FLIP#1714). Anything other than empty, 0 or 1 (`true`, `yes`)
 # is refused rather than read as "stage", which would leave a leaked key valid.
@@ -760,7 +782,7 @@ new-trust:
 # $(MAIN_ENV_FILE) values. Preserves credentials. Safe to run repeatedly. Use
 # after rotating AES_KEY_BASE64 or bumping image tags on the hub side — does NOT
 # redistribute the updated kit file to remote operators (still out-of-band).
-# A deployed hub's `make -C deploy/providers/AWS register-trusts` runs this same refresh
+# A deployed hub's `make -C deploy/aws register-trusts` runs this same refresh
 # itself (FLIP#1476): its flip-api task env carries only some of the hub-shared vars.
 #
 # Works identically for dev/stag/prod: the Hub-shared values live in
@@ -815,7 +837,7 @@ check-aws-access:
 	@if ! aws sts get-caller-identity >/dev/null 2>&1; then \
 		echo "❌ ERROR: AWS is not accessible. Check credentials, profile, and network access."; \
 		echo "   (The dev stack itself needs no AWS: 'make up' no longer runs this check. Only the"; \
-		echo "    AWS-backed targets need it — deploy/providers/AWS, FL kit uploads, the optional OMOP vocabulary load.)"; \
+		echo "    AWS-backed targets need it — deploy/aws, FL kit uploads, the optional OMOP vocabulary load.)"; \
 		exit 1; \
 	fi
 	@echo "✅ AWS access confirmed."

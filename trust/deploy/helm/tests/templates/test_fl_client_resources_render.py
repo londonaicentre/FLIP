@@ -14,9 +14,10 @@
 Provisioning ships each client kit a ``local/resources.template.json`` with the GPU count left as
 ``${NUM_AVAILABLE_GPUS}``. The chart used to copy ``resources.json.default`` instead, which holds whatever provisioning
 wrote, so a job that declares a GPU could not schedule on a Kubernetes trust. The render is now the fl-client-init
-init container's (``/app/fl-client-init.sh``, shared with Compose), and the client mounts ``local/`` read-only. These
-tests render the chart to pin that wiring, and run the init script against a scratch kit with ``python`` stubbed out
-(the site policy has its own tests in flip-utils). Skipped without helm; the chart workflow's helm-template job runs it.
+init container's (``/opt/flip/fl-client-init.sh``, shared with Compose), and the client mounts ``local/`` read-only.
+These tests render the chart to pin that wiring, and run the init script against a scratch kit with ``python``
+stubbed out (the site policy has its own tests in flip-utils). Skipped without helm; the chart workflow's
+helm-template job runs it.
 """
 
 import json
@@ -113,14 +114,14 @@ def test_the_init_container_renders_the_kit_before_the_client_starts():
     init = _init(rendered)
 
     assert init["image"] == _client(rendered)["image"], "the render must come from the image the client runs"
-    assert "/app/fl-client-init.sh /app" in init["command"][-1]
+    assert "/opt/flip/fl-client-init.sh /app" in init["command"][-1]
     assert init["envFrom"] == _client(rendered)["envFrom"], "the GPU count and memory come from the fl-client ConfigMap"
     assert {"name": "LOG_LEVEL", "value": "DEBUG"} in init["env"]
     assert {"name": "LOG_LEVEL", "value": "DEBUG"} in _client(rendered)["env"], "the running client keeps LOG_LEVEL"
     assert init["securityContext"]["runAsNonRoot"] is True, "the init writes the kit, so non-root must be enforced"
     assert init["securityContext"]["runAsUser"] == 1000, "the client's user, so the client can read what it wrote"
     dockerfile = (INIT_SCRIPT.parents[1] / "Dockerfile").read_text()
-    assert "fl-client/init.sh /app/fl-client-init.sh" in dockerfile, "the image no longer ships the script"
+    assert "fl-client/init.sh /opt/flip/fl-client-init.sh" in dockerfile, "the image no longer ships the script"
 
 
 @pytest.mark.parametrize("job_pods", [False, True])
@@ -240,6 +241,14 @@ def test_the_flower_client_command_is_unchanged_by_this():
     assert "resources.template.json" not in command
     assert "envsubst" not in command
     assert "fl-client-init" not in [c["name"] for c in _pod(rendered)["initContainers"]]
+
+
+def test_the_server_port_reaches_the_init_step_only_when_set():
+    # fl-client-init writes it into the kit's fed_client.json (FLIP#2051); unset keeps the kit's port.
+    env = {e["name"]: e.get("value") for e in _init(_render("--set", "flClient.nvflare.serverPort=443"))["env"]}
+    assert env["FL_EDGE_PORT"] == "443"
+    assert "FL_EDGE_PORT" not in {e["name"] for e in _init(_render())["env"]}
+    assert "flip.nvflare.server_port" in INIT_SCRIPT.read_text()
 
 
 def test_the_pods_gpu_count_reaches_the_client():

@@ -18,10 +18,11 @@ be the fleet proxy's. A one-line slip here (the SuperLink back on the trust netw
 the trust port itself) hands every trust those APIs, and nothing but a manual end-to-end run would
 notice. Each check below pins one shape's wiring:
 
-- hub dev (``deploy/compose.development.flower.yml``): on ``fl-net-<N>`` the only hub service is
-  ``fl-fleet-proxy-net-<N>``, answering to ``fl-server-net-<N>``; the SuperLink is on ``default``
-  alone, where the proxy reaches it by an alias of its own.
-- production harness (``deploy/compose.prod.flower.yml``): only the proxy publishes
+- hub dev (``deploy/compose/compose.development.flower.yml``): on ``fl-net-<N>`` the only hub service is
+  ``fl-fleet-proxy-net-<N>``, answering to ``fl-server-net-<N>``; the SuperLink is on ``fl-control-net-<N>``
+  alone, where the proxy reaches it by an alias of its own (#2162; ``tests/test_flower_hub_isolation.py``
+  pins the rest of that network's membership).
+- production harness (``deploy/compose/compose.prod.flower.yml``): only the proxy publishes
   ``FL_SERVER_PORT``.
 - standalone secure stack (``fl-services/flower/compose.secure.yml``): the SuperNodes are on
   ``flwr-trust-net`` alone, the SuperLink is not on it, and the proxy is the one service on both.
@@ -40,8 +41,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_container_identity import REPO_ROOT, Service, parse_services  # noqa: E402
 
-HUB_DEV = REPO_ROOT / "deploy/compose.development.flower.yml"
-HUB_PROD = REPO_ROOT / "deploy/compose.prod.flower.yml"
+HUB_DEV = REPO_ROOT / "deploy/compose/compose.development.flower.yml"
+HUB_PROD = REPO_ROOT / "deploy/compose/compose.prod.flower.yml"
 SECURE = REPO_ROOT / "fl-services/flower/compose.secure.yml"
 NETS = (1, 2)
 
@@ -108,11 +109,12 @@ def check_hub_dev(failures: list[str]) -> None:
             failures.append(f"{HUB_DEV.name}: fl-net-{n} must hold the fleet proxy alone, has {on_trust_net}")
         if f"fl-server-net-{n}" not in networks(proxy).get(f"fl-net-{n}", set()):
             failures.append(f"{proxy.where}: must answer to fl-server-net-{n} on fl-net-{n} (the kits' SAN)")
-        if set(networks(server)) != {"default"}:
-            failures.append(f"{server.where}: must be on `default` alone, is on {sorted(networks(server))}")
+        control = f"fl-control-net-{n}"
+        if set(networks(server)) != {control}:
+            failures.append(f"{server.where}: must be on `{control}` alone, is on {sorted(networks(server))}")
         upstream_alias = f"fl-superlink-net-{n}"
-        if upstream_alias not in networks(server).get("default", set()):
-            failures.append(f"{server.where}: needs the {upstream_alias} alias on `default` (the proxy's upstream)")
+        if upstream_alias not in networks(server).get(control, set()):
+            failures.append(f"{server.where}: needs the {upstream_alias} alias on `{control}` (the proxy's upstream)")
         if env(proxy).get("FLEET_PROXY_UPSTREAM") != f"{upstream_alias}:8000":
             failures.append(f"{proxy.where}: FLEET_PROXY_UPSTREAM must be {upstream_alias}:8000")
 

@@ -71,7 +71,7 @@ The flip-api is configured via environment variables. In development these are s
 | `POSTGRES_USER` | PostgreSQL username |
 | `POSTGRES_DB` | PostgreSQL database name |
 | `AWS_REGION` | AWS region for S3 (and Cognito in staging/production) |
-| `AUTH_BACKEND` | Identity provider: `keycloak` (development — the `keycloak` service in `deploy/compose.development.yml`, the only value `DevSettings` accepts) or `cognito` (staging and production, the only value `ProdSettings` accepts) |
+| `AUTH_BACKEND` | Identity provider: `keycloak` (development — the `keycloak` service in `deploy/compose/compose.development.yml`, the only value `DevSettings` accepts) or `cognito` (staging and production, the only value `ProdSettings` accepts) |
 | `AWS_COGNITO_USER_POOL_ID` | AWS Cognito User Pool ID (staging/production only) |
 | `AWS_COGNITO_APP_CLIENT_ID` | AWS Cognito App Client ID (staging/production only) |
 | `KEYCLOAK_URL` | Keycloak base URL as flip-api reaches it over the Docker network (JWKS + Admin REST API); dev default `http://keycloak:8080` |
@@ -80,7 +80,7 @@ The flip-api is configured via environment variables. In development these are s
 | `KEYCLOAK_CLIENT_ID` | Public browser client the UI signs in with (default `flip-ui`); its redirect URIs are the CORS allowlist |
 | `KEYCLOAK_AUDIENCE` | `aud` claim the verifier requires (default `flip-api`) |
 | `KEYCLOAK_ADMIN_CLIENT_ID` | Confidential service-account client flip-api administers users as (default `flip-api-admin`) |
-| `KEYCLOAK_ADMIN_CLIENT_SECRET` | That client's secret; shared by the realm import and flip-api (dev placeholder in `.env.development.example`) |
+| `KEYCLOAK_ADMIN_CLIENT_SECRET` | That client's secret; shared by the realm import and flip-api. No default: `make up` mints it into the env file (`make generate-keycloak-secrets`) |
 | `AWS_SECRET_NAME` | Name of the AWS Secrets Manager secret `flip_api/utils/get_secrets.py` reads by default |
 | `AES_KEY_BASE64` | Base64-encoded AES-256 key used to encrypt trust task payloads and project IDs. Shared between hub (encryption) and trusts (decryption) |
 | `UPLOADED_MODEL_FILES_BUCKET` | S3 bucket (staging prefix) for pre-scan model-file uploads |
@@ -107,7 +107,7 @@ These scheduler and task-queue settings have `config.py` defaults that should be
 | `SCHEDULER_RUN_JOBS_RATE` | `1` (minute) | How often the scheduler's FL job-pickup pass runs |
 | `SCHEDULER_FL_JOB_WATCHDOG_RATE` | `1` (minute) | How often the scheduler checks each running FL job against its net's FL API |
 | `FL_JOB_WATCHDOG_STRIKES` | `3` | Consecutive checks a job must look ended or lost on its backend before its model is set to `ERROR` and the net freed |
-| `FL_JOB_PREPARE_TIMEOUT_MINUTES` | `30` | How long a picked-up job may go without reaching the FL server before its model is set to `ERROR` |
+| `FL_JOB_PREPARE_TIMEOUT_MINUTES` | `30` | How long a picked-up job may go without reaching the FL server before its model is set to `ERROR`. A Flower job is given at least the hub's waits for the upload (15 minutes) and the submit (which grows by 90 s per trust) plus 5 minutes, which on the defaults is always longer: about 47 minutes plus 1.5 minutes per trust (49 for one trust). Its start limit grows by as much |
 | `FL_JOB_START_TIMEOUT_MINUTES` | `60` | How long after pickup the FL server may hold a job unstarted, for example waiting for its trusts to connect, before its model is set to `ERROR` |
 | `SCHEDULER_KEEP_FL_API_SESSION_ALIVE_RATE` | `2` (minutes) | How often the scheduler pings fl-api to keep its session alive |
 | `SCHEDULER_REIMPORT_IMAGING_PROJECT_STUDIES_RATE` | `30` (minutes) | How often the scheduler checks for projects with unimported studies |
@@ -210,7 +210,7 @@ Why moto and not LocalStack: `cognito-idp` and `sesv2` are Pro-only on LocalStac
 
 ### Keycloak-touching tests
 
-`tests/integration/test_keycloak_round_trips.py` is the twin of `test_cognito_round_trips.py` for the Keycloak provider (`src/flip_api/auth/identity/keycloak.py`): it boots the pinned Keycloak image (kept in step with `deploy/compose.development.yml`) under Testcontainers with the committed dev realm `deploy/keycloak/flip-realm.json` imported at boot, so `register_user` really creates a user, `delete_user` really removes one, and a token minted by Keycloak's password grant really passes `verify_token`. The same import proves the realm file's `${...}` placeholders resolve.
+`tests/integration/test_keycloak_round_trips.py` is the twin of `test_cognito_round_trips.py` for the Keycloak provider (`src/flip_api/auth/identity/keycloak.py`): it boots the pinned Keycloak image (kept in step with `deploy/compose/compose.development.yml`) under Testcontainers with the committed dev realm `deploy/keycloak/flip-realm.json` imported at boot, so `register_user` really creates a user, `delete_user` really removes one, and a token minted by Keycloak's password grant really passes `verify_token`. The same import proves the realm file's `${...}` placeholders resolve.
 
 `.github/workflows/local_auth_smoke.yml` is the CI proof that the hub starts, authenticates and stores files without AWS. It boots flip-db, keycloak, the RustFS object store and flip-api from the dev compose on a runner with no AWS credentials, then runs `tests/local_auth_smoke.py` (sign in as the seeded admin) and `tests/local_storage_smoke.py` (a model file through the store, FLIP#1291, plus repeated model-sized presigned POSTs, FLIP#1534).
 

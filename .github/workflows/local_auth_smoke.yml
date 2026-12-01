@@ -27,7 +27,7 @@ on:
       - "flip-api/**"
       # flip-api's image build copies the fl-apps/ tree.
       - "fl-apps/**"
-      - "deploy/compose.development.yml"
+      - "deploy/compose/compose.development.yml"
       - "deploy/keycloak/**"
       - "deploy/instance.mk"
       - "deploy/env_mode.mk"
@@ -60,7 +60,7 @@ jobs:
       paths: |
         flip-api/**
         fl-apps/**
-        deploy/compose.development.yml
+        deploy/compose/compose.development.yml
         deploy/keycloak/**
         deploy/instance.mk
         deploy/env_mode.mk
@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      COMPOSE: docker compose -p deploy -f deploy/compose.development.yml
+      COMPOSE: docker compose -p deploy --project-directory deploy -f deploy/compose/compose.development.yml
 
     steps:
       - name: Checkout
@@ -94,6 +94,9 @@ jobs:
         # allowlisted one.)
         run: | # pragma: allowlist secret
           cp .env.development.example .env.development
+          # The two dev Keycloak secrets `make up` would mint (make generate-keycloak-secrets).
+          sed -i -e "s/^KEYCLOAK_ADMIN_PASSWORD=.*/KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 16)/" \
+            -e "s/^KEYCLOAK_ADMIN_CLIENT_SECRET=.*/KEYCLOAK_ADMIN_CLIENT_SECRET=$(openssl rand -hex 32)/" .env.development
           {
             echo "AWS_REGION=eu-west-2"
             echo "ADMIN_USER_PASSWORD=Smoke-Test-Pa55word!"  # pragma: allowlist secret

@@ -1,0 +1,240 @@
+# Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# ROLE (FLIP#936): Flower overlay of the local prod-image harness (see the note in
+# compose.prod.yml) — not a deployment target. The canonical production equivalent is the Flower
+# branch of the ECS task definitions (deploy/aws/ecs_tasks.tf with fl_backend=flower, FLIP#566),
+# which mirrors this overlay: SuperLink 8000 behind the fleet proxy on 9092 (FLIP#1517; its own
+# container here, an ECS sidecar there) and TLS + SuperNode-auth command flags. The SuperLink runs
+# under its supervisor with the ServerApp in its own container behind the runtime proxy (#2162;
+# see compose.development.flower.yml's header): on ECS the ServerApp is the fl-serverapp-net-1
+# service and the runtime proxy another sidecar of the SuperLink's task.
+
+# NOTE Important: any sections specified in base configs will be overridden if you specify the same sections in the
+# inheriting service configs below
+
+# No `container_name` here either — see the header of compose.prod.yml. Container names come
+# from the compose project (`deploy-fl-server-net-1-1`); the service KEYS are load-bearing and must
+# not be renamed: `fl-server-net-<N>` is the SAN in the SuperLink's provisioned TLS certificate
+# (`DNS:fl-server-net-1`), so a SuperNode's certificate check fails outright if that name stops
+# resolving, and `fl-api-net-<N>` is what NET_ENDPOINTS dials.
+services:
+  #################### CENTRAL HUB FL ####################
+
+  fl-api-net-1:
+    image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_API_NAME}:${DOCKER_FL_TAG}
+    volumes:
+      - /opt/flip/services/net-1/certificates:/certs:ro
+      - ${FL_JOBS_DIR}/net-1:/app/src
+    environment:
+      # Origin allow-list for the server-side bundle fetch (FLIP#905, #1291): the only origin the FL API
+      # may download an app bundle from. flip-api pins AWS_ENDPOINT_URL_S3 to the regional
+      # endpoint (see its service block), which makes boto3 presign PATH-STYLE URLs — host
+      # exactly s3.<region>.amazonaws.com, bucket in the path — so the same AWS_REGION derives
+      # the one origin to admit. The two lines must move together, or every bundle download 400s.
+      # `:?` mirrors flip-api's guard so a missing region fails at `up`, not at the first run.
+      - BUNDLE_URL_ALLOWED_ORIGINS=https://s3.${AWS_REGION:?AWS_REGION must be set in the env file}.amazonaws.com
+      # Use the internal hostnames and ports for the server since the API is within the same Docker network
+      - SUPERLINK_ADDRESS=fl-server-net-1:8000
+      - FL_API_KEY=${FL_API_KEY}
+      - SUPERLINK_ROOT_CERTIFICATES=/certs/ca.crt
+      - FLOWER_SRC_ROOT=/app/src
+      # Per-job hub credentials, on the volume the FL API and the ServerApp share (never deployed to clients).
+      - JOB_CREDENTIAL_DIR=/app/src/.job-credentials
+      # The SuperLink's supervisor, which restarts it with only the selected trusts' keys (#2162).
+      - SUPERVISOR_URL=http://fl-superlink-net-1:8100
+      - FLOWER_SUPERVISOR_KEY=${FLOWER_SUPERVISOR_KEY}
+    ports:
+      - "${HUB_BIND_ADDRESS:-127.0.0.1}:${FL_API_PORT}:8000"
+    depends_on:
+      - fl-server-net-1
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    networks:
+      - default
+      - fl-control-net-1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  fl-server-net-1:
+    image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_SERVER_NAME}:${DOCKER_FL_TAG}
+    volumes:
+      # The TLS certificates, and the SuperNode public keys the supervisor registers when
+      # fl-api resets the SuperLink for a run (#2162).
+      - /opt/flip/services/net-1/certificates:/certs:ro
+      - /opt/flip/services/net-1/keys:/keys:ro
+    environment:
+      # The ServerApp runs in its own container (fl-serverapp-net-1), which carries the same
+      # setting; kept here so this image never installs per run if it is started otherwise (FLIP#1418).
+      - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
+      - FLWR_TELEMETRY_ENABLED=0
+      # The supervisor (the image's entrypoint) answers fl-api with this key, and hands the
+      # SuperExec secret to the SuperLink as a file (#2162).
+      - FLOWER_SUPERVISOR_KEY=${FLOWER_SUPERVISOR_KEY}
+      - FLOWER_SUPEREXEC_SECRET=${FLOWER_SUPEREXEC_SECRET}
+      - SUPERLINK_ROOT_CERTIFICATES=/certs/ca.crt
+      - KEYS_DIR=/keys
+    command:
+      - --ssl-ca-certfile
+      - /certs/ca.crt
+      - --ssl-certfile
+      - /certs/server.pem
+      - --ssl-keyfile
+      - /certs/server.key
+      - --enable-supernode-auth
+      # The ServerApp runs in fl-serverapp-net-1, never beside the SuperLink; the supervisor
+      # refuses to start without this and adds --superexec-auth-secret-file itself (#2162).
+      - --isolation
+      - process
+      # Every SuperLink API is on 8000 (FLIP#1517); loopback-only unless --host says
+      # otherwise. Reached over fl-control-net-1, never published.
+      - --host
+      - 0.0.0.0
+    # No trust-facing port: the fleet proxy below publishes it.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    # fl-control-net-1 alone: fl-api and the two proxies reach it there.
+    networks:
+      fl-control-net-1:
+        # The runtime proxy's upstream and the supervisor's address.
+        aliases:
+          - fl-superlink-net-1
+    restart: unless-stopped
+    # The supervisor is the main process: an init reaps what it leaves, and the container stops with it.
+    init: true
+
+  # Runs each run's ServerApp (#2162): flower-superexec under its supervisor, which ends the
+  # container once the run's ServerApp is gone; `restart: always` restarts it, and the read-only
+  # root and the /tmp tmpfs keep nothing from one run to the next. On Compose that supervisor, which
+  # shares the container with the run's code, is the only thing that recycles it: best effort, for
+  # development only. On ECS fl-api stops the task before each run and waits for a fresh one
+  # (SERVERAPP_ECS_*, fl_api/utils/serverapp_recycle.py).
+  fl-serverapp-net-1:
+    image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_SERVER_NAME}:${DOCKER_FL_TAG}
+    entrypoint: ["python", "/opt/flip/supervisors/serverapp_supervisor.py", "--", "flower-superexec"]
+    command:
+      - --runtime-api-address
+      - fl-runtime-proxy-net-1:9091
+      - --root-certificates
+      - /certs/ca.crt
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      # The CA certificate alone: server.key beside it is not mounted here; the container needs the CA
+      # certificate alone.
+      - /opt/flip/services/net-1/certificates/ca.crt:/certs/ca.crt:ro
+      # Uploaded app bundles (sources + checkpoint) under /app/src/<model_id>, written by the FL API;
+      # the evaluation ServerApp reads the checkpoint from the path in the flip-job-dir run-config value.
+      - ${FL_JOBS_DIR}/net-1:/app/src:ro
+    environment:
+      - NET_ID=net-1
+      # The run's state goes under /tmp, the one writable path, as on ECS's read-only root filesystem:
+      # HOME for the ~/.flwr and torch caches, WORKING_DIR for the app templates' output dir.
+      - HOME=/tmp
+      - WORKING_DIR=/tmp/runs
+      # The ServerApp runs in the image's environment, as on the ECS SuperLink: a cold
+      # per-run `uv sync` outlives Flower's task heartbeat and the run never starts (FLIP#1418).
+      - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
+      - FLWR_TELEMETRY_ENABLED=0
+      - LOCAL_DEV=false
+      - IMAGES_DIR=/app/data/images
+      - FLIP_API_INTERNAL_URL=${FLIP_API_INTERNAL_URL}
+      # Per-job hub credentials, on the volume the FL API and the ServerApp share (never deployed to clients).
+      - JOB_CREDENTIAL_DIR=/app/src/.job-credentials
+      # The supervisor hands it to SuperExec as a 0600 file and drops it from SuperExec's environment
+      # (#2162). The run's code runs as the same user and can read that file; the container serves one
+      # run and then recycles itself (above).
+      - FLOWER_SUPEREXEC_SECRET=${FLOWER_SUPEREXEC_SECRET}
+    depends_on:
+      - fl-runtime-proxy-net-1
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # The runtime proxy is its only route to the SuperLink; `default` carries its callbacks to flip-api.
+    networks:
+      - fl-runtime-net-1
+      - default
+    restart: always
+    init: true
+
+  # The ServerApp's only route to the SuperLink: the Runtime API routes alone (fleet-proxy/
+  # runtime-routes.map), over TLS with the SuperLink's certificate, which names this service.
+  fl-runtime-proxy-net-1:
+    image: ${DOCKER_FL_REGISTRY}flower-fleet-proxy:${DOCKER_FL_TAG}
+    environment:
+      - FLEET_PROXY_ROUTES_MAP=/etc/nginx/runtime-routes.map
+      - FLEET_PROXY_LISTEN_PORT=9091
+      - FLEET_PROXY_UPSTREAM=fl-superlink-net-1:8000
+      - FLEET_PROXY_UPSTREAM_TLS_NAME=fl-server-net-1
+    volumes:
+      - /opt/flip/services/net-1/certificates:/certs:ro
+    depends_on:
+      - fl-server-net-1
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      fl-control-net-1: {}
+      fl-runtime-net-1:
+        aliases:
+          - fl-runtime-proxy-net-1
+    restart: unless-stopped
+
+  # The SuperLink's only trust-facing listener (FLIP#1517, fl-services/flower/README.md). Its
+  # own container rather than an ECS-style sidecar: compose restarts containers one at a time,
+  # and a proxy in a restarted SuperLink's namespace keeps the dead one. Runs as the
+  # SuperLink's uid, so it reads the same server key with no capabilities.
+  fl-fleet-proxy-net-1:
+    image: ${DOCKER_FL_REGISTRY}flower-fleet-proxy:${DOCKER_FL_TAG}
+    environment:
+      - FLEET_PROXY_UPSTREAM=fl-server-net-1:8000
+      - FLEET_PROXY_UPSTREAM_TLS_NAME=fl-server-net-1
+    ports:
+      - "${FL_SERVER_PORT}:9092"
+    volumes:
+      - /opt/flip/services/net-1/certificates:/certs:ro
+    depends_on:
+      - fl-server-net-1
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # `default` carries the published port: an internal network publishes none.
+    networks:
+      - fl-control-net-1
+      - default
+    restart: unless-stopped
+
+# Created with this stack (#2162): `internal`, so nothing on them reaches out or is published.
+networks:
+  # The SuperLink with fl-api and the two proxies, nothing else.
+  fl-control-net-1:
+    internal: true
+  # The ServerApp with its runtime proxy, nothing else.
+  fl-runtime-net-1:
+    internal: true

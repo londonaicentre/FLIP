@@ -19,6 +19,12 @@ long-running **SuperNode**s (clients) connect to, plus a thin `fl-api` that the 
 Hub drives. `fl-base` holds the shared base image the others build on. Trusts reach the
 SuperLink only through the **fleet proxy** (`fleet-proxy/`, below).
 
+On the hub, a net is more than one container (#2162). The SuperLink runs under a **supervisor**
+(`supervisors/superlink_supervisor.py`) that restarts it for each run, each run's **ServerApp**
+(researcher code) runs in its own throwaway container under `supervisors/serverapp_supervisor.py`,
+and it reaches the SuperLink only through a **runtime proxy**, the fleet-proxy image serving the
+Runtime API routes alone. See [Per-run SuperLinks](#per-run-superlinks-2162).
+
 Unlike FLARE (which mints per-participant *startup kits*), Flower provisioning generates
 **TLS certificates** for secure SuperLink↔SuperNode↔CLI communication and **SuperNode
 authentication key pairs** — the Flower equivalent of the per-trust identity. See the
@@ -53,6 +59,33 @@ also set `security_opt: [no-new-privileges:true]` and `cap_drop: [ALL]`, matchin
 service — the `flower-supernode` entrypoint does no chmod/chown at all, so no capability needs adding
 back in either environment. See [`deploy/README.md`](../../deploy/README.md#linux-capability-restrictions)
 for the full per-service capability table.
+
+### The import path is read-only to the user apps run as (FLIP#1573)
+
+The ServerApp and the ClientApps run in the image's own environment (see the next section), and
+nothing installs their dependencies at run time, so that environment is the only one a run gets —
+and it must survive the run. `flwr/base` ships `/python/venv` owned by `app` and ends `USER app`, so
+without a further step the install in `fl-base` leaves `flip`, `flwr` and `torch` writable by the
+very user app code executes as, and a rewritten package would be imported by every later run in that
+container. After the install, `fl-base` therefore switches to `root`, precompiles the bytecode, and
+hands `sys.prefix` and `sys.base_prefix` back to `root` with group/other write stripped, before
+returning to `app`. Everything a run writes stays under `$HOME` (`/app`, mode 1777 so any kit
+`FLIP_UID` can use it): `~/.flwr`, `~/.cache/torch`, the run's own working dir.
+
+[`scripts/check_image_env_readonly.py`](scripts/check_image_env_readonly.py) asserts it inside a
+built image — every `sys.path` entry, both interpreter prefixes and every installed distribution
+non-writable, `flip` imported from site-packages, caches resolving under `$HOME`, bytecode cached.
+[`scripts/check_image_env_readonly.sh`](scripts/check_image_env_readonly.sh) runs it per image and
+per runtime uid (`app`'s 49999, plus an arbitrary kit `FLIP_UID`); the image workflow runs it after
+each build and before the push, so a regressed image is never published. Locally:
+
+```bash
+make -C fl-services/flower check-env-readonly                     # over the local :dev images
+make -C fl-services/flower check-env-readonly DOCKER_FL_TAG=rc    # or another tag
+```
+
+A consequence worth knowing when debugging: `pip install` inside a running SuperLink or SuperNode
+container now fails on permissions. Install into the image (flip-utils' `full` extra) and rebuild.
 
 ## Runtime dependency installation (and where flip-utils comes from)
 
@@ -186,14 +219,78 @@ script that targets one net by name.
 
 ### How SuperNodes are authenticated
 
-The SuperLink only accepts SuperNodes whose **public** key it has been told about. Each
-SuperNode's `.pub` key is registered with the SuperLink (and, in the hub, mapped to a trust name)
-by [`register-supernode-keys.sh`](register-supernode-keys.sh) — it runs `flwr supernode register`
-for every `/keys/*.pub`, naming each node after its trust (`--name`, flwr ≥ 1.38, so the ServerApp
-sees the trust behind every node id through `Grid.get_nodes()`), skipping already-registered
-keys. This is the Flower analogue of claiming a participant slot. With `TRUST_NAMES` unset each key
-names its own slot, `supernode_credentials_<N>.pub` being `Trust_<N>` (the ECS hub and the prod
-compose); the dev compose stacks pass `TRUST_NAMES`, paired with the keys by position.
+The SuperLink only accepts SuperNodes whose **public** key it has been told about. On the hub the
+SuperLink's supervisor registers them (`flwr supernode register`, naming each node after its slot
+with `--name`, flwr ≥ 1.38, so the ServerApp sees the trust behind every node id through
+`Grid.get_nodes()`) whenever fl-api starts a SuperLink lifetime, from the `.pub` files in its
+`KEYS_DIR`: `supernode_credentials_<N>.pub` is slot `Trust_<N>`, and any other slot name is refused.
+Which keys that is, is the subject of the next section.
+
+### Per-run SuperLinks (#2162)
+
+One SuperLink lifetime holds at most one run, and a run's lifetime holds only the selected trusts'
+keys, so a run reaches the SuperNodes of the trusts it was approved for and no others:
+
+- **Idle lifetime**: every key in `KEYS_DIR` registered, no run. The supervisor starts the SuperLink this
+  way, and fl-api restores it at its own start-up and after each run, which it notices within
+  `FLOWER_RUN_WATCH_SECONDS` (default 15) of the run's end.
+- **Run lifetime**: fl-api calls `POST /reset` on the supervisor (`SUPERVISOR_URL`, header
+  `X-Flower-Supervisor-Key`) with the run's slots; the SuperLink restarts (its state is in memory), the
+  supervisor registers exactly those slots' keys and answers the new lifetime's id and each slot's node id, and
+  fl-api then starts the run. Every start of the SuperLink has a fresh lifetime id (keyed `GET /lifetime`
+  reports the one running now): fl-api checks it just before and just after `flwr run`, so a SuperLink that
+  restarted in between (booting idle with every key) gets no run, or the run is stopped and the submit fails.
+  Its run watcher adopts a SuperLink restarted outside it while idle, and ends a run lifetime whose SuperLink
+  was replaced. fl-api never accepts a second run while one is active. flip-api sends each submit a
+  `deadline_seconds` (its own wait less 30 s), which fl-api counts from the request's arrival: it starts no
+  `flwr run` that, with the lifetime check after it, could end later, and answers 504 with the net back to idle.
+- **ServerApp**: `flower-superexec` in its own container (`fl-serverapp-net-<N>`) under
+  `serverapp_supervisor.py`, which ends the container once the run's ServerApp is gone, so a fresh one
+  (read-only root, `/tmp` tmpfs) serves the next run. On ECS fl-api does not rely on that. It stops the
+  `fl-serverapp-net-1` task, and waits for its containers to end, before an upload writes the run's files; an
+  upload during a run is refused (409). It stops the task again when the run ends. A submit starts the run only
+  once every task of the service started after the latest stop, any older one having been stopped and ended; if
+  a stop failed, the submit stops the tasks first. On the Compose hub (development only) the supervisor, which
+  shares the container with the run's code, is all that replaces it: best effort. It mounts the CA certificate alone and dials
+  `fl-runtime-proxy-net-<N>:9091`, the fleet-proxy image with
+  `FLEET_PROXY_ROUTES_MAP=/etc/nginx/runtime-routes.map`. The provisioned server certificate names that
+  service, so a kit minted before #2162 must be re-provisioned (`make -C fl-services/flower provision`
+  for a dev stack) before the runtime proxy verifies.
+- **SuperNode**: `supernode/supernode-loop.sh` runs `flower-supernode` in a loop, because the SuperLink
+  refuses a SuperNode it was not started for and loses its state on restart; flwr exits then, and the loop
+  tries again after `FLIP_SUPERNODE_RETRY_SECONDS` (default 2). A trust therefore needs the new client image
+  **before** the hub upgrades. The loop stops with a non-zero status, so the container shows the failure, when
+  `flower-supernode` cannot run (exit 126 or 127) or rejects its arguments (2), and after
+  `FLIP_SUPERNODE_MAX_FAST_FAILURES` (default 10) failures in a row, each within
+  `FLIP_SUPERNODE_FAST_EXIT_SECONDS` (default 10) of starting, over at least
+  `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` (default 300). A refusal is not a failure: the loop passes the
+  SuperNode's output through and keeps only flwr's connection error from it (`Exit Code: 305`), which is also
+  what a SuperNode whose key the hub never registered, or whose CA does not match, keeps printing. It logs a
+  refusal once as "not admitted by the SuperLink" (normal while a run excludes the trust; on an idle net, check
+  the trust's key and CA), each new exit status once, and `started` once a SuperNode has run for a retry
+  interval, which is not yet admitted.
+
+The supervisors' environment:
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `SUPERVISOR_URL` | fl-api | Base URL of the SuperLink's supervisor (`http://fl-superlink-net-<N>:8100`, where `fl-superlink-net-<N>` is an alias of the `fl-server-net-<N>` service on `fl-control-net-<N>`; on ECS the `fl-server-net-1` Cloud Map name) |
+| `FLOWER_SUPERVISOR_KEY` | fl-api, SuperLink | What fl-api presents to the supervisor; the supervisor refuses to start without it |
+| `FLOWER_SUPEREXEC_SECRET` | SuperLink, ServerApp | Shared SuperExec secret; each supervisor writes it to a 0600 file and removes it from its child's environment. In the ServerApp container the run's code runs as the same user and can read that file: on ECS each task serves one run and is replaced; on Compose the container recycles itself after its run, best effort (development only) |
+| `SUPERVISOR_PORT` | SuperLink | Supervisor listen port (default `8100`) |
+| `SUPERLINK_READY_TIMEOUT_SECONDS` | SuperLink | How long a reset waits for the SuperLink to answer (default `60`) |
+| `FLOWER_RUN_WATCH_SECONDS` | fl-api | How often fl-api looks whether the run has ended, to return the net to idle (default `15`) |
+| `FLOWER_CLI_TIMEOUT_SECONDS` | fl-api | The longest a `flwr` command fl-api runs, except `flwr run`, may take (default `60`) |
+| `FLOWER_RUN_TIMEOUT_SECONDS` | fl-api | The longest `flwr run`, which builds and uploads the app, may take (default `180`) |
+| `SERVERAPP_ECS_CLUSTER` / `SERVERAPP_ECS_SERVICE` | fl-api (ECS) | The ServerApp's ECS cluster and service; with both set fl-api replaces its task around each run (unset on Compose) |
+| `SERVERAPP_FRESH_TIMEOUT_SECONDS` | fl-api (ECS) | How long a submit waits until the service runs only tasks started after the latest stop (default `180`); then it fails with 503 |
+| `FLEET_PROXY_ROUTES_MAP` | proxies | Allowlist map: `fleet-routes.map` (trusts) or `runtime-routes.map` (ServerApp) |
+| `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
+| `FLIP_SUPERNODE_FAST_EXIT_SECONDS` / `FLIP_SUPERNODE_MAX_FAST_FAILURES` / `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` | SuperNode | The loop stops (non-zero) after this many failures in a row (default `10`), each an exit other than 0 or a refusal within the first seconds (default `10`), lasting at least this long (default `300` s) |
+| `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, admitted or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |
+| `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does. A tutorial names no trusts, so fl-api refuses `/submit_tutorial` (409) on a supervised net |
+
+A hub dev stack mints the two secrets with `make generate-flower-hub-secrets` (run by `make up`).
 
 ### Adding SuperNode keys to a deployed hub
 
@@ -209,18 +306,18 @@ On a stag/prod hub, do not call it by hand. One command mints the next `N` key p
 claimable, with no Terraform apply and no SuperLink restart (FLIP#1942):
 
 ```bash
-make -C deploy/providers/AWS add-fl-kits N=<n> HUB=<stag|prod>
+make -C deploy/aws add-fl-kits N=<n> HUB=<stag|prod>
 ```
 
 **The keys are the pool.** On a Flower hub flip-api's slot pool is every slot `Trust_<N>` whose pair
 `keys/supernode_credentials_<N>` and `.pub` is complete on every net under
 `s3://<AICENTRE_BUCKET_NAME>/fl-flower-participant-kits/<FLOWER_KIT_DATE>/` (its `FLOWER_KITS_S3_URI`),
-read at every registration. The registration one-shot on ECS names each node the same way, from the
+read at every registration. The supervisor on ECS names each node the same way, from the
 key's file name, so there is no separate slot list to keep in step (`FL_KIT_SLOT_NAMES` is a dev-only
-setting, which the dev compose stacks pass as `TRUST_NAMES`). `add-fl-kits` first checks that
+setting). `add-fl-kits` first checks that
 `FLOWER_KIT_DATE` is the date the hub runs, since it copies that date's public keys onto the hub.
 
-`add-fl-kits` (`deploy/providers/AWS/scripts/add_fl_kits_flower.sh`) works in this order, and the
+`add-fl-kits` (`deploy/aws/scripts/add_fl_kits_flower.sh`) works in this order, and the
 order is what keeps a slot from being claimed before its SuperNode would be admitted:
 
 1. Numbers the new keys past every key in S3 and every name already minted, and records the new
@@ -234,32 +331,34 @@ order is what keeps a slot from being claimed before its SuperNode would be admi
 2. Mints the key pairs into a temporary directory and uploads the **public** keys (additive
    `aws s3 cp`).
 3. Runs the `efs-provision-certs` task definition with the key sync alone as its command, which
-   copies the public keys to the hub's EFS beside the existing ones, then the
-   `flower-register-supernode-keys` task definition as it is, which registers every key with the
-   running SuperLink and maps the node ids on the fl-api. Keys already registered are skipped, and a
-   running job is not disturbed.
-4. Uploads the **private** keys, only once that task's exit code and its log both say every key was
-   registered. Until then flip-api leaves the slot out, with a warning naming the missing key.
+   copies the public keys to the hub's EFS beside the existing ones, then starts a new deployment of
+   the fl-api. The fl-api resets the SuperLink to idle (every key on EFS registered) at start-up, or
+   once the run in progress ends, so the SuperLink and a running job are not disturbed.
+4. Uploads the **private** keys, only once the fl-api's new deployment is stable. Until then flip-api
+   leaves the slot out, with a warning naming the missing key; a SuperNode that starts before its key
+   is admitted retries until the SuperLink's next idle lifetime.
 
 If a run stops before step 4, the private keys are gone with it: delete the public keys it names
 from S3 and run it again for the slots still needed. The numbering skips the spent names. If it
-stops during step 4, those public keys are already on the hub's EFS and registered with the
-SuperLink, and deleting them from S3 removes neither; without their private keys no SuperNode can
+stops during step 4, those public keys are already on the hub's EFS and admitted by the
+SuperLink's idle lifetime, and deleting them from S3 removes neither; without their private keys no SuperNode can
 use them, and the abort message says so.
 
 To withdraw a slot that no trust holds, delete its private key from S3: flip-api stops handing it
 out at the next registration. Keep the public key: it is what keeps the number from being minted again
 (a key provisioned with the kit is only in the minted-names record once an `add-fl-kits` run has seen
 it), and flip-api then logs the slot as not claimable at every registration, which is expected. `upload-creds-to-s3` is for a **new** kit date only, since its
-`--delete` removes every key added under a live one.
+`--delete` removes every key added under a live one; like FLARE's `upload-kits-to-s3` it is a dry run unless
+given `DRYRUN=`.
 
-**Registrations do not survive the SuperLink.** It runs without `--database`, so it holds registered
-SuperNodes in memory. Terraform runs the registration one-shot again whenever it registers a new
-SuperLink task definition, from the keys on EFS (`add-fl-kits` adds to them and never removes one).
-A SuperLink restarted any other way (`make deploy-centralhub` or `rollback-centralhub` (new task-definition revisions made outside Terraform), staging power-on, a forced deployment, a crash or a Fargate retirement) comes back with no registered SuperNode until the
-one-shot runs again: `terraform taint 'null_resource.flower_register_supernode_keys[0]'` and apply.
-An `add-fl-kits` run also registers every key again, but it always mints at least one new slot.
-FLIP#1947 tracks closing this.
+**Registrations are per lifetime.** The SuperLink runs without `--database`, so its registrations are
+in memory. Its supervisor starts it idle, with every key on EFS registered, and fl-api resets it: to every
+key when fl-api starts and when a run ends, to only the run's slots at each run's start. So there is no
+registration task to replay or `terraform taint` to run: a SuperLink restarted alone (a rollback, staging
+power-on, a crash) comes back idle, admitting every trust's SuperNode; one restarted during a run loses that
+run, and fl-api returns the net to idle once it sees the run gone. Restarting the fl-api
+(`aws ecs update-service --force-new-deployment` on `fl-api-net-1`) also returns the net to idle with every
+key.
 
 ## The fleet proxy: what a trust can reach (FLIP#1517)
 
@@ -278,7 +377,12 @@ Trusts therefore never reach port 8000. They reach `flower-fleet-proxy`, an ngin
   SANs and `FL_SERVER_PORT` are unchanged;
 - forwards only the 12 Fleet routes in [`fleet-proxy/fleet-routes.map`](fleet-proxy/fleet-routes.map)
   (POST only, matched on the method and raw request URI) to the SuperLink over TLS, and answers
-  everything else 404;
+  everything else 404. With `FLEET_PROXY_ROUTES_MAP` pointing at
+  [`fleet-proxy/runtime-routes.map`](fleet-proxy/runtime-routes.map) the same image is the **runtime
+  proxy** the ServerApp container dials: it then forwards the eleven Runtime routes a ServerApp uses
+  (`POST /v1/runtime/<name>`: acquire-task, confirm-message-received, get-nodes, pull-messages,
+  pull-object, pull-task-input, push-logs, push-messages, push-object, push-task-output,
+  send-task-heartbeat) and nothing else;
 - answers 503 when it cannot reach or verify the SuperLink, which the SuperNode retries. Its health
   check (`fleet-proxy/healthcheck.sh`, also on the ECS sidecar) then fails, since the NLB's TCP
   check alone would still pass. The access log's `upstream=` field tells the two apart;
@@ -288,9 +392,9 @@ Trusts therefore never reach port 8000. They reach `flower-fleet-proxy`, an ngin
 
 | Where | Shape |
 |---|---|
-| ECS task | sidecar in the SuperLink's network namespace; upstream `127.0.0.1:8000` (the image defaults) |
+| ECS task | sidecars in the SuperLink's network namespace; upstream `127.0.0.1:8000` (the image defaults): the fleet proxy on 9092 and the runtime proxy for the `fl-serverapp-net-1` service |
 | prod compose harness | its own container publishing `FL_SERVER_PORT`, upstream `fl-server-net-1:8000` — compose restarts containers one at a time, and a proxy sharing a restarted SuperLink's namespace would keep the dead one |
-| hub dev compose | `fl-fleet-proxy-net-<N>`, the only hub service on `fl-net-<N>`, answering there to `fl-server-net-<N>`; the SuperLink stays on `default` |
+| hub dev compose | `fl-fleet-proxy-net-<N>`, the only hub service on `fl-net-<N>`, answering there to `fl-server-net-<N>`; the SuperLink is on the internal `fl-control-net-<N>` with fl-api and the two proxies; `fl-runtime-proxy-net-<N>` sits on it and on `fl-runtime-net-<N>` with the ServerApp |
 | `compose.secure.yml` | `fleet-proxy` on both networks, answering to `superlink` on `flwr-trust-net` where the SuperNodes are |
 | `compose.dev.yml` (insecure) | none: no trusts, so the SuperNodes dial `superlink:8000` |
 
@@ -306,7 +410,7 @@ renames or drops a Fleet route fails CI instead of breaking SuperNodes mid-round
 
 ```bash
 make -C fl-services/flower up                 # INSECURE stack (1 SuperLink + 2 SuperNodes + fl-api)
-make -C fl-services/flower up-secure          # SECURE stack (TLS + SuperNode auth); needs `provision` first
+make -C fl-services/flower up-secure          # SECURE stack (TLS + SuperNode auth); needs `provision` first and FL_API_KEY set
 make -C fl-services/flower submit APP=xray_classification   # submit a job to the running stack
 make -C fl-services/flower down
 ```
@@ -330,6 +434,10 @@ make -C fl-services/flower up \
 
 (Run from the repo root; `data/` is gitignored. `up-secure` takes the same two variables.)
 
+Both stacks run the SuperLink unsupervised (`FLOWER_SUPERVISOR_DISABLED=1`), so fl-api never learns which node
+is which trust: its `/check_client_status` lists no trust, and says why once in its log. On `up-secure` the
+`register-keys` container's log names each slot's node id, and fails if the SuperLink refuses a key.
+
 The central-hub multi-net Flower topology is the separate
-[`deploy/compose.development.flower.yml`](../../deploy/compose.development.flower.yml), driven by the
+[`deploy/compose/compose.development.flower.yml`](../../deploy/compose/compose.development.flower.yml), driven by the
 root `make up FL_BACKEND=flower`.

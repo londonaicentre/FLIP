@@ -30,7 +30,7 @@ a config change:
   one switch, so this guard asks for the variable.
 
 The ECS SuperLink is held to the same rule by
-``deploy/providers/AWS/tests/test_flower_superlink_runtime_install.py``, next to the Terraform it reads.
+``deploy/aws/tests/test_flower_superlink_runtime_install.py``, next to the Terraform it reads.
 
 Deliberately stdlib-only and executable as a plain script, like the other guards here —
 ``test_trust_kit_scripts.yml`` runs these with ``python <file>``, not pytest.
@@ -52,7 +52,7 @@ SUPERLINK_ENV = "FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION"
 # compose `command:` and Helm `args:` is appended to. Globs rather than a list, so a new compose,
 # chart template or image is covered without anyone remembering to add it here.
 FLAG_SCAN_GLOBS = (
-    "deploy/compose*.yml",
+    "deploy/compose/compose*.yml",
     "trust/deploy/compose/*.yml",
     "fl-services/flower/compose*.yml",
     "trust/deploy/helm/templates/*",
@@ -64,15 +64,15 @@ FLAG_SCAN_GLOBS = (
 # The FLARE composes are left out because they name their own server through the same
 # DOCKER_FL_SERVER_NAME variable.
 FLOWER_COMPOSE_GLOBS = (
-    "deploy/compose*flower*.yml",
+    "deploy/compose/compose*flower*.yml",
     "fl-services/flower/compose*.yml",
 )
 
 # The composes known to run a Flower SuperLink today. Each must still yield at least one, or the
 # check below would pass by asserting over nothing after a rename.
 SUPERLINK_COMPOSES = (
-    "deploy/compose.development.flower.yml",
-    "deploy/compose.prod.flower.yml",
+    "deploy/compose/compose.development.flower.yml",
+    "deploy/compose/compose.prod.flower.yml",
     "fl-services/flower/compose.dev.yml",
     "fl-services/flower/compose.secure.yml",
 )
@@ -97,23 +97,16 @@ def _image(svc: Service) -> str | None:
     return None
 
 
-def _registers_keys(svc: Service) -> bool:
-    return any(re.match(r"\s{4}entrypoint:.*register-supernode-keys", line) for line in svc.lines)
-
-
 def superlinks(path: Path) -> list[Service]:
-    """The services in ``path`` that run the SuperLink binary.
+    """The services in ``path`` that run the SuperLink image.
 
-    The key-registration services reuse the SuperLink image with an ``entrypoint:`` that runs
-    ``register-supernode-keys.sh`` and no app, so they are not SuperLinks for this purpose. Any other
-    entrypoint override still counts: it may well wrap ``flower-superlink``.
+    An ``entrypoint:`` override still counts: it may well wrap ``flower-superlink``, or run the ServerApp
+    (``fl-serverapp-net-N``), which launches the apps and so must not install per run either.
     """
     found: list[Service] = []
     for svc in parse_services(path):
         image = _image(svc)
         if image is None or not any(marker in image for marker in SUPERLINK_IMAGE_MARKERS):
-            continue
-        if _registers_keys(svc):
             continue
         found.append(svc)
     return found
@@ -146,9 +139,8 @@ def check_every_superlink_disables_runtime_install(failures: list[str]) -> None:
             failures.append(f"{rel}: expected compose file is missing")
         elif not superlinks(path):
             failures.append(
-                f"{rel}: found no SuperLink service (an `image:` naming one of {SUPERLINK_IMAGE_MARKERS} "
-                f"that does not run register-supernode-keys.sh). If the file's shape changed, update this "
-                f"guard rather than let it pass over nothing."
+                f"{rel}: found no SuperLink service (an `image:` naming one of {SUPERLINK_IMAGE_MARKERS}). "
+                f"If the file's shape changed, update this guard rather than let it pass over nothing."
             )
     for glob in FLOWER_COMPOSE_GLOBS:
         for path in sorted(REPO_ROOT.glob(glob)):

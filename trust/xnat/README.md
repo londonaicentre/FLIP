@@ -302,8 +302,8 @@ In development (when `HUB` is not set), `make up` also mounts the local `xnat/pl
 > which the kit file's Host-local profile sets and every shipped kit carries (`./xnat-data` in
 > `trust/.env.example`, hence in anything `make new-trust` scaffolds; `./xnat-data-GSTT` /
 > `./xnat-data-KCH` in the dev examples) — a relative value resolves against `trust/xnat/`. Only
-> when the kit omits the key does `Makefile` fall back to a per-slot default derived from
-> `TRUST_NUM` (= `FL_KIT_SLOT_NUMBER`): `/opt/flip/xnat-trust<N>` under `HUB=stag|prod`,
+> when the kit omits the key does `Makefile` fall back: to `<FLIP_DATA_ROOT>/xnat` when the kit sets
+> `FLIP_DATA_ROOT` (FLIP#2113), else to a per-slot default derived from `TRUST_NUM` (= `FL_KIT_SLOT_NUMBER`): `/opt/flip/xnat-trust<N>` under `HUB=stag|prod`,
 > `./xnat-data-trust<N>` in development. See `docker-compose-stack.development.yml` for the full
 > volume configuration.
 
@@ -339,6 +339,7 @@ rather than silently falling back.
 | `PACS_QR_PORT` | `4242` | The PACS query/retrieve port XNAT dials. Must be reachable **from the XNAT container** — not a host-published port. |
 | `PACS_LABEL` | `Test PACS instance` | Display label for the registration in the DQR UI. |
 | `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS` | `true` | Whether the PACS supports relational queries / extended negotiation. A capability of the PACS, not a preference — one that does not support it rejects the association outright. Validated as literally `true` or `false` before it reaches `jq`. |
+| `PACS_STORE_SENDERS` | empty (off) | Who may C-STORE into the receiver: comma-separated `AE@IP`, IP/CIDR or AE-title entries, applied as XNAT's sender whitelist. Use `AE@IP`, with the AE title and address the PACS **stores** from; a wrong list rejects the PACS's own C-STORE and retrievals time out. A real PACS's receiver is published in host mode so XNAT sees the sender's real address. |
 | `PACS_AVAILABILITY_DAYS` | all seven days | Retrieval window: which days retrieval may run. Comma-separated `MONDAY` … `SUNDAY`, in capitals. |
 | `PACS_AVAILABILITY_START` / `_END` | `00:00` / `24:00` | Retrieval window start/end, `HH:MM` from `00:00` to `23:59`, or `24:00` for the end of the day. The start must come before the end, so the window cannot cross midnight (see below). |
 | `XNAT_TZ` | `Europe/London` (in `.env`) | XNAT's time zone (`TZ`). DQR reads the window in it (`LocalTime.now()`), so it is UK local time, BST included. |

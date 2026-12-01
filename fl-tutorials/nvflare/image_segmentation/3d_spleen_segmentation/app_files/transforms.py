@@ -26,8 +26,13 @@ from monai.transforms import (
 )
 
 
-def get_train_transforms() -> Compose:
-    """Return the MONAI training transforms with augmentation."""
+def get_train_transforms(num_crops: int = 4) -> Compose:
+    """Return the MONAI training transforms with augmentation.
+
+    Args:
+        num_crops (int): Random 96^3 crops taken from each volume per step. Each crop holds its own
+            activations through the network, so memory grows with it; 1 fits a CPU-only trust.
+    """
     return Compose(
         [
             LoadImaged(keys=["image", "label"]),
@@ -46,7 +51,7 @@ def get_train_transforms() -> Compose:
                 spatial_size=(96, 96, 96),
                 pos=1,
                 neg=1,
-                num_samples=4,
+                num_samples=num_crops,
                 image_key="image",
                 image_threshold=0,
             ),

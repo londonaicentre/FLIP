@@ -33,6 +33,8 @@ class ClientStatus(StrEnum):
     # Flower FL API returns
     CONNECTED = "CONNECTED"
     DISCONNECTED = "DISCONNECTED"
+    # The trust is on the net but not selected for the current run, so the SuperLink does not admit it.
+    NOT_IN_RUN = "NOT_IN_RUN"
 
 
 class JobStatus(Enum):

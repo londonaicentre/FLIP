@@ -71,19 +71,20 @@ USER root
 
 FROM env AS development
 
-# Names the non-root user created in fl-base (GHSA-8465), used only for the
-# COPY --chown and USER below. Fixed at `flip` and no longer supplied per-build
-# (FLIP#1171) — see fl-base/Dockerfile. UID/GID are not declared here because
-# nothing in this file references them; the runtime uid is re-pointed by `user:`
-# in the composes, which is what has to match the host-owned bind mounts.
+# Names the non-root user created in fl-base (GHSA-8465), used only for the USER
+# below. Fixed at `flip` and no longer supplied per-build (FLIP#1171) — see
+# fl-base/Dockerfile. UID/GID are not declared here because nothing in this file
+# references them; the runtime uid is re-pointed by `user:` in the composes, which
+# is what has to match the host-owned bind mounts.
 ARG UNAME=flip
 
-# Copy entrypoint script, and the one-shot init that does every write into the kit (FLIP#1570)
-COPY --chown=${UNAME}:${UNAME} fl-client/entrypoint.sh /app/entrypoint.sh
-COPY --chown=${UNAME}:${UNAME} fl-client/init.sh /app/fl-client-init.sh
+# Copy entrypoint script, and the one-shot init that does every write into the kit (FLIP#1570).
+# Root-owned, like the venv: the runtime user executes them and can neither edit nor replace them.
+COPY fl-client/entrypoint.sh /opt/flip/entrypoint.sh
+COPY fl-client/init.sh /opt/flip/fl-client-init.sh
 
 # Make entrypoint and init scripts executable
-RUN chmod +x /app/entrypoint.sh /app/fl-client-init.sh
+RUN chmod +x /opt/flip/entrypoint.sh /opt/flip/fl-client-init.sh
 
 # Expose necessary ports
 EXPOSE 8081 8082
@@ -92,7 +93,7 @@ EXPOSE 8081 8082
 USER ${UNAME}
 
 # Use ENTRYPOINT instead of CMD for better signal handling
-ENTRYPOINT ["/app/entrypoint.sh"]
+ENTRYPOINT ["/opt/flip/entrypoint.sh"]
 
 FROM development AS production
 
@@ -102,4 +103,4 @@ FROM development AS production
 
 # Override entrypoint and command for production
 # Use CMD instead of ENTRYPOINT for production to allow better orchestration
-CMD ["/app/entrypoint.sh"]
+CMD ["/opt/flip/entrypoint.sh"]

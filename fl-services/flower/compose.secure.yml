@@ -15,7 +15,7 @@
 # Run after provisioning certs: `make -C fl-services/flower up-secure` (which checks
 # fl-services/flower/provision/creds/net-1 exists first). Cert/key dirs default to net-1's
 # provisioned output; override FLOWER_TLS_CERTS_DIR / FLOWER_SUPERNODE_KEYS_DIR for
-# another net. The central-hub multi-net Flower topology is deploy/compose.development.flower.yml.
+# another net. The central-hub multi-net Flower topology is deploy/compose/compose.development.flower.yml.
 #
 # Two networks, the hub's shape in miniature (FLIP#1517): the SuperLink, fl-api and the key
 # registration sit on flwr-dev-net, the SuperNodes on flwr-trust-net, and the only thing on
@@ -38,14 +38,18 @@ services:
       dockerfile: Dockerfile
     group_add: &host-gid ["${DOCKER_GID:?DOCKER_GID must be the host user's gid; make up exports it}"]
     environment:
-      - ALLOWED_JOB_FOLDERS=${ALLOWED_JOB_FOLDERS:-xray_classification,3d_spleen_segmentation,3d_spleen_segmentation_evaluation}
       - SUPERLINK_ADDRESS=${SUPERLINK_ADDRESS:-superlink:8000}
       - SUPERLINK_ROOT_CERTIFICATES=${SUPERLINK_ROOT_CERTIFICATES:-/certs/ca.crt}
       - FLOWER_SRC_ROOT=/app/src
       - FL_API_KEY=${FL_API_KEY}
+      # Its SuperLink runs unsupervised (below), so fl-api submits without resetting it: every SuperNode
+      # here takes part in every run (#2162).
+      - FLOWER_SUPERVISOR_DISABLED=1
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       # No BUNDLE_URL_ALLOWED_ORIGINS here on purpose: this harness has no hub, so nothing presigns
       # bundle URLs for it (jobs are submitted by folder name) and the fl-api logs the documented
-      # empty-allow-list warning at startup. Every hub deployment sets it — see deploy/compose.*.yml.
+      # empty-allow-list warning at startup. Every hub deployment sets it — see deploy/compose/compose.*.yml.
     volumes:
       - ../../fl-tutorials/flower:/app/src
       - ../../fl-services/flower/fl-api-flower/fl_api:/app/fl_api
@@ -69,6 +73,9 @@ services:
       # per-run `uv sync` outlives Flower's task heartbeat and the run never starts (FLIP#1418).
       - FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1
       - WORKING_DIR=/app/runs
+      # This standalone harness runs the SuperLink without its supervisor, deliberately: every
+      # SuperNode here takes part in every run. The hub composes always supervise it (#2162).
+      - FLOWER_SUPERVISOR_DISABLED=1
     volumes:
       - ${WORKING_DIR:-/tmp/flwr-dev-runs}:/app/runs
       # Shared with fl-api: uploaded app bundles (sources + model checkpoints) live
@@ -126,23 +133,36 @@ services:
         aliases:
           - superlink
 
-  # One-shot service to register SuperNode public keys with the SuperLink
-  register-supernode-keys:
+  # Registers the SuperNode public keys with this unsupervised SuperLink, once, naming each by its
+  # slot (supernode_credentials_<N>.pub is Trust_<N>). The hub's SuperLinks have a supervisor that
+  # registers keys itself (#2162). It waits for the Control API first: the SuperLink takes a few
+  # seconds to accept connections after it starts. flwr answers a refused key with exit status 0
+  # and "success": false, so the reply decides; a key already registered (a second `up`) is fine.
+  # It prints each slot's node id: fl-api here has no node -> trust map, so its client status
+  # lists no trust, and these lines are where to look.
+  register-keys:
     image: flwr/base:1.43.0-py3.13-ubuntu24.04
-    environment:
-      - FL_API_ADDRESS=${FL_API_ADDRESS:-http://fl-api:8000}
-      - FL_API_KEY=${FL_API_KEY}
-      - TRUST_NAMES=${TRUST_NAMES:-Trust_1,Trust_2}
     volumes:
       - ${FLOWER_TLS_CERTS_DIR:-./provision/creds/net-1/certificates}:/certs:ro
       - ${FLOWER_SUPERNODE_KEYS_DIR:-./provision/creds/net-1/keys}:/keys:ro
-      # In production the script is baked into the image; for development we mount it
-      # from the in-repo source so it can be edited without rebuilding.
-      - ../../fl-services/flower/register-supernode-keys.sh:/scripts/register-supernode-keys.sh:ro
-    entrypoint: ["/bin/bash", "/scripts/register-supernode-keys.sh"]
+    entrypoint: ["/bin/bash", "-euo", "pipefail", "-c"]
+    command:
+      - |
+        mkdir -p ~/.flwr
+        printf '[superlink.local]\naddress = "superlink:8000"\nroot-certificates = "/certs/ca.crt"\n' > ~/.flwr/config.toml
+        until flwr supernode ls local --format json 2>/dev/null | grep -q '"success": true'; do sleep 2; done
+        for key in /keys/supernode_credentials_*.pub; do
+          number="$${key##*_}"
+          slot="Trust_$${number%.pub}"
+          reply="$$(flwr supernode register "$$key" local --name "$$slot" --format json)"
+          echo "$$slot: $$reply"
+          case "$$reply" in
+            *'"success": true'* | *"already in use"*) ;;
+            *) echo "ERROR: the SuperLink did not register $$slot" >&2; exit 1 ;;
+          esac
+        done
     depends_on:
       - superlink
-      - fl-api
     networks:
       - flwr-dev-net
 
@@ -193,7 +213,7 @@ services:
         limits:
           cpus: "4"
     depends_on:
-      register-supernode-keys:
+      register-keys:
         condition: service_completed_successfully
       fleet-proxy:
         condition: service_started
@@ -246,7 +266,7 @@ services:
         limits:
           cpus: "4"
     depends_on:
-      register-supernode-keys:
+      register-keys:
         condition: service_completed_successfully
       fleet-proxy:
         condition: service_started

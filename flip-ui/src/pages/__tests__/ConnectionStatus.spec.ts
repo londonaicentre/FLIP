@@ -25,17 +25,36 @@ import ConnectionStatus from "../ConnectionStatus.vue";
 // SWRV cache key) rather than the admin-only /admin/trusts (regression for #557).
 const { swrvCalls } = vi.hoisted(() => ({ swrvCalls: [] as unknown[][] }));
 
+// Add Trust sends the admin to My Trust (FLIP#2182).
+const { mockRouterPush } = vi.hoisted(() => ({ mockRouterPush: vi.fn() }));
+vi.mock("vue-router", async (importOriginal) => ({
+    ...await importOriginal<typeof import("vue-router")>(),
+    useRouter: () => ({ push: mockRouterPush })
+}));
+
 const mockSwrvData = ref<ITrustResponse[] | undefined>(undefined);
 // The page's second SWRV subscription (FLIP#1204): the hub's own /health, for the
 // "Hub <release>" figure in the header. Keyed separately so the two never share data.
 const mockHubHealth = ref<{ status: string; version?: string } | undefined>(undefined);
+// The page's third subscription: the admin-only fleet's upgrade state, one row per trust.
+const mockUpgradeFleet = ref<unknown[] | undefined>(undefined);
+
+// The FL nets card's poll, which the table's fl-client dots share (FLIP#2182).
+const mockFlStatus = ref<unknown[] | undefined>(undefined);
 
 vi.mock("swrv", () => ({
     default: (...args: unknown[]) => {
         swrvCalls.push(args);
 
+        const key = typeof args[0] === "function" ? (args[0] as () => unknown)() : args[0];
+        const data = key === "hub-health"
+            ? mockHubHealth
+            : key === "auto-upgrade-fleet"
+                ? mockUpgradeFleet
+                : key === "fl/status" ? mockFlStatus : mockSwrvData;
+
         return {
-            data: args[0] === "hub-health" ? mockHubHealth : mockSwrvData,
+            data,
             mutate: vi.fn(),
             error: ref(null)
         };
@@ -67,15 +86,6 @@ const stubs = {
         emits: ["close"],
         template: "<div data-test='trust-detail-drawer' :data-show='show' :data-trust-id='trust?.id ?? \"\"'"
             + " :data-hub-version='hubVersion ?? \"\"' />"
-    },
-    // Stubbed: who sees the button on which row is the partial's own rule (TrustKitSection.spec.ts).
-    TrustKitSection: {
-        name: "TrustKitSection",
-        props: {
-            trust: Object,
-            compact: Boolean
-        },
-        template: "<span data-test='kit-cell-stub' :data-trust-id='trust.id' :data-compact='compact' />"
     },
     "icon-ph-list-bullets-duotone": { template: "<span />" },
     "icon-ph-share-network-duotone": { template: "<span />" }
@@ -204,6 +214,7 @@ beforeEach(() => {
     vi.setSystemTime(now);
     mockSwrvData.value = undefined;
     mockHubHealth.value = undefined;
+    mockUpgradeFleet.value = undefined;
     swrvCalls.length = 0;
 });
 
@@ -411,6 +422,195 @@ describe("ConnectionStatus", () => {
         expect(wrapper.find("[data-test='ai-loader']").exists()).toBe(false);
         expect(wrapper.findAll("[data-test='trust-row']").length).toBe(fixture.length);
         expect(wrapper.find("[data-test='add-trust-btn']").exists()).toBe(false);
+    });
+
+
+    // The fleet column (epic #1640): one row per trust, the same view My Trust renders. Admins only —
+    // a Trust Admin's own trust is on My Trust, and the API refuses them the fleet.
+    it("shows each trust's upgrade state in the fleet column", async () => {
+        mockSwrvData.value = fixture;
+        mockUpgradeFleet.value = [
+            {
+                trust_id: fixture[0].id,
+                name: fixture[0].name,
+                code: fixture[0].code,
+                view: {
+                    enabled: true,
+                    state: "PENDING",
+                    targetRelease: "v0.13.0",
+                    currentRelease: "v0.12.0",
+                    blockers: [],
+                    pendingSince: null,
+                    lastAttempt: null
+                }
+            },
+            {
+                trust_id: fixture[1].id,
+                name: fixture[1].name,
+                code: fixture[1].code,
+                view: {
+                    enabled: true,
+                    state: "FAILED",
+                    currentRelease: "v0.12.0",
+                    blockers: [],
+                    pendingSince: null,
+                    lastAttempt: {
+                        state: "FAILED",
+                        release: "v0.13.0",
+                        at: seconds(600),
+                        detail: "boom"
+                    }
+                }
+            }
+        ];
+        const wrapper = mountPage();
+        await wrapper.vm.$nextTick();
+        // Rows are severity-sorted, so read the label per row rather than by index.
+        const byTrust = new Map<string, { label: string; title: string }>();
+        for (const row of wrapper.findAll("[data-test='trust-row']")) {
+            const name = row.find("[data-test='trust-name']").text();
+            const cell = row.find("[data-test='trust-upgrade']");
+            const pill = cell.find("span");
+            byTrust.set(name, {
+                label: cell.text(),
+                title: pill.exists() ? (pill.attributes("title") ?? "") : ""
+            });
+        }
+        expect(byTrust.get(fixture[0].name)).toEqual({
+            label: "Pending",
+            title: expect.stringContaining("v0.13.0")
+        });
+        // The reason an admin has to act is one hover away, not a second click.
+        expect(byTrust.get(fixture[1].name)).toEqual({
+            label: "Failed",
+            title: expect.stringContaining("boom")
+        });
+        // A trust with no fleet row says so rather than guessing.
+        expect(byTrust.get(fixture[2].name)?.label).toBe("—");
+    });
+
+    it("tells a trust the agent will move from one a person has to, and says what holds the agent back", async () => {
+        mockSwrvData.value = fixture;
+        mockUpgradeFleet.value = [
+            {
+                trust_id: fixture[0].id,
+                name: fixture[0].name,
+                code: fixture[0].code,
+                view: {
+                    enabled: true,
+                    state: "PENDING",
+                    targetRelease: "v0.13.0",
+                    currentRelease: "v0.12.0",
+                    blockers: ["OUTSIDE_WINDOW", "JOBS_RUNNING"],
+                    pendingSince: null,
+                    lastAttempt: null
+                }
+            },
+            {
+                trust_id: fixture[1].id,
+                name: fixture[1].name,
+                code: fixture[1].code,
+                view: {
+                    enabled: false,
+                    state: "PENDING",
+                    targetRelease: "v0.13.0",
+                    currentRelease: "v0.12.0",
+                    blockers: [],
+                    pendingSince: null,
+                    lastAttempt: null
+                }
+            }
+        ];
+        const wrapper = mountPage();
+        await wrapper.vm.$nextTick();
+        const byTrust = new Map<string, { label: string; title: string }>();
+        for (const row of wrapper.findAll("[data-test='trust-row']")) {
+            const pill = row.find("[data-test='trust-upgrade'] span");
+            byTrust.set(row.find("[data-test='trust-name']").text(), {
+                label: pill.exists() ? pill.text() : "",
+                title: pill.exists() ? (pill.attributes("title") ?? "") : ""
+            });
+        }
+        expect(byTrust.get(fixture[0].name)?.label).toBe("Pending");
+        expect(byTrust.get(fixture[0].name)?.title).toContain("outside the maintenance window");
+        expect(byTrust.get(fixture[0].name)?.title).toContain("a training job is running");
+        expect(byTrust.get(fixture[1].name)?.label).toBe("Behind (manual)");
+        expect(byTrust.get(fixture[1].name)?.title).toContain("upgraded by hand");
+    });
+
+    it("says there is nothing to compare rather than up to date (FLIP#2173)", async () => {
+        mockSwrvData.value = fixture;
+        const view = {
+            enabled: true,
+            blockers: [],
+            pendingSince: null,
+            lastAttempt: null
+        };
+        mockUpgradeFleet.value = [
+            {
+                trust_id: fixture[0].id,
+                name: fixture[0].name,
+                code: fixture[0].code,
+                view: {
+                    ...view,
+                    state: "NO_TARGET",
+                    targetRelease: null,
+                    currentRelease: "v0.12.0"
+                }
+            },
+            {
+                trust_id: fixture[1].id,
+                name: fixture[1].name,
+                code: fixture[1].code,
+                view: {
+                    ...view,
+                    state: "UNKNOWN",
+                    targetRelease: "v0.13.0",
+                    currentRelease: null
+                }
+            }
+        ];
+        const wrapper = mountPage();
+        await wrapper.vm.$nextTick();
+        const pills = new Map<string, { label: string; title: string }>();
+        for (const row of wrapper.findAll("[data-test='trust-row']")) {
+            const pill = row.find("[data-test='trust-upgrade'] span");
+            pills.set(row.find("[data-test='trust-name']").text(), {
+                label: pill.text(),
+                title: pill.attributes("title") ?? ""
+            });
+        }
+        expect(pills.get(fixture[0].name)?.label).toBe("No release");
+        expect(pills.get(fixture[0].name)?.title).toContain("development build");
+        expect(pills.get(fixture[1].name)?.label).toBe("Unknown");
+        expect(pills.get(fixture[1].name)?.title).toContain("cannot tell");
+    });
+
+    it("shows no Upgrade column to a viewer who is not an admin", async () => {
+        mockSwrvData.value = fixture;
+        const wrapper = mountPage({ permissions: [] });
+        await wrapper.vm.$nextTick();
+        expect(wrapper.findAll("th").map(th => th.text())).not.toContain("Upgrade");
+        expect(wrapper.find("[data-test='trust-upgrade']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='trust-upgrade-mobile']").exists()).toBe(false);
+    });
+
+    it("shows an em dash when no fleet state is known", async () => {
+        mockSwrvData.value = fixture;
+        const wrapper = mountPage();
+        await wrapper.vm.$nextTick();
+        const cells = wrapper.findAll("[data-test='trust-upgrade']");
+        expect(cells[0].text()).toBe("—");
+    });
+
+    it("does not ask for the fleet when the viewer is not an admin", async () => {
+        mockSwrvData.value = fixture;
+        mountPage({ permissions: [] });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const fleet = swrvCalls.find(call => call[0] === "auto-upgrade-fleet");
+        expect(fleet).toBeTruthy();
+        // The fetcher is a function, not a promise: calling it is what decides whether a request is made.
+        await expect((fleet![1] as () => Promise<unknown>)()).resolves.toEqual([]);
     });
 
     it("shows the Add Trust button for admins", async () => {
@@ -676,7 +876,7 @@ describe("ConnectionStatus", () => {
         expect(modal.props("dialog")).toBe(true);
     });
 
-    it("closes AddTrustModal and opens the new trust's drawer, where its kit is downloaded", async () => {
+    it("closes AddTrustModal and takes the admin to the new trust's settings on My Trust, to download its kit", async () => {
         mockSwrvData.value = fixture;
         const wrapper = mountPage();
 
@@ -691,10 +891,13 @@ describe("ConnectionStatus", () => {
         await flushPromises();
 
         expect(addModal.props("dialog")).toBe(false);
-        expect(wrapper.find("[data-test='trust-kit-modal']").exists()).toBe(false);
-        const drawer = wrapper.find("[data-test='trust-detail-drawer']");
-        expect(drawer.attributes("data-show")).toBe("true");
-        expect(drawer.attributes("data-trust-id")).toBe(fixture[0].id);
+        expect(mockRouterPush).toHaveBeenCalledWith({
+            path: "/my-trust",
+            query: {
+                trust: fixture[0].id,
+                settings: "1"
+            }
+        });
     });
 
     it("returns to the table view when the List tab is clicked after switching to radial", async () => {
@@ -753,7 +956,7 @@ describe("ConnectionStatus", () => {
         expect(nameCell?.className).toContain("max-w-0");
     });
 
-    it("renders seven columns — Services dots + drawer chevron, no sparkline", async () => {
+    it("renders seven columns for a non-admin — Services dots and the drawer chevron, no admin-only ones", async () => {
         const wrapper = await mountLoaded(fixture, { permissions: [] });
 
         expect(wrapper.findAll("th")).toHaveLength(7);
@@ -766,47 +969,65 @@ describe("ConnectionStatus", () => {
         expect(row.find("svg[data-icon='ph:caret-right']").exists()).toBe(true);
     });
 
-    describe("download column (FLIP#1852)", () => {
-        it("gives a hub admin a Download column with the kit button on every row", async () => {
+    describe("project counts", () => {
+        // The hub sends project_count only to a caller who can manage projects, and null to anyone else.
+        const withoutCounts = fixture.map(t => ({
+            ...t,
+            project_count: null
+        }));
+
+        it("hides the Projects column, its sort and every count label when the hub sends no counts", async () => {
+            const wrapper = await mountLoaded(withoutCounts, { permissions: [] });
+
+            expect(wrapper.find("[data-test='sort-header-projects']").exists()).toBe(false);
+            expect(wrapper.findAll("th")).toHaveLength(6);
+            expect(wrapper.find("[data-test='trust-row']").findAll("td")).toHaveLength(6);
+            expect(wrapper.find("[data-test='trust-projects']").exists()).toBe(false);
+            expect(wrapper.find("[data-test='trust-projects-mobile']").exists()).toBe(false);
+            expect(wrapper.find("[data-test='trust-row-mobile']").text()).not.toContain("project");
+
+            await wrapper.find("[data-test='mobile-sort-btn']").trigger("click");
+            expect(wrapper.find("[data-test='mobile-sort-name']").exists()).toBe(true);
+            expect(wrapper.find("[data-test='mobile-sort-projects']").exists()).toBe(false);
+
+            await wrapper.find("[data-test='view-toggle-radial']").trigger("click");
+            expect(wrapper.find("[data-test='connection-radial-svg']").text()).not.toContain("project");
+        });
+
+        it("shows the Projects column and the counts when the hub sends them", async () => {
+            const wrapper = await mountLoaded(fixture, { permissions: [] });
+
+            expect(wrapper.find("[data-test='sort-header-projects']").exists()).toBe(true);
+            const counts = wrapper.findAll("[data-test='trust-projects']").map(td => td.text());
+            expect(counts.sort()).toEqual(["1", "3", "7"]);
+
+            await wrapper.find("[data-test='view-toggle-radial']").trigger("click");
+            expect(wrapper.find("[data-test='connection-radial-svg']").text()).toContain("7 projects");
+        });
+    });
+
+    // The kit is downloaded from My Trust's settings panel, so the table has no Download column (FLIP#2182).
+    describe("no kit download here", () => {
+        it.each([
+            ["a hub admin", undefined, 9],
+            ["a Trust Admin", {
+                permissions: [],
+                trustAdminOf: {
+                    id: "t-1",
+                    name: "Trust 1",
+                    code: "T"
+                }
+            }, 7]
+        ])("gives %s no Download column", async (_who, auth, columns) => {
             mockSwrvData.value = fixture;
-            const wrapper = mountPage();
+            const wrapper = mountPage(auth);
             await wrapper.vm.$nextTick();
 
             const headers = wrapper.findAll("th").map(th => th.text());
-            // Jobs (FLIP#1739) and Download are the two admin-only columns.
-            expect(headers).toHaveLength(9);
-            expect(wrapper.find("[data-test='trust-row']").findAll("td")).toHaveLength(9);
-            // Before the drawer chevron's empty header.
-            expect(headers.slice(-2)).toEqual(["Download", ""]);
-            const cells = wrapper.findAll("[data-test='kit-cell-stub']");
-            expect(cells).toHaveLength(wrapper.findAll("[data-test='trust-row']").length);
-            expect(cells[0].attributes("data-compact")).toBe("true");
-            const rowIds = wrapper.findAllComponents({ name: "TrustKitSection" }).map(c => c.props("trust").id);
-            expect(rowIds.sort()).toEqual(fixture.map(t => t.id).sort());
-        });
-
-        it("shows the column to a Trust Admin too", async () => {
-            mockSwrvData.value = fixture;
-            const wrapper = mountPage({
-                permissions: [],
-                trustAdminOf: {
-                    id: fixture[0].id,
-                    name: fixture[0].name,
-                    code: "T"
-                }
-            });
-            await wrapper.vm.$nextTick();
-
-            expect(wrapper.findAll("th").map(th => th.text())).toContain("Download");
-        });
-
-        it("hides the column from everyone else", async () => {
-            mockSwrvData.value = fixture;
-            const wrapper = mountPage({ permissions: [] });
-            await wrapper.vm.$nextTick();
-
-            expect(wrapper.findAll("th").map(th => th.text())).not.toContain("Download");
-            expect(wrapper.find("[data-test='kit-cell-stub']").exists()).toBe(false);
+            expect(headers).not.toContain("Download");
+            // Jobs (FLIP#1739) and Upgrade are the admin-only columns, on top of the seven everyone sees.
+            expect(headers).toHaveLength(columns);
+            expect(wrapper.find("[data-test='trust-row']").findAll("td")).toHaveLength(columns);
         });
     });
 
@@ -829,6 +1050,40 @@ describe("ConnectionStatus", () => {
             for (const dot of dots) {
                 expect(dot.classes()).toContain("bg-emerald-600");
             }
+        });
+
+        it("adds an fl-client dot per net, as each net's FL server sees the trust (FLIP#2182)", async () => {
+            const zebra = {
+                ...fixture[0],
+                services: {
+                    ...fixture[0].services,
+                    "fl-client": {
+                        status: "unknown" as const,
+                        version: "v0.16.2",
+                        response_ms: null,
+                        job_mode: "process"
+                    }
+                }
+            };
+            mockSwrvData.value = [zebra];
+            mockFlStatus.value = ["net-1", "net-2"].map((name, i) => ({
+                name,
+                fl_backend: "flower",
+                online: true,
+                clients: [{
+                    name: zebra.name,
+                    code: zebra.code,
+                    online: i === 0,
+                    status: i === 0 ? "CONNECTED" : "no_reply"
+                }]
+            }));
+            const wrapper = mountPage();
+            await wrapper.vm.$nextTick();
+
+            const dots = wrapper.find("[data-test='trust-services']").findAll("[data-test='fl-client-dot']");
+            expect(dots.map(d => d.attributes("title"))).toEqual(["fl-client (net-1) · healthy", "fl-client (net-2) · down"]);
+            expect(dots[1].classes()).toContain("bg-red-500");
+            mockFlStatus.value = undefined;
         });
 
         it("greys out services for a trust that never reported a snapshot", async () => {

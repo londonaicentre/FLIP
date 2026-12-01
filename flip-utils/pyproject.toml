@@ -17,7 +17,7 @@ build-backend = "hatchling.build"
 [project]
 name = "flip-utils"
 dynamic = ["version"]
-description = "FLIP - Federated Learning and Interoperability Platform library"
+description = "FLIP - Federated Learning Interoperability Platform library"
 readme = {file = "docs/overview.rst", content-type = "text/x-rst"}
 requires-python = ">=3.13"
 license = "Apache-2.0"
@@ -221,6 +221,10 @@ line-length = 120
 [tool.ruff.lint]
 preview = true
 select = ['I', 'F', 'E', 'W', 'PT', 'UP006', 'UP007', 'UP035', 'UP042', 'UP045']
+
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]

@@ -6,7 +6,7 @@
 `flip-realm.json` is the FLIP development realm (FLIP#919). It is the local stand-in for the
 Cognito user pool used in staging and production.
 
-The `keycloak` service in `deploy/compose.development.yml` imports it at every boot
+The `keycloak` service in `deploy/compose/compose.development.yml` imports it at every boot
 (`start-dev --import-realm`) and keeps no volume. This file in git is therefore the whole state
 of the dev identity provider.
 
@@ -45,8 +45,10 @@ import: they live only in that container.
 
 ## Admin console
 
-The admin console is `http://localhost:${KEYCLOAK_PORT:-8180}/admin` (`admin`/`admin`
-unless `KEYCLOAK_ADMIN_USERNAME` / `KEYCLOAK_ADMIN_PASSWORD` are set). Use it for what the password grant cannot do in the app:
+The admin console is `http://localhost:${KEYCLOAK_PORT:-8180}/admin`: user `admin` (or
+`KEYCLOAK_ADMIN_USERNAME`), password `KEYCLOAK_ADMIN_PASSWORD` from the hub env file. That password and
+`KEYCLOAK_ADMIN_CLIENT_SECRET` have no default: `make up` mints both into the env file
+(`make generate-keycloak-secrets`; `FORCE=1` rotates them). Use it for what the password grant cannot do in the app:
 
 - enrol or clear a TOTP credential;
 - reset a password.

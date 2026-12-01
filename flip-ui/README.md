@@ -45,13 +45,13 @@ Set `UI_PORT` to a port between 44350 and 44359. Sign-in only works on a port th
 The UI is served as **static assets from S3 behind CloudFront** at the canonical subdomain
 (`stag.flip.aicentre.co.uk` / `app.flip.aicentre.co.uk`). CloudFront relays `/api/*` to the internal NLB's web listener, so users and
 trusts keep hitting the same URLs. There is no flip-ui Docker container on stag/prod EC2 — only flip-api and the
-FL services. See [deploy/providers/AWS/README.md](../deploy/providers/AWS/README.md#flip-ui-on-s3--cloudfront)
+FL services. See [deploy/aws/README.md](../deploy/aws/README.md#flip-ui-on-s3--cloudfront)
 for the full rollout.
 
 Deploy from the working tree with:
 
 ```bash
-cd deploy/providers/AWS
+cd deploy/aws
 make deploy-ui HUB=stag     # or HUB=prod for prod
 ```
 
@@ -105,7 +105,7 @@ The build regenerates `dist-demo/js/window.js` from
 [`scripts/generate-demo-window-js.sh`](scripts/generate-demo-window-js.sh), which reads no
 environment and points at no real backend. The demo is served at the root of its own host (FLIP#2012),
 never on the real app's origin: `.github/workflows/publish_demo.yml` publishes `dist-demo/` to its own
-bucket after each apply, and `make -C deploy/providers/AWS deploy-demo HUB=stag|prod` is the manual
+bucket after each apply, and `make -C deploy/aws deploy-demo HUB=stag|prod` is the manual
 fallback.
 
 The demo is a point-in-time capture, not a live system, and says so twice: `window.RELEASE_VERSION`
@@ -225,7 +225,7 @@ npm run test:unit          # one-off run with coverage
 npm run test:unit:watch    # watch mode while iterating
 ```
 
-Unit tests live alongside source under `src/**/*.spec.ts` and run in jsdom with Pinia / Vue Router stubs.
+Unit tests live alongside source under `src/**/*.spec.ts` and run in happy-dom with Pinia / Vue Router stubs.
 
 ### End-to-end tests (Cypress)
 
@@ -306,12 +306,12 @@ make e2e_test               # full suite, end-to-end (boots Vite, runs cypress i
 # Or, if you already have npm run test:start running in another shell:
 docker run --rm --network host \
     -v "$PWD":/e2e -w /e2e --entrypoint cypress \
-    cypress/included:15.21.0 \
+    cypress/included:15.21.2 \
     run --browser electron \
     --spec 'test/cypress/integration/group-3/**/*.spec.ts'
 ```
 
-The image (`cypress/included:15.21.0`) is ~3 GB on first pull and cached
+The image (`cypress/included:15.21.2`) is ~3 GB on first pull and cached
 afterwards. Pin the tag to whatever `cypress` version is in `package.json` so
 the binary in the image matches the project config.
 

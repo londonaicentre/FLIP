@@ -64,7 +64,7 @@
     {
       "clientId": "flip-api-admin",
       "name": "flip-api admin client",
-      "description": "Service account flip-api uses for the Admin REST API (list/invite/disable users, MFA state). Secret = KEYCLOAK_ADMIN_CLIENT_SECRET.",
+      "description": "Service account flip-api uses for the Admin REST API (list/invite/disable users, MFA state). Secret = KEYCLOAK_ADMIN_CLIENT_SECRET. Keycloak 26.8.2+ needs its kc-admin-api scope.",
       "enabled": true,
       "publicClient": false,
       "protocol": "openid-connect",
@@ -73,7 +73,8 @@
       "standardFlowEnabled": false,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": true
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email", "kc-admin-api"]
     }
   ],
   "components": {

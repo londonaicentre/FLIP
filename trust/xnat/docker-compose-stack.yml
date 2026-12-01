@@ -10,6 +10,11 @@
 services:
   xnat-web:
     image: ${DOCKER_REGISTRY}xnat-web:${XNAT_TAG}
+    # The kit's FLIP_UID:FLIP_GID when set, else the image's xnat user (FLIP#1731), in both
+    # environments: trust/xnat/Makefile owns the XNAT tree to the same ids whichever overlay runs
+    # (FLIP#2149). xnat-db keeps its root entrypoint: every existing site's database is uid 70's,
+    # the image's postgres user, which the entrypoint keeps it.
+    user: "${FLIP_UID:-1001}:${FLIP_GID:-1001}"
     deploy:
       replicas: 1
       restart_policy:
@@ -17,21 +22,10 @@ services:
       placement:
         constraints: [node.role == manager]
     ports:
-      # Host-published web UI, and the DICOM SCP receiver next to it. The receiver has to be
-      # published for a real trust PACS: FLIP retrieves by DQR, so after XNAT issues C-FIND/C-MOVE
-      # the PACS opens a *new* association back to XNAT to C-STORE the studies — that return leg is
-      # inbound, and without a published port it never arrives (queries succeed, retrievals silently
-      # time out; FLIP#993). The mocked Orthanc reaches xnat-web:${XNAT_PORT} over the container
-      # network and doesn't need the publication, but every deployment gets it so development
-      # exercises the same wiring a real-PACS trust runs.
-      #
-      # XNAT_PORT is used on both sides of the mapping deliberately: DQR matches the C-MOVE
-      # destination against a registered SCP receiver by exact AE title and port, so the port the
-      # PACS connects to must be the same number XNAT binds — no translation is possible on this
-      # leg. Both ports are host-published, so XNAT_WEB_PORT and XNAT_PORT must differ; the Makefile
-      # refuses to deploy if they collide.
+      # Host-published web UI. The DICOM SCP receiver (XNAT_PORT) is published only for a trust
+      # whose kit names a real PACS, by docker-compose-stack.real-pacs.yml (FLIP#1142); the mocked
+      # Orthanc reaches xnat-web:${XNAT_PORT} over the container network.
       - ${XNAT_WEB_PORT}:8080
-      - ${XNAT_PORT}:${XNAT_PORT}
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -39,7 +33,8 @@ services:
     cap_add:
       - CHOWN
     environment:
-      - CATALINA_OPTS=-Xms${XNAT_MIN_HEAP} -Xmx${XNAT_MAX_HEAP} -Dxnat.home=${XNAT_HOME} -XX:+UseG1GC -Djava.awt.headless=true -XX:+ParallelRefProcEnabled -XX:ParallelGCThreads=6 -XX:+UseStringDeduplication
+      # javamelody.update-check-disabled: no usage report to javamelody.org (FLIP#1784).
+      - CATALINA_OPTS=-Xms${XNAT_MIN_HEAP} -Xmx${XNAT_MAX_HEAP} -Dxnat.home=${XNAT_HOME} -XX:+UseG1GC -Djava.awt.headless=true -Djavamelody.update-check-disabled=true -XX:+ParallelRefProcEnabled -XX:ParallelGCThreads=6 -XX:+UseStringDeduplication
       - XNAT_HOME=${XNAT_HOME}
       - XNAT_ROOT=${XNAT_ROOT}
       - XNAT_EMAIL=${XNAT_EMAIL}
@@ -70,6 +65,7 @@ services:
       # A per-PACS capability, not a preference: a PACS without relational-query support
       # rejects the association unless this is false.
       - PACS_SUPPORTS_EXTENDED_NEGOTIATIONS=${PACS_SUPPORTS_EXTENDED_NEGOTIATIONS-true}
+      - PACS_STORE_SENDERS=${PACS_STORE_SENDERS-}
       # PACS throttle — a production PACS may refuse further associations after a certain volume.
       - PACS_AVAILABILITY_DAYS=${PACS_AVAILABILITY_DAYS-MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY,SATURDAY,SUNDAY}
       - PACS_AVAILABILITY_START=${PACS_AVAILABILITY_START-00:00}
@@ -87,6 +83,10 @@ services:
       - XNAT_DATASOURCE_NAME=${XNAT_DATASOURCE_NAME}
       - XNAT_DATASOURCE_USERNAME=${XNAT_DATASOURCE_USERNAME}
       - XNAT_DATASOURCE_PASSWORD=${XNAT_DATASOURCE_PASSWORD}
+      # Who the Container Service runs its jobs (dcm2niix, export-mask) as: the same uid as
+      # xnat-web, or they cannot read the 640 files it archives. trust/xnat/Makefile derives it
+      # from FLIP_UID; empty keeps each job image's own user, 1001 (FLIP#1731).
+      - XNAT_CS_CONTAINER_USER=${XNAT_CS_CONTAINER_USER:-}
       - XNAT_SMTP_ENABLED=${XNAT_SMTP_ENABLED}
       - XNAT_SMTP_HOSTNAME=${XNAT_SMTP_HOSTNAME}
       - XNAT_SMTP_PORT=${XNAT_SMTP_PORT}

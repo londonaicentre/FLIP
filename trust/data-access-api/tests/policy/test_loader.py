@@ -320,7 +320,7 @@ def test_unset_source_yields_no_policy():
 
 
 def test_empty_string_source_is_treated_as_unset():
-    """The kit-file `sed` export turns a commented-out entry into KEY=""."""
+    """A kit-file entry with no value arrives as KEY=""."""
     assert load_policy(path="", floor=FLOOR) is None
     assert load_policy(path="  ", floor=FLOOR) is None
 

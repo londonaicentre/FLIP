@@ -40,17 +40,3 @@ def upload_app(model_id: UUID, body: UploadAppRequest, session: FLIP_Session = D
         dict[str, Any]: The status of the upload, with the GPU request written into meta.json and its source.
     """
     return upload_application(str(model_id), body, upload_dir=session.upload_dir)
-
-
-@router.get("/get_available_apps_to_upload", status_code=status.HTTP_200_OK, response_model=list[str])
-def get_available_apps_to_upload(session: FLIP_Session = Depends(get_session)) -> list[str]:
-    """
-    Get list of available apps to upload (list the contents of the upload directory that are directories).
-
-    Args:
-        session (FLIP_Session): The FLARE session instance.
-
-    Returns:
-        list[str]: list of available directories to upload.
-    """
-    return session.get_available_apps_to_upload()

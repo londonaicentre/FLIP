@@ -83,11 +83,17 @@ services:
       # Colon-dash on purpose: Orthanc has no empty-AET check, so a bare-dash pass-through of an
       # explicitly-empty kit value would register an empty AE title rather than fail. The
       # explicit empty is refused by trust/Makefile (require-xnat-aetitle) before this runs.
+      # XNAT queries (C-FIND) and retrieves by C-MOVE, which delivers to XNAT's own host. It never C-GETs
+      # or C-STOREs, so a caller naming itself XNAT's AE title gets neither (FLIP-SR-102).
       ORTHANC__DICOM_MODALITIES: |
-          {"XNAT": {"AET": "${XNAT_AETITLE:-FLIP_XNAT}", "Host": "xnat-web", "Port": "${XNAT_PORT}"}}
+          {"XNAT": {"AET": "${XNAT_AETITLE:-FLIP_XNAT}", "Host": "xnat-web", "Port": "${XNAT_PORT}", "AllowGet": false, "AllowStore": false}}
 
   imaging-api:
     image: ghcr.io/londonaicentre/imaging-api:${DOCKER_TAG}
+    # The two APIs the FL client calls, so the only trust services on its network (FLIP-SR-102).
+    networks:
+      - default
+      - fl-clients
     # A site must come back after a daemon restart or host reboot without an operator's
     # `up`: omop-db / orthanc / observability already carry `always`; the APIs and the
     # fl-client did not, which is how AICP sat half-dead for weeks (FLIP#1204).
@@ -138,13 +144,16 @@ services:
     # NOTE the volume BASE_IMAGES_DOWNLOAD_DIR is mounted to share images downloaded from XNAT with FL clients
     volumes:
       # Unset in the prod kit → fall through to the Ansible-pre-created, uid-1000-owned
-      # /opt/flip/data/trust-${FL_KIT_SLOT_NUMBER} (see site.yml). A relative kit value resolves to
+      # /opt/flip/data/trust-${FL_KIT_SLOT_NUMBER} (see trust/deploy/ansible/aws-ec2-host.yml). A relative kit value resolves to
       # the admin workstation over the ssh docker context, gets auto-created as root, and makes
       # imaging-api 500 every image download with EACCES → num_samples=0. Mirrors ORTHANC_STORAGE_DIR.
       - ${BASE_IMAGES_DOWNLOAD_DIR:-/opt/flip/data/trust-${FL_KIT_SLOT_NUMBER}}:/app/data/images
 
   data-access-api:
     image: ghcr.io/londonaicentre/data-access-api:${DOCKER_TAG}
+    networks:  # the FL client's network too: see imaging-api
+      - default
+      - fl-clients
     # A site must come back after a daemon restart or host reboot without an operator's
     # `up`: omop-db / orthanc / observability already carry `always`; the APIs and the
     # fl-client did not, which is how AICP sat half-dead for weeks (FLIP#1204).
@@ -222,6 +231,9 @@ services:
       # default in trust_api/config.py — not injected (see imaging-api note above).
       TRUST_API_KEY_HEADER: ${TRUST_API_KEY_HEADER}
       TRUST_API_KEY: ${TRUST_API_KEY}
+      # The kit's wrong-host self-check: trust-api exits when the hub resolves this
+      # host as another trust. Empty leaves the check off.
+      EXPECTED_TRUST_ID: ${EXPECTED_TRUST_ID:-}
       AES_KEY_BASE64: ${AES_KEY_BASE64}
       TRUST_NAME: ${TRUST_NAME}
       POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS}
@@ -284,6 +296,10 @@ services:
       - CHOWN
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      # No calls home: a trust's firewall drops them (FLIP#1784).
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
     volumes:
       - ${GRAFANA_DATA_VOLUME:-trust-local-grafana-data}:/var/lib/grafana
       - ${OBSERVABILITY_CONFIG_DIR:-/opt/flip/config/observability}/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -294,6 +310,11 @@ networks:
   default:
     external: true
     name: ${TRUST_NETWORK_NAME}
+  # The FL client's own network (FLIP-SR-102). The client runs researcher-supplied training code and
+  # calls only imaging-api and data-access-api, which join it beside the trust network. On the trust network
+  # that code could reach every service, Orthanc's and XNAT's unauthenticated DICOM ports among them.
+  # Created by compose for this project (<project>_fl-clients); bridged, so the client keeps its egress.
+  fl-clients: {}
 
 # Docker-managed named volumes for the observability stack. Defaults baked
 # into the loki / grafana mounts above point at these names so a fresh

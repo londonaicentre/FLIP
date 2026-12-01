@@ -28,7 +28,7 @@ export function decodeJwtPayload(token: string): Record<string, unknown> {
     const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
     // atob yields a Latin-1 byte string; re-read those bytes as UTF-8 so
     // non-ASCII names survive (`decodeURIComponent` + percent-escaping is the
-    // dependency-free way to do that in every browser and in jsdom).
+    // dependency-free way to do that in every browser and in the test DOM).
     const bytes = atob(padded);
     const json = decodeURIComponent(
         bytes.split("").map((c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0")).join("")

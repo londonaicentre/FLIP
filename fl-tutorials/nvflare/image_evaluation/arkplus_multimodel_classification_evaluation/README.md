@@ -105,6 +105,8 @@ switch is keyed on `LOCAL_DEV` in `app_files/data_utils.py` (`_is_local_dev`).
 The cohort query for a real deployment is [`query.sql`](query.sql) — it selects the **hold-out** chest
 X-ray set (`procedure_source_value = 'Chest X-ray (holdout)'`) and returns the seven lesion-label columns
 both models are scored against.
+A trust holds those rows once it is seeded with `arkplus_project` (`make -C trust seed KIT=<CODE>
+PROJECTS=arkplus_project`; see [`datasets/arkplus/README.md`](../../../datasets/arkplus/README.md)).
 
 ## Checkpoint setup
 
@@ -126,9 +128,14 @@ The zero-shot Ark+ checkpoint is produced from the raw Ark6 training output
    make download-raw-checkpoint
    ```
 
-   This downloads it to the path given by `RAW_CHECKPOINT` in `.env.app` (default
-   `models/Ark6_swinLarge768_ep50.pth.tar`, an app-relative path). If you already have the file, point
-   `RAW_CHECKPOINT` at it instead. Request access with the [Ark+ checkpoint access form](https://forms.gle/qkoDGXNiKRPTDdCe8).
+   This downloads it once for all three Ark+ tutorials, to the default `RAW_CHECKPOINT` in `.env.app`
+   (`../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth`), and refuses it unless its sha256 matches the one pinned in
+   `fl-tutorials/datasets/weights/fetch_weights.py`. If you already have the file, point `RAW_CHECKPOINT` at it
+   instead; `prepare-checkpoint` checks it against the same digest before loading it. Request access with the
+   [Ark+ checkpoint access form](https://forms.gle/qkoDGXNiKRPTDdCe8).
+   A copy an earlier version downloaded to `models/Ark6_swinLarge768_ep50.pth.tar` still works:
+   `make prepare-checkpoint RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar` checks it the same way, and you can
+   delete it once the backbone `.pt` exists.
 
 2. **Prepare it** — done automatically by `make run`/`make export`, or on demand with
    `make prepare-checkpoint`, which converts the raw checkpoint into the clean
@@ -148,7 +155,7 @@ your own, set `FINETUNED_CHECKPOINT` in `.env.app` to a URL or a local (absolute
 Default local development settings are in `.env.app`:
 
 - `JOB_TYPE=evaluation`
-- `RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar`
+- `RAW_CHECKPOINT=../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth`
 - `FINETUNED_CHECKPOINT=` (empty → download the default fine-tuned model from `aicentreflip/tutorials-arkplus-cxr-finetuned`)
 - `DEV_IMAGES_DIR` / `DEV_DATAFRAME` and the per-site `SITE{1,2}_*` paths
 
@@ -165,7 +172,7 @@ package set the `flare-fl-base` FL image installs) so a local run matches the de
 `job.py` drives the recipe in two modes.
 
 ```bash
-make download-raw-checkpoint   # once: fetch the raw Ark6 foundation checkpoint into models/
+make download-raw-checkpoint   # once: fetch the raw Ark6 foundation checkpoint into fl-tutorials/data/weights/
 
 # Export the complete FLARE job for review (no GPU needed)
 make export                    # prepares both checkpoints, then writes ./fl_job/flip_evaluation/

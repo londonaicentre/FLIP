@@ -151,6 +151,55 @@ def test_touching_the_gate_runs_every_suite() -> None:
         assert gate_file in reason, gate_file
 
 
+def test_incomplete_listing_runs_every_suite() -> None:
+    run, reason = gate.decide("pull_request", "develop", ["AGENTS.md"], GATE_PATHS, incomplete=True)
+    assert run
+    assert "incomplete" in reason
+
+
+def test_incomplete_listing_does_not_override_other_events() -> None:
+    run, _ = gate.decide("push", "", None, GATE_PATHS, incomplete=True)
+    assert run
+
+
+def test_listing_incomplete_at_the_api_limit_or_short_of_the_pr_total() -> None:
+    assert not gate.listing_incomplete(12, 12)
+    assert not gate.listing_incomplete(gate.FILES_API_LIMIT - 1, gate.FILES_API_LIMIT - 1)
+    assert gate.listing_incomplete(gate.FILES_API_LIMIT, gate.FILES_API_LIMIT)
+    assert gate.listing_incomplete(gate.FILES_API_LIMIT, 4500)
+    assert gate.listing_incomplete(10, 11)
+
+
+def test_a_rename_out_of_a_service_tree_counts_under_its_old_name() -> None:
+    paths, listed = gate.paths_from_listing(['["docs/moved.ts","flip-ui/src/moved.ts"]', '["README.md"]', ""])
+    assert listed == 2
+    assert paths == ["docs/moved.ts", "flip-ui/src/moved.ts", "README.md"]
+    run, reason = gate.decide("pull_request", "develop", paths, GATE_PATHS)
+    assert run
+    assert "flip-ui/src/moved.ts" in reason
+
+
+def test_fetch_asks_for_previous_filename_and_the_pr_total() -> None:
+    calls: list[tuple[str, ...]] = []
+    replies = iter(['["b/new.py","a/old.py"]\n["c.py"]\n', "2\n"])
+
+    def fake_gh_api(*args: str) -> str:
+        calls.append(args)
+        return next(replies)
+
+    real = gate._gh_api
+    gate._gh_api = fake_gh_api
+    try:
+        paths, incomplete = gate.fetch_changed_files("o/r", "7")
+    finally:
+        gate._gh_api = real
+    assert paths == ["b/new.py", "a/old.py", "c.py"]
+    assert not incomplete
+    assert calls[0][0] == "repos/o/r/pulls/7/files"
+    assert ".previous_filename" in calls[0][-1]
+    assert calls[1] == ("repos/o/r/pulls/7", "--jq", ".changed_files")
+
+
 # --- the callers' wiring ---
 
 

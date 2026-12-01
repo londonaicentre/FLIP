@@ -17,18 +17,32 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write # required to create git tags and GitHub releases
-  id-token: write # required for OIDC
+# Nothing at workflow level: each job states what it needs. The build job runs the package's
+# own code (dependency install, linter, tests, build) and so holds only `contents: read`; the
+# publish job holds the write and OIDC identity but runs nothing from the package, it only
+# uploads the artefact the build job made, tags and releases.
+permissions: {}
 
 jobs:
-  release:
+  build:
     # Skip on forks: they cannot publish to PyPI (OIDC trusted publishing), push
-    # tags, or create releases in the upstream repo, so this job would otherwise
+    # tags, or create releases in the upstream repo, so this workflow would otherwise
     # show a spurious CI failure on a fork's main push. Upstream is unchanged.
-    if: github.repository == 'londonaicentre/FLIP'
+    #
+    # The ref clause is the publish gate (FLIP#1743), on both jobs: a PyPI release is
+    # irreversible — a version number can never be re-used. The push trigger below is
+    # filtered to main, so today the clause only restates it; it is here so that adding
+    # any other trigger (a workflow_dispatch to re-run a failed publish, a workflow_run)
+    # cannot reach `uv publish`, `git push` the tag or `gh release create` from a branch.
+    # Held by .github/tests/workflows/test_release_pypi.py.
+    if: github.repository == 'londonaicentre/FLIP' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: flip
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      skip: ${{ steps.check_tag.outputs.skip }}
     defaults:
       run:
         working-directory: ./flip-utils
@@ -38,6 +52,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0 # full history + all tags required for tag existence check
+          persist-credentials: false
 
       - name: Extract version from flip/__init__.py
         id: version
@@ -77,7 +92,8 @@ jobs:
 
       - name: Install uv
         if: steps.check_tag.outputs.skip == 'false'
-        run: pip install uv
+        # Pinned to the same version as secret-scanning.yml's lockfile gate.
+        run: pip install uv==0.11.16
 
       - name: Install dependencies
         if: steps.check_tag.outputs.skip == 'false'
@@ -97,8 +113,51 @@ jobs:
         if: steps.check_tag.outputs.skip == 'false'
         run: uv build
 
-      - name: Publish to PyPI
+      - name: Upload the built package
         if: steps.check_tag.outputs.skip == 'false'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: flip-utils-dist
+          path: flip-utils/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    # The same ref gate as the build job (FLIP#1743), plus the build's verdict on the tag.
+    if: github.repository == 'londonaicentre/FLIP' && github.ref == 'refs/heads/main' && needs.build.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    environment: flip
+    permissions:
+      contents: write # required to create git tags and GitHub releases
+      id-token: write # required for OIDC trusted publishing
+    defaults:
+      run:
+        working-directory: ./flip-utils
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # all tags, for the previous-release lookup in the notes
+
+      - name: Download the built package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: flip-utils-dist
+          path: flip-utils/dist/
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        # Pinned to the same version as secret-scanning.yml's lockfile gate.
+        run: pip install uv==0.11.16
+
+      # Uploads dist/* as built by the build job; nothing from the package runs here.
+      - name: Publish to PyPI
         run: |
           uv publish \
             --publish-url https://upload.pypi.org/legacy/ \
@@ -106,9 +165,8 @@ jobs:
             --trusted-publishing always
 
       - name: Create and push git tag
-        if: steps.check_tag.outputs.skip == 'false'
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
+          TAG="${{ needs.build.outputs.tag }}"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "Release $TAG"
@@ -117,13 +175,12 @@ jobs:
       # The notes list only the pull requests that changed flip-utils/, not the platform's
       # curated header or its full changelog: those belong to the v<X.Y.Z> release (release.yml).
       - name: Prepare release notes
-        if: steps.check_tag.outputs.skip == 'false'
         id: notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.version.outputs.tag }}"
+          TAG="${{ needs.build.outputs.tag }}"
           # Match only this artefact's tags. The `|| true` is load-bearing under `set -o pipefail`:
           # the tag for THIS release already exists by now (created above), so on the first
           # prefixed release grep filters the only match away and exits 1 — which would kill the
@@ -131,18 +188,17 @@ jobs:
           PREV_TAG=$(git tag --list 'flip-utils-v*.*.*' | sort -V | grep -v "^${TAG}$" | tail -n1 || true)
 
           bash "$GITHUB_WORKSPACE/.github/scripts/flip-utils-release-notes.sh" \
-            "${{ steps.version.outputs.version }}" "$TAG" "$PREV_TAG" "${{ github.sha }}" > /tmp/release_notes.md
+            "${{ needs.build.outputs.version }}" "$TAG" "$PREV_TAG" "${{ github.sha }}" > /tmp/release_notes.md
 
           echo "notes_file=/tmp/release_notes.md" >> "$GITHUB_OUTPUT"
 
       # --latest=false: "Latest" on the releases page is the platform release, which sites follow.
       - name: Create GitHub Release
-        if: steps.check_tag.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.version.outputs.tag }}" \
-            --title "flip-utils v${{ steps.version.outputs.version }}" \
+          gh release create "${{ needs.build.outputs.tag }}" \
+            --title "flip-utils v${{ needs.build.outputs.version }}" \
             --notes-file "${{ steps.notes.outputs.notes_file }}" \
             --latest=false \
             dist/*

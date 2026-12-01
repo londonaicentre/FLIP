@@ -42,7 +42,7 @@ on:
       # is where those gates are checked.
       - ".github/workflows/test_*.yml"
       - ".github/workflows/pr_paths_changed.yml"
-      - "deploy/compose*.yml"
+      - "deploy/compose/*.yml"
       - "trust/deploy/compose/*.yml"
       - "fl-services/nvflare/compose.dev.yml"
       # test_flower_runtime_install.py asserts on the Flower composes, the Helm chart and the FL
@@ -55,15 +55,16 @@ on:
       - "fl-services/nvflare/*/Dockerfile"
       - "flip-api/Dockerfile"
       - ".github/workflows/terraform_apply.yml"
-      - "deploy/providers/AWS/scripts/image-wait-budgets.sh"
-      - "deploy/providers/AWS/scripts/resolve-image-tags.sh"
+      - "deploy/aws/scripts/image-wait-budgets.sh"
+      - "deploy/aws/scripts/resolve-image-tags.sh"
       - "trust/deploy/helm/templates/**"
       - "trust/deploy/helm/values*.yaml"
       # test_mirror_images.py asserts every third-party image a trust node runs is pinned to the
       # mirror manifest (FLIP#1721).
       - "trust/deploy/mirror-images.manifest"
       - "trust/xnat/docker-compose-stack.yml"
-      - "trust/deploy/ansible/roles/flip_trust_seed/defaults/main.yml"
+      - "trust/deploy/ansible/roles/*/defaults/main.yml"
+      - "trust/deploy/ansible/roles/*/tasks/*.yml"
       # test_secret_scanning_gate.py asserts on the secret-scanning workflow, the
       # pre-commit pin and the baseline (FLIP#1215) — same trap, same fix.
       - ".github/workflows/secret-scanning.yml"
@@ -86,6 +87,14 @@ on:
       - "trust/Makefile"
       - "trust/xnat/Makefile"
       - "deploy/portable.mk"
+      - "deploy/data_root.mk"
+      # test_kit_key_coverage.py holds every key of the kit template to each node shape's
+      # kit readers (FLIP#2047).
+      - "trust/.env.example"
+      - "trust/deploy/helm/Makefile"
+      - "trust/deploy/helm/sync_k8s_kit.py"
+      - "trust/deploy/helm/scripts/generate_values.py"
+      - "trust/deploy/snowflake/*.py"
   pull_request:
     branches: [develop]
 
@@ -110,12 +119,13 @@ jobs:
           python-version: "3.13"
       # test_sync_trust_kit.py drives sync_trust_kit.py through `uv run --no-config` and hard-exits
       # (rather than skipping) when uv is absent, so the runner needs it even though the tests
-      # themselves are stdlib-only.
-      - name: Install uv
-        run: pip install uv
+      # themselves are stdlib-only. PyYAML is for tests/test_flower_hub_isolation.py alone, which
+      # reads the Flower hub composes' network layout as YAML (#2162).
+      - name: Install uv and PyYAML
+        run: pip install uv pyyaml==6.0.3
       # scripts/tests/ and trust/deploy/scripts/tests/, plus the repo-level trees that mirror what
-      # they test: tests/ for the root Makefile, .github/tests/ for the workflows and actions. All
-      # stdlib-only.
+      # they test: tests/ for the root Makefile and composes, .github/tests/ for the workflows and
+      # actions. All stdlib-only but the one above.
       - name: Run scripts/, trust/deploy/scripts/, tests/ and .github/tests/
         run: |
           for test_file in scripts/tests/test_*.py trust/deploy/scripts/tests/test_*.py tests/test_*.py $(find .github/tests -name 'test_*.py' | sort); do

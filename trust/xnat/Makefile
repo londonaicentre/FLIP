@@ -64,6 +64,7 @@ ifeq ($(origin KIT_FILE),undefined)
 KIT_FILE := $(call kit_file,../,$(KIT))
 endif
 -include $(KIT_FILE)
+include ../../deploy/data_root.mk
 # Kit-file values must reach the shell env, not just Make vars. docker stack
 # deploy (unlike docker compose) has no --env-file flag; it substitutes
 # ${XNAT_ADMIN_USER}, ${PACS_UI_PORT}, ${DOCKER_REGISTRY}, etc. in the
@@ -120,10 +121,11 @@ XNAT_NETWORK := $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)
 # plain `trust<N>` and reports on a trust that is not ours.
 TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
 # XNAT_PORT is the DICOM SCP receiver port: the port XNAT binds, registers on its dicomscp
-# receiver, advertises as the C-MOVE destination, and publishes on the host so a PACS outside the
-# host can complete the C-STORE return leg of a DQR retrieval (FLIP#993). XNAT_WEB_PORT is the
-# host-published web UI port. Both are host-published, so every kit must give them distinct values
-# (the guard in xnat-reset refuses a collision); the shipped dev allocation is 8104/8105 (GSTT) and
+# receiver, advertises as the C-MOVE destination, and, for a real PACS only, publishes on the host
+# so the PACS can complete the C-STORE return leg of a DQR retrieval (FLIP#993, FLIP#1142; see
+# STACK_FILES below). XNAT_WEB_PORT is the host-published web UI port. Every kit must give them
+# distinct values, so a kit can move to a real PACS without reallocating ports (the guard in
+# xnat-check-ports refuses a collision); the shipped dev allocation is 8104/8105 (GSTT) and
 # 8106/8107 (KCH). The web port deliberately defaults to XNAT_PORT rather than to its own literal:
 # the two were one variable until the FLIP#993 split, so a kit that predates it sets only XNAT_PORT
 # — deriving the web port from it routes that kit into the collision guard, a loud instruction to
@@ -140,8 +142,9 @@ XNAT_AETITLE_EFFECTIVE := $(if $(filter undefined,$(origin XNAT_AETITLE)),FLIP_X
 PACS_UI_PORT_EFFECTIVE := $(or $(PACS_UI_PORT),8042)
 
 # Host path that backs this trust's XNAT bind mounts (parent of xnat-data/
-# and xnat-db-data/). Sourced from the kit file's Host-local profile;
-# falls back to a per-trust default when the kit omits it:
+# and xnat-db-data/). Sourced from the kit file's Host-local profile, else
+# xnat/ under the kit's FLIP_DATA_ROOT (FLIP#2113); falls back to a per-trust
+# default when the kit sets neither:
 #   stag/prod → /opt/flip/xnat-trust$(TRUST_NUM)   (per-slot dir; isolates
 #               xnat1 / xnat2 when multiple trusts share one EC2 host)
 #   dev       → ./xnat-data-trust$(TRUST_NUM)   (per-stack local dir; isolates
@@ -153,7 +156,7 @@ PACS_UI_PORT_EFFECTIVE := $(or $(PACS_UI_PORT),8042)
 # bind-mount it directly without a separate `${XNAT_PATH}/` prefix. Both
 # this recipe and the compose stacks read the same exported var so the
 # dirs Make creates and the dirs compose mounts stay in lockstep.
-XNAT_DATA_DIR ?= $(if $(IS_DEPLOYED),/opt/flip/xnat-trust$(TRUST_NUM),./xnat-data-trust$(TRUST_NUM))
+XNAT_DATA_DIR ?= $(call data_root_or,xnat,$(if $(IS_DEPLOYED),/opt/flip/xnat-trust$(TRUST_NUM),./xnat-data-trust$(TRUST_NUM)))
 XNAT_DATA_DIR := $(abspath $(XNAT_DATA_DIR))
 export XNAT_DATA_DIR
 
@@ -162,7 +165,7 @@ include ../../deploy/portable.mk
 # Who XNAT's Container Service runs its jobs (dcm2niix, export-mask) as. Under FLIP_UID the
 # archive xnat-web writes is 640 to that uid, so the jobs must be the same uid or they can read
 # nothing; empty keeps each job image's own user (1001, xnat-web's default). Read by
-# docker-compose-stack.prod.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
+# docker-compose-stack.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
 export XNAT_CS_CONTAINER_USER := $(if $(FLIP_UID),$(FLIP_UID):$(FLIP_GID))
 
 # uid/gid every XNAT bind-mount source must be owned by (XNAT_CONTAINER_UID/GID, from
@@ -281,6 +284,17 @@ XNAT_PLUGINS_FROM_HOST = 1
 # The development overlay caps xnat-web at 8G, which .env's 8192m heap would fill: keep the heap to
 # three quarters of it, leaving the rest for the JVM's own memory (FLIP#1880).
 XNAT_MAX_HEAP = 6144m
+endif
+
+# Publish the DICOM receiver on the host only when the kit names a real PACS (FLIP#1142): a PACS
+# outside the host needs it for the C-STORE return leg of a retrieval, while the mocked Orthanc
+# reaches XNAT over the container network, so publishing it there only opens an unauthenticated
+# receiver to the trust's network. The Helm chart exposes its DICOM Service on the same test. An
+# unset PACS_HOST is the mock, as in configure-xnat.sh; an empty one publishes nothing either, and
+# configure-xnat.sh refuses it.
+REAL_PACS := $(filter-out orthanc,$(PACS_HOST))
+ifneq ($(REAL_PACS),)
+STACK_FILES += -c docker-compose-stack.real-pacs.yml
 endif
 
 # Guard: a KIT-selected target needs KIT set.
@@ -484,9 +498,11 @@ define require_one_xnat_web_container
 	esac
 endef
 
-# The web UI and the DICOM receiver are both host-published, so their ports must differ. A kit
-# written before the FLIP#993 split sets only XNAT_PORT (then the web UI's port), so the web port
-# derives from it and the stack would publish one port twice: xnat-web never starts. Checked before
+# The web UI is host-published, and so is the DICOM receiver whenever the kit names a real PACS, so
+# their ports must differ. Refused for a mocked-PACS kit too, so it can move to a real PACS without
+# reallocating ports. A kit written before the FLIP#993 split sets only XNAT_PORT (then the web UI's
+# port), so the web port derives from it and the stack would publish one port twice: xnat-web never
+# starts. Checked before
 # the first install wipes anything and before an upgrade changes anything (trust/Makefile upgrade-trust).
 # The ports come from the kit, and `-include` skips one it cannot find: without this refusal both
 # fall back to 8104 and the message below would blame ports that are fine.
@@ -501,13 +517,39 @@ xnat-check-ports:
 		echo "ERROR: XNAT_WEB_PORT must be numeric for KIT=$(KIT), got '$(XNAT_WEB_PORT_EFFECTIVE)'"; exit 1; \
 	fi
 	@if [ "$(XNAT_PORT_EFFECTIVE)" = "$(XNAT_WEB_PORT_EFFECTIVE)" ]; then \
-		echo "ERROR: the web UI and the DICOM receiver are both published on the host, so"; \
+		echo "ERROR: the web UI and, for a real PACS, the DICOM receiver are published on the host, so"; \
 		echo "       XNAT_WEB_PORT ($(XNAT_WEB_PORT_EFFECTIVE)) and XNAT_PORT ($(XNAT_PORT_EFFECTIVE)) must differ."; \
 		echo "       They were one variable until FLIP#993, when XNAT_PORT was the web UI's port: set both in"; \
 		echo "       the kit file ($(KIT_FILE)), e.g. XNAT_PORT=8104 (DICOM) and XNAT_WEB_PORT=8105 (web UI)."; \
 		echo "       Nothing was changed."; \
 		exit 1; \
 	fi
+ifneq ($(REAL_PACS),)
+	@# A real PACS's receiver is published in host mode (FLIP#1143): bound on the node, so a port another
+	@# process holds fails the xnat-web task to bind and Swarm retries it forever while the deploy waits.
+	@# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
+	@ours="$$(docker service inspect $(XNAT_STACK)_xnat-web --format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"; \
+	case "$$ours " in *" $(XNAT_PORT_EFFECTIVE) "*) exit 0;; esac; \
+	probe='command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)" && echo PROBED'; \
+	ctx="$$(docker context show 2>/dev/null)"; \
+	case "$$(docker context inspect "$$ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
+		ssh://*) held="$$(ssh -o BatchMode=yes "$$ctx" "$$probe" 2>/dev/null)";; \
+		*) held="$$(sh -c "$$probe" 2>/dev/null)";; \
+	esac; \
+	case "$$held" in \
+		NO_SS) why="ss is not installed on the node";; *PROBED) why="";; *) why="the probe did not run on the node";; \
+	esac; \
+	held="$$(printf '%s\n' "$$held" | grep -v '^PROBED$$')"; \
+	if [ -n "$$why" ]; then \
+		echo "⚠️  $$why: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free. If something holds it, xnat-web cannot bind it."; \
+	elif [ -n "$$held" ]; then \
+		echo "ERROR: XNAT_PORT $(XNAT_PORT_EFFECTIVE) is already in use on the node:"; \
+		printf '%s\n' "$$held" | sed 's/^/       /'; \
+		echo "       A real PACS's DICOM receiver is published in host mode and needs the port to itself."; \
+		echo "       Free it, or give the kit ($(KIT_FILE)) another XNAT_PORT and tell the PACS team. Nothing was changed."; \
+		exit 1; \
+	fi
+endif
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
 # Move a LIVE XNAT to the kit's XNAT_TAG with its data in place: back up the database,
@@ -557,6 +599,8 @@ upgrade-xnat: xnat-check-ports create-xnat-network
 # labels, like xnat-web (FLIP#1210). The container runs as xnat-web's uid, the owner of the rest of
 # the tree, so the backups stay deletable by the operator under FLIP_UID and a later xnat-reset
 # still finds a tree it owns (FLIP#1731); xnat-backup-writable checks it can, before anything is dumped.
+# The dump holds every XNAT password hash and token secret, so backups/ and the dump are the owner's
+# alone (umask 077, and chmod for a backups/ an earlier upgrade left open).
 xnat-backup: SHELL := /bin/bash
 xnat-backup: xnat-backup-writable
 	$(require_kit)
@@ -570,13 +614,13 @@ xnat-backup: xnat-backup-writable
 	dump="backups/xnat-db-$$(date +%Y%m%d-%H%M%S).sql.gz"; \
 	echo "💾 Backing up the XNAT database to $(XNAT_DATA_DIR)/$$dump ..."; \
 	if docker exec "$$db" sh -c 'set -o pipefail; pg_dumpall -U postgres | gzip -c' \
-	     | docker run --rm -i --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" alpine:3.20 sh -c "set -o pipefail; \
-	         mkdir -p /x/backups && cat > /x/$$dump \
+	     | docker run --rm -i --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" $(HOST_TOOLS_IMAGE) sh -c "set -o pipefail; umask 077; \
+	         mkdir -p /x/backups && chmod 700 /x/backups && cat > /x/$$dump \
 	         && gzip -dc /x/$$dump | tail -n 5 | grep -q 'PostgreSQL database cluster dump complete' \
 	         && ls -l /x/$$dump"; then \
 	  exit 0; \
 	fi; \
-	docker run --rm --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" alpine:3.20 rm -f "/x/$$dump"; \
+	docker run --rm --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" $(HOST_TOOLS_IMAGE) rm -f "/x/$$dump"; \
 	echo "❌ The XNAT database dump failed or is incomplete — no backup was kept, and nothing was upgraded."; \
 	exit 1
 
@@ -628,7 +672,7 @@ xnat-db-remove-old-cluster:
 # runs this before it pulls anything, so a refused upgrade leaves the whole site on its release.
 xnat-backup-writable:
 	$(require_kit)
-	@rc=0; docker run --rm --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" alpine:3.20 \
+	@rc=0; docker run --rm --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" $(HOST_TOOLS_IMAGE) \
 	  sh -c 'if [ -e /x/backups ]; then [ -w /x/backups ] || exit 3; else [ -w /x/. ] || exit 4; fi' || rc=$$?; \
 	case $$rc in \
 	  0) ;; \
@@ -649,7 +693,7 @@ xnat-backup-writable:
 # here would pass upgrade-xnat's ownership check and XNAT would be redeployed onto an empty tree.
 xnat-web-dirs:
 	$(require_kit)
-	@rc=0; docker run --rm --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" alpine:3.20 \
+	@rc=0; docker run --rm --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" $(HOST_TOOLS_IMAGE) \
 	  sh -c '[ -d /x/xnat-data/archive ] || exit 3; \
 	         mkdir -p $(patsubst $(XNAT_DATA_DIR)/%,/x/%,$(XNAT_WEB_DATA_DIRS)) || exit 4' || rc=$$?; \
 	case $$rc in \
@@ -898,8 +942,11 @@ endif
 # rather than assume both sides derived the same FLIP_INSTANCE. A mismatch (most likely the
 # standalone path with FLIP_INSTANCE unset) otherwise deploys a healthy-looking XNAT that
 # imaging-api cannot reach, surfacing much later as an opaque image-pull failure.
+# Judged on imaging-api, the trust service that calls XNAT: not on any container of the project, since the
+# fl-client is deliberately on no trust network (FLIP-SR-102) and would read as a mismatch.
 define check_network_matches_trust
-	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" -q 2>/dev/null | head -1); \
+	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" \
+		--filter "label=com.docker.compose.service=imaging-api" -q 2>/dev/null | head -1); \
 	if [ -n "$$actual" ]; then \
 	  nets=$$(docker inspect "$$actual" --format '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' 2>/dev/null); \
 	  case " $$nets " in \

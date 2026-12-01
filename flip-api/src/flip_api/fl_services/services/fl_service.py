@@ -396,6 +396,36 @@ def _study_params(*studies: str | None) -> list[tuple[str, str]]:
     return [("study", study) for study in studies if study]
 
 
+# How long the hub waits for the two FL API calls that start a job. Together they must end inside the job
+# watchdog's prepare limit (watch_jobs.job_timeouts), after which it fails a job that has not reached its
+# FL server.
+UPLOAD_APP_TIMEOUT_SECONDS = 900
+NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS = 30
+# Flower's submit is the longer one (#2162), and grows with the run's N trusts: fl-api gives a reset 180 s + 30 s per
+# key it registers. Its worst case on fl-api's defaults, with one ServerApp task on ECS (an ECS call takes at most
+# 30 s), counting the idle resets at N keys too:
+#   flwr list 60 + reset to the run's trusts (180 + 30N) + ECS stop when none is recorded 60 (list + stop)
+#   + wait for a fresh ServerApp task 180 + one ECS look in flight at its deadline 120 (two lists, describe, stop)
+#   + lifetime check 10 + flwr run 180 + lifetime check 10
+#   + on failure flwr stop 60 + reset back to idle (180 + 30N) + ECS stop 60 = 1100 + 60N s,
+# plus the longest the submit can queue behind for the lifetime lock: the watcher ending a run on an idle lifetime
+# (flwr list 60 + reset 180 + 30N + flwr stop 60 + ECS stop 60) = 1460 + 90N s; 1640 + 90N leaves 180 s of margin.
+# The margin holds for a net whose idle SuperLink holds about as many keys as the run has trusts; with more keys an
+# idle reset takes longer, and a submit that then cannot answer in time is refused by the deadline below (504), never
+# started late. fl-api-flower's tests/test_submit_run.py checks the sum and the margin.
+SUBMIT_JOB_TIMEOUT_BASE_SECONDS = 1640
+SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS = 90
+# A Flower submit carries a deadline, `deadline_seconds`: the hub's wait less this much for the answer to arrive.
+# fl-api counts it from the request's arrival and starts no `flwr run` that could end after it, so a run the hub has
+# stopped waiting for is never started; the sum above only keeps a submit from being refused for it.
+SUBMIT_JOB_ANSWER_MARGIN_SECONDS = 30
+
+
+def flower_submit_timeout_seconds(trusts: int) -> int:
+    """How long the hub waits for the Flower FL API to start a run on ``trusts`` trusts."""
+    return SUBMIT_JOB_TIMEOUT_BASE_SECONDS + SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS * trusts
+
+
 def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: str) -> Any:
     """
     Upload the application to the FL server.
@@ -422,7 +452,7 @@ def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: s
     # request open for a multi-hundred-MB (up to 5 GB) transfer is fragile by design. The proper
     # fix is to make upload_app async (flip-fl-api returns 202 + a staging-status endpoint that
     # run_jobs polls, then submit_job once staged) rather than bumping the timeout. Tracked separately.
-    response = http_post(url=url, data=training_details.model_dump(), timeout=900)
+    response = http_post(url=url, data=training_details.model_dump(), timeout=UPLOAD_APP_TIMEOUT_SECONDS)
     logger.info(f"upload_app response: {response}")
     # TODO There should be some response validation here, and the return type should not be Any
     return response
@@ -484,7 +514,15 @@ def add_fl_backend_job_id(fl_job_id: UUID, fl_backend_job_id: str, session: Sess
     session.commit()
 
 
-def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session, study: str) -> None:
+def submit_job(
+    fl_job_id: UUID,
+    endpoint: str,
+    model_id: UUID,
+    session: Session,
+    study: str,
+    trusts: list[str],
+    fl_backend: FLBackend,
+) -> None:
     """
     Submits a job to the FL API that is going to kick off training
 
@@ -494,13 +532,28 @@ def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session,
         model_id (UUID): The ID of the model to start submit the job for.
         session (Session): An instance of the database connection.
         study (str): The model's project id, the NVFLARE study the job runs in.
+        trusts (list[str]): The kit slot names of the trusts selected for the run (Flower admits only these).
+        fl_backend (FLBackend): The net's backend, which sets the wait and what is sent.
 
     Raises:
         ValueError: If the backend job ID is not returned in the response.
     """
     url = f"{endpoint}/submit_job/{model_id}"
-    # NOTE we increased the timeout here as Flower submit takes slightly longer to return a response compared to FLARE.
-    fl_backend_job_id = http_post(url, timeout=30, params=_study_params(study))
+    if fl_backend == FLBackend.FLOWER:
+        # Flower's submit restarts the SuperLink for the run, and on ECS waits for a fresh ServerApp task, before it
+        # starts the run: see SUBMIT_JOB_TIMEOUT_BASE_SECONDS.
+        timeout = flower_submit_timeout_seconds(len(trusts))
+        fl_backend_job_id = http_post(
+            url,
+            timeout=timeout,
+            params=[
+                *_study_params(study),
+                *(("trusts", slot) for slot in trusts),
+                ("deadline_seconds", str(timeout - SUBMIT_JOB_ANSWER_MARGIN_SECONDS)),
+            ],
+        )
+    else:
+        fl_backend_job_id = http_post(url, timeout=NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS, params=_study_params(study))
     # Validate that the fl_backend_job_id is returned and is a string
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):
         raise ValueError("No backend job id returned or invalid format")
@@ -698,8 +751,8 @@ def _raise_if_job_aborted(fl_job_id: UUID, session: Session) -> None:
     """
     Abort gate for the prepare window: raise if the FL job is no longer IN_PROGRESS.
 
-    A concurrent abort DELETEs the job; the job watchdog (#727) COMPLETEs a job still being prepared past
-    ``FL_JOB_PREPARE_TIMEOUT_MINUTES``, and has by then freed its net. Either way the job must not reach the
+    A concurrent abort DELETEs the job; the job watchdog (#727) COMPLETEs a job still being prepared past its
+    prepare limit (``watch_jobs.job_timeouts``), and has by then freed its net. Either way the job must not reach the
     fl-server. Selects the status column (not the entity) so the check bypasses the session identity map and sees
     the latest committed value (READ COMMITTED).
 
@@ -809,6 +862,7 @@ def start_training(
     endpoint: str,
     bundle_urls: list[str],
     session: Session,
+    fl_backend: FLBackend,
 ) -> None:
     """
     Start the training process for a given model by uploading the application and submitting the job.
@@ -822,6 +876,7 @@ def start_training(
         endpoint (str): The endpoint of the FL API service.
         bundle_urls (list[str]): A list of URLs for the application bundle.
         session (Session): An instance of the database connection.
+        fl_backend (FLBackend): The net's backend.
 
     Raises:
         ValueError: If the backend job ID is not returned in the response.
@@ -848,7 +903,9 @@ def start_training(
     _log_applied_gpu_request(model_id, training_details.resources, upload_reply, session)
     _raise_if_job_aborted(fl_job_id, session)
     logger.info(f"Submitting job for training for model {model_id} with FL job ID {fl_job_id}")
-    submit_job(fl_job_id, endpoint, model_id, session, study=required_info.project_id)
+    submit_job(
+        fl_job_id, endpoint, model_id, session, study=required_info.project_id, trusts=clients, fl_backend=fl_backend
+    )
 
 
 def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) -> str:
@@ -917,7 +974,8 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
         a specific base application to be selected. Defaults to 'standard'.
 
     Raises:
-        EnvironmentError: If the S3 bucket environment variables are not set.
+        ValueError: If config.json cannot be read from S3 or is not valid JSON.
+        UnknownJobTypeError: If config.json's job_type has no base template on this backend.
         FileNotFoundError: If the base files are missing.
         ModelFilesError: If the model files are missing.
         ModelFilesError: If no config.json is among the scanned model files — it is required for
@@ -1134,15 +1192,17 @@ def bundle_flower_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) 
         a specific base application to be selected. Defaults to 'standard'.
 
     Raises:
-        EnvironmentError: If the S3 bucket environment variables are not set.
+        ValueError: If config.json cannot be read from S3 or is not valid JSON.
+        UnknownJobTypeError: If config.json's job_type has no base template on this backend.
         FileNotFoundError: If the base files are missing.
         ModelFilesError: If the model files are missing.
         ModelFilesError: If no config.json is among the scanned model files — it is required for
             every job type, and declares the job_type that selects the base application.
         ModelFilesError: If required files for the job type are missing.
         RuntimeError: If the required-files manifest lookup returns no files for the job type,
-            i.e. the manifest under FL_APP_BASE_DIR is missing or malformed, or if the completed
-            bundle has missing or unexpected files.
+            i.e. the manifest under FL_APP_BASE_DIR is missing or malformed, if the base template
+            yields other than exactly one app package, or if the completed bundle has missing or
+            unexpected files.
 
     Returns:
         str: The destination bucket S3 path where the bundled application is located.
@@ -1357,7 +1417,7 @@ def get_bundle_urls(s3_path: str) -> list[str]:
         list[str]: A list of pre-signed URLs for the bundle files.
 
     Raises:
-        ClientError: If there is an error listing objects or generating pre-signed URLs.
+        RuntimeError: If listing the objects or generating the pre-signed URLs fails.
     """
     logger.info(f"Getting bundle URLs from {s3_path}")
 
@@ -1608,6 +1668,25 @@ def add_fl_job(model_id: UUID, trusts: list[Trust], session: Session, resources:
         raise
 
     logger.info(f"FL job {job.id} added for model ID: {model_id}")
+
+
+def has_active_fl_job(model_id: UUID, session: Session) -> bool:
+    """
+    Whether a model already has an FL job queued or running.
+
+    Args:
+        model_id (UUID): The ID of the model.
+        session (Session): The database session.
+
+    Returns:
+        bool: True if a QUEUED or IN_PROGRESS job exists for the model.
+    """
+    statement = (
+        select(FLJob.id)
+        .where(FLJob.model_id == model_id, col(FLJob.status).in_((JobStatus.QUEUED, JobStatus.IN_PROGRESS)))
+        .limit(1)
+    )
+    return session.exec(statement).first() is not None
 
 
 def keep_fl_api_session_alive() -> None:
