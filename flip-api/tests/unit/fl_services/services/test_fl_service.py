@@ -2871,9 +2871,7 @@ def test_submit_job_sends_the_study(mock_post, mock_add, fl_job_id, model_id, fa
         fl_backend=FLBackend.NVFLARE,
     )
 
-    mock_post.assert_called_once_with(
-        f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", PROJECT_STUDY)]
-    )
+    mock_post.assert_called_once_with(f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", PROJECT_STUDY)])
 
 
 def test_submit_job_sends_the_trust_slot_names():
