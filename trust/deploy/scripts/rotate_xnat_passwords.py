@@ -18,8 +18,9 @@ XNAT on the next deploy or upgrade:
 - the service password: the account already exists, so the run signs in with the kit's value and, when
   XNAT refuses it, sets it as admin;
 - the admin password: this script moves the value XNAT holds into ``XNAT_ADMIN_PREVIOUS_PASSWORD``. The
-  run signs in with that once, changes the admin password to the new ``XNAT_ADMIN_PASSWORD``, and from
-  then on the previous value is never used. Remove the line after a successful deploy.
+  run signs in with that once and changes the admin password to the new ``XNAT_ADMIN_PASSWORD``; from
+  then on the configured password is the one used, and the previous value is only probed while the
+  configured one is refused. Remove the line after a successful deploy.
 
 The two new values are minted independently, so the admin and service accounts never share one.
 
@@ -29,9 +30,11 @@ elsewhere: a kit delivered later from an older copy would put the old passwords 
 ``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE>`` (Helm). Snowflake trusts do not carry
 ``XNAT_ADMIN_PREVIOUS_PASSWORD``: use ``--service-only`` there, and change the admin password by hand.
 
-Between the deploy and the end of ``configure-xnat.sh``, imaging-api already holds the new service
-password and XNAT still the old one, so its calls fail with 401. Each one is a failed login, and XNAT
-locks an account after about 20: rotate in a quiet window.
+On Compose the new service password reaches imaging-api first: ``up -d`` recreates it before
+``configure-xnat.sh`` runs, so for that gap its XNAT calls fail with 401, each one a failed login, and
+XNAT locks an account after about 20. ``configure-xnat.sh`` converges the password before its plugin
+wait to keep that gap to seconds, but a Helm trust is the other way round — the pods keep the old
+value until the deploy restarts them after ``xnat-init``. Either way, rotate in a quiet window.
 
 Usage (from trust/): ``make rotate-xnat-passwords KIT=<CODE> HUB=<env> [SERVICE_ONLY=1]``, or directly:
     python3 deploy/scripts/rotate_xnat_passwords.py --kit-file .env.<CODE>.<env> [--service-only]

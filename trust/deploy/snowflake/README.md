@@ -267,6 +267,19 @@ trust-internal key alone, to `FLIP_<CODE>_FL`), because the
 Terraform provider cannot grant on an object that does not exist yet and these objects
 are created here, not there.
 
+### Rotating the XNAT service password
+
+`make -C trust/deploy/snowflake rotate-xnat-passwords KIT=<CODE> SNOW_CONNECTION=<name>` mints a new
+`XNAT_SERVICE_PASSWORD` into the kit (FLIP#1569's service-only form), then `sync-kit` and `up` apply
+it: the `xnat-configure` job signs in as the service account and sets the password when XNAT refuses
+the kit's.
+
+This is the only form here. These specs carry `XNAT_ADMIN_PASSWORD` and `XNAT_SERVICE_PASSWORD` but
+never `XNAT_ADMIN_PREVIOUS_PASSWORD`, and `configure-xnat.sh` needs that previous value to change the
+admin password — so a full rotation would write a new admin password the job cannot apply, and every
+restart would then fail on "XNAT_ADMIN_PREVIOUS_PASSWORD must hold the value XNAT still has".
+Change the admin password in XNAT itself if you need to.
+
 ### Egress: the one integration a trust may attach
 
 A trust reaches the hub and the FL server, and nothing else. That list lives in **one**

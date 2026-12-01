@@ -81,6 +81,29 @@ class RotateXnatPasswords(unittest.TestCase):
         assert after["XNAT_SERVICE_PASSWORD"] not in ("", "shared-old")
         assert "XNAT_ADMIN_PREVIOUS_PASSWORD" not in after
 
+    def test_service_only_leaves_a_pending_previous_password_in_place(self) -> None:
+        """The pending rotation's only record of what XNAT holds must survive a service-only run:
+        dropping it would lose the value configure-xnat.sh signs in with."""
+        kit = self._kit(KIT + "XNAT_ADMIN_PREVIOUS_PASSWORD=still-in-xnat\n")
+
+        assert rotation.main(["--kit-file", str(kit), "--service-only"]) == 0
+
+        after = _values(kit)
+        assert after["XNAT_ADMIN_PREVIOUS_PASSWORD"] == "still-in-xnat"  # pragma: allowlist secret
+        assert after["XNAT_ADMIN_PASSWORD"] == "shared-old"  # pragma: allowlist secret
+
+    def test_a_full_rotation_moves_the_configured_admin_value_into_previous(self) -> None:
+        """Admin and service rotate together, and the value that becomes `previous` is the one XNAT
+        holds — the configured password, not the factory initial one."""
+        kit = self._kit(KIT + "XNAT_ADMIN_PREVIOUS_PASSWORD=\n")
+
+        assert rotation.main(["--kit-file", str(kit)]) == 0
+
+        after = _values(kit)
+        assert after["XNAT_ADMIN_PREVIOUS_PASSWORD"] == "shared-old"  # pragma: allowlist secret
+        assert after["XNAT_ADMIN_PASSWORD"] != after["XNAT_ADMIN_PREVIOUS_PASSWORD"]
+        assert after["XNAT_SERVICE_PASSWORD"] != after["XNAT_ADMIN_PREVIOUS_PASSWORD"]
+
     def test_the_kit_ends_up_owner_only(self) -> None:
         kit = self._kit()
         rotation.main(["--kit-file", str(kit)])

@@ -181,6 +181,22 @@ Central Hub
 The hub must be deployed in AWS (:doc:`deploy-central-hub-aws-lza`) before a trust can be registered and receive its
 FL participant kit. Shared prerequisites are in :doc:`deploy-central-hub`.
 
+Passwords and keys
+==================
+
+``TRUST_API_KEY`` and ``TRUST_INTERNAL_SERVICE_KEY`` are the hub's to mint: rotate them with
+``make rotate-trust-keys KIT=<CODE>`` on the hub host, then re-transmit the kit.
+
+The XNAT admin and service passwords are trust-local and rotate in place
+(``make -C trust rotate-xnat-passwords KIT=<CODE> HUB=<env>``, FLIP#1569): the target mints two
+distinct values into the kit and keeps the value XNAT still holds as
+``XNAT_ADMIN_PREVIOUS_PASSWORD``. The next deploy or upgrade from that kit applies them —
+``configure-xnat.sh`` signs in with the previous admin password once and changes it, and sets the
+service account's password when XNAT refuses the kit's — and then ``XNAT_ADMIN_PREVIOUS_PASSWORD``
+can be removed from the kit. Until that run finishes, imaging-api's XNAT calls fail, so rotate in a
+quiet window. A Snowflake trust carries no previous admin password: use ``SERVICE_ONLY=1`` there and
+change the admin password in XNAT by hand (``make -C trust/deploy/snowflake sync-kit`` then ``up``).
+
 .. _deploy-trust-node-network:
 
 Network requirements

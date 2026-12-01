@@ -369,7 +369,11 @@ from the new kit. An unused new key stops working after `TRUST_KEY_ROTATION_GRAC
 14). `REVOKE_OLD=1` is the cutover for a leaked key: the hub refuses the old key as soon as the
 rotation commits, and the trust is offline until it runs on the new kit. On a Compose trust,
 `make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>` rotates only the
-trust-internal service key, which the hub never checks.
+trust-internal service key, which the hub never checks. `make -C trust rotate-xnat-passwords
+KIT=<CODE> HUB=<env>` mints a new XNAT admin and service password into the kit (FLIP#1569): it keeps
+the old admin value as `XNAT_ADMIN_PREVIOUS_PASSWORD`, so the next `make upgrade-onprem-trust` (Compose)
+or `make -C trust/deploy/helm upgrade-trust-k8s` (Kubernetes) can sign in once and change it. On a
+Snowflake trust, use `SERVICE_ONLY=1` and change the admin password in XNAT by hand.
 
 A trust added with **Add Trust** in the UI has no keys until its kit is first downloaded from its
 card, by its Trust Admin or a hub admin (FLIP#1852). On a stag/prod Docker Compose trust host,

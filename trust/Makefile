@@ -690,7 +690,9 @@ rotate-xnat-passwords:
 	$(require_kit_file)
 	@python3 deploy/scripts/rotate_xnat_passwords.py --kit-file "$(KIT_FILE)"$(if $(filter 1,$(SERVICE_ONLY)), --service-only)
 	@echo "   Next: deploy the trust from $(KIT_FILE_LABEL): 'make upgrade-onprem-trust KIT=$(KIT)$(if $(HUB), HUB=$(HUB))' from the repo root (Compose),"
-	@echo "   or scripts/generate_values.py then 'make -C trust/deploy/helm deploy-trust-k8s KIT=$(KIT)' (Helm)."
+	@echo "   or, on Kubernetes, 'make -C trust/deploy/helm deploy-trust-k8s KIT=$(KIT)$(if $(HUB), HUB=$(HUB))' — it syncs the kit"
+	@echo "   into the chart Secret and the override itself, then restarts the pods that read either."
+	@echo "   HUB= is not optional here: without it the development kit is resolved and nothing is rotated."
 	@echo "   After configure-xnat.sh reports the change, remove XNAT_ADMIN_PREVIOUS_PASSWORD from the kit."
 
 check-governance:
