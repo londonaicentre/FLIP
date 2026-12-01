@@ -30,8 +30,11 @@
 #
 # The fl-api is not restarted during a run: the script reads the running fl-api's own
 # log (CloudWatch, /ecs/fl-api-net-1), and refuses while its latest SuperLink lifetime
-# is a run's, or cannot be told, unless FORCE=1. That covers a run from the reset that
-# starts it; an app upload still in flight before that reset is not seen.
+# is a run's, or cannot be told, unless FORCE=1: before the plan, and again just before
+# the restart. That covers a run from the reset that starts it; an app upload still in
+# flight before that reset is not seen. Besides the S3 and ECS calls below, the operator
+# role needs ecs:ListTasks on the fl-api-net-1 service and logs:FilterLogEvents on the
+# /ecs/fl-api-net-1 log group.
 #
 # flip-api's pool is every slot whose key pair is complete (FLIP#1942), and it reads S3
 # at every trust registration, so the slots are claimable at the next one — no
@@ -165,6 +168,25 @@ fl_api_log_line() { # <filter pattern> [start time, epoch ms]
         --query 'sort_by(events, &timestamp)[-1].message' --output text
 }
 
+# Why the fl-api must not be restarted now; nothing when its latest SuperLink lifetime is
+# idle. fl-api logs each lifetime ("... lifetime admitting ...") and the outcome of its
+# start-up reset ("Start-up reset").
+fl_api_busy() {
+    local line
+    line="$(fl_api_log_line '?"lifetime admitting" ?"Start-up reset"')" || line=""
+    case "${line}" in
+    *"idle lifetime admitting"* | *"Start-up reset: "*) ;;
+    *"run lifetime admitting"* | *"Start-up reset deferred"*)
+        echo "❌ A Flower run is in progress on ${NET} (the fl-api's log: ${line})."
+        echo "   Minting restarts the fl-api; run this once the run has ended, or set FORCE=1 to go ahead."
+        ;;
+    *)
+        echo "❌ Could not tell whether a Flower run is in progress on ${NET}: the running fl-api's log"
+        echo "   (${FL_API_LOG_GROUP}) gave '${line:-no answer}'. Check it, then set FORCE=1 to go ahead."
+        ;;
+    esac
+}
+
 # --- 1. Check the kit date, discover the net + compute the new slot names --------
 
 # The kit date comes from the operator's env file, and the copy to the hub below syncs
@@ -189,25 +211,16 @@ if [[ "${deployed_kits_uri%/}" != "${BASE_S3}" ]]; then
 fi
 
 # Restarting the fl-api during a run would cut off the run's submit and the hub's view of
-# it, so the fl-api's latest SuperLink lifetime must be idle. fl-api logs each one
-# ("... lifetime admitting ...") and the outcome of its start-up reset ("Start-up reset").
+# it, so the fl-api's latest SuperLink lifetime must be idle; checked again just before
+# the restart, since the steps in between take minutes.
 if [[ "${FORCE}" == "1" ]]; then
     log "FORCE=1: not checking whether a Flower run is in progress."
 else
-    lifetime_line="$(fl_api_log_line '?"lifetime admitting" ?"Start-up reset"')" || lifetime_line=""
-    case "${lifetime_line}" in
-    *"idle lifetime admitting"* | *"Start-up reset: "*) ;;
-    *"run lifetime admitting"* | *"Start-up reset deferred"*)
-        echo "❌ A Flower run is in progress on ${NET} (the fl-api's log: ${lifetime_line})." >&2
-        echo "   Minting restarts the fl-api; run this once the run has ended, or set FORCE=1 to go ahead." >&2
+    busy="$(fl_api_busy)"
+    [[ -z "${busy}" ]] || {
+        echo "${busy}" >&2
         exit 1
-        ;;
-    *)
-        echo "❌ Could not tell whether a Flower run is in progress on ${NET}: the running fl-api's log" >&2
-        echo "   (${FL_API_LOG_GROUP}) gave '${lifetime_line:-no answer}'. Check it, then set FORCE=1 to go ahead." >&2
-        exit 1
-        ;;
-    esac
+    }
 fi
 
 nets_listing="$(aws s3 ls "${BASE_S3}/")" || {
@@ -323,6 +336,10 @@ ON_HUB=1
 # The SuperLink's supervisor registers every key on EFS whenever fl-api resets it to idle,
 # which the fl-api does at start-up, or once the run in progress ends (#2162). A new
 # deployment of the fl-api is that start-up; the SuperLink and any run keep going.
+if [[ "${FORCE}" != "1" ]]; then
+    busy="$(fl_api_busy)"
+    [[ -z "${busy}" ]] || die "${busy}"
+fi
 log "${NET}: restarting the fl-api, which resets the SuperLink to idle with every key..."
 restart_ms="$(($(date +%s) * 1000))"
 aws ecs update-service --cluster "${ECS_CLUSTER}" --service "${FL_API_SERVICE}" --force-new-deployment \

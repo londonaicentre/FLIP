@@ -433,13 +433,16 @@ can read; Flower has no CA registry, so this record is what keeps a withdrawn na
 the pairs (`make -C fl-services/flower provision-add-supernode`; the CA and existing keys are untouched), uploads
 the **public** keys, runs the `efs-provision-certs` task definition with the key sync alone as its command and
 then starts a new deployment of `fl-api-net-1` (`aws ecs update-service --force-new-deployment`), whose
-start-up resets the SuperLink to idle with every key on EFS registered by its supervisor, or does so once the
-run in progress ends. It uploads the **private** keys last, once that deployment is stable. The SuperLink is not
-restarted, and a running job is not disturbed. Before the plan it checks that
+start-up resets the SuperLink to idle with every key on EFS registered by its supervisor. It uploads the
+**private** keys last, once the new fl-api's log says that reset registered every new slot, or that a run in
+progress defers it to the run's end. It refuses, before the plan and again just before the restart, while the
+running fl-api's log shows a run lifetime or cannot be read, unless `FORCE=1`. Before the plan it also checks that
 `FLOWER_KIT_DATE` is the date the hub runs (flip-api's `FLOWER_KITS_S3_URI`), since the copy to the hub syncs that
 date's keys onto the live EFS. The operator needs `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`,
-`ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for the `efs-provision-certs` task definition, `ecs:UpdateService` on `fl-api-net-1`, `logs:GetLogEvents` on
-`/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and `fl-flower-kit-state/`.
+`ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for the `efs-provision-certs` task definition,
+`ecs:UpdateService` and `ecs:ListTasks` on `fl-api-net-1`, `logs:FilterLogEvents` on `/ecs/fl-api-net-1`,
+`logs:GetLogEvents` on `/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and
+`fl-flower-kit-state/`.
 
 **After a backend switch, a minted slot can already be assigned.** The hub has one slot table for both backends
 (a trust keeps its `Trust_<N>` across a switch), but each script numbers past its own backend's kits or keys only.

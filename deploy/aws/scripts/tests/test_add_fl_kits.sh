@@ -376,6 +376,7 @@ mkdir -p "${FLOWER_MOCKBIN}"
 #   runtask.<family> — ECS refuses to start that task, with this reason
 #   restart.fail / stable.fail — the fl-api's new deployment is refused / does not settle
 #   lifetime        — the latest SuperLink-lifetime line in the running fl-api's log; default idle
+#   lifetime.<n>    — that line at the n-th look (1: before the plan, 2: just before the restart)
 #   startup         — the new fl-api's "Start-up reset" line; default it admits Trust_1-4 and Trust_8;
 #                     "None" when it has logged none
 #   logs.fail / fltasks.fail — reading the fl-api's log / listing its tasks fails
@@ -501,8 +502,13 @@ if [[ "$1" == "logs" && "$2" == "filter-log-events" ]]; then
         if [[ -f "${fx}/startup" ]]; then paste -sd" " "${fx}/startup"; else
             echo "INFO:     Start-up reset: the SuperLink admits Trust_1, Trust_2, Trust_3, Trust_4, Trust_8."
         fi
-    elif [[ -f "${fx}/lifetime" ]]; then paste -sd" " "${fx}/lifetime"; else
-        echo "INFO:     SuperLink reset to an idle lifetime admitting Trust_1, Trust_2."
+    else
+        look=$(($(cat "${fx}/lifetime.count" 2>/dev/null || echo 0) + 1))
+        echo "${look}" > "${fx}/lifetime.count"
+        if [[ -f "${fx}/lifetime.${look}" ]]; then paste -sd" " "${fx}/lifetime.${look}"
+        elif [[ -f "${fx}/lifetime" ]]; then paste -sd" " "${fx}/lifetime"
+        else echo "INFO:     SuperLink reset to an idle lifetime admitting Trust_1, Trust_2."
+        fi
     fi
     exit 0
 fi
@@ -631,7 +637,21 @@ check_reads() {  # assert the fl-api's log was read from its running task's own 
     fi
 }
 check_reads "/ecs/fl-api-net-1 fl-api-net-1/fl-api-net-1/fltask1 
+/ecs/fl-api-net-1 fl-api-net-1/fl-api-net-1/fltask1 
 /ecs/fl-api-net-1 fl-api-net-1/fl-api-net-1/fltask1 "
+
+# A run starts after the check before the plan (the mint, the uploads and the copy take minutes): the check
+# just before the restart stops the run, which then reports what it uploaded.
+YES_MODE=1
+FLOWER_FIXTURES=("lifetime.2=INFO: SuperLink reset to a run lifetime admitting Trust_1.")
+run_flower_case "flower: a run that starts before the restart stops the mint (N=1)" 1 "net-1" "${PAIRS_1_2}"
+check_contains "says a run is in progress" 1 "A Flower run is in progress on net-1"
+check_contains "names the orphan public key" 1 "NOT claimable: net-1/supernode_credentials_3.pub"
+check_contains "says the hub keeps it" 1 "They are already on the hub's EFS"
+check_calls "the fl-api was not restarted and no private key went up" \
+"record Trust_1 Trust_2 Trust_3 
+upload supernode_credentials_3.pub
+${SYNC_TASK}"
 
 # --- The fl-api restart: refused during a run, and its outcome checked (#2162) ---------
 
