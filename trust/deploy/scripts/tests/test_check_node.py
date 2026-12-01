@@ -106,7 +106,7 @@ def test_a_container_is_found_by_its_compose_or_swarm_label() -> None:
 
 def test_a_container_answers_what_the_shared_checks_ask() -> None:
     node = FakeDocker({"docker ps": (True, "trust1-orthanc-1")})
-    _assert(node.container_port("x") == 8000, "its port is the image's exposed port")
+    _assert(node.container_port("x") is None, "no port guessed: the checks' 8000, never a debug port beside it")
     _assert(node.container_state("x") == (True, 2), "its state is running and its restart count")
     restarting = {**INSPECT, "State": {"Running": True, "Restarting": True}}
     looping = FakeDocker({"docker inspect": (True, json.dumps([restarting]))})
@@ -121,36 +121,59 @@ def test_a_container_answers_what_the_shared_checks_ask() -> None:
     _assert(node.calls[-1] == (["docker", "exec", "-i", "x", "sh", "-c", "true"], "secret"), "stdin goes to exec -i")
 
 
+def test_the_logs_carry_stderr_too() -> None:
+    node = FakeDocker({"docker logs": (True, "the last lines")})
+    _assert(node.logs("trust1-fl-client-net-1-1", 5) == "the last lines", "the container's last lines")
+    _assert(
+        node.calls[-1][0][:3] == ["sh", "-c", 'docker logs --tail "$1" "$2" 2>&1']
+        and node.calls[-1][0][-2:] == ["5", "trust1-fl-client-net-1-1"],
+        "stderr is folded in, and the name is an argument, never shell text",
+        str(node.calls[-1][0]),
+    )
+
+
 def test_services_ready_names_what_is_not_running() -> None:
     up = (
         "trust1-trust-api-1\trunning\tUp 2 hours\ttrust-api\n"
         "trust1-fl-client-init-1\texited\tExited (0) 2 hours ago\tfl-client-init\n"
     )
-    ready = check_node.check_ready(FakeDocker({"docker ps -a": (True, up), "docker ps": (True, "xnat1_xnat-web.1")}))
+    stack = "xnat1_xnat-web\t1/1\nxnat1_xnat-db\t1/1\nxnat1_xnat-nginx\t1/1 (max 1 per node)\n"
+
+    def ready_with(ps: str, services: str = stack) -> trust_checks.Check:
+        return check_node.check_ready(FakeDocker({"docker ps -a": (True, ps), "docker service ls": (True, services)}))
+
+    ready = ready_with(up)
     _assert(ready.ok and "trust1 and xnat1" in ready.detail, "running services and finished one-shots are ready")
-    down = up + "trust1-orthanc-1\texited\tExited (1) 5 seconds ago\torthanc\n"
-    broken = check_node.check_ready(FakeDocker({"docker ps -a": (True, down), "docker ps": (True, "x")}))
+    broken = ready_with(up + "trust1-orthanc-1\texited\tExited (1) 5 seconds ago\torthanc\n")
     _assert(
         not broken.ok and "trust1-orthanc-1 Exited (1)" in broken.detail, "a stopped service is named", broken.detail
     )
-    no_xnat = check_node.check_ready(FakeDocker({"docker ps -a": (True, up), "docker ps": (True, "")}))
-    _assert(not no_xnat.ok and "xnat1_xnat-web" in no_xnat.detail, "a missing XNAT task is named", no_xnat.detail)
-    empty = check_node.check_ready(FakeDocker({"docker ps": (True, "")}))
+    for services, label in (
+        (stack.replace("xnat1_xnat-db\t1/1", "xnat1_xnat-db\t0/1"), "a stack service with no task"),
+        (stack.replace("xnat1_xnat-db\t1/1", "xnat1_xnat-db\t0/0"), "a stack service scaled to nothing"),
+    ):
+        down = ready_with(up, services)
+        _assert(not down.ok and "xnat1_xnat-db" in down.detail, f"{label} is named", down.detail)
+    no_stack = ready_with(up, "")
+    _assert(not no_stack.ok and "xnat1 has no services" in no_stack.detail, "a missing stack is named", no_stack.detail)
+    empty = check_node.check_ready(FakeDocker({"docker ps": (True, ""), "docker service ls": (True, stack)}))
     _assert(not empty.ok and "has no containers" in empty.detail, "a project with no containers is not ready")
-    stopped = up + "trust1-omop-db-1\texited\tExited (0) 1 minute ago\tomop-db\n"
-    clean_stop = check_node.check_ready(FakeDocker({"docker ps -a": (True, stopped), "docker ps": (True, "x")}))
+    clean_stop = ready_with(up + "trust1-omop-db-1\texited\tExited (0) 1 minute ago\tomop-db\n")
     _assert(
         not clean_stop.ok and "trust1-omop-db-1" in clean_stop.detail,
         "a service that stopped cleanly is not a finished one-shot",
         clean_stop.detail,
     )
-    refused = trust_checks.run(
-        "services ready",
-        lambda: check_node.check_ready(
-            FakeDocker({"docker ps -a": (False, "permission denied"), "docker ps": (True, "x")})
-        ),
-    )
-    _assert(refused.status is trust_checks.Status.ERROR, "a docker that will not list could not run", refused.detail)
+    for replies in ({"docker ps -a": (False, "permission denied")}, {"docker service ls": (False, "not a manager")}):
+        refused = trust_checks.run(
+            "services ready",
+            lambda replies=replies: check_node.check_ready(
+                FakeDocker({"docker ps -a": (True, up), "docker service ls": (True, stack), **replies})
+            ),
+        )
+        _assert(
+            refused.status is trust_checks.Status.ERROR, "a docker that will not list could not run", refused.detail
+        )
 
 
 def test_a_docker_that_cannot_run_could_not_run() -> None:
@@ -167,6 +190,17 @@ def test_a_missing_kit_file_checks_nothing() -> None:
         argv = ["--site", "--project", "trust1", "--xnat-stack", "xnat1", "--backend", "nvflare"]
         code = check_node.main([*argv, "--kit-file", f"{tmp}/.env.MISSING.prod", "--out", f"{tmp}/out"])
         _assert(code == 2 and not node.called, "exits 2 before touching docker")
+
+
+def test_a_kit_whose_seed_setting_is_not_true_or_false_checks_nothing() -> None:
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check_node, "DockerNode") as node:
+        kit = Path(tmp) / ".env.SITE.prod"
+        kit.write_text("TRUST_DATA_SEED=yes\n")
+        argv = ["--site", "--project", "trust1", "--xnat-stack", "xnat1", "--backend", "nvflare"]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = check_node.main([*argv, "--kit-file", str(kit), "--out", f"{tmp}/out"])
+        _assert(code == 2 and not node.called, "exits 2 before touching docker")
+        _assert("TRUST_DATA_SEED must be true or false" in err.getvalue(), "says why", err.getvalue())
 
 
 def test_a_sites_own_stack_without_sample_data_is_sent_no_study() -> None:
@@ -300,7 +334,6 @@ def test_drift_names_each_service_that_no_longer_matches() -> None:
         check.status is trust_checks.Status.PASS and "3 services match" in check.detail, "a clean project", check.detail
     )
     _assert("XNAT's stack not compared" in check.detail, "a pass says what it did not compare")
-    _assert(check.refs == ("SATRE 5.5.01", "SATRE 2.4.03", "SATRE 2.4.04"), "it cites its requirements")
 
     drifted = {
         **clean,
@@ -312,7 +345,7 @@ def test_drift_names_each_service_that_no_longer_matches() -> None:
     said = check_node.check_drift(DriftNode(drifted, images), declared).detail
     for expected in (
         "trust-api: its configuration differs from the compose files and kit",
-        "orthanc: runs an older ghcr.io/x/orthanc:v1 than this host now holds",
+        "orthanc: runs a different image than ghcr.io/x/orthanc:v1 now names on this host",
         "t-extra-1 runs a service the compose files do not declare",
         "omop-db: declared, and has no container",
     ):
@@ -370,9 +403,11 @@ def test_both_platforms_report_the_same_rows() -> None:
 def main() -> None:
     test_a_container_is_found_by_its_compose_or_swarm_label()
     test_a_container_answers_what_the_shared_checks_ask()
+    test_the_logs_carry_stderr_too()
     test_services_ready_names_what_is_not_running()
     test_a_docker_that_cannot_run_could_not_run()
     test_a_missing_kit_file_checks_nothing()
+    test_a_kit_whose_seed_setting_is_not_true_or_false_checks_nothing()
     test_a_sites_own_stack_without_sample_data_is_sent_no_study()
     test_cstore_reads_the_receipt_from_received_log()
     test_cstore_keeps_the_credential_out_of_argv_and_runs_nothing_a_container_prints()

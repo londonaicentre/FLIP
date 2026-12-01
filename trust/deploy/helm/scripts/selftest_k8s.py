@@ -44,18 +44,6 @@ sys.path.insert(0, str(SCRIPTS_DIR.parents[1] / "scripts"))
 
 import node_checks  # noqa: E402 — the checks themselves, shared with the Compose node (FLIP#1449)
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
-from node_checks import (  # noqa: E402, F401 — re-exported: the checks are reached through this module too
-    XnatPod,
-    _convert,
-    check_conversion,
-    check_cstore,
-    check_fl_client,
-    check_fl_kit,
-    check_health,
-    check_omop_seeded,
-    check_orthanc,
-    nvflare_startup_dir,
-)
 from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
 from trust_checks import Check, failed, passed  # noqa: E402
 
@@ -64,8 +52,9 @@ class Cluster(node_checks.Node, Protocol):
     """A node that is a Helm release: the shared checks' Node, plus the workloads its readiness is read from."""
 
     def workloads(self) -> list[dict]: ...
-    def manifest_diff(self) -> tuple[int, str]: ...
-    def manifest_objects(self) -> list[dict] | None: ...
+    def manifest(self) -> str: ...
+    def manifest_diff(self, manifest: str) -> tuple[int, str]: ...
+    def manifest_objects(self, manifest: str) -> list[dict] | None: ...
 
 
 def _is_ready(pod: dict) -> bool:
@@ -176,11 +165,15 @@ class KubectlCluster:
                     return next((f"{user}:{password}" for user, password in users.items()), None)
         return None
 
-    def manifest_objects(self) -> list[dict] | None:
-        """The release's objects as the cluster holds them, with who owns each field; None when they cannot be read."""
+    def manifest(self) -> str:
+        """The manifest Helm deployed (hooks excluded); raises when there is none to compare with."""
         ok, manifest = self._run([*self.helm, "get", "manifest", self.release])
         if not ok or not manifest.strip():
-            return None
+            raise RuntimeError(f"helm get manifest: {manifest[:200] or 'empty'}")
+        return manifest
+
+    def manifest_objects(self, manifest: str) -> list[dict] | None:
+        """The release's objects as the cluster holds them, with who owns each field; None when they cannot be read."""
         # An object deleted by hand is not an unreadable release: kubectl diff names it as one to create.
         ok, out = self._run(
             [*self.kubectl, "get", "-f", "-", "-o", "json", "--show-managed-fields", "--ignore-not-found"],
@@ -192,18 +185,21 @@ class KubectlCluster:
             return None
         return None if found is None else found.get("items", [found])
 
-    def manifest_diff(self) -> tuple[int, str]:
+    def manifest_diff(self, manifest: str) -> tuple[int, str]:
         """`kubectl diff` of the release's own manifest against the cluster: (exit code, output).
 
         0 nothing differs, 1 something does, anything else the comparison did not run. A server-side dry run: it
-        asks the API server what applying the manifest would change, and changes nothing.
+        asks the API server what applying the manifest would change, and changes nothing. The diff program is
+        pinned, whatever the operator's KUBECTL_EXTERNAL_DIFF, because DIFFED reads its header lines.
         """
-        ok, manifest = self._run([*self.helm, "get", "manifest", self.release])
-        if not ok or not manifest.strip():
-            return 2, f"helm get manifest: {manifest[:200] or 'empty'}"
         try:
             result = subprocess.run(
-                [*self.kubectl, "diff", "-f", "-"], input=manifest, capture_output=True, text=True, timeout=300
+                [*self.kubectl, "diff", "-f", "-"],
+                input=manifest,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env={**os.environ, "KUBECTL_EXTERNAL_DIFF": "diff -u -N"},
             )
         except (OSError, subprocess.TimeoutExpired) as e:
             return 2, str(e)
@@ -213,6 +209,9 @@ class KubectlCluster:
         return self._run(
             [*self.kubectl, "exec", *(["-i"] if stdin is not None else []), pod, "--", "sh", "-c", script], stdin=stdin
         )
+
+    def logs(self, pod: str, lines: int) -> str:
+        return self._run([*self.kubectl, "logs", f"--tail={lines}", pod])[1]
 
 
 # ── the checks ──────────────────────────────────────────────────────────────────────
@@ -281,11 +280,8 @@ def _readable(path: tuple[str, ...]) -> str:
     for key in path:
         if key.startswith("f:"):
             text += f".{key[2:]}"
-        elif key.startswith("k:"):
-            try:
-                text += f"[{next(iter(json.loads(key[2:]).values()))}]"
-            except (json.JSONDecodeError, StopIteration, AttributeError):
-                text += "[…]"
+        elif key.startswith("k:"):  # the API server writes these as a JSON object of the item's key fields
+            text += f"[{next(iter(json.loads(key[2:]).values()))}]"
     return text.lstrip(".")
 
 
@@ -337,10 +333,11 @@ def check_drift(cluster: Cluster) -> Check:
     checks this one does not run in a pod: it reads the release through the operator's own kubectl and helm, and
     `kubectl diff` needs the right to dry-run a patch of each object.
     """
-    objects = cluster.manifest_objects()
+    manifest = cluster.manifest()
+    objects = cluster.manifest_objects(manifest)
     if objects is None:
         raise RuntimeError("could not read the release's objects from the cluster")
-    code, out = cluster.manifest_diff()
+    code, out = cluster.manifest_diff(manifest)
     if code not in (0, 1):
         raise RuntimeError(f"kubectl diff did not run: {out.strip()[:200]}")
     differing = []
@@ -419,12 +416,14 @@ def run_checks(
     """The shared node checks against this release; a check with no data to work on is skipped."""
     no_omop, no_orthanc = missing_sample_data(values)
     senders = store_senders(values)
-    # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
-    no_study = (
-        f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
-        if senders
-        else ""
-    )
+    if not values.get("trustData", {}).get("seed", {}).get("enabled", True):
+        # As TRUST_DATA_SEED=false on Compose: Orthanc holds the site's own studies, and none is sent anywhere.
+        no_study = "trustData.seed.enabled=false: the release holds the site's own data, so no study is sent"
+    elif senders:
+        # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
+        no_study = f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
+    else:
+        no_study = ""
     return node_checks.run_checks(
         cluster,
         backend=values.get("flBackend", "nvflare"),

@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,10 +34,15 @@ class Endpoint:
 
 def load(path: Path = ENDPOINTS_FILE) -> list[Endpoint]:
     """Every endpoint in the file. A row that is not one clear destination raises, naming the row."""
+    import tomllib  # here, not at the top: install_kit.py runs on Python 3.10 and imports a module that imports this
+
     endpoints: list[Endpoint] = []
     for row in tomllib.loads(path.read_text())["endpoint"]:
+        listed = row.get("hosts", [])
+        if not (isinstance(listed, list) and all(isinstance(host, str) for host in listed)):
+            raise ValueError(f"{row.get('name', 'an unnamed endpoint')}: hosts must be a list of names")
         try:
-            endpoint = Endpoint(**{**row, "hosts": tuple(row.get("hosts", ()))})
+            endpoint = Endpoint(**{**row, "hosts": tuple(listed)})
         except TypeError as error:  # a key the schema does not have, or a missing one
             raise ValueError(f"{row.get('name', 'an unnamed endpoint')}: {error}") from error
         if endpoint.name in {e.name for e in endpoints}:
@@ -51,15 +55,15 @@ def load(path: Path = ENDPOINTS_FILE) -> list[Endpoint]:
             raise ValueError(f"{endpoint.name}: give either hosts or host_from_kit")
         if (endpoint.port is None) == (not endpoint.port_from_kit):
             raise ValueError(f"{endpoint.name}: give either port or port_from_kit")
-        if endpoint.port is not None and not (isinstance(endpoint.port, int) and 0 < endpoint.port < 65536):
+        if endpoint.port is not None and not (type(endpoint.port) is int and 0 < endpoint.port < 65536):
             raise ValueError(f"{endpoint.name}: port must be a number from 1 to 65535")
         endpoints.append(endpoint)
     return endpoints
 
 
-def hosts(name: str, path: Path = ENDPOINTS_FILE) -> tuple[str, ...]:
-    """The literal hosts of one named endpoint; an unknown name, or one with no literal host, raises."""
-    found = next((e.hosts for e in load(path) if e.name == name), None)
-    if not found:
+def endpoint(name: str, path: Path = ENDPOINTS_FILE) -> Endpoint:
+    """One named endpoint with literal hosts; an unknown name, or one with no literal host, raises."""
+    found = next((e for e in load(path) if e.name == name), None)
+    if not (found and found.hosts):
         raise KeyError(f"{path.name} has no endpoint {name!r} with literal hosts")
     return found

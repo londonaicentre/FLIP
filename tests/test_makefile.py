@@ -143,10 +143,13 @@ class CheckOnpremTrust(unittest.TestCase):
     def test_the_drift_row_is_given_what_up_trust_would_render(self):
         """The declared hashes come from the compose files and variables up-trust uses, DEBUG included (FLIP#2078)."""
         out = dry_run("check-node")
+        declared = dry_run("_declared-hashes")  # the self-test's drift row, on the stack it has just started
         up = dry_run("up-trust")
         started = next(line for line in up.splitlines() if " up -d" in line and "docker compose" in line)
         for flag in re.findall(r"-f \S+|-p \S+", started):
             assert flag in out, f"check-node renders without {flag}:\n{out}"
+            assert flag in declared, f"_declared-hashes renders without {flag}:\n{declared}"
+        assert "config --hash '*'" in declared, declared
         assert "DEBUG=" in out[: out.index("config --hash")], out
         assert "--declared-hashes /dev/stdin" in out, out
         assert "2>/dev/null" not in out, "compose's own complaints explain a hash that cannot be computed"
