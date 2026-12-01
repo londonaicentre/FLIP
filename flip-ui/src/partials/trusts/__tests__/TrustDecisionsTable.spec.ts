@@ -130,4 +130,58 @@ describe("TrustDecisionsTable (FLIP#1258)", () => {
         expect(details.text()).toBe("Imaging: No — tabular data only");
         expect(details.find("[data-test='view-query-btn']").exists()).toBe(false);
     });
+
+    describe("paging (FLIP#2182)", () => {
+        const many = (n: number) => Array.from({ length: n }, (_, i) => decided({
+            projectId: `p${i + 1}`,
+            projectName: `Project ${i + 1}`
+        }));
+        const names = (wrapper: ReturnType<typeof mountTable>) =>
+            wrapper.findAll("[data-test='decision-row']").map(r => r.attributes("data-project"));
+
+        it("needs no pager for a page or less", () => {
+            const wrapper = mountTable(many(8));
+
+            expect(names(wrapper)).toHaveLength(8);
+            expect(wrapper.find("[data-test='decisions-pager']").exists()).toBe(false);
+        });
+
+        it("shows eight at a time and moves between pages", async () => {
+            const wrapper = mountTable(many(19));
+
+            expect(names(wrapper)).toEqual(["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"]);
+            expect(wrapper.find("[data-test='decisions-range']").text()).toBe("Showing 1–8 of 19");
+
+            await wrapper.find("[data-test='page-btn-next']").trigger("click");
+            expect(names(wrapper)[0]).toBe("p9");
+            expect(wrapper.find("[data-test='decisions-range']").text()).toBe("Showing 9–16 of 19");
+
+            await wrapper.find("[data-test='page-btn-3']").trigger("click");
+            expect(names(wrapper)).toEqual(["p17", "p18", "p19"]);
+            expect(wrapper.find("[data-test='decisions-range']").text()).toBe("Showing 17–19 of 19");
+        });
+
+        it("stays on a page that exists when the list shrinks", async () => {
+            const wrapper = mountTable(many(19));
+            await wrapper.find("[data-test='page-btn-3']").trigger("click");
+
+            await wrapper.setProps({ decisions: many(12) });
+
+            expect(wrapper.find("[data-test='decisions-range']").text()).toBe("Showing 9–12 of 12");
+            expect(names(wrapper)).toEqual(["p9", "p10", "p11", "p12"]);
+        });
+
+        it("pages by the size it is given", () => {
+            const wrapper = mount(TrustDecisionsTable, {
+                props: {
+                    decisions: many(5),
+                    pageSize: 2
+                },
+                global: { stubs }
+            });
+
+            expect(names(wrapper)).toEqual(["p1", "p2"]);
+            expect(wrapper.find("[data-test='decisions-range']").text()).toBe("Showing 1–2 of 5");
+        });
+    });
 });

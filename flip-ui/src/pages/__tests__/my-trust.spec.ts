@@ -35,10 +35,14 @@ const requestedKeys: (string | null)[] = [];
 const routerState = vi.hoisted(() => ({ query: {} as Record<string, string> }));
 vi.mock("vue-router", () => ({ useRoute: () => routerState }));
 
+// Each key's fetcher, so a test can check what the page would ask the hub.
+const fetchers = new Map<string, () => unknown>();
+
 vi.mock("swrv", () => ({
-    default: (keyFn: () => string | null) => {
+    default: (keyFn: () => string | null, fetcher?: () => unknown) => {
         const key = typeof keyFn === "function" ? keyFn() : keyFn;
         requestedKeys.push(key);
+        if (key !== null && fetcher) fetchers.set(key, fetcher);
         // A null key fetches nothing, as in swrv itself.
         if (key === null) {
             return {
@@ -103,13 +107,15 @@ vi.mock("@/services/project-service", async (importOriginal) => {
 
 const mockUpdateAutoUpgrade = vi.fn();
 const mockClearAutoUpgradeFailure = vi.fn();
+const mockGetTrustKitStatus = vi.fn();
 vi.mock("@/services/trust-service", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/services/trust-service")>();
 
     return {
         ...actual,
         updateAutoUpgrade: (...args: unknown[]) => mockUpdateAutoUpgrade(...args),
-        clearAutoUpgradeFailure: (...args: unknown[]) => mockClearAutoUpgradeFailure(...args)
+        clearAutoUpgradeFailure: (...args: unknown[]) => mockClearAutoUpgradeFailure(...args),
+        getTrustKitStatus: (...args: unknown[]) => mockGetTrustKitStatus(...args)
     };
 });
 
@@ -166,11 +172,15 @@ const stubs = {
     },
     TrustDetailDrawer: {
         props: ["trust", "show", "hubVersion"],
-        template: "<div v-if='show' data-test='health-drawer'>{{ trust?.name }}</div>"
+        emits: ["close"],
+        template: "<div v-if='show' data-test='health-drawer'><span data-test='health-name'>{{ trust?.name }}</span>"
+            + "<button data-test='health-close' @click=\"$emit('close')\">Close</button></div>"
     },
     TrustSettingsDrawer: {
         props: ["show", "trustLabel"],
-        template: "<div v-if='show' data-test='settings-drawer'><p data-test='settings-label'>{{ trustLabel }}</p><slot /></div>"
+        emits: ["close"],
+        template: "<div v-if='show' data-test='settings-drawer'><p data-test='settings-label'>{{ trustLabel }}</p><slot />"
+            + "<button data-test='settings-close' @click=\"$emit('close')\">Close</button></div>"
     },
     TrustKitSection: {
         props: ["trust"],
@@ -252,14 +262,36 @@ describe("My Trust", () => {
             .toEqual(["DTA", "London", "You are this Trust's admin"]);
     });
 
-    it("opens the node's side panel from the summary strip", async () => {
+    it("opens the node's side panel from the summary strip, and closes it", async () => {
         const wrapper = mountPage();
         await nextTick();
 
         expect(wrapper.find("[data-test='health-drawer']").exists()).toBe(false);
         await wrapper.find("[data-test='summary-node']").trigger("click");
 
-        expect(wrapper.find("[data-test='health-drawer']").text()).toBe("Decision Trust A");
+        expect(wrapper.find("[data-test='health-name']").text()).toBe("Decision Trust A");
+
+        await wrapper.find("[data-test='health-close']").trigger("click");
+        expect(wrapper.find("[data-test='health-drawer']").exists()).toBe(false);
+    });
+
+    it("asks for the kit status of the trust on show, for the gear's dot", async () => {
+        mountPage();
+        await nextTick();
+
+        fetchers.get("/trust/dta/kit")?.();
+
+        expect(mockGetTrustKitStatus).toHaveBeenCalledWith("dta");
+    });
+
+    it("closes Trust settings", async () => {
+        routerState.query = { settings: "1" };
+        const wrapper = mountPage();
+        await nextTick();
+
+        await wrapper.find("[data-test='settings-close']").trigger("click");
+
+        expect(wrapper.find("[data-test='settings-drawer']").exists()).toBe(false);
     });
 
     it("puts an fl-client dot per net beside the service dots in the strip", async () => {
@@ -940,7 +972,7 @@ describe("hub support (FLIP#2177)", () => {
         expect(wrapper.find("h1").text()).toBe("Other Trust B");
         expect(wrapper.find("[data-test='my-trust-meta']").text()).toContain("OTB");
         await wrapper.find("[data-test='summary-node']").trigger("click");
-        expect(wrapper.find("[data-test='health-drawer']").text()).toBe("Other Trust B");
+        expect(wrapper.find("[data-test='health-name']").text()).toBe("Other Trust B");
     });
 
     it("opens on the trust Add Trust sent a hub admin to (?trust=), with its settings open", async () => {
