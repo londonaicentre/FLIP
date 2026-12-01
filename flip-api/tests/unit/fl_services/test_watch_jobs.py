@@ -18,6 +18,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from flip_api.config import Settings
 from flip_api.domain.interfaces.fl import IJobMetaData
 from flip_api.domain.schemas.status import FLJobStatus
 from flip_api.domain.schemas.types import FLBackend
@@ -151,6 +152,19 @@ def test_a_flower_job_is_given_longer_to_reach_its_fl_server_than_upload_and_sub
     # A job that reaches its FL server late is still given the configured time to start there.
     assert start is not None
     assert start - prepare >= CONFIGURED_START - CONFIGURED_PREPARE
+
+
+def test_on_the_defaults_every_flower_job_gets_its_own_limit():
+    """The docs say so: about 47 minutes plus 1.5 per trust, past the 30-minute default."""
+    configured = timedelta(minutes=Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default)
+    one, two = (
+        watch_jobs.job_timeouts(replace(_job(), fl_backend=FLBackend.FLOWER, trusts=n), configured, None)[0]
+        for n in (1, 2)
+    )
+
+    assert one > configured
+    assert two - one == timedelta(seconds=90)
+    assert timedelta(minutes=48) < one < timedelta(minutes=50)
 
 
 def test_a_flower_job_never_gets_less_than_the_configured_limits():

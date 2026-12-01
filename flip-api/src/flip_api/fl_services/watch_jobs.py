@@ -269,7 +269,7 @@ class JobWatchdog:
     Args:
         strikes (int): Consecutive ticks a job must look dead before its model is failed.
         prepare_timeout (timedelta): How long after pickup a job may still have no backend id; longer for a
-            Flower job of many trusts (``job_timeouts``).
+            Flower job, on the defaults always (``job_timeouts``).
         start_timeout (timedelta | None): How long after pickup the backend may still hold the job unstarted;
             longer by as much as the prepare limit is.
     """

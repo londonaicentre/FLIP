@@ -1502,13 +1502,6 @@ def test_an_nvflare_submit_is_sent_as_before_flower_runs_were_scoped(
     mock_post.assert_called_once_with(f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", "proj")])
 
 
-def test_a_flower_submit_answers_before_the_hub_stops_waiting():
-    """fl-api starts no run that could end after the deadline, which leaves the hub time to receive the answer."""
-    for trusts in (1, 5, 30):
-        timeout = fl_service.flower_submit_timeout_seconds(trusts)
-        assert 0 < timeout - fl_service.SUBMIT_JOB_ANSWER_MARGIN_SECONDS < timeout
-
-
 def test_the_submit_wait_grows_with_the_trusts_of_the_run():
     """A Flower submit resets the SuperLink to the run's trusts' keys, each registered in up to 30 s (#2162)."""
     assert fl_service.flower_submit_timeout_seconds(1) == (

@@ -738,7 +738,8 @@ def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take(trusts):
     queue behind for the lifetime lock: a return to idle (reset + stop); the watcher's lifetime check; its look for
     a run on an idle lifetime, which ends one (list, reset, `flwr stop` when the reset failed, stop); and its stop of
     the runs of a lifetime it cannot read (lifetime check, list, `flwr stop`, stop). Idle resets are counted at N
-    keys, the most flip-api knows of. It keeps a margin over all of it.
+    keys, the most flip-api knows of, so the margin is for a net with about as many keys as the run has trusts. With
+    more keys a queued submit can take longer; the deadline then refuses it (504), and never starts a run late.
     """
     ecs = serverapp_recycle.ECS_CALL_MAX_SECONDS
     cli = app_module.FLOWER_CLI_TIMEOUT_DEFAULT

@@ -397,7 +397,7 @@ def _study_params(*studies: str | None) -> list[tuple[str, str]]:
 
 
 # How long the hub waits for the two FL API calls that start a job. Together they must end inside the job
-# watchdog's prepare limit (watch_jobs.prepare_timeout_for), after which it fails a job that has not reached its
+# watchdog's prepare limit (watch_jobs.job_timeouts), after which it fails a job that has not reached its
 # FL server.
 UPLOAD_APP_TIMEOUT_SECONDS = 900
 NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS = 30
@@ -410,7 +410,9 @@ NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS = 30
 #   + on failure flwr stop 60 + reset back to idle (180 + 30N) + ECS stop 60 = 1100 + 60N s,
 # plus the longest the submit can queue behind for the lifetime lock: the watcher ending a run on an idle lifetime
 # (flwr list 60 + reset 180 + 30N + flwr stop 60 + ECS stop 60) = 1460 + 90N s; 1640 + 90N leaves 180 s of margin.
-# fl-api-flower's tests/test_submit_run.py checks the sum and the margin.
+# The margin holds for a net whose idle SuperLink holds about as many keys as the run has trusts; with more keys an
+# idle reset takes longer, and a submit that then cannot answer in time is refused by the deadline below (504), never
+# started late. fl-api-flower's tests/test_submit_run.py checks the sum and the margin.
 SUBMIT_JOB_TIMEOUT_BASE_SECONDS = 1640
 SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS = 90
 # A Flower submit carries a deadline, `deadline_seconds`: the hub's wait less this much for the answer to arrive.
@@ -749,8 +751,8 @@ def _raise_if_job_aborted(fl_job_id: UUID, session: Session) -> None:
     """
     Abort gate for the prepare window: raise if the FL job is no longer IN_PROGRESS.
 
-    A concurrent abort DELETEs the job; the job watchdog (#727) COMPLETEs a job still being prepared past
-    ``FL_JOB_PREPARE_TIMEOUT_MINUTES``, and has by then freed its net. Either way the job must not reach the
+    A concurrent abort DELETEs the job; the job watchdog (#727) COMPLETEs a job still being prepared past its
+    prepare limit (``watch_jobs.job_timeouts``), and has by then freed its net. Either way the job must not reach the
     fl-server. Selects the status column (not the entity) so the check bypasses the session identity map and sees
     the latest committed value (READ COMMITTED).
 
