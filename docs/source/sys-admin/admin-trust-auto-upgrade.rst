@@ -250,6 +250,17 @@ How the agent behaves:
   Secrets means *listing* them, and a list returns their contents. That write access reaches the Trust's
   governance document too, so before reporting an upgrade as done the agent compares the live document with the
   one the release carries and reports **Failed** if they differ, leaving the release as it is.
+- **It cannot write RBAC, so a release that changes RBAC is moved by hand.** Kubernetes lets only someone who
+  already holds a Role's rules write that Role, and the agent holds few of the chart's (never ``secrets``). The chart
+  keeps versions out of its Roles' and RoleBindings' labels, so an upgrade normally leaves them alone. Before it runs
+  Helm, the agent renders the target release and compares its Roles and RoleBindings with the live ones. If any
+  differ, it reports **Failed** naming them, with nothing changed: upgrade that Trust by hand
+  (``make upgrade-trust-k8s``), then clear the failure. Every Trust needs this once, for the first release that
+  carries the stable labels.
+- **The FL client moves with the release.** ``make upgrade-trust-k8s`` pins the FL client image to the release it
+  moves to (``flClient.image.pin``, from the kit's ``DOCKER_FL_TAG``). A pin equal to the release being left only
+  tracks it, so the agent moves it too, as it does any per-image pin in that state; a pin that differs (a deliberate
+  hold, such as ``FL_TAG=sha-…``) stays.
 - **What the narrow identity does and does not buy.** The Role can create and patch Deployments and Jobs, and in
   Kubernetes permission to create workloads amounts to permission to read Secrets: the agent's identity could start a
   pod that mounts any Secret in the namespace. What it does buy is that the credentials are not one ``list`` away and

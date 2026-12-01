@@ -427,3 +427,47 @@ def test_the_agent_runs_on_a_trust_that_runs_xnat():
 def test_xnat_alone_and_the_agent_without_xnat_still_render():
     assert _render_result("--set", "xnat.enabled=true").returncode == 0
     assert _render_result(*AGENT_ON).returncode == 0
+
+
+# The job-pod launcher's Role is the one with rules the agent can never hold (secrets), so it is in the mix.
+RBAC_VARIANTS = [*VARIANTS, ("job-pods", [*AGENT_ON, "--set", "flClient.nvflare.jobPods.enabled=true"])]
+
+
+def _rbac(docs: list[dict]) -> dict[tuple[str, str], dict]:
+    return {(d["kind"], d["metadata"]["name"]): d for d in docs if d.get("kind") in ("Role", "RoleBinding")}
+
+
+@pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
+def test_rbac_does_not_change_between_releases(variant, extra):
+    """Kubernetes lets only a holder of a Role's rules write it, so an upgrade must leave it untouched (FLIP#2185).
+
+    The agent stops before Helm when a release does change one; this keeps that to releases whose rules change.
+    """
+    old = _rbac(_render(*extra, "--set", "global.image.tag=v0.16.2"))
+    new = _rbac(_render(*extra, "--set", "global.image.tag=v0.17.0"))
+    assert old == new
+    for (kind, name), doc in new.items():
+        labels = doc["metadata"].get("labels") or {}
+        assert not {"helm.sh/chart", "app.kubernetes.io/version"} & set(labels), f"{variant}: {kind}/{name}"
+
+
+def _holds(rules: list[dict], group: str, resource: str, verb: str) -> bool:
+    return any(
+        group in (r.get("apiGroups") or []) and resource in (r.get("resources") or []) and verb in r.get("verbs", [])
+        for r in rules
+    )
+
+
+@pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
+def test_the_agent_holds_every_rule_of_a_hook_role(variant, extra):
+    """Helm recreates a hook's Role on every upgrade, which Kubernetes allows only to a holder of its rules."""
+    docs = _render(*extra)
+    agent = _role_rules(docs)
+    for (kind, name), doc in _rbac(docs).items():
+        if kind != "Role" or "helm.sh/hook" not in (doc["metadata"].get("annotations") or {}):
+            continue
+        for rule in doc["rules"]:
+            for group in rule.get("apiGroups") or []:
+                for resource in rule.get("resources") or []:
+                    for verb in rule["verbs"]:
+                        assert _holds(agent, group, resource, verb), f"{variant}: {name} needs {verb} {resource}"

@@ -73,7 +73,7 @@ metadata:
   name: {{ $fullname }}-upgrade-agent
   namespace: {{ $ns }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: upgrade-agent
 rules:
   # Everything a `helm upgrade` of this chart has to create, patch or delete. `get`/`list` are
@@ -113,7 +113,7 @@ metadata:
   name: {{ $fullname }}-upgrade-agent
   namespace: {{ $ns }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: upgrade-agent
 roleRef:
   apiGroup: rbac.authorization.k8s.io
