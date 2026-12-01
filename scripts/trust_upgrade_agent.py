@@ -500,7 +500,11 @@ def rbac_change(deployed: list[dict], target: list[dict], live: list[dict]) -> l
 
 
 def run_quick(cmd: list[str], cwd: Path, **kw) -> subprocess.CompletedProcess:
-    """``run`` with a short timeout of its own, for the checks before ``helm upgrade``."""
+    """``run`` with a short timeout of its own, for the checks before ``helm upgrade``.
+
+    The timeout is the subprocess's, never kubectl's ``--request-timeout``: with that flag kubectl stops
+    using the pod's ServiceAccount and dials localhost:8080 (FLIP#2191).
+    """
     budget = remaining_budget()
     kw["timeout"] = PRECHECK_TIMEOUT_S if budget is None else max(1, min(PRECHECK_TIMEOUT_S, int(budget)))
     return run(cmd, cwd, **kw)
@@ -525,7 +529,6 @@ def manifest_objects(manifest: str) -> list[dict]:
         "create",
         "--dry-run=client",
         "--validate=false",
-        "--request-timeout=60s",
         "-o",
         "json",
         "-f",
@@ -576,7 +579,7 @@ def precheck(cluster: Cluster, chart: Path, tag: str, env: dict[str, str]) -> tu
     target = json.loads(_ok(run_quick(dry_cmd, Path("/"), env=env), "helm upgrade --dry-run"))["manifest"]
     manifest_cmd = ["helm", "get", "manifest", release, "-n", ns, "--revision", revision]
     deployed_manifest = _ok(run_quick(manifest_cmd, Path("/"), env=env), "helm get manifest")
-    live_cmd = ["kubectl", "get", "roles,rolebindings", "-n", ns, "--request-timeout=60s", "-o", "json"]
+    live_cmd = ["kubectl", "get", "roles,rolebindings", "-n", ns, "-o", "json"]
     live = json.loads(_ok(run_quick(live_cmd, Path("/")), "kubectl get roles,rolebindings"))["items"]
     return set_args, rbac_change(manifest_objects(deployed_manifest), manifest_objects(target), live)
 
@@ -818,8 +821,15 @@ def stopped_note(previous: str | None, failed: str) -> str:
     )
 
 
+# The hub's edge refuses a request body holding http(s):// followed by an IP address or localhost (a
+# remote-file-inclusion rule), and kubectl and helm errors are full of those (FLIP#2191).
+_URL_SCHEME = re.compile(r"\bhttps?://")
+
+
 def report_status(kit: dict[str, str], body: dict, attempts: int = REPORT_ATTEMPTS) -> bool:
     """POST a terminal report, retrying: losing it holds the lease and loses the outcome."""
+    if body.get("detail"):
+        body = {**body, "detail": _URL_SCHEME.sub("", body["detail"])}
     for attempt in range(1, attempts + 1):
         try:
             hub_call(kit, "POST", "/trust/upgrade-status", body)
@@ -909,6 +919,8 @@ def tick(cluster: Cluster, dry_run: bool) -> int:
         with LeaseRenewal(kit, decision.release):
             ok, tail, started = cluster_upgrade(cluster, decision.release)
             detail = tail
+            if not ok:
+                print(tail)
             if ok:
                 # helm exiting 0 only says the release was applied. Confirm every core workload rolled
                 # out and the site came back up ON the target before telling the hub it SUCCEEDED.
