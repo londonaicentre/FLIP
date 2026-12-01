@@ -1388,7 +1388,8 @@ never `make apply` it: the estate is CI-applied ([Break-glass](#break-glass) is 
 
 **An apply does not wait for images that cannot exist.** Most applies build no
 `sha-…` image at all. `scripts/image-wait-budgets.sh` asks GitHub, per image
-group, whether the workflow that builds it has a push run for this commit:
+group, whether the workflow that builds it has a push run on this branch for
+this commit (a tag pushed on the same commit publishes no `sha-` image):
 `test_flip_api.yml` (whose green run triggers `docker_build_flip_api.yml`) for
 flip-api, and `fl-docker-build-<FL_BACKEND>.yml` for the FL images. A queued,
 running or green run gets the full `GHCR_WAIT_SECONDS`; no run, or a red one,

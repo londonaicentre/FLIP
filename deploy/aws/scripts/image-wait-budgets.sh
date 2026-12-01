@@ -16,7 +16,10 @@
 # group's `sha-<short7>` image (FLIP#1811).
 #
 # A group's image is built for this commit when its build workflow has a push run
-# at this sha, so ask GitHub for that run instead of guessing from changed paths:
+# on this branch at this sha, so ask GitHub for that run instead of guessing from
+# changed paths. Only branch pushes count: a tag pushed on the same commit (a
+# release or staging candidate) also starts a push run, but it publishes
+# `:v<X.Y.Z>…`, never `sha-<short7>` (FLIP#2184).
 #
 #   hub  test_flip_api.yml; a green run triggers docker_build_flip_api.yml
 #   fl   fl-docker-build-<FL_BACKEND>.yml (fl-server, fl-api, Flower's proxy)
@@ -38,6 +41,7 @@
 #
 # Reads from the environment:
 #     GITHUB_REPOSITORY, GITHUB_SHA  set by Actions
+#     GITHUB_REF_NAME                set by Actions: the branch the apply runs on
 #     GH_TOKEN                       for `gh` (needs actions: read)
 #     FL_BACKEND                     nvflare | flower
 #     GHCR_WAIT_SECONDS              the full budget (default 900)
@@ -56,6 +60,7 @@ log() { echo "$*" >&2; }
 
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${GITHUB_SHA:?GITHUB_SHA is required}"
+: "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
 : "${FL_BACKEND:?FL_BACKEND is required}"
 GHCR_WAIT_SECONDS="${GHCR_WAIT_SECONDS:-900}"
 RELEASE_TAG="${RELEASE_TAG:-}"
@@ -71,10 +76,12 @@ esac
 # building: a run that may still publish the image. none / red: nothing will.
 # Anything that is not a list of runs, or a finished run with no conclusion, is
 # an error, which waits the full budget.
+# shellcheck disable=SC2016 # $branch is jq's own variable, passed with --arg
 VERDICT='
   .workflow_runs
-  | if type != "array" then error("no workflow_runs list")
-    elif any(.[]; .status == "completed" and (.conclusion | type) != "string")
+  | if type != "array" then error("no workflow_runs list") else . end
+  | map(select(.head_branch == $branch))
+  | if any(.[]; .status == "completed" and (.conclusion | type) != "string")
     then error("completed run without a conclusion")
     elif any(.[]; .status != "completed" or .conclusion == "success") then "building"
     elif length == 0 then "none"
@@ -89,14 +96,14 @@ budget() {
         return
     fi
     if ! runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${GITHUB_SHA}&event=push")" ||
-        ! verdict="$(jq -er "${VERDICT}" <<<"${runs}" 2>/dev/null)"; then
+        ! verdict="$(jq -er --arg branch "${GITHUB_REF_NAME}" "${VERDICT}" <<<"${runs}" 2>/dev/null)"; then
         log "::warning::${group}: could not read the ${workflow} runs for ${GITHUB_SHA:0:7}, so waiting the full ${GHCR_WAIT_SECONDS}s"
         echo "${GHCR_WAIT_SECONDS}"
         return
     fi
     case "${verdict}" in
         none)
-            log "${group}: no ${workflow} run for ${GITHUB_SHA:0:7}, so probing once"
+            log "${group}: no ${workflow} run on ${GITHUB_REF_NAME} for ${GITHUB_SHA:0:7}, so probing once"
             echo 0
             ;;
         red)
