@@ -66,8 +66,7 @@ def direct_serverapp_children(pid: int) -> dict[int, bool]:
     likes, never counts. One that has exited stays SuperExec's child, a zombie, until SuperExec reaps it, which
     flwr 1.43's SuperExec does only at its next launch, so a ServerApp that ends between two looks is still seen;
     a zombie has no command line, so its command name counts too. Linux names a process run through its script's
-    own shebang line after the script, which is how pip installs the ``flwr-serverapp`` console script. A
-    ServerApp seen alive is followed by its pid, whatever its name.
+    own shebang line after the script, which is how pip installs the ``flwr-serverapp`` console script.
     """
     found = {}
     for entry in Path("/proc").iterdir():
@@ -85,6 +84,15 @@ def direct_serverapp_children(pid: int) -> dict[int, bool]:
     return found
 
 
+def serverapp_ended(pid: int, parent: int) -> bool:
+    """Whether the ServerApp, followed by its pid whatever it is named now, exited or left SuperExec."""
+    try:
+        _, state, ppid = stat_fields(Path(f"/proc/{pid}/stat").read_text())
+    except (OSError, ValueError, IndexError):
+        return True
+    return state == "Z" or ppid != parent
+
+
 def stop_group(child: subprocess.Popen[bytes]) -> None:
     """SIGTERM SuperExec's process group, then SIGKILL whatever of it is left once SuperExec has exited."""
     _stop_group(child, STOP_TIMEOUT_SECONDS, log)
@@ -94,7 +102,8 @@ def supervise(child: subprocess.Popen[bytes]) -> int:
     """Serve one run: stop SuperExec's group when its ServerApp ends; return the exit status to use.
 
     The run's ServerApp is the first ``flwr-serverapp`` that is a direct child of SuperExec; the run ends when
-    that process does, whatever else is still running. A second one means the container is serving two runs.
+    that process does, whatever it is named by then and whatever else is still running. A second one means the
+    container is serving two runs.
     """
     serverapp = None
     while True:
@@ -110,7 +119,7 @@ def supervise(child: subprocess.Popen[bytes]) -> int:
             log("a second ServerApp started; a container serves one run, so stopping SuperExec")
             stop_group(child)
             return 1
-        if serverapp is not None and children.get(serverapp, True):
+        if serverapp is not None and serverapp_ended(serverapp, child.pid):
             log("the run's ServerApp has ended; stopping SuperExec")
             stop_group(child)
             return 0

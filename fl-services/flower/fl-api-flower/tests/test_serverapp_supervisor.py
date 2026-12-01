@@ -62,6 +62,10 @@ if [ -n "$STUB_DECOY" ]; then
   (cd "$STUB_DIR/decoy"; STUB_DECOY= STUB_SERVERAPP_SECONDS=60 ./flwr-serverapp) &
   echo $! > "$STUB_DIR/decoy.pid"
 fi
+if [ -n "$STUB_RENAME_AFTER" ]; then
+  sleep "$STUB_RENAME_AFTER"
+  exec sleep "${STUB_SERVERAPP_SECONDS:-1}"  # the same pid, no longer named flwr-serverapp
+fi
 sleep "${STUB_SERVERAPP_SECONDS:-1}"
 """
 
@@ -102,7 +106,12 @@ if not Path("/proc").exists():
             if int(pp) == pid and ((zombies and stat.startswith("Z")) or "flwr-serverapp" in cmd)
         }}
 
+    def ended(pid, parent):
+        out = subprocess.run(["ps", "-o", "ppid=,stat=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        return not out or out[1].startswith("Z") or int(out[0]) != parent
+
     s.direct_serverapp_children = children
+    s.serverapp_ended = ended
 s.main(sys.argv[1:])
 """
 
@@ -258,6 +267,15 @@ def test_a_decoy_descendant_does_not_keep_the_container_alive(started):
     while _alive(decoy) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _alive(decoy)
+
+
+def test_a_serverapp_that_renames_itself_stays_alive_until_it_exits(started):
+    """Once seen as the ServerApp, it is followed by its pid: a new name does not end the run."""
+    proc, env = started(STUB_START_DELAY="0.5", STUB_RENAME_AFTER="1", STUB_SERVERAPP_SECONDS="4")
+    _wait_for(Path(env["STUB_DIR"]) / "sleeper.pid")
+    time.sleep(3)  # renamed at ~1.5 s, ends at ~5.5 s
+    assert proc.poll() is None
+    assert proc.wait(30) == 0
 
 
 def test_a_second_direct_child_serverapp_stops_the_container(started):
