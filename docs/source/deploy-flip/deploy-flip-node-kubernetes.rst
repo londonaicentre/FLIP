@@ -513,11 +513,13 @@ shares, the same one as the VM node self-test, against the deployed release:
      - Only with ``HUB_CHECK=1``, otherwise skipped: trust-api's last heartbeat reached the hub and the hub holds the
        same key. A heartbeat the hub refused, for a wrong API key for example, fails this row.
    * - declared endpoints reachable
-     - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's.
+     - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
+       (through the pod's proxy on Flower, as the client's own traffic goes).
    * - undeclared destinations blocked
      - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
        FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your
-       network allows is your decision. It is a sample of two hosts, not a proof. The chart's default egress policy
+       network allows is your decision. A firewall's block page or a TLS-inspecting proxy answering in their place
+       counts as blocked. It is a sample of two hosts, not a proof. The chart's default egress policy
        allows 443 to any address, so expect the warning unless you have narrowed it
        (:gh:`NETWORK-POLICY.md <trust/deploy/helm/NETWORK-POLICY.md>`) or a firewall does.
    * - no configuration drift
@@ -528,12 +530,12 @@ shares, the same one as the VM node self-test, against the deployed release:
 
 A check that needs sample data the release does not load passes as *skipped*, with the reason:
 
-- With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit): ``omop seeded``, ``orthanc seeded``,
-  ``xnat c-store`` and ``dcm2niix conversion`` skip.
-- With only ``trustData.seed.orthanc`` off (the chart default): the last three skip.
-
-Those three skip only while Orthanc holds no instance. If it holds studies anyway, loaded another way or the trust's
-own, the self-test sends one to XNAT and converts one series, as a cohort pull would.
+- With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit) the release holds your own data:
+  ``omop seeded``, ``xnat c-store`` and ``dcm2niix conversion`` skip, so no study is sent, and ``orthanc seeded``
+  skips while Orthanc holds no study.
+- With only ``trustData.seed.orthanc`` off (the chart default): ``orthanc seeded``, ``xnat c-store`` and
+  ``dcm2niix conversion`` skip while Orthanc holds no study. If it holds studies anyway, loaded another way, the
+  self-test sends one to XNAT and converts one series, as a cohort pull would.
 
 - **No hub needed.** An unreachable hub or FL server is not a failure, unless you ask for the heartbeat row with
   ``HUB_CHECK=1`` on a release that is joined to a hub.

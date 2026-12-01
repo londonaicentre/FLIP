@@ -38,6 +38,7 @@ import node_checks  # noqa: E402
 import trust_checks  # noqa: E402
 import trust_kit_lib  # noqa: E402
 from node_checks import CURL_AUTH, ORTHANC_CURL, ORTHANC_URL  # noqa: E402
+from site_upgrade import read_kit  # noqa: E402 — the kit parser the upgrade verbs use
 from trust_checks import Check, failed, passed  # noqa: E402
 
 RECEIVED_LOG = "/data/xnat/home/logs/received.log"
@@ -88,8 +89,8 @@ class DockerNode:
         return found[0] if found else None
 
     def container_port(self, pod: str) -> int | None:
-        ports = self._inspect(pod).get("Config", {}).get("ExposedPorts") or {}
-        return int(next(iter(ports)).split("/")[0]) if ports else None
+        """None: every Compose API listens on the checks' default, 8000 (a debug port is exposed beside it)."""
+        return None
 
     def container_state(self, pod: str) -> tuple[bool, int]:
         state = self._inspect(pod)
@@ -122,6 +123,10 @@ class DockerNode:
             ["docker", "exec", *(["-i"] if stdin is not None else []), pod, "sh", "-c", script], stdin=stdin
         )
 
+    def logs(self, pod: str, lines: int) -> str:
+        """The container's last lines, stdout and stderr together, as `docker logs` prints them."""
+        return self._run(["sh", "-c", 'docker logs --tail "$1" "$2" 2>&1', "logs", str(lines), pod])[1]
+
     def not_running(self) -> list[str] | None:
         """Containers of the project that are neither running nor a finished one-shot; None when it has none.
 
@@ -150,14 +155,38 @@ class DockerNode:
             if state != "running" and not (service.endswith("-init") and "Exited (0)" in status)
         ]
 
+    def stack_not_running(self) -> list[str]:
+        """Services of the XNAT stack with fewer tasks running than they want, or the stack itself when it has none."""
+        ok, out = self._run(
+            [
+                "docker",
+                "service",
+                "ls",
+                "--filter",
+                f"label=com.docker.stack.namespace={self.xnat_stack}",
+                "--format",
+                "{{.Name}}\t{{.Replicas}}",
+            ]
+        )
+        if not ok:
+            raise RuntimeError(f"docker could not list the XNAT stack's services: {out[:160]}")
+        rows = [line.split("\t") for line in out.splitlines() if "\t" in line]
+        if not rows:
+            return [f"XNAT stack {self.xnat_stack} has no services"]
+        down = []
+        for name, replicas in rows:
+            running, _, desired = replicas.split()[0].partition("/")  # "1/1", or "1/1 (max 1 per node)"
+            if running != desired or desired == "0":
+                down.append(f"{name} {running}/{desired} running")
+        return down
+
 
 def check_ready(node: DockerNode) -> Check:
-    """Every container of the Compose project is running, and XNAT's web task is too."""
+    """Every container of the Compose project is running, and every service of the XNAT stack."""
     stopped = node.not_running()
     if stopped is None:
         return failed("services ready", f"Compose project {node.project} has no containers")
-    if not node.pod("xnat-web"):
-        stopped.append(f"{node.xnat_stack}_xnat-web has no running task")
+    stopped += node.stack_not_running()
     if stopped:
         return failed("services ready", "not running: " + ", ".join(stopped))
     return passed("services ready", f"{node.project} and {node.xnat_stack} are running")
@@ -272,15 +301,6 @@ def cstore(
     return 0, f"1 instance received (received.log {before}->{after}); no importer error in dicom.log", ""
 
 
-def read_kit(path: Path) -> dict[str, str]:
-    kit = {}
-    for line in path.read_text().splitlines():
-        key, sep, value = line.strip().partition("=")
-        if sep and not key.startswith("#"):
-            kit[key.strip()] = value
-    return kit
-
-
 def earlier_rows(path: Path | None) -> list[Check]:
     """Rows a caller recorded before the checks ran, one `name<TAB>true|false<TAB>detail` per line."""
     rows = []
@@ -323,7 +343,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     kit = {} if no_kit else read_kit(args.kit_file)
     backend = args.backend
-    seeded = trust_kit_lib.trust_data_seed(kit)
+    try:
+        seeded = trust_kit_lib.trust_data_seed(kit)
+    except ValueError as error:
+        print(f"❌ {args.kit_file}: {error}: nothing was checked", file=sys.stderr)
+        return 2
     site_data = args.site and not seeded
     no_data = "" if seeded else "TRUST_DATA_SEED=false, so the node holds no sample data"
     node = DockerNode(args.project, args.xnat_stack)
