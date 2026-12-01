@@ -55,6 +55,7 @@ class Cluster(node_checks.Node, Protocol):
     def manifest(self) -> str: ...
     def manifest_diff(self, manifest: str) -> tuple[int, str]: ...
     def manifest_objects(self, manifest: str) -> list[dict] | None: ...
+    def manifest_documents(self, manifest: str) -> list[dict]: ...
 
 
 def _is_ready(pod: dict) -> bool:
@@ -185,6 +186,18 @@ class KubectlCluster:
             return None
         return None if found is None else found.get("items", [found])
 
+    def manifest_documents(self, manifest: str) -> list[dict]:
+        """The manifest's objects as JSON, converted by kubectl with a client-side dry run that sends nothing."""
+        ok, out = self._run([*self.kubectl, "apply", "--dry-run=client", "-o", "json", "-f", "-"], stdin=manifest)
+        if not ok:
+            raise RuntimeError(f"kubectl could not read the release's manifest: {out[:200]}")
+        documents, decoder, at = [], json.JSONDecoder(), 0
+        while at < len(out):  # one List, or one JSON object per manifest object
+            found, end = decoder.raw_decode(out, at)
+            documents += found["items"] if found.get("kind") == "List" else [found]
+            at = len(out) - len(out[end:].lstrip())
+        return documents
+
     def manifest_diff(self, manifest: str) -> tuple[int, str]:
         """`kubectl diff` of the release's own manifest against the cluster: (exit code, output).
 
@@ -285,20 +298,44 @@ def _readable(path: tuple[str, ...]) -> str:
     return text.lstrip(".")
 
 
-def changed_by_hand(objects: list[dict]) -> list[str]:
-    """Objects holding a field that Helm did not write, from the API server's own record of who wrote what.
+def _in_manifest(document: dict, path: tuple[str, ...]) -> bool:
+    """Whether the manifest's own object sets the field a managedFields path names (``f:`` a key, ``k:`` a list
+    item by its key fields, ``v:`` a list value)."""
+    node: object = document
+    for key in path:
+        if key == ".":
+            return True
+        if key.startswith("f:") and isinstance(node, dict) and key[2:] in node:
+            node = node[key[2:]]
+        elif key.startswith("k:") and isinstance(node, list):
+            want = json.loads(key[2:])
+            node = next((i for i in node if isinstance(i, dict) and all(i.get(k) == v for k, v in want.items())), None)
+            if node is None:
+                return False
+        elif key.startswith("v:") and isinstance(node, list):
+            return json.loads(key[2:]) in node
+        else:
+            return False
+    return True
+
+
+def changed_by_hand(objects: list[dict], documents: list[dict]) -> list[str]:
+    """Objects holding a field that the manifest does not set, from the API server's own record of who wrote what.
 
     `kubectl diff` shows what applying the manifest would change, so it misses what was only added (a new
     environment variable, say): applying the manifest would leave that in place. Kubernetes records who wrote each
-    field (managedFields), which catches additions too. A field someone set by hand that Helm also sets is not an
-    addition: if the two values differed, `kubectl diff` would say so.
+    field (managedFields), which catches additions too. A field someone set by hand that the manifest also sets is
+    not an addition, whoever owns it now (a `kubectl rollout undo` takes the fields it restores from Helm): if the
+    two values differed, `kubectl diff` would say so.
 
     Not counted: status (the cluster writes it); labels and annotations (hand-added ones are deliberately left
     alone, and a changed chart label is `kubectl diff`'s to report); and a Secret's data, whose kit keys
     `patch-kit-secrets` writes with `kubectl patch` by design, taking them over from Helm for good on Helm 3.
     """
+    declared = {(d.get("kind"), d.get("metadata", {}).get("name")): d for d in documents}
     found = []
     for item in objects:
+        document = declared.get((item.get("kind"), item.get("metadata", {}).get("name")), {})
         managed = item.get("metadata", {}).get("managedFields")
         if not managed:
             raise RuntimeError(f"the cluster returned no field ownership for {item.get('kind')}: nothing was compared")
@@ -312,6 +349,7 @@ def changed_by_hand(objects: list[dict]) -> list[str]:
                 if path[0] not in ("f:status", "f:metadata")
                 and path[-1] != "."
                 and not (secret and path[0] == "f:data")
+                and not _in_manifest(document, path)
             )
             if added and not _own(entry):
                 more = f" and {len(added) - 1} more" if len(added) > 1 else ""
@@ -349,9 +387,9 @@ def check_drift(cluster: Cluster) -> Check:
         # Never the output itself: it is the difference, and can hold a Secret's content.
         raise RuntimeError("kubectl diff reported a difference, but named no object this check could read")
     return node_checks.drift(
-        differing + changed_by_hand(objects),
+        differing + changed_by_hand(objects, cluster.manifest_documents(manifest)),
         f"all {len(objects)} objects of the release match its Helm manifest, and nothing but Helm and the "
-        "cluster's own controllers has set a field of them",
+        "cluster's own controllers has set a field it does not declare",
     )
 
 

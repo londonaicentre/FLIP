@@ -94,6 +94,7 @@ class FakeCluster:
         self.unreachable = {"https://example.com/", "https://www.wikipedia.org/"}  # what the node's network blocks
         self.answers = {}  # a target that answers something other than "reached"
         self.diff = (0, "")  # kubectl diff of the release's manifest: exit code and output
+        self.documents = []  # the manifest's objects as JSON
         # The release's objects with who wrote which fields: Helm the spec, the cluster's controllers the status.
         self.objects = [
             _owned(
@@ -139,6 +140,9 @@ class FakeCluster:
 
     def manifest_objects(self, manifest):
         return self.objects
+
+    def manifest_documents(self, manifest):
+        return self.documents
 
     def logs(self, pod, lines):
         return "connecting to fl-server\nTraceback: ConnectionRefusedError\n"
@@ -1246,6 +1250,28 @@ def test_a_real_kubectl_set_env_is_read_as_one_change():
     assert "and 1 more set by kubectl-set" in detail
 
 
+def test_a_field_the_manifest_sets_is_not_drift_whoever_wrote_it_last():
+    """`kubectl rollout undo` restores Helm's image as manager `kubectl`: seen in the kind proof (FLIP#2097)."""
+    image = 'f:spec/f:template/f:spec/f:containers/k:{"name":"trust-api"}/f:image'
+    undone = _owned("Deployment", "trust-api", helm=[_ENV % "ENV"], kubectl=[image])
+    containers = [{"name": "trust-api", "image": "ghcr.io/londonaicentre/trust-api:v1"}]
+    document = {"kind": "Deployment", "metadata": {"name": "trust-api"}}
+    document["spec"] = {"template": {"spec": {"containers": containers}}}
+    assert selftest.check_drift(FakeCluster(objects=[undone], documents=[document])).status.value == "pass"
+    other = {**document, "metadata": {"name": "imaging-api"}}  # the same field of another object is no cover
+    assert selftest.check_drift(FakeCluster(objects=[undone], documents=[other])).status.value == "fail"
+
+
+def test_a_manifest_path_is_followed_through_keys_list_items_and_values():
+    document = {"spec": {"containers": [{"name": "a", "env": [{"name": "X", "value": "1"}]}], "finalizers": ["f1"]}}
+    item = 'f:spec/f:containers/k:{"name":"a"}/f:env/k:{"name":"X"}'
+    assert selftest._in_manifest(document, tuple(f"{item}/f:value".split("/")))
+    assert selftest._in_manifest(document, tuple(f"{item}/.".split("/")))
+    assert not selftest._in_manifest(document, tuple(item.replace('"X"', '"Y"').split("/")))
+    assert selftest._in_manifest(document, ("f:spec", "f:finalizers", 'v:"f1"'))
+    assert not selftest._in_manifest(document, ("f:spec", "f:replicas"))
+
+
 def test_a_volume_bound_by_k3s_is_the_clusters_own_bookkeeping():
     """k3s writes as `k3s`, not `kube-controller-manager`: seen on a k3s trust, on every claim (FLIP#2096 review)."""
     claim = _owned("PersistentVolumeClaim", "orthanc", helm=["f:spec/f:resources"], k3s=["f:spec/f:volumeName"])
@@ -1314,18 +1340,20 @@ def test_the_comparison_only_reads(monkeypatch):
 
     def fake_run(args, **kwargs):
         ran.append((args, kwargs.get("env")))
-        return subprocess.CompletedProcess(args, 0, stdout="kind: ConfigMap\n", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout='{"kind": "ConfigMap"}', stderr="")
 
     monkeypatch.setattr(selftest.subprocess, "run", fake_run)
     monkeypatch.setenv("KUBECTL_EXTERNAL_DIFF", "colordiff -N -u")
     cluster = selftest.KubectlCluster("ns", "rel", "ctx")
     manifest = cluster.manifest()
-    assert cluster.manifest_diff(manifest) == (0, "")
+    assert cluster.manifest_diff(manifest) == (0, "")  # 0: its stdout is not read
     cluster.manifest_objects(manifest)
+    cluster.manifest_documents(manifest)
     assert [a[a.index("ns") + 1 :] for a, _ in ran] == [
         ["get", "manifest", "rel"],
         ["diff", "-f", "-"],
         ["get", "-f", "-", "-o", "json", "--show-managed-fields", "--ignore-not-found"],
+        ["apply", "--dry-run=client", "-o", "json", "-f", "-"],
     ]
     # The diff's header lines are what names the objects: the operator's own diff program could print others.
     assert ran[1][1]["KUBECTL_EXTERNAL_DIFF"] == "diff -u -N"
