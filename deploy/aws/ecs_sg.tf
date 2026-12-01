@@ -64,8 +64,8 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_alb_http" {
 }
 
 # The job callbacks (FLIP_API_INTERNAL_URL over Cloud Map) are the only calls from inside the
-# VPC: from fl-server, and on Flower from the ServerApp task (rule below). Every other request comes through the internal NLB's web listener, so it has
-# passed the edge. A VPC-wide rule let anything in the VPC skip the edge (FLIP#2168). The ALB
+# VPC: from fl-server, and on Flower from the ServerApp task (rule below). Every other request
+# comes through the internal NLB's web listener, so it has passed the edge. A VPC-wide rule let anything in the VPC skip the edge (FLIP#2168). The ALB
 # rule above is a leftover with no ALB behind it (main.tf).
 resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http" {
   type                     = "ingress"

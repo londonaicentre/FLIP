@@ -468,9 +468,10 @@ resource "aws_iam_role_policy" "ecs_fl_server_task" {
 # fl-serverapp task role (Flower only)
 ############################
 #
-# The ServerApp's role carries no policy at all (#2162): it calls flip-api over Cloud Map with its job's credential, uploads results
-# through URLs flip-api presigns, and is never exec'd into. The EFS file system
-# policy (efs.tf) names it for the two access points it mounts.
+# The ServerApp's role carries no policy at all (#2162): it calls flip-api over
+# Cloud Map with its job's credential, uploads results through URLs flip-api
+# presigns, and is never exec'd into. The EFS file system policy (efs.tf) names
+# it for the two access points it mounts.
 
 resource "aws_iam_role" "ecs_fl_serverapp_task" {
   count              = var.fl_backend == "flower" ? 1 : 0
