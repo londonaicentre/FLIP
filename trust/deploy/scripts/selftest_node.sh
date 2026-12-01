@@ -136,9 +136,7 @@ fi
 # The checks themselves are check_node.py's, the ones every trust shape runs (node_checks.py). It
 # heads its report with the rows recorded above, and its exit code is this script's.
 PREFIX="${FLIP_INSTANCE:+${FLIP_INSTANCE}-}"
-CHECK_NODE=("${SELFTEST_CHECK_NODE:-python3}")
-[ -n "${SELFTEST_CHECK_NODE:-}" ] || CHECK_NODE+=("${REPO_ROOT}/trust/deploy/scripts/check_node.py")
-"${CHECK_NODE[@]}" --project "${PREFIX}trust1" --xnat-stack "${PREFIX}xnat1" --backend "${BACKEND}" \
+python3 "${REPO_ROOT}/trust/deploy/scripts/check_node.py" --project "${PREFIX}trust1" --xnat-stack "${PREFIX}xnat1" --backend "${BACKEND}" \
     --kit-file "${KIT_OUT}" --out "${OUT}" --earlier-rows "${CHECKS_FILE}" \
     --stem "selftest-${BACKEND}-${STAMP}" --latest "latest-${BACKEND}" --title "Node self-test: ${BACKEND}" \
     --fl-settle-seconds "${SELFTEST_FL_SETTLE_SECONDS:-45}"

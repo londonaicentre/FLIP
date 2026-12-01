@@ -515,12 +515,12 @@ shares, the same one as the VM node self-test, against the deployed release:
 
 A check that needs sample data the release does not load passes as *skipped*, with the reason:
 
-- With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit): ``omop seeded``, ``orthanc seeded``,
-  ``xnat c-store`` and ``dcm2niix conversion`` skip.
-- With only ``trustData.seed.orthanc`` off (the chart default): the last three skip.
-
-Those three skip only while Orthanc holds no instance. If it holds studies anyway, loaded another way or the trust's
-own, the self-test sends one to XNAT and converts one series, as a cohort pull would.
+- With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit) the release holds your own data:
+  ``omop seeded``, ``xnat c-store`` and ``dcm2niix conversion`` skip, so no study is sent, and ``orthanc seeded``
+  skips while Orthanc holds no study.
+- With only ``trustData.seed.orthanc`` off (the chart default): ``orthanc seeded``, ``xnat c-store`` and
+  ``dcm2niix conversion`` skip while Orthanc holds no study. If it holds studies anyway, loaded another way, the
+  self-test sends one to XNAT and converts one series, as a cohort pull would.
 
 - **No hub needed.** An unreachable hub or FL server is not a failure, unless you ask for the heartbeat row with
   ``HUB_CHECK=1`` on a release that is joined to a hub.
