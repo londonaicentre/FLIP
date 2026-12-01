@@ -29,7 +29,7 @@ import _process  # noqa: E402
 import superlink_supervisor  # noqa: E402
 
 KEY = "test-supervisor-key"  # pragma: allowlist secret
-LIFETIME = "0123456789abcdef0123456789abcdef"
+LIFETIME = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret
 
 
 @pytest.fixture
