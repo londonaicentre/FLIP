@@ -127,6 +127,8 @@ _idle_return_generation: int | None = None
 # SuperLink running; at UNREADABLE_LOOKS_BEFORE_STOP its runs are stopped. Under _node_mapping_lock.
 _unreadable_looks = 0
 UNREADABLE_LOOKS_BEFORE_STOP = 2
+# How many key files the supervisor last said it holds (`/lifetime` `keys`); None before it has answered.
+_supervisor_keys: int | None = None
 # At start-up with runs active, the lifetime is read up to this many times before they are stopped.
 LIFETIME_READ_ATTEMPTS = 3
 LIFETIME_READ_RETRY_SECONDS = 2.0
@@ -411,7 +413,8 @@ def _forget_lifetime() -> None:
 def _reset(slots: list[str] | None) -> str:
     """Reset the SuperLink to the given slots' keys and record the lifetime it begins.
 
-    A reset to every key is given the time of as many keys as the idle SuperLink fl-api last saw admitted.
+    A reset to every key is given the time of as many keys as the supervisor last said it holds, or as the idle
+    SuperLink fl-api last saw admitted if that is more.
 
     Args:
         slots: The slots whose SuperNodes the new lifetime admits, a run lifetime; or None for every key, idle.
@@ -425,7 +428,7 @@ def _reset(slots: list[str] | None) -> str:
     """
     global _lifetime, _run_slots, _idle_slots, _current_run_id, _superlink_lifetime, _lifetime_generation
     with _node_mapping_lock:
-        idle_slots = len(_idle_slots)
+        idle_slots = max(len(_idle_slots), _supervisor_keys or 0)
     try:
         begun_lifetime = reset_superlink(slots, idle_slots=idle_slots)
     except HTTPException as err:
@@ -454,6 +457,19 @@ def _reset(slots: list[str] | None) -> str:
             logging.INFO if nodes else logging.WARNING, "SuperLink reset to an idle lifetime admitting %s.", admitted
         )
     return str(begun_lifetime.lifetime)
+
+
+def _read_lifetime() -> SuperLinkLifetime:
+    """``read_lifetime``, noting how many keys the supervisor holds, ready or not.
+
+    Raises:
+        HTTPException: From ``read_lifetime``.
+    """
+    global _supervisor_keys
+    now = read_lifetime()
+    with _node_mapping_lock:
+        _supervisor_keys = len(now.keys)
+    return now
 
 
 def _run_in_background(target: Callable[[], None]) -> None:
@@ -734,7 +750,7 @@ def _follow_superlink_lifetime() -> None:
     adopted: Literal["idle", "run"] | None = None
     try:
         try:
-            now: SuperLinkLifetime | None = read_lifetime()
+            now: SuperLinkLifetime | None = _read_lifetime()
         except HTTPException as err:
             logger.warning("Could not read the SuperLink's lifetime: %s", err.detail)
             now = None
@@ -878,7 +894,7 @@ def _settle_lifetime_at_startup() -> None:
 def _read_lifetime_at_startup() -> SuperLinkLifetime | None:
     """The SuperLink's lifetime, or None when the supervisor cannot name a ready one."""
     try:
-        current = read_lifetime()
+        current = _read_lifetime()
     except HTTPException as err:
         logger.warning("Could not read the SuperLink's lifetime at start-up: %s", err.detail)
         return None
@@ -1121,7 +1137,7 @@ def _require_lifetime(expected: str, run_id: str | None) -> None:
     """
     outcome = "the run was not started" if run_id is None else f"run {run_id} was stopped"
     try:
-        now = read_lifetime()
+        now = _read_lifetime()
     except HTTPException as err:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

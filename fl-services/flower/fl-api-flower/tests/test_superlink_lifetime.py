@@ -583,6 +583,34 @@ def test_startup_waits_for_the_idle_reset_as_long_as_its_keys_need(supervised, f
         assert fake_supervisor.idle_counts == [3]
 
 
+FIVE_KEYS = ("Trust_1", "Trust_2", "Trust_3", "Trust_4", "Trust_5")
+
+
+def test_startup_waits_for_every_key_the_supervisor_holds_while_the_superlink_is_not_ready(
+    supervised, fake_supervisor, fake_flwr
+):
+    """add-fl-kits restarts fl-api after adding keys: the reset to idle registers all of them, not the last count."""
+    fake_supervisor.current = SuperLinkLifetime(None, {}, False, None, FIVE_KEYS)
+
+    with TestClient(app_module.app):
+        assert fake_supervisor.idle_counts == [5]
+
+
+def test_a_return_to_idle_waits_for_the_keys_the_supervisor_last_reported(
+    supervised_client, src_root, fake_supervisor, fake_flwr
+):
+    """Keys added during a run are registered by the return to idle, which is given their time too."""
+    run_id = _submit(supervised_client, src_root).json()
+    fake_supervisor.current = fake_supervisor.current._replace(keys=FIVE_KEYS)
+    app_module._follow_superlink_lifetime()
+    fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
+
+    supervised_client.get("/list_runs")
+
+    assert fake_supervisor.resets[-1] is None
+    assert fake_supervisor.idle_counts[-1] == 5
+
+
 def test_a_return_to_idle_waits_by_the_idle_keys_last_seen(supervised_client, src_root, fake_supervisor, fake_flwr):
     run_id = _submit(supervised_client, src_root).json()
     fake_flwr.runs = [{"run-id": run_id, "status": "finished:completed"}]
