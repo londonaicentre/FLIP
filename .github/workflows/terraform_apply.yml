@@ -252,6 +252,8 @@ jobs:
         run: |
           set -euo pipefail
           terraform show -json tfplan > tfplan.json
+          # Reject an invalid replacement before requesting an operator's time.
+          scripts/check-sg-replacement.sh tfplan.json
           scripts/check-fl-plan-impact.sh tfplan.json
           if grep -qx 'fl_impact=true' "$GITHUB_OUTPUT"; then
             {

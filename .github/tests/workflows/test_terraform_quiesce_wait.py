@@ -127,6 +127,7 @@ class WorkflowBoundary(unittest.TestCase):
         approval = job(self.text, "approve-fl")
         apply = job(self.text, "apply")
         assert "scripts/check-quiesce-environment.sh" in plan
+        assert "scripts/check-sg-replacement.sh tfplan.json" in plan
         assert "fl-quiesce-prod" in approval
         assert "fl-quiesce-stag" in approval
         assert "needs.approve-fl.result == 'success'" in apply
