@@ -44,11 +44,18 @@ export function usePermissions(): {
      * it nor are a member, and cannot manage every project. The API refuses them every write there.
      */
     readsOnlyAsTrustAdmin: (project?: { ownerId?: string; users?: { id: string }[] } | null) => boolean;
+    /** Hub support for any trust's My Trust page (FLIP#2177): read its requests, change its upgrade settings. */
+    canReadAllDecisions: ComputedRef<boolean>;
+    canManageAllUpgrades: ComputedRef<boolean>;
+    canSupportTrusts: ComputedRef<boolean>;
 } {
     const authStore = useAuthStore();
     const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
     const canCreateProjects = computed(() => authStore.hasPermissions(["CanCreateProjects"]));
     const isViewer = computed(() => !canCreateProjects.value);
+    const canReadAllDecisions = computed(() => authStore.hasPermissions(["CanApproveProjects"]));
+    const canManageAllUpgrades = computed(() => authStore.hasPermissions(["CanManageDeployments"]));
+    const canSupportTrusts = computed(() => canReadAllDecisions.value || canManageAllUpgrades.value);
 
     const readsOnlyAsTrustAdmin = (project?: { ownerId?: string; users?: { id: string }[] } | null): boolean => {
         if (!authStore.trustAdminOf || !project || authStore.hasPermissions(["CanManageProjects"])) return false;
@@ -61,6 +68,9 @@ export function usePermissions(): {
         isAdmin,
         canCreateProjects,
         isViewer,
-        readsOnlyAsTrustAdmin
+        readsOnlyAsTrustAdmin,
+        canReadAllDecisions,
+        canManageAllUpgrades,
+        canSupportTrusts
     };
 }

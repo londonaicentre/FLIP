@@ -92,6 +92,13 @@ them (the repo-root `make create-networks` forwards to it), and `up-trust` runs 
 | `deploy_central-hub-trust-apis-network` | `create-networks-core` | trust-api ↔ flip-api |
 | `deploy_fl-net-1`, `deploy_fl-net-2` | `create-networks-core` | fl-client ↔ fl-server (FL data plane) |
 
+One more network is the trust project's own and is created by compose, not by `create-networks`:
+`<trust project>_fl-clients` (e.g. `trust1_fl-clients`). The fl-client sits on it **instead of** the trust
+network, beside imaging-api and data-access-api, the only two trust services it calls. Training code runs in
+the fl-client, and on the trust network it could reach every trust service, Orthanc's and XNAT's
+unauthenticated DICOM ports among them (FLIP-SR-102). `scripts/tests/test_fl_client_network.py` holds the
+membership to those three.
+
 So if you hit `network deploy_fl-net-1 declared as external, but could not be found`, the fix is
 `make -C trust create-networks` — starting the hub stack cannot help, and a remote trust operator has no
 hub compose on the host at all.

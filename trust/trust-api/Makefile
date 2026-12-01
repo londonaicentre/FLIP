@@ -12,7 +12,7 @@
 
 ifneq ("$(wildcard ../../.env.development)","")
 include ../../.env.development
-export $(shell sed 's/=.*//' ../../.env.development)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ../../.env.development)
 endif
 
 service_name = trust-api

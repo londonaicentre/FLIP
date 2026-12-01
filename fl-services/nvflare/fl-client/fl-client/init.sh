@@ -17,7 +17,7 @@
 # read-only to the running client. Run as the client's user by the fl-client-init Compose service and
 # the chart's fl-client-init init container:
 #
-#   /app/fl-client-init.sh <kit dir>     # the dir holding the kit's local/ and startup/
+#   /opt/flip/fl-client-init.sh <kit dir>     # the dir holding the kit's local/ and startup/
 #
 # Reads NUM_AVAILABLE_GPUS, MEMORY_PER_GPU_IN_GIB, LOG_LEVEL, FL_SITE_PRIVACY_*, ACCESS_POLICY_FILE and
 # FL_EDGE_PORT, as the client would. Any failure, an invalid site privacy configuration included, fails the step, and the

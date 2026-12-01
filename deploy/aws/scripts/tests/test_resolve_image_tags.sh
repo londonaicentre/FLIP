@@ -602,10 +602,10 @@ if [[ -n "${STDOUT}" ]]; then
 else
     ok "emits no tag at all on a missing release"
 fi
-if [[ "${STDERR}" == *"v9.9.9"* && "${STDERR}" == *"not published"* && "${STDERR}" == *"re-run"* ]]; then
-    ok "the error names the release and what to re-run"
+if [[ "${STDERR}" == *"v9.9.9"* && "${STDERR}" == *"not published"* && "${STDERR}" == *"release_tag=v9.9.9"* ]]; then
+    ok "the error names the release and the re-dispatch that carries it"
 else
-    no "the error names the release and what to re-run" "stderr: ${STDERR}"
+    no "the error names the release and the re-dispatch that carries it" "stderr: ${STDERR}"
 fi
 
 # 21. A malformed RELEASE_TAG is rejected by name. Letting it through would

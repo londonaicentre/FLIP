@@ -468,7 +468,8 @@ resolve() {
    RELEASE_TAG was set, so this image is expected to exist; refusing to fall back to the sha tag or
    to the running one, which would leave this environment on the previous release with a green run.
    Re-run the release build for ${image_name} at ${RELEASE_TAG} (release.yml dispatches it), then
-   re-run this apply."
+   dispatch terraform_apply.yml again with release_tag=${RELEASE_TAG} (a production apply is
+   never re-run: a re-run fails its first step)."
             image_digest "${release_ref}"
             # tag@digest: immutable pull, legible release name. See the header.
             RESOLVED_TAG="${RELEASE_TAG}@${IMAGE_DIGEST}"

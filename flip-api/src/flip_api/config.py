@@ -13,6 +13,7 @@
 import json
 import logging
 import os
+import re
 from typing import Annotated, Literal
 
 from pydantic import EmailStr, Field, SecretStr, ValidationInfo, field_validator, model_validator
@@ -229,6 +230,13 @@ class Settings(BaseSettings):
     # it on locally to verify MFA end-to-end without pretending to be prod.
     ENFORCE_MFA: bool = True
 
+    # The release trusts with automatic upgrades switched on are moved to (FLIP#1644). Unset is the
+    # normal case: the target is the release this hub itself runs. Set it to hold a release back, to
+    # offer one to a few trusts first, or on staging, whose hub runs `sha-` builds and so names no
+    # release by itself. A stable `vX.Y.Z`, or a staging candidate `vX.Y.Z-dev.N` (FLIP#2173: Terraform
+    # allows it on staging only, and a trust takes one only on the staging channel); empty means unset.
+    AUTO_UPGRADE_TARGET_RELEASE: str | None = None
+
     # Which email backend send_templated_email (utils/email_sender.py) uses.
     # "ses" sends through AWS SESv2; "console" logs the would-be email
     # instead, so development needs no SES identity, templates or verified
@@ -252,6 +260,21 @@ class Settings(BaseSettings):
         if v is None or v == "":
             return "development"
         return v
+
+    @field_validator("AUTO_UPGRADE_TARGET_RELEASE", mode="before")
+    @classmethod
+    def parse_auto_upgrade_target(cls, v: str | None) -> str | None:
+        """Empty is unset (CI injects empty strings); otherwise ``vX.Y.Z`` or a candidate ``vX.Y.Z-dev.N``.
+
+        A malformed value fails the boot rather than being ignored: falling back to the hub's own
+        release would silently move every opted-in trust somewhere the operator did not choose.
+        """
+        normalised = "" if v is None else str(v).strip()
+        if not normalised:
+            return None
+        if not re.fullmatch(r"v\d+\.\d+\.\d+(-dev\.\d+)?", normalised):
+            raise ValueError(f"AUTO_UPGRADE_TARGET_RELEASE={v!r} is not a release (vX.Y.Z) or candidate (vX.Y.Z-dev.N)")
+        return normalised
 
     @field_validator("ENFORCE_MFA", mode="before")
     @classmethod
@@ -281,9 +304,8 @@ class Settings(BaseSettings):
     def coerce_empty_email_backend(cls, v: object, info: ValidationInfo) -> object:
         """Treat empty-string EMAIL_BACKEND as the per-class field default.
 
-        Same rationale as ``coerce_empty_scan_int``: a name that merely
-        appears in an env file (even commented out) is exported as an empty
-        string by the Makefile's ``export $(shell sed ...)``. Resolving via
+        Same rationale as ``coerce_empty_scan_int``: an env file line with no
+        value (``EMAIL_BACKEND=``) arrives as an empty string. Resolving via
         ``model_fields`` keeps the coercion right per class: "ses" on the
         base/ProdSettings, "console" on DevSettings.
         """
@@ -309,9 +331,8 @@ class Settings(BaseSettings):
     def coerce_empty_auth_setting(cls, v: object, info: ValidationInfo) -> object:
         """Treat an empty-string auth or object-store setting as the per-class field default.
 
-        Same env-file trap as ``coerce_empty_email_backend``: the example env
-        file carries these names commented out, and the Makefile exports the
-        bare name as an empty string. Resolving via ``model_fields`` keeps the
+        Same env-file trap as ``coerce_empty_email_backend``: a name assigned
+        no value arrives as an empty string. Resolving via ``model_fields`` keeps the
         dev defaults on DevSettings and the base values elsewhere.
         """
         if v is None or v == "":
@@ -393,12 +414,10 @@ class Settings(BaseSettings):
     def coerce_empty_scan_int(cls, v: object, info: ValidationInfo) -> object:
         """Treat an empty-string scan-timing or rotation-grace setting as the field default.
 
-        Same rationale as ``coerce_empty_max_model_file_bytes``: these arrive
-        as empty strings whenever the name appears in an env file at all —
-        including *commented out*, since the Makefile's
-        ``export $(shell sed 's/=.*//' ../.env.development)`` strips the value
-        from every line and exports the bare name. Pydantic treats that as a
-        real override and rejects it against ``int``.
+        Same rationale as ``coerce_empty_max_model_file_bytes``: CI injection
+        or an env file line with no value (``KEY=``) hands these over as empty
+        strings. Pydantic treats that as a real override and rejects it
+        against ``int``.
         """
         if v is None or v == "":
             return cls.model_fields[info.field_name].default  # type: ignore[index]
@@ -476,16 +495,15 @@ class DevSettings(Settings):
 
     # Keycloak defaults that match the `keycloak` service in
     # deploy/compose/compose.development.yml, so a dev env file needs no KEYCLOAK_*
-    # lines at all. The admin-client secret is a dev-only placeholder shared
-    # with the realm import; it protects nothing outside a laptop and
-    # ProdSettings cannot select this backend.
+    # coordinates. The admin-client secret has no default: `make up` mints it into
+    # the env file (make generate-keycloak-secrets), the realm import and flip-api
+    # share it, and a hub booted without it fails at startup (check_auth_backend_fields).
     KEYCLOAK_URL: str | None = "http://keycloak:8080"
     # The public URL follows KEYCLOAK_PORT exactly as the compose does, so the host-side e2e smoke of a
     # second instance signs in at that instance's Keycloak, not the default one (FLIP#1604).
     KEYCLOAK_PUBLIC_URL: str | None = Field(
         default_factory=lambda: f"http://localhost:{os.environ.get('KEYCLOAK_PORT') or 8180}"
     )
-    KEYCLOAK_ADMIN_CLIENT_SECRET: SecretStr | None = SecretStr("flip-dev-admin-secret")  # pragma: allowlist secret
 
     # The dev object store's published host port, matching the `object-store`
     # service in deploy/compose/compose.development.yml (FLIP#1291): what browser-bound
@@ -500,8 +518,8 @@ class DevSettings(Settings):
     # path (it is the recipient the console backend logs), while the sender
     # address is read only by _send_via_ses, so its default exists purely to
     # keep the field non-required. Both tolerate empty-string env values, so a
-    # stale .env.development still carrying (possibly commented-out)
-    # AWS_SES_* lines can't fail EmailStr validation.
+    # stale .env.development still carrying empty AWS_SES_* lines can't fail
+    # EmailStr validation.
     EMAIL_BACKEND: Literal["console"] = "console"
     AWS_SES_ADMIN_EMAIL_ADDRESS: EmailStr = "flip-admin@example.com"
     AWS_SES_SENDER_EMAIL_ADDRESS: EmailStr = "flip-no-reply@example.com"

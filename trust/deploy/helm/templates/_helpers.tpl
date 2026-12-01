@@ -94,6 +94,16 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
 {{/*
+Labels for a Role or RoleBinding. No chart or app version: Kubernetes lets a Role be written only by someone
+holding every rule in it (a RoleBinding, its Role's rules), so a version label would make every upgrade rewrite
+them, and the upgrade agent, which holds few of those rules, could not upgrade at all (FLIP#2185).
+*/}}
+{{- define "flip-trust.rbacLabels" -}}
+{{ include "flip-trust.selectorLabels" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/*
 Common labels
 */}}
 {{- define "flip-trust.labels" -}}

@@ -52,6 +52,64 @@ def test_openapi_names_the_same_build(monkeypatch):
         importlib.reload(app_module)
 
 
+DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+
+
+@pytest.mark.parametrize("env", [None, "production", "staging"])
+def test_route_map_is_not_served_outside_development(monkeypatch, env):
+    """The docs routes answer without the FL API key, so they exist only where ENV is development."""
+    import fl_api.app as app_module
+
+    if env is None:
+        monkeypatch.delenv("ENV", raising=False)
+    else:
+        monkeypatch.setenv("ENV", env)
+    try:
+        importlib.reload(app_module)
+        unauthenticated = TestClient(app_module.app)  # no `with`: no startup, no FLARE session
+        for path in DOCS_PATHS:
+            assert unauthenticated.get(path).status_code == 404, path
+    finally:
+        monkeypatch.undo()
+        importlib.reload(app_module)
+
+
+def test_route_map_is_served_in_development(monkeypatch):
+    import fl_api.app as app_module
+
+    monkeypatch.setenv("ENV", "development")
+    try:
+        importlib.reload(app_module)
+        unauthenticated = TestClient(app_module.app)
+        for path in DOCS_PATHS:
+            assert unauthenticated.get(path).status_code == 200, path
+    finally:
+        monkeypatch.undo()
+        importlib.reload(app_module)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/get_system_info"),
+        ("GET", "/get_connected_client_list"),
+        ("GET", "/get_working_directory/site-1"),
+        ("POST", "/restart/all"),
+        ("POST", "/shutdown/all"),
+        ("POST", "/shutdown_system"),
+        ("GET", "/download_job/1234"),
+        ("POST", "/1234/show_errors/client"),
+        ("POST", "/show_stats/server/1234"),
+        ("POST", "/reset_errors"),
+        ("DELETE", "/delete_job/1234"),
+        ("GET", "/get_available_apps_to_upload"),
+    ],
+)
+def test_routes_the_hub_never_calls_are_not_served(client, method, path):
+    """The FL API serves only what flip-api calls (fl_service.py), plus health; FLARE admin is the admin console's."""
+    assert client.request(method, path).status_code == 404
+
+
 def test_startup_session_is_created(client):
     """Confirm the session is created once on startup."""
     # Re-resolve: test_openapi_names_the_same_build reloads fl_api.app, so the module-level name may be stale.

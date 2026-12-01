@@ -44,9 +44,11 @@ from pathlib import Path
 from typing import Protocol
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR.parents[1] / "scripts"))
 
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
+from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
 from trust_checks import Check, failed, passed, skipped, verdict  # noqa: E402
 
 ORTHANC_URL = "http://orthanc:8042"
@@ -697,9 +699,15 @@ def run_checks(
     else:
         record(orthanc_seeded)
     record(orthanc_auth)
+    senders = store_senders(values)
     if nothing_to_send:
         skip("xnat c-store", f"{no_orthanc}, and it reports no instance to send")
         skip("dcm2niix conversion", f"{no_orthanc}, and it reports no instance to convert")
+    elif senders:
+        # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
+        why = f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
+        skip("xnat c-store", why)
+        skip("dcm2niix conversion", why)
     else:
         attempt("xnat c-store", lambda: check_cstore(smoke))
 

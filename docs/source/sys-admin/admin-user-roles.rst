@@ -74,7 +74,9 @@ Trust Admins
   it, or add models to it. The models' own pages (metrics, logs, results) stay with the project's members.
 - **Where their authority stops.** The approval right applies at their one trust only. They see nothing of projects
   staged only at other trusts and have no say over them.
-- **Where they decide.** On the **My Trust** page (see :ref:`trust-admin-guide`).
+- **Where they decide.** On the **My Trust** page (see :ref:`trust-admin-guide`). An ``admin`` opens the same page
+  for any trust, for support: it reads a trust's requests, decides them only where the trust has no Trust Admin, and
+  may change the trust's support settings, which then show the trust who changed them.
 - **Their trust's kit.** A Trust Admin can download their trust's kit and issue it new keys, from the **Trust kit**
   section of the same page (see :ref:`onboarding-kit-from-ui`). An ``admin`` can do the same for any trust, from its
   card on the Connection Status page. Each download and each key change is written to the trust's audit log.
