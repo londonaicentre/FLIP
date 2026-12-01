@@ -630,8 +630,10 @@ def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take(trusts):
     The worst case, on the defaults, for a run of N trusts: the run list, the reset to the run's N keys, on ECS a
     stop when none is recorded (list + stop) and the wait for a fresh ServerApp task with one look in flight at its
     deadline (two lists, a describe and a stop), the lifetime check, `flwr run`, the lifetime check, then on failure
-    `flwr stop`, the reset back to idle and a stop. flip-api must also outwait what the submit may queue behind for
-    the lifetime lock: a return to idle (reset + stop) or the watcher's lifetime check. Idle resets are counted at N
+    `flwr stop`, the reset back to idle and a stop. flip-api must also outwait the longest of what the submit may
+    queue behind for the lifetime lock: a return to idle (reset + stop); the watcher's lifetime check; its look for
+    a run on an idle lifetime, which ends one (list, reset, `flwr stop` when the reset failed, stop); and its stop of
+    the runs of a lifetime it cannot read (lifetime check, list, `flwr stop`, stop). Idle resets are counted at N
     keys, the most flip-api knows of. It keeps a margin over all of it.
     """
     ecs = serverapp_recycle.ECS_CALL_MAX_SECONDS
@@ -652,7 +654,8 @@ def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take(trusts):
         + 2 * ecs
     )
     assert worst - 60 * trusts == 1100, "update the sum in flip-api's fl_service.py comment"
-    queued = max(reset + 2 * ecs, check)
+    queued = max(reset + 2 * ecs, check, cli + reset + cli + 2 * ecs, check + cli + cli + 2 * ecs)
+    assert queued - 30 * trusts == 360, "update the sum in flip-api's fl_service.py comment"
 
     allowed = _flip_api_constant("SUBMIT_JOB_TIMEOUT_BASE_SECONDS") + trusts * _flip_api_constant(
         "SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS"

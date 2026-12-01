@@ -406,10 +406,11 @@ UPLOAD_APP_TIMEOUT_SECONDS = 900
 #   + wait for a fresh ServerApp task 180 + one ECS look in flight at its deadline 120 (two lists, describe, stop)
 #   + lifetime check 10 + flwr run 180 + lifetime check 10
 #   + on failure flwr stop 60 + reset back to idle (180 + 30N) + ECS stop 60 = 1100 + 60N s,
-# plus a return to idle the submit can queue behind (reset 180 + 30N + ECS stop 60) = 1340 + 90N s; 1560 + 90N leaves
-# 220 s of margin. Giving up first could leave a run started whose id the hub never learns. fl-api-flower's
-# tests/test_submit_run.py checks the sum and the margin.
-SUBMIT_JOB_TIMEOUT_BASE_SECONDS = 1560
+# plus the longest the submit can queue behind for the lifetime lock: the watcher ending a run on an idle lifetime
+# (flwr list 60 + reset 180 + 30N + flwr stop 60 + ECS stop 60) = 1460 + 90N s; 1640 + 90N leaves 180 s of margin.
+# Giving up first could leave a run started whose id the hub never learns. fl-api-flower's tests/test_submit_run.py
+# checks the sum and the margin.
+SUBMIT_JOB_TIMEOUT_BASE_SECONDS = 1640
 SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS = 90
 
 

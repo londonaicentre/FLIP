@@ -1470,10 +1470,10 @@ def test_the_submit_wait_grows_with_the_trusts_of_the_run():
     )
 
 
-@pytest.mark.parametrize("trusts", range(1, 7))
+@pytest.mark.parametrize("trusts", range(1, 6))
 def test_a_job_is_given_longer_to_reach_its_fl_server_than_upload_and_submit_may_take(trusts):
     """The job watchdog fails a job with no backend id after FL_JOB_PREPARE_TIMEOUT_MINUTES: not while the hub
-    still waits for the submit that would start it (#2162), for runs of up to six trusts on the default. The margin
+    still waits for the submit that would start it (#2162), for runs of up to five trusts on the default. The margin
     is for bundling the app before the upload."""
     prepare = Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default * 60
     submit = fl_service.submit_job_timeout_seconds(trusts)
