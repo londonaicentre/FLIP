@@ -19,7 +19,7 @@
 # (126, 127) or is given arguments it does not take (2), and once it has failed fast (within
 # $FLIP_SUPERNODE_FAST_EXIT_SECONDS of starting) $FLIP_SUPERNODE_MAX_FAST_FAILURES times in a row over at least
 # $FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS. A refusal is not a failure: flwr says so with its connection
-# error's code, "Exit Code: 305", which the loop reads from the SuperNode's output as it passes it through.
+# error's code, "Exit Code: 305", which the loop picks out of the SuperNode's output as it passes it through.
 # A clean exit (0) is not one either.
 #
 # The loop touches $FLIP_SUPERNODE_HEARTBEAT_FILE every retry interval, admitted or not: a trust that a run
@@ -38,7 +38,8 @@ state=""
 beat_warned=0
 fast_failures=0
 first_failure=0
-# The last SuperNode's output, to tell a refusal from a failure; without it every exit counts as a refusal.
+# flwr's refusal line from the last SuperNode's output, if it printed one, and nothing else of it; without this
+# file every exit counts as a refusal.
 output=$(mktemp "${TMPDIR:-/tmp}/supernode-loop.XXXXXX" 2>/dev/null) || {
   output=""
   echo "supernode: WARNING: cannot create a temporary file; a SuperNode that keeps failing is retried regardless"
@@ -73,8 +74,8 @@ pause() {
   wait $!
 }
 
-# Whether the last SuperNode's output has flwr's connection error, which it prints just before exiting. The copy
-# ends a moment after the SuperNode, or later while a process it started holds its output open: wait up to 2 s.
+# Whether the last SuperNode printed flwr's connection error, which it does just before exiting. The filter ends a
+# moment after the SuperNode, or later while a process it started holds its output open: wait up to 2 s.
 refused() {
   [ -n "$output" ] || return 0
   local waited=0
@@ -90,7 +91,7 @@ while [ "$stop" -eq 0 ]; do
   started=$SECONDS
   if [ -n "$output" ]; then
     rm -f "$output.done"
-    flower-supernode "$@" > >(tee "$output"; touch "$output.done") 2>&1 &
+    flower-supernode "$@" > >(tee >(grep -F "Exit Code: 305" > "$output"; touch "$output.done")) 2>&1 &
   else
     flower-supernode "$@" &
   fi
@@ -115,7 +116,9 @@ while [ "$stop" -eq 0 ]; do
       exit "$code"
       ;;
   esac
-  if [ "$code" -ne 0 ] && [ $((SECONDS - started)) -lt "$fast_exit" ] && ! refused; then
+  was_refused=0
+  [ "$code" -ne 0 ] && refused && was_refused=1
+  if [ "$code" -ne 0 ] && [ "$was_refused" -eq 0 ] && [ $((SECONDS - started)) -lt "$fast_exit" ]; then
     [ "$fast_failures" -eq 0 ] && first_failure=$started
     fast_failures=$((fast_failures + 1))
     if [ "$fast_failures" -ge "$max_fast" ] && [ $((SECONDS - first_failure)) -ge "$fast_window" ]; then
@@ -126,7 +129,12 @@ while [ "$stop" -eq 0 ]; do
   else
     fast_failures=0
   fi
-  note "waiting:$code" "waiting for the SuperLink (exit $code)"
+  if [ "$was_refused" -eq 1 ]; then
+    note "waiting:refused" "not admitted by the SuperLink (normal while a run excludes this trust; if it persists \
+on an idle net, check that this trust's key is registered with the hub and that its CA certificate matches)"
+  else
+    note "waiting:$code" "waiting for the SuperLink (exit $code)"
+  fi
   beat
   pause
 done

@@ -264,9 +264,11 @@ keys, so a run reaches the SuperNodes of the trusts it was approved for and no o
   `FLIP_SUPERNODE_MAX_FAST_FAILURES` (default 10) failures in a row, each within
   `FLIP_SUPERNODE_FAST_EXIT_SECONDS` (default 10) of starting, over at least
   `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` (default 300). A refusal is not a failure: the loop passes the
-  SuperNode's output through and reads flwr's connection error from it (`Exit Code: 305`), which is also what a
-  SuperNode whose key the hub never registered, or whose CA does not match, keeps printing. It logs each new
-  exit status once, and `started` once a SuperNode has run for a retry interval, which is not yet admitted.
+  SuperNode's output through and keeps only flwr's connection error from it (`Exit Code: 305`), which is also
+  what a SuperNode whose key the hub never registered, or whose CA does not match, keeps printing. It logs a
+  refusal once as "not admitted by the SuperLink" (normal while a run excludes the trust; on an idle net, check
+  the trust's key and CA), each new exit status once, and `started` once a SuperNode has run for a retry
+  interval, which is not yet admitted.
 
 The supervisors' environment:
 
@@ -285,7 +287,7 @@ The supervisors' environment:
 | `FLEET_PROXY_ROUTES_MAP` | proxies | Allowlist map: `fleet-routes.map` (trusts) or `runtime-routes.map` (ServerApp) |
 | `FLIP_SUPERNODE_RETRY_SECONDS` | SuperNode | Retry interval (default `2`) |
 | `FLIP_SUPERNODE_FAST_EXIT_SECONDS` / `FLIP_SUPERNODE_MAX_FAST_FAILURES` / `FLIP_SUPERNODE_FAST_FAILURE_WINDOW_SECONDS` | SuperNode | The loop stops (non-zero) after this many failures in a row (default `10`), each an exit other than 0 or a refusal within the first seconds (default `10`), lasting at least this long (default `300` s) |
-| `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, connected or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |
+| `FLIP_SUPERNODE_HEARTBEAT_FILE` | SuperNode | File the loop touches every retry interval, admitted or not; the Helm chart's probes check its age (default `/tmp/supernode-loop.alive`) |
 | `FLOWER_SUPERVISOR_DISABLED` | standalone composes only | `1` runs the SuperLink and fl-api unsupervised, so runs are not scoped to their trusts; the standalone `compose.dev.yml` / `compose.secure.yml` set it (they have no trusts) and a hub never does. A tutorial names no trusts, so fl-api refuses `/submit_tutorial` (409) on a supervised net |
 
 A hub dev stack mints the two secrets with `make generate-flower-hub-secrets` (run by `make up`).

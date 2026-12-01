@@ -31,15 +31,20 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "supernode" / "supernode-loop.sh"
 ARGS = ["--superlink", "h:9092", "--root-certificates", "/certs/ca.crt"]
 
-# Appends its arguments to $CALLS, then behaves as $STUB_MODE says. It prints $STUB_SAY to stderr, and exits with
-# the next of $STUB_EXITS (the last one from then on), or $STUB_EXIT.
+# Appends its arguments to $CALLS, then behaves as $STUB_MODE says. It prints $STUB_CHATTY lines of log, then
+# $STUB_SAY to stderr, or flwr's refusal on every $STUB_REFUSE_EVERY-th call, and exits with the next of $STUB_EXITS
+# (the last one from then on), or $STUB_EXIT.
 STUB = """#!/usr/bin/env bash
 echo "$@" >> "$CALLS"
 if [ "${STUB_MODE:-exit}" = "sleep" ]; then
   echo $$ > "$STUB_PID"
   exec sleep 60
 fi
+[ -n "${STUB_CHATTY:-}" ] && seq -f "training log line %g" "$STUB_CHATTY"
 [ -n "${STUB_SAY:-}" ] && echo "$STUB_SAY" >&2
+if [ -n "${STUB_REFUSE_EVERY:-}" ] && [ $(( $(wc -l < "$CALLS") % STUB_REFUSE_EVERY )) -eq 0 ]; then
+  printf 'Exit Code: 305\\nFailed to initialize the connection to the SuperLink.\\n' >&2
+fi
 if [ -n "${STUB_EXITS:-}" ]; then
   n=$(( $(wc -l < "$CALLS") ))
   set -- $STUB_EXITS
@@ -152,8 +157,8 @@ def test_only_a_fast_exit_counts_as_a_failure(tmp_path):
 
 
 def test_a_refusal_starts_the_count_again(tmp_path):
-    """Two failures, a refusal, two failures: never three in a row."""
-    proc = _start(tmp_path, STUB_EXITS="1 1 0 1 1 0 1 1 0 0 0 0", **STOP_SOON)
+    """Two failures, a refusal, two failures, a refusal...: every exit is 1, never three failures in a row."""
+    proc = _start(tmp_path, exit_code=1, STUB_REFUSE_EVERY="3", **STOP_SOON)
     try:
         _wait_until(lambda: len(_calls(tmp_path)) >= 10)
         assert proc.poll() is None
@@ -188,7 +193,33 @@ def test_logs_a_state_change_once_not_per_attempt(tmp_path):
     finally:
         proc.terminate()
         proc.wait(5)
-    assert _log(tmp_path).count("supernode: waiting for the SuperLink (exit 1)") == 1
+    assert _log(tmp_path).count("supernode: not admitted by the SuperLink") == 1
+
+
+def test_a_refusal_says_what_it_means_and_what_to_check(tmp_path):
+    proc = _start(tmp_path, exit_code=1, STUB_SAY=REFUSED)
+    try:
+        _wait_until(lambda: "not admitted" in _log(tmp_path))
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    line = next(x for x in _log(tmp_path).splitlines() if "not admitted" in x)
+    assert "normal while a run excludes this trust" in line
+    assert "key is registered" in line
+
+
+def test_keeps_only_the_refusal_of_the_supernodes_output(tmp_path):
+    """Training logs pass through to the container's log; the loop's own copy holds flwr's refusal line alone."""
+    proc = _start(tmp_path, exit_code=1, STUB_CHATTY="20000", STUB_SAY=REFUSED)
+    try:
+        _wait_until(lambda: _log(tmp_path).count("training log line 20000") >= 2, timeout=15)
+        copies = [f for f in tmp_path.glob("supernode-loop.*") if not f.name.endswith(".done")]
+        assert len(copies) == 1
+        assert copies[0].stat().st_size < 100
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+        proc.wait(5)
 
 
 def test_logs_every_change_of_exit_status(tmp_path):
