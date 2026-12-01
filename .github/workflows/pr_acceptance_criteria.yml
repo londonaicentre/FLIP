@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
-# you may obtain a copy of the License at
+# You may obtain a copy of the License at
 #     http://www.apache.org/licenses/LICENSE-2.0
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
@@ -14,153 +14,40 @@ name: Import Acceptance Criteria from Issues
 
 on:
   pull_request:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, synchronize]
 
 jobs:
   import-acceptance-criteria:
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: write
       issues: read
 
     steps:
-      - name: Set PR title from linked issue
-        if: github.event.action == 'opened'
+      - name: Summarize acceptance criteria from linked issues
         uses: actions/github-script@v8
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const branchName = context.payload.pull_request.head.ref;
-            const match = branchName.match(/^(\d+)-/);
+            const prBody = context.payload.pull_request.body || '';
+            const issueRegex = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi;
+            const issueNumbers = [...new Set([...prBody.matchAll(issueRegex)].map(match => Number(match[1])))];
 
-            if (!match) {
-              console.log(`Branch '${branchName}' does not start with an issue number. Skipping title update.`);
-              return;
+            core.summary.addHeading('Acceptance criteria');
+            if (issueNumbers.length === 0) {
+              core.summary.addRaw('No linked issues found in the PR description.');
             }
 
-            const issueNumber = parseInt(match[1]);
-
-            try {
+            for (const issueNumber of issueNumbers) {
               const issue = await github.rest.issues.get({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                issue_number: issueNumber,
+                issue_number: issueNumber
               });
-
-              const currentBody = context.payload.pull_request.body || '';
-              const updatedBody = currentBody.replace(/^(## Fixes)\s*$/m, `$1 #${issueNumber}`);
-
-              // Replace only the branch-derived default title ("1105 monai overlay"); keep any other, typed or a
-              // commit subject, since a second PR on one issue is not the issue's work (FLIP#1763).
-              const norm = (s) => s.replace(/[\s_-]+/g, ' ').trim().toLowerCase();
-              const isDefault = norm(context.payload.pull_request.title) === norm(branchName);
-
-              await github.rest.pulls.update({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: context.payload.pull_request.number,
-                ...(isDefault && { title: issue.data.title }),
-                body: updatedBody,
-              });
-
-              console.log(isDefault ? `PR title set to: "${issue.data.title}"` : 'PR title kept');
-              console.log(`PR body updated with Fixes #${issueNumber}`);
-            } catch (error) {
-              console.error(`Could not set PR title from issue #${issueNumber}: ${error.message}`);
+              const issueBody = issue.data.body || '';
+              const criteriaRegex = /(?:###\s*Acceptance [Cc]riteria|Acceptance [Cc]riteria)\s*\n+([\s\S]*?)(?=\n###|\n##|$)/;
+              const criteria = issueBody.match(criteriaRegex)?.[1].trim();
+              core.summary.addHeading(`Issue #${issueNumber}`, 3);
+              // Markdown is written verbatim so issue checklists remain readable in the summary.
+              core.summary.addRaw(criteria || 'No acceptance criteria found.', true);
             }
 
-      - name: Check for linked issues and import acceptance criteria
-        uses: actions/github-script@v8
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const pr = context.payload.pull_request;
-            const prBody = pr.body || '';
-
-            // Check if acceptance criteria already exists in PR
-            if (prBody.includes('## Acceptance Criteria')) {
-              console.log('Acceptance criteria already exists in PR body');
-              return;
-            }
-
-            // Regex to find issue references (e.g., "fixes #123", "closes #456", "resolves #789")
-            const issueRegex = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi;
-            const matches = [...prBody.matchAll(issueRegex)];
-
-            if (matches.length === 0) {
-              console.log('No linked issues found in PR description');
-              return;
-            }
-
-            // Collect acceptance criteria from all linked issues
-            const allAcceptanceCriteria = [];
-
-            for (const match of matches) {
-              const issueNumber = parseInt(match[1]);
-
-              try {
-                // Fetch the issue
-                const issue = await github.rest.issues.get({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: issueNumber
-                });
-
-                const issueBody = issue.data.body || '';
-
-                // Extract acceptance criteria section from issue body
-                // Handles both form-based issues and markdown issues
-                const criteriaRegex = /(?:###\s*Acceptance [Cc]riteria|Acceptance [Cc]riteria)\s*\n+([\s\S]*?)(?=\n###|\n##|$)/;
-                const criteriaMatch = issueBody.match(criteriaRegex);
-
-                if (criteriaMatch && criteriaMatch[1].trim()) {
-                  allAcceptanceCriteria.push({
-                    issueNumber: issueNumber,
-                    criteria: criteriaMatch[1].trim()
-                  });
-                  console.log(`Found acceptance criteria in issue #${issueNumber}`);
-                } else {
-                  console.log(`No acceptance criteria found in issue #${issueNumber}`);
-                }
-              } catch (error) {
-                console.error(`Error fetching issue #${issueNumber}:`, error.message);
-              }
-            }
-
-            if (allAcceptanceCriteria.length === 0) {
-              console.log('No acceptance criteria found in any linked issues');
-              return;
-            }
-
-            // Build the acceptance criteria section for the PR
-            let criteriaSection = '\n\n## Acceptance Criteria\n\n';
-
-            if (allAcceptanceCriteria.length === 1) {
-              criteriaSection += `*Imported from issue #${allAcceptanceCriteria[0].issueNumber}*\n\n`;
-              criteriaSection += allAcceptanceCriteria[0].criteria;
-            } else {
-              for (const item of allAcceptanceCriteria) {
-                criteriaSection += `### From issue #${item.issueNumber}\n\n`;
-                criteriaSection += item.criteria + '\n\n';
-              }
-            }
-
-            // Update the PR description
-            const updatedBody = prBody + criteriaSection;
-
-            await github.rest.pulls.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              body: updatedBody
-            });
-
-            console.log('Successfully updated PR with acceptance criteria');
-
-            // Add a comment to notify about the import
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              body: `✅ Acceptance criteria have been automatically imported from the linked issue(s) and added to the PR description.`
-            });
+            await core.summary.write();
