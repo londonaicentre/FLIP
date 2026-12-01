@@ -57,10 +57,10 @@ class PublishDemo(unittest.TestCase):
     def test_an_environment_without_the_role_skips_rather_than_fails(self) -> None:
         build = job("publish_demo.yml", "build")
         steps = re.findall(r"^      - name: (.+)$", build, re.MULTILINE)
-        assert steps[0] == "Check for the demo-publish role"
+        assert steps[:2] == ["Check the branch tip", "Check for the demo-publish role"]
         guard = r"^      - name: .+\n        if: steps\.role\.outputs\.set == 'true'$"
         guarded = re.findall(guard, build, re.MULTILINE)
-        assert len(guarded) == len(steps) - 1, "every build step after the role check must be skipped without it"
+        assert len(guarded) == len(steps) - 2, "every build step after the role check must be skipped without it"
         assert "if: needs.build.outputs.configured == 'true'" in job("publish_demo.yml", "publish")
 
     def test_the_role_needs_its_bucket_and_an_https_host(self) -> None:
@@ -113,7 +113,10 @@ class ApplyPublishesTheDemo(unittest.TestCase):
         so the ui job's Cognito check does not hold it."""
         demo, ui = job("terraform_apply.yml", "demo"), job("terraform_apply.yml", "ui")
         assert "uses: ./.github/workflows/publish_demo.yml" in demo
-        for line in ("needs: apply\n", "if: always() && needs.apply.result == 'success'\n"):
+        for line in (
+            "needs: apply\n",
+            "if: always() && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true'\n",
+        ):
             assert line in demo, line
         assert "if: always() && needs.apply.result == 'success' &&" in ui
         assert permissions(demo) == {"contents": "read", "id-token": "write"}

@@ -174,7 +174,7 @@ KIT=<CODE>` tarballs `trust/.env.<CODE>.<hub>` (or the kit named by `KIT_FILE=<p
 
 The UI is served from S3 by the networking account's edge CloudFront at the canonical user-facing subdomain (`stag.flip.aicentre.co.uk` / `app.flip.aicentre.co.uk`), which reads the bucket through cross-account OAC and relays `/api/*` to the internal NLB's web listener (see [Deploying onto an LZA estate](#deploying-onto-an-lza-estate)). There is no EC2 UI container to fall back to.
 
-**The UI ships with the apply (FLIP#1186).** Once `terraform_apply.yml` has applied a push to `develop` or `main`, its `ui` job runs [`publish_ui.yml`](../../.github/workflows/publish_ui.yml), which publishes flip-ui from the same commit to that environment's bucket. A held or failed apply publishes nothing, so the UI never reaches users ahead of the API it calls; the `fl_quiesced: true` re-dispatch that releases a held apply publishes it. The workflow has two jobs:
+**The UI ships with the apply (FLIP#1186).** Once `terraform_apply.yml` has applied a push to `develop` or `main`, its `ui` job runs [`publish_ui.yml`](../../.github/workflows/publish_ui.yml), which publishes flip-ui from the same commit to that environment's bucket. A held or failed apply publishes nothing, so the UI never reaches users ahead of the API it calls; the approved apply publishes it. The workflow has two jobs:
 
 - **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL`, `AWS_REGION` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
 - **`publish`** assumes `TF_UI_PUBLISH_ROLE_ARN` and runs `scripts/publish-ui.sh` against `FLIP_UI_BUCKET_NAME`. That role is the bootstrap module's `AICentre-FLIPUiPublishRole` (set `ui_bucket_name` on the module): it can list the bucket and write its objects, and nothing else. Afterwards the job reads `js/window.js` back through the site to confirm the new build is being served. While `TF_UI_PUBLISH_ROLE_ARN` is unset the job only warns.
@@ -1122,18 +1122,12 @@ never leaves the job.
 Two of these are not faults, and both now say so in the run's summary rather than
 only in the log.
 
-**"Apply held — FL infrastructure would be disturbed."** The plan succeeded and
-was deliberately not applied, because it would recreate `fl-server-net-1` /
-`fl-api-net-1` or delete EFS (FLIP#770). The step still exits non-zero — a hold
-means the apply did not happen, and that must not read as green — but the job
-summary names the resources and the remedy. Clear it by enabling deployment mode
-on the hub, waiting until `GET /fl/quiesce` reports deployment mode ON with no
-BUSY net, then re-running `terraform_apply.yml` via `workflow_dispatch` with
-`fl_quiesced: true`. A plain re-run reads the same plan and holds again.
-
-This recurs on *every* apply while out-of-band drift touches the FL services (for example
-`enable_execute_command` switched on by hand), so one quiesced apply clears the backlog rather
-than each push needing its own.
+**FL quiescence approval.** A plan that would recreate FL services or delete EFS
+waits in the `Wait for FL quiescence` job. Enable deployment mode, wait for
+`GET /fl/quiesce` to report deployment mode ON and no BUSY net, then review and
+approve the corresponding environment. The approval attests to quiescence; the
+runner cannot check the authenticated endpoint. Disable deployment mode after the
+apply completes. A changed FL plan after approval fails closed and needs a new run.
 
 **"Production drift is not being checked."** The nightly run fires from the
 default branch and dispatches itself with `--ref main` for the production leg.
@@ -1357,8 +1351,8 @@ moved onto a mutable tag.
 **On staging it will not stay behind develop** (FLIP#1375). Before reusing a
 running image, a develop apply looks for the newest build of an earlier develop
 commit, newer than the one running, and pins that. So when the FL gate holds the
-apply that built new FL images and more merges land on top, the `fl_quiesced`
-re-dispatch can run from the new tip and still deploys those images, and on a
+apply that built new FL images and more merges land on top, the newest run
+can still deploy those images, and on a
 stopped staging estate (where the gate does not hold) the next merge catches up
 with nobody dispatching anything. The walk only moves forward: it stops at the
 running commit, and leaves alone a running tag that names no develop commit, such
@@ -1398,7 +1392,7 @@ this commit (a tag pushed on the same commit publishes no `sha-` image):
 `test_flip_api.yml` (whose green run triggers `docker_build_flip_api.yml`) for
 flip-api, and `fl-docker-build-<FL_BACKEND>.yml` for the FL images. A queued,
 running or green run gets the full `GHCR_WAIT_SECONDS`; no run, or a red one,
-probes once. A push and an `fl_quiesced` re-dispatch get the same answer. An API
+probes once. A push and a manual dispatch get the same answer. An API
 error waits the full budget. A release apply is unaffected: the resolver probes its
 `v<X.Y.Z>` images once.
 
@@ -1433,48 +1427,29 @@ failure, and holding would wedge every LZA ingress PR behind a quiesce that has
 nothing to do with the change. Confirm the handoff
 afterwards with `aws ssm get-parameters-by-path --path /flip/networking --recursive`.
 
-**The advisory runs before the merge, and on a quiesced re-dispatch.** An advisory
-that only appears mid-apply arrives too late for the half of the advice that
-matters most: *removing or replacing* ingress is supposed to be sequenced by
-updating `aicentre-lza-iac` **first**, and by the time the apply is running that
-ordering is no longer available. So the same script runs in an **advisory-only**
-mode (`ADVISORY_ONLY=true`, or `--advisory-only`) in two more places:
+**The advisory runs before the merge and on both apply plans.** The PR plan is
+the last opportunity to sequence a removal with `aicentre-lza-iac`. The initial
+apply plan and the fresh plan after approval also emit the advisory. Advisory mode
+still fails on an unreadable plan; only the apply job can deploy.
 
-- **`terraform_plan.yml`, on the pull request.** The PR plan is the last point at
-  which the two repositories can be sequenced. The warning annotation lands on the
-  PR's checks beside the tf-via-pr plan comment, with the changed addresses and the
-  ordering in the job summary. (`preserve-plan: true` is what keeps the plan file on
-  the runner for it; `upload-plan` stays `false` — see the warning above.)
-- **`terraform_apply.yml`, on an `fl_quiesced=true` re-dispatch.** That input skips
-  the gate step, and with it the advisory — precisely on the apply that most needs
-  it, since an NLB replacement is both FL-disruptive and ingress-changing. A second
-  step runs the script in advisory-only mode on exactly the runs the gate skips.
+**Configure the approval environments before merging this workflow.** In GitHub
+Settings → Environments, create `fl-quiesce-stag` and `fl-quiesce-prod`, restrict
+them to `develop` and `main` respectively, and configure required reviewers who
+can verify the hub. These environments hold no AWS secrets. Disable administrator
+bypass if approvals must be mandatory. The plan job refuses to proceed if the
+corresponding environment is absent or has no required reviewers; an implicitly
+created unprotected environment is not an approval. GitHub controls and records
+the approval; it is an operator attestation, not a live test of `/fl/quiesce`.
 
-Advisory-only never holds: it exits 0 on any readable plan, and on an FL-disruptive
-diff it says what the apply *will* do rather than doing it. It is not a relaxation
-of the input guard — a document that is not a `terraform show -json` plan is still
-an error (exit 2), because "no advisory" from an unreadable plan is
-indistinguishable from "no ingress change". The hold remains the apply's alone.
-
-When it holds:
-
-1. Enable deployment mode on the hub (pauses FL job pickup; queued jobs hold, the
-   running job finishes and frees its net).
-2. Wait until `GET /fl/quiesce` reports deployment mode ON and no BUSY net.
-3. Re-run `terraform_apply.yml` via `workflow_dispatch` on the same branch **with
-   the `fl_quiesced` input set to `true`**.
-4. Disable deployment mode.
-
-Step 3's input is what makes the remedy work. The gate reads the plan, and the
-plan has not changed between the held run and the re-run — so a plain re-run finds
-the same FL change and holds again, indefinitely. `fl_quiesced: true` skips the
-gate, and nothing verifies it: the runner cannot reach `GET /fl/quiesce`, so it is
-an operator attestation, recorded as a warning annotation naming whoever
-dispatched the run. Setting it when FL is *not* quiesced kills the in-flight
-training run, which is exactly what the gate exists to prevent. What it does
-**not** skip is the LZA ingress advisory: a separate advisory-only step runs on
-exactly these re-dispatches, because quiescing FL says nothing about whether
-`aicentre-lza-iac` has been updated.
+When the workflow waits, enable deployment mode, wait until `/fl/quiesce` reports
+mode ON and no BUSY net, then approve the waiting job. Disable deployment mode
+after the deployment finishes. On `develop`, newer runs supersede earlier pending
+approvals; a stale commit is skipped before applying. The apply replans under a
+non-cancelling lock and compares the complete FL changes with the approved plan.
+If impact differs, the run fails without applying: dispatch a fresh run and
+approve its new plan. No sensitive Terraform plan is uploaded as an artifact.
+The old `fl_quiesced` dispatch input is accepted for compatibility but no longer
+bypasses approval. A plan that deletes EFS needs approval even if FL is stopped.
 
 `flip-api` is deliberately outside the watch list: its deploy is a rolling
 replacement (`desired_count` 1, `deployment_minimum_healthy_percent` 100) and the
@@ -1499,7 +1474,7 @@ can lose its org). On Flower the key-registration one-shot re-runs by itself.
 
 `scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
 fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).
-It runs on the PR plan, where it fails the check, and before every apply. Neither `fl_quiesced` nor a stopped
+It runs on the PR plan, where it fails the check, and before every apply. Neither FL approval nor a stopped
 estate releases it, because the plan is broken, not FL-disruptive. When it fires, either give that group
 `name_prefix` and `create_before_destroy` (and its rules the same lifecycle), or undo the edit that forces the
 replacement.
@@ -1557,33 +1532,19 @@ Three constraints are easy to break and worth keeping in mind:
 - **`release_tag` is a `main`/prod input.** The estate is chosen by the ref
   (`develop` → stag, `main` → prod), and a release is a prod event by
   definition, so the workflow rejects `release_tag` on any other ref.
-- **A running apply is never interrupted — a queued one can be.** Both applies
-  land in the concurrency group `tf-apply-main` with `cancel-in-progress:
-  false`, so the release dispatch queues behind an in-flight push apply and
-  applies second, which is the order that matters since it pins the release over
-  the sha. In practice the push apply is long finished by then: the wait in step
-  2 has just spent the builds' lifetime.
-
-  `cancel-in-progress: false` only protects the run that is already *running*.
-  GitHub keeps one pending run per group, so a run queued later on `main`
-  replaces one queued earlier. **If you re-dispatch `terraform_apply.yml` while a
-  release is in flight — most often the `fl_quiesced: true` re-dispatch of a held
-  apply — pass `release_tag: v<X.Y.Z>` as well.** Without it your run takes the
-  queued release apply's place, `release.yml` stays green and production is left
-  on the previous release. `release.yml` now watches for exactly that: its
-  "Confirm the release apply actually ran" step re-dispatches the apply once if
-  the queued one was cancelled before it started, and fails the release if it
-  happens twice. It recognises the release apply by its run title,
-  `Terraform Apply: release v<X.Y.Z>`, which only a dispatch carrying
-  `release_tag` gets, so a run without the tag is never taken for it.
+- **Production runs queue in order.** The `tf-apply-main` concurrency group
+  uses `queue: max` with `cancel-in-progress: false`, so a pending release is not
+  displaced by a later push. GitHub permits up to 100 queued runs. A release whose
+  commit is no longer the branch tip fails before applying rather than rolling
+  production back. The existing release confirmation continues to report the
+  dispatched run's status.
 
 The push apply runs on every push, so this dispatch is not needed to reach the
 apply; it is what pins the release digests over the push apply's `sha-` images.
 The `ui` job follows it, so the release's UI ships from the tagged commit.
 
 A release apply that changes the FL task-definition tag trips the FL gate above
-and holds for an operator's `fl_quiesced: true` re-dispatch, exactly as any other
-FL-affecting apply does. That is deliberate — a platform release is an attended
+and waits for the same operator approval as any other FL-affecting apply. That is deliberate — a platform release is an attended
 event — and the gate is not weakened for it.
 
 ### Break-glass
@@ -1632,7 +1593,8 @@ survive, which is why this is a stop and not a `terraform destroy`.
 | Step | Who does it |
 | --- | --- |
 | Start RDS and the hub host, wait for RDS | `terraform_apply.yml` job `start-staging`, before the plan |
-| Plan, FL gate, apply | `terraform_apply.yml` job `apply` |
+| Plan and classify; wait for approval if necessary | `terraform_apply.yml` jobs `plan-impact` and `approve-fl` |
+| Replan, verify approval and apply | `terraform_apply.yml` job `apply` |
 | Restore the ECS desired counts | job `restore-staging-services`, after the gate |
 | End to end check against the deployed hub | job `staging-end-to-end` |
 | Hold, then stop | job `hold-then-stop-staging`, which dispatches `staging_lifecycle.yml` as its own run, so the next merge does not queue behind the window |
@@ -1641,7 +1603,7 @@ survive, which is why this is a stop and not a `terraform destroy`.
 The ECS counts are restored *after* the FL gate on purpose. The gate holds any apply that would recreate
 `fl-server-net-1` or `fl-api-net-1`, because that kills an in-flight training run. On a stopped estate there is no run
 to kill, so the gate reads the live desired counts and passes itself. Restore the counts before the gate and every
-develop apply is back to needing an `fl_quiesced=true` dispatch, docs only merges included.
+develop apply is back to needing an approval, docs only merges included.
 
 **The hold window.** 120 minutes by default. Set the repository variable `STAGING_HOLD_MINUTES` to change the default
 for merges, or pass `hold_minutes` when dispatching `terraform_apply.yml` or `Staging Lifecycle`. To extend a window

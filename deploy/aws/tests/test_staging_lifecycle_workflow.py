@@ -163,13 +163,12 @@ def test_drift_plans_staging_whether_or_not_it_is_stopped() -> None:
 
 def test_the_fl_gate_is_released_by_a_measurement_not_a_literal() -> None:
     """The gate's release must come from the describe step, never a hard-coded true."""
-    gate = next(step for step in _jobs(APPLY)["apply"]["steps"] if step.get("name") == "Check the plan for FL impact")
-    released_by = gate["env"]["FL_SERVICES_STOPPED"]
-    assert released_by == "${{ steps.fl_state.outputs.fl_stopped }}", (
-        "FL_SERVICES_STOPPED must be the measured ECS state, not a constant: a literal true would "
-        f"disable hazard B's gate outright (got {released_by!r})"
-    )
-    probe = next(step for step in _jobs(APPLY)["apply"]["steps"] if step.get("id") == "fl_state")
+    for job_name, step_name in (("plan-impact", "Classify the plan"), ("apply", "Recheck FL impact after approval")):
+        gate = next(step for step in _jobs(APPLY)[job_name]["steps"] if step.get("name") == step_name)
+        assert gate["env"]["FL_SERVICES_STOPPED"] == "${{ steps.prepare.outputs.fl_stopped }}"
+    action = _load(REPO_ROOT / ".github/actions/prepare-terraform/action.yml")
+    assert action["outputs"]["fl_stopped"]["value"] == "${{ steps.fl_state.outputs.fl_stopped }}"
+    probe = next(step for step in action["runs"]["steps"] if step.get("id") == "fl_state")
     assert probe["if"] == "github.ref_name != 'main'", (
         "the measurement must never run on main: production is not stopped by anything, so a true "
         "there could only come from a bug"
@@ -213,7 +212,7 @@ def test_the_hold_runs_outside_the_apply_run() -> None:
     """The tf-apply-<ref> group holds a run until its last job: a called hold queued the next merge behind it."""
     stop = _jobs(APPLY)["hold-then-stop-staging"]
     assert "uses" not in stop, "the hold must be dispatched as its own run, not called as a reusable workflow"
-    assert stop["permissions"] == {"actions": "write"}
+    assert stop["permissions"] == {"actions": "write", "contents": "read"}
     run = " ".join(step.get("run", "") for step in stop["steps"])
     assert "gh workflow run staging_lifecycle.yml" in run
     assert "action=hold-then-stop" in run
@@ -235,8 +234,10 @@ def test_the_staging_apply_role_trusts_the_power_workflow() -> None:
 def test_the_end_to_end_check_waits_for_the_applied_build() -> None:
     """The old task answers until the rollout lands, so a 200 alone passes a rollback (FLIP#2120)."""
     jobs = _jobs(APPLY)
-    assert jobs["apply"]["outputs"]["hub_tag"] == "${{ steps.hub-tag.outputs.tag }}"
-    record = next(step for step in jobs["apply"]["steps"] if step.get("id") == "hub-tag")
+    assert jobs["apply"]["outputs"]["hub_tag"] == "${{ steps.prepare.outputs.hub_tag }}"
+    action = _load(REPO_ROOT / ".github/actions/prepare-terraform/action.yml")
+    assert action["outputs"]["hub_tag"]["value"] == "${{ steps.hub-tag.outputs.tag }}"
+    record = next(step for step in action["runs"]["steps"] if step.get("id") == "hub-tag")
     assert "DOCKER_TAG" in record["run"], "the tag the check waits for is the one resolve-image-tags.sh pinned"
     probe = next(step for step in jobs["staging-end-to-end"]["steps"] if step.get("id") == "probe")
     assert probe["env"]["EXPECTED"] == "${{ needs.apply.outputs.hub_tag }}"

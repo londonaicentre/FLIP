@@ -40,6 +40,10 @@ on:
         description: The release being applied (v<X.Y.Z>), or empty for a sha build.
         type: string
         default: ""
+      require_branch_tip:
+        description: Skip publishing when a newer commit has reached the branch.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,10 +60,27 @@ jobs:
     outputs:
       configured: ${{ steps.role.outputs.set }}
     steps:
+      - name: Check the branch tip
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_TIP: ${{ inputs.require_branch_tip }}
+        run: |
+          set -euo pipefail
+          if [[ "$REQUIRE_TIP" == true ]]; then
+            tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)"
+            if [[ "$tip" != "$GITHUB_SHA" ]]; then
+              echo 'current=false' >> "$GITHUB_OUTPUT"
+              echo 'A newer commit superseded this publication.'
+              exit 0
+            fi
+          fi
+          echo 'current=true' >> "$GITHUB_OUTPUT"
       # A job-level `if` is evaluated before the environment's variables load,
       # so whether this environment publishes at all is decided here, once.
       # Until the role exists the publish is skipped rather than failed.
       - name: Check for the UI-publish role
+        if: steps.current.outputs.current == 'true'
         id: role
         env:
           ROLE_ARN: ${{ vars.TF_UI_PUBLISH_ROLE_ARN }}
