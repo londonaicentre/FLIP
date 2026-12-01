@@ -21,7 +21,7 @@ UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full --extra se
 # --- Load app-specific env ---
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 .PHONY: run export sim download-weights overlay-figure clean
