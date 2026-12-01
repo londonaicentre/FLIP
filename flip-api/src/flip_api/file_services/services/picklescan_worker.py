@@ -31,6 +31,14 @@ it with ``SIGXCPU``; either way the parent sees a non-zero exit and no
 parseable verdict, which it treats as a failed scan (fail-closed). The API
 process itself is never the one that grows.
 
+Exhaustion needs care: picklescan walks a pickle inside ``except Exception``
+(``scanner.py::_list_globals``), so a ``MemoryError`` is swallowed there and
+the file comes back as *not a pickle at all* — ``ScanResult([], scan_err=False)``,
+which is a CLEAN verdict. So this worker first walks the same streams itself
+(``_verify_pickle_streams``), building the same opcode list so the walk needs
+the same memory: exhaustion that would have been hidden is raised here and
+reported as a failed scan instead.
+
 On success a single JSON object is written to stdout::
 
     {"issues_count": 0, "infected_files": 0, "scan_err": false}
@@ -39,13 +47,20 @@ Any other outcome is a non-zero exit, deliberately with no verdict to parse.
 """
 
 import json
+import pickletools
 import resource
 import sys
+import zipfile
 
 # Exit codes. Anything non-zero is a failed scan to the caller; the distinct
 # values only make a failure legible in the logs.
 EXIT_USAGE = 2
 EXIT_SCAN_ERROR = 3
+
+# The member names picklescan treats as pickle streams inside a zip container,
+# copied from its own ``_pickle_file_extensions`` (``scanner.py``): the
+# verification below has to walk exactly the streams the scan will.
+_PICKLE_MEMBER_SUFFIXES = (".pkl", ".pickle", ".joblib", ".dat", ".data")
 
 
 def _apply_limits(address_space_bytes: int, cpu_seconds: int) -> None:
@@ -55,12 +70,85 @@ def _apply_limits(address_space_bytes: int, cpu_seconds: int) -> None:
         address_space_bytes (int): Hard cap on the virtual address space
             (``RLIMIT_AS``). Allocations beyond it raise ``MemoryError``.
         cpu_seconds (int): Hard cap on consumed CPU time (``RLIMIT_CPU``).
-            The kernel sends ``SIGXCPU`` when it is reached, which bounds a
-            scan that spins without allocating (the wall-clock timeout in the
-            parent covers a child that blocks instead).
+            The kernel sends ``SIGXCPU`` at it. It cannot fire before the
+            parent's wall-clock timeout — CPU time never exceeds wall time in
+            a single-threaded child — so its job is the child the parent has
+            stopped waiting for: one orphaned when the API dies mid-scan would
+            otherwise spin until the container is reaped.
     """
     resource.setrlimit(resource.RLIMIT_AS, (address_space_bytes, address_space_bytes))
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+
+
+def _claim_the_oom_kill() -> None:
+    """Ask the kernel to pick this process first if the cgroup runs out.
+
+    The child shares the hub task's memory, so its own address-space cap is
+    not the only limit in play: when the task reaches its share the cgroup's
+    OOM killer chooses a victim. Raising our own ``oom_score_adj`` needs no
+    privilege and makes the scan that victim, rather than the API beside it.
+    Best-effort — the file does not exist off Linux.
+    """
+    try:
+        with open("/proc/self/oom_score_adj", "w", encoding="ascii") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+
+
+def _walk_streams(stream) -> None:
+    """Read every pickle in a stream into opcode tuples, as picklescan does.
+
+    One tuple per opcode, collected into a list, because picklescan collects
+    them into a list: the walk has to need the same memory as the scan it
+    stands in for, or it would pass where the scan blows up. ``genops`` stops
+    at ``STOP``, so the position is read back to continue with the next pickle
+    in the stream, which is how picklescan finds more than one.
+
+    Args:
+        stream (IO[bytes]): Binary stream to walk.
+    """
+    while True:
+        list(pickletools.genops(stream))
+        position = stream.tell()
+        if stream.read(1) == b"":
+            return
+        stream.seek(position)
+
+
+def _verify_pickle_streams(path: str) -> str | None:
+    """Walk every pickle stream picklescan will visit; report exhaustion.
+
+    A ``MemoryError`` under the address-space cap is what this exists to
+    catch: picklescan swallows it and reports the file as not-a-pickle, i.e.
+    clean. Here it is a failed scan. Only exhaustion is reported — any other
+    parse error is left to picklescan, whose verdict for those bytes (a
+    partial parse is ``scan_err``, already fail-closed in the parent) counts.
+
+    Args:
+        path (str): Absolute path of the file to walk.
+
+    Returns:
+        str | None: Why the walk could not complete under the limits, or None
+        when every stream parsed.
+    """
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as archive:
+                for member in archive.namelist():
+                    if member.lower().endswith(_PICKLE_MEMBER_SUFFIXES):
+                        with archive.open(member) as stream:
+                            _walk_streams(stream)
+            return None
+        with open(path, "rb") as stream:
+            _walk_streams(stream)
+    except (MemoryError, RecursionError) as e:
+        return f"the pickle walk ran out of memory ({type(e).__name__})"
+    except Exception:
+        # Not a pickle stream (or not a readable container): picklescan's own
+        # verdict for these bytes stands.
+        return None
+    return None
 
 
 def main(argv: list[str]) -> int:
@@ -89,6 +177,12 @@ def main(argv: list[str]) -> int:
         return EXIT_USAGE
 
     _apply_limits(address_space_bytes, cpu_seconds)
+    _claim_the_oom_kill()
+
+    exhausted = _verify_pickle_streams(path)
+    if exhausted is not None:
+        print(f"picklescan would not complete: {exhausted}", file=sys.stderr)
+        return EXIT_SCAN_ERROR
 
     # Imported after the limits are in place, and inside main() so that
     # importing this module (e.g. for its exit codes) never pulls picklescan in.
@@ -96,7 +190,7 @@ def main(argv: list[str]) -> int:
 
     try:
         result = scan_file_path(path)
-    except BaseException as e:  # noqa: BLE001 - MemoryError is a BaseException subclass in spirit here
+    except Exception as e:
         # Deliberately broad, and deliberately not re-raised: a traceback on
         # stderr says nothing the parent can use, and under a hit address-space
         # limit even formatting one can fail. The exit code is the signal.
