@@ -258,7 +258,8 @@ def test_main_waits_for_a_nifti(tmp_path, monkeypatch) -> None:
 
 def test_main_leaves_resources_off_scans_alone(tmp_path, monkeypatch) -> None:
     fake = FakeXnat(tmp_path)
-    assert _main(tmp_path, "/archive/experiments/XNAT_E00001/resources/NIFTI_SEG", monkeypatch, fake) == 0
+    uri = "/archive/experiments/XNAT_E00001/resources/NIFTI_SEG"  # pragma: allowlist secret
+    assert _main(tmp_path, uri, monkeypatch, fake) == 0
     assert fake.stored == []
 
 
