@@ -345,7 +345,7 @@ def test_drift_names_each_service_that_no_longer_matches() -> None:
     said = check_node.check_drift(DriftNode(drifted, images), declared).detail
     for expected in (
         "trust-api: its configuration differs from the compose files and kit",
-        "orthanc: runs an older ghcr.io/x/orthanc:v1 than this host now holds",
+        "orthanc: runs a different image than ghcr.io/x/orthanc:v1 now names on this host",
         "t-extra-1 runs a service the compose files do not declare",
         "omop-db: declared, and has no container",
     ):

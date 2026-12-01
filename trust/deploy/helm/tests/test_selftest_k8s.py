@@ -131,10 +131,13 @@ class FakeCluster:
     def mounts(self, pod, container):
         return self.fl_mounts if container == "fl-client" else []
 
-    def manifest_diff(self):
+    def manifest(self):
+        return "kind: Deployment"
+
+    def manifest_diff(self, manifest):
         return self.diff
 
-    def manifest_objects(self):
+    def manifest_objects(self, manifest):
         return self.objects
 
     def logs(self, pod, lines):
@@ -1306,23 +1309,26 @@ def test_a_comparison_that_did_not_run_could_not_run(diff):
 
 
 def test_the_comparison_only_reads(monkeypatch):
-    """helm get manifest, then kubectl diff: a server-side dry run that changes nothing."""
+    """helm get manifest once, then kubectl diff: a server-side dry run that changes nothing."""
     ran = []
 
     def fake_run(args, **kwargs):
-        ran.append(args)
+        ran.append((args, kwargs.get("env")))
         return subprocess.CompletedProcess(args, 0, stdout="kind: ConfigMap\n", stderr="")
 
     monkeypatch.setattr(selftest.subprocess, "run", fake_run)
+    monkeypatch.setenv("KUBECTL_EXTERNAL_DIFF", "colordiff -N -u")
     cluster = selftest.KubectlCluster("ns", "rel", "ctx")
-    assert cluster.manifest_diff() == (0, "")
-    cluster.manifest_objects()
-    assert [a[a.index("ns") + 1 :] for a in ran] == [
+    manifest = cluster.manifest()
+    assert cluster.manifest_diff(manifest) == (0, "")
+    cluster.manifest_objects(manifest)
+    assert [a[a.index("ns") + 1 :] for a, _ in ran] == [
         ["get", "manifest", "rel"],
         ["diff", "-f", "-"],
-        ["get", "manifest", "rel"],
         ["get", "-f", "-", "-o", "json", "--show-managed-fields", "--ignore-not-found"],
     ]
+    # The diff's header lines are what names the objects: the operator's own diff program could print others.
+    assert ran[1][1]["KUBECTL_EXTERNAL_DIFF"] == "diff -u -N"
 
 
 def test_the_release_reports_the_rows_every_platform_reports():

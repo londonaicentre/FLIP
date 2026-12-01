@@ -339,7 +339,8 @@ FL server answer from the containers that use them. It also tries two hosts no t
 ``www.wikipedia.org``) from inside the stack: one that answers is a ⚠️ row naming it, for your network and governance
 teams, and never fails the check. Last, it compares the running containers with what the compose files and your kit
 describe now, and names any service that differs: run it from the checkout the stack was started from. XNAT's own
-stack is not part of that comparison. It writes the result as a report under ``build/checks/``. The check never changes the outcome of the install: a service that is still starting shows
+stack is not part of that comparison, nor is a change made to a running container without recreating it
+(``docker network connect``, ``docker update``). It writes the result as a report under ``build/checks/``. The check never changes the outcome of the install: a service that is still starting shows
 as a ❌ row, and you run the check again when it has settled:
 
 .. code-block:: shell

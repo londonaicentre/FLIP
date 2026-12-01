@@ -180,6 +180,42 @@ class DockerNode:
                 down.append(f"{name} {running}/{desired} running")
         return down
 
+    def drift(self, declared: dict[str, str]) -> list[str]:
+        """How the Compose project differs from what its compose files and kit describe (FLIP#2078).
+
+        ``declared`` is `docker compose config --hash '*'`: each service and the hash of its rendered configuration.
+        Compose stamps that hash on every container it creates, so a service whose compose file, kit value or image
+        name changed since it was started shows here. The hash covers the image's name and not its content, so each
+        container's image is also compared with the image its name now resolves to on this host.
+
+        Not covered: XNAT's swarm stack, which carries no such hash; a change made to a running container without
+        recreating it (`docker network connect`, `docker update`), since the hash is stamped when it is created; and
+        a container made by hand with the label copied.
+        """
+        differences = []
+        seen: set[str] = set()
+        for name in self._names(f"label=com.docker.compose.project={self.project}", everything=True):
+            container = self._inspect(name)
+            labels = container.get("Config", {}).get("Labels") or {}
+            if labels.get("com.docker.compose.oneoff") == "True":
+                continue
+            service = labels.get("com.docker.compose.service", "")
+            seen.add(service)
+            if service not in declared:
+                differences.append(f"{name} runs a service the compose files do not declare")
+                continue
+            if labels.get("com.docker.compose.config-hash") != declared[service]:
+                differences.append(f"{service}: its configuration differs from the compose files and kit")
+            image = container.get("Config", {}).get("Image", "")
+            ok, current = self._run(["docker", "image", "inspect", "--format", "{{.Id}}", image])
+            if not ok:
+                differences.append(
+                    f"{service}: its image {image or '(unnamed)'} is no longer on this host to compare with"
+                )
+            elif current.strip() != container.get("Image"):
+                differences.append(f"{service}: runs a different image than {image} now names on this host")
+        return differences + [f"{service}: declared, and has no container" for service in sorted(set(declared) - seen)]
+
 
 def check_ready(node: DockerNode) -> Check:
     """Every container of the Compose project is running, and every service of the XNAT stack."""
@@ -193,40 +229,12 @@ def check_ready(node: DockerNode) -> Check:
 
 
 def check_drift(node: DockerNode, declared: dict[str, str]) -> Check:
-    """The Compose project still is what its compose files and kit describe (FLIP#2078).
-
-    ``declared`` is `docker compose config --hash '*'`: each service and the hash of its rendered configuration.
-    Compose stamps that hash on every container it creates, so a service whose compose file, kit value or image
-    name changed since it was started shows here. The hash covers the image's name and not its content, so each
-    container's image is also compared with the image its name now resolves to on this host.
-
-    Not covered: XNAT's swarm stack, which carries no such hash; and a container made by hand with the label copied.
-    """
+    """The Compose project still is what its compose files and kit describe: :meth:`DockerNode.drift`."""
     if not declared:
         raise RuntimeError("no declared configuration: `docker compose config --hash '*'` printed nothing")
-    differences = []
-    seen: set[str] = set()
-    for name in node._names(f"label=com.docker.compose.project={node.project}", everything=True):
-        container = node._inspect(name)
-        labels = container.get("Config", {}).get("Labels") or {}
-        if labels.get("com.docker.compose.oneoff") == "True":
-            continue
-        service = labels.get("com.docker.compose.service", "")
-        seen.add(service)
-        if service not in declared:
-            differences.append(f"{name} runs a service the compose files do not declare")
-            continue
-        if labels.get("com.docker.compose.config-hash") != declared[service]:
-            differences.append(f"{service}: its configuration differs from the compose files and kit")
-        image = container.get("Config", {}).get("Image", "")
-        ok, current = node._run(["docker", "image", "inspect", "--format", "{{.Id}}", image])
-        if not ok:
-            differences.append(f"{service}: its image {image or '(unnamed)'} is no longer on this host to compare with")
-        elif current.strip() != container.get("Image"):
-            differences.append(f"{service}: runs an older {image} than this host now holds")
-    differences += [f"{service}: declared, and has no container" for service in sorted(set(declared) - seen)]
     return node_checks.drift(
-        differences, f"{len(declared)} services match their compose configuration and image (XNAT's stack not compared)"
+        node.drift(declared),
+        f"{len(declared)} services match their compose configuration and image (XNAT's stack not compared)",
     )
 
 
