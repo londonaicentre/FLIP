@@ -162,7 +162,7 @@ include ../../deploy/portable.mk
 # Who XNAT's Container Service runs its jobs (dcm2niix, export-mask) as. Under FLIP_UID the
 # archive xnat-web writes is 640 to that uid, so the jobs must be the same uid or they can read
 # nothing; empty keeps each job image's own user (1001, xnat-web's default). Read by
-# docker-compose-stack.prod.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
+# docker-compose-stack.yml and written into the Docker backend by configure-dcm2niix.sh (FLIP#1731).
 export XNAT_CS_CONTAINER_USER := $(if $(FLIP_UID),$(FLIP_UID):$(FLIP_GID))
 
 # uid/gid every XNAT bind-mount source must be owned by (XNAT_CONTAINER_UID/GID, from
@@ -289,7 +289,8 @@ endif
 # receiver to the trust's network. The Helm chart exposes its DICOM Service on the same test. An
 # unset PACS_HOST is the mock, as in configure-xnat.sh; an empty one publishes nothing either, and
 # configure-xnat.sh refuses it.
-ifneq ($(filter-out orthanc,$(PACS_HOST)),)
+REAL_PACS := $(filter-out orthanc,$(PACS_HOST))
+ifneq ($(REAL_PACS),)
 STACK_FILES += -c docker-compose-stack.real-pacs.yml
 endif
 
@@ -520,6 +521,32 @@ xnat-check-ports:
 		echo "       Nothing was changed."; \
 		exit 1; \
 	fi
+ifneq ($(REAL_PACS),)
+	@# A real PACS's receiver is published in host mode (FLIP#1143): bound on the node, so a port another
+	@# process holds fails the xnat-web task to bind and Swarm retries it forever while the deploy waits.
+	@# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
+	@ours="$$(docker service inspect $(XNAT_STACK)_xnat-web --format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"; \
+	case "$$ours " in *" $(XNAT_PORT_EFFECTIVE) "*) exit 0;; esac; \
+	probe='command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)" && echo PROBED'; \
+	ctx="$$(docker context show 2>/dev/null)"; \
+	case "$$(docker context inspect "$$ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
+		ssh://*) held="$$(ssh -o BatchMode=yes "$$ctx" "$$probe" 2>/dev/null)";; \
+		*) held="$$(sh -c "$$probe" 2>/dev/null)";; \
+	esac; \
+	case "$$held" in \
+		NO_SS) why="ss is not installed on the node";; *PROBED) why="";; *) why="the probe did not run on the node";; \
+	esac; \
+	held="$$(printf '%s\n' "$$held" | grep -v '^PROBED$$')"; \
+	if [ -n "$$why" ]; then \
+		echo "⚠️  $$why: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free. If something holds it, xnat-web cannot bind it."; \
+	elif [ -n "$$held" ]; then \
+		echo "ERROR: XNAT_PORT $(XNAT_PORT_EFFECTIVE) is already in use on the node:"; \
+		printf '%s\n' "$$held" | sed 's/^/       /'; \
+		echo "       A real PACS's DICOM receiver is published in host mode and needs the port to itself."; \
+		echo "       Free it, or give the kit ($(KIT_FILE)) another XNAT_PORT and tell the PACS team. Nothing was changed."; \
+		exit 1; \
+	fi
+endif
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
 # Move a LIVE XNAT to the kit's XNAT_TAG with its data in place: back up the database,
@@ -891,8 +918,11 @@ endif
 # rather than assume both sides derived the same FLIP_INSTANCE. A mismatch (most likely the
 # standalone path with FLIP_INSTANCE unset) otherwise deploys a healthy-looking XNAT that
 # imaging-api cannot reach, surfacing much later as an opaque image-pull failure.
+# Judged on imaging-api, the trust service that calls XNAT: not on any container of the project, since the
+# fl-client is deliberately on no trust network (FLIP-SR-102) and would read as a mismatch.
 define check_network_matches_trust
-	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" -q 2>/dev/null | head -1); \
+	@actual=$$(docker ps --filter "label=com.docker.compose.project=$(TRUST_PROJECT)" \
+		--filter "label=com.docker.compose.service=imaging-api" -q 2>/dev/null | head -1); \
 	if [ -n "$$actual" ]; then \
 	  nets=$$(docker inspect "$$actual" --format '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' 2>/dev/null); \
 	  case " $$nets " in \

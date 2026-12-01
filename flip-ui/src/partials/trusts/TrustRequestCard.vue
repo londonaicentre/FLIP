@@ -11,7 +11,7 @@
     limitations under the License.
 -->
 
-<!-- A project awaiting the Trust Admin's decision (FLIP#1258, design_handoff_my_trust): an amber-railed card with
+<!-- A project awaiting the Trust Admin's decision (FLIP#1258, design_handoff_my_trust): a card with
      the owner and staging date, the facts the decision needs, a link to the project's cohort query, and
      Approve / Decline. The page owns the confirmation and the call. -->
 <template>
@@ -20,7 +20,6 @@
         :data-project="decision.projectId"
         class="flex overflow-hidden bg-white border border-gray-200 rounded-xl shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:bg-dark-canvas dark:border-dark-border"
     >
-        <div class="w-[3px] shrink-0 bg-amber-500" aria-hidden="true" />
         <div class="flex-1 min-w-0">
             <div class="px-6 py-5">
                 <div class="flex flex-wrap items-start justify-between gap-3">
@@ -85,7 +84,7 @@
                     View query
                 </router-link>
                 <span v-else class="text-note text-gray-500 dark:text-gray-300">No cohort query</span>
-                <div class="flex gap-2 ml-auto">
+                <div v-if="decision.canDecide" class="flex gap-2 ml-auto">
                     <AiButton data-test="decline-btn" :disabled="busy" @click="emit('decide', 'decline')">
                         Decline
                     </AiButton>
@@ -93,6 +92,15 @@
                         Approve
                     </AiButton>
                 </div>
+                <!-- Support view of a trust that decides for itself (FLIP#2177). -->
+                <p
+                    v-else
+                    data-test="decided-by-trust"
+                    class="inline-flex items-center gap-1.5 ml-auto text-note text-gray-500 dark:text-gray-300"
+                >
+                    <icon-heroicons-outline-lock-closed class="w-4 h-4" aria-hidden="true" />
+                    Only this Trust's own admin decides
+                </p>
             </div>
         </div>
     </article>

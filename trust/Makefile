@@ -123,8 +123,9 @@ include ../deploy/portable.mk
 # children) and on Flower it does not share imaging-api's UID: the Flower client is built
 # on the upstream flwr/base image, which runs as `app` (uid/gid 49999). Mirrors the K8s
 # chart's images-init (trust/deploy/helm/templates/fl-client.yaml):
-#   * FLIP_UID set (a deployed kit's knob; the dev composes ignore it) — FLIP_UID:FLIP_GID,
-#     0755: imaging-api and the client are then the same user, whichever backend (FLIP#1731).
+#   * FLIP_UID set, prod/stag — FLIP_UID:FLIP_GID, 0755: imaging-api and the client are then the
+#     same user, whichever backend (FLIP#1731). Development ignores FLIP_UID here: its composes
+#     run imaging-api and the clients as the host user (or Flower's 49999 + host group) either way.
 #   * FLARE, any env      — the base dir's own owner:group, 0755. Its client shares
 #     imaging-api's UID, so owner write covers both writers.
 #   * Flower, prod/stag     — <base-uid>:49999, 0775. The prod compose adds no
@@ -143,7 +144,7 @@ include ../deploy/portable.mk
 define ensure_net_dirs
 	@base="$(IMAGES_BASE)"; \
 	mkdir -p "$$base/net-1" "$$base/net-2"; \
-	if [ -n "$(FLIP_UID)" ]; then \
+	if [ -n "$(if $(IS_DEPLOYED),$(FLIP_UID))" ]; then \
 	  owner="$(API_UID):$(API_GID)"; mode=755; \
 	elif [ "$(FL_BACKEND)" = "flower" ]; then \
 	  owner="$$($(call stat_fmt,%u) "$$base"):$(if $(IS_DEPLOYED),49999,$(DOCKER_GID))"; mode=775; \
@@ -676,7 +677,7 @@ GOVERNANCE_INIT = $(if $(filter nvflare,$(FL_BACKEND)),fl-governance-init)
 # Then fl-client-init does every write into their kits, which they mount read-only (FLIP#1570).
 FL_CLIENT_INIT = $(if $(filter nvflare,$(FL_BACKEND)),fl-client-init)
 # What an fl-client image needs for that: the init script and the client's write-free check.
-FL_CLIENT_INIT_PROBE = $(if $(FL_CLIENT_INIT),test -x /app/fl-client-init.sh && python -m flip.nvflare.site_policy --help)
+FL_CLIENT_INIT_PROBE = $(if $(FL_CLIENT_INIT),test -x /opt/flip/fl-client-init.sh && python -m flip.nvflare.site_policy --help)
 
 # Hubless self-test of this host's trust stack (FLIP#1390): a kit that needs no hub, the
 # production stack as slot 1, health/seed/auth/C-STORE/FL-client checks, a report under

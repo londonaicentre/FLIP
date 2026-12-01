@@ -170,6 +170,17 @@ describe("AiHeader", () => {
         expect(mockGetTrustDecisions).not.toHaveBeenCalled();
     });
 
+    it.each([["CanApproveProjects"], ["CanManageDeployments"]])(
+        "adds My Trust for hub support holding %s, with no badge (FLIP#2177)",
+        permission => {
+            const component = mountHeader({ permissions: [permission] });
+
+            const navLinks = component.find("[data-test='top-nav']").findAll("a");
+            expect(navLinks.map(l => l.attributes("data-to"))).toContain("/my-trust");
+            expect(mockGetTrustDecisions).not.toHaveBeenCalled();
+        }
+    );
+
     it("hides the Admin nav item when the user lacks CanAccessAdminPanel", () => {
         const component = mountHeader({ permissions: [] });
         const navLinks = component.find("[data-test='top-nav']").findAll("a");

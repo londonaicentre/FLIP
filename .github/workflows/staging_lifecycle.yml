@@ -248,9 +248,10 @@ jobs:
           FLIP_ENVIRONMENT: aws-stag
           TF_HUB: ${{ vars.TF_HUB }}
           AWS_REGION: ${{ vars.AWS_REGION }}
+          ACTION: ${{ inputs.action || 'stop-stag' }}
         run: |
           set -euo pipefail
-          action="${{ inputs.action || 'stop-stag' }}"
+          action="${ACTION}"
           case "${action}" in
             start-stag) deploy/aws/scripts/staging-power.sh start ;;
             start-stag-data) deploy/aws/scripts/staging-power.sh start-data ;;

@@ -132,6 +132,18 @@ class TestCompleteFlareKitNames:
         # The hub's own kits are expected to fall short: no warning for them.
         assert not caplog.records
 
+    def test_complete_kit_not_named_trust_is_not_claimable(self, mock_get_settings, mock_s3, caplog):
+        """flip-api's role reads only Trust_* kits, so it could not hand this one out."""
+        self._settings(mock_get_settings)
+        mock_s3.return_value.list_objects.return_value = [*_kit("net-1", "Trust_1"), *_kit("net-1", "site-a")]
+
+        with caplog.at_level(logging.WARNING, logger="flip_api.seed"):
+            assert resolve_fl_kit_slot_names() == ["Trust_1"]
+
+        assert [record.getMessage() for record in caplog.records] == [
+            "FLARE kit 'site-a' is not claimable: its name is not Trust_*."
+        ]
+
     def test_kit_incomplete_or_missing_on_a_net_is_not_claimable(self, mock_get_settings, mock_s3, caplog):
         """An interrupted upload, or a net added after the kit was minted: left out, and the log says why."""
         self._settings(mock_get_settings)

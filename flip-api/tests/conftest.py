@@ -20,6 +20,8 @@ import os
 # decode fails with "Incorrect padding" mid-test (see test_trust_tasks).
 _TEST_ENV_DEFAULTS = {
     "AES_KEY_BASE64": "QgZ+TBA0lUxcuCiRPLneFe/JjMaUEUJWHACHHGz2gGA=",  # 32-byte key, base64  # pragma: allowlist secret
+    # DevSettings has no default for it (make up mints it), and the settings singleton is built at import.
+    "KEYCLOAK_ADMIN_CLIENT_SECRET": "test-keycloak-admin-client-secret",  # pragma: allowlist secret
 }
 
 for _key, _value in _TEST_ENV_DEFAULTS.items():
