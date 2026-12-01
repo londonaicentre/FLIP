@@ -187,8 +187,12 @@ class KubectlCluster:
         return None if found is None else found.get("items", [found])
 
     def manifest_documents(self, manifest: str) -> list[dict]:
-        """The manifest's objects as JSON, converted by kubectl with a client-side dry run that sends nothing."""
-        ok, out = self._run([*self.kubectl, "apply", "--dry-run=client", "-o", "json", "-f", "-"], stdin=manifest)
+        """The manifest's objects as JSON, converted by kubectl with a client-side dry run that sends nothing.
+
+        `create`, not `apply`: a client-side apply prints the manifest merged onto the live object, which would
+        count every field added by hand as declared.
+        """
+        ok, out = self._run([*self.kubectl, "create", "--dry-run=client", "-o", "json", "-f", "-"], stdin=manifest)
         if not ok:
             raise RuntimeError(f"kubectl could not read the release's manifest: {out[:200]}")
         documents, decoder, at = [], json.JSONDecoder(), 0

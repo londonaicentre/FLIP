@@ -1353,7 +1353,7 @@ def test_the_comparison_only_reads(monkeypatch):
         ["get", "manifest", "rel"],
         ["diff", "-f", "-"],
         ["get", "-f", "-", "-o", "json", "--show-managed-fields", "--ignore-not-found"],
-        ["apply", "--dry-run=client", "-o", "json", "-f", "-"],
+        ["create", "--dry-run=client", "-o", "json", "-f", "-"],
     ]
     # The diff's header lines are what names the objects: the operator's own diff program could print others.
     assert ran[1][1]["KUBECTL_EXTERNAL_DIFF"] == "diff -u -N"
