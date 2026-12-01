@@ -84,6 +84,23 @@ def test_abort_run_rejects_non_numeric_run_id(client, src_root):
     assert response.status_code == 422
 
 
+def test_abort_run_rejects_negative_run_id(client, src_root, monkeypatch):
+    monkeypatch.setattr(app_module.subprocess, "run", lambda *args, **kwargs: pytest.fail("CLI must not run"))
+    assert client.delete("/abort_run/-1").status_code == 422
+
+
+def test_abort_run_accepts_zero(client, src_root, mock_flwr_run):
+    mock_flwr_run(returncode=0, stdout=_FLWR_STOP_OK)
+    assert client.delete("/abort_run/0").json() == {"job_id": "0", "status": "STOPPED"}
+
+
+@pytest.mark.parametrize("run_id", ["--help", "-1", "1 --help"])
+def test_internal_stop_rejects_invalid_run_id(run_id, monkeypatch):
+    monkeypatch.setattr(app_module.subprocess, "run", lambda *args, **kwargs: pytest.fail("CLI must not run"))
+    with pytest.raises(app_module.HTTPException):
+        app_module._stop_flwr_run(run_id)
+
+
 # --- Supervised nets: an aborted run's lifetime ends with it (#2162) ---
 
 MODEL = "6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b"

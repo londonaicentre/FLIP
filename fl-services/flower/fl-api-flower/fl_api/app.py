@@ -30,6 +30,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
+from pydantic import NonNegativeInt
 from tomlkit import TOMLDocument, document, dumps, parse
 
 from fl_api.schemas import (
@@ -1187,7 +1188,18 @@ def _stop_flwr_run(run_id: str) -> None:
     Raises:
         HTTPException: When ``flwr stop`` failed.
     """
-    result = _run_flwr_command(["flwr", "stop", run_id, "local", "--format", "json"], _get_src_root(), "stop")
+    # Run IDs can come from the SuperLink's JSON as well as a submit response. Convert
+    # them to a non-negative integer before passing them to the CLI, so they cannot
+    # introduce an option or another command argument.
+    try:
+        numeric_run_id = int(run_id)
+        if numeric_run_id < 0:
+            raise ValueError("negative run id")
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Invalid Flower run id.") from err
+    result = _run_flwr_command(
+        ["flwr", "stop", str(numeric_run_id), "local", "--format", "json"], _get_src_root(), "stop"
+    )
     if result.returncode != 0:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1336,13 +1348,15 @@ def _find_terminal_run(src_root: Path, run_id: str) -> JobMetadata | None:
 
 @router.delete("/abort_run/{run_id}", status_code=status.HTTP_200_OK, response_model=JobMetadata)
 @router.delete("/abort_job/{run_id}", include_in_schema=False)  # alias, hide from docs
-def abort_run(run_id: int) -> JobMetadata:
+def abort_run(run_id: NonNegativeInt) -> JobMetadata:
     # Flower run ids are integers (flwr Context.run_id: int). Typing the path param as int
     # makes FastAPI reject any non-numeric value with 422 before it can reach the `flwr
     # stop` argv, closing the command-line-injection surface; downstream code keeps using
     # the string form.
     src_root = _get_src_root()
-    run_id_str = str(run_id)
+    # FastAPI validates the constraint; explicit conversion also makes the numeric
+    # boundary visible to static analysis before the value enters the command line.
+    run_id_str = str(int(run_id))
     command = ["flwr", "stop", run_id_str, "local", "--format", "json"]
     result = _run_flwr_command(command, src_root, "stop")
 
