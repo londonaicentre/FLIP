@@ -17,8 +17,9 @@
 # After approval the apply job replans under a non-cancelling lock and checks that
 # the disruptive changes match; no Terraform plan is uploaded as an artifact.
 #
-# On develop, newer plans supersede older pending approvals and a stale commit is
-# skipped before apply. Staging power operations and UI/demo publication share
+# On develop, approval jobs supersede earlier entrants to their concurrency group;
+# GitHub does not order them by commit, so a late older job can cancel a newer
+# approval. The tip check still prevents a stale apply. Staging power and publication share
 # the apply lock. On main the whole workflow queues in order, including release
 # dispatches, so a pending release cannot be displaced by a later push. A release
 # whose branch has moved fails rather than rolling production back.
@@ -279,7 +280,7 @@ jobs:
       cancel-in-progress: true
     permissions: {}
     steps:
-      - run: echo 'A newer staging deployment supersedes older pending approvals.'
+      - run: echo 'Claimed the staging approval group; an earlier entrant is cancelled.'
 
   approve-fl:
     name: Wait for FL quiescence

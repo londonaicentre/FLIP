@@ -1443,8 +1443,11 @@ the approval; it is an operator attestation, not a live test of `/fl/quiesce`.
 
 When the workflow waits, enable deployment mode, wait until `/fl/quiesce` reports
 mode ON and no BUSY net, then approve the waiting job. Disable deployment mode
-after the deployment finishes. On `develop`, newer runs supersede earlier pending
-approvals; a stale commit is skipped before applying. The apply replans under a
+after the deployment finishes. On `develop`, the approval concurrency group cancels
+an earlier entrant, but GitHub orders jobs by when they enter the group, not by
+commit. A late older job can therefore cancel the latest approval and leave the
+latest commit undeployed; dispatch a new run for the current tip if this happens.
+A stale commit is skipped before applying. The apply replans under a
 non-cancelling lock and compares the complete FL changes with the approved plan.
 If impact differs, the run fails without applying: dispatch a fresh run and
 approve its new plan. No sensitive Terraform plan is uploaded as an artifact.
