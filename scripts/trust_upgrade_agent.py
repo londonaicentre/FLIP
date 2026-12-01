@@ -24,7 +24,8 @@ then upgrades only when every condition holds: the switch is on, the site is beh
 failed-release rule allows it, the site is healthy, the clock is inside the maintenance window and no
 job holds the trust. It then claims a lease (``POST /trust/upgrade-status`` ``STARTING``; the hub
 re-checks "no job" under a row lock and refuses with 409 if one just landed), pulls the published chart
-for the target release and runs ``helm upgrade --reset-then-reuse-values`` (the live release already
+for the target release, stops (changing nothing) if the release would write a Role or RoleBinding, and
+runs ``helm upgrade --reset-then-reuse-values`` (the live release already
 holds the per-trust values, so the pod needs no kit parsing and no generated override). It waits for
 the site to come up on the target, checks the governance document was not changed outside Helm, and
 reports the outcome. A failed attempt is never rolled back by the agent and never retried until an
@@ -37,8 +38,8 @@ Usage (the chart's CronJob passes these):
         --chart-repository oci://ghcr.io/londonaicentre/charts/flip-trust --kit-name <CODE> --hub prod \\
         --budget-seconds <n> [--dry-run]
 
-Exit codes: 0 the tick completed (including "nothing to do" and a refused claim), 1 the upgrade ran and
-failed, 2 the hub or the projected key could not be read.
+Exit codes: 0 the tick completed (including "nothing to do" and a refused claim), 1 the upgrade was
+attempted and failed (a stop before helm upgrade included), 2 the hub or the projected key could not be read.
 """
 
 from __future__ import annotations
@@ -430,83 +431,154 @@ def helm_timeout_s(cluster: Cluster, now: Callable[[], float] = time.monotonic) 
     return max(60, min(hook, int(budget) - 2 * VERIFY_TIMEOUT_S))
 
 
-# The per-image pins (templates/_helpers.tpl flip-trust.imageTag) the kit can set beside global.image.tag.
-IMAGE_PINS = ("flClient.image.pin", "omopDb.image.pin", "orthanc.image.pin", "xnat.image.pin")
-
-
-def _dig(values: dict, path: str) -> object:
-    for key in path.split("."):
-        values = values.get(key) if isinstance(values, dict) else None
-    return values
+# `make upgrade-trust-k8s` writes the kit's DOCKER_FL_TAG on every move, which the chart renders as this pin.
+FL_CLIENT_PIN = "flClient.image.pin"
 
 
 def moving_pins(values: dict) -> list[str]:
-    """The pins that only track the release, so move with it (FLIP#2186).
+    """The pins that move with the release: the FL client's, when it names the release being left (FLIP#2186).
 
-    ``make upgrade-trust-k8s`` writes the kit's DOCKER_FL_TAG on every move, so a trust upgraded by hand
-    carries ``flClient.image.pin`` equal to its release. A pin equal to the release being left is that;
-    one that differs is a deliberate hold and stays.
+    ``make upgrade-trust-k8s`` pins the FL client to every release it moves to, so a pin equal to the release
+    only tracks it. Any other pin is a hold and stays: an FL client pin naming another build, and the omop-db,
+    orthanc and XNAT pins, which only an operator sets.
     """
-    release = _dig(values, "global.image.tag")
-    return [path for path in IMAGE_PINS if release and _dig(values, path) == release]
+    release = ((values.get("global") or {}).get("image") or {}).get("tag")
+    pin = ((values.get("flClient") or {}).get("image") or {}).get("pin")
+    return [FL_CLIENT_PIN] if release and pin == release else []
 
 
 RBAC_KINDS = {"Role", "RoleBinding"}
+# Set by Helm or kubectl on the live object, never by the chart.
+TOOL_ANNOTATIONS = {
+    "meta.helm.sh/release-name",
+    "meta.helm.sh/release-namespace",
+    "kubectl.kubernetes.io/last-applied-configuration",
+}
+# Each pre-check call gets this long, so a slow API server cannot eat the budget helm upgrade needs.
+PRECHECK_TIMEOUT_S = 120
 
 
-def _rbac_shape(obj: dict) -> dict:
-    """What a write of a Role or RoleBinding carries that Kubernetes checks: labels, rules, binding."""
-    meta = obj.get("metadata") or {}
-    shape = {
-        "labels": meta.get("labels") or {},
-        "rules": obj.get("rules") or [],
-        "roleRef": obj.get("roleRef"),
-        "subjects": obj.get("subjects") or [],
-    }
-    return json.loads(json.dumps(shape, sort_keys=True))
-
-
-def rbac_change(rendered: list[dict], live: list[dict]) -> list[str]:
-    """The Roles and RoleBindings the upgrade would create or rewrite (hooks aside), as "Kind/name".
-
-    Kubernetes lets a Role be written only by someone holding every rule in it, and a RoleBinding only
-    by someone holding its Role's rules. The agent holds few of them (never ``secrets``), so a release
-    that changes either has to be moved by an operator. Helm leaves an unchanged one alone, and the chart
-    keeps versions out of their labels so that is the usual case (FLIP#2185). Hook objects are recreated
-    on every upgrade whatever they hold; the chart test keeps their rules inside the agent's own.
-    """
-    have = {(o.get("kind"), (o.get("metadata") or {}).get("name")): _rbac_shape(o) for o in live}
-    changed = []
-    for obj in rendered:
-        meta = obj.get("metadata") or {}
-        if obj.get("kind") not in RBAC_KINDS or "helm.sh/hook" in (meta.get("annotations") or {}):
+def _rbac_shapes(objects: list[dict]) -> dict[str, dict]:
+    """The fields the chart sets on each Role and RoleBinding, by "Kind/name"."""
+    shapes = {}
+    for obj in objects:
+        if obj.get("kind") not in RBAC_KINDS:
             continue
-        key = (obj["kind"], meta.get("name"))
-        if have.get(key) != _rbac_shape(obj):
-            changed.append(f"{key[0]}/{key[1]}")
-    return changed
+        meta = obj.get("metadata") or {}
+        annotations = {k: v for k, v in (meta.get("annotations") or {}).items() if k not in TOOL_ANNOTATIONS}
+        shapes[f"{obj['kind']}/{meta.get('name')}"] = {
+            "labels": meta.get("labels") or {},
+            "annotations": annotations,
+            "rules": obj.get("rules") or [],
+            "roleRef": obj.get("roleRef") or {},
+            "subjects": obj.get("subjects") or [],
+        }
+    return shapes
 
 
-def rbac_documents(rendered: str) -> list[dict]:
-    """The Roles and RoleBindings in ``helm template`` output, as objects.
+def _holds(live: dict, want: dict) -> bool:
+    """Whether the live object already says all the release does; labels others added are left alone by Helm."""
+    return all(live[f] == want[f] for f in ("rules", "roleRef", "subjects")) and all(
+        live[f].get(k) == v for f in ("labels", "annotations") for k, v in want[f].items()
+    )
 
-    Read through ``kubectl`` (client side, nothing sent) so the agent image needs no YAML library.
+
+def rbac_change(deployed: list[dict], target: list[dict], live: list[dict]) -> list[str]:
+    """The Roles and RoleBindings ``helm upgrade`` would create or patch, as "Kind/name" (FLIP#2185).
+
+    Kubernetes lets a Role be written only by someone holding every rule in it, and a RoleBinding only by
+    someone holding its Role's rules. The agent holds few of them (never ``secrets``), so a release that
+    writes one is moved by an operator. Helm patches an object when the release changes it (a label it
+    drops included) or when the live one has drifted from it; a label another tool added stays untouched.
+    Hooks are not in a manifest: Helm recreates them whatever they hold, and the chart test keeps their
+    rules inside the agent's own.
     """
-    docs = [
-        d for d in re.split(r"^---\s*$", rendered, flags=re.M) if re.search(r"^kind: (Role|RoleBinding)\s*$", d, re.M)
+    before, after, now = _rbac_shapes(deployed), _rbac_shapes(target), _rbac_shapes(live)
+    return [
+        key for key, want in after.items() if before.get(key) != want or key not in now or not _holds(now[key], want)
     ]
-    if not docs:
-        return []
-    out = run(["kubectl", "create", "--dry-run=client", "-o", "json", "-f", "-"], Path("/"), input="\n---\n".join(docs))
+
+
+def run_quick(cmd: list[str], cwd: Path, **kw) -> subprocess.CompletedProcess:
+    """``run`` with a short timeout of its own, for the checks before ``helm upgrade``."""
+    budget = remaining_budget()
+    kw["timeout"] = PRECHECK_TIMEOUT_S if budget is None else max(1, min(PRECHECK_TIMEOUT_S, int(budget)))
+    return run(cmd, cwd, **kw)
+
+
+def _ok(out: subprocess.CompletedProcess, what: str) -> str:
     if out.returncode != 0:
-        raise ValueError(out.stderr[-400:])
-    # One JSON document per object, back to back (a List only when the input was one).
-    decoder, text, at, objects = json.JSONDecoder(), out.stdout.strip(), 0, []
+        raise ValueError(f"{what} failed: {(out.stderr or out.stdout)[-400:].strip()}")
+    return out.stdout
+
+
+def manifest_objects(manifest: str) -> list[dict]:
+    """A Helm manifest as objects.
+
+    Parsed by a client-side ``kubectl`` dry run (it reads the API's discovery, creates nothing), so the
+    agent image needs no YAML library. kubectl prints one JSON document per object, back to back.
+    """
+    if not manifest.strip():
+        return []
+    cmd = [
+        "kubectl",
+        "create",
+        "--dry-run=client",
+        "--validate=false",
+        "--request-timeout=60s",
+        "-o",
+        "json",
+        "-f",
+        "-",
+    ]
+    text = _ok(run_quick(cmd, Path("/"), input=manifest), "kubectl reading the manifest").strip()
+    decoder, at, objects = json.JSONDecoder(), 0, []
     while at < len(text):
         obj, end = decoder.raw_decode(text, at)
-        objects.extend(obj.get("items", []) if obj.get("kind") == "List" else [obj])
+        objects.extend((obj.get("items") or []) if obj.get("kind") == "List" else [obj])
         at = re.compile(r"\s*").match(text, end).end()
     return objects
+
+
+def _upgrade_cmd(cluster: Cluster, chart: Path, set_args: list[str]) -> list[str]:
+    """The one ``helm upgrade`` both the check and the upgrade run, so they render the same release."""
+    return [
+        "helm",
+        "upgrade",
+        cluster.release,
+        str(chart),
+        "--namespace",
+        cluster.namespace,
+        "--reset-then-reuse-values",
+        *set_args,
+    ]
+
+
+def precheck(cluster: Cluster, chart: Path, tag: str, env: dict[str, str]) -> tuple[list[str], list[str]]:
+    """The upgrade's ``--set`` arguments, and the Roles and RoleBindings it would write.
+
+    The target comes from a ``helm upgrade --dry-run`` of the same command, so Helm resolves the values as
+    the upgrade will. What it compares against is the last deployed revision, the one Helm patches from.
+    """
+    release, ns = cluster.release, cluster.namespace
+    history = json.loads(
+        _ok(run_quick(["helm", "history", release, "-n", ns, "-o", "json"], Path("/"), env=env), "helm history")
+    )
+    deployed = [entry["revision"] for entry in history if entry.get("status") == "deployed"]
+    if not deployed:
+        raise ValueError("the release has no deployed revision")
+    revision = str(max(deployed))
+    values_cmd = ["helm", "get", "values", release, "-n", ns, "--revision", revision, "-o", "json"]
+    values = json.loads(_ok(run_quick(values_cmd, Path("/"), env=env), "helm get values") or "{}")
+    sets = [f"global.image.tag={tag}", "xnat.initJob.enabled=true", *(f"{p}={tag}" for p in moving_pins(values))]
+    set_args = [arg for kv in sets for arg in ("--set", kv)]
+    dry_cmd = [*_upgrade_cmd(cluster, chart, set_args), "--dry-run=client", "-o", "json"]
+    target = json.loads(_ok(run_quick(dry_cmd, Path("/"), env=env), "helm upgrade --dry-run"))["manifest"]
+    manifest_cmd = ["helm", "get", "manifest", release, "-n", ns, "--revision", revision]
+    deployed_manifest = _ok(run_quick(manifest_cmd, Path("/"), env=env), "helm get manifest")
+    live_cmd = ["kubectl", "get", "roles,rolebindings", "-n", ns, "--request-timeout=60s", "-o", "json"]
+    live = json.loads(_ok(run_quick(live_cmd, Path("/")), "kubectl get roles,rolebindings"))["items"]
+    return set_args, rbac_change(manifest_objects(deployed_manifest), manifest_objects(target), live)
 
 
 def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str, bool]:
@@ -516,9 +588,8 @@ def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str, bool]:
     ``sync-kit`` last wrote, so the pod parses no kit and generates no override file. Not
     plain ``--reuse-values``: that renders against the *previous* chart's defaults, so a value the new
     release adds would be missing at render time. This flag takes the new chart's defaults and re-applies
-    the stored overrides on top (Helm 3.14+; the agent image pins 3.17.3). Only
-    ``global.image.tag`` moves, with the per-image pins (omopDb, orthanc, xnat, flClient) that only
-    track it (``moving_pins``); a pin that differs is a deliberate hold the kit owns and stays.
+    the stored overrides on top (Helm 3.14+; the agent image pins 3.17.3). ``global.image.tag`` moves, and
+    the FL client's pin when it only tracks the release (``moving_pins``); every other pin is a hold and stays.
 
     ``xnat.initJob.enabled=true`` (FLIP#2071): ``make deploy`` stores it as false because the Makefile
     runs xnat-init itself after the rollout, and the stored overrides would otherwise carry that into
@@ -528,25 +599,11 @@ def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str, bool]:
     No ``--install``: a release the configmap driver cannot see (one still recorded as Secrets) has
     to fail loudly here rather than be installed a second time underneath the running one.
 
-    Returns (ok, log tail, started): ``started`` is False when it stopped before ``helm upgrade``, so the
-    site was not touched.
+    Returns (ok, detail, started): ``started`` is False when it stopped before ``helm upgrade``, so
+    nothing was changed.
     """
     env = {**os.environ, "HELM_DRIVER": HELM_DRIVER}
     version = tag[1:] if tag.startswith("v") else tag
-    timeout_s = helm_timeout_s(cluster)
-    hook_s = dump_hook_ceiling_s(cluster)
-    if timeout_s < hook_s:
-        # Starting anyway would stop helm waiting for a dump that is still running, and the dump then
-        # leaves xnat-web at 0 on a failed upgrade. The chart refuses a budget that cannot cover the
-        # hook (`autoUpgrade.activeDeadlineSeconds`, templates/upgrade-agent.yaml), so this is the
-        # tail of a hand-edited release.
-        return (
-            False,
-            f"helm would have {timeout_s}s but the xnat-db dump hook alone can take {hook_s}s, so the "
-            "upgrade was not started: an interrupted dump hook leaves xnat-web down. Raise "
-            "autoUpgrade.activeDeadlineSeconds, or lower xnat.db.migrateDump.timeoutSeconds.",
-            False,
-        )
     with tempfile.TemporaryDirectory() as tmp:
         pulled = run(
             ["helm", "pull", cluster.chart_repository, "--version", version, "--untar", "--untardir", tmp],
@@ -557,66 +614,34 @@ def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str, bool]:
             tail = (pulled.stderr or pulled.stdout)[-LOG_TAIL_BYTES:]
             return False, f"helm pull {cluster.chart_repository}:{version} failed:\n{tail}", False
         chart = Path(tmp) / "flip-trust"
-        values_out = run(
-            ["helm", "get", "values", cluster.release, "-n", cluster.namespace, "-o", "json"], Path(tmp), env=env
-        )
-        if values_out.returncode != 0:
-            return False, f"could not read the release values:\n{values_out.stderr[-400:]}", False
-        values_file = Path(tmp) / "values.json"
-        values_file.write_text(values_out.stdout or "{}")
-        pins = [f"{path}={tag}" for path in moving_pins(json.loads(values_out.stdout or "{}"))]
-        sets = [f"global.image.tag={tag}", "xnat.initJob.enabled=true", *pins]
-        set_args = [arg for kv in sets for arg in ("--set", kv)]
-        rendered = run(
-            [
-                "helm",
-                "template",
-                cluster.release,
-                str(chart),
-                "--namespace",
-                cluster.namespace,
-                "-f",
-                str(values_file),
-                *set_args,
-            ],
-            Path(tmp),
-            env=env,
-        )
-        live = run(["kubectl", "get", "roles,rolebindings", "-n", cluster.namespace, "-o", "json"], Path(tmp))
         try:
-            if rendered.returncode != 0 or live.returncode != 0:
-                raise ValueError((rendered.stderr or live.stderr)[-400:])
-            changed = rbac_change(rbac_documents(rendered.stdout), json.loads(live.stdout).get("items", []))
-        except ValueError as exc:
-            return False, f"could not compare the release's RBAC with the cluster's: {exc}", False
+            set_args, changed = precheck(cluster, chart, tag, env)
+        except Exception as exc:  # noqa: BLE001 - any failure here is a stop, and nothing has been changed yet
+            return False, f"could not check what {tag} changes ({type(exc).__name__}: {exc})", False
         if changed:
             return (
                 False,
-                (
-                    f"{tag} changes RBAC the agent cannot write ({', '.join(changed)}): Kubernetes lets only someone "
-                    "holding a Role's rules write it. Upgrade this trust by hand (make upgrade-trust-k8s), then clear "
-                    "the failure."
-                ),
+                f"{tag} writes RBAC the agent does not hold ({', '.join(changed)}): Kubernetes lets only someone "
+                "holding a Role's rules write it. Upgrade this trust by hand (make upgrade-trust-k8s).",
                 False,
             )
-        upgraded = run(
-            [
-                "helm",
-                "upgrade",
-                cluster.release,
-                str(chart),
-                "--namespace",
-                cluster.namespace,
-                "--reset-then-reuse-values",
-                *set_args,
-                "--timeout",
-                f"{timeout_s}s",
-                "--history-max",
-                "10",
-            ],
-            Path(tmp),
-            env=env,
-        )
+        # Measured now, after the checks above have used some of the budget.
+        timeout_s = helm_timeout_s(cluster)
+        hook_s = dump_hook_ceiling_s(cluster)
+        if timeout_s < hook_s:
+            # Starting anyway would stop helm waiting for a dump that is still running, and the dump then
+            # leaves xnat-web at 0 on a failed upgrade. The chart refuses a budget that cannot cover the
+            # hook (`autoUpgrade.activeDeadlineSeconds`, templates/upgrade-agent.yaml), so this is the
+            # tail of a hand-edited release.
+            return (
+                False,
+                f"helm would have {timeout_s}s but the xnat-db dump hook alone can take {hook_s}s, so the "
+                "upgrade was not started: an interrupted dump hook leaves xnat-web down. Raise "
+                "autoUpgrade.activeDeadlineSeconds, or lower xnat.db.migrateDump.timeoutSeconds.",
+                False,
+            )
+        cmd = [*_upgrade_cmd(cluster, chart, set_args), "--timeout", f"{timeout_s}s", "--history-max", "10"]
+        upgraded = run(cmd, Path(tmp), env=env)
     return upgraded.returncode == 0, (upgraded.stdout + upgraded.stderr)[-LOG_TAIL_BYTES:], True
 
 
@@ -893,12 +918,12 @@ def tick(cluster: Cluster, dry_run: bool) -> int:
                 ok, detail = verify(kit, decision.release)
                 print(detail)
             if not ok:
-                # Either helm failed or the site did not come back on the target. Both can leave it
-                # half-applied, possibly past a migration, so stop here and say so (see stopped_note).
+                # Helm failed or the site did not come back on the target: either can leave it half-applied,
+                # possibly past a migration (see stopped_note). A stop before helm upgrade changed nothing.
                 how = (
                     stopped_note(state.current_release, decision.release)
                     if started
-                    else "Stopped before helm ran; nothing was changed."
+                    else "Stopped before helm upgrade; nothing was changed. Clear the failure to let the agent retry."
                 )
                 detail = f"{detail}\n{how}"
                 print(how)
@@ -910,7 +935,9 @@ def tick(cluster: Cluster, dry_run: bool) -> int:
                     ok, detail = False, drift
                     print(drift)
     except BaseException as exc:  # noqa: BLE001 - including SystemExit/KeyboardInterrupt: the report matters more
-        ok, detail = False, f"the upgrade raised {type(exc).__name__}: {exc}"
+        # cluster_upgrade catches its own checks, so this was raised during or after helm upgrade.
+        how = stopped_note(state.current_release, decision.release)
+        ok, detail = False, f"the upgrade raised {type(exc).__name__}: {exc}\n{how}"
         print(detail, file=sys.stderr)
         raise
     finally:

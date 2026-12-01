@@ -1219,6 +1219,7 @@ turns on.
 | Cannot read Secrets | The Role grants no `secrets` verb at all. The trust's API key reaches the pod as a projected volume with an `items:` list — one key, mounted by the kubelet without consulting the ServiceAccount. The pod never holds the OMOP, XNAT or Grafana passwords. |
 | Namespace-scoped only | One Role and one RoleBinding in the trust's namespace. No ClusterRole, no cluster-scoped resource. |
 | Enumerated kinds, not `*` | The Role lists the kinds this chart renders. `tests/test_upgrade_agent_rbac.py` re-renders the chart across its value variants and fails when a template renders a kind the Role does not cover, so the list cannot silently rot. |
+| Cannot rewrite RBAC it does not hold | Kubernetes refuses a Role or RoleBinding write unless the writer holds its rules. The chart keeps versions out of their labels so upgrades leave them alone, and the agent stops before `helm upgrade` when a release would write one (FLIP#2185). |
 | Writes its own release records | `HELM_DRIVER=configmap`. Helm's Secret driver finds a release by *listing* Secrets with a label selector, and RBAC cannot narrow a list to a name — a list returns contents. ConfigMap records cost this identity configmap write, which is the smaller exposure. |
 
 That last point is a real trade, not a free win: an identity that can write ConfigMaps can rewrite
@@ -1323,10 +1324,12 @@ get only what is left, so it reports FAILED before the Job is stopped instead of
 SIGTERM on the deadline itself is turned into the same report. It asks the hub whether to
 move; when it does, it claims the lease, pulls the chart at the target release, upgrades with
 `--reset-then-reuse-values` so the new chart's defaults apply, the live per-trust values are kept on top,
-and only `global.image.tag` moves, then waits
-for `trust-api /health` to report the new release before telling the hub it succeeded. The per-image
-pins (`omopDb`, `orthanc`, `xnat`, `flClient`) are deliberately *not* touched: those are kit settings,
-not upgrades.
+and `global.image.tag` moves, then waits
+for `trust-api /health` to report the new release before telling the hub it succeeded. The FL client's
+pin moves with it when it equals the release being left (`make upgrade-trust-k8s` pins it that way); a
+pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds and stay. Before
+`helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
+write a Role or RoleBinding (FLIP#2185).
 
 ## Architecture
 

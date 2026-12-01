@@ -612,35 +612,61 @@ class ClusterUpgrade(unittest.TestCase):
         "flip-trust", "flip-trust", "oci://ghcr.io/londonaicentre/charts/flip-trust", "GSTT", "prod"
     )
 
-    def _run(self, pull_ok=True, values=None, rendered_rbac=(), live_rbac=()):
-        """The helm calls an upgrade makes, with the release's values and its RBAC mocked."""
+    def _run(self, pull_ok=True, values=None, deployed=(), target=(), live=(), fail=None, stderr=None):
+        """The helm and kubectl calls an upgrade makes, with the release's values and its RBAC mocked.
+
+        ``deployed`` / ``target`` / ``live``: the objects in the deployed revision's manifest, the dry run's
+        and the cluster. ``fail`` names one call that exits non-zero.
+        """
         calls = []
+        manifests = {"DEPLOYED": list(deployed), "TARGET": list(target)}
+
+        def reply(name, stdout):
+            failed = fail == name
+            return mock.Mock(returncode=1 if failed else 0, stdout="" if failed else stdout, stderr=stderr or "boom")
 
         def fake_run(cmd, cwd, **kw):
             calls.append((cmd, kw.get("env", {})))
-            if cmd[:3] == ["helm", "get", "values"]:
-                return mock.Mock(returncode=0, stdout=json.dumps(values if values is not None else {}), stderr="")
-            if cmd[:2] == ["helm", "template"]:
-                docs = "".join(
-                    f"---\nkind: {o['kind']}\nmetadata:\n  name: {o['metadata']['name']}\n" for o in rendered_rbac
+            if cmd[:2] == ["helm", "pull"]:
+                return reply("pull", "pulled")
+            if cmd[:2] == ["helm", "history"]:
+                return reply(
+                    "history",
+                    json.dumps(
+                        [
+                            {"revision": 4, "status": "superseded"},
+                            {"revision": 5, "status": "deployed"},
+                            {"revision": 6, "status": "failed"},
+                        ]
+                    ),
                 )
-                return mock.Mock(returncode=0, stdout=docs, stderr="")
+            if cmd[:3] == ["helm", "get", "values"]:
+                return reply("values", json.dumps(values if values is not None else {}))
+            if cmd[:3] == ["helm", "get", "manifest"]:
+                return reply("manifest", "DEPLOYED")
+            if cmd[:2] == ["helm", "upgrade"] and "--dry-run=client" in cmd:
+                return reply("dry-run", json.dumps({"manifest": "TARGET", "hooks": []}))
             if cmd[:2] == ["kubectl", "create"]:
                 # As kubectl prints several objects: one JSON document after another, not a List.
-                stream = "\n".join(json.dumps(o, indent=4) for o in rendered_rbac)
-                return mock.Mock(returncode=0, stdout=stream, stderr="")
+                return reply("kubectl-create", "\n".join(json.dumps(o, indent=4) for o in manifests[kw["input"]]))
             if cmd[:3] == ["kubectl", "get", "roles,rolebindings"]:
-                return mock.Mock(returncode=0, stdout=json.dumps({"items": list(live_rbac)}), stderr="")
-            ok = pull_ok or cmd[:2] != ["helm", "pull"]
-            return mock.Mock(returncode=0 if ok else 1, stdout="pulled" if ok else "", stderr="boom")
+                return reply("kubectl-get", json.dumps({"items": list(live)}))
+            return reply("upgrade", "upgraded")
 
+        if not pull_ok:
+            fail = "pull"
         with mock.patch.object(agent, "run", fake_run):
             result = agent.cluster_upgrade(self.CLUSTER, "v0.13.0")
         return result, calls
 
     @staticmethod
     def _call(calls, verb, sub):
-        return next(cmd for cmd, _ in calls if cmd[:3] == ["helm", verb, sub])
+        """The first such helm call; for ``upgrade``, the real one rather than the dry run."""
+        return next(cmd for cmd, _ in calls if cmd[:3] == ["helm", verb, sub] and "--dry-run=client" not in cmd)
+
+    @staticmethod
+    def _upgraded(calls):
+        return [cmd for cmd, _ in calls if cmd[:2] == ["helm", "upgrade"] and "--dry-run=client" not in cmd]
 
     def test_pulls_the_chart_version_the_release_tag_names(self):
         _, calls = self._run()
@@ -670,38 +696,134 @@ class ClusterUpgrade(unittest.TestCase):
         """make upgrade-trust-k8s pins the FL client to the release it moved to; that pin follows (FLIP#2186)."""
         values = {"global": {"image": {"tag": "v0.12.0"}}, "flClient": {"image": {"pin": "v0.12.0"}}}
         _, calls = self._run(values=values)
-        self.assertIn("flClient.image.pin=v0.13.0", self._sets(self._call(calls, "upgrade", "flip-trust")))
+        self.assertEqual(
+            self._sets(self._call(calls, "upgrade", "flip-trust")),
+            ["global.image.tag=v0.13.0", "xnat.initJob.enabled=true", "flClient.image.pin=v0.13.0"],
+        )
 
     def test_a_pin_that_holds_an_image_back_stays(self):
         values = {"global": {"image": {"tag": "v0.12.0"}}, "flClient": {"image": {"pin": "sha-14abf08"}}}
         _, calls = self._run(values=values)
-        sets = self._sets(self._call(calls, "upgrade", "flip-trust"))
-        self.assertFalse([s for s in sets if s.startswith("flClient.")])
+        self.assertEqual(
+            self._sets(self._call(calls, "upgrade", "flip-trust")),
+            ["global.image.tag=v0.13.0", "xnat.initJob.enabled=true"],
+        )
 
-    def test_the_render_carries_the_same_settings_as_the_upgrade(self):
-        values = {"global": {"image": {"tag": "v0.12.0"}}, "xnat": {"image": {"pin": "v0.12.0"}}}
+    def test_the_operator_pins_never_move(self):
+        """omop-db, orthanc and XNAT pins are set only by an operator, so one equal to the release is still a hold."""
+        tag = {"image": {"pin": "v0.12.0"}}
+        values = {"global": {"image": {"tag": "v0.12.0"}}, "omopDb": tag, "orthanc": tag, "xnat": tag}
+        self.assertEqual(agent.moving_pins(values), [])
+
+    def test_no_release_tag_moves_no_pin(self):
+        self.assertEqual(agent.moving_pins({"flClient": {"image": {"pin": None}}}), [])
+
+    def test_the_check_runs_the_upgrade_it_guards(self):
+        """The dry run is the same helm upgrade, so the check sees the values and the chart the upgrade will use."""
+        values = {"global": {"image": {"tag": "v0.12.0"}}, "flClient": {"image": {"pin": "v0.12.0"}}}
         _, calls = self._run(values=values)
-        render = next(cmd for cmd, _ in calls if cmd[:2] == ["helm", "template"])
-        self.assertEqual(self._sets(render), self._sets(self._call(calls, "upgrade", "flip-trust")))
+        dry = next(cmd for cmd, _ in calls if "--dry-run=client" in cmd)
+        upgrade = self._call(calls, "upgrade", "flip-trust")
+        self.assertEqual(dry[: dry.index("--dry-run=client")], upgrade[: upgrade.index("--timeout")])
+
+    def test_it_compares_against_the_deployed_revision(self):
+        """Helm patches from the last deployed revision, not a later failed one."""
+        _, calls = self._run()
+        for verb in ("values", "manifest"):
+            cmd = self._call(calls, "get", verb)
+            self.assertEqual(cmd[cmd.index("--revision") + 1], "5")
+
+    ROLE = {"kind": "Role", "metadata": {"name": "r", "labels": {"a": "1"}}, "rules": [{"verbs": ["get"]}]}
+    BINDING = {"kind": "RoleBinding", "metadata": {"name": "r"}, "roleRef": {"name": "r"}, "subjects": []}
+
+    def _changed(self, deployed, target, live):
+        (ok, detail, started), calls = self._run(deployed=deployed, target=target, live=live)
+        return ok, detail, started, calls
 
     def test_an_rbac_change_stops_before_helm_upgrade(self):
         """Kubernetes refuses the agent a Role it does not hold; helm would half-apply first (FLIP#2185)."""
-        role = {"kind": "Role", "metadata": {"name": "r", "labels": {"a": "1"}}, "rules": [{"verbs": ["get"]}]}
-        live = {**role, "rules": [{"verbs": ["list"]}]}
-        binding = {"kind": "RoleBinding", "metadata": {"name": "r"}, "roleRef": {"name": "r"}, "subjects": []}
-        (ok, detail, started), calls = self._run(rendered_rbac=[role, binding], live_rbac=[live, binding])
-        self.assertFalse(ok)
-        self.assertFalse(started)
+        target = {**self.ROLE, "rules": [{"verbs": ["list"]}]}
+        ok, detail, started, calls = self._changed(
+            [self.ROLE, self.BINDING], [target, self.BINDING], [self.ROLE, self.BINDING]
+        )
+        self.assertEqual((ok, started), (False, False))
         self.assertIn("Role/r", detail)
         self.assertNotIn("RoleBinding/r", detail)
-        self.assertFalse([cmd for cmd, _ in calls if cmd[:2] == ["helm", "upgrade"]])
+        self.assertFalse(self._upgraded(calls))
 
-    def test_unchanged_rbac_lets_the_upgrade_run(self):
-        role = {"kind": "Role", "metadata": {"name": "r", "labels": {"a": "1"}}, "rules": [{"verbs": ["get"]}]}
-        live = {**role, "metadata": {**role["metadata"], "uid": "x", "annotations": {"meta.helm.sh/release-name": "t"}}}
-        (ok, _, started), _ = self._run(rendered_rbac=[role], live_rbac=[live])
-        self.assertTrue(ok)
-        self.assertTrue(started)
+    def test_a_dropped_label_is_a_change(self):
+        """The migration every trust makes once: the release stops setting helm.sh/chart, so Helm removes it."""
+        old = {**self.ROLE, "metadata": {"name": "r", "labels": {"a": "1", "helm.sh/chart": "flip-trust-0.16.2"}}}
+        ok, detail, started, _ = self._changed([old], [self.ROLE], [old])
+        self.assertEqual((ok, started), (False, False))
+        self.assertIn("Role/r", detail)
+
+    def test_an_annotation_change_is_a_change(self):
+        """Kubernetes checks every Role write but a garbage-collection one, annotations included."""
+        new = {**self.ROLE, "metadata": {**self.ROLE["metadata"], "annotations": {"x": "1"}}}
+        _, detail, started, _ = self._changed([self.ROLE], [new], [self.ROLE])
+        self.assertFalse(started)
+        self.assertIn("Role/r", detail)
+
+    def test_a_new_role_is_a_change_and_a_removed_one_is_not(self):
+        """Creating a Role needs its rules too; deleting one needs only the delete verb the agent holds."""
+        added = {**self.ROLE, "metadata": {"name": "new"}}
+        self.assertFalse(self._changed([self.ROLE], [self.ROLE, added], [self.ROLE])[2])
+        self.assertTrue(self._changed([self.ROLE, added], [self.ROLE], [self.ROLE, added])[2])
+
+    def test_a_live_object_drifted_from_the_release_is_a_change(self):
+        drifted = {**self.ROLE, "rules": [{"verbs": ["*"]}]}
+        self.assertFalse(self._changed([self.ROLE], [self.ROLE], [drifted])[2])
+
+    def test_labels_others_added_and_helms_own_fields_are_no_change(self):
+        """Velero, policy engines and Helm itself add metadata Helm leaves alone on an unchanged object."""
+        meta = {
+            **self.ROLE["metadata"],
+            "uid": "x",
+            "labels": {"a": "1", "velero.io/restore-name": "r1"},
+            "annotations": {"meta.helm.sh/release-name": "t", "meta.helm.sh/release-namespace": "t"},
+        }
+        ok, _, started, calls = self._changed([self.ROLE], [self.ROLE], [{**self.ROLE, "metadata": meta}])
+        self.assertEqual((ok, started), (True, True))
+        self.assertTrue(self._upgraded(calls))
+
+    def test_every_failed_check_stops_with_nothing_changed(self):
+        """Fail closed: a check that cannot run is a stop before helm upgrade, never a go."""
+        for name in ("history", "values", "dry-run", "manifest", "kubectl-create", "kubectl-get"):
+            with self.subTest(failed=name):
+                (ok, detail, started), calls = self._run(fail=name)
+                self.assertEqual((ok, started), (False, False))
+                self.assertIn("could not check", detail)
+                self.assertFalse(self._upgraded(calls))
+
+    def test_a_failed_check_names_its_own_error(self):
+        """Not a warning another call printed: the failing call's own stderr."""
+        (_, detail, _), _ = self._run(fail="kubectl-get", stderr="forbidden")
+        self.assertIn("kubectl get roles,rolebindings failed: forbidden", detail)
+
+    def test_garbage_from_kubectl_is_a_stop(self):
+        def fake_run(cmd, cwd, **kw):
+            if cmd[:2] == ["helm", "history"]:
+                return mock.Mock(returncode=0, stdout=json.dumps([{"revision": 1, "status": "deployed"}]), stderr="")
+            if cmd[:2] == ["helm", "upgrade"]:
+                return mock.Mock(returncode=0, stdout=json.dumps({"manifest": "x"}), stderr="")
+            stdout = {"create": "{not json", "get": '{"items": []}'}.get(cmd[1], "{}") if cmd[0] == "kubectl" else "{}"
+            return mock.Mock(returncode=0, stdout=stdout, stderr="")
+
+        with mock.patch.object(agent, "run", fake_run):
+            ok, detail, started = agent.cluster_upgrade(self.CLUSTER, "v0.13.0")
+        self.assertEqual((ok, started), (False, False))
+        self.assertIn("JSONDecodeError", detail)
+
+    def test_the_manifest_parser_reads_a_stream_and_a_list(self):
+        objects = [{"kind": "Role", "metadata": {"name": "a"}}, {"kind": "RoleBinding", "metadata": {"name": "b"}}]
+        for stdout in (
+            "\n\n".join(json.dumps(o, indent=2) for o in objects),
+            json.dumps({"kind": "List", "items": objects}),
+        ):
+            with mock.patch.object(agent, "run", return_value=mock.Mock(returncode=0, stdout=stdout, stderr="")):
+                self.assertEqual(agent.manifest_objects("kind: Role"), objects)
+        self.assertEqual(agent.manifest_objects("  \n"), [])
 
     def test_runs_the_xnat_init_hook_whatever_the_stored_values_say(self):
         """make deploy stores xnat.initJob.enabled=false; --reset-then-reuse-values would carry it (FLIP#2071)."""

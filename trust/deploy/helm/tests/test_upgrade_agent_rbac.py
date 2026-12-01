@@ -25,8 +25,12 @@ three things are pinned rather than left to review:
   can misdate which release moved, so `concurrencyPolicy` and `backoffLimit` are pinned too.
 """
 
+import importlib.util
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
@@ -83,13 +87,13 @@ VARIANTS = [
 ]
 
 
-def _render(*extra: str) -> list[dict]:
+def _render(*extra: str, chart: Path = CHART_DIR) -> list[dict]:
     """Render the chart and return its objects. ``--api-versions`` is not needed: no CRDs here."""
     cmd = [
         "helm",
         "template",
         "flip-trust",
-        str(CHART_DIR),
+        str(chart),
         "--namespace",
         "flip-trust",
         # The chart refuses to render without an FL kit path; the agent tests do not exercise it.
@@ -335,17 +339,7 @@ def test_the_agent_runs_against_the_published_chart():
 
 def test_the_rendered_args_are_what_the_agent_accepts():
     """Run the agent's own argument parser on the CronJob's args: a renamed or removed flag exits 2 at 03:00."""
-    import importlib.util
-    import sys
-    from unittest import mock
-
-    spec = importlib.util.spec_from_file_location(
-        "trust_upgrade_agent", CHART_DIR.parents[2] / "scripts" / "trust_upgrade_agent.py"
-    )
-    agent = importlib.util.module_from_spec(spec)
-    # dataclasses resolves annotations through sys.modules, so the module has to be registered first.
-    with mock.patch.dict(sys.modules, {"trust_upgrade_agent": agent}):
-        spec.loader.exec_module(agent)
+    agent = _agent_module()
     cronjob = _agent(_render(*AGENT_ON), "CronJob")
     args = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["args"]
     with mock.patch.object(agent, "tick", return_value=0) as tick, mock.patch.object(agent.signal, "signal"):
@@ -429,7 +423,7 @@ def test_xnat_alone_and_the_agent_without_xnat_still_render():
     assert _render_result(*AGENT_ON).returncode == 0
 
 
-# The job-pod launcher's Role is the one with rules the agent can never hold (secrets), so it is in the mix.
+# The job-pod launcher's Role holds rules the agent never will (secrets), so it is in the mix.
 RBAC_VARIANTS = [*VARIANTS, ("job-pods", [*AGENT_ON, "--set", "flClient.nvflare.jobPods.enabled=true"])]
 
 
@@ -437,18 +431,72 @@ def _rbac(docs: list[dict]) -> dict[tuple[str, str], dict]:
     return {(d["kind"], d["metadata"]["name"]): d for d in docs if d.get("kind") in ("Role", "RoleBinding")}
 
 
+def _release_chart(tmp_path: Path, version: str) -> Path:
+    """A copy of the chart packaged as another release: only Chart.yaml's version and appVersion differ."""
+    chart = tmp_path / version / "flip-trust"
+    shutil.copytree(CHART_DIR, chart, ignore=shutil.ignore_patterns("tests", "charts"))
+    meta = yaml.safe_load((chart / "Chart.yaml").read_text())
+    meta.update(version=version, appVersion=f"v{version}")
+    (chart / "Chart.yaml").write_text(yaml.safe_dump(meta))
+    return chart
+
+
 @pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
-def test_rbac_does_not_change_between_releases(variant, extra):
+def test_rbac_does_not_change_between_releases(variant, extra, tmp_path):
     """Kubernetes lets only a holder of a Role's rules write it, so an upgrade must leave it untouched (FLIP#2185).
 
-    The agent stops before Helm when a release does change one; this keeps that to releases whose rules change.
+    Two releases of the chart render every Role and RoleBinding the same, labels and annotations included.
     """
-    old = _rbac(_render(*extra, "--set", "global.image.tag=v0.16.2"))
-    new = _rbac(_render(*extra, "--set", "global.image.tag=v0.17.0"))
-    assert old == new
-    for (kind, name), doc in new.items():
-        labels = doc["metadata"].get("labels") or {}
-        assert not {"helm.sh/chart", "app.kubernetes.io/version"} & set(labels), f"{variant}: {kind}/{name}"
+    old, new = (
+        _rbac(_render(*extra, "--set", f"global.image.tag=v{v}", chart=_release_chart(tmp_path, v)))
+        for v in ("0.16.2", "0.17.0")
+    )
+    assert old == new, variant
+
+
+def _agent_module():
+    spec = importlib.util.spec_from_file_location(
+        "trust_upgrade_agent", CHART_DIR.parents[2] / "scripts" / "trust_upgrade_agent.py"
+    )
+    agent = importlib.util.module_from_spec(spec)
+    # dataclasses resolves annotations through sys.modules, so the module has to be registered first.
+    with mock.patch.dict(sys.modules, {"trust_upgrade_agent": agent}):
+        spec.loader.exec_module(agent)
+    return agent
+
+
+def _as_live(doc: dict) -> dict:
+    """The object as the API server returns it after Helm created it."""
+    meta = {
+        **doc["metadata"],
+        "uid": "u",
+        "resourceVersion": "1",
+        "annotations": {
+            **(doc["metadata"].get("annotations") or {}),
+            "meta.helm.sh/release-name": "flip-trust",
+            "meta.helm.sh/release-namespace": "flip-trust",
+        },
+    }
+    return {**doc, "metadata": meta}
+
+
+@pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
+def test_the_agent_sees_no_rbac_change_between_releases(variant, extra, tmp_path):
+    """The agent's own check on the real chart: two releases, a live cluster on the first, nothing to write."""
+    agent = _agent_module()
+
+    def manifest(version):
+        docs = _render(*extra, "--set", f"global.image.tag=v{version}", chart=_release_chart(tmp_path, version))
+        return [d for d in docs if "helm.sh/hook" not in (d["metadata"].get("annotations") or {})]
+
+    deployed, target = manifest("0.16.2"), manifest("0.17.0")
+    live = [_as_live(d) for d in deployed if d["kind"] in ("Role", "RoleBinding")]
+    assert agent.rbac_change(deployed, target, live) == [], variant
+    # The one move every trust makes by hand: from a release whose RBAC labels carried versions.
+    versioned = [
+        {**d, "metadata": {**d["metadata"], "labels": {**d["metadata"]["labels"], "helm.sh/chart": "x"}}} for d in live
+    ]
+    assert len(agent.rbac_change(versioned, target, versioned)) == len(live), variant
 
 
 def _holds(rules: list[dict], group: str, resource: str, verb: str) -> bool:
