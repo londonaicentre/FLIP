@@ -1187,7 +1187,18 @@ def _stop_flwr_run(run_id: str) -> None:
     Raises:
         HTTPException: When ``flwr stop`` failed.
     """
-    result = _run_flwr_command(["flwr", "stop", run_id, "local", "--format", "json"], _get_src_root(), "stop")
+    # Run IDs can come from the SuperLink's JSON as well as a submit response. Convert
+    # them to a non-negative integer before passing them to the CLI, so they cannot
+    # introduce an option or another command argument.
+    try:
+        numeric_run_id = int(run_id)
+        if numeric_run_id < 0:
+            raise ValueError("negative run id")
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Invalid Flower run id.") from err
+    result = _run_flwr_command(
+        ["flwr", "stop", str(numeric_run_id), "local", "--format", "json"], _get_src_root(), "stop"
+    )
     if result.returncode != 0:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1341,6 +1352,8 @@ def abort_run(run_id: int) -> JobMetadata:
     # makes FastAPI reject any non-numeric value with 422 before it can reach the `flwr
     # stop` argv, closing the command-line-injection surface; downstream code keeps using
     # the string form.
+    if run_id < 0:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid Flower run id.")
     src_root = _get_src_root()
     run_id_str = str(run_id)
     command = ["flwr", "stop", run_id_str, "local", "--format", "json"]
