@@ -823,7 +823,7 @@ make -C trust/deploy/helm kit-secret KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
 # kit. Refused while the release is still recorded in Secrets (release_driver.py --deploy-driver).
 make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> AUTO_UPGRADE=1
 
-# The trust self-test against the deployed release (FLIP#1390): release ready, FL kit, API
+# The trust self-test against the deployed release (FLIP#1390): services ready, FL kit, API
 # health, OMOP/Orthanc seeded, Orthanc auth, a real C-STORE, a dcm2niix conversion, FL client
 # steady; writes a JSON + markdown report under build/selftest/ and needs no hub
 make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>

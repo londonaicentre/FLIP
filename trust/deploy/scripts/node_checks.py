@@ -31,6 +31,7 @@ import trust_checks
 from trust_checks import Check, failed, passed, skipped, verdict
 
 ORTHANC_URL = "http://orthanc:8042"
+ORTHANC_EMPTY = "Orthanc holds no study"
 # XNAT as the xnat-web container reaches itself.
 XNAT_URL = "http://127.0.0.1:8080"
 # The throwaway project the conversion check imports into, deleted when the check ends. Its name
@@ -115,6 +116,7 @@ class Node(Protocol):
     def container_state(self, pod: str) -> tuple[bool, int]: ...
     def mounts(self, pod: str, container: str) -> list[dict]: ...
     def exec(self, pod: str, script: str, stdin: str | None = None) -> tuple[bool, str]: ...
+    def logs(self, pod: str, lines: int) -> str: ...
 
 
 def nvflare_startup_dir(node: Node, pod: str) -> str | None:
@@ -144,12 +146,8 @@ def check_fl_kit(node: Node, backend: str) -> Check:
     return verdict("fl kit delivered", ok, f"{where} in {pod}" if ok else f"{pod} has no kit at {where}")
 
 
-def check_health(node: Node, component: str) -> Check:
-    """The API answers its own /health with status ok, asked from inside its pod."""
-    name = f"{component} health"
-    pod = node.pod(component)
-    if not pod:
-        return failed(name, f"no running {component} pod")
+def _health(node: Node, pod: str) -> tuple[int, object, str]:
+    """The API's port, its own /health parsed (None when it did not answer JSON), and the raw answer."""
     port = node.container_port(pod) or 8000
     script = (
         'python3 -c "import urllib.request; '
@@ -157,9 +155,19 @@ def check_health(node: Node, component: str) -> Check:
     )
     ok, body = node.exec(pod, script)
     try:
-        healthy = ok and json.loads(body).get("status") == "ok"
-    except (json.JSONDecodeError, AttributeError):
-        healthy = False
+        return port, json.loads(body) if ok else None, body
+    except json.JSONDecodeError:
+        return port, None, body
+
+
+def check_health(node: Node, component: str) -> Check:
+    """The API answers its own /health with status ok, asked from inside its pod."""
+    name = f"{component} health"
+    pod = node.pod(component)
+    if not pod:
+        return failed(name, f"no running {component} pod")
+    port, health, body = _health(node, pod)
+    healthy = isinstance(health, dict) and health.get("status") == "ok"
     return verdict(
         name, healthy, f"ok from :{port}/health" if healthy else f"no healthy answer from :{port}/health ({body[:120]})"
     )
@@ -178,18 +186,9 @@ def check_hub_heartbeat(
     pod = node.pod("trust-api")
     if not pod:
         return failed(name, "no running trust-api container")
-    port = node.container_port(pod) or 8000
-    script = (
-        'python3 -c "import urllib.request; '
-        f"print(urllib.request.urlopen('http://127.0.0.1:{port}/health', timeout=10).read().decode())\""
-    )
     waited = 0
     while True:
-        ok, body = node.exec(pod, script)
-        try:
-            health = json.loads(body) if ok else None
-        except json.JSONDecodeError:
-            health = None
+        _, health, body = _health(node, pod)
         if not isinstance(health, dict):
             raise RuntimeError(f"trust-api did not answer its own /health ({body[:120]})")
         match = health.get("hub_key_match")
@@ -335,45 +334,39 @@ def check_omop_seeded(node: Node) -> Check:
     return failed("omop seeded", f"no imaging row in omop.image_occurrence ({out.strip()[:120]})")
 
 
-def check_orthanc(node: Node) -> tuple[Check, Check, bool]:
-    """Orthanc holds studies (CountStudies, as ensure-seeded asks), and refuses a request without credentials; and
-    whether it answered that it is empty.
+def check_orthanc_seeded(node: Node) -> Check:
+    """Orthanc holds studies (CountStudies, as ensure-seeded asks), asked from the xnat-web container.
 
-    Both asked from the xnat-web container, which can reach Orthanc on every platform (it is the C-STORE receiver).
-    The third value is true only when Orthanc itself said it holds no study: a count that could not be read is
-    a failure of this check, never an empty Orthanc.
+    xnat-web can reach Orthanc on every platform (it is the C-STORE receiver). Only Orthanc saying it holds nothing
+    gives the detail ORTHANC_EMPTY; a count that could not be read is a plain failure.
     """
     pod = node.pod("xnat-web")
     if not pod:
-        missing = "no running xnat-web container to ask Orthanc from"
-        return failed("orthanc seeded", missing), failed("orthanc requires auth", missing), False
-
+        return failed("orthanc seeded", "no running xnat-web container to ask Orthanc from")
     creds = node.orthanc_credentials()
-    empty = False
     if not creds:
-        seeded = failed("orthanc seeded", "could not read an Orthanc user from its configuration")
-    else:
-        # The credential goes to curl as a config on stdin: in argv the container's process list would show it.
-        ok, out = node.exec(pod, f"{CURL_AUTH}\nread -r ocreds\n{ORTHANC_CURL} {ORTHANC_URL}/statistics", stdin=creds)
-        try:
-            studies = int(json.loads(out)["CountStudies"]) if ok else None
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-            studies = None
-        if studies is None:
-            seeded = failed("orthanc seeded", f"Orthanc did not say what it holds ({out[:120]})")
-        elif studies == 0:
-            seeded, empty = failed("orthanc seeded", "Orthanc holds no study"), True
-        else:
-            seeded = passed("orthanc seeded", f"{studies} studies")
+        return failed("orthanc seeded", "could not read an Orthanc user from its configuration")
+    # The credential goes to curl as a config on stdin: in argv the container's process list would show it.
+    ok, out = node.exec(pod, f"{CURL_AUTH}\nread -r ocreds\n{ORTHANC_CURL} {ORTHANC_URL}/statistics", stdin=creds)
+    try:
+        studies = int(json.loads(out)["CountStudies"]) if ok else None
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        studies = None
+    if studies is None:
+        return failed("orthanc seeded", f"Orthanc did not say what it holds ({out[:120]})")
+    return passed("orthanc seeded", f"{studies} studies") if studies else failed("orthanc seeded", ORTHANC_EMPTY)
 
+
+def check_orthanc_auth(node: Node) -> Check:
+    """Orthanc refuses a request without credentials, asked from the xnat-web container."""
+    pod = node.pod("xnat-web")
+    if not pod:
+        return failed("orthanc requires auth", "no running xnat-web container to ask Orthanc from")
     _, code = node.exec(pod, f"curl -s -o /dev/null -w '%{{http_code}}' --max-time 10 {ORTHANC_URL}/")
     code = code.strip()
-    auth = (
-        passed("orthanc requires auth", "401 without credentials")
-        if code == "401"
-        else failed("orthanc requires auth", f"expected 401 from {ORTHANC_URL}/, got {code or 'no answer'}")
-    )
-    return seeded, auth, empty
+    if code == "401":
+        return passed("orthanc requires auth", "401 without credentials")
+    return failed("orthanc requires auth", f"expected 401 from {ORTHANC_URL}/, got {code or 'no answer'}")
 
 
 def check_cstore(run_smoke: Callable[[], tuple[int, str, str]]) -> Check:
@@ -643,7 +636,12 @@ def check_fl_client(node: Node, settle_seconds: int, sleep: Callable[[float], No
     second = node.container_state(pod)
     if first[0] and second[0] and second[1] == first[1]:
         return passed("fl client running", f"{pod} steady over {settle_seconds}s (no FL server is needed)")
-    return failed("fl client running", f"{pod} not steady: running/restarts {first} -> {second}")
+    try:
+        last = " ".join(node.logs(pod, 5).split())[-240:]
+    except RuntimeError:  # the log is evidence for the reader, not part of the verdict
+        last = ""
+    detail = f"{pod} not steady: running/restarts {first} -> {second}"
+    return failed("fl client running", f"{detail}; last log: {last}" if last else detail)
 
 
 def run_checks(
@@ -693,19 +691,14 @@ def run_checks(
         attempt("omop seeded", lambda: check_omop_seeded(node))
     # Orthanc's own count, not the seed setting, decides whether there is a study to send: a node whose Orthanc
     # holds studies all the same (loaded another way) still proves its DICOM path end to end.
-    try:
-        orthanc_seeded, orthanc_auth, orthanc_empty = check_orthanc(node)
-    except Exception as error:  # noqa: BLE001 — as trust_checks.run: neither row could be checked
-        orthanc_seeded = trust_checks.could_not_run("orthanc seeded", error)
-        orthanc_auth = trust_checks.could_not_run("orthanc requires auth", error)
-        orthanc_empty = False
+    orthanc_seeded = trust_checks.run("orthanc seeded", lambda: check_orthanc_seeded(node))
     # Skipped only when Orthanc itself said it is empty: a count that could not be read stays a failure.
-    nothing_to_send = bool(no_orthanc) and orthanc_empty
+    nothing_to_send = bool(no_orthanc) and orthanc_seeded.detail == ORTHANC_EMPTY
     if nothing_to_send:
         skip("orthanc seeded", no_orthanc)
     else:
         record(orthanc_seeded)
-    record(orthanc_auth)
+    attempt("orthanc requires auth", lambda: check_orthanc_auth(node))
     if no_study or nothing_to_send:
         why = no_study or f"{no_orthanc}, and it reports no study to send"
         skip("xnat c-store", why)

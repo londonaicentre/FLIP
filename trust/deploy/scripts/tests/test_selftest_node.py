@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -113,8 +114,14 @@ def _run(
     }
     env.pop("FLIP_INSTANCE", None)
     if checker:
-        _stub(bin_dir, "check-node-stub", f'echo "check_node $*" >> "{calls}"\n{checker}')
-        env["SELFTEST_CHECK_NODE"] = str(bin_dir / "check-node-stub")
+        # python3 on PATH: check_node.py runs the checker body, anything else the real interpreter.
+        python = shutil.which("python3")
+        _stub(
+            bin_dir,
+            "python3",
+            f'case "$1" in\n*/check_node.py) shift; echo "check_node $*" >> "{calls}"\n{checker}\n;;\n'
+            f'*) exec "{python}" "$@" ;;\nesac',
+        )
     if keep_up:
         env["SELFTEST_KEEP_UP"] = "1"
     if seed:

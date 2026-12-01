@@ -32,6 +32,7 @@ _spec = importlib.util.spec_from_file_location("selftest_k8s", CHART_DIR / "scri
 selftest = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("selftest_k8s", selftest)
 _spec.loader.exec_module(selftest)
+node_checks = selftest.node_checks  # the shared checks the self-test runs (FLIP#1449)
 
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 
@@ -70,4 +71,4 @@ def test_the_selftest_finds_the_kit_on_the_mount_the_chart_renders(extra, expect
     startup = [m["mountPath"] for m in container["volumeMounts"] if m.get("subPath") == "startup"]
 
     assert startup == [expected]
-    assert selftest.nvflare_startup_dir(_RenderedPod(container), "fl-client-0") == expected
+    assert node_checks.nvflare_startup_dir(_RenderedPod(container), "fl-client-0") == expected

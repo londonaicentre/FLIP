@@ -11,7 +11,7 @@
 #
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
-	check-onprem-trust \
+		check-onprem-trust \
 		restart restart-fl restart-no-trust ci tests debug create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
@@ -311,7 +311,8 @@ down-onprem-trust:
 # IP + a row per precondition (kit file, swarm, Hub-shared block, Kit
 # credentials, FL_KIT_DIR and its contents) with ✅/❌ and a concrete fix
 # under each failing row. Exits 0 when all checks pass (the operator can
-# then run `make up-onprem-trust KIT=<CODE>`), 1 otherwise.
+# then run `make up-onprem-trust KIT=<CODE>`), 1 when a check failed or is
+# pending, 2 when a check could not run.
 #
 # Invoked automatically as a precheck by up-onprem-trust; can also be run
 # standalone (e.g. `make onboard-onprem-trust KIT=GSTT`).

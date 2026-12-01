@@ -224,6 +224,9 @@ playbook; see :ref:`onprem-operator-access`):
    - redeploy the XNAT stack on the new image (XNAT migrates its own schema on boot);
    - re-apply XNAT's configuration: DICOM receiver, DQR lockdown, PACS registration, PACS availability schedule (from
      the kit, see step 2), Container Service backend and the dcm2niix command.
+#. **Check the node** (``make check-onprem-trust``). On a site with the sample data loaded it sends one sample study
+   to XNAT, so every upgrade leaves one more session in XNAT's prearchive; a site with ``TRUST_DATA_SEED=false``
+   sends nothing.
 
 The upgrade never re-seeds data and never resets XNAT.
 

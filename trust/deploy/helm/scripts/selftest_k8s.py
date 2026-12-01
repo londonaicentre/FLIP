@@ -42,18 +42,6 @@ sys.path.insert(0, str(SCRIPTS_DIR.parents[1] / "scripts"))
 
 import node_checks  # noqa: E402 — the checks themselves, shared with the Compose node (FLIP#1449)
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
-from node_checks import (  # noqa: E402, F401 — re-exported: the checks are reached through this module too
-    XnatPod,
-    _convert,
-    check_conversion,
-    check_cstore,
-    check_fl_client,
-    check_fl_kit,
-    check_health,
-    check_omop_seeded,
-    check_orthanc,
-    nvflare_startup_dir,
-)
 from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
 from trust_checks import Check, failed, passed  # noqa: E402
 
@@ -177,6 +165,9 @@ class KubectlCluster:
             [*self.kubectl, "exec", *(["-i"] if stdin is not None else []), pod, "--", "sh", "-c", script], stdin=stdin
         )
 
+    def logs(self, pod: str, lines: int) -> str:
+        return self._run([*self.kubectl, "logs", f"--tail={lines}", pod])[1]
+
 
 # ── the checks ──────────────────────────────────────────────────────────────────────
 
@@ -279,12 +270,14 @@ def run_checks(
     """The shared node checks against this release; a check with no data to work on is skipped."""
     no_omop, no_orthanc = missing_sample_data(values)
     senders = store_senders(values)
-    # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
-    no_study = (
-        f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
-        if senders
-        else ""
-    )
+    if not values.get("trustData", {}).get("seed", {}).get("enabled", True):
+        # As TRUST_DATA_SEED=false on Compose: Orthanc holds the site's own studies, and none is sent anywhere.
+        no_study = "trustData.seed.enabled=false: the release holds the site's own data, so no study is sent"
+    elif senders:
+        # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
+        no_study = f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
+    else:
+        no_study = ""
     return node_checks.run_checks(
         cluster,
         backend=values.get("flBackend", "nvflare"),

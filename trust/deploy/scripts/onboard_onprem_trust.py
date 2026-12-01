@@ -56,6 +56,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1532,32 +1533,47 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
     kit_present = kit_file.is_file()
     fl_kit_dir = kit_vars.get("FL_KIT_DIR", "")
 
-    return [
-        check_swarm(),
-        check_kit_file(kit, kit_file, kit_path),
-        check_hub_shared(kit_vars, kit_present),
-        check_hub_shared_current(kit_vars, kit_present),
-        check_hub_reachable(kit_vars, kit_present),
-        check_fl_endpoint_reachable(kit_vars, kit_present),
-        check_registries_reachable(),
-        check_kit_credentials(kit_vars, kit_present, kit, kit_path),
-        check_expected_trust_id_self_check(kit_vars, kit_present, kit, kit_path),
-        check_fl_kit_dir_set(kit_vars, kit_present, kit, kit_path),
-        check_fl_kit_dir_exists(fl_kit_dir, kit_present),
-        check_fl_kit_contents(kit_vars, kit_present),
-        check_gpu_capacity(kit_vars, kit_present, kit, kit_path),
-        check_site_privacy_policy(kit_vars, kit_present, kit, repo_root, kit_path),
-        check_governance_document(kit_vars, kit_present, kit, repo_root, kit_file),
-        check_unrotated_passwords(kit_vars, kit_present, repo_root, kit, kit_path),
-        check_log_level(kit_vars, kit_present, kit_path),
-        check_dicom_senders(kit_vars, kit_present, kit_path),
-        check_sample_data(kit_vars, kit_present, kit_path),
-        check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
-        check_data_dir("Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit_vars, kit_present, repo_root, image_uid=999),
-        check_data_dir_paths(kit_vars, kit_present, kit_path, kit),
-        check_data_root(kit_vars, kit_present, kit_file, kit_path),
-        check_container_uid(kit_vars, kit_present, kit_path, kit),
+    rows = [
+        partial(check_swarm),
+        partial(check_kit_file, kit, kit_file, kit_path),
+        partial(check_hub_shared, kit_vars, kit_present),
+        partial(check_hub_shared_current, kit_vars, kit_present),
+        partial(check_hub_reachable, kit_vars, kit_present),
+        partial(check_fl_endpoint_reachable, kit_vars, kit_present),
+        partial(check_registries_reachable),
+        partial(check_kit_credentials, kit_vars, kit_present, kit, kit_path),
+        partial(check_expected_trust_id_self_check, kit_vars, kit_present, kit, kit_path),
+        partial(check_fl_kit_dir_set, kit_vars, kit_present, kit, kit_path),
+        partial(check_fl_kit_dir_exists, fl_kit_dir, kit_present),
+        partial(check_fl_kit_contents, kit_vars, kit_present),
+        partial(check_gpu_capacity, kit_vars, kit_present, kit, kit_path),
+        partial(check_site_privacy_policy, kit_vars, kit_present, kit, repo_root, kit_path),
+        partial(check_governance_document, kit_vars, kit_present, kit, repo_root, kit_file),
+        partial(check_unrotated_passwords, kit_vars, kit_present, repo_root, kit, kit_path),
+        partial(check_log_level, kit_vars, kit_present, kit_path),
+        partial(check_dicom_senders, kit_vars, kit_present, kit_path),
+        partial(check_sample_data, kit_vars, kit_present, kit_path),
+        partial(check_data_dir, "OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
+        partial(
+            check_data_dir,
+            "Orthanc storage dir",
+            "ORTHANC_STORAGE_DIR",
+            kit_vars,
+            kit_present,
+            repo_root,
+            image_uid=999,
+        ),
+        partial(check_data_dir_paths, kit_vars, kit_present, kit_path, kit),
+        partial(check_data_root, kit_vars, kit_present, kit_file, kit_path),
+        partial(check_container_uid, kit_vars, kit_present, kit_path, kit),
     ]
+    checks: list[Check] = []
+    for row in rows:
+        try:
+            checks.append(row())
+        except Exception as error:  # noqa: BLE001 — one row that raises is that row's ERROR; the rest still report
+            checks.append(trust_checks.could_not_run(row.func.__name__.removeprefix("check_").replace("_", " "), error))
+    return checks
 
 
 def write_report(checks: list[Check], out: Path, kit: str, started: datetime) -> None:
