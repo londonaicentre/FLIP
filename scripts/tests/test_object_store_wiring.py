@@ -212,13 +212,13 @@ def test_object_store_image_is_a_fixed_rustfs_release() -> None:
 
 
 def main() -> None:
-    test_clean_object_store_never_targets_the_checkout()
-    test_ensure_object_store_dir_guards_the_bucket_names()
-    test_every_bring_up_target_prepares_the_store_dir()
-    test_dev_presign_origin_matches_every_fl_api()
-    test_no_fl_server_holds_object_store_access()
-    test_prod_presign_origin_matches_every_fl_api()
-    test_object_store_image_is_a_fixed_rustfs_release()
+    # Discovered rather than listed, so a new test function cannot run nowhere while the suite reports green.
+    tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
+    if not tests:
+        print("no tests discovered")
+        sys.exit(1)
+    for test in tests:
+        test()
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
     sys.exit(0 if FAIL == 0 else 1)

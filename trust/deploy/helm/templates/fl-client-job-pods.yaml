@@ -46,6 +46,8 @@ metadata:
     {{- include "flip-trust.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: fl-job
     flip/network: {{ .Values.flClient.netId }}
+    # Runs training code: network-policy.yaml lets it reach imaging-api, data-access-api and its parent only.
+    flip/fl-workload: "true"
 spec:
   enableServiceLinks: false
   # A job pod never calls the Kubernetes API: no token to read.
@@ -177,7 +179,7 @@ metadata:
   name: {{ include "flip-trust.fullname" . }}-fl-client-launcher
   namespace: {{ include "flip-trust.namespace" . }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: fl-client
 rules:
   - apiGroups: [""]
@@ -196,7 +198,7 @@ metadata:
   name: {{ include "flip-trust.fullname" . }}-fl-client-launcher
   namespace: {{ include "flip-trust.namespace" . }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: fl-client
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -243,6 +245,38 @@ data:
   job-pod-archive.yaml: |
     {{- include "flip-trust.flJobPodArchive" . | nindent 4 }}
   {{- end }}
+{{- if .Values.networkPolicies.enabled }}
+---
+# A job pod reaches its own net's parent on the parent's cell port, and that is the only way between training pods:
+# the intra-namespace rule admits no pod labelled flip/fl-workload (network-policy.yaml, FLIP-SR-102), so job pods,
+# which run researcher code, never reach one another or another net's client.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-fl-job-to-parent-{{ .Values.flClient.netId }}
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+    app.kubernetes.io/component: fl-client
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flip-trust.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: fl-client
+      flip/network: {{ .Values.flClient.netId }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "flip-trust.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: fl-job
+              flip/network: {{ .Values.flClient.netId }}
+      ports:
+        - port: fl-parent
+          protocol: TCP
+{{- end }}
 {{- $apiServer := .Values.flClient.nvflare.jobPods.apiServer }}
 {{- if not $apiServer.cidrs }}{{ $apiServer = .Values.networkPolicies.apiServer }}{{ end }}
 {{- if and .Values.networkPolicies.enabled $apiServer.cidrs }}

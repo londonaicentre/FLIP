@@ -81,15 +81,18 @@ fixture() {
     export FIXTURE_DIR
 }
 
-# runs <workflow file> <status>[:<conclusion>] ...: the runs that workflow has.
+# runs <workflow file> <status>[:<conclusion>][@<branch>] ...: the runs that workflow
+# has, on develop unless a branch (or a tag, for a tag's push run) is given.
 runs() {
-    local workflow="$1" entries="" run status conclusion
+    local workflow="$1" entries="" run status conclusion branch
     shift
     for run in "$@"; do
+        branch="develop"
+        [[ "${run}" == *@* ]] && branch="${run#*@}" && run="${run%%@*}"
         status="${run%%:*}"
         conclusion="null"
         [[ "${run}" == *:* ]] && conclusion="\"${run#*:}\""
-        entries="${entries:+${entries},}{\"status\":\"${status}\",\"conclusion\":${conclusion}}"
+        entries="${entries:+${entries},}{\"status\":\"${status}\",\"conclusion\":${conclusion},\"head_branch\":\"${branch}\"}"
     done
     printf '{"total_count":%s,"workflow_runs":[%s]}\n' "$#" "${entries}" >"${FIXTURE_DIR}/${workflow}.json"
 }
@@ -103,6 +106,7 @@ run_budgets() {
     STDOUT="$(env PATH="${MOCKBIN}:${PATH}" \
         GITHUB_REPOSITORY="londonaicentre/FLIP" \
         GITHUB_SHA="${SHA}" \
+        GITHUB_REF_NAME="develop" \
         FL_BACKEND="nvflare" \
         GHCR_WAIT_SECONDS=900 \
         RELEASE_TAG= \
@@ -254,7 +258,7 @@ run_budgets "a leading zero is not octal" GHCR_WAIT_SECONDS=0900
 expect $'hub=900\nfl=0'
 
 # 13. Bad inputs stop the step rather than guess.
-for bad in "FL_BACKEND=jax" "GHCR_WAIT_SECONDS=15m" "GITHUB_SHA=" "GITHUB_REPOSITORY="; do
+for bad in "FL_BACKEND=jax" "GHCR_WAIT_SECONDS=15m" "GITHUB_SHA=" "GITHUB_REPOSITORY=" "GITHUB_REF_NAME="; do
     fixture
     run_budgets "rejects ${bad}" "${bad}"
     if [[ "${RC}" -ne 0 && "${STDERR}" == *"${bad%%=*}"* && -z "${STDOUT}" ]]; then
@@ -263,6 +267,34 @@ for bad in "FL_BACKEND=jax" "GHCR_WAIT_SECONDS=15m" "GITHUB_SHA=" "GITHUB_REPOSI
         no "rejects ${bad}" "exit ${RC}, stdout: ${STDOUT}, stderr: ${STDERR}"
     fi
 done
+
+# 14. A tag pushed on the commit (a release or staging candidate) starts its own
+#     push run, which publishes :v<X.Y.Z>..., never sha-<short7> (FLIP#2184).
+fixture
+runs fl-docker-build-nvflare.yml completed:success@v0.17.0-dev.7252
+run_budgets "a tag's green run is not this branch's build"
+expect "${NONE}"
+
+fixture
+runs test_flip_api.yml in_progress completed:success@v0.17.0-dev.7252
+runs fl-docker-build-nvflare.yml queued completed:success@v0.17.0-dev.7252
+run_budgets "the branch's own run still counts beside a tag's"
+expect "${FULL}"
+
+fixture
+runs fl-docker-build-nvflare.yml completed:failure completed:success@v0.17.0-dev.7252
+run_budgets "a red branch run is not rescued by a green tag run"
+expect "${NONE}"
+
+# 15. An apply on main asks for main's runs: the develop push of the same merge
+#     commit published a develop build, not this one.
+fixture
+runs fl-docker-build-nvflare.yml completed:success@develop
+run_budgets "main ignores a develop run" GITHUB_REF_NAME=main
+expect "${NONE}"
+runs fl-docker-build-nvflare.yml completed:success@main
+run_budgets "main waits for its own run" GITHUB_REF_NAME=main
+expect $'hub=0\nfl=900'
 
 echo ""
 echo "==== ${PASS} passed, ${FAIL} failed ===="

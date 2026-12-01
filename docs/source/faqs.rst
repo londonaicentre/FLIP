@@ -146,5 +146,5 @@ How are a Trust's keys rotated?
    the site stays online while the refreshed kit goes to its operator, whose upgrade command restarts every
    trust-internal container together. ``REVOKE_OLD=1`` cuts the old key off at once, for a leaked key. XNAT's credentials
    do not rotate with it. See :ref:`deploy-central-hub-rotate-trust-keys`.
-   For a site on a Docker Compose host, **Issue new keys** on the Trust's card in the FLIP UI does the same, cutting the
+   For a site on a Docker Compose host, **Issue new keys** in the Trust settings on My Trust does the same, cutting the
    old key off at once, and downloads the new kit.

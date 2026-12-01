@@ -1228,6 +1228,10 @@ class FlipApiEnvFile(unittest.TestCase):
 HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")
 
 
+# What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.
+GENERATED = ("FL_API_KEY", "KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_CLIENT_SECRET")
+
+
 class FirstUpFlApiKey(unittest.TestCase):
     """The first `make up` hands compose the FL_API_KEY generate-fl-api-key just wrote (FLIP#1501).
 
@@ -1236,6 +1240,11 @@ class FirstUpFlApiKey(unittest.TestCase):
 
     def run_up(self, env_text, *extra, chosen=".env.b.development"):
         """`make up-no-trust` in a scratch checkout: compose's key, and the one the generator left in `chosen`."""
+        seen, written = self.run_up_all(env_text, *extra, chosen=chosen)
+        return seen["FL_API_KEY"], written["FL_API_KEY"]
+
+    def run_up_all(self, env_text, *extra, chosen=".env.b.development"):
+        """Like run_up, for every generated value: what compose saw, and what the env file holds."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             root = base / "checkout"
@@ -1260,11 +1269,11 @@ class FirstUpFlApiKey(unittest.TestCase):
             (bin_dir / "docker").write_text(
                 f"#!{sys.executable}\nimport json, os, sys\n"
                 "if 'compose' in sys.argv and 'up' in sys.argv:\n"
-                f"    json.dump(os.environ.get('FL_API_KEY'), open({str(seen)!r}, 'w'))\n"
+                f"    json.dump({{k: os.environ.get(k) for k in {GENERATED!r}}}, open({str(seen)!r}, 'w'))\n"
             )
             for stub in bin_dir.iterdir():
                 stub.chmod(0o755)
-            excluded = {"MAKEFLAGS", "PROD", "FLIP_INSTANCE", "FORCE", "ENV_FILE", "FL_API_KEY"}
+            excluded = {"MAKEFLAGS", "PROD", "HUB", "FLIP_INSTANCE", "FORCE", "ENV_FILE", *GENERATED}
             env = {key: value for key, value in os.environ.items() if key not in excluded}
             env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
             skipped = ("create-networks", "_ensure-fl-jobs-dir", "_ensure-object-store-dir", "_check-fl-provisioned")
@@ -1283,7 +1292,7 @@ class FirstUpFlApiKey(unittest.TestCase):
                 key, sep, value = line.partition("=")
                 if sep:
                     written.setdefault(key, value.strip())
-            return json.loads(seen.read_text()), written["FL_API_KEY"]
+            return json.loads(seen.read_text()), written
 
     def test_compose_gets_the_key_the_generator_wrote(self):
         cases = {
@@ -1313,6 +1322,31 @@ class FirstUpFlApiKey(unittest.TestCase):
             with self.subTest(target=target):
                 assert compose, recipe
                 assert all("$(FRESH_FL_API_KEY)" in line for line in compose), recipe
+
+    def test_every_target_that_mints_the_keycloak_secrets_composes_with_them(self):
+        # Compose refuses any command (down and build too) while a `${VAR:?}` is unset, so the targets
+        # a new or pre-existing checkout runs first mint the secrets, and their compose lines read them
+        # fresh: the env file was exported before the generator ran. A sub-make re-reads it itself.
+        makefile = (REPO / "Makefile").read_text()
+        targets = re.findall(r"^([\w-]+):[^=\n]*\bgenerate-keycloak-secrets\b", makefile, re.M)
+        assert {"up", "up-no-trust", "down", "build", "central-hub"} <= set(targets), targets
+        for target in targets:
+            recipe = re.search(rf"^{re.escape(target)}:.*\n((?:\t.*\n|\n)+)", makefile, re.M)[1]
+            compose = [line for line in recipe.splitlines() if COMPOSE_COMMAND.search(line)]
+            with self.subTest(target=target):
+                assert all("$(FRESH_FL_API_KEY)" in line for line in compose), recipe
+
+    def test_compose_gets_the_keycloak_secrets_the_generator_wrote(self):
+        # An empty password and the old shipped client secret: both minted afresh.
+        stale = (
+            "FL_API_KEY=k\nKEYCLOAK_ADMIN_PASSWORD=\n"
+            "KEYCLOAK_ADMIN_CLIENT_SECRET=flip-dev-admin-secret\n"  # pragma: allowlist secret
+        )
+        seen, written = self.run_up_all(stale)
+        for name in ("KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_CLIENT_SECRET"):
+            with self.subTest(name=name):
+                assert len(written[name]) >= 32, written
+                assert seen[name] == written[name], seen
 
     def test_the_example_ships_no_key(self):
         example = (REPO / ".env.development.example").read_text()

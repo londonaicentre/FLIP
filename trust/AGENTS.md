@@ -218,6 +218,21 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
   negotiation (default `true`). A capability of the PACS rather than a preference: one that does not
   support it rejects the association outright. Validated as literally `true` or `false` before it
   reaches jq, so a `yes` or a bare `1` fails naming the variable instead of registering the number 1.
+- `PACS_STORE_SENDERS` — who may C-STORE into XNAT's receiver (FLIP#1143): comma-separated XNAT whitelist
+  entries, `AE@IP` (the one that restricts), IP/CIDR, or an AE title alone (the sender chooses it). Empty,
+  the default, leaves the whitelist off; set, `configure-xnat.sh` turns it on with the entries trimmed,
+  de-duplicated and sorted, and compares XNAT's list sorted (XNAT keeps a set). XNAT applies a change without a
+  restart, but on Compose the value reaches configure-xnat.sh only through xnat-web's environment, so a changed kit
+  needs `make -C trust/xnat upgrade-xnat` (a redeploy), not `xnat-configure` alone; Helm's init job gets it on
+  `helm upgrade`. While it is set, the checks that C-STORE from the trust's own Orthanc into the deployed XNAT
+  (Helm `smoke-cstore` / `selftest`, Snowflake `smoke-cstore`) skip it, saying why: the whitelist refuses it.
+  `selftest-node` is unaffected (it runs on its own hubless mock kit). For a real PACS, `xnat-check-ports` also
+  refuses a deploy when another process already holds `XNAT_PORT` on the node: in host mode xnat-web could not
+  bind it and Swarm would retry forever. A real
+  PACS's receiver is published in Swarm **host mode** (`docker-compose-stack.real-pacs.yml`) because the
+  routing mesh shows XNAT every sender as Swarm's ingress address, which no IP entry can match. The
+  onboarding checklist WARNs on a real-PACS kit that leaves it unset or lists a bare AE title. Helm:
+  `pacs.storeSenders`.
 - `PACS_AVAILABILITY_DAYS` / `_START` / `_END` / `PACS_THREADS` / `PACS_UTILIZATION_PERCENT` /
   `DQR_MAX_PACS_REQUEST_ATTEMPTS` / `DQR_RETRY_WAIT_SECONDS` — the retrieval throttle. A production
   PACS may refuse further associations after a certain volume, so the window and thread count are

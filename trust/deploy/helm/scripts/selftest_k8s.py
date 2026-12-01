@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Protocol
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR.parents[1] / "scripts"))
 
 import node_checks  # noqa: E402 — the checks themselves, shared with the Compose node (FLIP#1449)
@@ -55,6 +56,7 @@ from node_checks import (  # noqa: E402, F401 — re-exported: the checks are re
     check_orthanc,
     nvflare_startup_dir,
 )
+from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
 from trust_checks import Check, failed, passed  # noqa: E402
 
 
@@ -416,6 +418,13 @@ def run_checks(
 ) -> list[Check]:
     """The shared node checks against this release; a check with no data to work on is skipped."""
     no_omop, no_orthanc = missing_sample_data(values)
+    senders = store_senders(values)
+    # The whitelist refuses a store from the trust's own Orthanc (FLIP#1143): working as configured.
+    no_study = (
+        f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
+        if senders
+        else ""
+    )
     return node_checks.run_checks(
         cluster,
         backend=values.get("flBackend", "nvflare"),
@@ -424,6 +433,7 @@ def run_checks(
         smoke=smoke,
         no_omop=no_omop,
         no_orthanc=no_orthanc,
+        no_study=no_study,
         no_hub="" if hub else "not asked for: --hub checks the heartbeat of a release joined to a hub",
         find_drift=lambda: check_drift(cluster),
         conversion_timeout=conversion_timeout,

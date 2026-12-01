@@ -60,7 +60,7 @@
                             <div class="px-8 py-4 space-y-4 text-sm font-normal leading-5 dark:text-gray-300">
                                 <p>
                                     Registers a trust with the Central Hub. Its keys are created when its kit is
-                                    first downloaded from the trust's card.
+                                    first downloaded, from the Trust settings on My Trust.
                                 </p>
                                 <AiInput
                                     class="mt-2"
@@ -171,7 +171,7 @@ const submitAction = async () => {
         });
         Snackbar.success({
             title: "Trust created",
-            text: `${created.name} has been registered. Download its kit from the trust's card.`
+            text: `${created.name} has been registered. Download its kit from the Trust settings that open next.`
         });
         emit("onSuccess", created);
         resetForm();

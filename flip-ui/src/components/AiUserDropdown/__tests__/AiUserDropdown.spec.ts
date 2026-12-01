@@ -64,6 +64,29 @@ describe("Ai UserDropdown", () => {
         expect(trigger.classes().some(c => c.startsWith("focus-visible:ring"))).toBe(true);
     });
 
+    it("shows the user's role-tinted initials avatar on the trigger", () => {
+        const comp = mountDropdown({
+            isDark: false,
+            displayName: "Ada Lovelace",
+            emailAddress: "ada@example.com",
+            role: "Admin"
+        });
+
+        const avatar = comp.find("[data-test='account-menu-btn'] [data-test='user-avatar']");
+        expect(avatar.text()).toBe("AL");
+        expect(avatar.attributes("style")).toContain("background-color: #FCE7F1");
+    });
+
+    it("derives the avatar initials from the email when the display name is the email", () => {
+        const comp = mountDropdown({
+            isDark: false,
+            displayName: "tomas.ribeiro@nhs.uk",
+            emailAddress: "tomas.ribeiro@nhs.uk"
+        });
+
+        expect(comp.find("[data-test='user-avatar']").text()).toBe("TR");
+    });
+
     it("offers Light Mode with the sun icon while dark mode is active", async () => {
         const comp = mountDropdown({ isDark: true });
 

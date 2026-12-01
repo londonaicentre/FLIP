@@ -335,7 +335,8 @@ Step 8 — Sign in and check
 
 - UI: ``http://localhost:<UI_PORT>``
 - API docs: ``http://localhost:8080/api/docs``
-- Keycloak console: ``http://localhost:8180/admin`` (``admin`` / ``admin``)
+- Keycloak console: ``http://localhost:8180/admin`` (user ``admin``, password
+  ``KEYCLOAK_ADMIN_PASSWORD`` from ``.env.development``, which ``make up`` generates)
 - Object store console: ``http://localhost:9001`` (access key ``flip-dev``,
   secret key ``flip-dev-object-store`` unless you set
   ``OBJECT_STORE_ACCESS_KEY`` / ``OBJECT_STORE_SECRET_KEY``)
