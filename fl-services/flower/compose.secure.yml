@@ -136,7 +136,10 @@ services:
   # Registers the SuperNode public keys with this unsupervised SuperLink, once, naming each by its
   # slot (supernode_credentials_<N>.pub is Trust_<N>). The hub's SuperLinks have a supervisor that
   # registers keys itself (#2162). It waits for the Control API first: the SuperLink takes a few
-  # seconds to accept connections after it starts.
+  # seconds to accept connections after it starts. flwr answers a refused key with exit status 0
+  # and "success": false, so the reply decides; a key already registered (a second `up`) is fine.
+  # It prints each slot's node id: fl-api here has no node -> trust map, so its client status
+  # lists no trust, and these lines are where to look.
   register-keys:
     image: flwr/base:1.43.0-py3.13-ubuntu24.04
     volumes:
@@ -150,7 +153,13 @@ services:
         until flwr supernode ls local --format json 2>/dev/null | grep -q '"success": true'; do sleep 2; done
         for key in /keys/supernode_credentials_*.pub; do
           number="$${key##*_}"
-          flwr supernode register "$$key" local --name "Trust_$${number%.pub}" --format json
+          slot="Trust_$${number%.pub}"
+          reply="$$(flwr supernode register "$$key" local --name "$$slot" --format json)"
+          echo "$$slot: $$reply"
+          case "$$reply" in
+            *'"success": true'* | *"already in use"*) ;;
+            *) echo "ERROR: the SuperLink did not register $$slot" >&2; exit 1 ;;
+          esac
         done
     depends_on:
       - superlink

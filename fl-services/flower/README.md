@@ -432,6 +432,10 @@ make -C fl-services/flower up \
 
 (Run from the repo root; `data/` is gitignored. `up-secure` takes the same two variables.)
 
+Both stacks run the SuperLink unsupervised (`FLOWER_SUPERVISOR_DISABLED=1`), so fl-api never learns which node
+is which trust: its `/check_client_status` lists no trust, and says why once in its log. On `up-secure` the
+`register-keys` container's log names each slot's node id, and fails if the SuperLink refuses a key.
+
 The central-hub multi-net Flower topology is the separate
 [`deploy/compose/compose.development.flower.yml`](../../deploy/compose/compose.development.flower.yml), driven by the
 root `make up FL_BACKEND=flower`.

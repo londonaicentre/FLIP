@@ -185,6 +185,19 @@ def test_check_client_status_empty_mapping(client, src_root, mock_flwr_run):
     assert response.json() == []
 
 
+def test_an_unsupervised_net_says_once_why_it_lists_no_trust(client, src_root, mock_flwr_run, caplog, monkeypatch):
+    """Nothing resets an unsupervised SuperLink, so fl-api never learns which node is which trust (#2162)."""
+    monkeypatch.setattr(app_module, "_warned_no_node_map", False)
+    mock_flwr_run(stdout=_federation_json({"111": "online"}))
+
+    for _ in range(3):
+        assert client.get("/check_client_status").json() == []
+
+    warnings = [r.getMessage() for r in caplog.records if "no node → trust map" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "FLOWER_SUPERVISOR_DISABLED=1" in warnings[0]
+
+
 # ── check_client_status on a supervised net (#2162) ───────────────────────────
 
 MODEL = "6f1c2a8e-3b4d-4e5f-9a0b-1c2d3e4f5a6b"

@@ -102,6 +102,8 @@ _submission_in_progress = False
 
 _node_mapping_lock = threading.Lock()
 _node_trust_mapping: dict[str, str] = {}  # Flower node_id → trust name
+# Whether the client status route has said why an unsupervised net lists no trust; it says so once.
+_warned_no_node_map = False
 
 # The supervised SuperLink's lifetime (#2162), under _node_mapping_lock. "idle": every trust's key is registered and
 # no run is held. "run": only the selected trusts' keys (`_run_slots`), and at most one run, `_current_run_id` once
@@ -942,6 +944,7 @@ def check_server_status() -> ServerInfoModel:
 def check_client_status(
     targets: list[str] | None = Query(None),
 ) -> list[ClientInfoModel]:
+    global _warned_no_node_map
     _reconcile_run_lifetime()
     src_root = _get_src_root()
     nodes = _get_federation_nodes(src_root)
@@ -958,6 +961,15 @@ def check_client_status(
         mapping = dict(_node_trust_mapping)
         # A trust the run did not select has no key on this lifetime's SuperLink: it is not offline, just not in it.
         not_in_run = _idle_slots - _run_slots if _lifetime == "run" and _run_slots else set()
+        warn_no_map = not mapping and not supervisor_enabled() and not _warned_no_node_map
+        _warned_no_node_map = _warned_no_node_map or warn_no_map
+    if warn_no_map:
+        # The map comes from the supervisor's resets; `flwr supernode ls` names no slot.
+        logger.warning(
+            "This net's SuperLink is unsupervised (FLOWER_SUPERVISOR_DISABLED=1), so fl-api has no node → trust map "
+            "and reports no trust as connected. `flwr supernode ls` lists the SuperNodes; the register-keys "
+            "container's log names each slot's node id."
+        )
 
     name_online: dict[str, bool] = {}
     for nid, name in mapping.items():
