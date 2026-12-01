@@ -89,6 +89,11 @@ def test_abort_run_rejects_negative_run_id(client, src_root, monkeypatch):
     assert client.delete("/abort_run/-1").status_code == 422
 
 
+def test_abort_run_accepts_zero(client, src_root, mock_flwr_run):
+    mock_flwr_run(returncode=0, stdout=_FLWR_STOP_OK)
+    assert client.delete("/abort_run/0").json() == {"job_id": "0", "status": "STOPPED"}
+
+
 @pytest.mark.parametrize("run_id", ["--help", "-1", "1 --help"])
 def test_internal_stop_rejects_invalid_run_id(run_id, monkeypatch):
     monkeypatch.setattr(app_module.subprocess, "run", lambda *args, **kwargs: pytest.fail("CLI must not run"))
