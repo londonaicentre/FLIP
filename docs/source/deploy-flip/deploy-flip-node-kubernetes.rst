@@ -524,7 +524,7 @@ shares, the same one as the VM node self-test, against the deployed release:
        (:gh:`NETWORK-POLICY.md <trust/deploy/helm/NETWORK-POLICY.md>`) or a firewall does.
    * - no configuration drift
      - Every object of the release matches the manifest Helm deployed (``kubectl diff``), and nothing but Helm and the
-       cluster's own controllers has set a field of them. A failure names each object, and for a field set by hand,
+       cluster's own controllers has set a field the manifest does not declare. A failure names each object, and for a field set by hand,
        which field, by what and when. It never prints a value. ``kubectl rollout restart``, labels and annotations
        added by hand, and the kit keys ``patch-kit-secrets`` writes are not drift; a chart label or annotation that
        was changed is.
