@@ -65,7 +65,9 @@ def direct_serverapp_children(pid: int) -> dict[int, bool]:
     Only a direct child of SuperExec is the run's ServerApp: a deeper process, which run code can name as it
     likes, never counts. One that has exited stays SuperExec's child, a zombie, until SuperExec reaps it, which
     flwr 1.43's SuperExec does only at its next launch, so a ServerApp that ends between two looks is still seen;
-    a zombie has no command line, so its command name counts too.
+    a zombie has no command line, so its command name counts too. Linux names a process run through its script's
+    own shebang line after the script, which is how pip installs the ``flwr-serverapp`` console script. A
+    ServerApp seen alive is followed by its pid, whatever its name.
     """
     found = {}
     for entry in Path("/proc").iterdir():

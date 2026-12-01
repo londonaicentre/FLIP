@@ -51,7 +51,9 @@ trap 'exit 0' TERM
 while true; do sleep 0.05; done
 """
 
-STUB_SERVERAPP = """#!/usr/bin/env bash
+# Its own interpreter on the shebang line, as pip writes a console script's: Linux then names the process after the
+# script, `flwr-serverapp` (through `env` it would be `bash`), and a zombie keeps that name.
+STUB_SERVERAPP = """#!/bin/bash
 (trap '' TERM; while true; do sleep 0.05; done) &
 echo $! > "$STUB_DIR/sleeper.pid"
 if [ -n "$STUB_DECOY" ]; then
@@ -184,7 +186,10 @@ def test_exits_zero_after_the_serverapp_ends(started):
 
 
 def test_a_serverapp_that_ends_before_the_first_look_still_ends_the_container(started):
-    """It exits well within one poll; SuperExec has not reaped it, so it is still its child, ended."""
+    """It exits at once; SuperExec never reaps it, so the first look finds it a zombie, whenever that look comes.
+
+    On Linux the supervisor's own /proc reading finds it by its command name; on macOS the wrapper's ps stands in.
+    """
     proc, env = started(
         py_superexec=True, STUB_START_DELAY="0.5", STUB_SERVERAPP_SECONDS="0", STUB_ZOMBIE_IS_SERVERAPP="1"
     )
@@ -328,4 +333,18 @@ def test_direct_serverapp_children_reports_one_that_has_exited(tmp_path):
             time.sleep(0.05)
         assert s.direct_serverapp_children(os.getpid()).get(child.pid) is True
     finally:
+        child.wait()
+
+
+@pytest.mark.skipif(not Path("/proc").exists(), reason="needs /proc")
+def test_linux_names_a_script_run_through_its_shebang_after_the_script(tmp_path):
+    """What direct_serverapp_children matches a zombie ServerApp by: the command name the kernel set at exec."""
+    script = tmp_path / "flwr-serverapp"
+    script.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+    script.chmod(0o755)
+    child = subprocess.Popen([str(script)])
+    try:
+        assert Path(f"/proc/{child.pid}/comm").read_text().strip() == "flwr-serverapp"
+    finally:
+        child.kill()
         child.wait()
