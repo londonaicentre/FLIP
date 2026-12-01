@@ -1420,15 +1420,22 @@ def test_a_configured_site_still_on_the_initial_password_moves_to_the_kits(tmp_p
     assert code == 0, output
     assert held.read_text() == "rotated"
     assert credentials_used(tmp_path / "upgrade", "PUT", "/xapi/users/admin") == ["admin:initial"]
-    assert not refused.exists(), refused.read_text()
+    # The change now happens before the plugin wait (FLIP#1569 review: the service account's
+    # password converges ahead of it, so imaging-api does not spend the wait's worth of probes on a
+    # password XNAT has not been told about yet), so the wait probes the initial password once, finds
+    # the configured one, and carries on. One refused login on a fresh install, where the account has
+    # no history to lock out.
+    assert refused.read_text().splitlines() == ["admin:initial"]
 
     code, _, output = run_configure(tmp_path / "next", env, pacs_state=MOCK_PACS_REGISTRATION)
     assert code == 0, output
     assert "converging" in output
     assert held.read_text() == "rotated"
-    # As on Compose: the mode probe and the plugin wait each try the initial password first (at least
-    # twice; more while the plugins are still loading).
-    assert refused.read_text().splitlines() == ["admin:initial"] * 2
+    # As on Compose: the mode probe tries the initial password first, and so does the plugin wait —
+    # on both of its routes (the plugin roster, then the DQR settings), since a refused credential is
+    # only abandoned once both have answered. Three failed logins per converge run, against XNAT's
+    # ~20-lockout: worth knowing, and worth not growing.
+    assert refused.read_text().splitlines() == ["admin:initial"] * 3
 
 
 def test_neither_password_working_stops_before_touching_xnat(tmp_path):

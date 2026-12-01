@@ -204,14 +204,16 @@ fi
 # until a run changes it, so it is tried after the configured one: when it is the only one XNAT
 # accepts, the run signs in with it and changes the admin password to XNAT_ADMIN_PASSWORD (just after
 # activation, before the plugin wait, which knows only the initial and configured passwords). Once a
-# run has done that, the configured password authenticates and this value is never tried again.
+# run has done that, the configured password authenticates and this value stops being used — it is
+# still probed alongside the configured one while that one is refused, which is how a run finds out
+# whether the rotation has already been applied.
 XNAT_ADMIN_PREVIOUS_PASSWORD="${XNAT_ADMIN_PREVIOUS_PASSWORD-}"
 probe_previous=false
 if [[ -n "$XNAT_ADMIN_PREVIOUS_PASSWORD" && "$XNAT_ADMIN_PREVIOUS_PASSWORD" != "$XNAT_ADMIN_PASSWORD" &&
   "$XNAT_ADMIN_PREVIOUS_PASSWORD" != "$XNAT_ADMIN_INITIAL_PASSWORD" ]]; then
   probe_previous=true
-  # A third password probed per round: keep a run's worst case (every password refused on every
-  # round) at 15 failed logins, the same margin under XNAT's ~20-login lockout as 8 rounds of two.
+  # A third password probed per round, so the rounds are cut from 8 to 5: a run whose passwords are
+  # all refused then costs 15 failed logins rather than 24, and XNAT's lockout is at about 20.
   if [[ "$auth_attempts" -gt 5 ]]; then
     auth_attempts=5
   fi
@@ -314,7 +316,7 @@ xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
 # later call in this script, and configure-dcm2niix.sh after it, signs in with it.
 if [[ "$ADMIN_PASSWORD_FROM_PREVIOUS" == true ]]; then
   echo "Changing admin password from XNAT_ADMIN_PREVIOUS_PASSWORD to XNAT_ADMIN_PASSWORD..."
-  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" \
+  xnat_curl -o /dev/null -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" \
     -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PREVIOUS_PASSWORD}" \
     -H "Content-Type: application/json" \
     -d "$(jq -n --arg u "${XNAT_ADMIN_USER}" --arg p "${XNAT_ADMIN_PASSWORD}" '{username: $u, password: $p}')"
@@ -328,20 +330,12 @@ if [[ "$ADMIN_PASSWORD_FROM_PREVIOUS" == true ]]; then
   echo "Admin password changed. XNAT_ADMIN_PREVIOUS_PASSWORD is no longer used and can be removed from the kit."
 fi
 
-# Now that the site is initialized, authenticated routes stop redirecting to /setup and the
-# plugin-readiness probe can actually answer.
-#
-# Tomcat serves the login page before plugin routes have registered, so everything below that
-# touches a plugin — the DQR settings, the OHIF viewer preferences — would otherwise race into a
-# stream of 404s and leave XNAT half-configured. This is the earliest point the wait can succeed,
-# and still ahead of every plugin-dependent call. Nothing between here and those calls (password
-# rotation, service account, roles, guest) touches a plugin route.
-#
-# The helper accepts either the initial or already-rotated admin password, so a configuration-only
-# retry stays idempotent. XNAT_URL is passed explicitly: it is a plain (unexported) variable here
-# and the helper otherwise falls back to its own default, so the two could silently probe and
-# configure different hosts.
-XNAT_URL="$XNAT_URL" bash wait-for-xnat-plugins.sh
+# Both password paths are core `/xapi` routes — a user PUT, and a POST of the service account —
+# so neither waits on a plugin route, and both converge here, ahead of the plugin gate below.
+# The order matters on Compose: `up -d` hands imaging-api the kit's XNAT_SERVICE_PASSWORD before
+# XNAT is told about it, and trust-api's health probe then attempts a service login every 30
+# seconds. Through a plugin gate's worth of that the account reaches XNAT's ~20-login lockout and
+# refuses even the right password, so the window is kept to the seconds before this block.
 
 # Change admin password — first boot only: on converge the initial password no longer
 # authenticates, and the rotated one is already in place.
@@ -373,12 +367,11 @@ create_user_status=$xnat_status
 if [[ "$create_user_status" == 2* ]]; then
   echo "Service account created."
 elif [[ "$create_user_status" == "409" ]]; then
-  # The account is there, but its password may predate the kit's: after `make rotate-xnat-passwords`
-  # (FLIP#1569), or on a trust whose admin and service accounts once shared one value. A 409 used to
-  # be the end of it, so a new XNAT_SERVICE_PASSWORD never reached XNAT and imaging-api got 401 on
-  # every call. Sign in as the service account first and set the password only when XNAT refuses it:
-  # an unconditional set would trip an XNAT site that forbids reusing a password, and when nothing
-  # changed this costs no failed login.
+  # The account is there, but its password may not be the kit's: after `make rotate-xnat-passwords`
+  # (FLIP#1569), or on a trust whose admin and service accounts once shared one value. So a 409 is
+  # not the end of it — sign in as the service account first and set the password only when XNAT
+  # refuses it. An unconditional set would trip an XNAT site that forbids reusing a password, and
+  # when nothing changed this path costs no failed login.
   echo "Service account already exists (HTTP 409) — checking XNAT accepts the kit's XNAT_SERVICE_PASSWORD."
   xnat_request 5 15 -o /dev/null -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" "$XNAT_URL/xapi/users/username"
   case "$xnat_status" in
@@ -386,7 +379,7 @@ elif [[ "$create_user_status" == "409" ]]; then
       echo "Service account password matches the kit — leaving as-is." ;;
     401)
       echo "XNAT refuses the kit's XNAT_SERVICE_PASSWORD — setting it on ${XNAT_SERVICE_USER}."
-      xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_SERVICE_USER}" \
+      xnat_curl -o /dev/null -X PUT "$XNAT_URL/xapi/users/${XNAT_SERVICE_USER}" \
         -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
         -H "Content-Type: application/json" \
         -d "$(jq -n --arg u "${XNAT_SERVICE_USER}" --arg p "${XNAT_SERVICE_PASSWORD}" '{username: $u, password: $p}')"
@@ -407,6 +400,20 @@ else
   printf '%s\n' "$xnat_body" >&2
   exit 1
 fi
+
+# Now that the site is initialized, authenticated routes stop redirecting to /setup and the
+# plugin-readiness probe can actually answer.
+#
+# Tomcat serves the login page before plugin routes have registered, so everything below that
+# touches a plugin — the DQR settings, the OHIF viewer preferences — would otherwise race into a
+# stream of 404s and leave XNAT half-configured. This is the earliest point the wait can succeed,
+# and still ahead of every plugin-dependent call.
+#
+# The helper accepts either the initial or the configured admin password, so it converges whether
+# or not the first-boot change above has run. XNAT_URL is passed explicitly: it is a plain
+# (unexported) variable here and the helper otherwise falls back to its own default, so the two
+# could silently probe and configure different hosts.
+XNAT_URL="$XNAT_URL" bash wait-for-xnat-plugins.sh
 
 # Add ContainerManager role to admin user
 # NOTE This was added when the ContainerManager role was introduced in Container Service 3.7.0 (see
