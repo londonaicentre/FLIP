@@ -564,7 +564,7 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
             f"if [ -d /app/fl-kit/{part} ]; then cp -R /app/fl-kit/{part}/. /app/{part}/; fi"
             for part in FLARE_WORKSPACE
         )
-        container["command"] = ["/bin/sh", "-c", f"{copies} && exec /app/entrypoint.sh"]
+        container["command"] = ["/bin/sh", "-c", f"{copies} && exec /opt/flip/entrypoint.sh"]
     if int(kit.get("NUM_AVAILABLE_GPUS", "0") or 0) > 0:
         gpus = kit["NUM_AVAILABLE_GPUS"]
         container["resources"]["requests"]["nvidia.com/gpu"] = gpus
@@ -635,6 +635,11 @@ def refuse_site_privacy(kit: dict[str, str]) -> None:
         )
 
 
+def _store_senders(kit: dict[str, str]) -> str:
+    """PACS_STORE_SENDERS as configure-xnat.sh reads it: entries trimmed, blanks dropped (FLIP#1143)."""
+    return ",".join(e.strip() for e in kit.get("PACS_STORE_SENDERS", "").split(",") if e.strip())
+
+
 def _pacs_env(kit: dict[str, str], names: Names) -> dict[str, str]:
     """The upstream PACS and the DQR schedule, as configure-xnat.sh reads them.
 
@@ -649,6 +654,7 @@ def _pacs_env(kit: dict[str, str], names: Names) -> dict[str, str]:
         "PACS_QR_PORT": kit.get("PACS_QR_PORT", "4242"),
         "PACS_LABEL": kit.get("PACS_LABEL", "Test PACS instance"),
         "PACS_SUPPORTS_EXTENDED_NEGOTIATIONS": kit.get("PACS_SUPPORTS_EXTENDED_NEGOTIATIONS", "true"),
+        "PACS_STORE_SENDERS": _store_senders(kit),
         # No default of its own: a second one here said Monday to Friday while every other
         # shape retrieves all week. Absent from the kit, configure-xnat.sh's default applies.
         **({"PACS_AVAILABILITY_DAYS": kit["PACS_AVAILABILITY_DAYS"]} if "PACS_AVAILABILITY_DAYS" in kit else {}),
@@ -796,6 +802,9 @@ def _orthanc(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Rend
                                     "AET": aet,
                                     "Host": names.short_dns("xnat-web"),
                                     "Port": kit.get("XNAT_PORT", "8104"),
+                                    # XNAT queries and retrieves by C-MOVE; never C-GET or C-STORE (FLIP-SR-102).
+                                    "AllowGet": False,
+                                    "AllowStore": False,
                                 }
                                 for aet in [kit.get("XNAT_AETITLE", "").strip() or "XNAT"]
                             }
@@ -987,6 +996,8 @@ def _smoke_cstore(kit: dict[str, str], names: Names, digests: dict[str, str]) ->
         "XNAT_SERVICE_USER": kit.get("XNAT_SERVICE_USER", ""),
         "XNAT_AETITLE": kit.get("XNAT_AETITLE", "").strip() or "XNAT",
         "ARCHIVE_DIR": "/archive",
+        # Set, the smoke skips: the whitelist refuses a store from the trust's own Orthanc (FLIP#1143).
+        "PACS_STORE_SENDERS": _store_senders(kit),
     }
     container = _job_container(
         "smoke-cstore", _image(names, "xnat-web", kit, digests), _script("smoke-cstore-spcs.sh"), env, names

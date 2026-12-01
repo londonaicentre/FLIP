@@ -290,11 +290,11 @@ resource "aws_ecs_task_definition" "fl_api_net_1" {
       # wedged-but-alive case that removing uvicorn --reload (entrypoint)
       # does not. The image is python-slim with no curl, but the venv python
       # is on PATH. startPeriod covers the FLARE workspace/admin-session
-      # init at boot. Endpoint per backend: FLARE fl-api exposes the
-      # session-independent /health/; the Flower fl-api image is probed on
-      # /openapi.json, mirroring its compose healthcheck.
+      # init at boot. Both backends answer an unauthenticated, session-independent
+      # health route (FLARE /health/, Flower /health), as their compose healthchecks
+      # do; the OpenAPI spec is not served outside development.
       healthCheck = {
-        command     = ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:${local.api_container_port}${var.fl_backend == "flower" ? "/openapi.json" : "/health/"}', timeout=4).getcode()==200 else 1)\""]
+        command     = ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:${local.api_container_port}${var.fl_backend == "flower" ? "/health" : "/health/"}', timeout=4).getcode()==200 else 1)\""]
         interval    = 30
         timeout     = 5
         retries     = 3

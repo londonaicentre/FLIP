@@ -33,6 +33,8 @@ services:
     environment:
       - FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
       - DEBUG=${DEBUG}
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       - FL_API_KEY=${FL_API_KEY}
       # Origin allow-list for the server-side bundle fetch (FLIP#905, #1291): the only origin the
       # FL API may download an app bundle from — the dev object store flip-api presigns bundle
@@ -80,6 +82,8 @@ services:
     environment:
       - FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
       - DEBUG=${DEBUG}
+      # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
+      - ENV=development
       - FL_API_KEY=${FL_API_KEY}
       # Bundle-fetch origin allow-list: the dev object store, like fl-api-net-1 (FLIP#905, #1291).
       - BUNDLE_URL_ALLOWED_ORIGINS=http://object-store:9000

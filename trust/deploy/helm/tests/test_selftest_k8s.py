@@ -1262,6 +1262,25 @@ def test_the_chart_default_without_orthanc_seeding_skips_only_the_orthanc_checks
         assert checks[name].detail.startswith("trustData.seed.orthanc=false"), checks[name]
 
 
+@pytest.mark.parametrize("senders", ["PACSSTORE@10.0.0.10", ["PACSSTORE@10.0.0.10", "10.0.0.0/24"]])
+def test_a_release_with_the_sender_whitelist_on_skips_the_orthanc_stores_and_says_why(senders):
+    """pacs.storeSenders refuses a store from the trust's own Orthanc (FLIP#1143); that is not a broken receiver."""
+    checks = _checks({**_values(), "pacs": {"storeSenders": senders}})
+    for name in ("xnat c-store", "dcm2niix conversion"):
+        assert checks[name].status is selftest.trust_checks.Status.SKIPPED, checks[name]
+        assert checks[name].detail.startswith("XNAT's sender whitelist is on"), checks[name]
+        assert "PACSSTORE@10.0.0.10" in checks[name].detail, checks[name]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", ""), (None, ""), (" A@10.0.0.1, ,B ", "A@10.0.0.1,B"), (["A@10.0.0.1", "B"], "A@10.0.0.1,B")],
+)
+def test_store_senders_reads_the_value_the_init_job_gets(value, expected):
+    assert selftest.store_senders({"pacs": {"storeSenders": value}}) == expected
+    assert selftest.store_senders({}) == ""
+
+
 @pytest.mark.parametrize(
     "seed", [{}, {"enabled": False}, {"orthanc": False}], ids=["seeded", "seed off", "chart default"]
 )

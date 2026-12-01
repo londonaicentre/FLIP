@@ -13,7 +13,7 @@
 import uuid
 from unittest.mock import MagicMock, patch
 
-from flip_api.auth.trust_authority import decision_maker_for
+from flip_api.auth.trust_authority import acting_as, decision_maker_for
 from flip_api.db.models.user_models import PermissionRef
 from flip_api.domain.schemas.status import DecisionMaker
 
@@ -61,3 +61,28 @@ def test_whether_the_trust_has_an_admin_is_looked_up_when_not_given(mock_trust, 
 
     assert decision_maker_for(USER, TRUST, db) == DecisionMaker.SITE
     mock_with_admin.assert_called_once_with([TRUST], db)
+
+
+SITE, HUB = PermissionRef.CAN_MANAGE_TRUST_UPGRADES, PermissionRef.CAN_MANAGE_DEPLOYMENTS
+
+
+@patch(f"{MODULE}.has_trust_permissions", return_value=True)
+@patch(f"{MODULE}.has_permissions", return_value=True)
+def test_acting_as_prefers_the_trusts_own_grant(mock_global, mock_trust):
+    assert acting_as(USER, TRUST, SITE, HUB, MagicMock()) == DecisionMaker.SITE
+    mock_global.assert_not_called()
+
+
+@patch(f"{MODULE}.has_trust_permissions", return_value=False)
+@patch(f"{MODULE}.has_permissions", return_value=True)
+def test_acting_as_falls_back_to_the_hub_grant(mock_global, mock_trust):
+    db = MagicMock()
+
+    assert acting_as(USER, TRUST, SITE, HUB, db) == DecisionMaker.HUB
+    mock_global.assert_called_once_with(USER, [HUB], db)
+
+
+@patch(f"{MODULE}.has_trust_permissions", return_value=False)
+@patch(f"{MODULE}.has_permissions", return_value=False)
+def test_acting_as_neither_is_none(mock_global, mock_trust):
+    assert acting_as(USER, TRUST, SITE, HUB, MagicMock()) is None
