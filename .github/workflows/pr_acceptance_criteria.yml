@@ -10,44 +10,112 @@
 # limitations under the License.
 #
 
+# Titles a new PR after its issue and posts the linked issues' acceptance criteria as one comment.
+#
+# pull_request_target, not pull_request: a fork PR's pull_request token is read-only, so neither the title nor
+# the comment could be written. pull_request_target runs this file as it is on the base branch, with the base
+# repo's token, which the contributor never holds. That is safe only while no step checks out, installs or runs
+# anything from the PR, and no PR or issue text reaches a run: line through ${{ }}; both scripts read it as data.
+# The action is pinned to a commit for the same reason: whatever runs here runs with that token.
+
 name: Import Acceptance Criteria from Issues
 
 on:
-  pull_request:
-    types: [opened, edited, reopened, synchronize]
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- nothing from the PR is checked out or run
+    types: [opened, edited, reopened]
+
+# Queued, not cancelled: an edit made seconds after opening would otherwise cancel the title step.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   import-acceptance-criteria:
     runs-on: ubuntu-latest
     permissions:
       issues: read
+      pull-requests: write
 
     steps:
-      - name: Summarize acceptance criteria from linked issues
-        uses: actions/github-script@v8
+      - name: Set PR title from linked issue
+        # A fork contributor's title and description are left as they wrote them.
+        if: github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
-            const prBody = context.payload.pull_request.body || '';
+            const pr = context.payload.pull_request;
+            const match = pr.head.ref.match(/^(\d+)-/);
+            if (!match) {
+              console.log(`Branch '${pr.head.ref}' does not start with an issue number. Skipping title update.`);
+              return;
+            }
+            const issueNumber = Number(match[1]);
+
+            let issue;
+            try {
+              ({data: issue} = await github.rest.issues.get({...context.repo, issue_number: issueNumber}));
+            } catch (error) {
+              console.log(`Could not read issue #${issueNumber}: ${error.message}`);
+              return;
+            }
+
+            // Replace only the branch-derived default title ("1105 monai overlay"); keep any other, typed or a
+            // commit subject, since a second PR on one issue is not the issue's work (FLIP#1763).
+            const norm = (s) => s.replace(/[\s_-]+/g, ' ').trim().toLowerCase();
+            const isDefault = norm(pr.title) === norm(pr.head.ref);
+            // Complete the template's bare "Fixes #" line.
+            const body = (pr.body || '').replace(/^((?:## )?Fixes)[ \t]*#?[ \t]*$/m, `$1 #${issueNumber}`);
+
+            const update = {...(isDefault && {title: issue.title}), ...(body !== (pr.body || '') && {body})};
+            if (Object.keys(update).length === 0) return;
+            await github.rest.pulls.update({...context.repo, pull_number: pr.number, ...update});
+            console.log(`Updated PR ${Object.keys(update).join(' and ')} from issue #${issueNumber}`);
+
+      - name: Comment acceptance criteria from linked issues
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const MARKER = '<!-- acceptance-criteria -->';
+            const pull_number = context.payload.pull_request.number;
+            // Read the body afresh: the step above may have just completed its "Fixes #" line.
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number});
+
+            // Not inside HTML comments: the PR template's own hint names "Fixes #123" and "Closes #456".
+            const text = (pr.body || '').replace(/<!--[\s\S]*?-->/g, '');
             const issueRegex = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi;
-            const issueNumbers = [...new Set([...prBody.matchAll(issueRegex)].map(match => Number(match[1])))];
+            const issueNumbers = [...new Set([...text.matchAll(issueRegex)].map(m => Number(m[1])))];
 
-            core.summary.addHeading('Acceptance criteria');
-            if (issueNumbers.length === 0) {
-              core.summary.addRaw('No linked issues found in the PR description.');
+            const comments = await github.paginate(
+              github.rest.issues.listComments, {...context.repo, issue_number: pull_number});
+            // Only this workflow's own comment: anyone can post one that starts with the marker.
+            const existing = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(MARKER));
+            if (issueNumbers.length === 0 && !existing) {
+              console.log('No linked issues found in the PR description');
+              return;
             }
 
+            const criteriaRegex =
+              /(?:###\s*Acceptance [Cc]riteria|Acceptance [Cc]riteria)\s*\n+([\s\S]*?)(?=\n###|\n##|$)/;
+            const sections = [];
             for (const issueNumber of issueNumbers) {
-              const issue = await github.rest.issues.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: issueNumber
-              });
-              const issueBody = issue.data.body || '';
-              const criteriaRegex = /(?:###\s*Acceptance [Cc]riteria|Acceptance [Cc]riteria)\s*\n+([\s\S]*?)(?=\n###|\n##|$)/;
-              const criteria = issueBody.match(criteriaRegex)?.[1].trim();
-              core.summary.addHeading(`Issue #${issueNumber}`, 3);
-              // Markdown is written verbatim so issue checklists remain readable in the summary.
-              core.summary.addRaw(criteria || 'No acceptance criteria found.', true);
+              let criteria;
+              try {
+                const {data: issue} = await github.rest.issues.get({...context.repo, issue_number: issueNumber});
+                criteria = (issue.body || '').match(criteriaRegex)?.[1].trim() || '_No acceptance criteria found._';
+              } catch (error) {
+                criteria = `_Could not read issue #${issueNumber}: ${error.message}_`;
+              }
+              sections.push(`### From issue #${issueNumber}\n\n${criteria}`);
             }
+            if (sections.length === 0) sections.push('_No linked issues found in the PR description._');
+            const body = [MARKER, '## Acceptance Criteria', ...sections].join('\n\n');
 
-            await core.summary.write();
+            if (existing?.body === body) {
+              console.log('Acceptance criteria comment is up to date');
+            } else if (existing) {
+              await github.rest.issues.updateComment({...context.repo, comment_id: existing.id, body});
+              console.log('Updated the acceptance criteria comment');
+            } else {
+              await github.rest.issues.createComment({...context.repo, issue_number: pull_number, body});
+              console.log('Posted the acceptance criteria comment');
+            }
