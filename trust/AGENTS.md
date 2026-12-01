@@ -142,6 +142,11 @@ two must agree or `helm upgrade` is refused with `conflict with "kubectl-patch"`
 refusal that protects the live credentials. `sync_k8s_kit.align_values_secrets` keeps them
 in step; never pass `--force-conflicts` or `--take-ownership` to work around it, and never
 server-side-apply a subset of that Secret (it prunes the keys it does not list).
+`patch-kit-secrets` then restarts what reads those entries: the three trust APIs on every run, the FL
+client when the internal key changed, and monailabel / xnat-web when the XNAT service password did
+(FLIP#1569 — they carry it by `secretKeyRef` and no pod template hashes the Secret, so a rotation
+otherwise reaches XNAT and not them). `deploy-trust-k8s KIT=` and `upgrade-trust-k8s` both run it
+**after** `xnat-init`, which is what applies the new password to XNAT.
 The kit-file token is `HUB` itself (`prod` / `stag`, unset = `development`). The chart Makefile
 resolves the kit file through `deploy/env_mode.mk`'s `kit_file` and passes it to the preflight script (`KIT_FILE`) and `sync_k8s_kit.py` (`--kit-file`).
 

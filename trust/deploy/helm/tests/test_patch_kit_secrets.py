@@ -60,6 +60,7 @@ OLD, NEW = fingerprint("old-key:hdr"), fingerprint("new-key:hdr")
 UV_STUB = """#!/bin/sh
 printf 'uv %s\\n' "$*" >> "$CALL_LOG"
 [ -z "$ENTRIES_AFTER" ] || printf '%s' "$ENTRIES_AFTER" > "$SECRET_FILE"
+[ -z "$SERVICE_AFTER" ] || printf '%s' "$SERVICE_AFTER" > "$SERVICE_FILE"
 exit "${UV_RC:-0}"
 """
 
@@ -74,7 +75,9 @@ case "$1 $2" in
   "get secret")
     echo x >> "$SECRET_FILE.reads"
     [ "$(wc -l < "$SECRET_FILE.reads" | tr -d ' ')" != "$SECRET_READ_FAILS" ] || { echo 'error: timeout' >&2; exit 1; }
-    cat "$SECRET_FILE" 2>/dev/null ;;
+    # One jsonpath of three fields: `<key>:<header>:<xnat-service-password>`, the third empty when
+    # the Secret has no such entry (or, with --ignore-not-found, when there is no Secret at all).
+    if [ -s "$SECRET_FILE" ]; then printf '%s:' "$(cat "$SECRET_FILE")"; cat "$SERVICE_FILE" 2>/dev/null || true; fi ;;
   "get deployment") printf '%s' "$DEPLOYMENTS"; exit "${GET_RC:-0}" ;;
   "rollout restart") [ "$3" != "$RESTART_FAILS" ] || exit 1 ;;
   "rollout status") [ "$3" != "$STATUS_FAILS" ] || exit 1 ;;
@@ -102,18 +105,24 @@ def _make(
     *args: str,
     entries_before: str | None = "old-key:hdr",
     fl: str = "",
+    service_before: str | None = None,
     **env_overrides: str,
 ) -> tuple[subprocess.CompletedProcess, str]:
     """Run the target. The Secret holds `entries_before` (None: no Secret yet) and, unless
-    ENTRIES_AFTER says otherwise, the patch rotates the key. `fl` is the fl-client rows of the
+    ENTRIES_AFTER says otherwise, the patch rotates the key. `service_before` is the Secret's
+    `xnat-service-password` entry (None: the Secret has none). `fl` is the fl-client rows of the
     Deployment listing, added to the three APIs'."""
     log = tmp_path / "calls.log"
     log.write_text("")
     secret = tmp_path / "secret-entries"
     if entries_before is not None:
         secret.write_text(entries_before)
+    service = tmp_path / "secret-service-password"
+    if service_before is not None:
+        service.write_text(service_before)
     env_overrides = {
         "SECRET_FILE": str(secret),
+        "SERVICE_FILE": str(service),
         "ENTRIES_AFTER": "new-key:hdr",
         "DEPLOYMENTS": API_ROWS + OTHER + fl,
         **env_overrides,
@@ -139,6 +148,18 @@ def _restarted(calls: str) -> list[str]:
 
 def _waited(calls: str) -> list[str]:
     return [line.split()[3] for line in calls.splitlines() if line.startswith("kubectl rollout status ")]
+
+
+SERVICE_ANNOTATION = "flip/xnat-service-password-sha256"
+
+
+def _recorded_svc(calls: str) -> list[str]:
+    """`<deployment>=<value>` for every XNAT-service-password annotation written, in order."""
+    return [
+        f"{line.split()[2]}={line.rsplit('=', 1)[1]}"
+        for line in calls.splitlines()
+        if line.startswith("kubectl annotate ") and f" {SERVICE_ANNOTATION}=" in line
+    ]
 
 
 def _recorded(calls: str) -> list[str]:
@@ -328,6 +349,51 @@ def test_a_deployment_that_does_not_come_back_fails_the_target(tmp_path, name):
     assert result.returncode != 0, result.stdout + result.stderr
 
 
+# ------------------------------------------------- when the XNAT service password's consumers restart
+
+
+def test_a_changed_service_password_restarts_monailabel_and_xnat_web(tmp_path):
+    """imaging-api reads the service password too, but it restarts on every run anyway; monailabel
+    and xnat-web do not, and xnat-web carrying the old value makes every `make status` / `selftest`
+    (`_FETCH_LOADED_PLUGINS`, run inside xnat-web as XNAT_SERVICE_PASSWORD) spend failed logins
+    against the service account (FLIP#1569 review)."""
+    result, calls = _make(
+        tmp_path,
+        "patch-kit-secrets",
+        service_before="old-service-pw",
+        SERVICE_AFTER="new-service-pw",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        "trust-release-flip-trust-xnat-web: XNAT service password changed: restarting "
+        "trust-release-flip-trust-xnat-web" in result.stdout
+    )
+    assert [d for d in _restarted(calls) if "xnat-web" in d] == ["deployment/trust-release-flip-trust-xnat-web"]
+    assert f"deployment/trust-release-flip-trust-xnat-web={fingerprint('new-service-pw')}" in _recorded_svc(calls)
+
+
+def test_the_service_password_is_not_restarted_for_when_it_did_not_change(tmp_path):
+    """This target runs on every `deploy-trust-k8s KIT=`, and restarting xnat-web takes the UI down."""
+    result, calls = _make(tmp_path, "patch-kit-secrets", service_before="same-pw", SERVICE_AFTER="same-pw")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "xnat-web: XNAT service password unchanged: left running" in result.stdout
+    assert not [d for d in _restarted(calls) if "xnat-web" in d]
+    # ...and the fingerprint is still recorded, so the next real change is detectable.
+    assert f"deployment/trust-release-flip-trust-xnat-web={fingerprint('same-pw')}" in _recorded_svc(calls)
+
+
+def test_a_secret_without_a_service_password_restarts_nothing_for_it(tmp_path):
+    """A trust deployed before FLIP#1569 has no such entry: every deploy must not roll xnat-web."""
+    result, calls = _make(tmp_path, "patch-kit-secrets")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "XNAT service password unchanged: left running" in result.stdout
+    assert not [d for d in _restarted(calls) if "xnat-web" in d]
+    assert _recorded_svc(calls) == []
+
+
 # ---------------------------------------------------------------- deploy-trust-k8s reports it
 
 
@@ -353,6 +419,18 @@ def test_deploy_trust_k8s_fails_and_says_so_when_the_key_patch_failed_on_a_live_
     assert result.returncode != 0, result.stdout + result.stderr
     assert "patch-kit-secrets failed" in result.stdout
     assert "make -C trust/deploy/helm patch-kit-secrets KIT=ABC HUB=stag" in result.stdout
+
+
+def test_upgrade_trust_k8s_restarts_the_consumers_after_xnat_init(tmp_path):
+    """`upgrade-trust-k8s` is the path the runbook names ("the next deploy *or upgrade*"), and it
+    restarted nothing: after a rotation XNAT held the new password and imaging-api the old one, so
+    every login was a 401 and the service account locked (FLIP#1569 review)."""
+    make = _stub(tmp_path / "make-stub", MAKE_STUB)
+    result, calls = _make(tmp_path, "_upgrade-trust-k8s-apply", f"MAKE={make}")
+    targets = [line.split()[1] for line in calls.splitlines() if line.startswith("make ")]
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert targets.index("xnat-init") < targets.index("patch-kit-secrets")
 
 
 def test_a_release_that_did_not_land_is_the_only_failure_reported(tmp_path):
