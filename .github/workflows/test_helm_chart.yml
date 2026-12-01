@@ -50,6 +50,8 @@ on:
       - "trust/xnat/scripts/xnat_db_*.sh"
       # The fl-client-init script the chart's init container runs (tests/templates/test_fl_client_resources_render.py).
       - "fl-services/nvflare/fl-client/fl-client/init.sh"
+      # The upgrade agent, whose RBAC check tests/test_upgrade_agent_rbac.py runs on the chart's render.
+      - "scripts/trust_upgrade_agent.py"
   push:
     branches: [develop, main]
     paths:
@@ -73,6 +75,7 @@ on:
       - "trust/xnat/.env"
       - "trust/xnat/scripts/xnat_db_*.sh"
       - "fl-services/nvflare/fl-client/fl-client/init.sh"
+      - "scripts/trust_upgrade_agent.py"
   workflow_dispatch:
 
 # A new push to a PR cancels that PR's in-flight run. Any other run is a group of its own, so a

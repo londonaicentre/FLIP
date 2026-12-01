@@ -100,7 +100,7 @@ metadata:
   name: {{ $name }}
   namespace: {{ $ns }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: xnat-db-migrate
   annotations:
     "helm.sh/hook": pre-upgrade
@@ -126,7 +126,7 @@ metadata:
   name: {{ $name }}
   namespace: {{ $ns }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: xnat-db-migrate
   annotations:
     "helm.sh/hook": pre-upgrade
