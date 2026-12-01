@@ -616,6 +616,109 @@ def test_the_flwr_timeouts_are_configurable(supervised_client, src_root, fake_su
     assert seen == {"list": 30.0, "run": 900.0}
 
 
+# --- The hub's deadline: no `flwr run` starts that could end after flip-api stops waiting (#2162) ---
+
+# What `flwr run` and the lifetime check after it may take on the defaults.
+RUN_NEEDS = app_module.FLOWER_RUN_TIMEOUT_DEFAULT + supervisor_module.LIFETIME_TIMEOUT_SECONDS
+
+
+@pytest.fixture
+def app_clock(monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(app_module, "_monotonic", lambda: clock["now"])
+    return clock
+
+
+def test_a_submit_whose_deadline_cannot_be_met_starts_nothing(
+    supervised_client, src_root, fake_supervisor, fake_flwr, app_clock
+):
+    _model_dir(src_root)
+
+    response = supervised_client.post(
+        f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"], "deadline_seconds": RUN_NEEDS - 1}
+    )
+
+    assert response.status_code == 504
+    assert "not started" in response.json()["detail"]
+    assert fake_flwr.order == []
+    assert app_module._lifetime == "idle"
+
+
+def test_a_deadline_that_passes_before_flwr_run_returns_the_net_to_idle(
+    supervised_client, src_root, fake_supervisor, fake_flwr, app_clock, monkeypatch
+):
+    """The reset and the wait for a ServerApp take time; a run that could no longer answer in time is not started."""
+    _model_dir(src_root)
+
+    def slow_reset(slots, *, idle_slots=0):
+        app_clock["now"] += 60
+        return fake_supervisor(slots, idle_slots=idle_slots)
+
+    monkeypatch.setattr(app_module, "reset_superlink", slow_reset)
+
+    response = supervised_client.post(
+        f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"], "deadline_seconds": RUN_NEEDS + 30}
+    )
+
+    assert response.status_code == 504
+    assert fake_flwr.order == ["list", "reset", "reset"]
+    assert fake_supervisor.resets == [["Trust_1"], None]
+    assert app_module._lifetime == "idle"
+
+
+def test_a_submit_within_its_deadline_runs(supervised_client, src_root, fake_supervisor, fake_flwr, app_clock):
+    _model_dir(src_root)
+
+    response = supervised_client.post(
+        f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"], "deadline_seconds": RUN_NEEDS}
+    )
+
+    assert response.status_code == 200
+    assert fake_flwr.order == ["list", "reset", "run"]
+
+
+def test_the_deadline_counts_from_when_the_submit_arrived(
+    supervised_client, src_root, fake_supervisor, fake_flwr, app_clock, monkeypatch
+):
+    """Time spent before the run, such as waiting for the lifetime lock, comes out of the hub's wait too."""
+    _model_dir(src_root)
+    real_list = app_module._active_runs
+
+    def slow_list():
+        app_clock["now"] += 30
+        return real_list()
+
+    monkeypatch.setattr(app_module, "_active_runs", slow_list)
+
+    response = supervised_client.post(
+        f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"], "deadline_seconds": RUN_NEEDS + 10}
+    )
+
+    assert response.status_code == 504
+    assert "run" not in fake_flwr.order
+
+
+def test_the_deadline_holds_on_an_unsupervised_net(client, src_root, fake_flwr, app_clock):
+    _model_dir(src_root)
+
+    response = client.post(f"/submit_job/{MODEL}", params={"deadline_seconds": RUN_NEEDS - 1})
+
+    assert response.status_code == 504
+    assert fake_flwr.order == []
+
+
+@pytest.mark.parametrize("deadline", [0, -5])
+def test_a_deadline_must_be_positive(supervised_client, src_root, fake_supervisor, fake_flwr, deadline):
+    _model_dir(src_root)
+
+    response = supervised_client.post(
+        f"/submit_job/{MODEL}", params={"trusts": ["Trust_1"], "deadline_seconds": deadline}
+    )
+
+    assert response.status_code == 422
+    assert fake_flwr.order == []
+
+
 def _flip_api_constant(name: str) -> int:
     for node in ast.parse(FL_SERVICE.read_text()).body:
         if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == [name]:
@@ -625,8 +728,9 @@ def _flip_api_constant(name: str) -> int:
 
 @pytest.mark.parametrize("trusts", range(1, 21))
 def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take(trusts):
-    """Were flip-api to give up first, a run could start whose id the hub never learns.
+    """flip-api waits longer than a submit can take, so a submit is not refused for its deadline on the defaults.
 
+    The deadline flip-api sends keeps a run it has stopped waiting for from starting; this keeps it from mattering.
     The worst case, on the defaults, for a run of N trusts: the run list, the reset to the run's N keys, on ECS a
     stop when none is recorded (list + stop) and the wait for a fresh ServerApp task with one look in flight at its
     deadline (two lists, a describe and a stop), the lifetime check, `flwr run`, the lifetime check, then on failure
@@ -661,3 +765,5 @@ def test_flip_api_waits_longer_for_a_submit_than_the_submit_can_take(trusts):
         "SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS"
     )
     assert allowed - (worst + queued) >= 180
+    # The deadline flip-api sends is its wait less the time its answer takes to arrive.
+    assert allowed - _flip_api_constant("SUBMIT_JOB_ANSWER_MARGIN_SECONDS") > worst + queued

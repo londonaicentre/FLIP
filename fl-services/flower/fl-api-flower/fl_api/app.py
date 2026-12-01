@@ -54,6 +54,7 @@ from fl_api.utils.serverapp_recycle import (
     wait_for_fresh_serverapp,
 )
 from fl_api.utils.supervisor import (
+    LIFETIME_TIMEOUT_SECONDS,
     SuperLinkLifetime,
     read_lifetime,
     require_supervisor_or_opt_out,
@@ -138,6 +139,8 @@ _ACTIVE_STATUSES = (JobStatus.PENDING, JobStatus.RUNNING)
 # and has FLOWER_RUN_TIMEOUT_SECONDS. flip-api's submit timeout is set from the worst case of a submit that uses them.
 FLOWER_CLI_TIMEOUT_DEFAULT = 60.0
 FLOWER_RUN_TIMEOUT_DEFAULT = 180.0
+# Measures a submit's deadline; a seam for the tests.
+_monotonic = time.monotonic
 _SUPERVISED_NEEDS_TRUSTS = (
     "This net's SuperLink is supervised, so every run names the trusts it admits: tutorials, which name none, run "
     "only on a net with FLOWER_SUPERVISOR_DISABLED=1 (the standalone Flower composes)."
@@ -979,6 +982,7 @@ def _submit_from_job_dir(
     apply_config_toml: bool = True,
     trusts: list[str] | None = None,
     model_id: str | None = None,
+    deadline: float | None = None,
 ) -> str:
     """Submit the app in ``job_dir`` with `flwr run`, on a supervised net in a SuperLink lifetime of its own.
 
@@ -988,6 +992,7 @@ def _submit_from_job_dir(
         apply_config_toml: False for a tutorial, which runs on its own pyproject.toml values.
         trusts: The slots whose SuperNodes the run admits; required on a supervised net, None for a tutorial.
         model_id: The model whose job folder this is; None for a tutorial.
+        deadline: The ``_monotonic()`` time by which the submit must have answered; None for no limit.
 
     Returns:
         The Flower run id.
@@ -1034,16 +1039,34 @@ def _submit_from_job_dir(
             command += ["--run-config", run_config_path]
 
         if not supervisor_enabled():
+            _require_time_for_run(deadline)
             return _flwr_run(command, job_dir, label)
         if not trusts:  # the routes refuse this first; a supervised net never starts a run open to every trust
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_SUPERVISED_NEEDS_TRUSTS)
         with _lifetime_lock:
-            return _run_in_own_lifetime(command, job_dir, label, trusts, model_id)
+            return _run_in_own_lifetime(command, job_dir, label, trusts, model_id, deadline)
     finally:
         with _state_lock:
             _submission_in_progress = False
         if run_config_path is not None:
             os.unlink(run_config_path)
+
+
+def _require_time_for_run(deadline: float | None) -> None:
+    """Refuse a ``flwr run`` that, with the lifetime check after it, could end after the submit's deadline.
+
+    So a run the hub has stopped waiting for is never started.
+
+    Raises:
+        HTTPException: 504 when there is not that much time left.
+    """
+    needed = _get_seconds("FLOWER_RUN_TIMEOUT_SECONDS", FLOWER_RUN_TIMEOUT_DEFAULT) + LIFETIME_TIMEOUT_SECONDS
+    if deadline is not None and _monotonic() + needed > deadline:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="The run could not start in time to answer the hub before it stops waiting, so it was not "
+            "started; submit it again.",
+        )
 
 
 def _flwr_run(command: list[str], job_dir: Path, label: str) -> str:
@@ -1139,19 +1162,23 @@ def _clean_up_failed_submit(run_id: str | None, *, superlink_restarted: bool = F
     _end_runs([] if run_id is None else [run_id])
 
 
-def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: list[str], model_id: str | None) -> str:
+def _run_in_own_lifetime(
+    command: list[str], job_dir: Path, label: str, trusts: list[str], model_id: str | None, deadline: float | None
+) -> str:
     """Start the run on a SuperLink reset to its trusts' keys alone, under ``_lifetime_lock``.
 
     Flower's strategy waits for its minimum number of SuperNodes itself, so nothing here waits for them. On ECS the
     run starts only once the ServerApp service runs tasks started after the latest stop alone. The SuperLink's
-    lifetime is checked just before and just after ``flwr run``, so the run is on the SuperLink its reset began.
-    Any failure after the reset restarted the SuperLink returns the net to idle, and stops the ServerApp task (and
-    the run, if one started), before it is raised.
+    lifetime is checked just before and just after ``flwr run``, so the run is on the SuperLink its reset began, and
+    ``flwr run`` starts only with the time to answer before ``deadline``. Any failure after the reset restarted the
+    SuperLink returns the net to idle, and stops the ServerApp task (and the run, if one started), before it is
+    raised.
 
     The wait for that task holds the lock, which costs nothing: a status route never takes it, and a return to idle
     that a look at the runs starts meanwhile finds a newer lifetime once the lock is free and does nothing.
     """
     global _current_run_id, _lifetime_generation
+    _require_time_for_run(deadline)
     if _active_runs():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1169,6 +1196,7 @@ def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: 
             _remove_other_models_files(model_id)
         _await_fresh_serverapp()
         _require_lifetime(lifetime, None)
+        _require_time_for_run(deadline)
         run_id = _flwr_run(command, job_dir, label)
         _require_lifetime(lifetime, run_id)
     except Exception as err:
@@ -1184,7 +1212,11 @@ def _run_in_own_lifetime(command: list[str], job_dir: Path, label: str, trusts: 
 
 @router.post("/submit_run/{job_folder}", status_code=status.HTTP_200_OK, response_model=str)
 @router.post("/submit_job/{job_folder}", include_in_schema=False)  # alias flip-api calls with a UUID
-def submit_run(job_folder: UUID, trusts: list[str] | None = Query(None)) -> str:
+def submit_run(
+    job_folder: UUID,
+    trusts: list[str] | None = Query(None),
+    deadline_seconds: float | None = Query(None, gt=0),
+) -> str:
     """Submit the uploaded application in ``job_folder`` to the Flower control plane.
 
     Args:
@@ -1195,10 +1227,15 @@ def submit_run(job_folder: UUID, trusts: list[str] | None = Query(None)) -> str:
             with 422 before the handler runs, so the folder name is guaranteed safe.
         trusts (list[str] | None): The kit slots (``Trust_<N>``) selected for the run. Required on a
             supervised net, whose SuperLink then admits only their SuperNodes; ignored on an opted-out one.
+        deadline_seconds (float | None): How long the caller waits for the answer from when it sent the request
+            (flip-api sends its own wait less a margin for the answer to arrive). Counted from the request's
+            arrival, so time queued behind another lifetime change comes out of it; no ``flwr run`` starts that
+            could end after it (504). None: no limit.
 
     Returns:
         str: The Flower run id of the submitted job.
     """
+    deadline = None if deadline_seconds is None else _monotonic() + deadline_seconds
     require_supervisor_or_opt_out()
     if supervisor_enabled() and not trusts:
         raise HTTPException(
@@ -1206,7 +1243,9 @@ def submit_run(job_folder: UUID, trusts: list[str] | None = Query(None)) -> str:
             detail="trusts must name at least one trust slot (Trust_<N>): the run admits only their SuperNodes.",
         )
     model_id = str(job_folder)
-    return _submit_from_job_dir(_resolve_job_dir(model_id), model_id, trusts=trusts, model_id=model_id)
+    return _submit_from_job_dir(
+        _resolve_job_dir(model_id), model_id, trusts=trusts, model_id=model_id, deadline=deadline
+    )
 
 
 @router.post("/submit_tutorial/{tutorial_name}", status_code=status.HTTP_200_OK, response_model=str)

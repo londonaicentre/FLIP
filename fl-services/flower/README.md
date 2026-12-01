@@ -241,7 +241,9 @@ keys, so a run reaches the SuperNodes of the trusts it was approved for and no o
   reports the one running now): fl-api checks it just before and just after `flwr run`, so a SuperLink that
   restarted in between (booting idle with every key) gets no run, or the run is stopped and the submit fails.
   Its run watcher adopts a SuperLink restarted outside it while idle, and ends a run lifetime whose SuperLink
-  was replaced. fl-api never accepts a second run while one is active.
+  was replaced. fl-api never accepts a second run while one is active. flip-api sends each submit a
+  `deadline_seconds` (its own wait less 30 s), which fl-api counts from the request's arrival: it starts no
+  `flwr run` that, with the lifetime check after it, could end later, and answers 504 with the net back to idle.
 - **ServerApp**: `flower-superexec` in its own container (`fl-serverapp-net-<N>`) under
   `serverapp_supervisor.py`, which ends the container once the run's ServerApp is gone, so a fresh one
   (read-only root, `/tmp` tmpfs) serves the next run. On ECS fl-api does not rely on that. It stops the
