@@ -360,7 +360,8 @@ on later takes effect from the next hourly check.
 What My Trust shows
 *******************
 
-The **Automatic upgrades** card sits under the Trust detail on :doc:`My Trust </user-guides/user-trust-admin>`. Its
+The **Automatic upgrades** card is in **Trust settings** on :doc:`My Trust </user-guides/user-trust-admin>`, opened
+from the gear at the top right or the page's *Release* summary. Its
 two version boxes show what the Trust runs and what the hub runs. The line under them tells you where things stand:
 
 .. list-table::

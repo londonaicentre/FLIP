@@ -123,11 +123,8 @@ const SITE_ADMIN: IViewer = {
 };
 const HUB_ADMIN: IViewer = { permissions: ["CanAccessAdminPanel"] };
 
-const mountSection = (viewer: IViewer = SITE_ADMIN, trust = TRUST, compact = false) => mount(TrustKitSection, {
-    props: {
-        trust,
-        compact
-    },
+const mountSection = (viewer: IViewer = SITE_ADMIN, trust = TRUST) => mount(TrustKitSection, {
+    props: { trust },
     global: {
         plugins: [createTestingPinia({
             createSpy: vi.fn,
@@ -215,7 +212,7 @@ describe("TrustKitSection", () => {
         it("offers the first download when no keys were issued", () => {
             const wrapper = mountSection();
 
-            expect(wrapper.find("[data-test='kit-status']").text()).toBe("Not yet downloaded");
+            expect(wrapper.find("[data-test='kit-status']").text()).toBe("NVIDIA FLARE kit, slot Trust_1 · Not yet downloaded");
             expect(wrapper.find("[data-test='kit-download-btn']").exists()).toBe(true);
             expect(wrapper.find("[data-test='kit-rotate-btn']").exists()).toBe(false);
             expect(wrapper.find("[data-test='kit-update-chip']").exists()).toBe(false);
@@ -225,7 +222,8 @@ describe("TrustKitSection", () => {
             statusRef.value = issued();
             const wrapper = mountSection();
 
-            expect(wrapper.find("[data-test='kit-status']").text()).toBe("Downloaded 10 Nov 2026 by site.admin@example.com");
+            expect(wrapper.find("[data-test='kit-status']").text())
+                .toBe("NVIDIA FLARE kit, slot Trust_1 · Downloaded 10 Nov 2026 by site.admin@example.com");
             expect(wrapper.find("[data-test='kit-download-btn']").exists()).toBe(true);
             expect(wrapper.find("[data-test='kit-rotate-btn']").exists()).toBe(true);
         });
@@ -236,13 +234,23 @@ describe("TrustKitSection", () => {
                 last_download: null
             });
 
-            expect(mountSection().find("[data-test='kit-status']").text()).toBe("Keys issued; not downloaded from here");
+            expect(mountSection().find("[data-test='kit-status']").text())
+                .toBe("NVIDIA FLARE kit, slot Trust_1 · Keys issued; not downloaded from here");
+        });
+
+        it("names a Flower kit with no slot yet by its backend alone", () => {
+            statusRef.value = status({
+                fl_backend: "flower",
+                fl_kit_slot: null
+            });
+
+            expect(mountSection().find("[data-test='kit-status']").text()).toBe("Flower kit · Not yet downloaded");
         });
 
         it("flags an available update", () => {
             statusRef.value = issued({ update_available: true });
 
-            expect(mountSection().find("[data-test='kit-update-chip']").text()).toBe("Kit update available");
+            expect(mountSection().find("[data-test='kit-update-chip']").text()).toBe("Update available");
         });
 
         it("waits for the status before offering anything", () => {
@@ -409,75 +417,4 @@ describe("TrustKitSection", () => {
         expect(mockRotate).not.toHaveBeenCalled();
     });
 
-    describe("compact (the Connection Status table cell)", () => {
-        it("is the download button alone, and asks the hub nothing until it is clicked", async () => {
-            const wrapper = mountSection(HUB_ADMIN, TRUST, true);
-
-            expect(wrapper.find("[data-test='trust-kit-cell']").exists()).toBe(true);
-            expect(wrapper.find("[data-test='trust-kit-section']").exists()).toBe(false);
-            expect(wrapper.find("[data-test='kit-rotate-btn']").exists()).toBe(false);
-            expect(wrapper.find("[data-test='kit-download-btn']").text()).toBe("Download trust kit");
-            expect(wrapper.find("[data-test='kit-download-btn']").attributes("aria-label")).toBe("Download the GSTT trust kit");
-            expect(swrvKeys).toEqual([null]);
-
-            await wrapper.find("[data-test='kit-download-btn']").trigger("click");
-
-            expect(swrvKeyFns[0]()).toBe("/trust/t1/kit");
-            expect(wrapper.find("[data-test='confirm-modal']").exists()).toBe(true);
-        });
-
-        it("renders nothing on a row the viewer may not manage", () => {
-            const wrapper = mountSection({
-                trustAdminOf: {
-                    id: "another-trust",
-                    name: "Another",
-                    code: "OTH"
-                }
-            }, TRUST, true);
-
-            expect(wrapper.find("[data-test='trust-kit-cell']").exists()).toBe(false);
-            expect(swrvKeys).toEqual([null]);
-        });
-
-        it("keeps its clicks and keys from the row behind it", async () => {
-            const rowClick = vi.fn();
-            const rowKey = vi.fn();
-            const wrapper = mount({
-                components: { TrustKitSection },
-                setup: () => ({
-                    trust: TRUST,
-                    rowClick,
-                    rowKey
-                }),
-                template: "<div @click=\"rowClick\" @keydown=\"rowKey\"><TrustKitSection compact :trust=\"trust\" /></div>"
-            }, {
-                global: {
-                    plugins: [createTestingPinia({
-                        createSpy: vi.fn,
-                        stubActions: false,
-                        initialState: { auth: { user: { permissions: ["CanAccessAdminPanel"] } } }
-                    })],
-                    stubs
-                }
-            });
-
-            await wrapper.find("[data-test='kit-download-btn']").trigger("click");
-            await wrapper.find("[data-test='kit-download-btn']").trigger("keydown", { key: "Enter" });
-
-            expect(rowClick).not.toHaveBeenCalled();
-            expect(rowKey).not.toHaveBeenCalled();
-        });
-
-        it("downloads and shows the passphrase like the card does", async () => {
-            mockDownload.mockResolvedValue(download("update"));
-            statusRef.value = issued();
-            const wrapper = mountSection(HUB_ADMIN, TRUST, true);
-
-            await confirm(wrapper, "kit-download-btn");
-
-            expect(mockDownload).toHaveBeenCalledWith("t1");
-            expect(anchorClick).toHaveBeenCalledTimes(1);
-            expect(issuedKit.value).toMatchObject({ kind: "update" });
-        });
-    });
 });

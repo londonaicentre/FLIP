@@ -11,8 +11,8 @@
     limitations under the License.
 -->
 
-<!-- One trust's identity, health banner and per-container status (FLIP#901), shared by the Connection Status
-     drawer and the My Trust page (FLIP#1258). The host supplies the title element (the drawer's DialogTitle) and
+<!-- One trust's identity, health banner and per-service status (FLIP#901), the side panel Connection Status and My
+     Trust both open (FLIP#1258, FLIP#2182). The trust kit lives on My Trust's settings panel. The host supplies the title element (the drawer's DialogTitle) and
      any header actions (the drawer's close button) through slots. -->
 <template>
     <div data-test="trust-detail-card" class="flex flex-col min-h-0">
@@ -53,8 +53,6 @@
             </div>
         </div>
 
-        <TrustKitSection :trust="trust" />
-
         <!-- Issue banner -->
         <div v-if="state !== 'online'" class="px-[14px] pt-[14px]">
             <div
@@ -69,10 +67,10 @@
             </div>
         </div>
 
-        <!-- Container list -->
+        <!-- Service list -->
         <div class="flex-1 overflow-y-auto px-[22px] pb-[22px] pt-2">
             <p class="text-xs text-gray-500 dark:text-gray-300 pt-4 pb-1">
-                Containers · {{ services.length }}
+                Services · {{ services.length + (flClient ? flRows.length : 0) }}
             </p>
             <div
                 v-for="svc in services"
@@ -118,16 +116,43 @@
                     </p>
                 </div>
             </div>
-            <!-- The FL client reports a version but no status trust-api can probe, so it is not a container row. -->
-            <p class="text-xs text-gray-500 dark:text-gray-300 pt-4 pb-1">
-                FL client
-            </p>
-            <p
-                data-test="fl-client-version"
-                class="font-mono text-[11px] text-gray-500 dark:text-gray-300 py-[13px] border-t border-gray-200 dark:border-dark-border"
-            >
-                {{ flClientText }}
-            </p>
+            <!-- One row per net the trust's FL client is on (flClientRows). The heartbeat carries the client's tag
+                 and job mode; its health is what each net's FL server sees, since the client has no health
+                 endpoint trust-api could probe. -->
+            <template v-if="flClient">
+                <div
+                    v-for="row in flRows"
+                    :key="row.net ?? 'fl-client'"
+                    data-test="container-row"
+                    :data-service="row.net ? `fl-client-${row.net}` : 'fl-client'"
+                    class="flex items-start gap-3 py-[13px] border-t border-gray-200 dark:border-dark-border"
+                >
+                    <IconHub class="w-[22px] h-[22px] mt-0.5 shrink-0" :class="ICON_TINT[row.status]" />
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center justify-between gap-2">
+                            <span
+                                data-test="fl-client-label"
+                                class="font-mono text-note font-semibold text-gray-900 dark:text-gray-100 truncate"
+                            >
+                                {{ flClientLabel(row) }}
+                            </span>
+                            <span
+                                data-test="container-chip"
+                                class="shrink-0 px-2 py-0.5 rounded-full text-xs font-bold whitespace-nowrap"
+                                :class="CHIP_CLASSES[row.status]"
+                            >
+                                {{ CHIP_LABELS[row.status] }}
+                            </span>
+                        </div>
+                        <p data-test="fl-client-role" class="text-note text-gray-600 dark:text-gray-300 mt-0.5">
+                            {{ [row.backend ?? "Federated learning client", jobMode].filter(Boolean).join(" · ") }}
+                        </p>
+                        <p data-test="container-meta" class="font-mono text-xs text-gray-500 dark:text-gray-300 mt-1.5">
+                            <span data-test="fl-client-version">{{ flClient.version ?? "—" }}</span>
+                        </p>
+                    </div>
+                </div>
+            </template>
         </div>
     </div>
 </template>
@@ -135,12 +160,11 @@
 <script setup lang="ts">
 import { computed, type FunctionalComponent } from "vue";
 
-import TrustKitSection from "@/partials/connection/TrustKitSection.vue";
 import { isImageTag, ServiceStatus } from "@/services/trust-service";
-import { heartbeatText,
+import { flClientLabel,
+    heartbeatText,
     IDerivedService,
     IDerivedTrust,
-    isFailing,
     jobModeLabel,
     PILL_CLASSES,
     ServiceKey,
@@ -151,6 +175,7 @@ import { heartbeatText,
 // MDI's outline variants rather than leaving one flat icon in a duotone lineup.
 import IconCube from "~icons/mdi/cube-outline";
 import IconDatabase from "~icons/mdi/database-outline";
+import IconHub from "~icons/mdi/hub-outline";
 import IconLayers from "~icons/mdi/layers-outline";
 import IconPowerPlug from "~icons/mdi/power-plug-outline";
 import IconRadiology from "~icons/mdi/radiology-box-outline";
@@ -211,15 +236,15 @@ const bannerText = computed(() => {
     if (state.value === "offline") {
         return "Core trust-api is unreachable — no data can be collected from this Trust.";
     }
-    const affected = services.value.filter(isFailing).length;
+    // Failing services, down fl-clients included (deriveTrust).
+    const affected = props.trust._failing?.length ?? 0;
 
-    return `${affected} ${affected === 1 ? "container" : "containers"} affecting service.`;
+    return `${affected} ${affected === 1 ? "service" : "services"} affecting the Trust.`;
 });
 
-// "v0.15.0 · a pod per job", from the heartbeat's fl-client entry (FLIP#1739); a dash until the trust reports one.
-const flClientText = computed(() => {
-    const client = props.trust.services?.["fl-client"];
-
-    return [client?.version, jobModeLabel(client?.job_mode)].filter(Boolean).join(" · ") || "—";
-});
+// The heartbeat's fl-client entry (FLIP#1739); absent until the trust reports one. Its rows, one per net, come
+// with the host's derivation, so the panel and the row it opened from agree (FLIP#2182).
+const flClient = computed(() => props.trust.services?.["fl-client"] ?? null);
+const flRows = computed(() => props.trust._flClients ?? []);
+const jobMode = computed(() => jobModeLabel(flClient.value?.job_mode));
 </script>
