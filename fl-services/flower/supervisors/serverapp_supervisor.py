@@ -16,11 +16,12 @@
 
 The ServerApp container's entrypoint: ``serverapp_supervisor.py -- flower-superexec <args>``. It starts
 SuperExec in its own process group and watches for the ``flwr-serverapp`` process SuperExec launches for a run.
-The first ``flwr-serverapp`` that is a direct child of SuperExec is the run's. Once it is gone, SuperExec's
-whole group is stopped (SIGTERM, then SIGKILL), whatever else is alive, and this exits 0; a second direct-child
-ServerApp stops it with status 1. So nothing a run leaves behind (processes, files) reaches the next one: the
-container is recreated. It never exits merely because SuperExec started or is idle. If SuperExec exits by
-itself, this exits with its code, 0 mapped to 1 so that the restart policy still recycles the container.
+The first ``flwr-serverapp`` that is a direct child of SuperExec is the run's, seen even when it has already
+exited (``direct_serverapp_children``). Once it has ended, SuperExec's whole group is stopped (SIGTERM, then
+SIGKILL), whatever else is alive, and this exits 0; a second direct-child ServerApp stops it with status 1. The
+container is then replaced (ECS) or restarted on its read-only root with a fresh ``/tmp`` tmpfs (Compose), so no
+process of a run reaches the next one. It never exits merely because SuperExec started or is idle. If SuperExec
+exits by itself, this exits with its code, 0 mapped to 1 so that the exit shows as a failure.
 
 ``FLOWER_SUPEREXEC_SECRET`` is required: it is written to a private file, passed as
 ``--superexec-auth-secret-file`` and dropped from SuperExec's environment. Stdlib only.
@@ -48,26 +49,36 @@ def log(message: str) -> None:
     print(f"serverapp-supervisor: {message}", file=sys.stderr, flush=True)
 
 
-def direct_serverapp_children(pid: int) -> list[int]:
-    """Return the direct children of a process whose command line contains ``flwr-serverapp``, from ``/proc``.
+def stat_fields(stat: str) -> tuple[str, str, int]:
+    """The command name, state and parent pid in a ``/proc/<pid>/stat`` line.
+
+    The command name may hold spaces and parentheses, so it runs to the last ")".
+    """
+    state, ppid = stat[stat.rindex(")") + 2 :].split()[:2]
+    return stat[stat.index("(") + 1 : stat.rindex(")")], state, int(ppid)
+
+
+def direct_serverapp_children(pid: int) -> dict[int, bool]:
+    """Return the direct children of a process that are ServerApps, each with whether it has exited, from ``/proc``.
 
     Only a direct child of SuperExec is the run's ServerApp: a deeper process, which run code can name as it
-    likes, never counts.
+    likes, never counts. One that has exited stays SuperExec's child, a zombie, until SuperExec reaps it, which
+    flwr 1.43's SuperExec does only at its next launch, so a ServerApp that ends between two looks is still seen;
+    a zombie has no command line, so its command name counts too.
     """
-    found = []
+    found = {}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
-            stat = (entry / "stat").read_text()
-            # The command name may hold spaces and parentheses, so the fields start after the last ")".
-            if int(stat[stat.rindex(")") + 2 :].split()[1]) != pid:
+            name, state, ppid = stat_fields((entry / "stat").read_text())
+            if ppid != pid:
                 continue
             cmdline = (entry / "cmdline").read_bytes()
         except (OSError, ValueError, IndexError):
             continue  # gone since the listing, or not a process entry
-        if SERVERAPP.encode() in cmdline:
-            found.append(int(entry.name))
+        if name == SERVERAPP or SERVERAPP.encode() in cmdline:
+            found[int(entry.name)] = state == "Z"
     return found
 
 
@@ -91,12 +102,12 @@ def supervise(child: subprocess.Popen[bytes]) -> int:
             return code or 1
         children = direct_serverapp_children(child.pid)
         if serverapp is None and children:
-            serverapp = children[0]
-        elif serverapp is not None and any(c != serverapp for c in children):
+            serverapp = min(children)
+        if serverapp is not None and any(c != serverapp for c in children):
             log("a second ServerApp started; a container serves one run, so stopping SuperExec")
             stop_group(child)
             return 1
-        if serverapp is not None and serverapp not in children:
+        if serverapp is not None and children.get(serverapp, True):
             log("the run's ServerApp has ended; stopping SuperExec")
             stop_group(child)
             return 0

@@ -16,8 +16,10 @@
 
 It runs for real with stubs on PATH: `flower-superexec` records its argv and environment, then after
 `STUB_START_DELAY` seconds starts `flwr-serverapp` (a script that lives `STUB_SERVERAPP_SECONDS`, spawning a
-sleeper that ignores SIGTERM). The supervisor is launched through a wrapper that swaps in a `ps`-based
-`direct_serverapp_children` where `/proc` does not exist (macOS), so the same tests run everywhere.
+sleeper that ignores SIGTERM). With `py_superexec`, `flower-superexec` is a Python stub that launches
+`flwr-serverapp` as flwr's SuperExec does, never waiting for it. The supervisor is launched through a wrapper that
+swaps in a `ps`-based `direct_serverapp_children` where `/proc` does not exist (macOS), so the same tests run
+everywhere.
 """
 
 import os
@@ -61,6 +63,20 @@ fi
 sleep "${STUB_SERVERAPP_SECONDS:-1}"
 """
 
+# Launches flwr-serverapp the way flwr 1.43's SuperExec does: a Popen it never waits for.
+PY_SUPEREXEC = """#!{python}
+import os, signal, subprocess, sys, time
+with open(os.path.join(os.environ["STUB_DIR"], "superexec.pid"), "w") as f:
+    f.write(str(os.getpid()))
+with open(os.path.join(os.environ["STUB_DIR"], "superexec.args"), "w") as f:
+    f.write("\\n".join(sys.argv[1:]))
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+time.sleep(float(os.environ.get("STUB_START_DELAY", "0.5")))
+subprocess.Popen(["flwr-serverapp"])
+while True:
+    time.sleep(0.05)
+"""
+
 WRAPPER = """
 import sys
 sys.path.insert(0, {supervisors!r})
@@ -69,21 +85,32 @@ from pathlib import Path
 if not Path("/proc").exists():
     import subprocess
 
+    import os
+
+    # macOS names an exited child <defunct>: with the Python SuperExec stub, whose only children are ServerApps,
+    # a zombie child is one that has ended.
+    zombies = os.environ.get("STUB_ZOMBIE_IS_SERVERAPP") == "1"
+
     def children(pid):
-        out = subprocess.check_output(["ps", "-axo", "pid=,ppid=,command="], text=True)
-        rows = [r.split(None, 2) for r in out.splitlines()]
-        return [int(p) for p, pp, cmd in rows if int(pp) == pid and "flwr-serverapp" in cmd]
+        out = subprocess.check_output(["ps", "-axo", "pid=,ppid=,stat=,command="], text=True)
+        rows = [r.split(None, 3) for r in out.splitlines()]
+        return {{
+            int(p): stat.startswith("Z")
+            for p, pp, stat, cmd in rows
+            if int(pp) == pid and ((zombies and stat.startswith("Z")) or "flwr-serverapp" in cmd)
+        }}
 
     s.direct_serverapp_children = children
 s.main(sys.argv[1:])
 """
 
 
-def _env(tmp_path: Path, **overrides: str) -> dict[str, str]:
+def _env(tmp_path: Path, py_superexec: bool = False, **overrides: str) -> dict[str, str]:
     bin_dir, stub, tmp = (tmp_path / d for d in ("bin", "stub", "tmp"))
     for d in (bin_dir, stub, tmp, stub / "decoy"):
         d.mkdir(exist_ok=True)
-    for name, body in (("flower-superexec", STUB_SUPEREXEC), ("flwr-serverapp", STUB_SERVERAPP)):
+    superexec = PY_SUPEREXEC.format(python=sys.executable) if py_superexec else STUB_SUPEREXEC
+    for name, body in (("flower-superexec", superexec), ("flwr-serverapp", STUB_SERVERAPP)):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     env = {
@@ -130,8 +157,8 @@ def _wait_for(path: Path, timeout: float = 10.0) -> None:
 def started(tmp_path):
     procs: list[tuple[subprocess.Popen, dict[str, str]]] = []
 
-    def start(**overrides: str):
-        env = _env(tmp_path, **overrides)
+    def start(py_superexec: bool = False, **overrides: str):
+        env = _env(tmp_path, py_superexec, **overrides)
         proc = _start(tmp_path, env)
         procs.append((proc, env))
         return proc, env
@@ -154,6 +181,50 @@ def test_exits_zero_after_the_serverapp_ends(started):
     proc, env = started(STUB_START_DELAY="0.5", STUB_SERVERAPP_SECONDS="3")
     assert proc.wait(30) == 0
     assert not _alive(_pid(env, "superexec.pid"))
+
+
+def test_a_serverapp_that_ends_before_the_first_look_still_ends_the_container(started):
+    """It exits well within one poll; SuperExec has not reaped it, so it is still its child, ended."""
+    proc, env = started(
+        py_superexec=True, STUB_START_DELAY="0.5", STUB_SERVERAPP_SECONDS="0", STUB_ZOMBIE_IS_SERVERAPP="1"
+    )
+    assert proc.wait(15) == 0
+    assert not _alive(_pid(env, "superexec.pid"))
+
+
+def test_sigterm_stops_superexec_and_the_runs_processes_and_removes_the_secret(started):
+    proc, env = started(STUB_START_DELAY="0.2", STUB_SERVERAPP_SECONDS="30")
+    stub = Path(env["STUB_DIR"])
+    _wait_for(stub / "sleeper.pid")
+    secret_file = Path((stub / "superexec.args").read_text().split()[-1])
+    assert secret_file.exists()
+    superexec, sleeper = _pid(env, "superexec.pid"), _pid(env, "sleeper.pid")
+
+    proc.send_signal(signal.SIGTERM)
+
+    assert proc.wait(30) == 0
+    deadline = time.monotonic() + 5
+    while (_alive(superexec) or _alive(sleeper)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(superexec)
+    assert not _alive(sleeper)
+    assert not secret_file.exists()
+
+
+@pytest.mark.parametrize(
+    ("stat", "expected"),
+    [
+        ("1234 (flwr-serverapp) S 99 1234 1234 0 -1", ("flwr-serverapp", "S", 99)),
+        ("1234 (flwr-serverapp) Z 99 1234 1234 0 -1", ("flwr-serverapp", "Z", 99)),
+        ("1234 (a b) (c) d) R 7 1 1 0 -1", ("a b) (c) d", "R", 7)),
+        ("1234 () S 7 1 1 0 -1", ("", "S", 7)),
+    ],
+)
+def test_proc_stat_is_read_past_a_command_name_with_spaces_and_parentheses(stat, expected):
+    sys.path.insert(0, str(SUPERVISORS))
+    import serverapp_supervisor as s
+
+    assert s.stat_fields(stat) == expected
 
 
 def test_does_not_exit_while_no_serverapp_has_run(started):
@@ -231,11 +302,30 @@ def test_direct_serverapp_children_reads_proc(tmp_path):
         deadline = time.monotonic() + 5
         while not s.direct_serverapp_children(parent.pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert len(s.direct_serverapp_children(parent.pid)) == 1
-        assert s.direct_serverapp_children(unrelated.pid) == []
+        assert list(s.direct_serverapp_children(parent.pid).values()) == [False]
+        assert s.direct_serverapp_children(unrelated.pid) == {}
     finally:
         subprocess.run(["pkill", "-P", str(parent.pid)], check=False)
         parent.kill()
         parent.wait()
         unrelated.kill()
         unrelated.wait()
+
+
+@pytest.mark.skipif(not Path("/proc").exists(), reason="needs /proc")
+def test_direct_serverapp_children_reports_one_that_has_exited(tmp_path):
+    """A child that exited and was not reaped is still listed, by its command name, as ended."""
+    sys.path.insert(0, str(SUPERVISORS))
+    import serverapp_supervisor as s
+
+    script = tmp_path / "flwr-serverapp"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    script.chmod(0o755)
+    child = subprocess.Popen([str(script)])
+    try:
+        deadline = time.monotonic() + 5
+        while s.direct_serverapp_children(os.getpid()).get(child.pid) is not True and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert s.direct_serverapp_children(os.getpid()).get(child.pid) is True
+    finally:
+        child.wait()
