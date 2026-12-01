@@ -373,15 +373,58 @@ def test_a_changed_service_password_restarts_monailabel_and_xnat_web(tmp_path):
     assert f"deployment/trust-release-flip-trust-xnat-web={fingerprint('new-service-pw')}" in _recorded_svc(calls)
 
 
-def test_the_service_password_is_not_restarted_for_when_it_did_not_change(tmp_path):
+def _xnat_web_row(recorded: str) -> str:
+    """The Deployment listing's xnat-web row, its recorded service-password fingerprint set."""
+    return f"xnat-web=trust-release-flip-trust-xnat-web=1={recorded} "
+
+
+def test_the_service_password_is_not_restarted_for_when_the_pods_already_run_it(tmp_path):
     """This target runs on every `deploy-trust-k8s KIT=`, and restarting xnat-web takes the UI down."""
-    result, calls = _make(tmp_path, "patch-kit-secrets", service_before="same-pw", SERVICE_AFTER="same-pw")
+    result, calls = _make(
+        tmp_path,
+        "patch-kit-secrets",
+        service_before="same-pw",
+        SERVICE_AFTER="same-pw",
+        DEPLOYMENTS=API_ROWS + _xnat_web_row(fingerprint("same-pw")),
+    )
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "xnat-web: XNAT service password unchanged: left running" in result.stdout
     assert not [d for d in _restarted(calls) if "xnat-web" in d]
-    # ...and the fingerprint is still recorded, so the next real change is detectable.
+    assert _recorded_svc(calls) == []
+
+
+def test_a_consumer_with_no_recorded_fingerprint_is_restarted_once_and_recorded(tmp_path):
+    """Nothing recorded means no evidence of which value its pods hold, and the Secret can have
+    changed before this target ran: `deploy-trust-k8s KIT=` renders values-secrets.yaml, which now
+    carries the kit's XNAT passwords, so helm can have just applied them. Comparing the Secret
+    before and after this run would then read "unchanged" and restart nothing, leaving xnat-web and
+    monailabel on the old password while XNAT holds the new one — every login a 401 until the
+    service account locks (FLIP#1569 review)."""
+    result, calls = _make(tmp_path, "patch-kit-secrets", service_before="same-pw", SERVICE_AFTER="same-pw")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "xnat-web: XNAT service password changed: restarting" in result.stdout
+    assert [d for d in _restarted(calls) if "xnat-web" in d] == ["deployment/trust-release-flip-trust-xnat-web"]
     assert f"deployment/trust-release-flip-trust-xnat-web={fingerprint('same-pw')}" in _recorded_svc(calls)
+
+
+def test_xnat_web_is_waited_on_with_the_deploys_budget_not_two_minutes(tmp_path):
+    """xnat-web is strategy Recreate and its liveness probe waits 120 s before it even starts, so a
+    restart of it takes minutes: on K8S1 an upgrade's xnat-web start took 146 s. Waiting 120 s would
+    fail a rotation that worked (FLIP#1569 review)."""
+    result, calls = _make(
+        tmp_path, "patch-kit-secrets", service_before="old-service-pw", SERVICE_AFTER="new-service-pw"
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    statuses = {
+        line.split()[3]: line.split("--timeout=", 1)[1]
+        for line in calls.splitlines()
+        if line.startswith("kubectl rollout status ")
+    }
+    assert statuses["deployment/trust-release-flip-trust-xnat-web"] == "45m"  # HELM_TIMEOUT's default
+    assert statuses["deployment/trust-release-flip-trust-trust-api"] == "120s"
 
 
 def test_a_secret_without_a_service_password_restarts_nothing_for_it(tmp_path):

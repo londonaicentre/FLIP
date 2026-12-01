@@ -602,3 +602,71 @@ def test_main_reports_a_failed_write_without_losing_the_cluster_was_patched_mess
     out = capsys.readouterr().out
     assert "WAS patched" in out, out
     assert "No space left on device" in out, out
+
+
+# ------------------------------------- the XNAT passwords the rotation mints (FLIP#1569)
+
+
+def test_the_realign_carries_the_kits_xnat_passwords():
+    """They reached the chart only through `scripts/generate_values.py`, so a deploy following the
+    rotation's own hint re-rendered the old ones and rotated nothing (FLIP#1569 review)."""
+    kit = {
+        "TRUST_API_KEY": "live-api",  # pragma: allowlist secret
+        "XNAT_ADMIN_PASSWORD": "new-admin",  # pragma: allowlist secret
+        "XNAT_ADMIN_PREVIOUS_PASSWORD": "old-admin",  # pragma: allowlist secret
+        "XNAT_SERVICE_USER": "flip-service",
+        "XNAT_SERVICE_PASSWORD": "new-service",  # pragma: allowlist secret
+    }
+
+    entries = sync_k8s_kit.build_realign_entries(kit)
+
+    assert entries["xnat-admin-password"] == "new-admin"  # pragma: allowlist secret
+    assert entries["xnat-admin-previous-password"] == "old-admin"  # pragma: allowlist secret
+    assert entries["xnat-service-user"] == "flip-service"
+    assert entries["xnat-service-password"] == "new-service"  # pragma: allowlist secret
+
+
+def test_a_finished_rotation_clears_the_previous_password_slot():
+    """The kit's line is removed once configure-xnat.sh has applied the change, and the chart omits
+    an empty slot: writing "" is what drops the key, so the next deploy does not present a previous
+    password XNAT has moved past."""
+    entries = sync_k8s_kit.build_realign_entries({"XNAT_ADMIN_PASSWORD": "new-admin"})
+
+    assert entries["xnat-admin-previous-password"] == ""
+    patched_keys = sync_k8s_kit.build_secret_entries({"XNAT_ADMIN_PASSWORD": "new-admin"})  # pragma: allowlist secret
+    assert "xnat-admin-previous-password" not in patched_keys, (
+        "the previous password is realigned, never patched: helm owns that key"
+    )
+
+
+def test_the_realign_runs_without_patching_the_secret(tmp_path, monkeypatch):
+    """`deploy-trust-k8s KIT=` runs it through `sync-kit-override` (`--no-apply-secret`) before helm
+    renders the chart, which is what puts the kit's passwords into the Secret at all. A realign tied
+    to the Secret patch would leave that path rotating nothing."""
+    path = _values_file(tmp_path)
+    kit = tmp_path / ".env.ABC.stag"
+    kit.write_text(
+        "TRUST_API_KEY=live-api\nAES_KEY_BASE64=live-aes\n"  # pragma: allowlist secret
+        "CENTRAL_HUB_API_URL=https://hub.example/api\n"
+        "XNAT_ADMIN_PASSWORD=new-admin\nXNAT_SERVICE_PASSWORD=new-service\n"  # pragma: allowlist secret
+    )
+    patched: list[tuple] = []
+    monkeypatch.setattr(sync_k8s_kit, "patch_k8s_secret", lambda *a, **k: patched.append(a))
+
+    sync_k8s_kit.main(
+        code="ABC",
+        env="stag",
+        namespace="trust",
+        secret_name="rel-flip-trust-secrets",  # pragma: allowlist secret
+        output_dir=tmp_path,
+        aws_region="eu-west-2",
+        apply_secret=False,
+        write_override=False,
+        release_name="rel",
+        kit_file=kit,
+    )
+
+    assert patched == [], "the Secret is not patched with apply_secret=False"
+    slots = _slots(path)
+    assert slots["xnat-admin-password"] == "new-admin"  # pragma: allowlist secret
+    assert slots["xnat-service-password"] == "new-service"  # pragma: allowlist secret
