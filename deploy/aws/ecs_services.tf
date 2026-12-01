@@ -14,7 +14,8 @@
 
 # ECS Fargate services — one per Central Hub component. Each service:
 #   - Runs the corresponding task definition from ecs_tasks.tf
-#   - Registers with AWS Cloud Map (Service Discovery) under flip.local
+#   - Registers with AWS Cloud Map (Service Discovery) under flip.local, but the
+#     Flower ServerApp, which nothing dials
 #   - Runs in the app subnets (AWS APIs and image pulls via the estate's central endpoints)
 #   - Assigns a public IP only if explicitly enabled (never by default)
 
@@ -54,6 +55,11 @@ data "aws_ecs_task_definition" "fl_api_net_1" {
 data "aws_ecs_task_definition" "fl_server_net_1" {
   count           = var.enable_efs ? 1 : 0
   task_definition = aws_ecs_task_definition.fl_server_net_1[0].family
+}
+
+data "aws_ecs_task_definition" "fl_serverapp_net_1" {
+  count           = var.enable_efs && var.fl_backend == "flower" ? 1 : 0
+  task_definition = aws_ecs_task_definition.fl_serverapp_net_1[0].family
 }
 
 ############################
@@ -154,8 +160,11 @@ resource "aws_ecs_service" "fl_api_net_1" {
     registry_arn = aws_service_discovery_service.fl_api[0].arn
   }
 
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  # Flower: the old fl-api stops before the new one starts, so two never share the SuperLink: neither one's
+  # lifetime lock nor its one-submission guard would hold across them (#2162). A deploy leaves the net without an
+  # fl-api for the new task's start.
+  deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100
+  deployment_maximum_percent         = var.fl_backend == "flower" ? 100 : 200
 
   depends_on = [
     aws_ecs_task_definition.fl_api_net_1[0],
@@ -209,12 +218,76 @@ resource "aws_ecs_service" "fl_server_net_1" {
     container_port = local.fl_server_container_port
   }
 
-  health_check_grace_period_seconds  = 120
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  health_check_grace_period_seconds = 120
+  # Flower: the old SuperLink stops before the new one starts, so one Cloud Map name never answers with two
+  # SuperLinks, and a run fl-api starts lands on the one it reset (#2162).
+  deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100
+  deployment_maximum_percent         = var.fl_backend == "flower" ? 100 : 200
 
   depends_on = [
     aws_ecs_task_definition.fl_server_net_1[0],
+    null_resource.provision_efs_certs[0],
+  ]
+
+  # desired_count is operational state after create (FLIP#1596, see flip-api above).
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
+}
+
+############################
+# fl-serverapp-net-1 (Flower only)
+############################
+
+# Each task serves one Flower run and exits (ecs_tasks.tf); the service then starts a
+# fresh one. fl-api does not rely on the exit: it stops the
+# task before each run's upload, starts a run only once every task started after the
+# latest stop, and stops it when the run ends (locals.tf SERVERAPP_ECS_*, iam_ecs.tf). No Cloud Map entry
+# and no load balancer: nothing dials the ServerApp, which dials the SuperLink task's
+# runtime proxy.
+locals {
+  # The one tag that marks a task as the Flower ServerApp's, for fl-api's StopTask grant.
+  flower_serverapp_tag = { "flip:role" = "flower-serverapp" }
+}
+
+resource "aws_ecs_service" "fl_serverapp_net_1" {
+  count = var.enable_service_discovery && var.fl_backend == "flower" ? 1 : 0
+
+  name    = "fl-serverapp-net-1"
+  cluster = aws_ecs_cluster.flip.id
+  # Track whichever revision is newer: Terraform's or the live one deployed by
+  # `make deploy-centralhub` (see the revision-tracking block above, FLIP#751).
+  task_definition = "${aws_ecs_task_definition.fl_serverapp_net_1[0].family}:${max(
+    aws_ecs_task_definition.fl_serverapp_net_1[0].revision,
+    data.aws_ecs_task_definition.fl_serverapp_net_1[0].revision,
+  )}"
+  desired_count = 1
+  launch_type   = "FARGATE"
+  # No ECS Exec, and its root filesystem stays read-only (ecs_tasks.tf).
+  enable_execute_command = false
+
+  network_configuration {
+    subnets          = local.app_subnet_ids
+    security_groups  = [aws_security_group.ecs_fl_serverapp[0].id]
+    assign_public_ip = false
+  }
+
+  # One ServerApp at a time: a deployment stops the old task before it starts the new
+  # one, so two never wait for the same run.
+  deployment_minimum_healthy_percent = 0
+  deployment_maximum_percent         = 100
+
+  # fl-api may describe and stop only tasks carrying this tag (iam_ecs.tf
+  # StopServerAppTasks), and ECS copies the service's tags onto every task it starts.
+  # A task keeps the tags it started with, so a change of the tag redeploys the
+  # service (triggers + force_new_deployment) and the running task carries it too.
+  propagate_tags       = "SERVICE"
+  tags                 = local.flower_serverapp_tag
+  force_new_deployment = true
+  triggers             = local.flower_serverapp_tag
+
+  depends_on = [
+    aws_ecs_task_definition.fl_serverapp_net_1[0],
     null_resource.provision_efs_certs[0],
   ]
 

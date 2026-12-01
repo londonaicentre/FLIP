@@ -110,14 +110,18 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 #       fl-server, not the hub. Watching it would hold nearly every apply — any
 #       image-tag change updates the task definition — which would leave the
 #       pipeline nominally automatic and practically manual.
-#   aws_ecs_task_definition.flower_register_supernode_keys, .efs_provision
-#       One-shot provisioning tasks; changing the definition does not disturb a
+#   aws_ecs_task_definition.efs_provision
+#       The one-shot provisioning task; changing the definition does not disturb a
 #       running job.
+# Flower's ServerApp (fl_serverapp_net_1, #2162) is watched: a new deployment stops
+# the task running the current run's ServerApp.
 WATCHED_ECS=(
     "aws_ecs_service fl_server_net_1"
     "aws_ecs_service fl_api_net_1"
+    "aws_ecs_service fl_serverapp_net_1"
     "aws_ecs_task_definition fl_server_net_1"
     "aws_ecs_task_definition fl_api_net_1"
+    "aws_ecs_task_definition fl_serverapp_net_1"
 )
 
 # EFS carries FL job state (uploaded bundles, checkpoints, results staged for

@@ -38,9 +38,11 @@ FL_API_SCHEMAS = (
     REPO / "fl-services/nvflare/fl-api-base/fl_api/utils/schemas.py",
     REPO / "fl-services/flower/fl-api-flower/fl_api/schemas.py",
 )
+# Per backend: the directory, and the hub services that write or read it. On Flower the ServerApp has its
+# own container, and the SuperLink never sees a credential (#2162).
 COMPOSES = {
-    "nvflare": "/app/server-checkpoints/.job-credentials",
-    "flower": "/app/src/.job-credentials",
+    "nvflare": ("/app/server-checkpoints/.job-credentials", "api|server"),
+    "flower": ("/app/src/.job-credentials", "api|serverapp"),
 }
 
 
@@ -87,11 +89,13 @@ class JobCredentialContract(unittest.TestCase):
             assert re.findall(r"^    (\w+):", body.group(1), re.M) == fields, model
 
     def test_every_hub_fl_service_is_given_the_same_directory(self):
-        for backend, directory in COMPOSES.items():
+        for backend, (directory, kinds) in COMPOSES.items():
             for env in ("development", "prod"):
                 compose = (REPO / f"deploy/compose/compose.{env}.{backend}.yml").read_text()
-                services = re.findall(r"^  (fl-(?:api|server)-net-\d+):\n(.*?)(?=^  \S|\Z)", compose, re.M | re.S)
-                assert services, f"no FL service in compose.{env}.{backend}.yml"
+                services = re.findall(rf"^  (fl-(?:{kinds})-net-\d+):\n(.*?)(?=^  \S|\Z)", compose, re.M | re.S)
+                assert {name.rsplit("-net-", 1)[0] for name, _ in services} == {f"fl-{k}" for k in kinds.split("|")}, (
+                    f"compose.{env}.{backend}.yml"
+                )
                 for name, block in services:
                     assert f"- JOB_CREDENTIAL_DIR={directory}\n" in block, f"{name} in compose.{env}.{backend}.yml"
 

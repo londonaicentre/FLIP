@@ -9,10 +9,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""``deploy-centralhub`` moves Flower's fleet-proxy sidecar to the deployed tag with the SuperLink (FLIP#1517).
+"""``deploy-centralhub`` moves Flower's proxy sidecars and ServerApp to the deployed tag with the SuperLink.
 
-The proxy's allowlist must match the SuperLink's flwr, and only Terraform sets the sidecar's image otherwise, so
-a ``TAG=`` deploy that swapped the SuperLink alone would leave a proxy 404ing a newer flwr's Fleet routes.
+Each proxy's allowlist must match the SuperLink's flwr (the fleet proxy, FLIP#1517; the runtime proxy, #2162), and
+only Terraform sets a sidecar's image otherwise, so a ``TAG=`` deploy that swapped the SuperLink alone would leave a
+proxy 404ing a newer flwr's routes. The ServerApp (``fl-serverapp-net-1``, #2162) runs the SuperLink's image, its
+supervisor and flip-utils, so on a Flower estate it is one of the services deployed and rolled back.
 
 These tests run the real target with ``aws`` and ``curl`` stubbed on PATH (no credentials, no network) and read
 back the task definitions it registers. The stub fails ``aws ecs wait`` so the run stops there, before the UI
@@ -82,7 +84,16 @@ def _task_definition(family: str, containers: list[tuple[str, str]]) -> dict:
     }
 
 
-def _run(tmp_path: Path, fl_server_containers: list[tuple[str, str]], fl_api_image: str, **env: str) -> StubRun:
+SERVERAPP = ("fl-serverapp-net-1", f"{REGISTRY}flower-superlink:sha-0000000")
+
+
+def _run(
+    tmp_path: Path,
+    fl_server_containers: list[tuple[str, str]],
+    fl_api_image: str,
+    backend: str = "flower",
+    **env: str,
+) -> StubRun:
     """Run ``make deploy-centralhub TAG=…`` against the stubs; ``registered/`` gets each new task definition."""
     fixtures, out = tmp_path / "fixtures", tmp_path / "registered"
     fixtures.mkdir()
@@ -91,6 +102,7 @@ def _run(tmp_path: Path, fl_server_containers: list[tuple[str, str]], fl_api_ima
         "flip-api": [("flip-api", f"{REGISTRY}flip-api:sha-0000000")],
         "fl-api-net-1": [("fl-api-net-1", fl_api_image)],
         "fl-server-net-1": fl_server_containers,
+        "fl-serverapp-net-1": [SERVERAPP],
     }
     for family, containers in families.items():
         (fixtures / f"{family}.json").write_text(json.dumps(_task_definition(family, containers)))
@@ -100,17 +112,21 @@ def _run(tmp_path: Path, fl_server_containers: list[tuple[str, str]], fl_api_ima
         {"aws": STUB_AWS, "curl": STUB_CURL},
         {"FIXTURES": str(fixtures), "OUT": str(out), **env},
         TAG=TAG,
+        FL_BACKEND=backend,
     )
 
 
-def _deploy(tmp_path: Path, fl_server_containers: list[tuple[str, str]], fl_api_image: str) -> dict[str, dict]:
+def _deploy(
+    tmp_path: Path, fl_server_containers: list[tuple[str, str]], fl_api_image: str, backend: str = "flower"
+) -> dict[str, dict]:
     """A deploy that registers and repoints every service; returns the registered task definitions by family."""
-    run = _run(tmp_path, fl_server_containers, fl_api_image)
+    run = _run(tmp_path, fl_server_containers, fl_api_image, backend)
     # Every service is registered and repointed before the stubbed wait fails the run.
     assert run.returncode != 0, run.output
     assert "did not stabilise" in run.output, run.output
     registered = {path.stem: json.loads(path.read_text()) for path in (tmp_path / "registered").glob("*.json")}
-    assert sorted(registered) == ["fl-api-net-1", "fl-server-net-1", "flip-api"], run.output
+    services = ["fl-api-net-1", "fl-server-net-1", "flip-api"]
+    assert sorted(registered) == sorted(services + (["fl-serverapp-net-1"] if backend == "flower" else [])), run.output
     return registered
 
 
@@ -118,19 +134,22 @@ def _images(task_definition: dict) -> dict[str, str]:
     return {c["name"]: c["image"] for c in task_definition["containerDefinitions"]}
 
 
-def test_a_flower_deploy_moves_the_fleet_proxy_to_the_deployed_tag(tmp_path: Path) -> None:
+def test_a_flower_deploy_moves_both_proxies_and_the_serverapp_to_the_deployed_tag(tmp_path: Path) -> None:
     registered = _deploy(
         tmp_path,
         [
             ("fl-server-net-1", f"{REGISTRY}flower-superlink:v1.2.3@{DIGEST}"),
             ("fleet-proxy", f"{REGISTRY}flower-fleet-proxy:v1.2.3"),
+            ("runtime-proxy", f"{REGISTRY}flower-fleet-proxy:v1.2.0"),
         ],
         f"{REGISTRY}flower-fl-api:v1.2.3@{DIGEST}",
     )
     assert _images(registered["fl-server-net-1"]) == {
         "fl-server-net-1": f"{REGISTRY}flower-superlink:{TAG}",
         "fleet-proxy": f"{REGISTRY}flower-fleet-proxy:{TAG}",
+        "runtime-proxy": f"{REGISTRY}flower-fleet-proxy:{TAG}",
     }
+    assert _images(registered["fl-serverapp-net-1"]) == {"fl-serverapp-net-1": f"{REGISTRY}flower-superlink:{TAG}"}
 
 
 def test_the_proxy_keeps_its_own_repository_and_a_registry_port(tmp_path: Path) -> None:
@@ -151,6 +170,7 @@ def test_an_nvflare_deploy_swaps_the_server_alone(tmp_path: Path) -> None:
         tmp_path,
         [("fl-server-net-1", f"{REGISTRY}flare-fl-server:sha-0000000")],
         f"{REGISTRY}flare-fl-api:sha-0000000",
+        backend="nvflare",
     )
     assert _images(registered["fl-server-net-1"]) == {"fl-server-net-1": f"{REGISTRY}flare-fl-server:{TAG}"}
     assert _images(registered["fl-api-net-1"]) == {"fl-api-net-1": f"{REGISTRY}flare-fl-api:{TAG}"}
@@ -172,6 +192,21 @@ def test_a_missing_proxy_image_stops_the_deploy_before_anything_moves(tmp_path: 
     assert not any("register-task-definition" in call for call in run.calls), run.calls
     # The proxy is checked as an image of its own, not vouched for by the SuperLink's check.
     assert any(f"/v2/londonaicentre/flower-fleet-proxy/manifests/{TAG}" in call for call in run.calls), run.calls
+
+
+def test_a_digest_only_runtime_proxy_reference_is_refused_before_anything_moves(tmp_path: Path) -> None:
+    run = _run(
+        tmp_path,
+        [
+            ("fl-server-net-1", f"{REGISTRY}flower-superlink:sha-0000000"),
+            ("fleet-proxy", f"{REGISTRY}flower-fleet-proxy:sha-0000000"),
+            ("runtime-proxy", f"{REGISTRY}flower-fleet-proxy@{DIGEST}"),
+        ],
+        f"{REGISTRY}flower-fl-api:sha-0000000",
+    )
+    assert run.returncode != 0, run.output
+    assert "fl-server-net-1 runtime-proxy: digest-only image" in run.output, run.output
+    assert not any("register-task-definition" in call for call in run.calls), run.calls
 
 
 def test_a_digest_only_proxy_reference_is_refused_before_anything_moves(tmp_path: Path) -> None:

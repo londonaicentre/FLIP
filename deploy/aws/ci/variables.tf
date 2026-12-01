@@ -104,6 +104,12 @@ variable "flip_api_secret_name" {
   default     = "FLIP_API"
 }
 
+variable "flower_hub_secret_name" {
+  description = "Name of the Secrets Manager secret a Flower FLIP root manages, which the plan role may read."
+  type        = string
+  default     = "flower-hub"
+}
+
 variable "managed_role_names" {
   description = "Names of the IAM roles the FLIP root owns: the only roles an apply may create, change, delete, pass or re-trust."
   type        = list(string)
@@ -112,6 +118,7 @@ variable "managed_role_names" {
     "ecs-flip-api-task-role",
     "ecs-fl-api-task-role",
     "ecs-fl-server-task-role",
+    "ecs-fl-serverapp-task-role",
     "ecs-fl-kit-provision-task-role",
     "flip-rds-proxy-role",
     "ec2-role",

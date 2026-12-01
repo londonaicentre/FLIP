@@ -119,12 +119,13 @@ jobs:
           python-version: "3.13"
       # test_sync_trust_kit.py drives sync_trust_kit.py through `uv run --no-config` and hard-exits
       # (rather than skipping) when uv is absent, so the runner needs it even though the tests
-      # themselves are stdlib-only.
-      - name: Install uv
-        run: pip install uv
+      # themselves are stdlib-only. PyYAML is for tests/test_flower_hub_isolation.py alone, which
+      # reads the Flower hub composes' network layout as YAML (#2162).
+      - name: Install uv and PyYAML
+        run: pip install uv pyyaml==6.0.3
       # scripts/tests/ and trust/deploy/scripts/tests/, plus the repo-level trees that mirror what
-      # they test: tests/ for the root Makefile, .github/tests/ for the workflows and actions. All
-      # stdlib-only.
+      # they test: tests/ for the root Makefile and composes, .github/tests/ for the workflows and
+      # actions. All stdlib-only but the one above.
       - name: Run scripts/, trust/deploy/scripts/, tests/ and .github/tests/
         run: |
           for test_file in scripts/tests/test_*.py trust/deploy/scripts/tests/test_*.py tests/test_*.py $(find .github/tests -name 'test_*.py' | sort); do
