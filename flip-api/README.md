@@ -107,7 +107,7 @@ These scheduler and task-queue settings have `config.py` defaults that should be
 | `SCHEDULER_RUN_JOBS_RATE` | `1` (minute) | How often the scheduler's FL job-pickup pass runs |
 | `SCHEDULER_FL_JOB_WATCHDOG_RATE` | `1` (minute) | How often the scheduler checks each running FL job against its net's FL API |
 | `FL_JOB_WATCHDOG_STRIKES` | `3` | Consecutive checks a job must look ended or lost on its backend before its model is set to `ERROR` and the net freed |
-| `FL_JOB_PREPARE_TIMEOUT_MINUTES` | `55` | How long a picked-up job may go without reaching the FL server before its model is set to `ERROR`; longer than the hub waits for the FL API's upload (15 minutes) and a Flower submit of up to five trusts together (the submit's wait grows by 90 s per trust; raise this for larger runs) |
+| `FL_JOB_PREPARE_TIMEOUT_MINUTES` | `30` | How long a picked-up job may go without reaching the FL server before its model is set to `ERROR`. A Flower job is given longer when its run needs it: at least the hub's waits for the upload (15 minutes) and the submit (which grows by 90 s per trust) plus 5 minutes, and its start limit grows by as much |
 | `FL_JOB_START_TIMEOUT_MINUTES` | `60` | How long after pickup the FL server may hold a job unstarted, for example waiting for its trusts to connect, before its model is set to `ERROR` |
 | `SCHEDULER_KEEP_FL_API_SESSION_ALIVE_RATE` | `2` (minutes) | How often the scheduler pings fl-api to keep its session alive |
 | `SCHEDULER_REIMPORT_IMAGING_PROJECT_STUDIES_RATE` | `30` (minutes) | How often the scheduler checks for projects with unimported studies |

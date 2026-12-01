@@ -23,7 +23,7 @@ from uuid import uuid4
 import pytest
 from sqlmodel import select
 
-from flip_api.db.models.main_models import FLJob, FLLogs, FLNets, FLScheduler, Model
+from flip_api.db.models.main_models import FLJob, FLJobTrust, FLLogs, FLNets, FLScheduler, Model
 from flip_api.domain.interfaces.fl import IJobMetaData
 from flip_api.domain.schemas.status import FLJobStatus, JobStatus, ModelStatus, NetStatus, ProjectStatus
 from flip_api.domain.schemas.types import FLBackend
@@ -76,6 +76,20 @@ def test_find_watched_jobs_returns_the_running_job_with_its_net(session, running
             running_job["net"].endpoint,
         )
     ]
+
+
+def test_find_watched_jobs_carries_the_nets_backend_and_the_jobs_trust_count(session, running_job, trust_factory):
+    for n in range(3):
+        trust = trust_factory.build(name=f"Trust {uuid4()}", code=f"T{n}{uuid4().hex[:6]}")
+        session.add(trust)
+        session.flush()
+        session.add(FLJobTrust(fl_job_id=running_job["job"].id, trust_id=trust.id))
+    session.commit()
+
+    [watched] = find_watched_jobs(session)
+
+    assert watched.fl_backend == FLBackend.NVFLARE
+    assert watched.trusts == 3
 
 
 def test_find_watched_jobs_carries_the_models_project_as_its_study(session, running_job):

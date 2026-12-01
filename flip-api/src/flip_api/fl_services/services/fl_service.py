@@ -396,9 +396,11 @@ def _study_params(*studies: str | None) -> list[tuple[str, str]]:
     return [("study", study) for study in studies if study]
 
 
-# How long the hub waits for the two FL API calls that start a job. Together they must end inside
-# FL_JOB_PREPARE_TIMEOUT_MINUTES, after which the job watchdog fails a job that has not reached its FL server.
+# How long the hub waits for the two FL API calls that start a job. Together they must end inside the job
+# watchdog's prepare limit (watch_jobs.prepare_timeout_for), after which it fails a job that has not reached its
+# FL server.
 UPLOAD_APP_TIMEOUT_SECONDS = 900
+NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS = 30
 # Flower's submit is the longer one (#2162), and grows with the run's N trusts: fl-api gives a reset 180 s + 30 s per
 # key it registers. Its worst case on fl-api's defaults, with one ServerApp task on ECS (an ECS call takes at most
 # 30 s), counting the idle resets at N keys too:
@@ -408,14 +410,17 @@ UPLOAD_APP_TIMEOUT_SECONDS = 900
 #   + on failure flwr stop 60 + reset back to idle (180 + 30N) + ECS stop 60 = 1100 + 60N s,
 # plus the longest the submit can queue behind for the lifetime lock: the watcher ending a run on an idle lifetime
 # (flwr list 60 + reset 180 + 30N + flwr stop 60 + ECS stop 60) = 1460 + 90N s; 1640 + 90N leaves 180 s of margin.
-# Giving up first could leave a run started whose id the hub never learns. fl-api-flower's tests/test_submit_run.py
-# checks the sum and the margin.
+# fl-api-flower's tests/test_submit_run.py checks the sum and the margin.
 SUBMIT_JOB_TIMEOUT_BASE_SECONDS = 1640
 SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS = 90
+# A Flower submit carries a deadline, `deadline_seconds`: the hub's wait less this much for the answer to arrive.
+# fl-api counts it from the request's arrival and starts no `flwr run` that could end after it, so a run the hub has
+# stopped waiting for is never started; the sum above only keeps a submit from being refused for it.
+SUBMIT_JOB_ANSWER_MARGIN_SECONDS = 30
 
 
-def submit_job_timeout_seconds(trusts: int) -> int:
-    """How long the hub waits for the FL API to start a run on ``trusts`` trusts."""
+def flower_submit_timeout_seconds(trusts: int) -> int:
+    """How long the hub waits for the Flower FL API to start a run on ``trusts`` trusts."""
     return SUBMIT_JOB_TIMEOUT_BASE_SECONDS + SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS * trusts
 
 
@@ -507,7 +512,15 @@ def add_fl_backend_job_id(fl_job_id: UUID, fl_backend_job_id: str, session: Sess
     session.commit()
 
 
-def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session, study: str, trusts: list[str]) -> None:
+def submit_job(
+    fl_job_id: UUID,
+    endpoint: str,
+    model_id: UUID,
+    session: Session,
+    study: str,
+    trusts: list[str],
+    fl_backend: FLBackend,
+) -> None:
     """
     Submits a job to the FL API that is going to kick off training
 
@@ -518,18 +531,27 @@ def submit_job(fl_job_id: UUID, endpoint: str, model_id: UUID, session: Session,
         session (Session): An instance of the database connection.
         study (str): The model's project id, the NVFLARE study the job runs in.
         trusts (list[str]): The kit slot names of the trusts selected for the run (Flower admits only these).
+        fl_backend (FLBackend): The net's backend, which sets the wait and what is sent.
 
     Raises:
         ValueError: If the backend job ID is not returned in the response.
     """
     url = f"{endpoint}/submit_job/{model_id}"
-    # Flower's submit restarts the SuperLink for the run, and on ECS waits for a fresh ServerApp task, before it starts
-    # the run: see SUBMIT_JOB_TIMEOUT_BASE_SECONDS.
-    fl_backend_job_id = http_post(
-        url,
-        timeout=submit_job_timeout_seconds(len(trusts)),
-        params=[*_study_params(study), *(("trusts", slot) for slot in trusts)],
-    )
+    if fl_backend == FLBackend.FLOWER:
+        # Flower's submit restarts the SuperLink for the run, and on ECS waits for a fresh ServerApp task, before it
+        # starts the run: see SUBMIT_JOB_TIMEOUT_BASE_SECONDS.
+        timeout = flower_submit_timeout_seconds(len(trusts))
+        fl_backend_job_id = http_post(
+            url,
+            timeout=timeout,
+            params=[
+                *_study_params(study),
+                *(("trusts", slot) for slot in trusts),
+                ("deadline_seconds", str(timeout - SUBMIT_JOB_ANSWER_MARGIN_SECONDS)),
+            ],
+        )
+    else:
+        fl_backend_job_id = http_post(url, timeout=NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS, params=_study_params(study))
     # Validate that the fl_backend_job_id is returned and is a string
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):
         raise ValueError("No backend job id returned or invalid format")
@@ -838,6 +860,7 @@ def start_training(
     endpoint: str,
     bundle_urls: list[str],
     session: Session,
+    fl_backend: FLBackend,
 ) -> None:
     """
     Start the training process for a given model by uploading the application and submitting the job.
@@ -851,6 +874,7 @@ def start_training(
         endpoint (str): The endpoint of the FL API service.
         bundle_urls (list[str]): A list of URLs for the application bundle.
         session (Session): An instance of the database connection.
+        fl_backend (FLBackend): The net's backend.
 
     Raises:
         ValueError: If the backend job ID is not returned in the response.
@@ -877,7 +901,9 @@ def start_training(
     _log_applied_gpu_request(model_id, training_details.resources, upload_reply, session)
     _raise_if_job_aborted(fl_job_id, session)
     logger.info(f"Submitting job for training for model {model_id} with FL job ID {fl_job_id}")
-    submit_job(fl_job_id, endpoint, model_id, session, study=required_info.project_id, trusts=clients)
+    submit_job(
+        fl_job_id, endpoint, model_id, session, study=required_info.project_id, trusts=clients, fl_backend=fl_backend
+    )
 
 
 def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) -> str:
