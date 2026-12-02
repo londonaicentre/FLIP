@@ -50,10 +50,10 @@ async def health_check() -> dict[str, str | None]:
     Returns:
         dict[str, str | None]: The status of the service and the build it runs — the
         CI-baked ``FLIP_RELEASE`` image tag (v<X.Y.Z> or sha-<short7>, FLIP#1204), or the
-        pyproject version for a local build that carries none — and the XNAT data account's state
-        (FLIP#2011): ``ready``, ``pending``, ``not configured`` or ``refused by XNAT``. Still a 200 when the
-        account is not ready: provisioning works without it, and this is the liveness probe; trust-api reports
-        imaging-api as degraded instead.
+        pyproject version for a local build that carries none — and whether every FLIP project has its
+        XNAT data account (FLIP#2011): ``ready``, ``pending`` or ``unavailable``. Still a 200 when they are not
+        ready: provisioning works without them, and this is the liveness probe; trust-api reports imaging-api
+        as degraded instead.
     """
     return {
         "status": "ok",

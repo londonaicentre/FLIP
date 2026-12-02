@@ -191,9 +191,9 @@ async def _probe_health_endpoint(
     return _entry("down")
 
 
-# imaging-api's XNAT data account (FLIP#2011) in a state where downloads and uploads are refused. ``pending`` is the
-# few seconds after a start, before its first check, and is not reported.
-_DATA_ACCOUNT_UNUSABLE = {"not configured", "refused by XNAT"}
+# imaging-api could not set up its XNAT data accounts (FLIP#2011), so downloads and uploads may be refused.
+# ``pending`` is the few seconds after a start, before its first pass, and is not reported.
+_DATA_ACCOUNT_UNUSABLE = {"unavailable"}
 
 
 def _imaging_data_account_unusable(response: httpx.Response) -> bool:
@@ -203,7 +203,7 @@ def _imaging_data_account_unusable(response: httpx.Response) -> bool:
         response (httpx.Response): imaging-api's successful /health answer.
 
     Returns:
-        bool: True for ``not configured`` or ``refused by XNAT``; False for anything else, including an
+        bool: True for ``unavailable``; False for anything else, including an
         imaging-api too old to report the field.
     """
     try:

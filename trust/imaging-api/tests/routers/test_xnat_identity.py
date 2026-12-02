@@ -11,10 +11,11 @@
 #
 """Which XNAT identity each route holds (FLIP#2011).
 
-The download and upload routes run on the data account, a Member of FLIP projects; every other route runs on the
-provisioning account, a site administrator. The first two tests read that off the app's dependency graph, so a new
-route, or a refactor that moves a dependency, cannot quietly cross over. The last two drive the routes and look at
-the session XNAT is actually sent.
+The download and upload routes sign their XNAT requests as the data account of the project they were asked for, a
+Member of that project alone; every other route runs on the provisioning account, a site administrator. The first
+tests read that off the app's dependency graph and the routers' modules, so a new route, or a refactor that moves a
+dependency, cannot quietly put the administrator's session on a data route. The last two drive the routes and look
+at the session XNAT is actually sent.
 """
 
 from unittest.mock import MagicMock, patch
@@ -23,7 +24,8 @@ import pytest
 from fastapi.routing import APIRoute
 
 from imaging_api.main import app
-from imaging_api.utils.auth import get_xnat_auth_headers, get_xnat_data_auth_headers
+from imaging_api.routers import download, upload
+from imaging_api.utils.auth import get_xnat_auth_headers
 from imaging_api.utils.encryption import PROJECT_ID_CONTEXT, encrypt
 
 DATA_PREFIXES = ("/download/", "/upload/")
@@ -42,15 +44,26 @@ def _routes() -> list[APIRoute]:
 
 
 @pytest.mark.parametrize("route", [r for r in _routes() if r.path.startswith(DATA_PREFIXES)], ids=lambda r: r.path)
-def test_data_routes_hold_only_the_data_account(route):
-    calls = _calls(route.dependant)
-    assert get_xnat_data_auth_headers in calls
-    assert get_xnat_auth_headers not in calls
+def test_no_data_route_depends_on_the_provisioning_session(route):
+    assert get_xnat_auth_headers not in _calls(route.dependant)
 
 
-@pytest.mark.parametrize("route", [r for r in _routes() if not r.path.startswith(DATA_PREFIXES)], ids=lambda r: r.path)
-def test_no_other_route_holds_the_data_account(route):
-    assert get_xnat_data_auth_headers not in _calls(route.dependant)
+@pytest.mark.parametrize("module", [download, upload], ids=lambda m: m.__name__)
+def test_the_data_routers_cannot_reach_the_provisioning_session(module):
+    """Not as a dependency and not by calling it: the module does not hold the name at all."""
+    assert get_xnat_auth_headers not in vars(module).values()
+    assert "imaging_api.utils.auth" not in {getattr(v, "__name__", "") for v in vars(module).values()}
+
+
+def test_no_other_router_signs_in_as_a_data_account():
+    import pkgutil
+    from importlib import import_module
+
+    from imaging_api import routers
+
+    names = [m.name for m in pkgutil.iter_modules(routers.__path__) if m.name not in ("download", "upload")]
+    assert len(names) >= 5
+    assert not [name for name in names if hasattr(import_module(f"imaging_api.routers.{name}"), "data_headers")]
 
 
 def test_the_data_routes_are_the_ones_the_issue_names():
@@ -94,7 +107,7 @@ def test_a_download_sends_xnat_only_the_data_session(client):
         )
     assert response.status_code >= 400
     assert sessions
-    assert set(sessions) == {"JSESSIONID=data"}
+    assert set(sessions) == {f"JSESSIONID=data-{PROJECT_ID}"}
 
 
 def test_an_upload_sends_xnat_only_the_data_session(client):
@@ -129,4 +142,4 @@ def test_an_upload_sends_xnat_only_the_data_session(client):
         )
     assert response.status_code >= 400
     assert sessions
-    assert set(sessions) == {"JSESSIONID=data"}
+    assert set(sessions) == {f"JSESSIONID=data-{PROJECT_ID}"}

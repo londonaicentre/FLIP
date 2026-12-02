@@ -65,13 +65,12 @@ def _response(status_code=200, body=None, json_error=False):
         ("ready", "healthy"),
         ("pending", "healthy"),  # the seconds after a start, before imaging-api's first check
         (None, "healthy"),  # an imaging-api from before FLIP#2011 reports no such field
-        ("not configured", "degraded"),
-        ("refused by XNAT", "degraded"),
+        ("unavailable", "degraded"),
     ],
 )
 async def test_imaging_api_is_degraded_while_its_xnat_data_account_cannot_serve_downloads(account, expected):
-    """FLIP#2011: imaging-api stays up without its data account (provisioning works), but downloads and uploads
-    are refused, which the hub should see."""
+    """FLIP#2011: imaging-api stays up when it cannot set its data accounts up (provisioning works), but downloads
+    and uploads may be refused, which the hub should see."""
     body = {"status": "ok", "version": "0.3.0"} | ({"xnat_data_account": account} if account else {})
     mock_client = AsyncMock()
     mock_client.get.return_value = _response(200, body)

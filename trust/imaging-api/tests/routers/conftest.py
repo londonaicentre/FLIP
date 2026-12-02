@@ -10,13 +10,14 @@
 # limitations under the License.
 #
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from imaging_api.main import app
-from imaging_api.utils.auth import get_xnat_auth_headers, get_xnat_data_auth_headers
+from imaging_api.utils.auth import get_xnat_auth_headers
 from imaging_api.utils.internal_auth import authenticate_internal_service
 
 
@@ -31,16 +32,24 @@ def override_auth_headers():
     # router behaviour is the unit under test here, not the auth layer (see
     # tests/utils/test_internal_auth.py for direct coverage of the auth dependency).
     app.dependency_overrides[get_xnat_auth_headers] = lambda: {"Cookie": "JSESSIONID=fake"}
-    # The data account's session (FLIP#2011) has its own cookie, so a test can tell which identity a route used.
-    app.dependency_overrides[get_xnat_data_auth_headers] = lambda: {"Cookie": "JSESSIONID=data"}
     app.dependency_overrides[authenticate_internal_service] = lambda: None
     yield
     app.dependency_overrides.clear()
 
 
 @pytest.fixture(autouse=True)
-def no_data_account_grant():
-    """Project creation adds the XNAT data account (FLIP#2011); a router test is not about that call, and without
-    this it would go to a real XNAT. tests/routers/test_projects.py checks the call itself."""
-    with patch("imaging_api.routers.projects.grant_data_access") as grant:
-        yield grant
+def data_accounts():
+    """The XNAT data accounts (FLIP#2011) without an XNAT: the data routes get a session whose cookie names the
+    project it belongs to, so a test can tell which identity a route used, and the calls that set an account up or
+    disable it are recorded. tests/services/test_data_account.py covers the accounts themselves."""
+    with (
+        patch("imaging_api.routers.download.data_headers", side_effect=_data_session),
+        patch("imaging_api.routers.upload.data_headers", side_effect=_data_session),
+        patch("imaging_api.routers.projects.data_account.ensure_account") as ensure,
+        patch("imaging_api.routers.projects.data_account.disable_account") as disable,
+    ):
+        yield SimpleNamespace(ensure=ensure, disable=disable)
+
+
+def _data_session(central_hub_project_id: str) -> dict[str, str]:
+    return {"Cookie": f"JSESSIONID=data-{central_hub_project_id}"}
