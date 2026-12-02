@@ -17,8 +17,6 @@ Stdlib only, run as ``python scripts/tests/test_trust_upgrade_agent.py`` like it
 
 from __future__ import annotations
 
-import base64
-import gzip
 import json
 import os
 import signal
@@ -593,12 +591,6 @@ class ClusterState(unittest.TestCase):
         self.assertEqual(self._state("not json", health_version="v0.12.0").current_release, "v0.12.0")
 
 
-def _record(config: dict, defaults: dict) -> str:
-    """A revision's Helm record as the configmap driver stores it: base64(gzip(json))."""
-    release = {"config": config, "chart": {"values": defaults}}
-    return base64.b64encode(gzip.compress(json.dumps(release).encode())).decode()
-
-
 def _xnat_values(timeout_seconds: int) -> dict:
     """What `helm get values --all` answers for a trust that runs XNAT: where the hook's ceiling comes from."""
     return {
@@ -620,16 +612,13 @@ class ClusterUpgrade(unittest.TestCase):
         "flip-trust", "flip-trust", "oci://ghcr.io/londonaicentre/charts/flip-trust", "GSTT", "prod"
     )
 
-    def _run(self, pull_ok=True, values=None, defaults=None, deployed=(), target=(), live=(), fail=None, stderr=None):
+    def _run(self, pull_ok=True, values=None, deployed=(), target=(), live=(), fail=None, stderr=None):
         """The helm and kubectl calls an upgrade makes, with the release's values and its RBAC mocked.
 
-        ``values`` / ``defaults``: what the deployed revision stores and its chart's own defaults.
         ``deployed`` / ``target`` / ``live``: the objects in the deployed revision's manifest, the dry run's
-        and the cluster. ``fail`` names one call that exits non-zero. The values file each ``helm upgrade``
-        was handed is kept in ``self.passed``.
+        and the cluster. ``fail`` names one call that exits non-zero.
         """
         calls = []
-        self.passed = []
         manifests = {"DEPLOYED": list(deployed), "TARGET": list(target)}
 
         def reply(name, stdout):
@@ -653,10 +642,6 @@ class ClusterUpgrade(unittest.TestCase):
                 )
             if cmd[:3] == ["helm", "get", "values"]:
                 return reply("values", json.dumps(values if values is not None else {}))
-            if cmd[:3] == ["kubectl", "get", "configmap"]:
-                return reply("record", _record(values or {}, defaults or {}))
-            if cmd[:2] == ["helm", "upgrade"] and "-f" in cmd:
-                self.passed.append(json.loads(Path(cmd[cmd.index("-f") + 1]).read_text()))
             if cmd[:3] == ["helm", "get", "manifest"]:
                 return reply("manifest", "DEPLOYED")
             if cmd[:2] == ["helm", "upgrade"] and "--dry-run=client" in cmd:
@@ -696,9 +681,8 @@ class ClusterUpgrade(unittest.TestCase):
         self.assertEqual(upgrade[:3], ["helm", "upgrade", "flip-trust"])
         # The new chart's defaults with the stored overrides on top; plain --reuse-values would
         # render with the previous chart's defaults and drop any value the release adds.
-        self.assertIn("--reset-values", upgrade)
+        self.assertIn("--reset-then-reuse-values", upgrade)
         self.assertNotIn("--reuse-values", upgrade)
-        self.assertNotIn("--reset-then-reuse-values", upgrade)
         self.assertIn("global.image.tag=v0.13.0", self._sets(upgrade))
         self.assertEqual(
             [s for s in self._sets(upgrade) if not s.startswith("xnat.initJob.")], ["global.image.tag=v0.13.0"]
@@ -745,24 +729,9 @@ class ClusterUpgrade(unittest.TestCase):
     def test_it_compares_against_the_deployed_revision(self):
         """Helm patches from the last deployed revision, not a later failed one."""
         _, calls = self._run()
-        manifest = self._call(calls, "get", "manifest")
-        self.assertEqual(manifest[manifest.index("--revision") + 1], "5")
-        record = next(cmd for cmd, _ in calls if cmd[:3] == ["kubectl", "get", "configmap"])
-        self.assertEqual(record[3], "sh.helm.release.v1.flip-trust.v5")
-
-    def test_stored_chart_defaults_are_not_carried_over_the_new_ones(self):
-        """make deploy stored all of values.yaml as overrides; carried, they hid every changed default (FLIP#2212)."""
-        defaults = {"xnat": {"web": {"adminUser": "admin", "dicomPort": 8104}}, "logLevel": "INFO"}
-        stored = {"xnat": {"web": {"adminUser": "admin", "dicomPort": 8105}}, "logLevel": "INFO", "trustName": "L045"}
-        (ok, _, _), _ = self._run(values=stored, defaults=defaults)
-        self.assertTrue(ok)
-        wanted = {"xnat": {"web": {"dicomPort": 8105}}, "trustName": "L045"}
-        self.assertEqual(self.passed, [wanted, wanted])  # the dry run and the upgrade alike
-
-    def test_a_release_holding_only_overrides_passes_them_all(self):
-        stored = {"trustName": "GSTT", "secrets": {"create": False}}
-        self._run(values=stored, defaults={"secrets": {"create": True}})
-        self.assertEqual(self.passed[-1], stored)
+        for verb in ("values", "manifest"):
+            cmd = self._call(calls, "get", verb)
+            self.assertEqual(cmd[cmd.index("--revision") + 1], "5")
 
     ROLE = {"kind": "Role", "metadata": {"name": "r", "labels": {"a": "1"}}, "rules": [{"verbs": ["get"]}]}
     BINDING = {"kind": "RoleBinding", "metadata": {"name": "r"}, "roleRef": {"name": "r"}, "subjects": []}
@@ -820,7 +789,7 @@ class ClusterUpgrade(unittest.TestCase):
 
     def test_every_failed_check_stops_with_nothing_changed(self):
         """Fail closed: a check that cannot run is a stop before helm upgrade, never a go."""
-        for name in ("history", "record", "dry-run", "manifest", "kubectl-create", "kubectl-get"):
+        for name in ("history", "values", "dry-run", "manifest", "kubectl-create", "kubectl-get"):
             with self.subTest(failed=name):
                 (ok, detail, started), calls = self._run(fail=name)
                 self.assertEqual((ok, started), (False, False))
@@ -838,8 +807,6 @@ class ClusterUpgrade(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout=json.dumps([{"revision": 1, "status": "deployed"}]), stderr="")
             if cmd[:2] == ["helm", "upgrade"]:
                 return mock.Mock(returncode=0, stdout=json.dumps({"manifest": "x"}), stderr="")
-            if cmd[:3] == ["kubectl", "get", "configmap"]:
-                return mock.Mock(returncode=0, stdout=_record({}, {}), stderr="")
             stdout = {"create": "{not json", "get": '{"items": []}'}.get(cmd[1], "{}") if cmd[0] == "kubectl" else "{}"
             return mock.Mock(returncode=0, stdout=stdout, stderr="")
 
@@ -923,26 +890,6 @@ class ClusterUpgrade(unittest.TestCase):
         self.assertFalse(started)
         self.assertIn("helm pull", detail)
         self.assertFalse([cmd for cmd, _ in calls if cmd[:2] == ["helm", "upgrade"]], "nothing may be applied")
-
-
-class OverridesOnly(unittest.TestCase):
-    """What the site set, out of what a release stores (FLIP#2212)."""
-
-    def test_a_value_equal_to_its_default_is_dropped_and_its_empty_parent_with_it(self):
-        self.assertEqual(agent.overrides_only({"a": {"b": 1}, "c": 2}, {"a": {"b": 1}, "c": 3}), {"c": 2})
-
-    def test_a_key_the_chart_does_not_have_is_kept(self):
-        self.assertEqual(agent.overrides_only({"new": {"x": 1}}, {}), {"new": {"x": 1}})
-
-    def test_a_list_is_compared_whole(self):
-        self.assertEqual(agent.overrides_only({"l": [1, 2]}, {"l": [1]}), {"l": [1, 2]})
-        self.assertEqual(agent.overrides_only({"l": [1]}, {"l": [1]}), {})
-
-    def test_a_null_that_removes_a_default_is_kept(self):
-        self.assertEqual(agent.overrides_only({"a": None}, {"a": {"b": 1}}), {"a": None})
-
-    def test_a_map_over_a_scalar_default_is_kept_whole(self):
-        self.assertEqual(agent.overrides_only({"a": {"b": 1}}, {"a": "x"}), {"a": {"b": 1}})
 
 
 class ClusterTick(unittest.TestCase):

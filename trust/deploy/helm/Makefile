@@ -103,9 +103,9 @@ HELM := $(HELM_BIN)$(if $(KUBE_CONTEXT), --kube-context $(KUBE_CONTEXT))
 KUBE_CONTEXT_ARG := $(if $(KUBE_CONTEXT),--kube-context $(KUBE_CONTEXT))
 RELEASE_NAME ?= trust-release
 # A site's own values file, layered over the chart's defaults. Empty by default: Helm reads the chart's
-# values.yaml by itself, and passing it with -f would record every default as an override the
-# release keeps, so an auto-upgrade (--reset-then-reuse-values) would never pick up a changed
-# default (FLIP#2212).
+# values.yaml by itself, and passing it with -f stores every default in the release as if the site had
+# set it. The upgrade agent re-applies stored values over the new chart's defaults, so such a release
+# would keep the old defaults on every automatic upgrade (FLIP#2212).
 VALUES_FILE ?=
 SECRETS_FILE := $(wildcard $(CHART_DIR)/values-secrets.yaml)
 OVERRIDES_FILE ?=

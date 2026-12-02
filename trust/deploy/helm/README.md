@@ -1325,19 +1325,18 @@ runs on its own clock five minutes inside that deadline (`--budget-seconds`): it
 get only what is left, so it reports FAILED before the Job is stopped instead of dying holding the lease, and a
 SIGTERM on the deadline itself is turned into the same report. It asks the hub whether to
 move; when it does, it claims the lease, pulls the chart at the target release, upgrades with
-`--reset-values` and the release's stored values as `-f`, less any equal to the deployed chart's own
-defaults, so the new chart's defaults apply, the per-trust values are kept on top, and `global.image.tag`
-moves, then waits
+`--reset-then-reuse-values` so the new chart's defaults apply, the live per-trust values are kept on top,
+and `global.image.tag` moves, then waits
 for `trust-api /health` to report the new release before telling the hub it succeeded. The FL client's
 pin moves with it when it equals the release being left (`make upgrade-trust-k8s` pins it that way); a
 pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds and stay. Before
 `helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
 write a Role or RoleBinding (FLIP#2185).
 
-Dropping stored defaults matters because `make deploy` used to pass the chart's own `values.yaml` with `-f`,
-so a release deployed by hand stored every default as an override, and re-applying those would keep the
-old chart's defaults over the new one's (FLIP#2212). The Makefile no longer passes it (`VALUES_FILE` is
-empty unless a site names its own file).
+The stored values are only what the site set: `make` passes no copy of the chart's `values.yaml`
+(`VALUES_FILE` is empty unless a site names its own file). A release deployed before FLIP#2212 stored
+every default and so kept the old ones on each agent upgrade; one `make upgrade-trust-k8s` from a release
+with the fix resets it.
 
 ## Architecture
 
