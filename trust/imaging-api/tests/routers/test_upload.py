@@ -194,8 +194,8 @@ def test_upload_data_rejected_xnat_put_is_an_error_not_a_url(client, staged_uplo
     assert response.json()["detail"].startswith("Failed to upload files: Error uploading file")
 
 
-def test_upload_data_file_xnat_kept_is_an_error_and_leaves_the_download_cache(client, staged_upload):
-    # A file XNAT kept is an error, and leaves the download cache alone since nothing in XNAT changed.
+def test_upload_data_file_xnat_kept_is_a_conflict_and_leaves_the_download_cache(client, staged_upload):
+    # A file XNAT kept is a 409 naming the file, and leaves the download cache alone since nothing in XNAT changed.
     kept = requests.Response()
     kept.status_code = 200
     kept._content = b'{"duplicates": ["scan.nii"]}'
@@ -209,8 +209,9 @@ def test_upload_data_file_xnat_kept_is_an_error_and_leaves_the_download_cache(cl
     ):
         response = client.put("/upload/images/net1", json=_REQUEST_BODY)
 
-    assert response.status_code == 500
-    assert response.json()["detail"].startswith("Failed to upload files: File already exists on XNAT")
+    assert response.status_code == 409
+    assert response.json()["detail"].startswith("File already exists on XNAT: ")
+    assert "/files/scan.nii" in response.json()["detail"]
     mock_invalidate.assert_not_called()
 
 
