@@ -25,15 +25,6 @@ metadata:
     "helm.sh/hook-weight": "2"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
-  {{- if index .Values.secrets.data "xnat-admin-previous-password" }}
-  # A run with a previous admin password to try spends 3 failed logins (the previous, the
-  # configured one, and the probe round that follows), and XNAT_AUTH_PROBE_ATTEMPTS below keeps
-  # those rounds to one per run. Kubernetes' default of 6 retries would allow 7 runs and 21 failed
-  # logins per deploy, past the 15 FLIP#1569 caps a run at, and XNAT locks an account at about 20
-  # (FLIP#1384) — after which even the right password is refused and the deploy loops. 4 retries is
-  # 5 runs, exactly 15. Without a previous password a run costs one login, so the default stays.
-  backoffLimit: 4
-  {{- end }}
   template:
     metadata:
       labels:
@@ -110,8 +101,6 @@ spec:
             - -c
             - |
               set -euo pipefail
-              # XNAT's factory password when the Secret has no xnat-admin-initial-password key.
-              export XNAT_ADMIN_INITIAL_PASSWORD="${XNAT_ADMIN_INITIAL_PASSWORD-admin}"
               cd /data/xnat/config
               bash configure-xnat.sh
           env:
@@ -124,25 +113,11 @@ spec:
               value: "1"
             - name: XNAT_ADMIN_USER
               value: {{ .Values.xnat.web.adminUser | quote }}
-            # Optional: absent, the command above uses `admin` (FLIP#1692).
-            - name: XNAT_ADMIN_INITIAL_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-                  key: xnat-admin-initial-password
-                  optional: true
             - name: XNAT_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
                   key: xnat-admin-password
-            # Set only while an admin password rotation is pending (FLIP#1569); absent, it is empty.
-            - name: XNAT_ADMIN_PREVIOUS_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-                  key: xnat-admin-previous-password
-                  optional: true
             - name: XNAT_SERVICE_USER
               valueFrom:
                 secretKeyRef:

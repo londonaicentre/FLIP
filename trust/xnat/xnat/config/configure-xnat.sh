@@ -28,8 +28,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
 # not): an empty value interpolated into a JSON payload produces invalid JSON
 # that XNAT rejects — the failure mode behind the silent PACS registration
 # bug (FLIP#822 / FLIP#862).
-: "${XNAT_ADMIN_USER:?}" "${XNAT_ADMIN_INITIAL_PASSWORD:?}" "${XNAT_ADMIN_PASSWORD:?}"
+: "${XNAT_ADMIN_USER:?}" "${XNAT_ADMIN_PASSWORD:?}"
 : "${XNAT_SERVICE_USER:?}" "${XNAT_SERVICE_PASSWORD:?}" "${XNAT_PORT:?}"
+
+# FLIP configures XNAT as its own administrator and disables XNAT's built-in `admin` (FLIP#1569), so
+# the two cannot be the same account.
+XNAT_BUILTIN_ADMIN="admin"
+if [[ "${XNAT_ADMIN_USER}" == "${XNAT_BUILTIN_ADMIN}" ]]; then
+  echo "ERROR: XNAT_ADMIN_USER is '${XNAT_BUILTIN_ADMIN}', XNAT's built-in account, which this script disables" \
+    "(FLIP#1569). Set XNAT_ADMIN_USER=flipAdmin in the kit; the next run creates it with XNAT_ADMIN_PASSWORD." >&2
+  exit 1
+fi
 
 # ${VAR-default} rather than ${VAR:-default} throughout: an *unset* variable takes the default,
 # but one set to the empty string stays empty and trips the guard below. An operator who writes
@@ -171,26 +180,24 @@ wait_for_xnat 900
 # /setup, so it can only answer once the site has been initialized below. See FLIP#966 — running
 # it here deadlocked every fresh bring-up against a step downstream of itself.
 
-# Which admin password this XNAT accepts decides the mode. FIRST BOOT: the initial password still
-# authenticates — activate with it, then rotate it. CONVERGE: only the configured (rotated) password
-# does — an instance a prior run configured, or one just migrated from 1.9, which re-reports itself
-# uninitialised; activate with the rotated password and skip the rotation. Everything else is
-# re-applied in both modes, which is what lets `upgrade-xnat` redeploy onto a LIVE data dir and
-# still land the receiver port, the DQR lockdown, the PACS registration and siteUrl.
-# NOTE: when the configured admin password equals the initial one (the dev kits do this), every run
-# is a first boot — so the conflict-prone calls below (service account, PACS registration,
-# availability intervals) carry their own already-configured guards rather than relying on the mode.
+# FLIP configures XNAT as its own administrator, XNAT_ADMIN_USER, and disables XNAT's built-in
+# `admin`, as XNAT advises for a production site (FLIP#1569). make-xnat-config.sh seeds `admin` with the
+# kit's XNAT_ADMIN_PASSWORD on a new database, so XNAT never runs on its factory password; a trust set
+# up before FLIP#1569 holds the same password on `admin`.
+
+# Which account signs in decides the path: FLIP's administrator on every run after the first, else the
+# built-in admin (a new database, a trust from before FLIP#1569, or a run that stopped before FLIP's
+# administrator was enabled), which then makes FLIP's administrator below.
 # (These probes check status codes explicitly — a non-200 here is a signal, not an error, so they use
 # xnat_request rather than xnat_curl, with their own deadlines. A timeout reads as status 000 and
 # reaches the checks below: the wait above proves XNAT serves the login page, not that an
 # authenticated route answers.)
 #
 # On a first boot XNAT serves that login page before its database initialisation finishes, and until
-# then both passwords get 401 (FLIP#1384), so the probes are retried a few times. The cap is a count,
+# then every login gets 401 (FLIP#1384), so the probes are retried a few times. The cap is a count,
 # not a deadline: a genuinely wrong password costs one failed login per probe, XNAT locks the account
-# after about 20, and a run must fail well short of that. Hence the 1-8 bound below and a single probe
-# per round when the two passwords are the same (the dev kits). The Helm xnat-init Job sets one
-# attempt: Kubernetes restarts the failed container, which is its retry.
+# after about 20, and a run must fail well short of that. Hence the 1-8 bound below. The Helm
+# xnat-init Job sets one attempt: Kubernetes restarts the failed container, which is its retry.
 auth_attempts="${XNAT_AUTH_PROBE_ATTEMPTS:-6}"
 auth_wait="${XNAT_AUTH_PROBE_WAIT_SECONDS:-20}"
 if ! [[ "$auth_attempts" =~ ^[1-8]$ ]]; then
@@ -198,99 +205,41 @@ if ! [[ "$auth_attempts" =~ ^[1-8]$ ]]; then
     "failed admin login, and XNAT locks the account after about 20), got '${auth_attempts}'" >&2
   exit 1
 fi
-
-# ROTATE (FLIP#1569): the admin password the kit held before `make rotate-xnat-passwords` gave it a
-# new XNAT_ADMIN_PASSWORD. Unset or empty means no rotation is pending. XNAT still holds this value
-# until a run changes it, so it is tried after the configured one: when it is the only one XNAT
-# accepts, the run signs in with it and changes the admin password to XNAT_ADMIN_PASSWORD (just after
-# activation, before the plugin wait, which knows only the initial and configured passwords). Once a
-# run has done that, the configured password authenticates and this value stops being used — it is
-# still probed alongside the configured one while that one is refused, which is how a run finds out
-# whether the rotation has already been applied.
-XNAT_ADMIN_PREVIOUS_PASSWORD="${XNAT_ADMIN_PREVIOUS_PASSWORD-}"
-probe_previous=false
-if [[ -n "$XNAT_ADMIN_PREVIOUS_PASSWORD" && "$XNAT_ADMIN_PREVIOUS_PASSWORD" != "$XNAT_ADMIN_PASSWORD" &&
-  "$XNAT_ADMIN_PREVIOUS_PASSWORD" != "$XNAT_ADMIN_INITIAL_PASSWORD" ]]; then
-  probe_previous=true
-  # A third password probed per round, so the rounds are cut from 8 to 5: a run whose passwords are
-  # all refused then costs 15 failed logins rather than 24, and XNAT's lockout is at about 20.
-  if [[ "$auth_attempts" -gt 5 ]]; then
-    auth_attempts=5
-  fi
-fi
 # At least a second: a zero wait still spends a failed login per round but gives XNAT no time to
 # finish initialising, which is all the retry is for.
 if ! [[ "$auth_wait" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: XNAT_AUTH_PROBE_WAIT_SECONDS must be a whole number of seconds from 1, got '${auth_wait}'" >&2
   exit 1
 fi
-ADMIN_PASSWORD_ROTATED=false
-ADMIN_PASSWORD_FROM_PREVIOUS=false
-previous_status=""
 for ((attempt = 1; ; attempt++)); do
-  xnat_request 5 15 -o /dev/null -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_INITIAL_PASSWORD}" \
-    "$XNAT_URL/xapi/siteConfig/initialized"
-  init_pw_status=$xnat_status
-  [[ "${init_pw_status}" == "200" ]] && break
-  if [[ "${XNAT_ADMIN_PASSWORD}" == "${XNAT_ADMIN_INITIAL_PASSWORD}" ]]; then
-    rotated_status="${init_pw_status}"
-  else
-    xnat_request 5 15 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
-    rotated_status=$xnat_status
-    initialized=$xnat_body
-    [[ "${rotated_status}" == "200" ]] && break
-  fi
-  if [[ "$probe_previous" == true ]]; then
-    xnat_request 5 15 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PREVIOUS_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
-    previous_status=$xnat_status
-    if [[ "${previous_status}" == "200" ]]; then
-      initialized=$xnat_body
-      ADMIN_PASSWORD_FROM_PREVIOUS=true
-      break
-    fi
-  fi
-  statuses="initial: HTTP ${init_pw_status:-000}, configured: HTTP ${rotated_status:-000}"
-  statuses+="${previous_status:+, previous: HTTP ${previous_status}}"
+  xnat_request 5 15 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
+  flip_status=$xnat_status initialized=$xnat_body
+  if [[ "$flip_status" == "200" ]]; then SIGNED_IN_AS="${XNAT_ADMIN_USER}"; break; fi
+  xnat_request 5 15 -u "${XNAT_BUILTIN_ADMIN}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
+  builtin_status=$xnat_status initialized=$xnat_body
+  if [[ "$builtin_status" == "200" ]]; then SIGNED_IN_AS="${XNAT_BUILTIN_ADMIN}"; break; fi
+  statuses="${XNAT_ADMIN_USER}: HTTP ${flip_status:-000}, ${XNAT_BUILTIN_ADMIN}: HTTP ${builtin_status:-000}"
   if [[ "$attempt" -ge "$auth_attempts" ]]; then
-    echo "ERROR: neither admin password authenticates (${statuses}) after ${attempt} attempt(s)." >&2
-    case "${init_pw_status:-000} ${rotated_status:-000}" in
-      *401*)
-        echo "  Check XNAT_ADMIN_PASSWORD in the kit against this XNAT's admin account. After about" \
-          "20 failed logins XNAT locks the account and rejects even the right password." >&2
-        echo "  If the kit's admin password was just rotated, XNAT_ADMIN_PREVIOUS_PASSWORD must hold the" \
-          "value XNAT still has (make rotate-xnat-passwords writes it)." >&2 ;;
-      "000 000")
+    echo "ERROR: XNAT accepts XNAT_ADMIN_PASSWORD for neither account (${statuses}) after ${attempt} attempt(s)." >&2
+    case " ${flip_status:-000} ${builtin_status:-000} " in
+      *" 3"[0-9][0-9]" "*)
+        echo "  XNAT redirected the login, which is how it refuses an expired password (an account" \
+          "without the non_expiring role, a year after its password was set)." >&2 ;;
+      *" 401 "*)
+        echo "  Check XNAT_ADMIN_PASSWORD in the kit: it must be ${XNAT_ADMIN_USER}'s password in XNAT. After" \
+          "about 20 failed logins XNAT locks an account and rejects even the right password." >&2 ;;
+      " 000 000 ")
         echo "  Nothing answered at $XNAT_URL — check that the xnat-web container is running and reachable." >&2 ;;
-      *5??*)
+      *" 5"[0-9][0-9]" "*)
         echo "  XNAT returned a server error — check the xnat-web logs." >&2 ;;
     esac
     exit 1
   fi
-  echo "Neither admin password authenticates yet (${statuses}); XNAT may still be initialising its" \
-    "database. Retrying in ${auth_wait}s (attempt ${attempt}/${auth_attempts})."
+  echo "XNAT accepts no admin login yet (${statuses}); it may still be initialising its database." \
+    "Retrying in ${auth_wait}s (attempt ${attempt}/${auth_attempts})."
   sleep "$auth_wait"
 done
-if [[ "${init_pw_status}" != "200" ]]; then
-  ADMIN_PASSWORD_ROTATED=true
-  if [[ "$ADMIN_PASSWORD_FROM_PREVIOUS" == true ]]; then
-    echo "XNAT accepts only XNAT_ADMIN_PREVIOUS_PASSWORD — this run changes the admin password to" \
-      "XNAT_ADMIN_PASSWORD after activation (FLIP#1569)."
-  fi
-  if [[ "${initialized}" == "true" ]]; then
-    echo "XNAT already configured (the initial admin password no longer works) — converging configuration."
-  else
-    echo "XNAT reports itself uninitialised but only the configured admin password works" \
-      "(an instance migrated from an older XNAT) — activating it with that password."
-  fi
-fi
-# The admin password the activation call authenticates with: whichever one XNAT accepts.
-if [[ "$ADMIN_PASSWORD_FROM_PREVIOUS" == true ]]; then
-  ACTIVATION_PASSWORD="${XNAT_ADMIN_PREVIOUS_PASSWORD}"
-elif [[ "$ADMIN_PASSWORD_ROTATED" == true ]]; then
-  ACTIVATION_PASSWORD="${XNAT_ADMIN_PASSWORD}"
-else
-  ACTIVATION_PASSWORD="${XNAT_ADMIN_INITIAL_PASSWORD}"
-fi
+echo "Signed in as ${SIGNED_IN_AS} (site initialized: ${initialized})."
 
 echo "Configuring XNAT instance..."
 sleep 10 # Additional wait to ensure XNAT is fully up before proceeding
@@ -306,100 +255,72 @@ sleep 10 # Additional wait to ensure XNAT is fully up before proceeding
 # empty and re-reports itself uninitialised (every request 302s to /setup) until this lands.
 echo "Activating XNAT instance..."
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
-  -u "${XNAT_ADMIN_USER}:${ACTIVATION_PASSWORD}" \
+  -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \
   -d "{\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\"}"
 
-# Rotation (FLIP#1569): XNAT holds the kit's previous admin password. Change it here, before the
-# plugin wait below, which signs in with the initial or the configured password only. A user PUT is a
-# core route, so it does not wait on the plugins. Then prove the configured password works: every
-# later call in this script, and configure-dcm2niix.sh after it, signs in with it.
-if [[ "$ADMIN_PASSWORD_FROM_PREVIOUS" == true ]]; then
-  echo "Changing admin password from XNAT_ADMIN_PREVIOUS_PASSWORD to XNAT_ADMIN_PASSWORD..."
-  xnat_curl -o /dev/null -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" \
-    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PREVIOUS_PASSWORD}" \
-    -H "Content-Type: application/json" \
-    -d "$(jq -n --arg u "${XNAT_ADMIN_USER}" --arg p "${XNAT_ADMIN_PASSWORD}" '{username: $u, password: $p}')"
-  xnat_request 5 15 -o /dev/null -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
-  if [[ "$xnat_status" != "200" ]]; then
-    echo "ERROR: XNAT accepted the admin password change but refuses XNAT_ADMIN_PASSWORD" \
-      "(HTTP ${xnat_status:-000}). The admin password may now be either value; sign in to XNAT by hand" \
-      "to find out before running again." >&2
-    exit 1
-  fi
-  echo "Admin password changed. XNAT_ADMIN_PREVIOUS_PASSWORD is no longer used and can be removed from the kit."
-fi
-
-# Both password paths are core `/xapi` routes — a user PUT, and a POST of the service account —
-# so neither waits on a plugin route, and both converge here, ahead of the plugin gate below.
-# The order matters on Compose: `up -d` hands imaging-api the kit's XNAT_SERVICE_PASSWORD before
-# XNAT is told about it, and trust-api's health probe then attempts a service login every 30
-# seconds. Through a plugin gate's worth of that the account reaches XNAT's ~20-login lockout and
-# refuses even the right password, so the window is kept to the seconds before this block.
-
-# Change admin password — first boot only: on converge the initial password no longer
-# authenticates, and the rotated one is already in place.
-if [[ "$ADMIN_PASSWORD_ROTATED" == true ]]; then
-  echo "Admin password already rotated — leaving as-is."
-else
-  echo "Changing admin password..."
-  xnat_curl -X PUT "$XNAT_URL/xapi/users/admin" \
-    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_INITIAL_PASSWORD}" \
-    -H "Content-Type: application/json" \
-    -d "{\"username\": \"${XNAT_ADMIN_USER}\", \"password\": \"${XNAT_ADMIN_PASSWORD}\"}"
-fi
-
-# Create service account. Tolerates the 409 XNAT returns when the account
-# already exists (re-run on an already-configured instance — see the
-# idempotency note above); anything else non-2xx fails the deploy.
-echo "Creating service account..."
-xnat_request 10 120 -X POST "$XNAT_URL/xapi/users" \
-  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"username\": \"${XNAT_SERVICE_USER}\",
-    \"password\": \"${XNAT_SERVICE_PASSWORD}\",
-    \"firstName\": \"flip Service Account\",
-    \"lastName\": \"flip Service Account\",
-    \"email\": \"xnat@example.com\"
-  }"
-create_user_status=$xnat_status
-if [[ "$create_user_status" == 2* ]]; then
-  echo "Service account created."
-elif [[ "$create_user_status" == "409" ]]; then
-  # The account is there, but its password may not be the kit's: after `make rotate-xnat-passwords`
-  # (FLIP#1569), or on a trust whose admin and service accounts once shared one value. So a 409 is
-  # not the end of it — sign in as the service account first and set the password only when XNAT
-  # refuses it. An unconditional set would trip an XNAT site that forbids reusing a password, and
-  # when nothing changed this path costs no failed login.
-  echo "Service account already exists (HTTP 409) — checking XNAT accepts the kit's XNAT_SERVICE_PASSWORD."
-  xnat_request 5 15 -o /dev/null -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" "$XNAT_URL/xapi/users/username"
+# Make FLIP's administrator, signed in as the built-in admin. It is created disabled and enabled only
+# once it holds its roles, so a run that stops part-way leaves an account that cannot sign in, and the
+# next run finishes it here. non_expiring: a year after a password is set XNAT redirects every API
+# call it signs (passwordExpirationInterval), which would stop this script on every deploy.
+if [[ "$SIGNED_IN_AS" == "$XNAT_BUILTIN_ADMIN" ]]; then
+  echo "Creating XNAT administrator ${XNAT_ADMIN_USER}..."
+  builtin_admin=("-u" "${XNAT_BUILTIN_ADMIN}:${XNAT_ADMIN_PASSWORD}" "-H" "Content-Type: application/json")
+  xnat_request 10 120 -X POST "$XNAT_URL/xapi/users" "${builtin_admin[@]}" -d "$(jq -n \
+    --arg u "$XNAT_ADMIN_USER" --arg p "$XNAT_ADMIN_PASSWORD" \
+    '{username: $u, password: $p, firstName: "FLIP", lastName: "Administrator", email: "xnat@example.com",
+      enabled: false, verified: true}')"
   case "$xnat_status" in
-    200)
-      echo "Service account password matches the kit — leaving as-is." ;;
-    401)
-      echo "XNAT refuses the kit's XNAT_SERVICE_PASSWORD — setting it on ${XNAT_SERVICE_USER}."
-      xnat_curl -o /dev/null -X PUT "$XNAT_URL/xapi/users/${XNAT_SERVICE_USER}" \
-        -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-        -H "Content-Type: application/json" \
-        -d "$(jq -n --arg u "${XNAT_SERVICE_USER}" --arg p "${XNAT_SERVICE_PASSWORD}" '{username: $u, password: $p}')"
-      xnat_request 5 15 -o /dev/null -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" "$XNAT_URL/xapi/users/username"
-      if [[ "$xnat_status" != "200" ]]; then
-        echo "ERROR: XNAT still refuses ${XNAT_SERVICE_USER} with the kit's password after setting it" \
-          "(HTTP ${xnat_status:-000}). A locked account refuses even the right password: after about 20" \
-          "failed logins XNAT locks it for a while. Check the account in XNAT's admin UI." >&2
-        exit 1
-      fi
-      echo "Service account password set from the kit." ;;
+    2*) ;;
+    409)  # left by a run that stopped part-way
+      xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" "${builtin_admin[@]}" \
+        -d "$(jq -n --arg p "$XNAT_ADMIN_PASSWORD" '{password: $p}')" >/dev/null ;;
     *)
-      echo "ERROR: could not check the service account's password (HTTP ${xnat_status:-000})." >&2
+      echo "ERROR: creating ${XNAT_ADMIN_USER} failed (HTTP $xnat_status)" >&2
+      printf '%s\n' "$xnat_body" >&2
       exit 1 ;;
   esac
-else
-  echo "ERROR: creating service account failed (HTTP $create_user_status)" >&2
-  printf '%s\n' "$xnat_body" >&2
-  exit 1
+  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles" "${builtin_admin[@]}" \
+    -d '["Administrator", "non_expiring"]' >/dev/null
+  xnat_curl "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles" "${builtin_admin[@]}" \
+    | jq -e 'index("Administrator") and index("non_expiring")' >/dev/null \
+    || { echo "ERROR: ${XNAT_ADMIN_USER} does not hold the Administrator and non_expiring roles" >&2; exit 1; }
+  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/enabled/true" "${builtin_admin[@]}" >/dev/null
 fi
+
+# From here on FLIP's administrator signs every call. XNAT's built-in admin is disabled, as XNAT advises,
+# so the one account a stranger can guess the name of signs nobody in; and the plain-text copy of its
+# seed password that prefs-init leaves in XNAT's preferences, readable by any site administrator, is
+# cleared. Both on every run: they are cheap, and a site restored from an older backup gets them back.
+xnat_curl "$XNAT_URL/xapi/users/${XNAT_BUILTIN_ADMIN}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  | jq -e '.enabled == false' >/dev/null || {
+  echo "Disabling XNAT's built-in ${XNAT_BUILTIN_ADMIN} account..."
+  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_BUILTIN_ADMIN}/enabled/false" \
+    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" >/dev/null
+}
+xnat_curl -X PUT "$XNAT_URL/xapi/prefs/props/system/defaultAdminPassword" \
+  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" -H "Content-Type: application/json" -d '""' >/dev/null
+
+# The service account's password is the kit's, set on every run, so a kit change reaches XNAT (it was
+# only ever set at creation). Setting the password it already holds changes nothing; a new one also
+# clears a lockout that imaging-api, restarted on it first, ran into meanwhile. Here rather than after
+# the plugin wait, to keep that window short.
+echo "Setting up service account ${XNAT_SERVICE_USER}..."
+service_account=$(jq -n --arg u "$XNAT_SERVICE_USER" --arg p "$XNAT_SERVICE_PASSWORD" \
+  '{username: $u, password: $p, firstName: "flip Service Account", lastName: "flip Service Account",
+    email: "xnat@example.com"}')
+xnat_request 10 120 -X POST "$XNAT_URL/xapi/users" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  -H "Content-Type: application/json" -d "$service_account"
+case "$xnat_status" in
+  2*) ;;
+  409)
+    xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_SERVICE_USER}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+      -H "Content-Type: application/json" -d "$(jq -n --arg p "$XNAT_SERVICE_PASSWORD" '{password: $p}')" >/dev/null ;;
+  *)
+    echo "ERROR: creating service account failed (HTTP $xnat_status)" >&2
+    printf '%s\n' "$xnat_body" >&2
+    exit 1 ;;
+esac
 
 # Now that the site is initialized, authenticated routes stop redirecting to /setup and the
 # plugin-readiness probe can actually answer.
@@ -407,12 +328,10 @@ fi
 # Tomcat serves the login page before plugin routes have registered, so everything below that
 # touches a plugin — the DQR settings, the OHIF viewer preferences — would otherwise race into a
 # stream of 404s and leave XNAT half-configured. This is the earliest point the wait can succeed,
-# and still ahead of every plugin-dependent call.
+# and still ahead of every plugin-dependent call. Nothing above touches a plugin route or role.
 #
-# The helper accepts either the initial or the configured admin password, so it converges whether
-# or not the first-boot change above has run. XNAT_URL is passed explicitly: it is a plain
-# (unexported) variable here and the helper otherwise falls back to its own default, so the two
-# could silently probe and configure different hosts.
+# XNAT_URL is passed explicitly: it is a plain (unexported) variable here and the helper otherwise
+# falls back to its own default, so the two could silently probe and configure different hosts.
 XNAT_URL="$XNAT_URL" bash wait-for-xnat-plugins.sh
 
 # Add ContainerManager role to admin user
@@ -420,7 +339,7 @@ XNAT_URL="$XNAT_URL" bash wait-for-xnat-plugins.sh
 # release notes in https://bitbucket.org/xnatdev/container-service/src/master/CHANGELOG.md) and
 # https://wiki.xnat.org/container-service/container-service-administration#ContainerServiceAdministration-EnablingaContainerManager
 echo " "
-echo "Assigning role 'ContainerManager' to admin account..."
+echo "Assigning role 'ContainerManager' to ${XNAT_ADMIN_USER}..."
 # On a fresh install XNAT 1.10.2.1 can add the role and still answer 500 (a duplicate-key error
 # within the same request, FLIP#1954), so a failed grant is judged by the roles admin holds after it.
 if ! xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles/ContainerManager" \
@@ -428,8 +347,8 @@ if ! xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles/ContainerMa
   -H "accept: application/json"; then
   xnat_curl "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
     | jq -e 'index("ContainerManager")' >/dev/null \
-    || { echo "ERROR: admin does not hold the ContainerManager role" >&2; exit 1; }
-  echo "admin holds ContainerManager despite the error above; continuing."
+    || { echo "ERROR: ${XNAT_ADMIN_USER} does not hold the ContainerManager role" >&2; exit 1; }
+  echo "${XNAT_ADMIN_USER} holds ContainerManager despite the error above; continuing."
 fi
 
 # Assign roles to service account (including 'ContainerManager' role)

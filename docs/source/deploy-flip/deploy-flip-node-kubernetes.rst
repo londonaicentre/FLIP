@@ -297,26 +297,35 @@ the kit's ``ORTHANC_USERNAME`` and ``ORTHANC_PASSWORD``, as Compose does; Orthan
    ``values-secrets.yaml`` holds live trust credentials. It is gitignored; never commit it. The tracked
    ``values-secrets.yaml.example`` is only a field reference with every slot empty.
 
-XNAT's admin password
-=====================
+XNAT's administrator
+====================
 
-XNAT starts with the login ``admin`` / ``admin``. After every deploy, the ``xnat-init`` job signs in with the kit's
-``XNAT_ADMIN_INITIAL_PASSWORD`` while XNAT still accepts it, and changes it to the kit's ``XNAT_ADMIN_PASSWORD``.
-From then on XNAT refuses ``admin``, which is expected and shows as refused sign-ins in XNAT's log, and the job
-signs in with ``XNAT_ADMIN_PASSWORD``. So before the first deploy, set ``XNAT_ADMIN_PASSWORD`` to the
-trust's own password (for example from ``openssl rand -hex 24``) and leave ``XNAT_ADMIN_INITIAL_PASSWORD=admin``.
+FLIP configures XNAT as its own administrator, ``flipAdmin`` (the chart's ``xnat.web.adminUser``), with the kit's
+``XNAT_ADMIN_PASSWORD``, and disables XNAT's built-in ``admin`` account, as XNAT recommends for a production site.
+XNAT never runs on its factory ``admin`` / ``admin``: on a new database, xnat-web creates ``admin`` with
+``XNAT_ADMIN_PASSWORD``. The ``xnat-init`` job then signs in as ``admin``, creates ``flipAdmin`` and disables
+``admin``. Every later deploy signs in as ``flipAdmin``. ``new_trust.py`` mints ``XNAT_ADMIN_PASSWORD`` for you;
+otherwise set it to the trust's own value (for example from ``openssl rand -hex 24``) before the first deploy.
 
-**A trust still on** ``admin``. Earlier charts could not change the password, so a trust they installed still signs
-in with ``admin``. Set a new ``XNAT_ADMIN_PASSWORD`` in the kit, generate the secrets file again and deploy (Step 4).
-XNAT still accepts ``admin``, so the job changes the password without a failed sign-in.
+``flipAdmin`` holds XNAT's ``non_expiring`` role. XNAT expires a password a year after it was set and then
+refuses the account's API calls, which would stop every deploy.
 
-**Changing it later.** Change it in XNAT first, signed in as the admin user with the current password. Then put the same value in the kit's
-``XNAT_ADMIN_PASSWORD``, generate the secrets file again and deploy.
+**A trust installed before FLIP#1569** still runs as ``admin`` with ``XNAT_ADMIN_PASSWORD``. Its next deploy
+migrates it the same way: it creates ``flipAdmin`` with that password and disables ``admin``. Nothing changes in
+the kit.
+
+**People use their own accounts.** ``flipAdmin`` is FLIP's account for configuring XNAT. It is not for people
+to sign in with. FLIP creates an XNAT account for each member of an approved project. An administrator who needs
+one signs in as ``flipAdmin`` once, creates a personal account with the roles they need, and uses that account
+from then on.
+
+**Changing the password later.** Change ``flipAdmin``'s password in XNAT first, signed in with the current one. Then
+put the same value in the kit's ``XNAT_ADMIN_PASSWORD``, generate the secrets file again and deploy.
 
 .. warning::
 
-   Do not change only the kit. XNAT then accepts neither password, the ``xnat-init`` job fails, and every retry
-   counts towards XNAT locking the admin account after about 20 failed sign-ins.
+   Do not change only the kit. XNAT then accepts the password for neither account, the ``xnat-init`` job
+   fails, and every retry counts towards XNAT locking the account after about 20 failed sign-ins.
 
 *************************************
 Step 3 — Stage the FL participant kit
@@ -769,9 +778,9 @@ Troubleshooting
    * - Orthanc fails with ``CreateContainerConfigError``
      - ``orthanc-registered-users`` is empty in ``values-secrets.yaml``: the kit lacks ``ORTHANC_USERNAME`` or
        ``ORTHANC_PASSWORD`` (Step 2).
-   * - ``xnat-init`` fails with ``neither admin password authenticates``
-     - XNAT accepts neither the kit's ``XNAT_ADMIN_INITIAL_PASSWORD`` nor its ``XNAT_ADMIN_PASSWORD`` (see
-       `XNAT's admin password`_). Correct the kit before deploying again: every attempt counts towards the lockout.
+   * - ``xnat-init`` fails with ``accepts XNAT_ADMIN_PASSWORD for neither account``
+     - XNAT accepts the kit's ``XNAT_ADMIN_PASSWORD`` neither for ``flipAdmin`` nor for its built-in ``admin`` (see
+       `XNAT's administrator`_). Correct the kit before deploying again: every attempt counts towards the lockout.
    * - Deploy refused with ``conflict with "kubectl-patch"``
      - Run ``make -C trust/deploy/helm patch-kit-secrets KIT=<CODE> HUB=<env>`` once, then deploy again. Do not use
        ``--force-conflicts``: it would overwrite the live keys.

@@ -140,6 +140,44 @@ def copied: stored | {dayOfWeek, availabilityStart, availabilityEnd, threads, ut
 '
 pacs_of_url() { local p="${url#*/xapi/pacs/}"; printf '%s' "${p%%/*}"; }
 
+reply() {
+  # Lets a test make one specific call fail, to exercise the error paths. The call still does what it
+  # would have, when it got that far: XNAT can store a change and answer an error (FLIP#1954).
+  case "${FAIL_ON_URL:-__none__}" in
+    __none__) ;;
+    *) case "$url" in *"$FAIL_ON_URL"*) status="${FAIL_STATUS:-500}"; body='{"error":"stub failure"}' ;; esac ;;
+  esac
+  [ -n "$outfile" ] && [ "$outfile" != "/dev/null" ] && printf '%s' "$body" > "$outfile"
+  if [ "$status_only" = "1" ]; then printf '%s' "$status"; else printf '%s\n%s' "$body" "$status"; fi
+  exit 0
+}
+
+# XNAT's accounts, kept in $USERS_STATE as {username: {password, enabled, roles}}. A login is refused
+# (401, before the request does anything) unless the account exists, is enabled and the password
+# matches; each refusal is logged to $USERS_STATE.refused. EXPIRED_USERS (comma-separated) are
+# redirected instead, as XNAT treats an expired password. The account writes need the Administrator
+# role, as UsersApi's AccessLevel.Admin does (403).
+login="${creds%%:*}"
+if [ -n "$creds" ]; then
+  case ",${EXPIRED_USERS:-}," in
+    *",$login,"*) status=302; body=""; reply ;;
+  esac
+  # A first boot still initialising its database: the first N logins fail whoever makes them.
+  if [ -n "${UNREADY_LOGINS:-}" ]; then
+    seen=$(( $(cat "$UNREADY_COUNT" 2>/dev/null || echo 0) + 1 ))
+    echo "$seen" > "$UNREADY_COUNT"
+    [ "$seen" -le "$UNREADY_LOGINS" ] && { status=401; body='{"error":"unauthorized"}'; reply; }
+  fi
+  if ! jq -e --arg u "$login" --arg p "${creds#*:}" '.[$u] | . != null and .enabled and .password == $p' \
+      "$USERS_STATE" >/dev/null; then
+    echo "$creds" >> "$USERS_STATE.refused"
+    status=401; body='{"error":"unauthorized"}'; reply
+  fi
+fi
+site_admin() { jq -e --arg u "$login" '.[$u].roles | index("Administrator")' "$USERS_STATE" >/dev/null; }
+user_of_url() { local p="${url#*/xapi/users/}"; printf '%s' "${p%%/*}"; }
+user_exists() { jq -e --arg u "$1" 'has($u)' "$USERS_STATE" >/dev/null; }
+
 status=200
 body='{}'
 case "$url" in
@@ -235,69 +273,47 @@ case "$url" in
     # The plugin-readiness wait's first probe: every plugin the fixture jars in XNAT_HOME declare.
     body="$PLUGINS_JSON"
     ;;
-  *"/xapi/users/"*"/roles")
-    body="${USER_ROLES:-[\"Administrator\",\"ContainerManager\"]}"
+  *"/xapi/users")
+    u=$(jq -r '.username' <<< "$data")
+    if ! site_admin; then status=403
+    elif user_exists "$u"; then status=409; body="user $u already exists"
+    else
+      edit "$USERS_STATE" --arg u "$u" --argjson d "$data" \
+        '.[$u] = {password: $d.password, enabled: (if $d.enabled == null then true else $d.enabled end), roles: []}'
+      status=201
+    fi
+    ;;
+  *"/xapi/users/"*)
+    u=$(user_of_url)
+    rest="${url#*/xapi/users/$u}"
+    if ! user_exists "$u"; then status=404; body="user $u not found"
+    elif [ "$method" = "GET" ]; then
+      case "$rest" in
+        /roles) body=$(jq -c --arg u "$u" '.[$u].roles' "$USERS_STATE") ;;
+        "") body=$(jq -c --arg u "$u" '{username: $u, enabled: .[$u].enabled}' "$USERS_STATE") ;;
+      esac
+    elif ! site_admin; then status=403
+    else
+      case "$rest" in
+        /roles) edit "$USERS_STATE" --arg u "$u" --argjson r "$data" '.[$u].roles |= (. + $r | unique)' ;;
+        /roles/*) [ -n "${ROLE_GRANT_LOST:-}" ] \
+          || edit "$USERS_STATE" --arg u "$u" --arg r "${rest#/roles/}" '.[$u].roles |= (. + [$r] | unique)' ;;
+        /enabled/*) edit "$USERS_STATE" --arg u "$u" --argjson f "${rest#/enabled/}" '.[$u].enabled = $f' ;;
+        "") edit "$USERS_STATE" --arg u "$u" --argjson d "$data" '.[$u].password = $d.password' ;;
+      esac
+    fi
     ;;
 esac
 
-# Lets a test make one specific call fail, to exercise the error paths.
-case "${FAIL_ON_URL:-__none__}" in
-  __none__) ;;
-  *) case "$url" in *"$FAIL_ON_URL"*) status="${FAIL_STATUS:-500}"; body='{"error":"stub failure"}' ;; esac ;;
-esac
 
-# XNAT refuses a password it does not hold (comma-separated list, e.g. the rotated-away initial one).
-case ",${WRONG_LOGINS:-}," in
-  *",${creds#*:},"*) [ -n "$creds" ] && { status=401; body='{"error":"unauthorized"}'; } ;;
-esac
-
-# Or, with ADMIN_PASSWORD_FILE, the one admin password XNAT holds: any other is refused (and logged
-# to $ADMIN_PASSWORD_FILE.refused), and the rotation's PUT /xapi/users/admin replaces it.
-if [ -n "${ADMIN_PASSWORD_FILE:-}" ] && [ "${creds%%:*}" = admin ]; then
-  if [ "${creds#*:}" != "$(cat "$ADMIN_PASSWORD_FILE")" ]; then
-    status=401; body='{"error":"unauthorized"}'; echo "$creds" >> "$ADMIN_PASSWORD_FILE.refused"
-  elif [ "$method" = "PUT" ] && [[ "$url" == */xapi/users/admin ]]; then
-    jq -j '.password' <<< "$data" > "$ADMIN_PASSWORD_FILE"
-  fi
-fi
-
-# With SERVICE_PASSWORD_FILE, the service account already exists (its create is a 409) and holds that
-# one password: any other is refused (logged to $SERVICE_PASSWORD_FILE.refused), and an admin's
-# PUT /xapi/users/flipServiceAccount replaces it, unless SWALLOW_SERVICE_PASSWORD_PUT answers it
-# with 200 and stores nothing.
-if [ -n "${SERVICE_PASSWORD_FILE:-}" ]; then
-  if [ "$method" = "POST" ] && [[ "$url" == */xapi/users ]]; then
-    status=409; body='{"error":"user exists"}'
-  fi
-  if [ "${creds%%:*}" = flipServiceAccount ] && [ "${creds#*:}" != "$(cat "$SERVICE_PASSWORD_FILE")" ]; then
-    status=401; body='{"error":"unauthorized"}'; echo "$creds" >> "$SERVICE_PASSWORD_FILE.refused"
-  fi
-  if [ "$method" = "PUT" ] && [[ "$url" == */xapi/users/flipServiceAccount ]] && [ "${creds%%:*}" = admin ] \
-    && [ "$status" = "200" ] && [ -z "${SWALLOW_SERVICE_PASSWORD_PUT:-}" ]; then
-    jq -j '.password' <<< "$data" > "$SERVICE_PASSWORD_FILE"
-  fi
-fi
-
-# A first boot still initialising its database: the first N logins fail whatever the password.
-# The count covers every authenticated request, so keep N below the number of probe logins.
-if [ -n "${UNREADY_LOGINS:-}" ] && [ -n "$creds" ]; then
-  seen=$(( $(cat "$UNREADY_COUNT" 2>/dev/null || echo 0) + 1 ))
-  echo "$seen" > "$UNREADY_COUNT"
-  [ "$seen" -le "$UNREADY_LOGINS" ] && { status=401; body='{"error":"unauthorized"}'; }
-fi
-
-[ -n "$outfile" ] && [ "$outfile" != "/dev/null" ] && printf '%s' "$body" > "$outfile"
-if [ "$status_only" = "1" ]; then printf '%s' "$status"; else printf '%s\n%s' "$body" "$status"; fi
-case "$status" in 2*) exit 0 ;; esac
-exit 0
+reply
 """
 
 BASE_ENV = {
-    "XNAT_ADMIN_USER": "admin",
-    "XNAT_ADMIN_INITIAL_PASSWORD": "initial",  # pragma: allowlist secret
-    "XNAT_ADMIN_PASSWORD": "rotated",  # pragma: allowlist secret
+    "XNAT_ADMIN_USER": "flipAdmin",
+    "XNAT_ADMIN_PASSWORD": "kitadmin",  # pragma: allowlist secret
     "XNAT_SERVICE_USER": "flipServiceAccount",
-    "XNAT_SERVICE_PASSWORD": "service",  # pragma: allowlist secret
+    "XNAT_SERVICE_PASSWORD": "svc-secret",  # pragma: allowlist secret
     "XNAT_PORT": "8104",
     # The plugin-readiness wait polls until XNAT lists every plugin and a DQR route answers, bounded
     # only by wall clock. With sleep stubbed out, a test that makes either fail would spin at full
@@ -360,12 +376,36 @@ OPERATOR_RECEIVER = '{"id":9,"aeTitle":"WARDCT","port":11113,"identifier":"dicom
 SQUATTING_RECEIVER = '{"id":9,"aeTitle":"WARDCT","port":8104,"identifier":"dicomObjectIdentifier"}'
 
 
-def run_configure(tmp_path, env_overrides=None, pacs_state=None, scp_state=None, avail_state=None):
+def new_database(admin_password: str = BASE_ENV["XNAT_ADMIN_PASSWORD"]) -> dict:
+    """XNAT's accounts on a new database: the built-in admin, seeded with the kit's password, and guest."""
+    return {
+        "admin": {"password": admin_password, "enabled": True, "roles": ["Administrator"]},
+        "guest": {"password": "", "enabled": True, "roles": []},
+    }
+
+
+def configured_site(admin_password: str = BASE_ENV["XNAT_ADMIN_PASSWORD"]) -> dict:
+    """XNAT's accounts after a run of this script: FLIP's administrator, the built-in one disabled."""
+    users = new_database(admin_password)
+    users["admin"]["enabled"] = False
+    users["guest"]["enabled"] = False
+    users["flipAdmin"] = {
+        "password": admin_password,
+        "enabled": True,
+        "roles": ["Administrator", "ContainerManager", "non_expiring"],
+    }
+    users["flipServiceAccount"] = {"password": BASE_ENV["XNAT_SERVICE_PASSWORD"], "enabled": True, "roles": []}
+    return users
+
+
+def run_configure(tmp_path, env_overrides=None, pacs_state=None, scp_state=None, avail_state=None, users=None):
     """Runs configure-xnat.sh against the stub and returns (exit code, payloads, combined output).
 
     Args:
         tmp_path: pytest tmp_path for the stub PATH and state files.
         env_overrides (dict | None): Environment for the run, layered over BASE_ENV.
+        users (dict | None): XNAT's accounts (see ``new_database``, the default). Read them back with
+            ``users_after``.
         pacs_state (str | None): JSON array the stub starts with as XNAT's PACS registrations.
         scp_state (str | None): JSON array the stub starts with as XNAT's SCP receivers.
         avail_state (list | None): The availability intervals DQR starts with (see ``interval``).
@@ -392,6 +432,8 @@ def run_configure(tmp_path, env_overrides=None, pacs_state=None, scp_state=None,
     scp_file.write_text(scp_state if scp_state is not None else f"[{STOCK_RECEIVER}]")
     avail_file = tmp_path / "availability.json"
     avail_file.write_text(json.dumps(avail_state if avail_state is not None else []))
+    users_file = tmp_path / "users.json"
+    users_file.write_text(json.dumps(users if users is not None else new_database()))
 
     env = {
         **os.environ,
@@ -401,6 +443,7 @@ def run_configure(tmp_path, env_overrides=None, pacs_state=None, scp_state=None,
         "PACS_STATE": str(pacs_file),
         "SCP_STATE": str(scp_file),
         "AVAIL_STATE": str(avail_file),
+        "USERS_STATE": str(users_file),
         "CREDS_LOG": str(tmp_path / "creds.txt"),
         "UNREADY_COUNT": str(tmp_path / "unready-count.txt"),
         # As the Compose xnat-configure recipe runs it: the plugin-readiness wait reads which plugins
@@ -414,6 +457,17 @@ def run_configure(tmp_path, env_overrides=None, pacs_state=None, scp_state=None,
     result = subprocess.run(["bash", str(SCRIPT)], cwd=CONFIG_DIR, env=env, capture_output=True, text=True, timeout=120)
     body = payloads.read_text() if payloads.exists() else ""
     return result.returncode, body, result.stdout + result.stderr
+
+
+def users_after(tmp_path) -> dict:
+    """XNAT's accounts as the run left them."""
+    return json.loads((tmp_path / "users.json").read_text())
+
+
+def refused_logins(tmp_path) -> list[str]:
+    """Every ``user:password`` XNAT refused, in order."""
+    refused = tmp_path / "users.json.refused"
+    return refused.read_text().splitlines() if refused.exists() else []
 
 
 def requests_made(payloads: str) -> list[tuple[str, str]]:
@@ -1339,29 +1393,32 @@ def test_drift_is_corrected_in_place_rather_than_re_created(tmp_path):
     assert not [u for m, u in requests_made(payloads) if m == "DELETE" and "/xapi/pacs/" in u]
 
 
-def test_credentials_are_not_echoed_when_a_call_fails(tmp_path):
+@pytest.mark.parametrize(
+    ("users", "failing"),
+    [
+        (None, "/xapi/users"),  # creating FLIP's administrator: the body carries its password
+        ({**new_database(), "flipAdmin": {"password": "old", "enabled": False, "roles": []}}, "/xapi/users/flipAdmin"),
+        (configured_site(), "/xapi/users/flipServiceAccount"),  # setting the service password
+    ],
+)
+def test_credentials_are_not_echoed_when_a_call_fails(tmp_path, users, failing):
     """The configure output is tee'd to a log file on the XNAT host."""
-    # The password-rotation PUT: the one call whose -d body is itself a credential.
-    code, _, output = run_configure(
-        tmp_path,
-        {"FAIL_ON_URL": "/xapi/users/admin", "FAIL_STATUS": "500"},
-    )
+    code, _, output = run_configure(tmp_path, {"FAIL_ON_URL": failing, "FAIL_STATUS": "500"}, users=users)
     assert code != 0, "a 500 from XNAT did not abort the run"
-    assert "<redacted>" in output, "the failing request was echoed without redaction"
-    for secret in ("rotated", "initial", "service"):
+    for secret in ("kitadmin", "svc-secret"):
         assert secret not in output, f"the {secret!r} password reached the configure log"
 
 
-@pytest.mark.parametrize(
-    ("roles", "expected_exit"), [('["Administrator","ContainerManager"]', 0), ('["Administrator"]', 1)]
-)
-def test_a_failed_container_manager_grant_is_judged_by_the_roles_admin_holds(tmp_path, roles, expected_exit):
+@pytest.mark.parametrize(("lost", "expected_exit"), [("", 0), ("1", 1)])
+def test_a_failed_container_manager_grant_is_judged_by_the_roles_admin_holds(tmp_path, lost, expected_exit):
     """XNAT 1.10.2.1 can add the role on a fresh install and still answer 500 (FLIP#1954)."""
-    code, _, output = run_configure(tmp_path, {"FAIL_ON_URL": "/roles/ContainerManager", "USER_ROLES": roles})
+    code, _, output = run_configure(
+        tmp_path, {"FAIL_ON_URL": "/roles/ContainerManager", "ROLE_GRANT_LOST": lost}, pacs_state=MOCK_PACS_REGISTRATION
+    )
     assert code == expected_exit, output
 
 
-# ── Which admin password XNAT accepts picks the mode (FLIP#1204) ─────────────────────────────
+# ── FLIP configures XNAT as its own administrator; the built-in admin is disabled (FLIP#1569) ──
 
 
 def credentials_used(tmp_path, method: str, endpoint: str) -> list[str]:
@@ -1375,234 +1432,155 @@ def credentials_used(tmp_path, method: str, endpoint: str) -> list[str]:
     return used
 
 
-def test_a_configured_instance_converges_with_the_rotated_password(tmp_path):
-    """upgrade-xnat redeploys onto a live data dir: the initial password is long gone."""
-    code, payloads, output = run_configure(
-        tmp_path, {"WRONG_LOGINS": "initial", "INITIALIZED_BODY": "true"}, pacs_state=MOCK_PACS_REGISTRATION
-    )
-    assert code == 0, output
-    assert "converging" in output
-    made = requests_made(payloads)
-    assert not any(m == "PUT" and u.endswith("/xapi/users/admin") for m, u in made), "rotated a rotated password"
-    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:rotated"  # the activation call
-    assert any(m == "POST" and u.endswith("/xapi/dicomscp") for m, u in made), "receiver not re-applied"
-    assert any(u.endswith("/xapi/dqr/settings") for _, u in made), "DQR lockdown not re-applied"
+def writes(payloads: str) -> list[tuple[str, str]]:
+    return [(m, u) for m, u in requests_made(payloads) if m in {"POST", "PUT", "DELETE"}]
 
 
-def test_a_migrated_instance_is_activated_with_the_rotated_password(tmp_path):
-    """A 1.9→1.10 migration re-reports initialized=false; the initial password still does not work,
-    so activating with it would 401 and leave XNAT stuck in /setup with no siteUrl."""
-    code, payloads, output = run_configure(
-        tmp_path, {"WRONG_LOGINS": "initial", "INITIALIZED_BODY": "false"}, pacs_state=MOCK_PACS_REGISTRATION
-    )
-    assert code == 0, output
-    assert "migrated" in output
-    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:rotated"  # the activation call
-    assert not any(m == "PUT" and u.endswith("/xapi/users/admin") for m, u in requests_made(payloads))
-
-
-def test_first_boot_activates_with_the_initial_password_and_rotates_it(tmp_path):
+def test_a_new_database_is_configured_through_the_builtin_admin(tmp_path):
+    """make-xnat-config.sh seeds the built-in admin with the kit's password; the run makes FLIP's own."""
     code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION)
     assert code == 0, output
-    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:initial"  # the activation call
-    assert credentials_used(tmp_path, "PUT", "/xapi/users/admin") == ["admin:initial"]
-
-
-def test_a_configured_site_still_on_the_initial_password_moves_to_the_kits(tmp_path):
-    """A Kubernetes trust installed before FLIP#1692 runs on XNAT's factory password. Setting its own in
-    the kit and upgrading changes it with no refused login; the next upgrade converges on it."""
-    held = tmp_path / "admin-password"
-    held.write_text("initial")
-    refused = tmp_path / "admin-password.refused"
-    env = {"ADMIN_PASSWORD_FILE": str(held), "INITIALIZED_BODY": "true"}
-
-    code, _, output = run_configure(tmp_path / "upgrade", env, pacs_state=MOCK_PACS_REGISTRATION)
-    assert code == 0, output
-    assert held.read_text() == "rotated"
-    assert credentials_used(tmp_path / "upgrade", "PUT", "/xapi/users/admin") == ["admin:initial"]
-    # The change now happens before the plugin wait (FLIP#1569 review: the service account's
-    # password converges ahead of it, so imaging-api does not spend the wait's worth of probes on a
-    # password XNAT has not been told about yet), so the wait probes the initial password once, finds
-    # the configured one, and carries on. One refused login on a fresh install, where the account has
-    # no history to lock out.
-    assert refused.read_text().splitlines() == ["admin:initial"]
-
-    code, _, output = run_configure(tmp_path / "next", env, pacs_state=MOCK_PACS_REGISTRATION)
-    assert code == 0, output
-    assert "converging" in output
-    assert held.read_text() == "rotated"
-    # As on Compose: the mode probe tries the initial password first, and so does the plugin wait —
-    # on both of its routes (the plugin roster, then the DQR settings), since a refused credential is
-    # only abandoned once both have answered. Three failed logins per converge run, against XNAT's
-    # ~20-lockout: worth knowing, and worth not growing.
-    assert refused.read_text().splitlines() == ["admin:initial"] * 3
-
-
-def test_neither_password_working_stops_before_touching_xnat(tmp_path):
-    code, payloads, output = run_configure(tmp_path, {"WRONG_LOGINS": "initial,rotated"})
-    assert code == 1, output
-    assert "neither admin password authenticates" in output
-    assert not any(m in {"POST", "PUT", "DELETE"} for m, _ in requests_made(payloads))
-
-
-# ── Rotating the admin and service passwords on a running XNAT (FLIP#1569) ────────────────────
-
-
-def test_a_rotated_kit_signs_in_with_the_previous_admin_password_and_moves_xnat_to_the_new_one(tmp_path):
-    """After `make rotate-xnat-passwords` the kit's admin password is one XNAT has never seen. The run
-    signs in with XNAT_ADMIN_PREVIOUS_PASSWORD, changes it before the plugin wait (which would refuse
-    the old one), and the next run converges on the new one without trying the previous again."""
-    held = tmp_path / "admin-password"
-    held.write_text("previous")
-    refused = tmp_path / "admin-password.refused"
-    env = {
-        "ADMIN_PASSWORD_FILE": str(held),
-        "INITIALIZED_BODY": "true",
-        "XNAT_ADMIN_PREVIOUS_PASSWORD": "previous",  # pragma: allowlist secret
-    }
-
-    code, payloads, output = run_configure(tmp_path / "rotate", env, pacs_state=MOCK_PACS_REGISTRATION)
-    assert code == 0, output
-    assert held.read_text() == "rotated"
-    assert credentials_used(tmp_path / "rotate", "POST", "/xapi/siteConfig")[0] == "admin:previous"  # activation
-    assert credentials_used(tmp_path / "rotate", "PUT", "/xapi/users/admin") == ["admin:previous"]
+    users = users_after(tmp_path)
+    assert users["flipAdmin"]["password"] == "kitadmin"  # pragma: allowlist secret
+    assert users["flipAdmin"]["enabled"] is True
+    assert {"Administrator", "non_expiring", "ContainerManager"} <= set(users["flipAdmin"]["roles"])
+    assert users["admin"]["enabled"] is False
+    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:kitadmin"  # the activation call
+    assert credentials_used(tmp_path, "PUT", "/xapi/users/admin/enabled/false") == ["flipAdmin:kitadmin"]
+    # Created disabled, and enabled only once it holds its roles: a run that stops between the two leaves
+    # an account nobody can sign in with.
+    created = [
+        json.loads(b.partition("\n")[2])
+        for b in payloads.split("=== ")
+        if b.startswith("POST ") and b.partition("\n")[0].endswith("/xapi/users")
+    ]
+    assert [(u["username"], u.get("enabled")) for u in created] == [("flipAdmin", False), ("flipServiceAccount", None)]
     made = requests_made(payloads)
-    rotation = made.index(("PUT", "http://xnat-web:8080/xapi/users/admin"))
-    assert rotation < made.index(("GET", "http://xnat-web:8080/xapi/plugins")), "rotated after the plugin wait"
-    assert "admin:previous" not in refused.read_text().splitlines()
+    base = "http://xnat-web:8080/xapi/users/flipAdmin"
+    assert made.index(("PUT", f"{base}/roles")) < made.index(("PUT", f"{base}/enabled/true"))
+    assert refused_logins(tmp_path) == ["flipAdmin:kitadmin"]  # the one probe before it existed
 
-    refused.unlink()
-    code, payloads, output = run_configure(tmp_path / "next", env, pacs_state=MOCK_PACS_REGISTRATION)
+
+def test_the_plain_text_seed_xnat_keeps_is_cleared(tmp_path):
+    """prefs-init leaves defaultAdminPassword in XNAT's preferences, readable by any site admin."""
+    code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION)
     assert code == 0, output
-    assert "converging" in output
-    assert not any(m == "PUT" and u.endswith("/xapi/users/admin") for m, u in requests_made(payloads))
-    assert "admin:previous" not in credentials_used(tmp_path / "next", "GET", "/xapi/siteConfig/initialized")
+    assert body_for(payloads, "/xapi/prefs/props/system/defaultAdminPassword") == '""'
 
 
-def test_a_previous_admin_password_xnat_also_refuses_stays_inside_the_lockout_budget(tmp_path):
-    """Three passwords probed per round: the run is capped at five rounds, 15 failed logins."""
-    code, payloads, output = run_configure(
-        tmp_path,
-        {
-            "WRONG_LOGINS": "initial,rotated,previous",
-            "XNAT_ADMIN_PREVIOUS_PASSWORD": "previous",  # pragma: allowlist secret
-        },
-    )
-    assert code == 1, output
-    assert "neither admin password authenticates" in output
-    assert "previous: HTTP 401" in output
-    assert "XNAT_ADMIN_PREVIOUS_PASSWORD" in output
-    assert logins_probed(tmp_path) == 15
-    assert not any(m in {"POST", "PUT", "DELETE"} for m, _ in requests_made(payloads))
-
-
-@pytest.mark.parametrize("previous", ["", "rotated", "initial"])
-def test_a_previous_admin_password_that_adds_nothing_is_never_probed(tmp_path, previous):
-    """Empty, or the same as a password already probed: no extra login, and the round cap stays at 6."""
-    code, _, output = run_configure(
-        tmp_path, {"WRONG_LOGINS": "initial,rotated", "XNAT_ADMIN_PREVIOUS_PASSWORD": previous}
-    )
-    assert code == 1, output
-    assert "previous: HTTP" not in output
-    assert logins_probed(tmp_path) == 12
-
-
-def test_an_existing_service_account_on_the_kits_password_is_left_alone(tmp_path):
-    held = tmp_path / "service-password"
-    held.write_text("service")
-    code, payloads, output = run_configure(
-        tmp_path / "run", {"SERVICE_PASSWORD_FILE": str(held)}, pacs_state=MOCK_PACS_REGISTRATION
-    )
+def test_a_configured_site_converges_as_flips_administrator(tmp_path):
+    code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=configured_site())
     assert code == 0, output
-    assert "matches the kit" in output
-    assert not any(m == "PUT" and u.endswith("/xapi/users/flipServiceAccount") for m, u in requests_made(payloads))
-    assert not (tmp_path / "service-password.refused").exists()
+    assert refused_logins(tmp_path) == []
+    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "flipAdmin:kitadmin"
+    made = writes(payloads)
+    assert not [u for m, u in made if "/xapi/users/admin" in u or u.endswith("/xapi/users/flipAdmin")], made
+    assert ("POST", "http://xnat-web:8080/xapi/users") not in [w for w in made if "flipAdmin" in w[1]]
+    assert any(m == "POST" and u.endswith("/xapi/dicomscp") for m, u in made), "receiver not re-applied"
 
 
-def test_an_existing_service_account_on_an_old_password_moves_to_the_kits(tmp_path):
-    """The 409 used to end it: the new XNAT_SERVICE_PASSWORD never reached XNAT, and imaging-api got 401."""
-    held = tmp_path / "service-password"
-    held.write_text("old-service")
-    code, _, output = run_configure(
-        tmp_path / "run", {"SERVICE_PASSWORD_FILE": str(held)}, pacs_state=MOCK_PACS_REGISTRATION
-    )
+def test_a_trust_from_before_flip1569_moves_to_flips_administrator(tmp_path):
+    """Its built-in admin holds the kit's password; its service account an older one from the kit."""
+    users = {**new_database(), "flipServiceAccount": {"password": "old", "enabled": True, "roles": []}}
+    code, _, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
     assert code == 0, output
-    assert held.read_text() == "service"
-    assert credentials_used(tmp_path / "run", "PUT", "/xapi/users/flipServiceAccount") == ["admin:rotated"]
-    # One failed login, the probe that found the old password; the check after the change passes.
-    assert (tmp_path / "service-password.refused").read_text().splitlines() == ["flipServiceAccount:service"]
+    after = users_after(tmp_path)
+    assert after["flipAdmin"]["enabled"] is True
+    assert after["admin"]["enabled"] is False
+    assert after["flipServiceAccount"]["password"] == "svc-secret"  # pragma: allowlist secret
+
+    code, _, output = run_configure(tmp_path / "next", pacs_state=MOCK_PACS_REGISTRATION, users=after)
+    assert code == 0, output
+    assert refused_logins(tmp_path / "next") == []
 
 
-def test_a_service_password_xnat_will_not_take_fails_the_run(tmp_path):
-    held = tmp_path / "service-password"
-    held.write_text("old-service")
-    code, _, output = run_configure(
-        tmp_path / "run",
-        {"SERVICE_PASSWORD_FILE": str(held), "SWALLOW_SERVICE_PASSWORD_PUT": "1"},
-        pacs_state=MOCK_PACS_REGISTRATION,
+def test_a_run_stopped_part_way_is_finished_by_the_next(tmp_path):
+    """FLIP's administrator exists but was never enabled: the built-in admin still signs in and finishes it."""
+    users = {**new_database(), "flipAdmin": {"password": "half", "enabled": False, "roles": []}}
+    code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
+    assert code == 0, output
+    after = users_after(tmp_path)["flipAdmin"]
+    assert (after["password"], after["enabled"]) == ("kitadmin", True)  # pragma: allowlist secret
+    assert {"Administrator", "non_expiring"} <= set(after["roles"])
+    assert ("PUT", "http://xnat-web:8080/xapi/users/flipAdmin") in requests_made(payloads)
+
+
+def test_a_builtin_admin_enabled_again_is_disabled(tmp_path):
+    users = configured_site()
+    users["admin"]["enabled"] = True
+    code, _, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
+    assert code == 0, output
+    assert users_after(tmp_path)["admin"]["enabled"] is False
+
+
+def test_the_service_password_is_the_kits_on_every_run(tmp_path):
+    """A kit's new service password reaches XNAT, before the plugin wait so imaging-api's 401s end soon."""
+    users = configured_site()
+    users["flipServiceAccount"]["password"] = "old"  # pragma: allowlist secret
+    code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
+    assert code == 0, output
+    assert users_after(tmp_path)["flipServiceAccount"]["password"] == "svc-secret"  # pragma: allowlist secret
+    made = requests_made(payloads)
+    assert made.index(("PUT", "http://xnat-web:8080/xapi/users/flipServiceAccount")) < made.index(
+        ("GET", "http://xnat-web:8080/xapi/plugins")
     )
+
+
+def test_the_builtin_admin_is_refused_as_flips_administrator(tmp_path):
+    code, payloads, output = run_configure(tmp_path, {"XNAT_ADMIN_USER": "admin"})
     assert code == 1, output
-    assert "still refuses flipServiceAccount" in output
+    assert "XNAT_ADMIN_USER=flipAdmin" in output
+    assert requests_made(payloads) == []
+
+
+def test_neither_account_signing_in_stops_before_touching_xnat(tmp_path):
+    code, payloads, output = run_configure(tmp_path, users=new_database("other"))
+    assert code == 1, output
+    assert "accepts XNAT_ADMIN_PASSWORD for neither account" in output
+    assert writes(payloads) == []
 
 
 # ── First boot: the login page answers before the database is ready (FLIP#1384) ──────────────
 
 
 def logins_probed(tmp_path) -> int:
-    """How many admin logins the password probes made (each failed one counts toward the lockout)."""
+    """How many admin logins the sign-in probes made (each failed one counts toward the lockout)."""
     return len(credentials_used(tmp_path, "GET", "/xapi/siteConfig/initialized"))
 
 
-def test_first_boot_waits_out_the_window_where_no_password_works(tmp_path):
-    # Two rounds of 401/401 (four logins), then XNAT is ready and the initial password works.
+def test_first_boot_waits_out_the_window_where_no_login_works(tmp_path):
+    # Two rounds of 401/401 (four logins), then XNAT is ready and the built-in admin signs in.
     code, _, output = run_configure(tmp_path, {"UNREADY_LOGINS": "4"}, pacs_state=MOCK_PACS_REGISTRATION)
     assert code == 0, output
     assert output.count("Retrying in") == 2, output
     assert "attempt 2/6" in output
     assert "attempt 3/6" not in output
-    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:initial"  # the activation call
+    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:kitadmin"  # the activation call
 
 
-@pytest.mark.parametrize(
-    ("initialized", "mode_message"), [("true", "already configured"), ("false", "migrated from an older XNAT")]
-)
-def test_a_configured_instance_still_converges_after_the_unready_window(tmp_path, initialized, mode_message):
-    """An upgrade onto a live data dir can hit the same window; the rotated password must still win."""
+def test_a_configured_site_still_converges_after_the_unready_window(tmp_path):
     code, _, output = run_configure(
-        tmp_path,
-        {"WRONG_LOGINS": "initial", "UNREADY_LOGINS": "4", "INITIALIZED_BODY": initialized},
-        pacs_state=MOCK_PACS_REGISTRATION,
+        tmp_path, {"UNREADY_LOGINS": "4"}, pacs_state=MOCK_PACS_REGISTRATION, users=configured_site()
     )
     assert code == 0, output
     assert output.count("Retrying in") == 2, output
-    assert mode_message in output
-    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "admin:rotated"  # the activation call
+    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "flipAdmin:kitadmin"
 
 
 def test_a_wrong_password_fails_well_short_of_the_xnat_lockout(tmp_path):
-    """XNAT locks the account after about 20 failed logins; the retries must not get it there."""
-    code, payloads, output = run_configure(tmp_path, {"WRONG_LOGINS": "initial,rotated"})
+    """XNAT locks an account after about 20 failed logins; the retries must not get either there."""
+    code, payloads, output = run_configure(tmp_path, users=configured_site("other"))
     assert code == 1, output
     assert "after 6 attempt(s)" in output
-    assert "locks the account" in output
+    assert "locks an account" in output
     assert logins_probed(tmp_path) == 12
-    assert not any(m in {"POST", "PUT", "DELETE"} for m, _ in requests_made(payloads))
-
-
-def test_identical_passwords_are_probed_once_per_round(tmp_path):
-    """The dev kits set both passwords alike; a second probe of the same password is a wasted failed login."""
-    code, _, output = run_configure(
-        tmp_path,
-        {"WRONG_LOGINS": "initial", "XNAT_ADMIN_PASSWORD": "initial"},  # pragma: allowlist secret
-    )
-    assert code == 1, output
-    assert logins_probed(tmp_path) == 6
+    assert writes(payloads) == []
 
 
 @pytest.mark.parametrize("value", ["0", "9", "6s", "1.5", "08", "abc", ""])
 def test_an_unsafe_attempt_count_is_refused_before_any_login(tmp_path, value):
     """A count outside 1-8 could pass the lockout, and a non-number would never end the loop."""
-    code, _, output = run_configure(tmp_path, {"WRONG_LOGINS": "initial,rotated", "XNAT_AUTH_PROBE_ATTEMPTS": value})
+    code, _, output = run_configure(tmp_path, {"XNAT_AUTH_PROBE_ATTEMPTS": value}, users=new_database("other"))
     if value == "":  # unset → the default of 6
         assert "after 6 attempt(s)" in output
         return
@@ -1621,7 +1599,13 @@ def test_an_unusable_wait_is_refused_before_any_login(tmp_path, value):
 
 
 @pytest.mark.parametrize(
-    ("status", "hint"), [("000", "Nothing answered"), ("503", "server error"), ("401", "locks the account")]
+    ("status", "hint"),
+    [
+        ("000", "Nothing answered"),
+        ("503", "server error"),
+        ("401", "locks an account"),
+        ("302", "expired password"),
+    ],
 )
 def test_the_final_error_points_at_the_cause(tmp_path, status, hint):
     code, _, output = run_configure(
@@ -1629,8 +1613,18 @@ def test_the_final_error_points_at_the_cause(tmp_path, status, hint):
         {"FAIL_ON_URL": "/xapi/siteConfig/initialized", "FAIL_STATUS": status, "XNAT_AUTH_PROBE_ATTEMPTS": "2"},
     )
     assert code == 1, output
-    assert f"initial: HTTP {status}, configured: HTTP {status}" in output
+    assert f"flipAdmin: HTTP {status}, admin: HTTP {status}" in output
     assert hint in output
+
+
+def test_an_expired_password_is_named(tmp_path):
+    """A year after its password was set, an account without non_expiring is redirected, not refused."""
+    users = configured_site()
+    code, _, output = run_configure(
+        tmp_path, {"EXPIRED_USERS": "flipAdmin", "XNAT_AUTH_PROBE_ATTEMPTS": "1"}, users=users
+    )
+    assert code == 1, output
+    assert "expired password" in output
 
 
 # ── The availability schedule converges onto the kit (FLIP#1455) ──────────────────────────────

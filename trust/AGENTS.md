@@ -142,22 +142,6 @@ two must agree or `helm upgrade` is refused with `conflict with "kubectl-patch"`
 refusal that protects the live credentials. `sync_k8s_kit.align_values_secrets` keeps them
 in step; never pass `--force-conflicts` or `--take-ownership` to work around it, and never
 server-side-apply a subset of that Secret (it prunes the keys it does not list).
-The kit's **XNAT passwords** (`XNAT_ADMIN_*`, `XNAT_SERVICE_*`) are in that set too (FLIP#1569):
-`sync-kit` / `sync-kit-override` write them into the `values-secrets.yaml` slots, so `deploy-trust-k8s
-KIT=` and `upgrade-trust-k8s` put a rotation into the chart Secret before the chart is rendered — they
-used to reach it only through `scripts/generate_values.py`, so a deploy following the rotation's own
-hint re-rendered the old values and rotated nothing. `XNAT_ADMIN_PREVIOUS_PASSWORD` is realigned but
-never patched (helm owns it, so it can clear the key), and its absence writes an empty slot, which is
-what drops it after a finished rotation.
-
-`patch-kit-secrets` then restarts what reads those entries: the three trust APIs on every run, the FL
-client when the internal key changed, and monailabel / xnat-web when the XNAT service password did
-(FLIP#1569 — they carry it by `secretKeyRef` and no pod template hashes the Secret, so a rotation
-otherwise reaches XNAT and not them). A consumer with no recorded fingerprint is restarted once and
-then recorded, because the Secret may have changed before the target ran (helm applies it). The APIs
-are waited on for 120s, xnat-web and monailabel for `HELM_TIMEOUT` — xnat-web is `Recreate` with a
-120s liveness delay, so its restart takes minutes. `deploy-trust-k8s KIT=` and `upgrade-trust-k8s`
-both run it **after** `xnat-init`, which is what applies the new password to XNAT.
 The kit-file token is `HUB` itself (`prod` / `stag`, unset = `development`). The chart Makefile
 resolves the kit file through `deploy/env_mode.mk`'s `kit_file` and passes it to the preflight script (`KIT_FILE`) and `sync_k8s_kit.py` (`--kit-file`).
 

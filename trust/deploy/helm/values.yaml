@@ -202,6 +202,9 @@ secrets:
   create: false
   # Name of the existing Secret (when secrets.create=false)
   existingName: "flip-trust-secrets"
+  # With create false: a hash of the Secret's XNAT credentials, which rolls the pods that read them
+  # when one changes (FLIP#1569). The AUTO_UPGRADE deploy sets it from values-secrets.yaml.
+  xnatCredentialsChecksum: ""
   # Key-value pairs for the Secret (when secrets.create=true)
   # These should be provided via --set or a separate values file, not checked in.
   data:
@@ -218,14 +221,7 @@ secrets:
     # env var by scripts/generate_values.py.
     orthanc-registered-users: ""
     xnat-admin-user: ""
-    # XNAT's factory admin password, which xnat-init changes to xnat-admin-password while XNAT
-    # still accepts it. Optional: left empty (or absent from an existing Secret), it is `admin`.
-    xnat-admin-initial-password: ""
     xnat-admin-password: ""
-    # Set only while an admin password rotation is pending (make rotate-xnat-passwords, FLIP#1569): the
-    # admin password XNAT still holds. xnat-init signs in with it once and changes it to
-    # xnat-admin-password. Optional: empty or absent, no rotation is pending.
-    xnat-admin-previous-password: ""
     xnat-service-user: ""
     xnat-service-password: ""
     xnat-datasource-password: ""
@@ -809,7 +805,9 @@ xnat:
     maxConcurrentJobs: 4
   web:
     enabled: true
-    adminUser: "admin"
+    # FLIP's own XNAT administrator, which xnat-init creates with xnat-admin-password; it then
+    # disables XNAT's built-in `admin`, so this may not be `admin` (FLIP#1569).
+    adminUser: "flipAdmin"
     # DICOM SCP (Service Class Provider) configuration.
     # XNAT binds this port, registers it on its dicomscp receiver, and advertises it as the C-MOVE
     # destination. DQR matches that destination against a registered receiver by exact AE title and

@@ -432,8 +432,6 @@ Two more things to plan for:
   caveat: Postgres applies ``XNAT_DATASOURCE_*`` only at the first initdb of the ``xnat-db`` volume, so a rotated value
   must also be applied to the live database. See ``make generate-xnat-credentials FORCE=1`` and the
   ``ALTER ROLE`` commands it prints.
-  The trust's own XNAT admin and service passwords are trust-local and rotate in place:
-  see :ref:`deploy-trust-node` ("Passwords and keys").
 
 Rotating a trust that has no FL kit slot fails rather than minting keys the trust could not use: reclaiming a slot
 is a separate operation.

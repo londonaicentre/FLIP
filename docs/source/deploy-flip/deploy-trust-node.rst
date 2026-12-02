@@ -181,26 +181,6 @@ Central Hub
 The hub must be deployed in AWS (:doc:`deploy-central-hub-aws-lza`) before a trust can be registered and receive its
 FL participant kit. Shared prerequisites are in :doc:`deploy-central-hub`.
 
-Passwords and keys
-==================
-
-``TRUST_API_KEY`` and ``TRUST_INTERNAL_SERVICE_KEY`` are the hub's to mint: rotate them with
-``make rotate-trust-keys KIT=<CODE>`` on the hub host, then re-transmit the kit.
-
-The XNAT admin and service passwords are trust-local and rotate in place
-(``make -C trust rotate-xnat-passwords KIT=<CODE> HUB=<env>``, FLIP#1569): the target mints two
-distinct values into the kit and keeps the value XNAT still holds as
-``XNAT_ADMIN_PREVIOUS_PASSWORD``. The next deploy or upgrade from that kit applies them, on every
-platform, with no second hand step: ``configure-xnat.sh`` signs in with the previous admin password
-once and changes it, and sets the service account's password when XNAT refuses the kit's; on
-Kubernetes the deploy also writes the kit's values into the chart Secret first, and afterwards
-restarts imaging-api, monailabel and xnat-web onto what the Secret now holds. Then
-``XNAT_ADMIN_PREVIOUS_PASSWORD`` can be removed from the kit. Until that run finishes, imaging-api's
-XNAT calls fail: on Compose the pod holds the new password before XNAT has been told, and each
-trust-api health probe is one failed login against XNAT's ~20-login lockout (about two a minute, so
-the window is minutes, not hours — rotate when nothing else is running). A Snowflake trust carries no previous admin password: use ``SERVICE_ONLY=1`` there and
-change the admin password in XNAT by hand (``make -C trust/deploy/snowflake sync-kit`` then ``up``).
-
 .. _deploy-trust-node-network:
 
 Network requirements

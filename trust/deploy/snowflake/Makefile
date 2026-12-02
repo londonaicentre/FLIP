@@ -185,16 +185,6 @@ xnat-configure: require-kit require-connection render
 	@echo "🔧 Configuring XNAT for $(KIT) ($(KIT_ENV)) $(SQL_MODE)"
 	$(call run_job,xnat-configure)
 
-# Rotate the XNAT *service* password on a Snowflake trust (FLIP#1569). Service-only, and not the
-# `make -C trust rotate-xnat-passwords` verb: these specs carry XNAT_SERVICE_PASSWORD but never
-# XNAT_ADMIN_PREVIOUS_PASSWORD, so a full rotation would write a new admin password the configure job
-# cannot apply — it signs in with the previous one, which the kit must supply. Change the admin
-# password in XNAT itself, then leave it out of this target's way.
-rotate-xnat-passwords: require-kit
-	@echo "🔑 Rotating the XNAT service password for $(KIT) ($(KIT_ENV)); the admin password is unchanged."
-	$(MAKE) -C $(REPO_ROOT)/trust rotate-xnat-passwords KIT=$(KIT) HUB=$(KIT_ENV) SERVICE_ONLY=1
-	@echo "   Next: 'make -C trust/deploy/snowflake sync-kit KIT=$(KIT) SNOW_CONNECTION=<name>' then 'up'."
-
 # The PACS half of `make -C trust seed`. Put the DICOM on the stage first, once:
 #   snow stage copy <dicom dir> @FLIP_$(KIT)... /dicom/ --recursive --enable-templating NONE
 # A re-run is a no-op (Orthanc dedupes on SOPInstanceUID).

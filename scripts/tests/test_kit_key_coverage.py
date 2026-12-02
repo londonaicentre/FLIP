@@ -99,7 +99,6 @@ SNOWFLAKE_OMOP = (
 COMPOSE_BOTH = {
     "Helm only": "OMOP_VOCAB_DIR K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
     "Snowflake only: the hub's external access integration": "HUB_EGRESS",
-    "read by the host-side kit tools, not a container": "TRUST_PLATFORM",
     "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
     "the hub's kit prefix; only an EC2 node's S3 kit fetch reads it": "FLOWER_KIT_DATE FLARE_KIT_DATE",
     "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
@@ -134,7 +133,6 @@ NOT_APPLICABLE = {
         ),
         "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
-        "read by the host-side kit tools, not a container": "TRUST_PLATFORM",
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",
         "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
     },
@@ -161,7 +159,6 @@ NOT_APPLICABLE = {
         "MONAI Label is not deployed on SPCS": MONAI_LABEL,
         "Helm only": "K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
         "kit uploaded by make sync-kit, not fetched by date": "FLOWER_KIT_DATE FLARE_KIT_DATE",
-        "Compose first start only; SPCS sets the admin one": "XNAT_ADMIN_INITIAL_PASSWORD",  # pragma: allowlist secret
         "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA",
         "not wired (#2047, seed-orthanc never reads it)": "TRUST_DATA_SEED",
         "not wired (#2047, no finding ID)": (
@@ -169,7 +166,6 @@ NOT_APPLICABLE = {
         ),
         "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
         "not wired (#2047 N6, the spec reads PACS_HOST_OVERRIDE)": "PACS_HOST",
-        "read by the host-side kit tools, not a container": "TRUST_PLATFORM",
     },
 }
 

@@ -205,11 +205,9 @@ A hubless node needs nothing here. To join a hub:
 2. In the platform root set ``enable_hub_egress = true`` with ``hub_api_host`` and
    ``fl_server_endpoints``, and apply it. This creates ``FLIP_<CODE>_HUB_EAI``, the only way out of
    the account.
-3. Set ``HUB_EGRESS=true`` and ``TRUST_PLATFORM=snowflake`` in the kit file, then ``make render``
-   and ``make up``. The kit is the only place that holds both: every ``up`` sets or clears the
-   integration from the kit, and ``HUB_EGRESS=`` on the make line is refused. ``TRUST_PLATFORM`` is
-   what makes the kit tools refuse things these specs cannot do — a full XNAT password rotation,
-   because the specs carry no ``XNAT_ADMIN_PREVIOUS_PASSWORD`` (see :ref:`deploy-trust-node`).
+3. Set ``HUB_EGRESS=true`` in the kit file, then ``make render`` and ``make up``. The kit is the
+   only place that holds it: every ``up`` sets or clears the integration from the kit, and
+   ``HUB_EGRESS=`` on the make line is refused.
 4. Give the hub's operators the address the node dials out from. Snowflake publishes the egress
    ranges of each region, and they are shared by every account in that region, so the hub's FL
    listener allows a range, not one address.

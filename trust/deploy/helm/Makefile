@@ -163,8 +163,12 @@ endif
 # Determine which values files to pass
 VALUES_OPTS := -f $(VALUES_FILE)
 ifneq ($(AUTO_UPGRADE_ON),)
+	# The Secret is outside the release, so its XNAT credentials' hash is passed in to roll the pods that
+	# read them when one changes (templates/_helpers.tpl flip-trust.xnatCredentialsChecksum, FLIP#1569).
+	XNAT_CREDENTIALS_CHECKSUM := $(shell grep -E '^[[:space:]]*(xnat-admin-password|xnat-service-user|xnat-service-password):' \
+		$(SECRETS_FILE) /dev/null 2>/dev/null | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
 	VALUES_OPTS := $(VALUES_OPTS) --set autoUpgrade.enabled=true --set secrets.create=false \
-		--set secrets.existingName=$(TRUST_SECRET_NAME)
+		--set secrets.existingName=$(TRUST_SECRET_NAME) --set secrets.xnatCredentialsChecksum=$(XNAT_CREDENTIALS_CHECKSUM)
 else ifneq ($(strip $(SECRETS_FILE)),)
 	VALUES_OPTS := $(VALUES_OPTS) -f $(SECRETS_FILE)
 endif
@@ -512,14 +516,6 @@ _upgrade-trust-k8s-apply:
 	$(MAKE) xnat-db-drop-unused-dump
 	$(MAKE) xnat-init OVERRIDES_FILE=$(CHART_DIR)/k8s-trust-$(KIT).yaml TAG=$(shell sed -n 's/^DOCKER_TAG=//p' $(KIT_FILE) | tail -1) \
 	  || { echo "⚠️  the release is live and rolled out, but xnat-init did not complete (see $(XNAT_INIT_HELP)). Re-run: $(XNAT_INIT_RERUN)"; exit 1; }
-	@# xnat-init has just applied the kit's XNAT passwords (FLIP#1569), so the consumers that read
-	@# them must be restarted onto what the Secret now holds — imaging-api and monailabel sign in with
-	@# the service password, and xnat-web carries it for the plugin checks — and the same run covers
-	@# the trust-internal key. This path used to restart nothing, so an upgrade that followed a
-	@# rotation left XNAT holding the new password and imaging-api the old one: every login was a 401
-	@# until the service account locked. Runs after xnat-init on purpose: restarted earlier, the
-	@# consumers would probe XNAT with a password XNAT had not been told about yet.
-	$(MAKE) patch-kit-secrets KIT=$(KIT)
 	@echo "✅ $(KIT) is on $$(sed -n 's/^DOCKER_TAG=//p' $(KIT_FILE) | tail -1). Verify: kubectl -n $(NAMESPACE) get pods; trust-api /health reports the new version."
 
 # The release's XNAT pods (FLIP#1812).
@@ -749,39 +745,28 @@ sync-kit-override: ## Regenerate the k8s-trust-<KIT>.yaml override from the kit 
 
 patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Secret WITHOUT overwriting the override YAML (safe after helm upgrade)
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make patch-kit-secrets KIT=Trust_K8s HUB=stag"; exit 1)
-	@# The three APIs restart on every run. Two consumers restart only when the Secret entry they
-	@# read changed, because restarting them costs something else: the FL clients read the
-	@# trust-internal service key and its header name, and a restart ends an in-flight FL job
-	@# (FLIP#2047); monailabel and xnat-web read the XNAT *service* password, and a restart of
-	@# xnat-web takes the UI down (FLIP#1569). Each gets a sha256 of its own entries, kept as an
-	@# annotation on the Deployment (its own metadata: on the pod template it would roll the pods,
-	@# and Helm does not template it, so an upgrade leaves it). It holds whichever verb patched the
-	@# Secret: sync-kit patches it and restarts nothing. A consumer with nothing recorded yet is
-	@# restarted once and then recorded: no annotation means no evidence of which value its pods hold,
-	@# and the Secret may have changed before this target ran (helm applies values-secrets.yaml, which
-	@# now carries the kit's XNAT passwords — FLIP#1569 review), so "changed in this run" is not the
-	@# same question. "pending" is written before a restart, so a run that failed there is repaired by
-	@# the next. A Secret that cannot be read stops the target; only NotFound, before the patch, is
-	@# "no Secret yet". The entries are only ever piped into the hash.
+	@# The three APIs restart on every run. The FL clients read the trust-internal service key and its
+	@# header name from the same Secret, but a restart ends an in-flight FL job and this target runs
+	@# on every deploy-trust-k8s, so a client restarts only when the Secret no longer holds what it
+	@# was last restarted with (FLIP#2047). That is a sha256 of the two entries, kept as an annotation
+	@# on the client's Deployment (its own metadata: on the pod template it would roll the pods, and
+	@# Helm does not template it, so an upgrade leaves it). It holds whichever verb patched the
+	@# Secret: sync-kit patches it and restarts nothing. A client with nothing recorded yet restarts
+	@# only if this run changed the Secret. "pending" is written before a restart, so a run that
+	@# failed there is repaired by the next. A Secret that cannot be read stops the target; only
+	@# NotFound, before the patch, is "no Secret yet". The entries are only ever piped into the hash.
 	@# Deployments are listed as <component>=<name>=<ready replicas>=<recorded>; one the release does
-	@# not render is not restarted, and a consumer that was not ready is not waited on: awaiting its
+	@# not render is not restarted, and a client that was not ready is not waited on: awaiting its
 	@# kit or a free GPU it stays Pending, and the wait could only time out (scripts/rollout_wait.py).
-	@# The APIs are waited on for 120s; xnat-web and monailabel for HELM_TIMEOUT, the budget the
-	@# deploy's own rollout wait uses: xnat-web is strategy Recreate and its liveness probe waits
-	@# 120s before it even starts, so a restart of it takes minutes (K8S1 measured 146s), and
-	@# monailabel loads its model at start.
 	@# No trust API at all means the wrong release or namespace, whose Secret the patch just created.
-	@# The XNAT service password may be absent (a trust predating FLIP#1569): then nothing restarts
-	@# for it, rather than every deploy rolling xnat-web.
 	@secret=$(RELEASE_NAME)-flip-trust-secrets; mark=flip/internal-service-key-sha256; \
-	mark_svc=flip/xnat-service-password-sha256; \
-	read_secret() { \
-		$(KUBECTL) get secret $$secret -n $(NAMESPACE) --ignore-not-found \
-			-o jsonpath='{.data.trust-internal-service-key}:{.data.trust-internal-service-key-header}:{.data.xnat-service-password}'; \
+	fingerprint() { \
+		v=$$($(KUBECTL) get secret $$secret -n $(NAMESPACE) --ignore-not-found \
+			-o jsonpath='{.data.trust-internal-service-key}:{.data.trust-internal-service-key-header}') || return 1; \
+		[ -n "$$v" ] || return 0; \
+		printf '%s' "$$v" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'; \
 	}; \
-	sha() { [ -n "$$1" ] || return 0; printf '%s' "$$1" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'; }; \
-	before=$$(read_secret) || { echo "❌  could not read $$secret — nothing patched or restarted."; exit 1; }; \
-	key_before=$$(sha "$$(printf '%s' "$$before" | sed 's/:[^:]*$$//')"); \
+	before=$$(fingerprint) || { echo "❌  could not read $$secret — nothing patched or restarted."; exit 1; }; \
 	uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
 		--kit $(KIT) \
 		--env $(ENV) \
@@ -793,34 +778,22 @@ patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Sec
 		$(if $(NO_VOCAB_LOAD),--no-vocab-load) \
 		$(KUBE_CONTEXT_ARG) \
 		--no-write-override || exit 1; \
-	now_raw=$$(read_secret) || { echo "❌  could not read $$secret after the patch — nothing restarted."; exit 1; }; \
-	now=$$(sha "$$(printf '%s' "$$now_raw" | sed 's/:[^:]*$$//')"); \
-	[ -n "$$now" ] || { echo "❌  could not read $$secret after the patch — nothing restarted."; exit 1; }; \
-	svc_now=$$(sha "$$(printf '%s' "$$now_raw" | sed 's/^[^:]*:[^:]*//; s/^://')"); \
+	now=$$(fingerprint) && [ -n "$$now" ] || { echo "❌  could not read $$secret after the patch — nothing restarted."; exit 1; }; \
 	deployments=$$($(KUBECTL) get deployment -n $(NAMESPACE) -l app.kubernetes.io/instance=$(RELEASE_NAME) \
-		-o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/component}={.metadata.name}={.status.readyReplicas}={.metadata.annotations.flip/internal-service-key-sha256}={.metadata.annotations.flip/xnat-service-password-sha256}{" "}{end}') || exit 1; \
-	apis=; clients=; xnat_consumers=; record=; wait=; wait_xnat=; \
+		-o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/component}={.metadata.name}={.status.readyReplicas}={.metadata.annotations.flip/internal-service-key-sha256}{" "}{end}') || exit 1; \
+	apis=; clients=; record=; wait=; \
 	for d in $$deployments; do \
-		component=$${d%%=*}; d=$${d#*=}; name=$${d%%=*}; d=$${d#*=}; ready=$${d%%=*}; d=$${d#*=}; \
-		recorded=$${d%%=*}; svc_recorded=$${d#*=}; \
+		component=$${d%%=*}; d=$${d#*=}; name=$${d%%=*}; d=$${d#*=}; ready=$${d%%=*}; recorded=$${d#*=}; \
 		case "$$component" in \
 		trust-api|data-access-api|imaging-api) apis="$$apis $$name"; wait="$$wait $$name" ;; \
 		fl-client) \
-			if [ "$$recorded" = "$$now" ] || { [ -z "$$recorded" ] && [ "$$key_before" = "$$now" ]; }; then \
+			if [ "$$recorded" = "$$now" ] || { [ -z "$$recorded" ] && [ "$$before" = "$$now" ]; }; then \
 				echo "ⓘ  $$name: internal service key unchanged: FL client left running"; \
 				[ -n "$$recorded" ] || record="$$record $$name"; \
 			else \
 				echo "🔄 $$name: internal service key changed: restarting the FL client"; \
 				clients="$$clients $$name"; \
 				case "$$ready" in ""|0) ;; *) wait="$$wait $$name" ;; esac; \
-			fi ;; \
-		monailabel|xnat-web) \
-			if [ -z "$$svc_now" ] || [ "$$svc_recorded" = "$$svc_now" ]; then \
-				echo "ⓘ  $$name: XNAT service password unchanged: left running"; \
-			else \
-				echo "🔄 $$name: XNAT service password changed: restarting $$name"; \
-				xnat_consumers="$$xnat_consumers $$name"; \
-				case "$$ready" in ""|0) ;; *) wait_xnat="$$wait_xnat $$name" ;; esac; \
 			fi ;; \
 		esac; \
 	done; \
@@ -832,21 +805,11 @@ patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Sec
 		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark=pending > /dev/null \
 		&& $(KUBECTL) rollout restart deployment/$$name -n $(NAMESPACE) || exit 1; \
 	done; \
-	for name in $$xnat_consumers; do \
-		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark_svc=pending > /dev/null \
-		&& $(KUBECTL) rollout restart deployment/$$name -n $(NAMESPACE) || exit 1; \
-	done; \
 	for name in $$clients $$record; do \
 		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark=$$now > /dev/null || exit 1; \
 	done; \
-	for name in $$xnat_consumers; do \
-		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark_svc=$$svc_now > /dev/null || exit 1; \
-	done; \
 	for name in $$wait; do \
 		$(KUBECTL) rollout status deployment/$$name -n $(NAMESPACE) --timeout=120s || exit 1; \
-	done; \
-	for name in $$wait_xnat; do \
-		$(KUBECTL) rollout status deployment/$$name -n $(NAMESPACE) --timeout=$(HELM_TIMEOUT) || exit 1; \
 	done
 
 # Registration is done ONCE on the hub, not here:

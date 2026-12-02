@@ -77,30 +77,15 @@ from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Maps kit env-var name -> Kubernetes Secret key. The per-trust secrets the kit owns:
-# the four hub-shared keys, and the XNAT passwords `rotate-xnat-passwords` mints (FLIP#1569),
-# which otherwise reached the Secret only through `scripts/generate_values.py` — so a deploy
-# following a rotation re-rendered the old ones and rotated nothing. Infra secrets
-# (omop-*, s3-*, the chart's own generated passwords) are left as the chart created them.
+# Maps kit env-var name -> Kubernetes Secret key. Only the per-trust secrets
+# the kit owns; infra secrets (xnat-*, omop-*, s3-*) are left as the chart
+# created them.
 KIT_TO_SECRET_KEY = {  # maps env-var name -> Secret key (names only, no values)
     "TRUST_API_KEY": "trust-api-key",  # pragma: allowlist secret
     "TRUST_INTERNAL_SERVICE_KEY": "trust-internal-service-key",  # pragma: allowlist secret
     "TRUST_INTERNAL_SERVICE_KEY_HEADER": "trust-internal-service-key-header",  # pragma: allowlist secret
     "AES_KEY_BASE64": "aes-key-base64",  # pragma: allowlist secret
-    "XNAT_ADMIN_INITIAL_PASSWORD": "xnat-admin-initial-password",  # pragma: allowlist secret
-    "XNAT_ADMIN_PASSWORD": "xnat-admin-password",  # pragma: allowlist secret
-    "XNAT_SERVICE_USER": "xnat-service-user",
-    "XNAT_SERVICE_PASSWORD": "xnat-service-password",  # pragma: allowlist secret
 }
-
-# The previous admin password is realigned but never patched: the chart renders it from
-# values-secrets.yaml, so helm owns the key and can drop it (templates/secrets.yaml omits an
-# empty slot). Patching it would hand ownership to kubectl-patch, and the deploy could then
-# neither set nor clear it. Its absence from the kit is meaningful — the rotation is finished —
-# so it is written as empty, which is what makes the chart omit the key and xnat-init stop
-# presenting a previous password XNAT no longer has.
-PREVIOUS_ADMIN_PASSWORD = "XNAT_ADMIN_PREVIOUS_PASSWORD"  # pragma: allowlist secret
-PREVIOUS_ADMIN_PASSWORD_SLOT = "xnat-admin-previous-password"  # pragma: allowlist secret
 
 # Kit keys that must hold a real value (not a scaffolding placeholder) before a
 # deployment can poll the hub. AES_KEY_BASE64 and CENTRAL_HUB_API_URL live in
@@ -660,10 +645,9 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
         # cannot pass silently either: the keys were just patched into the cluster, so the
         # chart's rendered values now disagree with the live ones.
         print(f"  ⚠  {path} has no `secrets:` -> `data:` block — nothing was realigned.")
-        print("     The kit's keys are NOT in this file, so the chart renders a Secret without them")
-        print("     and the next `helm upgrade` conflicts on the ones already patched (server-side")
-        print("     apply). Regenerate it with scripts/generate_values.py, or add the block by hand")
-        print("     and re-run.")
+        print("     The keys just patched into the cluster are NOT in this file, so the next")
+        print("     `helm upgrade` will conflict on them (server-side apply). Regenerate it with")
+        print("     scripts/generate_values.py, or add the block by hand and re-run.")
         return []
     start, end, indent = block
 
@@ -717,18 +701,6 @@ def build_secret_entries(kit: dict[str, str]) -> dict[str, str]:
         value = kit.get(kit_key, "")
         if not _is_placeholder(value):
             entries[secret_key] = value
-    return entries
-
-
-def build_realign_entries(kit: dict[str, str]) -> dict[str, str]:
-    """The secret keys ``values-secrets.yaml`` is kept in step with.
-
-    What was patched, plus the previous admin password: empty when the kit no longer has
-    one, so the file matches the chart's view (the chart omits an empty slot) and a
-    finished rotation does not leave the file asking for a password XNAT has moved past.
-    """
-    entries = build_secret_entries(kit)
-    entries[PREVIOUS_ADMIN_PASSWORD_SLOT] = kit.get(PREVIOUS_ADMIN_PASSWORD, "").strip().strip('"').strip("'")
     return entries
 
 
@@ -1016,7 +988,6 @@ def main(
 
     # ── 1. Patch the per-trust secrets into the cluster ──────────────────
     entries = build_secret_entries(kit)
-    patched = False
     if apply_secret:
         ns_present = (
             subprocess.run(
@@ -1029,7 +1000,29 @@ def main(
         if ns_present:
             print("🔐 Patching per-trust secrets into the Kubernetes Secret…")
             patch_k8s_secret(secret_name, namespace, entries, release_name)
-            patched = True
+            # Keep the chart's own view of these keys identical, or the next Helm 4
+            # `upgrade` conflicts on them (server-side apply) — see align_values_secrets.
+            try:
+                realigned = align_values_secrets(output_dir / VALUES_SECRETS_NAME, entries)
+            except ValuesSecretsError as e:
+                print(f"❌ {e}")
+                print("   The cluster Secret WAS patched; only the values file was left untouched.")
+                print("   Fix the file and re-run this command — it is idempotent.")
+                sys.exit(1)
+            except OSError as e:
+                # The write itself failed (read-only mount, full disk, no permission). The
+                # same message matters even more here: the cluster is already patched, and
+                # a bare traceback would not say so.
+                print(f"❌ Could not write {output_dir / VALUES_SECRETS_NAME}: {e}")
+                print("   The cluster Secret WAS patched; only the values file was left untouched.")
+                print("   Fix the permissions or free the space and re-run — it is idempotent.")
+                sys.exit(1)
+            if realigned:
+                # Static message on purpose: CodeQL's clear-text-logging query treats anything
+                # derived from the secrets mapping, or a name containing "secret", as sensitive.
+                print("  ✓ Realigned the kit-owned slots in values-secrets.yaml")  # pragma: allowlist secret
+                print("    (so the next `helm upgrade` applies the same values and raises no SSA conflict)")
+            print()
         else:
             print(f"ⓘ  Namespace '{namespace}' not found — skipping Secret patch.")
             print("   Deploy the chart first (it creates the namespace + Secret), then re-run.")
@@ -1038,41 +1031,6 @@ def main(
         print("ⓘ  --no-apply-secret: skipping the Kubernetes Secret patch.")
         print("   Per-trust secret fields would be patched.")
         print()
-
-    # ── 2. Keep the chart's own view of those keys identical ─────────────
-    # This is a write to a file, not to the cluster, so it happens whether or not the
-    # Secret was patched: the chart renders the Secret from values-secrets.yaml, and a
-    # kit that only reaches that file through `patch-kit-secrets` is a kit whose rotation
-    # the next deploy re-renders away (the XNAT passwords reached the chart this way, and
-    # following the rotation's own hint then rotated nothing — FLIP#1569).
-    try:
-        realigned = align_values_secrets(output_dir / VALUES_SECRETS_NAME, build_realign_entries(kit))
-    except ValuesSecretsError as e:
-        print(f"❌ {e}")
-        print(
-            "   The cluster Secret WAS patched; only the values file was left untouched."
-            if patched
-            else "   The values file was left untouched, and the Secret was not patched."
-        )
-        print("   Fix the file and re-run this command — it is idempotent.")
-        sys.exit(1)
-    except OSError as e:
-        # The write itself failed (read-only mount, full disk, no permission). The
-        # same message matters even more after a patch: a bare traceback would not say so.
-        print(f"❌ Could not write {output_dir / VALUES_SECRETS_NAME}: {e}")
-        print(
-            "   The cluster Secret WAS patched; only the values file was left untouched."
-            if patched
-            else "   The values file was left untouched, and the Secret was not patched."
-        )
-        print("   Fix the permissions or free the space and re-run — it is idempotent.")
-        sys.exit(1)
-    if realigned:
-        # Static message on purpose: CodeQL's clear-text-logging query treats anything
-        # derived from the secrets mapping, or a name containing "secret", as sensitive.
-        print("  ✓ Realigned the kit-owned slots in values-secrets.yaml")  # pragma: allowlist secret
-        print("    (so the next `helm upgrade` applies the same values and raises no SSA conflict)")
-    print()
 
     # ── 2. Write the (secret-free) Helm values override ──────────────────
     rel_override = f"k8s-trust-{code}.yaml"
