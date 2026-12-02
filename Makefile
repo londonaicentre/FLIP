@@ -331,6 +331,9 @@ down: _check-compose-project-owner generate-keycloak-secrets
 	@# paths as volumes (FLIP#1795): remove those with their containers first.
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --remove-orphans
+	@# A named instance gives its networks back: a host has room for about 30 bridge networks, and
+	@# every `up` target creates the ones it needs. The default stack keeps its own.
+	$(if $(FLIP_INSTANCE),@$(MAKE) --no-print-directory remove-networks)
 	@echo "🛌 All services stopped successfully!"
 
 # Pre-create the object store's bucket directories, host-owned, before RustFS starts

@@ -329,6 +329,20 @@ class CentralHubNetworks(unittest.TestCase):
         for network in hub_only_networks():
             assert f"kc-{network}" in out, f"kc-{network}:\n{out}"
 
+    def test_stopping_a_named_instance_gives_its_networks_back(self):
+        """A host has room for about 30 bridge networks, and each instance takes six."""
+        out = dry_run("down", "FLIP_INSTANCE=kc", subdir=".")
+        for network in hub_only_networks():
+            assert re.search(rf"docker network rm .*kc-{network}", out), f"kc-{network}:\n{out}"
+
+    def test_stopping_the_default_stack_keeps_its_networks(self):
+        assert "docker network rm" not in dry_run("down", subdir=".")
+
+    def test_a_failed_create_says_how_to_make_room(self):
+        out = dry_run("create-networks-centralhub", subdir=".")
+        assert "fully subnetted" in out, out
+        assert "make remove-networks FLIP_INSTANCE=" in out, out
+
 
 ENVIRONMENTS = (
     (None, "prod"),
