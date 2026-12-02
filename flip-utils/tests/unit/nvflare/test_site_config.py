@@ -121,7 +121,7 @@ def test_the_server_port_is_set_when_given(kit, monkeypatch, capsys):
 
 def test_a_server_kit_gets_its_log_config_only(kit, monkeypatch):
     # The fl-server's entrypoint: no fed_client.json, and its resources stay the kit's default.
-    (kit / "startup" / "fed_client.json").unlink()
+    (kit / "startup" / "fed_client.json").rename(kit / "startup" / "fed_server.json")
     (kit / "local" / "resources.json.default").unlink()
     monkeypatch.setenv("LOG_LEVEL", "WARNING")
     monkeypatch.setenv("NUM_AVAILABLE_GPUS", "not read")
@@ -151,6 +151,36 @@ def test_an_invalid_value_fails_closed_and_names_the_variable(kit, monkeypatch, 
     assert main([str(kit)]) == 1
 
     assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("alias", ["WARN", "FATAL", "NOTSET"])
+def test_the_level_names_logging_accepts_are_accepted(kit, monkeypatch, alias):
+    # The chart's logLevel is shared with the trust APIs and was passed through unchecked before.
+    monkeypatch.setenv("LOG_LEVEL", alias)
+
+    assert main([str(kit)]) == 0
+
+    assert _read(kit, "local/log_config.json")["loggers"]["root"]["level"] == alias
+
+
+def test_a_client_kit_without_fed_client_json_is_not_taken_for_a_server_kit(kit, capsys):
+    (kit / "startup" / "fed_client.json").unlink()
+    (kit / "local" / "resources.json").write_text('{"stale": true}')
+
+    assert main([str(kit)]) == 1
+
+    assert "not a FLARE kit" in capsys.readouterr().err
+    assert not (kit / "local" / "resources.json").exists()
+
+
+def test_a_refused_server_port_leaves_no_render(kit, monkeypatch):
+    (kit / "startup" / "signature.json").write_text("{}")
+    monkeypatch.setenv("FL_EDGE_PORT", "443")
+
+    assert main([str(kit)]) == 1
+
+    assert not (kit / "local" / "resources.json").exists()
+    assert not (kit / "local" / "log_config.json").exists()
 
 
 @pytest.mark.parametrize("missing", ["resources.json.default", "log_config.json.default"])

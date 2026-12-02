@@ -37,6 +37,7 @@ from nvflare.lighter.entity import Project
 from nvflare.lighter.spec import Builder, ProvisionContext
 
 AUTHORIZATION_POLICY = Path(__file__).with_name("authorization.json")
+BACKGROUND_START = "$DIR/sub_start.sh &"
 
 
 class FlipKitBuilder(Builder):
@@ -47,6 +48,9 @@ class FlipKitBuilder(Builder):
             shutil.copyfile(AUTHORIZATION_POLICY, Path(ctx.get_local_dir(site)) / "authorization.json.default")
 
             start = Path(ctx.get_kit_dir(site)) / "start.sh"
-            mode = os.stat(start).st_mode
-            start.write_text(start.read_text().replace("$DIR/sub_start.sh &", "$DIR/sub_start.sh"))
+            script, mode = start.read_text(), os.stat(start).st_mode
+            if BACKGROUND_START not in script:
+                # NVFLARE changed its template: a kit that backgrounds FLARE would exit its container at once.
+                raise ValueError(f"{start} does not start sub_start.sh as {BACKGROUND_START!r}: update FlipKitBuilder")
+            start.write_text(script.replace(BACKGROUND_START, BACKGROUND_START.removesuffix(" &")))
             os.chmod(start, mode)

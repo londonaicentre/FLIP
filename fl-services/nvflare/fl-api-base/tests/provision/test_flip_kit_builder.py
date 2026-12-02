@@ -35,9 +35,12 @@ PROJECT_FILES = sorted(PROVISION_DIR.glob("net-*_project_*.yml"))
 # What the fl-api sends (fl_api/routers/jobs.py through nvflare's Session): submit_job (with custom code,
 # so byoc too), list_jobs, get_job_meta after submit and abort, check_status for server and clients.
 FL_API_RIGHTS = {AC.SUBMIT_JOB, "byoc", AC.LIST_JOBS, AC.GET_JOB_META, AC.CHECK_STATUS, AC.ABORT_JOB}
-# Every categorised command outside view (read-only status, granted as a category) and the fl-api's own set:
-# shell commands, job download/clone/delete and site operations, and any command FLARE adds to those later.
-REFUSED = sorted(r for r, c in COMMAND_CATEGORIES.items() if c != "view" and r not in FL_API_RIGHTS)
+# Every admin command NVFLARE names, outside the view category (read-only status, granted as a category) and
+# the fl-api's own set: shell commands, job download/clone/delete, site operations, the commands NVFLARE
+# authorizes by name with no category (clone_job, download_job_components, get_job_log, app_command, ...) and
+# any it adds later. Study commands are among them: NVFLARE checks those against the certificate role instead.
+COMMANDS = {v for k, v in vars(AC).items() if k.isupper() and isinstance(v, str)} | set(COMMAND_CATEGORIES)
+REFUSED = sorted(r for r in COMMANDS if COMMAND_CATEGORIES.get(r) != "view" and r not in FL_API_RIGHTS)
 
 
 def _allowed(right: str, role: str = "project_admin") -> bool:

@@ -19,7 +19,7 @@ Run by the fl-client's init step and the fl-server's entrypoint. A kit carries N
 from the environment, are set in the parsed default and written as ``local/<name>.json``, which NVFLARE
 reads in preference:
 
-- ``LOG_LEVEL`` (default ``INFO``): the root logger's level in ``log_config.json``.
+- ``LOG_LEVEL`` (default ``INFO``, any name ``logging`` knows): the root logger's level in ``log_config.json``.
 - ``NUM_AVAILABLE_GPUS`` (default 1) and ``MEMORY_PER_GPU_IN_GIB`` (default 16), client kits only: what
   ``resources.json`` tells NVFLARE's scheduler this site has (FLIP#1509).
 - ``FL_EDGE_PORT``, client kits only: the FL server port in ``startup/fed_client.json`` (FLIP#2051,
@@ -30,6 +30,7 @@ to start. Site policy is not written here: the privacy filter is ``flip.nvflare.
 """
 
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -37,8 +38,6 @@ from typing import Any
 
 from flip.nvflare.server_port import ENV_VAR as PORT_ENV_VAR
 from flip.nvflare.server_port import set_server_port
-
-LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
 def _number(name: str, default: int, *, whole: bool) -> int | float:
@@ -72,8 +71,9 @@ def log_config(local_dir: Path, level: str) -> Any:
     Raises:
         ValueError: If the level is not a logging level, or the default has no root logger.
     """
-    if level not in LOG_LEVELS:
-        raise ValueError(f"LOG_LEVEL must be one of {', '.join(LOG_LEVELS)}, got {level!r}")
+    levels = logging.getLevelNamesMapping()
+    if level not in levels:
+        raise ValueError(f"LOG_LEVEL must be one of {', '.join(sorted(levels, key=levels.__getitem__))}, got {level!r}")
     config = _default(local_dir, "log_config")
     try:
         config["loggers"]["root"]["level"] = level
@@ -107,26 +107,30 @@ def render(kit: Path) -> list[str]:
         OSError: If a default cannot be read or a file cannot be written.
         ValueError: If a value is invalid or a default lacks the field it sets.
     """
-    local_dir, fed_client = kit / "local", kit / "startup" / "fed_client.json"
-    is_client = fed_client.exists()
+    local_dir, startup = kit / "local", kit / "startup"
+    # A server kit is told by its own file, so a client kit that lost fed_client.json is not taken for one.
+    is_client = not (startup / "fed_server.json").exists()
     rendered = ["log_config", "resources"] if is_client else ["log_config"]
     for name in rendered:
         (local_dir / f"{name}.json").unlink(missing_ok=True)
 
+    # Everything is checked and built before anything is written, so a refused value leaves no render.
     level = os.environ.get("LOG_LEVEL", "").strip().upper() or "INFO"
-    _write(local_dir, "log_config", log_config(local_dir, level))
+    files = {"log_config": log_config(local_dir, level)}
     done = [f"log_config.json: LOG_LEVEL={level}"]
-    if not is_client:
-        return done
-
-    gpus = _number("NUM_AVAILABLE_GPUS", 1, whole=True)
-    memory = _number("MEMORY_PER_GPU_IN_GIB", 16, whole=False)
-    _write(local_dir, "resources", resources(local_dir, gpus, memory))
-    done.append(f"resources.json: NUM_AVAILABLE_GPUS={gpus}, MEMORY_PER_GPU_IN_GIB={memory}")
-
-    port = os.environ.get(PORT_ENV_VAR, "").strip()
-    if port and (old := set_server_port(fed_client, port)) is not None:
-        done.append(f"startup/fed_client.json: server port {old} -> {port} ({PORT_ENV_VAR})")
+    if is_client:
+        fed_client = startup / "fed_client.json"
+        if not fed_client.is_file():
+            raise ValueError(f"{startup} has no fed_client.json or fed_server.json: not a FLARE kit")
+        gpus = _number("NUM_AVAILABLE_GPUS", 1, whole=True)
+        memory = _number("MEMORY_PER_GPU_IN_GIB", 16, whole=False)
+        files["resources"] = resources(local_dir, gpus, memory)
+        done.append(f"resources.json: NUM_AVAILABLE_GPUS={gpus}, MEMORY_PER_GPU_IN_GIB={memory}")
+        port = os.environ.get(PORT_ENV_VAR, "").strip()
+        if port and (old := set_server_port(fed_client, port)) is not None:
+            done.append(f"startup/fed_client.json: server port {old} -> {port} ({PORT_ENV_VAR})")
+    for name, config in files.items():
+        _write(local_dir, name, config)
     return done
 
 
