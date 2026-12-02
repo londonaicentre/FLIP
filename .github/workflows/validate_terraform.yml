@@ -59,6 +59,7 @@ on:
       - ".github/workflows/validate_terraform.yml"
       - ".github/workflows/terraform_plan.yml"
       - ".github/workflows/terraform_apply.yml"
+      - ".github/actions/prepare-terraform/**"
       - ".github/workflows/terraform_drift.yml"
       # test_staging_lifecycle_workflow.py reads it.
       - ".github/workflows/staging_lifecycle.yml"
@@ -108,6 +109,7 @@ on:
       - ".github/workflows/validate_terraform.yml"
       - ".github/workflows/terraform_plan.yml"
       - ".github/workflows/terraform_apply.yml"
+      - ".github/actions/prepare-terraform/**"
       - ".github/workflows/terraform_drift.yml"
       # test_staging_lifecycle_workflow.py reads it.
       - ".github/workflows/staging_lifecycle.yml"
