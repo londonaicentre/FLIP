@@ -28,11 +28,16 @@ class TestIClientStatusSchema:
             pytest.param(ClientStatus.NO_REPLY, False, id="no_reply-offline"),
             pytest.param(ClientStatus.CONNECTED, True, id="connected-online"),
             pytest.param(ClientStatus.DISCONNECTED, False, id="disconnected-offline"),
+            pytest.param(ClientStatus.NOT_IN_RUN, False, id="not_in_run-not-online"),
             pytest.param("disconnected", True, id="lowercase-disconnected-string-is-online"),
         ],
     )
     def test_online_reflects_status(self, status, online):
         assert IClientStatus(name="client1", status=status).online is online
+
+    def test_not_in_run_is_not_online(self):
+        assert ClientStatus.NOT_IN_RUN == "NOT_IN_RUN"
+        assert IClientStatus(name="Trust_3", status="NOT_IN_RUN").online is False
 
     def test_online_reacts_to_status_change(self):
         client_status = IClientStatus(

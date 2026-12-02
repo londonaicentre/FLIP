@@ -140,16 +140,28 @@ class CognitoIdentityProvider(IdentityProvider):
         except UserNotFoundError as exc:
             raise UserNotFoundError(f"User with ID {user_id} is not registered.") from exc
 
-    def set_enabled(self, username: str, enabled: bool) -> None:
+    def _set_enabled(self, username: str, enabled: bool) -> None:
         try:
             if enabled:
                 self.client.admin_enable_user(UserPoolId=self._pool_id, Username=username)
             else:
                 self.client.admin_disable_user(UserPoolId=self._pool_id, Username=username)
+                # So a refresh token from before the disable does not work again on re-enable.
+                self.client.admin_user_global_sign_out(UserPoolId=self._pool_id, Username=username)
             logger.debug(f"User {username} {'enabled' if enabled else 'disabled'}")
         except ClientError as e:
             logger.exception("Error updating user")
             raise IdentityProviderError("Failed to update user") from e
+
+    def _fetch_enabled(self, username: str) -> bool:
+        try:
+            response = self.client.admin_get_user(UserPoolId=self._pool_id, Username=username)
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "UserNotFoundException":
+                return False
+            logger.exception(f"Error fetching account state for user {username}")
+            raise IdentityProviderError("Failed to fetch account state") from e
+        return response.get("Enabled") is True
 
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:
         logger.debug("Attempting to register the user...")

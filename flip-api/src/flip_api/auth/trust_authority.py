@@ -71,3 +71,16 @@ def decision_maker_for(
         permitted = has_trust_permissions(user_id, [PermissionRef.CAN_APPROVE_FOR_TRUST], trust_id, db)
         return DecisionMaker.SITE if permitted else None
     return DecisionMaker.HUB if has_permissions(user_id, [PermissionRef.CAN_APPROVE_PROJECTS], db) else None
+
+
+def acting_as(
+    user_id: UUID, trust_id: UUID, site: PermissionRef, hub: PermissionRef, db: Session
+) -> DecisionMaker | None:
+    """Whether ``user_id`` acts at ``trust_id`` with the trust's own grant (SITE), the hub-wide one (HUB), or neither.
+
+    For what a hub admin may also do for support (FLIP#2177): read a trust's requests, change its upgrade settings.
+    Deciding a project is ``decision_maker_for``, where a trust with a Trust Admin leaves the hub none.
+    """
+    if has_trust_permissions(user_id, [site], trust_id, db):
+        return DecisionMaker.SITE
+    return DecisionMaker.HUB if has_permissions(user_id, [hub], db) else None

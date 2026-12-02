@@ -49,7 +49,7 @@ vi.mock("@/utils/snackbar", () => ({
 }));
 
 // Both forced sign-out paths here (the guard's catch and the session-expiry
-// handler) end the session by discarding the page (utils/session-teardown.ts). jsdom
+// handler) end the session by discarding the page (utils/session-teardown.ts). The test DOM
 // cannot navigate, so the helper is stubbed; the tests assert it is called instead of
 // a router push, and that the notice is queued for the reload rather than shown.
 vi.mock("@/utils/session-teardown", () => ({

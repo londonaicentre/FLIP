@@ -43,7 +43,7 @@ echo "✅ log_config.json written to ${LOG_CFG}"
 #################################################################
 
 # Optional: Activate virtual env if needed
-source /app/.venv/bin/activate
+source /opt/flip/.venv/bin/activate
 
 # FLIP's server site components (FLIP#1390): FLARE loads local/*__p_resources.json into the
 # server's parent process, where its job scheduler runs. Without it a job FLARE cannot schedule

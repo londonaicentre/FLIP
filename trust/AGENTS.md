@@ -12,7 +12,7 @@ Trust services run at each healthcare institution (cloud EC2 or on-prem). All tr
 | fl-client | — | FL participant (connects outbound to FL server via NLB) |
 | omop-db | 5432 | Mocked OMOP patient database (PostgreSQL); dir also holds the image build source + populate tooling (#834, see `omop-db/AGENTS.md`) and the `seed-omop` loader (#1100) |
 | orthanc | 8042 | Mocked DICOM PACS server (UI/REST behind HTTP basic auth — kit file's `ORTHANC_USERNAME`/`ORTHANC_PASSWORD`; DICOM port 4242 is internal to the trust network and not bound to the host) |
-| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI. Both are host-published — the receiver so a real PACS can C-STORE back in, dev included so it runs the same wiring — so the two must differ; the deploy refuses a collision (FLIP#993) |
+| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI. The web UI is host-published; the receiver only when `PACS_HOST` names a real PACS, so it can C-STORE back in (`docker-compose-stack.real-pacs.yml`, FLIP#1142). The two must differ on every kit; the deploy refuses a collision (FLIP#993) |
 | observability | 3000/3100 | Grafana + Loki monitoring stack |
 
 ## Kit file structure
@@ -133,7 +133,7 @@ pins both the defaults and those lines).
 | `deploy/compose/compose_trust.{env}.gpu.yml` | GPU passthrough overlay — added by `up-trust` / `up-fl-clients-kit` via `GPU_OVERRIDE` only when the kit's `NUM_AVAILABLE_GPUS > 0`; reserves host NVIDIA GPU(s) for the fl-client. `up-trust-ec2` never applies it (the EC2 t3.xlarge is GPU-less, so the fl-client is CPU-only there regardless of the kit) |
 | `deploy/compose/compose_trust.{env}.monailabel.yml` | Optional MONAI Label server (AI-assisted annotation in the XNAT OHIF viewer) — added by `up-trust` / `build` via `MONAILABEL_OVERRIDE` only when the kit (or CLI) sets `MONAI_LABEL=true`. Requires `NUM_AVAILABLE_GPUS > 0`; `up-trust` refuses otherwise. Dev builds from `trust/monailabel/`; production pulls `ghcr.io/londonaicentre/monailabel:${DOCKER_TAG}` (published by `docker_build_monailabel.yml`) (the OHIF viewer plugin it registers through ships by default in every mode). Bind-mounts the trust's XNAT archive read-only at the path `MONAI_LABEL_XNAT_ARCHIVE_DIR` resolves to — anchored at `xnat/` because the kit's `XNAT_DATA_DIR` is written relative to `trust/xnat/`. Published on `MONAI_LABEL_BIND_HOST` (default `127.0.0.1`) — the API is unauthenticated and holds the XNAT service account, so it is loopback-only until an operator fronts it through the XNAT nginx or firewalls an interface. `MONAI_LABEL=true` **also** gates `configure-export-mask.sh` in `xnat/Makefile`'s `xnat-configure` (the DICOM-SEG → NIfTI converter command + its site-wide subscription); enabling MONAI Label on an already-running trust needs a `make -C trust/xnat xnat-configure KIT=<CODE>` re-run. `up-trust-ec2` refuses `MONAI_LABEL=true` outright (no GPU on the t3.xlarge). See [README.md](README.md#monai-label-optional) |
 | `deploy/compose/compose_trust-1_override.yml` | Dev trust-1 host-port bindings |
-| `.env.<CODE>.<env>` | Per-trust kit file, e.g. `.env.GSTT.development`, `.env.<CODE>.prod` (TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, FL_KIT_SLOT, FL_KIT_SLOT_NUMBER, EXPECTED_TRUST_ID, host-local ports/dirs, **FL_KIT_DIR** — root of the FL participant kit, default `/opt/flip/fl-kit` matching the Ansible-staged EC2 path; **FLIP_DATA_ROOT** — one absolute directory per trust (`deploy/data_root.mk`, FLIP#2113) under which each store the kit leaves unset defaults: `omop`, `orthanc`, `xnat`, `images`, `cohort-snapshots` on Compose, `fl-kit` and `omop-vocab` on Helm (read only with `KIT=`); it moves no data, the checklist's *Data root* row fails a store it would leave behind or a root two kits share, and the EC2 root refuses it); gitignored. Templates: per-trust dev examples `.env.GSTT.development.example` / `.env.KCH.development.example`; the generic scaffold base `.env.example`, consumed by `make new-trust`. Same kit-file schema everywhere — `make -C trust up-trust KIT=<CODE> HUB=<env>` is the only dispatch |
+| `.env.<CODE>.<env>` | Per-trust kit file, e.g. `.env.GSTT.development`, `.env.<CODE>.prod` (TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, FL_KIT_SLOT, FL_KIT_SLOT_NUMBER, EXPECTED_TRUST_ID, host-local ports/dirs, **FL_KIT_DIR** — root of the FL participant kit, default `/opt/flip/fl-kit` matching the Ansible-staged EC2 path; **FLIP_DATA_ROOT** — one absolute directory per trust (`deploy/data_root.mk`, FLIP#2113) under which each store the kit leaves unset defaults: `omop`, `orthanc`, `xnat`, `images`, `cohort-snapshots` on Compose, `omop-vocab` on Helm; on Helm `fl-kit` under the root wins even over a set `FL_KIT_DIR` (both read only with `KIT=`); it moves no data, the checklist's *Data root* row fails a store it would leave behind or a root two kits share, and the EC2 root refuses it); gitignored. Templates: per-trust dev examples `.env.GSTT.development.example` / `.env.KCH.development.example`; the generic scaffold base `.env.example`, consumed by `make new-trust`. Same kit-file schema everywhere — `make -C trust up-trust KIT=<CODE> HUB=<env>` is the only dispatch |
 
 On Kubernetes the trust's per-trust keys reach the cluster twice: `patch-kit-secrets`
 patches them into the chart Secret (field manager `kubectl-patch`) and the chart templates
@@ -207,9 +207,11 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
   why host 8104 served Tomcat while the DICOM receiver's 8104 was an unpublished container port
   (FLIP#993). `XNAT_AETITLE` is applied to the SCP receiver, `dqrCallingAe`, and the C-MOVE
   destination in `ImportStudyRequest` — DQR matches that destination against a registered receiver by
-  exact `AE:port`, so all three must agree and no translation is possible on that leg. Both ports are
-  host-published — the receiver so a real PACS can complete the C-STORE return leg of a retrieval,
-  and dev keeps the same wiring — so they must differ; `xnat-check-ports` refuses a collision before
+  exact `AE:port`, so all three must agree and no translation is possible on that leg. The web UI is
+  host-published, and the receiver too when `PACS_HOST` is anything but `orthanc`, so a real PACS can
+  complete the C-STORE return leg of a retrieval (the `docker-compose-stack.real-pacs.yml` overlay,
+  FLIP#1142; the mocked Orthanc reaches it over the container network). They must differ on every kit,
+  so a trust can move to a real PACS without reallocating; `xnat-check-ports` refuses a collision before
   a first install (`xnat-reset`) or an upgrade (`upgrade-trust`, `upgrade-xnat`) changes anything. Dev allocation: 8104/8105 (GSTT), 8106/8107 (KCH).
 - `PACS_HOST` / `PACS_AETITLE` / `PACS_QR_PORT` / `PACS_LABEL` — the upstream PACS, defaulting to the
   mocked Orthanc (`orthanc` / `ORTHANC` / `4242`). `PACS_QR_PORT` must be reachable *from the XNAT
@@ -225,6 +227,21 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
   negotiation (default `true`). A capability of the PACS rather than a preference: one that does not
   support it rejects the association outright. Validated as literally `true` or `false` before it
   reaches jq, so a `yes` or a bare `1` fails naming the variable instead of registering the number 1.
+- `PACS_STORE_SENDERS` — who may C-STORE into XNAT's receiver (FLIP#1143): comma-separated XNAT whitelist
+  entries, `AE@IP` (the one that restricts), IP/CIDR, or an AE title alone (the sender chooses it). Empty,
+  the default, leaves the whitelist off; set, `configure-xnat.sh` turns it on with the entries trimmed,
+  de-duplicated and sorted, and compares XNAT's list sorted (XNAT keeps a set). XNAT applies a change without a
+  restart, but on Compose the value reaches configure-xnat.sh only through xnat-web's environment, so a changed kit
+  needs `make -C trust/xnat upgrade-xnat` (a redeploy), not `xnat-configure` alone; Helm's init job gets it on
+  `helm upgrade`. While it is set, the checks that C-STORE from the trust's own Orthanc into the deployed XNAT
+  (Helm `smoke-cstore` / `selftest`, Snowflake `smoke-cstore`) skip it, saying why: the whitelist refuses it.
+  `selftest-node` is unaffected (it runs on its own hubless mock kit). For a real PACS, `xnat-check-ports` also
+  refuses a deploy when another process already holds `XNAT_PORT` on the node: in host mode xnat-web could not
+  bind it and Swarm would retry forever. A real
+  PACS's receiver is published in Swarm **host mode** (`docker-compose-stack.real-pacs.yml`) because the
+  routing mesh shows XNAT every sender as Swarm's ingress address, which no IP entry can match. The
+  onboarding checklist WARNs on a real-PACS kit that leaves it unset or lists a bare AE title. Helm:
+  `pacs.storeSenders`.
 - `PACS_AVAILABILITY_DAYS` / `_START` / `_END` / `PACS_THREADS` / `PACS_UTILIZATION_PERCENT` /
   `DQR_MAX_PACS_REQUEST_ATTEMPTS` / `DQR_RETRY_WAIT_SECONDS` — the retrieval throttle. A production
   PACS may refuse further associations after a certain volume, so the window and thread count are

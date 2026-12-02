@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Four task roles + one execution role. Per-service task roles enforce least
+# Four task roles, plus the ServerApp's on Flower, + one execution role. Per-service task roles enforce least
 # privilege at the IAM layer: even if fl-server is compromised via an untrusted
 # FL client connection, its role cannot read AES_KEY_BASE64, trust API key
 # hashes, or any other flip-api-only secret because those ARNs are absent
@@ -63,6 +63,16 @@ data "aws_iam_policy_document" "ecs_task_execution_secrets" {
     sid       = "ReadFlipApiSecret"
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [module.flip_api_secret.secret_arn]
+  }
+
+  # Flower only (#2162): the SuperExec secret and the SuperLink supervisor key (main.tf).
+  dynamic "statement" {
+    for_each = var.fl_backend == "flower" ? [module.flower_hub_secret[0].secret_arn] : []
+    content {
+      sid       = "ReadFlowerHubSecret"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [statement.value]
+    }
   }
 
   statement {
@@ -257,13 +267,15 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
   }
 
   # The FL participant kits, read-only: operators write them, and flip-api only
-  # lists kit slots and reads a trust's own kit to hand it out.
+  # lists kit slots and reads a trust's own kit files to hand them out (trust_kit.py).
   statement {
     sid     = "S3ReadFlKits"
-    actions = ["s3:GetObject", "s3:HeadObject"]
+    actions = ["s3:GetObject"]
     resources = [
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*",
-      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/net-*/certificates/ca.crt",
+      "${aws_s3_bucket.aicentre_bucket.arn}/fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
     ]
   }
 
@@ -333,11 +345,11 @@ resource "aws_iam_role_policy" "ecs_flip_api_task" {
 # fl-api is internal-only and orchestrates FL training jobs against fl-server.
 # It does not read application secrets and does not need S3, Cognito, or SES.
 # CloudWatch Logs is granted via the execution role (LogConfiguration writes
-# come from the agent, not the task role). The only task-role grant is the
+# come from the agent, not the task role). Its task-role grants are the
 # ECS Exec transport (see EcsExecSsmMessages on flip-api) — without it
 # `aws ecs execute-command` into fl-api fails TargetNotConnected, so there
 # is no way to inspect a stuck FL run (e.g. read `flwr ls`/`flwr log`
-# against the SuperLink) on ECS.
+# against the SuperLink) on ECS — and, on Flower, replacing the ServerApp task.
 
 data "aws_iam_policy_document" "ecs_fl_api_task" {
   statement {
@@ -349,6 +361,47 @@ data "aws_iam_policy_document" "ecs_fl_api_task" {
       "ssmmessages:OpenDataChannel",
     ]
     resources = ["*"]
+  }
+
+  # Flower only (#2162): fl-api stops the fl-serverapp-net-1 task before each run and
+  # waits for the fresh one the service starts, so a ServerApp never outlives its run
+  # (fl_api/utils/serverapp_recycle.py). Listing is scoped to this cluster: ListTasks is
+  # authorised against container instances, of which Fargate has none, so no tag can
+  # narrow it. Describing and stopping are scoped to the ServerApp's own tasks.
+  dynamic "statement" {
+    for_each = var.fl_backend == "flower" ? [1] : []
+    content {
+      sid     = "ListServerAppTasks"
+      actions = ["ecs:ListTasks"]
+      # ListTasks names no task; the cluster condition is its scope.
+      resources = ["*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [aws_ecs_cluster.flip.arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.fl_backend == "flower" ? [1] : []
+    content {
+      sid       = "StopServerAppTasks"
+      actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
+      resources = ["arn:aws:ecs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.flip.name}/*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [aws_ecs_cluster.flip.arn]
+      }
+      # The ServerApp service's tasks alone, by the tag it propagates (ecs_services.tf),
+      # never flip-api's or the SuperLink's.
+      condition {
+        test     = "StringEquals"
+        variable = "aws:ResourceTag/flip:role"
+        values   = [local.flower_serverapp_tag["flip:role"]]
+      }
+    }
   }
 }
 
@@ -370,10 +423,11 @@ resource "aws_iam_role_policy" "ecs_fl_api_task" {
 # fl-server task role
 ############################
 #
-# fl-server is reachable from untrusted FL clients via the NLB and runs FL job
-# code, so its role grants ECS Exec and nothing else: no bucket, no KMS key, no
-# secret. Its task definition has no `secrets` block either: a job's hub
-# credential reaches it on the volume it shares with the fl-api.
+# fl-server takes FL clients' connections through the NLB and, on NVFLARE, runs
+# FL job code. Its role grants ECS Exec and nothing else: no bucket, no KMS key,
+# no secret. A job's hub credential reaches it on the volume it shares
+# with the fl-api. The Flower SuperLink's supervisor key and SuperExec secret are
+# task-definition secrets, which the execution role resolves, not this role.
 
 resource "aws_iam_role" "ecs_fl_server_task" {
   name               = "ecs-fl-server-task-role"
@@ -408,6 +462,24 @@ resource "aws_iam_role_policy" "ecs_fl_server_task" {
   name   = "fl-server-task-policy"
   role   = aws_iam_role.ecs_fl_server_task.id
   policy = data.aws_iam_policy_document.ecs_fl_server_task.json
+}
+
+############################
+# fl-serverapp task role (Flower only)
+############################
+#
+# The ServerApp's role carries no policy at all (#2162): it calls flip-api over
+# Cloud Map with its job's credential, uploads results through URLs flip-api
+# presigns, and is never exec'd into. The EFS file system policy (efs.tf) names
+# it for the two access points it mounts.
+
+resource "aws_iam_role" "ecs_fl_serverapp_task" {
+  count              = var.fl_backend == "flower" ? 1 : 0
+  name               = "ecs-fl-serverapp-task-role"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  # FLIP#962: the CI apply role may only create or grant to a boundary-carrying
+  # role. See locals.tf and ci/main.tf.
+  permissions_boundary = local.iam_permissions_boundary_arn
 }
 
 ############################

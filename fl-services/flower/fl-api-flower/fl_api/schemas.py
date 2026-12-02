@@ -34,15 +34,14 @@ class ServerInfoModel(BaseModel):
 
 
 class ClientInfoModel(BaseModel):
+    """One trust's SuperNode on the net.
+
+    ``status`` is ``CONNECTED``, ``DISCONNECTED``, or ``NOT_IN_RUN``: during a run, a trust the run did not select,
+    whose key this lifetime's SuperLink does not hold (#2162).
+    """
+
     name: str
     status: str
-
-
-class NodeRegistrationRequest(BaseModel):
-    """Request body for SuperNode self-registration with the FL API."""
-
-    name: str
-    node_id: str
 
 
 # Sanity cap on a job's GPU count — the same contract as the FLARE fl-api's (FLIP#70).
@@ -107,6 +106,11 @@ _FLOWER_STATUS_MAP: dict[str, JobStatus] = {
     "finished:stopped": JobStatus.STOPPED,
     "stopped": JobStatus.STOPPED,
 }
+
+
+def is_known_status(native_status: str) -> bool:
+    """Whether ``normalize_status`` maps a Flower native run status, rather than taking it for ``FAILED``."""
+    return native_status.strip().lower() in _FLOWER_STATUS_MAP
 
 
 def normalize_status(native_status: str) -> JobStatus:

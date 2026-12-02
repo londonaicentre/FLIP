@@ -33,4 +33,15 @@ insecure = true
 EOF
 fi
 
-exec python -m uvicorn fl_api.app:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/fl_api
+# Reload only in development, as fl-api-base's entrypoint does (FLIP#593 pt.1): uvicorn's --reload
+# supervisor outlives a worker that dies at startup, so a deployed container would stay "up" with no app.
+ENV=${ENV:-development}
+if [ "$ENV" = "production" ] || [ "$ENV" = "staging" ]; then
+    RELOAD_OPTS=""
+else
+    RELOAD_OPTS="--reload --reload-dir /app/fl_api"
+fi
+
+# RELOAD_OPTS is a word list, so it stays unquoted.
+# shellcheck disable=SC2086
+exec python -m uvicorn fl_api.app:app --host 0.0.0.0 --port 8000 $RELOAD_OPTS

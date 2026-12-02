@@ -84,7 +84,8 @@ EXPECTED_TRUST_ID=<from kit>
 plus the trust's identity (`TRUST_NAME` / `TRUST_CODE` / `TRUST_REGION`, read by `register-trust`) and its host-local ports and data directories. The optional `EXPECTED_TRUST_ID` lets trust-api self-check the hub-resolved id at startup. The same schema serves dev trusts (GSTT/KCH against a local hub), on-prem trusts (against a prod hub), and laptop-against-prod testing — operator picks the kit code (`trust/.env.<CODE>.<env>`) and `make -C trust up-trust KIT=<CODE> HUB=<env>` handles the rest.
 
 The hub-shared block names the FL endpoint (`NLB_SUBDOMAIN`) and the port the trust dials (`FL_EDGE_PORT`: 443 on
-production, 8003 on staging). A trust that must dial another port, such as `8002` over a site-to-site VPN, sets
+production, 8003 on staging). A trust that must dial another port, such as `8002` over a site-to-site VPN or through a firewall that lets FL
+out directly on 8002 only, sets
 `FL_EDGE_PORT_OVERRIDE` in its kit file; hub tooling never overwrites it. The effective port is
 `FL_EDGE_PORT_OVERRIDE`, else `FL_EDGE_PORT`, else `FL_SERVER_PORT`. On NVFLARE, `fl-client-init` writes it into the
 kit's `startup/fed_client.json` before the client starts.
@@ -105,7 +106,7 @@ hands the PACS, so all three agree and the PACS's return-leg association is addr
 `up-trust` / `up-trust-ec2` run a `require-xnat-aetitle` guard first: the variable may be absent
 (the default `FLIP_XNAT` applies) but **must not be present-and-empty** — that fails the bring-up naming
 the kit file, before any data fixture is fetched. The remaining `PACS_*` and `DQR_*` variables
-(`PACS_LABEL`, `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS`, `PACS_AVAILABILITY_DAYS`/`_START`/`_END`,
+(`PACS_LABEL`, `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS`, `PACS_STORE_SENDERS`, `PACS_AVAILABILITY_DAYS`/`_START`/`_END`,
 `PACS_THREADS`, `PACS_UTILIZATION_PERCENT`, `DQR_MAX_PACS_REQUEST_ATTEMPTS`,
 `DQR_RETRY_WAIT_SECONDS`) default to the mocked Orthanc plus an unthrottled retrieval window; a
 real trust agrees them with its PACS manager.
@@ -515,7 +516,9 @@ make -C trust install-kit FILE=<downloaded file>   # HUB=stag for the staging hu
 ```
 
 It asks for the passphrase, writes `trust/.env.<CODE>.prod` (keys, hub-shared values, freshly minted trust-local
-and XNAT passwords) and stages the FL files under the kit's `FL_KIT_DIR`. It then prints what is left: your site's
+and XNAT passwords) and stages the FL files under the kit's `FL_KIT_DIR`. A new kit file gets
+`FLIP_DATA_ROOT=/opt/flip/<CODE>-<hub>` with the per-store lines commented out, so OMOP, Orthanc, XNAT, the image
+cache and the cohort snapshots all land under that one directory (FLIP#2113); an existing kit file keeps its lines. It then prints what is left: your site's
 own settings, sending the host's public egress IP to the hub team, and `make onboard-onprem-trust` /
 `make up-onprem-trust`. This replaces steps 1 to 4 below. Kubernetes, EC2 and Azure nodes keep the route below.
 
@@ -578,7 +581,7 @@ and upgrades XNAT in place (database dump first, no reset); it never runs
 it asks the registry for every image at the target and refuses a tag any of them was
 never built at (each `sha-` build is path-filtered; a release tag builds them all —
 for a `sha-` move, `FL_TAG=` holds the FL client at its own build — on NVFLARE never one older than
-this checkout's compose files, which from FLIP#1570 on need the fl-client image's `/app/fl-client-init.sh`
+this checkout's compose files, which from FLIP#1570 on need the fl-client image's `/opt/flip/fl-client-init.sh`
 and stop an older client — and `OMOP_DB_TAG` /
 `ORTHANC_TAG` in the kit do the same for those data services). `XNAT_TAG` pins all three
 XNAT images together; their builds no longer share `sha-` tags. Set it to a release tag

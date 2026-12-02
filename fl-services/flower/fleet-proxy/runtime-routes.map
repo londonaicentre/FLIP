@@ -1,0 +1,32 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# The only requests a ServerApp container may send to the SuperLink: the Runtime API routes
+# it uses to run one round loop, POST only. The same proxy image serves this list instead of
+# fleet-routes.map when FLEET_PROXY_ROUTES_MAP points here. Keyed on the raw request URI,
+# as in fleet-routes.map. Routes that schedule automations (start-automation) or create tasks
+# (create-task) are deliberately absent, as is every other Runtime route, and everything
+# else answers 404.
+#
+# Pinned to flwr's own routes by fl-api-flower/tests/test_runtime_proxy_allowlist.py.
+map "$request_method $request_uri" $fleet_route_allowed {
+    default 0;
+    "POST /v1/runtime/acquire-task" 1;
+    "POST /v1/runtime/confirm-message-received" 1;
+    "POST /v1/runtime/get-nodes" 1;
+    "POST /v1/runtime/pull-messages" 1;
+    "POST /v1/runtime/pull-object" 1;
+    "POST /v1/runtime/pull-task-input" 1;
+    "POST /v1/runtime/push-logs" 1;
+    "POST /v1/runtime/push-messages" 1;
+    "POST /v1/runtime/push-object" 1;
+    "POST /v1/runtime/push-task-output" 1;
+    "POST /v1/runtime/send-task-heartbeat" 1;
+}

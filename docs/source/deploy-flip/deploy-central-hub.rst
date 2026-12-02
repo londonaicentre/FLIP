@@ -313,9 +313,10 @@ nothing to add, so try again and check the hub's log.) One command adds more, on
 
 - On a **FLARE** hub the command restores and verifies each net's CA workspace, which needs the FLARE provisioning
   tools, then makes and uploads the kits.
-- On a **Flower** hub it makes new SuperNode key pairs, uploads the public keys, registers them with the running
-  SuperLink by running two of the hub's one-off ECS tasks, and uploads the private keys last. The SuperLink is not
-  restarted and a running job is not disturbed.
+- On a **Flower** hub it makes new SuperNode key pairs, uploads the public keys, copies them to the hub with a
+  one-off ECS task, starts a new deployment of the FL API (which resets the SuperLink to idle with every key
+  registered), and uploads the private keys last. The SuperLink is not restarted and a running job is not
+  disturbed.
 
 It pauses for you to confirm the plan it prints (``YES=1`` skips the prompt). The hub reads its slots straight from
 the kits in S3 at every registration, so the next ``register-trusts`` can claim one: no Terraform apply and no
@@ -339,10 +340,12 @@ keeps the number from being used again, and the hub's log then lists that slot a
 
 .. note::
 
-   A Flower SuperLink holds its registered SuperNodes in memory. A Terraform apply that replaces the SuperLink
-   registers every key again. A SuperLink restarted any other way, including ``deploy-centralhub``, a rollback,
-   staging power-on or a crash, does not, and its trusts are refused until the registration runs again.
-   :gh:`fl-services/flower/README.md` has the command.
+   A Flower SuperLink holds its registered SuperNodes in memory. Its supervisor starts it idle, admitting every
+   Trust, and the FL API resets it to every Trust when the FL API starts and when a run ends, and to only a run's
+   Trusts when the run starts. After a Terraform apply, ``deploy-centralhub``, a rollback, staging power-on or a
+   crash, the SuperLink therefore comes back admitting every Trust; a run admits only its own, and Trusts that are
+   not in it keep retrying until it ends. :gh:`fl-services/flower/README.md` has
+   the detail.
 
 .. seealso::
 
@@ -358,7 +361,7 @@ Rotating keys
 *************
 
 *Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host, the trust's Trust Admin
-or a FLIP admin can do this from the trust's card instead, with **Issue new keys** ("Later — issue new keys" on
+or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new keys** ("Later — issue new keys" on
 :doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
 any key a command-line rotation had staged; the points under "Two more things to plan for" apply to both routes. From the command line, a trust's API key and
 trust-internal service key are reissued in place, without re-registering it:
@@ -646,8 +649,8 @@ the sandbox, verify each recipient address in the SES console first (*Configurat
 Email address*).
 
 - **Invitation:** register a new user in FLIP. This one comes from Cognito, so it checks Cognito's sender, not SES.
-- **Access request:** submit the *Request Access* form on the sign-in page. The notification goes to
-  ``SES_VERIFIED_EMAIL``.
+- **Access request:** submit the *Request Access* form on the sign-in page. It is covered by the next daily summary,
+  sent at 08:00 UTC to ``SES_VERIFIED_EMAIL``.
 - **XNAT invite:** create a project with that new user in it, then stage and approve it at a trust. When the trust has
   created the project in its XNAT, each project user without an XNAT account there gets an invite with a set-password
   link.

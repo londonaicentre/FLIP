@@ -102,7 +102,11 @@ KUBECTL := kubectl$(if $(KUBE_CONTEXT), --context $(KUBE_CONTEXT))
 HELM := $(HELM_BIN)$(if $(KUBE_CONTEXT), --kube-context $(KUBE_CONTEXT))
 KUBE_CONTEXT_ARG := $(if $(KUBE_CONTEXT),--kube-context $(KUBE_CONTEXT))
 RELEASE_NAME ?= trust-release
-VALUES_FILE ?= $(CHART_DIR)/values.yaml
+# A site's own values file, layered over the chart's defaults. Empty by default: Helm reads the chart's
+# values.yaml by itself, and passing it with -f stores every default in the release as if the site had
+# set it. The upgrade agent re-applies stored values over the new chart's defaults, so such a release
+# would keep the old defaults on every automatic upgrade (FLIP#2212).
+VALUES_FILE ?=
 SECRETS_FILE := $(wildcard $(CHART_DIR)/values-secrets.yaml)
 OVERRIDES_FILE ?=
 
@@ -120,7 +124,12 @@ OVERRIDES_FILE ?=
 # and marks the release failed while the Job carries on running in the cluster. Raising
 # one of those internal budgets alone therefore changes nothing about how long a deploy
 # waits — raise this too, or the extra budget is unreachable.
-HELM_TIMEOUT ?= 30m
+#
+# It also has to outlast the pre-upgrade xnat-db dump hook (FLIP#2071), whose Job can run
+# for xnat.db.migrateDump.timeoutSeconds + 300 s and whose two image pulls come first:
+# 45m covers the chart's 1800 s default with a margin. preflight refuses a shorter one
+# rather than let Helm stop waiting on a dump that leaves xnat-web at 0.
+HELM_TIMEOUT ?= 45m
 
 # GNU make runs any recipe line whose text contains "$(MAKE)" even under -n, so a sub-target
 # spelled that way would make `make -n deploy` deploy for real. Indirecting through a variable
@@ -137,9 +146,34 @@ RELEASE_ARGS := $(strip $(if $(KUBE_CONTEXT),KUBE_CONTEXT=$(KUBE_CONTEXT)) $(for
 XNAT_INIT_RERUN := $(strip make -C trust/deploy/helm xnat-init $(RELEASE_ARGS))
 XNAT_INIT_HELP := trust/deploy/helm/README.md, Running the XNAT init job by hand
 
+# Automatic upgrades (FLIP#1644): AUTO_UPGRADE=1, or K8S_AUTO_UPGRADE=true in the kit file so that every deploy and
+# upgrade of that trust keeps it. Three things change together, because the in-cluster agent needs all three:
+#   - HELM_DRIVER=configmap, so the release is recorded where the agent (which has no `secrets` verbs) can see it;
+#   - the trust Secret moves out of the release: values-secrets.yaml is applied with kubectl (apply-trust-secret)
+#     and the chart gets secrets.create=false, so no password is stored in the release record the agent reads;
+#   - autoUpgrade.enabled=true.
+# preflight refuses a deploy whose driver cannot see the live release (release_driver.py --deploy-driver), because
+# `helm upgrade --install` would then put a second release on top of it. So switching an EXISTING trust on needs
+# its release record moved to ConfigMaps first, and a trust that is on cannot be deployed without it.
+AUTO_UPGRADE ?= $(if $(KIT),$(shell sed -n 's/^K8S_AUTO_UPGRADE=//p' $(KIT_FILE) 2>/dev/null | tail -1))
+AUTO_UPGRADE_ON := $(filter 1 true yes,$(strip $(AUTO_UPGRADE)))
+# The name the chart gives its own Secret, and the one patch-kit-secrets patches.
+TRUST_SECRET_NAME ?= $(RELEASE_NAME)-flip-trust-secrets
+DEPLOY_HELM_DRIVER := $(if $(AUTO_UPGRADE_ON),configmap,secret)
+ifneq ($(AUTO_UPGRADE_ON),)
+export HELM_DRIVER := configmap
+endif
+
 # Determine which values files to pass
-VALUES_OPTS := -f $(VALUES_FILE)
-ifneq ($(strip $(SECRETS_FILE)),)
+VALUES_OPTS := $(if $(strip $(VALUES_FILE)),-f $(VALUES_FILE))
+ifneq ($(AUTO_UPGRADE_ON),)
+	# The Secret is outside the release, so its XNAT credentials' hash is passed in to roll the pods that
+	# read them when one changes (templates/_helpers.tpl flip-trust.xnatCredentialsChecksum, FLIP#1569).
+	XNAT_CREDENTIALS_CHECKSUM := $(shell grep -E '^[[:space:]]*(xnat-admin-password|xnat-service-user|xnat-service-password):' \
+		$(SECRETS_FILE) /dev/null 2>/dev/null | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
+	VALUES_OPTS := $(VALUES_OPTS) --set autoUpgrade.enabled=true --set secrets.create=false \
+		--set secrets.existingName=$(TRUST_SECRET_NAME) --set secrets.xnatCredentialsChecksum=$(XNAT_CREDENTIALS_CHECKSUM)
+else ifneq ($(strip $(SECRETS_FILE)),)
 	VALUES_OPTS := $(VALUES_OPTS) -f $(SECRETS_FILE)
 endif
 ifneq ($(strip $(OVERRIDES_FILE)),)
@@ -216,7 +250,7 @@ ifneq ($(strip $(TAG)),)
 	VALUES_OPTS := $(VALUES_OPTS) --set global.image.tag=$(TAG)
 endif
 
-.PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight template-egress-variants smoke-cstore selftest xnat-db-migrate-dump xnat-db-remove-old-cluster
+.PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 help: ## Display this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
@@ -236,6 +270,10 @@ update-deps: ## Update Helm chart dependencies
 preflight: ## Check all prerequisites before deploying (tools, cluster, files, kit)
 	@case "$(KIT_TRUST_DATA_SEED)" in true|false) ;; *) \
 		echo "❌ TRUST_DATA_SEED must be true or false in $(KIT_FILE), not '$(KIT_TRUST_DATA_SEED)'."; exit 1;; esac
+	@python3 $(CHART_DIR)/scripts/check_helm_timeout.py --helm-timeout "$(HELM_TIMEOUT)" \
+		--values $(CHART_DIR)/values.yaml \
+		$(foreach f,$(VALUES_FILE) $(SECRETS_FILE),--values $(f)) \
+		$(foreach f,$(OVERRIDES_FILE) $(PLATFORM_VALUES),--values $(f))
 	@HUB="$(HUB)" \
 	 KIT="$(KIT)" \
 	 KIT_FILE="$(KIT_FILE)" \
@@ -246,6 +284,29 @@ preflight: ## Check all prerequisites before deploying (tools, cluster, files, k
 	 KUBE_CONTEXT="$(KUBE_CONTEXT)" \
 	 CHART_KINDS="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>/dev/null | sed -n 's/^kind: //p' | sort -u | tr '\n' ' ')" \
 	 bash $(CHART_DIR)/scripts/preflight.sh
+	@python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) --namespace $(NAMESPACE) \
+		--kubectl "$(KUBECTL)" --deploy-driver $(DEPLOY_HELM_DRIVER)
+
+# AUTO_UPGRADE only: the trust Secret, applied from values-secrets.yaml with kubectl rather than as part of the
+# release, so the passwords never enter the release record. Rendered by the chart's own template so its keys and
+# encoding cannot drift from what the services read; autoUpgrade is forced off for this one render, since the chart
+# refuses secrets.create alongside it.
+apply-trust-secret: ## (AUTO_UPGRADE) Apply the trust Secret from values-secrets.yaml, outside the Helm release
+	@[ -n "$(SECRETS_FILE)" ] || { echo "❌ $(CHART_DIR)/values-secrets.yaml is required (make sync-kit KIT=<CODE> writes it)"; exit 1; }
+	$(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) -f $(SECRETS_FILE) \
+		--set secrets.create=true --set autoUpgrade.enabled=false --show-only templates/secrets.yaml \
+		| $(KUBECTL) apply --namespace $(NAMESPACE) -f -
+
+# FLIP#1997: a trust deployed before automatic upgrades has its release recorded in Secrets, which the agent cannot
+# see. This moves the record to ConfigMaps (every revision, with the passwords taken out of the values and the chart's
+# Secret out of the stored manifest) and touches no workload or volume. A plan unless CONFIRM=1; a second run is a
+# no-op. Afterwards the trust deploys with AUTO_UPGRADE=1. Rehearsed by trust/deploy/e2e/upgrade-agent/run.sh migrate.
+migrate-release-driver: ## (AUTO_UPGRADE) Move an existing trust's Helm release record from Secrets to ConfigMaps; CONFIRM=1 applies
+	python3 $(CHART_DIR)/scripts/migrate_release_driver.py --release $(RELEASE_NAME) --namespace $(NAMESPACE) \
+		--kubectl "$(KUBECTL)" --helm "$(HELM)" $(if $(filter 1,$(CONFIRM)),--apply)
+
+upgrade-agent-tick: ## (AUTO_UPGRADE) Run one auto-upgrade tick now from the trust's own CronJob; DRY_RUN=1 prints the decision only
+	KUBECTL="$(KUBECTL)" $(CHART_DIR)/scripts/upgrade-agent-tick.sh --namespace $(NAMESPACE) $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
 kit-secret: ## Put this trust's FL kit in a Secret for flClient.kit.source=secret (managed node pools, e.g. AKS)
 	@[ -n "$(KIT_SRC)" ] || { echo "❌ KIT_SRC=<the slot's kit directory: local/ startup/ … or certificates/ keys/> is required"; exit 1; }
@@ -291,12 +352,12 @@ download-vocab: ## Download the OMOP core vocabulary from the AI Centre bucket t
 	## folder from OHDSI Athena (trust/omop-db/README.md). Runs on this host, never in the
 	## cluster. VOCAB_S3_BUCKET overrides the bucket.
 	$(MAKE) -C $(REPO_ROOT)/trust/omop-db fetch-vocab-core VOCAB_CORE_BUNDLE=$(VOCAB_BUNDLE) $(if $(VOCAB_S3_BUCKET),VOCAB_S3_BUCKET=$(VOCAB_S3_BUCKET))
-	@echo "✅ Next: make stage-vocab VOCAB_DIR=$(REPO_ROOT)/trust/omop-db/data/$(VOCAB_BUNDLE) KUBE_CONTEXT=<ctx>"
+	@echo "✅ Next: make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=$(REPO_ROOT)/trust/omop-db/data/$(VOCAB_BUNDLE) KUBE_CONTEXT=<ctx>"
 
 stage-vocab: ## Place the unpacked OMOP core vocabulary onto the node (omopDb.vocabLoad.hostPath; run BEFORE deploy)
 	## Like stage-kit, through scripts/stage-to-node.sh (kind: docker cp; any other node: a pod):
 	##
-	##   make stage-vocab VOCAB_DIR=<folder with CONCEPT.csv, ...> KUBE_CONTEXT=<context>
+	##   make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder with CONCEPT.csv, ...> KUBE_CONTEXT=<context>
 	##
 	## With several nodes, name one with NODE=<name> and pin the load Job there
 	## (omopDb.vocabLoad.nodeSelector). It is read only for the first load. World-readable, as
@@ -327,6 +388,7 @@ stage-vocab: ## Place the unpacked OMOP core vocabulary onto the node (omopDb.vo
 # switched first, or Helm 4's server-side apply refuses it (FLIP#1524; scripts/migrate-strategy.sh).
 deploy-release: preflight ## Apply the chart and wait for the core workloads to roll out (no xnat-init)
 	$(ENSURE_NAMESPACE)
+	$(if $(AUTO_UPGRADE_ON),@$(SUBMAKE) --no-print-directory apply-trust-secret)
 	$(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) | \
 		NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBECTL="$(KUBECTL)" $(CHART_DIR)/scripts/migrate-strategy.sh
 	@$(CHECK_KIT_PATH)
@@ -410,7 +472,16 @@ smoke-cstore: ## Send a real C-STORE through the PACS and verify XNAT received i
 	## arrival time while received.log exists and gained no line. Not a pass, and not enough
 	## to fail a deploy on, so it is surfaced as a loud warning and this target still exits 0.
 	## 1 (a real failure) and 0 (a pass) are passed straight through.
-	@NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBE_CONTEXT=$(KUBE_CONTEXT) \
+	## With pacs.storeSenders set XNAT refuses a store from the trust's own Orthanc (FLIP#1143),
+	## so the smoke is skipped, saying why, rather than reported as a broken receiver.
+	@senders=$$($(HELM) get values $(RELEASE_NAME) -n $(NAMESPACE) --all -o json 2>/dev/null \
+		| python3 $(CHART_DIR)/scripts/store_senders.py 2>/dev/null); \
+	if [ -n "$$senders" ]; then \
+		echo "⏭️  C-STORE smoke skipped: XNAT's sender whitelist is on (pacs.storeSenders: $$senders), and this"; \
+		echo "   smoke stores from the trust's own Orthanc. Verify the DICOM path by importing one study from the PACS."; \
+		exit 0; \
+	fi; \
+	NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBE_CONTEXT=$(KUBE_CONTEXT) \
 		$(CHART_DIR)/scripts/smoke-cstore.sh; \
 	status=$$?; \
 	if [ $$status -eq 2 ]; then \
@@ -444,7 +515,6 @@ upgrade-trust-k8s: ## Move a deployed trust to a release tag (data-safe helm upg
 # Secret from the same kit, then a plain `helm upgrade` at that tag.
 _upgrade-trust-k8s-apply:
 	$(MAKE) sync-kit KIT=$(KIT) NO_NEXT_STEP=1
-	$(MAKE) xnat-db-migrate-dump
 	$(MAKE) deploy-release OVERRIDES_FILE=$(CHART_DIR)/k8s-trust-$(KIT).yaml TAG=$(shell sed -n 's/^DOCKER_TAG=//p' $(KIT_FILE) | tail -1) \
 	  || { $(MAKE) xnat-db-drop-unused-dump AFTER_FAILED_DEPLOY=1; exit 1; }
 	$(MAKE) xnat-db-drop-unused-dump
@@ -452,36 +522,19 @@ _upgrade-trust-k8s-apply:
 	  || { echo "⚠️  the release is live and rolled out, but xnat-init did not complete (see $(XNAT_INIT_HELP)). Re-run: $(XNAT_INIT_RERUN)"; exit 1; }
 	@echo "✅ $(KIT) is on $$(sed -n 's/^DOCKER_TAG=//p' $(KIT_FILE) | tail -1). Verify: kubectl -n $(NAMESPACE) get pods; trust-api /health reports the new version."
 
-# The PostgreSQL major the xnat-db image runs, and the release's XNAT pods (FLIP#1812).
-XNAT_DB_PG_MAJOR := $(shell sed -n 's/^PG_VERSION=\([0-9]*\).*/\1/p' $(REPO_ROOT)/trust/xnat/.env)
+# The release's XNAT pods (FLIP#1812).
 XNAT_POD = -n $(NAMESPACE) -l app.kubernetes.io/instance=$(RELEASE_NAME),app.kubernetes.io/component
 
-# Before a helm upgrade that moves xnat-db to a newer PostgreSQL major: stop xnat-web, then dump the
-# xnat database beside the running cluster on its volume, where the new image restores it on first
-# start. The helm upgrade brings xnat-web back. The old cluster stays for a rollback until
-# xnat-db-remove-old-cluster. A no-op without an xnat-db pod or once it is on that major.
-xnat-db-migrate-dump:
-	@set -e; \
-	pod=$$($(KUBECTL) get pod $(XNAT_POD)=xnat-db --field-selector=status.phase=Running -o name | head -1); \
-	[ -n "$$pod" ] || exit 0; \
-	current=$$($(KUBECTL) exec -n $(NAMESPACE) "$$pod" -c postgres -- sh -c 'cat "$$PGDATA/PG_VERSION"'); \
-	case "$$current:$(XNAT_DB_PG_MAJOR)" in *[!0-9:]*|:*|*:) \
-	  echo "❌ Cannot compare xnat-db's PostgreSQL major ('$$current') with the image's ('$(XNAT_DB_PG_MAJOR)', from PG_VERSION in trust/xnat/.env). Nothing was changed."; exit 1 ;; esac; \
-	[ "$$current" -lt $(XNAT_DB_PG_MAJOR) ] || exit 0; \
-	echo "⬆️  xnat-db moves from PostgreSQL $$current to $(XNAT_DB_PG_MAJOR): stopping xnat-web and dumping the xnat database for the new server to restore."; \
-	$(KUBECTL) scale deployment $(XNAT_POD)=xnat-web --replicas=0; \
-	$(KUBECTL) wait pod $(XNAT_POD)=xnat-web --for=delete --timeout=$(HELM_TIMEOUT) \
-	  || ! $(KUBECTL) get pod $(XNAT_POD)=xnat-web -o name | grep -q .; \
-	$(KUBECTL) exec -i -n $(NAMESPACE) "$$pod" -c postgres -- sh -s $(XNAT_DB_PG_MAJOR) \
-	  < $(REPO_ROOT)/trust/xnat/scripts/xnat_db_migrate_dump.sh || { \
-	  echo "❌ The dump failed, so nothing was upgraded. Starting xnat-web again on PostgreSQL $$current."; \
-	  $(KUBECTL) scale deployment $(XNAT_POD)=xnat-web --replicas=1; exit 1; }
+# The dump that has to precede a move to a newer PostgreSQL major is NOT a step here: the chart
+# takes it itself, in a pre-upgrade hook, so a plain `helm upgrade` and the auto-upgrade agent get
+# it too (xnat.db.migrateDump, templates/xnat-db-migrate-job.yaml, FLIP#2071). Compose keeps its
+# own `xnat-db-migrate-dump` in trust/xnat/Makefile, which has no hooks to run it from.
 
-# After the helm upgrade: remove a dump the deploy did not use, because xnat-db stayed on the old
-# major (xnat.image.pin or the kit's XNAT_TAG holds an older release). helm upgrade does not wait
-# for the StatefulSet, and the pod it is replacing still answers with the dump the new one needs, so
-# the rollout comes first. After a failed deploy the old server may be the one that stays, and the
-# dump goes all the same.
+# After the helm upgrade: remove a dump this deploy did not use. A pinned release (xnat.image.pin)
+# plans `skip` in the hook, so the only way a dump is left behind is a deploy that failed: the old
+# server may be the one that stays, and the hook's dump then belongs to a move that did not happen.
+# helm upgrade does not wait for the StatefulSet, and the pod it is replacing still answers with the
+# dump the new one needs, so the rollout comes first.
 xnat-db-drop-unused-dump:
 	@set -e; \
 	sts=$$($(KUBECTL) get statefulset $(XNAT_POD)=xnat-db -o name | head -1); \
@@ -591,11 +644,6 @@ template-egress-variants: ## Render the egress NetworkPolicy in default / harden
 clean: ## Clean up rendered output
 	@rm -f $(CHART_DIR)/*.rendered.yaml
 
-# $(VALUES_OPTS) for a render that starts from a release's own values: without its leading
-# `-f <chart values.yaml>`, which laid over them would reset every key to the chart default (Helm
-# starts from that file anyway). A VALUES_FILE the caller named is kept.
-VALUES_OPTS_OVER_RELEASE = $(if $(filter command environment,$(origin VALUES_FILE)),$(VALUES_OPTS),$(wordlist 3,$(words $(VALUES_OPTS)),$(VALUES_OPTS)))
-
 # Run one of the chart's hook Jobs on its own, outside a helm upgrade: render the chart with the
 # extra --set $(2), and when it renders a Job labelled app.kubernetes.io/component=$(1), replace any
 # earlier run of it and wait. $(3) names it in the output; $(4) is what to say when the chart renders
@@ -621,7 +669,7 @@ define run_chart_job
 	if [ -z "$(strip $(OVERRIDES_FILE))" ]; then \
 		$(HELM) get values $(RELEASE_NAME) --namespace $(NAMESPACE) -o yaml > $$vals \
 			|| { echo "❌  no release $(RELEASE_NAME) in $(NAMESPACE) — pass RELEASE_NAME/NAMESPACE."; exit 1; }; \
-		opts="-f $$vals $(VALUES_OPTS_OVER_RELEASE)"; \
+		opts="-f $$vals $(VALUES_OPTS)"; \
 		echo "   with the values release $(RELEASE_NAME) was deployed with."; \
 	fi; \
 	$(HELM) template $(RELEASE_NAME) $(CHART_DIR) \

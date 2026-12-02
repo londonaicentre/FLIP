@@ -31,6 +31,8 @@ the concurrency group that lets a second dispatch replace a window instead of qu
 stop behind it.
 """
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -116,6 +118,33 @@ def test_the_nightly_guard_stands_down_when_work_is_in_flight() -> None:
     )
 
 
+def test_the_nightly_guard_leaves_applies_to_the_stop_guard(tmp_path: Path) -> None:
+    # The power job's stop guard counts develop's applies under the apply lock. Counting them here as
+    # well, on every branch, let a production apply waiting for its FL approval keep staging up.
+    script = _jobs(LIFECYCLE)["nightly-guard"]["steps"][0]["run"]
+    calls = tmp_path / "calls"
+    gh = tmp_path / "gh"
+    gh.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$2" >> "{calls}"\n')
+    gh.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "GH_REPO": "owner/repo",
+        "THIS_RUN": "1",
+    }
+    subprocess.run(["bash", "-c", script], env=env, check=True)
+    queried = calls.read_text().splitlines()
+    assert queried
+    assert all("/workflows/staging_lifecycle.yml/runs?status=" in url for url in queried), queried
+    power = _jobs(LIFECYCLE)["power"]
+    guard = next(step for step in power["steps"] if step.get("id") == "stop_guard")
+    assert "github.event_name == 'schedule'" in guard["if"]
+    assert "staging-stop-guard.sh" in guard["run"]
+    assert (tmp_path / "output").read_text() == "proceed=true\n"
+
+
 @pytest.mark.parametrize(
     ("path", "job_names"),
     [
@@ -163,13 +192,12 @@ def test_drift_plans_staging_whether_or_not_it_is_stopped() -> None:
 
 def test_the_fl_gate_is_released_by_a_measurement_not_a_literal() -> None:
     """The gate's release must come from the describe step, never a hard-coded true."""
-    gate = next(step for step in _jobs(APPLY)["apply"]["steps"] if step.get("name") == "Check the plan for FL impact")
-    released_by = gate["env"]["FL_SERVICES_STOPPED"]
-    assert released_by == "${{ steps.fl_state.outputs.fl_stopped }}", (
-        "FL_SERVICES_STOPPED must be the measured ECS state, not a constant: a literal true would "
-        f"disable hazard B's gate outright (got {released_by!r})"
-    )
-    probe = next(step for step in _jobs(APPLY)["apply"]["steps"] if step.get("id") == "fl_state")
+    for job_name, step_name in (("plan-impact", "Classify the plan"), ("apply", "Recheck FL impact after approval")):
+        gate = next(step for step in _jobs(APPLY)[job_name]["steps"] if step.get("name") == step_name)
+        assert gate["env"]["FL_SERVICES_STOPPED"] == "${{ steps.prepare.outputs.fl_stopped }}"
+    action = _load(REPO_ROOT / ".github/actions/prepare-terraform/action.yml")
+    assert action["outputs"]["fl_stopped"]["value"] == "${{ steps.fl_state.outputs.fl_stopped }}"
+    probe = next(step for step in action["runs"]["steps"] if step.get("id") == "fl_state")
     assert probe["if"] == "github.ref_name != 'main'", (
         "the measurement must never run on main: production is not stopped by anything, so a true "
         "there could only come from a bug"
@@ -213,7 +241,7 @@ def test_the_hold_runs_outside_the_apply_run() -> None:
     """The tf-apply-<ref> group holds a run until its last job: a called hold queued the next merge behind it."""
     stop = _jobs(APPLY)["hold-then-stop-staging"]
     assert "uses" not in stop, "the hold must be dispatched as its own run, not called as a reusable workflow"
-    assert stop["permissions"] == {"actions": "write"}
+    assert stop["permissions"] == {"actions": "write", "contents": "read"}
     run = " ".join(step.get("run", "") for step in stop["steps"])
     assert "gh workflow run staging_lifecycle.yml" in run
     assert "action=hold-then-stop" in run
@@ -230,3 +258,18 @@ def test_the_staging_apply_role_trusts_the_power_workflow() -> None:
     assert "local.apply_workflow_refs" in (module / "iam_apply.tf").read_text(), (
         "the apply trust policy must use the set, not the single apply ref"
     )
+
+
+def test_the_end_to_end_check_waits_for_the_applied_build() -> None:
+    """The old task answers until the rollout lands, so a 200 alone passes a rollback (FLIP#2120)."""
+    jobs = _jobs(APPLY)
+    assert jobs["apply"]["outputs"]["hub_tag"] == "${{ steps.prepare.outputs.hub_tag }}"
+    action = _load(REPO_ROOT / ".github/actions/prepare-terraform/action.yml")
+    assert action["outputs"]["hub_tag"]["value"] == "${{ steps.hub-tag.outputs.tag }}"
+    record = next(step for step in action["runs"]["steps"] if step.get("id") == "hub-tag")
+    assert "DOCKER_TAG" in record["run"], "the tag the check waits for is the one resolve-image-tags.sh pinned"
+    probe = next(step for step in jobs["staging-end-to-end"]["steps"] if step.get("id") == "probe")
+    assert probe["env"]["EXPECTED"] == "${{ needs.apply.outputs.hub_tag }}"
+    assert '"${version}" == "${EXPECTED}"' in probe["run"], "the probe must compare /health's version"
+    report = next(step for step in jobs["staging-end-to-end"]["steps"] if step.get("name") == "Report the result")
+    assert "stale)" in report["run"], "a hub answering as another build must fail the job too"

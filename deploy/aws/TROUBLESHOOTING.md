@@ -112,9 +112,9 @@ If you regress this: confirm the ALB listener rule's `target_group_arn` is `aws_
 
 **Symptom**: On ECS `fl-api-net-1` boots, registers in Cloud Map, but its FLARE admin client hangs trying to reach fl-server. `fl-server-net-1` is healthy on the NLB and reachable from off-VPC trust FL clients.
 
-**Root cause**: fl-api is the FLARE admin client and connects directly to fl-server inside the VPC (the NLB path is reserved for off-VPC trust FL clients). The fl-server SG had no ingress on 8002 from the fl-api SG, so the in-VPC connect attempt timed out.
+**Root cause**: fl-api is the FLARE admin client. Its admin kit dials the bare `fl-server-net-1` name, which resolves to the internal NLB (the private zone in `fl_ingress_lza.tf`), so the connection goes fl-api → internal NLB → fl-server. A security group on that path that does not admit it times the connect out.
 
-**Fix**: `ecs_sg.tf` now opens fl-server SG ingress on 8002 from the fl-api SG. If you add another in-VPC FLARE admin consumer, add its SG to the same ingress rule.
+**Fix**: the NLB security group admits the fl-api SG on the FL port (`fl_internal_nlb_ingress_fl_api`, `fl_ingress_lza.tf`), and fl-server admits the NLB (`ecs_fl_server_ingress_internal_nlb`). If you add another in-VPC FLARE admin consumer that uses the kit's bare name, add a rule naming its SG beside `fl_internal_nlb_ingress_fl_api`. Never open the NLB to the VPC CIDR (FLIP#2168).
 
 ---
 

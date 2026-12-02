@@ -40,20 +40,20 @@ on ECS it is a `secrets` entry of every task that calls the API) and it opens no
 ## Endpoints
 
 The app is a FastAPI instance mounted at the service root (no prefix), grouped by router tag
-(`Health`, `Application`, `Jobs`, `System`). The **authoritative, always-current** list — methods,
-parameters, and request/response schemas — is the OpenAPI spec served by the running service:
+(`Health`, `Application`, `Jobs`, `System`). Methods, parameters and request/response schemas are in
+the OpenAPI spec, which the service serves only when `ENV=development` (the dev composes and the standalone
+harness set it), because the docs routes answer without the FL API key; anywhere else they are 404:
 
 - Swagger UI: `/docs`
 - ReDoc: `/redoc`
 - OpenAPI JSON: `/openapi.json`
 
-This README only pins the **contract** the Central Hub depends on; for exact shapes read `/docs`
-or the routers under [`fl_api/routers/`](./fl_api/routers/).
+For exact shapes read `/docs` in development or the routers under [`fl_api/routers/`](./fl_api/routers/).
 
 ### What the Central Hub calls
 
-The Hub drives a net **only** through these endpoints
-(see `flip_api/fl_services/services/fl_service.py`):
+These are the only endpoints the API serves besides `/` and `/health/`: the Hub drives a net through them
+(see `flip_api/fl_services/services/fl_service.py`), and nothing else calls the API.
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
@@ -70,13 +70,8 @@ All of these wrap `FLIP_Session` except `upload_app`, which only stages files an
 `version`, the build the container runs: the baked `FLIP_RELEASE` image tag, or the pyproject
 version for a local build.
 
-### Debug / admin endpoints
-
-The routers also expose FLARE admin operations for manual debugging and direct interaction with a
-net — `get_system_info`, `get_connected_client_list`, `get_working_directory`, `restart`,
-`shutdown`, `shutdown_system`, `show_errors`, `show_stats`, `reset_errors`, `delete_job`,
-`download_job`, `get_available_apps_to_upload`. These are **not** part of the Central Hub contract;
-see `/docs` for their signatures.
+FLARE's own admin operations (restart, shutdown, job errors and stats, deleting or downloading a job)
+are not exposed here; an operator runs them from the FLARE admin console with the net's admin kit.
 
 Training code in a running job does not use this API: it reaches the Central Hub directly through
 the `flip` package ([`flip-utils/flip/`](../../../flip-utils/flip/)).

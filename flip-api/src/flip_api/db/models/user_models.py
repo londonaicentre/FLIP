@@ -55,6 +55,7 @@ class PermissionRef(Enum):
     # (see TRUST_SCOPED_PERMISSIONS below and `has_trust_permissions`).
     CAN_APPROVE_FOR_TRUST = UUID("3f9c5d21-7a64-4f0e-9b1d-2c8e6a4b7f35")
     CAN_MANAGE_TRUST_GOVERNANCE = UUID("b7e41a68-0d2f-4c95-8e37-5a1b9c6d4e82")
+    CAN_MANAGE_TRUST_UPGRADES = UUID("a64cb9a4-39e9-41e8-bf90-7a494231c232")
     # Download the trust's kit and reissue its keys (FLIP#1852).
     CAN_MANAGE_TRUST_KIT = UUID("c5d2e9a1-4b73-4f86-9a0c-7e1d3b5f8246")
 
@@ -72,6 +73,7 @@ TRUST_SCOPED_PERMISSIONS: frozenset[UUID] = frozenset(
     {
         PermissionRef.CAN_APPROVE_FOR_TRUST.value,
         PermissionRef.CAN_MANAGE_TRUST_GOVERNANCE.value,
+        PermissionRef.CAN_MANAGE_TRUST_UPGRADES.value,
         PermissionRef.CAN_MANAGE_TRUST_KIT.value,
     }
 )
@@ -228,9 +230,9 @@ class AccessRequest(SQLModel, table=True):
     full_name: str = Field(max_length=255)
     reason_for_access: str = Field()
     status: AccessRequestStatus = Field(default=AccessRequestStatus.PENDING)
-    # Whether the best-effort admin-notification email was dispatched. Lets
-    # operators find requests still needing a manual follow-up when SES is down
-    # (`WHERE email_notified IS false`).
+    # Whether a daily admin summary has covered this request (FLIP#2135). The
+    # summary job picks up pending requests where this is false, so a request
+    # whose summary failed to send is covered by the next one.
     email_notified: bool = Field(default=False)
     # Cognito sub of the administrator who last enrolled/dismissed the request.
     handled_by_user_id: UUID | None = Field(default=None)

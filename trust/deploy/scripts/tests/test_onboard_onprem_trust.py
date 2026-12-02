@@ -1136,6 +1136,63 @@ def test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name() -> None:
     _assert(any("HUB=prod" in h and "run with HUB=" in h for h in check.hints), "says how it was judged", str(check))
 
 
+def test_68_host_os_row_names_the_release_and_warns_on_22_04() -> None:
+    """24.04 or newer passes; 22.04 warns with its end date; older, another OS or none warns (FLIP#2201)."""
+    print("\n[68] Host OS row")
+
+    def host(release: dict[str, str] | None):
+        side_effect = OSError("no os-release") if release is None else None
+        with mock.patch.object(mod.platform, "freedesktop_os_release", return_value=release, side_effect=side_effect):
+            return mod.check_host_os()
+
+    for version in ("24.04", "26.04"):
+        check = host({"ID": "ubuntu", "VERSION_ID": version, "PRETTY_NAME": f"Ubuntu {version} LTS"})
+        _assert(check.status == mod.Status.PASS, f"Ubuntu {version} passes", str(check))
+    check = host({"ID": "ubuntu", "VERSION_ID": "22.04", "PRETTY_NAME": "Ubuntu 22.04.5 LTS"})
+    _assert(check.status == mod.Status.WARN, "22.04 warns", str(check))
+    _assert(
+        "May 2027" in check.detail and "24.04" in check.hints[0], "22.04 gives its end date and the move", str(check)
+    )
+    check = host({"ID": "ubuntu", "VERSION_ID": "20.04", "PRETTY_NAME": "Ubuntu 20.04.6 LTS"})
+    _assert(check.status == mod.Status.WARN and "older" in check.detail, "20.04 warns as unsupported", str(check))
+    check = host({"ID": "rhel", "VERSION_ID": "9.4", "PRETTY_NAME": "Red Hat Enterprise Linux 9.4"})
+    _assert(check.status == mod.Status.WARN and "Red Hat" in check.detail, "another OS warns, named", str(check))
+    _assert(host(None).status == mod.Status.WARN, "no /etc/os-release warns, not a traceback")
+
+
+def test_67_dicom_sender_whitelist_row() -> None:
+    """Real PACS: unset or not address-bound is a WARN, AE@IP or an address passes; mocked PACS: set is a WARN."""
+    print("\n[67] DICOM sender whitelist row")
+    kit = "trust/.env.SITE.prod"
+    check = mod.check_dicom_senders
+    _assert(check({}, False, kit).status == mod.Status.PENDING, "no kit: pending")
+    for pacs in ({}, {"PACS_HOST": "orthanc"}):
+        _assert(check(pacs, True, kit).status == mod.Status.PASS, f"mocked PACS {pacs or '(unset)'}: PASS")
+    mock_set = check({"PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10"}, True, kit)
+    _assert(mock_set.status == mod.Status.WARN, "mocked PACS with a list: WARN", mock_set.detail)
+    _assert(any("upgrade-xnat" in h for h in mock_set.hints), "hint names the redeploy verb", str(mock_set))
+    _assert(check({"PACS_HOST": " "}, True, kit).status == mod.Status.FAIL, "empty PACS_HOST: FAIL")
+    real = {"PACS_HOST": "pacs.trust.nhs.uk"}
+    unset = check(real, True, kit)
+    _assert(unset.status == mod.Status.WARN, "real PACS, unset: WARN, never FAIL", unset.detail)
+    _assert(any("PACS_STORE_SENDERS=<AE>@<IP>" in h for h in unset.hints), "hint names the AE@IP form", str(unset))
+    _assert(any("upgrade-xnat" in h for h in unset.hints), "hint applies it with upgrade-xnat", str(unset))
+    _assert(not any("xnat-configure" in h for h in unset.hints), "not with xnat-configure alone", str(unset))
+    for senders, bad in (
+        ("PACSSTORE@10.0.0.10, PACSSTORE", "PACSSTORE:"),
+        ("PACSSTORE@", "PACSSTORE@:"),
+        ("PACSSTORE@pacs.trust.nhs.uk", "PACSSTORE@pacs.trust.nhs.uk:"),
+        ("PACSSTORE@0.0.0.0/0", "PACSSTORE@0.0.0.0/0:"),
+        ("::/0", "::/0:"),
+    ):
+        weak = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
+        _assert(weak.status == mod.Status.WARN, f"{senders!r}: WARN", weak.detail)
+        _assert(bad in weak.detail, f"{senders!r}: the WARN names the entry", weak.detail)
+    for senders in ("PACSSTORE@10.0.0.10", "10.0.0.10", "10.0.0.0/24, PACSSTORE@10.0.0.0/28"):
+        ok = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
+        _assert(ok.status == mod.Status.PASS, f"{senders!r}: PASS", ok.detail)
+
+
 def test_66_an_unset_data_dir_fails_naming_the_shared_fallback() -> None:
     """The deployed fallback is real but one directory for every trust on the host, so the line stays required
     and the row names the path, which must be the prod compose's (FLIP#2047)."""
@@ -1422,6 +1479,11 @@ def test_59_standalone_ready_also_names_the_upgrade() -> None:
 def main() -> None:
     if not SCRIPT.is_file():
         sys.exit(f"❌ {SCRIPT} not found")
+    # install_kit.py imports this module on the hosts' oldest Python (3.10), so loading it above is
+    # itself the test there; the checks need 3.11, which the checklist demands when it runs.
+    if sys.version_info < (3, 11):
+        print(f"⏭️  module loads on Python {sys.version.split()[0]}; its checks need 3.11, skipped")
+        return
 
     test_1_unreadable_dir_passes_not_crashes()
     test_2_populated_dir_passes()
@@ -1476,6 +1538,7 @@ def main() -> None:
     test_52_log_level_debug_warns_a_development_kit()
     test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name()
     test_66_an_unset_data_dir_fails_naming_the_shared_fallback()
+    test_67_dicom_sender_whitelist_row()
     test_53_log_level_info_passes_and_unset_warns()
     test_54_hub_shared_allows_the_other_backends_kit_date_empty()
     test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones()
@@ -1488,6 +1551,7 @@ def main() -> None:
     test_62_flip_data_root_holds_every_store_the_kit_does_not_name()
     test_63_a_data_root_never_strands_a_store_or_is_shared()
     test_64_a_data_dir_below_a_closed_directory_names_it()
+    test_68_host_os_row_names_the_release_and_warns_on_22_04()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")

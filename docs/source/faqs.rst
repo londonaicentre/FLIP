@@ -115,8 +115,8 @@ Can a Trust run both FL frameworks?
 What happens if the node goes offline during training?
    It depends on the framework. NVIDIA FLARE needs every selected Trust: the hub refuses to submit while one is
    disconnected, and a Trust that drops out after submission but before the job starts leaves the model waiting until
-   someone aborts it. Flower trains on whichever Trusts' clients (Flower calls them SuperNodes) are connected when the
-   run starts. A Trust that reconnects joins the next job. See :doc:`components/component-fl-nets`.
+   someone aborts it. Flower trains on exactly the Trusts selected for the run, and a Trust's client (Flower calls it a
+   SuperNode) that is disconnected keeps retrying until it is admitted. A Trust that reconnects joins the next job. See :doc:`components/component-fl-nets`.
 
 How is a Trust upgraded to a new release?
    The Trust's operator runs one upgrade command when ready; nothing on the hub pushes an upgrade. A site runs the
@@ -146,5 +146,5 @@ How are a Trust's keys rotated?
    the site stays online while the refreshed kit goes to its operator, whose upgrade command restarts every
    trust-internal container together. ``REVOKE_OLD=1`` cuts the old key off at once, for a leaked key. XNAT's credentials
    do not rotate with it. See :ref:`deploy-central-hub-rotate-trust-keys`.
-   For a site on a Docker Compose host, **Issue new keys** on the Trust's card in the FLIP UI does the same, cutting the
+   For a site on a Docker Compose host, **Issue new keys** in the Trust settings on My Trust does the same, cutting the
    old key off at once, and downloads the new kit.

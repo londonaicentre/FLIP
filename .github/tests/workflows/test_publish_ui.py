@@ -97,10 +97,10 @@ class PublishUi(unittest.TestCase):
         """Merging this before the platform creates the role must not turn every apply run red."""
         build = job("publish_ui.yml", "build")
         steps = re.findall(r"^      - name: (.+)$", build, re.MULTILINE)
-        assert steps[0] == "Check for the UI-publish role"
+        assert steps[:2] == ["Check the branch tip", "Check for the UI-publish role"]
         guard = r"^      - name: .+\n        if: steps\.role\.outputs\.set == 'true'$"
         guarded = re.findall(guard, build, re.MULTILINE)
-        assert len(guarded) == len(steps) - 1, "every build step after the role check must be skipped without it"
+        assert len(guarded) == len(steps) - 2, "every build step after the role check must be skipped without it"
         assert "configured: ${{ steps.role.outputs.set }}" in build
         assert "if: needs.build.outputs.configured == 'true'" in job("publish_ui.yml", "publish")
 
@@ -155,8 +155,12 @@ class ApplyPublishesTheUi(unittest.TestCase):
         ui = job("terraform_apply.yml", "ui")
         assert "needs: [apply, ui-cognito-ids]" in ui
         assert "uses: ./.github/workflows/publish_ui.yml" in ui
-        gate = "if: always() && needs.apply.result == 'success' && needs.ui-cognito-ids.result == 'success'"
-        assert f"    {gate}\n" in ui, ui
+        assert re.search(
+            r"^    if: always\(\) && needs\.apply\.result == 'success' && "
+            r"needs\.apply\.outputs\.applied == 'true' && needs\.ui-cognito-ids\.result == 'success'$",
+            ui,
+            re.MULTILINE,
+        ), ui
         assert permissions(ui) == {"contents": "read", "id-token": "write"}
 
     @staticmethod
@@ -228,16 +232,25 @@ class ApplyPublishesTheUi(unittest.TestCase):
         mismatch = next(line for line in check.splitlines() if "UI Cognito ids differ" in line)
         assert "AWS_COGNITO_USER_POOL_ID" in mismatch
         assert "AWS_COGNITO_APP_CLIENT_ID" in mismatch
-        # A re-run applies its own commit, so only the newest run cannot roll back; a fresh dispatch
-        # on main carries no release_tag and would pin sha images over a release.
-        assert "newest apply run" in mismatch
-        assert "Do not dispatch a new apply" in mismatch
+        assert "${remedy}" in mismatch
+        # A re-run applies its own commit, so on develop only the newest run cannot roll back. On
+        # main a re-run is refused, and a dispatch without release_tag would pin sha images over a
+        # release, so the remedy there is a dispatch that carries it.
+        for ref, says, never in [
+            ("develop", "newest apply run", "dispatch terraform_apply.yml"),
+            ("main", "with release_tag set", "re-run all jobs"),
+        ]:
+            with self.subTest(ref=ref):
+                run = self._bash(check, "Act on the apply job's verdict", VERDICT="mismatch", GITHUB_REF_NAME=ref)
+                assert run.returncode == 1, run.stdout + run.stderr
+                assert says in run.stdout, run.stdout
+                assert never not in run.stdout, run.stdout
 
     def test_the_cognito_check_job_asks_for_no_environment(self) -> None:
         """aws-prod has required reviewers: an environment here is one more approval on every production apply."""
         check = job("terraform_apply.yml", "ui-cognito-ids")
         assert "needs: apply\n" in check
-        assert "if: always() && needs.apply.result == 'success'\n" in check
+        assert "if: always() && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true'\n" in check
         assert "permissions: {}" in check
         assert "environment:" not in check
         assert "vars." not in check

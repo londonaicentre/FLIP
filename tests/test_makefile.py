@@ -188,13 +188,15 @@ class RestartFlFleetProxies(unittest.TestCase):
 
     def test_flower_restarts_the_proxies_with_the_servers(self):
         step = self._server_step("flower")
-        for svc in ("fl-server-net-1", "fl-server-net-2", "fl-fleet-proxy-net-1", "fl-fleet-proxy-net-2"):
-            assert svc in step.split(), step
+        for n in (1, 2):
+            for svc in ("fl-server-net", "fl-fleet-proxy-net", "fl-runtime-proxy-net", "fl-serverapp-net"):
+                assert f"{svc}-{n}" in step.split(), step
         assert "--remove-orphans" in step, step
 
     def test_nvflare_drops_leftover_proxies(self):
         step = self._server_step("nvflare")
-        assert "fl-fleet-proxy" not in step, step
+        for svc in ("fl-fleet-proxy", "fl-runtime-proxy", "fl-serverapp"):
+            assert svc not in step, step
         assert "--remove-orphans" in step, step
 
 
@@ -297,7 +299,7 @@ class HubScratchVolumes(unittest.TestCase):
     def test_restart_fl_removes_each_service_before_starting_it(self):
         lines = self._hub_compose_lines("restart-fl")
         assert not any("--force-recreate" in line for line in lines), lines
-        for svc in ("flip-api", "fl-api-net-1", "fl-server-net-1", "register-supernode-keys-net-1"):
+        for svc in ("flip-api", "fl-api-net-1", "fl-server-net-1", "fl-serverapp-net-1", "fl-runtime-proxy-net-1"):
             removed = next(i for i, line in enumerate(lines) if " rm -fsv " in line and svc in line.split())
             started = next(i for i, line in enumerate(lines) if " up " in line and svc in line.split())
             assert removed < started, lines
@@ -1145,8 +1147,48 @@ class E2eSmokeSpleenBackend(unittest.TestCase):
                 for rel in (model_dir, query):
                     assert (REPO / "flip-api" / rel).exists(), (target, backend, rel)
 
+    def test_a_command_line_enrichment_replaces_the_default_and_keeps_its_project_id(self):
+        """A trust whose XNAT is out of reach (a TRE) swaps in its own step; `$$` survives one make."""
+        step = "--data-enrichment-cwd /tmp/s --data-enrichment-cmd 'echo $$FLIP_PROJECT_ID > /tmp/s/id'"
+        out = dry_run("e2e_smoke_spleen", "FL_BACKEND=nvflare", f"ENRICHMENT_ARGS={step}", subdir="flip-api")
+        assert "upload_spleen_labels_to_xnat.py" not in out, out
+        assert "echo $FLIP_PROJECT_ID > /tmp/s/id" in out, out
+
+
+class FlipApiEnvFile(unittest.TestCase):
+    """`make -C flip-api` loads the env file HUB names, so a smoke against a remote hub runs with that
+    hub's settings (FLIP#2127). It used to load .env.development whatever HUB said."""
+
+    PROBE = "print-env-file:\n\t@echo MAIN_ENV_FILE=$(MAIN_ENV_FILE)\n"
+
+    def env_file(self, hub: str, env: dict[str, str] | None = None) -> str:
+        result = run_target("print-env-file", subdir="flip-api", probe=self.PROBE, hub=hub, env=env)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return re.search(r"MAIN_ENV_FILE=(\S+)", result.stdout)[1]
+
+    def test_hub_picks_the_hub_env_file(self):
+        assert self.env_file("prod") == ".env.prod"
+        assert self.env_file("stag") == ".env.stag"
+
+    def test_no_hub_keeps_the_development_file(self):
+        assert self.env_file("") == ".env.development"
+
+    def test_the_root_makefile_choice_still_wins(self):
+        """The root exports MAIN_ENV_FILE to every `make -C flip-api`, so a second dev hub keeps its file."""
+        assert self.env_file("prod", env={"MAIN_ENV_FILE": ".env.b.development"}) == ".env.b.development"
+
 
 HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")
+
+
+# What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.
+GENERATED = (
+    "FL_API_KEY",
+    "KEYCLOAK_ADMIN_PASSWORD",
+    "KEYCLOAK_ADMIN_CLIENT_SECRET",
+    "FLOWER_SUPEREXEC_SECRET",
+    "FLOWER_SUPERVISOR_KEY",
+)
 
 
 class FirstUpFlApiKey(unittest.TestCase):
@@ -1157,6 +1199,11 @@ class FirstUpFlApiKey(unittest.TestCase):
 
     def run_up(self, env_text, *extra, chosen=".env.b.development"):
         """`make up-no-trust` in a scratch checkout: compose's key, and the one the generator left in `chosen`."""
+        seen, written = self.run_up_all(env_text, *extra, chosen=chosen)
+        return seen["FL_API_KEY"], written["FL_API_KEY"]
+
+    def run_up_all(self, env_text, *extra, chosen=".env.b.development"):
+        """Like run_up, for every generated value: what compose saw, and what the env file holds."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             root = base / "checkout"
@@ -1181,11 +1228,11 @@ class FirstUpFlApiKey(unittest.TestCase):
             (bin_dir / "docker").write_text(
                 f"#!{sys.executable}\nimport json, os, sys\n"
                 "if 'compose' in sys.argv and 'up' in sys.argv:\n"
-                f"    json.dump(os.environ.get('FL_API_KEY'), open({str(seen)!r}, 'w'))\n"
+                f"    json.dump({{k: os.environ.get(k) for k in {GENERATED!r}}}, open({str(seen)!r}, 'w'))\n"
             )
             for stub in bin_dir.iterdir():
                 stub.chmod(0o755)
-            excluded = {"MAKEFLAGS", "PROD", "FLIP_INSTANCE", "FORCE", "ENV_FILE", "FL_API_KEY"}
+            excluded = {"MAKEFLAGS", "PROD", "HUB", "FLIP_INSTANCE", "FORCE", "ENV_FILE", *GENERATED}
             env = {key: value for key, value in os.environ.items() if key not in excluded}
             env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
             skipped = ("create-networks", "_ensure-fl-jobs-dir", "_ensure-object-store-dir", "_check-fl-provisioned")
@@ -1204,7 +1251,7 @@ class FirstUpFlApiKey(unittest.TestCase):
                 key, sep, value = line.partition("=")
                 if sep:
                     written.setdefault(key, value.strip())
-            return json.loads(seen.read_text()), written["FL_API_KEY"]
+            return json.loads(seen.read_text()), written
 
     def test_compose_gets_the_key_the_generator_wrote(self):
         cases = {
@@ -1235,9 +1282,47 @@ class FirstUpFlApiKey(unittest.TestCase):
                 assert compose, recipe
                 assert all("$(FRESH_FL_API_KEY)" in line for line in compose), recipe
 
+    def test_every_target_that_mints_the_keycloak_secrets_composes_with_them(self):
+        # Compose refuses any command (down and build too) while a `${VAR:?}` is unset, so the targets
+        # a new or pre-existing checkout runs first mint the secrets, and their compose lines read them
+        # fresh: the env file was exported before the generator ran. A sub-make re-reads it itself.
+        makefile = (REPO / "Makefile").read_text()
+        targets = re.findall(r"^([\w-]+):[^=\n]*\bgenerate-keycloak-secrets\b", makefile, re.M)
+        assert {"up", "up-no-trust", "down", "build", "central-hub"} <= set(targets), targets
+        for target in targets:
+            recipe = re.search(rf"^{re.escape(target)}:.*\n((?:\t.*\n|\n)+)", makefile, re.M)[1]
+            compose = [line for line in recipe.splitlines() if COMPOSE_COMMAND.search(line)]
+            with self.subTest(target=target):
+                assert all("$(FRESH_FL_API_KEY)" in line for line in compose), recipe
+
+    def test_compose_gets_the_keycloak_secrets_the_generator_wrote(self):
+        # An empty password and the old shipped client secret: both minted afresh.
+        stale = (
+            "FL_API_KEY=k\nKEYCLOAK_ADMIN_PASSWORD=\n"
+            "KEYCLOAK_ADMIN_CLIENT_SECRET=flip-dev-admin-secret\n"  # pragma: allowlist secret
+        )
+        seen, written = self.run_up_all(stale)
+        for name in ("KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_CLIENT_SECRET"):
+            with self.subTest(name=name):
+                assert len(written[name]) >= 32, written
+                assert seen[name] == written[name], seen
+
+    def test_up_mints_the_flower_hub_secrets_and_composes_with_them(self):
+        makefile = (REPO / "Makefile").read_text()
+        for target in ("up", "up-no-trust"):
+            with self.subTest(target=target):
+                line = re.search(rf"^{target}:(.*)$", makefile, re.M)[1]
+                assert "generate-flower-hub-secrets" in line.split(), line
+        seen, written = self.run_up_all("FL_API_KEY=k\nFLOWER_SUPEREXEC_SECRET=keep\n")
+        assert seen["FLOWER_SUPEREXEC_SECRET"] == written["FLOWER_SUPEREXEC_SECRET"] == "keep"
+        assert len(written["FLOWER_SUPERVISOR_KEY"]) >= 32
+        assert seen["FLOWER_SUPERVISOR_KEY"] == written["FLOWER_SUPERVISOR_KEY"]
+
     def test_the_example_ships_no_key(self):
         example = (REPO / ".env.development.example").read_text()
         assert re.search(r"^FL_API_KEY=$", example, re.M), "the example's key must be empty"
+        for name in ("FLOWER_SUPEREXEC_SECRET", "FLOWER_SUPERVISOR_KEY"):
+            assert re.search(rf"^{name}=$", example, re.M), f"the example's {name} must be empty"
 
 
 if __name__ == "__main__":

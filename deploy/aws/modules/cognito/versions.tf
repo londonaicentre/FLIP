@@ -14,8 +14,8 @@
 
 # No provider block: the calling root configures the provider. The aws
 # constraint matches the root's (../../main.tf), so this module never resolves a
-# version the root would not; random is used only here (the Cognito domain
-# suffix).
+# version the root would not; random gives the Cognito domain suffix here, under
+# the root's constraint.
 
 terraform {
   required_version = ">= 1.13.1"

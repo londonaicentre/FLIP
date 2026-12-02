@@ -35,11 +35,12 @@ import glob
 import json
 import os
 import shutil
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+import stat
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 SENTINEL_PREFIX = ".flip_complete-"
 SENTINEL_VERSION = 1
@@ -300,6 +301,59 @@ def remove_accessions_except(
             except OSError:
                 failed.append(project)
     return sorted(removed), sorted(failed)
+
+
+@contextmanager
+def open_dir_beneath(base_dir: str, names: Sequence[str]) -> Iterator[int]:
+    """
+    Opens the directory ``<base_dir>/<names...>`` one level at a time, each under its parent's descriptor.
+
+    The FL client can write below ``base_dir``, so a path checked there can be swapped for a link before it is
+    opened. No level is opened through a symlink, and what is read below it is reached from the descriptor.
+
+    Args:
+        base_dir (str): A directory the FL client cannot write (the images root).
+        names (Sequence[str]): The directory names below it, one per level.
+
+    Yields:
+        int: The descriptor of the last level.
+
+    Raises:
+        ValueError: If a name is empty, a dot directory, or contains a path separator.
+        FileNotFoundError: If a level is missing, or is a file or a symlink.
+    """
+    for name in names:
+        _validate_component("directory name", name)
+    with ExitStack() as stack:
+        fd = stack.enter_context(_dir_fd(os.path.realpath(base_dir), None))
+        for name in names:
+            fd = stack.enter_context(_dir_fd(name, fd))
+        if fd is None:
+            raise FileNotFoundError(f"No directory {'/'.join(names)!r} below {base_dir} (missing, or a link)")
+        yield fd
+
+
+def open_file_beneath(dir_fd: int, name: str) -> BinaryIO | None:
+    """
+    Opens the regular file ``name`` in an open directory, never through a symlink.
+
+    Read and size the file from the returned object, never again by path.
+
+    Returns:
+        BinaryIO | None: The file, open for reading; None when it is missing, a symlink, or not a regular file.
+    """
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+    except OSError as e:
+        # ENXIO / EOPNOTSUPP: a socket, which cannot be opened.
+        if e.errno not in (errno.ENOENT, errno.ELOOP, errno.ENXIO, errno.EOPNOTSUPP):
+            raise
+        return None
+    file = os.fdopen(fd, "rb")
+    if not stat.S_ISREG(os.fstat(fd).st_mode):  # a FIFO or a device; O_NONBLOCK kept the open from waiting
+        file.close()
+        return None
+    return file
 
 
 @contextmanager

@@ -61,7 +61,8 @@ Docker Compose host — download the kit from the FLIP UI
 #. *FLIP admin:* make the site's contact a Trust Admin of that trust (:ref:`assigning-a-trust-admin`), and tell them
    which release the hub runs (its ``/api/health`` reports it). From then on the trust's Trust Admins, not the hub,
    approve or decline its projects.
-#. *Trust Admin:* open **My Trust** and, under **Trust kit**, click **Download kit**. The browser saves
+#. *Trust Admin:* open **My Trust**, click the gear at the top right for **Trust settings** and, under **Trust kit**,
+   click **Download kit**. (A FLIP admin who has just added the trust lands there already.) The browser saves
    ``flip-trust-kit-<CODE>-<date>.tar.gz.enc`` and a dialog shows its passphrase once. Save the passphrase: the hub
    keeps neither it nor the file.
 #. *Trust Admin or trust operator:* copy the file to the trust host. In a checkout of that release
@@ -82,8 +83,8 @@ Docker Compose host — download the kit from the FLIP UI
 .. important::
 
    The first download creates the trust's two keys, and it is the only download that carries them. Leave it to the
-   site's Trust Admin: a FLIP admin can also download from the trust's card on **Connection Status**, and would then
-   be the one holding the keys. Every later download is an *update* kit with the hub-shared settings and FL
+   site's Trust Admin: a FLIP admin can also download it, from **Trust settings** on the trust's My Trust page, and
+   would then be the one holding the keys. Every later download is an *update* kit with the hub-shared settings and FL
    credentials only. If the first download or its passphrase is lost, see `Later — issue new keys`_.
 
 .. warning::
@@ -337,12 +338,12 @@ Later — rotate hub-shared settings
 When the admin changes a hub-shared value (the encryption key, image tags or FL backend), the credentials do not need
 to be re-issued.
 
-**Docker Compose host, from the FLIP UI.** The trust's card shows *Kit update available* when a hub-shared setting
-or the date of the FL kits has changed since the kit was last downloaded from the UI. A trust whose kit was never
-downloaded there shows no such label.
+**Docker Compose host, from the FLIP UI.** On **My Trust**, the gear at the top right carries a dot and **Trust
+settings** shows *Update available* when a hub-shared setting or the date of the FL kits has changed since the kit was
+last downloaded from the UI. A trust whose kit was never downloaded there shows no such label.
 
-#. *Trust Admin:* click **Download kit** on the card and save the passphrase. This is an update kit: it carries no
-   keys and leaves the trust's own untouched.
+#. *Trust Admin:* open **Trust settings**, click **Download kit** and save the passphrase. This is an update kit: it
+   carries no keys and leaves the trust's own untouched.
 #. *Trust operator:* with no FL job running, install it and apply it from the repo root:
 
    .. code-block:: shell
@@ -387,7 +388,7 @@ The trust keeps its id, code and FL slot.
    The hub refuses the old API key at once. The trust is offline until the new kit is installed and its containers
    are recreated, so agree a time with the site and make sure no FL job is running.
 
-#. On the trust's card, click **Issue new keys** and type the trust's code to confirm. The browser saves a kit that
+#. In **Trust settings** on My Trust, click **Issue new keys** and type the trust's code to confirm. The browser saves a kit that
    carries the new keys, and the dialog shows its passphrase once.
 #. *Trust operator:* install and apply it exactly as an update kit above. The trust-internal service key changes
    with the API key, and ``upgrade-onprem-trust`` recreates every container that holds either.

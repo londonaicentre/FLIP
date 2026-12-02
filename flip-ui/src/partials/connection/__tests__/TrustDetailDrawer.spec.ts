@@ -256,11 +256,11 @@ describe("TrustDetailDrawer", () => {
         }
     });
 
-    it("shows the degraded issue banner with the affected-container count", async () => {
+    it("shows the degraded issue banner with the affected-service count", async () => {
         await mountDrawer(degradedTrust());
 
-        // xnat down + omop degraded → 2 containers affecting service.
-        expect(q("[data-test='drawer-banner']")?.textContent).toContain("2 containers affecting service.");
+        // xnat down + omop degraded → 2 services affecting the Trust.
+        expect(q("[data-test='drawer-banner']")?.textContent).toContain("2 services affecting the Trust.");
     });
 
     it("shows the offline issue banner when trust-api is unreachable", async () => {
@@ -278,11 +278,10 @@ describe("TrustDetailDrawer", () => {
         expect(q("[data-test='drawer-panel']")?.textContent).toContain("Online");
     });
 
-    it("labels the container section with the count", async () => {
+    it("labels the service section with the count", async () => {
         await mountDrawer(degradedTrust());
-        expect(q("[data-test='drawer-panel']")?.textContent).toContain("Containers · 6");
+        expect(q("[data-test='drawer-panel']")?.textContent).toContain("Services · 6");
     });
-
     it("emits close from the ✕ button", async () => {
         const w = await mountDrawer(degradedTrust());
 

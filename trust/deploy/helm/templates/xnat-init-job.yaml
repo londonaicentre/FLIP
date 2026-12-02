@@ -101,8 +101,6 @@ spec:
             - -c
             - |
               set -euo pipefail
-              # XNAT's factory password when the Secret has no xnat-admin-initial-password key.
-              export XNAT_ADMIN_INITIAL_PASSWORD="${XNAT_ADMIN_INITIAL_PASSWORD-admin}"
               cd /data/xnat/config
               bash configure-xnat.sh
           env:
@@ -115,13 +113,6 @@ spec:
               value: "1"
             - name: XNAT_ADMIN_USER
               value: {{ .Values.xnat.web.adminUser | quote }}
-            # Optional: absent, the command above uses `admin` (FLIP#1692).
-            - name: XNAT_ADMIN_INITIAL_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-                  key: xnat-admin-initial-password
-                  optional: true
             - name: XNAT_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -171,6 +162,9 @@ spec:
               value: {{ .Values.pacs.label | quote }}
             - name: PACS_SUPPORTS_EXTENDED_NEGOTIATIONS
               value: {{ .Values.pacs.supportsExtendedNegotiations | quote }}
+            # A list is joined: a YAML list renders as "[a b]", one entry no sender matches.
+            - name: PACS_STORE_SENDERS
+              value: {{ if kindIs "slice" .Values.pacs.storeSenders }}{{ join "," .Values.pacs.storeSenders | quote }}{{ else }}{{ .Values.pacs.storeSenders | quote }}{{ end }}
             # Throttle: a production PACS may refuse further associations after a certain volume.
             - name: PACS_AVAILABILITY_DAYS
               value: {{ .Values.pacs.availability.days | quote }}

@@ -37,8 +37,8 @@ from pathlib import Path
 # Trust-local passwords minted per kit, so no site ever runs the template's mock-stack
 # defaults. Must stay in lockstep with TRUST_LOCAL_PASSWORD_KEYS in onboard_onprem_trust.py,
 # whose readiness checklist refuses a stag/prod kit that still carries a template value.
-# XNAT_ADMIN_INITIAL_PASSWORD is deliberately absent: it is XNAT's factory password, which
-# xnat-init replaces with XNAT_ADMIN_PASSWORD.
+# token_urlsafe's alphabet matters for XNAT_ADMIN_PASSWORD: make-xnat-config.sh writes it into
+# XNAT's prefs-init.ini, where a value is one line of plain text (FLIP#1569).
 TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
     "ORTHANC_PASSWORD",
     "OMOP_POSTGRES_PASSWORD",

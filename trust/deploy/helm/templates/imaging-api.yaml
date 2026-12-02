@@ -73,6 +73,9 @@ spec:
         {{- if include "flip-trust.sharedImagesOneNode" . }}
         flip/shared-images: "true"
         {{- end }}
+      annotations:
+        # Restarts when the XNAT credentials change: it reads the service account once, at start (FLIP#1569).
+        checksum/xnat-credentials: {{ include "flip-trust.xnatCredentialsChecksum" . | quote }}
     spec:
       enableServiceLinks: false
       serviceAccountName: {{ include "flip-trust.fullname" . }}-imaging-api

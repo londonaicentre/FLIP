@@ -19,7 +19,6 @@ from nvflare.fuel.flare_api.api_spec import AuthenticationError, JobNotFound
 
 from fl_api.app import app
 from fl_api.core.dependencies import get_session, get_studies
-from fl_api.utils.schemas import TargetType
 from fl_api.utils.study_sessions import StudySessions
 
 
@@ -36,16 +35,6 @@ def override_session(client):
         # /abort_job ignores abort_job's return value (it builds JobMetadata directly).
         return None
 
-    def delete_side_effect(job_id: str):
-        if job_id not in existing_jobs:
-            raise JobNotFound(f"Job {job_id} not found.")
-        return {"status": "success", "info": f"Job {job_id} deleted."}
-
-    def reset_errors_side_effect(job_id: str):
-        if job_id not in existing_jobs:
-            raise JobNotFound(f"Job {job_id} not found.")
-        return None
-
     def list_jobs_side_effect(detailed=False, limit=None, id_prefix=None, name_prefix=None, reverse=False):
         # mimic realistic FLARE output: keys are job_id/job_name, status values are RunStatus strings
         jobs = [
@@ -57,8 +46,6 @@ def override_session(client):
         return jobs
 
     fake_session.abort_job.side_effect = abort_side_effect
-    fake_session.delete_job.side_effect = delete_side_effect
-    fake_session.reset_errors.side_effect = reset_errors_side_effect
     fake_session.list_jobs.side_effect = list_jobs_side_effect
 
     app.dependency_overrides[get_session] = lambda: fake_session
@@ -111,19 +98,6 @@ def test_list_jobs_internal_error(client, override_session):
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
-def test_reset_errors_success(client):
-    response = client.post("/reset_errors", params={"job_id": "1234"})
-    assert response.status_code == status.HTTP_200_OK
-    data = response.json()
-    assert data["status"] == "success"
-    assert "reset" in data["info"].lower()
-
-
-def test_reset_errors_job_not_found(client):
-    response = client.post("/reset_errors", params={"job_id": "9999"})
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-
-
 def test_abort_job_success(client):
     response = client.delete("/abort_job/1234")
     assert response.status_code == status.HTTP_200_OK
@@ -132,19 +106,6 @@ def test_abort_job_success(client):
 
 def test_abort_job_not_found(client):
     response = client.delete("/abort_job/9999")
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-
-
-def test_delete_job_success(client):
-    response = client.delete("/delete_job/1234")
-    assert response.status_code == status.HTTP_200_OK
-    data = response.json()
-    assert data["status"] == "success"
-    assert "deleted" in data["info"]
-
-
-def test_delete_job_not_found(client):
-    response = client.delete("/delete_job/9999")
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
@@ -275,15 +236,6 @@ def test_abort_job_uses_the_named_study_session(client, override_session, study_
     override_session.abort_job.assert_not_called()
 
 
-def test_download_job_uses_the_named_study_session(client, study_sessions):
-    study_sessions["p1"] = MagicMock()
-    study_sessions["p1"].download_job_result.return_value = "/tmp/result"
-
-    response = client.get("/download_job/s1", params={"study": "p1"})
-
-    assert response.json() == "/tmp/result"
-
-
 def test_list_jobs_fails_on_an_authentication_error_that_is_not_a_lost_study(client, study_sessions):
     # Only "unknown study" means the study is gone; a refused credential must surface, not read as "no jobs".
     study_sessions["p1"] = MagicMock()
@@ -301,25 +253,3 @@ def test_list_jobs_fails_when_the_default_session_is_refused(client, override_se
     response = client.get("/list_jobs")
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-
-
-def test_show_errors_uses_the_named_study_session(client, override_session, study_sessions):
-    study_sessions["p1"] = MagicMock()
-    study_sessions["p1"].show_errors.return_value = {"site-1": {"ClientRunner": "boom"}}
-
-    response = client.post(f"/1234/show_errors/{TargetType.CLIENT.value}/site-1,site-2", params={"study": "p1"})
-
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"site-1": {"ClientRunner": "boom"}}
-    study_sessions["p1"].show_errors.assert_called_once_with("1234", TargetType.CLIENT, ["site-1", "site-2"])
-    override_session.show_errors.assert_not_called()
-
-
-def test_show_stats_defaults_to_every_target_in_the_default_session(client, override_session):
-    override_session.show_stats.return_value = {"server": {"ServerRunner": {}}}
-
-    response = client.post(f"/show_stats/{TargetType.SERVER.value}/1234")
-
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"server": {"ServerRunner": {}}}
-    override_session.show_stats.assert_called_once_with("1234", TargetType.SERVER, None)

@@ -20,8 +20,8 @@ Problems on a trust node deployed with the ``flip-trust`` Helm chart
 
 **Names used below.** The commands assume the chart defaults: namespace ``flip-trust`` and release
 ``trust-release``, so resources are named ``trust-release-flip-trust-<service>``. Substitute yours if you changed
-them. ``make -C …`` commands run from the repo root on the deployment host; ``<admin-pass>`` is the XNAT admin
-password from the chart's secrets.
+them. ``make -C …`` commands run from the repo root on the deployment host; ``<admin-pass>`` is the password of
+FLIP's XNAT administrator, ``flipAdmin`` (``xnat-admin-password`` in the chart's secrets).
 
 .. contents:: On this page
    :local:
@@ -586,7 +586,7 @@ Releases before the DICOM and web ports were split could send ``XNAT:8080``, the
    kubectl exec -n flip-trust trust-release-flip-trust-xnat-db-0 -- psql -U xnat -d xnat -c \
      "SELECT DISTINCT destination_ae_title FROM xhbm_queued_pacs_request;"
    kubectl exec -n flip-trust "$XNAT_POD" -- \
-     curl -s -u admin:<admin-pass> http://localhost:8080/xapi/dicomscp/
+     curl -s -u flipAdmin:<admin-pass> http://localhost:8080/xapi/dicomscp/
 
 **Fix.**
 
@@ -619,9 +619,9 @@ stock receiver and create this one:
 .. code-block:: shell
 
    kubectl exec -n flip-trust "$XNAT_POD" -- \
-     curl -s -X DELETE -u admin:<admin-pass> http://localhost:8080/xapi/dicomscp/<id>
+     curl -s -X DELETE -u flipAdmin:<admin-pass> http://localhost:8080/xapi/dicomscp/<id>
    kubectl exec -n flip-trust "$XNAT_POD" -- \
-     curl -s -X POST -u admin:<admin-pass> -H "Content-Type: application/json" \
+     curl -s -X POST -u flipAdmin:<admin-pass> -H "Content-Type: application/json" \
      http://localhost:8080/xapi/dicomscp -d '{
        "aeTitle": "FLIP_XNAT", "port": 8104, "enabled": true,
        "customProcessing": true, "directArchive": true,
@@ -666,7 +666,7 @@ account for an hour.
 .. code-block:: shell
 
    kubectl exec -n flip-trust "$XNAT_POD" -- \
-     curl -s -X PUT -u admin:<admin-pass> -H "Content-Type: application/json" \
+     curl -s -X PUT -u flipAdmin:<admin-pass> -H "Content-Type: application/json" \
      http://localhost:8080/xapi/users/flipServiceAccount \
      -d '{"password": "<xnat-service-password from the chart Secret>"}'
 
@@ -676,7 +676,7 @@ account for an hour.
 .. code-block:: shell
 
    kubectl exec -n flip-trust "$XNAT_POD" -- \
-     curl -s -X DELETE -u admin:<admin-pass> \
+     curl -s -X DELETE -u flipAdmin:<admin-pass> \
      "http://localhost:8080/xapi/users/flipServiceAccount?permanently=true"
    make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
 
@@ -693,7 +693,8 @@ the ``xnat-init`` job reported success. Current charts fail the job instead, wit
 register the command. Older charts did not grant it and hid the failure.
 
 **Fix.** Deploy the current chart, which grants the role and registers the command. On a cluster set up by an older
-chart, grant the role by hand and deploy again:
+chart, grant the role by hand and deploy again. Those charts configured XNAT as its built-in ``admin``, with the
+same password:
 
 .. code-block:: shell
 
@@ -753,7 +754,7 @@ An XNAT set up before the image was pinned keeps converting with the old one, an
 .. code-block:: shell
 
    kubectl exec -n flip-trust "$XNAT_POD" -- \
-     curl -s -u admin:<admin-pass> http://localhost:8080/xapi/commands | jq -r '.[] | "\(.name) -> \(.image)"'
+     curl -s -u flipAdmin:<admin-pass> http://localhost:8080/xapi/commands | jq -r '.[] | "\(.name) -> \(.image)"'
 
 **Fix.** Deploy again (or run ``make -C trust/deploy/helm xnat-init``). The init job moves the existing command to
 the pinned image in place, so every project's conversion trigger keeps working. On Compose, see
@@ -982,10 +983,13 @@ The job that loads the mock data is kept when it fails, so its log is readable:
 
 - **No egress.** The job needs ``huggingface.co``, ``github.com`` / ``raw.githubusercontent.com`` and PyPI (see
   :gh:`trust/deploy/helm/NETWORK-POLICY.md`).
-- ``ModuleNotFoundError: No module named 'psycopg'``: ``trustData.seed.sourceRef`` names a FLIP ref whose data
-  loaders predate a database-driver fix. Set it in your values file to a newer ref, ideally the release tag your
-  images were built from (the chart default, ``develop``, is a moving branch tip), and deploy again with
-  ``VALUES_FILE=<your values file>``.
+- **The seed tools do not fit the chart.** ``does not satisfy Python>=3.13`` means a chart from v0.15.0 or earlier
+  (a Python 3.12 hook image) installed ``develop``'s seed tools, which need Python 3.13: those charts default
+  ``trustData.seed.sourceRef`` to ``develop``. ``ModuleNotFoundError: No module named 'psycopg'`` means the ref is
+  older than v0.10.0. The rest of the release has been applied; only the hook failed. Set ``sourceRef`` to the
+  site's release tag (v0.10.0 or later) in your values file and deploy again with
+  ``VALUES_FILE=<your values file>``, or move the site to v0.16.0 or later. Remove the override once the site runs a chart that derives the
+  ref from its release, or it keeps seeding with the old tools.
 
 Re-running the deploy is safe: it replaces only the listed projects' rows.
 

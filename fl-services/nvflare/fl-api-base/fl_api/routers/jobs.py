@@ -16,7 +16,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from fl_api.core.dependencies import get_studies
-from fl_api.utils.schemas import JobMetadata, JobStatus, TargetType, normalize_status
+from fl_api.utils.schemas import JobMetadata, JobStatus, normalize_status
 from fl_api.utils.study_sessions import StudySessions
 from fl_api.utils.upload import job_sites
 
@@ -46,22 +46,6 @@ def submit_job(job_folder: UUID, study: str | None = None, studies: StudySession
     if study:
         studies.register(study, job_sites(studies.default.upload_dir, str(job_folder)))
     return studies.get(study).submit_job(str(job_folder))
-
-
-@router.get("/download_job/{job_id}")
-def download_job(job_id: str, study: str | None = None, studies: StudySessions = Depends(get_studies)) -> str:
-    """
-    Downloads the job result of the specified job ID.
-
-    Args:
-        job_id (str): job ID to be downloaded.
-        study (str | None): The NVFLARE study the job runs in (its project id), or None for the default.
-        studies (StudySessions): The FLARE sessions, per study.
-
-    Returns:
-        str: location of the downloaded job result.
-    """
-    return studies.get(study).download_job_result(job_id)
 
 
 @router.get("/list_jobs", response_model=list[JobMetadata])
@@ -111,105 +95,6 @@ def list_jobs(
     # FLARE's list_jobs always includes job_id + status on every entry (verified against
     # nvflare 2.7.1 job_cmds.py, both the summary and detailed paths) — bracket access is intentional.
     return [JobMetadata(job_id=str(job["job_id"]), status=normalize_status(job["status"])) for job in raw_jobs]
-
-
-@router.post("/{job_id}/show_errors/{target_type}")
-@router.post("/{job_id}/show_errors/{target_type}/{targets}")
-def show_errors(
-    job_id: str,
-    target_type: TargetType,
-    targets: str | None = None,
-    study: str | None = None,
-    studies: StudySessions = Depends(get_studies),
-) -> dict:
-    """
-    Show processing errors of specified job on specified targets.
-
-    Args:
-        job_id (str): ID of the job
-        target_type (TargetType): type of target (server or client)
-        targets (str | None): comma-separated client names if target type is "client". All clients if not
-            specified.
-        study (str | None): The NVFLARE study the job runs in (its project id), or None for the default.
-        studies (StudySessions): The FLARE sessions, per study.
-
-    Returns:
-        dict: job errors (if any) on specified targets. The key of the dict is target name. The value is a dict of
-        errors reported by different system components (ServerRunner or ClientRunner).
-    """
-    return studies.get(study).show_errors(job_id, target_type, (targets.split(",") if targets else None))
-
-
-@router.post("/show_stats/{target_type}/{job_id}")
-@router.post("/show_stats/{target_type}/{targets}/{job_id}")
-def show_stats(
-    job_id: str,
-    target_type: TargetType,
-    targets: str | None = None,
-    study: str | None = None,
-    studies: StudySessions = Depends(get_studies),
-) -> dict:
-    """
-    Show processing stats of specified job on specified targets.
-
-    Args:
-        job_id (str): ID of the job
-        target_type (TargetType): type of target (server or client)
-        targets (str | None): comma-separated client names if target type is "client". All clients if not
-            specified.
-        study (str | None): The NVFLARE study the job runs in (its project id), or None for the default.
-        studies (StudySessions): The FLARE sessions, per study.
-
-    Returns:
-        dict: job stats on specified targets. The key of the dict is target name. The value is a dict of stats reported
-        by different system components (ServerRunner or ClientRunner).
-
-    Raises:
-        HTTPException: if an error occurs while showing stats for the job.
-    """
-    return studies.get(study).show_stats(job_id, target_type, (targets.split(",") if targets else None))
-
-
-@router.post("/reset_errors", status_code=status.HTTP_200_OK)
-def reset_errors(
-    job_id: str, study: str | None = None, studies: StudySessions = Depends(get_studies)
-) -> dict[str, str]:
-    """
-    Resets the errors of a specific job.
-
-    Args:
-        job_id (str): job ID.
-        study (str | None): The NVFLARE study the job runs in (its project id), or None for the default.
-        studies (StudySessions): The FLARE sessions, per study.
-
-    Returns:
-        dict[str, str]: a dictionary containing the status and information about the error reset operation.
-
-    Raises:
-        HTTPException: if the job is not found or if an error occurs during the reset process.
-    """
-    studies.get(study).reset_errors(job_id)
-    return {"status": "success", "info": f"Errors for job {job_id} have been reset."}
-
-
-@router.delete("/delete_job/{job_id}", status_code=status.HTTP_200_OK)
-def delete_job(job_id: str, study: str | None = None, studies: StudySessions = Depends(get_studies)) -> dict[str, str]:
-    """
-    Deletes a job from the server if it's not running.
-
-    Args:
-        job_id (str): job ID to be deleted.
-        study (str | None): The NVFLARE study the job runs in (its project id), or None for the default.
-        studies (StudySessions): The FLARE sessions, per study.
-
-    Raises:
-        HTTPException: if the job ID does not exist or if an error occurs during the deletion process.
-
-    Returns:
-        dict[str, str]: a dictionary containing the status and information about the job deletion operation.
-    """
-    studies.get(study).delete_job(job_id)
-    return {"status": "success", "info": f"Job {job_id} deleted."}
 
 
 @router.delete("/abort_job/{job_id}", status_code=status.HTTP_200_OK, response_model=JobMetadata)

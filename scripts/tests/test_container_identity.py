@@ -28,11 +28,13 @@ failure that actually happened rather than a hypothetical:
   "Artifact of type=precompile already registered in mega-cache artifact factory".
 - Host supplementary groups must require ``DOCKER_GID``: guessing 1000 can leave
   provisioned keys unreadable or grant a different host group's access (FLIP#1404).
-- A prod service that writes a host bind mount runs as ``${FLIP_UID:-<image uid>}``: a kit's
-  FLIP_UID re-points it to the operator's own ids, unset leaves the image's baked user
-  (FLIP#1731). The defaults are pinned here so a compose edit cannot move a default site, and
-  the images those services run must tolerate a uid they do not know. Hub composes and
-  services with no host mount still set no ``user:``.
+- A trust service that writes a host bind mount the Makefile owns to ``FLIP_UID`` runs as
+  ``${FLIP_UID:-<image uid>}``, in prod and in development alike: a kit's FLIP_UID re-points it
+  to the operator's own ids, unset leaves the image's baked user (FLIP#1731). A dev compose that
+  ignored it left Orthanc unable to open its own database (FLIP#2149). The defaults are pinned
+  here so a compose edit cannot move a default site, and the images those services run must
+  tolerate a uid they do not know. In prod, hub composes and services with no host mount still
+  set no ``user:``.
 - An NVFLARE fl-client mounts its kit's ``local/`` and ``startup/`` read-only and waits for
   ``fl-client-init``, which does every write into them (FLIP#1570).
 
@@ -81,21 +83,35 @@ DEV_COMPOSE_FILES = (
 
 # Dev services that must not run as root, named rather than inferred: each reads
 # host-provisioned material and shares host-owned bind mounts with flip-api, so a root
-# process in them rewrites the operator's own files as root (FLIP#1320).
+# process in them rewrites the operator's own files as root (FLIP#1320). Each maps to the
+# writable-path variables it must point outside /app, and to whether it reads the kit's 0640
+# keys and so needs the host gid. The SuperLink writes only its Flower cache under HOME and
+# reads the server key. The ServerApp, in its own container since #2162, also writes its output
+# dir, but of the kit mounts only the 0644 CA certificate, so it takes no host group.
 NON_ROOT_DEV_SERVICES = {
-    "deploy/compose/compose.development.flower.yml": ("fl-server-net-1", "fl-server-net-2"),
+    "deploy/compose/compose.development.flower.yml": {
+        "fl-server-net-1": (("HOME",), True),
+        "fl-server-net-2": (("HOME",), True),
+        "fl-serverapp-net-1": (("HOME", "WORKING_DIR"), False),
+        "fl-serverapp-net-2": (("HOME", "WORKING_DIR"), False),
+    },
 }
 
-PROD_COMPOSE_GLOBS = (
-    "deploy/compose/compose.prod*.yml",
-    "trust/deploy/compose/compose_trust.prod*.yml",
-    "trust/xnat/docker-compose-stack.prod.yml",
-)
-# The prod services that write a host bind mount, and each image's own uid:gid — what the service
-# runs as when the kit sets no FLIP_UID (FLIP#1731). omop-db's is root: its entrypoint re-owns the
-# data dir, then drops to postgres. xnat-db is absent on purpose: every existing site's database is
-# uid 70's, so it keeps the root entrypoint, which re-owns it, under FLIP_UID too.
-PROD_BIND_MOUNT_WRITERS = {
+# The compose files whose bind-mount writers follow FLIP_UID, and whether any OTHER service in them
+# may set `user:`. Prod runs every other service as its image's baked user (GHSA-8465), and so does
+# the XNAT stack in either overlay; the dev trust compose runs its API services as the host user.
+FLIP_UID_COMPOSE_GLOBS = {
+    "deploy/compose/compose.prod*.yml": False,
+    "trust/deploy/compose/compose_trust.prod*.yml": False,
+    "trust/xnat/docker-compose-stack*.yml": False,
+    "trust/deploy/compose/compose_trust.development.yml": True,
+}
+# The services that write a host bind mount the Makefiles own to FLIP_UID (deploy/portable.mk), and
+# each image's own uid:gid — what the service runs as when the kit sets no FLIP_UID (FLIP#1731).
+# omop-db's is root: its entrypoint re-owns the data dir, then drops to postgres. xnat-db is absent on
+# purpose: every existing site's database is uid 70's, so it keeps the root entrypoint, which re-owns
+# it, under FLIP_UID too.
+BIND_MOUNT_WRITERS = {
     ("compose_trust.prod.yml", "omop-db"): "0:0",
     ("compose_trust.prod.yml", "orthanc"): "999:999",
     ("compose_trust.prod.yml", "imaging-api"): "1000:1000",
@@ -104,7 +120,9 @@ PROD_BIND_MOUNT_WRITERS = {
     ("compose_trust.prod.nvflare.yml", "fl-client-init"): "1000:1000",
     ("compose_trust.prod.nvflare.yml", "fl-client-net-1"): "1000:1000",
     ("compose_trust.prod.flower.yml", "fl-client-net-1"): "49999:49999",
-    ("docker-compose-stack.prod.yml", "xnat-web"): "1001:1001",
+    ("compose_trust.development.yml", "omop-db"): "0:0",
+    ("compose_trust.development.yml", "orthanc"): "999:999",
+    ("docker-compose-stack.yml", "xnat-web"): "1001:1001",
 }
 # What each image changes so a uid it does not know can run it (FLIP#1731): the line that does it.
 FOREIGN_UID_IMAGE_FIXES = {
@@ -118,11 +136,10 @@ FOREIGN_UID_IMAGE_FIXES = {
 
 IDENTITY_ENV_KEYS = ("HOME", "USER", "LOGNAME")
 
-# Paths the SuperLink and the ServerApp it spawns actually write: the Flower cache under
-# HOME, and the app templates' output dir under WORKING_DIR (default `/app/runs`). Both
-# default into /app, which the image owns as app:app 0755, so a host-uid container has to
-# re-point them or the run dies after its last round (FLIP#1320).
-WRITABLE_PATH_ENV_KEYS = ("HOME", "WORKING_DIR")
+# Paths the SuperLink and the ServerApp actually write: the Flower cache under HOME, and the
+# app templates' output dir under WORKING_DIR (default `/app/runs`). Both default into /app,
+# which the image owns as app:app 0755, so a host-uid container has to re-point them or the
+# run dies after its last round (FLIP#1320). NON_ROOT_DEV_SERVICES says which each service needs.
 
 
 class Service:
@@ -306,11 +323,11 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
     owner; `group_add` with the host gid is the second route, for a kit provisioned under
     a different uid from the one running the stack (FLIP#1320).
 
-    The same services must also point HOME and WORKING_DIR outside /app. Both default
-    into the image tree, which is app:app 0755: left alone, the SuperLink cannot write
-    its ~/.flwr cache and the ServerApp (a subprocess of the SuperLink, so the same uid)
-    finishes every round and then dies at `output_dir.mkdir()` with PermissionError,
-    having uploaded nothing while the hub model still reads RUNNING.
+    The same services must also point the paths they write outside /app (HOME, and on the
+    ServerApp WORKING_DIR). Both default into the image tree, which is app:app 0755: left
+    alone, the SuperLink cannot write its ~/.flwr cache and the ServerApp finishes every
+    round and then dies at `output_dir.mkdir()` with PermissionError, having uploaded
+    nothing while the hub model still reads RUNNING.
     """
     for rel, names in NON_ROOT_DEV_SERVICES.items():
         path = REPO_ROOT / rel
@@ -318,7 +335,7 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
             failures.append(f"{rel}: expected compose file is missing")
             continue
         services = {svc.name: svc for svc in parse_services(path)}
-        for name in names:
+        for name, (writable_keys, reads_private_keys) in names.items():
             svc = services.get(name)
             if svc is None:
                 failures.append(
@@ -339,7 +356,13 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
                     f"cannot read the host-provisioned 0640 TLS keys as their owner "
                     f"(FLIP#1320)."
                 )
-            if not svc.group_add_entries():
+            if not reads_private_keys:
+                if svc.group_add_entries():
+                    failures.append(
+                        f"{svc.where}: `group_add: {svc.group_add_entries()}` on a service that reads no 0640 "
+                        f"kit file. The host group opens the operator's provisioned keys to it (#2162)."
+                    )
+            elif not svc.group_add_entries():
                 failures.append(
                     f"{svc.where}: no `group_add:`. The provisioned TLS keys are 0640 and "
                     f"owner plus group only, so the host gid is the second route to them "
@@ -352,7 +375,7 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
                     f"provisioned keys or someone else's group (FLIP#1320)."
                 )
             env = svc.env_values()
-            for key in WRITABLE_PATH_ENV_KEYS:
+            for key in writable_keys:
                 value = env.get(key)
                 if value is None:
                     failures.append(
@@ -370,24 +393,26 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
                     )
 
 
-def check_production_user_follows_flip_uid(failures: list[str]) -> None:
-    """A prod bind-mount writer runs as `${FLIP_UID:-<uid>}:${FLIP_GID:-<gid>}`; no other service sets `user:`.
+def check_bind_mount_writers_follow_flip_uid(failures: list[str]) -> None:
+    """A bind-mount writer runs as `${FLIP_UID:-<uid>}:${FLIP_GID:-<gid>}`, in prod and development alike.
 
-    The defaults are the images' own users, so a kit without FLIP_UID is unchanged.
+    The Makefiles own each writer's data dir to the same ids in both environments, so a compose that
+    ran the service as anyone else would hand it a dir it cannot write (FLIP#2149). The defaults are
+    the images' own users, so a kit without FLIP_UID is unchanged.
     """
     seen: set[tuple[str, str]] = set()
-    for glob in PROD_COMPOSE_GLOBS:
+    for glob, others_may_set_user in FLIP_UID_COMPOSE_GLOBS.items():
         parent = REPO_ROOT / Path(glob).parent
         for path in sorted(parent.glob(Path(glob).name)):
             for svc in parse_services(path):
                 key = (path.name, svc.name)
-                expected = PROD_BIND_MOUNT_WRITERS.get(key)
+                expected = BIND_MOUNT_WRITERS.get(key)
                 if expected is None:
-                    if svc.user is not None:
+                    if svc.user is not None and not others_may_set_user:
                         failures.append(
-                            f"{svc.where}: prod compose sets `user: {svc.user}`, but this service writes no host "
-                            f"bind mount. Prod runs as the image's baked user (GHSA-8465); only the services in "
-                            f"PROD_BIND_MOUNT_WRITERS follow the kit's FLIP_UID (FLIP#1731)."
+                            f"{svc.where}: sets `user: {svc.user}`, but this service writes no host bind mount the "
+                            f"Makefiles own to FLIP_UID. It runs as the image's baked user (GHSA-8465); only the "
+                            f"services in BIND_MOUNT_WRITERS follow the kit's FLIP_UID (FLIP#1731)."
                         )
                     continue
                 seen.add(key)
@@ -398,8 +423,8 @@ def check_production_user_follows_flip_uid(failures: list[str]) -> None:
                         f"{svc.where}: `user: {svc.user}` — expected `{want}`: the kit's FLIP_UID/FLIP_GID when "
                         f"set, else the image's own user, so an unset kit changes nothing (FLIP#1731)."
                     )
-    for key in PROD_BIND_MOUNT_WRITERS.keys() - seen:
-        failures.append(f"{key[0]}:{key[1]}: listed in PROD_BIND_MOUNT_WRITERS but not found; update the table.")
+    for key in BIND_MOUNT_WRITERS.keys() - seen:
+        failures.append(f"{key[0]}:{key[1]}: listed in BIND_MOUNT_WRITERS but not found; update the table.")
 
 
 def check_images_tolerate_a_foreign_uid(failures: list[str]) -> None:
@@ -426,7 +451,7 @@ IMAGES_ENDING_NON_ROOT = ("trust/orthanc/Dockerfile", "trust/xnat/xnat/Dockerfil
 # that must be xnat-web's uid, or dcm2niix cannot read the 640 files it archives (FLIP#1731).
 CS_CONTAINER_USER_PLUMBING = {
     "trust/xnat/Makefile": "export XNAT_CS_CONTAINER_USER := $(if $(FLIP_UID),$(FLIP_UID):$(FLIP_GID))",
-    "trust/xnat/docker-compose-stack.prod.yml": "XNAT_CS_CONTAINER_USER=${XNAT_CS_CONTAINER_USER:-}",
+    "trust/xnat/docker-compose-stack.yml": "XNAT_CS_CONTAINER_USER=${XNAT_CS_CONTAINER_USER:-}",
     "trust/xnat/xnat/config/configure-dcm2niix.sh": '.["container-user"] = $user',
 }
 
@@ -540,7 +565,7 @@ def main() -> int:
         check_kit_mounters_run_as_host_uid(failures)
         check_user_override_names_the_user(failures)
         check_dev_fl_services_are_non_root(failures)
-        check_production_user_follows_flip_uid(failures)
+        check_bind_mount_writers_follow_flip_uid(failures)
         check_images_tolerate_a_foreign_uid(failures)
         check_images_hand_back_to_their_user(failures)
         check_container_service_jobs_follow_flip_uid(failures)

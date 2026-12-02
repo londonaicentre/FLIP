@@ -20,7 +20,7 @@ from imaging_api.routers.download import open_project_id
 from imaging_api.routers.schemas import UploadDataRequest
 from imaging_api.services.upload import stage_uploads, upload_data_to_xnat
 from imaging_api.utils.auth import get_xnat_data_auth_headers
-from imaging_api.utils.exceptions import NotFoundError
+from imaging_api.utils.exceptions import AlreadyExistsError, NotFoundError
 from imaging_api.utils.internal_auth import authenticate_internal_service
 
 # Create router
@@ -45,7 +45,8 @@ async def upload_data(net_id: str, request_data: UploadDataRequest, headers: XNA
         list[str]: List of URLs of the uploaded files.
 
     Raises:
-        HTTPException: If there is an error during the upload process or if the request cannot be processed.
+        HTTPException: 409 if ``exist_ok`` is False and a file of the same name is already in the resource, or another
+            code if there is an error during the upload process or if the request cannot be processed.
     """
     central_hub_project_id = open_project_id(request_data.encrypted_central_hub_project_id)
 
@@ -63,6 +64,8 @@ async def upload_data(net_id: str, request_data: UploadDataRequest, headers: XNA
         return uploaded_files
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=f"Resource not found: {str(e)}")
+    except AlreadyExistsError as e:  # XNAT kept a file of the same name, as exist_ok=False asks
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid upload request: {str(e)}")
     except Exception as e:

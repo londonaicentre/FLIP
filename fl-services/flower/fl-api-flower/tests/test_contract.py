@@ -13,8 +13,25 @@
 
 import importlib
 
+import pytest
+from fastapi.testclient import TestClient
+
 from fl_api import app as app_module
 from fl_api.schemas import HealthResponse
+
+DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+
+
+@pytest.fixture
+def dev_client(monkeypatch):
+    """A client on the app as built under ENV=development, the only place its route map is served."""
+    monkeypatch.setenv("ENV", "development")
+    try:
+        importlib.reload(app_module)
+        yield TestClient(app_module.app)  # the docs routes need no key
+    finally:
+        monkeypatch.undo()
+        importlib.reload(app_module)
 
 
 def _ok_schema(spec: dict, path: str, method: str) -> dict:
@@ -22,9 +39,9 @@ def _ok_schema(spec: dict, path: str, method: str) -> dict:
     return spec["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"]
 
 
-def test_docs_and_openapi_contract(client):
-    docs_response = client.get("/docs")
-    openapi_response = client.get("/openapi.json")
+def test_docs_and_openapi_contract(dev_client):
+    docs_response = dev_client.get("/docs")
+    openapi_response = dev_client.get("/openapi.json")
 
     assert docs_response.status_code == 200
     assert "Swagger UI" in docs_response.text
@@ -33,7 +50,6 @@ def test_docs_and_openapi_contract(client):
     spec = openapi_response.json()
     for path in (
         "/health",
-        "/register_node",
         "/check_server_status",
         "/check_client_status",
         "/list_runs",
@@ -50,6 +66,27 @@ def test_docs_and_openapi_contract(client):
     assert _ok_schema(spec, "/list_runs", "get")["items"]["$ref"] == "#/components/schemas/JobMetadata"
     assert _ok_schema(spec, "/submit_run/{job_folder}", "post")["type"] == "string"
     assert _ok_schema(spec, "/abort_run/{run_id}", "delete")["$ref"] == "#/components/schemas/JobMetadata"
+
+
+@pytest.mark.parametrize("env", [None, "production", "staging"])
+def test_route_map_is_not_served_outside_development(monkeypatch, env):
+    """The docs routes answer without the FL API key, so they exist only where ENV is development."""
+    if env is None:
+        monkeypatch.delenv("ENV", raising=False)
+    else:
+        monkeypatch.setenv("ENV", env)
+    try:
+        importlib.reload(app_module)
+        unauthenticated = TestClient(app_module.app)
+        for path in DOCS_PATHS:
+            assert unauthenticated.get(path).status_code == 404, path
+    finally:
+        monkeypatch.undo()
+        importlib.reload(app_module)
+
+
+def test_redoc_is_served_in_development(dev_client):
+    assert dev_client.get("/redoc").status_code == 200
 
 
 def test_health_success(client):

@@ -101,6 +101,9 @@ spec:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: fl-client
         flip/network: {{ .Values.flClient.netId }}
+        # Runs training code: network-policy.yaml lets it reach imaging-api and data-access-api only (FLIP-SR-102).
+        # On the pod template, never the selector, which an upgrade cannot change.
+        flip/fl-workload: "true"
         {{- if include "flip-trust.sharedImagesOneNode" . }}
         flip/shared-images: "true"
         {{- end }}
@@ -297,7 +300,7 @@ spec:
         {{- if eq .Values.flBackend "nvflare" }}
         # Every write into the kit, before the client starts (FLIP#1570), so the client mounts the kit's
         # local/ and startup/ read-only: the kit and the rendered site config are read-only to the running
-        # client. /app/fl-client-init.sh renders local/resources.json (the GPU count and memory from
+        # client. /opt/flip/fl-client-init.sh renders local/resources.json (the GPU count and memory from
         # flClient.gpu), log_config.json and the site privacy policy (FLIP#851, FLIP#1259); an invalid
         # configuration fails it, so the client never starts on a policy it would refuse (fail closed).
         - name: fl-client-init
@@ -311,7 +314,7 @@ spec:
             - -c
             - |
               set -euo pipefail
-              /app/fl-client-init.sh {{ $ws }}
+              /opt/flip/fl-client-init.sh {{ $ws }}
               {{- if $jobPods }}
               # One Kubernetes pod per job (FLIP#1428): swap the process launcher for NVFLARE's K8s
               # launcher, declare the GPU pool, point job pods at the -parent Service and give them the
@@ -406,9 +409,8 @@ spec:
             - "--auth-supernode-private-key"
             - "/keys/supernode_credentials_{{ .Values.trustNumber }}"
             # flwr>=1.36 replaced --clientappio-api-address with --host/--port.
-            # --host is rendered explicitly (not left at flower-supernode's own
-            # 127.0.0.1 default) because the probes below are dialled by kubelet
-            # against the pod IP — see the values.yaml comment and FLIP#1017.
+            # Loopback by default: the API is unauthenticated and its ClientApps run
+            # in this container (see the values.yaml comment, FLIP#1017).
             - "--host"
             - {{ .Values.flClient.flower.supernodeClientAppIoHost | quote }}
             - "--port"
@@ -460,6 +462,11 @@ spec:
             # nor this variable (check-governance and sync-kit fail such a document instead).
             - name: ACCESS_POLICY_FILE
               value: /app/governance/governance.fl_privacy.toml
+            {{- end }}
+            {{- if eq .Values.flBackend "flower" }}
+            # Where supernode-loop.sh beats, and so what the probes check.
+            - name: FLIP_SUPERNODE_HEARTBEAT_FILE
+              value: {{ .Values.flClient.flower.heartbeatFile | quote }}
             {{- end }}
             {{- if eq .Values.flBackend "nvflare" }}
             - name: LOG_LEVEL
@@ -561,8 +568,11 @@ spec:
                 - -c
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
 {{- else }}
-            tcpSocket:
-              port: {{ .Values.flClient.probes.liveness.port }}
+            # The SuperNode's retry loop is alive: it touches the heartbeat file every retry interval, admitted to
+            # the current run or not (flClient.flower.heartbeatFile, #2162).
+            exec:
+              command:
+{{ include "flip-trust.flowerHeartbeatProbe" . | indent 16 }}
 {{- end }}
             initialDelaySeconds: {{ .Values.flClient.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.flClient.probes.liveness.periodSeconds }}
@@ -581,8 +591,11 @@ spec:
                 - -c
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
 {{- else }}
-            tcpSocket:
-              port: {{ .Values.flClient.probes.readiness.port }}
+            # The SuperNode's retry loop is alive: it touches the heartbeat file every retry interval, admitted to
+            # the current run or not (flClient.flower.heartbeatFile, #2162).
+            exec:
+              command:
+{{ include "flip-trust.flowerHeartbeatProbe" . | indent 16 }}
 {{- end }}
             initialDelaySeconds: {{ .Values.flClient.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ .Values.flClient.probes.readiness.periodSeconds }}
@@ -599,7 +612,7 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          command: ["/app/.venv/bin/python", "-m", "flip.nvflare.prune_job_pods"]
+          command: ["/opt/flip/.venv/bin/python", "-m", "flip.nvflare.prune_job_pods"]
           env:
             - name: FL_K8S_NAMESPACE
               valueFrom:

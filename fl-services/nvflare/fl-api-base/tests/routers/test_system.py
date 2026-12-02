@@ -15,7 +15,6 @@ from fastapi import status
 
 from fl_api.app import app
 from fl_api.routers import system
-from fl_api.utils.schemas import ClientInfoModel
 
 
 @pytest.fixture(autouse=True)
@@ -72,52 +71,6 @@ def test_check_client_status_with_targets(client, mock_session):
 
 
 # ---------------------------------------------------------------------
-# get_connected_client_list
-# ---------------------------------------------------------------------
-
-
-def test_get_connected_client_list_success(client, mock_session):
-    mock_session.get_connected_client_list.return_value = [
-        ClientInfoModel(name="clientA", last_connect_time=123.0, status="connected"),
-        ClientInfoModel(name="clientB", last_connect_time=456.0, status="disconnected"),
-    ]
-
-    resp = client.get("/get_connected_client_list")
-    assert resp.status_code == status.HTTP_200_OK
-    assert resp.json()[0]["name"] == "clientA"
-    assert resp.json()[0]["last_connect_time"] == 123.0
-    assert resp.json()[0]["status"] == "connected"
-
-
-# ---------------------------------------------------------------------
-# get_working_directory
-# ---------------------------------------------------------------------
-
-
-def test_get_working_directory_success(client, mock_session):
-    """✅ Should return working directory string on success."""
-    mock_session.get_working_directory.return_value = "/workspace/client1"
-
-    resp = client.get("/get_working_directory/client1")
-    assert resp.status_code == status.HTTP_200_OK
-    mock_session.get_working_directory.assert_called_once_with("client1")
-    assert resp.text.strip('"') == "/workspace/client1"
-
-
-# ---------------------------------------------------------------------
-# shutdown_system
-# ---------------------------------------------------------------------
-
-
-def test_shutdown_system_success(client, mock_session):
-    mock_session.shutdown_system.return_value = None
-
-    resp = client.post("/shutdown_system")
-    assert resp.status_code == status.HTTP_200_OK
-    mock_session.shutdown_system.assert_called_once()
-
-
-# ---------------------------------------------------------------------
 # session errors
 # ---------------------------------------------------------------------
 
@@ -125,9 +78,8 @@ def test_shutdown_system_success(client, mock_session):
 @pytest.mark.parametrize(
     ("method", "attr", "path"),
     [
-        ("GET", "get_connected_client_list", "/get_connected_client_list"),
-        ("GET", "get_working_directory", "/get_working_directory/client1"),
-        ("POST", "shutdown_system", "/shutdown_system"),
+        ("GET", "check_server_status", "/check_server_status"),
+        ("GET", "check_client_status", "/check_client_status"),
     ],
 )
 def test_session_error_is_500(client, mock_session, method, attr, path):

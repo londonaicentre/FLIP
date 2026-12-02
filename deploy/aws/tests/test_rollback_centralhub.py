@@ -106,3 +106,20 @@ def test_a_flower_hub_has_no_nvflare_local_to_reset(tmp_path: Path) -> None:
 
     assert rc == 0, output
     assert not any("ecs run-task" in call for call in calls), calls
+
+
+def test_a_flower_hub_rolls_the_serverapp_back_with_the_superlink(tmp_path: Path) -> None:
+    """The ServerApp runs the SuperLink's image (#2162): rolling one back alone would leave the two apart."""
+    rc, calls, output = _rollback(tmp_path, FL_BACKEND="flower")
+
+    assert rc == 0, output
+    moved = [call for call in calls if "ecs update-service" in call]
+    assert len(moved) == 4, moved
+    assert any("--service fl-serverapp-net-1" in call for call in moved), moved
+
+
+def test_an_nvflare_hub_has_no_serverapp_service(tmp_path: Path) -> None:
+    rc, calls, output = _rollback(tmp_path)
+
+    assert rc == 0, output
+    assert not any("fl-serverapp-net-1" in call for call in calls), calls

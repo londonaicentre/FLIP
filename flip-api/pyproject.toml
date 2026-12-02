@@ -74,6 +74,10 @@ dev = [
     "playwright>=1.63.0",
 ]
 
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
+
 [tool.coverage.report]
 exclude_lines = [
     "if __name__ == .__main__.:",
