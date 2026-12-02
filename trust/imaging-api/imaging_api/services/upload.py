@@ -134,35 +134,36 @@ async def upload_data_to_xnat(
             headers=headers,
         )
 
-    # Upload files to XNAT
+    # Upload files to XNAT, one at a time: a refused or failed file stops the loop with the ones before it written.
     uploaded_files: list[str] = []
-    for file_path in full_file_paths:
-        uploaded_file = upload_file_to_xnat(
-            project_id=project_id,
-            subject_id=subject_id,
-            experiment_id_or_label=accession_id,
-            scan_id=scan_id,
-            resource_id=resource_id,
-            file_path=file_path,
-            exist_ok=exist_ok,
-            headers=headers,
-        )
-        uploaded_files.append(uploaded_file)
-
-    # The upload changed this accession's content in XNAT, so every net's cached download of
-    # (project, accession) is stale — drop the completeness sentinels so the next request
-    # re-downloads. Best-effort: the XNAT upload already succeeded, and failing here would
-    # push the client into retrying a completed upload; a swallowed error only costs one
-    # extra (harmless, merging) re-download later.
     try:
-        removed = invalidate_accession(BASE_IMAGES_DOWNLOAD_DIR, central_hub_project_id, accession_id)
-        if removed:
-            logger.info(
-                f"Invalidated {removed} cached download sentinel(s) for "
-                f"project={central_hub_project_id} accession={accession_id} after upload"
+        for file_path in full_file_paths:
+            uploaded_file = upload_file_to_xnat(
+                project_id=project_id,
+                subject_id=subject_id,
+                experiment_id_or_label=accession_id,
+                scan_id=scan_id,
+                resource_id=resource_id,
+                file_path=file_path,
+                exist_ok=exist_ok,
+                headers=headers,
             )
-    except (ValueError, OSError) as e:
-        logger.warning(f"Could not invalidate download-cache sentinels for accession {accession_id}: {e}")
+            uploaded_files.append(uploaded_file)
+    finally:
+        # Any file written changed this accession's content in XNAT, even when a later one failed, so every net's
+        # cached download of (project, accession) is stale — drop the completeness sentinels so the next request
+        # re-downloads. Best-effort: the XNAT writes already happened, and failing here would push the client into
+        # retrying them; a swallowed error only costs one extra (harmless, merging) re-download later.
+        if uploaded_files:
+            try:
+                removed = invalidate_accession(BASE_IMAGES_DOWNLOAD_DIR, central_hub_project_id, accession_id)
+                if removed:
+                    logger.info(
+                        f"Invalidated {removed} cached download sentinel(s) for "
+                        f"project={central_hub_project_id} accession={accession_id} after upload"
+                    )
+            except (ValueError, OSError) as e:
+                logger.warning(f"Could not invalidate download-cache sentinels for accession {accession_id}: {e}")
 
     return uploaded_files
 

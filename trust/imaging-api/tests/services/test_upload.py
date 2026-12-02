@@ -352,6 +352,52 @@ class TestUploadDataToXnat:
             mock_invalidate.assert_called_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("upload_results", "invalidated"),
+        [
+            # b.nii written, then XNAT keeps a.nii: b.nii changed the accession, so the cache is stale.
+            (["url-b", AlreadyExistsError("File already exists on XNAT: url-a")], True),
+            # Refused at the first file: nothing was written, so the cache stays.
+            ([AlreadyExistsError("File already exists on XNAT: url-b")], False),
+        ],
+    )
+    @patch("imaging_api.services.upload.create_xnat_scan")
+    @patch("imaging_api.services.upload.get_subject_id_from_experiment_response", return_value="SUBJ1")
+    @patch("imaging_api.services.upload.get_experiment", return_value=_experiment_response())
+    @patch("imaging_api.services.upload.get_project_from_central_hub_project_id")
+    async def test_refused_upload_invalidates_cache_only_if_a_file_was_written(
+        self, mock_get_project, mock_get_exp, mock_get_subj, mock_create_scan, upload_results, invalidated, headers
+    ):
+        """A multi-file upload stops at the first file XNAT keeps, with the ones before it written (FLIP#1488)."""
+        mock_get_project.return_value = MagicMock(ID="PROJ1")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            upload_dir = os.path.join(tmp_dir, "net1", "upload")
+            os.makedirs(upload_dir)
+            for name in ("b.nii", "a.nii"):
+                with open(os.path.join(upload_dir, name), "w") as f:
+                    f.write("nifti-data")
+            sentinel = self._seed_download_sentinel(tmp_dir, "net2", "hub-proj-1", "ACC123")
+
+            with (
+                patch("imaging_api.services.upload.BASE_IMAGES_DOWNLOAD_DIR", tmp_dir),
+                patch("imaging_api.services.upload.upload_file_to_xnat", side_effect=upload_results),
+                pytest.raises(AlreadyExistsError),
+            ):
+                await upload_data_to_xnat(
+                    central_hub_project_id="hub-proj-1",
+                    accession_id="ACC123",
+                    net_id="net1",
+                    scan_id="SCAN1",
+                    resource_id="NIFTI",
+                    files_relative_paths_to_upload=["b.nii", "a.nii"],
+                    exist_ok=False,
+                    headers=headers,
+                )
+
+            assert os.path.exists(sentinel) is not invalidated
+
+    @pytest.mark.asyncio
     async def test_file_not_found(self, headers):
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch("imaging_api.services.upload.BASE_IMAGES_DOWNLOAD_DIR", tmp_dir):
