@@ -13,6 +13,8 @@
 
 # Compare the newly planned FL changes with the changes presented for approval.
 # An absent or malformed classification must never be interpreted as a safe plan.
+# With approval_required=false (staging under the deploy's own quiesce, FLIP#2209)
+# only the classification is checked: no person approved, the quiesce gates instead.
 set -euo pipefail
 
 impact="${1:-}"
@@ -22,6 +24,7 @@ approved_fingerprint="${4:-}"
 approval_result="${5:-}"
 approval_attempt="${6:-}"
 run_attempt="${7:-}"
+approval_required="${8:-true}"
 
 valid_classification() {
     [[ "$1" == false && "$2" == none ]] ||
@@ -32,6 +35,11 @@ if ! valid_classification "$impact" "$fingerprint" ||
     ! valid_classification "$approved_impact" "$approved_fingerprint"; then
     echo '::error::Missing or invalid FL-impact classification; refusing to apply.' >&2
     exit 1
+fi
+
+if [[ "$approval_required" == false ]]; then
+    echo 'FL impact classified; no approval is required for this estate.'
+    exit 0
 fi
 
 if [[ "$impact" == true ]] && {
