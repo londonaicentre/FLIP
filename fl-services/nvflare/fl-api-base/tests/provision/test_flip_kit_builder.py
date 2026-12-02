@@ -18,6 +18,7 @@ They live outside this project but run in its environment: ``nvflare provision``
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +30,9 @@ from nvflare.fuel.sec.authz import AuthzContext, Person
 from nvflare.security.security import COMMAND_CATEGORIES, FLAuthorizer
 
 PROVISION_DIR = Path(__file__).resolve().parents[3] / "provision"
+sys.path.insert(0, str(PROVISION_DIR))  # as the provisioning scripts do, with PYTHONPATH
+import flip_kit_builder  # noqa: E402
+
 POLICY = json.loads((PROVISION_DIR / "authorization.json").read_text())
 PROJECT_FILES = sorted(PROVISION_DIR.glob("net-*_project_*.yml"))
 
@@ -115,3 +119,61 @@ def test_start_sh_runs_flare_in_the_foreground_and_stays_executable(kits, site):
     assert "$DIR/sub_start.sh\n" in start.read_text()
     assert "sub_start.sh &" not in start.read_text()
     assert os.access(start, os.X_OK)
+
+
+NVFLARE_DEFAULT = {"format_version": "1.0", "permissions": {"project_admin": "any"}}
+
+
+@pytest.fixture
+def old_services(kits, tmp_path) -> Path:
+    """A net provisioned before FLIP set these defaults: NVFLARE's policy, laid out as ``services/``."""
+    services = tmp_path / "services"
+    shutil.copytree(kits, services)
+    for policy in services.glob("*/local/authorization.json.default"):
+        policy.write_text(json.dumps(NVFLARE_DEFAULT))
+    return services
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_existing_kits_get_the_policy_and_nothing_else_changes(old_services, capsys):
+    before = _files(old_services)
+
+    assert flip_kit_builder.main([str(old_services)]) == 0
+
+    changed = {name for name, content in _files(old_services).items() if before[name] != content}
+    assert changed == {f"{site}/local/authorization.json.default" for site in ("fl-server-net-1", "Trust_1", "Trust_2")}
+    assert all(json.loads((old_services / name).read_text()) == POLICY for name in changed)
+    assert "admin" not in capsys.readouterr().out, "the admin kit holds no site policy"
+
+
+def test_applying_the_defaults_twice_changes_nothing(old_services):
+    assert flip_kit_builder.main([str(old_services)]) == 0
+    once = _files(old_services)
+
+    assert flip_kit_builder.main([str(old_services)]) == 0
+
+    assert _files(old_services) == once
+
+
+def test_a_start_script_it_does_not_know_stops_it(old_services, capsys):
+    # An NVFLARE template change must fail provisioning, not ship kits that background FLARE.
+    (old_services / "Trust_1" / "startup" / "start.sh").write_text("#!/bin/sh\nnohup ./sub_start.sh\n")
+
+    assert flip_kit_builder.main([str(old_services)]) == 1
+
+    assert "update flip_kit_builder" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [[], ["missing-dir"]])
+def test_a_missing_services_directory_is_an_error(argv, capsys, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert flip_kit_builder.main(argv) == 1
+    assert "usage:" in capsys.readouterr().err
+
+
+def test_a_directory_without_kits_is_an_error(tmp_path, capsys):
+    assert flip_kit_builder.main([str(tmp_path)]) == 1
+    assert "no server or client kit" in capsys.readouterr().err

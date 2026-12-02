@@ -180,7 +180,25 @@ FLIP's hub is the only `project_admin`, and its fl-api sends only `submit_job` (
 Study commands are unaffected: NVFLARE checks them against the certificate's role, not this policy. Each site
 checks the commands addressed to it against its own file (a client authorizes a shell command the server
 forwards), and reads it once, at start. The FLARE admin console with the hub's admin kit is held to the same
-rights. A site receives the policy with its kit, so it changes when the kit is provisioned or re-packaged.
+rights. A site receives the policy with its kit.
+
+A network provisioned before the policy existed (or before a later change to it) gets it without new
+certificates, so no trust is re-enrolled:
+
+```sh
+make -C fl-services/nvflare apply-kit-defaults NET_NUMBER=<N> [HUB=stag|prod]   # the kits already in the workspace
+```
+
+It rewrites only `local/authorization.json.default` (and a `start.sh` that still backgrounds FLARE) in the
+server kit and every client kit; nothing in a kit is signed. In development, restart the FL server and
+clients. On a deployed hub the workspace must hold the current kits (the ones under the hub's `FLARE_KIT_DATE`),
+then:
+
+1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRYRUN=`).
+2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it. A
+   server restart needs every trust's FL client restarted afterwards.
+3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
+   Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
