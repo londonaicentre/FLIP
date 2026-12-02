@@ -388,6 +388,38 @@ echo "Disabling guest account..."
 xnat_curl -X PUT "$XNAT_URL/xapi/users/guest/enabled/false" \
   -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}"
 
+# Only site administrators create projects, and every project is private (FLIP#2225). imaging-api
+# finds a hub project's XNAT project by its secondary_ID and gives each one a data account, so a
+# project another account made could stand in for a hub project's. XNAT's default accessibility,
+# protected, also shows every project's name and hub id to every account. The projects already here
+# are made private first: with non-private projects off, XNAT refuses any accessibility change. That
+# is done as the provisioning account, which is in the all-data administrators group: XNAT asks for
+# the right to delete the project, which a site administrator alone does not have (403, XNAT 1.10.2.1).
+echo "Restricting project creation to site administrators and making projects private..."
+xnat_curl "$XNAT_URL/data/projects?format=json" -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" \
+  | jq -r '.ResultSet.Result[].ID' \
+  | while read -r project; do
+      access=$(xnat_curl "$XNAT_URL/data/projects/${project}/accessibility" \
+        -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}")
+      if [[ "$access" != "private" ]]; then
+        echo "Project ${project} was ${access}; making it private."
+        xnat_curl -X PUT "$XNAT_URL/data/projects/${project}/accessibility/private" \
+          -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" >/dev/null
+      fi
+    done
+xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
+  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  -H "Content-Type: application/json" \
+  -d '{"uiAllowNonAdminProjectCreation": false, "securityAllowNonPrivateProjects": false}'
+# Read both back: the POST's 200 does not say XNAT has a property of that name.
+for setting in uiAllowNonAdminProjectCreation securityAllowNonPrivateProjects; do
+  value=$(xnat_curl "$XNAT_URL/xapi/siteConfig/${setting}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}")
+  if [[ "$value" != "false" ]]; then
+    echo "ERROR: XNAT reports ${setting}=${value} after it was set to false." >&2
+    exit 1
+  fi
+done
+
 # Configure DQR plugin. allowAllUsersToUseDqr stays FALSE (FLIP#846): PACS query/retrieve is
 # restricted to site admins and holders of the DQR plugin's "Dqr" role — the service account is
 # granted both above, and it is the only account that legitimately drives imports (via imaging-api).
