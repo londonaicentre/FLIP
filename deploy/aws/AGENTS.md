@@ -171,20 +171,16 @@ Things worth knowing before touching any of it:
   deletion. `flip-api` is deliberately not watched. The hub cannot be asked
   whether a run is in flight — `/fl/quiesce` is Cognito-gated and the DB is in a
   private subnet — so the plan is asked instead.
-  Release a held apply by re-dispatching `terraform_apply.yml` with the
-  `fl_quiesced: true` input; a plain re-run reads the same plan and holds again.
+  FL-impacting plans wait on the protected `fl-quiesce-stag` / `fl-quiesce-prod`
+  environment. After enabling deployment mode and verifying `/fl/quiesce`, an
+  operator approves that job. The apply replans and fails closed if FL impact
+  differs from the approved plan. The `fl_quiesced` input no longer bypasses approval.
 - **A plan that replaces a security group delete-first, or under a fixed name, fails**
   (`scripts/check-sg-replacement.sh`, FLIP#2093): on the PR plan and before every
-  apply, and neither `fl_quiesced` nor a stopped estate releases it. An attached group
-  cannot be deleted, so such a replacement strands its rules. A group an ECS service
-  runs in takes `name_prefix` + `create_before_destroy`, and so does every rule that
-  names it (`tests/test_ecs_sg_create_before_destroy.py`).
-- **A production apply is never re-run.** On `main` the apply job refuses a run whose
-  `run_attempt` is above 1, and one whose commit is no longer the tip of `main` (asked
-  of the API), before any AWS call: a re-run keeps its run's commit, so re-running an
-  older apply would roll production back. A failed or held production apply is
-  re-dispatched on `main` instead, with `fl_quiesced` and/or `release_tag` as the case
-  needs. Staging (`develop`) re-runs as before.
+  apply, regardless of FL approval or whether the estate is stopped.
+- **A production apply is never re-run.** On `main` the workflow refuses a run
+  whose `run_attempt` exceeds 1 or whose commit is no longer the tip before any
+  AWS call. Dispatch a fresh run instead, with `release_tag` for a release.
 - **A plan that touches the LZA FL ingress gets an advisory, never a hold**
   (`WATCHED_LZA_INGRESS_PREFIXES` in the same script: the internal FL NLB, its
   security group and ingress rules, and the `/flip/networking/*` edge-handoff
@@ -196,10 +192,8 @@ Things worth knowing before touching any of it:
   what the gate *would* do (a parse error is still exit 2). Two callers:
   `terraform_plan.yml` runs it on the PR plan (`preserve-plan: true` keeps the plan
   file for it), because "update `aicentre-lza-iac` first" is only actionable before
-  the merge; and `terraform_apply.yml` runs it on an `fl_quiesced=true` re-dispatch,
-  where the gate step is skipped, since an NLB replacement is both FL-disruptive and
-  ingress-changing and so is the apply most likely to need the warning. Neither
-  call can hold; the hold is still the gate's alone (FLIP#1199).
+  the merge; `terraform_apply.yml` runs it on both its initial and fresh apply plans.
+  The separate approval comparison enforces the hold (FLIP#1199).
 - **`aws-prod` admits `main` alone.** An environment's secrets are readable by any
   workflow that names it and runs on an admitted branch, before any AWS call, so
   admitting the default branch would hand the production secrets to every workflow

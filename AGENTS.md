@@ -580,7 +580,7 @@ running `deploy/aws/scripts/publish-ui.sh`, the same script `make deploy-ui` run
 apply holds the UI too.
 
 Three guards make the unattended apply safe (`resolve-image-tags.sh` pins this commit's sha tag;
-`check-fl-plan-impact.sh` holds any apply that would kill an in-flight training run;
+`check-fl-plan-impact.sh` classifies a plan that would kill an in-flight training run, which then waits for approval of the `fl-quiesce-<env>` environment;
 `check-sg-replacement.sh` refuses a security-group replacement that cannot work, FLIP#2093), and Terraform
 inputs reach CI through `deploy/aws/scripts/compose-ci-env.sh` — so **adding an `export TF_VAR_…` line means
 also updating that script's manifest, all three workflow `env:` blocks, and both GitHub

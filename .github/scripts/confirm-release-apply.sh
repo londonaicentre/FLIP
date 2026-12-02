@@ -14,14 +14,11 @@
 # Confirm that the release apply release.yml dispatched is actually going to run
 # (FLIP#1283).
 #
-# WHY A DISPATCH IS NOT A RUN. `concurrency: tf-apply-main` with
-# cancel-in-progress: false protects the apply that is *already running*; it does
-# not protect a run that is still queued in the group. GitHub keeps at most one
-# pending run per group, so the next run queued on main replaces it — an
-# operator's `fl_quiesced: true` re-dispatch of a held push apply, fired without
-# `release_tag`, silently cancels the pending release apply. release.yml would
-# stay green (the dispatch succeeded) and production would never move to the
-# release. This step closes that gap: it watches the run the dispatch created and
+# WHY A DISPATCH IS NOT A RUN. `concurrency: tf-apply-main` queues runs in order
+# (`queue: max`), so a later run on main no longer replaces a pending one. A
+# queued run can still be cancelled before it starts, by hand or by the queue
+# limit, and release.yml would stay green (the dispatch succeeded) with
+# production never moved to the release. This step closes that gap: it watches the run the dispatch created and
 # re-dispatches once if it is cancelled before it starts.
 #
 # WHAT IS AND IS NOT A FAILURE HERE.
@@ -39,8 +36,7 @@
 #
 # WHICH RUN IS THE RELEASE APPLY. Only a dispatch that carries this release_tag,
 # which terraform_apply.yml's `run-name` puts in the run's title. An operator's
-# dispatch on main in the same window (an `fl_quiesced: true` re-run without the
-# tag) is not it, and accepting it left the release green with production on the
+# dispatch on main in the same window (one without the tag) is not it, and accepting it left the release green with production on the
 # previous one (FLIP#2047).
 #
 # Reads from the environment:

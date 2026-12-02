@@ -161,7 +161,6 @@ NOT_APPLICABLE = {
         "Compose only for now: nifti_to_seg is not registered on SPCS (#1945)": "NIFTI_TO_SEG",
         "Helm only": "K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
         "kit uploaded by make sync-kit, not fetched by date": "FLOWER_KIT_DATE FLARE_KIT_DATE",
-        "Compose first start only; SPCS sets the admin one": "XNAT_ADMIN_INITIAL_PASSWORD",  # pragma: allowlist secret
         "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA",
         "not wired (#2047, seed-orthanc never reads it)": "TRUST_DATA_SEED",
         "not wired (#2047, no finding ID)": (

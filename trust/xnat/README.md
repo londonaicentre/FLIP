@@ -274,7 +274,7 @@ make up
 ```
 
 `make up` validates the local plugin cache first, creates the required data directories, deploys the XNAT stack via
-Docker Swarm, and automatically configures both XNAT instances (service account, admin password, SCP receiver, PACS
+Docker Swarm, and automatically configures both XNAT instances (FLIP's administrator `flipAdmin` with XNAT's built-in `admin` disabled, service account, SCP receiver, PACS
 registration, dcm2niix command). The repo-root `make up` follows the same path after registering the example Trusts.
 
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's

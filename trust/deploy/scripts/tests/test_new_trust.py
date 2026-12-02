@@ -171,7 +171,6 @@ def test_mints_every_trust_local_password() -> None:
         _assert(len(set(minted)) == len(minted), "each value is distinct")
         untouched = [key for key in before if key not in new_trust.TRUST_LOCAL_PASSWORD_KEYS]
         _assert(all(after[key] == before[key] for key in untouched), "every other assignment carried over unchanged")
-        _assert("XNAT_ADMIN_INITIAL_PASSWORD" in untouched, "XNAT's factory password is left for xnat-init to rotate")
     finally:
         shutil.rmtree(root)
 

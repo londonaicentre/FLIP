@@ -51,6 +51,22 @@ adminEmail=$XNAT_EMAIL
 EOF
 fi
 
+# XNAT creates its built-in admin with this password when it initialises a new database, so it
+# never runs on the factory admin/admin (FLIP#1569). Only a new database reads it: an existing one
+# keeps the password it has. configure-xnat.sh then signs in as that admin, creates FLIP's own
+# administrator (XNAT_ADMIN_USER), disables the built-in one and clears the copy of this value
+# XNAT keeps in its preferences.
+# The file is the xnat user's alone (the convenience copy below keeps its mode), and a password with a
+# line break is refused: the rest of it would be read as further preferences.
+if [ -n "$XNAT_ADMIN_PASSWORD" ]; then
+  case "$XNAT_ADMIN_PASSWORD" in
+    *"
+"*) >&2 echo "ERROR: XNAT_ADMIN_PASSWORD contains a line break"; exit 1 ;;
+  esac
+  chmod 600 "$XNAT_HOME/config/prefs-init.ini"
+  printf '[system]\ndefaultAdminPassword=%s\n' "$XNAT_ADMIN_PASSWORD" >> "$XNAT_HOME/config/prefs-init.ini"
+fi
+
 if [ "$XNAT_SMTP_ENABLED" = true ]; then
   cat >> $XNAT_HOME/config/prefs-init.ini << EOF
 [notifications]

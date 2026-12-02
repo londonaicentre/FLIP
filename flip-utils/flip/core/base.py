@@ -93,6 +93,7 @@ class FLIPBase(ABC):
         scan_id: str,
         resource_id: str,
         files: list[str],
+        exist_ok: bool = False,
     ) -> None:
         """
         Adds specific image to XNAT for an accession ID.
@@ -104,6 +105,8 @@ class FLIPBase(ABC):
             resource_id (str): The resource type ID
             files (list[str]): Paths of the files to upload, relative to this net's upload folder,
                 ``IMAGES_DIR/NET_ID/upload``
+            exist_ok (bool): Replace a file of the same name already in the resource instead of raising
+                ``FileExistsError``. Defaults to False.
         """
 
     def add_mask(
