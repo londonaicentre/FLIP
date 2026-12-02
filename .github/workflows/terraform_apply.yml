@@ -12,8 +12,10 @@
 # Terraform apply on merge (FLIP#962): develop → staging, main → production.
 #
 # Plans classify FL-impacting changes before applying. A disruptive plan waits
-# for a reviewer to attest to quiescence via a protected GitHub environment.
-# The runner cannot query the Cognito-protected /fl/quiesce endpoint itself.
+# for a reviewer to attest to quiescence via a protected GitHub environment, or,
+# where FL_QUIESCE_AUTO_STAG / FL_QUIESCE_AUTO_PROD is `true` (FLIP#2209), the apply
+# quiesces FL itself through a one-off flip-api task and production's approval is
+# consent only.
 # After approval the apply job replans under a non-cancelling lock and checks that
 # the disruptive changes match; no Terraform plan is uploaded as an artifact.
 #
@@ -78,6 +80,12 @@ concurrency:
   group: ${{ github.ref_name == 'main' && 'tf-apply-main' || format('tf-stag-run-{0}', github.run_id) }}
   queue: max
   cancel-in-progress: false
+
+# FLIP#2209. Where set, the deploy quiesces FL itself before an FL-disruptive apply;
+# unset, a person attests to quiescence instead. Repository variables, one per estate,
+# because approve-fl's job-level `if` cannot read an environment's variables.
+env:
+  FL_QUIESCE_AUTO: ${{ (github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true') || (github.ref_name == 'main' && vars.FL_QUIESCE_AUTO_PROD == 'true') }}
 
 jobs:
   # FLIP#1596. Staging is stopped between deploys, so the apply has to turn it on
@@ -265,15 +273,25 @@ jobs:
           scripts/check-fl-plan-impact.sh tfplan.json
           cat "$FL_IMPACT_OUTPUT" >> "$GITHUB_OUTPUT"
           if grep -qx 'fl_impact=true' "$FL_IMPACT_OUTPUT"; then
-            {
-              echo '### Waiting for FL quiescence'
-              echo 'Enable deployment mode and wait for GET /fl/quiesce to report deployment mode ON and no BUSY net. Then approve the FL quiescence environment. Disable deployment mode after the deployment finishes.'
-              echo 'Approval attests to quiescence; the runner cannot check it.'
-            } >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$FL_QUIESCE_AUTO" == true ]]; then
+              {
+                echo '### FL-disruptive deployment'
+                echo 'The apply turns deployment mode on, waits for every FL net to leave BUSY, applies, and once the services are stable turns the mode off again if the deploy turned it on.'
+                if [[ "$GITHUB_REF_NAME" == main ]]; then
+                  echo 'Approve the FL quiescence environment to consent to the disruption; there is nothing to check by hand.'
+                fi
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              {
+                echo '### Waiting for FL quiescence'
+                echo 'Enable deployment mode and wait for GET /fl/quiesce to report deployment mode ON and no BUSY net. Then approve the FL quiescence environment. Disable deployment mode after the deployment finishes.'
+                echo 'Approval attests to quiescence; the runner cannot check it.'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - name: Verify the approval environment is protected
-        if: steps.impact.outputs.fl_impact == 'true'
+        if: steps.impact.outputs.fl_impact == 'true' && !(github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           APPROVAL_ENV: ${{ github.ref_name == 'main' && 'fl-quiesce-prod' || 'fl-quiesce-stag' }}
@@ -301,10 +319,13 @@ jobs:
   approve-fl:
     name: Wait for FL quiescence
     needs: plan-impact
+    # Staging under the deploy's own quiesce (FL_QUIESCE_AUTO_STAG, FLIP#2209) asks
+    # no one. Production always asks: there approval is consent to the disruption.
     if: >-
       needs.plan-impact.outputs.current == 'true'
       && needs.plan-impact.outputs.impact == 'true'
       && needs.plan-impact.outputs.attempt == github.run_attempt
+      && !(github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true')
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'fl-quiesce-prod' || 'fl-quiesce-stag' }}
     concurrency:
@@ -341,7 +362,7 @@ jobs:
       && needs.start-staging.result != 'cancelled'
       && needs.plan-impact.result == 'success'
       && needs.plan-impact.outputs.current == 'true'
-      && (needs.plan-impact.outputs.impact == 'false' || needs.approve-fl.result == 'success')
+      && (needs.plan-impact.outputs.impact == 'false' || needs.approve-fl.result == 'success' || (github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true'))
     runs-on: ubuntu-latest
     concurrency:
       group: tf-apply-job-${{ github.ref_name }}
@@ -356,6 +377,8 @@ jobs:
     outputs:
       # match, mismatch, unreadable or unset: read by the ui-cognito-ids job.
       applied: ${{ steps.terraform_apply.outcome == 'success' }}
+      # Read by the fl-release job: `failure` when deployment mode could not be released.
+      fl_release: ${{ steps.release.outcome }}
       ui_cognito_ids: ${{ steps.cognito.outputs.verdict }}
       # The flip-api build this run pins, which the end to end check waits for (FLIP#2120).
       hub_tag: ${{ steps.prepare.outputs.hub_tag }}
@@ -419,6 +442,7 @@ jobs:
 
       - name: Recheck FL impact after approval
         if: ${{ steps.current.outputs.current == 'true' }}
+        id: recheck
         working-directory: deploy/aws
         env:
           FL_SERVICES_STOPPED: ${{ steps.prepare.outputs.fl_stopped }}
@@ -430,15 +454,17 @@ jobs:
           # "Re-run failed jobs" keeps an earlier attempt's approval; that
           # attestation may predate deployment mode being turned off.
           APPROVAL_ATTEMPT: ${{ needs.plan-impact.outputs.attempt }}
+          APPROVAL_REQUIRED: ${{ !(github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true') }}
         run: |
           set -euo pipefail
           terraform show -json tfplan > tfplan.json
           scripts/check-fl-plan-impact.sh tfplan.json
+          cat "$FL_IMPACT_OUTPUT" >> "$GITHUB_OUTPUT"
           impact="$(sed -n 's/^fl_impact=//p' "$FL_IMPACT_OUTPUT")"
           fingerprint="$(sed -n 's/^fl_fingerprint=//p' "$FL_IMPACT_OUTPUT")"
           bash scripts/verify-fl-approval.sh "$impact" "$fingerprint" \
             "$APPROVED_IMPACT" "$APPROVED_FINGERPRINT" "$APPROVAL_RESULT" \
-            "$APPROVAL_ATTEMPT" "$GITHUB_RUN_ATTEMPT"
+            "$APPROVAL_ATTEMPT" "$GITHUB_RUN_ATTEMPT" "$APPROVAL_REQUIRED"
 
       # FLIP#2093. A security group replaced delete-first, or under a fixed name, cannot
       # be replaced while anything is attached to it, and the delete-first order removes
@@ -457,6 +483,32 @@ jobs:
         working-directory: deploy/aws
         run: cp tfplan tfplan.gated
 
+      # The apply role's session lasts an hour (max_session_duration) from "Prepare and
+      # plan", and the quiesce can take most of one, so the quiesce, the apply after it and
+      # the release each start a new session.
+      - name: Renew AWS credentials for the FL quiesce
+        if: ${{ steps.current.outputs.current == 'true' && steps.recheck.outputs.fl_impact == 'true' && env.FL_QUIESCE_AUTO == 'true' }}
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with: &aws_session
+          role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
+          role-session-name: flip-tf-apply-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # FLIP#2209. Deployment mode on, then wait for every running job to finish.
+      # Last before the apply, so researchers' queued jobs are held as briefly as possible.
+      - name: Quiesce FL
+        id: quiesce
+        if: ${{ steps.current.outputs.current == 'true' && steps.recheck.outputs.fl_impact == 'true' && env.FL_QUIESCE_AUTO == 'true' }}
+        working-directory: deploy/aws
+        env:
+          FL_QUIESCE_WAIT_SECONDS: ${{ vars.FL_QUIESCE_WAIT_SECONDS }}
+        run: bash scripts/fl-quiesce.sh enter
+
+      - name: Renew AWS credentials for the apply
+        if: ${{ steps.quiesce.outcome == 'success' }}
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with: *aws_session
+
       - name: Terraform apply
         id: terraform_apply
         if: ${{ steps.current.outputs.current == 'true' }}
@@ -471,6 +523,24 @@ jobs:
           # consequence is severe enough on a public repo that it should not
           # depend on that staying true. The harness requires it on every step.
           upload-plan: false
+
+      - name: Renew AWS credentials for the FL release
+        if: ${{ always() && (steps.quiesce.outcome == 'success' || steps.quiesce.outcome == 'failure' || steps.quiesce.outcome == 'cancelled') }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with: *aws_session
+
+      # After a failed apply too, and after a quiesce that timed out: once every service
+      # is stable, deployment mode is turned off if a deploy turned it on. A run that dies
+      # first leaves it on, which holds jobs rather than starting them on a half-replaced
+      # net. A failed release does not fail this job, whose result the UI publish and the
+      # staging cycle key on; the fl-release job turns the run red instead.
+      - name: Release FL
+        id: release
+        if: ${{ always() && (steps.quiesce.outcome == 'success' || steps.quiesce.outcome == 'failure' || steps.quiesce.outcome == 'cancelled') }}
+        continue-on-error: true
+        working-directory: deploy/aws
+        run: bash scripts/fl-quiesce.sh leave
 
       # The UI build reads the Cognito ids from environment variables, because it
       # runs without the credentials to read Terraform state. They change only if
@@ -507,6 +577,20 @@ jobs:
           fi
           echo "verdict: ${verdict}"
           echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
+
+  # FLIP#2209. Deployment mode left on refuses new FL jobs until someone turns it off,
+  # so a release that failed turns the run red here, without failing the apply job.
+  fl-release:
+    name: Check deployment mode was released
+    needs: apply
+    if: always() && needs.apply.outputs.fl_release == 'failure'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Report deployment mode still on
+        run: |
+          echo "::error title=Deployment mode still on::The apply job's Release FL step failed (its log says why), so deployment mode may still be on and new FL jobs are refused. Once the ECS services are stable, turn it off from the admin page."
+          exit 1
 
   # Holds the UI and turns the run red on ids nobody could sign in with (FLIP#2047),
   # without failing the apply job the staging cycle keys on. No environment: aws-prod's
