@@ -313,9 +313,10 @@ nothing to add, so try again and check the hub's log.) One command adds more, on
 
 - On a **FLARE** hub the command restores and verifies each net's CA workspace, which needs the FLARE provisioning
   tools, then makes and uploads the kits.
-- On a **Flower** hub it makes new SuperNode key pairs, uploads the public keys, registers them with the running
-  SuperLink by running two of the hub's one-off ECS tasks, and uploads the private keys last. The SuperLink is not
-  restarted and a running job is not disturbed.
+- On a **Flower** hub it makes new SuperNode key pairs, uploads the public keys, copies them to the hub with a
+  one-off ECS task, starts a new deployment of the FL API (which resets the SuperLink to idle with every key
+  registered), and uploads the private keys last. The SuperLink is not restarted and a running job is not
+  disturbed.
 
 It pauses for you to confirm the plan it prints (``YES=1`` skips the prompt). The hub reads its slots straight from
 the kits in S3 at every registration, so the next ``register-trusts`` can claim one: no Terraform apply and no
@@ -339,10 +340,12 @@ keeps the number from being used again, and the hub's log then lists that slot a
 
 .. note::
 
-   A Flower SuperLink holds its registered SuperNodes in memory. A Terraform apply that replaces the SuperLink
-   registers every key again. A SuperLink restarted any other way, including ``deploy-centralhub``, a rollback,
-   staging power-on or a crash, does not, and its trusts are refused until the registration runs again.
-   :gh:`fl-services/flower/README.md` has the command.
+   A Flower SuperLink holds its registered SuperNodes in memory. Its supervisor starts it idle, admitting every
+   Trust, and the FL API resets it to every Trust when the FL API starts and when a run ends, and to only a run's
+   Trusts when the run starts. After a Terraform apply, ``deploy-centralhub``, a rollback, staging power-on or a
+   crash, the SuperLink therefore comes back admitting every Trust; a run admits only its own, and Trusts that are
+   not in it keep retrying until it ends. :gh:`fl-services/flower/README.md` has
+   the detail.
 
 .. seealso::
 

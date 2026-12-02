@@ -26,7 +26,9 @@ The requirements every trust node shares (trust data, Central Hub, network) are 
 host itself needs:
 
 - **Ubuntu 22.04 or newer**, physical or VM, with a login user that has the access listed under
-  `Access the operator needs`_ (the Ansible step also needs ``sudo``).
+  `Access the operator needs`_ (the Ansible step also needs ``sudo``). Choose 24.04 for a new host: FLIP supports
+  22.04 until its first release after May 2027, when Canonical's standard support for 22.04 ends. The readiness
+  checklist's *Host OS* row warns on 22.04 until then.
 - **Internet access**, to pull Docker images and packages.
 - **Docker in swarm mode, as a manager** (XNAT runs as a swarm stack; details under `Access the operator needs`_).
   The readiness checklist tells you if it is missing; the one-off fix is ``docker swarm init``.
@@ -327,10 +329,10 @@ Otherwise the host owner first runs ``make -C trust prepare-host-dirs KIT=<CODE>
    make up-onprem-trust KIT=<CODE>        # starts only if every check passes
 
 Both default to the production hub (``HUB=prod``); add ``HUB=stag`` for staging. The checklist prints a ✅ or ❌ for
-each precondition: the kit file, Docker swarm, the hub-shared settings and credentials being filled in, the hub API
-and the FL endpoint reachable from this host (the image registries too, as a warning), trust-local passwords,
-``FL_KIT_DIR`` and the FL kit contents, and GPU capacity. Fix every ❌ row; ``up-onprem-trust`` runs the same checks
-and will not start until they pass.
+each precondition: the host's Ubuntu release (a warning only), the kit file, Docker swarm, the hub-shared settings
+and credentials being filled in, the hub API and the FL endpoint reachable from this host (the image registries too,
+as a warning), trust-local passwords, ``FL_KIT_DIR`` and the FL kit contents, and GPU capacity. Fix every ❌ row;
+``up-onprem-trust`` runs the same checks and will not start until they pass.
 
 Then continue at step 6 of :doc:`onboarding-a-trust`.
 

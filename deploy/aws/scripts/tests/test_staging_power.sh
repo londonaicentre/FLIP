@@ -182,6 +182,8 @@ up_world() {
     export STUB_ECS_flip_api=1
     export STUB_ECS_fl_server_net_1=1
     export STUB_ECS_fl_api_net_1=1
+    # An NVFLARE estate: no ServerApp service (flower_world adds it).
+    unset STUB_ECS_fl_serverapp_net_1
     export STUB_EC2_ID="i-0abcdef1234567890"
     export STUB_EC2_STATE="running"
     export STUB_RDS_STATUS="available"
@@ -194,6 +196,7 @@ down_world() {
     export STUB_ECS_flip_api=0
     export STUB_ECS_fl_server_net_1=0
     export STUB_ECS_fl_api_net_1=0
+    unset STUB_ECS_fl_serverapp_net_1
     export STUB_EC2_ID="i-0abcdef1234567890"
     export STUB_EC2_STATE="stopped"
     export STUB_RDS_STATUS="stopped"
@@ -376,6 +379,32 @@ export STUB_ECS_fl_api_net_1="ABSENT"
 run stop
 expect_rc 0 "an absent service is not a failure"
 expect_called "--service flip-api --desired-count 0" "the services that do exist are still scaled"
+
+# A Flower estate's ServerApp (#2162) stops and starts with the other services; an NVFLARE
+# estate has none, and the absent service is skipped as above.
+up_world
+stag_env
+run stop
+expect_not_called "--service fl-serverapp-net-1" "an NVFLARE estate has no ServerApp to scale"
+up_world
+stag_env
+export STUB_ECS_fl_serverapp_net_1=1
+run stop
+expect_called "ecs update-service --cluster flip-cluster --service fl-serverapp-net-1 --desired-count 0" \
+    "a Flower estate's ServerApp is scaled to 0"
+down_world
+stag_env
+export STUB_ECS_fl_serverapp_net_1=0
+export STUB_RDS_STATUS="available"
+run start
+expect_called "ecs update-service --cluster flip-cluster --service fl-serverapp-net-1 --desired-count 1" \
+    "a Flower estate's ServerApp is restored to 1"
+up_world
+export STUB_ECS_fl_server_net_1=0
+export STUB_ECS_fl_api_net_1=0
+export STUB_ECS_fl_serverapp_net_1=1
+run status
+expect_stdout "fl_stopped=false" "a ServerApp still up means FL is not stopped"
 
 up_world
 stag_env

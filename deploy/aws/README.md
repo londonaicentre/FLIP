@@ -179,7 +179,7 @@ The UI is served from S3 by the networking account's edge CloudFront at the cano
 - **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL`, `AWS_REGION` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
 - **`publish`** assumes `TF_UI_PUBLISH_ROLE_ARN` and runs `scripts/publish-ui.sh` against `FLIP_UI_BUCKET_NAME`. That role is the bootstrap module's `AICentre-FLIPUiPublishRole` (set `ui_bucket_name` on the module): it can list the bucket and write its objects, and nothing else. Afterwards the job reads `js/window.js` back through the site to confirm the new build is being served. While `TF_UI_PUBLISH_ROLE_ARN` is unset the job only warns.
 
-If the `ui` job fails, re-run it from the apply run once the cause is fixed, or publish from a laptop with `make deploy-ui HUB=stag|prod`, which is also the rollback: run it from the previous release's checkout. There is no invalidation, since the distribution is in another account: `index.html` is served `no-cache` and the hashed assets as immutable. Both paths run `scripts/publish-ui.sh`, which syncs `dist/` to the bucket **root** with `--delete`. The sync excludes the `demo/*` prefix, which still holds the last demo published under the app's host until `/demo/` redirects to the demo's own (below), and the publish role is denied writes there.
+If the `ui` job fails, re-run it from the apply run once the cause is fixed, or publish from a laptop with `make deploy-ui HUB=stag|prod`, which is also the rollback: run it from the previous release's checkout. There is no invalidation, since the distribution is in another account: `index.html` is served `no-cache` and the hashed assets as immutable. Both paths run `scripts/publish-ui.sh`, which syncs `dist/` to the bucket **root** with `--delete`, so nothing a build no longer carries stays behind, the demo that used to live under `demo/` included (below).
 
 `make deploy-ui` builds from your working tree, so it is also how to try a branch's UI on staging: run `make deploy-ui HUB=stag` from the branch checkout. `window.js` takes its values from `.env.stag`, where `make update-env` writes the two Cognito IDs. Three things limit it:
 
@@ -212,9 +212,9 @@ change.
 cross-account OAC, serves `index.html` for the SPA's routes, and keeps the demo's enforcing
 response-headers policy (`connect-src 'none'`) as defence in depth. The bucket grants it read access once
 `LZA_WEB_DEMO_DISTRIBUTION_ARN` is set and applied, the same two-phase wiring as the UI bucket. The old
-`/demo/` and `/ark_demo/` paths on the app's host redirect to the demo's host once that redirect is live
-(aicentre-lza-iac). Until then the UI bucket keeps the last demo published under `demo/`, and the UI
-publish leaves that prefix alone.
+`/demo/` and `/ark_demo/` paths on the app's host redirect to the same path on the demo's host
+(aicentre-lza-iac), and the UI publish's `--delete` removes whatever an earlier publish left under the
+UI bucket's `demo/`.
 
 By hand:
 
@@ -423,8 +423,8 @@ a prefix no ECS task role can read; see the nvflare README for estates that stil
 **On a Flower hub the SuperNode keys are the pool (FLIP#1942).** flip-api's slot pool is every slot `Trust_<N>`
 whose key pair `keys/supernode_credentials_<N>` and `.pub` is complete on every net under
 `fl-flower-participant-kits/<FLOWER_KIT_DATE>/` (task env `FLOWER_KITS_S3_URI`), with the same read at every
-registration, the same warning for a pair left out and the same 503 when S3 cannot be listed. The registration
-one-shot (`ecs_flower.tf`) names each node from its key's file name too, so the keys are the only slot list:
+registration, the same warning for a pair left out and the same 503 when S3 cannot be listed. The SuperLink's
+supervisor names each node from its key's file name too, so the keys are the only slot list:
 `FL_KIT_SLOT_NAMES` is a dev-only setting.
 
 There, `make add-fl-kits N=<n>` hands over to `scripts/add_fl_kits_flower.sh`: it numbers the new keys past every
@@ -432,14 +432,17 @@ key in S3 and every name in `fl-flower-kit-state/<FLOWER_KIT_DATE>/minted_slot_n
 can read; Flower has no CA registry, so this record is what keeps a withdrawn name from being minted twice), mints
 the pairs (`make -C fl-services/flower provision-add-supernode`; the CA and existing keys are untouched), uploads
 the **public** keys, runs the `efs-provision-certs` task definition with the key sync alone as its command and
-then the `flower-register-supernode-keys` task definition as Terraform defines it (`aws ecs run-task`, in the
-subnets and security groups of the live `fl-server-net-1` and `fl-api-net-1` services), and uploads the
-**private** keys last, once the registration task's exit code and its log both say every key is registered.
-Nothing is replaced or restarted, and a running job is not disturbed. Before the plan it checks that
+then starts a new deployment of `fl-api-net-1` (`aws ecs update-service --force-new-deployment`), whose
+start-up resets the SuperLink to idle with every key on EFS registered by its supervisor. It uploads the
+**private** keys last, once the new fl-api's log says that reset registered every new slot, or that a run in
+progress defers it to the run's end. It refuses, before the plan and again just before the restart, while the
+running fl-api's log shows a run lifetime or cannot be read, unless `FORCE=1`. Before the plan it also checks that
 `FLOWER_KIT_DATE` is the date the hub runs (flip-api's `FLOWER_KITS_S3_URI`), since the copy to the hub syncs that
 date's keys onto the live EFS. The operator needs `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`,
-`ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for those two task definitions, `logs:GetLogEvents` on
-`/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and `fl-flower-kit-state/`.
+`ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for the `efs-provision-certs` task definition,
+`ecs:UpdateService` and `ecs:ListTasks` on `fl-api-net-1`, `logs:FilterLogEvents` on `/ecs/fl-api-net-1`,
+`logs:GetLogEvents` on `/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and
+`fl-flower-kit-state/`.
 
 **After a backend switch, a minted slot can already be assigned.** The hub has one slot table for both backends
 (a trust keeps its `Trust_<N>` across a switch), but each script numbers past its own backend's kits or keys only.
@@ -447,9 +450,12 @@ On a hub that grew its pool under the other backend, the first names minted can 
 the run says they are claimable and registration still finds no free slot. Mint enough to pass the highest slot
 the hub has assigned. A hub that stays on one backend never meets this.
 
-The SuperLink keeps registrations in memory. Terraform replays the one-shot when it registers a new SuperLink task
-definition; a SuperLink restarted any other way (`make deploy-centralhub` or `rollback-centralhub` (new task-definition revisions made outside Terraform), staging power-on, a forced deployment, a crash or a Fargate retirement) has none until it runs again (see the
-[Flower README](../../fl-services/flower/README.md#adding-supernode-keys-to-a-deployed-hub); FLIP#1947).
+The SuperLink keeps registrations in memory and restarts for each run with only its trusts' keys (FLIP#2162; see
+the [Flower README](../../fl-services/flower/README.md#per-run-superlinks-2162)): a SuperLink restarted any way comes
+back idle with every key on EFS registered, and a new deployment of `fl-api-net-1` returns the net to idle.
+On Flower, `fl-server-net-1` and `fl-api-net-1` deploy at 0/100 % instead of 100/200 %: the old task stops before
+the new one starts, so two SuperLinks or two fl-apis never run at once, and each deploy leaves the net without that
+service until the new task has started.
 
 The scripts have a black-box test harness (`scripts/tests/test_add_fl_kits.sh`, `aws`/`make`/`openssl`
 stubbed — no credentials or network) that CI runs in the `Deploy script tests` job of
@@ -739,7 +745,6 @@ deploy/aws/
 ├── locals.tf                   # Shared locals
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
-├── ecs_flower.tf               # Flower-only register-supernode-keys one-shot task + run-task trigger
 ├── rds_proxy.tf                # RDS Proxy + IAM DB auth
 ├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories

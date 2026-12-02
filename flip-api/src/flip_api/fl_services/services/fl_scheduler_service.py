@@ -924,6 +924,7 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
             endpoint=net_details.endpoint,
             bundle_urls=bundle_urls,
             session=session,
+            fl_backend=fl_backend,
         )
 
         add_log(model_id, f"Model training assigned to '{net_details.name}'", session)

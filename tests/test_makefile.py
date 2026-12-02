@@ -188,13 +188,15 @@ class RestartFlFleetProxies(unittest.TestCase):
 
     def test_flower_restarts_the_proxies_with_the_servers(self):
         step = self._server_step("flower")
-        for svc in ("fl-server-net-1", "fl-server-net-2", "fl-fleet-proxy-net-1", "fl-fleet-proxy-net-2"):
-            assert svc in step.split(), step
+        for n in (1, 2):
+            for svc in ("fl-server-net", "fl-fleet-proxy-net", "fl-runtime-proxy-net", "fl-serverapp-net"):
+                assert f"{svc}-{n}" in step.split(), step
         assert "--remove-orphans" in step, step
 
     def test_nvflare_drops_leftover_proxies(self):
         step = self._server_step("nvflare")
-        assert "fl-fleet-proxy" not in step, step
+        for svc in ("fl-fleet-proxy", "fl-runtime-proxy", "fl-serverapp"):
+            assert svc not in step, step
         assert "--remove-orphans" in step, step
 
 
@@ -297,7 +299,7 @@ class HubScratchVolumes(unittest.TestCase):
     def test_restart_fl_removes_each_service_before_starting_it(self):
         lines = self._hub_compose_lines("restart-fl")
         assert not any("--force-recreate" in line for line in lines), lines
-        for svc in ("flip-api", "fl-api-net-1", "fl-server-net-1", "register-supernode-keys-net-1"):
+        for svc in ("flip-api", "fl-api-net-1", "fl-server-net-1", "fl-serverapp-net-1", "fl-runtime-proxy-net-1"):
             removed = next(i for i, line in enumerate(lines) if " rm -fsv " in line and svc in line.split())
             started = next(i for i, line in enumerate(lines) if " up " in line and svc in line.split())
             assert removed < started, lines
@@ -1180,7 +1182,13 @@ HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "depl
 
 
 # What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.
-GENERATED = ("FL_API_KEY", "KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_ADMIN_CLIENT_SECRET")
+GENERATED = (
+    "FL_API_KEY",
+    "KEYCLOAK_ADMIN_PASSWORD",
+    "KEYCLOAK_ADMIN_CLIENT_SECRET",
+    "FLOWER_SUPEREXEC_SECRET",
+    "FLOWER_SUPERVISOR_KEY",
+)
 
 
 class FirstUpFlApiKey(unittest.TestCase):
@@ -1299,9 +1307,22 @@ class FirstUpFlApiKey(unittest.TestCase):
                 assert len(written[name]) >= 32, written
                 assert seen[name] == written[name], seen
 
+    def test_up_mints_the_flower_hub_secrets_and_composes_with_them(self):
+        makefile = (REPO / "Makefile").read_text()
+        for target in ("up", "up-no-trust"):
+            with self.subTest(target=target):
+                line = re.search(rf"^{target}:(.*)$", makefile, re.M)[1]
+                assert "generate-flower-hub-secrets" in line.split(), line
+        seen, written = self.run_up_all("FL_API_KEY=k\nFLOWER_SUPEREXEC_SECRET=keep\n")
+        assert seen["FLOWER_SUPEREXEC_SECRET"] == written["FLOWER_SUPEREXEC_SECRET"] == "keep"
+        assert len(written["FLOWER_SUPERVISOR_KEY"]) >= 32
+        assert seen["FLOWER_SUPERVISOR_KEY"] == written["FLOWER_SUPERVISOR_KEY"]
+
     def test_the_example_ships_no_key(self):
         example = (REPO / ".env.development.example").read_text()
         assert re.search(r"^FL_API_KEY=$", example, re.M), "the example's key must be empty"
+        for name in ("FLOWER_SUPEREXEC_SECRET", "FLOWER_SUPERVISOR_KEY"):
+            assert re.search(rf"^{name}=$", example, re.M), f"the example's {name} must be empty"
 
 
 if __name__ == "__main__":

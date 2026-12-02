@@ -49,8 +49,8 @@ SCRATCH_MAPS = {
     ("fl_server_scratch_volumes", "nvflare"): "fl-services/nvflare/fl-server/Dockerfile",
     ("fl_server_scratch_volumes", "flower"): "fl-services/flower/superlink/Dockerfile",
 }
-# The images whose containers mount /tmp alone. The SuperLink's also runs the key-registration
-# one-shot; the EFS provisioning task's amazon/aws-cli declares none and writes only to EFS.
+# The images whose containers mount /tmp alone. The SuperLink's also runs the ServerApp; the
+# EFS provisioning task's amazon/aws-cli declares none and writes only to EFS.
 TMP_ONLY_IMAGES = [
     "flip-api/Dockerfile",
     "fl-services/flower/superlink/Dockerfile",
@@ -62,9 +62,13 @@ ENV = [
     ("fl_api =", "UV_NO_SYNC", "1"),
     ("fl_api =", "UV_CACHE_DIR", "/tmp/uv-cache"),
     ("fl_server_flower =", "HOME", "/tmp"),
-    ("fl_server_flower =", "WORKING_DIR", "/tmp/runs"),
+    ("fl_serverapp_flower =", "HOME", "/tmp"),
+    ("fl_serverapp_flower =", "WORKING_DIR", "/tmp/runs"),
 ]
-ONE_SHOTS = [("ecs_flower.tf", "flower_register_supernode_keys"), ("ecs_efs_provision.tf", "efs_provision")]
+ONE_SHOTS = [("ecs_efs_provision.tf", "efs_provision")]
+# Never exec'd into, so read-only whatever var.ecs_exec_enabled says: the one-shot, and the
+# Flower ServerApp, which runs researcher code.
+ALWAYS_READ_ONLY = [*ONE_SHOTS, ("ecs_tasks.tf", "fl_serverapp_net_1")]
 
 
 def _task(tf_file: str, task: str) -> str:
@@ -87,7 +91,7 @@ def test_the_task_definitions_are_the_ones_expected():
         "fl_api_net_1",
         "fl_server_net_1",
         "efs_provision",
-        "flower_register_supernode_keys",
+        "fl_serverapp_net_1",
     }
 
 
@@ -96,8 +100,8 @@ def test_every_container_has_a_read_only_root_filesystem(tf_file, task):
     body = _task(tf_file, task)
     containers = len(re.findall(r"^\s*image\s*=", body, re.M))
     assert containers, f"no container definition found in {task}"
-    # The services follow var.ecs_exec_enabled (below); the one-shots are never exec'd into.
-    expected = "true" if (tf_file, task) in ONE_SHOTS else r"local\.service_readonly_root"
+    # The services follow var.ecs_exec_enabled (below); the rest are never exec'd into.
+    expected = "true" if (tf_file, task) in ALWAYS_READ_ONLY else r"local\.service_readonly_root"
     assert len(re.findall(rf"^\s*readonlyRootFilesystem\s*=\s*{expected}$", body, re.M)) == containers
 
 

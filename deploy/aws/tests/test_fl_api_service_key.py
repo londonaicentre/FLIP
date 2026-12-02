@@ -14,8 +14,8 @@
 Every FL API route but ``/health`` requires ``FL_API_KEY`` (``fl_api/utils/auth.py``). Nothing at runtime
 catches a task that lacks it cheaply — flip-api's every FL call 401s, i.e. every training run fails — so
 the wiring is asserted here over the ``.tf`` source: the key is one Secrets Manager field that the sender
-(flip-api), the receiver (fl-api-net-1) and the Flower key-registration one-shot all read, and the fl-api
-security group admits only those callers, never a CIDR.
+(flip-api) and the receiver (fl-api-net-1) both read, and the fl-api security group admits only flip-api,
+never a CIDR.
 """
 
 import re
@@ -28,8 +28,8 @@ SECRET_REF = '"${module.flip_api_secret.secret_arn}:fl_api_key::"'
 
 
 def _secret_entry(source: str, header: str) -> str:
-    """The ``secrets`` list of the one container in ``header``'s task definition."""
-    return hcl_block(hcl_block(source, header), "secrets = [")
+    """The first entry of the ``secrets`` of the one container in ``header``'s task definition."""
+    return hcl_block(hcl_block(source, header), "secrets = ")
 
 
 def test_the_secret_payload_carries_the_key_from_a_sensitive_variable() -> None:
@@ -39,14 +39,12 @@ def test_the_secret_payload_carries_the_key_from_a_sensitive_variable() -> None:
     assert re.search(r"^\s*sensitive\s*=\s*true\s*$", variable, re.MULTILINE), variable
 
 
-def test_sender_receiver_and_registration_one_shot_read_the_same_secret_field() -> None:
-    """One field, three tasks: a rename on one side would silently 401 every FL call."""
+def test_sender_and_receiver_read_the_same_secret_field() -> None:
+    """One field, two tasks: a rename on one side would silently 401 every FL call."""
     ecs_tasks = strip_comments((AWS_PROVIDER_DIR / "ecs_tasks.tf").read_text())
-    ecs_flower = strip_comments((AWS_PROVIDER_DIR / "ecs_flower.tf").read_text())
     for source, header in (
         (ecs_tasks, 'resource "aws_ecs_task_definition" "flip_api"'),
         (ecs_tasks, 'resource "aws_ecs_task_definition" "fl_api_net_1"'),
-        (ecs_flower, 'resource "aws_ecs_task_definition" "flower_register_supernode_keys"'),
     ):
         entry = _secret_entry(source, header)
         assert re.search(r'name\s*=\s*"FL_API_KEY"', entry), header
@@ -54,7 +52,7 @@ def test_sender_receiver_and_registration_one_shot_read_the_same_secret_field() 
 
 
 def test_fl_api_ingress_comes_from_its_callers_not_a_cidr() -> None:
-    """The fl-api SG admits flip-api's SG and (Flower) itself; no ingress rule on it names a CIDR block."""
+    """The fl-api SG admits flip-api's SG alone; no ingress rule on it names a CIDR block."""
     source = strip_comments((AWS_PROVIDER_DIR / "ecs_sg.tf").read_text())
     ingress = {
         name: body
@@ -62,11 +60,7 @@ def test_fl_api_ingress_comes_from_its_callers_not_a_cidr() -> None:
         if re.search(r"(?<!source_)security_group_id\s*=\s*aws_security_group\.ecs_fl_api\.id", body)
         and re.search(r'type\s*=\s*"ingress"', body)
     }
-    assert set(ingress) == {"ecs_fl_api_ingress_flip_api_http", "ecs_fl_api_ingress_self_http"}, sorted(ingress)
-    for name, body in ingress.items():
-        assert "cidr_blocks" not in body, name
+    assert set(ingress) == {"ecs_fl_api_ingress_flip_api_http"}, sorted(ingress)
     flip_api_rule = ingress["ecs_fl_api_ingress_flip_api_http"]
+    assert "cidr_blocks" not in flip_api_rule
     assert re.search(r"source_security_group_id\s*=\s*aws_security_group\.ecs_flip_api\.id", flip_api_rule)
-    self_rule = ingress["ecs_fl_api_ingress_self_http"]
-    assert re.search(r"self\s*=\s*true", self_rule)
-    assert 'var.fl_backend == "flower" ? 1 : 0' in self_rule

@@ -83,9 +83,18 @@ DEV_COMPOSE_FILES = (
 
 # Dev services that must not run as root, named rather than inferred: each reads
 # host-provisioned material and shares host-owned bind mounts with flip-api, so a root
-# process in them rewrites the operator's own files as root (FLIP#1320).
+# process in them rewrites the operator's own files as root (FLIP#1320). Each maps to the
+# writable-path variables it must point outside /app, and to whether it reads the kit's 0640
+# keys and so needs the host gid. The SuperLink writes only its Flower cache under HOME and
+# reads the server key. The ServerApp, in its own container since #2162, also writes its output
+# dir, but of the kit mounts only the 0644 CA certificate, so it takes no host group.
 NON_ROOT_DEV_SERVICES = {
-    "deploy/compose/compose.development.flower.yml": ("fl-server-net-1", "fl-server-net-2"),
+    "deploy/compose/compose.development.flower.yml": {
+        "fl-server-net-1": (("HOME",), True),
+        "fl-server-net-2": (("HOME",), True),
+        "fl-serverapp-net-1": (("HOME", "WORKING_DIR"), False),
+        "fl-serverapp-net-2": (("HOME", "WORKING_DIR"), False),
+    },
 }
 
 # The compose files whose bind-mount writers follow FLIP_UID, and whether any OTHER service in them
@@ -127,11 +136,10 @@ FOREIGN_UID_IMAGE_FIXES = {
 
 IDENTITY_ENV_KEYS = ("HOME", "USER", "LOGNAME")
 
-# Paths the SuperLink and the ServerApp it spawns actually write: the Flower cache under
-# HOME, and the app templates' output dir under WORKING_DIR (default `/app/runs`). Both
-# default into /app, which the image owns as app:app 0755, so a host-uid container has to
-# re-point them or the run dies after its last round (FLIP#1320).
-WRITABLE_PATH_ENV_KEYS = ("HOME", "WORKING_DIR")
+# Paths the SuperLink and the ServerApp actually write: the Flower cache under HOME, and the
+# app templates' output dir under WORKING_DIR (default `/app/runs`). Both default into /app,
+# which the image owns as app:app 0755, so a host-uid container has to re-point them or the
+# run dies after its last round (FLIP#1320). NON_ROOT_DEV_SERVICES says which each service needs.
 
 
 class Service:
@@ -315,11 +323,11 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
     owner; `group_add` with the host gid is the second route, for a kit provisioned under
     a different uid from the one running the stack (FLIP#1320).
 
-    The same services must also point HOME and WORKING_DIR outside /app. Both default
-    into the image tree, which is app:app 0755: left alone, the SuperLink cannot write
-    its ~/.flwr cache and the ServerApp (a subprocess of the SuperLink, so the same uid)
-    finishes every round and then dies at `output_dir.mkdir()` with PermissionError,
-    having uploaded nothing while the hub model still reads RUNNING.
+    The same services must also point the paths they write outside /app (HOME, and on the
+    ServerApp WORKING_DIR). Both default into the image tree, which is app:app 0755: left
+    alone, the SuperLink cannot write its ~/.flwr cache and the ServerApp finishes every
+    round and then dies at `output_dir.mkdir()` with PermissionError, having uploaded
+    nothing while the hub model still reads RUNNING.
     """
     for rel, names in NON_ROOT_DEV_SERVICES.items():
         path = REPO_ROOT / rel
@@ -327,7 +335,7 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
             failures.append(f"{rel}: expected compose file is missing")
             continue
         services = {svc.name: svc for svc in parse_services(path)}
-        for name in names:
+        for name, (writable_keys, reads_private_keys) in names.items():
             svc = services.get(name)
             if svc is None:
                 failures.append(
@@ -348,7 +356,13 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
                     f"cannot read the host-provisioned 0640 TLS keys as their owner "
                     f"(FLIP#1320)."
                 )
-            if not svc.group_add_entries():
+            if not reads_private_keys:
+                if svc.group_add_entries():
+                    failures.append(
+                        f"{svc.where}: `group_add: {svc.group_add_entries()}` on a service that reads no 0640 "
+                        f"kit file. The host group opens the operator's provisioned keys to it (#2162)."
+                    )
+            elif not svc.group_add_entries():
                 failures.append(
                     f"{svc.where}: no `group_add:`. The provisioned TLS keys are 0640 and "
                     f"owner plus group only, so the host gid is the second route to them "
@@ -361,7 +375,7 @@ def check_dev_fl_services_are_non_root(failures: list[str]) -> None:
                     f"provisioned keys or someone else's group (FLIP#1320)."
                 )
             env = svc.env_values()
-            for key in WRITABLE_PATH_ENV_KEYS:
+            for key in writable_keys:
                 value = env.get(key)
                 if value is None:
                     failures.append(
