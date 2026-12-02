@@ -255,6 +255,10 @@ async def project_archive(central_hub_project_id: str) -> ProjectArchiveResponse
     trust holds the project: the XNAT project made when the trust approved it, and whether XNAT has archived a
     session in it. Asked as the project's data account, so it answers for no project this trust does not hold.
 
+    The id is not the hub-sealed one the study routes take: the launcher knows a job's project only as its NVFLARE
+    study and holds no key to seal it with. So a holder of the fl-client's key who already knows another project's
+    id (a UUID) can learn that project's XNAT id and whether it has sessions, and nothing it can read a study with.
+
     Args:
         central_hub_project_id (str): The hub's id of the project.
 
@@ -273,5 +277,6 @@ async def project_archive(central_hub_project_id: str) -> ProjectArchiveResponse
         raise HTTPException(status_code=404, detail=f"Resource not found: {e}")
     except Exception as e:
         logger.error(f"Could not name the XNAT project of {central_hub_project_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Could not name the XNAT project: {e}")
+        # The reason stays in the log: the caller holds only the fl-client's key, and XNAT's reply is not for it.
+        raise HTTPException(status_code=500, detail="Could not name the XNAT project")
     return ProjectArchiveResponse(xnat_project_id=project.ID, archived=bool(experiments))

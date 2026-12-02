@@ -307,7 +307,9 @@ def test_project_archive_says_when_nothing_is_archived_yet(client):
 @pytest.mark.parametrize(("error", "status"), [(NotFoundError("no project"), 404), (RuntimeError("two match"), 500)])
 def test_project_archive_maps_a_project_xnat_does_not_hold_or_cannot_name(client, error, status):
     with patch("imaging_api.routers.download.get_project_from_central_hub_project_id", side_effect=error):
-        assert client.get("/download/project/hub-1").status_code == status
+        response = client.get("/download/project/hub-1")
+    assert response.status_code == status
+    assert "two match" not in response.text  # XNAT's own words stay in the log
 
 
 def test_project_archive_takes_the_fl_clients_key_and_refuses_the_trust_internal_one():
