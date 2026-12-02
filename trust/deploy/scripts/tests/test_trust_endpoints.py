@@ -178,6 +178,11 @@ def test_the_docs_tables_name_exactly_the_files_hosts() -> None:
 
 
 def main() -> None:
+    # The file's one reader is the checklist, which needs 3.11 (tomllib); on the hosts' oldest Python (3.10)
+    # loading the module above is the test, as install_kit.py imports it there.
+    if sys.version_info < (3, 11):
+        print(f"⏭️  module loads on Python {sys.version.split()[0]}; reading the file needs 3.11, skipped")
+        return
     test_the_file_loads_and_names_each_endpoint_once()
     test_the_egress_checks_sample_is_not_on_the_list()
     test_a_row_that_is_not_one_clear_destination_is_refused()
