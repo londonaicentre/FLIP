@@ -31,8 +31,8 @@
 #                    cannot be modified. The ECS
 #                    counts have to stay at 0 until after the FL gate has read the
 #                    plan, because "the FL services are at 0" is exactly what lets
-#                    that gate pass a develop apply without an fl_quiesced
-#                    dispatch. Restore them first and every apply holds again.
+#                    that gate pass a develop apply without an FL quiescence
+#                    approval. Restore them first and every apply waits for one.
 #
 #   hold-then-stop   what terraform_apply.yml calls after the end to end check.
 #                    Sleeps the hold window, then stops the estate. Extending a
@@ -132,10 +132,12 @@ jobs:
           # that would make the guard stop an estate somebody is deploying to. Same
           # fail-closed rule as the drift workflow's dispatch probe.
           : >"${RUNNER_TEMP}/busy.txt"
-          for workflow in staging_lifecycle.yml terraform_apply.yml; do
+          # Only develop's applies touch staging; a production run waiting for its
+          # FL approval must not keep staging up.
+          for runs in "staging_lifecycle.yml/runs?" "terraform_apply.yml/runs?branch=develop&"; do
             for status in in_progress queued waiting pending requested; do
-              gh api "repos/${GH_REPO}/actions/workflows/${workflow}/runs?status=${status}&per_page=50" \
-                --jq ".workflow_runs[] | select((.id|tostring) != \"${THIS_RUN}\") | \"${workflow} #\(.run_number)\"" \
+              gh api "repos/${GH_REPO}/actions/workflows/${runs}status=${status}&per_page=50" \
+                --jq ".workflow_runs[] | select((.id|tostring) != \"${THIS_RUN}\") | \"${runs%%/*} #\(.run_number)\"" \
                 >>"${RUNNER_TEMP}/busy.txt"
             done
           done

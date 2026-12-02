@@ -20,6 +20,8 @@ fingerprint="${2:-}"
 approved_impact="${3:-}"
 approved_fingerprint="${4:-}"
 approval_result="${5:-}"
+approval_attempt="${6:-}"
+run_attempt="${7:-}"
 
 valid_classification() {
     [[ "$1" == false && "$2" == none ]] ||
@@ -37,6 +39,13 @@ if [[ "$impact" == true ]] && {
         [[ "$fingerprint" != "$approved_fingerprint" ]]
 }; then
     echo '::error::FL impact changed since planning or was not approved. No apply occurred; dispatch a new run for a fresh approval.' >&2
+    exit 1
+fi
+
+# A re-run of failed jobs reuses the earlier attempt's approval, given for a
+# quiescence that may have ended since.
+if [[ "$impact" == true ]] && [[ ! "$run_attempt" =~ ^[1-9][0-9]*$ || "$approval_attempt" != "$run_attempt" ]]; then
+    echo "::error::The FL approval was given in attempt ${approval_attempt:-unknown}, not this attempt (${run_attempt:-unknown}). No apply occurred; re-run all jobs for a fresh approval." >&2
     exit 1
 fi
 

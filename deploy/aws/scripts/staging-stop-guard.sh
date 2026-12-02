@@ -22,7 +22,12 @@ for status in in_progress queued waiting pending requested; do
     [[ "$count" =~ ^[0-9]+$ ]] || { echo "Invalid deployment count for ${status}: ${count}" >&2; exit 1; }
     if [[ "$count" -gt 0 ]]; then
         echo 'proceed=false' >> "$GITHUB_OUTPUT"
-        echo 'A staging deployment is active; leaving staging running.'
+        if [[ "$status" == waiting ]]; then
+            # Its apply needs the estate up, but nobody may be coming to approve it.
+            echo '::warning title=Staging left running::A staging deployment is waiting for FL quiescence approval. Staging stays up until it is approved, rejected or cancelled.'
+        else
+            echo 'A staging deployment is active; leaving staging running.'
+        fi
         exit 0
     fi
 done

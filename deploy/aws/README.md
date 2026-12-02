@@ -1447,10 +1447,12 @@ after the deployment finishes. On `develop`, approval jobs cancel earlier entran
 to their concurrency group. A plan must pass a branch-tip check before it enters,
 but GitHub does not order group entry by commit: a delayed older approval can
 still cancel a newer one. If the latest commit is left without a pending run,
-dispatch it again. Re-running only the approval job of an old run skips it,
-because its plan's tip check is stale: re-run all jobs, or dispatch the current
-tip. A stale commit is skipped before applying. The apply replans under a
-non-cancelling lock and compares the complete FL changes with the approved plan.
+dispatch it again. Approvals belong to one attempt: re-running only the approval
+job skips it, and re-running only a failed apply that needed approval fails
+before applying, so re-run all jobs or dispatch the current tip. A stale commit
+is skipped before applying. The classification plan takes no state lock, since
+it is never applied; the apply replans under the lock and a non-cancelling job
+lock, and compares the complete FL changes with the approved plan.
 If impact differs, the run fails without applying: dispatch a fresh run and
 approve its new plan. No sensitive Terraform plan is uploaded as an artifact.
 The old `fl_quiesced` dispatch input is accepted for compatibility but no longer

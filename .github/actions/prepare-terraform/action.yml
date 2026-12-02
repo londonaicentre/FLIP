@@ -28,6 +28,10 @@ inputs:
   github_token:
     description: Value passed only to the step that needs it.
     required: true
+  lock:
+    description: Whether the plan takes the state lock; "false" for a plan that is never applied.
+    required: false
+    default: "true"
 outputs:
   fl_stopped:
     description: Whether both staging FL services are stopped; empty on failure or production.
@@ -248,6 +252,14 @@ runs:
         [[ "${AWS_REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ||
           { echo "::error::AWS_REGION is not an AWS region name"; exit 1; }
         printf 'bucket = "%s"\nregion = "%s"\n' "${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl
+
+    # A plan that is never applied leaves the state lock to the one that is.
+    # tf-via-pr re-expands its inputs into bash, so the switch is Terraform's
+    # own TF_CLI_ARGS_plan rather than an expression in arg-lock.
+    - name: Leave the state lock to the applied plan
+      if: ${{ inputs.lock == 'false' }}
+      shell: bash
+      run: echo 'TF_CLI_ARGS_plan=-lock=false' >> "$GITHUB_ENV"
 
     # Plan first and apply *that file*, never `apply -auto-approve` against a
     # fresh plan: the gate below has to inspect the same plan that gets applied,

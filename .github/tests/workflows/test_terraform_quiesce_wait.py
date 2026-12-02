@@ -41,6 +41,14 @@ class ApprovalComparison(unittest.TestCase):
             (("false", "none", "", "", "skipped"), False),
             (("true", "bad", "true", "bad", "success"), False),
         ]
+        cases = [(args + ("1", "1"), allowed) for args, allowed in cases]
+        # An approval from an earlier attempt ("Re-run failed jobs") is refused; one not needed is not checked.
+        cases += [
+            (("true", HASH_A, "true", HASH_A, "success", "1", "2"), False),
+            (("true", HASH_A, "true", HASH_A, "success", "2", "2"), True),
+            (("true", HASH_A, "true", HASH_A, "success", "", ""), False),
+            (("false", "none", "false", "none", "skipped", "1", "2"), True),
+        ]
         for args, allowed in cases:
             with self.subTest(args=args):
                 result = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, check=False)
@@ -132,6 +140,8 @@ class WorkflowBoundary(unittest.TestCase):
         assert "fl-quiesce-stag" in approval
         assert "needs.approve-fl.result == 'success'" in apply
         assert "scripts/verify-fl-approval.sh" in apply
+        assert '"$APPROVAL_ATTEMPT" "$GITHUB_RUN_ATTEMPT"' in apply
+        assert "APPROVAL_ATTEMPT: ${{ needs.plan-impact.outputs.attempt }}" in apply
         assert "./.github/actions/prepare-terraform" in plan
         assert "upload-plan: false" in (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
         assert "upload-plan: false" in apply
@@ -177,6 +187,15 @@ class WorkflowBoundary(unittest.TestCase):
                 assert f"CI_SECRETS_{name.upper()}" not in self.text
         assert "env: &terraform_ci_inputs" in job(self.text, "plan-impact")
         assert "env: *terraform_ci_inputs" in job(self.text, "apply")
+
+    def test_only_the_applied_plan_takes_the_state_lock(self) -> None:
+        # A staging classification plan runs beside an older run's apply; both locking would fail one of them.
+        action = (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
+        assert "if: ${{ inputs.lock == 'false' }}" in action
+        assert "echo 'TF_CLI_ARGS_plan=-lock=false' >> \"$GITHUB_ENV\"" in action
+        assert action.index("TF_CLI_ARGS_plan") < action.index("- name: Terraform plan")
+        assert "lock: ${{ github.job == 'apply' }}" in job(self.text, "plan-impact")
+        assert "with: *terraform_ci_secrets" in job(self.text, "apply")
 
 
 if __name__ == "__main__":

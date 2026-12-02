@@ -73,8 +73,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Production retains ordered workflow-level serialization. Staging runs may
-  # plan and wait concurrently; its apply job has its own non-cancelling lock.
+  # Production retains ordered workflow-level serialization. Staging runs wait
+  # concurrently; their plan and apply jobs each take a non-cancelling lock.
   group: ${{ github.ref_name == 'main' && 'tf-apply-main' || format('tf-stag-run-{0}', github.run_id) }}
   queue: max
   cancel-in-progress: false
@@ -184,6 +184,9 @@ jobs:
           aes_key_base64: ${{ secrets.AES_KEY_BASE64 }}
           fl_api_key: ${{ secrets.FL_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Only the apply job's plan is applied. The classification plan runs
+          # beside another run's apply, so taking the lock would fail one of them.
+          lock: ${{ github.job == 'apply' }}
         env: &terraform_ci_inputs
           CI_VARS_ACCESS_LOGS_BUCKET_NAME: ${{ vars.ACCESS_LOGS_BUCKET_NAME }}
           CI_VARS_AICENTRE_BUCKET_NAME: ${{ vars.AICENTRE_BUCKET_NAME }}
@@ -425,6 +428,9 @@ jobs:
           APPROVED_IMPACT: ${{ needs.plan-impact.outputs.impact }}
           APPROVED_FINGERPRINT: ${{ needs.plan-impact.outputs.fingerprint }}
           APPROVAL_RESULT: ${{ needs.approve-fl.result }}
+          # "Re-run failed jobs" keeps an earlier attempt's approval; that
+          # attestation may predate deployment mode being turned off.
+          APPROVAL_ATTEMPT: ${{ needs.plan-impact.outputs.attempt }}
         run: |
           set -euo pipefail
           terraform show -json tfplan > tfplan.json
@@ -433,12 +439,13 @@ jobs:
           impact="$(sed -n 's/^fl_impact=//p' "$FL_IMPACT_OUTPUT")"
           fingerprint="$(sed -n 's/^fl_fingerprint=//p' "$FL_IMPACT_OUTPUT")"
           bash scripts/verify-fl-approval.sh "$impact" "$fingerprint" \
-            "$APPROVED_IMPACT" "$APPROVED_FINGERPRINT" "$APPROVAL_RESULT"
+            "$APPROVED_IMPACT" "$APPROVED_FINGERPRINT" "$APPROVAL_RESULT" \
+            "$APPROVAL_ATTEMPT" "$GITHUB_RUN_ATTEMPT"
 
       # FLIP#2093. A security group replaced delete-first, or under a fixed name, cannot
       # be replaced while anything is attached to it, and the delete-first order removes
       # its rules before failing. That is a broken plan, not an FL question, so neither
-      # fl_quiesced nor a stopped estate releases it.
+      # an FL approval nor a stopped estate releases it.
       - name: Check the plan for security group replacements that would fail
         if: ${{ steps.current.outputs.current == 'true' }}
         working-directory: deploy/aws

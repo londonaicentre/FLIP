@@ -31,6 +31,8 @@ the concurrency group that lets a second dispatch replace a window instead of qu
 stop behind it.
 """
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -114,6 +116,33 @@ def test_the_nightly_guard_stands_down_when_work_is_in_flight() -> None:
         "the scheduled stop must consult the guard, or the nightly run can stop an estate that is "
         "mid-apply or inside somebody's hold window"
     )
+
+
+def test_the_nightly_guard_counts_only_runs_that_touch_staging(tmp_path: Path) -> None:
+    # A production apply waiting for its FL approval must not keep staging up for as long as it waits.
+    script = _jobs(LIFECYCLE)["nightly-guard"]["steps"][0]["run"]
+    calls = tmp_path / "calls"
+    gh = tmp_path / "gh"
+    gh.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$2" >> "{calls}"\n')
+    gh.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "GH_REPO": "owner/repo",
+        "THIS_RUN": "1",
+    }
+    subprocess.run(["bash", "-c", script], env=env, check=True)
+    queried = calls.read_text().splitlines()
+    apply = [url for url in queried if "/terraform_apply.yml/" in url]
+    lifecycle = [url for url in queried if "/staging_lifecycle.yml/" in url]
+    assert apply
+    assert lifecycle
+    assert len(apply) + len(lifecycle) == len(queried)
+    assert all("/runs?branch=develop&status=" in url for url in apply), apply
+    assert all("/runs?status=" in url for url in lifecycle), lifecycle
+    assert (tmp_path / "output").read_text() == "proceed=true\n"
 
 
 @pytest.mark.parametrize(
