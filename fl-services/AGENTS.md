@@ -7,7 +7,7 @@ Docker services and network provisioning for both FL backends. Each backend's
 | Path | Purpose |
 |------|---------|
 | `nvflare/{fl-base,fl-server,fl-client,fl-api-base}` | FLARE images |
-| `nvflare/provision/` | `net-*_project_*.yml`, `scripts/`, gitignored `workspace-{dev,stag,prod}/` |
+| `nvflare/provision/` | `net-*_project_*.yml`, `flip_kit_builder.py` + `authorization.json`, `scripts/`, gitignored `workspace-{dev,stag,prod}/` |
 | `flower/{fl-base,superlink,supernode,fl-api-flower,fleet-proxy,supervisors}` | Flower images; `fleet-proxy` is the SuperLink's only trust-facing listener, passing the Fleet API alone (FLIP#1517), and with `FLEET_PROXY_ROUTES_MAP=/etc/nginx/runtime-routes.map` the runtime proxy the ServerApp dials; `supervisors/` holds the SuperLink and ServerApp supervisors baked into the superlink image (#2162, see `flower/README.md`) |
 | `flower/provision/` | `scripts/`, gitignored `creds/` |
 | `nvflare/README.md`, `flower/README.md` | Per-backend provisioning and onboarding runbooks |
@@ -20,6 +20,22 @@ make -C fl-services/flower provision NET_NUMBER=<N>
 make -C fl-services/<backend> up            # standalone bring-up (flower also up-secure)
 make -C fl-services/<backend> submit APP=<job>
 ```
+
+## What goes in a FLARE kit, and when
+
+Three kinds of file, one way each. Do not add a fourth.
+
+- **A default with no per-deployment input** (the site authorization policy, the log and resources
+  defaults, the start script) is written **at provisioning**, by the project file's
+  `flip_kit_builder.FlipKitBuilder` (`nvflare/provision/flip_kit_builder.py`), as the kit's own file or
+  its NVFLARE `*.default`. Not by `sed` after provisioning, and not at container start.
+- **A value that differs per deployment** (GPU count, log level, the server port) is filled in **at
+  container start** from the kit's settings, over what the kit carries (`fl-client/init.sh`, the
+  fl-server entrypoint).
+- **A site's own policy** is the site's: NVFLARE reads `local/<name>.json` in preference to the kit's
+  `.default`. FLIP's code must not overwrite or require the exact content of a policy file a site may
+  set. The site privacy filter is the one policy with a FLIP input today (the trust governance
+  document or `FL_SITE_PRIVACY_*`, rendered to `privacy.json`).
 
 ## Environment Variables
 

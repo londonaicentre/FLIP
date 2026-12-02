@@ -173,7 +173,7 @@ def test_only_the_gpu_variables_are_substituted(tmp_path, local):
 
 
 def test_a_kit_without_the_template_keeps_the_shipped_default(tmp_path, local):
-    # Kits staged before restructure-lib.sh wrote the template still start.
+    # Kits staged before provisioning wrote the template still start.
     (local / "resources.json.default").write_text('{"shipped": true}')
 
     result = _run_init(tmp_path)

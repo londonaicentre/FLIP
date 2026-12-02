@@ -52,7 +52,7 @@ chmod u+x "$kit/startup/start.sh" "$kit/startup/sub_start.sh" "$kit/startup/stop
 # Fill the kit's <name>.template.json, or fall back to <name>.json.default for a kit from before the
 # templates. Written beside the target and renamed.
 # resources.template.json tells NVFLARE's scheduler the GPUs this client has: provisioning leaves the count
-# and memory as ${NUM_AVAILABLE_GPUS} and ${MEMORY_PER_GPU_IN_GIB} (provision/scripts/restructure-lib.sh),
+# and memory as ${NUM_AVAILABLE_GPUS} and ${MEMORY_PER_GPU_IN_GIB} (provision/flip_kit_builder.py),
 # while resources.json.default holds what provisioning wrote, not this deployment's count (FLIP#1509).
 render() {
     local name="$1" vars="$2" out="$kit/local/$1.json"
