@@ -53,6 +53,7 @@ locals {
       "efs-flower-certs" = "fl_server_certs"
       "efs-flower-keys"  = "fl_server_keys"
       "efs-flower-jobs"  = "fl_jobs"
+      "efs-flower-ca"    = "fl_server_ca"
     }
   }
 }
@@ -165,16 +166,19 @@ resource "aws_ecs_task_definition" "efs_provision" {
         # Same wipe-first rationale as the NVFLARE branch below: `aws s3 sync`
         # skips size+mtime-equivalent files, which can leave rotated creds
         # stale. certificates/ carries ca.crt + server.pem/server.key for the
-        # SuperLink; keys/ the per-slot SuperNode public keys the
-        # register-supernode-keys one-shot (ecs_flower.tf) feeds to it. Only
-        # the *.pub files: a SuperNode's private key belongs to its trust.
-        # add_fl_kits_flower.sh runs this task with the keys/ sync below alone as
-        # its command (no wipe), to copy new keys beside the ones already there.
-        mkdir -p /mnt/flower-certs /mnt/flower-keys /mnt/flower-jobs
+        # SuperLink; keys/ the per-slot SuperNode public keys its supervisor
+        # registers (#2162). Only the *.pub files: a SuperNode's private key
+        # belongs to its trust. add_fl_kits_flower.sh runs this task with the
+        # keys/ sync below alone as its command (no wipe), to copy new keys
+        # beside the ones already there.
+        mkdir -p /mnt/flower-certs /mnt/flower-keys /mnt/flower-jobs /mnt/flower-ca
         find /mnt/flower-certs -mindepth 1 -delete 2>/dev/null || true
         find /mnt/flower-keys -mindepth 1 -delete 2>/dev/null || true
+        find /mnt/flower-ca -mindepth 1 -delete 2>/dev/null || true
         aws s3 sync "$S3_BASE/certificates/" /mnt/flower-certs/
         aws s3 sync "$S3_BASE/keys/" /mnt/flower-keys/ --exclude "*" --include "*.pub"
+        # The ServerApp's access point gets the CA certificate and nothing else (efs.tf).
+        cp /mnt/flower-certs/ca.crt /mnt/flower-ca/ca.crt
 
         echo "EFS provisioning complete."
         SCRIPT
@@ -245,6 +249,10 @@ resource "aws_ecs_task_definition" "efs_provision" {
           {
             sourceVolume  = "efs-flower-jobs"
             containerPath = "/mnt/flower-jobs"
+          },
+          {
+            sourceVolume  = "efs-flower-ca"
+            containerPath = "/mnt/flower-ca"
           },
           ] : [
           {

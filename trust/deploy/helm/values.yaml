@@ -202,6 +202,9 @@ secrets:
   create: false
   # Name of the existing Secret (when secrets.create=false)
   existingName: "flip-trust-secrets"
+  # With create false: a hash of the Secret's XNAT credentials, which rolls the pods that read them
+  # when one changes (FLIP#1569). The AUTO_UPGRADE deploy sets it from values-secrets.yaml.
+  xnatCredentialsChecksum: ""
   # Key-value pairs for the Secret (when secrets.create=true)
   # These should be provided via --set or a separate values file, not checked in.
   data:
@@ -218,9 +221,6 @@ secrets:
     # env var by scripts/generate_values.py.
     orthanc-registered-users: ""
     xnat-admin-user: ""
-    # XNAT's factory admin password, which xnat-init changes to xnat-admin-password while XNAT
-    # still accepts it. Optional: left empty (or absent from an existing Secret), it is `admin`.
-    xnat-admin-initial-password: ""
     xnat-admin-password: ""
     xnat-service-user: ""
     xnat-service-password: ""
@@ -589,14 +589,22 @@ flClient:
     # flwr>=1.36 split --clientappio-api-address into separate --host/--port
     # flags. The ClientAppIo API has no authentication, and the ClientApps it
     # serves run as subprocesses inside the fl-client container, so it binds
-    # loopback only, like the Compose trusts. A tcpSocket probe would be dialled
-    # by kubelet against the pod IP and never reach a loopback listener
-    # (FLIP#1017), so the chart renders the Flower fl-client's probes as an
-    # `exec` that connects to 127.0.0.1:<probes.*.port> from inside the
-    # container. 0.0.0.0 would bind every pod interface, where every pod in the
-    # namespace could reach it; nothing in this chart needs that.
+    # loopback only, like the Compose trusts. 0.0.0.0 would bind every pod
+    # interface, where every pod in the namespace could reach it; nothing in
+    # this chart needs that.
     supernodeClientAppIoHost: "127.0.0.1"
     supernodeClientAppIoPort: "9094"
+    # The Flower fl-client's probes check that the SuperNode's retry loop is
+    # alive, not its port (#2162): a trust a run did not select is refused all
+    # run long, and its SuperNode, retried every 2 s, listens only between a
+    # start and the refusal. The loop touches heartbeatFile every retry
+    # interval (FLIP_SUPERNODE_RETRY_SECONDS, default 2), and a probe fails
+    # once it is older than heartbeatMaxAgeSeconds. Ready means "this trust's
+    # FL client is alive", not "admitted to the current run". A SuperNode that
+    # cannot run, or keeps failing, ends the loop with a non-zero status, so
+    # the container restarts rather than reporting ready.
+    heartbeatFile: /tmp/supernode-loop.alive
+    heartbeatMaxAgeSeconds: 10
   resources:
     requests:
       memory: "8Gi"
@@ -605,8 +613,8 @@ flClient:
       memory: "32Gi"
       cpu: "16"
   shmSize: 8Gi
-  # gpu.count is also what the NVFLARE client tells its scheduler it can lend: the fl-client-init init container renders
-  # the kit's local/resources.template.json with it (0 while gpu.enabled is false). The pod sees GPU 0 only, so on
+  # gpu.count is also what the NVFLARE client tells its scheduler it can lend: the fl-client-init init container writes
+  # the kit's local/resources.json with it (0 while gpu.enabled is false). The pod sees GPU 0 only, so on
   # NVFLARE an enabled GPU requires count 1; use gpu.enabled=false for CPU-only mode.
   gpu:
     enabled: false
@@ -625,11 +633,9 @@ flClient:
       enabled: false
   probes:
     liveness:
-      port: 9094
       initialDelaySeconds: 60
       periodSeconds: 30
     readiness:
-      port: 9094
       initialDelaySeconds: 30
       periodSeconds: 15
   serviceAccount:
@@ -799,7 +805,9 @@ xnat:
     maxConcurrentJobs: 4
   web:
     enabled: true
-    adminUser: "admin"
+    # FLIP's own XNAT administrator, which xnat-init creates with xnat-admin-password; it then
+    # disables XNAT's built-in `admin`, so this may not be `admin` (FLIP#1569).
+    adminUser: "flipAdmin"
     # DICOM SCP (Service Class Provider) configuration.
     # XNAT binds this port, registers it on its dicomscp receiver, and advertises it as the C-MOVE
     # destination. DQR matches that destination against a registered receiver by exact AE title and

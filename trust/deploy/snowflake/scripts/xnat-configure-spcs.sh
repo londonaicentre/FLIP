@@ -35,10 +35,6 @@
 
 set -euo pipefail
 
-# XNAT's factory password, used on a site that has never been initialised. An operator who
-# has already rotated the admin password passes the current one in the kit.
-export XNAT_ADMIN_INITIAL_PASSWORD="${XNAT_ADMIN_INITIAL_PASSWORD:-admin}"
-
 # One admin-password probe round per run: a job service is retried by the operator, and
 # in-script retries on top would multiply the failed logins a wrong password costs toward
 # XNAT's ~20-login lockout (FLIP#1384).

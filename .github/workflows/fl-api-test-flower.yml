@@ -20,31 +20,43 @@ on:
   push:
     branches: [main, develop]
     paths:
-      # The whole service (its pyproject/uv.lock pin the flwr the tests import), the
-      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517),
-      # and the key-registration one-shot tests/test_register_supernode_keys.py runs (FLIP#1738).
+      # The whole service (its pyproject/uv.lock pin the flwr the tests import) and the
+      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517).
       - "fl-services/flower/fl-api-flower/**"
       - "fl-services/flower/fleet-proxy/**"
-      - "fl-services/flower/register-supernode-keys.sh"
       # tests/test_generate_creds.py runs the credential generator's --add-supernode (FLIP#1942).
       - "fl-services/flower/provision/scripts/generate_creds.py"
       # The flwr/base tag and flip-utils' locked flwr, which tests/test_fleet_proxy_allowlist.py checks agree.
       - "fl-services/flower/fl-base/Dockerfile"
+      # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
+      - "fl-services/flower/supervisors/**"
+      # The loop tests/test_supernode_loop.py runs (FLIP#2162).
+      - "fl-services/flower/supernode/**"
+      # flip-api's submit timeout, which tests/test_submit_run.py holds above fl-api's worst-case submit (#2162).
+      - "flip-api/src/flip_api/fl_services/services/fl_service.py"
+      # The log lines add_fl_kits_flower.sh looks for, which tests/test_superlink_lifetime.py holds to fl-api's (#2162).
+      - "deploy/aws/scripts/add_fl_kits_flower.sh"
       - "flip-utils/uv.lock"
       - ".github/workflows/fl-api-test-flower.yml"
   pull_request:
     branches: [main, develop]
     paths:
-      # The whole service (its pyproject/uv.lock pin the flwr the tests import), the
-      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517),
-      # and the key-registration one-shot tests/test_register_supernode_keys.py runs (FLIP#1738).
+      # The whole service (its pyproject/uv.lock pin the flwr the tests import) and the
+      # fleet proxy, whose allowlist tests/test_fleet_proxy_allowlist.py pins (FLIP#1517).
       - "fl-services/flower/fl-api-flower/**"
       - "fl-services/flower/fleet-proxy/**"
-      - "fl-services/flower/register-supernode-keys.sh"
       # tests/test_generate_creds.py runs the credential generator's --add-supernode (FLIP#1942).
       - "fl-services/flower/provision/scripts/generate_creds.py"
       # The flwr/base tag and flip-utils' locked flwr, which tests/test_fleet_proxy_allowlist.py checks agree.
       - "fl-services/flower/fl-base/Dockerfile"
+      # The supervisors tests/test_superlink_supervisor.py and tests/test_serverapp_supervisor.py run (FLIP#2162).
+      - "fl-services/flower/supervisors/**"
+      # The loop tests/test_supernode_loop.py runs (FLIP#2162).
+      - "fl-services/flower/supernode/**"
+      # flip-api's submit timeout, which tests/test_submit_run.py holds above fl-api's worst-case submit (#2162).
+      - "flip-api/src/flip_api/fl_services/services/fl_service.py"
+      # The log lines add_fl_kits_flower.sh looks for, which tests/test_superlink_lifetime.py holds to fl-api's (#2162).
+      - "deploy/aws/scripts/add_fl_kits_flower.sh"
       - "flip-utils/uv.lock"
       - ".github/workflows/fl-api-test-flower.yml"
 # A new push to a PR cancels that PR's in-flight run. Any other run is a group of its own, so a

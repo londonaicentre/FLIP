@@ -196,6 +196,8 @@ class Settings(BaseSettings):
     # Consecutive watchdog checks a job must look dead (ended or lost on its backend) before its model is set to ERROR.
     FL_JOB_WATCHDOG_STRIKES: int = 3
     # A picked-up job with no backend id after this long never reached the FL server. upload_app alone allows 15.
+    # A Flower submit's wait grows with the run's trusts, so a Flower job is given longer, on the defaults always
+    # (about 47 minutes plus 1.5 per trust), and its start limit below as much longer (watch_jobs.job_timeouts).
     FL_JOB_PREPARE_TIMEOUT_MINUTES: int = 30
     # A job its FL server still holds unstarted this long after pickup is failed. Longer than FLARE's own tries
     # (about 41 minutes), which never start while no client at all is connected to the server (FLIP#1133).

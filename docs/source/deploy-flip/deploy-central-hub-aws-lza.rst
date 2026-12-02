@@ -73,7 +73,7 @@ same addresses inside the VPC.
 
 **No internet egress.** Container images come from an in-account **ECR pull-through cache** that mirrors GHCR and
 ECR Public, reached over the estate's central ECR endpoints. The platform team's interface endpoints serve Secrets
-Manager, Cognito, SES, SSM and CloudWatch Logs. Operators still connect through Session Manager to the bastion;
+Manager, Cognito, SES, SSM and CloudWatch Logs, and on a Flower hub ECS. Operators still connect through Session Manager to the bastion;
 port 22 is never open.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-data.png
@@ -144,7 +144,8 @@ Before the first ``plan``, provide:
 - **Network:** a VPC with ``app`` and ``data`` subnets across two availability zones, a Transit Gateway attachment
   spanning both, and a route from the app subnets to the Transit Gateway.
 - **Endpoints**, reachable from the app subnets: central interface endpoints for ``ecr.api`` and ``ecr.dkr``,
-  Secrets Manager, Cognito, SES, SSM and CloudWatch Logs; plus S3 and DynamoDB gateway endpoints.
+  Secrets Manager, Cognito, SES, SSM and CloudWatch Logs; plus S3 and DynamoDB gateway endpoints. A Flower hub
+  also needs the ``ecs`` endpoint: its FL API replaces the ServerApp's task around each run.
 - **Edge**, in the networking account: the CloudFront distribution with its relay, the edge NLB with a listener
   port for this environment, and firewall rules admitting the edge's address ranges to the workload load
   balancer's web and FL ports.
