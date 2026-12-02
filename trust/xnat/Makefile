@@ -321,12 +321,18 @@ endef
 # xnat-db image guards both DB passwords itself (guard-xnat-db-passwords.sh,
 # covering non-make deploys such as the K8s chart); this check just fails
 # earliest, before a half-configured stack is deployed.
-XNAT_REQUIRED_PASSWORDS := XNAT_ADMIN_INITIAL_PASSWORD XNAT_ADMIN_PASSWORD \
+XNAT_REQUIRED_PASSWORDS := XNAT_ADMIN_PASSWORD \
 	XNAT_SERVICE_PASSWORD XNAT_DATASOURCE_PASSWORD XNAT_DATASOURCE_ADMIN_PASSWORD
 XNAT_MINTED_PASSWORDS := XNAT_DATASOURCE_PASSWORD XNAT_DATASOURCE_ADMIN_PASSWORD
 XNAT_CREDENTIAL_PLACEHOLDER := <run-make-generate-xnat-credentials>
 define require_xnat_passwords
-	@missing=""; weak=""; \
+	@if [ "$$(printenv XNAT_ADMIN_USER 2>/dev/null)" = admin ]; then \
+		echo "❌ Refusing to deploy XNAT for KIT=$(KIT): XNAT_ADMIN_USER is admin, XNAT's built-in"; \
+		echo "   account, which FLIP disables (FLIP#1569). Set XNAT_ADMIN_USER=flipAdmin in $(KIT_FILE);"; \
+		echo "   the next deploy creates it with XNAT_ADMIN_PASSWORD."; \
+		exit 1; \
+	fi; \
+	missing=""; weak=""; \
 	for v in $(XNAT_REQUIRED_PASSWORDS); do \
 		val="$$(printenv $$v 2>/dev/null)"; \
 		if [ -z "$$val" ]; then missing="$$missing $$v"; \

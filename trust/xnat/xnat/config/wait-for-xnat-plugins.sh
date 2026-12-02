@@ -33,21 +33,19 @@ source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
 # tighter dev feedback loop):
 #   XNAT_PLUGIN_READINESS_TIMEOUT_SECONDS      overall wait budget                  (default 900)
 #   XNAT_PLUGIN_READINESS_POLL_SECONDS         delay between probes                 (default 5)
-#   XNAT_PLUGIN_READINESS_AUTH_FAILURE_LIMIT   consecutive 401/403s per credential  (default 3)
+#   XNAT_PLUGIN_READINESS_AUTH_FAILURE_LIMIT   consecutive 401/403s before giving up (default 3)
 #   XNAT_PLUGIN_READINESS_AUTH_BACKOFF_SECONDS delay after a rejected login         (default 15)
 #   XNAT_PLUGIN_READINESS_ROSTER               1 to also wait for the jar roster    (default off)
 #
-# The two auth knobs bound wrong-password logins at AUTH_FAILURE_LIMIT per credential — 6 in total
-# against XNAT's 20-attempt lockout — while the backoff still buys ~45s of tolerance for a
-# transient rejection during boot. The first rejection also spends one attempt on the other
-# credential, which is what keeps a retry against an already-rotated XNAT from paying that whole
-# ~45s tolerance before it gets to the password that works.
+# The two auth knobs bound wrong-password logins at AUTH_FAILURE_LIMIT, well short of XNAT's
+# 20-attempt lockout, while the backoff still buys ~45s of tolerance for a transient rejection
+# during boot.
 #
 # On credential handling, see the loop below: a not-yet-registered route answers 404, so 401/403 can
 # only mean the credentials are wrong — never "still loading". That distinction is what keeps this
 # script from hammering XNAT with bad logins until the account locks.
 
-: "${XNAT_ADMIN_USER:?}" "${XNAT_ADMIN_INITIAL_PASSWORD:?}" "${XNAT_ADMIN_PASSWORD:?}"
+: "${XNAT_ADMIN_USER:?}" "${XNAT_ADMIN_PASSWORD:?}"
 
 XNAT_URL="${XNAT_URL:-http://xnat-web:8080}"
 PLUGINS_URL="${XNAT_URL}/xapi/plugins"
@@ -93,14 +91,14 @@ if [[ "$ROSTER" == 1 ]]; then
 fi
 
 
-# One readiness attempt with one admin password. Sets attempt_status and attempt_url (the request
-# that decided it) and attempt_missing (expected ids /xapi/plugins did not list).
+# One readiness attempt. Sets attempt_status and attempt_url (the request that decided it) and
+# attempt_missing (expected ids /xapi/plugins did not list).
 attempt() {
   local loaded id
   attempt_missing=""
   if [[ "$ROSTER" == 1 ]]; then
     attempt_url="$PLUGINS_URL"
-    xnat_request 5 10 -u "${XNAT_ADMIN_USER}:$1" "$PLUGINS_URL"
+    xnat_request 5 10 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$PLUGINS_URL"
     attempt_status=$xnat_status
     [[ "$attempt_status" == 2* ]] || return 0
     # A body that is not a JSON object lists nothing, so every plugin reads as missing.
@@ -111,7 +109,7 @@ attempt() {
     [[ -z "$attempt_missing" ]] || return 0
   fi
   attempt_url="$DQR_URL"
-  xnat_request 5 10 -u "${XNAT_ADMIN_USER}:$1" "$DQR_URL"
+  xnat_request 5 10 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$DQR_URL"
   attempt_status=$xnat_status
 }
 
@@ -120,7 +118,7 @@ attempt() {
 probe_redirect_target() {
   curl -sS -o /dev/null -w '%{redirect_url}' \
     --connect-timeout 5 --max-time 10 \
-    -u "${XNAT_ADMIN_USER}:${credential}" "$last_url" 2>/dev/null || true
+    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$last_url" 2>/dev/null || true
 }
 
 if [[ "$ROSTER" == 1 ]]; then
@@ -135,25 +133,15 @@ last_status="000"
 last_url="$DQR_URL"
 last_missing=""
 
-# Probe with one credential at a time. This script runs before configure-xnat.sh rotates the admin
-# password, so the initial password is the right guess on a fresh instance; on a re-run against an
-# already-configured XNAT it is the rotated one. Reacting only to 401/403, never to 404, is what
-# bounds the wrong-password logins at AUTH_FAILURE_LIMIT per credential instead of one per poll for
-# the whole timeout — the latter trips XNAT's 20-attempt/1-hour account lockout in ~100s and bricks
-# the deploy.
-credential_label="initial"
-credential="$XNAT_ADMIN_INITIAL_PASSWORD"
-alternate_label="configured"
-alternate="$XNAT_ADMIN_PASSWORD"
-# Dev kits set both passwords to the same value: there is then no rotation to detect, and a
-# persistent 401 is a genuine credential fault rather than a signal to switch.
-[[ "$alternate" == "$credential" ]] && alternate=""
+# configure-xnat.sh has already signed in with these credentials, so a 401/403 here is a blip
+# while XNAT's auth providers finish wiring, or a password changed underneath it. Reacting only to
+# 401/403, never to 404, is what bounds the wrong-password logins at AUTH_FAILURE_LIMIT instead of
+# one per poll for the whole timeout — the latter trips XNAT's 20-attempt/1-hour account lockout in
+# ~100s and bricks the deploy.
 auth_failures=0
-alternate_probed=""
-alternate_failures=0
 
 while true; do
-  attempt "$credential"
+  attempt
   last_status="$attempt_status"
   last_url="$attempt_url"
   last_missing="$attempt_missing"
@@ -175,48 +163,14 @@ while true; do
       auth_failures=$((auth_failures + 1))
       sleep_for="$AUTH_BACKOFF_SECONDS"
 
-      # A rejection is the one moment the other password is worth spending an attempt on, so spend
-      # it here rather than after a full run. Re-running configuration against an already-rotated
-      # XNAT — the idempotent retry this whole script has to support, and the one repeated while
-      # debugging a stag deploy — starts on the wrong password by construction, and waiting out the
-      # run first costs AUTH_FAILURE_LIMIT rejected logins and the whole backoff tolerance before
-      # reaching the password that works.
-      #
-      # Only a ready answer acts on the result: whether XNAT is ready is the entire question this
-      # script asks, and which admin password proved it does not matter to configure-xnat.sh, which
-      # re-establishes its own credential immediately afterwards. Anything else is inconclusive —
-      # during a boot blip the route still 404s for both passwords — so the run-of-rejections logic
-      # below keeps the decision to switch, and the blip stays forgiven.
-      if [[ -n "$alternate" && -z "$alternate_probed" ]]; then
-        alternate_probed=1
-        attempt "$alternate"
-        if [[ "$attempt_status" == 2* && -z "$attempt_missing" ]]; then
-          echo "XNAT plugins are ready (HTTP $attempt_status, $alternate_label admin password): $ready_means."
-          exit 0
-        elif [[ "$attempt_status" == 401 || "$attempt_status" == 403 ]]; then
-          # Charged to the credential it was spent on, and carried into the switch below, so both
-          # passwords still share one AUTH_FAILURE_LIMIT budget each however the failures fall.
-          alternate_failures=1
-        fi
-      fi
-
       if (( auth_failures >= 10#$AUTH_FAILURE_LIMIT )); then
-        if [[ -n "$alternate" ]]; then
-          echo "  XNAT rejected the $credential_label admin password ${auth_failures}x" \
-               "(HTTP $last_status) — switching to the $alternate_label one."
-          credential="$alternate"
-          credential_label="$alternate_label"
-          alternate=""
-          auth_failures=$alternate_failures
-        else
-          echo "ERROR: XNAT rejected every admin credential (HTTP $last_status)." >&2
-          echo "  endpoint: $last_url" >&2
-          echo "  user:     $XNAT_ADMIN_USER" >&2
-          echo "  Waiting cannot turn a rejected password into an accepted one — correct" >&2
-          echo "  XNAT_ADMIN_INITIAL_PASSWORD / XNAT_ADMIN_PASSWORD in the kit file. Stopping" >&2
-          echo "  here so repeated failed logins do not lock the admin account for an hour." >&2
-          exit 1
-        fi
+        echo "ERROR: XNAT rejected the admin credentials ${auth_failures}x (HTTP $last_status)." >&2
+        echo "  endpoint: $last_url" >&2
+        echo "  user:     $XNAT_ADMIN_USER" >&2
+        echo "  Waiting cannot turn a rejected password into an accepted one — check" >&2
+        echo "  XNAT_ADMIN_PASSWORD in the kit file. Stopping here so repeated failed logins" >&2
+        echo "  do not lock the admin account for an hour." >&2
+        exit 1
       fi
       ;;
     3*)
@@ -240,7 +194,7 @@ while true; do
       ;;
     *)
       # 404 (plugin route not registered yet), 000 (transport), 5xx (still starting): not a
-      # credential problem, so forgive any earlier blip and keep polling the same credential.
+      # credential problem, so forgive any earlier blip and keep polling.
       auth_failures=0
       ;;
   esac
@@ -250,7 +204,6 @@ while true; do
     # XNAT lists its plugins once, at startup, so one still missing now will not load by waiting.
     [[ -z "$last_missing" ]] || echo "  XNAT has not loaded: $last_missing (see the xnat-web startup log)" >&2
     echo "  endpoint:   $last_url" >&2
-    echo "  credential: $credential_label" >&2
     echo "  last HTTP status: $last_status" >&2
     exit 1
   fi

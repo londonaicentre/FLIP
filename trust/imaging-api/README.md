@@ -125,7 +125,10 @@ check reads the member names, not the folder afterwards, because a re-download l
 the cached study as an uncompressed tar rooted at `<accession_id>/` (`application/x-tar`, the cache's sentinels left
 out) instead of a path. It is for a client with no mount of the net's images folder, such as an NVFLARE job pod on
 Kubernetes (FLIP#1049): flip-utils uses it when `IMAGES_TRANSPORT=stream` and extracts the tar into the job's own
-directory.
+directory. An FL client that mounts the net's folder can call it too, and can rename entries there while the study
+streams, so the study is read by descriptor, never by path: each level below the images root and each file is opened
+under its parent without following a symlink, and each file is sized and read from that open file. Symlinks and
+anything that is not a regular file are left out of the tar.
 
 `POST /download/images/{net_id}/layout` takes the same body and `resource_type`, and copies nothing: it answers
 with `{"files": [{"path", "archive"}]}`, one entry per scan file a download would hold. `path` is the file's place
@@ -304,6 +307,11 @@ leaves it in place and fails the request.
 
 A missing resource is created with the first file, and a missing `scan_id` with the type of the session's first
 scan; in a session with no scans, the upload fails.
+
+Each path in `files` must stay below the net's upload folder with no `.` or `..` segment (else a 400). The FL client
+can write that folder during the upload, so each file is opened the way the stream route opens a study's files (by
+descriptor, never through a symlink) and sent from that open file; a symlink or a file that is not a regular file
+counts as missing.
 
 `PUT /upload/images/{net_id}/files` is the multipart twin for a client with no mount of the net's upload folder
 (FLIP#1049): the same fields as form data, the files themselves as `files` parts, each named by the same path
