@@ -1333,6 +1333,11 @@ pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds
 `helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
 write a Role or RoleBinding (FLIP#2185).
 
+The stored values are only what the site set: `make` passes no copy of the chart's `values.yaml`
+(`VALUES_FILE` is empty unless a site names its own file). A release deployed before FLIP#2212 stored
+every default and so kept the old ones on each agent upgrade; one `make upgrade-trust-k8s` from a release
+with the fix resets it.
+
 ## Architecture
 
 ### Service Dependencies
