@@ -1464,22 +1464,30 @@ Set the repository variable `FL_QUIESCE_AUTO_STAG=true` (staging) or
 operator would. Last before the apply it runs
 `flip_api.scripts.fl_quiesce enter` as a one-off task on the deployed `flip-api`
 task definition (`scripts/fl-quiesce.sh`): deployment mode on, then wait for every
-net to leave BUSY, up to `FL_QUIESCE_WAIT_SECONDS` (default 3600, a repository or
-environment variable). If time runs out, nothing is applied and the run fails;
-dispatch it again later. After the apply, failed or not, it waits for every ECS
-service to be stable and runs `leave`, which turns deployment mode off only if the
-deploy turned it on: an operator's own maintenance window is left alone. A run
-that dies in between leaves the mode on, which holds jobs rather than starting
-them on a half-replaced net; turn it off from the admin page. Staging then asks no
+net to leave BUSY, up to `FL_QUIESCE_WAIT_SECONDS` (a repository variable, or one
+on `aws-stag` / `aws-prod`; default and most 2400, so the wait and Fargate start-up
+fit the apply role's one-hour session, which the job renews before the quiesce, the
+apply and the release). If time runs out, or an admin turns deployment mode off
+during the wait, nothing is applied and the run fails; dispatch it again later
+(with `release_tag` for a release apply). After the apply, failed or not, it waits
+for every ECS service to be stable and runs `leave`, which turns deployment mode
+off only if a deploy turned it on: an operator's own maintenance window is left
+alone. A person who changes the mode from the admin page takes it over, so a later
+deploy does not end it either. If the release fails, the apply job still succeeds
+(the UI is published and staging's cycle goes on) and the `fl-release` job turns the
+run red: the mode may still be on, so turn it off from the admin page once the
+services are stable. A run that dies in between also leaves the mode on, which
+holds jobs rather than starting them on a half-replaced net; the next deploy that
+quiesces releases it, or turn it off from the admin page. Staging then asks no
 one: `approve-fl` is skipped. Production still waits for `fl-quiesce-prod`, now as
-consent to the disruption only. Each estate's apply role needs `ecs:RunTask` and
-`iam:PassRole` for the `flip-api` task definition, `ecs:DescribeTasks`,
-`ecs:ListServices`, `ecs:DescribeServices`, `ecs:StopTask` and
-`logs:GetLogEvents` on `/ecs/flip-api`. Set a variable only once that estate's hub
-runs a `flip-api` with the command: the task runs the deployed image, and a release
-that brings the command and its first disruptive apply together would fail.
-Leaving a variable unset, or setting it to anything but `true`, restores the
-approval path above.
+consent to the disruption only. Each estate's apply role needs `ecs:RunTask` on the
+`flip-api` task definition, `iam:PassRole` on its task and execution roles,
+`ecs:DescribeTasks`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:StopTask` and
+`logs:GetLogEvents` on `/ecs/flip-api`; the `terraform_ci_bootstrap` module's apply
+role has them. Set a variable only once that estate's hub runs a `flip-api` with
+the command: the task runs the deployed image, and a release that brings the
+command and its first disruptive apply together would fail. Leaving a variable
+unset, or setting it to anything but `true`, restores the approval path above.
 
 `flip-api` is deliberately outside the watch list: its deploy is a rolling
 replacement (`desired_count` 1, `deployment_minimum_healthy_percent` 100) and the

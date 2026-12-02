@@ -12,8 +12,10 @@
 
 import os
 import re
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -63,41 +65,47 @@ class ApprovalComparison(unittest.TestCase):
 FAKE_AWS = r"""#!/usr/bin/env bash
 echo "$*" >> "$CALLS"
 case "$1 $2" in
-  "ecs list-services") printf '%s\t' $SERVICES ;;
+  "ecs list-services") [[ -z "${LIST_FAILS:-}" ]] || exit 255; printf '%s\t' $SERVICES ;;
   "ecs wait") exit "${WAIT_RC:-0}" ;;
   "ecs describe-services")
     echo '{"taskDefinition":"arn:td/flip-api:7","networkConfiguration":{"awsvpcConfiguration":{"subnets":["s-1"]}}}' ;;
   "ecs run-task") echo arn:aws:ecs:eu-west-2:1:task/flip-cluster/abc123 ;;
-  "ecs describe-tasks") echo STOPPED ;;
-  "logs get-log-events") printf '%s' "$LOG" ;;
+  "ecs describe-tasks") [[ -z "${DESCRIBE_FAILS:-}" ]] || exit 255; echo "${TASK_STATUS:-STOPPED}" ;;
+  "ecs stop-task") exit "${STOP_RC:-0}" ;;
+  "logs get-log-events")
+    # LOG_LAGS: the first read fails, as for a stream CloudWatch has not created yet.
+    if [[ -n "${LOG_LAGS:-}" && ! -e "$CALLS.lagged" ]]; then touch "$CALLS.lagged"; exit 254; fi
+    printf '%s' "$LOG" ;;
 esac
 """
+
+# REAL_SLEEP lets $SECONDS move past a zero deadline without the test waiting 15 s a poll.
+FAKE_SLEEP = '#!/usr/bin/env bash\n[[ -z "${REAL_SLEEP:-}" ]] || exec /bin/sleep 0.3\n'
 
 
 class DeployQuiesce(unittest.TestCase):
     """deploy/aws/scripts/fl-quiesce.sh against a fake `aws` (FLIP#2209)."""
 
+    def environment(self, temp: Path, **extra: str) -> dict[str, str]:
+        (temp / "aws").write_text(FAKE_AWS)
+        (temp / "sleep").write_text(FAKE_SLEEP)
+        for name in ("aws", "sleep"):
+            (temp / name).chmod(0o755)
+        (temp / "output").touch()
+        env = dict(os.environ, FL_QUIESCE_WAIT_SECONDS="120")
+        env.update(PATH=f"{temp}:{os.environ['PATH']}", CALLS=str(temp / "calls"), GITHUB_OUTPUT=str(temp / "output"))
+        return env | extra
+
+    @staticmethod
+    def calls(temp: Path) -> list[str]:
+        return (temp / "calls").read_text().splitlines() if (temp / "calls").exists() else []
+
     def run_script(
-        self, command: str, log: str, services: str = "", wait_rc: int = 0
+        self, command: str, log: str = "", services: str = "", wait_rc: int = 0, **extra: str
     ) -> tuple[int, str, list[str], str]:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
-            (temp / "aws").write_text(FAKE_AWS)
-            (temp / "sleep").write_text("#!/usr/bin/env bash\n")
-            for name in ("aws", "sleep"):
-                (temp / name).chmod(0o755)
-            output = temp / "output"
-            output.touch()
-            env = dict(
-                os.environ,
-                PATH=f"{temp}:{os.environ['PATH']}",
-                CALLS=str(temp / "calls"),
-                GITHUB_OUTPUT=str(output),
-                LOG=log,
-                SERVICES=services,
-                WAIT_RC=str(wait_rc),
-                FL_QUIESCE_WAIT_SECONDS="120",
-            )
+            env = self.environment(temp, LOG=log, SERVICES=services, WAIT_RC=str(wait_rc), **extra)
             result = subprocess.run(
                 ["bash", str(ROOT / "deploy/aws/scripts/fl-quiesce.sh"), command],
                 env=env,
@@ -105,8 +113,7 @@ class DeployQuiesce(unittest.TestCase):
                 check=False,
                 text=True,
             )
-            calls = (temp / "calls").read_text().splitlines() if (temp / "calls").exists() else []
-            return result.returncode, output.read_text(), calls, result.stderr
+            return result.returncode, (temp / "output").read_text(), self.calls(temp), result.stderr
 
     def test_enter_runs_the_command_on_the_deployed_task_definition(self) -> None:
         line = 'FLIP_QUIESCE_RESULT {"command":"enter","quiesced":true,"busy":[]}'
@@ -118,19 +125,88 @@ class DeployQuiesce(unittest.TestCase):
         assert '"command":["uv","run","python","-m","flip_api.scripts.fl_quiesce","enter","--wait-seconds","120"]' in (
             run_task.replace(" ", "")
         )
-        assert not any(call.startswith("ecs wait") for call in calls)
+        assert not any(call.startswith(("ecs wait", "ecs stop-task")) for call in calls)
 
     def test_enter_fails_naming_the_busy_nets(self) -> None:
-        line = 'FLIP_QUIESCE_RESULT {"command":"enter","quiesced":false,"busy":["net-1","net-2"]}'
+        line = 'FLIP_QUIESCE_RESULT {"deployment_mode":true,"quiesced":false,"busy":["net-1","net-2"]}'
         code, _, _, stderr = self.run_script("enter", line)
         assert code == 1
         assert "busy: net-1, net-2" in stderr
 
-    def test_a_task_without_a_result_line_fails(self) -> None:
-        code, output, _, stderr = self.run_script("enter", "Traceback (most recent call last):")
+    def test_enter_says_when_an_admin_turned_the_mode_off(self) -> None:
+        line = 'FLIP_QUIESCE_RESULT {"command":"enter","deployment_mode":false,"quiesced":false,"busy":[]}'
+        code, _, _, stderr = self.run_script("enter", line)
         assert code == 1
-        assert output == ""
-        assert "reported no result" in stderr
+        assert "turned off during the wait" in stderr
+
+    def test_a_task_without_a_usable_result_fails_closed(self) -> None:
+        for line, recorded in [
+            ("Traceback (most recent call last):", False),
+            ('FLIP_QUIESCE_RESULT {"command":"enter","quiesced":', False),
+            ('FLIP_QUIESCE_RESULT "quiesced"', False),
+            ('FLIP_QUIESCE_RESULT {"command":"enter"}', True),
+            ('FLIP_QUIESCE_RESULT {"command":"enter","quiesced":"yes"}', True),
+            ('FLIP_QUIESCE_RESULT {"quiesced":true}\tFLIP_QUIESCE_RESULT {"quiesced":false}', True),
+        ]:
+            with self.subTest(line=line):
+                code, output, _, _ = self.run_script("enter", line)
+                assert code == 1
+                assert bool(output) is recorded
+
+    def test_a_result_is_read_once_cloudwatch_has_the_stream(self) -> None:
+        line = 'FLIP_QUIESCE_RESULT {"command":"enter","quiesced":true,"busy":[]}'
+        code, _, calls, stderr = self.run_script("enter", line, LOG_LAGS="1")
+        assert code == 0, stderr
+        assert sum(call.startswith("logs get-log-events") for call in calls) == 2
+
+    def test_enter_stops_a_task_that_overruns_its_deadline(self) -> None:
+        for stop_rc, said in (("0", "was stopped"), ("255", "could not be stopped")):
+            with self.subTest(stop_rc=stop_rc):
+                code, output, calls, stderr = self.run_script(
+                    "enter",
+                    TASK_STATUS="RUNNING",
+                    FL_QUIESCE_WAIT_SECONDS="0",
+                    FL_QUIESCE_STARTUP_SECONDS="0",
+                    REAL_SLEEP="1",
+                    STOP_RC=stop_rc,
+                )
+                assert code == 1
+                assert output == ""
+                assert said in stderr
+                assert any(call.startswith("ecs stop-task") and "--task abc123" in call for call in calls)
+
+    def test_an_unreadable_task_status_fails_at_once(self) -> None:
+        # A zero budget, so a regression that retries hits the deadline rather than hanging the suite.
+        code, _, calls, stderr = self.run_script(
+            "enter", DESCRIBE_FAILS="1", FL_QUIESCE_WAIT_SECONDS="0", FL_QUIESCE_STARTUP_SECONDS="0", REAL_SLEEP="1"
+        )
+        assert code == 1
+        assert "cannot read task abc123" in stderr
+        assert sum(call.startswith("ecs describe-tasks") for call in calls) == 1
+
+    def test_the_wait_must_fit_the_apply_roles_session(self) -> None:
+        code, _, calls, stderr = self.run_script("enter", FL_QUIESCE_WAIT_SECONDS="3000")
+        assert code == 1
+        assert "one-hour session" in stderr
+        assert calls == []
+
+    def test_a_cancelled_run_stops_its_task(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            env = self.environment(temp, TASK_STATUS="RUNNING", REAL_SLEEP="1")
+            script = subprocess.Popen(
+                ["bash", str(ROOT / "deploy/aws/scripts/fl-quiesce.sh"), "enter"],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            deadline = time.monotonic() + 10
+            while not any(call.startswith("ecs describe-tasks") for call in self.calls(temp)):
+                assert time.monotonic() < deadline, "the script never started its task"
+                time.sleep(0.05)
+            script.send_signal(signal.SIGTERM)
+            assert script.wait(timeout=10) == 1
+            assert any(call.startswith("ecs stop-task") and "--task abc123" in call for call in self.calls(temp))
 
     def test_leave_waits_for_every_service_in_batches_first(self) -> None:
         services = " ".join(f"arn:svc/s{n}" for n in range(12))
@@ -142,10 +218,12 @@ class DeployQuiesce(unittest.TestCase):
         assert calls.index(waits[-1]) < next(i for i, call in enumerate(calls) if call.startswith("ecs run-task"))
 
     def test_leave_keeps_deployment_mode_while_services_settle(self) -> None:
-        code, _, calls, stderr = self.run_script("leave", "", services="arn:svc/s0", wait_rc=255)
-        assert code == 1
-        assert "deployment mode stays on" in stderr
-        assert not any(call.startswith("ecs run-task") for call in calls)
+        for extra in ({"wait_rc": 255}, {"LIST_FAILS": "1"}):
+            with self.subTest(extra=extra):
+                code, _, calls, stderr = self.run_script("leave", "", services="arn:svc/s0", **extra)
+                assert code == 1
+                assert "deployment mode stays on" in stderr
+                assert not any(call.startswith("ecs run-task") for call in calls)
 
 
 class StagingStopGuard(unittest.TestCase):
@@ -275,16 +353,38 @@ class WorkflowBoundary(unittest.TestCase):
         apply = job(self.text, "apply")
         assert f"APPROVAL_REQUIRED: ${{{{ !{stag_auto} }}}}" in apply
         assert '"$APPROVAL_ATTEMPT" "$GITHUB_RUN_ATTEMPT" "$APPROVAL_REQUIRED"' in apply
-        # Quiesce last before the apply, release after it whatever happened.
-        steps = re.findall(r"\n      - name: ([^\n]+)", apply)
-        assert steps.index("Quiesce FL") == steps.index("Terraform apply") - 1
-        assert steps.index("Release FL") == steps.index("Terraform apply") + 1
-        quiesce = apply.split("- name: Quiesce FL", 1)[1].split("- name:", 1)[0]
+
+    def test_a_failed_quiesce_blocks_the_apply_and_the_release_always_runs(self) -> None:
+        apply = job(self.text, "apply")
+        steps = dict(step.split("\n", 1) for step in apply.split("\n      - name: ")[1:])
+        names = list(steps)
+        order = [
+            "Renew AWS credentials for the FL quiesce",
+            "Quiesce FL",
+            "Renew AWS credentials for the apply",
+            "Terraform apply",
+            "Renew AWS credentials for the FL release",
+            "Release FL",
+        ]
+        assert [names.index(name) for name in order] == list(range(names.index(order[0]), names.index(order[0]) + 6))
+        quiesce = steps["Quiesce FL"]
         assert "steps.recheck.outputs.fl_impact == 'true' && env.FL_QUIESCE_AUTO == 'true'" in quiesce
-        assert "scripts/fl-quiesce.sh enter" in quiesce
-        release = apply.split("- name: Release FL", 1)[1].split("- name:", 1)[0]
+        assert re.search(r"^        run: bash scripts/fl-quiesce.sh enter$", quiesce, re.MULTILINE)
+        # The apply runs only on the quiesce's success: no status function, nothing that
+        # would let it run after, or turn into success, a quiesce that failed.
+        assert "continue-on-error" not in quiesce
+        assert not re.search(r"always\(\)|cancelled\(\)|failure\(\)", steps["Terraform apply"])
+        assert "continue-on-error" not in steps["Terraform apply"]
+        assert "steps.quiesce.outcome == 'success'" in steps["Renew AWS credentials for the apply"]
+        release = steps["Release FL"]
         assert "always() && (steps.quiesce.outcome == 'success'" in release
-        assert "scripts/fl-quiesce.sh leave" in release
+        assert re.search(r"^        run: bash scripts/fl-quiesce.sh leave$", release, re.MULTILINE)
+        # A failed release leaves the apply job green and turns the run red in fl-release.
+        assert "continue-on-error: true" in release
+        assert "fl_release: ${{ steps.release.outcome }}" in apply
+        check = job(self.text, "fl-release")
+        assert "if: always() && needs.apply.outputs.fl_release == 'failure'" in check
+        assert "exit 1" in check
 
     def test_shared_preparation_has_explicit_matching_inputs(self) -> None:
         action = (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()

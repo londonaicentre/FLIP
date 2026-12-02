@@ -13,8 +13,9 @@
 #
 # Plans classify FL-impacting changes before applying. A disruptive plan waits
 # for a reviewer to attest to quiescence via a protected GitHub environment, or,
-# where FL_QUIESCE_AUTO is set (FLIP#2209), the apply quiesces FL itself through
-# a one-off flip-api task and production's approval is consent only.
+# where FL_QUIESCE_AUTO_STAG / FL_QUIESCE_AUTO_PROD is `true` (FLIP#2209), the apply
+# quiesces FL itself through a one-off flip-api task and production's approval is
+# consent only.
 # After approval the apply job replans under a non-cancelling lock and checks that
 # the disruptive changes match; no Terraform plan is uploaded as an artifact.
 #
@@ -275,7 +276,7 @@ jobs:
             if [[ "$FL_QUIESCE_AUTO" == true ]]; then
               {
                 echo '### FL-disruptive deployment'
-                echo 'The apply turns deployment mode on, waits for every FL net to leave BUSY, applies, and turns it off once the services are stable.'
+                echo 'The apply turns deployment mode on, waits for every FL net to leave BUSY, applies, and once the services are stable turns the mode off again if the deploy turned it on.'
                 if [[ "$GITHUB_REF_NAME" == main ]]; then
                   echo 'Approve the FL quiescence environment to consent to the disruption; there is nothing to check by hand.'
                 fi
@@ -376,6 +377,8 @@ jobs:
     outputs:
       # match, mismatch, unreadable or unset: read by the ui-cognito-ids job.
       applied: ${{ steps.terraform_apply.outcome == 'success' }}
+      # Read by the fl-release job: `failure` when deployment mode could not be released.
+      fl_release: ${{ steps.release.outcome }}
       ui_cognito_ids: ${{ steps.cognito.outputs.verdict }}
       # The flip-api build this run pins, which the end to end check waits for (FLIP#2120).
       hub_tag: ${{ steps.prepare.outputs.hub_tag }}
@@ -480,8 +483,19 @@ jobs:
         working-directory: deploy/aws
         run: cp tfplan tfplan.gated
 
+      # The apply role's session lasts an hour (max_session_duration) from "Prepare and
+      # plan", and the quiesce can take most of one, so the quiesce, the apply after it and
+      # the release each start a new session.
+      - name: Renew AWS credentials for the FL quiesce
+        if: ${{ steps.current.outputs.current == 'true' && steps.recheck.outputs.fl_impact == 'true' && env.FL_QUIESCE_AUTO == 'true' }}
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with: &aws_session
+          role-to-assume: ${{ vars.TF_APPLY_ROLE_ARN }}
+          role-session-name: flip-tf-apply-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
       # FLIP#2209. Deployment mode on, then wait for every running job to finish.
-      # Last before the apply, so nothing else holds researchers' queued jobs.
+      # Last before the apply, so researchers' queued jobs are held as briefly as possible.
       - name: Quiesce FL
         id: quiesce
         if: ${{ steps.current.outputs.current == 'true' && steps.recheck.outputs.fl_impact == 'true' && env.FL_QUIESCE_AUTO == 'true' }}
@@ -489,6 +503,11 @@ jobs:
         env:
           FL_QUIESCE_WAIT_SECONDS: ${{ vars.FL_QUIESCE_WAIT_SECONDS }}
         run: bash scripts/fl-quiesce.sh enter
+
+      - name: Renew AWS credentials for the apply
+        if: ${{ steps.quiesce.outcome == 'success' }}
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with: *aws_session
 
       - name: Terraform apply
         id: terraform_apply
@@ -505,11 +524,21 @@ jobs:
           # depend on that staying true. The harness requires it on every step.
           upload-plan: false
 
-      # After a failed apply too, and after a quiesce that timed out: deployment mode
-      # is released once every service is stable. A run that dies first leaves it
-      # on, which holds jobs rather than starting them on a half-replaced net.
-      - name: Release FL
+      - name: Renew AWS credentials for the FL release
         if: ${{ always() && (steps.quiesce.outcome == 'success' || steps.quiesce.outcome == 'failure' || steps.quiesce.outcome == 'cancelled') }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with: *aws_session
+
+      # After a failed apply too, and after a quiesce that timed out: once every service
+      # is stable, deployment mode is turned off if a deploy turned it on. A run that dies
+      # first leaves it on, which holds jobs rather than starting them on a half-replaced
+      # net. A failed release does not fail this job, whose result the UI publish and the
+      # staging cycle key on; the fl-release job turns the run red instead.
+      - name: Release FL
+        id: release
+        if: ${{ always() && (steps.quiesce.outcome == 'success' || steps.quiesce.outcome == 'failure' || steps.quiesce.outcome == 'cancelled') }}
+        continue-on-error: true
         working-directory: deploy/aws
         run: bash scripts/fl-quiesce.sh leave
 
@@ -548,6 +577,20 @@ jobs:
           fi
           echo "verdict: ${verdict}"
           echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
+
+  # FLIP#2209. Deployment mode left on refuses new FL jobs until someone turns it off,
+  # so a release that failed turns the run red here, without failing the apply job.
+  fl-release:
+    name: Check deployment mode was released
+    needs: apply
+    if: always() && needs.apply.outputs.fl_release == 'failure'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Report deployment mode still on
+        run: |
+          echo "::error title=Deployment mode still on::The apply job's Release FL step failed (its log says why), so deployment mode may still be on and new FL jobs are refused. Once the ECS services are stable, turn it off from the admin page."
+          exit 1
 
   # Holds the UI and turns the run red on ids nobody could sign in with (FLIP#2047),
   # without failing the apply job the staging cycle keys on. No environment: aws-prod's

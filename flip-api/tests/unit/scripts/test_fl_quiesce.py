@@ -21,6 +21,7 @@ from flip_api.db.models.main_models import SiteConfig
 from flip_api.domain.interfaces.fl import IQuiesceStatus, ISchedulerStatus
 from flip_api.domain.schemas.status import NetStatus
 from flip_api.scripts import fl_quiesce
+from flip_api.utils.site_manager import DEPLOYMENT_MODE_HELD_BY_DEPLOY
 
 
 def fake_session(**flags: bool) -> MagicMock:
@@ -39,7 +40,7 @@ def flag(db: MagicMock, key: str) -> bool:
     return bool(row and row.value)
 
 
-MODE, HELD = fl_quiesce.DEPLOYMENT_MODE, fl_quiesce.HELD_BY_DEPLOY
+MODE, HELD = fl_quiesce.DEPLOYMENT_MODE, DEPLOYMENT_MODE_HELD_BY_DEPLOY
 
 
 def status(deployment_mode: bool, *busy: str) -> IQuiesceStatus:
@@ -102,9 +103,11 @@ class TestWait:
         assert not fl_quiesce.is_quiesced(result)
         assert slept == [30, 30]
 
-    def test_idle_nets_are_not_enough_once_an_admin_turned_the_mode_off(self) -> None:
-        result, _ = self.run([status(False)] * 2, wait_seconds=30)
+    def test_stops_waiting_once_an_admin_turned_the_mode_off(self) -> None:
+        result, slept = self.run([status(False, "net-1")], wait_seconds=600)
         assert not fl_quiesce.is_quiesced(result)
+        assert not result.deployment_mode
+        assert slept == []
 
 
 class TestMain:

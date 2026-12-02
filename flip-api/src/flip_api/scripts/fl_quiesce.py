@@ -14,8 +14,9 @@
 ``terraform_apply.yml`` runs this as a one-off task on the deployed flip-api task definition, so the
 check needs only the deploy's AWS role and the database, not a hub login. ``enter`` turns deployment
 mode on (#770: queued jobs hold, new ones are refused) and waits for every net to leave BUSY;
-``leave`` turns it off again, but only if ``enter`` turned it on, so an operator's own maintenance
-window is never ended by a deploy.
+``leave`` turns it off again, but only if a deploy turned it on, so an operator's own maintenance
+window is never ended by a deploy. A person who changes the mode from the admin page takes it over
+(``update_site_details`` clears the deploy's marker).
 
 Each command prints one ``FLIP_QUIESCE_RESULT {json}`` line, which the workflow reads from the
 task's log. It does not read the exit code: Fargate misreports one-off tasks' exit codes.
@@ -40,11 +41,10 @@ from flip_api.db.models.main_models import SiteConfig
 from flip_api.domain.interfaces.fl import IQuiesceStatus
 from flip_api.domain.schemas.status import NetStatus
 from flip_api.fl_services.get_quiesce_status import read_quiesce_status
+from flip_api.utils.site_manager import DEPLOYMENT_MODE_HELD_BY_DEPLOY
 
 RESULT_PREFIX = "FLIP_QUIESCE_RESULT "
 DEPLOYMENT_MODE = "DeploymentMode"
-# Set only when a deploy turned deployment mode on, so `leave` knows the mode is the deploy's to end.
-HELD_BY_DEPLOY = "DeploymentModeHeldByDeploy"
 
 
 def _flag(db: Session, key: str) -> bool:
@@ -72,7 +72,7 @@ def enter(db: Session) -> None:
     if _flag(db, DEPLOYMENT_MODE):
         return
     _set_flag(db, DEPLOYMENT_MODE, True)
-    _set_flag(db, HELD_BY_DEPLOY, True)
+    _set_flag(db, DEPLOYMENT_MODE_HELD_BY_DEPLOY, True)
     db.commit()
 
 
@@ -85,10 +85,10 @@ def leave(db: Session) -> bool:
     Returns:
         bool: Whether deployment mode was released.
     """
-    if not _flag(db, HELD_BY_DEPLOY):
+    if not _flag(db, DEPLOYMENT_MODE_HELD_BY_DEPLOY):
         return False
     _set_flag(db, DEPLOYMENT_MODE, False)
-    _set_flag(db, HELD_BY_DEPLOY, False)
+    _set_flag(db, DEPLOYMENT_MODE_HELD_BY_DEPLOY, False)
     db.commit()
     return True
 
@@ -105,7 +105,7 @@ def wait_until_quiesced(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> IQuiesceStatus:
-    """Poll the quiesce state until it is safe to deploy or the wait runs out.
+    """Poll the quiesce state until it is safe to deploy, the wait runs out, or deployment mode is turned off.
 
     Args:
         session_factory (Callable[[], Session]): Opens a fresh session per poll, so each read sees committed state.
@@ -121,7 +121,8 @@ def wait_until_quiesced(
     while True:
         with session_factory() as db:
             status = read_quiesce_status(db)
-        if is_quiesced(status) or clock() >= deadline:
+        # An admin who turns the mode off mid-wait lets jobs start again: waiting on would not help.
+        if is_quiesced(status) or not status.deployment_mode or clock() >= deadline:
             return status
         sleep(poll_seconds)
 

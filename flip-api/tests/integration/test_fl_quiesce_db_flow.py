@@ -18,9 +18,12 @@ import pytest
 from sqlmodel import Session
 
 from flip_api.db.models.main_models import FLNets, FLScheduler, SiteConfig
+from flip_api.domain.interfaces.site import ISiteDetails
 from flip_api.domain.schemas.status import NetStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.scripts import fl_quiesce
+from flip_api.site_services.services.details_service import update_site_details
+from flip_api.utils.site_manager import DEPLOYMENT_MODE_HELD_BY_DEPLOY
 
 
 @pytest.fixture
@@ -47,7 +50,7 @@ def test_a_deploy_holds_an_idle_hub_and_releases_it(run, session) -> None:
     assert flag(session, fl_quiesce.DEPLOYMENT_MODE)
     assert run("leave") == (0, {"command": "leave", "released": True})
     assert not flag(session, fl_quiesce.DEPLOYMENT_MODE)
-    assert not flag(session, fl_quiesce.HELD_BY_DEPLOY)
+    assert not flag(session, DEPLOYMENT_MODE_HELD_BY_DEPLOY)
 
 
 def test_a_busy_net_is_named_and_the_mode_stays_on_until_leave(run, session) -> None:
@@ -72,5 +75,19 @@ def test_an_operators_maintenance_window_survives_the_deploy(run, session) -> No
     session.commit()
 
     assert run("enter", "--wait-seconds", "0")[1]["quiesced"] is True
+    assert run("leave") == (0, {"command": "leave", "released": False})
+    assert flag(session, fl_quiesce.DEPLOYMENT_MODE)
+
+
+def test_a_window_opened_after_an_admin_ended_a_dead_deploys_hold_survives(run, integration_engine, session) -> None:
+    """A run that died after ``enter``; the admin turns the mode off, then on again for their own maintenance."""
+    run("enter", "--wait-seconds", "0")
+    with Session(integration_engine) as db:
+        update_site_details(ISiteDetails(banner=None, deploymentMode=False), db)
+    with Session(integration_engine) as db:
+        update_site_details(ISiteDetails(banner=None, deploymentMode=True), db)
+    assert not flag(session, DEPLOYMENT_MODE_HELD_BY_DEPLOY)
+
+    run("enter", "--wait-seconds", "0")
     assert run("leave") == (0, {"command": "leave", "released": False})
     assert flag(session, fl_quiesce.DEPLOYMENT_MODE)

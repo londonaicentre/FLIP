@@ -178,8 +178,9 @@ Things worth knowing before touching any of it:
   With the repository variable `FL_QUIESCE_AUTO_STAG` / `FL_QUIESCE_AUTO_PROD` set to
   `true` (FLIP#2209), the apply quiesces FL itself through a one-off `flip-api` task
   (`scripts/fl-quiesce.sh`, `flip_api.scripts.fl_quiesce`): staging then needs no
-  approval, production's approval is consent only. Set it only once that hub runs
-  the command; README "The deploy can quiesce FL itself".
+  approval, production's approval is consent only. A release that fails leaves the
+  apply job green and turns the run red through the `fl-release` job. Set it only once
+  that hub runs the command; README "The deploy can quiesce FL itself".
 - **A plan that replaces a security group delete-first, or under a fixed name, fails**
   (`scripts/check-sg-replacement.sh`, FLIP#2093): on the PR plan and before every
   apply, regardless of FL approval or whether the estate is stopped.
