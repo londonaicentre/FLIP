@@ -76,5 +76,8 @@ builders:
 #      docker_image: localhost/nvflare:0.0.1
 #      base_image: python:3.10
 #      requirements_file: docker_requirements.txt
+  # FLIP's defaults for the kits StaticFileBuilder wrote: the site authorization policy and a
+  # foreground start.sh (provision/flip_kit_builder.py).
+  - path: flip_kit_builder.FlipKitBuilder
   - path: nvflare.lighter.impl.cert.CertBuilder
   - path: nvflare.lighter.impl.signature.SignatureBuilder

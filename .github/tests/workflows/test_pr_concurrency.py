@@ -37,15 +37,17 @@ EXEMPT = {
     # Their own group, with a prefix: both already cancel a PR's superseded run.
     "lighthouse_flip_ui.yml",
     "terraform_plan.yml",
-    # Seconds long, and they act on the PR itself (its body, its target, a comment).
+    # Queued in its own group instead: a cancel would drop the title step of the run for `opened`.
     "pr_acceptance_criteria.yml",
+    # Seconds long, and they act on the PR itself (its target, a comment).
     "validate_branch_origin.yml",
     "pr-release-notes-preview.yml",
 }
 
 
 def pr_workflows() -> list[Path]:
-    return [w for w in sorted(WORKFLOWS.glob("*.yml")) if re.search(r"^\s+pull_request:", w.read_text(), re.MULTILINE)]
+    trigger = re.compile(r"^\s+pull_request(?:_target)?:", re.MULTILINE)
+    return [w for w in sorted(WORKFLOWS.glob("*.yml")) if trigger.search(w.read_text())]
 
 
 class PrRunsCancelWhenSuperseded(unittest.TestCase):

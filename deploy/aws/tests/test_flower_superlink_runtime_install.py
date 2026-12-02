@@ -12,16 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Static guard: the ECS Flower SuperLink runs apps with no per-run dependency install (FLIP#1418).
+"""Static guard: the ECS Flower ServerApp runs apps with no per-run dependency install (FLIP#1418).
 
-The SuperLink ``uv sync``-s an app's ``pyproject.toml`` into a per-run environment at every launch
-unless ``FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION`` is exactly ``"1"``. A cold sync outlives Flower's
-task heartbeat, so the run never starts. Until FLIP#1418 the ECS task set the variable only on LZA
-estates, as the second argument of a ``merge`` behind ``var.lza_managed_network``, so every other estate
-kept the install. This pins the variable into the unconditional part of the SuperLink's task
-environment, holds it to one assignment (``merge`` lets a later map win, so a second one could undo
-the first), and keeps the deprecated ``--allow-runtime-dependency-installation`` flag, which a
-SuperLink still honours over the variable, out of the stack. The compose, Helm and image shapes are
+Flower ``uv sync``-s an app's ``pyproject.toml`` into a per-run environment at every launch unless
+``FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION`` is exactly ``"1"``. A cold sync outlives Flower's task
+heartbeat, so the run never starts. Until FLIP#1418 the ECS task set the variable only on LZA estates, as
+the second argument of a ``merge`` behind ``var.lza_managed_network``, so every other estate kept the
+install. This pins the variable into the unconditional part of the environment of the task that launches
+the ServerApp (its own task since #2162; the SuperLink runs with ``--isolation process`` and launches
+none), holds it to one assignment (``merge`` lets a later map win, so a second one could undo the first),
+and keeps the deprecated ``--allow-runtime-dependency-installation`` flag, which Flower still honours over
+the variable, out of the stack. The compose, Helm and image shapes are
 held to the same rule by ``scripts/tests/test_flower_runtime_install.py``.
 """
 
@@ -34,7 +35,7 @@ AWS_PROVIDER_DIR = Path(__file__).resolve().parent.parent
 LOCALS_TF = AWS_PROVIDER_DIR / "locals.tf"
 ECS_TASKS_TF = AWS_PROVIDER_DIR / "ecs_tasks.tf"
 
-SUPERLINK_MAP = "fl_server_flower"
+SUPERLINK_MAP = "fl_serverapp_flower"
 DISABLE_VAR = "FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION"
 INSTALL_FLAG = "--allow-runtime-dependency-installation"
 DISABLE_LINE = re.compile(rf'^\s*{DISABLE_VAR}\s*=\s*"1"\s*$', re.MULTILINE)
@@ -69,8 +70,8 @@ def test_superlink_task_env_disables_runtime_install_unconditionally() -> None:
     )
 
 
-def test_flower_superlink_task_uses_that_map() -> None:
-    """The ECS fl-server task takes its Flower environment from the map the test above checks."""
+def test_flower_serverapp_task_uses_that_map() -> None:
+    """The ECS ServerApp task takes its environment from the map the test above checks."""
     assert f"local.ecs_task_env.{SUPERLINK_MAP}" in strip_comments(ECS_TASKS_TF.read_text())
 
 

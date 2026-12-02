@@ -546,6 +546,47 @@ class TestFLIPStandardProdAddResource:
             # /health — fl-client must forward the header from its container env.
             assert call_args.kwargs["headers"]["x-trust-internal-service-key"] == "test-trust-internal-key"
 
+    def test_add_resource_file_already_in_resource_raises_file_exists(self, flip_prod, tmp_path):
+        """A 409 from imaging-api (a file of the same name kept by XNAT) should raise FileExistsError."""
+        resource_path = tmp_path / "test_resource.txt"
+        resource_path.write_text("test content")
+
+        mock_response = Mock()
+        mock_response.status_code = 409
+        detail = "File already exists on XNAT: https://xnat/files/test_resource.txt"
+        mock_response.json.return_value = {"detail": detail}
+
+        with (
+            patch("flip.core.standard.FlipConstants") as mock_constants,
+            patch("flip.core.standard.requests.put", return_value=mock_response),
+        ):
+            mock_constants.IMAGING_API_URL = "https://imaging.example.com"
+            mock_constants.NET_ID = "net-1"
+
+            with pytest.raises(FileExistsError, match=f"{re.escape(detail)}$"):
+                flip_prod.add_resource(
+                    project_id="proj-1",
+                    accession_id="ACC001",
+                    scan_id="scan-001",
+                    resource_id="res-001",
+                    files=[str(resource_path)],
+                )
+            mock_response.raise_for_status.assert_not_called()
+
+    def test_add_resource_forwards_exist_ok(self, flip_prod):
+        """exist_ok=True asks imaging-api to replace a file of the same name instead of answering 409."""
+        with (
+            patch("flip.core.standard.FlipConstants") as mock_constants,
+            patch("flip.core.standard.requests.put", return_value=Mock(status_code=200)) as mock_put,
+        ):
+            mock_constants.IMAGING_API_URL = "https://imaging.example.com"
+            mock_constants.NET_ID = "net-1"
+            mock_constants.IMAGES_TRANSPORT = "mount"
+
+            flip_prod.add_resource("proj-1", "ACC001", "scan-001", "res-001", ["run-1/seg.nii.gz"], exist_ok=True)
+
+        assert mock_put.call_args.kwargs["json"]["exist_ok"] is True
+
 
 class TestFLIPStandardProdUpdateStatus:
     """Test FLIPStandardProd update_status method."""

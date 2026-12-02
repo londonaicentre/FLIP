@@ -322,3 +322,34 @@ Deployment.
 - name: FL_SITE_PRIVACY_GAMMA
   value: {{ .Values.flClient.nvflare.sitePrivacy.gamma | quote }}
 {{- end }}
+
+{{/*
+The Flower fl-client's liveness and readiness command (#2162): succeeds while supernode-loop.sh has touched
+flClient.flower.heartbeatFile within flClient.flower.heartbeatMaxAgeSeconds; a missing file fails it.
+*/}}
+{{- define "flip-trust.flowerHeartbeatProbe" -}}
+- python
+- -I
+- -S
+- -c
+- "import os, sys, time; sys.exit(time.time() - os.stat(sys.argv[1]).st_mtime > float(sys.argv[2]))"
+- {{ .Values.flClient.flower.heartbeatFile | quote }}
+- {{ .Values.flClient.flower.heartbeatMaxAgeSeconds | quote }}
+{{- end }}
+
+{{/*
+A hash of the XNAT credentials in the trust Secret, on the pods that read them once, at start, so that
+they restart when one changes: xnat-init sets the service password from the Secret on every deploy
+(FLIP#1569), and imaging-api, MONAI Label and xnat-web (whose copy the status and self-test probes and a
+hand-run of configure-xnat.sh sign in with) must then hold the new one. A Secret applied outside the
+release (AUTO_UPGRADE) is not in the chart's values and the upgrade agent may not read it, so the
+deploy passes its hash as secrets.xnatCredentialsChecksum.
+*/}}
+{{- define "flip-trust.xnatCredentialsChecksum" -}}
+{{- if .Values.secrets.create -}}
+{{- $d := .Values.secrets.data -}}
+{{- list (index $d "xnat-admin-password") (index $d "xnat-service-user") (index $d "xnat-service-password") | toJson | sha256sum -}}
+{{- else -}}
+{{- .Values.secrets.xnatCredentialsChecksum -}}
+{{- end -}}
+{{- end }}

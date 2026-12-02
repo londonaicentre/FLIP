@@ -125,7 +125,10 @@ check reads the member names, not the folder afterwards, because a re-download l
 the cached study as an uncompressed tar rooted at `<accession_id>/` (`application/x-tar`, the cache's sentinels left
 out) instead of a path. It is for a client with no mount of the net's images folder, such as an NVFLARE job pod on
 Kubernetes (FLIP#1049): flip-utils uses it when `IMAGES_TRANSPORT=stream` and extracts the tar into the job's own
-directory.
+directory. An FL client that mounts the net's folder can call it too, and can rename entries there while the study
+streams, so the study is read by descriptor, never by path: each level below the images root and each file is opened
+under its parent without following a symlink, and each file is sized and read from that open file. Symlinks and
+anything that is not a regular file are left out of the tar.
 
 `POST /download/images/{net_id}/layout` takes the same body and `resource_type`, and copies nothing: it answers
 with `{"files": [{"path", "archive"}]}`, one entry per scan file a download would hold. `path` is the file's place
@@ -305,6 +308,11 @@ leaves it in place and fails the request.
 A missing resource is created with the first file, and a missing `scan_id` with the type of the session's first
 scan; in a session with no scans, the upload fails.
 
+Each path in `files` must stay below the net's upload folder with no `.` or `..` segment (else a 400). The FL client
+can write that folder during the upload, so each file is opened the way the stream route opens a study's files (by
+descriptor, never through a symlink) and sent from that open file; a symlink or a file that is not a regular file
+counts as missing.
+
 `PUT /upload/images/{net_id}/files` is the multipart twin for a client with no mount of the net's upload folder
 (FLIP#1049): the same fields as form data, the files themselves as `files` parts, each named by the same path
 relative to the net's upload folder that `files` holds above. They are staged at `<net_id>/upload/<request id>/<path>`
@@ -350,7 +358,7 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `XNAT_URL` | URL of the XNAT instance (default `http://xnat-web:8080` — a compose-topology constant, not a kit field) |
 | `XNAT_PORT` | **Required.** XNAT's DICOM SCP receiver port. Paired with `XNAT_AETITLE` as the C-MOVE destination handed to the PACS, so it must be the receiver port, not the web-UI `XNAT_WEB_PORT` |
 | `XNAT_AETITLE` | XNAT's own AE title (default `FLIP_XNAT`). Must match `XNAT_AETITLE` in `configure-xnat.sh`: DQR matches the C-MOVE destination against a registered SCP receiver by exact AE title **and** port |
-| `XNAT_SERVICE_USER` | XNAT service account username |
+| `XNAT_SERVICE_USER` | XNAT service account username: the provisioning identity, a site administrator. Every route except download and upload (see "Two XNAT identities") |
 | `XNAT_SERVICE_PASSWORD` | XNAT service account password |
 | `DATA_ACCESS_API_URL` | Internal URL of the data-access-api (default `http://data-access-api:8000`) |
 | `DCM2NIIX_IMAGE` | Container Service image used for automatic DICOM→NIfTI conversion. The default is `ghcr.io/londonaicentre/xnat-dcm2niix:<version>` at the tag `ARG DCM2NIIX_VERSION` in `trust/xnat/dcm2niix/Dockerfile` names — the one source of truth, which `trust/xnat/dcm2niix/check_image_pin_sync.sh` (pre-commit + CI, FLIP#980) checks `imaging_api/config.py` against. The per-project event subscription looks the XNAT command up by this **exact** image string, so it must match what `trust/xnat/xnat/config/dcm2niix_command.json` registers — pinned by version tag, never `latest` |
@@ -367,6 +375,42 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `AES_KEY_BASE64` | AES-256 key shared with the hub, used to open the AES-256-GCM-enveloped project identifiers the FL client forwards (FLIP#1179). Must be byte-identical to the hub's and to trust-api's; a mismatch fails closed |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Validated as inbound auth on every router except `/health`, and forwarded outbound on calls to data-access-api `/cohort/accession-ids`. |
+
+## Two XNAT identities
+
+imaging-api talks to XNAT as a site administrator for provisioning, and as a per-project account for data (FLIP#2011):
+
+| Account | Who it is | Used by |
+| --- | --- | --- |
+| Provisioning (`XNAT_SERVICE_USER`) | Site administrator: `Administrator`, `DataManager`, `ContainerManager`, `Dqr`, all-data group | Every route except the two below, and imaging-api's own background work (cohort reconcile, the Snowflake converter) |
+| Data (`flip_data_<hub project id>`, one per FLIP project) | No site role, no all-data group; a **Member** of that one project | `/download/*` and `/upload/*`, which the fl-client calls, so run researcher code's requests |
+
+The data routes are the part of imaging-api the least trusted code on the node can reach. Each signs its XNAT requests
+as the data account of the project it was asked for, so a flaw on one is bounded by what a Member of that project can
+do: read and upload within it, never delete a session or the project, reach another project, create users or query the
+PACS. A Member can add files to, and overwrite files on, sessions of its own project, because the upload route needs
+that.
+
+imaging-api owns these accounts on the provisioning session, as it does the researchers' accounts
+(`services/data_account.py`). Nothing about them is in the kit:
+
+- The name comes from the hub's project id, and the password is derived (HMAC) from `XNAT_SERVICE_PASSWORD`. Whoever
+  holds that password is an XNAT administrator already, so the derivation gives nothing away, and a rotated service
+  password moves every data account on imaging-api's next start.
+- A project created from the hub gets its account then. At each start, every FLIP project (both ids are UUIDs) gets or
+  re-converges its account: enabled, the derived password, `SiteUser` and `non_expiring` only, and one group, the
+  project's Members. That pass is what covers a trust upgraded from before the accounts. Projects made by hand are
+  left alone, and deleting a project disables its account.
+- An account of that name that imaging-api did not create (its email is not the placeholder) is never taken over.
+
+`/health` reports `xnat_data_account`: `pending` until the first pass, `ready`, or `unavailable` when setting an
+account up failed (retried every minute; trust-api then reports imaging-api as degraded). A data route whose account
+XNAT refuses answers 503 until the accounts are `ready`, and 404 after that: the project is not on this trust.
+`tests/routers/test_xnat_identity.py` fails if a data route can reach the provisioning session.
+
+On a live XNAT, `python -m imaging_api.scripts.check_data_accounts` (run where imaging-api's environment is set, for
+example inside its container) sets up two throwaway projects with this code, then drives XNAT as their accounts through
+what the two routes need and what they must not reach, and exits non-zero if any check fails.
 
 ## Authentication
 

@@ -97,23 +97,16 @@ def _image(svc: Service) -> str | None:
     return None
 
 
-def _registers_keys(svc: Service) -> bool:
-    return any(re.match(r"\s{4}entrypoint:.*register-supernode-keys", line) for line in svc.lines)
-
-
 def superlinks(path: Path) -> list[Service]:
-    """The services in ``path`` that run the SuperLink binary.
+    """The services in ``path`` that run the SuperLink image.
 
-    The key-registration services reuse the SuperLink image with an ``entrypoint:`` that runs
-    ``register-supernode-keys.sh`` and no app, so they are not SuperLinks for this purpose. Any other
-    entrypoint override still counts: it may well wrap ``flower-superlink``.
+    An ``entrypoint:`` override still counts: it may well wrap ``flower-superlink``, or run the ServerApp
+    (``fl-serverapp-net-N``), which launches the apps and so must not install per run either.
     """
     found: list[Service] = []
     for svc in parse_services(path):
         image = _image(svc)
         if image is None or not any(marker in image for marker in SUPERLINK_IMAGE_MARKERS):
-            continue
-        if _registers_keys(svc):
             continue
         found.append(svc)
     return found
@@ -146,9 +139,8 @@ def check_every_superlink_disables_runtime_install(failures: list[str]) -> None:
             failures.append(f"{rel}: expected compose file is missing")
         elif not superlinks(path):
             failures.append(
-                f"{rel}: found no SuperLink service (an `image:` naming one of {SUPERLINK_IMAGE_MARKERS} "
-                f"that does not run register-supernode-keys.sh). If the file's shape changed, update this "
-                f"guard rather than let it pass over nothing."
+                f"{rel}: found no SuperLink service (an `image:` naming one of {SUPERLINK_IMAGE_MARKERS}). "
+                f"If the file's shape changed, update this guard rather than let it pass over nothing."
             )
     for glob in FLOWER_COMPOSE_GLOBS:
         for path in sorted(REPO_ROOT.glob(glob)):

@@ -310,7 +310,8 @@ How big the server must be depends on the kind of projects the trust wants to ta
 Whatever the tier:
 
 - ☐ **An Ubuntu 22.04 or newer server or virtual machine**, with an administrator account and internet access for
-  installation (:ref:`deploy-flip-node-on-prem`).
+  installation (:ref:`deploy-flip-node-on-prem`). Choose 24.04 for a new server: FLIP supports 22.04 until its first
+  release after May 2027.
 - ☐ **Disk for the imaging archive.** The node keeps a copy of each approved project's images, and keeps it after
   the project closes: deleting it is the trust's own decision, under its retention schedule ("Retention and
   deletion" on :doc:`../governance-and-compliance`). Size the disk to the largest cohort the trust expects to

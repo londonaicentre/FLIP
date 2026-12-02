@@ -431,6 +431,7 @@ class FLIPStandardProd(FLIPBase):
         scan_id: str,
         resource_id: str,
         files: list[str],
+        exist_ok: bool = False,
     ) -> None:
         """
         Calls the imaging-service to upload image(s) to XNAT based on the accession number,
@@ -443,6 +444,13 @@ class FLIPStandardProd(FLIPBase):
             resource_id (str): Type of resource that is being uploaded (e.g. NIFTI)
             files (list[str]): Paths of the files to upload, relative to this net's upload folder,
                 ``IMAGES_DIR/NET_ID/upload``: write each file there first. The same on both transports.
+            exist_ok (bool): Replace a file of the same name already in the resource instead of raising
+                ``FileExistsError``. Defaults to False.
+
+        Raises:
+            FileExistsError: If ``exist_ok`` is False and a file of the same name is already in the resource
+                (imaging-api answers 409).
+            requests.HTTPError: If imaging-api answers with any other error status.
         """
         if not isinstance(project_id, str):
             raise TypeError(f"expect project id to be string, but got {type(project_id)}")
@@ -469,6 +477,7 @@ class FLIPStandardProd(FLIPBase):
             "scan_id": scan_id,
             "resource_id": resource_id,
             "files": files,
+            "exist_ok": exist_ok,
         }
 
         endpoint = _join_url(FlipConstants.IMAGING_API_URL, f"upload/images/{FlipConstants.NET_ID}")
@@ -492,6 +501,9 @@ class FLIPStandardProd(FLIPBase):
                 headers=_trust_internal_headers(),
             )
 
+        if response.status_code == 409:  # XNAT kept a file of the same name (FLIP#1488)
+            detail = response.json().get("detail", response.text)
+            raise FileExistsError(f"imaging-api did not upload to {accession_id}: {detail}")
         response.raise_for_status()
 
         self.logger.info(
@@ -840,14 +852,16 @@ class FLIPStandardDev(FLIPBase):
         scan_id: str,
         resource_id: str,
         files: list[str],
+        exist_ok: bool = False,
     ) -> None:
         """Log only in dev mode - no actual upload."""
         self.logger.info(
-            "[DEV] Resource → add %s file(s) to accession=%s scan=%s resource=%s",
+            "[DEV] Resource → add %s file(s) to accession=%s scan=%s resource=%s exist_ok=%s",
             len(files),
             accession_id,
             scan_id,
             resource_id,
+            exist_ok,
         )
 
     @override

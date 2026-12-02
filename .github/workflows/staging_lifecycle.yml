@@ -31,8 +31,8 @@
 #                    cannot be modified. The ECS
 #                    counts have to stay at 0 until after the FL gate has read the
 #                    plan, because "the FL services are at 0" is exactly what lets
-#                    that gate pass a develop apply without an fl_quiesced
-#                    dispatch. Restore them first and every apply holds again.
+#                    that gate pass a develop apply without an FL quiescence
+#                    approval. Restore them first and every apply waits for one.
 #
 #   hold-then-stop   what terraform_apply.yml calls after the end to end check.
 #                    Sleeps the hold window, then stops the estate. Extending a
@@ -132,12 +132,12 @@ jobs:
           # that would make the guard stop an estate somebody is deploying to. Same
           # fail-closed rule as the drift workflow's dispatch probe.
           : >"${RUNNER_TEMP}/busy.txt"
-          for workflow in staging_lifecycle.yml terraform_apply.yml; do
-            for status in in_progress queued; do
-              gh api "repos/${GH_REPO}/actions/workflows/${workflow}/runs?status=${status}&per_page=50" \
-                --jq ".workflow_runs[] | select((.id|tostring) != \"${THIS_RUN}\") | \"${workflow} #\(.run_number)\"" \
-                >>"${RUNNER_TEMP}/busy.txt"
-            done
+          # develop's applies are checked by the power job's stop guard, under the
+          # apply lock; this covers the lifecycle's own holds and dispatches.
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/${GH_REPO}/actions/workflows/staging_lifecycle.yml/runs?status=${status}&per_page=50" \
+              --jq ".workflow_runs[] | select((.id|tostring) != \"${THIS_RUN}\") | \"staging_lifecycle.yml #\(.run_number)\"" \
+              >>"${RUNNER_TEMP}/busy.txt"
           done
           busy="$(sort -u "${RUNNER_TEMP}/busy.txt" | tr '\n' ' ')"
 
@@ -219,6 +219,12 @@ jobs:
       && (github.event_name != 'schedule' || needs.nightly-guard.outputs.proceed == 'true')
       && vars.TF_STAG_DISABLED != 'true'
     runs-on: ubuntu-latest
+    # Never start or stop the estate while an apply or its publication is in
+    # progress. The apply workflow does not hold this lock while calling us.
+    concurrency:
+      group: tf-apply-job-develop
+      queue: max
+      cancel-in-progress: false
     # Hard-coded, never a ternary on the ref. There is no branch of this workflow
     # that should be able to select aws-prod, and an expression here is one typo
     # away from one.
@@ -226,11 +232,23 @@ jobs:
     permissions:
       contents: read
       id-token: write # mint the OIDC token
+      actions: read # check for deployments before an automatic stop
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
+      # A timer can finish just before a new deployment cancels it. Recheck
+      # after acquiring the same lock as apply, or its already-queued stop can
+      # power down staging after the newer run has started it.
+      - name: Check for an active deployment before an automatic stop
+        id: stop_guard
+        if: inputs.action == 'hold-then-stop' || github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash deploy/aws/scripts/staging-stop-guard.sh
+
       - name: Configure AWS credentials
+        if: steps.stop_guard.outputs.proceed != 'false'
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
           # The apply role, because stopping is a mutation: ecs:UpdateService,
@@ -241,6 +259,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: ${{ startsWith(inputs.action, 'start-') && 'Start' || 'Stop' }} the staging estate
+        if: steps.stop_guard.outputs.proceed != 'false'
         env:
           # The script re-derives the refusal from these three, independently of
           # every `if` above. They are passed rather than assumed so that running
@@ -264,7 +283,7 @@ jobs:
       # and put the answer where it can be read without opening AWS. Read-only, and
       # never allowed to fail the job it is reporting on.
       - name: Report the resulting state
-        if: always()
+        if: always() && steps.stop_guard.outcome != 'failure' && steps.stop_guard.outputs.proceed != 'false'
         continue-on-error: true
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}

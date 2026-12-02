@@ -39,8 +39,9 @@ COMPOSE_PROJECT := $(INSTANCE_PREFIX)deploy
 
 # Idempotent create for one hub-shared bridge network, whose name carries the prefix above.
 # Inspect first so an existing network is a quiet no-op; inspect again after a failed create
-# so losing the race with a concurrent `create-networks` still counts as success. Called as
+# so losing the race with a concurrent `create-networks` still counts as success. Docker's built-in
+# address pools hold about 30 bridge networks per host, so the failure says how to make room. Called as
 # $(call ensure_bridge_network,<name>) from the create-networks targets in both Makefiles.
 define ensure_bridge_network
-	@{ docker network inspect $(1) >/dev/null 2>&1 || docker network create --driver bridge $(1) >/dev/null || docker network inspect $(1) >/dev/null 2>&1 || { echo "❌ Could not create Docker network $(1) — see the daemon error above."; exit 1; }; }
+	@{ docker network inspect $(1) >/dev/null 2>&1 || docker network create --driver bridge $(1) >/dev/null || docker network inspect $(1) >/dev/null 2>&1 || { echo "❌ Could not create Docker network $(1) — see the daemon error above."; echo "   \"all predefined address pools have been fully subnetted\" means this host has no room for another network:"; echo "   list them (docker network ls) and remove those of stacks that are gone (make remove-networks FLIP_INSTANCE=<name>)."; exit 1; }; }
 endef

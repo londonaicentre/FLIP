@@ -95,6 +95,56 @@ async def test_create_project_event_subscription_active_matches_dicom_to_nifti(
     mock_event_sub.assert_called_once_with(TEST_XNAT_PROJECT_ID, get_settings().DCM2NIIX_IMAGE, dicom_to_nifti, headers)
 
 
+@patch("imaging_api.routers.projects.retrieve_images_for_project")
+@patch("imaging_api.routers.projects.add_central_hub_users_to_project", return_value=([], []))
+@patch("imaging_api.routers.projects.create_project_event_subscription")
+@patch("imaging_api.routers.projects.set_project_prearchive_settings")
+@patch("imaging_api.routers.projects.create_project")
+def test_a_project_from_the_hub_gets_the_xnat_data_account(
+    mock_create, mock_prearchive, mock_event_sub, mock_add_users, mock_retrieve, mock_project, data_accounts
+):
+    """FLIP#2011: the new project gets its data account, set up on the provisioning session."""
+    mock_create.return_value = mock_project
+    central_hub_project = CentralHubProject(
+        project_id=uuid4(), trust_id=uuid4(), project_name="Test Project", query="SELECT 1", users=[]
+    )
+
+    from imaging_api.routers.projects import create_project_from_central_hub_project
+
+    headers = {"Cookie": "JSESSIONID=admin"}
+    create_project_from_central_hub_project(central_hub_project, headers, MagicMock())
+
+    data_accounts.ensure.assert_called_once_with(mock_project, headers)
+
+
+@patch("imaging_api.routers.projects.retrieve_images_for_project")
+@patch("imaging_api.routers.projects.add_central_hub_users_to_project", return_value=([], []))
+@patch("imaging_api.routers.projects.create_project_event_subscription")
+@patch("imaging_api.routers.projects.set_project_prearchive_settings")
+@patch("imaging_api.routers.projects.create_project")
+def test_a_data_account_that_cannot_be_set_up_does_not_stop_the_project(
+    mock_create, mock_prearchive, mock_event_sub, mock_add_users, mock_retrieve, mock_project, data_accounts
+):
+    """The project, its users and the PACS pull go ahead, and the state brings the reconcile task's next pass."""
+    from imaging_api.services import data_account
+
+    mock_create.return_value = mock_project
+    data_accounts.ensure.side_effect = Exception("XNAT 500")
+    central_hub_project = CentralHubProject(
+        project_id=uuid4(), trust_id=uuid4(), project_name="Test Project", query="SELECT 1", users=[]
+    )
+
+    from imaging_api.routers.projects import create_project_from_central_hub_project
+
+    background_tasks = MagicMock()
+    created = create_project_from_central_hub_project(central_hub_project, {}, background_tasks)
+
+    assert str(created.ID) == TEST_XNAT_PROJECT_ID
+    mock_add_users.assert_called_once()
+    background_tasks.add_task.assert_called_once()
+    assert data_account.state() == data_account.DataAccountState.UNAVAILABLE
+
+
 @patch("imaging_api.routers.projects.add_central_hub_users_to_project", return_value=([], []))
 @patch("imaging_api.routers.projects.create_project_event_subscription")
 @patch("imaging_api.routers.projects.set_project_prearchive_settings")
@@ -162,6 +212,16 @@ def test_delete_project_success(client):
         response = client.delete("/projects/PROJ1")
 
     assert response.status_code == 200
+
+
+def test_deleting_a_project_disables_its_data_account(client, data_accounts):
+    """FLIP#2011: on the provisioning session; a failure there does not fail the delete, the project is gone."""
+    data_accounts.disable.side_effect = Exception("XNAT 500")
+    with patch("imaging_api.routers.projects.delete_project", new_callable=AsyncMock, return_value=_SAMPLE_PROJECT):
+        response = client.delete("/projects/PROJ1")
+
+    assert response.status_code == 200
+    data_accounts.disable.assert_called_once_with(_SAMPLE_PROJECT, {"Cookie": "JSESSIONID=fake"})
 
 
 # ── GET /projects/{project_id} ──
