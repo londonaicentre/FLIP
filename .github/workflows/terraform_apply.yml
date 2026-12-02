@@ -143,6 +143,10 @@ jobs:
       current: ${{ steps.current.outputs.current }}
       # A re-run of only a later job keeps these outputs; its tip check is then stale.
       attempt: ${{ github.run_attempt }}
+    env:
+      # This plan is never applied and runs beside another run's apply, so it
+      # leaves the state lock to the apply job's replan.
+      TF_CLI_ARGS_plan: -lock=false
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -184,9 +188,6 @@ jobs:
           aes_key_base64: ${{ secrets.AES_KEY_BASE64 }}
           fl_api_key: ${{ secrets.FL_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          # Only the apply job's plan is applied. The classification plan runs
-          # beside another run's apply, so taking the lock would fail one of them.
-          lock: ${{ github.job == 'apply' }}
         env: &terraform_ci_inputs
           CI_VARS_ACCESS_LOGS_BUCKET_NAME: ${{ vars.ACCESS_LOGS_BUCKET_NAME }}
           CI_VARS_AICENTRE_BUCKET_NAME: ${{ vars.AICENTRE_BUCKET_NAME }}
@@ -418,11 +419,9 @@ jobs:
 
       - name: Recheck FL impact after approval
         if: ${{ steps.current.outputs.current == 'true' }}
-        id: recheck
         working-directory: deploy/aws
         env:
           FL_SERVICES_STOPPED: ${{ steps.prepare.outputs.fl_stopped }}
-          # The script appends its classification here; the step copies it to $GITHUB_OUTPUT.
           FL_IMPACT_OUTPUT: ${{ runner.temp }}/fl-impact
           ADVISORY_ONLY: "true"
           APPROVED_IMPACT: ${{ needs.plan-impact.outputs.impact }}
@@ -435,7 +434,6 @@ jobs:
           set -euo pipefail
           terraform show -json tfplan > tfplan.json
           scripts/check-fl-plan-impact.sh tfplan.json
-          cat "$FL_IMPACT_OUTPUT" >> "$GITHUB_OUTPUT"
           impact="$(sed -n 's/^fl_impact=//p' "$FL_IMPACT_OUTPUT")"
           fingerprint="$(sed -n 's/^fl_fingerprint=//p' "$FL_IMPACT_OUTPUT")"
           bash scripts/verify-fl-approval.sh "$impact" "$fingerprint" \
@@ -449,9 +447,8 @@ jobs:
       - name: Check the plan for security group replacements that would fail
         if: ${{ steps.current.outputs.current == 'true' }}
         working-directory: deploy/aws
-        run: |
-          terraform show -json tfplan > tfplan.json
-          scripts/check-sg-replacement.sh tfplan.json
+        # tfplan.json is the recheck's rendering of the same plan.
+        run: scripts/check-sg-replacement.sh tfplan.json
 
       # tf-via-pr moves `plan-file` onto its own working path, so hand it a copy
       # rather than the file it is about to overwrite.
@@ -577,7 +574,6 @@ jobs:
     with:
       environment: ${{ github.ref_name == 'main' && 'aws-prod' || 'aws-stag' }}
       release_tag: ${{ inputs.release_tag }}
-      require_branch_tip: true
 
   # The public demo, from its own workflow so its role trusts nothing that can
   # reach the UI bucket (FLIP#2012). Same gate as ui.
@@ -595,7 +591,6 @@ jobs:
       id-token: write
     with:
       environment: ${{ github.ref_name == 'main' && 'aws-prod' || 'aws-stag' }}
-      require_branch_tip: true
 
   # ---------------------------------------------------------------------------
   # The staging cycle after the apply (FLIP#1596): restore, check, hold, stop.

@@ -132,14 +132,12 @@ jobs:
           # that would make the guard stop an estate somebody is deploying to. Same
           # fail-closed rule as the drift workflow's dispatch probe.
           : >"${RUNNER_TEMP}/busy.txt"
-          # Only develop's applies touch staging; a production run waiting for its
-          # FL approval must not keep staging up.
-          for runs in "staging_lifecycle.yml/runs?" "terraform_apply.yml/runs?branch=develop&"; do
-            for status in in_progress queued waiting pending requested; do
-              gh api "repos/${GH_REPO}/actions/workflows/${runs}status=${status}&per_page=50" \
-                --jq ".workflow_runs[] | select((.id|tostring) != \"${THIS_RUN}\") | \"${runs%%/*} #\(.run_number)\"" \
-                >>"${RUNNER_TEMP}/busy.txt"
-            done
+          # develop's applies are checked by the power job's stop guard, under the
+          # apply lock; this covers the lifecycle's own holds and dispatches.
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/${GH_REPO}/actions/workflows/staging_lifecycle.yml/runs?status=${status}&per_page=50" \
+              --jq ".workflow_runs[] | select((.id|tostring) != \"${THIS_RUN}\") | \"staging_lifecycle.yml #\(.run_number)\"" \
+              >>"${RUNNER_TEMP}/busy.txt"
           done
           busy="$(sort -u "${RUNNER_TEMP}/busy.txt" | tr '\n' ' ')"
 

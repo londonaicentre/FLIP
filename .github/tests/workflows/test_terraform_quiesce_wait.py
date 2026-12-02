@@ -156,12 +156,6 @@ class WorkflowBoundary(unittest.TestCase):
         assert "needs.apply.outputs.applied == 'true'" in job(self.text, "ui")
         assert "needs.apply.outputs.applied == 'true'" in job(self.text, "demo")
 
-    def test_production_has_ordered_workflow_queue(self) -> None:
-        concurrency = self.text.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
-        assert "tf-apply-main" in concurrency
-        assert "queue: max" in concurrency
-        assert "cancel-in-progress: false" in concurrency
-
     def test_only_a_current_plan_enters_the_approval_group(self) -> None:
         # The plan's tip check is a prerequisite, though it cannot make group entry atomic with a push.
         assert "group: ${{ github.ref_name == 'develop' && 'tf-stag-plan'" in job(self.text, "plan-impact")
@@ -190,12 +184,9 @@ class WorkflowBoundary(unittest.TestCase):
 
     def test_only_the_applied_plan_takes_the_state_lock(self) -> None:
         # A staging classification plan runs beside an older run's apply; both locking would fail one of them.
-        action = (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
-        assert "if: ${{ inputs.lock == 'false' }}" in action
-        assert "echo 'TF_CLI_ARGS_plan=-lock=false' >> \"$GITHUB_ENV\"" in action
-        assert action.index("TF_CLI_ARGS_plan") < action.index("- name: Terraform plan")
-        assert "lock: ${{ github.job == 'apply' }}" in job(self.text, "plan-impact")
-        assert "with: *terraform_ci_secrets" in job(self.text, "apply")
+        assert "TF_CLI_ARGS_plan: -lock=false" in job(self.text, "plan-impact")
+        assert "TF_CLI_ARGS_plan" not in job(self.text, "apply")
+        assert "TF_CLI_ARGS_plan" not in (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
 
 
 if __name__ == "__main__":

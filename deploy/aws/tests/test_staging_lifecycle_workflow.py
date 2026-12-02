@@ -118,8 +118,9 @@ def test_the_nightly_guard_stands_down_when_work_is_in_flight() -> None:
     )
 
 
-def test_the_nightly_guard_counts_only_runs_that_touch_staging(tmp_path: Path) -> None:
-    # A production apply waiting for its FL approval must not keep staging up for as long as it waits.
+def test_the_nightly_guard_leaves_applies_to_the_stop_guard(tmp_path: Path) -> None:
+    # The power job's stop guard counts develop's applies under the apply lock. Counting them here as
+    # well, on every branch, let a production apply waiting for its FL approval keep staging up.
     script = _jobs(LIFECYCLE)["nightly-guard"]["steps"][0]["run"]
     calls = tmp_path / "calls"
     gh = tmp_path / "gh"
@@ -135,13 +136,12 @@ def test_the_nightly_guard_counts_only_runs_that_touch_staging(tmp_path: Path) -
     }
     subprocess.run(["bash", "-c", script], env=env, check=True)
     queried = calls.read_text().splitlines()
-    apply = [url for url in queried if "/terraform_apply.yml/" in url]
-    lifecycle = [url for url in queried if "/staging_lifecycle.yml/" in url]
-    assert apply
-    assert lifecycle
-    assert len(apply) + len(lifecycle) == len(queried)
-    assert all("/runs?branch=develop&status=" in url for url in apply), apply
-    assert all("/runs?status=" in url for url in lifecycle), lifecycle
+    assert queried
+    assert all("/workflows/staging_lifecycle.yml/runs?status=" in url for url in queried), queried
+    power = _jobs(LIFECYCLE)["power"]
+    guard = next(step for step in power["steps"] if step.get("id") == "stop_guard")
+    assert "github.event_name == 'schedule'" in guard["if"]
+    assert "staging-stop-guard.sh" in guard["run"]
     assert (tmp_path / "output").read_text() == "proceed=true\n"
 
 
