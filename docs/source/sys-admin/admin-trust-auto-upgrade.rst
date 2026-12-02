@@ -145,9 +145,10 @@ running now" and "the scheduler sends one a second later": while it is held, the
 and it refuses the claim if a job arrived in between. A claim that is never finished (the agent died) expires by
 itself after about two hours, so a dead agent cannot lock the Trust out of training.
 
-**6–7.** The agent pulls the published chart for the target release and runs ``helm upgrade
---reset-then-reuse-values``: the new release's defaults apply, the Trust's live values are kept on top, and the image
-tag moves (with the FL client's pin when it only tracks the release). If the release would write a Role or
+**6–7.** The agent pulls the published chart for the target release and upgrades the Trust's release: the new
+release's defaults apply, the values the Trust set are kept on top, and the image tag moves (with the FL client's pin
+when it only tracks the release). A stored value equal to the old chart's default is not carried over, so a default
+the new release changes takes effect (FLIP#2212). If the release would write a Role or
 RoleBinding, the agent stops first and reports **Failed**, having changed nothing. It then waits for ``trust-api`` to
 come back healthy and report the target release.
 

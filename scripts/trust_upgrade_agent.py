@@ -25,8 +25,8 @@ failed-release rule allows it, the site is healthy, the clock is inside the main
 job holds the trust. It then claims a lease (``POST /trust/upgrade-status`` ``STARTING``; the hub
 re-checks "no job" under a row lock and refuses with 409 if one just landed), pulls the published chart
 for the target release, stops (changing nothing) if the release would write a Role or RoleBinding, and
-runs ``helm upgrade --reset-then-reuse-values`` (the live release already
-holds the per-trust values, so the pod needs no kit parsing and no generated override). It waits for
+runs ``helm upgrade --reset-values`` with the overrides the release already holds (so the pod needs no
+kit parsing and no generated override), less any stored copy of the old chart's defaults. It waits for
 the site to come up on the target, checks the governance document was not changed outside Helm, and
 reports the outcome. A failed attempt is never rolled back by the agent and never retried until an
 operator clears it in the portal.
@@ -45,6 +45,8 @@ attempted and failed (a stop before helm upgrade included), 2 the hub or the pro
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
 import hashlib
 import json
 import os
@@ -552,13 +554,52 @@ def _upgrade_cmd(cluster: Cluster, chart: Path, set_args: list[str]) -> list[str
         str(chart),
         "--namespace",
         cluster.namespace,
-        "--reset-then-reuse-values",
+        "--reset-values",
         *set_args,
     ]
 
 
+def release_record(cluster: Cluster, revision: str) -> dict:
+    """One revision's Helm record: its stored values (``config``) and its chart, defaults included.
+
+    Read from the ConfigMap the configmap driver keeps it in, whose ``release`` field is
+    base64(gzip(json)). Helm itself prints a revision's stored values, but not its chart's defaults.
+    """
+    name = f"sh.helm.release.v1.{cluster.release}.v{revision}"
+    cmd = ["kubectl", "get", "configmap", name, "-n", cluster.namespace, "-o", "jsonpath={.data.release}"]
+    raw = base64.b64decode(_ok(run_quick(cmd, Path("/")), f"kubectl get configmap {name}"))
+    return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+
+
+_ABSENT = object()
+
+
+def overrides_only(stored: dict, defaults: object) -> dict:
+    """``stored`` less every value equal to the chart's own default: what the site actually set.
+
+    ``make deploy`` used to pass the chart's values.yaml with ``-f``, so Helm stored every default as if
+    the site had set it, and carrying them into an upgrade kept the old chart's defaults over the new
+    one's (FLIP#2212). A value the site set to the default is dropped too, which changes nothing until
+    the default moves, and then it moves with it.
+    """
+    kept = {}
+    for key, value in stored.items():
+        default = defaults.get(key, _ABSENT) if isinstance(defaults, dict) else _ABSENT
+        if isinstance(value, dict) and isinstance(default, dict):
+            nested = overrides_only(value, default)
+            if nested:
+                kept[key] = nested
+        elif value != default:
+            kept[key] = value
+    return kept
+
+
+def _leaf_count(values: dict) -> int:
+    return sum(_leaf_count(v) if isinstance(v, dict) and v else 1 for v in values.values())
+
+
 def precheck(cluster: Cluster, chart: Path, tag: str, env: dict[str, str]) -> tuple[list[str], list[str]]:
-    """The upgrade's ``--set`` arguments, and the Roles and RoleBindings it would write.
+    """The upgrade's values arguments, and the Roles and RoleBindings it would write.
 
     The target comes from a ``helm upgrade --dry-run`` of the same command, so Helm resolves the values as
     the upgrade will. What it compares against is the last deployed revision, the one Helm patches from.
@@ -571,10 +612,15 @@ def precheck(cluster: Cluster, chart: Path, tag: str, env: dict[str, str]) -> tu
     if not deployed:
         raise ValueError("the release has no deployed revision")
     revision = str(max(deployed))
-    values_cmd = ["helm", "get", "values", release, "-n", ns, "--revision", revision, "-o", "json"]
-    values = json.loads(_ok(run_quick(values_cmd, Path("/"), env=env), "helm get values") or "{}")
+    record = release_record(cluster, revision)
+    values = record.get("config") or {}
+    overrides = overrides_only(values, (record.get("chart") or {}).get("values") or {})
+    if dropped := _leaf_count(values) - _leaf_count(overrides):
+        print(f"not carrying {dropped} stored value(s) equal to the deployed chart's defaults (FLIP#2212)")
+    overrides_file = chart.parent / "release-overrides.json"
+    overrides_file.write_text(json.dumps(overrides))
     sets = [f"global.image.tag={tag}", "xnat.initJob.enabled=true", *(f"{p}={tag}" for p in moving_pins(values))]
-    set_args = [arg for kv in sets for arg in ("--set", kv)]
+    set_args = ["-f", str(overrides_file), *(arg for kv in sets for arg in ("--set", kv))]
     dry_cmd = [*_upgrade_cmd(cluster, chart, set_args), "--dry-run=client", "-o", "json"]
     target = json.loads(_ok(run_quick(dry_cmd, Path("/"), env=env), "helm upgrade --dry-run"))["manifest"]
     manifest_cmd = ["helm", "get", "manifest", release, "-n", ns, "--revision", revision]
@@ -587,12 +633,15 @@ def precheck(cluster: Cluster, chart: Path, tag: str, env: dict[str, str]) -> tu
 def cluster_upgrade(cluster: Cluster, tag: str) -> tuple[bool, str, bool]:
     """Pull the published chart for ``tag`` and move the release onto it, keeping the live values.
 
-    ``--reset-then-reuse-values`` keeps the per-trust values: the release already holds the values
-    ``sync-kit`` last wrote, so the pod parses no kit and generates no override file. Not
-    plain ``--reuse-values``: that renders against the *previous* chart's defaults, so a value the new
-    release adds would be missing at render time. This flag takes the new chart's defaults and re-applies
-    the stored overrides on top (Helm 3.14+; the agent image pins 3.17.3). ``global.image.tag`` moves, and
-    the FL client's pin when it only tracks the release (``moving_pins``); every other pin is a hold and stays.
+    The per-trust values come from the release: it already holds the values ``sync-kit`` last wrote, so
+    the pod parses no kit. They are passed with ``-f`` over the new chart's defaults (``--reset-values``),
+    less any that equal the deployed chart's own defaults (``overrides_only``): a release deployed with the
+    chart's values.yaml as a values file stores every default, and carrying those would keep the old
+    chart's defaults over the new one's (FLIP#2212). For a release that stores only overrides this is
+    ``--reset-then-reuse-values``. Not plain ``--reuse-values``: that renders against the *previous*
+    chart's defaults, so a value the new release adds would be missing at render time. ``global.image.tag``
+    moves, and the FL client's pin when it only tracks the release (``moving_pins``); every other pin is a
+    hold and stays.
 
     ``xnat.initJob.enabled=true`` (FLIP#2071): ``make deploy`` stores it as false because the Makefile
     runs xnat-init itself after the rollout, and the stored overrides would otherwise carry that into
