@@ -27,23 +27,13 @@ chmod +x "$WORKSPACE/startup/start.sh"
 chmod +x "$WORKSPACE/startup/sub_start.sh"
 chmod +x "$WORKSPACE/startup/stop_fl.sh"
 
-#################################################################
-###### Log config ###############################################
-#################################################################
-# Define default log level if not set
 export LOG_LEVEL=${LOG_LEVEL:-INFO}
-
-LOG_TEMPLATE="$WORKSPACE/local/log_config.template.json"
-LOG_CFG="$WORKSPACE/local/log_config.json"
-
-# Use envsubst to replace environment variables in the template
-echo "🔧 Generating log_config.json from template..."
-envsubst < "$LOG_TEMPLATE" > "$LOG_CFG" || { echo "❌ cannot write ${LOG_CFG}"; exit 1; }
-echo "✅ log_config.json written to ${LOG_CFG}"
-#################################################################
 
 # Optional: Activate virtual env if needed
 source /opt/flip/.venv/bin/activate
+
+# local/log_config.json from the kit's default, at LOG_LEVEL (the renderer the clients' init step uses).
+python -m flip.nvflare.site_config "$WORKSPACE" || exit 1
 
 # FLIP's server site components (FLIP#1390): FLARE loads local/*__p_resources.json into the
 # server's parent process, where its job scheduler runs. Without it a job FLARE cannot schedule

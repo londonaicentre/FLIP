@@ -303,6 +303,9 @@ the admin manages them.
    * - ``NUM_AVAILABLE_GPUS``
      - Number of GPUs for FL jobs; ``0`` on a CPU-only host.
      - If needed
+   * - ``FL_LOG_LEVEL``
+     - Log level of the FL client itself (FLARE only); ``INFO`` when unset.
+     - Optional
    * - ``FL_SITE_PRIVACY_POLICY`` and its parameters
      - Your site's own privacy filter on FL updates (FLARE only). See :ref:`onprem-site-privacy-policy`.
      - Optional

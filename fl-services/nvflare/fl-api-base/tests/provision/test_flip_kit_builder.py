@@ -98,22 +98,11 @@ def test_every_site_kit_carries_flips_policy_as_its_default(kits, site):
     assert not (kits / site / "local" / "authorization.json").exists(), "the site's own file is the site's to write"
 
 
-@pytest.mark.parametrize("site", ["fl-server-net-1", "Trust_1", "Trust_2"])
-def test_the_log_template_leaves_the_level_to_the_deployment(kits, site):
-    default = (kits / site / "local" / "log_config.json.default").read_text()
-    template = (kits / site / "local" / "log_config.template.json").read_text()
-
-    assert '"level": "${LOG_LEVEL}"' in template
-    assert template.replace('"level": "${LOG_LEVEL}"', '"level": "INFO"') == default
-
-
-@pytest.mark.parametrize("site", ["Trust_1", "Trust_2"])
-def test_a_clients_resources_template_leaves_its_gpus_to_the_deployment(kits, site):
-    template = (kits / site / "local" / "resources.template.json").read_text()
-
-    assert '"num_of_gpus": ${NUM_AVAILABLE_GPUS}' in template
-    assert '"mem_per_gpu_in_GiB": ${MEMORY_PER_GPU_IN_GIB}' in template
-    assert not (kits / "fl-server-net-1" / "local" / "resources.template.json").exists()
+def test_a_kit_holds_no_per_deployment_value(kits):
+    # GPU count, log level and server port are set at container start, from the kit's *.json.default.
+    assert not list(kits.rglob("*.template.json"))
+    assert (kits / "Trust_1" / "local" / "resources.json.default").is_file()
+    assert (kits / "Trust_1" / "local" / "log_config.json.default").is_file()
 
 
 @pytest.mark.parametrize("site", ["fl-server-net-1", "Trust_1", "Trust_2"])

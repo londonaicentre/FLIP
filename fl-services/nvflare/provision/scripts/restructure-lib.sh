@@ -23,8 +23,8 @@
 #   PROD_DIR      absolute/relative path to the `prod_NN` dir nvflare provision wrote
 #   SERVICES_DIR  destination services/ dir the kits are restructured into
 #   VERBOSE       "true" to emit vlog lines (any other value silences them)
-# What a FLIP kit holds that NVFLARE's does not (the authorization policy, the log/resources
-# templates, a foreground start.sh) is written during provisioning itself, by the project file's
+# What a FLIP kit holds that NVFLARE's does not (the authorization policy, a foreground
+# start.sh) is written during provisioning itself, by the project file's
 # FlipKitBuilder (../flip_kit_builder.py); the callers put that directory on PYTHONPATH.
 
 log() { echo "$*"; }

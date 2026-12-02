@@ -23,19 +23,23 @@ make -C fl-services/<backend> submit APP=<job>
 
 ## What goes in a FLARE kit, and when
 
-Three kinds of file, one way each. Do not add a fourth.
+A trust operator never edits NVFLARE's files. The FL kit folder is hub-issued and replaced whole by a
+kit update (`install-kit`, the EC2 role's S3 sync, the Helm kit Secret); the operator's settings are
+the kit file (`trust/.env.<CODE>.<hub>`, or chart values) and the governance document. So every file
+in a kit has one of four sources, each with one mechanism. Do not add a fifth.
 
-- **A default with no per-deployment input** (the site authorization policy, the log and resources
-  defaults, the start script) is written **at provisioning**, by the project file's
-  `flip_kit_builder.FlipKitBuilder` (`nvflare/provision/flip_kit_builder.py`), as the kit's own file or
-  its NVFLARE `*.default`. Not by `sed` after provisioning, and not at container start.
-- **A value that differs per deployment** (GPU count, log level, the server port) is filled in **at
-  container start** from the kit's settings, over what the kit carries (`fl-client/init.sh`, the
-  fl-server entrypoint).
-- **A site's own policy** is the site's: NVFLARE reads `local/<name>.json` in preference to the kit's
-  `.default`. FLIP's code must not overwrite or require the exact content of a policy file a site may
-  set. The site privacy filter is the one policy with a FLIP input today (the trust governance
-  document or `FL_SITE_PRIVACY_*`, rendered to `privacy.json`).
+- **A FLIP default, the same for every deployment** (the site authorization policy, the start script)
+  is written **at provisioning**, by the project file's `flip_kit_builder.FlipKitBuilder`
+  (`nvflare/provision/flip_kit_builder.py`). Not by `sed` after provisioning, not at container start.
+- **A value that differs per deployment** (GPU count and memory, log level, the server port) is set
+  **at container start** by `python -m flip.nvflare.site_config <kit>`: the kit's `*.json.default`,
+  parsed, with the operator's values set by name. No text templates, no second tool.
+- **The operator's policy** comes from the governance document (today the site privacy filter,
+  `[fl_privacy.nvflare]` or `FL_SITE_PRIVACY_*`, rendered to `privacy.json` by
+  `flip.nvflare.site_policy`). A new operator-set policy is a new section there, not a file the
+  operator places in the kit.
+- **FLIP's own components** come from the image, registered at start (the server's
+  `flip__p_resources.json`, the Helm job-pod mode's `k8s_job_mode`).
 
 ## Environment Variables
 

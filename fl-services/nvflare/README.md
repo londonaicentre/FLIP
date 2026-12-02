@@ -151,9 +151,9 @@ the repo-root `flip` project has no dependencies. End to end, the target:
    **non-reusable** across nets.
    The project file's last content builder is FLIP's own, [`provision/flip_kit_builder.py`](./provision/flip_kit_builder.py)
    (the scripts put `provision/` on `PYTHONPATH`). It is the one place that sets what a FLIP kit holds
-   beyond NVFLARE's: the site authorization policy, the `log_config` / `resources` templates whose
-   `${LOG_LEVEL}`, `${NUM_AVAILABLE_GPUS}` and `${MEMORY_PER_GPU_IN_GIB}` a container fills in at start,
-   and a `start.sh` that keeps FLARE in the foreground.
+   beyond NVFLARE's: the site authorization policy and a `start.sh` that keeps FLARE in the foreground.
+   A deployment's own values (GPU count, log level, server port) are not in the kit: the container sets
+   them at start, from the kit's `*.json.default` files (`python -m flip.nvflare.site_config`).
 2. **Moves them into place.** The make target relocates every service into
    `provision/workspace-dev/net-${NET_NUMBER}/services/`.
 3. **Adds the runtime code.** Files the `nvflare provision` CLI doesn't emit but the services still
@@ -180,8 +180,7 @@ FLIP's hub is the only `project_admin`, and its fl-api sends only `submit_job` (
 Study commands are unaffected: NVFLARE checks them against the certificate's role, not this policy. Each site
 checks the commands addressed to it against its own file (a client authorizes a shell command the server
 forwards), and reads it once, at start. The FLARE admin console with the hub's admin kit is held to the same
-rights. The policy is a site's own in NVFLARE's model: a `local/authorization.json` in a kit overrides the
-default, as [NVFLARE documents](https://nvflare.readthedocs.io/en/main/user_guide/admin_guide/security/site_policy_management.html).
+rights. A site receives the policy with its kit, so it changes when the kit is provisioned or re-packaged.
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
