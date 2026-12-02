@@ -43,6 +43,9 @@ spec:
       labels:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: monailabel
+      annotations:
+        # Restarts when the XNAT credentials change: it reads the service account once, at start (FLIP#1569).
+        checksum/xnat-credentials: {{ include "flip-trust.xnatCredentialsChecksum" . | quote }}
     spec:
       enableServiceLinks: false
       {{- if .Values.imagePullSecrets }}

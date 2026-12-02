@@ -25,7 +25,9 @@ manual upgrade, ``make upgrade-onprem-trust``: the switch on My Trust does nothi
 is behind the hub.
 
 The switch lives on the **My Trust** page and belongs to the Trust. A Trust Admin controls it for their own Trust; a
-FLIP admin can change it for support. Nothing on the hub can force an upgrade on a Trust that has it switched off.
+FLIP admin can change it for support, from the same page (the **Trust** picker), and the card then tells the Trust's
+admin who changed it, marked *FLIP support*. Nothing on the hub can force an upgrade on a Trust that has it switched
+off.
 
 .. admonition:: Who this page is for
    :class: note
@@ -65,7 +67,8 @@ Three rules hold in both states:
   running. If the Trust is busy it waits and tries again on the next hourly check.
 - **Only forward, only to a stable release.** The target is a stable ``vX.Y.Z``, never a release candidate, and
   the agent refuses a target older than what the Trust already runs, so rolling the hub back does not walk the
-  Trusts back with it.
+  Trusts back with it. A Trust running a build that is not a release (a ``sha-`` build deployed by hand) is
+  never moved: its age cannot be compared, so an operator puts it on a release once, by hand.
 
 Choosing the target
 ===================
@@ -81,6 +84,27 @@ environment variable of the same name, which Terraform passes to flip-api. Use i
   then clear it.
 
 A value that is not a stable release tag stops flip-api from starting, rather than being ignored.
+
+Staging candidates
+==================
+
+Staging can also follow develop between releases. The ``Staging candidate`` workflow (``staging_candidate.yml``,
+run on demand from develop) tags develop's head as a *staging candidate*, ``vX.Y.Z-dev.N``: the next minor release
+after the newest one (after v0.16.2, ``v0.17.0-dev.N``), and develop's commit count. Develop is always the next
+minor release: a patch release (v0.16.3) is cut only from a hotfix branch off main, so it never comes after a
+candidate. A candidate sorts above every release so far and below the next, and each new candidate above the one
+before. The workflow builds every image the Trust chart deploys at that tag and, once all
+of them are green, publishes the chart as ``X.Y.Z-dev.N``.
+
+Two settings, one on each side, have to agree before a Trust moves to one:
+
+- **The hub offers it.** Staging sets ``AUTO_UPGRADE_TARGET_RELEASE=latest-candidate``, which each Terraform apply
+  resolves to the newest published candidate. Terraform refuses a candidate, or that value, on production.
+- **The Trust takes it.** The chart value ``autoUpgrade.channel: staging`` (default ``stable``). A Trust on the
+  stable channel ignores a candidate whatever the hub offers.
+
+A staging Trust on the staging channel still takes stable releases, and moves from the last candidate to the next
+release like any other.
 
 ***********************
 How the three parts fit
@@ -122,8 +146,15 @@ and it refuses the claim if a job arrived in between. A claim that is never fini
 itself after about two hours, so a dead agent cannot lock the Trust out of training.
 
 **6–7.** The agent pulls the published chart for the target release and runs ``helm upgrade
---reset-then-reuse-values``: the new release's defaults apply, the Trust's live values are kept on top, and only the
-image tag moves. It then waits for ``trust-api`` to come back healthy and report the target release.
+--reset-then-reuse-values``: the new release's defaults apply, the Trust's live values are kept on top, and the image
+tag moves (with the FL client's pin when it only tracks the release). If the release would write a Role or
+RoleBinding, the agent stops first and reports **Failed**, having changed nothing. It then waits for ``trust-api`` to
+come back healthy and report the target release.
+
+A Trust deployed with ``make`` before FLIP#2212 stored a copy of every chart default as one of its own values, so the
+agent kept those old defaults on every upgrade. One upgrade by hand from a release that includes the fix
+(``make upgrade-trust-k8s``; the release notes ask for it anyway, FLIP#2185) stores only the Trust's own values
+again, and from then on a default a new release changes reaches the Trust.
 
 **8–9.** The agent reports success or failure. My Trust shows the result.
 
@@ -205,8 +236,8 @@ ability to rewrite every workload in that namespace, so it is an opt-in rather t
 or set ``K8S_AUTO_UPGRADE=true`` in the kit file so every later deploy keeps it. This records the release in
 ConfigMaps, applies the Trust's Secret outside the release (so no password is stored where the agent can read it),
 and switches the agent on. The deploy refuses to run when the release is recorded the other way, because it would
-install a second copy; a Trust deployed before this setting existed needs its release record moved first (see the
-chart's README).
+install a second copy; a Trust deployed before this setting existed needs its release record moved first (see
+:ref:`auto-upgrade-existing-trust`).
 
 How the agent behaves:
 
@@ -226,17 +257,78 @@ How the agent behaves:
   Secrets means *listing* them, and a list returns their contents. That write access reaches the Trust's
   governance document too, so before reporting an upgrade as done the agent compares the live document with the
   one the release carries and reports **Failed** if they differ, leaving the release as it is.
+- **It cannot write RBAC, so a release that changes RBAC is moved by hand.** Kubernetes lets only someone who
+  already holds a Role's rules write that Role, and the agent holds few of the chart's (never ``secrets``). The chart
+  keeps versions out of its Roles' and RoleBindings' labels, so an upgrade normally leaves them alone. Before
+  ``helm upgrade``, the agent runs the same upgrade as a dry run and compares its Roles and RoleBindings with the
+  deployed release and the live cluster. If Helm would write one, it reports **Failed** naming them, with nothing
+  changed: upgrade that Trust by hand (``make upgrade-trust-k8s``), then clear the failure.
+- **Move each Kubernetes Trust by hand to the first release with this check.** Until then the agent that runs is the
+  previous release's, which has no such check and fails part-way through that upgrade, because the new chart drops
+  the version labels from every Role. Switch automatic upgrades off, or upgrade the Trust by hand, before its hub
+  offers that release.
+- **The FL client moves with the release.** ``make upgrade-trust-k8s`` pins the FL client image to the release it
+  moves to (``flClient.image.pin``, from the kit's ``DOCKER_FL_TAG``), so a pin equal to the release being left only
+  tracks it and the agent moves it too. To hold the FL client back, pin it to a different build; the omop-db, orthanc
+  and XNAT pins are always holds and never move.
 - **What the narrow identity does and does not buy.** The Role can create and patch Deployments and Jobs, and in
   Kubernetes permission to create workloads amounts to permission to read Secrets: the agent's identity could start a
   pod that mounts any Secret in the namespace. What it does buy is that the credentials are not one ``list`` away and
   are not in ``helm get values``, so reading them takes a deliberate act that the cluster's audit log records, not a
   side effect of finding the release. Treat the agent's ServiceAccount as one that can reach the namespace's Secrets.
 
-.. warning::
+.. _auto-upgrade-existing-trust:
 
-   A Kubernetes Trust whose release is still recorded the old way (Helm's Secret driver) cannot be upgraded by the
-   agent; it will report **Failed** instead. Moving such a Trust across is a deliberate one-off migration, not
-   something a chart upgrade does to a live site.
+Switching on an existing Kubernetes Trust
+-----------------------------------------
+
+A Trust deployed before automatic upgrades existed has its Helm release recorded in Secrets, Helm's default.
+The agent reads only ConfigMaps, because its identity is not allowed to read Secrets. Until the record is
+moved it cannot see the release and reports **Failed**. Check which applies:
+
+.. code-block:: bash
+
+   python3 trust/deploy/helm/scripts/release_driver.py --release trust-release --namespace flip-trust
+
+Exit code 1 means the move is needed. It is a one-off step per Trust, run by the operator, in three commands:
+
+.. code-block:: bash
+
+   make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx>             # prints the plan, changes nothing
+   make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx> CONFIRM=1   # moves the record
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> AUTO_UPGRADE=1
+
+What the move does and does not do:
+
+- **It changes only Helm's record of the release.** No pod, volume, StatefulSet or Service is touched, so
+  nothing restarts and no data moves. Every past revision is kept, so ``helm history`` and ``helm rollback``
+  still work.
+- **It takes the passwords out of the record.** The old record held the Trust's passwords; the new one
+  points at the existing Trust Secret instead, and that Secret is marked so that Helm never deletes it.
+  The AUTO_UPGRADE deploy then manages the Secret with ``kubectl``, outside the release.
+- **It checks before it commits.** The old records are removed only after Helm reads the same history
+  through the new ones. It refuses to run while a Helm operation is in progress, and a second run does
+  nothing. A run interrupted part-way is finished by the next one; records something else wrote are
+  refused rather than overwritten. The passwords also leave the copy Helm keeps of the packaged chart,
+  which an older release carries.
+
+Add ``K8S_AUTO_UPGRADE=true`` to the Trust's kit file so every later deploy keeps the new setting; a deploy
+without it is refused rather than installing a second copy.
+
+Running a check now
+-------------------
+
+The operator does not have to wait for the hourly check. This runs one now, as a Job made from the Trust's own
+agent CronJob, so it uses the same image, identity and rules, and prints its log:
+
+.. code-block:: bash
+
+   make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1   # what it would do, changes nothing
+   make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx>             # the check, upgrading if due
+
+The dry run prints the decision, for example ``SKIP: a job holds this Trust`` or
+``UPGRADE: v1.2.0 -> v1.3.0``. Without it the check claims the upgrade and applies it exactly as the hourly one
+would, so a running training job or a closed maintenance window still holds it back.
 
 Off
 ===
@@ -273,7 +365,8 @@ on later takes effect from the next hourly check.
 What My Trust shows
 *******************
 
-The **Automatic upgrades** card sits under the Trust detail on :doc:`My Trust </user-guides/user-trust-admin>`. Its
+The **Automatic upgrades** card is in **Trust settings** on :doc:`My Trust </user-guides/user-trust-admin>`, opened
+from the gear at the top right or the page's *Release* summary. Its
 two version boxes show what the Trust runs and what the hub runs. The line under them tells you where things stand:
 
 .. list-table::
@@ -284,6 +377,11 @@ two version boxes show what the Trust runs and what the hub runs. The line under
      - Meaning
    * - **Runs the hub's release**
      - Nothing to do.
+   * - **Nothing to upgrade to**
+     - The hub runs a development build (``sha-…``), not a release, and names no target. Staging shows this until
+       it follows candidates (see "Staging candidates").
+   * - **No release reported**
+     - The Trust runs a development build, so the hub cannot tell whether it is behind, and the agent does not move it.
    * - **Waiting** (since a date)
      - A newer release exists and the switch is on. The reasons it has not started are listed beneath: a job is
        running, it is outside the window, the Trust is not healthy (with the check that failed), or the agent has
@@ -364,7 +462,8 @@ The whole fleet at a glance
 
 My Trust is one Trust. A FLIP admin who runs several needs the other direction: who is behind, whose upgrade failed, and
 whose switch is off. **Connection status** carries that as an *Upgrade* column, one row per Trust, showing the same
-states the card shows — *Up to date*, *Pending*, *Upgrading*, *Upgraded*, *Failed* — with the release it is waiting for
+states the card shows — *Up to date*, *No release* (the hub names none), *Unknown* (the Trust reports none),
+*Pending*, *Upgrading*, *Upgraded*, *Failed* — with the release it is waiting for
 or failing on in the cell's tooltip. A Trust that is behind with automatic upgrades switched off (every Compose Trust,
 which upgrades by hand) shows *Behind (manual)* instead of *Pending*, so the column says whether the agent will move it
 or a person has to; the *Pending* tooltip lists what is holding the agent back (agent offline, outside the window,
@@ -375,16 +474,22 @@ admin-only: a Trust Admin's own Trust is on My Trust.
 Turning it on or off
 ********************
 
-.. warning::
-
-   Until FLIP#2071 lands, the agent runs neither ``xnat-init``
-   nor the xnat-db dump that must precede a PostgreSQL major-version change. **Do not switch it on for a Trust that
-   runs XNAT** — which is every production Trust. The chart refuses ``autoUpgrade.enabled`` while ``xnat.enabled`` is
-   set, so a deploy with the agent on fails until then. Upgrade those Trusts by hand (:ref:`admin-upgrading-sites`).
-
 - **Defaults.** The agent is off in the chart and the switch is off on the hub, so every Trust starts **off** — no
   live site is surprised. The operator enables the agent at deploy time, then a Trust Admin opts in from My Trust,
   and the setting can be turned off there at any time.
+- **XNAT.** A Trust that runs XNAT is upgraded like any other. The agent runs ``xnat-init`` on every upgrade, so a
+  release that changes XNAT's configuration takes effect; and before a release that moves ``xnat-db`` to a new
+  PostgreSQL major, the chart stops ``xnat-web`` and dumps the ``xnat`` database beside the running cluster for the
+  new server to restore on its first start. If that dump fails, nothing is upgraded: ``xnat-web`` is started again on
+  the old server, the attempt is reported as *Failed*, and the Trust stays on the release it was on.
+
+  The one way out of that pattern is a helm client that stops waiting while the hook is still running: the dump would
+  finish, ``xnat-web`` would stay at zero because the upgrade is meant to bring it back, and there is no operator at
+  the cluster on this path. So the agent derives its ``--timeout`` from the release's own
+  ``xnat.db.migrateDump.timeoutSeconds`` (plus the hook's Job allowance), and the chart refuses an
+  ``autoUpgrade.activeDeadlineSeconds`` that cannot cover the hook and still leave the agent its verification time.
+  A failed attempt after a *successful* dump therefore still reports *Failed*, and that Trust's ``xnat-web`` needs
+  ``kubectl -n <namespace> scale deployment <xnat-web> --replicas=1`` by hand.
 - **What the agent checks first.** Before the window or the job list it looks at the site itself: ``trust-api``'s
   ``/health`` answering, no dead tasks, and a hub key that still matches. A Trust that fails any of those is reported
   with the failing check, rather than being upgraded on top of a problem the upgrade did not cause. The full order

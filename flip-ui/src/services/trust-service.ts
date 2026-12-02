@@ -84,6 +84,8 @@ export interface ITrustDecision {
     decidedByName: string | null;
     decidedAt: string | null;
     decidedAs: "HUB" | "SITE" | null;
+    // Whether the caller may decide it: the trust's own admin, or a hub admin when the trust has none (FLIP#2177).
+    canDecide: boolean;
 }
 
 export async function getTrustDecisions(trustId: string): Promise<ITrustDecision[]> {
@@ -168,6 +170,9 @@ export const isImageTag = (value: string | null | undefined): value is string =>
 /** Where a trust's automatic upgrade stands (FLIP trust auto-upgrade). */
 export type AutoUpgradeState =
     | "UP_TO_DATE"
+    // Nothing to compare: the hub names no release (it runs a sha- build), or the trust reports none.
+    | "NO_TARGET"
+    | "UNKNOWN"
     | "PENDING"
     | "IN_PROGRESS"
     | "SUCCEEDED"
@@ -204,6 +209,12 @@ export interface IAutoUpgrade {
         at: string;
         // A captured log tail on failure; an operator clears the failure in the portal before a retry.
         detail: string | null;
+    } | null;
+    // Who last changed the settings or cleared a failure: the trust's own admin (SITE) or hub support (HUB), FLIP#2177.
+    lastChange: {
+        by: string;
+        at: string;
+        actedAs: "HUB" | "SITE";
     } | null;
 }
 

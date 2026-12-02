@@ -48,7 +48,7 @@ on:
       # test_flare_kit_required_files.py reads it: add_fl_kits.sh uploads the same files last.
       - "flip-api/src/flip_api/db/seed/fl_kit_slots.py"
       # test_flower_kit_slots.py and the add_fl_kits.sh harness read or stand in for these (FLIP#1942).
-      - "fl-services/flower/register-supernode-keys.sh"
+      - "fl-services/flower/supervisors/superlink_supervisor.py"
       - "fl-services/flower/Makefile"
       # test_site_roles.py, test_trust_kit_staging.py and the seed tests read the EC2 host plays
       # aws-ec2.yml imports and the shared roles they compose.
@@ -59,6 +59,7 @@ on:
       - ".github/workflows/validate_terraform.yml"
       - ".github/workflows/terraform_plan.yml"
       - ".github/workflows/terraform_apply.yml"
+      - ".github/actions/prepare-terraform/**"
       - ".github/workflows/terraform_drift.yml"
       # test_staging_lifecycle_workflow.py reads it.
       - ".github/workflows/staging_lifecycle.yml"
@@ -97,7 +98,7 @@ on:
       # test_flare_kit_required_files.py reads it: add_fl_kits.sh uploads the same files last.
       - "flip-api/src/flip_api/db/seed/fl_kit_slots.py"
       # test_flower_kit_slots.py and the add_fl_kits.sh harness read or stand in for these (FLIP#1942).
-      - "fl-services/flower/register-supernode-keys.sh"
+      - "fl-services/flower/supervisors/superlink_supervisor.py"
       - "fl-services/flower/Makefile"
       # test_site_roles.py, test_trust_kit_staging.py and the seed tests read the EC2 host plays
       # aws-ec2.yml imports and the shared roles they compose.
@@ -108,6 +109,7 @@ on:
       - ".github/workflows/validate_terraform.yml"
       - ".github/workflows/terraform_plan.yml"
       - ".github/workflows/terraform_apply.yml"
+      - ".github/actions/prepare-terraform/**"
       - ".github/workflows/terraform_drift.yml"
       # test_staging_lifecycle_workflow.py reads it.
       - ".github/workflows/staging_lifecycle.yml"
@@ -179,6 +181,7 @@ jobs:
           - test_add_fl_kits.sh
           - test_checkov_lint.sh
           - test_check_fl_plan_impact.sh
+          - test_check_sg_replacement.sh
           - test_staging_power.sh
           - test_tflint_lint.sh
           - test_compose_ci_env.sh

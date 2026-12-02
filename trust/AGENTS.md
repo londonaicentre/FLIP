@@ -193,6 +193,13 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
 
 ## XNAT and PACS Environment Variables
 
+- XNAT data accounts (FLIP#2011) — not env vars: imaging-api's download and upload routes sign their XNAT requests as
+  `flip_data_<hub project id>`, an account with no site role that is a Member of that one project, never as
+  `XNAT_SERVICE_USER` (a site administrator, which serves provisioning). imaging-api creates and converges the accounts
+  itself (project creation, and every FLIP project at each start) and derives each password from
+  `XNAT_SERVICE_PASSWORD`, so the kit, the deploy targets and the upgrade verbs carry nothing for them. A new data
+  route takes its headers from `data_account.data_headers(<hub project id>)`, never from `get_xnat_auth_headers`. See
+  `imaging-api/README.md` ("Two XNAT identities").
 - `XNAT_PORT` / `XNAT_WEB_PORT` / `XNAT_AETITLE` — XNAT's DICOM SCP receiver port, its host-published
   web-UI port, and its AE title. `XNAT_PORT` was historically one variable doing both jobs, which is
   why host 8104 served Tomcat while the DICOM receiver's 8104 was an unpublished container port

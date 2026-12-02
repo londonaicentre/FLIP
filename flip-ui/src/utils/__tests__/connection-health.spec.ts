@@ -13,10 +13,14 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { IFLStatus } from "@/services/fl-service";
 import { IServiceHealth, ITrustResponse } from "@/services/trust-service";
 import { deriveServices,
+    deriveTrust,
     deriveTrustState,
     failingFromServices,
+    flClientLabel,
+    flClientRows,
     heartbeatText,
     jobLines,
     jobModeLabel,
@@ -393,5 +397,72 @@ describe("jobModeLabel", () => {
     it("is null when the trust reports no mode", () => {
         expect(jobModeLabel(undefined)).toBeNull();
         expect(jobModeLabel(null)).toBeNull();
+    });
+});
+
+// FLIP#2182: the fl-client on each of the hub's nets, as that net's FL server sees it.
+describe("fl-client rows and the trust's state", () => {
+    const withClient = (overrides: Partial<ITrustResponse> = {}): ITrustResponse => makeTrust({
+        services: {
+            ...healthyServices(),
+            "fl-client": {
+                status: "unknown",
+                version: "v0.16.2",
+                response_ms: null,
+                job_mode: "process"
+            }
+        },
+        services_updated_at: secondsAgo(5),
+        ...overrides
+    });
+    const net = (name: string, status: string | null): IFLStatus => ({
+        name,
+        fl_backend: "flower",
+        online: status !== null,
+        clients: status === null
+            ? []
+            : [{
+                name: "Guy's and St Thomas'",
+                code: "GSTT",
+                online: status === "CONNECTED",
+                status
+            }]
+    });
+
+    it("degrades an otherwise healthy trust when a net does not see its client, and names it", () => {
+        const nets = [net("net-1", "CONNECTED"), net("net-2", "no_reply")];
+
+        expect(deriveTrustState(withClient(), NOW, nets)).toBe("degraded");
+        const derived = deriveTrust(withClient(), NOW, nets);
+        expect(derived._failing).toEqual([{
+            text: "fl-client (net-2) down",
+            status: "down"
+        }]);
+        expect(derived._flClients.map(flClientLabel)).toEqual(["fl-client (net-1)", "fl-client (net-2)"]);
+    });
+
+    it.each([
+        ["every net sees it", [net("net-1", "CONNECTED"), net("net-2", "CONNECTED")]],
+        ["a net did not answer", [net("net-1", "CONNECTED"), net("net-2", null)]],
+        ["there is no FL status", undefined]
+    ])("leaves the trust online when %s", (_why, nets) => {
+        expect(deriveTrustState(withClient(), NOW, nets)).toBe("online");
+    });
+
+    it("keeps an offline trust offline, its caption trust-api alone", () => {
+        const derived = deriveTrust(withClient({ last_heartbeat: secondsAgo(301) }), NOW, [net("net-1", "no_reply")]);
+
+        expect(derived._state).toBe("offline");
+        expect(derived._failing.map(f => f.text)).toEqual(["trust-api down"]);
+    });
+
+    it("gives a trust that reports no FL client no rows, so the FL status cannot degrade it", () => {
+        const t = makeTrust({
+            services: healthyServices(),
+            services_updated_at: secondsAgo(5)
+        });
+
+        expect(flClientRows(t, [net("net-1", "no_reply")])).toEqual([]);
+        expect(deriveTrustState(t, NOW, [net("net-1", "no_reply")])).toBe("online");
     });
 });

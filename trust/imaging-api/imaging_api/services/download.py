@@ -15,6 +15,7 @@ import tarfile
 import zipfile
 from collections.abc import Iterator
 from pathlib import PurePosixPath
+from typing import BinaryIO
 
 import requests
 
@@ -23,6 +24,8 @@ from imaging_api.services.image_cache import (
     SENTINEL_PREFIX,
     CachedDownload,
     clear_resource,
+    open_dir_beneath,
+    open_file_beneath,
     read_sentinel,
     sentinel_path,
     touch_sentinel,
@@ -427,32 +430,53 @@ def download_file(url: str, destination_path: str, headers: dict[str, str]) -> s
     return destination_path
 
 
-def tar_study(accession_dir_abs: str) -> Iterator[bytes]:
+def tar_study(net_id: str, central_hub_project_id: str, accession_id: str) -> Iterator[bytes]:
     """
     Yields a cached study as an uncompressed tar rooted at ``<accession_id>/``, without the cache's sentinels.
 
     Written entry by entry so nothing is buffered on disk or in memory; NIfTI and DICOM are already compressed.
 
+    The FL client can write the net's folder while the study streams, so nothing here is opened by path: the
+    study folder is reached one level at a time below the images root, its tree is walked by descriptor, and each
+    file is opened under its directory's descriptor, never through a symlink, then sized and read from that open
+    file. A folder swapped for links mid-stream cannot point the stream outside the study.
+
     Args:
-        accession_dir_abs (str): The cached accession directory ``download_and_unzip_images`` returned.
+        net_id (str): The FL net ID.
+        central_hub_project_id (str): Plaintext Central Hub project ID (the per-project cache path segment).
+        accession_id (str): The accession whose cached folder ``download_and_unzip_images`` filled.
+
+    Raises:
+        ValueError: If an ID is empty, a dot directory, or contains a path separator.
+        FileNotFoundError: If the study folder is missing, or a level of it is a symlink.
     """
-    root = os.path.dirname(accession_dir_abs)
-    for dirpath, dirnames, filenames in os.walk(accession_dir_abs):
-        dirnames.sort()
-        for name in sorted(filenames):
-            path = os.path.join(dirpath, name)
-            if name.startswith(SENTINEL_PREFIX) or os.path.islink(path):
-                continue
-            info = tarfile.TarInfo(os.path.relpath(path, root))
-            stat = os.stat(path)
-            info.size, info.mtime = stat.st_size, int(stat.st_mtime)
-            yield info.tobuf()
-            with open(path, "rb") as file:
-                while chunk := file.read(1 << 20):
-                    yield chunk
-            if info.size % tarfile.BLOCKSIZE:
-                yield b"\0" * (tarfile.BLOCKSIZE - info.size % tarfile.BLOCKSIZE)
+    with open_dir_beneath(BASE_IMAGES_DOWNLOAD_DIR, (net_id, central_hub_project_id, accession_id)) as study_fd:
+        for dirpath, dirnames, filenames, dir_fd in os.fwalk(dir_fd=study_fd):  # never follows a symlink
+            dirnames.sort()
+            for name in sorted(filenames):
+                if name.startswith(SENTINEL_PREFIX):
+                    continue
+                file = open_file_beneath(dir_fd, name)
+                if file is None:  # a symlink, or not a regular file
+                    continue
+                with file:
+                    yield from _tar_member(file, os.path.normpath(os.path.join(accession_id, dirpath, name)))
     yield b"\0" * (2 * tarfile.BLOCKSIZE)
+
+
+def _tar_member(file: BinaryIO, name: str) -> Iterator[bytes]:
+    """One tar member from an open file: a header sized from that file, exactly that many bytes, then padding."""
+    status = os.fstat(file.fileno())
+    info = tarfile.TarInfo(name)
+    info.size, info.mtime = status.st_size, int(status.st_mtime)
+    yield info.tobuf()
+    left = info.size
+    while left and (chunk := file.read(min(left, 1 << 20))):
+        left -= len(chunk)
+        yield chunk
+    # A file that shrank while streaming is padded to the size its header states, so the archive stays readable.
+    if padding := left + (-info.size % tarfile.BLOCKSIZE):
+        yield b"\0" * padding
 
 
 def unzip_file(zip_path: str, extract_dir: str, expected_root: str) -> str:

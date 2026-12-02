@@ -83,7 +83,7 @@ resource "aws_efs_mount_target" "flip_fl" {
 ############################
 
 locals {
-  efs_access_points = {
+  efs_access_points = merge({
     fl_api_local = {
       path  = "/fl-api-net-1/local"
       perms = "0755"
@@ -128,15 +128,25 @@ locals {
     }
     # Flower shared jobs volume — the ECS analogue of compose's
     # ${FL_JOBS_DIR}/net-1 bind: fl-api de-bundles uploaded apps (and eval
-    # checkpoints) into /app/src/<model_id>/, the SuperLink's ServerApp reads
-    # them back via the flip-job-dir run-config. Mounted RW on BOTH
-    # fl-api-net-1 and fl-server-net-1 when fl_backend=flower; 0775 for the
+    # checkpoints) into /app/src/<model_id>/, the ServerApp reads them back
+    # via the flip-job-dir run-config. Mounted RW on fl-api-net-1 and
+    # read-only on fl-serverapp-net-1 when fl_backend=flower; 0775 for the
     # same group-write reason as fl_checkpoints. Unused by FLARE.
     fl_jobs = {
       path  = "/fl-net-1/jobs"
       perms = "0775"
     }
-  }
+    },
+    # Flower only (#2162): the CA certificate alone, for the ServerApp, which mounts
+    # neither fl_server_certs (server.key) nor fl_server_keys. The EFS provisioning
+    # task copies ca.crt here from the certificates it syncs (ecs_efs_provision.tf).
+    var.fl_backend == "flower" ? {
+      fl_server_ca = {
+        path  = "/fl-server-net-1/ca"
+        perms = "0750"
+      }
+    } : {},
+  )
 }
 
 resource "aws_efs_access_point" "flip_fl" {
@@ -169,25 +179,36 @@ resource "aws_efs_access_point" "flip_fl" {
 # TLS only, and each task role mounts only the access points its tasks declare,
 # never as root (FLIP-SR-075). Roles are matched on aws:PrincipalArn, not named as
 # principals, so the platform permissions boundary on them cannot deny the mount.
+# The ServerApp's role may mount but not write (#2162): its mounts are read-only at
+# the IAM layer as well as by the task definition's mount flag.
 
 locals {
-  efs_access_points_by_role = {
+  efs_read_write = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+  efs_access_points_by_role = merge({
     FlApi = {
       role          = aws_iam_role.ecs_fl_api_task.arn
       access_points = values(local.fl_api_task_volumes[var.fl_backend])
+      actions       = local.efs_read_write
     }
     FlServer = {
-      role = aws_iam_role.ecs_fl_server_task.arn
-      access_points = concat(
-        values(local.fl_server_task_volumes[var.fl_backend]),
-        var.fl_backend == "flower" ? values(local.flower_register_keys_task_volumes) : [],
-      )
+      role          = aws_iam_role.ecs_fl_server_task.arn
+      access_points = values(local.fl_server_task_volumes[var.fl_backend])
+      actions       = local.efs_read_write
     }
     FlKitProvision = {
       role          = aws_iam_role.ecs_fl_kit_provision_task.arn
       access_points = values(local.fl_kit_provision_task_volumes[var.fl_backend])
+      actions       = local.efs_read_write
     }
-  }
+    },
+    var.fl_backend == "flower" ? {
+      FlServerApp = {
+        role          = aws_iam_role.ecs_fl_serverapp_task[0].arn
+        access_points = values(local.fl_serverapp_task_volumes)
+        actions       = ["elasticfilesystem:ClientMount"]
+      }
+    } : {},
+  )
 }
 
 resource "aws_efs_file_system_policy" "flip_fl" {
@@ -209,7 +230,7 @@ resource "aws_efs_file_system_policy" "flip_fl" {
         Sid       = "Allow${name}"
         Effect    = "Allow"
         Principal = { AWS = "*" }
-        Action    = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+        Action    = r.actions
         Resource  = aws_efs_file_system.flip_fl[0].arn
         Condition = {
           StringEquals = {
@@ -235,6 +256,11 @@ resource "aws_security_group_rule" "efs_ingress_ecs_fl_api" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.efs_mount_target.id
   source_security_group_id = aws_security_group.ecs_fl_api.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_security_group_rule" "efs_ingress_ecs_fl_server" {
@@ -246,4 +272,24 @@ resource "aws_security_group_rule" "efs_ingress_ecs_fl_server" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.efs_mount_target.id
   source_security_group_id = aws_security_group.ecs_fl_server.id
+
+  # Replaced with the ECS group it names (ecs_sg.tf, FLIP#2093).
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_security_group_rule" "efs_ingress_ecs_fl_serverapp" {
+  count                    = var.enable_efs && var.fl_backend == "flower" ? 1 : 0
+  type                     = "ingress"
+  description              = "NFS from ecs_fl_serverapp tasks"
+  from_port                = 2049
+  to_port                  = 2049
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.efs_mount_target.id
+  source_security_group_id = aws_security_group.ecs_fl_serverapp[0].id
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

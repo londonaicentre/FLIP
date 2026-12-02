@@ -242,6 +242,15 @@ jobs:
           # consuming a plan produced here.
           upload-plan: false
 
+      # FLIP#2093. Unlike the advisory below this fails the check: a plan that replaces a
+      # security group delete-first, or under a fixed name, cannot apply while anything is
+      # attached to the group, and the apply refuses it too.
+      - name: Check the plan for security group replacements that would fail
+        working-directory: deploy/aws
+        run: |
+          terraform show -json tfplan > tfplan.json
+          scripts/check-sg-replacement.sh tfplan.json
+
       # The advisory, where it is still actionable (FLIP#1199). The apply runs
       # the same script as a gate, but by then the merge has happened and the
       # apply is already running — and for a REMOVED or REPLACED ingress the

@@ -10,9 +10,11 @@
 # limitations under the License.
 #
 
+import errno
 import os
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -22,6 +24,8 @@ from imaging_api.services.image_cache import (
     CachedDownload,
     clear_resource,
     invalidate_accession,
+    open_dir_beneath,
+    open_file_beneath,
     read_sentinel,
     remove_accessions_except,
     sentinel_path,
@@ -350,3 +354,46 @@ class TestRemoveAccessionsExcept:
     def test_rejects_a_project_id_that_is_a_path(self, tmp_path, project):
         with pytest.raises(ValueError, match="Path traversal"):
             remove_accessions_except(str(tmp_path), project, set())
+
+
+# ── open_dir_beneath / open_file_beneath ──
+
+
+class TestOpenBeneath:
+    def test_opens_a_directory_and_its_regular_file(self, tmp_path):
+        (tmp_path / "net1" / "p").mkdir(parents=True)
+        (tmp_path / "net1" / "p" / "scan.nii").write_bytes(b"scan")
+        with open_dir_beneath(str(tmp_path), ("net1", "p")) as directory:
+            file = open_file_beneath(directory, "scan.nii")
+        assert file is not None
+        with file:
+            assert file.read() == b"scan"
+
+    def test_refuses_a_level_that_is_a_link(self, tmp_path):
+        (tmp_path / "elsewhere").mkdir()
+        (tmp_path / "net1").mkdir()
+        (tmp_path / "net1" / "p").symlink_to(tmp_path / "elsewhere")
+        with pytest.raises(FileNotFoundError, match="missing, or a link"):
+            with open_dir_beneath(str(tmp_path), ("net1", "p")):
+                pass
+
+    @pytest.mark.parametrize("name", ["", ".", "..", "a/b"])
+    def test_refuses_a_name_that_is_a_path(self, tmp_path, name):
+        with pytest.raises(ValueError, match="Path traversal"):
+            with open_dir_beneath(str(tmp_path), ("net1", name)):
+                pass
+
+    def test_a_link_or_a_special_file_is_not_opened(self, tmp_path):
+        (tmp_path / "target").write_bytes(b"secret")
+        (tmp_path / "link").symlink_to(tmp_path / "target")
+        os.mkfifo(tmp_path / "fifo")
+        with open_dir_beneath(str(tmp_path), ()) as directory:
+            assert open_file_beneath(directory, "link") is None
+            assert open_file_beneath(directory, "fifo") is None
+            assert open_file_beneath(directory, "missing") is None
+
+    def test_an_unexpected_error_is_raised(self, tmp_path):
+        with open_dir_beneath(str(tmp_path), ()) as directory:
+            with patch("imaging_api.services.image_cache.os.open", side_effect=OSError(errno.EACCES, "denied")):
+                with pytest.raises(PermissionError):
+                    open_file_beneath(directory, "scan.nii")

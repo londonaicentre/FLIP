@@ -501,15 +501,16 @@ networks:
 
   # The FL data plane, one per FL net. Membership is exactly two services: the hub's
   # `fl-server-net-<N>` and every trust's `fl-client-net-<N>` — on flower, the hub side is
-  # `fl-fleet-proxy-net-<N>` answering to `fl-server-net-<N>`, with the SuperLink itself on
-  # `default` only, because its one port also serves Control and Runtime (FLIP#1517). It is the FL twin of
+  # `fl-fleet-proxy-net-<N>` answering to `fl-server-net-<N>`, with the SuperLink itself on its
+  # own internal `fl-control-net-<N>` (declared in compose.development.flower.yml), because its one
+  # port also serves Control and Runtime (FLIP#1517, #2162). It is the FL twin of
   # `central-hub-trust-apis-network` (flip-api ↔ trust-api) — one hub service meeting one
   # trust service, and nothing else crossing.
   #
-  # Everything else hub-side stays on `default`: `flip-api`, `fl-api-net-<N>` and flower's
-  # one-shot `register-supernode-keys-net-<N>` all reach the FL server there, on its control
-  # port (`8000` for flower, the admin port for nvflare) rather than the client-facing
-  # Fleet port. Keep it that way. Putting any of them back here would hand every trust's
+  # Everything else hub-side stays off it: `flip-api` on `default`, and `fl-api-net-<N>`, which
+  # reaches the FL server on its control port (`8000` on flower's `fl-control-net-<N>`, the
+  # admin port on nvflare's `default`) rather than the client-facing Fleet port. Keep it that
+  # way. Putting any of them on this network would hand every trust's
   # fl-client a route to a hub service it has no business reaching — wider than the documented
   # model (an fl-client holds no hub URL and no hub credential, only its derived trust-internal key)
   # and wider than production, where a trust reaches the hub VPC on the FL port alone.

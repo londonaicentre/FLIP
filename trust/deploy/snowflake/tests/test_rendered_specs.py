@@ -523,11 +523,11 @@ def test_no_container_has_args_beside_a_multi_element_command(specs: dict) -> No
 
 
 def test_no_kit_password_reaches_a_spec_in_plain_env(kit: dict) -> None:
-    """xnat-configure once carried the kit's XNAT_ADMIN_INITIAL_PASSWORD as plain env."""
+    """xnat-configure once carried a kit admin password as plain env; it reaches the specs as a secret only."""
     import spec_templates
 
-    marker = "SENTINEL-initial-admin-7f30"  # pragma: allowlist secret
-    for rendered in spec_templates.build_all({**kit, "XNAT_ADMIN_INITIAL_PASSWORD": marker}, "GSTT"):
+    marker = "SENTINEL-admin-7f30"  # pragma: allowlist secret
+    for rendered in spec_templates.build_all({**kit, "XNAT_ADMIN_PASSWORD": marker}, "GSTT"):
         assert marker not in json.dumps(rendered.spec), rendered.name
 
 
@@ -576,6 +576,8 @@ def test_orthanc_knows_xnat_as_a_modality(specs: dict) -> None:
     # Orthanc refused the full SPCS name as too long; the bare name resolves via the search list.
     assert modalities["XNAT"]["Host"] == "xnat-web"
     assert modalities["XNAT"]["Port"] == env["XNAT_PORT"]
+    # XNAT never C-GETs or C-STOREs, so a caller naming itself XNAT gets neither (FLIP-SR-102).
+    assert (modalities["XNAT"]["AllowGet"], modalities["XNAT"]["AllowStore"]) == (False, False)
 
 
 # --- found on the live account (review of #1600, #1710, #1756) ------------------------------------

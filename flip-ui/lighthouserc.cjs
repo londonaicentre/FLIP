@@ -74,9 +74,10 @@ module.exports = {
                 puppeteerScript: "./lighthouse-auth.cjs",
                 puppeteerLaunchOptions: { args: CHROME_FLAGS },
             }),
-            // Median of 3 runs — smooths the timing-based performance metrics;
-            // the accessibility / SEO audits are deterministic regardless.
-            numberOfRuns: 3,
+            // One run per URL: three runs' scores agreed within 0.01 on every
+            // URL and category (performance 0.95–0.99 against the 0.9 floor), so
+            // their median cost ~3.5 min and changed nothing (FLIP#2189).
+            numberOfRuns: 1,
             settings: {
                 // Match the original audit (Lighthouse v13, desktop form factor).
                 preset: "desktop",

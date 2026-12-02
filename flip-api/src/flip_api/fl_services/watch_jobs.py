@@ -23,15 +23,21 @@ from datetime import datetime, timedelta
 from functools import cache
 from uuid import UUID
 
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from flip_api.config import get_settings
 from flip_api.db.database import get_engine
-from flip_api.db.models.main_models import FLJob, FLNets, FLScheduler, Model
+from flip_api.db.models.main_models import FLJob, FLJobTrust, FLNets, FLScheduler, Model
 from flip_api.domain.interfaces.fl import IJobMetaData
 from flip_api.domain.schemas.status import FLJobStatus, JobStatus, ModelStatus, NetStatus
+from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services.services.fl_scheduler_service import release_scheduler_for_model
-from flip_api.fl_services.services.fl_service import abort_job, list_backend_jobs
+from flip_api.fl_services.services.fl_service import (
+    UPLOAD_APP_TIMEOUT_SECONDS,
+    abort_job,
+    flower_submit_timeout_seconds,
+    list_backend_jobs,
+)
 from flip_api.model_services.services.model_service import add_log, update_model_status
 from flip_api.utils.logger import logger
 
@@ -57,6 +63,9 @@ class WatchedJob:
     net_endpoint: str
     # The model's project id: the NVFLARE study its job runs in, which the FL API lists it under.
     study: str | None = None
+    # The net's backend and the number of trusts selected for the job, which size a Flower job's limits.
+    fl_backend: FLBackend | None = None
+    trusts: int = 0
 
 
 # A model in one of these was picked up and has not reported a terminal status.
@@ -72,8 +81,15 @@ def find_watched_jobs(session: Session) -> list[WatchedJob]:
     Returns:
         list[WatchedJob]: One entry per running job.
     """
+    trusts = (
+        select(func.count())
+        .select_from(FLJobTrust)
+        .where(FLJobTrust.fl_job_id == FLJob.id)
+        .correlate(FLJob)
+        .scalar_subquery()
+    )
     statement = (
-        select(FLJob, FLNets, Model.project_id)
+        select(FLJob, FLNets, Model.project_id, trusts)
         .join(FLScheduler, col(FLScheduler.job_id) == FLJob.id)
         .join(FLNets, col(FLNets.id) == FLScheduler.net_id)
         .join(Model, col(Model.id) == FLJob.model_id)
@@ -92,9 +108,39 @@ def find_watched_jobs(session: Session) -> list[WatchedJob]:
             net_name=net.name,
             net_endpoint=net.endpoint,
             study=str(project_id) if project_id is not None else None,
+            fl_backend=net.fl_backend,
+            trusts=trust_count,
         )
-        for job, net, project_id in session.exec(statement).all()
+        for job, net, project_id, trust_count in session.exec(statement).all()
     ]
+
+
+# A Flower job's prepare limit outlasts the hub's waits for its upload and submit by this much, for bundling the app.
+FLOWER_PREPARE_MARGIN_SECONDS = 300
+
+
+def job_timeouts(
+    job: WatchedJob, prepare_timeout: timedelta, start_timeout: timedelta | None
+) -> tuple[timedelta, timedelta | None]:
+    """The prepare and start limits of one job.
+
+    A Flower submit's wait grows with the run's trusts (#2162), so a Flower job's prepare limit is at least the
+    upload and submit waits plus ``FLOWER_PREPARE_MARGIN_SECONDS``, and its start limit grows by as much, keeping
+    the configured time between the two. Any other job has the configured limits.
+
+    Args:
+        job (WatchedJob): The job.
+        prepare_timeout (timedelta): The configured prepare limit.
+        start_timeout (timedelta | None): The configured start limit, None for no limit.
+
+    Returns:
+        tuple[timedelta, timedelta | None]: The job's prepare and start limits.
+    """
+    if job.fl_backend != FLBackend.FLOWER:
+        return prepare_timeout, start_timeout
+    waits = UPLOAD_APP_TIMEOUT_SECONDS + flower_submit_timeout_seconds(job.trusts) + FLOWER_PREPARE_MARGIN_SECONDS
+    longer = max(timedelta(seconds=waits) - prepare_timeout, timedelta(0))
+    return prepare_timeout + longer, None if start_timeout is None else start_timeout + longer
 
 
 def why_job_is_dead(
@@ -222,8 +268,10 @@ class JobWatchdog:
 
     Args:
         strikes (int): Consecutive ticks a job must look dead before its model is failed.
-        prepare_timeout (timedelta): How long after pickup a job may still have no backend id.
-        start_timeout (timedelta | None): How long after pickup the backend may still hold the job unstarted.
+        prepare_timeout (timedelta): How long after pickup a job may still have no backend id; longer for a
+            Flower job, on the defaults always (``job_timeouts``).
+        start_timeout (timedelta | None): How long after pickup the backend may still hold the job unstarted;
+            longer by as much as the prepare limit is.
     """
 
     def __init__(self, strikes: int, prepare_timeout: timedelta, start_timeout: timedelta | None = None) -> None:
@@ -254,9 +302,8 @@ class JobWatchdog:
         failed: list[UUID] = []
         looked_dead: dict[UUID, int] = {}
         for job in jobs:
-            reason = why_job_is_dead(
-                job, backend_jobs.get(job.net_endpoint), now, self.prepare_timeout, self.start_timeout
-            )
+            prepare_timeout, start_timeout = job_timeouts(job, self.prepare_timeout, self.start_timeout)
+            reason = why_job_is_dead(job, backend_jobs.get(job.net_endpoint), now, prepare_timeout, start_timeout)
             if reason is None:
                 continue
             count = self._looked_dead.get(job.job_id, 0) + 1

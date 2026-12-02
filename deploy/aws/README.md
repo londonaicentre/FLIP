@@ -174,12 +174,12 @@ KIT=<CODE>` tarballs `trust/.env.<CODE>.<hub>` (or the kit named by `KIT_FILE=<p
 
 The UI is served from S3 by the networking account's edge CloudFront at the canonical user-facing subdomain (`stag.flip.aicentre.co.uk` / `app.flip.aicentre.co.uk`), which reads the bucket through cross-account OAC and relays `/api/*` to the internal NLB's web listener (see [Deploying onto an LZA estate](#deploying-onto-an-lza-estate)). There is no EC2 UI container to fall back to.
 
-**The UI ships with the apply (FLIP#1186).** Once `terraform_apply.yml` has applied a push to `develop` or `main`, its `ui` job runs [`publish_ui.yml`](../../.github/workflows/publish_ui.yml), which publishes flip-ui from the same commit to that environment's bucket. A held or failed apply publishes nothing, so the UI never reaches users ahead of the API it calls; the `fl_quiesced: true` re-dispatch that releases a held apply publishes it. The workflow has two jobs:
+**The UI ships with the apply (FLIP#1186).** Once `terraform_apply.yml` has applied a push to `develop` or `main`, its `ui` job runs [`publish_ui.yml`](../../.github/workflows/publish_ui.yml), which publishes flip-ui from the same commit to that environment's bucket. A held or failed apply publishes nothing, so the UI never reaches users ahead of the API it calls; the approved apply publishes it. The workflow has two jobs:
 
 - **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL`, `AWS_REGION` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
 - **`publish`** assumes `TF_UI_PUBLISH_ROLE_ARN` and runs `scripts/publish-ui.sh` against `FLIP_UI_BUCKET_NAME`. That role is the bootstrap module's `AICentre-FLIPUiPublishRole` (set `ui_bucket_name` on the module): it can list the bucket and write its objects, and nothing else. Afterwards the job reads `js/window.js` back through the site to confirm the new build is being served. While `TF_UI_PUBLISH_ROLE_ARN` is unset the job only warns.
 
-If the `ui` job fails, re-run it from the apply run once the cause is fixed, or publish from a laptop with `make deploy-ui HUB=stag|prod`, which is also the rollback: run it from the previous release's checkout. There is no invalidation, since the distribution is in another account: `index.html` is served `no-cache` and the hashed assets as immutable. Both paths run `scripts/publish-ui.sh`, which syncs `dist/` to the bucket **root** with `--delete`. The sync excludes the `demo/*` prefix, which still holds the last demo published under the app's host until `/demo/` redirects to the demo's own (below), and the publish role is denied writes there.
+If the `ui` job fails, re-run it from the apply run once the cause is fixed, or publish from a laptop with `make deploy-ui HUB=stag|prod`, which is also the rollback: run it from the previous release's checkout. There is no invalidation, since the distribution is in another account: `index.html` is served `no-cache` and the hashed assets as immutable. Both paths run `scripts/publish-ui.sh`, which syncs `dist/` to the bucket **root** with `--delete`, so nothing a build no longer carries stays behind, the demo that used to live under `demo/` included (below).
 
 `make deploy-ui` builds from your working tree, so it is also how to try a branch's UI on staging: run `make deploy-ui HUB=stag` from the branch checkout. `window.js` takes its values from `.env.stag`, where `make update-env` writes the two Cognito IDs. Three things limit it:
 
@@ -212,9 +212,9 @@ change.
 cross-account OAC, serves `index.html` for the SPA's routes, and keeps the demo's enforcing
 response-headers policy (`connect-src 'none'`) as defence in depth. The bucket grants it read access once
 `LZA_WEB_DEMO_DISTRIBUTION_ARN` is set and applied, the same two-phase wiring as the UI bucket. The old
-`/demo/` and `/ark_demo/` paths on the app's host redirect to the demo's host once that redirect is live
-(aicentre-lza-iac). Until then the UI bucket keeps the last demo published under `demo/`, and the UI
-publish leaves that prefix alone.
+`/demo/` and `/ark_demo/` paths on the app's host redirect to the same path on the demo's host
+(aicentre-lza-iac), and the UI publish's `--delete` removes whatever an earlier publish left under the
+UI bucket's `demo/`.
 
 By hand:
 
@@ -423,8 +423,8 @@ a prefix no ECS task role can read; see the nvflare README for estates that stil
 **On a Flower hub the SuperNode keys are the pool (FLIP#1942).** flip-api's slot pool is every slot `Trust_<N>`
 whose key pair `keys/supernode_credentials_<N>` and `.pub` is complete on every net under
 `fl-flower-participant-kits/<FLOWER_KIT_DATE>/` (task env `FLOWER_KITS_S3_URI`), with the same read at every
-registration, the same warning for a pair left out and the same 503 when S3 cannot be listed. The registration
-one-shot (`ecs_flower.tf`) names each node from its key's file name too, so the keys are the only slot list:
+registration, the same warning for a pair left out and the same 503 when S3 cannot be listed. The SuperLink's
+supervisor names each node from its key's file name too, so the keys are the only slot list:
 `FL_KIT_SLOT_NAMES` is a dev-only setting.
 
 There, `make add-fl-kits N=<n>` hands over to `scripts/add_fl_kits_flower.sh`: it numbers the new keys past every
@@ -432,14 +432,17 @@ key in S3 and every name in `fl-flower-kit-state/<FLOWER_KIT_DATE>/minted_slot_n
 can read; Flower has no CA registry, so this record is what keeps a withdrawn name from being minted twice), mints
 the pairs (`make -C fl-services/flower provision-add-supernode`; the CA and existing keys are untouched), uploads
 the **public** keys, runs the `efs-provision-certs` task definition with the key sync alone as its command and
-then the `flower-register-supernode-keys` task definition as Terraform defines it (`aws ecs run-task`, in the
-subnets and security groups of the live `fl-server-net-1` and `fl-api-net-1` services), and uploads the
-**private** keys last, once the registration task's exit code and its log both say every key is registered.
-Nothing is replaced or restarted, and a running job is not disturbed. Before the plan it checks that
+then starts a new deployment of `fl-api-net-1` (`aws ecs update-service --force-new-deployment`), whose
+start-up resets the SuperLink to idle with every key on EFS registered by its supervisor. It uploads the
+**private** keys last, once the new fl-api's log says that reset registered every new slot, or that a run in
+progress defers it to the run's end. It refuses, before the plan and again just before the restart, while the
+running fl-api's log shows a run lifetime or cannot be read, unless `FORCE=1`. Before the plan it also checks that
 `FLOWER_KIT_DATE` is the date the hub runs (flip-api's `FLOWER_KITS_S3_URI`), since the copy to the hub syncs that
 date's keys onto the live EFS. The operator needs `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`,
-`ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for those two task definitions, `logs:GetLogEvents` on
-`/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and `fl-flower-kit-state/`.
+`ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for the `efs-provision-certs` task definition,
+`ecs:UpdateService` and `ecs:ListTasks` on `fl-api-net-1`, `logs:FilterLogEvents` on `/ecs/fl-api-net-1`,
+`logs:GetLogEvents` on `/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and
+`fl-flower-kit-state/`.
 
 **After a backend switch, a minted slot can already be assigned.** The hub has one slot table for both backends
 (a trust keeps its `Trust_<N>` across a switch), but each script numbers past its own backend's kits or keys only.
@@ -447,9 +450,12 @@ On a hub that grew its pool under the other backend, the first names minted can 
 the run says they are claimable and registration still finds no free slot. Mint enough to pass the highest slot
 the hub has assigned. A hub that stays on one backend never meets this.
 
-The SuperLink keeps registrations in memory. Terraform replays the one-shot when it registers a new SuperLink task
-definition; a SuperLink restarted any other way (`make deploy-centralhub` or `rollback-centralhub` (new task-definition revisions made outside Terraform), staging power-on, a forced deployment, a crash or a Fargate retirement) has none until it runs again (see the
-[Flower README](../../fl-services/flower/README.md#adding-supernode-keys-to-a-deployed-hub); FLIP#1947).
+The SuperLink keeps registrations in memory and restarts for each run with only its trusts' keys (FLIP#2162; see
+the [Flower README](../../fl-services/flower/README.md#per-run-superlinks-2162)): a SuperLink restarted any way comes
+back idle with every key on EFS registered, and a new deployment of `fl-api-net-1` returns the net to idle.
+On Flower, `fl-server-net-1` and `fl-api-net-1` deploy at 0/100 % instead of 100/200 %: the old task stops before
+the new one starts, so two SuperLinks or two fl-apis never run at once, and each deploy leaves the net without that
+service until the new task has started.
 
 The scripts have a black-box test harness (`scripts/tests/test_add_fl_kits.sh`, `aws`/`make`/`openssl`
 stubbed — no credentials or network) that CI runs in the `Deploy script tests` job of
@@ -739,7 +745,6 @@ deploy/aws/
 ├── locals.tf                   # Shared locals
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
-├── ecs_flower.tf               # Flower-only register-supernode-keys one-shot task + run-task trigger
 ├── rds_proxy.tf                # RDS Proxy + IAM DB auth
 ├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories
@@ -1117,18 +1122,12 @@ never leaves the job.
 Two of these are not faults, and both now say so in the run's summary rather than
 only in the log.
 
-**"Apply held — FL infrastructure would be disturbed."** The plan succeeded and
-was deliberately not applied, because it would recreate `fl-server-net-1` /
-`fl-api-net-1` or delete EFS (FLIP#770). The step still exits non-zero — a hold
-means the apply did not happen, and that must not read as green — but the job
-summary names the resources and the remedy. Clear it by enabling deployment mode
-on the hub, waiting until `GET /fl/quiesce` reports deployment mode ON with no
-BUSY net, then re-running `terraform_apply.yml` via `workflow_dispatch` with
-`fl_quiesced: true`. A plain re-run reads the same plan and holds again.
-
-This recurs on *every* apply while out-of-band drift touches the FL services (for example
-`enable_execute_command` switched on by hand), so one quiesced apply clears the backlog rather
-than each push needing its own.
+**FL quiescence approval.** A plan that would recreate FL services or delete EFS
+waits in the `Wait for FL quiescence` job. Enable deployment mode, wait for
+`GET /fl/quiesce` to report deployment mode ON and no BUSY net, then review and
+approve the corresponding environment. The approval attests to quiescence; the
+runner cannot check the authenticated endpoint. Disable deployment mode after the
+apply completes. A changed FL plan after approval fails closed and needs a new run.
 
 **"Production drift is not being checked."** The nightly run fires from the
 default branch and dispatches itself with `--ref main` for the production leg.
@@ -1352,8 +1351,8 @@ moved onto a mutable tag.
 **On staging it will not stay behind develop** (FLIP#1375). Before reusing a
 running image, a develop apply looks for the newest build of an earlier develop
 commit, newer than the one running, and pins that. So when the FL gate holds the
-apply that built new FL images and more merges land on top, the `fl_quiesced`
-re-dispatch can run from the new tip and still deploys those images, and on a
+apply that built new FL images and more merges land on top, the newest run
+can still deploy those images, and on a
 stopped staging estate (where the gate does not hold) the next merge catches up
 with nobody dispatching anything. The walk only moves forward: it stops at the
 running commit, and leaves alone a running tag that names no develop commit, such
@@ -1388,11 +1387,12 @@ never `make apply` it: the estate is CI-applied ([Break-glass](#break-glass) is 
 
 **An apply does not wait for images that cannot exist.** Most applies build no
 `sha-…` image at all. `scripts/image-wait-budgets.sh` asks GitHub, per image
-group, whether the workflow that builds it has a push run for this commit:
+group, whether the workflow that builds it has a push run on this branch for
+this commit (a tag pushed on the same commit publishes no `sha-` image):
 `test_flip_api.yml` (whose green run triggers `docker_build_flip_api.yml`) for
 flip-api, and `fl-docker-build-<FL_BACKEND>.yml` for the FL images. A queued,
 running or green run gets the full `GHCR_WAIT_SECONDS`; no run, or a red one,
-probes once. A push and an `fl_quiesced` re-dispatch get the same answer. An API
+probes once. A push and a manual dispatch get the same answer. An API
 error waits the full budget. A release apply is unaffected: the resolver probes its
 `v<X.Y.Z>` images once.
 
@@ -1427,53 +1427,111 @@ failure, and holding would wedge every LZA ingress PR behind a quiesce that has
 nothing to do with the change. Confirm the handoff
 afterwards with `aws ssm get-parameters-by-path --path /flip/networking --recursive`.
 
-**The advisory runs before the merge, and on a quiesced re-dispatch.** An advisory
-that only appears mid-apply arrives too late for the half of the advice that
-matters most: *removing or replacing* ingress is supposed to be sequenced by
-updating `aicentre-lza-iac` **first**, and by the time the apply is running that
-ordering is no longer available. So the same script runs in an **advisory-only**
-mode (`ADVISORY_ONLY=true`, or `--advisory-only`) in two more places:
+**The advisory runs before the merge and on both apply plans.** The PR plan is
+the last opportunity to sequence a removal with `aicentre-lza-iac`. The initial
+apply plan and the fresh plan after approval also emit the advisory. Advisory mode
+still fails on an unreadable plan; only the apply job can deploy.
 
-- **`terraform_plan.yml`, on the pull request.** The PR plan is the last point at
-  which the two repositories can be sequenced. The warning annotation lands on the
-  PR's checks beside the tf-via-pr plan comment, with the changed addresses and the
-  ordering in the job summary. (`preserve-plan: true` is what keeps the plan file on
-  the runner for it; `upload-plan` stays `false` — see the warning above.)
-- **`terraform_apply.yml`, on an `fl_quiesced=true` re-dispatch.** That input skips
-  the gate step, and with it the advisory — precisely on the apply that most needs
-  it, since an NLB replacement is both FL-disruptive and ingress-changing. A second
-  step runs the script in advisory-only mode on exactly the runs the gate skips.
+**Configure the approval environments before merging this workflow.** In GitHub
+Settings → Environments, create `fl-quiesce-stag` and `fl-quiesce-prod`, restrict
+them to `develop` and `main` respectively, and configure required reviewers who
+can verify the hub. These environments hold no AWS secrets. Disable administrator
+bypass if approvals must be mandatory. The plan job refuses to proceed if the
+corresponding environment is absent or has no required reviewers; an implicitly
+created unprotected environment is not an approval. GitHub controls and records
+the approval; it is an operator attestation, not a live test of `/fl/quiesce`.
 
-Advisory-only never holds: it exits 0 on any readable plan, and on an FL-disruptive
-diff it says what the apply *will* do rather than doing it. It is not a relaxation
-of the input guard — a document that is not a `terraform show -json` plan is still
-an error (exit 2), because "no advisory" from an unreadable plan is
-indistinguishable from "no ingress change". The hold remains the apply's alone.
+When the workflow waits, enable deployment mode, wait until `/fl/quiesce` reports
+mode ON and no BUSY net, then approve the waiting job. Disable deployment mode
+after the deployment finishes. On `develop`, approval jobs cancel earlier entrants
+to their concurrency group. A plan must pass a branch-tip check before it enters,
+but GitHub does not order group entry by commit: a delayed older approval can
+still cancel a newer one. If the latest commit is left without a pending run,
+dispatch it again. Approvals belong to one attempt: re-running only the approval
+job skips it, and re-running only a failed apply that needed approval fails
+before applying, so re-run all jobs or dispatch the current tip. A stale commit
+is skipped before applying. The classification plan takes no state lock, since
+it is never applied; the apply replans under the lock and a non-cancelling job
+lock, and compares the complete FL changes with the approved plan.
+If impact differs, the run fails without applying: dispatch a fresh run and
+approve its new plan. No sensitive Terraform plan is uploaded as an artifact.
+The old `fl_quiesced` dispatch input is accepted for compatibility but no longer
+bypasses approval. A plan that deletes EFS needs approval even if FL is stopped.
 
-When it holds:
-
-1. Enable deployment mode on the hub (pauses FL job pickup; queued jobs hold, the
-   running job finishes and frees its net).
-2. Wait until `GET /fl/quiesce` reports deployment mode ON and no BUSY net.
-3. Re-run `terraform_apply.yml` via `workflow_dispatch` on the same branch **with
-   the `fl_quiesced` input set to `true`**.
-4. Disable deployment mode.
-
-Step 3's input is what makes the remedy work. The gate reads the plan, and the
-plan has not changed between the held run and the re-run — so a plain re-run finds
-the same FL change and holds again, indefinitely. `fl_quiesced: true` skips the
-gate, and nothing verifies it: the runner cannot reach `GET /fl/quiesce`, so it is
-an operator attestation, recorded as a warning annotation naming whoever
-dispatched the run. Setting it when FL is *not* quiesced kills the in-flight
-training run, which is exactly what the gate exists to prevent. What it does
-**not** skip is the LZA ingress advisory: a separate advisory-only step runs on
-exactly these re-dispatches, because quiescing FL says nothing about whether
-`aicentre-lza-iac` has been updated.
+**The deploy can quiesce FL itself ([FLIP#2209](https://github.com/londonaicentre/FLIP/issues/2209)).**
+Set the repository variable `FL_QUIESCE_AUTO_STAG=true` (staging) or
+`FL_QUIESCE_AUTO_PROD=true` (production), and an FL-disruptive apply does what an
+operator would. Last before the apply it runs
+`flip_api.scripts.fl_quiesce enter` as a one-off task on the deployed `flip-api`
+task definition (`scripts/fl-quiesce.sh`): deployment mode on, then wait for every
+net to leave BUSY, up to `FL_QUIESCE_WAIT_SECONDS` (a repository variable, or one
+on `aws-stag` / `aws-prod`; default and most 2400, so the wait and Fargate start-up
+fit the apply role's one-hour session, which the job renews before the quiesce, the
+apply and the release). If time runs out, or an admin turns deployment mode off
+during the wait, nothing is applied and the run fails; dispatch it again later
+(with `release_tag` for a release apply). After the apply, failed or not, it waits
+for every ECS service to be stable and runs `leave`, which turns deployment mode
+off only if a deploy turned it on: an operator's own maintenance window is left
+alone. A person who changes the mode from the admin page takes it over, so a later
+deploy does not end it either. If the release fails, the apply job still succeeds
+(the UI is published and staging's cycle goes on) and the `fl-release` job turns the
+run red: the mode may still be on, so turn it off from the admin page once the
+services are stable. A run that dies in between also leaves the mode on, which
+holds jobs rather than starting them on a half-replaced net; the next deploy that
+quiesces releases it, or turn it off from the admin page. Staging then asks no
+one: `approve-fl` is skipped. Production still waits for `fl-quiesce-prod`, now as
+consent to the disruption only. Each estate's apply role needs `ecs:RunTask` on the
+`flip-api` task definition, `iam:PassRole` on its task and execution roles,
+`ecs:DescribeTasks`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:StopTask` and
+`logs:GetLogEvents` on `/ecs/flip-api`; the `terraform_ci_bootstrap` module's apply
+role has them. Set a variable only once that estate's hub runs a `flip-api` with
+the command: the task runs the deployed image, and a release that brings the
+command and its first disruptive apply together would fail. Leaving a variable
+unset, or setting it to anything but `true`, restores the approval path above.
 
 `flip-api` is deliberately outside the watch list: its deploy is a rolling
 replacement (`desired_count` 1, `deployment_minimum_healthy_percent` 100) and the
 run is held by fl-server, not the hub. Watching it would hold nearly every apply,
 since any image-tag change updates the task definition.
+
+### Replacing a security group ([FLIP#2093](https://github.com/londonaicentre/FLIP/issues/2093))
+
+AWS cannot change a security group's name, description or VPC in place, so Terraform replaces the group. A
+group with a network interface in it (an ECS task, an EFS mount target, the RDS Proxy, a load balancer) cannot be
+deleted. Under a fixed `name`, Terraform deletes first: the group's rules go, then the delete fails with
+`DependencyViolation` after 15 minutes, and whatever the group admitted stays cut off. v0.16.0's production apply
+failed this way on `ecs_fl_api`, and flip-api could not reach the FL API until the apply was finished by hand.
+
+The three ECS groups (`ecs_sg.tf`) take a `name_prefix` and `create_before_destroy`, and so does every rule that
+names them. A replacement then creates the new group and its rules, moves the service onto it (a rolling
+deployment), and deletes the old group once the old task has stopped. The old rules still go before the old task
+stops, so a replacement costs a minute or two while the new task starts: do it in a quiet FL window. Moving
+`fl-server-net-1` or `fl-api-net-1` to a new group starts a new task, which the FL gate above holds like any other
+FL change. On NVFLARE, restart the trusts' FL clients afterwards (a client that reconnects to a restarted server
+can lose its org). On Flower the key-registration one-shot re-runs by itself.
+
+`scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
+fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).
+It runs on the PR plan, where it fails the check, and before every apply. Neither FL approval nor a stopped
+estate releases it, because the plan is broken, not FL-disruptive. When it fires, either give that group
+`name_prefix` and `create_before_destroy` (and its rules the same lifecycle), or undo the edit that forces the
+replacement.
+
+**Moving a group to `name_prefix` replaces it once.** The first apply of FLIP#2093's change replaces all three
+ECS groups on each estate. Start staging first (`scripts/staging-power.sh start`): with the services at 0 no task
+holds a group, so the risky step would not run at all.
+
+**Recovering an apply that already failed this way** (one run from a laptop, which skips the guard): the old
+group is still there with its rules gone. For an ECS service:
+
+1. Note the service's desired count, then scale it to 0:
+   `aws ecs update-service --cluster <cluster> --service <service> --desired-count 0`.
+2. Wait until no interface is left in the old group:
+   `aws ec2 describe-network-interfaces --filters Name=group-id,Values=<sg-id> --query 'length(NetworkInterfaces)'`
+   returns 0.
+3. Re-run the apply from the laptop ([Break-glass](#break-glass)): CI's guard refuses the same plan.
+4. Scale the service back to the count from step 1. The apply does not restore it: `desired_count` is in
+   `ignore_changes` ([FLIP#1596](https://github.com/londonaicentre/FLIP/issues/1596)).
 
 ### Release applies: pinning `v<X.Y.Z>` instead of the sha (FLIP#1283)
 
@@ -1512,33 +1570,19 @@ Three constraints are easy to break and worth keeping in mind:
 - **`release_tag` is a `main`/prod input.** The estate is chosen by the ref
   (`develop` → stag, `main` → prod), and a release is a prod event by
   definition, so the workflow rejects `release_tag` on any other ref.
-- **A running apply is never interrupted — a queued one can be.** Both applies
-  land in the concurrency group `tf-apply-main` with `cancel-in-progress:
-  false`, so the release dispatch queues behind an in-flight push apply and
-  applies second, which is the order that matters since it pins the release over
-  the sha. In practice the push apply is long finished by then: the wait in step
-  2 has just spent the builds' lifetime.
-
-  `cancel-in-progress: false` only protects the run that is already *running*.
-  GitHub keeps one pending run per group, so a run queued later on `main`
-  replaces one queued earlier. **If you re-dispatch `terraform_apply.yml` while a
-  release is in flight — most often the `fl_quiesced: true` re-dispatch of a held
-  apply — pass `release_tag: v<X.Y.Z>` as well.** Without it your run takes the
-  queued release apply's place, `release.yml` stays green and production is left
-  on the previous release. `release.yml` now watches for exactly that: its
-  "Confirm the release apply actually ran" step re-dispatches the apply once if
-  the queued one was cancelled before it started, and fails the release if it
-  happens twice. It recognises the release apply by its run title,
-  `Terraform Apply: release v<X.Y.Z>`, which only a dispatch carrying
-  `release_tag` gets, so a run without the tag is never taken for it.
+- **Production runs queue in order.** The `tf-apply-main` concurrency group
+  uses `queue: max` with `cancel-in-progress: false`, so a pending release is not
+  displaced by a later push. GitHub permits up to 100 queued runs. A release whose
+  commit is no longer the branch tip fails before applying rather than rolling
+  production back. The existing release confirmation continues to report the
+  dispatched run's status.
 
 The push apply runs on every push, so this dispatch is not needed to reach the
 apply; it is what pins the release digests over the push apply's `sha-` images.
 The `ui` job follows it, so the release's UI ships from the tagged commit.
 
 A release apply that changes the FL task-definition tag trips the FL gate above
-and holds for an operator's `fl_quiesced: true` re-dispatch, exactly as any other
-FL-affecting apply does. That is deliberate — a platform release is an attended
+and waits for the same operator approval as any other FL-affecting apply. That is deliberate — a platform release is an attended
 event — and the gate is not weakened for it.
 
 ### Break-glass
@@ -1587,7 +1631,8 @@ survive, which is why this is a stop and not a `terraform destroy`.
 | Step | Who does it |
 | --- | --- |
 | Start RDS and the hub host, wait for RDS | `terraform_apply.yml` job `start-staging`, before the plan |
-| Plan, FL gate, apply | `terraform_apply.yml` job `apply` |
+| Plan and classify; wait for approval if necessary | `terraform_apply.yml` jobs `plan-impact` and `approve-fl` |
+| Replan, verify approval and apply | `terraform_apply.yml` job `apply` |
 | Restore the ECS desired counts | job `restore-staging-services`, after the gate |
 | End to end check against the deployed hub | job `staging-end-to-end` |
 | Hold, then stop | job `hold-then-stop-staging`, which dispatches `staging_lifecycle.yml` as its own run, so the next merge does not queue behind the window |
@@ -1596,7 +1641,7 @@ survive, which is why this is a stop and not a `terraform destroy`.
 The ECS counts are restored *after* the FL gate on purpose. The gate holds any apply that would recreate
 `fl-server-net-1` or `fl-api-net-1`, because that kills an in-flight training run. On a stopped estate there is no run
 to kill, so the gate reads the live desired counts and passes itself. Restore the counts before the gate and every
-develop apply is back to needing an `fl_quiesced=true` dispatch, docs only merges included.
+develop apply is back to needing an approval, docs only merges included.
 
 **The hold window.** 120 minutes by default. Set the repository variable `STAGING_HOLD_MINUTES` to change the default
 for merges, or pass `hold_minutes` when dispatching `terraform_apply.yml` or `Staging Lifecycle`. To extend a window
@@ -1715,10 +1760,10 @@ commit a re-render whose only change is the graphviz that made it.
 - **Network**: the accelerator-provisioned VPC, discovered by Name tag (`network_lza.tf`): compute in its TGW-routed **app** subnets, RDS in the isolated **data** subnets. No IGW and no NAT — AWS APIs go through the estate's central interface endpoints, images through the in-account ECR pull-through cache.
 - **ECS Fargate cluster**: Runs the Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) as awsvpc tasks in the **app subnets**. Task definitions, services, and per-service security groups live in `ecs*.tf` and `iam_ecs.tf`.
 - **Central Hub SSM bastion**: t3.micro instance with a 10 GB root volume in a **private subnet**. It carries only the SSM managed IAM policy and a PostgreSQL client for ad-hoc RDS operations; application workloads run on ECS Fargate.
-- **Internal NLB** (`module.fl_server_internal_nlb`, `fl_ingress_lza.tf`): one static private IP per app subnet, which the networking account's edge registers once as targets. A `:443` web listener forwards to the `ecs-flip-api-lza` target group (TLS on the ACM certificate, ending at the NLB) and an `FL_SERVER_PORT` listener to the `fl-server-net-1` target group. Its security group admits the networking ingress CIDRs and the VPC CIDR. **Why an NLB?** FLARE FL traffic is end-to-end mutual TLS (a WebSocket inside it), and a Layer 7 load balancer terminates TLS, which breaks FLARE's own certificate handshake. An NLB (Layer 4) does raw TCP pass-through, so the FL client and FL server complete their mTLS handshake untouched.
+- **Internal NLB** (`module.fl_server_internal_nlb`, `fl_ingress_lza.tf`): one static private IP per app subnet, which the networking account's edge registers once as targets. A `:443` web listener forwards to the `ecs-flip-api-lza` target group (TLS on the ACM certificate, ending at the NLB) and an `FL_SERVER_PORT` listener to the `fl-server-net-1` target group. Its security group admits the networking ingress CIDRs, plus, on NVFLARE, fl-api's security group on the FL port (its FLARE admin kit dials the bare `fl-server-net-1` name, which resolves here); nothing else in the VPC, the bastion included. **Why an NLB?** FLARE FL traffic is end-to-end mutual TLS (a WebSocket inside it), and a Layer 7 load balancer terminates TLS, which breaks FLARE's own certificate handshake. An NLB (Layer 4) does raw TCP pass-through, so the FL client and FL server complete their mTLS handshake untouched. The driver being called `http` does not change this: the WebSocket runs inside that mutual TLS, and the server checks each trust's client certificate against FLIP's root CA in the handshake. NVFLARE's `connection_security: tls` would let an ALB or CloudFront end TLS, but the server would then stop asking for a client certificate and a trust's identity would rest on NVFLARE's own registration tokens alone, so FLIP keeps `mtls`. A Flower SuperNode authenticates in the application layer and its fleet proxy ends TLS itself, so it would survive an L7 front; it shares the NLB to keep one FL path for both backends.
 - **Edge (networking account)**: CloudFront with its WAF, serving the UI bucket over cross-account OAC and relaying `/api/*`, and an internet-facing edge NLB for FL traffic — declared in aicentre-lza-iac, not here.
 - **ACM**: one `eu-west-2` certificate for the web listener, issued into the account by `aicentre-lza-iac`.
-- **Route53**: a private hosted zone resolving the FL server's bare name to the internal NLB for in-VPC callers; the public records live in the networking account.
+- **Route53**: a private hosted zone resolving the FL server's bare name to the internal NLB for fl-api's FLARE admin kit; the public records live in the networking account.
 - **EFS**: Shared file systems and access points used by the FL services for workspace volumes (configs, certs, transfer dir). Mount targets live in the **app subnets**.
 - **Cloud Map (Service Discovery)**: Private DNS namespace `flip.local` used for ECS task-to-task resolution (e.g. `fl-api-net-1.flip.local`).
 - **RDS**: PostgreSQL 17 managed database (Terraform default, see `var.postgres_version`), in the **data subnets**. Subnet group + security group ingress restricted to the Central Hub bastion SG and the `flip-api` ECS task SG.
@@ -1751,12 +1796,12 @@ Ingress at the internal NLB (not at any EC2 SG — the bastion has no inbound ru
 | Port | Load balancer | Status | Source allow-list | Purpose |
 | ---- | ------------- | ------ | ----------------- | ------- |
 | **22** | — | 🔴 **CLOSED everywhere** | n/a | SSH never exposed — remote access is via SSM Session Manager tunnel |
-| **443** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the VPC CIDR | `/api/*` relayed from the edge CloudFront to `flip-api` (TLS, ending at the NLB) |
-| **`FL_SERVER_PORT`** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the VPC CIDR | TCP pass-through (TLS) from the edge NLB to the `fl-server-net-1` Fargate task |
+| **443** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` | `/api/*` relayed from the edge CloudFront to `flip-api` (TLS, ending at the NLB) |
+| **`FL_SERVER_PORT`** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the `ecs-fl-api` SG (NVFLARE admin) | TCP pass-through (TLS) from the edge NLB to the `fl-server-net-1` Fargate task |
 
 Ports referenced internally only (no internet-facing ingress; reached only from inside the VPC or from the load balancers):
 
-- **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally.
+- **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks) reach it.
 - **8000** — `fl-api-net-1` ECS task port (`local.api_container_port`). Cloud Map internal only; no LB and no external ingress.
 - **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG and the `flip-api` ECS task SG.
 - **Trust API** — no inbound port needed; trusts poll the hub outbound.

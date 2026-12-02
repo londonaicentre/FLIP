@@ -14,23 +14,25 @@ import shutil
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
 from imaging_api.routers.download import open_project_id
 from imaging_api.routers.schemas import UploadDataRequest
+from imaging_api.services.data_account import data_headers
 from imaging_api.services.upload import stage_uploads, upload_data_to_xnat
-from imaging_api.utils.auth import get_xnat_auth_headers
-from imaging_api.utils.exceptions import NotFoundError
+from imaging_api.utils.exceptions import AlreadyExistsError, NotFoundError
 from imaging_api.utils.internal_auth import authenticate_fl_client
 
 # Create router
 router = APIRouter(prefix="/upload", tags=["Upload"], dependencies=[Depends(authenticate_fl_client)])
 
-XNATAuthHeaders = Annotated[dict[str, str], Depends(get_xnat_auth_headers)]
+# No route here takes XNAT headers as a dependency (FLIP#2011): each signs its XNAT requests as the data account
+# of the project it was asked for (data_headers), a Member of that project alone, never as the site administrator.
 
 
 @router.put("/images/{net_id}", summary="Upload data to XNAT")
-async def upload_data(net_id: str, request_data: UploadDataRequest, headers: XNATAuthHeaders) -> list[str]:
+async def upload_data(net_id: str, request_data: UploadDataRequest) -> list[str]:
     """
     Upload data to XNAT for a given accession ID and central hub project ID
 
@@ -38,15 +40,16 @@ async def upload_data(net_id: str, request_data: UploadDataRequest, headers: XNA
         net_id (str): The FL net ID.
         request_data (UploadDataRequest): The request data containing the encrypted central hub project ID and the
         accession ID.
-        headers (XNATAuthHeaders): The XNAT authentication headers.
 
     Returns:
         list[str]: List of URLs of the uploaded files.
 
     Raises:
-        HTTPException: If there is an error during the upload process or if the request cannot be processed.
+        HTTPException: 409 if ``exist_ok`` is False and a file of the same name is already in the resource, or another
+            code if there is an error during the upload process or if the request cannot be processed.
     """
     central_hub_project_id = open_project_id(request_data.encrypted_central_hub_project_id)
+    headers = await run_in_threadpool(data_headers, central_hub_project_id)
 
     try:
         uploaded_files = await upload_data_to_xnat(
@@ -62,6 +65,8 @@ async def upload_data(net_id: str, request_data: UploadDataRequest, headers: XNA
         return uploaded_files
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=f"Resource not found: {str(e)}")
+    except AlreadyExistsError as e:  # XNAT kept a file of the same name, as exist_ok=False asks
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid upload request: {str(e)}")
     except Exception as e:
@@ -71,7 +76,6 @@ async def upload_data(net_id: str, request_data: UploadDataRequest, headers: XNA
 @router.put("/images/{net_id}/files", summary="Upload files to XNAT")
 async def upload_files(
     net_id: str,
-    headers: XNATAuthHeaders,
     files: list[UploadFile],
     encrypted_central_hub_project_id: Annotated[str, Form()],
     accession_id: Annotated[str, Form()],
@@ -85,7 +89,6 @@ async def upload_files(
 
     Args:
         net_id (str): The FL net ID.
-        headers (XNATAuthHeaders): The XNAT authentication headers.
         files (list[UploadFile]): The files to upload, each named by its path relative to the net's upload folder,
             as ``files`` is on the route above.
         encrypted_central_hub_project_id (str): The hub's sealed project id.
@@ -114,6 +117,6 @@ async def upload_files(
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise HTTPException(status_code=422, detail=e.errors(include_url=False, include_context=False))
     try:
-        return await upload_data(net_id, request_data, headers)
+        return await upload_data(net_id, request_data)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)

@@ -77,12 +77,15 @@ describe("docs: automatic upgrades on My Trust", () => {
                     ...next
                 };
             });
-            cy.visit("/my-trust");
+            // Straight into Trust settings, where the card lives (FLIP#2182).
+            cy.visit("/my-trust?settings=1");
             cy.wait("@getPolicy");
         };
 
         cy.visit("/my-trust");
         cy.wait("@getPolicy");
+        // The card is in Trust settings, behind the gear (FLIP#2182).
+        cy.getBySel("settings-btn").demoClick();
         cy.getBySel("auto-upgrade-card").scrollIntoView();
         cy.demoPause();
         shot("waiting-for-job");

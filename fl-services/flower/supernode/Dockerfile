@@ -13,4 +13,6 @@
 
 ARG BASE_REF=flower-fl-base:dev
 FROM ${BASE_REF}
-ENTRYPOINT ["flower-supernode"]
+# Retries instead of exiting when the SuperLink refuses or restarts; args append to flower-supernode.
+COPY --chmod=0755 supernode-loop.sh /usr/local/bin/flip-supernode-loop
+ENTRYPOINT ["flip-supernode-loop"]

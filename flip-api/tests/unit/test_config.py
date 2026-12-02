@@ -471,8 +471,15 @@ def test_auto_upgrade_target_accepts_a_stable_release():
     assert Settings(AUTO_UPGRADE_TARGET_RELEASE=" v0.13.0 ").AUTO_UPGRADE_TARGET_RELEASE == "v0.13.0"
 
 
-@pytest.mark.parametrize("raw", ["0.13.0", "v0.13.0-rc.1", "sha-abc1234", "latest", "v0.13"])
-def test_auto_upgrade_target_refuses_anything_but_a_stable_release(raw):
+def test_auto_upgrade_target_accepts_a_staging_candidate():
+    # FLIP#2173: Terraform allows one on staging only; the agent takes one only on the staging channel.
+    assert Settings(AUTO_UPGRADE_TARGET_RELEASE="v0.16.3-dev.1240").AUTO_UPGRADE_TARGET_RELEASE == "v0.16.3-dev.1240"
+
+
+@pytest.mark.parametrize(
+    "raw", ["0.13.0", "v0.13.0-rc.1", "sha-abc1234", "latest", "latest-candidate", "v0.13", "v0.13.0-dev"]
+)
+def test_auto_upgrade_target_refuses_anything_but_a_release_or_candidate(raw):
     # Failing the boot, not falling back to the hub's release: a typo must not move every
     # opted-in trust somewhere the operator did not choose.
     with pytest.raises(ValidationError, match="AUTO_UPGRADE_TARGET_RELEASE"):

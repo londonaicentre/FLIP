@@ -25,8 +25,12 @@ three things are pinned rather than left to review:
   can misdate which release moved, so `concurrencyPolicy` and `backoffLimit` are pinned too.
 """
 
+import importlib.util
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
@@ -58,8 +62,9 @@ KIND_TO_RESOURCE = {
 # the render against what is live before it applies.
 WRITE_VERBS = {"get", "list", "create", "update", "patch", "delete"}
 
-# The chart refuses the agent on a trust that runs XNAT until FLIP#2071, so every render that switches the agent on
-# switches XNAT off.
+# Switching the agent on. XNAT is off in most variants only to keep the render small; the
+# `with-xnat` variant below is the one that checks the Role against XNAT's kinds and the kinds of
+# the pre-upgrade dump hook that runs beside it (FLIP#2071).
 AGENT_ON = ("--set", "autoUpgrade.enabled=true", "--set", "xnat.enabled=false")
 
 # The trust's per-image pins and the kit-derived values differ only in what they enable, so
@@ -76,19 +81,19 @@ VARIANTS = [
             "podDisruptionBudget.enabled=true",
         ],
     ),
-    # The agent cannot be rendered beside XNAT until FLIP#2071, so this variant checks the XNAT kinds against the
-    # Role rendered without XNAT (the Role does not depend on it): the Role is ready when the guard goes.
-    ("with-xnat", ["--set", "xnat.enabled=true"]),
+    # The agent beside XNAT, which is every production trust: the Role has to cover XNAT's own
+    # kinds and those of the xnat-db dump hook the upgrade runs (FLIP#2071).
+    ("with-xnat", ["--set", "autoUpgrade.enabled=true", "--set", "xnat.enabled=true"]),
 ]
 
 
-def _render(*extra: str) -> list[dict]:
+def _render(*extra: str, chart: Path = CHART_DIR) -> list[dict]:
     """Render the chart and return its objects. ``--api-versions`` is not needed: no CRDs here."""
     cmd = [
         "helm",
         "template",
         "flip-trust",
-        str(CHART_DIR),
+        str(chart),
         "--namespace",
         "flip-trust",
         # The chart refuses to render without an FL kit path; the agent tests do not exercise it.
@@ -249,6 +254,21 @@ def test_a_deadline_too_short_for_the_report_is_refused():
     assert "activeDeadlineSeconds" in out.stderr
 
 
+def _channel_arg(*extra: str) -> str:
+    args = _agent(_render(*AGENT_ON, *extra), "CronJob")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    args = args["containers"][0]["args"]
+    return args[args.index("--channel") + 1]
+
+
+def test_the_channel_is_stable_unless_the_trust_opts_into_staging():
+    """Only a trust that opts in takes staging candidates (FLIP#2173); the schema refuses anything else."""
+    assert _channel_arg() == "stable"
+    assert _channel_arg("--set", "autoUpgrade.channel=staging") == "staging"
+    out = _render_result(*AGENT_ON, "--set", "autoUpgrade.channel=nightly")
+    assert out.returncode != 0
+    assert "channel" in out.stderr
+
+
 def test_kit_secret_name_overrides_the_default():
     assert _kit_secret("--set", "autoUpgrade.kitSecretName=agent-only") == "agent-only"  # pragma: allowlist secret
 
@@ -257,7 +277,7 @@ def test_kit_secret_name_overrides_the_default():
 def test_the_role_covers_every_kind_the_chart_renders(variant, extra):
     """The rot guard: a template that renders a kind the Role lacks fails here, not on a live trust."""
     docs = _render(*extra)
-    rules = _role_rules(docs if variant != "with-xnat" else _render(*AGENT_ON))
+    rules = _role_rules(docs)
     missing = []
     for doc in docs:
         kind = doc.get("kind")
@@ -319,23 +339,14 @@ def test_the_agent_runs_against_the_published_chart():
 
 def test_the_rendered_args_are_what_the_agent_accepts():
     """Run the agent's own argument parser on the CronJob's args: a renamed or removed flag exits 2 at 03:00."""
-    import importlib.util
-    import sys
-    from unittest import mock
-
-    spec = importlib.util.spec_from_file_location(
-        "trust_upgrade_agent", CHART_DIR.parents[2] / "scripts" / "trust_upgrade_agent.py"
-    )
-    agent = importlib.util.module_from_spec(spec)
-    # dataclasses resolves annotations through sys.modules, so the module has to be registered first.
-    with mock.patch.dict(sys.modules, {"trust_upgrade_agent": agent}):
-        spec.loader.exec_module(agent)
+    agent = _agent_module()
     cronjob = _agent(_render(*AGENT_ON), "CronJob")
     args = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["args"]
     with mock.patch.object(agent, "tick", return_value=0) as tick, mock.patch.object(agent.signal, "signal"):
         assert agent.main([str(a) for a in args]) == 0
     cluster, dry_run = tick.call_args.args
     assert cluster.chart_repository.startswith("oci://")
+    assert cluster.channel == "stable"
     assert dry_run is False
     agent.set_budget(None)
 
@@ -396,13 +407,115 @@ def _render_result(*extra: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, check=False, cwd=CHART_DIR)
 
 
-def test_the_agent_is_refused_on_a_trust_that_runs_xnat():
-    """Until FLIP#2071 the agent cannot run xnat-init or the xnat-db dump, so the chart refuses it beside XNAT."""
-    out = _render_result("--set", "autoUpgrade.enabled=true", "--set", "xnat.enabled=true")
-    assert out.returncode != 0
-    assert "autoUpgrade.enabled cannot be used with XNAT until FLIP#2071" in out.stderr
+def test_the_agent_runs_on_a_trust_that_runs_xnat():
+    """FLIP#2071: the agent runs xnat-init, and the chart dumps xnat-db before a major change, so
+    an XNAT trust — which is every production trust — is upgraded like any other."""
+    assert _render_result("--set", "autoUpgrade.enabled=true", "--set", "xnat.enabled=true").returncode == 0
+    docs = _render("--set", "autoUpgrade.enabled=true", "--set", "xnat.enabled=true")
+    names = {str(d["metadata"]["name"]) for d in docs}
+    assert any(n.endswith("-upgrade-agent") for n in names)
+    assert any(n.endswith("-xnat-web") for n in names)
+    assert any(n.endswith("-xnat-db-migrate") for n in names), "the dump hook renders beside the agent"
 
 
 def test_xnat_alone_and_the_agent_without_xnat_still_render():
     assert _render_result("--set", "xnat.enabled=true").returncode == 0
     assert _render_result(*AGENT_ON).returncode == 0
+
+
+# The job-pod launcher's Role holds rules the agent never will (secrets), so it is in the mix.
+RBAC_VARIANTS = [*VARIANTS, ("job-pods", [*AGENT_ON, "--set", "flClient.nvflare.jobPods.enabled=true"])]
+
+
+def _rbac(docs: list[dict]) -> dict[tuple[str, str], dict]:
+    return {(d["kind"], d["metadata"]["name"]): d for d in docs if d.get("kind") in ("Role", "RoleBinding")}
+
+
+def _release_chart(tmp_path: Path, version: str) -> Path:
+    """A copy of the chart packaged as another release: only Chart.yaml's version and appVersion differ."""
+    chart = tmp_path / version / "flip-trust"
+    shutil.copytree(CHART_DIR, chart, ignore=shutil.ignore_patterns("tests", "charts"))
+    meta = yaml.safe_load((chart / "Chart.yaml").read_text())
+    meta.update(version=version, appVersion=f"v{version}")
+    (chart / "Chart.yaml").write_text(yaml.safe_dump(meta))
+    return chart
+
+
+@pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
+def test_rbac_does_not_change_between_releases(variant, extra, tmp_path):
+    """Kubernetes lets only a holder of a Role's rules write it, so an upgrade must leave it untouched (FLIP#2185).
+
+    Two releases of the chart render every Role and RoleBinding the same, labels and annotations included.
+    """
+    old, new = (
+        _rbac(_render(*extra, "--set", f"global.image.tag=v{v}", chart=_release_chart(tmp_path, v)))
+        for v in ("0.16.2", "0.17.0")
+    )
+    assert old == new, variant
+
+
+def _agent_module():
+    spec = importlib.util.spec_from_file_location(
+        "trust_upgrade_agent", CHART_DIR.parents[2] / "scripts" / "trust_upgrade_agent.py"
+    )
+    agent = importlib.util.module_from_spec(spec)
+    # dataclasses resolves annotations through sys.modules, so the module has to be registered first.
+    with mock.patch.dict(sys.modules, {"trust_upgrade_agent": agent}):
+        spec.loader.exec_module(agent)
+    return agent
+
+
+def _as_live(doc: dict) -> dict:
+    """The object as the API server returns it after Helm created it."""
+    meta = {
+        **doc["metadata"],
+        "uid": "u",
+        "resourceVersion": "1",
+        "annotations": {
+            **(doc["metadata"].get("annotations") or {}),
+            "meta.helm.sh/release-name": "flip-trust",
+            "meta.helm.sh/release-namespace": "flip-trust",
+        },
+    }
+    return {**doc, "metadata": meta}
+
+
+@pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
+def test_the_agent_sees_no_rbac_change_between_releases(variant, extra, tmp_path):
+    """The agent's own check on the real chart: two releases, a live cluster on the first, nothing to write."""
+    agent = _agent_module()
+
+    def manifest(version):
+        docs = _render(*extra, "--set", f"global.image.tag=v{version}", chart=_release_chart(tmp_path, version))
+        return [d for d in docs if "helm.sh/hook" not in (d["metadata"].get("annotations") or {})]
+
+    deployed, target = manifest("0.16.2"), manifest("0.17.0")
+    live = [_as_live(d) for d in deployed if d["kind"] in ("Role", "RoleBinding")]
+    assert agent.rbac_change(deployed, target, live) == [], variant
+    # The one move every trust makes by hand: from a release whose RBAC labels carried versions.
+    versioned = [
+        {**d, "metadata": {**d["metadata"], "labels": {**d["metadata"]["labels"], "helm.sh/chart": "x"}}} for d in live
+    ]
+    assert len(agent.rbac_change(versioned, target, versioned)) == len(live), variant
+
+
+def _holds(rules: list[dict], group: str, resource: str, verb: str) -> bool:
+    return any(
+        group in (r.get("apiGroups") or []) and resource in (r.get("resources") or []) and verb in r.get("verbs", [])
+        for r in rules
+    )
+
+
+@pytest.mark.parametrize(("variant", "extra"), RBAC_VARIANTS)
+def test_the_agent_holds_every_rule_of_a_hook_role(variant, extra):
+    """Helm recreates a hook's Role on every upgrade, which Kubernetes allows only to a holder of its rules."""
+    docs = _render(*extra)
+    agent = _role_rules(docs)
+    for (kind, name), doc in _rbac(docs).items():
+        if kind != "Role" or "helm.sh/hook" not in (doc["metadata"].get("annotations") or {}):
+            continue
+        for rule in doc["rules"]:
+            for group in rule.get("apiGroups") or []:
+                for resource in rule.get("resources") or []:
+                    for verb in rule["verbs"]:
+                        assert _holds(agent, group, resource, verb), f"{variant}: {name} needs {verb} {resource}"

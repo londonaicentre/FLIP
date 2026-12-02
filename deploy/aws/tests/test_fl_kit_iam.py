@@ -29,8 +29,7 @@ IAM_ECS = strip_comments((AWS_DIR / "iam_ecs.tf").read_text())
 EFS_PROVISION = strip_comments((AWS_DIR / "ecs_efs_provision.tf").read_text())
 LOCALS = strip_comments((AWS_DIR / "locals.tf").read_text())
 TASK_DEFINITIONS = {
-    name: strip_comments((AWS_DIR / name).read_text())
-    for name in ("ecs_tasks.tf", "ecs_flower.tf", "ecs_efs_provision.tf")
+    name: strip_comments((AWS_DIR / name).read_text()) for name in ("ecs_tasks.tf", "ecs_efs_provision.tf")
 }
 
 CA_STATE_PREFIX = "fl-flare-ca-state"
@@ -41,8 +40,18 @@ def _policy(name: str) -> str:
     return hcl_block(IAM_ECS, f'data "aws_iam_policy_document" "{name}"')
 
 
+def _statements(policy: str) -> dict[str, str]:
+    """Each statement's body, by its sid."""
+    bodies = re.split(r"\n  statement \{", policy)[1:]
+    return {re.search(r'sid\s*=\s*"(\w+)"', body)[1]: body for body in bodies}
+
+
 def _statement(policy: str, sid: str) -> str:
-    return next(body for body in re.split(r"\n  statement \{", policy) if f'sid = "{sid}"' in re.sub(r" +", " ", body))
+    return _statements(policy)[sid]
+
+
+def _kit_paths(statement: str) -> set[str]:
+    return set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', statement))
 
 
 def test_the_fl_server_role_reaches_nothing_in_the_kit_bucket():
@@ -60,7 +69,7 @@ def test_the_fl_server_role_reaches_no_bucket_and_no_key():
 
 def test_the_fl_server_tasks_are_not_told_a_bucket():
     task_env = hcl_block(LOCALS, "ecs_task_env = {")
-    for name in ("fl_server = {", "fl_server_flower = merge({"):
+    for name in ("fl_server = {", "fl_server_flower = merge({", "fl_serverapp_flower = {"):
         assert not re.search(r"BUCKET|AWS_", hcl_block(task_env, name)), name
 
 
@@ -105,8 +114,7 @@ def test_only_the_provisioning_task_runs_under_the_kit_role():
 
 def test_the_kit_role_reads_only_the_hub_side_of_the_kit():
     read = _statement(_policy("ecs_fl_kit_provision_task"), "S3ReadFlKit")
-    paths = set(re.findall(r'aicentre_bucket\.arn\}/([^"]+)"', read))
-    assert paths == {
+    assert _kit_paths(read) == {
         "fl-flare-participant-kits/*/net-1/services/fl-server-net-1/*",
         "fl-flare-participant-kits/*/net-1/services/flip-fl-api-net-1/*",
         "fl-flower-participant-kits/*/net-1/certificates/*",
@@ -133,13 +141,27 @@ def test_no_ecs_role_is_granted_the_ca_state():
             assert CA_STATE_PREFIX not in _policy(name), name
 
 
-def test_flip_api_only_reads_the_kits():
-    """Operators write the kits; flip-api lists slots and reads a trust's kit to hand it out."""
+def test_flip_api_only_reads_the_files_of_a_trust_kit():
+    """Operators write the kits; flip-api lists slots and reads the files trust_kit.py puts in a trust's kit."""
     policy = _policy("ecs_flip_api_task")
     read = _statement(policy, "S3ReadFlKits")
-    assert set(re.findall(r'"(s3:\w+)"', read)) == {"s3:GetObject", "s3:HeadObject"}
+    assert set(re.findall(r'"(s3:\w+)"', read)) == {"s3:GetObject"}
+    assert _kit_paths(read) == {
+        "fl-flare-participant-kits/*/net-*/services/Trust_*/startup/*",
+        "fl-flare-participant-kits/*/net-*/services/Trust_*/local/*",
+        "fl-flower-participant-kits/*/net-*/certificates/ca.crt",
+        "fl-flower-participant-kits/*/net-*/keys/supernode_credentials_*",
+    }
     assert 'actions = ["s3:ListBucket"]' in re.sub(r" +", " ", _statement(policy, "S3ListFlKits"))
     assert "aicentre_bucket" not in _statement(policy, "S3FlipBuckets")
+    reaching = {sid for sid, body in _statements(policy).items() if "participant-kits" in body}
+    assert reaching == {"S3ReadFlKits", "S3ListFlKits", "DenyFlCaState"}
+
+
+def test_flip_api_offers_only_the_slots_it_can_read():
+    """S3ReadFlKits names services/Trust_*, so the slot resolver offers no other FLARE slot."""
+    resolver = (REPO_ROOT / "flip-api/src/flip_api/db/seed/fl_kit_slots.py").read_text()
+    assert re.search(r'^TRUST_SLOT_PREFIX = "Trust_"$', resolver, re.M)
 
 
 def test_the_flare_upload_keeps_the_ca_state_out_of_the_kit_prefix():

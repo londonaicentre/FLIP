@@ -17,14 +17,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlmodel import Session, col, select
 
-from flip_api.auth.auth_utils import has_trust_permissions
 from flip_api.auth.dependencies import verify_token
+from flip_api.auth.trust_authority import acting_as, trusts_with_admin
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Projects, ProjectsAudit, ProjectTrustIntersect, Queries, QueryResult, Trust
 from flip_api.db.models.user_models import PermissionRef, UserProfile
 from flip_api.domain.interfaces.trust import ITrustCohortCount, ITrustDecision
 from flip_api.domain.schemas.actions import ProjectAuditAction
-from flip_api.domain.schemas.status import TrustApprovalStatus
+from flip_api.domain.schemas.status import DecisionMaker, TrustApprovalStatus
 from flip_api.utils.logger import logger
 from flip_api.utils.user_roles import profile_display_name
 
@@ -77,7 +77,11 @@ def get_trust_decisions(
     db: Session = Depends(get_session),
     user_id: UUID = Depends(verify_token),
 ) -> list[ITrustDecision]:
-    """Projects staged at a trust, for its Trust Admin: awaiting a decision first, then decided, newest first.
+    """Projects staged at a trust: awaiting a decision first, then decided, newest first.
+
+    Its Trust Admin reads them, and so does a hub admin who approves projects (FLIP#2177): the support view of My
+    Trust. ``canDecide`` says whether the caller may decide them, by the rule approving a project applies: a trust
+    with a Trust Admin decides for itself, one without is decided by the hub.
 
     Args:
         trust_id (UUID): The trust.
@@ -88,11 +92,13 @@ def get_trust_decisions(
         list[ITrustDecision]: One entry per non-deleted project staged at the trust.
 
     Raises:
-        HTTPException: 404 if the trust does not exist; 403 unless the caller is that trust's Trust Admin.
+        HTTPException: 404 if the trust does not exist; 403 unless the caller is that trust's Trust Admin or a hub
+            admin who approves projects.
     """
     if db.get(Trust, trust_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Trust {trust_id} not found")
-    if not has_trust_permissions(user_id, [PermissionRef.CAN_APPROVE_FOR_TRUST], trust_id, db):
+    role = acting_as(user_id, trust_id, PermissionRef.CAN_APPROVE_FOR_TRUST, PermissionRef.CAN_APPROVE_PROJECTS, db)
+    if role is None:
         logger.error(f"User {user_id} may not list the project decisions of trust {trust_id}")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -107,6 +113,9 @@ def get_trust_decisions(
         .where(col(Projects.deleted).is_(False))
     ).all()
 
+    # decision_maker_for's rule, from what is already known: the trust's own admin decides it, and the hub decides
+    # only a trust that has no admin.
+    can_decide = role == DecisionMaker.SITE or not trusts_with_admin([trust_id], db)
     items = []
     for intersect, project, decider_name in rows:
         owner = db.get(UserProfile, project.owner_id)
@@ -126,6 +135,7 @@ def get_trust_decisions(
                 decided_by_name=decider_name or None,
                 decided_at=_utc_iso(intersect.decided_at),
                 decided_as=intersect.decided_as,
+                can_decide=can_decide,
             )  # type: ignore[call-arg]
         )
 

@@ -116,6 +116,8 @@ def test_prepare_and_start_training_submits_despite_an_offline_trust(fake_sessio
     # The FL boundary is addressed by slot name, never by the hub name.
     mock_unavailable.assert_called_once_with(["Trust_1", "Trust_2"], "endpoint")
     assert mock_start.call_args.kwargs["clients"] == ["Trust_1", "Trust_2"]
+    # The submit's wait and parameters are the net's backend's.
+    assert mock_start.call_args.kwargs["fl_backend"] == fl_backend
     mock_log.assert_called_with(
         model_id, fl_scheduler_service.offline_trusts_message(["KCH"], "net-1", fl_backend), fake_session
     )

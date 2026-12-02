@@ -179,7 +179,7 @@ metadata:
   name: {{ include "flip-trust.fullname" . }}-fl-client-launcher
   namespace: {{ include "flip-trust.namespace" . }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: fl-client
 rules:
   - apiGroups: [""]
@@ -198,7 +198,7 @@ metadata:
   name: {{ include "flip-trust.fullname" . }}-fl-client-launcher
   namespace: {{ include "flip-trust.namespace" . }}
   labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
     app.kubernetes.io/component: fl-client
 roleRef:
   apiGroup: rbac.authorization.k8s.io

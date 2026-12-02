@@ -11,23 +11,20 @@
     limitations under the License.
 -->
 
-<!-- The Trust Admin's auto-upgrade control on My Trust: the on/off switch, the optional maintenance window, the
-     release the trust runs against the one the hub runs, why a pending upgrade has not started, and the last
-     attempt. The page owns the fetch and the save; this card only edits a draft of the settings and emits it. -->
+<!-- The Trust Admin's auto-upgrade control, a section of My Trust's settings panel (FLIP#2182): the on/off switch,
+     the optional maintenance window, the release the trust runs against the one the hub runs, why a pending upgrade
+     has not started, and the last attempt. The page owns the fetch and the save; this section only edits a draft of
+     the settings and emits it. -->
 <template>
-    <section data-test="auto-upgrade-card" class="p-6">
-        <p class="text-[11px] font-mono uppercase tracking-widest text-gray-500 dark:text-gray-300">
-            Automatic upgrades
-        </p>
-
-        <div class="flex items-center justify-between gap-4 mt-3">
+    <section data-test="auto-upgrade-card" aria-labelledby="auto-upgrade-heading">
+        <div class="flex items-start justify-between gap-4">
             <div class="min-w-0">
-                <h2 class="text-[15px] font-semibold text-gray-900 font-heading dark:text-gray-100">
-                    Keep this Trust on the hub's release
-                </h2>
-                <p data-test="auto-upgrade-summary" class="mt-1 text-[12.5px] text-gray-600 dark:text-gray-300">
+                <h3 id="auto-upgrade-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                    Automatic upgrades
+                </h3>
+                <p data-test="auto-upgrade-summary" class="mt-1 text-note text-gray-600 dark:text-gray-300">
                     {{ draft.enabled
-                        ? "On. This Trust upgrades itself when no training is running on it."
+                        ? "On. This Trust moves to the hub's release by itself when no training is running on it."
                         : "Off. An operator upgrades this Trust by hand." }}
                 </p>
             </div>
@@ -51,17 +48,17 @@
             </Switch>
         </div>
 
-        <dl class="grid grid-cols-2 gap-3 mt-5">
-            <div class="px-3 py-2.5 border border-gray-100 rounded-lg bg-gray-50 dark:bg-dark-surface dark:border-dark-border">
-                <dt class="font-mono text-[10.5px] uppercase tracking-[0.12em] text-gray-500 dark:text-gray-300">
+        <dl class="grid grid-cols-2 mt-4 border border-gray-200 rounded-lg bg-gray-50 dark:bg-dark-canvas dark:border-dark-border">
+            <div class="px-3 py-2.5">
+                <dt class="text-note text-gray-500 dark:text-gray-300">
                     This Trust runs
                 </dt>
                 <dd data-test="auto-upgrade-current" class="mt-1 font-mono text-sm font-semibold text-gray-900 dark:text-gray-100">
                     {{ autoUpgrade.currentRelease ?? "—" }}
                 </dd>
             </div>
-            <div class="px-3 py-2.5 border border-gray-100 rounded-lg bg-gray-50 dark:bg-dark-surface dark:border-dark-border">
-                <dt class="font-mono text-[10.5px] uppercase tracking-[0.12em] text-gray-500 dark:text-gray-300">
+            <div class="px-3 py-2.5 border-l border-gray-200 dark:border-dark-border">
+                <dt class="text-note text-gray-500 dark:text-gray-300">
                     The hub runs
                 </dt>
                 <dd data-test="auto-upgrade-target" class="mt-1 font-mono text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -112,6 +109,16 @@
                 class="p-3 mt-2 overflow-x-auto font-mono text-[11px] text-gray-800 bg-gray-50 border border-gray-200 rounded-lg dark:bg-dark-surface dark:border-dark-border dark:text-gray-200"
             >{{ autoUpgrade.lastAttempt.detail }}</pre>
         </div>
+
+        <!-- Who last changed it (FLIP#2177): a change by hub support is visible to the trust. -->
+        <p v-if="autoUpgrade.lastChange" data-test="auto-upgrade-last-change" class="mt-2 text-[12.5px] text-gray-600 dark:text-gray-300">
+            Last changed by
+            <span class="font-semibold text-gray-900 dark:text-gray-100">{{ autoUpgrade.lastChange.by }}</span>
+            <template v-if="autoUpgrade.lastChange.actedAs === 'HUB'">
+                (FLIP support)
+            </template>,
+            {{ shortDate(autoUpgrade.lastChange.at) }}
+        </p>
 
         <!-- Maintenance window -->
         <fieldset class="pt-4 mt-5 border-t border-gray-200 dark:border-dark-border" :disabled="saving">
@@ -288,6 +295,18 @@ const statusView = computed<IStatusView>(() => {
         icon: "↻",
         classes: AMBER,
         text: `Upgrading to ${a.targetRelease ?? "the hub's release"}. New training jobs wait until it finishes.`
+    };
+    if (state === "NO_TARGET") return {
+        key: "no-target",
+        icon: "–",
+        classes: NEUTRAL,
+        text: "The hub runs a development build, not a release, so there is nothing to upgrade to."
+    };
+    if (state === "UNKNOWN") return {
+        key: "unknown",
+        icon: "?",
+        classes: NEUTRAL,
+        text: "This Trust reports no release (a development build), so the hub cannot tell whether it is behind."
     };
     if (state === "PENDING" && a.enabled) return {
         key: "pending",

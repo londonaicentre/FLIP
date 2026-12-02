@@ -12,10 +12,9 @@
 """A kit-date change reaches the running FL services, and a missing kit fails loudly (FLIP#1738).
 
 The FL services read their kit from EFS once, at start. Before this, bumping FLOWER_KIT_DATE re-synced
-EFS and re-ran the SuperNode key registration while the SuperLink kept serving the old certificates, so
-the registration failed and the resource was left tainted. The four task-definition environment maps now
-carry the kit's S3 source, so the change registers new revisions and rolls the services first; and the
-EFS provisioning task refuses a kit prefix that does not exist instead of syncing nothing.
+EFS while the SuperLink kept serving the old certificates. The task-definition environment maps carry the
+kit's S3 source, so the change registers new revisions and rolls the services; and the EFS provisioning
+task refuses a kit prefix that does not exist instead of syncing nothing.
 """
 
 import re
@@ -26,12 +25,12 @@ from tf_source import hcl_block, strip_comments
 AWS_DIR = Path(__file__).resolve().parents[1]
 LOCALS = strip_comments((AWS_DIR / "locals.tf").read_text())
 EFS_PROVISION = strip_comments((AWS_DIR / "ecs_efs_provision.tf").read_text())
-ECS_FLOWER = strip_comments((AWS_DIR / "ecs_flower.tf").read_text())
 
 KIT_SOURCE_BY_MAP = {
     "fl_server": "local.fl_provision_base_s3",
     "fl_api": "local.fl_provision_base_s3",
     "fl_server_flower": "local.flower_creds_base_s3",
+    "fl_serverapp_flower": "local.flower_creds_base_s3",
     "fl_api_flower": "local.flower_creds_base_s3",
 }
 
@@ -58,10 +57,3 @@ def test_the_provisioning_task_refuses_a_missing_kit_prefix():
     guard = r'aws s3 ls "\$S3_BASE/{path}".*\|\| \{{.*{variable}.*exit 1'
     assert re.search(guard.format(path=r"certificates/server\.pem", variable="FLOWER_KIT_DATE"), flower, re.DOTALL)
     assert re.search(guard.format(path="fl-server-net-1/startup/", variable="FLARE_KIT_DATE"), flare, re.DOTALL)
-
-
-def test_key_registration_runs_after_both_fl_services_are_stable():
-    register = hcl_block(ECS_FLOWER, 'resource "null_resource" "flower_register_supernode_keys"')
-    assert "aws_ecs_service.fl_server_net_1" in register
-    assert "aws_ecs_service.fl_api_net_1" in register
-    assert re.search(r"aws ecs wait services-stable.*--services fl-server-net-1 fl-api-net-1", register, re.DOTALL)

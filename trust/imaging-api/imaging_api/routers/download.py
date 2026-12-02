@@ -10,8 +10,6 @@
 # limitations under the License.
 #
 
-from typing import Annotated
-
 from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -25,8 +23,8 @@ from imaging_api.routers.schemas import (
 )
 from imaging_api.services.approved_cohort import is_served
 from imaging_api.services.archive_layout import study_layout
+from imaging_api.services.data_account import data_headers
 from imaging_api.services.download import download_and_unzip_images, tar_study
-from imaging_api.utils.auth import get_xnat_auth_headers
 from imaging_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
 from imaging_api.utils.exceptions import LocalStorageError, NotFoundError, NotInProjectArchiveError
 from imaging_api.utils.internal_auth import authenticate_fl_client
@@ -34,7 +32,8 @@ from imaging_api.utils.logger import logger
 
 router = APIRouter(prefix="/download", tags=["Download"], dependencies=[Depends(authenticate_fl_client)])
 
-XNATAuthHeaders = Annotated[dict[str, str], Depends(get_xnat_auth_headers)]
+# No route here takes XNAT headers as a dependency (FLIP#2011): each signs its XNAT requests as the data account
+# of the project it was asked for (data_headers), a Member of that project alone, never as the site administrator.
 
 
 async def require_served(central_hub_project_id: str, accession_id: str) -> None:
@@ -85,13 +84,18 @@ async def _cached_study(
     assessor_type: str,
     resource_type: ResourceType,
     force_refresh: bool,
-    headers: dict[str, str],
-) -> str:
-    """Fill the cache for one (accession, resource) and return its folder, mapping service errors to HTTP ones."""
+) -> tuple[str, str]:
+    """
+    Fill the cache for one (accession, resource), mapping service errors to HTTP ones.
+
+    Returns:
+        tuple[str, str]: The plaintext Central Hub project ID, and the study's cached folder.
+    """
     central_hub_project_id = open_project_id(request_data.encrypted_central_hub_project_id)
     await require_served(central_hub_project_id, request_data.accession_id)
+    headers = await run_in_threadpool(data_headers, central_hub_project_id)
     try:
-        return await download_and_unzip_images(
+        return central_hub_project_id, await download_and_unzip_images(
             central_hub_project_id=central_hub_project_id,
             accession_id=request_data.accession_id,
             net_id=net_id,
@@ -128,7 +132,6 @@ async def download_images_by_accession_number(
     assessor_type: str = "scan",
     resource_type: ResourceType = "NIFTI",
     force_refresh: bool = False,
-    headers: XNATAuthHeaders,
 ) -> DownloadImagesResponse:
     """
     Downloads XNAT experiment image data corresponding to a given accession ID and encrypted central hub project ID.
@@ -146,7 +149,6 @@ async def download_images_by_accession_number(
             resources.
         force_refresh (bool): Re-download even when a completed local copy is cached; the cache
         marker is rewritten after the re-download succeeds. Default False.
-        headers (XNATAuthHeaders): XNAT authentication headers.
 
     Returns:
         DownloadImagesResponse: The path where the downloaded and unzipped images are stored.
@@ -155,7 +157,7 @@ async def download_images_by_accession_number(
         HTTPException: If there is an error during decryption, if the resource is not found or has left the project's
                        approved cohort, or if there is an error during download/unzipping.
     """
-    folder = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh, headers)
+    _, folder = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh)
     return DownloadImagesResponse(path=folder)
 
 
@@ -167,7 +169,6 @@ async def stream_images_by_accession_number(
     assessor_type: str = "scan",
     resource_type: ResourceType = "NIFTI",
     force_refresh: bool = False,
-    headers: XNATAuthHeaders,
 ) -> StreamingResponse:
     """
     The route above for a client with no mount of the net's images folder (FLIP#1049): the same sealed project id
@@ -179,13 +180,14 @@ async def stream_images_by_accession_number(
         assessor_type (str): The type of assessor to use for the download. Default is "scan". Can be "assessor".
         resource_type (ResourceType): XNAT resource type, one of DICOM, NIFTI, SEG or ALL.
         force_refresh (bool): Re-download even when a completed local copy is cached. Default False.
-        headers (XNATAuthHeaders): XNAT authentication headers.
 
     Returns:
         StreamingResponse: ``application/x-tar``, the study's files; the cache's own sentinels are left out.
     """
-    folder = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh, headers)
-    return StreamingResponse(tar_study(folder), media_type="application/x-tar")
+    project_id, _ = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh)
+    # Streamed by name from the images root, not from the folder path: the client can relink that path.
+    stream = tar_study(net_id, project_id, request_data.accession_id)
+    return StreamingResponse(stream, media_type="application/x-tar")
 
 
 @router.post(
@@ -198,7 +200,6 @@ async def study_layout_by_accession_number(
     request_data: DownloadImagesRequestData,
     *,
     resource_type: ResourceType = "NIFTI",
-    headers: XNATAuthHeaders,
 ) -> StudyLayoutResponse:
     """
     For a client that mounts its project's directory of XNAT's archive (FLIP#1857): names each scan file's place in
@@ -209,7 +210,6 @@ async def study_layout_by_accession_number(
         net_id (str): The ID of the FL net that will run the training.
         request_data (DownloadImagesRequestData): Contains encrypted central hub project ID and accession ID.
         resource_type (ResourceType): XNAT resource type, one of DICOM, NIFTI, SEG or ALL.
-        headers (XNATAuthHeaders): XNAT authentication headers.
 
     Returns:
         StudyLayoutResponse: The study's files.
@@ -222,6 +222,7 @@ async def study_layout_by_accession_number(
     """
     central_hub_project_id = open_project_id(request_data.encrypted_central_hub_project_id)
     await require_served(central_hub_project_id, request_data.accession_id)
+    headers = await run_in_threadpool(data_headers, central_hub_project_id)
     try:
         files = await run_in_threadpool(
             study_layout, central_hub_project_id, request_data.accession_id, resource_type, headers

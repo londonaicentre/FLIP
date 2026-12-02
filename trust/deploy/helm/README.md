@@ -262,27 +262,44 @@ from `dicom.log` and the container log alike. See
 #### Upgrading: xnat-db moves from PostgreSQL 12 to 16 (FLIP#1812)
 
 PostgreSQL 16 cannot open a PostgreSQL 12 cluster, so this upgrade has to dump and restore XNAT's
-database. `make upgrade-trust-k8s` does it: before `helm upgrade`, `xnat-db-migrate-dump` scales
-`xnat-web` to zero and writes a dump of the `xnat` database beside the running cluster on the
-`xnat-db` volume. The new image keeps its cluster in `pg16/` below the mount, restores the dump
-there on its first start before it accepts connections, and leaves the PostgreSQL 12 cluster in
-place for a rollback. `make xnat-db-remove-old-cluster` shows it, and `YES=1` deletes it once the
+database. The chart does it: a **pre-upgrade hook** (`xnat.db.migrateDump`,
+`templates/xnat-db-migrate-job.yaml`) reads the volume, and when the release's xnat-db image is on a
+newer major it scales `xnat-web` to zero and writes a dump of the `xnat` database beside the running
+cluster on the `xnat-db` volume. The new image keeps its cluster in `pg16/` below the mount, restores
+the dump there on its first start before it accepts connections, and leaves the PostgreSQL 12 cluster
+in place for a rollback. `make xnat-db-remove-old-cluster` shows it, and `YES=1` deletes it once the
 site is confirmed.
+
+Being a hook, it is taken by every Helm path — `make upgrade-trust-k8s`, a plain `helm upgrade` of the
+published chart, and the auto-upgrade agent — and needs no `pods/exec`. If the dump fails, the hook
+scales `xnat-web` back to where it was and fails, so the `helm upgrade` stops and the trust keeps
+serving on the old release; if it succeeds, `xnat-web` stays at zero and the upgrade itself brings it
+back onto the restored database. The hook does nothing when the volume is already on the image's
+major — so an ordinary release upgrade, and an upgrade with `xnat.image.pin` set to an older release,
+passes straight through it.
+
+**Helm has to wait longer than the hook can take**, or it stops waiting on a dump that is still
+running and leaves `xnat-web` at zero on an upgrade that has already failed. The hook's own ceiling is
+`xnat.db.migrateDump.timeoutSeconds` (1800 s) plus the Job's 300 s and a pull margin, so
+`HELM_TIMEOUT` defaults to 45m here and `preflight` refuses a shorter one
+(`scripts/check_helm_timeout.py`); the auto-upgrade agent derives its `--timeout` from the release's
+values the same way. A plain `helm upgrade` needs `--timeout` above that ceiling too — with the
+defaults, 40m or more.
 
 `xnat.db.persistence.pgdataSubdir` keeps its value: it now names the part of the volume xnat-db
 mounts (`subPath`) rather than setting `PGDATA`, so `pgdata` on AKS and EKS still finds the old
-cluster where it was. A plain `helm upgrade` takes no dump. The new xnat-db then refuses to start beside the old cluster, rather than start XNAT empty. To recover:
+cluster where it was. With the hook switched off (`xnat.db.migrateDump.enabled=false`) no dump is
+taken, and the new xnat-db then refuses to start beside the old cluster rather than start XNAT
+empty. To recover:
 
 1. Roll back with `xnat.image.pin` (or `XNAT_TAG` in the kit) and redeploy.
 2. Delete the `xnat-db` pod. The StatefulSet is `OrderedReady`, so Kubernetes does not replace a crash-looping pod with the pinned image on its own.
-3. Once xnat-db is up on the old release, remove the pin and upgrade through `upgrade-trust-k8s`. With the pin left in, the upgrade keeps xnat-db on 12.
+3. Once xnat-db is up on the old release, remove the pin and upgrade again. With the pin left in, the upgrade keeps xnat-db on 12.
 
-The same holds after a rollback: the old cluster has run again, so
-the earlier dump and `pg16/` are out of date, and xnat-db refuses them until `upgrade-trust-k8s`
-takes a new dump, moving that `pg16/` aside as `pg16.replaced-<timestamp>/` for
-`xnat-db-remove-old-cluster` to delete. Resume an upgrade that failed or was interrupted with
-`upgrade-trust-k8s` too, never a plain `helm upgrade`: xnat-db may have run on since the dump was
-taken. The first start's restore runs inside the postStart hook's wait, which is now an hour.
+After a rollback the old cluster has run again, so the earlier dump and `pg16/` are out of date and
+xnat-db refuses them; the next upgrade's hook takes a fresh dump and moves that `pg16/` aside as
+`pg16.replaced-<timestamp>/` for `xnat-db-remove-old-cluster` to delete. The first start's restore
+runs inside the postStart hook's wait, which is now an hour.
 
 #### Upgrading: `trustData.version` replaces the two per-store pins (FLIP#1100)
 
@@ -928,8 +945,7 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 | `omop-postgres-password` | omop-db | PostgreSQL password |
 | `data-access-postgres-password` | data-access-api | Data reader DB password |
 | `orthanc-registered-users` | orthanc | Orthanc registered users, JSON user map e.g. `{"admin": "<password>"}`. Required when `orthanc.enabled` — the env ref is non-optional (asserted on every chart render by the `Helm Template` CI job) and the image refuses to start without users (FLIP-PT-091). Populated by `scripts/generate_values.py` from `ORTHANC_REGISTERED_USERS`, else from the kit's `ORTHANC_USERNAME` / `ORTHANC_PASSWORD` |
-| `xnat-admin-initial-password` | xnat-web, xnat-init | XNAT's factory admin password, from the kit's `XNAT_ADMIN_INITIAL_PASSWORD`. Optional: absent, the chart uses `admin` (see [XNAT admin password](#xnat-admin-password)) |
-| `xnat-admin-password` | xnat-web, xnat-init | This trust's XNAT admin password, from the kit's `XNAT_ADMIN_PASSWORD` |
+| `xnat-admin-password` | xnat-web, xnat-init | The password of FLIP's XNAT administrator, from the kit's `XNAT_ADMIN_PASSWORD` (see [XNAT administrator](#xnat-administrator)) |
 | `xnat-service-user` | xnat-web, imaging-api | XNAT service account username |
 | `xnat-service-password` | xnat-web, imaging-api | XNAT service account password |
 | `xnat-datasource-password` | xnat-web, xnat-db | Password of the `xnat` **application role** — mint via `make generate-xnat-credentials KIT=<CODE>` and fill from the kit with `scripts/generate_values.py`; xnat-web and xnat-db refuse to start on the shipped placeholder or weak values (FLIP-PT-056). imaging-api does not hold it: it reads import status through XNAT's REST API (FLIP#1456) |
@@ -939,21 +955,24 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 For production, use [External Secrets Operator](https://external-secrets.io/) to
 sync secrets from AWS Secrets Manager or HashiCorp Vault.
 
-### XNAT admin password
+### XNAT administrator
 
-XNAT installs with the login `admin` / `admin`. The `xnat-init` hook runs `configure-xnat.sh` on
-every install and upgrade: while XNAT still accepts `xnat-admin-initial-password` it signs in with
-it and changes it to `xnat-admin-password`, and once XNAT refuses it, it signs in with
-`xnat-admin-password` and leaves the password as it is (FLIP#1692). So every later run has
-`admin` refused at least twice first; that is expected. Kits keep `XNAT_ADMIN_INITIAL_PASSWORD=admin`.
+FLIP configures XNAT as its own administrator, `xnat.web.adminUser` (default `flipAdmin`, never `admin`),
+with `xnat-admin-password`, and disables XNAT's built-in `admin` (FLIP#1569). On a new database xnat-web
+seeds `admin` with `xnat-admin-password` (XNAT's `[system] defaultAdminPassword` in `prefs-init.ini`), so XNAT
+never runs on `admin` / `admin`. The `xnat-init` hook signs in as `flipAdmin`, or, until that exists, as
+`admin`. As `admin` it creates `flipAdmin` (roles `Administrator` and `non_expiring`), then disables `admin`
+and clears the plain-text seed XNAT keeps in its preferences. A trust installed before FLIP#1569 is migrated
+the same way by its next deploy.
 
-- **A trust still on `admin`** (installed by an earlier chart, which fed one key to both): set a new
-  `XNAT_ADMIN_PASSWORD` in the kit, rerun `scripts/generate_values.py`, then
-  `make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>`. XNAT still accepts `admin`, so
-  the hook changes it with no refused login.
-- **Changing it later:** change it in XNAT first, then put the same value in the kit, rerun
-  `scripts/generate_values.py` and deploy. A kit-only change fails the hook and counts towards
+- **People** use personal XNAT accounts, never `flipAdmin`.
+- **Changing the password later:** change `flipAdmin`'s password in XNAT first, then put the same value in
+  the kit, rerun `scripts/generate_values.py` and deploy. A kit-only change fails the hook and counts towards
   XNAT's lockout.
+- **The service account's password** is set from `xnat-service-password` on every deploy. imaging-api,
+  MONAI Label and xnat-web carry a `checksum/xnat-credentials` annotation, so they restart when one of the
+  XNAT credentials changes. With `AUTO_UPGRADE` the Secret is outside the release, and the deploy passes
+  the hash as `secrets.xnatCredentialsChecksum`.
 
 ### xnat-db roles and credential rotation
 
@@ -1183,6 +1202,10 @@ make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> AUTO_UPGRADE=1
   together with `secrets.create`.
 - **`autoUpgrade.enabled=true`.**
 
+A trust that runs XNAT needs nothing extra: the agent passes `--set xnat.initJob.enabled=true`, so
+`xnat-init` runs on every upgrade, and the `xnat-db` dump a PostgreSQL major change needs is a
+pre-upgrade hook of the chart (below), not a step of the Makefile.
+
 `preflight` refuses a deploy whose driver cannot see the live release (`release_driver.py
 --deploy-driver`): `helm upgrade --install` would otherwise put a second release on top of the running one.
 That holds both ways — an existing Secret-recorded trust cannot be deployed with `AUTO_UPGRADE=1` until its
@@ -1199,6 +1222,7 @@ turns on.
 | Cannot read Secrets | The Role grants no `secrets` verb at all. The trust's API key reaches the pod as a projected volume with an `items:` list — one key, mounted by the kubelet without consulting the ServiceAccount. The pod never holds the OMOP, XNAT or Grafana passwords. |
 | Namespace-scoped only | One Role and one RoleBinding in the trust's namespace. No ClusterRole, no cluster-scoped resource. |
 | Enumerated kinds, not `*` | The Role lists the kinds this chart renders. `tests/test_upgrade_agent_rbac.py` re-renders the chart across its value variants and fails when a template renders a kind the Role does not cover, so the list cannot silently rot. |
+| Cannot rewrite RBAC it does not hold | Kubernetes refuses a Role or RoleBinding write unless the writer holds its rules. The chart keeps versions out of their labels so upgrades leave them alone, and the agent stops before `helm upgrade` when a release would write one (FLIP#2185). |
 | Writes its own release records | `HELM_DRIVER=configmap`. Helm's Secret driver finds a release by *listing* Secrets with a label selector, and RBAC cannot narrow a list to a name — a list returns contents. ConfigMap records cost this identity configmap write, which is the smaller exposure. |
 
 That last point is a real trade, not a free win: an identity that can write ConfigMaps can rewrite
@@ -1233,10 +1257,66 @@ the migration has to run first, and the agent would report Failed until it does)
 migration that was started and not finished — both, with both revision numbers, which is the case
 worth stopping on rather than guessing about. Exit code 1 means "this trust needs the migration".
 
-The migration itself is not shipped here, and deliberately: it rewrites a release record, and the
-only way to be sure the procedure is safe is to run it end to end on a disposable cluster — an
-adoption step that gets it wrong can take the trust's PersistentVolumeClaims with it. Until that has
-been reproduced, a Secret-recorded trust keeps upgrading by hand with `make upgrade-trust-k8s`.
+To move a trust across, run the migration. It is a plan unless `CONFIRM=1`:
+
+```bash
+make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx>              # what it would do
+make -C trust/deploy/helm migrate-release-driver KUBE_CONTEXT=<ctx> CONFIRM=1    # do it
+make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> AUTO_UPGRADE=1
+```
+
+(`scripts/migrate_release_driver.py` is the script behind the target.) It rewrites the release *record*
+and nothing else: no workload, Service, PVC or StatefulSet is created, changed or deleted, so no pod
+restarts. Every revision moves, so `helm history` and `helm rollback` keep working. Each is cleaned on the
+way, because a Secret-driver release kept the trust's passwords where the agent must not read them:
+
+- **The values** lose `secrets.data`. `secrets` becomes `create: false` with `existingName` set to the live
+  trust Secret (`<release>-flip-trust-secrets`, the name the AUTO_UPGRADE deploy expects). A revision made
+  with `helm upgrade --reuse-values` also holds a copy in the stored chart's defaults (`chart.values`); that
+  is emptied too.
+- **The stored manifest** loses the chart's own Secret (`templates/secrets.yaml`). Helm then no longer
+  counts that Secret as part of the release, so the first `secrets.create=false` deploy leaves it alone
+  instead of deleting it. The live Secret is also marked `helm.sh/resource-policy: keep` as a second guard.
+- **The packaged chart** loses `values-secrets.yaml`, which every revision packaged before `.helmignore`
+  excluded that file carries in `chart.files` — the whole kit, base64, including the AES key. A revision
+  packaged from a current checkout does not have it.
+
+Before writing anything, and again before the Secret records go, it reads the live trust Secret and
+searches every new record for each of its values (plain, JSON-escaped and base64, 8 characters or longer),
+decoding each packaged file first so a value inside one is found rather than missed. One hit anywhere
+stops it, so a copy Helm kept somewhere this list does not name is caught rather than published.
+The Secret records are deleted only after that, and after `helm history` reads the same revisions through
+both drivers. It refuses a release with a Helm operation in flight
+(`pending-*`), and ConfigMap records it did not write itself. A second run reports "nothing to do".
+
+A run that stopped part-way is finished on the next run, whichever step it stopped in: `kubectl create`
+failing on revision k of N leaves the ConfigMaps a subset of the Secrets, `kubectl delete` failing partway
+leaves the Secrets a subset of the ConfigMaps. In both cases the records it did write must match a fresh
+clean copy exactly, the missing ones are written, and the Secret records still present are removed. A
+revision in both stores with any other content is refused, naming the revisions and telling the operator
+to find out which record carries the live release before changing either.
+
+`trust/deploy/e2e/upgrade-agent/run.sh migrate` rehearses this on kind. It installs a trust the old way
+(Secret driver, chart-made Secret, two revisions), migrates it, checks that history is unchanged, that no
+pod, PVC or workload was recreated and that no password is in any ConfigMap, switches it to AUTO_UPGRADE,
+and lets one tick upgrade it.
+
+### Staging trusts: the `staging` channel
+
+`autoUpgrade.channel` is `stable` by default: the agent moves the trust to releases (`vX.Y.Z`) only. A staging
+trust sets `staging` (in its `K8S_PLATFORM_VALUES` overlay, so every deploy keeps it) to also take the staging
+candidates `staging_candidate.yml` cuts from develop (`vX.Y.Z-dev.N`, FLIP#2173), which the staging hub offers
+with `AUTO_UPGRADE_TARGET_RELEASE=latest-candidate`. The agent never moves a trust whose running build is not a
+release or candidate (a `sha-` build from `upgrade-trust-k8s TAG=sha-…`), so put such a trust on a candidate by
+hand once, from a checkout at the candidate's tag:
+`make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=stag TAG=vX.Y.Z-dev.N FL_TAG=vX.Y.Z-dev.N`.
+
+### Running a tick by hand
+
+`make upgrade-agent-tick [KUBE_CONTEXT=…] [NAMESPACE=…] [DRY_RUN=1]` runs one tick now, as a Job created from
+the trust's own upgrade-agent CronJob (`scripts/upgrade-agent-tick.sh`), and follows its log. Same image,
+ServiceAccount and arguments as the hourly tick; `DRY_RUN=1` adds the agent's `--dry-run`, which prints the
+decision and changes nothing. It exits with the Job's outcome.
 
 ### What a tick does
 
@@ -1247,10 +1327,17 @@ get only what is left, so it reports FAILED before the Job is stopped instead of
 SIGTERM on the deadline itself is turned into the same report. It asks the hub whether to
 move; when it does, it claims the lease, pulls the chart at the target release, upgrades with
 `--reset-then-reuse-values` so the new chart's defaults apply, the live per-trust values are kept on top,
-and only `global.image.tag` moves, then waits
-for `trust-api /health` to report the new release before telling the hub it succeeded. The per-image
-pins (`omopDb`, `orthanc`, `xnat`, `flClient`) are deliberately *not* touched: those are kit settings,
-not upgrades.
+and `global.image.tag` moves, then waits
+for `trust-api /health` to report the new release before telling the hub it succeeded. The FL client's
+pin moves with it when it equals the release being left (`make upgrade-trust-k8s` pins it that way); a
+pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds and stay. Before
+`helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
+write a Role or RoleBinding (FLIP#2185).
+
+The stored values are only what the site set: `make` passes no copy of the chart's `values.yaml`
+(`VALUES_FILE` is empty unless a site names its own file). A release deployed before FLIP#2212 stored
+every default and so kept the old ones on each agent upgrade; one `make upgrade-trust-k8s` from a release
+with the fix resets it.
 
 ## Architecture
 

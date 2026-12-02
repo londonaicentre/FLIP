@@ -45,7 +45,9 @@ jobs:
           # PyPI as `flip` and is versioned independently of the platform, so it describes a
           # different artefact than the one being released.
           VERSION=$(grep -m1 '^version' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
-          PREV_TAG=$(git tag --list 'v*.*.*' | sort -V | tail -n1)
+          # Stable releases only: release candidates and staging candidates (vX.Y.Z-dev.N, FLIP#2173)
+          # sort above the release they precede.
+          PREV_TAG=$(git tag --list 'v*.*.*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
 
           if [[ -z "$VERSION" ]]; then
             echo "ERROR: Could not extract version from the root pyproject.toml."

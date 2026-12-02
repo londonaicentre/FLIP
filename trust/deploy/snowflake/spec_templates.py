@@ -677,7 +677,7 @@ def _xnat_web(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Ren
         "XNAT_ROOT": xnat_root,
         "XNAT_EMAIL": kit.get("XNAT_EMAIL", ""),
         "TRUST_NAME": kit.get("TRUST_NAME", names.code),
-        "XNAT_ADMIN_USER": kit.get("XNAT_ADMIN_USER", "admin"),
+        "XNAT_ADMIN_USER": kit.get("XNAT_ADMIN_USER", "flipAdmin"),
         "XNAT_SERVICE_USER": kit.get("XNAT_SERVICE_USER", ""),
         "XNAT_PORT": str(dicom_port),
         "XNAT_AETITLE": kit.get("XNAT_AETITLE", "").strip() or "XNAT",
@@ -802,6 +802,9 @@ def _orthanc(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Rend
                                     "AET": aet,
                                     "Host": names.short_dns("xnat-web"),
                                     "Port": kit.get("XNAT_PORT", "8104"),
+                                    # XNAT queries and retrieves by C-MOVE; never C-GET or C-STORE (FLIP-SR-102).
+                                    "AllowGet": False,
+                                    "AllowStore": False,
                                 }
                                 for aet in [kit.get("XNAT_AETITLE", "").strip() or "XNAT"]
                             }
@@ -914,16 +917,10 @@ def _xnat_configure(kit: dict[str, str], names: Names, digests: dict[str, str]) 
     """
     env = {
         "XNAT_URL": f"http://{names.dns('xnat-web')}:8080",
-        "XNAT_ADMIN_USER": kit.get("XNAT_ADMIN_USER", "admin"),
+        "XNAT_ADMIN_USER": kit.get("XNAT_ADMIN_USER", "flipAdmin"),
         "XNAT_SERVICE_USER": kit.get("XNAT_SERVICE_USER", ""),
         "XNAT_PORT": kit.get("XNAT_PORT", "8104"),
         "XNAT_AETITLE": kit.get("XNAT_AETITLE", "").strip() or "XNAT",
-        # XNAT's factory password unless the kit names the one in force. Not a secret
-        # object: it is the published default of an uninitialised site, and a kit that
-        # carries a real rotated value should put it in XNAT_ADMIN_PASSWORD instead.
-        # No XNAT_ADMIN_INITIAL_PASSWORD: the script defaults it to XNAT's factory "admin",
-        # which is what a fresh site answers to. The kit's value is a credential and must
-        # never sit in a spec's plain env (it did, and was also the wrong password).
         "XNAT_AUTH_PROBE_ATTEMPTS": "1",
         **_pacs_env(kit, names),
     }
