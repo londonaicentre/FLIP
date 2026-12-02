@@ -56,10 +56,24 @@ jobs:
     outputs:
       configured: ${{ steps.role.outputs.set }}
     steps:
+      - name: Check the branch tip
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)"
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+            echo 'A newer commit superseded this publication.'
+            exit 0
+          fi
+          echo 'current=true' >> "$GITHUB_OUTPUT"
       # A job-level `if` is evaluated before the environment's variables load,
       # so whether this environment publishes at all is decided here, once.
       # Until the role exists the publish is skipped rather than failed.
       - name: Check for the UI-publish role
+        if: steps.current.outputs.current == 'true'
         id: role
         env:
           ROLE_ARN: ${{ vars.TF_UI_PUBLISH_ROLE_ARN }}

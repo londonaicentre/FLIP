@@ -723,9 +723,9 @@ retry limit is reached, it ends as `FINISHED:CAN_NOT_SCHEDULE`; the elapsed time
 With a count of 1, the client stops at start unless
 `nvidia-smi` in the pod sees a GPU (see [Pods in CrashLoopBackOff](#pods-in-crashloopbackoff)).
 
-The NVFLARE client renders the kit's `log_config.template.json` using `logLevel` (default `INFO`).
-Older kits without that template use `log_config.json.default` unchanged. Missing or unwritable log
-configuration stops the client with an explicit error.
+The NVFLARE client's `log_config.json` is the kit's `log_config.json.default` with the root logger at
+`logLevel` (default `INFO`). A missing or unwritable log configuration, or a `logLevel` that is not a
+logging level, stops the client with an explicit error.
 
 ### NVFLARE job pods: a GPU only while a job runs (FLIP#1428)
 
@@ -944,8 +944,7 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 | `omop-postgres-password` | omop-db | PostgreSQL password |
 | `data-access-postgres-password` | data-access-api | Data reader DB password |
 | `orthanc-registered-users` | orthanc | Orthanc registered users, JSON user map e.g. `{"admin": "<password>"}`. Required when `orthanc.enabled` — the env ref is non-optional (asserted on every chart render by the `Helm Template` CI job) and the image refuses to start without users (FLIP-PT-091). Populated by `scripts/generate_values.py` from `ORTHANC_REGISTERED_USERS`, else from the kit's `ORTHANC_USERNAME` / `ORTHANC_PASSWORD` |
-| `xnat-admin-initial-password` | xnat-web, xnat-init | XNAT's factory admin password, from the kit's `XNAT_ADMIN_INITIAL_PASSWORD`. Optional: absent, the chart uses `admin` (see [XNAT admin password](#xnat-admin-password)) |
-| `xnat-admin-password` | xnat-web, xnat-init | This trust's XNAT admin password, from the kit's `XNAT_ADMIN_PASSWORD` |
+| `xnat-admin-password` | xnat-web, xnat-init | The password of FLIP's XNAT administrator, from the kit's `XNAT_ADMIN_PASSWORD` (see [XNAT administrator](#xnat-administrator)) |
 | `xnat-service-user` | xnat-web, imaging-api | XNAT service account username |
 | `xnat-service-password` | xnat-web, imaging-api | XNAT service account password |
 | `xnat-datasource-password` | xnat-web, xnat-db | Password of the `xnat` **application role** — mint via `make generate-xnat-credentials KIT=<CODE>` and fill from the kit with `scripts/generate_values.py`; xnat-web and xnat-db refuse to start on the shipped placeholder or weak values (FLIP-PT-056). imaging-api does not hold it: it reads import status through XNAT's REST API (FLIP#1456) |
@@ -955,21 +954,24 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 For production, use [External Secrets Operator](https://external-secrets.io/) to
 sync secrets from AWS Secrets Manager or HashiCorp Vault.
 
-### XNAT admin password
+### XNAT administrator
 
-XNAT installs with the login `admin` / `admin`. The `xnat-init` hook runs `configure-xnat.sh` on
-every install and upgrade: while XNAT still accepts `xnat-admin-initial-password` it signs in with
-it and changes it to `xnat-admin-password`, and once XNAT refuses it, it signs in with
-`xnat-admin-password` and leaves the password as it is (FLIP#1692). So every later run has
-`admin` refused at least twice first; that is expected. Kits keep `XNAT_ADMIN_INITIAL_PASSWORD=admin`.
+FLIP configures XNAT as its own administrator, `xnat.web.adminUser` (default `flipAdmin`, never `admin`),
+with `xnat-admin-password`, and disables XNAT's built-in `admin` (FLIP#1569). On a new database xnat-web
+seeds `admin` with `xnat-admin-password` (XNAT's `[system] defaultAdminPassword` in `prefs-init.ini`), so XNAT
+never runs on `admin` / `admin`. The `xnat-init` hook signs in as `flipAdmin`, or, until that exists, as
+`admin`. As `admin` it creates `flipAdmin` (roles `Administrator` and `non_expiring`), then disables `admin`
+and clears the plain-text seed XNAT keeps in its preferences. A trust installed before FLIP#1569 is migrated
+the same way by its next deploy.
 
-- **A trust still on `admin`** (installed by an earlier chart, which fed one key to both): set a new
-  `XNAT_ADMIN_PASSWORD` in the kit, rerun `scripts/generate_values.py`, then
-  `make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>`. XNAT still accepts `admin`, so
-  the hook changes it with no refused login.
-- **Changing it later:** change it in XNAT first, then put the same value in the kit, rerun
-  `scripts/generate_values.py` and deploy. A kit-only change fails the hook and counts towards
+- **People** use personal XNAT accounts, never `flipAdmin`.
+- **Changing the password later:** change `flipAdmin`'s password in XNAT first, then put the same value in
+  the kit, rerun `scripts/generate_values.py` and deploy. A kit-only change fails the hook and counts towards
   XNAT's lockout.
+- **The service account's password** is set from `xnat-service-password` on every deploy. imaging-api,
+  MONAI Label and xnat-web carry a `checksum/xnat-credentials` annotation, so they restart when one of the
+  XNAT credentials changes. With `AUTO_UPGRADE` the Secret is outside the release, and the deploy passes
+  the hash as `secrets.xnatCredentialsChecksum`.
 
 ### xnat-db roles and credential rotation
 
@@ -1330,6 +1332,11 @@ pin moves with it when it equals the release being left (`make upgrade-trust-k8s
 pin to another build, and the `omopDb`, `orthanc` and `xnat` pins, are kit holds and stay. Before
 `helm upgrade` the agent runs the same upgrade as a dry run and stops, changing nothing, if Helm would
 write a Role or RoleBinding (FLIP#2185).
+
+The stored values are only what the site set: `make` passes no copy of the chart's `values.yaml`
+(`VALUES_FILE` is empty unless a site names its own file). A release deployed before FLIP#2212 stored
+every default and so kept the old ones on each agent upgrade; one `make upgrade-trust-k8s` from a release
+with the fix resets it.
 
 ## Architecture
 

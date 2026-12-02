@@ -212,16 +212,16 @@ class TheWaitFollowsTheBuilds(unittest.TestCase):
 
 class TerraformApplyUsesTheBudgets(unittest.TestCase):
     def setUp(self) -> None:
-        self.text = code_text(WORKFLOWS / "terraform_apply.yml")
+        self.text = code_text(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
 
     def test_the_wait_step_asks_the_script_not_a_diff(self) -> None:
         step = step_block(self.text, "Decide how long to wait for this commit's images")
         assert 'run: deploy/aws/scripts/image-wait-budgets.sh >> "$GITHUB_OUTPUT"' in step
-        assert "FL_BACKEND: ${{ vars.FL_BACKEND }}" in step
-        assert "GHCR_WAIT_SECONDS: ${{ vars.GHCR_WAIT_SECONDS || 900 }}" in step
+        assert "FL_BACKEND: ${{ env.CI_VARS_FL_BACKEND }}" in step
+        assert "GHCR_WAIT_SECONDS: ${{ env.CI_VARS_GHCR_WAIT_SECONDS || 900 }}" in step
         # A release's images come from tag-dispatched builds; the script does not ask about it.
         assert "RELEASE_TAG: ${{ inputs.release_tag }}" in step
-        assert "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in step
+        assert "GH_TOKEN: ${{ inputs.github_token }}" in step
         assert "git diff" not in step
         assert "event.before" not in step
 
@@ -229,8 +229,8 @@ class TerraformApplyUsesTheBudgets(unittest.TestCase):
         step = step_block(self.text, "Resolve the image tags to pin")
         assert "GHCR_WAIT_SECONDS_HUB: ${{ steps.wait.outputs.hub }}" in step
         assert "GHCR_WAIT_SECONDS_FL: ${{ steps.wait.outputs.fl }}" in step
-        assert "GHCR_WAIT_SECONDS: ${{ vars.GHCR_WAIT_SECONDS || 900 }}" in step
-        assert "FL_BACKEND: ${{ vars.FL_BACKEND }}" in step
+        assert "GHCR_WAIT_SECONDS: ${{ env.CI_VARS_GHCR_WAIT_SECONDS || 900 }}" in step
+        assert "FL_BACKEND: ${{ env.CI_VARS_FL_BACKEND }}" in step
 
 
 if __name__ == "__main__":

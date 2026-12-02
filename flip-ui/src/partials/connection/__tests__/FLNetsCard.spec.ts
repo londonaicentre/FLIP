@@ -60,6 +60,7 @@ const stubs = {
     AiButton: { template: "<button @click='$emit(\"click\", $event)'><slot /></button>" },
     "icon-ph-check-circle-duotone": { template: "<span />" },
     "icon-ph-x-circle-duotone": { template: "<span />" },
+    "icon-ph-minus-circle-duotone": { template: "<span />" },
     "icon-ph-archive-duotone": { template: "<span />" }
 };
 
@@ -425,6 +426,39 @@ describe("FLNetsCard", () => {
             const wrapper = mountFLNetsCard();
             expect(heading(wrapper)).toContain("Unhealthy");
         });
+    });
+
+    const netWithNotInRunClient = (): IFLStatus => ({
+        name: "net-1",
+        fl_backend: "flower",
+        online: true,
+        clients: [
+            {
+                name: "Trust_1",
+                online: true,
+                status: "CONNECTED"
+            },
+            {
+                name: "Trust_2",
+                online: false,
+                status: "NOT_IN_RUN"
+            }
+        ]
+    });
+
+    it("renders \"Not in this run\" for a NOT_IN_RUN client", () => {
+        mockSwrvData.value = [netWithNotInRunClient()];
+        const wrapper = mountFLNetsCard();
+        const labels = wrapper.findAll("[data-test='client-not-in-run']");
+        expect(labels.length).toBe(1);
+        expect(labels[0].text()).toBe("Not in this run");
+    });
+
+    it("a NOT_IN_RUN client does not mark the net unhealthy", () => {
+        mockSwrvData.value = [netWithNotInRunClient()];
+        const wrapper = mountFLNetsCard();
+        expect(wrapper.find("h3").text()).toContain("Healthy");
+        expect(wrapper.find("h3").text()).not.toContain("Unhealthy");
     });
 
     it("explains an offline net in its own box instead of rendering it empty", () => {

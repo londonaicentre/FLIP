@@ -13,7 +13,8 @@
 
 Requests to flip-api should pass the edge (CloudFront, its WAF and its logs). VPC-wide rules on flip-api's
 task port and on the internal NLB let anything in the VPC skip it, so in-VPC callers are named by security
-group instead: fl-server on flip-api (job callbacks), and fl-api on the NLB's FL listener (its FLARE admin
+group instead: fl-server on flip-api (job callbacks; on Flower also the ServerApp task, which runs the
+ServerApp outside the SuperLink's container, #2162), and fl-api on the NLB's FL listener (its FLARE admin
 kit dials the bare ``fl-server-net-1`` name, which resolves to the NLB).
 
 The checks work on the whole root, so a rule added in another file, or written another way, still fails.
@@ -50,8 +51,9 @@ def _ingress_rules_on(security_group: str) -> dict[str, str]:
 def test_every_reference_to_the_two_groups_is_accounted_for() -> None:
     """A rule the discovery above cannot see (another resource type, a local, inline) still fails here."""
     allowed = {
-        # flip-api SG: three ingress rules, one egress rule, a source for RDS Proxy and fl-api, one attachment.
-        FLIP_API_SG: 3 + 1 + 2 + 1,
+        # flip-api SG: four ingress rules (one Flower-only), one egress rule, a source for RDS Proxy and fl-api,
+        # one attachment.
+        FLIP_API_SG: 4 + 1 + 2 + 1,
         # NLB SG: the fl-api rule, the two targets that admit it, its one attachment.
         NLB_SG: 1 + 2 + 1,
     }
@@ -86,6 +88,7 @@ def test_flip_api_admits_its_load_balancers_and_fl_server_never_a_cidr() -> None
     assert set(rules) == {
         "ecs_flip_api_ingress_alb_http",
         "ecs_flip_api_ingress_fl_server_http",
+        "ecs_flip_api_ingress_fl_serverapp_http",
         "ecs_flip_api_ingress_internal_nlb",
     }, sorted(rules)
     for name, body in rules.items():
@@ -95,6 +98,13 @@ def test_flip_api_admits_its_load_balancers_and_fl_server_never_a_cidr() -> None
     assert re.search(r"source_security_group_id\s*=\s*aws_security_group\.ecs_fl_server\.id", callbacks)
     assert re.search(r"from_port\s*=\s*local\.api_container_port", callbacks)
     assert re.search(r"to_port\s*=\s*local\.api_container_port", callbacks)
+    # On Flower the callbacks come from the ServerApp task (#2162): Flower-only, same port, a group not a CIDR.
+    serverapp = rules["ecs_flip_api_ingress_fl_serverapp_http"]
+    assert re.search(r'count\s*=\s*var\.fl_backend\s*==\s*"flower"\s*\?\s*1\s*:\s*0', serverapp), serverapp
+    assert re.search(r"source_security_group_id\s*=\s*aws_security_group\.ecs_fl_serverapp\[0\]\.id", serverapp)
+    assert re.search(r"from_port\s*=\s*local\.api_container_port", serverapp)
+    assert re.search(r"to_port\s*=\s*local\.api_container_port", serverapp)
+    assert re.search(r"create_before_destroy\s*=\s*true", serverapp), serverapp
 
 
 def test_the_callback_rule_is_replaced_without_a_gap() -> None:

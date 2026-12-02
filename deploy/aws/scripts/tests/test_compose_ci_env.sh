@@ -211,8 +211,9 @@ for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
         continue
     fi
     # Keys appearing as `KEY: ${{ vars.X }}` / `${{ secrets.X }}` in the workflow.
-    wf_keys="$(grep -oE '^[[:space:]]+[A-Z][A-Z0-9_]*:[[:space:]]+\$\{\{[[:space:]]*(vars|secrets)\.' "${wf_path}" |
-        sed -E 's/^[[:space:]]+([A-Z0-9_]+):.*/\1/' | LC_ALL=C sort -u)"
+    wf_keys="$(grep -oE '^[[:space:]]+[A-Za-z][A-Za-z0-9_]*:[[:space:]]+\$\{\{[[:space:]]*(vars|secrets)\.' "${wf_path}" |
+        sed -E 's/^[[:space:]]+([A-Za-z0-9_]+):.*/\1/' | tr '[:lower:]' '[:upper:]' |
+        sed -E 's/^CI_(VARS|SECRETS)_//' | LC_ALL=C sort -u)"
     # DOCKER_TAG / DOCKER_FL_TAG / DOCKER_FL_API_TAG are exempt in all three:
     # every workflow now runs
     # resolve-image-tags.sh and inherits its output through $GITHUB_ENV, so a
@@ -248,6 +249,15 @@ hub_offenders=""
 for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
     wf_path="${WORKFLOW_DIR}/${wf}"
     [[ -f "${wf_path}" ]] || continue
+    if [[ "${wf}" == terraform_apply.yml ]]; then
+        action="${WORKFLOW_DIR}/../actions/prepare-terraform/action.yml"
+        if grep -qF 'CI_VARS_TF_HUB: ${{ vars.TF_HUB }}' "${wf_path}" &&
+            [[ "$(grep -cF 'HUB: ${{ env.CI_VARS_TF_HUB }}' "${action}")" -eq 2 ]]; then
+            continue
+        fi
+        hub_offenders="${hub_offenders} ${wf}(composite TF_HUB wiring)"
+        continue
+    fi
     hub_lines="$(grep -oE '^[[:space:]]+HUB:[[:space:]]+.*$' "${wf_path}" | sed -E 's/^[[:space:]]+HUB:[[:space:]]+//')"
     count="$(printf '%s\n' "${hub_lines}" | grep -c .)"
     exact="$(printf '%s\n' "${hub_lines}" | grep -cxF '${{ vars.TF_HUB }}')"
@@ -278,7 +288,9 @@ override_offenders=""
 for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
     wf_path="${WORKFLOW_DIR}/${wf}"
     [[ -f "${wf_path}" ]] || continue
-    grep -q 'resolve-image-tags.sh' "${wf_path}" || resolver_missing="${resolver_missing} ${wf}"
+    resolver_path="${wf_path}"
+    [[ "${wf}" == terraform_apply.yml ]] && resolver_path="${WORKFLOW_DIR}/../actions/prepare-terraform/action.yml"
+    grep -q 'resolve-image-tags.sh' "${resolver_path}" || resolver_missing="${resolver_missing} ${wf}"
     # `FALLBACK_DOCKER_TAG: ${{ vars.DOCKER_TAG }}` is how the resolver is *fed*
     # and is fine; a bare `DOCKER_TAG:` line is the override that is not.
     if grep -qE '^[[:space:]]+DOCKER_(FL_)?TAG:[[:space:]]+\$\{\{' "${wf_path}"; then
@@ -325,6 +337,10 @@ for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
         upload_offenders="${upload_offenders} ${wf}(${disabled}/${steps})"
     fi
 done
+action="${WORKFLOW_DIR}/../actions/prepare-terraform/action.yml"
+steps="$(grep -c 'uses: op5dev/tf-via-pr' "${action}")"
+disabled="$(grep -cE '^[[:space:]]+upload-plan:[[:space:]]*false[[:space:]]*$' "${action}")"
+[[ "${steps}" -gt 0 && "${disabled}" -ge "${steps}" ]] || upload_offenders="${upload_offenders} prepare-terraform(${disabled}/${steps})"
 if [[ -z "${upload_offenders}" ]]; then
     ok "every tf-via-pr step sets upload-plan: false"
 else
@@ -537,6 +553,7 @@ class_offenders=""
 for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
     wf_path="${WORKFLOW_DIR}/${wf}"
     [[ -f "${wf_path}" ]] || continue
+    [[ "${wf}" == terraform_apply.yml ]] && wf_path="${WORKFLOW_DIR}/../actions/prepare-terraform/action.yml"
     # Anchored to the key: an explanatory comment above the line must not be read
     # as its value.
     class_lines="$(grep -oE '^[[:space:]]*EXPECTED_ENV_CLASS:[[:space:]]*.*$' "${wf_path}" |

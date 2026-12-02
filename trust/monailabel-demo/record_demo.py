@@ -36,7 +36,7 @@ from choose_clicks import Click, Point, choose
 from playwright.sync_api import APIRequestContext, Locator, Page, Playwright, sync_playwright
 
 XNAT = os.environ.get("XNAT_URL", "http://127.0.0.1:8105").rstrip("/")
-USER = os.environ.get("XNAT_USER", "admin")
+USER = os.environ.get("XNAT_USER", "flipAdmin")
 PASSWORD = os.environ["XNAT_PASSWORD"]
 EXPERIMENT = os.environ["XNAT_EXPERIMENT"]
 SAM_MODEL = os.environ.get("SAM_MODEL", "sam_2d")

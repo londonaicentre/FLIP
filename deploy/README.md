@@ -176,7 +176,10 @@ FL backends** ([FLIP#566](https://github.com/londonaicentre/FLIP/issues/566)): `
 switches the same task families between FLARE and Flower (SuperLink ports/command/creds — Flower
 additionally needs `FLOWER_KIT_DATE` and provisioned creds uploaded via
 `make -C fl-services/flower provision upload-creds-to-s3 DRYRUN=` (a dry run without `DRYRUN=`), with
-`FLOWER_EXTRA_SERVER_SANS` covering the Cloud Map + public FL hostnames).
+`FLOWER_EXTRA_SERVER_SANS` covering the Cloud Map + public FL hostnames). On Flower the SuperLink runs under
+a supervisor (`fl-server-net-1`), each run's ServerApp is its own service (`fl-serverapp-net-1`, whose task role is
+`ecs-fl-serverapp-task-role`), and a `flower-hub` Secrets Manager secret holds `FLOWER_SUPEREXEC_SECRET` and
+`FLOWER_SUPERVISOR_KEY`; see [`aws/AGENTS.md`](aws/AGENTS.md).
 
 > **Deprecated — hub on EC2/compose** ([FLIP#936](https://github.com/londonaicentre/FLIP/issues/936)):
 > running the hub via `compose.prod*.yml` on an EC2 or self-managed host is not a supported
@@ -257,7 +260,7 @@ widened to buy back the convenience.
 
 Every container drops **all** Linux capabilities (`cap_drop: [ALL]`) and adds back only what the service strictly requires. Containers without `cap_drop`:
 
-- **pgadmin, register-supernode-keys** (dev only): exempt on purpose, because their entrypoints depend on root capabilities and would crash-loop under `cap_drop: ALL`.
+- **pgadmin** (dev only): exempt on purpose, because its entrypoint depends on root capabilities and would crash-loop under `cap_drop: ALL`.
 - **`fl-client-1`/`fl-client-2` in `fl-services/nvflare/compose.dev.yml`**: the standalone dev harness used only by `make -C fl-services/nvflare up` to iterate on the backend outside the full trust stack. They are **not hardened yet**, not blocked from it. They run the same non-root `flare-fl-client` image and kit dirs as the hardened `fl-client-net-*` services, so a later pass can harden them the same way.
 
 The `fl-client-net-*` services a real trust runs (`trust/deploy/compose/compose_trust.*.yml`) are hardened. The per-service grants in the compose files are:
@@ -265,11 +268,12 @@ The `fl-client-net-*` services a real trust runs (`trust/deploy/compose/compose_
 | Service(s) | Granted capabilities | Reason |
 |------------|----------------------|--------|
 | flip-api, fl-api (Flower), trust-api, imaging-api, data-access-api, xnat-web, loki, alloy, grafana | `CHOWN` | In-container init/entrypoint fixes ownership on volume paths it owns. |
-| fl-fleet-proxy-net-* (Flower — production and development) | *(none)* | Plain nginx, baked as the SuperLink's uid 49999 with every writable path under `/tmp`, so it needs no capability: in production it reads the server key as the SuperLink does, in development through the host group (`group_add`), like the FL containers (FLIP#1517). |
+| fl-fleet-proxy-net-*, fl-runtime-proxy-net-* (Flower — production and development) | *(none)* | Plain nginx, baked as the SuperLink's uid 49999 with every writable path under `/tmp`, so it needs no capability: in production it reads the server key as the SuperLink does, in development through the host group (`group_add`), like the FL containers (FLIP#1517). |
 | fl-client-net-* (both backends, production and development) | *(none)* | Runs non-root (GHSA-8465), and Docker grants effective capabilities only to root — a `cap_add` here would land in the bounding set with `CapEff` still `0`, so it would buy nothing. Flower's `flower-supernode` entrypoint does no chmod/chown at all and its dev mounts are `:ro`. FLARE's dev kit (`provision/workspace-dev/`) is written by `make provision` as the host user. The image identity is fixed at `flip`/1000/1000 (FLIP#1171), and the dev composes pass `user: "${UID:-1000}:1000"`, so the container runs as the host user that already owns the kit and needs no `chown` and no capability. In production the Ansible-provisioned `FL_KIT_DIR` is pre-chowned to the container's UID by `aws-ec2-host.yml` / `onprem.yml`; the `DAC_OVERRIDE`/`FOWNER` grant kept for pre-GHSA-8465 root images is gone (FLIP#973). |
 | fl-api (FLARE) | `CHOWN` | The `flare-fl-api` image runs as user `flip` (UID 1000, non-root — fixed by FLIP#1171; it previously varied with whoever built the image), so only the `CHOWN` baseline is needed; `DAC_OVERRIDE` and `FOWNER` are inert for non-root processes. |
 | fl-server (FLARE) | *(none)* | Runs non-root, so capabilities are inert here as they are for fl-client above — `CapEff` stays `0` and a `cap_add` sits unused in the bounding set. (FLIP#1171 removed the earlier `CHOWN`/`DAC_OVERRIDE`/`FOWNER` grants, which had never taken effect.) What actually reads the provisioned kit's 0600 keys and the operator's 0600 AWS SSO token cache is the matching **uid**: the dev compose runs the container as the host user via `user: "${UID:-1000}:1000"`. |
 | fl-server (Flower, development only) | *(none)* | Runs non-root, so capabilities are inert here exactly as for the FLARE fl-server above. It no longer runs as root, because a root SuperLink rewrote any host-owned file it touched, such as the operator's AWS SSO token, as `root:root` (FLIP#1320). It runs as `user: "${UID:-1000}:49999"` with `group_add: ["${DOCKER_GID}"]`, reading the host-provisioned TLS keys through their own owner and group, and sets `HOME=/tmp` so the SuperLink's `~/.flwr` and the ServerApp's torch caches land somewhere the host uid can write on any SuperLink image, rather than in the image user's `/app`. Production runs the image's non-root user with an ECS task IAM role and keeps the `CHOWN` baseline. |
+| fl-serverapp-net-* (Flower — production and development) | *(none)* | Runs non-root, one run per container; it mounts the CA certificate alone and reaches the SuperLink only through `fl-runtime-proxy-net-*` (#2162). |
 | flip-db, omop-db, xnat-db | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` | The official postgres entrypoint runs as root and `gosu`-drops to the `postgres` user (`SETUID`/`SETGID`). On every start it re-runs `chmod 00700 $PGDATA` and a `chown` sweep over the persisted data dir, which on subsequent boots is already owned by `postgres` with mode `0700` — `chmod` on a dir owned by another uid needs `FOWNER` and traversing it needs `DAC_OVERRIDE`. Without them the container exits 1 on a persisted volume (see commit history, FLIP#485). |
 | orthanc | `CHOWN` | Runs non-root (UID 999) from PID 1 (the root-image `DAC_OVERRIDE`/`FOWNER` grant is gone, FLIP#863). The storage bind mount is made 999-writable at the provisioning layer rather than fixed up with in-container caps; `CHOWN` is kept as the shared baseline. |
 | xnat-nginx | `CHOWN`, `NET_BIND_SERVICE` | `NET_BIND_SERVICE` lets the non-root `nginx` user bind port 80 (Docker sets `net.ipv4.ip_unprivileged_port_start=0`, but capabilities are still checked). |
@@ -350,7 +354,7 @@ to the raw socket.
 
 Nearly every container declares `security_opt: [no-new-privileges:true]` to prevent privilege escalation
 via `setuid` binaries or `LD_PRELOAD` injection. The containers without `cap_drop`
-(the dev-only pgadmin and register-supernode-keys, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`, and the XNAT swarm
+(the dev-only pgadmin, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`, and the XNAT swarm
 stack ignores the `security_opt` key (see caveat below).
 
 > **XNAT swarm caveat.** The XNAT stack (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`)
@@ -405,8 +409,7 @@ which the compose files and the ECS task definitions set on the fl-api and the f
 ### FL API Key (flip-api → fl-api-net-N)
 
 Every FL API route except `/health` requires `FL_API_KEY`, sent by flip-api in the `FL_API_KEY_HEADER` header
-(default `X-FL-API-Key`) and compared in constant time. On Flower the key-registration one-shot sends it on
-`/register_node` too. It is dedicated to this hop. `make up`
+(default `X-FL-API-Key`) and compared in constant time. It is dedicated to this hop. `make up`
 mints it into the hub env file; on ECS it is the `fl_api_key` field of the `FLIP_API` secret.
 
 ### Trust-Internal Service Keys (trust-api / imaging-api / fl-client → imaging-api / data-access-api)
@@ -467,7 +470,7 @@ outside the hub's Docker network.
 | --- | --- | --- |
 | `TRUST_API_KEY_HEADER` | flip-api, trust-api | Header name for trust auth |
 | `TRUST_API_KEY` | trust-side kit file | Per-trust plaintext key (hub stores its SHA-256 in the `trust` table's `api_key_hash`) |
-| `FL_API_KEY` | flip-api, fl-api-net-N, Flower `register-supernode-keys-net-N` | Key every FL API route but `/health` requires (header `FL_API_KEY_HEADER`, default `X-FL-API-Key`) |
+| `FL_API_KEY` | flip-api, fl-api-net-N | Key every FL API route but `/health` requires (header `FL_API_KEY_HEADER`, default `X-FL-API-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | trust-api, imaging-api, data-access-api, fl-client | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | trust-side kit file | Per-trust plaintext key, minted by `register_trust`. The hub returns it once and never stores it. |
 | `CENTRAL_HUB_API_URL` | flip-ui, trust-api | Public base URL of flip-api (in prod: CloudFront URL) |

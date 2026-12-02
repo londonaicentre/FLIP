@@ -29,8 +29,7 @@ IAM_ECS = strip_comments((AWS_DIR / "iam_ecs.tf").read_text())
 EFS_PROVISION = strip_comments((AWS_DIR / "ecs_efs_provision.tf").read_text())
 LOCALS = strip_comments((AWS_DIR / "locals.tf").read_text())
 TASK_DEFINITIONS = {
-    name: strip_comments((AWS_DIR / name).read_text())
-    for name in ("ecs_tasks.tf", "ecs_flower.tf", "ecs_efs_provision.tf")
+    name: strip_comments((AWS_DIR / name).read_text()) for name in ("ecs_tasks.tf", "ecs_efs_provision.tf")
 }
 
 CA_STATE_PREFIX = "fl-flare-ca-state"
@@ -70,7 +69,7 @@ def test_the_fl_server_role_reaches_no_bucket_and_no_key():
 
 def test_the_fl_server_tasks_are_not_told_a_bucket():
     task_env = hcl_block(LOCALS, "ecs_task_env = {")
-    for name in ("fl_server = {", "fl_server_flower = merge({"):
+    for name in ("fl_server = {", "fl_server_flower = merge({", "fl_serverapp_flower = {"):
         assert not re.search(r"BUCKET|AWS_", hcl_block(task_env, name)), name
 
 

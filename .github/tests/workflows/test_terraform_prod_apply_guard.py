@@ -76,8 +76,10 @@ class ProductionApplyGuard(unittest.TestCase):
 
     def test_runs_on_main_only_and_before_any_aws_call(self) -> None:
         assert "if: github.ref_name == 'main'\n" in self.step
-        assert self.job.index(f"- name: {STEP}") < self.job.index("- name: Configure AWS credentials")
-        assert self.job.index(f"- name: {STEP}") < self.job.index("- name: Validate the release tag")
+        assert self.job.index(f"- name: {STEP}") < self.job.index("- name: Prepare and plan Terraform")
+        action = (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
+        assert "- name: Configure AWS credentials" in action
+        assert "- name: Validate the release tag" in action
 
     def test_the_first_attempt_at_mains_tip_passes(self) -> None:
         run = self.run_step("1", TIP)
