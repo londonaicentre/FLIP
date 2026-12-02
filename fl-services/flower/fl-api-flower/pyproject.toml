@@ -17,6 +17,7 @@ version = "0.16.2"
 description = "FL API for Flower deployment runtime."
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "boto3>=1.40.0",  # fl-api replaces the ServerApp ECS task around each run (#2162)
     "fastapi>=0.115.11",
     "flwr>=1.43.0",
     "pydantic>=2.11.0",
@@ -27,6 +28,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "boto3-stubs[ecs]>=1.40.0",
     "httpx>=0.28.1",
     "mypy>=1.19.1",
     "pytest-cov>=6.0.0",

@@ -15,7 +15,7 @@
 """On-prem trust readiness checklist.
 
 Diagnoses what's still missing in the operator's setup before `make
-up-onprem-trust KIT=<CODE>` will succeed: docker swarm state,
+up-onprem-trust KIT=<CODE>` will succeed: the host's OS release, docker swarm state,
 kit file presence, Hub-shared block, the hub API / FL endpoint / image
 registries reachable from this host, Kit credentials, FL_KIT_DIR + its
 on-disk contents, OMOP / Orthanc data dirs.
@@ -47,6 +47,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import platform
 import shlex
 import socket
 import subprocess
@@ -226,6 +227,36 @@ def detect_host_gpu_count() -> int | None:
 # ─────────────────────────────────────────────────────────────────────
 # Individual checks (each returns a Check)
 # ─────────────────────────────────────────────────────────────────────
+
+
+def check_host_os() -> Check:
+    """Name the host's OS release, and warn on one FLIP is dropping or has never tested (FLIP#2201).
+
+    Ubuntu 22.04 is why the host scripts other than this checklist still run on Python 3.10, its python3.
+    """
+    label = "Host OS"
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        return Check(label, Status.WARN, "no /etc/os-release: FLIP is documented on Ubuntu 22.04 or newer")
+    name = release.get("PRETTY_NAME") or release.get("NAME") or "unknown"
+    try:
+        version = tuple(int(part) for part in release.get("VERSION_ID", "").split("."))
+    except ValueError:
+        version = ()
+    if release.get("ID") != "ubuntu" or not version:
+        return Check(label, Status.WARN, f"{name}: FLIP is documented and tested on Ubuntu 22.04 or newer only")
+    if version >= (24, 4):
+        return Check(label, Status.PASS, name)
+    move = ["Plan the host's move to Ubuntu 24.04 or newer."]
+    if version >= (22, 4):
+        return Check(
+            label,
+            Status.WARN,
+            f"{name}: supported until the first FLIP release after May 2027, when Canonical's standard support ends",
+            hints=move,
+        )
+    return Check(label, Status.WARN, f"{name} is older than FLIP supports (Ubuntu 22.04 or newer)", hints=move)
 
 
 def check_swarm() -> Check:
@@ -794,8 +825,8 @@ def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
 def check_gpu_capacity(kit_vars: dict[str, str], kit_present: bool, kit: str, kit_path: str | None = None) -> Check:
     """Warn when the kit claims more GPUs than the host actually exposes.
 
-    The fl-client container expands resources.json from a template using
-    NUM_AVAILABLE_GPUS at start-up. If the kit says e.g. 1 but the host has 0
+    The fl-client's init step writes NUM_AVAILABLE_GPUS into resources.json
+    at start-up. If the kit says e.g. 1 but the host has 0
     (Mac without GPU passthrough, CPU-only Linux box, etc.), nvflare crashes
     with `ValueError: num_of_gpus specified (N) exceeds available GPUs: 0.`
     before it ever dials the FL server — and the failure is opaque in the
@@ -1534,6 +1565,7 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
     fl_kit_dir = kit_vars.get("FL_KIT_DIR", "")
 
     rows = [
+        partial(check_host_os),
         partial(check_swarm),
         partial(check_kit_file, kit, kit_file, kit_path),
         partial(check_hub_shared, kit_vars, kit_present),

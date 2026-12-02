@@ -51,10 +51,16 @@ SERVER_COMMON_NAME = "localhost"
 # dev set for non-dev topologies — e.g. the hub ECS deployment needs the
 # Cloud Map name (fl-server-net-1.flip.local) for the fl-api's Exec-API
 # connection and the public FL DNS (fl.<env>.flip.aicentre.co.uk) for the
-# trust SuperNodes (FLIP#566).
-SERVER_SAN_DNS = ["localhost", "superlink", "fl-server-net-1", "fl-server-net-2"] + [
-    san.strip() for san in os.environ.get("FLOWER_EXTRA_SERVER_SANS", "").split(",") if san.strip()
-]
+# trust SuperNodes (FLIP#566). fl-runtime-proxy-net-<N> is the name the hub's ServerApp container dials
+# for the Runtime API, and the runtime proxy serves this certificate (#2162).
+SERVER_SAN_DNS = [
+    "localhost",
+    "superlink",
+    "fl-server-net-1",
+    "fl-server-net-2",
+    "fl-runtime-proxy-net-1",
+    "fl-runtime-proxy-net-2",
+] + [san.strip() for san in os.environ.get("FLOWER_EXTRA_SERVER_SANS", "").split(",") if san.strip()]
 SERVER_SAN_IPS = [
     "127.0.0.1",
     "::1",

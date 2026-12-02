@@ -117,8 +117,8 @@ locals {
   # Env vars per service — the CANONICAL definition of production container
   # config (#936; the compose.prod*.yml files mirror a subset as the
   # local prod-image harness). fl_server/fl_api are the FLARE maps
-  # (compose.prod.nvflare.yml); fl_server_flower/fl_api_flower are the
-  # Flower maps (compose.prod.flower.yml). ecs_tasks.tf selects by
+  # (compose.prod.nvflare.yml); fl_server_flower/fl_serverapp_flower/fl_api_flower
+  # are the Flower maps (compose.prod.flower.yml). ecs_tasks.tf selects by
   # var.fl_backend (#566).
   # The regional S3 endpoint host. One value, two consumers that must agree
   # (FLIP#905): flip-api presigns bundle URLs against it as AWS_ENDPOINT_URL_S3,
@@ -202,8 +202,7 @@ locals {
       FL_WORKSPACE = "/workspace"
       # The kit this task runs on (ecs_efs_provision.tf syncs it to EFS). The image
       # ignores it; it is here so a kit-date change registers a new revision and
-      # rolls the service, which reads the kit only at start. The Flower one-shot
-      # that registers SuperNode keys waits for that rollout (ecs_flower.tf, FLIP#1738).
+      # rolls the service, which reads the kit only at start (FLIP#1738).
       FL_KIT_SOURCE = local.fl_provision_base_s3
     }
     fl_api = {
@@ -236,10 +235,23 @@ locals {
       # it goes with the moved/removed cleanup once that has applied on both estates.
       BUNDLE_URL_ALLOWED_HOSTS = local.s3_regional_endpoint_host
     }
-    # Flower SuperLink (compose.prod.flower.yml fl-server-net-1). TLS +
-    # SuperNode-auth flags travel as the container command (ecs_tasks.tf), not
-    # env.
+    # Flower SuperLink (compose.prod.flower.yml fl-server-net-1), run by its supervisor
+    # (#2162). TLS + SuperNode-auth flags travel as the container command (ecs_tasks.tf),
+    # not env; the supervisor key and SuperExec secret as task-definition secrets.
     fl_server_flower = merge({
+      # The SuperNode public keys the supervisor registers when fl-api resets the SuperLink,
+      # and the CA its own flwr calls to the SuperLink check the server certificate against.
+      KEYS_DIR                    = "/keys"
+      SUPERLINK_ROOT_CERTIFICATES = "/certs/ca.crt"
+      FLWR_TELEMETRY_ENABLED      = "0"
+      # The image's HOME (/app) is on the read-only root filesystem (FLIP#1795).
+      HOME = "/tmp"
+      # Rolls the service on a kit-date change; see fl_server's (FLIP#1738).
+      FL_KIT_SOURCE = local.flower_creds_base_s3
+    })
+    # Flower ServerApp (compose.prod.flower.yml fl-serverapp-net-1, #2162): what the
+    # SuperLink's map carried while the ServerApp ran beside it.
+    fl_serverapp_flower = {
       LOCAL_DEV             = "false"
       NET_ID                = "net-1"
       IMAGES_DIR            = "/app/data/images"
@@ -252,14 +264,15 @@ locals {
       # cold sync outlives Flower's task heartbeat, so the run never starts (FLIP#1418).
       # Researcher package additions ship via image rebuild, not pyproject.
       FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION = "1"
-      # Everything the SuperLink and its ServerApp write goes to the /tmp volume, as in
-      # the dev compose: the image's HOME (/app) and the apps' default WORKING_DIR
-      # (/app/runs) are on the read-only root filesystem (FLIP#1795).
+      FLWR_TELEMETRY_ENABLED                       = "0"
+      # Everything the ServerApp writes goes to the /tmp volume, as in the compose: the
+      # image's HOME (/app) and the apps' default WORKING_DIR (/app/runs) are on the
+      # read-only root filesystem (FLIP#1795).
       HOME        = "/tmp"
       WORKING_DIR = "/tmp/runs"
-      # Rolls the service on a kit-date change; see fl_server's (FLIP#1738).
+      # Rolls the service on a kit-date change, which brings a new CA; see fl_server's (FLIP#1738).
       FL_KIT_SOURCE = local.flower_creds_base_s3
-    })
+    }
     # Flower fl-api (compose.prod.flower.yml fl-api-net-1). SuperLink
     # addresses use the Cloud Map name — the provisioned server cert must
     # carry it as a SAN (FLOWER_EXTRA_SERVER_SANS at provision time).
@@ -270,6 +283,13 @@ locals {
       SUPERLINK_ROOT_CERTIFICATES = "/certs/ca.crt"
       FLOWER_SRC_ROOT             = "/app/src"
       JOB_CREDENTIAL_DIR          = "/app/src/.job-credentials"
+      # The SuperLink's supervisor, which restarts it with only a run's trusts' keys (#2162).
+      SUPERVISOR_URL = "http://${local.service_discovery_names.fl_server}:${local.flower_supervisor_port}"
+      # The ServerApp service whose task fl-api replaces around each run (ecs_services.tf, #2162),
+      # through the ECS API in this region.
+      SERVERAPP_ECS_CLUSTER = aws_ecs_cluster.flip.name
+      SERVERAPP_ECS_SERVICE = "fl-serverapp-net-1"
+      AWS_REGION            = var.AWS_REGION
       # Rolls the service on a kit-date change; see fl_server's (FLIP#1738).
       FL_KIT_SOURCE = local.flower_creds_base_s3
       # Same bundle-fetch allow-list as the FLARE map (FLIP#905), and the same inert old name.

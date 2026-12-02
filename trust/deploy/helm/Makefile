@@ -102,7 +102,11 @@ KUBECTL := kubectl$(if $(KUBE_CONTEXT), --context $(KUBE_CONTEXT))
 HELM := $(HELM_BIN)$(if $(KUBE_CONTEXT), --kube-context $(KUBE_CONTEXT))
 KUBE_CONTEXT_ARG := $(if $(KUBE_CONTEXT),--kube-context $(KUBE_CONTEXT))
 RELEASE_NAME ?= trust-release
-VALUES_FILE ?= $(CHART_DIR)/values.yaml
+# A site's own values file, layered over the chart's defaults. Empty by default: Helm reads the chart's
+# values.yaml by itself, and passing it with -f stores every default in the release as if the site had
+# set it. The upgrade agent re-applies stored values over the new chart's defaults, so such a release
+# would keep the old defaults on every automatic upgrade (FLIP#2212).
+VALUES_FILE ?=
 SECRETS_FILE := $(wildcard $(CHART_DIR)/values-secrets.yaml)
 OVERRIDES_FILE ?=
 
@@ -161,10 +165,14 @@ export HELM_DRIVER := configmap
 endif
 
 # Determine which values files to pass
-VALUES_OPTS := -f $(VALUES_FILE)
+VALUES_OPTS := $(if $(strip $(VALUES_FILE)),-f $(VALUES_FILE))
 ifneq ($(AUTO_UPGRADE_ON),)
+	# The Secret is outside the release, so its XNAT credentials' hash is passed in to roll the pods that
+	# read them when one changes (templates/_helpers.tpl flip-trust.xnatCredentialsChecksum, FLIP#1569).
+	XNAT_CREDENTIALS_CHECKSUM := $(shell grep -E '^[[:space:]]*(xnat-admin-password|xnat-service-user|xnat-service-password):' \
+		$(SECRETS_FILE) /dev/null 2>/dev/null | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
 	VALUES_OPTS := $(VALUES_OPTS) --set autoUpgrade.enabled=true --set secrets.create=false \
-		--set secrets.existingName=$(TRUST_SECRET_NAME)
+		--set secrets.existingName=$(TRUST_SECRET_NAME) --set secrets.xnatCredentialsChecksum=$(XNAT_CREDENTIALS_CHECKSUM)
 else ifneq ($(strip $(SECRETS_FILE)),)
 	VALUES_OPTS := $(VALUES_OPTS) -f $(SECRETS_FILE)
 endif
@@ -263,8 +271,8 @@ preflight: ## Check all prerequisites before deploying (tools, cluster, files, k
 	@case "$(KIT_TRUST_DATA_SEED)" in true|false) ;; *) \
 		echo "❌ TRUST_DATA_SEED must be true or false in $(KIT_FILE), not '$(KIT_TRUST_DATA_SEED)'."; exit 1;; esac
 	@python3 $(CHART_DIR)/scripts/check_helm_timeout.py --helm-timeout "$(HELM_TIMEOUT)" \
-		--values $(VALUES_FILE) \
-		$(if $(strip $(SECRETS_FILE)),--values $(SECRETS_FILE)) \
+		--values $(CHART_DIR)/values.yaml \
+		$(foreach f,$(VALUES_FILE) $(SECRETS_FILE),--values $(f)) \
 		$(foreach f,$(OVERRIDES_FILE) $(PLATFORM_VALUES),--values $(f))
 	@HUB="$(HUB)" \
 	 KIT="$(KIT)" \
@@ -637,11 +645,6 @@ template-egress-variants: ## Render the egress NetworkPolicy in default / harden
 clean: ## Clean up rendered output
 	@rm -f $(CHART_DIR)/*.rendered.yaml
 
-# $(VALUES_OPTS) for a render that starts from a release's own values: without its leading
-# `-f <chart values.yaml>`, which laid over them would reset every key to the chart default (Helm
-# starts from that file anyway). A VALUES_FILE the caller named is kept.
-VALUES_OPTS_OVER_RELEASE = $(if $(filter command environment,$(origin VALUES_FILE)),$(VALUES_OPTS),$(wordlist 3,$(words $(VALUES_OPTS)),$(VALUES_OPTS)))
-
 # Run one of the chart's hook Jobs on its own, outside a helm upgrade: render the chart with the
 # extra --set $(2), and when it renders a Job labelled app.kubernetes.io/component=$(1), replace any
 # earlier run of it and wait. $(3) names it in the output; $(4) is what to say when the chart renders
@@ -667,7 +670,7 @@ define run_chart_job
 	if [ -z "$(strip $(OVERRIDES_FILE))" ]; then \
 		$(HELM) get values $(RELEASE_NAME) --namespace $(NAMESPACE) -o yaml > $$vals \
 			|| { echo "❌  no release $(RELEASE_NAME) in $(NAMESPACE) — pass RELEASE_NAME/NAMESPACE."; exit 1; }; \
-		opts="-f $$vals $(VALUES_OPTS_OVER_RELEASE)"; \
+		opts="-f $$vals $(VALUES_OPTS)"; \
 		echo "   with the values release $(RELEASE_NAME) was deployed with."; \
 	fi; \
 	$(HELM) template $(RELEASE_NAME) $(CHART_DIR) \

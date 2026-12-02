@@ -78,17 +78,22 @@ def step_from(text: str, start: int) -> str:
 
 class TerraformRunExpressions(unittest.TestCase):
     def test_no_expression_is_interpolated_into_a_run_script(self) -> None:
-        for workflow in TERRAFORM_WORKFLOWS:
-            with self.subTest(workflow=workflow):
-                bodies = run_bodies((WORKFLOWS / workflow).read_text())
-                assert bodies, f"{workflow}: no run: scripts found; has the parser drifted from the file?"
-                inline = [f"{workflow}:{n}: {line.strip()}" for n, line in bodies if "${{" in line]
+        paths = [WORKFLOWS / workflow for workflow in TERRAFORM_WORKFLOWS]
+        paths.append(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
+        for path in paths:
+            with self.subTest(workflow=path):
+                bodies = run_bodies(path.read_text())
+                assert bodies, f"{path}: no run: scripts found; has the parser drifted from the file?"
+                inline = [f"{path}:{n}: {line.strip()}" for n, line in bodies if "${{" in line]
                 assert not inline, "pass these through the step's env: block instead:\n" + "\n".join(inline)
 
     def test_tf_via_pr_inputs_carry_no_expression(self) -> None:
         found = 0
-        for workflow in TERRAFORM_WORKFLOWS:
-            text = (WORKFLOWS / workflow).read_text()
+        paths = [WORKFLOWS / workflow for workflow in TERRAFORM_WORKFLOWS]
+        paths.append(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
+        for path in paths:
+            workflow = path.name
+            text = path.read_text()
             for match in TF_VIA_PR.finditer(text):
                 step = step_from(text, match.start())
                 found += 1
@@ -96,17 +101,27 @@ class TerraformRunExpressions(unittest.TestCase):
                     assert "${{" not in step, f"{workflow}: tf-via-pr re-expands its inputs into bash:\n{step}"
                     assert "arg-backend-config: backend.hcl\n" in step, step
                     assert "working-directory: deploy/aws\n" in step, step
-                    assert "> backend.hcl" in text[: match.start()], f"{workflow}: no backend.hcl written before"
+                    preparer = (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
+                    assert "> backend.hcl" in text[: match.start()] or (
+                        workflow == "terraform_apply.yml" and "> backend.hcl" in preparer
+                    ), f"{workflow}: no backend.hcl written before"
         assert found == 3, f"expected tf-via-pr in plan (1) and apply (2), found {found}"
 
     def test_the_backend_file_is_written_from_env(self) -> None:
         for workflow in ("terraform_plan.yml", "terraform_apply.yml"):
             with self.subTest(workflow=workflow):
-                text = (WORKFLOWS / workflow).read_text()
+                path = (
+                    WORKFLOWS / workflow
+                    if workflow == "terraform_plan.yml"
+                    else WORKFLOWS.parent / "actions/prepare-terraform/action.yml"
+                )
+                text = path.read_text()
                 step = text[text.index("- name: Write the Terraform backend settings") :].split("- name:", 2)[1]
                 assert "working-directory: deploy/aws\n" in step
-                assert "FLIP_TFSTATE_BUCKET_NAME: ${{ vars.FLIP_TFSTATE_BUCKET_NAME }}" in step
-                assert "AWS_REGION: ${{ vars.AWS_REGION }}" in step
+                scope = "vars" if workflow == "terraform_plan.yml" else "env.CI_VARS"
+                suffix = "." if scope == "vars" else "_"
+                assert f"FLIP_TFSTATE_BUCKET_NAME: ${{{{ {scope}{suffix}FLIP_TFSTATE_BUCKET_NAME }}}}" in step
+                assert f"AWS_REGION: ${{{{ {scope}{suffix}AWS_REGION }}}}" in step
                 assert '"${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl' in step
 
     def test_the_parser_catches_block_and_one_line_scripts(self) -> None:

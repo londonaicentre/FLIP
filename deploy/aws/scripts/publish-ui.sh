@@ -19,8 +19,8 @@
 #
 #   * hashed bundles are content-addressed, so they are cached for a year;
 #   * index.html and js/window.js reference those bundles and must never be cached;
-#   * --delete removes the previous build, except under demo/: until the old /demo/ URLs redirect to the
-#     demo's own host, the UI bucket still holds the last demo published there (FLIP#2012).
+#   * --delete removes everything the build no longer carries, including the demo that the UI bucket held
+#     under demo/ before the demo had its own host (FLIP#2012).
 #
 # Nothing is invalidated: the networking account's edge serves the bucket (FLIP#749), and the no-cache
 # objects are re-fetched anyway.
@@ -50,7 +50,7 @@ echo "📦 Syncing ${dist} to s3://${bucket}/ ..."
 aws s3 sync "${dist}/" "s3://${bucket}/" \
     --delete \
     --cache-control "public, max-age=31536000, immutable" \
-    --exclude "index.html" --exclude "js/window.js" --exclude "demo/*"
+    --exclude "index.html" --exclude "js/window.js"
 for entry in "${entries[@]}"; do
     case "${entry}" in
         *.html) type="text/html; charset=utf-8" ;;

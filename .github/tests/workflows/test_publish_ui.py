@@ -97,10 +97,10 @@ class PublishUi(unittest.TestCase):
         """Merging this before the platform creates the role must not turn every apply run red."""
         build = job("publish_ui.yml", "build")
         steps = re.findall(r"^      - name: (.+)$", build, re.MULTILINE)
-        assert steps[0] == "Check for the UI-publish role"
+        assert steps[:2] == ["Check the branch tip", "Check for the UI-publish role"]
         guard = r"^      - name: .+\n        if: steps\.role\.outputs\.set == 'true'$"
         guarded = re.findall(guard, build, re.MULTILINE)
-        assert len(guarded) == len(steps) - 1, "every build step after the role check must be skipped without it"
+        assert len(guarded) == len(steps) - 2, "every build step after the role check must be skipped without it"
         assert "configured: ${{ steps.role.outputs.set }}" in build
         assert "if: needs.build.outputs.configured == 'true'" in job("publish_ui.yml", "publish")
 
@@ -155,8 +155,12 @@ class ApplyPublishesTheUi(unittest.TestCase):
         ui = job("terraform_apply.yml", "ui")
         assert "needs: [apply, ui-cognito-ids]" in ui
         assert "uses: ./.github/workflows/publish_ui.yml" in ui
-        gate = "if: always() && needs.apply.result == 'success' && needs.ui-cognito-ids.result == 'success'"
-        assert f"    {gate}\n" in ui, ui
+        assert re.search(
+            r"^    if: always\(\) && needs\.apply\.result == 'success' && "
+            r"needs\.apply\.outputs\.applied == 'true' && needs\.ui-cognito-ids\.result == 'success'$",
+            ui,
+            re.MULTILINE,
+        ), ui
         assert permissions(ui) == {"contents": "read", "id-token": "write"}
 
     @staticmethod
@@ -246,7 +250,7 @@ class ApplyPublishesTheUi(unittest.TestCase):
         """aws-prod has required reviewers: an environment here is one more approval on every production apply."""
         check = job("terraform_apply.yml", "ui-cognito-ids")
         assert "needs: apply\n" in check
-        assert "if: always() && needs.apply.result == 'success'\n" in check
+        assert "if: always() && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true'\n" in check
         assert "permissions: {}" in check
         assert "environment:" not in check
         assert "vars." not in check

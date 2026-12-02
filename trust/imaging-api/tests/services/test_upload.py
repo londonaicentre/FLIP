@@ -10,6 +10,7 @@
 # limitations under the License.
 #
 
+import io
 import os
 import tempfile
 from unittest.mock import MagicMock, patch
@@ -141,24 +142,6 @@ def test_xnat_kept_existing_file_parses_the_body_whatever_the_content_type(body,
 # ── upload_file_to_xnat ──
 
 
-def test_upload_nonexistent_file_to_xnat(headers):
-    file_path = "tests/data/test.dcm"
-
-    with pytest.raises(FileNotFoundError) as exc_info:
-        upload_file_to_xnat(
-            project_id="test",
-            subject_id="XNAT_S00002",
-            experiment_id_or_label="XNAT_E00002",
-            scan_id="1_2_826_0_1_3680043_8_274_1_1_8323329_1189734_1740750875_622789",
-            resource_id="DICOM",
-            file_path=file_path,
-            exist_ok=True,
-            headers=headers,
-        )
-
-    assert str(exc_info.value) == f"[Errno 2] No such file or directory: '{file_path}'"
-
-
 @pytest.mark.parametrize("status_code", [200, 201])
 @patch("imaging_api.services.upload.requests.put")
 def test_upload_file_to_xnat(mock_put, status_code, headers, tmp_path):
@@ -173,6 +156,7 @@ def test_upload_file_to_xnat(mock_put, status_code, headers, tmp_path):
         scan_id="TEST_SCAN",
         resource_id="TEST_FILES",
         file_path=str(file_path),
+        file=io.BytesIO(b"Hello, world!"),
         exist_ok=False,
         headers=headers,
     )
@@ -192,7 +176,17 @@ def test_upload_file_to_xnat_rejected_put_raises(mock_put, status_code, headers,
     file_path.write_bytes(b"data")
 
     with pytest.raises(Exception, match=f"Error uploading file .*: {status_code} rejected"):
-        upload_file_to_xnat("PROJ", "SUBJ", "EXP", "SCAN1", "DICOM", str(file_path), exist_ok=False, headers=headers)
+        upload_file_to_xnat(
+            "PROJ",
+            "SUBJ",
+            "EXP",
+            "SCAN1",
+            "DICOM",
+            str(file_path),
+            io.BytesIO(b"data"),
+            exist_ok=False,
+            headers=headers,
+        )
 
 
 @pytest.mark.parametrize(
@@ -206,7 +200,15 @@ def test_upload_sends_overwrite_only_when_exist_ok_and_no_pre_check(
     file_path.write_bytes(b"image-data")
 
     uploaded_url = upload_file_to_xnat(
-        "PROJ", "SUBJ", "EXP", "SCAN1", "NIFTI", str(file_path), exist_ok=exist_ok, headers={}
+        "PROJ",
+        "SUBJ",
+        "EXP",
+        "SCAN1",
+        "NIFTI",
+        str(file_path),
+        io.BytesIO(b"image-data"),
+        exist_ok=exist_ok,
+        headers={},
     )
 
     assert [request.method for request in sent_xnat_requests] == ["PUT"]
@@ -221,7 +223,17 @@ def test_upload_file_exist_ok_false_already_exists(mock_put, headers, tmp_path):
     file_path.write_bytes(b"data")
 
     with pytest.raises(AlreadyExistsError, match="File already exists on XNAT"):
-        upload_file_to_xnat("PROJ", "SUBJ", "EXP", "SCAN1", "DICOM", str(file_path), exist_ok=False, headers=headers)
+        upload_file_to_xnat(
+            "PROJ",
+            "SUBJ",
+            "EXP",
+            "SCAN1",
+            "DICOM",
+            str(file_path),
+            io.BytesIO(b"data"),
+            exist_ok=False,
+            headers=headers,
+        )
 
     assert "overwrite" not in urlsplit(mock_put.call_args.args[0]).query
 
@@ -352,6 +364,52 @@ class TestUploadDataToXnat:
             mock_invalidate.assert_called_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("upload_results", "invalidated"),
+        [
+            # b.nii written, then XNAT keeps a.nii: b.nii changed the accession, so the cache is stale.
+            (["url-b", AlreadyExistsError("File already exists on XNAT: url-a")], True),
+            # Refused at the first file: nothing was written, so the cache stays.
+            ([AlreadyExistsError("File already exists on XNAT: url-b")], False),
+        ],
+    )
+    @patch("imaging_api.services.upload.create_xnat_scan")
+    @patch("imaging_api.services.upload.get_subject_id_from_experiment_response", return_value="SUBJ1")
+    @patch("imaging_api.services.upload.get_experiment", return_value=_experiment_response())
+    @patch("imaging_api.services.upload.get_project_from_central_hub_project_id")
+    async def test_refused_upload_invalidates_cache_only_if_a_file_was_written(
+        self, mock_get_project, mock_get_exp, mock_get_subj, mock_create_scan, upload_results, invalidated, headers
+    ):
+        """A multi-file upload stops at the first file XNAT keeps, with the ones before it written (FLIP#1488)."""
+        mock_get_project.return_value = MagicMock(ID="PROJ1")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            upload_dir = os.path.join(tmp_dir, "net1", "upload")
+            os.makedirs(upload_dir)
+            for name in ("b.nii", "a.nii"):
+                with open(os.path.join(upload_dir, name), "w") as f:
+                    f.write("nifti-data")
+            sentinel = self._seed_download_sentinel(tmp_dir, "net2", "hub-proj-1", "ACC123")
+
+            with (
+                patch("imaging_api.services.upload.BASE_IMAGES_DOWNLOAD_DIR", tmp_dir),
+                patch("imaging_api.services.upload.upload_file_to_xnat", side_effect=upload_results),
+                pytest.raises(AlreadyExistsError),
+            ):
+                await upload_data_to_xnat(
+                    central_hub_project_id="hub-proj-1",
+                    accession_id="ACC123",
+                    net_id="net1",
+                    scan_id="SCAN1",
+                    resource_id="NIFTI",
+                    files_relative_paths_to_upload=["b.nii", "a.nii"],
+                    exist_ok=False,
+                    headers=headers,
+                )
+
+            assert os.path.exists(sentinel) is not invalidated
+
+    @pytest.mark.asyncio
     async def test_file_not_found(self, headers):
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch("imaging_api.services.upload.BASE_IMAGES_DOWNLOAD_DIR", tmp_dir):
@@ -363,6 +421,24 @@ class TestUploadDataToXnat:
                         scan_id="SCAN1",
                         resource_id="NIFTI",
                         files_relative_paths_to_upload=["nonexistent.nii"],
+                        exist_ok=False,
+                        headers=headers,
+                    )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["../net2/upload/scan.nii", "/etc/passwd", "a/./scan.nii/.."])
+    async def test_a_file_path_that_leaves_the_upload_directory_is_rejected(self, headers, path):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._seed_upload_file(tmp_dir)
+            with patch("imaging_api.services.upload.BASE_IMAGES_DOWNLOAD_DIR", tmp_dir):
+                with pytest.raises(ValueError, match="Path traversal detected in file path"):
+                    await upload_data_to_xnat(
+                        central_hub_project_id="hub-proj-1",
+                        accession_id="ACC123",
+                        net_id="net1",
+                        scan_id="SCAN1",
+                        resource_id="NIFTI",
+                        files_relative_paths_to_upload=[path],
                         exist_ok=False,
                         headers=headers,
                     )
@@ -466,7 +542,9 @@ def test_identifiers_stay_in_one_segment_at_http_boundary(sink, xnat_path_segmen
     else:
         file_path = tmp_path / "image ?#% α.nii.gz"
         file_path.write_bytes(b"image-data")
-        uploaded_url = upload_file_to_xnat(raw, raw, raw, raw, raw, str(file_path), exist_ok=False, headers=headers)
+        uploaded_url = upload_file_to_xnat(
+            raw, raw, raw, raw, raw, str(file_path), io.BytesIO(b"data"), exist_ok=False, headers=headers
+        )
         expected_path = (
             f"/data/projects/{encoded}/subjects/{encoded}/experiments/{encoded}/scans/{encoded}/resources/{encoded}"
             "/files/image%20%3F%23%25%20%CE%B1.nii.gz"
@@ -516,7 +594,7 @@ def test_empty_and_dot_segments_fail_before_http(sink, field, invalid, tmp_path,
     if sink == "upload":
         file_path = tmp_path / "image.nii.gz"
         file_path.write_bytes(b"image-data")
-        kwargs.update(file_path=str(file_path), exist_ok=False)
+        kwargs.update(file_path=str(file_path), file=io.BytesIO(b"image-data"), exist_ok=False)
     with pytest.raises(ValueError, match="empty or a dot-segment"):
         call(**kwargs)
     assert sent_xnat_requests == []
@@ -525,5 +603,5 @@ def test_empty_and_dot_segments_fail_before_http(sink, field, invalid, tmp_path,
 @pytest.mark.parametrize("file_path", ["", ".", ".."])
 def test_unusable_upload_filename_fails_before_http(file_path, sent_xnat_requests):
     with pytest.raises(ValueError, match="empty or a dot-segment"):
-        upload_file_to_xnat("PROJ", "SUBJ", "EXP", "SCAN", "NIFTI", file_path, exist_ok=False, headers={})
+        upload_file_to_xnat("PROJ", "SUBJ", "EXP", "SCAN", "NIFTI", file_path, io.BytesIO(), exist_ok=False, headers={})
     assert sent_xnat_requests == []
