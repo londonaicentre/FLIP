@@ -23,9 +23,9 @@
 #   PROD_DIR      absolute/relative path to the `prod_NN` dir nvflare provision wrote
 #   SERVICES_DIR  destination services/ dir the kits are restructured into
 #   VERBOSE       "true" to emit vlog lines (any other value silences them)
-# The *_template helpers leave ${LOG_LEVEL} / ${NUM_AVAILABLE_GPUS} /
-# ${MEMORY_PER_GPU_IN_GIB} as literal placeholders — they are expanded later at
-# container start, not here.
+# What a FLIP kit holds that NVFLARE's does not (the authorization policy, a foreground
+# start.sh) is written during provisioning itself, by the project file's
+# FlipKitBuilder (../flip_kit_builder.py); the callers put that directory on PYTHONPATH.
 
 log() { echo "$*"; }
 vlog() { if [[ "${VERBOSE:-false}" == "true" ]]; then echo "   [verbose] $*"; fi }
@@ -61,7 +61,6 @@ get_participant_names_by_type() {
 restructure_participant() {
     local participant_name="$1"
     local participant_name_dest="$2"
-    local is_client="$3"
 
     local src_path="${PROD_DIR}/${participant_name}"
     local dest_path="${SERVICES_DIR}/${participant_name_dest}"
@@ -91,67 +90,4 @@ restructure_participant() {
         vlog "Moving 'readme.txt' to '${dest_path}/'"
         mv "${src_path}/readme.txt" "${dest_path}/"
     fi
-
-    # Fix start.sh to run in foreground (remove & from sub_start.sh call)
-    local start_script="${dest_path}/startup/start.sh"
-    if [[ -f "${start_script}" ]]; then
-        vlog "Modifying start.sh script to run 'sub_start.sh' process in foreground (removing &)"
-        # `sed -i` without a suffix is GNU-only: BSD/macOS sed reads the next
-        # argument as the backup suffix, so the script becomes the suffix and the
-        # file becomes the script ("extra characters at the end of p command").
-        # `-i.bak` is accepted by both; drop the backup afterwards.
-        sed -i.bak 's|\$DIR/sub_start.sh &|\$DIR/sub_start.sh|g' "${start_script}"
-        rm -f "${start_script}.bak"
-    fi
-
-    # Create log_config.template.json
-    local local_dir="${dest_path}/local"
-    if [[ -d "${local_dir}" ]]; then
-        create_log_config_template "${local_dir}"
-    fi
-
-    # Create resources template configs (FL clients only)
-    if [[ -d "${local_dir}" && "${is_client}" == "1" ]]; then
-        create_resources_template "${local_dir}"
-    fi
-}
-
-# Create log_config.template.json from log_config.json.default
-create_log_config_template() {
-    local local_dir="$1"
-    local default_file="log_config.json.default"
-    local template_file="log_config.template.json"
-    local src="${local_dir}/${default_file}"
-    local dest="${local_dir}/${template_file}"
-
-    if [[ ! -f "${src}" ]]; then
-        vlog "File ${src} not found, skipping"
-        return
-    fi
-    vlog "Creating ${template_file}"
-
-    # Replace "level": "INFO" with "level": "${LOG_LEVEL}"
-    sed 's|"level"[[:space:]]*:[[:space:]]*"INFO"|"level": "${LOG_LEVEL}"|g' \
-        "${src}" > "${dest}"
-}
-
-# Create resources.template.json from resources.json.default (FL clients only)
-create_resources_template() {
-    local local_dir="$1"
-    local default_file="resources.json.default"
-    local template_file="resources.template.json"
-    local src="${local_dir}/${default_file}"
-    local dest="${local_dir}/${template_file}"
-
-    if [[ ! -f "${src}" ]]; then
-        vlog "File ${src} not found, skipping"
-        return
-    fi
-    vlog "Creating ${template_file}"
-
-    # Replace num_of_gpus and mem_per_gpu_in_GiB with template variables
-    sed -E '
-      s|"num_of_gpus"[[:space:]]*:[[:space:]]*[0-9]+|"num_of_gpus": ${NUM_AVAILABLE_GPUS}|g;
-      s|"mem_per_gpu_in_GiB"[[:space:]]*:[[:space:]]*[0-9]+|"mem_per_gpu_in_GiB": ${MEMORY_PER_GPU_IN_GIB}|g
-    ' "${src}" > "${dest}"
 }

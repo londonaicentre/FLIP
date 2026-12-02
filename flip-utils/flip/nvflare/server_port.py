@@ -12,7 +12,7 @@
 
 """Point an NVFLARE client kit at the FL server port the trust dials (FLIP#2051).
 
-Run by the fl-client's init step (``python -m flip.nvflare.server_port /app/startup/fed_client.json``).
+Called by the fl-client's init step, through ``flip.nvflare.site_config``.
 NVFLARE takes the server address only from ``servers[0].service.target`` in the kit's
 ``startup/fed_client.json``, and nothing in ``local/`` or the environment overrides it. The trust's kit
 file names the port (``FL_EDGE_PORT``, or the site's own ``FL_EDGE_PORT_OVERRIDE``), so this sets the
@@ -24,7 +24,6 @@ NVFLARE 2.9 does not sign a plain kit, so the edit is safe. A kit that carries `
 
 import json
 import os
-import sys
 from pathlib import Path
 
 ENV_VAR = "FL_EDGE_PORT"
@@ -66,34 +65,3 @@ def set_server_port(fed_client: Path, port: str) -> str | None:
     tmp.write_text(json.dumps(config, indent=2) + "\n")
     os.replace(tmp, fed_client)
     return old
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Apply ``FL_EDGE_PORT`` to the kit named on the command line.
-
-    Args:
-        argv (list[str] | None): The arguments, the path of ``fed_client.json``; ``sys.argv[1:]`` if None.
-
-    Returns:
-        int: 0 on success, 1 on a refused port or kit.
-    """
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 1:
-        print("usage: python -m flip.nvflare.server_port <kit>/startup/fed_client.json", file=sys.stderr)
-        return 1
-    port = os.environ.get(ENV_VAR, "").strip()
-    if not port:
-        return 0
-    fed_client = Path(args[0])
-    try:
-        old = set_server_port(fed_client, port)
-    except (OSError, ValueError) as exc:
-        print(f"[fl-client-init] {exc}", file=sys.stderr)
-        return 1
-    if old is not None:
-        print(f"[fl-client-init] {fed_client}: server port {old} -> {port} ({ENV_VAR})")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

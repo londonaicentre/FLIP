@@ -41,7 +41,7 @@
 # caller is responsible for the claim being true, and terraform_apply.yml
 # establishes it the only way that is sound: by asking ECS, in the same job,
 # moments before the plan is read (scripts/staging-power.sh status). It is a
-# measurement, not an operator attestation like fl_quiesced.
+# measurement, not an operator attestation.
 #
 # It releases the ECS half ONLY. An EFS delete still holds: EFS carries uploaded
 # bundles, checkpoints and staged results, and destroying those is just as
@@ -60,10 +60,8 @@
 #     human can still sequence FLIP against aicentre-lza-iac, and it is the point
 #     the advisory exists for — but a PR plan has no business failing a check on
 #     an FL-disruptive diff, which is the apply's decision to make.
-#   * terraform_apply.yml, when the gate itself is skipped by an
-#     `fl_quiesced=true` re-dispatch. Quiescing FL says nothing about whether the
-#     networking account has been updated, so the ingress advisory must survive
-#     the attestation that silences the gate.
+#   * terraform_apply.yml, for both the initial and the fresh apply plan. The
+#     caller consumes FL_IMPACT_OUTPUT and enforces approval separately.
 # A parse error is still exit 2 in this mode: an unreadable plan means the
 # advisory cannot be trusted to be absent, and saying nothing would read as "no
 # ingress change".
@@ -110,14 +108,18 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 #       fl-server, not the hub. Watching it would hold nearly every apply — any
 #       image-tag change updates the task definition — which would leave the
 #       pipeline nominally automatic and practically manual.
-#   aws_ecs_task_definition.flower_register_supernode_keys, .efs_provision
-#       One-shot provisioning tasks; changing the definition does not disturb a
+#   aws_ecs_task_definition.efs_provision
+#       The one-shot provisioning task; changing the definition does not disturb a
 #       running job.
+# Flower's ServerApp (fl_serverapp_net_1, #2162) is watched: a new deployment stops
+# the task running the current run's ServerApp.
 WATCHED_ECS=(
     "aws_ecs_service fl_server_net_1"
     "aws_ecs_service fl_api_net_1"
+    "aws_ecs_service fl_serverapp_net_1"
     "aws_ecs_task_definition fl_server_net_1"
     "aws_ecs_task_definition fl_api_net_1"
+    "aws_ecs_task_definition fl_serverapp_net_1"
 )
 
 # EFS carries FL job state (uploaded bundles, checkpoints, results staged for
@@ -219,6 +221,25 @@ if [[ "${FL_SERVICES_STOPPED}" == "true" && -n "${ecs_hits}" ]]; then
     ecs_hits=""
 fi
 
+# A caller can classify a plan without interpreting human-readable log output.
+# Write only after all selectors have succeeded, so malformed input never emits
+# a misleading safe result. The normal exit codes and advisory remain unchanged.
+if [[ -n "${FL_IMPACT_OUTPUT:-}" ]]; then
+    if [[ -n "${ecs_hits}" || -n "${efs_hits}" ]]; then
+        # Compare the complete changes, not just their addresses, after the
+        # approval wait. The digest avoids exposing plan values in job outputs.
+        fingerprint="$(jq -S -c "[.resource_changes[]
+            | select(((${ecs_selector}) and ${ACTION_FILTER} and \"${FL_SERVICES_STOPPED}\" != \"true\")
+                or ((${efs_selector}) and (.change.actions | any(. == \"delete\"))))]
+            | sort_by(.address)" "${PLAN_JSON}" | sha256sum | cut -d' ' -f1)" \
+            || die "could not fingerprint FL impact"
+        printf 'fl_impact=true\nfl_fingerprint=%s\n' "${fingerprint}" >> "${FL_IMPACT_OUTPUT}"
+    else
+        printf 'fl_impact=false\n' >> "${FL_IMPACT_OUTPUT}"
+        printf 'fl_fingerprint=none\n' >> "${FL_IMPACT_OUTPUT}"
+    fi
+fi
+
 # Said on every run that used the release, including the ones with nothing to
 # release, so the log records which question the gate actually answered. Without
 # this, "no FL-disruptive changes" is ambiguous between "the plan is harmless"
@@ -239,7 +260,7 @@ announce_stopped_release() {
             echo "### ℹ️ FL gate released: the FL services are stopped"
             echo
             echo "\`fl-server-net-1\` and \`fl-api-net-1\` are at desired count 0, so no training"
-            echo "run can be in flight. No \`fl_quiesced\` dispatch was needed."
+            echo "run can be in flight. No FL quiescence approval was needed."
             if [[ -n "${stopped_ecs_hits}" ]]; then
                 echo
                 echo "| Action | Resource |"
@@ -313,7 +334,7 @@ announce_stopped_release
 emit_lza_ingress_advisory
 
 # Advisory-only: report what the gate would do, and do not do it. Said on stdout
-# at exit 0 so a PR plan check and an fl_quiesced re-dispatch stay green, with the
+# at exit 0 so the PR plan and the workflow's classification stay green, with the
 # resource addresses named so the information is not merely "something would hold".
 if [[ "${ADVISORY_ONLY}" == "true" ]]; then
     echo "ℹ️  ADVISORY: this plan touches FL infrastructure (${total_changes} resource change(s) total)."
@@ -329,16 +350,15 @@ if [[ "${ADVISORY_ONLY}" == "true" ]]; then
             printf '     %-16s %s\n' "${action}" "${address}"
         done <<<"${efs_hits}"
     fi
-    echo "   terraform_apply.yml will hold on merge until FL is quiesced and the apply is"
-    echo "   re-dispatched with fl_quiesced=true. Nothing is held here."
+    echo "   terraform_apply.yml will wait for approval after FL is quiesced."
+    echo "   Nothing is held here."
 
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         {
             echo "### ℹ️ FL infrastructure would be disturbed by applying this plan"
             echo
             echo "**Advisory only** — nothing was held here. On merge,"
-            echo "\`terraform_apply.yml\` holds this plan until FL is quiesced and the apply"
-            echo "is re-dispatched with \`fl_quiesced: true\`."
+            echo "\`terraform_apply.yml\` waits for approval after FL is quiesced."
             echo
             echo "| Action | Resource |"
             echo "| --- | --- |"
@@ -352,7 +372,7 @@ if [[ "${ADVISORY_ONLY}" == "true" ]]; then
     fi
 
     if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-        echo "::warning title=FL infrastructure would be disturbed by this plan::Applying this plan would recreate FL services or delete EFS, so terraform_apply.yml will hold it on merge until FL is quiesced and the apply is re-dispatched with fl_quiesced=true. Advisory only; nothing was held here. See the job summary."
+        echo "::warning title=FL infrastructure would be disturbed by this plan::Applying this plan would recreate FL services or delete EFS, so terraform_apply.yml will hold it on merge until FL is quiesced and the approval is granted. Advisory only; nothing was held here. See the job summary."
     fi
 
     exit 0
@@ -380,11 +400,8 @@ cat >&2 <<'EOF'
      1. Enable deployment mode on the hub — this pauses FL job pickup. Queued jobs
         hold; a running job finishes and frees its net.
      2. Wait until GET /fl/quiesce reports deployment mode ON and no BUSY net.
-     3. Re-run terraform_apply.yml on this branch via workflow_dispatch, with the
-        `fl_quiesced` input set to true. That input is what skips this gate — a
-        plain re-run reads the same plan and holds again. On develop it need not be
-        this commit: a dispatch from a later one still deploys the newest builds.
-     4. Disable deployment mode afterwards.
+     3. Approve the waiting FL quiescence environment in the workflow run.
+     4. Disable deployment mode after the deployment finishes.
 
    Runbook: deploy/aws/README.md, "Terraform CI: plan on PR, apply on
    merge" > "What an automated apply will not do".
@@ -413,14 +430,13 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         done <<<"${efs_hits}"
         echo
         echo "**To proceed:** enable deployment mode on the hub, wait until"
-        echo "\`GET /fl/quiesce\` reports deployment mode ON and no BUSY net, then re-run"
-        echo "\`terraform_apply.yml\` via \`workflow_dispatch\` with \`fl_quiesced: true\`."
-        echo "A plain re-run reads the same plan and holds again."
+        echo "\`GET /fl/quiesce\` reports deployment mode ON and no BUSY net, then"
+        echo "approve the waiting FL quiescence environment in the workflow run."
     } >>"${GITHUB_STEP_SUMMARY}"
 fi
 
 if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-    echo "::warning title=Apply held — FL infrastructure would be disturbed::The plan succeeded but was not applied, because it would recreate FL services or delete EFS. Quiesce FL, then re-run terraform_apply.yml via workflow_dispatch with fl_quiesced set to true. See the job summary."
+    echo "::warning title=Apply held — FL infrastructure would be disturbed::The plan succeeded but was not applied, because it would recreate FL services or delete EFS. Quiesce FL, then approve the waiting FL quiescence environment. See the job summary."
 fi
 
 exit 1

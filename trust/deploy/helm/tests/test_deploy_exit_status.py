@@ -124,6 +124,20 @@ def test_a_healthy_deploy_exits_zero(tmp_path):
     assert "wait job" in calls
 
 
+@pytest.mark.parametrize(("make_args", "passed"), [((), None), (("VALUES_FILE=site-values.yaml",), "site-values.yaml")])
+def test_the_release_stores_no_copy_of_the_charts_defaults(tmp_path, make_args, passed):
+    """Helm reads the chart's values.yaml itself. Passed with -f, every default is stored as an override, and an
+    auto-upgrade (which re-applies the stored overrides) then keeps the old chart's defaults (FLIP#2212)."""
+    result, calls = _make(tmp_path, "deploy-release", make_args=make_args)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    upgrade = next(line for line in calls.splitlines() if line.startswith("helm upgrade ")).split()
+    files = [upgrade[i + 1] for i, arg in enumerate(upgrade) if arg in {"-f", "--values"}]
+    assert not [f for f in files if f.endswith("/values.yaml")], upgrade
+    if passed:
+        assert passed in files, upgrade
+
+
 def test_a_rejected_upgrade_fails_the_release_step_and_never_reaches_xnat_init(tmp_path):
     result, calls = _make(tmp_path, "deploy-release", HELM_UPGRADE_RC="1")
     assert result.returncode != 0, result.stdout + result.stderr

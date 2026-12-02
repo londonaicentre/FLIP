@@ -128,8 +128,13 @@
                         </button>
                     </MenuItem>
                 </div>
-                <p v-if="appVersion" class="px-4 py-1 text-xs text-right text-gray-500 dark:text-gray-300 truncate">
-                    {{ appVersion }}
+                <p
+                    v-for="line in versionLines"
+                    :key="line"
+                    class="px-4 py-1 text-xs text-right text-gray-500 dark:text-gray-300 truncate"
+                    data-test="app-version"
+                >
+                    {{ line }}
                 </p>
             </MenuItems>
         </transition>
@@ -140,6 +145,7 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/vue";
 import { computed } from "vue";
 
+import { useHubVersion } from "@/composables/useTrustPolls";
 import { IS_DEMO } from "@/demo/bootstrap";
 import UserAvatar from "@/partials/users/UserAvatar.vue";
 import { routeChange } from "@/router";
@@ -175,5 +181,15 @@ const changePassword = () => {
 };
 
 const appVersion = window.RELEASE_VERSION;
+const hubVersion = useHubVersion();
+
+// The UI is republished at every apply, the hub API only rebuilt when flip-api changes, so on staging the two
+// builds differ: name both then. A release rebuilds both, so production shows one line (FLIP#2195).
+const versionLines = computed(() => {
+    const api = hubVersion.value;
+    if (!appVersion) return api ? [`API ${api}`] : [];
+
+    return !api || api === appVersion ? [appVersion] : [`UI ${appVersion}`, `API ${api}`];
+});
 
 </script>

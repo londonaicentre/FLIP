@@ -112,6 +112,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "flip-api": ("aws_ecs_service.flip_api", "aws_ecs_task_definition.flip_api"),
     "fl-api-net-1": ("aws_ecs_service.fl_api_net_1", "aws_ecs_task_definition.fl_api_net_1"),
     "fl-server-net-1": ("aws_ecs_service.fl_server_net_1", "aws_ecs_task_definition.fl_server_net_1"),
+    "fl-serverapp-net-1": ("aws_ecs_service.fl_serverapp_net_1", "aws_ecs_task_definition.fl_serverapp_net_1"),
     "RDS Proxy": ("aws_db_proxy.flip_db",),
     "RDS PostgreSQL": ("module.flip_db", "aws_db_subnet_group.flip_db_subnet_group"),
     "EFS": ("aws_efs_file_system.flip_fl",),
@@ -120,7 +121,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     # ---- regional services outside the VPC ----------------------------------------------------------
     "Cognito": ("module.cognito",),
     "SES": ("module.ses",),
-    "Secrets Manager": ("module.flip_api_secret",),
+    "Secrets Manager": ("module.flip_api_secret", "module.flower_hub_secret"),
     "Parameter Store": (
         "aws_ssm_parameter.flip_api_internal_url",
         "aws_ssm_parameter.flip_model_files_uploads_bucket",
@@ -243,13 +244,16 @@ class _Drawn:
             raise RuntimeError(f"TERRAFORM_ADDRESSES declares labels the pictures never draw: {unused}")
 
 
-def _fargate_services(drawn: _Drawn) -> tuple[Node, Node, Node]:
-    """Draw the ECS cluster with its three services; shared by every picture."""
+def _fargate_services(drawn: _Drawn) -> tuple[Node, Node, Node, Node]:
+    """Draw the ECS cluster with its services; shared by every picture."""
     with _cluster(drawn.mark("ECS Fargate cluster")):
         flip_api = drawn.node("flip-api", Fargate)
         fl_api = drawn.node("fl-api-net-1", Fargate)
         fl_server = drawn.node("fl-server-net-1", Fargate)
-    return flip_api, fl_api, fl_server
+        fl_serverapp = drawn.node(
+            "fl-serverapp-net-1", Fargate, caption="fl-serverapp-net-1\n(Flower: one run per task)"
+        )
+    return flip_api, fl_api, fl_server, fl_serverapp
 
 
 def _draw_network(drawn: _Drawn) -> None:
@@ -275,7 +279,7 @@ def _draw_network(drawn: _Drawn) -> None:
                 internal_nlb = drawn.node(
                     "Internal NLB", NLB, caption="Internal NLB\nstatic .251 per subnet\n:443 web · :8002 FL"
                 )
-                flip_api, fl_api, fl_server = _fargate_services(drawn)
+                flip_api, fl_api, fl_server, fl_serverapp = _fargate_services(drawn)
                 cloud_map = drawn.node("Cloud Map", CloudMap, caption="Cloud Map\nflip.local")
                 drawn.node(
                     "SSM bastion", EC2, caption="SSM bastion\n(Session Manager over the\ncentral endpoints, no inbound)"
@@ -307,6 +311,9 @@ def _draw_network(drawn: _Drawn) -> None:
     # Hub-internal control edges.
     fl_server >> Edge(label="logs, metrics, status\nper-job credential", style="dashed") >> flip_api
     flip_api >> Edge(label="submit job") >> fl_api >> Edge(label="admin API") >> fl_server
+    # Flower: the ServerApp reaches the SuperLink only through its runtime proxy sidecar (#2162).
+    fl_serverapp >> Edge(label="Runtime API :9091") >> fl_server
+    fl_serverapp >> Edge(label="logs, metrics, status\nper-job credential", style="dashed") >> flip_api
     cloud_map - Edge(style="dotted", label="service discovery") - fl_api
 
     # The two-phase handoff: this root publishes the NLB's static IPs and ports, the edge stack registers them once.
@@ -325,7 +332,7 @@ def _draw_data(drawn: _Drawn) -> None:
     """
     with _cluster(drawn.mark("Workload account VPC (accelerator-provisioned)")):
         with _cluster(drawn.mark("App subnets") + "\n(route to the TGW)"):
-            flip_api, fl_api, fl_server = _fargate_services(drawn)
+            flip_api, fl_api, fl_server, fl_serverapp = _fargate_services(drawn)
             rds_proxy = drawn.node("RDS Proxy", RDS, caption="RDS Proxy\n(IAM auth, TLS)")
             efs = drawn.node("EFS", EFS, caption="EFS\n(FL workspaces)")
         with _cluster(drawn.mark("Data subnets") + "\n(local routes only)"):
@@ -350,7 +357,7 @@ def _draw_data(drawn: _Drawn) -> None:
     with _cluster("Regional services"):
         cognito = drawn.node("Cognito", Cognito, caption="Cognito user pool\n(TOTP MFA)")
         ses = drawn.node("SES", SES)
-        secrets = drawn.node("Secrets Manager", SecretsManager, caption="Secrets Manager\nFLIP_API")
+        secrets = drawn.node("Secrets Manager", SecretsManager, caption="Secrets Manager\nFLIP_API · flower-hub")
         params = drawn.node("Parameter Store", ParameterStore, caption="Parameter Store\n/flip/*")
         kms = drawn.node("KMS", KMS, caption="KMS\nflip-app-key")
         logs = drawn.node("CloudWatch Logs", CloudwatchLogs)
@@ -359,18 +366,21 @@ def _draw_data(drawn: _Drawn) -> None:
     flip_api >> Edge(label="SQL") >> rds_proxy >> rds
     fl_api >> efs
     fl_server >> efs
+    fl_serverapp >> efs
     endpoints - Edge(style="dotted") - fl_server
     kits >> Edge(label="kits, certs", style="dotted") >> efs
     flip_api >> Edge(label="bundle") >> app_bundles
     fl_api >> Edge(style="dashed") >> app_bundles
     flip_api >> Edge(label="presigned POST / GET") >> model_files
     fl_server >> Edge(label="results") >> fl_results
+    fl_serverapp >> Edge(label="results") >> fl_results
     flip_api >> Edge(style="dashed") >> fl_results
     flip_api >> Edge(label="JWKS, MFA") >> cognito
     flip_api >> Edge(label="email") >> ses
     flip_api >> Edge(style="dotted") >> secrets
     flip_api >> Edge(style="dotted") >> params
     fl_server >> Edge(style="dotted") >> secrets
+    fl_serverapp >> Edge(style="dotted") >> secrets
     fl_api >> Edge(style="dotted") >> logs
     kms - Edge(style="dotted") - model_files
     kms - Edge(style="dotted") - secrets

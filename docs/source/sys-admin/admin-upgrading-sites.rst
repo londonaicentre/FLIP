@@ -232,6 +232,16 @@ The upgrade never re-seeds data and never resets XNAT.
 
 .. note::
 
+   **XNAT data accounts (FLIP#2011).** From the release that carries them, downloads and uploads for the FL client no
+   longer run as XNAT's site administrator. Each FLIP project has an XNAT account of its own
+   (``flip_data_<project id>``) that can read and upload within that project and nothing else. imaging-api creates
+   these accounts itself when it starts after the upgrade, on every kind of trust, so there is nothing to add to the
+   kit and no step to run. To check, read imaging-api's ``/health`` on the trust: ``xnat_data_account`` reads
+   ``ready`` once every project has its account. ``unavailable`` means XNAT refused a step; imaging-api tries again
+   every minute and its log names the step, and the hub shows imaging-api as *degraded* meanwhile.
+
+.. note::
+
    **After a PostgreSQL major upgrade** the old XNAT database stays on disk, so going back to the previous release
    (pin ``XNAT_TAG`` to it) still finds it. Once XNAT is confirmed on the new release, remove it:
 

@@ -44,6 +44,19 @@ def get_quiesce_status(
     Returns:
         IQuiesceStatus: Deployment-mode flag, overall quiesce state, and per-net scheduler status.
     """
+    return read_quiesce_status(db)
+
+
+def read_quiesce_status(db: Session) -> IQuiesceStatus:
+    """
+    Read the quiesce state; the route above and the deploy's own check (``scripts/fl_quiesce.py``) share it.
+
+    Args:
+        db (Session): Database session.
+
+    Returns:
+        IQuiesceStatus: Deployment-mode flag, overall quiesce state, and per-net scheduler status.
+    """
     rows = db.exec(select(FLScheduler, FLNets.name).join(FLNets, FLScheduler.net_id == FLNets.id)).all()  # type: ignore[arg-type]
 
     schedulers = [ISchedulerStatus(net=net_name, status=scheduler.status) for scheduler, net_name in rows]
