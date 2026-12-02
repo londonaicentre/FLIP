@@ -844,8 +844,8 @@ def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
 def check_gpu_capacity(kit_vars: dict[str, str], kit_present: bool, kit: str, kit_path: str | None = None) -> Check:
     """Warn when the kit claims more GPUs than the host actually exposes.
 
-    The fl-client container expands resources.json from a template using
-    NUM_AVAILABLE_GPUS at start-up. If the kit says e.g. 1 but the host has 0
+    The fl-client's init step writes NUM_AVAILABLE_GPUS into resources.json
+    at start-up. If the kit says e.g. 1 but the host has 0
     (Mac without GPU passthrough, CPU-only Linux box, etc.), nvflare crashes
     with `ValueError: num_of_gpus specified (N) exceeds available GPUs: 0.`
     before it ever dials the FL server — and the failure is opaque in the

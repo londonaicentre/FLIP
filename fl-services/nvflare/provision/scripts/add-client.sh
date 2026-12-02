@@ -119,7 +119,7 @@ vlog "add_client YAML:"
 # workspace (nvflare/lighter/provision.py just bypasses the prompt branch), so state/ and
 # the root CA are preserved exactly as before, which is the whole point of add-client.
 log "Adding client '${NEW_CLIENT_NAME}' to net-${NET_NUMBER} via nvflare provision --add_client..."
-uv run --project fl-api-base nvflare provision \
+PYTHONPATH="${SCRIPT_DIR}/.." uv run --project fl-api-base nvflare provision \
     -p "${PROJECT_YAML}" -w "${WORKSPACE_PARENT_DIR}" --add_client "${ADD_CLIENT_YAML}" --force
 
 # The just-written snapshot is the highest-numbered prod_NN (workspace.py only ever
@@ -137,7 +137,7 @@ vlog "New prod snapshot: ${PROD_DIR}"
 # server/admin/existing clients (all reused from state, byte-identical), but we
 # deliberately leave the existing services/ kits untouched and ignore those.
 echo "Restructuring new client into ${SERVICES_DIR}/${NEW_CLIENT_NAME}..."
-restructure_participant "${NEW_CLIENT_NAME}" "${NEW_CLIENT_NAME}" 1
+restructure_participant "${NEW_CLIENT_NAME}" "${NEW_CLIENT_NAME}"
 
 # Sanity check: the new client must be on the network's existing root CA.
 NEW_CA="${SERVICES_DIR}/${NEW_CLIENT_NAME}/startup/rootCA.pem"

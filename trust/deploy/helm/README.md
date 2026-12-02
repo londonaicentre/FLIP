@@ -723,9 +723,9 @@ retry limit is reached, it ends as `FINISHED:CAN_NOT_SCHEDULE`; the elapsed time
 With a count of 1, the client stops at start unless
 `nvidia-smi` in the pod sees a GPU (see [Pods in CrashLoopBackOff](#pods-in-crashloopbackoff)).
 
-The NVFLARE client renders the kit's `log_config.template.json` using `logLevel` (default `INFO`).
-Older kits without that template use `log_config.json.default` unchanged. Missing or unwritable log
-configuration stops the client with an explicit error.
+The NVFLARE client's `log_config.json` is the kit's `log_config.json.default` with the root logger at
+`logLevel` (default `INFO`). A missing or unwritable log configuration, or a `logLevel` that is not a
+logging level, stops the client with an explicit error.
 
 ### NVFLARE job pods: a GPU only while a job runs (FLIP#1428)
 

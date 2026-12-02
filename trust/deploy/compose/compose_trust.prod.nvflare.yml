@@ -99,6 +99,8 @@ services:
     environment:
       - NUM_AVAILABLE_GPUS=${NUM_AVAILABLE_GPUS}
       - MEMORY_PER_GPU_IN_GIB=${MEMORY_PER_GPU_IN_GIB}
+      # The FLARE client's own log level (the kit's optional FL_LOG_LEVEL), rendered into log_config.json.
+      - LOG_LEVEL=${FL_LOG_LEVEL:-INFO}
       - FL_SITE_PRIVACY_POLICY=${FL_SITE_PRIVACY_POLICY:-}
       - FL_SITE_PRIVACY_PERCENTILE=${FL_SITE_PRIVACY_PERCENTILE:-}
       - FL_SITE_PRIVACY_GAMMA=${FL_SITE_PRIVACY_GAMMA:-}
