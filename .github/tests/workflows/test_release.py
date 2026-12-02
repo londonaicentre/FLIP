@@ -575,7 +575,7 @@ class TheReleaseTagValidationRuns(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        text = code_text(WORKFLOWS / "terraform_apply.yml")
+        text = code_text(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
         step = step_block(text, "Validate the release tag")
         body = step[step.index("run: |") + len("run: |") :]
         self.script = textwrap.dedent(body)
@@ -706,6 +706,7 @@ class TerraformApplyTakesTheReleaseTag(unittest.TestCase):
 
     def setUp(self) -> None:
         self.text = code_text(WORKFLOWS / "terraform_apply.yml")
+        self.prepare = code_text(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
 
     def test_the_dispatch_input_exists_and_defaults_to_empty(self) -> None:
         """Empty is the ordinary value: a push-triggered apply must take the sha path unchanged."""
@@ -715,34 +716,35 @@ class TerraformApplyTakesTheReleaseTag(unittest.TestCase):
         assert "type: string" in block
         assert 'default: ""' in block
 
-    def test_the_fl_quiesce_input_and_gate_are_untouched(self) -> None:
-        assert "fl_quiesced:" in self.text
-        gate = step_block(self.text, "Check the plan for FL impact")
+    def test_release_apply_requires_the_same_fl_approval(self) -> None:
+        assert "needs.approve-fl.result == 'success'" in self.text
+        gate = step_block(self.text, "Recheck FL impact after approval")
         assert "scripts/check-fl-plan-impact.sh tfplan.json" in gate
-        assert "if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fl_quiesced) }}" in gate
+        assert "scripts/verify-fl-approval.sh" in gate
 
     def test_the_release_tag_is_validated(self) -> None:
-        step = step_block(self.text, "Validate the release tag")
+        step = step_block(self.prepare, "Validate the release tag")
         assert r"^v[0-9]+\.[0-9]+\.[0-9]+$" in step, step
         assert "if: ${{ inputs.release_tag != '' }}" in step
         # A release is a main/prod event; which estate is applied is chosen by the ref.
         assert 'GITHUB_REF_NAME}" == "main"' in step
 
     def test_the_release_tag_is_forwarded_to_the_resolver(self) -> None:
-        step = step_block(self.text, "Resolve the image tags to pin")
+        step = step_block(self.prepare, "Resolve the image tags to pin")
         assert "RELEASE_TAG: ${{ inputs.release_tag }}" in step
         assert "deploy/aws/scripts/resolve-image-tags.sh" in step
 
     def test_the_sha_path_is_still_what_a_push_resolves(self) -> None:
         """GIT_SHA stays the resolver's input; release_tag is additive, not a replacement."""
-        step = step_block(self.text, "Resolve the image tags to pin")
+        step = step_block(self.prepare, "Resolve the image tags to pin")
         assert "GIT_SHA: ${{ github.sha }}" in step
 
     def test_the_apply_still_serialises_on_one_concurrency_group(self) -> None:
         """The push apply and the release dispatch of the same commit share `tf-apply-main`, and
         cancel-in-progress: false makes the later (release) one queue rather than race."""
         block = self.text[self.text.index("concurrency:") :].split("jobs:")[0]
-        assert "group: tf-apply-${{ github.ref_name }}" in block
+        assert "tf-apply-main" in block
+        assert "queue: max" in block
         assert "cancel-in-progress: false" in block
 
     def test_the_apply_job_permissions_stay_minimal(self) -> None:

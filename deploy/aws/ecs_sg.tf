@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Security groups for the three ECS Fargate services. Each SG is a
+# Security groups for the ECS Fargate services. Each SG is a
 # standalone aws_security_group with standalone aws_security_group_rule
 # resources — never inline rules — to prevent AWS provider drift between
 # plan and apply cycles.
@@ -63,10 +63,10 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_alb_http" {
   }
 }
 
-# fl-server is the only caller inside the VPC: the job callbacks (FLIP_API_INTERNAL_URL over
-# Cloud Map). Every other request comes through the internal NLB's web listener, so it has
-# passed the edge. A VPC-wide rule let anything in the VPC skip the edge (FLIP#2168). The ALB
-# rule above is a leftover with no ALB behind it (main.tf).
+# The job callbacks (FLIP_API_INTERNAL_URL over Cloud Map) are the only calls from inside the
+# VPC: from fl-server, and on Flower from the ServerApp task (rule below). Every other request
+# comes through the internal NLB's web listener, so it has passed the edge. A VPC-wide rule let anything in the VPC
+# skip the edge (FLIP#2168). The ALB rule above is a leftover with no ALB behind it (main.tf).
 resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http" {
   type                     = "ingress"
   description              = "HTTP from fl-server task (job callbacks via Service Discovery)"
@@ -77,6 +77,23 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http" {
   source_security_group_id = aws_security_group.ecs_fl_server.id
 
   # A changed source replaces the rule: create the new one first, so job callbacks never meet a gap.
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# On Flower the job callbacks come from the ServerApp task, which runs the ServerApp outside
+# the SuperLink's container (#2162), so it is flip-api's second caller inside the VPC.
+resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_serverapp_http" {
+  count                    = var.fl_backend == "flower" ? 1 : 0
+  type                     = "ingress"
+  description              = "HTTP from the Flower ServerApp task (job callbacks via Service Discovery)"
+  from_port                = local.api_container_port
+  to_port                  = local.api_container_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.ecs_flip_api.id
+  source_security_group_id = aws_security_group.ecs_fl_serverapp[0].id
+
   lifecycle {
     create_before_destroy = true
   }
@@ -120,10 +137,8 @@ resource "aws_security_group" "ecs_fl_api" {
   }
 }
 
-# The FL API drives the whole net (submit, abort, shut down), so only its callers reach it:
-# flip-api (NET_ENDPOINTS) and, on Flower, the key-registration one-shot (ecs_flower.tf), which
-# runs with this SG and maps node ids on /register_node. A VPC-wide rule handed every route to
-# anything in the VPC, the optional cloud trust EC2 included.
+# The FL API drives the whole net (submit, abort, shut down), and its one caller, flip-api
+# (NET_ENDPOINTS), is the only source this rule admits; nothing else in the VPC reaches it.
 resource "aws_security_group_rule" "ecs_fl_api_ingress_flip_api_http" {
   type                     = "ingress"
   description              = "HTTP from flip-api task"
@@ -132,21 +147,6 @@ resource "aws_security_group_rule" "ecs_fl_api_ingress_flip_api_http" {
   protocol                 = "tcp"
   security_group_id        = aws_security_group.ecs_fl_api.id
   source_security_group_id = aws_security_group.ecs_flip_api.id
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "aws_security_group_rule" "ecs_fl_api_ingress_self_http" {
-  count             = var.fl_backend == "flower" ? 1 : 0
-  type              = "ingress"
-  description       = "HTTP from the Flower key-registration one-shot (same SG)"
-  from_port         = local.api_container_port
-  to_port           = local.api_container_port
-  protocol          = "tcp"
-  security_group_id = aws_security_group.ecs_fl_api.id
-  self              = true
 
   lifecycle {
     create_before_destroy = true
@@ -204,10 +204,9 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_admin" {
 }
 
 # Flower control plane (fl_backend=flower only): the fl-api submits runs to
-# the SuperLink's HTTP APIs (8000: Control, and /health for status) over
-# Cloud Map — direct task-to-task, never via the NLB. The register-supernode-
-# keys one-shot (ecs_flower.tf) runs with the fl-api SG so these same rules
-# cover its 8000 calls.
+# the SuperLink's HTTP APIs (8000: Control, and /health for status) and asks
+# its supervisor (8100) to reset it for each run (#2162), over Cloud Map —
+# direct task-to-task, never via the NLB.
 resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_flower_exec" {
   count                    = var.fl_backend == "flower" ? 1 : 0
   type                     = "ingress"
@@ -223,12 +222,43 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_flower_exec" {
   }
 }
 
-# NVFLARE only. On Flower this port is the SuperLink's Control and Runtime API,
-# which open-source Flower does not authenticate, so it is open to its callers alone:
-# the fl-api and the key-registration one-shot, both on the fl-api SG
-# (ecs_fl_server_ingress_fl_api_flower_exec).
-# A VPC-wide rule would hand it to anything in the VPC and route around the fleet
-# proxy (FLIP#1517), including the optional cloud trust EC2.
+resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_supervisor" {
+  count                    = var.fl_backend == "flower" ? 1 : 0
+  type                     = "ingress"
+  description              = "Flower SuperLink supervisor from fl-api task"
+  from_port                = local.flower_supervisor_port
+  to_port                  = local.flower_supervisor_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.ecs_fl_server.id
+  source_security_group_id = aws_security_group.ecs_fl_api.id
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# The ServerApp's one route to the SuperLink: the runtime proxy sidecar, which
+# serves the Runtime API routes alone (#2162).
+resource "aws_security_group_rule" "ecs_fl_server_ingress_serverapp_runtime" {
+  count                    = var.fl_backend == "flower" ? 1 : 0
+  type                     = "ingress"
+  description              = "Flower runtime proxy from the ServerApp task"
+  from_port                = local.flower_runtime_proxy_port
+  to_port                  = local.flower_runtime_proxy_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.ecs_fl_server.id
+  source_security_group_id = aws_security_group.ecs_fl_serverapp[0].id
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# NVFLARE only. On Flower this port is the SuperLink's Control and Runtime API, which
+# Flower serves without authentication; the fl-api alone reaches it
+# (ecs_fl_server_ingress_fl_api_flower_exec), the ServerApp reaches the Runtime API
+# through the runtime proxy (9091), and trusts reach the SuperLink through the fleet
+# proxy (FLIP#1517) alone.
 resource "aws_security_group_rule" "ecs_fl_server_ingress_vpc_http" {
   count             = var.fl_backend == "flower" ? 0 : 1
   type              = "ingress"
@@ -258,6 +288,43 @@ resource "aws_security_group_rule" "ecs_fl_server_egress_all" {
   to_port           = 0
   protocol          = "-1"
   security_group_id = aws_security_group.ecs_fl_server.id
+  cidr_blocks       = ["0.0.0.0/0"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+############################
+# fl-serverapp-net-1 (Flower only)
+############################
+
+# No ingress: nothing dials the ServerApp. It reaches the SuperLink's runtime proxy
+# (ecs_fl_server_ingress_serverapp_runtime), flip-api over Cloud Map for its
+# callbacks, S3 through URLs flip-api presigns, and EFS (efs.tf).
+resource "aws_security_group" "ecs_fl_serverapp" {
+  count       = var.fl_backend == "flower" ? 1 : 0
+  name_prefix = "ecs-fl-serverapp-"
+  description = "ECS fl-serverapp-net-1 task - no inbound"
+  vpc_id      = local.vpc_id
+
+  tags = {
+    FlipSG = "true"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_security_group_rule" "ecs_fl_serverapp_egress_all" {
+  count             = var.fl_backend == "flower" ? 1 : 0
+  type              = "egress"
+  description       = "Allow all outbound (flip-api callbacks, S3 uploads, EFS)"
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  security_group_id = aws_security_group.ecs_fl_serverapp[0].id
   cidr_blocks       = ["0.0.0.0/0"]
 
   lifecycle {

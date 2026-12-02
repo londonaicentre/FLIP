@@ -61,7 +61,7 @@ def test_an_empty_dryrun_uploads_for_real(backend: str, target: str, kit_date_va
 
 
 def test_the_secure_harness_refuses_to_start_without_the_fl_api_key() -> None:
-    """Its SuperNodes wait on the key-registration one-shot, which an FL API with no key answers 401."""
+    """Its fl-api answers every route but /health 401 without the key, `make submit` included."""
     result = subprocess.run(
         ["make", "-C", str(REPO_ROOT / "fl-services" / "flower"), "-o", "_ensure-dev-dirs", "up-secure"]
         # SECURE_COMPOSE=false: a regressed guard fails here instead of starting a stack.

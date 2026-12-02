@@ -51,7 +51,7 @@ PROD_WORKSPACE_DIR ?= $(PROVISION)/workspace-prod
 STAG_NUM_CLIENTS   ?= 50
 PROD_NUM_CLIENTS   ?= 500
 
-.PHONY: build provision provision-2-nets provision-add-client provision-add-client-stag provision-add-client-prod provision-stag provision-prod upload-kits-to-s3 up down submit
+.PHONY: build provision provision-2-nets provision-add-client provision-add-client-stag provision-add-client-prod provision-stag provision-prod apply-kit-defaults upload-kits-to-s3 up down submit
 
 # Build the FLARE images, tagged $(FL_BUILD_TAG) (:dev unless DOCKER_FL_TAG is given). fl-base must build first, in its own invocation:
 # a plain `FROM flare-fl-base` in the derived Dockerfiles is invisible to Compose's
@@ -133,6 +133,15 @@ upload-kits-to-s3:
 	@echo "⬆️  Uploading FLARE kits (net-$(NET_NUMBER), $(FL_KIT_WORKSPACE)) → $(FL_KIT_S3), CA state → $(FL_CA_STATE_S3) $(DRYRUN)"
 	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER) $(FL_KIT_S3) --delete --exclude "state/*" $(DRYRUN)
 	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3) --delete $(DRYRUN)
+
+# Set FLIP's kit defaults (provision/flip_kit_builder.py: the site authorization policy, the foreground
+# start.sh) in the kits a net ALREADY has, for a network provisioned before a default changed.
+# Certificates and keys are not touched, so no trust is re-enrolled. Development workspace unless
+# HUB=stag|prod. A deployed net then needs the kits uploaded (upload-kits-to-s3) and re-staged at each
+# site: see README.md, "Site authorization policy".
+apply-kit-defaults:
+	PYTHONPATH=$(PROVISION) uv run --project fl-api-base python -m flip_kit_builder \
+		$(if $(IS_DEPLOYED),$(FL_KIT_WORKSPACE),$(DEV_WORKSPACE_DIR))/net-$(NET_NUMBER)/services
 
 # Standalone FL services for one net (fl-server + fl-api + 2 clients), no hub/trusts.
 # Needs `make provision` first; runs on the local :$(FL_BUILD_TAG) images.

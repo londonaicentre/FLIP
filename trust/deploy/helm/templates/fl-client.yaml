@@ -410,8 +410,7 @@ spec:
             - "/keys/supernode_credentials_{{ .Values.trustNumber }}"
             # flwr>=1.36 replaced --clientappio-api-address with --host/--port.
             # Loopback by default: the API is unauthenticated and its ClientApps run
-            # in this container, so the probes below exec a connect from inside it
-            # rather than dial the pod IP (see the values.yaml comment, FLIP#1017).
+            # in this container (see the values.yaml comment, FLIP#1017).
             - "--host"
             - {{ .Values.flClient.flower.supernodeClientAppIoHost | quote }}
             - "--port"
@@ -463,6 +462,11 @@ spec:
             # nor this variable (check-governance and sync-kit fail such a document instead).
             - name: ACCESS_POLICY_FILE
               value: /app/governance/governance.fl_privacy.toml
+            {{- end }}
+            {{- if eq .Values.flBackend "flower" }}
+            # Where supernode-loop.sh beats, and so what the probes check.
+            - name: FLIP_SUPERNODE_HEARTBEAT_FILE
+              value: {{ .Values.flClient.flower.heartbeatFile | quote }}
             {{- end }}
             {{- if eq .Values.flBackend "nvflare" }}
             - name: LOG_LEVEL
@@ -564,15 +568,11 @@ spec:
                 - -c
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
 {{- else }}
-            # The ClientAppIo API listens on loopback (flClient.flower.supernodeClientAppIoHost), which
-            # a tcpSocket probe, dialled against the pod IP, cannot reach: connect from inside instead.
+            # The SuperNode's retry loop is alive: it touches the heartbeat file every retry interval, admitted to
+            # the current run or not (flClient.flower.heartbeatFile, #2162).
             exec:
               command:
-                - python
-                - -I
-                - -S
-                - -c
-                - "import socket; socket.create_connection(('127.0.0.1', {{ .Values.flClient.probes.liveness.port | int }}), 1).close()"
+{{ include "flip-trust.flowerHeartbeatProbe" . | indent 16 }}
 {{- end }}
             initialDelaySeconds: {{ .Values.flClient.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.flClient.probes.liveness.periodSeconds }}
@@ -591,15 +591,11 @@ spec:
                 - -c
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
 {{- else }}
-            # The ClientAppIo API listens on loopback (flClient.flower.supernodeClientAppIoHost), which
-            # a tcpSocket probe, dialled against the pod IP, cannot reach: connect from inside instead.
+            # The SuperNode's retry loop is alive: it touches the heartbeat file every retry interval, admitted to
+            # the current run or not (flClient.flower.heartbeatFile, #2162).
             exec:
               command:
-                - python
-                - -I
-                - -S
-                - -c
-                - "import socket; socket.create_connection(('127.0.0.1', {{ .Values.flClient.probes.readiness.port | int }}), 1).close()"
+{{ include "flip-trust.flowerHeartbeatProbe" . | indent 16 }}
 {{- end }}
             initialDelaySeconds: {{ .Values.flClient.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ .Values.flClient.probes.readiness.periodSeconds }}

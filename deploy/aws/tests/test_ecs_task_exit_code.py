@@ -12,16 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The one-shot ECS tasks ``terraform apply`` runs are judged by their own container (FLIP#1447).
+"""The one-shot ECS task ``terraform apply`` runs is judged by its own container (FLIP#1447).
 
-Two ``null_resource`` provisioners run a Fargate task and read its exit code:
-``provision_efs_certs`` and ``flower_register_supernode_keys``. GuardDuty Runtime Monitoring adds
+A ``null_resource`` provisioner runs a Fargate task and reads its exit code:
+``provision_efs_certs``. GuardDuty Runtime Monitoring adds
 a sidecar (``aws-guardduty-agent-*``) to every Fargate task, and ``describe-tasks`` often lists it
 first, so ``containers[0]`` can be the agent's exit code. A failed task then passes the apply when
 the agent exits 0, and a good apply fails when the agent does not.
 
-Each check now selects the container by the name its task definition gives it. Asserted here two
-ways: over the Terraform source, and by running each provisioner's command (its interpolations
+The check selects the container by the name its task definition gives it. Asserted here two
+ways: over the Terraform source, and by running the provisioner's command (its interpolations
 filled in) against a stub ``aws`` that lists the sidecar first.
 """
 
@@ -40,11 +40,6 @@ CHECKS = {
         "ecs_efs_provision.tf",
         'resource "null_resource" "provision_efs_certs"',
         "efs_provision",
-    ),
-    "flower": (
-        "ecs_flower.tf",
-        'resource "null_resource" "flower_register_supernode_keys"',
-        "flower_register_supernode_keys",
     ),
 }
 

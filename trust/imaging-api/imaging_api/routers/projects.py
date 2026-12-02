@@ -14,6 +14,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
 from imaging_api.config import get_settings
 from imaging_api.routers.schemas import (
@@ -23,6 +24,7 @@ from imaging_api.routers.schemas import (
     Project,
     Subject,
 )
+from imaging_api.services import data_account
 from imaging_api.services.projects import (
     add_central_hub_users_to_project,
     create_project,
@@ -160,6 +162,14 @@ def create_project_from_central_hub_project(
             project.ID, get_settings().DCM2NIIX_IMAGE, central_hub_project.dicom_to_nifti, headers
         )
 
+    # The project's data account reads and uploads its studies for the fl-client (FLIP#2011). A failure does not
+    # stop the project: the reconcile task tries again, and downloads answer 503 until it has succeeded.
+    try:
+        data_account.ensure_account(project, headers)
+    except Exception as e:
+        data_account.set_state(data_account.DataAccountState.UNAVAILABLE)
+        logger.error(f"Could not set up the XNAT data account of project {project.ID}: {e}")
+
     # Add central hub users to imaging project
     # Will create XNAT users if they do not exist, and add them to the XNAT project
     created_users, added_users = add_central_hub_users_to_project(central_hub_project, project.ID, headers)
@@ -197,12 +207,17 @@ async def delete_project_endpoint(project_id: str, headers: XNATAuthHeaders) -> 
         HTTPException: If there is an error during the deletion of the project.
     """
     try:
-        return await delete_project(project_id, headers)
+        project = await delete_project(project_id, headers)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to delete project {project_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+    try:
+        await run_in_threadpool(data_account.disable_account, project, headers)
+    except Exception as e:  # the project is gone, and with it everything the account could reach
+        logger.warning(f"Could not disable the XNAT data account of deleted project {project_id}: {e}")
+    return project
 
 
 # get project details endpoint

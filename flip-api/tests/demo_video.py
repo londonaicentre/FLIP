@@ -237,7 +237,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "--collection-name given to tests.xnat_seg_upload during data enrichment"
         ),
     )
-    parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "admin"))
+    parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
     parser.add_argument("--xnat-password", default=os.environ.get("XNAT_ADMIN_PASSWORD", "admin"))
     parser.add_argument("--cohort-timeout", type=int, default=300)
     parser.add_argument("--image-pull-threshold", type=float, default=0.9)

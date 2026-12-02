@@ -28,13 +28,12 @@ on ECS it is a `secrets` entry of every task that calls the API) and it opens no
 ## Endpoints
 
 - `GET /health` — liveness, and `version`: the baked `FLIP_RELEASE` image tag, or the pyproject version for a local build
-- `POST /register_node`
 - `GET /check_server_status`
 - `GET /check_client_status?targets=<name>&targets=<name>`
 - `GET /list_runs`
 - `POST /upload_app/{model_id}`
 - `POST /submit_run/{job_folder}` — submit a previously uploaded application; `job_folder` is the Central Hub `model_id` (UUID). flip-api's production path (also exposed as the hidden `/submit_job` alias)
-- `POST /submit_tutorial/{tutorial_name}` — submit a pre-baked tutorial folder by name (e.g. `xray_classification`); the local tutorial harness targets this. The name is resolved to `/app/src/<category>/<name>` (mirroring `fl-tutorials/flower/<category>/<name>`) and must match exactly one folder; a flat `/app/src/<name>` is never used
+- `POST /submit_tutorial/{tutorial_name}` — submit a pre-baked tutorial folder by name (e.g. `xray_classification`); the local tutorial harness targets this. The name is resolved to `/app/src/<category>/<name>` (mirroring `fl-tutorials/flower/<category>/<name>`) and must match exactly one folder; a flat `/app/src/<name>` is never used. A tutorial names no trusts, so a supervised net (`SUPERVISOR_URL` set) answers 409: tutorials run only on the standalone composes
 - `DELETE /abort_run/{run_id}`
 
 ## API docs
@@ -101,6 +100,7 @@ registered node mappings to return one item per trust:
 
 - `{"name": "<target>", "status": "CONNECTED"}` when the node is online
 - `{"name": "<target>", "status": "DISCONNECTED"}` otherwise
+- `{"name": "<target>", "status": "NOT_IN_RUN"}` during a run, for a trust the run did not select
 
 If `targets` are omitted, all registered trust names are returned.
 
@@ -111,10 +111,30 @@ If `targets` are omitted, all registered trust names are returned.
 - `SUPERLINK_ROOT_CERTIFICATES` — when set, the check is HTTPS verified against this CA; unset
   (the standalone insecure dev stack), it is plain HTTP
 - `FLOWER_HEALTHCHECK_TIMEOUT_SECONDS` (default `1.0`)
+- `FLOWER_CLI_TIMEOUT_SECONDS` (default `60`) — the longest any `flwr` command fl-api runs but `flwr run` may take;
+  one that takes longer fails its request with a 500
+- `FLOWER_RUN_TIMEOUT_SECONDS` (default `180`) — the same for `flwr run`, which builds and uploads the app. flip-api's
+  submit timeout stays above a submit's worst case (`tests/test_submit_run.py` checks it)
 - `FL_API_KEY`, `FL_API_KEY_HEADER` — see [Authentication](#authentication)
 - `BUNDLE_URL_ALLOWED_ORIGINS` — see below
 - `JOB_CREDENTIAL_DIR` — where the job's hub credential is written for the fl-server; see
   [`fl-services/AGENTS.md`](../../AGENTS.md#environment-variables)
+- `SUPERVISOR_URL` (example: `http://fl-superlink-net-1:8100`), `FLOWER_SUPERVISOR_KEY` — the SuperLink's
+  supervisor and the key it requires. Before each run fl-api resets the SuperLink to the run's trusts' keys alone
+  (`/submit_job` then needs `trusts=Trust_<N>` for each selected slot), and back to every key once the run has
+  ended or been aborted (#2162). A supervisor reply that registers a slot the run did not select fails the submit
+  (502) and returns the net to idle
+- `FLOWER_RUN_WATCH_SECONDS` (default `15`) — on a supervised net, how often fl-api looks whether the run has ended,
+  so the net returns to idle within that time of the run's end rather than at the next request
+- `SERVERAPP_ECS_CLUSTER`, `SERVERAPP_ECS_SERVICE` — set on ECS only: fl-api then replaces the ServerApp's ECS task
+  around each run (`fl_api/utils/serverapp_recycle.py`). `/upload_app` refuses (409) while a run is in progress, and
+  otherwise stops the service's tasks and waits for them to end before it writes a file. `/submit_job` starts the
+  run only once every task of the service started after the latest stop (stopping any older one and waiting for it
+  to end), and fails with 503 after `SERVERAPP_FRESH_TIMEOUT_SECONDS` (default `180`). The end of a run stops the
+  task again. The region is the task's own (`AWS_REGION`)
+- `FLOWER_SUPERVISOR_DISABLED=1` — for the standalone `fl-services/flower` composes only (a hub never sets it): the
+  only way to run without `SUPERVISOR_URL`, and every run is then unscoped. With
+  neither set, `/submit_job` and `/submit_tutorial` answer 503
 
 Flower 1.43 removed the separate gRPC health server (port 9097) the check used to call (FLIP#1914).
 
@@ -161,6 +181,13 @@ range check and its rebinding window left. On a hub deployment that warning is a
 Bundle-fetch logs and errors show the URL's origin and file name, without credentials, query parameters
 or fragments. Download errors name the exception type rather than repeating its URL-bearing message.
 The signed URL is preserved for the actual fetch.
+
+## Dependencies
+
+Besides FastAPI and `flwr` (whose CLI it runs for every SuperLink call), it depends on `boto3`: on the ECS hub it
+stops the Flower ServerApp's ECS task before each run's upload and waits for a fresh one before the run starts
+(`fl_api/utils/serverapp_recycle.py`, #2162). It calls ECS only when `SERVERAPP_ECS_CLUSTER` and
+`SERVERAPP_ECS_SERVICE` are set, which the Compose hubs never do.
 
 ## Development startup with Docker Compose
 

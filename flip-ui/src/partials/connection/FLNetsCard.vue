@@ -80,8 +80,12 @@
                                         data-test="view-project-btn"
                                     >
                                         <span class="flex flex-row items-center gap-4 ">
+                                            <icon-ph-minus-circle-duotone
+                                                v-if="isNotInRun(client)"
+                                                class="w-6 h-6 transition transform rounded-full shrink-0 text-gray-400 dark:text-gray-300 group-hover:scale-110"
+                                            />
                                             <icon-ph-check-circle-duotone
-                                                v-if="client.online"
+                                                v-else-if="client.online"
                                                 class="w-6 h-6 transition transform rounded-full shrink-0 text-green-600 dark:text-green-400 group-hover:scale-110"
                                             />
                                             <icon-ph-x-circle-duotone
@@ -112,6 +116,13 @@
                                                                 data-test="client-fl-kit-slot"
                                                             >
                                                                 FL kit slot: {{ client.fl_kit_slot }}
+                                                            </p>
+                                                            <p
+                                                                v-if="isNotInRun(client)"
+                                                                class="text-xs font-normal text-gray-500 dark:text-gray-300 shrink line-clamp-1"
+                                                                data-test="client-not-in-run"
+                                                            >
+                                                                Not in this run
                                                             </p>
                                                         </span>
                                                     </span>
@@ -209,6 +220,9 @@ const hideDetails = () => {
 const sortedClients = (clients: IFLStatusClients[]): IFLStatusClients[] =>
     [...(clients ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 
+// A trust the current run does not include reads online=false, but that is not a fault.
+const isNotInRun = (client: IFLStatusClients) => client.status === "NOT_IN_RUN";
+
 const formatBackend = (backend: "nvflare" | "flower") =>
     backend === "nvflare" ? "FLARE" : "Flower";
 
@@ -228,6 +242,7 @@ const setAndShowDetails = async (netName: string) => {
 // A net the hub reports offline arrives with clients=[], so checking clients alone is vacuously
 // true for it; the net's own flag has to count too.
 const healthyPlatform = computed(() =>
-    flStatus?.value?.every(net => net.online !== false && net.clients.every(client => client.online)));
+    flStatus?.value?.every(net =>
+        net.online !== false && net.clients.every(client => client.online || isNotInRun(client))));
 
 </script>

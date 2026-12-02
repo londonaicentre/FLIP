@@ -278,3 +278,13 @@ def test_update_site_details_banner_with_none_link(mock_db):
     update_site_details(site_details, mock_db)
 
     assert existing_banner.link == ""
+
+
+@pytest.mark.parametrize(("current", "requested", "cleared"), [(True, False, True), (True, True, False)])
+def test_changing_deployment_mode_takes_it_over_from_a_deploy(mock_db, current, requested, cleared):
+    """A person who changes the mode clears a deploy's hold (FLIP#2209); re-saving it unchanged does not."""
+    mock_db.exec.return_value = MagicMock(first=MagicMock(return_value=SiteConfig(key="DeploymentMode", value=current)))
+
+    update_site_details(ISiteDetails(banner=None, deploymentMode=requested), mock_db)
+
+    assert mock_db.execute.called is cleared

@@ -151,6 +151,11 @@ tag moves (with the FL client's pin when it only tracks the release). If the rel
 RoleBinding, the agent stops first and reports **Failed**, having changed nothing. It then waits for ``trust-api`` to
 come back healthy and report the target release.
 
+A Trust deployed with ``make`` before FLIP#2212 stored a copy of every chart default as one of its own values, so the
+agent kept those old defaults on every upgrade. One upgrade by hand from a release that includes the fix
+(``make upgrade-trust-k8s``; the release notes ask for it anyway, FLIP#2185) stores only the Trust's own values
+again, and from then on a default a new release changes reaches the Trust.
+
 **8–9.** The agent reports success or failure. My Trust shows the result.
 
 ****************

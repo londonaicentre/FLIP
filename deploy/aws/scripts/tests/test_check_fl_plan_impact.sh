@@ -150,8 +150,10 @@ expect_mentions "deployment mode" "points at the quiesce runbook"
 for entry in \
     "aws_ecs_service fl_server_net_1" \
     "aws_ecs_service fl_api_net_1" \
+    "aws_ecs_service fl_serverapp_net_1" \
     "aws_ecs_task_definition fl_server_net_1" \
-    "aws_ecs_task_definition fl_api_net_1"; do
+    "aws_ecs_task_definition fl_api_net_1" \
+    "aws_ecs_task_definition fl_serverapp_net_1"; do
     read -r rtype rname <<<"${entry}"
     run_on "${rtype}.${rname} update holds" "$(plan_with "${rtype} ${rname} ${rtype}.${rname}[0] update")"
     expect_rc 1 "held"
@@ -165,9 +167,8 @@ run_on "flip-api task definition update passes" "$(plan_with \
     "aws_ecs_service flip_api aws_ecs_service.flip_api[0] update")"
 expect_rc 0 "safe to apply"
 
-# 7. Nor the one-shot provisioning tasks.
+# 7. Nor the one-shot provisioning task.
 run_on "one-shot provisioning task changes pass" "$(plan_with \
-    "aws_ecs_task_definition flower_register_supernode_keys aws_ecs_task_definition.flower_register_supernode_keys update" \
     "aws_ecs_task_definition efs_provision aws_ecs_task_definition.efs_provision update")"
 expect_rc 0 "safe to apply"
 
@@ -232,7 +233,7 @@ grep -q 'Apply held' "${summary}" && ok "summary says the apply was held" \
     || no "summary says the apply was held" "$(cat "${summary}")"
 grep -q 'fl_server_net_1' "${summary}" && ok "summary names the offending resource" \
     || no "summary names the offending resource"
-grep -q 'fl_quiesced' "${summary}" && ok "summary carries the remedy" \
+grep -q 'quiesce' "${summary}" && ok "summary carries the remedy" \
     || no "summary carries the remedy"
 printf '%s' "${out}" | grep -q '::warning title=' && ok "emits a warning annotation" \
     || no "emits a warning annotation" "${out}"
@@ -378,7 +379,7 @@ run_advisory_only "an FL-disruptive plan does not hold in advisory-only mode" "$
 expect_rc 0 "never holds"
 expect_mentions "ADVISORY" "says it is advisory"
 expect_mentions "aws_ecs_service.fl_server_net_1[0]" "still names the resource"
-expect_mentions "fl_quiesced=true" "still points at the remedy"
+expect_mentions "approval" "still points at the remedy"
 expect_silent_about "holding." "does not claim to have held"
 
 run_advisory_flag "--advisory-only is equivalent to ADVISORY_ONLY=true" "${fl_disruptive_plan}"
@@ -453,7 +454,7 @@ rc=$?
     || no "advisory-only exits 0 under Actions" "got ${rc}" "${out}"
 grep -q 'FL infrastructure would be disturbed' "${summary_adv}" && ok "summary states the impact" \
     || no "summary states the impact" "$(cat "${summary_adv}")"
-grep -q 'fl_quiesced' "${summary_adv}" && ok "summary names the remedy" \
+grep -q 'quiesce' "${summary_adv}" && ok "summary names the remedy" \
     || no "summary names the remedy"
 grep -q 'Apply held' "${summary_adv}" && no "summary does not claim a hold" "$(cat "${summary_adv}")" \
     || ok "summary does not claim a hold"
@@ -544,5 +545,33 @@ printf '%s' "${STDOUT}" | grep -q 'FL is stopped' && ok "the stopped state is st
     || no "the stopped state is still recorded" "${STDOUT}"
 
 echo ""
+echo "-- machine-readable classification"
+classification="${TEST_ROOT}/classification"
+FL_IMPACT_OUTPUT="${classification}" bash "${SCRIPT}" "${safe_plan}" >/dev/null 2>&1
+grep -qx 'fl_impact=false' "${classification}" && grep -qx 'fl_fingerprint=none' "${classification}" \
+    && ok "safe plan classified" || no "safe plan classified"
+: > "${classification}"
+FL_IMPACT_OUTPUT="${classification}" bash "${SCRIPT}" "${safe_plan}" --unknown >/dev/null 2>&1
+[[ ! -s "${classification}" ]] && ok "invalid input emits no classification" || no "invalid input emits no classification"
+: > "${classification}"
+FL_IMPACT_OUTPUT="${classification}" ADVISORY_ONLY=true bash "${SCRIPT}" "${held_plan}" >/dev/null 2>&1
+grep -qx 'fl_impact=true' "${classification}" && grep -Eq '^fl_fingerprint=[0-9a-f]{64}$' "${classification}" \
+    && ok "disruptive plan carries a fingerprint" || no "disruptive plan carries a fingerprint" "$(cat "${classification}")"
+fingerprint="$(sed -n 's/^fl_fingerprint=//p' "${classification}")"
+: > "${classification}"
+FL_IMPACT_OUTPUT="${classification}" FL_SERVICES_STOPPED=true ADVISORY_ONLY=true bash "${SCRIPT}" "${held_plan}" >/dev/null 2>&1
+grep -qx 'fl_impact=false' "${classification}" && ok "stopped services release ECS impact" || no "stopped services release ECS impact"
+: > "${classification}"
+FL_IMPACT_OUTPUT="${classification}" ADVISORY_ONLY=true bash "${SCRIPT}" "${efs_delete_plan}" >/dev/null 2>&1
+other_fingerprint="$(sed -n 's/^fl_fingerprint=//p' "${classification}")"
+[[ -n "${other_fingerprint}" && "${fingerprint}" != "${other_fingerprint}" ]] \
+    && ok "different FL changes have different fingerprints" || no "different FL changes have different fingerprints"
+jq '.resource_changes[0].change.after = {image: "new-image"}' "${held_plan}" > "${TEST_ROOT}/changed-plan.json"
+: > "${classification}"
+FL_IMPACT_OUTPUT="${classification}" ADVISORY_ONLY=true bash "${SCRIPT}" "${TEST_ROOT}/changed-plan.json" >/dev/null 2>&1
+changed_fingerprint="$(sed -n 's/^fl_fingerprint=//p' "${classification}")"
+[[ -n "${changed_fingerprint}" && "${fingerprint}" != "${changed_fingerprint}" ]] \
+    && ok "changed values at the same address change the fingerprint" || no "changed values at the same address change the fingerprint"
+
 echo "==== ${PASS} passed, ${FAIL} failed ===="
 [[ "${FAIL}" -eq 0 ]]
