@@ -14,14 +14,16 @@
 from collections.abc import Sequence
 from logging import INFO
 
-import numpy as np
 import pydicom
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.flower.identity import SPLIT_NAMES, assign_splits
 from flwr.common import log
 from pandas import Series
 from pydantic import BaseModel
+
+SEED = 42
 
 
 class Lesion(BaseModel):
@@ -118,6 +120,12 @@ class FLIP_BASE:
         Walks the FLIP-supplied cohort dataframe, pulls each accession's DICOM
         files, and pairs every readable .dcm with the row's lesion labels.
 
+        Every accession's split is fixed from the cohort and ``SEED`` before anything
+        is fetched (``flip.flower.identity.assign_splits``), and an accession that
+        cannot be used is dropped from its own split. Splitting the images that
+        survived the fetch would let one failed fetch move other cases across the
+        boundaries, and a test case could be trained on (FLIP#1407).
+
         Args:
             lesions (LesionDict): Active lesions to score.
             value_to_numerical (dict): {0: "No", 1: "Yes"} mapping for the
@@ -136,9 +144,14 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call flip.get_dataframe first.")
 
-        datalist = []
+        split_of = assign_splits(self.dataframe["accession_id"], val_split, test_split, seed=SEED)
+        datalists: dict[str, list[dict]] = {name: [] for name in SPLIT_NAMES}
+        skipped = dict.fromkeys(SPLIT_NAMES, 0)
         for _, row in self.dataframe.iterrows():
             accession_id = row["accession_id"]
+            split = split_of[str(accession_id)]
+            items = datalists[split]
+            n_before = len(items)
             pathology_dict = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_key)
 
             try:
@@ -148,7 +161,8 @@ class FLIP_BASE:
                     resource_type=[ResourceType.DICOM],
                 )
             except Exception as err:
-                log(INFO, f"Could not get image data folder path for {accession_id}: {err}")
+                log(INFO, f"Could not get image data folder path for {accession_id} ({split} split): {err}")
+                skipped[split] += 1
                 continue
 
             all_images = list(accession_folder_path.rglob("*.dcm"))
@@ -162,23 +176,19 @@ class FLIP_BASE:
 
                 item_ = {"image": str(img)}
                 item_.update(pathology_dict)
-                datalist.append(item_)
+                items.append(item_)
 
-        log(INFO, "Dataset ready: %d image/label pairs", len(datalist))
+            if len(items) == n_before:
+                skipped[split] += 1
 
-        train_datalist, val_datalist, test_datalist = np.split(
-            datalist,
-            [
-                int(len(datalist) * (1 - val_split - test_split)),
-                int(len(datalist) * (1 - test_split)),
-            ],
-        )
-
+        train_datalist, val_datalist, test_datalist = (datalists[name] for name in SPLIT_NAMES)
+        log(INFO, "Dataset ready: %d image/label pairs", sum(len(items) for items in datalists.values()))
         log(
             INFO,
-            f"Split: {len(train_datalist)} train, {len(val_datalist)} val, {len(test_datalist)} test.",
+            f"Split: {len(train_datalist)} train, {len(val_datalist)} val, {len(test_datalist)} test; "
+            "skipped cohort rows: " + ", ".join(f"{name}={skipped[name]}" for name in SPLIT_NAMES) + ".",
         )
 
         if is_test:
-            return list(test_datalist)
-        return list(train_datalist), list(val_datalist)
+            return test_datalist
+        return train_datalist, val_datalist
