@@ -29,16 +29,18 @@ from imaging_api.routers.upload import router as upload_router
 from imaging_api.routers.users import router as users_router
 from imaging_api.services.approved_cohort import run_reconcile
 from imaging_api.services.cache_retention import run_sweeper
+from imaging_api.services.data_account import run_reconcile as run_data_accounts
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Runs the background tasks for the app's lifetime, each turned off by a setting of 0 or less.
 
-    The image-cache sweeper (FLIP#1050) and the approved-cohort reconcile (FLIP#1860).
+    The image-cache sweeper (FLIP#1050) and the approved-cohort reconcile (FLIP#1860), plus the XNAT data
+    accounts' reconcile (FLIP#2011), which gives every FLIP project its account at start and after a failure.
     """
     settings = get_settings()
-    tasks = []
+    tasks = [asyncio.create_task(run_data_accounts())]
     if settings.IMAGE_CACHE_RETENTION_HOURS > 0:
         tasks.append(asyncio.create_task(run_sweeper()))
     if settings.COHORT_RECONCILE_MINUTES > 0:
