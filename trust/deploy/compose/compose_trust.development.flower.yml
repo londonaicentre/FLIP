@@ -52,7 +52,7 @@ services:
       # trust-internal key by trust/Makefile), which opens only the job's data routes, never
       # the trust-internal key itself. flip-utils sends it in the trust-internal header.
       - TRUST_INTERNAL_SERVICE_KEY_HEADER=${TRUST_INTERNAL_SERVICE_KEY_HEADER}
-      - TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY}
+      - TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY?is derived by trust/Makefile - start the trust with make, not with docker compose}
     command:
       - --root-certificates
       - /certs/ca.crt
@@ -107,7 +107,7 @@ services:
       # trust-internal key by trust/Makefile), which opens only the job's data routes, never
       # the trust-internal key itself. flip-utils sends it in the trust-internal header.
       - TRUST_INTERNAL_SERVICE_KEY_HEADER=${TRUST_INTERNAL_SERVICE_KEY_HEADER}
-      - TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY}
+      - TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY?is derived by trust/Makefile - start the trust with make, not with docker compose}
     command:
       - --root-certificates
       - /certs/ca.crt

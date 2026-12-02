@@ -167,3 +167,17 @@ def test_fl_routes_refuse_the_trust_internal_key(method, path):
     with _patch_key(VALID_KEY):
         resp = client.request(method, path, headers={HEADER_NAME: VALID_KEY})
     assert resp.status_code == 401
+
+
+def test_a_key_of_the_other_kind_is_named_in_the_log_and_not_in_the_reply():
+    """A release mismatch (a caller started from another checkout) must not read as a wrong key in the log."""
+    with _patch_key(VALID_KEY), patch("imaging_api.utils.internal_auth.logger") as log:
+        with pytest.raises(HTTPException) as as_fl_client:
+            authenticate_fl_client(api_key=VALID_KEY)
+        with pytest.raises(HTTPException) as as_internal:
+            authenticate_internal_service(api_key=fl_client_key(VALID_KEY))
+    assert [call.args[0].rsplit(": ", 1)[1] for call in log.warning.call_args_list] == [
+        "the caller sent the trust-internal key.",
+        "the caller sent the fl-client's key.",
+    ]
+    assert as_fl_client.value.detail == as_internal.value.detail == "Invalid trust-internal service key."

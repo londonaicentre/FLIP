@@ -106,7 +106,7 @@ One SPCS service per container. All endpoints `public: false`.
 | `trust-api` | none | TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `data-access-api` | stages COHORT_SNAPSHOTS, GOVERNANCE (read-only) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `imaging-api` | stage IMAGES (all nets) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64, XNAT_SERVICE_PASSWORD | HTTP 8000 |
-| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_INTERNAL_SERVICE_KEY only | none |
+| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_FL_CLIENT_KEY only (handed to the client as `TRUST_INTERNAL_SERVICE_KEY`) | none |
 | `xnat-web` | stages XNAT_ARCHIVE, CONVERTER_IO | XNAT_ADMIN_PASSWORD, XNAT_SERVICE_PASSWORD, XNAT_DB_PASSWORD | HTTP 8080, **TCP `XNAT_PORT`** |
 | `xnat-db` | block volume | XNAT_DB_ADMIN_PASSWORD, XNAT_DB_PASSWORD | TCP 5432 |
 | `orthanc` | block volume | ORTHANC_REGISTERED_USERS (composed by sync-kit) | HTTP 8042, **TCP 4242** |

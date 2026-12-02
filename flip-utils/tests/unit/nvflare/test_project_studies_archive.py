@@ -67,12 +67,15 @@ def local(tmp_path) -> Path:
 
 @pytest.fixture
 def imaging_api():
-    """imaging-api's project routes: the test sets ``projects`` and ``experiments``."""
-    api = Mock(projects=[{"ID": XNAT_PROJECT, "secondary_ID": PROJECT}], experiments=[{"ID": "XNAT_E1"}])
+    """imaging-api's lookup route: the test sets ``reply``, or ``status`` for an error."""
+    api = Mock(reply={"xnat_project_id": XNAT_PROJECT, "archived": True}, status=200)
 
     def get(url, **kwargs):
         api.calls.append((url, kwargs))
-        return Mock(json=lambda: api.projects if url.endswith("/projects/") else api.experiments)
+        if api.status != 200:
+            error = requests.HTTPError(f"{api.status} Error", response=Mock(status_code=api.status))
+            return Mock(raise_for_status=Mock(side_effect=error))
+        return Mock(json=lambda: api.reply)
 
     api.calls = []
     with (
@@ -81,7 +84,7 @@ def imaging_api():
     ):
         constants.IMAGING_API_URL = "http://imaging-api:8000/"
         constants.TRUST_INTERNAL_SERVICE_KEY_HEADER = "x-trust-internal-service-key"  # pragma: allowlist secret
-        constants.TRUST_INTERNAL_SERVICE_KEY = "test-trust-internal-key"  # pragma: allowlist secret
+        constants.TRUST_INTERNAL_SERVICE_KEY = "test-fl-client-key"  # pragma: allowlist secret
         yield api
 
 
@@ -124,14 +127,10 @@ def test_a_projects_job_pods_mount_only_that_projects_archive_directory_read_onl
         },
     ]
     assert job["env"] == [{"name": "IMAGES_TRANSPORT", "value": "archive"}]
-    assert [url for url, _ in imaging_api.calls] == [
-        "http://imaging-api:8000/projects/",
-        f"http://imaging-api:8000/projects/{XNAT_PROJECT}/experiments",
-    ]
-    assert all(
-        kwargs["headers"] == {"x-trust-internal-service-key": "test-trust-internal-key"}
-        for _, kwargs in imaging_api.calls
-    )
+    # One route, which the fl-client's own key opens: the launcher holds no key that lists or changes projects.
+    [(url, kwargs)] = imaging_api.calls
+    assert url == f"http://imaging-api:8000/download/project/{PROJECT}"
+    assert kwargs["headers"] == {"x-trust-internal-service-key": "test-fl-client-key"}
 
 
 def test_nvflare_reads_the_entry_as_that_studys_runtime(local, imaging_api):
@@ -144,19 +143,16 @@ def test_nvflare_reads_the_entry_as_that_studys_runtime(local, imaging_api):
 
 
 @pytest.mark.parametrize(
-    ("projects", "experiments"),
+    ("reply", "status"),
     [
-        ([], []),  # tabular: the project has no XNAT project
-        ([{"ID": XNAT_PROJECT, "secondary_ID": PROJECT}], []),  # nothing archived yet: no directory to mount
-        ([{"ID": XNAT_PROJECT, "secondary_ID": "another-project"}], [{"ID": "XNAT_E1"}]),
-        ([{"ID": XNAT_PROJECT, "secondary_ID": PROJECT}, {"ID": "x", "secondary_ID": PROJECT}], [{"ID": "XNAT_E1"}]),
-        ([{"ID": "../other", "secondary_ID": PROJECT}], [{"ID": "XNAT_E1"}]),
+        (None, 404),  # tabular, or not approved here: the trust holds no XNAT project for it
+        ({"xnat_project_id": XNAT_PROJECT, "archived": False}, 200),  # nothing archived yet: no directory to mount
+        (None, 500),  # more than one XNAT project claims it: imaging-api refuses to pick
+        ({"xnat_project_id": "../other", "archived": True}, 200),
     ],
 )
-def test_without_one_archived_xnat_project_the_pod_mounts_nothing_and_streams(
-    local, imaging_api, projects, experiments
-):
-    imaging_api.projects, imaging_api.experiments = projects, experiments
+def test_without_one_archived_xnat_project_the_pod_mounts_nothing_and_streams(local, imaging_api, reply, status):
+    imaging_api.reply, imaging_api.status = reply, status
 
     add_project_study(local, PROJECT)
 
@@ -164,7 +160,7 @@ def test_without_one_archived_xnat_project_the_pod_mounts_nothing_and_streams(
 
 
 def test_the_operator_is_told_why_a_project_streams(local, imaging_api, capsys):
-    imaging_api.experiments = []
+    imaging_api.reply = {"xnat_project_id": XNAT_PROJECT, "archived": False}
 
     add_project_study(local, PROJECT)
 
@@ -177,8 +173,8 @@ def test_the_operator_is_told_why_a_project_streams(local, imaging_api, capsys):
     "reply",
     [
         Mock(raise_for_status=Mock(side_effect=requests.HTTPError("500 Server Error"))),
-        Mock(json=lambda: {"detail": "not a list"}),  # a dict: its keys are strings, not projects
-        Mock(json=lambda: [{"secondary_ID": PROJECT}]),  # a project with no ID
+        Mock(json=lambda: ["not", "an", "object"]),
+        Mock(json=lambda: {"xnat_project_id": XNAT_PROJECT}),  # does not say whether anything is archived
     ],
 )
 def test_the_pod_streams_when_imaging_api_answers_with_an_error_or_an_unexpected_shape(local, imaging_api, reply):

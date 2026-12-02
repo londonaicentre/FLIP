@@ -43,7 +43,10 @@ include ../deploy/data_root.mk
 # The fl-client runs researcher code, so it never holds the trust-internal key: it gets this
 # one-way derivative, which opens only its job's data routes. Must match fl_client_key() in
 # imaging-api and data-access-api (utils/internal_auth.py) and the Helm chart's secrets.yaml.
-export TRUST_FL_CLIENT_KEY := $(if $(TRUST_INTERNAL_SERVICE_KEY),$(shell printf '%s' 'flip-fl-client:$(TRUST_INTERNAL_SERVICE_KEY)' | (sha256sum 2>/dev/null || shasum -a 256) | cut -d' ' -f1))
+# Hashed from the key as compose reads the kit line, which is what the two services get: make keeps a line's
+# quotes, trailing blanks and CR, compose drops them.
+FL_CLIENT_KEY_SOURCE := $(shell printf '%s' '$(TRUST_INTERNAL_SERVICE_KEY)' | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//' -e 's/^"\(.*\)"$$/\1/' -e "s/^'\(.*\)'$$/\1/")
+export TRUST_FL_CLIENT_KEY := $(if $(FL_CLIENT_KEY_SOURCE),$(shell printf '%s' 'flip-fl-client:$(FL_CLIENT_KEY_SOURCE)' | (sha256sum 2>/dev/null || shasum -a 256) | cut -d' ' -f1))
 KIT_FILE_LABEL = $(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),trust/$(KIT_FILE))
 # A KIT_FILE given on the command line reaches every sub-make as typed, and trust/xnat would resolve
 # a relative one against its own directory, find no kit and fall back to defaults: hand it the full path.
@@ -973,7 +976,7 @@ clients=$$($(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE)
 	  config --services | grep -x 'fl-client-net-[0-9]*' | tr '\n' ' '); \
 	if [ -z "$$clients" ]; then \
 	  echo "❌ No fl-client-net-N service in the composed config. Check it renders:"; \
-	  echo "   docker compose --env-file $(KIT_FILE) --project-directory . \\"; \
+	  echo "   TRUST_FL_CLIENT_KEY=x docker compose --env-file $(KIT_FILE) --project-directory . \\"; \
 	  echo "       -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) config --services"; \
 	  exit 1; \
 	fi

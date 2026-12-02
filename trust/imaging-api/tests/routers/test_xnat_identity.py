@@ -73,6 +73,7 @@ def test_the_data_routes_are_the_ones_the_issue_names():
         "/download/images/{net_id}",
         "/download/images/{net_id}/layout",
         "/download/images/{net_id}/stream",
+        "/download/project/{central_hub_project_id}",
         "/upload/images/{net_id}",
         "/upload/images/{net_id}/files",
     ]

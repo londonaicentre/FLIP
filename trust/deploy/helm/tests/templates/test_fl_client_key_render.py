@@ -58,13 +58,15 @@ def test_fl_client_gets_only_the_derived_key():
             assert env["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "trust-fl-client-key"
 
 
-def test_under_job_pods_only_the_job_pods_get_the_derived_key():
-    """The parent runs no researcher code, and its launcher reads imaging-api's /projects/ routes."""
+def test_under_job_pods_the_parent_and_the_job_pods_get_the_derived_key():
+    """The parent is one hop from researcher code, and its launcher's lookup is a route the derived key opens."""
     job_pods = ("--set", "flBackend=nvflare", "--set", "flClient.nvflare.jobPods.enabled=true")
     (deployment,) = [d for d in _render("templates/fl-client.yaml", *job_pods) if d["kind"] == "Deployment"]
     (parent,) = [c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "fl-client"]
     env = {e["name"]: e for e in parent["env"]}
-    assert env["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "trust-internal-service-key"
+    assert env["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "trust-fl-client-key"
+    refs = [e["valueFrom"]["secretKeyRef"]["key"] for e in parent["env"] if "valueFrom" in e]
+    assert "trust-internal-service-key" not in refs
     template = yaml.safe_dump(_render("templates/fl-client-job-pods.yaml", *job_pods))
     assert "key: trust-fl-client-key" in template
     assert "key: trust-internal-service-key\n" not in template

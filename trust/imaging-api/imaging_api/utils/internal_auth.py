@@ -66,7 +66,8 @@ def fl_client_key(internal_key: str) -> str:
     return hashlib.sha256(f"flip-fl-client:{internal_key}".encode()).hexdigest()
 
 
-def _verify(api_key: str | None, expected: str) -> None:
+def _verify(api_key: str | None, expected: str, other: str, other_holder: str) -> None:
+    """Refuse a request whose key is not ``expected``; ``other`` is the key of the other kind of caller."""
     if not api_key:
         logger.warning("Trust-internal service authentication failed: key missing from request.")
         raise HTTPException(
@@ -84,7 +85,12 @@ def _verify(api_key: str | None, expected: str) -> None:
         )
 
     if not hmac.compare_digest(api_key.encode(), expected.encode()):
-        logger.warning("Trust-internal service authentication failed: invalid key.")
+        if other and hmac.compare_digest(api_key.encode(), other.encode()):
+            # Not a wrong key: the caller is not one this route serves, or it and this service were
+            # started from different releases (the fl-client held the trust-internal key before 0.17).
+            logger.warning(f"Trust-internal service authentication failed: the caller sent {other_holder} key.")
+        else:
+            logger.warning("Trust-internal service authentication failed: invalid key.")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid trust-internal service key.",
@@ -100,7 +106,8 @@ def authenticate_internal_service(api_key: str | None = Security(internal_key_he
     Raises:
         HTTPException: 401 if the key is missing, unconfigured, or invalid.
     """
-    _verify(api_key, get_settings().TRUST_INTERNAL_SERVICE_KEY)
+    internal_key = get_settings().TRUST_INTERNAL_SERVICE_KEY
+    _verify(api_key, internal_key, fl_client_key(internal_key) if internal_key else "", "the fl-client's")
 
 
 def authenticate_fl_client(api_key: str | None = Security(internal_key_header_scheme)) -> None:
@@ -113,4 +120,4 @@ def authenticate_fl_client(api_key: str | None = Security(internal_key_header_sc
         HTTPException: 401 if the key is missing, unconfigured, or invalid.
     """
     internal_key = get_settings().TRUST_INTERNAL_SERVICE_KEY
-    _verify(api_key, fl_client_key(internal_key) if internal_key else "")
+    _verify(api_key, fl_client_key(internal_key) if internal_key else "", internal_key, "the trust-internal")

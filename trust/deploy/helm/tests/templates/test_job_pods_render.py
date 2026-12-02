@@ -168,9 +168,9 @@ def test_a_job_pod_gets_what_the_client_container_has():
     assert job["envFrom"] == client["envFrom"]
     env = _env(job)
     assert env["TRUST_INTERNAL_SERVICE_KEY_HEADER"] == _env(client)["TRUST_INTERNAL_SERVICE_KEY_HEADER"]
-    # Researcher code runs here, so the job gets the derived key; the parent keeps the trust-internal one.
+    # Researcher code runs here, so the job gets the derived key, and the parent that launches it holds no more.
     keys = [e["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] for e in (env, _env(client))]
-    assert keys == ["trust-fl-client-key", "trust-internal-service-key"]
+    assert keys == ["trust-fl-client-key", "trust-fl-client-key"]
     client_spec = _client(docs)["spec"]["template"]["spec"]
     volumes = {v["name"]: v for v in pod["spec"]["volumes"]}
     assert volumes["dshm"]["emptyDir"]["medium"] == "Memory"

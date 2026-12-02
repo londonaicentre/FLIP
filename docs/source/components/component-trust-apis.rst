@@ -185,6 +185,8 @@ that XNAT is up. Every route except ``/health`` requires the Trust-internal serv
      - Ping the PACS, query it by accession number, queue an import.
    * - ``/download``
      - Fetch a study's resources out of XNAT for FL training (``POST /download/images/{net_id}``).
+       ``GET /download/project/{hub project id}`` tells the NVFLARE job launcher which XNAT project this trust
+       holds for a hub project, and whether a session is archived in it.
    * - ``/upload``
      - Write result files back into an XNAT experiment (``PUT /upload/images/{net_id}``).
    * - ``/users``

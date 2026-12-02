@@ -490,14 +490,14 @@ spec:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
                   key: trust-internal-service-key-header
-            # Researcher code gets the derived fl-client key. Under job pods it runs only in the job pods
-            # (fl-client-job-pods.yaml), and the parent's launcher asks imaging-api's /projects/ routes
-            # whether this trust approved a project (flip.nvflare.project_studies), which that key cannot open.
+            # The derived fl-client key, never the trust-internal one: researcher code runs here, or under job
+            # pods in the pods this one launches, a hop away. The launcher's one question of imaging-api (does
+            # this trust hold the project, flip.nvflare.project_studies) is a route that key opens.
             - name: TRUST_INTERNAL_SERVICE_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-                  key: {{ if $jobPods }}trust-internal-service-key{{ else }}trust-fl-client-key{{ end }}
+                  key: trust-fl-client-key
           volumeMounts:
             # Only this net's slice of the shared images volume, at the
             # unchanged container path so imaging-api's returned paths still

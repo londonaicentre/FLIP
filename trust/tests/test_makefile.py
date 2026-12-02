@@ -715,12 +715,21 @@ class FlClientKey(unittest.TestCase):
         assert result.returncode == 0, result.stderr
         assert result.stdout.split()[-1] == PINNED_FL_CLIENT_KEY
 
+    def test_the_key_is_hashed_as_compose_reads_the_kit_line(self):
+        # The services get compose's reading of the line (quotes, trailing blanks and CR dropped).
+        for line in ('"abc-123_x"', "'abc-123_x'", "abc-123_x  ", "abc-123_x\r"):
+            kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", f"TRUST_INTERNAL_SERVICE_KEY={line}")
+            result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.split()[-1] == PINNED_FL_CLIENT_KEY, repr(line)
+
     def test_no_fl_client_compose_service_gets_the_trust_internal_key(self):
         compose_dir = Path(__file__).resolve().parents[1] / "deploy" / "compose"
         for name in ("development", "prod"):
             for backend in ("nvflare", "flower"):
                 text = (compose_dir / f"compose_trust.{name}.{backend}.yml").read_text()
-                assert "TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY}" in text, f"{name}.{backend}"
+                # `?`: compose run without the Makefile refuses, rather than start a client with an empty key.
+                assert "TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY?" in text, f"{name}.{backend}"
                 assert "${TRUST_INTERNAL_SERVICE_KEY}" not in text, f"{name}.{backend}"
 
 

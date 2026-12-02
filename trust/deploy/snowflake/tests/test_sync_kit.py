@@ -176,6 +176,16 @@ def test_secrets_are_owned_by_the_deploy_role_and_read_by_the_service_role(kit: 
         assert f"GRANT READ ON SECRET {names.secret(entry)} TO ROLE {names.service_role};" in sql
 
 
+def test_the_fl_role_reads_its_own_secret_and_loses_any_other(kit: dict) -> None:
+    """The FL client runs researcher code. A trust synced before the fl-client had its own key holds a
+    READ grant on the trust-internal key, which only a REVOKE takes away."""
+    names = sync.Names(CODE)
+    sql = sync.secret_statements(names, kit)
+    granted = {s for s in sql if s.startswith("GRANT") and s.endswith(f"TO ROLE {names.fl_role};")}
+    assert granted == {f"GRANT READ ON SECRET {names.secret('TRUST_FL_CLIENT_KEY')} TO ROLE {names.fl_role};"}
+    assert f"REVOKE READ ON SECRET {names.secret('TRUST_INTERNAL_SERVICE_KEY')} FROM ROLE {names.fl_role};" in sql
+
+
 def test_secret_objects_follow_the_naming_contract(kit: dict) -> None:
     statements = sync.secret_statements(sync.Names(CODE), kit)
     for secret in sync.SECRETS:
