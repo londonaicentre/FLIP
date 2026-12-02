@@ -19,12 +19,10 @@ where a human can still act on it are the ones where the gate is absent:
 * the **pull request plan**, the last point at which FLIP and ``aicentre-lza-iac`` can be sequenced
   (for a removed or replaced address the remedy is "update the networking account *first*", which is
   unactionable once the apply is running);
-* an **fl_quiesced re-dispatch** of the apply, where the gate step is skipped by its own ``if:`` —
-  and an NLB replacement is precisely the change that gets held, quiesced and re-dispatched.
+* the **initial and fresh apply plans**, including when an operator has approved quiescence.
 
 Both must call the script in advisory-only mode, which never holds. Equally, the hold semantics must
-not leak into either: a PR plan and a released re-dispatch that fail on an FL-disruptive diff would
-be the gate running where it was never meant to.
+not leak into either: the apply workflow enforces approval using the structured classification.
 
 Read as text, like the other workflow tests. The runner these execute on has no YAML parser
 installed, and depending on one would make this the only test in the directory that cannot run
@@ -43,7 +41,6 @@ from pathlib import Path
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 SCRIPT_NAME = "check-fl-plan-impact.sh"
 SCRIPT = f"scripts/{SCRIPT_NAME}"
-QUIESCED_IF = "github.event_name == 'workflow_dispatch' && inputs.fl_quiesced"
 
 # An *invocation*, not a mention: the quiesce-attestation step names the script inside a warning
 # annotation, and counting that as a call would make the gate look duplicated. Any path shape counts
@@ -171,36 +168,15 @@ class PlanWorkflowRunsTheAdvisory(unittest.TestCase):
                 )
 
 
-class ApplyWorkflowKeepsTheAdvisoryOnARedispatch(unittest.TestCase):
+class ApplyWorkflowKeepsTheAdvisoryAcrossApproval(unittest.TestCase):
     def setUp(self) -> None:
         self.found = script_steps("terraform_apply.yml")
 
-    def test_the_gate_is_unchanged(self) -> None:
-        """Exactly one holding invocation, skipped only by the quiesce attestation."""
-        gates = [s for s in self.found if not is_advisory_only(s)]
-        assert len(gates) == 1, f"expected one holding gate step, found {[name_of(s) for s in gates]}"
-        changed = f"the FL gate's condition changed: {condition(gates[0])!r}"
-        assert condition(gates[0]) == f"!({QUIESCED_IF})", changed
-
-    def test_a_quiesced_redispatch_still_emits_the_advisory(self) -> None:
-        advisories = [s for s in self.found if is_advisory_only(s)]
-        assert advisories, (
-            "terraform_apply.yml has no advisory-only invocation, so an fl_quiesced=true "
-            "re-dispatch — the NLB-replacement case — applies with no LZA ingress warning at all"
-        )
-        conditions = [condition(s) for s in advisories]
-        assert any(QUIESCED_IF in c for c in conditions), (
-            f"no advisory step runs on a quiesced re-dispatch; conditions were {conditions}"
-        )
-
-    def test_the_two_invocations_are_mutually_exclusive(self) -> None:
-        """One run must never both hold and advise on the same plan: the conditions are inverses."""
-        gate = next(s for s in self.found if not is_advisory_only(s))
-        quiesced = [s for s in self.found if is_advisory_only(s) and QUIESCED_IF in condition(s)]
-        assert quiesced, "no quiesced advisory step to compare against"
-        assert condition(gate) == f"!({condition(quiesced[0])})", (
-            "the gate and the quiesced advisory must cover exactly complementary runs"
-        )
+    def test_both_plans_emit_the_advisory_and_classify_impact(self) -> None:
+        assert len(self.found) == 2
+        assert all(is_advisory_only(s) for s in self.found)
+        assert all("FL_IMPACT_OUTPUT:" in s for s in self.found)
+        assert any("verify-fl-approval.sh" in s for s in self.found)
 
 
 class AdvisoryModeCannotLeakOntoTheGate(unittest.TestCase):
