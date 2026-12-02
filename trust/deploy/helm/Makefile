@@ -163,8 +163,12 @@ endif
 # Determine which values files to pass
 VALUES_OPTS := -f $(VALUES_FILE)
 ifneq ($(AUTO_UPGRADE_ON),)
+	# The Secret is outside the release, so its XNAT credentials' hash is passed in to roll the pods that
+	# read them when one changes (templates/_helpers.tpl flip-trust.xnatCredentialsChecksum, FLIP#1569).
+	XNAT_CREDENTIALS_CHECKSUM := $(shell grep -E '^[[:space:]]*(xnat-admin-password|xnat-service-user|xnat-service-password):' \
+		$(SECRETS_FILE) /dev/null 2>/dev/null | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
 	VALUES_OPTS := $(VALUES_OPTS) --set autoUpgrade.enabled=true --set secrets.create=false \
-		--set secrets.existingName=$(TRUST_SECRET_NAME)
+		--set secrets.existingName=$(TRUST_SECRET_NAME) --set secrets.xnatCredentialsChecksum=$(XNAT_CREDENTIALS_CHECKSUM)
 else ifneq ($(strip $(SECRETS_FILE)),)
 	VALUES_OPTS := $(VALUES_OPTS) -f $(SECRETS_FILE)
 endif

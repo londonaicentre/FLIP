@@ -86,12 +86,17 @@ async def _cached_study(
     resource_type: ResourceType,
     force_refresh: bool,
     headers: dict[str, str],
-) -> str:
-    """Fill the cache for one (accession, resource) and return its folder, mapping service errors to HTTP ones."""
+) -> tuple[str, str]:
+    """
+    Fill the cache for one (accession, resource), mapping service errors to HTTP ones.
+
+    Returns:
+        tuple[str, str]: The plaintext Central Hub project ID, and the study's cached folder.
+    """
     central_hub_project_id = open_project_id(request_data.encrypted_central_hub_project_id)
     await require_served(central_hub_project_id, request_data.accession_id)
     try:
-        return await download_and_unzip_images(
+        return central_hub_project_id, await download_and_unzip_images(
             central_hub_project_id=central_hub_project_id,
             accession_id=request_data.accession_id,
             net_id=net_id,
@@ -155,7 +160,7 @@ async def download_images_by_accession_number(
         HTTPException: If there is an error during decryption, if the resource is not found or has left the project's
                        approved cohort, or if there is an error during download/unzipping.
     """
-    folder = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh, headers)
+    _, folder = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh, headers)
     return DownloadImagesResponse(path=folder)
 
 
@@ -184,8 +189,10 @@ async def stream_images_by_accession_number(
     Returns:
         StreamingResponse: ``application/x-tar``, the study's files; the cache's own sentinels are left out.
     """
-    folder = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh, headers)
-    return StreamingResponse(tar_study(folder), media_type="application/x-tar")
+    project_id, _ = await _cached_study(net_id, request_data, assessor_type, resource_type, force_refresh, headers)
+    # Streamed by name from the images root, not from the folder path: the client can relink that path.
+    stream = tar_study(net_id, project_id, request_data.accession_id)
+    return StreamingResponse(stream, media_type="application/x-tar")
 
 
 @router.post(

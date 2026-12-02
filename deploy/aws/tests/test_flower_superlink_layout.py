@@ -291,6 +291,8 @@ def test_two_flower_superlinks_or_fl_apis_never_run_at_once(service):
 
     assert 'deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100' in body
     assert 'deployment_maximum_percent = var.fl_backend == "flower" ? 100 : 200' in body
+    # ECS refuses a maximum of 100 % while Availability Zone Rebalancing is on (#2207).
+    assert 'availability_zone_rebalancing = "DISABLED"' in body
 
 
 def test_serverapp_service_has_no_cloud_map_entry_or_load_balancer():

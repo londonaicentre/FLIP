@@ -120,9 +120,8 @@ def test_probe_fails_fast_on_a_redirect(tmp_path: Path, redirect_status: str, ro
         # probe; without it, it probes the DQR route alone. Both must fail fast.
         "XNAT_HOME": str(xnat_home(tmp_path)),
         "XNAT_PLUGIN_READINESS_ROSTER": roster,
-        "XNAT_ADMIN_USER": "admin",
-        "XNAT_ADMIN_INITIAL_PASSWORD": "initial",  # pragma: allowlist secret
-        "XNAT_ADMIN_PASSWORD": "rotated",  # pragma: allowlist secret
+        "XNAT_ADMIN_USER": "flipAdmin",
+        "XNAT_ADMIN_PASSWORD": "kitadmin",  # pragma: allowlist secret
         # Generous budget on purpose: if the script polls instead of failing fast, the assertion
         # below must fail on the exit path rather than be rescued by a short timeout.
         "XNAT_PLUGIN_READINESS_TIMEOUT_SECONDS": "900",
@@ -167,9 +166,8 @@ def test_probe_still_succeeds_on_2xx(tmp_path: Path) -> None:
             "PATH": f"{stub_bin}:/usr/bin:/bin",
             "XNAT_HOME": str(xnat_home(tmp_path)),
             "XNAT_PLUGIN_READINESS_ROSTER": "1",  # as the Compose xnat-configure recipe runs it
-            "XNAT_ADMIN_USER": "admin",
-            "XNAT_ADMIN_INITIAL_PASSWORD": "initial",  # pragma: allowlist secret
-            "XNAT_ADMIN_PASSWORD": "rotated",  # pragma: allowlist secret
+            "XNAT_ADMIN_USER": "flipAdmin",
+            "XNAT_ADMIN_PASSWORD": "kitadmin",  # pragma: allowlist secret
             "XNAT_PLUGIN_READINESS_TIMEOUT_SECONDS": "30",
             "XNAT_PLUGIN_READINESS_POLL_SECONDS": "1",
         },
