@@ -61,7 +61,10 @@ are provisioned in-tree (gitignored) under `fl-services/<backend>/provision/`. S
   first `make up` and give the stack its own host ports (see `FLIP_INSTANCE` in
   [`deploy/AGENTS.md`](deploy/AGENTS.md#multi-instance-environment-variables)). Compose project names are
   daemon-global, so `make up`, `down` and the other hub targets refuse a project whose containers another
-  checkout created (`ALLOW_FOREIGN_PROJECT=1` skips the check)
+  checkout created (`ALLOW_FOREIGN_PROJECT=1` skips the check). `make down FLIP_INSTANCE=<name>` also removes
+  the instance's networks: Docker's built-in address pools hold about 30 bridge networks per host and each
+  instance takes six, so stacks removed any other way leave `make up` failing with *all predefined address
+  pools have been fully subnetted* until `make remove-networks FLIP_INSTANCE=<name>` clears them
 - [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   on GPU hosts
 - GNU Make, `jq`, and `curl`
