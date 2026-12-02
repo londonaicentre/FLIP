@@ -56,7 +56,14 @@ fi
 # keeps the password it has. configure-xnat.sh then signs in as that admin, creates FLIP's own
 # administrator (XNAT_ADMIN_USER), disables the built-in one and clears the copy of this value
 # XNAT keeps in its preferences.
+# The file is the xnat user's alone (the convenience copy below keeps its mode), and a password with a
+# line break is refused: the rest of it would be read as further preferences.
 if [ -n "$XNAT_ADMIN_PASSWORD" ]; then
+  case "$XNAT_ADMIN_PASSWORD" in
+    *"
+"*) >&2 echo "ERROR: XNAT_ADMIN_PASSWORD contains a line break"; exit 1 ;;
+  esac
+  chmod 600 "$XNAT_HOME/config/prefs-init.ini"
   printf '[system]\ndefaultAdminPassword=%s\n' "$XNAT_ADMIN_PASSWORD" >> "$XNAT_HOME/config/prefs-init.ini"
 fi
 

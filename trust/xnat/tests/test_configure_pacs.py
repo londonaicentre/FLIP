@@ -279,7 +279,8 @@ case "$url" in
     elif user_exists "$u"; then status=409; body="user $u already exists"
     else
       edit "$USERS_STATE" --arg u "$u" --argjson d "$data" \
-        '.[$u] = {password: $d.password, enabled: (if $d.enabled == null then true else $d.enabled end), roles: []}'
+        '.[$u] = {password: $d.password, email: $d.email, roles: [],
+                 enabled: (if $d.enabled == null then true else $d.enabled end)}'
       status=201
     fi
     ;;
@@ -290,7 +291,7 @@ case "$url" in
     elif [ "$method" = "GET" ]; then
       case "$rest" in
         /roles) body=$(jq -c --arg u "$u" '.[$u].roles' "$USERS_STATE") ;;
-        "") body=$(jq -c --arg u "$u" '{username: $u, enabled: .[$u].enabled}' "$USERS_STATE") ;;
+        "") body=$(jq -c --arg u "$u" '{username: $u, enabled: .[$u].enabled, email: .[$u].email}' "$USERS_STATE") ;;
       esac
     elif ! site_admin; then status=403
     else
@@ -382,6 +383,15 @@ def new_database(admin_password: str = BASE_ENV["XNAT_ADMIN_PASSWORD"]) -> dict:
         "admin": {"password": admin_password, "enabled": True, "roles": ["Administrator"]},
         "guest": {"password": "", "enabled": True, "roles": []},
     }
+
+
+# FLIP's administrator as a run that stopped before enabling it leaves it.
+LEFT_PART_WAY = {
+    "email": "xnat@example.com",
+    "enabled": False,
+    "roles": [],
+    "password": "half",  # pragma: allowlist secret
+}
 
 
 def configured_site(admin_password: str = BASE_ENV["XNAT_ADMIN_PASSWORD"]) -> dict:
@@ -1397,7 +1407,7 @@ def test_drift_is_corrected_in_place_rather_than_re_created(tmp_path):
     ("users", "failing"),
     [
         (None, "/xapi/users"),  # creating FLIP's administrator: the body carries its password
-        ({**new_database(), "flipAdmin": {"password": "old", "enabled": False, "roles": []}}, "/xapi/users/flipAdmin"),
+        ({**new_database(), "flipAdmin": LEFT_PART_WAY}, "/xapi/users/flipAdmin"),
         (configured_site(), "/xapi/users/flipServiceAccount"),  # setting the service password
     ],
 )
@@ -1481,7 +1491,8 @@ def test_a_configured_site_converges_as_flips_administrator(tmp_path):
 
 def test_a_trust_from_before_flip1569_moves_to_flips_administrator(tmp_path):
     """Its built-in admin holds the kit's password; its service account an older one from the kit."""
-    users = {**new_database(), "flipServiceAccount": {"password": "old", "enabled": True, "roles": []}}
+    service = {"enabled": True, "roles": [], "password": "old"}  # pragma: allowlist secret
+    users = {**new_database(), "flipServiceAccount": service}
     code, _, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
     assert code == 0, output
     after = users_after(tmp_path)
@@ -1496,13 +1507,28 @@ def test_a_trust_from_before_flip1569_moves_to_flips_administrator(tmp_path):
 
 def test_a_run_stopped_part_way_is_finished_by_the_next(tmp_path):
     """FLIP's administrator exists but was never enabled: the built-in admin still signs in and finishes it."""
-    users = {**new_database(), "flipAdmin": {"password": "half", "enabled": False, "roles": []}}
+    users = {**new_database(), "flipAdmin": LEFT_PART_WAY}
     code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
     assert code == 0, output
     after = users_after(tmp_path)["flipAdmin"]
     assert (after["password"], after["enabled"]) == ("kitadmin", True)  # pragma: allowlist secret
     assert {"Administrator", "non_expiring"} <= set(after["roles"])
     assert ("PUT", "http://xnat-web:8080/xapi/users/flipAdmin") in requests_made(payloads)
+
+
+@pytest.mark.parametrize(
+    ("email", "enabled"),
+    [("flipadmin@nhs.net", True), ("flipadmin@nhs.net", False), ("xnat@example.com", True)],
+)
+def test_an_account_of_that_name_this_script_did_not_make_is_never_taken_over(tmp_path, email, enabled):
+    """imaging-api names a member's XNAT account after their email, so `flipAdmin` can be a person's."""
+    account = {"email": email, "enabled": enabled, "roles": [], "password": "theirs"}  # pragma: allowlist secret
+    users = {**new_database(), "flipAdmin": account}
+    code, payloads, output = run_configure(tmp_path, pacs_state=MOCK_PACS_REGISTRATION, users=users)
+    assert code == 1, output
+    assert "did not create" in output
+    assert users_after(tmp_path)["flipAdmin"] == account
+    assert not [u for _, u in writes(payloads) if "/xapi/users/flipAdmin" in u]
 
 
 def test_a_builtin_admin_enabled_again_is_disabled(tmp_path):

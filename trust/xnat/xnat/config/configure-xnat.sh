@@ -272,7 +272,16 @@ if [[ "$SIGNED_IN_AS" == "$XNAT_BUILTIN_ADMIN" ]]; then
       enabled: false, verified: true}')"
   case "$xnat_status" in
     2*) ;;
-    409)  # left by a run that stopped part-way
+    409)
+      # Finished only if it is the account an earlier run left: disabled, with the placeholder email.
+      # imaging-api names a project member's account after their email address, so an account of this
+      # name can be a person's, and giving it the kit's password and Administrator would hand them XNAT.
+      xnat_curl "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" "${builtin_admin[@]}" \
+        | jq -e '.enabled == false and .email == "xnat@example.com"' >/dev/null || {
+        echo "ERROR: XNAT already has an account named ${XNAT_ADMIN_USER} that this script did not create." \
+          "Set XNAT_ADMIN_USER in the kit to a name XNAT does not use." >&2
+        exit 1
+      }
       xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" "${builtin_admin[@]}" \
         -d "$(jq -n --arg p "$XNAT_ADMIN_PASSWORD" '{password: $p}')" >/dev/null ;;
     *)
