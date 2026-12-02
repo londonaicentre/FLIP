@@ -152,6 +152,20 @@ class WorkflowBoundary(unittest.TestCase):
         assert "queue: max" in concurrency
         assert "cancel-in-progress: false" in concurrency
 
+    def test_only_a_current_plan_enters_the_approval_group(self) -> None:
+        # The plan's tip check is a prerequisite, though it cannot make group entry atomic with a push.
+        assert "group: ${{ github.ref_name == 'develop' && 'tf-stag-plan'" in job(self.text, "plan-impact")
+        assert "supersede-approval" not in job(self.text, "plan-impact")
+        for name in ("supersede-approval", "approve-fl"):
+            with self.subTest(job=name):
+                content = job(self.text, name)
+                assert "needs: plan-impact" in content
+                assert "needs.plan-impact.outputs.current == 'true'" in content
+                assert "needs.plan-impact.outputs.attempt == github.run_attempt" in content
+        # Never both in one run: the claim would cancel the run's own approval.
+        assert "needs.plan-impact.outputs.impact != 'true'" in job(self.text, "supersede-approval")
+        assert "needs.plan-impact.outputs.impact == 'true'" in job(self.text, "approve-fl")
+
     def test_shared_preparation_has_explicit_matching_inputs(self) -> None:
         action = (WORKFLOWS.parent / "actions/prepare-terraform/action.yml").read_text()
         for scope, name in set(re.findall(r"env\.CI_(VARS)_([A-Z0-9_]+)", action)):

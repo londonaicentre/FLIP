@@ -17,9 +17,11 @@
 # After approval the apply job replans under a non-cancelling lock and checks that
 # the disruptive changes match; no Terraform plan is uploaded as an artifact.
 #
-# On develop, approval jobs supersede earlier entrants to their concurrency group;
-# GitHub does not order them by commit, so a late older job can cancel a newer
-# approval. The tip check still prevents a stale apply. Staging power and publication share
+# On develop, a newer run's approval cancels an older run's pending one. Only a
+# plan that was at the branch tip when checked, planned in this attempt, enters
+# that group. GitHub orders group entry by scheduling time, not commit order:
+# a delayed older approval can still cancel a newer one. The apply tip check
+# prevents a stale deployment. Staging power and publication share
 # the apply lock. On main the whole workflow queues in order, including release
 # dispatches, so a pending release cannot be displaced by a later push. A release
 # whose branch has moved fails rather than rolling production back.
@@ -117,15 +119,13 @@ jobs:
 
   plan-impact:
     name: Plan deployment and classify FL impact
-    needs: [start-staging, supersede-approval]
+    needs: start-staging
     if: >-
       (github.repository == 'londonaicentre/FLIP' || vars.TF_CI_ON_FORK == 'true')
       && always()
       && (github.ref_name == 'main' || vars.TF_STAG_DISABLED != 'true')
       && needs.start-staging.result != 'failure'
       && needs.start-staging.result != 'cancelled'
-      && needs.supersede-approval.result != 'failure'
-      && needs.supersede-approval.result != 'cancelled'
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'aws-prod' || 'aws-stag' }}
     concurrency:
@@ -141,6 +141,8 @@ jobs:
       impact: ${{ steps.impact.outputs.fl_impact }}
       fingerprint: ${{ steps.impact.outputs.fl_fingerprint }}
       current: ${{ steps.current.outputs.current }}
+      # A re-run of only a later job keeps these outputs; its tip check is then stale.
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -248,7 +250,8 @@ jobs:
         working-directory: deploy/aws
         env:
           FL_SERVICES_STOPPED: ${{ steps.prepare.outputs.fl_stopped }}
-          FL_IMPACT_OUTPUT: ${{ github.output }}
+          # The script appends its classification here; the step copies it to $GITHUB_OUTPUT.
+          FL_IMPACT_OUTPUT: ${{ runner.temp }}/fl-impact
           ADVISORY_ONLY: "true"
         run: |
           set -euo pipefail
@@ -256,7 +259,8 @@ jobs:
           # Reject an invalid replacement before requesting an operator's time.
           scripts/check-sg-replacement.sh tfplan.json
           scripts/check-fl-plan-impact.sh tfplan.json
-          if grep -qx 'fl_impact=true' "$GITHUB_OUTPUT"; then
+          cat "$FL_IMPACT_OUTPUT" >> "$GITHUB_OUTPUT"
+          if grep -qx 'fl_impact=true' "$FL_IMPACT_OUTPUT"; then
             {
               echo '### Waiting for FL quiescence'
               echo 'Enable deployment mode and wait for GET /fl/quiesce to report deployment mode ON and no BUSY net. Then approve the FL quiescence environment. Disable deployment mode after the deployment finishes.'
@@ -271,9 +275,17 @@ jobs:
           APPROVAL_ENV: ${{ github.ref_name == 'main' && 'fl-quiesce-prod' || 'fl-quiesce-stag' }}
         run: bash deploy/aws/scripts/check-quiesce-environment.sh
 
+  # Cancels an older run's pending approval when this plan needs none. After the
+  # plan, never at run start: an early claim could be cancelled by an older run's
+  # approval entering later, leaving the newest commit unplanned.
   supersede-approval:
     name: Supersede an older staging approval
-    if: github.ref_name == 'develop' && (github.repository == 'londonaicentre/FLIP' || vars.TF_CI_ON_FORK == 'true') && vars.TF_STAG_DISABLED != 'true'
+    needs: plan-impact
+    if: >-
+      github.ref_name == 'develop'
+      && needs.plan-impact.outputs.current == 'true'
+      && needs.plan-impact.outputs.impact != 'true'
+      && needs.plan-impact.outputs.attempt == github.run_attempt
     runs-on: ubuntu-latest
     concurrency:
       group: tf-stag-quiesce-approval
@@ -285,7 +297,10 @@ jobs:
   approve-fl:
     name: Wait for FL quiescence
     needs: plan-impact
-    if: needs.plan-impact.outputs.current == 'true' && needs.plan-impact.outputs.impact == 'true'
+    if: >-
+      needs.plan-impact.outputs.current == 'true'
+      && needs.plan-impact.outputs.impact == 'true'
+      && needs.plan-impact.outputs.attempt == github.run_attempt
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'fl-quiesce-prod' || 'fl-quiesce-stag' }}
     concurrency:
@@ -404,7 +419,8 @@ jobs:
         working-directory: deploy/aws
         env:
           FL_SERVICES_STOPPED: ${{ steps.prepare.outputs.fl_stopped }}
-          FL_IMPACT_OUTPUT: ${{ github.output }}
+          # The script appends its classification here; the step copies it to $GITHUB_OUTPUT.
+          FL_IMPACT_OUTPUT: ${{ runner.temp }}/fl-impact
           ADVISORY_ONLY: "true"
           APPROVED_IMPACT: ${{ needs.plan-impact.outputs.impact }}
           APPROVED_FINGERPRINT: ${{ needs.plan-impact.outputs.fingerprint }}
@@ -413,8 +429,9 @@ jobs:
           set -euo pipefail
           terraform show -json tfplan > tfplan.json
           scripts/check-fl-plan-impact.sh tfplan.json
-          impact="$(sed -n 's/^fl_impact=//p' "$GITHUB_OUTPUT")"
-          fingerprint="$(sed -n 's/^fl_fingerprint=//p' "$GITHUB_OUTPUT")"
+          cat "$FL_IMPACT_OUTPUT" >> "$GITHUB_OUTPUT"
+          impact="$(sed -n 's/^fl_impact=//p' "$FL_IMPACT_OUTPUT")"
+          fingerprint="$(sed -n 's/^fl_fingerprint=//p' "$FL_IMPACT_OUTPUT")"
           bash scripts/verify-fl-approval.sh "$impact" "$fingerprint" \
             "$APPROVED_IMPACT" "$APPROVED_FINGERPRINT" "$APPROVAL_RESULT"
 
