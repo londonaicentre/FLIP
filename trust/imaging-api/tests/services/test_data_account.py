@@ -133,7 +133,7 @@ class TestEnsureAccount:
 
     def test_an_account_that_drifted_is_brought_back(self, xnat):
         data_account.ensure_account(PROJECT_A, ADMIN)
-        xnat.users[USER_A].update(password="stale", enabled=False)
+        xnat.users[USER_A].update(password="stale", enabled=False)  # pragma: allowlist secret
         xnat.users[USER_A]["roles"].add("Administrator")
         xnat.users[USER_A]["groups"] |= {"ALL_DATA_ADMIN", f"{XNAT_B}_member", f"{XNAT_A}_owner"}
 
@@ -149,7 +149,7 @@ class TestEnsureAccount:
         theirs = {
             "username": USER_A,
             "email": "someone@nhs.example",
-            "password": "theirs",
+            "password": "theirs",  # pragma: allowlist secret
             "roles": set(),
             "groups": set(),
         }
@@ -183,6 +183,19 @@ class TestEnsureAccount:
         data_account.ensure_account(PROJECT_A, ADMIN)
         xnat.users[USER_A]["roles"].add("Administrator")
         with patch.object(data_account.requests, "request", keeps_roles), pytest.raises(Exception, match="roles"):
+            data_account.ensure_account(PROJECT_A, ADMIN)
+
+    def test_a_group_xnat_will_not_remove_is_an_error(self, xnat):
+        real = xnat.request
+
+        def keeps_groups(method, url, headers, **kwargs):
+            if method == "DELETE" and "/groups/" in url:
+                return _response(200)
+            return real(method, url, headers, **kwargs)
+
+        data_account.ensure_account(PROJECT_A, ADMIN)
+        xnat.users[USER_A]["groups"].add("ALL_DATA_ADMIN")
+        with patch.object(data_account.requests, "request", keeps_groups), pytest.raises(Exception, match="groups"):
             data_account.ensure_account(PROJECT_A, ADMIN)
 
     def test_a_refusal_carries_the_status(self, xnat):

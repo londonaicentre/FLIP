@@ -85,6 +85,16 @@ async def test_imaging_api_is_degraded_while_its_xnat_data_account_cannot_serve_
     assert result == {"status": expected, "version": "0.3.0", "response_ms": 50}
 
 
+@pytest.mark.parametrize(
+    "response",
+    [_response(200, json_error=True), _response(200, ["unavailable"]), _response(200, {"xnat_data_account": None})],
+    ids=["not JSON", "not an object", "no value"],
+)
+def test_a_health_body_that_cannot_be_read_does_not_mark_imaging_api_degraded(response):
+    """Only imaging-api saying ``unavailable`` degrades it; a body trust-api cannot read says nothing either way."""
+    assert health_collector._imaging_data_account_unusable(response) is False
+
+
 @pytest.mark.asyncio
 async def test_the_collector_checks_imaging_apis_data_account():
     """The roster wires the check to imaging-api, and not to data-access-api."""
