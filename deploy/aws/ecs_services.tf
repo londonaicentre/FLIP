@@ -165,6 +165,8 @@ resource "aws_ecs_service" "fl_api_net_1" {
   # fl-api for the new task's start.
   deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100
   deployment_maximum_percent         = var.fl_backend == "flower" ? 100 : 200
+  # ECS refuses a maximum of 100 % while it rebalances across zones, and one task has nothing to rebalance (#2207).
+  availability_zone_rebalancing = "DISABLED"
 
   depends_on = [
     aws_ecs_task_definition.fl_api_net_1[0],
@@ -223,6 +225,8 @@ resource "aws_ecs_service" "fl_server_net_1" {
   # SuperLinks, and a run fl-api starts lands on the one it reset (#2162).
   deployment_minimum_healthy_percent = var.fl_backend == "flower" ? 0 : 100
   deployment_maximum_percent         = var.fl_backend == "flower" ? 100 : 200
+  # ECS refuses a maximum of 100 % while it rebalances across zones, and one task has nothing to rebalance (#2207).
+  availability_zone_rebalancing = "DISABLED"
 
   depends_on = [
     aws_ecs_task_definition.fl_server_net_1[0],
