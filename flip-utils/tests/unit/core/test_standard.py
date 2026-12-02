@@ -573,6 +573,20 @@ class TestFLIPStandardProdAddResource:
                 )
             mock_response.raise_for_status.assert_not_called()
 
+    def test_add_resource_forwards_exist_ok(self, flip_prod):
+        """exist_ok=True asks imaging-api to replace a file of the same name instead of answering 409."""
+        with (
+            patch("flip.core.standard.FlipConstants") as mock_constants,
+            patch("flip.core.standard.requests.put", return_value=Mock(status_code=200)) as mock_put,
+        ):
+            mock_constants.IMAGING_API_URL = "https://imaging.example.com"
+            mock_constants.NET_ID = "net-1"
+            mock_constants.IMAGES_TRANSPORT = "mount"
+
+            flip_prod.add_resource("proj-1", "ACC001", "scan-001", "res-001", ["run-1/seg.nii.gz"], exist_ok=True)
+
+        assert mock_put.call_args.kwargs["json"]["exist_ok"] is True
+
 
 class TestFLIPStandardProdUpdateStatus:
     """Test FLIPStandardProd update_status method."""
