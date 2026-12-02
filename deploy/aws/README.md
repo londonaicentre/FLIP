@@ -1458,6 +1458,29 @@ approve its new plan. No sensitive Terraform plan is uploaded as an artifact.
 The old `fl_quiesced` dispatch input is accepted for compatibility but no longer
 bypasses approval. A plan that deletes EFS needs approval even if FL is stopped.
 
+**The deploy can quiesce FL itself ([FLIP#2209](https://github.com/londonaicentre/FLIP/issues/2209)).**
+Set the repository variable `FL_QUIESCE_AUTO_STAG=true` (staging) or
+`FL_QUIESCE_AUTO_PROD=true` (production), and an FL-disruptive apply does what an
+operator would. Last before the apply it runs
+`flip_api.scripts.fl_quiesce enter` as a one-off task on the deployed `flip-api`
+task definition (`scripts/fl-quiesce.sh`): deployment mode on, then wait for every
+net to leave BUSY, up to `FL_QUIESCE_WAIT_SECONDS` (default 3600, a repository or
+environment variable). If time runs out, nothing is applied and the run fails;
+dispatch it again later. After the apply, failed or not, it waits for every ECS
+service to be stable and runs `leave`, which turns deployment mode off only if the
+deploy turned it on: an operator's own maintenance window is left alone. A run
+that dies in between leaves the mode on, which holds jobs rather than starting
+them on a half-replaced net; turn it off from the admin page. Staging then asks no
+one: `approve-fl` is skipped. Production still waits for `fl-quiesce-prod`, now as
+consent to the disruption only. Each estate's apply role needs `ecs:RunTask` and
+`iam:PassRole` for the `flip-api` task definition, `ecs:DescribeTasks`,
+`ecs:ListServices`, `ecs:DescribeServices`, `ecs:StopTask` and
+`logs:GetLogEvents` on `/ecs/flip-api`. Set a variable only once that estate's hub
+runs a `flip-api` with the command: the task runs the deployed image, and a release
+that brings the command and its first disruptive apply together would fail.
+Leaving a variable unset, or setting it to anything but `true`, restores the
+approval path above.
+
 `flip-api` is deliberately outside the watch list: its deploy is a rolling
 replacement (`desired_count` 1, `deployment_minimum_healthy_percent` 100) and the
 run is held by fl-server, not the hub. Watching it would hold nearly every apply,
