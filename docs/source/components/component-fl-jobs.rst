@@ -334,8 +334,9 @@ round) return the local copy after a small check with XNAT, which downloads agai
    resource if missing. Write each file under ``<IMAGES_DIR>/<NET_ID>/upload/`` first (both are in
    ``flip.constants.FlipConstants``) and pass its path relative to that folder, for example
    ``["run-1/seg.nii.gz"]``. That holds wherever the job runs, including a Kubernetes job pod, where the files
-   travel in the request because the pod mounts no images volume. A file of the same name already in the resource
-   is left as it is, and the call raises ``FileExistsError``.
+   travel in the request because the pod mounts no images volume. If a file of the same name is already in the
+   resource, that file is left as it is and the call raises ``FileExistsError``: the files listed before it are
+   uploaded, the ones after it are not.
 
 **Communication with the Central Hub:**
 

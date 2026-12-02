@@ -497,7 +497,8 @@ class FLIPStandardProd(FLIPBase):
             )
 
         if response.status_code == 409:  # XNAT kept a file of the same name (FLIP#1488)
-            raise FileExistsError(f"imaging-api did not upload to {accession_id}: {response.text[:200]}")
+            detail = response.json().get("detail", response.text)
+            raise FileExistsError(f"imaging-api did not upload to {accession_id}: {detail}")
         response.raise_for_status()
 
         self.logger.info(

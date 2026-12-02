@@ -553,7 +553,8 @@ class TestFLIPStandardProdAddResource:
 
         mock_response = Mock()
         mock_response.status_code = 409
-        mock_response.text = '{"detail":"File already exists on XNAT: https://xnat/files/test_resource.txt"}'
+        detail = "File already exists on XNAT: https://xnat/files/test_resource.txt"
+        mock_response.json.return_value = {"detail": detail}
 
         with (
             patch("flip.core.standard.FlipConstants") as mock_constants,
@@ -562,7 +563,7 @@ class TestFLIPStandardProdAddResource:
             mock_constants.IMAGING_API_URL = "https://imaging.example.com"
             mock_constants.NET_ID = "net-1"
 
-            with pytest.raises(FileExistsError, match="File already exists on XNAT"):
+            with pytest.raises(FileExistsError, match=f"{re.escape(detail)}$"):
                 flip_prod.add_resource(
                     project_id="proj-1",
                     accession_id="ACC001",
