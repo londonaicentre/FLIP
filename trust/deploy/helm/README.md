@@ -653,11 +653,14 @@ trust's slot number, as in the compose examples.
 kubectl -n <ns> port-forward svc/omop-db 5999:5432 &
 PW=$(kubectl -n <ns> get secret <secret> \
        -o jsonpath='{.data.omop-postgres-password}' | base64 -d)
-make -C trust/omop-db load-synthea-ehr TRUST_INDEX=2 \
+make -C trust/omop-db load-synthea-ehr TRUST_INDEX=2 NUM_TRUSTS=2 \
   OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=postgres \
   OMOP_POSTGRES_PASSWORD="$PW" OMOP_POSTGRES_DB=trustomopdb
 kubectl -n <ns> rollout restart deployment/<release>-flip-trust-data-access-api
 ```
+
+`TRUST_INDEX` must be between 1 and `NUM_TRUSTS` (default 2): a trust on FL slot 4 of four
+passes `TRUST_INDEX=4 NUM_TRUSTS=4`.
 
 The restart is not optional here either: the tutorial's `query.sql` is a fixed
 text, so an empty answer cached from a cohort submitted before the load would be
