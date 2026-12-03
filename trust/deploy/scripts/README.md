@@ -32,6 +32,11 @@ a re-run.
   `TRUST_REGION`). Refuses to overwrite an existing kit. The root `new-trust` target also refuses when that trust still has a kit under its old, pre-FLIP#1479 file name. The result is ready for
   registration to fill in credentials (`make -C deploy/aws register-trusts KIT=<CODE>
   HUB=<hub>` on a deployed hub, `make register-trust KIT=<CODE>` in development).
+- **`trust_checks.py`** — the one result type (`Check`: pass, fail, warn, skipped, pending, or
+  could not run) and the one report writer (JSON, markdown and a self-contained HTML page) behind every check of a trust node:
+  the onboarding checklist here and the Kubernetes self-test (`trust/deploy/helm/scripts/selftest_k8s.py`).
+  A run exits 0 when ready, 1 when a check failed or is pending, 2 when nothing failed but a
+  check could not run.
 - **`trust_endpoints.py`** — reader of [`../endpoints.toml`](../endpoints.toml), the one list of
   what a trust node connects out to: host, port, when it is needed and on which platform. The
   onboarding checklist probes the registry hosts from it, and `tests/test_trust_endpoints.py`
@@ -61,7 +66,9 @@ a re-run.
   that one directory (FLIP#2113); an existing kit file keeps its store lines (the root moves no data). An update kit leaves the
   trust's keys alone; on an installed trust `DOCKER_TAG` / `DOCKER_FL_TAG` are left to the upgrade.
 - **`onboard_onprem_trust.py`** (`make onboard-onprem-trust KIT=<CODE>`) — a readiness checklist
-  for an on-prem trust host, run as a precheck by `up-onprem-trust`. Diagnoses what's missing
+  for an on-prem trust host, run as a precheck by `up-onprem-trust`. It also writes the checklist
+  as a report under `CHECKS_OUT` (default `build/checks/` at the repo root), which closes with what a
+  READY checklist does not show (it starts nothing, and each row that ran states its own limits). Diagnoses what's missing
   before `make up-onprem-trust` will succeed: public IP, docker swarm state, kit file presence,
   Hub-shared block, kit credentials, `FL_KIT_DIR` contents, OMOP/Orthanc data dirs, the data root
   (`FLIP_DATA_ROOT` would leave a store's data behind, or is shared with another kit — FLIP#2113), GPU

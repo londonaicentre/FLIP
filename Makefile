@@ -302,7 +302,8 @@ down-onprem-trust:
 # IP + a row per precondition (kit file, swarm, Hub-shared block, Kit
 # credentials, FL_KIT_DIR and its contents) with ✅/❌ and a concrete fix
 # under each failing row. Exits 0 when all checks pass (the operator can
-# then run `make up-onprem-trust KIT=<CODE>`), 1 otherwise.
+# then run `make up-onprem-trust KIT=<CODE>`), 1 when a check failed or is
+# pending, 2 when a check could not run.
 #
 # Invoked automatically as a precheck by up-onprem-trust; can also be run
 # standalone (e.g. `make onboard-onprem-trust KIT=GSTT`).
