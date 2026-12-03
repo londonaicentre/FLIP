@@ -1280,7 +1280,7 @@ def test_a_hubless_run_skips_the_declared_endpoints_and_still_samples_the_networ
 
 _LIVE, _MERGED = "/tmp/LIVE-1/", "/tmp/MERGED-2/"
 _API = "apps.v1.Deployment.flip-trust.trust-release-flip-trust-trust-api"
-_SECRET = "v1.Secret.flip-trust.trust-release-flip-trust-secrets"
+_SECRET = "v1.Secret.flip-trust.trust-release-flip-trust-secrets"  # pragma: allowlist secret
 _POLICY = "networking.k8s.io.v1.NetworkPolicy.flip-trust.trust-release-flip-trust-egress"
 KUBECTL_DIFF = f"""diff -u -N {_LIVE}{_API} {_MERGED}{_API}
 --- {_LIVE}{_API}
