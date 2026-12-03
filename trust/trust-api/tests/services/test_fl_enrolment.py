@@ -681,6 +681,20 @@ async def test_a_reply_naming_a_net_that_is_not_net_n_is_refused_whole(hub, sett
 
 
 @pytest.mark.asyncio
+async def test_a_root_holding_two_certificates_is_refused_whole(hub, settings, caplog):
+    settings.FL_BACKEND = "nvflare"
+    await _tick(hub)
+    hub.approve()
+    hub.row["root_certificates"]["net-1"] *= 2
+    before = _files(settings)
+    await _tick(hub)
+
+    assert _files(settings) == before
+    assert _state(settings)["status"] == "PENDING"
+    assert "not one certificate" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_a_root_taken_from_the_hub_is_said_once_and_never_replaced(hub, settings, caplog):
     """Nothing pinned (the Helm Secret starts empty): the hub's root is written, with a warning, and is then the pin."""
     settings.FL_BACKEND = "nvflare"

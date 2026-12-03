@@ -322,6 +322,10 @@ def _certificate_files(files: Files, reply: dict) -> Files | None:
     if not all(_NET.fullmatch(net) for net in nets):
         logger.error("FL enrolment: the hub's reply names a net that is not net-<N>; the credential is not written.")
         return None
+    # One certificate per root: a second block would ride along unseen behind the one that is compared.
+    if any(pem.count("-----BEGIN CERTIFICATE-----") != 1 for pem in reply["root_certificates"].values()):
+        logger.error("FL enrolment: a root certificate in the hub's reply is not one certificate; nothing is written.")
+        return None
     out = {f"{net}/{_CERT}": pem.encode() for net, pem in reply["certificates"].items()}
     for net, pem in reply["root_certificates"].items():
         name = f"{net}/{_ROOT}"

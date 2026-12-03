@@ -72,6 +72,11 @@ credential_trusted() {
             echo "❌ [fl-enrolment] the hub's FL root certificate is not the one this kit pins ($kit/rootCA.pem)" >&2
             return 1
         fi
+        # The kit's file is the trust anchor from here on: the store's may hold more than it shows.
+        root="$kit/rootCA.pem"
+    elif [ "$(grep -c -e '-----BEGIN CERTIFICATE-----' "$root")" != 1 ]; then
+        echo "❌ [fl-enrolment] $root must hold exactly one certificate" >&2
+        return 1
     fi
     if command -v openssl >/dev/null 2>&1 && ! openssl verify -CAfile "$root" "$crt" >/dev/null 2>&1; then
         echo "❌ [fl-enrolment] the client certificate in $store does not chain to this net's root certificate" >&2
@@ -95,7 +100,8 @@ done
 credential_trusted
 cp -Lf "$kit"/* "$startup"/
 install -m 0600 "$store/client.key" "$startup/client.key"
-cp -Lf "$(net_file rootCA.pem)" "$startup/rootCA.pem"
+# A kit that pins a root has already supplied it; only an unpinned kit takes the store's.
+[ -e "$kit/rootCA.pem" ] || cp -Lf "$(net_file rootCA.pem)" "$startup/rootCA.pem"
 cp -Lf "$(net_file client.crt)" "$startup/client.crt"
 echo "[fl-enrolment] $startup built from $kit and the credential in $store"
 

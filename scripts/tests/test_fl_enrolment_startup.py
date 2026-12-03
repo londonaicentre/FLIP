@@ -172,7 +172,10 @@ def test_waits_then_builds_startup(tmp: Path, hub: Authority, flat: bool) -> Non
         _assert(client.built(crt), "startup/ holds the store's certificate")
         _assert((client.startup / "client.key").read_bytes() == key, "and its private key")
         _assert(stat.S_IMODE((client.startup / "client.key").stat().st_mode) == 0o600, "client.key is 0600")
-        _assert((client.startup / "rootCA.pem").read_bytes() == crlf_root, "the pinned root passes with CRLF endings")
+        _assert(
+            (client.startup / "rootCA.pem").read_bytes() == hub.root,
+            "a store root with CRLF endings passes, and startup/ holds the kit's own copy",
+        )
         _assert((client.startup / "fed_client.json").exists(), "the kit's startup files are copied from KIT_STARTUP")
         _assert(os.access(client.startup / "start.sh", os.X_OK), "start.sh stays executable")
         _assert(client.exit_code(1.5) is None, "the client keeps running on an unchanged certificate")
