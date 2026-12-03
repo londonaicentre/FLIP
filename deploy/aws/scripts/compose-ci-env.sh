@@ -179,6 +179,11 @@ REQUIRED_KEYS=(
     FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME
     FLIP_UI_BUCKET_NAME
 
+    # The Cognito pool's two seeded users (FLIP#2281, required since FLIP#2292): the
+    # Makefile has no default. COGNITO_RESEARCHER_EMAIL=none seeds no researcher.
+    COGNITO_ADMIN_EMAIL
+    COGNITO_RESEARCHER_EMAIL
+
     # Secrets — stored as GitHub environment secrets
     ADMIN_USER_PASSWORD
     AES_KEY_BASE64
@@ -248,10 +253,6 @@ OPTIONAL_KEYS=(
     SES_SENDER_EMAIL
     COGNITO_EMAIL_VIA_SES
 
-    # The Cognito pool's two seeded users (FLIP#2281). Unset keeps the Makefile's
-    # defaults, which the AI Centre's pools were created with.
-    COGNITO_ADMIN_EMAIL
-    COGNITO_RESEARCHER_EMAIL
 )
 
 # ---------------------------------------------------------------------------
