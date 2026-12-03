@@ -72,6 +72,8 @@
 - FLARE kits: one provisioning builder, one start-up renderer and a least-privilege site authorization policy for new kits; optional kit setting `FL_LOG_LEVEL` (#2215).
 - One AES envelope module, the same text in the hub and the three trust APIs, with a CI check for drift; an empty `AES_KEY_BASE64` is refused by name in every service (#2285).
 - `make help` at the repo root and in `trust/`; `make -C trust up-trust` checks the kit before creating anything, and both `deploy-trust-k8s` spellings run the same recipe (#2272).
+- A kit downloaded from the FLIP UI installs on every node type that takes one: Kubernetes (on the node or as the kit Secret), AKS, EKS, the Azure VM and the AWS EC2 node, as before on Compose. A site needs nothing from the hub's AWS account on any of them; a new chart target, `restart-fl-clients`, picks up a kit staged again on a running trust (#2302).
+- Release checks: the gates check the host first (`make release-preflight`), run the FLARE tutorials two at a time while the instance's images build, keep each trust's data in one folder that teardown removes, record the tool versions and tutorial data each pass ran on, and rerun only what has not passed (`RESUME=1`) (#2299, #2303).
 - Docs: one path for a trust operator from registration to a first job, a pilot on synthetic data, a node for health-record data only, and loading a trust's own OMOP data (#2237).
 
 ## :bug: Bug Fixes
