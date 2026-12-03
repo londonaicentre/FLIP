@@ -219,9 +219,9 @@ on-prem trust, from the root of a FLIP checkout:
 
 .. note::
 
-   A test trust seeded with the published mock data on slot ``Trust_3`` or above also needs
-   ``SOURCE_TRUST=1`` (or ``2``) in its kit: the mock data has two partitions, and the slot number
-   is only the default choice of partition.
+   The published mock data has two partitions. A test trust takes the one for its slot, wrapped round them
+   (``Trust_3`` gets partition 1, ``Trust_4`` partition 2), and so shares it with another trust;
+   ``SOURCE_TRUST=1`` (or ``2``) in its kit picks one.
 
 The hub admin hands the tarball to the node operator. From ``trust/deploy/terraform/azure/vm``, the
 operator uploads it to the kit drop and installs it with ``join``:

@@ -218,8 +218,9 @@ Tips
      region = eu-west-2
 
   then ``AWS_PROFILE=flip-eks make plan …``.
-- **A trust on slot 3 or above.** The mock dataset has only two seed partitions, so point the trust at an
-  existing one: write an overlay that sets ``trustData.seed.sourceTrust: "1"`` and append its path to
-  ``EKS_VALUES`` before running ``join``.
+- **A trust on slot 3 or above.** The mock dataset has only two seed partitions, so the trust shares one: the
+  seed takes the slot wrapped round them (slot 3 gets partition 1, slot 4 partition 2). To pick one, write an
+  overlay that sets ``trustData.seed.sourceTrust: "1"`` and append its path to ``EKS_VALUES`` before running
+  ``join``.
 - **An AWS Free plan account** launches only Free-Tier-eligible instance types. ``m7i-flex.large``, the
   default, is the largest of them; two hold the trust stack with ``values-small-node.yaml``.
