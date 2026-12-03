@@ -321,6 +321,40 @@ class SampleDataOff(unittest.TestCase):
         assert "GUARD-PASSED" in result.stdout, result.stdout
 
 
+class ObservabilityConfigDir(unittest.TestCase):
+    """Where the deployed compose mounts its logging config from (FLIP#2246)."""
+
+    PROBE = "obs:\n\t@echo OBS=$(OBSERVABILITY_CONFIG_DIR)\n\t@echo ENV=$$OBSERVABILITY_CONFIG_DIR\n"
+
+    def _dir(self, *extra: str, kit: str = KIT) -> str:
+        # Emptied: under `make test-trust-data-tools` this suite inherits the value that Makefile exported.
+        result = run_target("obs", *extra, kit=kit, probe=self.PROBE, env={"OBSERVABILITY_CONFIG_DIR": ""})
+        assert result.returncode == 0, result.stdout + result.stderr
+        shown = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        assert shown["ENV"] == shown["OBS"], "compose reads it from the environment"
+        return shown["OBS"]
+
+    def test_a_host_no_playbook_prepared_mounts_the_checkout(self):
+        """The /opt default did not exist there, and Docker made it as root-owned empty directories."""
+        assert self._dir("OBSERVABILITY_PLAYBOOK_DIR=/nonexistent").endswith("/trust/observability")
+
+    def test_the_playbook_copy_is_kept_where_it_exists(self):
+        with tempfile.TemporaryDirectory() as copy:
+            (Path(copy) / "alloy").mkdir()
+            (Path(copy) / "alloy" / "config.alloy").write_text("")
+            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
+
+    def test_the_directories_docker_left_at_the_path_are_not_a_copy(self):
+        """A start that failed on the missing path leaves `alloy/config.alloy` there as an empty directory."""
+        with tempfile.TemporaryDirectory() as left:
+            (Path(left) / "alloy" / "config.alloy").mkdir(parents=True)
+            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={left}").endswith("/trust/observability")
+
+    def test_a_kit_that_names_the_directory_wins(self):
+        named = KIT + "OBSERVABILITY_CONFIG_DIR=/srv/obs\n"  # pragma: allowlist secret
+        assert self._dir(kit=named) == "/srv/obs"
+
+
 def _command(out: str, start: str) -> str:
     """The make invocation in ``out`` beginning ``start``, its backslash-continued lines joined."""
     match = re.search(re.escape(start) + r"(?:[^\n]*\\\n)*[^\n]*", out)
@@ -409,6 +443,43 @@ class ReseedClearsThePacs(unittest.TestCase):
         assert "--clear-projects" in result.stdout, result.stdout
 
 
+class SeedPartition(unittest.TestCase):
+    """The default partition is the FL slot wrapped round the sample data's two (FLIP#2234)."""
+
+    def test_the_slot_wraps_and_the_first_two_are_unchanged(self):
+        for slot, partition in ((1, 1), (2, 2), (3, 1), (4, 2), (9, 1)):
+            out = dry_run("seed-omop", kit=KIT.replace("FL_KIT_SLOT_NUMBER=9", f"FL_KIT_SLOT_NUMBER={slot}"))
+            assert f"seed-omop TRUST_INDEX={slot} SOURCE_TRUST={partition} NUM_TRUSTS=2 " in out, out
+
+    def test_a_named_partition_wins_from_the_command_line_and_from_the_kit(self):
+        assert "SOURCE_TRUST=2 " in dry_run("seed-omop", "SOURCE_TRUST=2")
+        assert "SOURCE_TRUST=2 " in dry_run("seed-omop", kit=KIT + "SOURCE_TRUST=2\n")
+
+    def test_a_slot_past_the_partitions_says_which_one_it_seeds(self):
+        """A dry run prints the recipe, so the test reads the comparison the note is printed under."""
+        out = dry_run("seed-omop")
+        assert '[ "9" -gt "2" ]' in out, out
+        assert "using partition 1 by default," in out, out
+        slot_2 = KIT.replace("FL_KIT_SLOT_NUMBER=9", "FL_KIT_SLOT_NUMBER=2")
+        assert '[ "2" -gt "2" ]' in dry_run("seed-omop", kit=slot_2)
+
+    def test_every_seed_verb_says_so_and_a_named_partition_is_not_told(self):
+        """A trust first seeded with another partition must not change it with no word (review of #2245)."""
+        # A dry run prints the recipe: `case "1:9"` is the default on slot 9, `case ":9"` a named partition.
+        for verb in ("seed-orthanc", "unseed-omop", "unseed-orthanc", "remove-stray-studies", "load-synthea-ehr"):
+            assert 'case "1:9" in' in dry_run(verb), verb
+        for named in (dry_run("seed-omop", "SOURCE_TRUST=1"), dry_run("seed-omop", kit=KIT + "SOURCE_TRUST=1\n")):
+            assert 'case ":9" in' in named, named
+        assert "by default" not in dry_run("load-synthea-ehr", "TRUST_INDEX=3", "NUM_TRUSTS=4")
+        assert "SOURCE_TRUST_IS_DEFAULT=1 " in dry_run("ensure-seeded")
+
+    def test_the_partition_count_reaches_the_loader(self):
+        """NUM_TRUSTS is the wrap AND what the loader checks the partition against."""
+        out = dry_run("seed-omop", "NUM_TRUSTS=3", kit=KIT.replace("FL_KIT_SLOT_NUMBER=9", "FL_KIT_SLOT_NUMBER=3"))
+        assert "seed-omop TRUST_INDEX=3 SOURCE_TRUST=3 NUM_TRUSTS=3 " in out, out
+        assert "load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5499 NUM_TRUSTS=2 " in dry_run("load-synthea-ehr")
+
+
 MONAI_KIT = KIT.replace("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
 
 
@@ -420,7 +491,7 @@ class SyntheaEhr(unittest.TestCase):
     def test_a_kit_hands_the_loader_its_login_port_and_slot(self):
         """Without them the loader logs in with the dev template's password and loads half 1 on every trust."""
         out = dry_run("load-synthea-ehr", kit=self.KIT_DB)
-        assert "load-synthea-ehr TRUST_INDEX=9 OMOP_DB_PORT=5499" in out, out
+        assert "load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5499" in out, out  # slot 9, wrapped (FLIP#2234)
         login = "OMOP_POSTGRES_USER=site_user OMOP_POSTGRES_PASSWORD='rotated pw'"  # pragma: allowlist secret
         assert login in out, out
         assert "OMOP_POSTGRES_DB=site_db" in out, out
@@ -442,7 +513,7 @@ class SyntheaEhr(unittest.TestCase):
         assert result.returncode != 0, result.stdout
         assert "has TRUST_DATA_SEED=false" in result.stdout, result.stdout + result.stderr
         out = dry_run("load-synthea-ehr", "FORCE_SEED=1", kit=self.KIT_DB + "TRUST_DATA_SEED=false\n")
-        assert "load-synthea-ehr TRUST_INDEX=9" in out, out
+        assert "load-synthea-ehr TRUST_INDEX=1" in out, out
 
 
 class MonaiLabelArchive(unittest.TestCase):
