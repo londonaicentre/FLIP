@@ -416,6 +416,8 @@ AWS_STUB_ENV = {
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
+    "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FL_API_KEY": "probe",  # pragma: allowlist secret
     "MANAGE_DNS": "false",
 }
