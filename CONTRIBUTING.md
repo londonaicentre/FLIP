@@ -500,6 +500,17 @@ type-checking, unit and integration tests, docs, Terraform validation, Helm test
 Coverage upload to Codecov is non-blocking (`fail_ci_if_error: false`), so a missing `CODECOV_TOKEN` on your fork
 never fails an otherwise-green job.
 
+**No workflow uses `pull_request_target`.** That trigger runs in the upstream repository's context, with its
+write token and secrets, for a run any fork PR can start, so a workflow on it that checks out or runs anything
+from the PR hands both to the PR's author. From 2 December 2026 GitHub blocks the trigger in public repositories
+unless an org Actions policy allows it
+([changelog](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/)).
+Our one use, a bot that titled each PR after its issue and copied the issue's acceptance criteria into a comment,
+was removed instead of allowed (FLIP#2257): an allow policy would have to stay safe through every later edit of
+that file, and the bot did not earn it. So a fork PR never gets a write token from our CI, and a workflow that
+needs to write to fork PRs is a design question for an issue, not a workflow edit.
+`.github/tests/workflows/test_no_pull_request_target.py` fails if the trigger comes back.
+
 ### Why a test suite shows as skipped
 
 Skipped is also the normal result for a service test suite your change does not touch. On a PR into `develop` the
@@ -984,6 +995,9 @@ The new branch should be based on the latest `develop` branch.
 1. Make sure that new tests cover the changes and the changed codebase passes all tests locally (see [Unit testing](#unit-testing)).
 1. Run linting and type checking before pushing (see [Checking the coding style](#checking-the-coding-style)).
 1. [Create a new pull request](https://help.github.com/en/desktop/contributing-to-projects/creating-a-pull-request) from the task branch to the `develop` branch, with a detailed description of the purpose of this pull request.
+Complete the template's `Fixes #<issue>` line, so the issue is linked and closes on merge, and give the pull request
+a title written for the release notes, which are built from PR titles: the issue's title usually fits, the branch
+name never does. The reviewer checks the change against the issue's acceptance criteria.
 1. Check [the CI/CD status of the pull request](https://github.com/londonaicentre/FLIP/actions), make sure all CI/CD tests pass.
 1. Hand the pull request to a reviewer: request their review, assign them and unassign yourself (see [Reviewing pull requests](#reviewing-pull-requests)).
 1. When it comes back with comments, make point-to-point responses and further code changes if needed, then hand it over again the same way.
