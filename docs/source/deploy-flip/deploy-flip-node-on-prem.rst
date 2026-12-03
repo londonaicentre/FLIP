@@ -297,8 +297,14 @@ the admin manages them.
        ``127.0.0.1``), so reach Grafana, Orthanc or the database over an SSH tunnel. Change any that clash
        with something already there.
      - If needed
-   * - Storage and bind-mount directories
-     - Point them at your host's disk layout.
+   * - ``FLIP_DATA_ROOT``
+     - One absolute directory, this trust's alone, for all five data stores (:ref:`onprem-operator-access`). In a
+       kit that came as a tarball, also comment out ``ORTHANC_STORAGE_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and
+       ``XNAT_DATA_DIR``: they carry development paths inside the checkout, and a store's own line wins over the
+       root. ``install-kit`` has already done both.
+     - Yes
+   * - Other storage and bind-mount directories
+     - Only to place one store somewhere else than under the root.
      - If needed
    * - ``FLIP_UID`` and ``FLIP_GID``
      - Your own ids (``id -u``, ``id -g``) to run the containers as you, so the directories you create need no root
