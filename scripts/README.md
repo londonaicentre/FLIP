@@ -102,49 +102,15 @@ compose files `test_container_identity.py` asserts against, so a compose-only ed
 
 ## Secret scanning
 
-This directory also contains scripts for detecting secrets and sensitive information in the FLIP
-monorepo.
-
-`utils.sh` holds shared shell helpers (colour-coded `log_info`, `log_success`, etc.). Only the two
-secret-scanning scripts (`scan-secrets.sh`, `setup-secret-scanning.sh`) source it. It is not run directly.
-
-### Quick Start
-
-#### Prerequisites
-
-This monorepo uses `uv` for Python package management. If you haven't installed it yet:
+Commits are scanned by the pre-commit hooks and every pull request by the `secret-scanning.yml` workflow. Install the
+hooks once per clone:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+pip install pre-commit
+pre-commit install
 ```
-
-#### Initial Setup
-
-Run the setup script once per clone. It installs the scanning tools and the pre-commit hooks:
-
-```bash
-./scripts/setup-secret-scanning.sh
-```
-
-This will:
-
-- Install `pre-commit`, `detect-secrets`, and `trufflehog`
-- Set up pre-commit hooks
-- Create a baseline for detect-secrets
-- Update .gitignore to exclude security reports
 
 ### Running Scans
-
-#### Full Monorepo Scan
-
-To scan the entire monorepo for secrets:
-
-```bash
-./scripts/scan-secrets.sh
-```
-
-Reports are written to `.security-reports/` (gitignored). They may contain the secrets found, so review them before
-sharing or attaching them to an issue.
 
 #### Pre-commit Checks
 

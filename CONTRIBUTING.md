@@ -84,7 +84,6 @@ are provisioned in-tree (gitignored) under `fl-services/<backend>/provision/`. S
   [Environment variables](#environment-variables)), and the two example Trusts' XNAT plugins are public upstream
   downloads that `make -C trust prepare-artifacts` fetches once, checksum-verified. The AWS CLI with SSO is only for
   the AWS-backed targets: the optional OMOP vocabulary load, FL kit uploads and `deploy/aws`
-- [act](https://github.com/nektos/act) if you want to run GitHub Actions locally
 - **GHCR login** — `make up` pulls the repo-built service images from GitHub Container Registry by default, so authenticate once with a PAT that has `read:packages`:
   ```bash
   echo "$GHCR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
@@ -93,14 +92,8 @@ are provisioned in-tree (gitignored) under `fl-services/<backend>/provision/`. S
 
 ### Recommended IDE Setup
 
-The file [`recommended_extensions.vsix`](recommended_extensions.vsix) contains a bundle of recommended VS Code
-extensions for FLIP development. Install with:
-
-```bash
-code --install-extension recommended_extensions.vsix
-```
-
-Key extensions include:
+VS Code offers to install the extensions recommended in [`.vscode/extensions.json`](.vscode/extensions.json) when
+you open the repository. Key extensions include:
 
 - `ms-vscode-remote.vscode-remote-extensionpack` — connect to Docker containers and remote servers via SSH for in-container development, avoiding the need to rebuild images on every change
 - Python linting/formatting (ruff, mypy)
@@ -473,16 +466,6 @@ export AWS_PROFILE=<your-profile-name>
 Test workflows need no secrets beyond `CODECOV_TOKEN`: the credentials of their throwaway stacks are generated per
 run, so they behave the same on a pull request from a fork. Deployments read GitHub environment secrets. See
 [.github/SECRETS.md](.github/SECRETS.md) for the complete list and how to add one.
-
-### Running the CI pipeline locally
-
-To debug failing CI jobs without pushing, use `act` (requires Docker):
-
-```bash
-make ci
-```
-
-This runs all jobs defined in `.github/workflows/` locally.
 
 ### CI checks on forks
 
