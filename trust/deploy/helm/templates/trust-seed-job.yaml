@@ -94,8 +94,10 @@ spec:
               value: {{ .Values.trustData.seed.projects | quote }}
             - name: SOURCE_TRUST
               value: {{ include "flip-trust.seedSourceTrust" . | quote }}
+            {{- if not .Values.trustData.seed.sourceTrust }}
             - name: FL_SLOT
               value: {{ .Values.trustNumber | quote }}
+            {{- end }}
             - name: NUM_TRUSTS
               value: {{ .Values.trustData.seed.numTrusts | quote }}
             - name: VOCAB_DICOM_BUNDLE

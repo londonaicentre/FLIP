@@ -170,4 +170,4 @@ def test_a_refused_orthanc_login_fails_at_once(tmp_path):
 def test_a_slot_past_the_partitions_says_the_partition_is_shared(tmp_path, slot, said):
     """The default partition wraps round the dataset's, and nothing else tells the operator (FLIP#2234)."""
     _, out = _seed(tmp_path, omop_holds=True, studies=12, **slot)
-    assert ("FL slot 4 is past the sample data's 2 partitions: seeding partition 2" in out) == said, out
+    assert ("FL slot 4 is past the sample data's 2 partitions: seeding partition 2 by default" in out) == said, out

@@ -50,4 +50,16 @@ def test_the_default_partition_wraps_the_fl_slot_round_the_dataset():
     render = Template(defaults["seed_source_trust"]).render
     assert [render(seed_trust_num=str(n), seed_num_trusts="2") for n in (1, 2, 3, 4, 5)] == list("12121")
     assert render(seed_trust_num="4", seed_num_trusts="2", source_trust="1") == "1"
-    assert "-e FL_SLOT={{ seed_trust_num }}" in (SEED_ROLE / "tasks/main.yml").read_text()
+    assert [render(seed_trust_num=n, seed_num_trusts="2") for n in ("", "0", "x")] == list("111"), "as the chart clamps"
+    # The slot reaches seed_trust.sh, which prints the shared-partition line, only for a default.
+    slot = Template(defaults["seed_fl_slot"]).render
+    assert slot(seed_trust_num="4") == "4"
+    assert slot(seed_trust_num="4", source_trust="1") == ""
+    assert "-e FL_SLOT={{ seed_fl_slot }}" in (SEED_ROLE / "tasks/main.yml").read_text()
+
+
+def test_the_ec2_seed_reads_the_partition_from_the_kit_too():
+    """A SOURCE_TRUST in the kit file was ignored, so imaging and EHR data could differ (review of #2245)."""
+    text = MAKEFILE.read_text()
+    assert "SEED_SOURCE_TRUST = $(or $(SOURCE_TRUST),$(call kit_get,SOURCE_TRUST))" in text
+    assert "$(if $(SEED_SOURCE_TRUST),-e source_trust=$(SEED_SOURCE_TRUST))" in text

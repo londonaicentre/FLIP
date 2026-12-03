@@ -163,7 +163,7 @@
         -e HF_TRUST_DATA_REPO={{ hf_trust_data_repo }}
         -e PROJECTS="{{ seed_project_list }}"
         -e SOURCE_TRUST={{ seed_source_trust }}
-        -e FL_SLOT={{ seed_trust_num }}
+        -e FL_SLOT={{ seed_fl_slot }}
         -e NUM_TRUSTS={{ seed_num_trusts }}
         -e SEED_OMOP=true
         -e SEED_ORTHANC={{ 'true' if seed_orthanc_enabled | bool else 'false' }}

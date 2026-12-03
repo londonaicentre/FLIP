@@ -397,7 +397,7 @@ class SeedPartition(unittest.TestCase):
     def test_the_slot_wraps_and_the_first_two_are_unchanged(self):
         for slot, partition in ((1, 1), (2, 2), (3, 1), (4, 2), (9, 1)):
             out = dry_run("seed-omop", kit=KIT.replace("FL_KIT_SLOT_NUMBER=9", f"FL_KIT_SLOT_NUMBER={slot}"))
-            assert f"seed-omop TRUST_INDEX={slot} SOURCE_TRUST={partition} " in out, out
+            assert f"seed-omop TRUST_INDEX={slot} SOURCE_TRUST={partition} NUM_TRUSTS=2 " in out, out
 
     def test_a_named_partition_wins_from_the_command_line_and_from_the_kit(self):
         assert "SOURCE_TRUST=2 " in dry_run("seed-omop", "SOURCE_TRUST=2")
@@ -407,9 +407,25 @@ class SeedPartition(unittest.TestCase):
         """A dry run prints the recipe, so the test reads the comparison the note is printed under."""
         out = dry_run("seed-omop")
         assert '[ "9" -gt "2" ]' in out, out
-        assert "seeding partition 1," in out, out
+        assert "using partition 1 by default," in out, out
         slot_2 = KIT.replace("FL_KIT_SLOT_NUMBER=9", "FL_KIT_SLOT_NUMBER=2")
         assert '[ "2" -gt "2" ]' in dry_run("seed-omop", kit=slot_2)
+
+    def test_every_seed_verb_says_so_and_a_named_partition_is_not_told(self):
+        """A trust first seeded with another partition must not change it with no word (review of #2245)."""
+        # A dry run prints the recipe: `case "1:9"` is the default on slot 9, `case ":9"` a named partition.
+        for verb in ("seed-orthanc", "unseed-omop", "unseed-orthanc", "remove-stray-studies", "load-synthea-ehr"):
+            assert 'case "1:9" in' in dry_run(verb), verb
+        for named in (dry_run("seed-omop", "SOURCE_TRUST=1"), dry_run("seed-omop", kit=KIT + "SOURCE_TRUST=1\n")):
+            assert 'case ":9" in' in named, named
+        assert "by default" not in dry_run("load-synthea-ehr", "TRUST_INDEX=3", "NUM_TRUSTS=4")
+        assert "SOURCE_TRUST_IS_DEFAULT=1 " in dry_run("ensure-seeded")
+
+    def test_the_partition_count_reaches_the_loader(self):
+        """NUM_TRUSTS is the wrap AND what the loader checks the partition against."""
+        out = dry_run("seed-omop", "NUM_TRUSTS=3", kit=KIT.replace("FL_KIT_SLOT_NUMBER=9", "FL_KIT_SLOT_NUMBER=3"))
+        assert "seed-omop TRUST_INDEX=3 SOURCE_TRUST=3 NUM_TRUSTS=3 " in out, out
+        assert "load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5499 NUM_TRUSTS=2 " in dry_run("load-synthea-ehr")
 
 
 MONAI_KIT = KIT.replace("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")

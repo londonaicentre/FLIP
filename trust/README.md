@@ -339,6 +339,13 @@ make -C trust seed KIT=<CODE> SOURCE_TRUST=1        # slot stays as assigned; lo
 `SOURCE_TRUST` moves only the partition. The trust's volumes and ports stay keyed to its kit slot, which is why it exists as its own variable rather than an override of
 `TRUST_NUM`.
 
+A partition named on the command line is not remembered. Put `SOURCE_TRUST=<n>` in the kit file so
+every later seed verb (`seed`, `unseed`, `remove-stray-studies`, `load-synthea-ehr`) uses the same
+one; a trust on a slot past the partitions that leaves it out is told on each of them which
+partition the default gives it. `NUM_TRUSTS` (default 2) is the number of partitions, used for the
+wrap and passed to the loader: `prostate_project` has three, so a third trust takes its third
+center with `SOURCE_TRUST=3 NUM_TRUSTS=3`.
+
 To seed the whole shipped dev roster in one go — `seed KIT=GSTT` then `seed KIT=KCH`, same
 projects, same partition-by-slot default:
 

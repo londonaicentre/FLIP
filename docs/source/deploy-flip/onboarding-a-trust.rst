@@ -412,8 +412,9 @@ A pilot on synthetic data
 A site in a pilot (:ref:`readiness-pilot`) loads the synthetic data it was given the same way. For a first check
 with no data of its own, the public 1,000-patient Synthea dataset loads with one command, each trust taking a
 different share of the patients. ``NUM_TRUSTS`` is the number of trusts sharing the dataset and ``TRUST_INDEX`` a
-number from 1 to ``NUM_TRUSTS``, different at each trust. Without them the loader takes the trust's FL slot as
-``TRUST_INDEX`` and 2 as ``NUM_TRUSTS``, and refuses a trust on slot 3 or higher. On a Docker Compose host:
+number from 1 to ``NUM_TRUSTS``, different at each trust. Without them the loader splits the dataset in two and
+takes the trust's FL slot wrapped round the halves, so the trusts on slots 1 and 3 would load the same people and a
+run across them would count every patient twice. On a Docker Compose host:
 
 .. code-block:: shell
 

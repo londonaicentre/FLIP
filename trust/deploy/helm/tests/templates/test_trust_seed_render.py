@@ -107,6 +107,11 @@ def test_the_default_partition_wraps_the_fl_slot_round_the_dataset(slot, partiti
     assert env["FL_SLOT"] == str(slot), "seed_trust.sh says when the partition is shared"
 
 
+def test_a_named_partition_is_not_told_it_is_shared():
+    """FL_SLOT is what makes seed_trust.sh print the line, so a chosen sourceTrust leaves it out."""
+    assert "FL_SLOT" not in _env(_job("trustNumber=4", "trustData.seed.sourceTrust=1"))
+
+
 def test_a_named_partition_wins_and_a_larger_dataset_is_not_wrapped_early():
     assert _env(_job("trustNumber=4", "--set-string", "trustData.seed.sourceTrust=1"))["SOURCE_TRUST"] == "1"
     assert _env(_job("trustNumber=3", "trustData.seed.numTrusts=4"))["SOURCE_TRUST"] == "3"

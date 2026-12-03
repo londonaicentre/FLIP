@@ -297,7 +297,8 @@ omop-db image's init scripts need `DATA_ACCESS_POSTGRES_PASSWORD` in the contain
 passes it) to create the read-only role on that first start. Adding a dataset means publishing its
 `omop-csv/<project>/` tables and `dicom/<project>.tar.gz` (`trust/orthanc/publish_dicom.py` verifies
 both agree before packaging). `prostate_project` (PI-CAI fold 0, 300 bpMRI studies, one center per
-`source_trust` — ZGT → 1, PCNN → 2, RUMC → 3 waiting for a third trust — in
+`source_trust` — ZGT → 1, PCNN → 2, RUMC → 3, which a third trust takes only with
+`SOURCE_TRUST=3 NUM_TRUSTS=3`, since the default wraps slot 3 round two partitions to ZGT — in
 `fl-tutorials/datasets/prostate/`) publishes both halves but is not in the default `PROJECTS`: seed it
 with `make -C trust seed-trusts PROJECTS=prostate_project`. `arkplus_project` (FLIP#2084, the Ark+
 tutorials' synthetic chest X-rays, `fl-tutorials/datasets/arkplus/`) is opt-in the same way, its
