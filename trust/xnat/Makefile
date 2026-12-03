@@ -755,6 +755,34 @@ xnat-plugins-download:
 xnat-plugins-check:
 	@./scripts/xnat_artifacts.sh check plugin xnat/plugins
 
+# Refuses, before anything is stopped, to run a first-install verb over an XNAT that holds data (FLIP#2286).
+# up-xnat, and so up-trust and restart-trust, delete the archive and the database below; on a deployed trust that
+# was one mistyped verb away. Development (HUB unset) resets as before. RESET_XNAT=1 is the deliberate wipe, and
+# what automation that re-installs a node passes. Like xnat-reset it fails closed: an unresolvable Docker context,
+# an ssh or sudo that fails, or a directory find cannot read counts as data. `find -H` follows an XNAT_DATA_DIR
+# that is itself a symlink to the real volume.
+xnat-first-install-guard:
+	$(require_kit)
+	@[ -n "$(IS_DEPLOYED)" ] && [ "$(RESET_XNAT)" != 1 ] || exit 0; \
+	held=""; \
+	if ! xnat_ctx="$$(docker context show)" || \
+		! xnat_endpoint="$$(docker context inspect "$$xnat_ctx" --format '{{.Endpoints.docker.Host}}')"; then \
+		held="(could not be checked: the Docker context did not resolve)"; \
+	else case "$$xnat_endpoint" in \
+		ssh://*) held=$$(ssh "$$xnat_ctx" "sudo test ! -e $(XNAT_DATA_DIR) || sudo find -H $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print -quit") \
+			|| held="(could not be checked over ssh on '$$xnat_ctx')";; \
+		*) held=$$([ ! -e $(XNAT_DATA_DIR) ] || find -H $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print 2>&1 | head -n 1);; \
+	esac; fi; \
+	[ -z "$$held" ] || { \
+		case "$$held" in \
+			"(could not"*) echo "❌ $(XNAT_DATA_DIR) $$held, and this first-install command deletes XNAT's archive and database.";; \
+			*) echo "❌ $(XNAT_DATA_DIR) holds XNAT data, and this is a first-install command: it deletes XNAT's archive and database.";; \
+		esac; \
+		echo "   Nothing has been stopped or deleted."; \
+		echo "   To move this trust to a release, or apply a changed kit:  make -C trust upgrade-trust KIT=$(KIT) HUB=$(HUB)"; \
+		echo "   To start XNAT again from empty, losing what it holds:      add RESET_XNAT=1"; \
+		exit 1; }
+
 # Creates the data-volume directory structure for one trust's XNAT stack and
 # wipes any previous data where it may (the branches below). Docker Swarm requires host directories to exist
 # before bind-mounting; the wipe avoids stale bind mounts from a prior run
@@ -784,25 +812,6 @@ xnat-plugins-check:
 # $(XNAT_DATA_DIR)` against the *operator's own machine* while they believe they
 # are resetting a remote trust host. Aborting on an unresolvable context is the
 # safer failure.
-# Refuses, before anything is stopped, to run a first-install verb over an XNAT that holds data (FLIP#2286).
-# up-xnat, and so up-trust and restart-trust, delete the archive and the database below; on a deployed trust that
-# was one mistyped verb away. Development (HUB unset) resets as before. RESET_XNAT=1 is the deliberate wipe, and
-# what automation that re-installs a node passes. Unreadable directories count as data, as in xnat-reset.
-xnat-first-install-guard:
-	$(require_kit)
-	@[ -n "$(IS_DEPLOYED)" ] && [ "$(RESET_XNAT)" != 1 ] || exit 0; \
-	xnat_ctx="$$(docker context show 2>/dev/null || true)"; \
-	case "$$(docker context inspect "$$xnat_ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
-		ssh://*) held=$$(ssh "$$xnat_ctx" "sudo find $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print -quit 2>/dev/null" || true);; \
-		*) held=$$([ ! -d $(XNAT_DATA_DIR) ] || find $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print 2>&1 | head -n 1);; \
-	esac; \
-	[ -z "$$held" ] || { \
-		echo "❌ $(XNAT_DATA_DIR) holds XNAT data, and this is a first-install command: it deletes XNAT's archive and database."; \
-		echo "   Nothing has been stopped or deleted."; \
-		echo "   To move this trust to a release, or apply a changed kit:  make -C trust upgrade-trust KIT=$(KIT) HUB=$(HUB)"; \
-		echo "   To start XNAT again from empty, losing what it holds:      add RESET_XNAT=1"; \
-		exit 1; }
-
 xnat-reset: xnat-check-ports
 	$(require_kit)
 	@case "$$(pwd)" in */trust/xnat) ;; *) \

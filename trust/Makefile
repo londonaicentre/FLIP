@@ -864,7 +864,12 @@ down-trust:
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
 # The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
-restart-trust: xnat-first-install-guard down-trust up-trust
+# Steps in the recipe, not prerequisites, so `make -j` cannot start down-trust beside the guard.
+restart-trust:
+	$(require_kit_file)
+	$(xnat_reset_guard)
+	$(MAKE) down-trust KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) up-trust KIT=$(KIT) HUB=$(HUB)
 
 # First-install verbs delete XNAT's data; trust/xnat's guard refuses that on a deployed trust that holds any.
 xnat_reset_guard = @$(MAKE) --no-print-directory -C xnat xnat-first-install-guard KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
@@ -970,6 +975,7 @@ up-trust-ec2: require-xnat-aetitle
 	$(require_kit_file)
 	$(check_slot_not_taken)
 	$(refuse_remote_governance)
+	$(xnat_reset_guard)
 	@echo "🚢 Starting Trust services on EC2 (KIT=$(KIT))..."
 	@echo "⚙️ Using kit file $(KIT_FILE_LABEL)"
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
