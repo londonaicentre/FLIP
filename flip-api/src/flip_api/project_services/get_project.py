@@ -35,7 +35,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# [#114] ✅
 @router.get(
     "/{project_id}",
     summary="Get detailed information for a specific project.",

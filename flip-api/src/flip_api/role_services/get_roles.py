@@ -25,7 +25,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/roles", tags=["role_services"])
 
 
-# [#114] ✅
 @router.get("", response_model=IRolesResponse)
 def get_roles(
     session: Session = Depends(get_session),

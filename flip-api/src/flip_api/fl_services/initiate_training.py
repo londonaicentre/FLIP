@@ -36,7 +36,6 @@ from flip_api.utils.site_manager import is_deployment_mode_enabled
 router = APIRouter(prefix="/fl", tags=["fl_services"])
 
 
-# [#114] ✅
 @router.post("/initiate/{model_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def initiate_training(
     model_id: UUID,

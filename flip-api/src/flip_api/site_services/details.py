@@ -26,7 +26,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/site", tags=["site_services"])
 
 
-# [#114] ✅
 @router.get("/details", response_model=ISiteDetails)
 def get_details(db: Session = Depends(get_session), user_id: UUID = Depends(verify_token)) -> ISiteDetails:
     """
@@ -53,7 +52,6 @@ def get_details(db: Session = Depends(get_session), user_id: UUID = Depends(veri
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal server error") from e
 
 
-# [#114] ✅
 @router.put("/details", response_model=ISiteDetails)
 def update_details(
     site_details: ISiteDetails,
