@@ -62,7 +62,8 @@ a re-run.
   trust's keys alone; on an installed trust `DOCKER_TAG` / `DOCKER_FL_TAG` are left to the upgrade.
 - **`onboard_onprem_trust.py`** (`make onboard-onprem-trust KIT=<CODE>`) — a readiness checklist
   for an on-prem trust host, run as a precheck by `up-onprem-trust`. It also writes the checklist
-  as a report under `CHECKS_OUT` (default `build/checks/` at the repo root). Diagnoses what's missing
+  as a report under `CHECKS_OUT` (default `build/checks/` at the repo root), which closes with what a
+  READY checklist does not show (it starts nothing, and each row that ran states its own limits). Diagnoses what's missing
   before `make up-onprem-trust` will succeed: public IP, docker swarm state, kit file presence,
   Hub-shared block, kit credentials, `FL_KIT_DIR` contents, OMOP/Orthanc data dirs, the data root
   (`FLIP_DATA_ROOT` would leave a store's data behind, or is shared with another kit — FLIP#2113), GPU
