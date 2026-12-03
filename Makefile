@@ -19,7 +19,7 @@
 		deploy-trust-k8s undeploy-trust-k8s help \
 		up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust \
 		demo-video demo-users seed-demo-projects reset-keycloak \
-		_release-tag release-prepare release-instance release-verify release-gates release-record release-main-check
+		_release-tag release-prepare release-instance release-verify release-preflight release-gates release-record release-main-check
 
 # What HUB means — ENV, __DCKR_SUFFIX and the env-file name — is derived once in
 # deploy/env_mode.mk, shared with every other Makefile that reads HUB. The kit-file
@@ -581,23 +581,31 @@ integration_test:
 # scripts/release/; TAG=vX.Y.Z throughout, INSTANCE defaults to rel<XYZ>. PR=<n> pins the gates to the
 # release PR's head.
 #   release-prepare   bump versions, make lock, empty Release checks (DRY_RUN=1 previews)
-#   release-instance  isolated instance from this checkout, every image built at :INSTANCE (PORT_OFFSET, FORCE=1)
+#   release-instance  isolated instance from this checkout, every image built at :INSTANCE (PORT_OFFSET, FORCE=1,
+#                     DATA_ROOT: the trusts' data go under DATA_ROOT/INSTANCE, default .release-data/)
+#   release-preflight check the GPU host before the gates, in seconds (GATES, PORT_OFFSET, DATA_ROOT; FLIP#2301)
 #   release-verify    prove the instance runs this commit (images, working dir, /health, AES key)
-#   release-gates     unit, integration, tutorials, then the instance, smokes, teardown -> release-gates/<TAG>/*.json
+#   release-gates     preflight, unit, integration, tutorials, then the instance, smokes, teardown ->
+#                     release-gates/<TAG>/*.json (RESUME=1 skips the gates that passed at this commit)
 #   release-record    render Release checks from those results (APPLY=1 writes the notes template)
 #   release-main-check  read-only: is the develop -> main PR ready; the after-merge checklist (OWED=<file>)
 RELEASE_ARGS = --tag "$(TAG)" $(if $(INSTANCE),--instance "$(INSTANCE)") $(if $(PR),--pr "$(PR)")
+RELEASE_HOST_ARGS = $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(DATA_ROOT),--data-root "$(DATA_ROOT)")
 _release-tag:
 	@[ -n "$(TAG)" ] || { echo "❌ TAG=vX.Y.Z required"; exit 1; }
 release-prepare: _release-tag
 	@python3 scripts/release/prepare.py --tag "$(TAG)" $(if $(DRY_RUN),--dry-run)
 release-instance: _release-tag
-	@python3 scripts/release/instance.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(FORCE),--force)
+	@python3 scripts/release/instance.py $(RELEASE_ARGS) $(RELEASE_HOST_ARGS) $(if $(FORCE),--force)
 release-verify: _release-tag
 	@python3 scripts/release/verify.py $(RELEASE_ARGS)
+release-preflight: _release-tag
+	@python3 scripts/release/preflight.py --tag "$(TAG)" $(if $(INSTANCE),--instance "$(INSTANCE)") $(RELEASE_HOST_ARGS) \
+		$(if $(GATES),--gates "$(GATES)")
 release-gates: _release-tag
-	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(GATES),--gates "$(GATES)") \
-		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep)
+	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(RELEASE_HOST_ARGS) $(if $(GATES),--gates "$(GATES)") \
+		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep) $(if $(TUTORIAL_JOBS),--tutorial-jobs $(TUTORIAL_JOBS)) \
+		$(if $(RESUME),--resume)
 release-record: _release-tag
 	@python3 scripts/release/record.py --tag "$(TAG)" $(if $(PR),--pr "$(PR)") $(if $(APPLY),--apply)
 release-main-check: _release-tag

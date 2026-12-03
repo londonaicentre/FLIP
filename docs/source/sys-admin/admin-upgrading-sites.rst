@@ -98,7 +98,7 @@ If you were sent a refreshed kit, open the new ``.env.<CODE>.prod`` and copy **o
 profile (ports, data directories, ``FL_KIT_DIR``) and your Trust-local credentials. Do not copy the whole file over
 yours.
 
-On a Docker Compose host you can fetch the refreshed kit yourself. **Trust settings** on the trust's My Trust page
+You can also fetch the refreshed kit yourself. **Trust settings** on the trust's My Trust page
 shows *Update available* (and a dot on the gear that opens it); its Trust Admin clicks **Download kit**, and on the
 trust host, with no FL job running:
 
@@ -110,6 +110,11 @@ trust host, with no FL job running:
 ``install-kit`` asks for the file's passphrase, then replaces the Hub-shared block and the FL files and keeps the rest
 of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the image tags move only with the upgrade
 command in step 4, which also recreates the containers on the new values.
+
+On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
+KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
+``make -C trust/deploy/helm restart-fl-clients KUBE_CONTEXT=<kube-context>`` so the FL client reads the new FL files;
+step 4's upgrade applies the rest.
 
 .. important::
 
@@ -538,8 +543,8 @@ until it is re-keyed. On the admin workstation:
 Then mark *Refreshed kit needed: yes* in the release's Site upgrade section, with the keys that changed, so operators
 replace the block before upgrading.
 
-A site on a Docker Compose host needs none of these three steps. Once the hub runs the new values, the site's Trust
-Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``make -C trust install-kit``
+A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new values, the site's Trust
+Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``install-kit``
 (step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own settings, not from
 your env file.
 

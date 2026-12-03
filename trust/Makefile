@@ -639,9 +639,13 @@ onboard-onprem-trust:
 # kit, so this needs no KIT and no kit file; HUB defaults to prod, as the root on-prem verbs do.
 # The passphrase is prompted for (or read from stdin), never a variable here: `ps` would show it.
 #   make -C trust install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]
+# FL_KIT_OUT=<dir> is for a trust whose FL client does not run on this host (FLIP#2300): the FL
+# files go there as yours, for that platform's staging step. `make -C trust/deploy/helm install-kit`
+# and the cloud roots' `join FILE=` pass it; on a Compose host leave it out.
 install-kit:
 	@[ -n "$(FILE)" ] || { echo "❌ FILE=<downloaded kit> is required. Usage: make -C trust install-kit FILE=<path> [HUB=stag]"; exit 1; }
-	@uv run --no-config deploy/scripts/install_kit.py '$(subst ','"'"',$(FILE))' --env $(if $(IS_DEPLOYED),$(ENV),prod) $(if $(KIT),--kit $(KIT)) $(if $(DELETE),--delete-file)
+	@uv run --no-config deploy/scripts/install_kit.py '$(subst ','"'"',$(FILE))' --env $(if $(IS_DEPLOYED),$(ENV),prod) $(if $(KIT),--kit $(KIT)) $(if $(DELETE),--delete-file) \
+		$(if $(FL_KIT_OUT),--fl-kit-out '$(subst ','"'"',$(FL_KIT_OUT))') $(if $(NO_NEXT_STEP),--no-next-step) $(if $(NO_DATA_ROOT),--no-data-root)
 
 # Prepare the third-party artifacts a development trust needs before `make up` (FLIP#1292): the
 # XNAT plugins its dev stack bind-mounts. They are public upstream downloads, pinned with their
@@ -886,13 +890,20 @@ reconvert-nifti:
 	  $(foreach id,$(PROJECT),--project $(id)) $(if $(LAUNCH),--launch) $(if $(WAIT),--wait $(WAIT)) \
 	  $(if $(MAX_ATTEMPTS),--max-attempts $(MAX_ATTEMPTS)) $(if $(RELAUNCH_UNFINISHED),--relaunch-unfinished)
 
+# A kit still holding register-trust's placeholder slot was never registered, so up-trust (which refuses
+# placeholders) never started it and there is nothing to stop; the placeholder in the compose project name
+# would otherwise reach the shell as a `<` redirect (FLIP#2297).
 down-trust:
 	$(require_kit)
+ifneq ($(filter <%,$(TRUST_NUM)),)
+	@echo "ℹ️  $(KIT) has no FL kit slot yet (never registered), so nothing of it is running."
+else
 	$(check_slot_not_taken)
 	@echo "🛑 Stopping Trust services (KIT=$(KIT))..."
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --remove-orphans
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+endif
 
 # The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
 # Steps in the recipe, not prerequisites, so `make -j` cannot start down-trust beside the guard.

@@ -855,5 +855,24 @@ class KitIsCheckedFirstTests(unittest.TestCase):
             assert verb in out, out
 
 
+class DownUnregisteredKitTests(unittest.TestCase):
+    """A kit register-trust never filled has never run, so `down` has nothing to stop (FLIP#2297)."""
+
+    UNREGISTERED = kit_with("FL_KIT_SLOT_NUMBER=9", "FL_KIT_SLOT_NUMBER=<run-make-register-trust>")
+
+    def test_an_unregistered_kit_stops_nothing_and_passes(self):
+        planned = run_target("down-trust", kit=self.UNREGISTERED, hub="", dry=True)
+        assert planned.returncode == 0, planned.stdout + planned.stderr
+        assert "compose" not in planned.stdout, planned.stdout
+        result = run_target("down-trust", kit=self.UNREGISTERED, hub="")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "never registered" in result.stdout, result.stdout
+
+    def test_a_registered_kit_is_still_stopped(self):
+        out = dry_run("down-trust")
+        assert "-p trust9 down --remove-orphans" in out, out
+        assert "down-xnat" in out, out
+
+
 if __name__ == "__main__":
     main()

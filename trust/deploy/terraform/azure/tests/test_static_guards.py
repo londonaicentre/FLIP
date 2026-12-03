@@ -41,6 +41,7 @@ TARGETS = {
         "reprovision",
         "selftest",
         "kit-upload",
+        "kit-upload-ui",
         "selftest-kit",
         "join",
         "logs",

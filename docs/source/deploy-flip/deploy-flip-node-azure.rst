@@ -232,6 +232,18 @@ operator uploads it to the kit drop and installs it with ``join``:
    make join       AZ_SUBSCRIPTION="$SUB" NAME=flip-trust-kit-<slot>-<date>.tar.gz KIT=<CODE> HUB=<env>
    make logs       AZ_SUBSCRIPTION="$SUB" UNIT=flip-join-<CODE>
 
+A kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) needs no hub admin and no tarball. It is
+encrypted and the node takes a plain tarball, so ``kit-upload-ui`` asks for the passphrase on your machine, packs the
+tarball, uploads it and removes its own copy:
+
+.. code-block:: bash
+
+   make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<downloaded file> KIT=<CODE> HUB=<env>
+   make join          AZ_SUBSCRIPTION="$SUB" NAME=flip-trust-kit-<CODE>.tar.gz KIT=<CODE> HUB=<env>
+
+The kit file it creates stays in your checkout as ``trust/.env.<CODE>.<env>``: keep it, because an update kit carries
+no keys and is merged into that file.
+
 ``join`` fetches the kit with the node's identity, installs its kit file (owner-only) with the
 node's own settings appended, stages the FL kit for the client that reads it and runs
 ``up-onprem-trust``, whose readiness checklist must pass before anything starts and which ends by
