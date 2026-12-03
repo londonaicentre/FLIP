@@ -280,7 +280,8 @@ Operate and remove
   ⚠️ row about destinations outside FLIP's list.
 - ``make upgrade KIT=… HUB=… TAG=vX.Y.Z`` moves the node to a release with its data in place (see
   :doc:`/sys-admin/admin-upgrading-sites`). ``make deploy`` is the first-install verb: never use it on a
-  live node.
+  live node. On a node whose XNAT holds data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate
+  wipe.
 - ``make stage-kit`` re-stages the FL kit after a re-registration; ``make seed RESEED=1`` re-seeds after a
   data version bump (the stack must be stopped). Without ``RESEED=1`` the seed fills only an empty store.
 - To remove the node, first deregister the trust on the hub, then run ``make destroy KIT=… HUB=…``. It

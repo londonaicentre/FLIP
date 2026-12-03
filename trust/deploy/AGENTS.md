@@ -59,7 +59,7 @@ warning. The resolver refuses (exit 5) a tag any site image was never built at â
 `sha-` build is path-filtered, so most `sha-` tags lack orthanc / omop-db / xnat-* / the FL client; the
 opt-outs are `FL_TAG=` and the kit's `OMOP_DB_TAG` / `ORTHANC_TAG` / `XNAT_TAG` (on Helm:
 `flClient|omopDb|orthanc|xnat.image.pin`, which beat `global.image.tag`). `up-trust` / `up-onprem-trust` / `restart-trust` / the EC2 root's `deploy` stay the
-**first-install** verbs: they run `ensure-seeded` (seeds an empty OMOP or PACS) and `xnat-reset`, so never use them to move a live site.
+**first-install** verbs: they run `ensure-seeded` (seeds an empty OMOP or PACS) and `xnat-reset`, so never use them to move a live site. On a deployed trust whose `XNAT_DATA_DIR` holds files, `make -C trust xnat-first-install-guard` (run by `up-trust`, `restart-trust`, `up-trust-ec2`, `up-xnat` and the EC2 root's `deploy`) refuses before anything is stopped; `RESET_XNAT=1` is the deliberate wipe (FLIP#2286).
 The heartbeat reply carries `hub_version` + an AES-key fingerprint; trust-api's `/health` reports
 `hub_version` / `hub_key_match` / `hub_key_fingerprint` (forgotten when a heartbeat fails), and the onboarding
 checklist's *Hub-shared block current* row judges the KIT's key against that fingerprint â€” a refreshed kit on a

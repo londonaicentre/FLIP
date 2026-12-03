@@ -39,6 +39,69 @@ def _path_with(tmp: str, **stubs: str) -> str:
     return f"{bin_dir}:{os.environ['PATH']}"
 
 
+class FirstInstallGuard(unittest.TestCase):
+    """A first-install verb deletes XNAT's archive and database: on a deployed trust that holds any, it stops first."""
+
+    # A local Docker context, whatever the developer's own is (an ssh one would send the check to that host).
+    LOCAL_DOCKER = (
+        '#!/bin/sh\ncase "$1 $2" in "context show") echo default ;; *) echo unix:///var/run/docker.sock ;; esac\n'
+    )
+
+    def _guard(self, data_dir: Path, *args: str, docker: str = LOCAL_DOCKER) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as stubs:
+            return subprocess.run(
+                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", f"XNAT_DATA_DIR={data_dir}", *args],
+                cwd=Path(__file__).resolve().parents[1],
+                env={**os.environ, "PATH": _path_with(stubs, docker=docker)},
+                capture_output=True,
+                text=True,
+            )
+
+    def test_a_deployed_trust_that_holds_data_is_refused_before_anything_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "archive").mkdir()
+            (Path(tmp) / "archive" / "scan.dcm").touch()
+            refused = self._guard(Path(tmp), "HUB=prod")
+            assert refused.returncode != 0
+            assert "holds XNAT data" in refused.stdout
+            assert "upgrade-trust KIT=SCR HUB=prod" in refused.stdout
+            assert "RESET_XNAT=1" in refused.stdout
+            assert self._guard(Path(tmp), "HUB=prod", "RESET_XNAT=1").returncode == 0, "the deliberate wipe"
+            assert self._guard(Path(tmp)).returncode == 0, "development resets as before"
+
+    def test_a_symlinked_data_dir_is_looked_through(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "volume" / "archive").mkdir(parents=True)
+            (Path(tmp) / "volume" / "archive" / "scan.dcm").touch()
+            (Path(tmp) / "xnat").symlink_to(Path(tmp) / "volume")
+            assert self._guard(Path(tmp) / "xnat", "HUB=prod").returncode != 0
+
+    def test_a_context_that_does_not_resolve_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = self._guard(Path(tmp), "HUB=prod", docker="#!/bin/sh\nexit 1\n")
+            assert refused.returncode != 0
+            assert "could not be checked" in refused.stdout
+
+    def test_a_first_install_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "archive").mkdir()  # what prepare-host-dirs leaves: directories, no files
+            assert self._guard(Path(tmp), "HUB=prod").returncode == 0
+            assert self._guard(Path(tmp) / "absent", "HUB=prod").returncode == 0
+
+    def test_the_guard_runs_before_xnat_or_the_trust_is_stopped(self):
+        up_xnat = dry_run("up-xnat", subdir="trust/xnat")
+        assert up_xnat.index("xnat-first-install-guard") < up_xnat.index("down-xnat")
+        makefile = (Path(__file__).resolve().parents[2] / "Makefile").read_text()
+        restart = makefile.split("\nrestart-trust:\n", 1)[1].split("\n\n", 1)[0]
+        assert restart.index("$(xnat_reset_guard)") < restart.index("down-trust")
+        ec2 = makefile.split("\nup-trust-ec2: ", 1)[1].split("\n\n", 1)[0]
+        assert "$(xnat_reset_guard)" in ec2
+        ec2_root = (Path(__file__).resolve().parents[2] / "deploy/terraform/aws/ec2/Makefile").read_text()
+        deploy = ec2_root.split("\ndeploy: ", 1)[1].split("\n\n", 1)[0]
+        assert deploy.index("xnat-first-install-guard") < deploy.index("down-trust-ec2")
+        assert "RESET_XNAT=1" not in deploy, "the EC2 deploy is a first install, not a standing override"
+
+
 class UpgradeXnat(unittest.TestCase):
     recipe: str
 
