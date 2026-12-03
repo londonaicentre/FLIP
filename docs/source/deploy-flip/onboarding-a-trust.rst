@@ -19,9 +19,10 @@ This is the runbook for adding a trust to a running FLIP network, on any platfor
 admin's; steps 5 to 8 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
 the platform's own page.
 
-A site on a Docker Compose host gets its kit from the FLIP UI instead: `Docker Compose host — download the kit from
-the FLIP UI`_ replaces steps 1 to 4 there. Steps 1 to 4 are the command-line route, for Kubernetes, the AWS and Azure
-nodes, and any node the hub team runs itself.
+A site can get its kit from the FLIP UI instead: `Download the kit from the FLIP UI`_ replaces steps 1 to 4 on a
+Docker Compose host, a Kubernetes cluster (AKS and EKS included) and the Azure VM node. Steps 1 to 4 are the
+command-line route, for the AWS EC2 node, which reads its kit from the hub's kit bucket, and for any node the hub
+team runs itself.
 
 Before you start, the trust should have worked through :doc:`trust-readiness-checklist`, and you should check the
 requirements on :doc:`deploy-trust-node`.
@@ -50,9 +51,9 @@ The commands target the production hub (``HUB=prod``, kit file ``trust/.env.<COD
 
 .. _onboarding-kit-from-ui:
 
-***********************************************************
-Docker Compose host — download the kit from the FLIP UI
-***********************************************************
+*********************************
+Download the kit from the FLIP UI
+*********************************
 
 *Who: FLIP admin, then the trust's Trust Admin*
 
@@ -65,20 +66,46 @@ Docker Compose host — download the kit from the FLIP UI
    click **Download kit**. (A FLIP admin who has just added the trust lands there already.) The browser saves
    ``flip-trust-kit-<CODE>-<date>.tar.gz.enc`` and a dialog shows its passphrase once. Save the passphrase: the hub
    keeps neither it nor the file.
-#. *Trust Admin or trust operator:* copy the file to the trust host. In a checkout of that release
-   (step 1 of :doc:`deploy-flip-node-on-prem`), run:
+#. *Trust Admin or trust operator:* install the file from a checkout of that release, with the command for your
+   platform:
 
-   .. code-block:: shell
+   .. list-table::
+      :header-rows: 1
+      :widths: 24 76
 
-      make -C trust install-kit FILE=<path to the downloaded file>
+      * - Platform
+        - Command
+      * - Docker Compose host
+        - On the trust host (step 1 of :doc:`deploy-flip-node-on-prem`):
 
-   It asks for the passphrase, creates ``trust/.env.<CODE>.prod`` with the trust's keys and the hub-shared settings,
-   generates the trust-local and XNAT passwords on the host, and puts the FL files under the kit's ``FL_KIT_DIR``
-   (``/opt/flip/fl-kit`` unless you change it). It needs ``openssl`` and ``uv``. A relative ``FILE`` is read from
-   ``trust/``. Add ``HUB=stag`` for the staging hub and ``DELETE=1`` to delete the download once it is installed.
-#. *Trust operator:* send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-   (:ref:`deploy-trust-node-network`). Then continue at step 3 of :doc:`deploy-flip-node-on-prem`; ``FL_KIT_DIR`` is
-   already set.
+          ``make -C trust install-kit FILE=<file>``
+      * - Kubernetes cluster
+        - On the machine you run ``kubectl`` from:
+
+          ``make -C trust/deploy/helm install-kit FILE=<file> KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>``
+
+          It puts the FL files on the node, as ``stage-kit`` does. Add ``KIT_SOURCE=secret`` on a cluster that
+          takes the kit from a Secret.
+      * - AKS, EKS
+        - From the cluster's Terraform root, in place of ``TARBALL=``:
+
+          ``make join FILE=<file> KIT=<CODE> HUB=prod``
+      * - Azure VM
+        - From ``trust/deploy/terraform/azure/vm``, in place of ``kit-upload``:
+
+          ``make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<file> KIT=<CODE> HUB=prod``
+
+          It decrypts the file on your machine and puts it in the node's kit drop; ``join`` then installs it.
+
+   Each asks for the passphrase and creates ``trust/.env.<CODE>.prod`` with the trust's keys and the hub-shared
+   settings and newly generated trust-local and XNAT passwords. On a Docker Compose host the FL files go under the
+   kit's ``FL_KIT_DIR`` (``/opt/flip/fl-kit`` unless you change it). They need ``openssl`` and ``uv``. A relative
+   ``FILE`` is read from ``trust/`` on a Docker Compose host. Use ``HUB=stag`` for the staging hub, and add
+   ``DELETE=1`` to delete the download once it is installed.
+#. *Trust operator:* send the node's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+   (:ref:`deploy-trust-node-network`). Then continue on your platform's page: step 3 of
+   :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or :doc:`deploy-flip-node-kubernetes` from the
+   secrets file onwards, skipping its *Stage the FL participant kit* step.
 
 .. important::
 
@@ -472,7 +499,7 @@ Later — rotate hub-shared settings
 When the admin changes a hub-shared value (the encryption key, image tags or FL backend), the credentials do not need
 to be re-issued.
 
-**Docker Compose host, from the FLIP UI.** On **My Trust**, the gear at the top right carries a dot and **Trust
+**From the FLIP UI.** On **My Trust**, the gear at the top right carries a dot and **Trust
 settings** shows *Update available* when a hub-shared setting or the date of the FL kits has changed since the kit was
 last downloaded from the UI. A trust whose kit was never downloaded there shows no such label.
 
@@ -488,6 +515,15 @@ last downloaded from the UI. A trust whose kit was never downloaded there shows 
 
    ``install-kit`` replaces the hub-shared settings and the FL files and keeps everything the site set. It also keeps
    the image tags (``DOCKER_TAG``, ``DOCKER_FL_TAG``): those move only with ``upgrade-onprem-trust``.
+
+   On a Kubernetes cluster the same two steps are:
+
+   .. code-block:: shell
+
+      make -C trust/deploy/helm install-kit FILE=<path to the downloaded file> KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>
+      make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=prod TAG=<the release the trust runs> KUBE_CONTEXT=<kube-context>
+
+   Add ``KIT_SOURCE=secret`` to the first where the kit is in a Secret (AKS, EKS).
 
 **Command-line route.**
 

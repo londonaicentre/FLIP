@@ -112,6 +112,9 @@ the tarball in hand:
    make join TARBALL=flip-trust-kit-<slot>-<date>.tar.gz KIT=<CODE> HUB=<env>   # MOCK_PACS=1 on a test node
    make selftest
 
+With a kit downloaded from the FLIP UI instead (:ref:`onboarding-kit-from-ui`), pass ``FILE=<downloaded file>`` in
+place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked under ``aks/build/kits/``.
+
 ``join``:
 
 #. unpacks the tarball under ``aks/build/kits/`` and installs the kit file as ``trust/.env.<CODE>.<env>``;

@@ -341,6 +341,19 @@ Step 3 — Stage the FL participant kit
 **The chart never fetches the FL kit.** A trust holds no FLIP AWS credentials, so the kit must be on the node before
 the FL client starts.
 
+**A kit downloaded from the FLIP UI** (:ref:`onboarding-kit-from-ui`) needs no ``KIT_SRC``. One command decrypts it,
+creates or updates the kit file and stages its FL files, so run it before Step 2 and skip the rest of this step:
+
+.. code-block:: shell
+
+   make -C trust/deploy/helm install-kit FILE=<downloaded file> KIT=<CODE> HUB=<env> KUBE_CONTEXT=<kube-context>
+
+``NODE`` and ``KIT_MOVED`` mean what they mean for ``stage-kit`` below, and ``KIT_SOURCE=secret`` writes the kit
+Secret instead (see the managed-cluster section). The decrypted FL files exist only for the length of the command, in
+an owner-only folder under the chart's ``build/``.
+
+**A kit that came as a tarball** is staged from its folder:
+
 .. code-block:: shell
 
    make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<slot-kit-dir> KUBE_CONTEXT=<kube-context>

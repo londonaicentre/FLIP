@@ -161,6 +161,9 @@ Join the hub
    make selftest KIT=$KIT HUB=$HUB
    make status   KIT=$KIT HUB=$HUB
 
+With a kit downloaded from the FLIP UI instead (:ref:`onboarding-kit-from-ui`), pass ``FILE=<downloaded file>`` in
+place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked under ``build/kits/``.
+
 ``join``:
 
 #. unpacks the tarball under ``build/kits/``;
