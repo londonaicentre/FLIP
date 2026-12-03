@@ -203,6 +203,12 @@ execute:
   parsed form before execution, which breaks the injection taint chain. The same pass is
   what lets one query, authored once at the hub, run on trusts with different databases: the
   trust re-emits it for its own engine, so no researcher writes per-trust SQL.
+- **Only what is named, and read back.** The parsed query may contain only the functions,
+  operators and clauses the trust's validator names; anything else is refused, including
+  whatever a later version of the parser learns to read. The text generated for the
+  database is then parsed again and must be exactly one statement that reads back as the
+  query that was checked. On PostgreSQL it is also given to PostgreSQL's own parser, which
+  must see one ``SELECT`` reading only the ``omop`` schema.
 - **The rules do not vary by database.** Every control in this list holds on every supported
   backend. What differs is the implementation, deliberately: the set of unrecognised
   functions refused is specific to the engine, because what is dangerous in PostgreSQL's
@@ -214,15 +220,27 @@ execute:
 - **One statement per request.** Multiple statements bundled into one request are
   rejected.
 - **Schema and limits pinned.** Queries are pinned to the ``omop`` schema, with
-  ``LIMIT``/``OFFSET`` restricted to literal values.
+  ``LIMIT``/``OFFSET``/``FETCH FIRST`` restricted to literal values.
+- **Ordinary types only.** A cast, or any other place a query names a type, may use only
+  ordinary scalar types (numbers, text, dates, booleans). Types whose conversion reads
+  the database's own catalog are refused.
+- **Errors reported as categories.** When a query fails in the database, the trust
+  reports a fixed category. The database's own message, which can quote a value it read,
+  is not returned and is not written to the logs of the trust's API services, and the
+  trust's gateway forwards only a status code and a fixed phrase to the hub. The one
+  text that does reach the researcher is the validator's reason for refusing a query,
+  such as a function that is not allowed. It is produced from the submitted query alone,
+  before anything runs, and the trust marks it so that nothing else can travel the same
+  way.
 - **Small results suppressed.** A cohort with fewer distinct patients than
   ``COHORT_QUERY_THRESHOLD`` is suppressed whole. A genuine zero is deliberately
   indistinguishable from a small suppressed cohort, so a response cannot reveal that a
-  handful of patients matched the query. Above the threshold, the age, sex and modality
-  breakdowns group small categories, but the per-column counts of present and missing
-  values are released without a small-number floor. The threshold is the trust's own
-  disclosure floor (default 10), set by each trust in its deployment kit. Trusts need
-  not agree on a shared value, and the hub cannot lower it.
+  handful of patients matched the query. Above the threshold, the trust releases the
+  record count and the age, sex and modality breakdowns, which group small categories.
+  It computes those breakdowns with its own fixed queries, and releases no figure, and
+  no name, taken from a column of the researcher's result. The threshold is the trust's
+  own disclosure floor (default 10), set by each trust in its deployment kit. Trusts
+  need not agree on a shared value, and the hub cannot lower it.
 - **Row-level data only for the approved cohort.** Row-level data is released only for the
   **cohort frozen at project approval**. Each trust records the approved query and the
   patient and study identifiers it returned (no clinical values). From then on it serves

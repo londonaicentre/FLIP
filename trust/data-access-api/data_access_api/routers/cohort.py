@@ -388,15 +388,16 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         # drop duplicate columns
         df = df.loc[:, ~df.columns.duplicated()]
     except Exception as e:
-        logger.error(f"Error executing query: {str(e)}")
+        logger.error(f"Error executing query ({type(e).__name__})")
         raise
 
     try:
         results = get_statistics(df, query_input=query_input, threshold=minimum_cohort_size)
-    except Exception:
+    except Exception as e:
         # Detail is category-only: the trust forwards it to the hub, which shows it to every
         # project member, and raw exception text from the aggregation can carry row values.
-        logger.exception("Cohort statistics aggregation failed")
+        # The log names the class alone for the same reason.
+        logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
 
     logger.info("Cohort query returned results")

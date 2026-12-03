@@ -11,7 +11,7 @@
 #
 
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -29,6 +29,7 @@ from trust_api.services.task_handlers import (
     handle_reimport_studies,
     handle_update_user_profile,
 )
+from trust_api.utils.http import INVALID_QUERY, REFUSAL_HEADER, UPSTREAM_ERROR_DETAIL
 
 
 def _assert_trust_internal_auth_header(call_args) -> None:
@@ -142,6 +143,72 @@ async def test_handle_cohort_query_error(mock_make_request):
     assert body["record_count"] == 0
     assert body["data"] == []
     assert body["error"] == "Connection refused"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 500])
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_handle_cohort_query_reports_a_category_not_the_upstream_text(mock_client, caplog, status_code):
+    """What data-access-api said about a failed query reaches neither the hub, the task result nor the log.
+
+    ``make_request`` is real here; only the HTTP client is stubbed, so this follows the text from
+    the data-access-api response to everything the handler sends on.
+    """
+    marker = "ROWMARK7"
+    data_access_error = Mock(status_code=status_code, text=f'{{"detail":"The table \'{marker}\' does not exist."}}')
+    hub_ok = Mock(status_code=200, json=Mock(return_value={"message": "ok"}))
+    request = mock_client.return_value.__aenter__.return_value.request
+    request.side_effect = [data_access_error, hub_ok]
+
+    payload = {
+        "query": "SELECT person_id FROM omop.person",
+        "query_name": "Test",
+        "encrypted_project_id": "enc123",
+        "query_id": "q1",
+        "trust_id": "t1",
+    }
+    with caplog.at_level("DEBUG"):
+        result = await handle_cohort_query(payload)
+
+    expected = f"{status_code}: {UPSTREAM_ERROR_DETAIL}"
+    assert result == {"success": False, "error": expected}
+
+    hub_call = request.call_args_list[1]
+    assert hub_call.args[1].endswith("/cohort/results")
+    assert hub_call.kwargs["json"]["error"] == expected
+    assert "error_detail" not in hub_call.kwargs["json"]
+    assert marker not in json.dumps(hub_call.kwargs["json"])
+    assert marker not in caplog.text
+
+
+@pytest.mark.asyncio
+@patch("trust_api.utils.http.httpx.AsyncClient")
+async def test_handle_cohort_query_tells_the_hub_why_the_validator_refused(mock_client, caplog):
+    """A refusal data-access-api marked as being about the query reaches the hub with its reason.
+
+    ``make_request`` is real; only the HTTP client is stubbed.
+    """
+    reason = "'pg_sleep' is not an allowed function."
+    refusal = Mock(status_code=400, headers={REFUSAL_HEADER: INVALID_QUERY}, json=Mock(return_value={"detail": reason}))
+    hub_ok = Mock(status_code=200, json=Mock(return_value={"message": "ok"}))
+    request = mock_client.return_value.__aenter__.return_value.request
+    request.side_effect = [refusal, hub_ok]
+
+    payload = {
+        "query": "SELECT pg_sleep(1) FROM omop.person",
+        "query_name": "Test",
+        "encrypted_project_id": "enc123",
+        "query_id": "q1",
+        "trust_id": "t1",
+    }
+    result = await handle_cohort_query(payload)
+
+    assert result == {"success": False, "error": INVALID_QUERY, "status_code": 400}
+    hub_call = request.call_args_list[1]
+    assert hub_call.args[1].endswith("/cohort/results")
+    assert hub_call.kwargs["json"]["error"] == INVALID_QUERY
+    assert hub_call.kwargs["json"]["error_detail"] == reason
+    assert hub_call.kwargs["json"]["record_count"] == 0
 
 
 @pytest.mark.asyncio

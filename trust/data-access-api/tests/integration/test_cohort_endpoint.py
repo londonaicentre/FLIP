@@ -70,8 +70,8 @@ def test_cohort_endpoint_returns_aggregates_for_image_occurrences(http_client):
 
     body = response.json()
     assert body["record_count"] == 32
-    aggregate_names = {g["name"] for g in body["data"]}
-    assert {"Counts", "Nulls", "Sex Distribution", "Age Distribution"} <= aggregate_names
+    # The fixed distributions and nothing else: no series per projected column.
+    assert {g["name"] for g in body["data"]} == {"Age Distribution", "Sex Distribution", "Modality Distribution"}
 
 
 def test_cohort_endpoint_suppresses_below_threshold(http_client):
@@ -127,6 +127,14 @@ def test_cohort_endpoint_requires_auth_header(data_access_api_url):
     """The ``/cohort`` router is gated by the trust-internal service key."""
     with httpx.Client(base_url=data_access_api_url, timeout=30.0) as client:
         response = client.post("/cohort", json=_cohort_payload("SELECT * FROM omop.image_occurrence"))
+    assert response.status_code == 401
+
+
+def test_cohort_endpoint_refuses_the_fl_client(http_client):
+    """Statistics takes trust-api's key; the fl-client's, which job code can read, is refused."""
+    response = http_client.post(
+        "/cohort", json=_cohort_payload("SELECT * FROM omop.image_occurrence"), headers=FL_CLIENT_HEADERS
+    )
     assert response.status_code == 401
 
 
