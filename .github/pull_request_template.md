@@ -18,7 +18,6 @@ limitations under the License.
 ## Linked Issues
 
 <!-- Link related issues using keywords like "Fixes #123" or "Closes #456" -->
-<!-- A comment will list the linked issues' acceptance criteria -->
 
 Fixes #
 

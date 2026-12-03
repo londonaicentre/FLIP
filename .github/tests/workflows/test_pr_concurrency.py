@@ -37,8 +37,6 @@ EXEMPT = {
     # Their own group, with a prefix: both already cancel a PR's superseded run.
     "lighthouse_flip_ui.yml",
     "terraform_plan.yml",
-    # Queued in its own group instead: a cancel would drop the title step of the run for `opened`.
-    "pr_acceptance_criteria.yml",
     # Seconds long, and they act on the PR itself (its target, a comment).
     "validate_branch_origin.yml",
     "pr-release-notes-preview.yml",
