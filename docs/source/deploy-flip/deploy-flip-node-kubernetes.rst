@@ -445,13 +445,13 @@ The wait budget: ``HELM_TIMEOUT``
 =================================
 
 The deploy waits for the core workloads to roll out, then for the ``xnat-init`` job, which configures XNAT after
-install. ``HELM_TIMEOUT`` (default ``30m``) bounds each of those waits (the rollout wait is one budget shared by all the
+install. ``HELM_TIMEOUT`` (default ``45m``) bounds each of those waits (the rollout wait is one budget shared by all the
 core workloads), and the standalone ``make -C trust/deploy/helm xnat-init`` uses the same budget. Time one run on
 your cluster (``kubectl get job -n flip-trust -w``), then raise it if needed:
 
 .. code-block:: shell
 
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=60m
 
 .. warning::
 

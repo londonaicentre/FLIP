@@ -56,13 +56,13 @@ Each local Trust host runs:
 
 **Host ports.** The on-prem kit file (`trust/.env.<CODE>.prod`) can set these host ports:
 
-| Kit variable | On-prem kit | Dev (`make up`, first trust) |
+| Kit variable | Kit template (`trust/.env.example`) | Dev (`make up`, first trust) |
 | --- | --- | --- |
-| `IMAGING_API_PORT` | `8005` | `8001` |
-| `DATA_ACCESS_API_PORT` | `8014` | `8010` |
-| `TRUST_API_PORT` | `8024` | `8020` |
+| `IMAGING_API_PORT` | `8001` | `8001` |
+| `DATA_ACCESS_API_PORT` | `8010` | `8010` |
+| `TRUST_API_PORT` | `8020` | `8020` |
 
-The shifted ports let a prod-pointed trust run on a developer laptop next to `make up`. The dev ports are bound by `trust/deploy/compose/compose_trust-1_override.yml`. On a dedicated host you can set the kit values back to `8001` / `8010` / `8020` if your tooling expects them.
+The template ships the dev ports, so a prod-pointed trust on a developer laptop next to `make up` needs other ports in its kit (for example `8005` / `8014` / `8024`). The dev ports are bound by `trust/deploy/compose/compose_trust-1_override.yml`. A dedicated host keeps `8001` / `8010` / `8020`.
 
 ## Prerequisites
 
@@ -245,7 +245,9 @@ images tree). Roles are found beside the play, so no `roles_path` configuration 
 **Data.** The playbook puts no data on the host. The OMOP and Orthanc stores start empty, and
 `make -C trust up-trust` seeds them from the canonical dataset at bring-up (`ensure-seeded`).
 The licensed core vocabulary is not seeded. On EC2 it is fetched from the hub's S3 bucket through an
-instance role. On-prem, load it yourself with `make -C trust/omop-db load-omop-vocab`.
+instance role. On-prem, load it yourself: `make -C trust/omop-db load-omop-vocab` fetches the AI Centre's copy, which FLIP
+cannot pass on, so a site outside the AI Centre loads its own Athena export ("Step 7 — Load the OMOP core vocabulary" in
+`docs/source/deploy-flip/onboarding-a-trust.rst`).
 
 **Direct usage** (without the Makefile):
 

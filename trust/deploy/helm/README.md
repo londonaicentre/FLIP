@@ -96,7 +96,7 @@ images that exist.
   `trust-internal-service-key[-header]`, `aes-key-base64`) into the chart's Secret
   (`trust-release-flip-trust-secrets`) over kubectl's TLS channel — never to disk — and writes the
   secret-free override `k8s-trust-<CODE>.yaml` (hub URL, FL backend, AWS region, `flClient.kitHostPath`
-  from the kit's `FL_KIT_DIR`). It stamps a newly created Secret with Helm ownership metadata so the
+  from `fl-kit/` under the kit's `FLIP_DATA_ROOT`, else its `FL_KIT_DIR`). It stamps a newly created Secret with Helm ownership metadata so the
   first install can adopt it, and regenerates the FL-server egress port (and `flClient.nvflare.serverPort` or,
   for Flower, `flClient.flower.superlink`) on every run so upgrades never lose them. The port is the kit's
   `FL_EDGE_PORT_OVERRIDE`, else `FL_EDGE_PORT`, else `FL_SERVER_PORT`. `sync-kit-override` writes only
@@ -118,7 +118,7 @@ images that exist.
   workloads, because `--wait` is all-or-nothing and one permanently-Pending optional pod (an idle GPU
   `fl-client`) would fail every upgrade — see
   [Why the rollout wait is scoped](#why-the-rollout-wait-is-scoped-and-not-helm---wait).
-- **`HELM_TIMEOUT`** (default `30m`) is the deploy's wait budget. On the Makefile path it bounds, each
+- **`HELM_TIMEOUT`** (default `45m`) is the deploy's wait budget. On the Makefile path it bounds, each
   separately: helm's remaining hooks (`omop-vocab-load`, `trust-seed`), the rollout wait (ONE budget
   shared by all the core workloads, not one each), and the `xnat-init` step's delete of the previous Job
   and its `kubectl wait`. It bounds the waits, not the Jobs — they have no `activeDeadlineSeconds`, so
@@ -133,7 +133,7 @@ images that exist.
   `deploy/env_mode.mk`'s `kit_file` and passes it to `scripts/preflight.sh` as `KIT_FILE` and to
   `sync_k8s_kit.py` as `--kit-file`, so the checklist reads the kit the site actually has.
 - **`stage-kit`** detects the backend from the kit's shape (FLARE `startup/`, Flower `certificates/` +
-  `keys/`), chowns to that image's uid (1000 / 49999), empties the kit path (the kit file's `FL_KIT_DIR`) before the copy so a
+  `keys/`), chowns to that image's uid (1000 / 49999), empties the kit path (`fl-kit/` under the kit file's `FLIP_DATA_ROOT`, else its `FL_KIT_DIR`) before the copy so a
   re-stage leaves no stale credentials, and pre-creates the subPath directories the chart mounts. On a
   kind node it copies with `docker cp`; on any other node (k3s, a VM) through a short-lived root pod pinned
   to the node with that path as a hostPath, and `kubectl cp` (`scripts/stage-to-node.sh`, FLIP#1958).
@@ -476,7 +476,7 @@ Available services:
 | --------------- | ------------- | ----------- |
 | `trustApi` | API gateway, polls Central Hub | No |
 | `imagingApi` | DICOM image retrieval | No |
-| `dataAccessApi` | OMOP database queries | No |
+| `dataAccessApi` | OMOP database queries | Yes (the approved-cohort store) |
 | `flClient` | FL participant | No |
 | `omopDb` | OMOP PostgreSQL database | Yes |
 | `orthanc` | DICOM PACS server | Yes |
@@ -646,8 +646,10 @@ assumes a published port a cluster trust does not have. The loader reads the
 same `OMOP_DB_HOST` / `OMOP_POSTGRES_*` settings as above, but pass them as
 `make` variables rather than exporting them: `trust/omop-db/Makefile` includes
 the example kit file, and a makefile assignment beats the environment, so an
-exported password is silently replaced by the example one. `TRUST_INDEX` is the
-trust's slot number, as in the compose examples.
+exported password is silently replaced by the example one. `TRUST_INDEX` is this
+trust's share of the dataset: a number from 1 to `NUM_TRUSTS`, different at each trust
+and agreed with the FLIP team. It is not the FL slot number: two trusts given the same
+index load the same patients.
 
 ```sh
 kubectl -n <ns> port-forward svc/omop-db 5999:5432 &
@@ -909,7 +911,8 @@ Network policies are enabled by default and implement the zero-inbound-trust
 model:
 
 - Deny all ingress from outside the namespace
-- Allow all intra-namespace communication
+- Allow intra-namespace communication, except to and from the pods that run training code (the FL client and
+  NVFLARE job pods, labelled `flip/fl-workload`): those reach only imaging-api and data-access-api
 - Allow egress to DNS (port 53) and HTTPS (port 443)
 - Allow custom egress CIDRs via `networkPolicies.allowedEgressCIDRs`
 
@@ -1256,7 +1259,7 @@ Before pointing an agent at a trust, ask which store that trust's release is in 
 to install:
 
 ```bash
-python3 trust/deploy/helm/scripts/release_driver.py --release flip-trust --namespace flip-trust
+python3 trust/deploy/helm/scripts/release_driver.py --release trust-release --namespace flip-trust
 ```
 
 It reads both stores and answers `configmap` (the agent can upgrade this trust), `secret` (it cannot;
@@ -1517,7 +1520,7 @@ make -C trust/deploy/helm xnat-init
 It re-renders only the `xnat-init` job from the chart (`--set
 xnat.initJob.enabled=true`, applied with the
 `app.kubernetes.io/component=xnat-init` selector), waits up to `HELM_TIMEOUT` (default
-`30m`) for it to complete or fail, and on failure tails the job's logs before exiting non-zero.
+`45m`) for it to complete or fail, and on failure tails the job's logs before exiting non-zero.
 
 Run without `OVERRIDES_FILE` (like that, or with `KIT=<CODE> HUB=<env>`, which names no override
 file), the job is rendered from the values the release was deployed with (`helm get values`), so

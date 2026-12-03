@@ -293,7 +293,9 @@ volumes simply persist on the host. A seed that failed part-way leaves a store t
 re-run `make -C trust seed`, not `up`. A first bring-up on a fresh host is the one slow step:
 roughly 2 GB of DICOM per trust posted through Orthanc's REST API (a few minutes); the OMOP half
 takes seconds. The DICOM vocabulary is loaded with the rows; the licensed core vocabulary is still
-the separate credentialed `make -C trust/omop-db load-omop-vocab` step.
+the separate credentialed `make -C trust/omop-db load-omop-vocab` step (it fetches the AI Centre's copy,
+which FLIP cannot pass on: a site loads its own Athena export, as in "Step 7 — Load the OMOP core vocabulary" of
+`docs/source/deploy-flip/onboarding-a-trust.rst`).
 
 ```sh
 make -C trust ensure-seeded KIT=GSTT PROJECTS="cxr_project"                   # what up-trust runs; safe to repeat
@@ -396,7 +398,7 @@ It is **off by default** — it needs an NVIDIA GPU on the trust host and pulls 
 a trust that does not want it is unaffected. Enable it per trust:
 
 ```sh
-make up-trust KIT=<CODE> MONAI_LABEL=true       # or set MONAI_LABEL=true in trust/.env.<CODE>.<env>
+make -C trust up-trust KIT=<CODE> MONAI_LABEL=true       # or set MONAI_LABEL=true in trust/.env.<CODE>.<env>
 ```
 
 The trust's kit file carries the rest of the settings:
@@ -549,7 +551,9 @@ own settings, sending the host's public egress IP to the hub team, and `make onb
 5. Start the stack:
    - EC2 trust: `make -C trust up-trust-ec2 KIT=<CODE> HUB=prod` (stop it with
      `make -C trust down-trust-ec2 KIT=<CODE> HUB=prod`)
-   - On-prem trust: `make -C trust up-trust KIT=<CODE> HUB=prod`, as a user with
+   - On-prem trust: `make up-onprem-trust KIT=<CODE>` from the repo root, which runs the readiness checklist
+     first and the node check afterwards (`make -C trust up-trust KIT=<CODE> HUB=prod` is the verb it wraps,
+     without either), as a user with
      Docker socket access (on a playbook-provisioned host: `sudo -E make …`, since
      its login user has none; `-E` keeps `$HOME` so root's docker reuses your GHCR login)
    - Laptop-against-prod: the same command, as yourself
@@ -614,7 +618,7 @@ Host-local profile and Trust-local credentials stay yours), then re-apply:
 make upgrade-onprem-trust KIT=<CODE> YES=1
 ```
 
-On a Docker Compose host you can fetch the new values yourself instead: when the trust's card shows *Kit update
+On a Docker Compose host you can fetch the new values yourself instead: when **Trust settings** on **My Trust** shows *Update
 available*, download the kit again (an update kit: no keys, yours are kept) and, with no FL job running:
 
 ```bash

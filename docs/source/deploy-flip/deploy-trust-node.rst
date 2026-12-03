@@ -93,6 +93,26 @@ kit exists only once the hub knows the trust.
 
 Steps 2 to 7 are the runbook on :doc:`onboarding-a-trust`.
 
+.. _deploy-trust-node-exchange:
+
+.. admonition:: What you and the FLIP team exchange
+
+   **You send:**
+
+   - the trust's name, a short code for it and its region (step 2);
+   - the account (email address) of the person who will be the trust's Trust Admin (step 3);
+   - the public address the node's traffic leaves from, and any later change to it (step 4).
+
+   **You receive:**
+
+   - which hub the node joins (production or staging) and the release it runs, which is the version you check out;
+   - the FL framework of the hub's network (NVIDIA FLARE or Flower): the kit carries it, and it decides what your
+     firewall must allow (:ref:`deploy-trust-node-network`);
+   - the kit: downloaded by your Trust Admin from the FLIP UI on a Docker Compose host, sent by the FLIP admin on
+     every other platform;
+   - for a pilot on shared synthetic data, your ``TRUST_INDEX`` and the pilot's ``NUM_TRUSTS``
+     (:doc:`onboarding-a-trust`, "A pilot on synthetic data").
+
 What is a kit?
 ==============
 
@@ -315,6 +335,11 @@ different load balancers, so allow both. This is everything a node connects out 
      - Provisioning and updates
      - Docker Engine and its updates, where FLIP's provisioning installs it
      - Yes, Nov 2026
+
+Three destinations are not in the table, because no running node calls them. The host a Docker Compose node is
+installed from needs ``github.com`` to clone the repository, and ``astral.sh`` with ``releases.astral.sh`` where
+``uv`` is installed with its installer. The pilot's Synthea loader (:doc:`onboarding-a-trust`) fetches from
+``synthea-omop.s3.amazonaws.com``. All three are port 443.
 
 *Measured* means a node ran behind a firewall that denied everything not listed: an Azure node in October 2026,
 and an EC2 node in the hub's own Landing Zone Accelerator account in November 2026, which installed from scratch and
