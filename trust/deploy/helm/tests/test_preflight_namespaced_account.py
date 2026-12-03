@@ -177,7 +177,8 @@ class TestMakefile:
     def test_the_preflight_is_told_the_kinds_this_deploy_renders(self):
         recipe = self._dry_run("preflight")
         assert 'CHART_KINDS="$(helm template' in recipe
-        assert "TRUST_SECRET_REF=" in recipe and "CHART_OWN_SECRET=" in recipe
+        assert "TRUST_SECRET_REF=" in recipe
+        assert "CHART_OWN_SECRET=" in recipe
         assert "sed -n 's/^kind: //p'" in recipe
 
     def test_a_deploy_never_patches_a_namespace_that_exists(self):
