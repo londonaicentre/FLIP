@@ -5,6 +5,10 @@ than one hub. AWS-specific deployment lives in
 [`aws/AGENTS.md`](aws/AGENTS.md); the FL images and their
 provisioning live in [`../fl-services/AGENTS.md`](../fl-services/AGENTS.md).
 
+## Layout
+
+- `deploy/` — Central Hub (#1438: unprefixed is the hub, trust/ is the trust, the cloud comes last): compose/ (the hub compose files, dev/prod × flower/nvflare; relative to deploy/, so every call passes --project-directory deploy), keycloak/ (the dev identity provider's realm, FLIP#919), the shared *.mk; FL network provisioning lives under fl-services/<backend>/
+
 ## Key Files
 
 | File | Purpose |
@@ -34,3 +38,53 @@ provisioning live in [`../fl-services/AGENTS.md`](../fl-services/AGENTS.md).
 
 The hub/trust deployment shapes (cloud-only, hybrid) are summarised in the root
 [`AGENTS.md`](../AGENTS.md); AWS specifics in [`aws/AGENTS.md`](aws/AGENTS.md).
+
+## Dev image sourcing: pull-by-default
+
+In development (`HUB` unset), `make up` **pulls** the repo-built services
+(`flip-api`, `trust-api`, `imaging-api`, `data-access-api`, `orthanc`, `omop-db`) from GHCR
+rather than building them — they carry `image:` + `pull_policy: always` in the dev
+compose, with local `src/` bind-mounted on top so live reload still runs your
+working copy. Pass `BUILD=true` (e.g. `make up BUILD=true`) to rebuild from source
+instead — required after a dependency (`uv.lock`/`pyproject.toml`) or Dockerfile
+change, since those live in the image layer, not the mounted `src/`. It also builds the
+XNAT images (`xnat-web`, `xnat-db`, `xnat-nginx`, via `make -C trust/xnat build`, which fetches
+the WAR and plugins) and deploys them at the unpublished `:dev` tag — the swarm agent re-pulls a
+tag on every deploy and would replace a local `:stag` build with the registry's. Tags are
+daemon-wide, so a second stack on the host (a release check) passes its own: `XNAT_TAG=<tag>` on
+the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
+
+- **Prerequisite:** be logged into GHCR (`docker login ghcr.io`) and have the
+  `${DOCKER_TAG}` tag published (dev defaults to `:stag`, the `develop` build).
+  A failed pull fails the bring-up; it does not fall back to a build.
+- **`flip-ui` is the exception** — it has no published GHCR image, so it always
+  builds locally. `make build` remains the standalone `--no-cache` builder.
+- Stag/prod are unchanged: `HUB=stag|prod` selects the prod compose (baked
+  `image:`-only services, no mounts).
+
+## Debugging a service
+
+```bash
+make debug SERVICE=flip-api        # Start a service in debug mode
+make debug SERVICE=trust-api       # Available: flip-api, trust-api, imaging-api, data-access-api, fl-api-net-1
+make debug-off SERVICE=flip-api    # Stop debug mode (same service names as `debug`)
+```
+
+Debug ports (hub `API_DEBUG_PORT`, trust `TRUST/IMAGING/DATA_ACCESS_DEBUG_PORT`) publish on
+`127.0.0.1` only, so the debugger must attach from the same host — for a remote dev box, tunnel the
+port (SSH/SSM) rather than exposing it on the LAN.
+
+## Docker Swarm commands
+
+```bash
+docker swarm init                          # Initialize Swarm mode
+docker network rm deploy_trust-network-1   # Remove trust network
+docker network rm deploy_trust-network-2   # Remove trust network
+make create-networks                       # Create all networks
+docker compose --project-directory deploy -f deploy/compose/compose.development.yml exec <service> <command>
+docker compose --project-directory deploy -f deploy/compose/compose.development.yml run --rm <service>
+```
+
+## `HUB`: the hub a command targets
+
+- `HUB` — the hub a command targets: `prod`, `stag`, or unset for development (a `PROD=…` argument fails at parse time naming the `HUB=` equivalent). It selects the hub env file `.env.<hub>` and the kit file `trust/.env.<CODE>.<hub>`; `deploy/aws` targets refuse to run without it, and the on-prem trust verbs default to `HUB=prod`. Its meaning is derived **once**, in `deploy/env_mode.mk` (`ENV`, `ENV_FILE_NAME`, `__DCKR_SUFFIX`, `ENV_CLASS` = `prod|stag`, `IS_DEPLOYED`, and `kit_file`, which also finds a kit under its pre-#1479 name and prints the rename), included at the top of the root, `deploy/aws`, `trust`, `trust/xnat`, `trust/deploy/helm`, `fl-services/{nvflare,flower}` and `flip-ui` Makefiles; a misspelt `HUB` fails at parse time instead of falling through to the development shape (`deploy/aws/tests/test_env_mode.py` pins the table)

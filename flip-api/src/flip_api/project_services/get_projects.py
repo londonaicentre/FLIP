@@ -348,7 +348,6 @@ def _load_user_counts(project_ids: list[UUID], session: Session) -> dict[UUID, i
     return {pid: int(count or 0) for pid, count in rows if pid is not None}
 
 
-# [#114] ✅
 @router.get(
     "",
     summary="Get a paginated and filtered list of projects.",

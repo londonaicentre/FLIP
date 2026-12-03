@@ -82,7 +82,7 @@ def send_access_request_summary_scheduled_task() -> None:
         logger.exception("Error sending the daily access request summary")
 
 
-# [#114] ✅  [#699] the request is stored here; the admin hears of it in the daily summary (#2135)
+# [#699] the request is stored here; the admin hears of it in the daily summary (#2135)
 @router.post("/access", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def request_access(request: IAccessRequest, db: Session = Depends(get_session)) -> None:
     """Record a platform access request.

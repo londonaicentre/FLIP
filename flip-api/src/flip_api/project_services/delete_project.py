@@ -25,7 +25,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# [#114] ✅
 @router.delete(
     "/{project_id}",
     summary="Delete a project.",

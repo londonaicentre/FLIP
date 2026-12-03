@@ -71,6 +71,8 @@ make backfill_cohort_snapshots # queue PERSIST_COHORT for approved projects with
 - Ruff config (`[tool.ruff.lint]`, `preview = true`): line-length 120, select I/F/E/W/PT + UP006/UP007/UP035/UP042/UP045 (`UP042` enforces `StrEnum` over the legacy `(str, Enum)` pattern).
 - All tests in `tests/unit/` and `tests/integration/`.
 
+- Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates through RDS Proxy with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
+
 ## End-to-End Smoke Test
 
 `make e2e_smoke` (from root) drives a full project lifecycle against an **already-running stack**: create project → submit cohort query → wait for image pull → run FL training → download results. It is the scripted form of the manual UI sanity-check and is **not run in CI**. Long-running (image pull + FL training) — run it in the background.
@@ -274,6 +276,26 @@ runs old images otherwise): `docker exec deploy-fl-api-net-1-1 cat fl_api/utils/
 (the compose SERVICE name — dev containers set no `container_name`, so they are named by the project). See
 [`fl-services/AGENTS.md`](../fl-services/AGENTS.md) for `make build-fl` / `:dev` image details.
 
+### The targets at the repo root
+
+```bash
+make e2e_smoke                                  # defaults track FL_BACKEND (default nvflare)
+make e2e_smoke FL_BACKEND=flower
+make e2e_smoke EXTRA_ARGS="--project-id <UUID>" # reuse an approved project, skip the ~6 min re-pull
+make e2e_smoke EXTRA_ARGS="--no-imaging"        # tabular-only project (has_imaging=false, FLIP#1071)
+make e2e_smoke EXTRA_ARGS="--trusts <CODE>"  # HUB unset: vocabulary-free query_novocab.sql, so a Helm NO_VOCAB_LOAD=1 trust works
+```
+
+The spleen and prostate tutorials additionally need a **data-enrichment** step (label upload to XNAT)
+between the image pull and training; `make -C flip-api e2e_smoke_spleen` and `e2e_smoke_prostate` carry it.
+
+Tabular-only cohorts (`has_imaging=false`, FLIP#1071) skip the imaging stage entirely; the EHR
+risk-prediction tutorials are the first such cohort and have their own target,
+`make e2e_smoke_ehr [FL_BACKEND=flower]`, which pins `--no-imaging` for you. The biomarker causal-discovery
+tutorial is the second: `make e2e_smoke_causal [FL_BACKEND=flower]`, after the licence holder's converted ADNI
+cohort has been loaded into the **local** dev trusts (`make -C trust load-adni-cohort TRUST_INDEX=<1|2>
+OMOP_DB_PORT=<5434|5436>`); the FL images carry causal-learn through flip-utils' `full` extra.
+
 ## Approved-cohort snapshots (FLIP#857)
 
 At approval the hub queues a PERSIST_COHORT task per approved trust (before CREATE_IMAGING, and for tabular
@@ -376,3 +398,34 @@ Auth, email, and the model-file upload/scan pipeline. The cross-cutting keys
 - `SCHEDULER_MALWARE_SCAN_RECONCILE_RATE` — how often (minutes, default 1) the sweep re-checks uploads left `SCANNING` by an app restart mid-scan.
 - `TRUST_KEY_ROTATION_GRACE_DAYS` — how long (days, default 14) a staged rotated trust key may stay unused (FLIP#1714). `issue_trust_keys` in `register_trust.py` is the one writer of the key columns: it stages only for a CLI rotation of a trust that has a live key, and every other change (first issue, UI rotate, `--revoke-old`) is a cutover that also clears any staged key. `authenticate_trust` promotes a staged key on its first use with a conditional `UPDATE` (one `KEY_PROMOTED` row, never over a later cutover) and writes nothing else; passed by the development compose only, so a deployed hub uses the default.
 - `SCHEDULER_TRUST_KEY_EXPIRY_RATE` — how often (minutes, default 15) `expire_staged_trust_keys` clears staged keys past their deadline and audits `KEY_EXPIRED`. Cleanup only: an expired staged key stops authenticating at its deadline either way.
+
+- Job credential — not an env var: flip-api mints one per FL job at dispatch (`fl_service.start_training`), stores its SHA-256 on `fl_job.credential_hash` and sends the plaintext to the FL API with the app. The fl-server callback routes (`/model/{id}/status|logs|metrics` and the results upload, `/model/{id}/results-upload[/part|/complete|/abort]`) require it in `X-Job-Credential`, and accept it only for the model of that job, while the job is still reporting (`flip_api/auth/job_callback.py`). Delivery to the job is `JOB_CREDENTIAL_DIR` in [`fl-services/AGENTS.md`](../fl-services/AGENTS.md#environment-variables).
+- `KEYCLOAK_ADMIN_PASSWORD` / `KEYCLOAK_ADMIN_CLIENT_SECRET` — dev only: the local Keycloak's admin-console password and the secret of its `flip-api-admin` client (shared by the realm import and flip-api). Neither has a default in the compose or in `DevSettings`; `make up` mints both into the env file (`make generate-keycloak-secrets`, `FORCE=1` rotates), and a dev hub without the secret fails at boot.
+
+## Test data
+
+```bash
+make -C flip-api create_testing_projects   # Create test projects
+make -C flip-api backfill_cohort_snapshots # Freeze the approved-cohort membership of approved projects that have none
+                                           # (e.g. approved before FLIP#857); EXTRA_ARGS="--dry-run" previews
+make -C flip-api delete_testing_projects   # Clean up test data
+make seed-demo-projects                    # Curated radiology catalogue in honest lifecycle states
+                                           # (EXTRA_ARGS="--cleanup" removes it again)
+make capture-demo-project EXTRA_ARGS="--project-id <uuid> --slug <name>"  # Capture a project from the running hub as
+                                           # public-demo fixtures under flip-ui/mocks/demo/projects/<name>/ (FLIP#1746)
+```
+
+## Database migrations
+
+flip-api's PostgreSQL schema is owned by **Alembic** (`flip-api/src/flip_api/db/migrations/`), not `SQLModel.metadata.create_all`. The flip-api entrypoint runs `alembic upgrade head` before seeding at boot (fail-fast). Any schema-affecting change to `flip-api/src/flip_api/db/models/*.py` **must** ship a revision in the same PR — the integration drift guard (`flip-api/tests/integration/test_migrations.py`) fails otherwise.
+
+```bash
+make -C flip-api migration MESSAGE="..."   # autogenerate a revision (flip-db must be up); then review it
+make -C flip-api migrate                   # alembic upgrade head
+make -C flip-api migration_current         # show current revision
+```
+
+## Authentication rules
+
+- AWS Cognito for hub auth in stag/prod, per-trust API keys for trust-to-hub auth. Hub user auth is provider-shaped (FLIP#919): `AUTH_BACKEND` selects the identity provider behind one generic OIDC verifier and one `IdentityProvider` interface (`flip-api/src/flip_api/auth/`), `keycloak` the only value `DevSettings` accepts (the `keycloak` service + `deploy/keycloak/flip-realm.json`, no AWS account needed to sign in) and `cognito` the only value `ProdSettings` accepts. Keep Cognito-specific claims and calls inside the Cognito rules/provider, never in a router; a new cloud's IdP is a new provider module plus a deliberate `ProdSettings` widening. Detail in [`flip-api/AGENTS.md`](AGENTS.md#hub-environment-variables).
+- Per-job credential for fl-server-to-hub auth (separate from trust keys): the callback routes require the calling job's own credential, bound to the model in the path (`flip_api/auth/job_callback.py`), and nothing hub-wide stands beside it. A new fl-server-facing route that names a model takes `authorise_job_callback`.

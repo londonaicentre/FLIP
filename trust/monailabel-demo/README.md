@@ -73,7 +73,7 @@ Every recording carries the full GIF set, so publish these alongside the existin
 
 5. Rebuild that PR's docs preview.
 
-Once the PR merges, CI carries the GIFs into the dataset's `main`. See CONTRIBUTING.md,
+Once the PR merges, CI carries the GIFs into the dataset's `main`. See [`docs/README.md`](../../docs/README.md#documentation-gifs),
 "Documentation GIFs".
 
 ## How the video is encoded

@@ -12,7 +12,7 @@
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
 		check-onprem-trust \
-		restart restart-fl restart-no-trust ci tests debug create-networks remove-networks recreate-networks \
+		restart restart-fl restart-no-trust tests debug create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
@@ -438,8 +438,6 @@ restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
 	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
 	${DOCKER_COMMAND} rm -fsv flip-api
 	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
-ci:
-	act --env-file .env.development
 # Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
@@ -579,7 +577,7 @@ integration_test:
 	$(MAKE) -C flip-api integration_test
 	$(MAKE) -C trust integration_test
 
-# Release pipeline (FLIP#1608, CONTRIBUTING § Cutting a release). Each step is one script under
+# Release pipeline (FLIP#1608, docs/developer/releasing.md). Each step is one script under
 # scripts/release/; TAG=vX.Y.Z throughout, INSTANCE defaults to rel<XYZ>. PR=<n> pins the gates to the
 # release PR's head.
 #   release-prepare   bump versions, make lock, empty Release checks (DRY_RUN=1 previews)

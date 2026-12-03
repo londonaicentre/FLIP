@@ -135,7 +135,7 @@ The `flip-utils-` prefix is what keeps the two apart, and it is load-bearing: a 
 matches platform tags only. **Do not drop the prefix or widen those globs** — the two version sequences advance
 independently and will overlap. Because the namespaces are disjoint, bumping both versions in one release PR is safe:
 neither workflow can claim the other's tag or suppress its release, even when the numbers happen to match. See
-[Two release trains, two tag namespaces](../CONTRIBUTING.md#two-release-trains-two-tag-namespaces) in the root guide
+[Two release trains, two tag namespaces](../docs/developer/releasing.md#two-release-trains-two-tag-namespaces) in the root release guide
 for the platform-side view.
 
 ## Documentation
