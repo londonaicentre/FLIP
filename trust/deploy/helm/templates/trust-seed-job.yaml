@@ -93,7 +93,7 @@ spec:
             - name: PROJECTS
               value: {{ .Values.trustData.seed.projects | quote }}
             - name: SOURCE_TRUST
-              value: {{ default .Values.trustNumber .Values.trustData.seed.sourceTrust | quote }}
+              value: {{ include "flip-trust.seedSourceTrust" . | quote }}
             - name: NUM_TRUSTS
               value: {{ .Values.trustData.seed.numTrusts | quote }}
             - name: VOCAB_DICOM_BUNDLE

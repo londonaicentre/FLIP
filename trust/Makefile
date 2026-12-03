@@ -1075,7 +1075,7 @@ endif
 # Load the public Synthea-in-OMOP EHR cohort into a running trust omop-db — the populate step for
 # the EHR risk-prediction tutorial (fl-tutorials/.../ehr_risk_prediction; the shipped mock OMOP has
 # no condition rows). On any trust, from its kit: the kit's OMOP port and credentials, and its
-# SOURCE_TRUST (the slot unless given) as the Synthea half, so two sites never load the same people;
+# SOURCE_TRUST (the slot, wrapped round the two halves, unless given) as the Synthea half, so two sites never load the same people;
 # refused where the kit turns the sample data off, as the seed verbs are (FLIP#2107):
 #   make -C trust load-synthea-ehr KIT=BDMS HUB=prod
 # Without KIT, a dev trust by its index + published OMOP port, as before:
@@ -1125,7 +1125,19 @@ PROJECTS ?= cxr_project
 # other, they just belong to another institution — so the assumption gets a name
 # and an override rather than living inside `TRUST_INDEX=$(TRUST_NUM)`.
 #   make -C trust seed KIT=GSTT SOURCE_TRUST=2
-SOURCE_TRUST ?= $(TRUST_NUM)
+# The dataset has SEED_PARTITIONS partitions and the slot pool is larger, so the default wraps
+# round them: slots 1 and 2 keep partitions 1 and 2, slot 3 gets 1, slot 4 gets 2 (FLIP#2234).
+# Trusts a whole number of rounds apart then hold the same patients; name SOURCE_TRUST to choose.
+SEED_PARTITIONS ?= 2
+SOURCE_TRUST_DEFAULT := $(shell n='$(TRUST_NUM)'; if [ "$$n" -gt 0 ] 2>/dev/null; then \
+	echo $$(( (n - 1) % $(SEED_PARTITIONS) + 1 )); else echo "$$n"; fi)
+SOURCE_TRUST ?= $(SOURCE_TRUST_DEFAULT)
+# A slot past the partitions says which one it seeds, since nothing else would.
+define note_shared_partition
+	@case "$(TRUST_NUM)" in ''|*[!0-9]*) ;; *) if [ "$(TRUST_NUM)" -gt "$(SEED_PARTITIONS)" ]; then \
+	    echo "ℹ️  $(KIT) is on FL slot $(TRUST_NUM) and the sample data has $(SEED_PARTITIONS) partitions: seeding partition $(SOURCE_TRUST), which another trust may hold too. SOURCE_TRUST=<n> picks one."; \
+	fi;; esac
+endef
 # CANONICAL_DIR=<dir> loads a project's tables from a local canonical tree
 # (<dir>/<project>/<table>.csv) instead of the published tag — how a project is
 # proven on a running trust BEFORE its data version is tagged (FLIP#1221):
@@ -1136,6 +1148,7 @@ SOURCE_TRUST ?= $(TRUST_NUM)
 #   make -C trust seed-omop KIT=GSTT PROJECTS="cxr_project spleen_project" CLEAN=all CANONICAL_DIR=…
 seed-omop:
 	$(refuse_seed_when_off)
+	$(note_shared_partition)
 	$(OMOP_DB_CMD) seed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
 	  OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \

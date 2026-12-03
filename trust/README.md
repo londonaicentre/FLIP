@@ -319,7 +319,11 @@ variable reaches the Kubernetes hook (`trustData.seed.forceDicomVocab`) and the 
 ### Which partition a trust is seeded with
 
 `make -C trust seed KIT=<CODE>` loads the OMOP `source_trust` partition matching the trust's **FL
-kit slot** — partition 1 into the trust holding `Trust_1`, and so on. That is a default, not an
+kit slot** — partition 1 into the trust holding `Trust_1`, partition 2 into `Trust_2`. The sample
+data has two partitions and the slot pool is larger, so the default wraps round them: `Trust_3`
+gets partition 1, `Trust_4` partition 2, and the seed says so. Trusts on slots 1 and 3 then hold the
+same patients, which is fine for a test trust and wrong for a federated run that should count each
+patient once. The Helm seed hook and the EC2 play use the same default. That is a default, not an
 invariant: the kit slot and the OMOP partition are separate axes that happen to line up on the
 shipped GSTT/KCH roster. Slots are claimed from a pool in registration order, so a re-registered
 trust, or a third one, can hold slot 2 while the data meant for it is partition 1.

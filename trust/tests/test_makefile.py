@@ -391,6 +391,27 @@ class ReseedClearsThePacs(unittest.TestCase):
         assert "--clear-projects" in result.stdout, result.stdout
 
 
+class SeedPartition(unittest.TestCase):
+    """The default partition is the FL slot wrapped round the sample data's two (FLIP#2234)."""
+
+    def test_the_slot_wraps_and_the_first_two_are_unchanged(self):
+        for slot, partition in ((1, 1), (2, 2), (3, 1), (4, 2), (9, 1)):
+            out = dry_run("seed-omop", kit=KIT.replace("FL_KIT_SLOT_NUMBER=9", f"FL_KIT_SLOT_NUMBER={slot}"))
+            assert f"seed-omop TRUST_INDEX={slot} SOURCE_TRUST={partition} " in out, out
+
+    def test_a_named_partition_wins_from_the_command_line_and_from_the_kit(self):
+        assert "SOURCE_TRUST=2 " in dry_run("seed-omop", "SOURCE_TRUST=2")
+        assert "SOURCE_TRUST=2 " in dry_run("seed-omop", kit=KIT + "SOURCE_TRUST=2\n")
+
+    def test_a_slot_past_the_partitions_says_which_one_it_seeds(self):
+        """A dry run prints the recipe, so the test reads the comparison the note is printed under."""
+        out = dry_run("seed-omop")
+        assert '[ "9" -gt "2" ]' in out, out
+        assert "seeding partition 1," in out, out
+        slot_2 = KIT.replace("FL_KIT_SLOT_NUMBER=9", "FL_KIT_SLOT_NUMBER=2")
+        assert '[ "2" -gt "2" ]' in dry_run("seed-omop", kit=slot_2)
+
+
 MONAI_KIT = KIT.replace("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
 
 
@@ -402,7 +423,7 @@ class SyntheaEhr(unittest.TestCase):
     def test_a_kit_hands_the_loader_its_login_port_and_slot(self):
         """Without them the loader logs in with the dev template's password and loads half 1 on every trust."""
         out = dry_run("load-synthea-ehr", kit=self.KIT_DB)
-        assert "load-synthea-ehr TRUST_INDEX=9 OMOP_DB_PORT=5499" in out, out
+        assert "load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5499" in out, out  # slot 9, wrapped (FLIP#2234)
         login = "OMOP_POSTGRES_USER=site_user OMOP_POSTGRES_PASSWORD='rotated pw'"  # pragma: allowlist secret
         assert login in out, out
         assert "OMOP_POSTGRES_DB=site_db" in out, out
@@ -424,7 +445,7 @@ class SyntheaEhr(unittest.TestCase):
         assert result.returncode != 0, result.stdout
         assert "has TRUST_DATA_SEED=false" in result.stdout, result.stdout + result.stderr
         out = dry_run("load-synthea-ehr", "FORCE_SEED=1", kit=self.KIT_DB + "TRUST_DATA_SEED=false\n")
-        assert "load-synthea-ehr TRUST_INDEX=9" in out, out
+        assert "load-synthea-ehr TRUST_INDEX=1" in out, out
 
 
 class MonaiLabelArchive(unittest.TestCase):

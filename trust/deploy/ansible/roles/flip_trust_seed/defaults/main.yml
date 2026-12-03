@@ -20,8 +20,10 @@ seed_trust_num: "{{ trust_num | default('1') }}"
 # extra-var of the same name shadows it, and these four are passed by the EC2 root's
 # `make seed` only when the operator sets them — unset, the first use would recurse
 # ("Recursive loop detected in template").
-seed_source_trust: "{{ source_trust | default(seed_trust_num) }}"
 seed_num_trusts: "{{ num_trusts | default('2') }}"
+# The FL slot wrapped round the dataset's partitions: slots 1 and 2 keep partitions 1 and 2,
+# slot 3 gets 1 (FLIP#2234).
+seed_source_trust: "{{ source_trust | default((seed_trust_num | int - 1) % (seed_num_trusts | int) + 1) }}"
 seed_project_list: "{{ seed_projects | default('cxr_project', true) }}"
 seed_orthanc_enabled: "{{ seed_orthanc | default(true) }}"
 # Recovery only — see the seed task below.
