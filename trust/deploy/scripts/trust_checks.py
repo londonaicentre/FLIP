@@ -17,8 +17,10 @@ them is only how they reach the node.
 
 from __future__ import annotations
 
+import html
 import json
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -148,6 +150,87 @@ def checker_version() -> str:
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else "unknown"
 
 
+# The report as one page that needs nothing else: no script, font or image is fetched, so it opens on a host
+# with no internet access and prints as it reads. Light and dark follow the reader's setting.
+_PAGE_STYLE = """
+:root { --bg: #f6f7f9; --surface: #fff; --ink: #1c2330; --muted: #5b6577; --line: #d9dee7;
+  --pass: #1a7f4b; --fail: #c0362c; --warn: #9a6400; --idle: #5b6577; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14171d; --surface: #1c2028; --ink: #e8ebf0; --muted: #9aa4b5;
+  --line: #313846; --pass: #4cc38a; --fail: #f2766b; --warn: #e0a83a; --idle: #9aa4b5; } }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 32px 16px 64px; display: flex; flex-direction: column; gap: 28px; }
+header, section { display: flex; flex-direction: column; gap: 10px; }
+h1 { font-size: 24px; margin: 0; text-wrap: balance; }
+h2 { font-size: 13px; margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+p, ul, dl, dd { margin: 0; }
+.verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; color: var(--muted); }
+.verdict strong { font-size: 18px; padding: 2px 12px; border-radius: 6px; color: var(--surface); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; padding: 14px 16px; }
+dt { color: var(--muted); }
+dd, td { overflow-wrap: anywhere; }
+dd ul { list-style: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { border-left: 4px solid var(--tone); white-space: nowrap; font-weight: 600; color: var(--tone); }
+td:nth-child(2) { font-weight: 600; min-width: 11em; }
+td ul { padding-left: 1.1em; color: var(--muted); }
+.refs { color: var(--muted); font-size: 13px; }
+.limits { padding: 14px 16px 14px 34px; display: flex; flex-direction: column; gap: 8px; }
+.pass { --tone: var(--pass); } .fail, .error { --tone: var(--fail); } .warn, .pending { --tone: var(--warn); }
+.skipped { --tone: var(--idle); }
+.verdict strong { background: var(--tone); }
+@media print { body { background: #fff; } main { padding: 0; } .card { border-color: #bbb; } }
+"""
+_STATUS_WORDS = {Status.ERROR: "could not run"}
+
+
+def _page(
+    title: str, checks: list[Check], started: str, finished: str, identity: Mapping[str, object], limits: Sequence[str]
+) -> str:
+    """The report as a self-contained HTML page. Everything a check wrote is escaped: details quote container output."""
+    e = html.escape
+
+    def word(status: Status) -> str:
+        return _STATUS_WORDS.get(status, status.value)
+
+    def items(lines: Sequence[str]) -> str:
+        return "<ul>" + "".join(f"<li>{e(' '.join(line.split()))}</li>" for line in lines) + "</ul>"
+
+    def value(v: object) -> str:
+        return items([f"{k} {x}" for k, x in v.items()]) if isinstance(v, dict) else e(str(v))
+
+    counts = Counter(c.status for c in checks)
+    tally = ", ".join(f"{counts[s]} {word(s)}" for s in Status if counts[s])
+    verdict = {0: "pass", 1: "fail", 2: "error"}[exit_code(checks)]
+    about = "".join(f"<dt>{e(k.replace('_', ' '))}</dt><dd>{value(v)}</dd>" for k, v in identity.items())
+    cited = any(c.refs for c in checks)
+    rows = "".join(
+        f'<tr class="{c.status.value}"><td>{e(word(c.status))}</td><td>{e(c.name)}</td>'
+        f"<td>{e(c.detail)}{items(c.hints) if c.hints else ''}</td>"
+        + (f'<td class="refs">{e(", ".join(c.refs))}</td>' if cited else "")
+        + "</tr>"
+        for c in checks
+    )
+    not_shown = (
+        f'<section><h2>Not covered</h2><div class="card limits">{items(limits)}</div></section>' if limits else ""
+    )
+    return (
+        f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{e(title)}</title>'
+        f"<style>{_PAGE_STYLE}</style></head><body><main>\n"
+        f'<header><h1>{e(title)}</h1><p class="verdict {verdict}"><strong>{_headline(checks)}</strong>'
+        f"<span>{e(tally)}</span><span>{e(started)} to {e(finished)}</span></p></header>\n"
+        f'<section><h2>What was checked</h2><dl class="card">{about}</dl></section>\n'
+        f'<section><h2>Checks</h2><div class="card"><table><thead><tr><th>Result</th><th>Check</th><th>Detail</th>'
+        f"{'<th>Tests</th>' if cited else ''}</tr></thead><tbody>{rows}</tbody></table></div></section>\n"
+        f"{not_shown}\n</main></body></html>\n"
+    )
+
+
 def _identity_line(key: str, value: object) -> str:
     if isinstance(value, dict):
         value = ", ".join(f"{k} {v}" for k, v in value.items())
@@ -166,7 +249,9 @@ def write_report(
     not_covered: Sequence[str] = (),
     **meta: object,
 ) -> Path:
-    """Write ``<stem>.json``, ``<stem>.md`` and ``<latest>.md`` under ``out``; return the markdown path.
+    """Write ``<stem>`` as ``.json``, ``.md`` and ``.html``, and ``<latest>`` as ``.md`` and ``.html``, under ``out``.
+
+    Returns the markdown path.
 
     ``meta`` is what identifies the run: which node (``kit``, ``shape``, ``backend``) and what it runs. It goes
     first in the JSON and heads the markdown, with the version of the checks themselves, so a report can be read
@@ -198,4 +283,7 @@ def write_report(
     path = out / f"{stem}.md"
     path.write_text(md)
     (out / f"{latest}.md").write_text(md)
+    page = _page(title, checks, started, finished, identity, not_covered)
+    for name in (stem, latest):
+        (out / f"{name}.html").write_text(page)
     return path
