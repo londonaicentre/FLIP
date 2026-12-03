@@ -103,7 +103,9 @@ The template is `trust/.env.example` (dev default `admin`). See the kit walkthro
 
 `TRUST_LOG_LEVEL` (mapped to `LOG_LEVEL` inside each API container) sets the Python log level for
 all three trust services. The default is `INFO`; the example dev env file sets `DEBUG`. It is read once
-at startup, so restart the affected container(s) after changing it.
+at startup, so recreate the affected container(s) after changing it. A level below `INFO` reaches each
+API's own package loggers only (`configure_logging` keeps the root logger, and so every library, at
+`INFO`), so `DEBUG` never prints a library's request traces (FLIP-SR-050).
 
 ## Troubleshooting
 
