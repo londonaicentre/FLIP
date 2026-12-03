@@ -168,6 +168,43 @@ def test_the_report_says_what_was_checked_and_what_a_pass_does_not_show() -> Non
     _assert(tc.checker_version() == tc.checker_version() != "", "the version is stable within a run")
 
 
+def test_the_report_is_also_one_html_page_that_fetches_nothing_and_escapes_what_checks_wrote() -> None:
+    checks = [
+        Check("health", Status.PASS, "ok"),
+        Check(
+            "log <b>", Status.FAIL, 'said <script>alert("x")</script> & left', hints=["restart <it>"], refs=("SR-1",)
+        ),
+        Check("probe", Status.ERROR, "could not run: boom"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = tc.write_report(
+            checks,
+            Path(tmp),
+            stem="node",
+            latest="latest",
+            title="Trust node check: <X>",
+            started="2026-12-03T10:00:00Z",
+            finished="2026-12-03T10:05:00Z",
+            not_covered=["two hosts\nwere tried"],
+            kit="Trust_9",
+            images={"trust-api": "ghcr.io/x/trust-api:v1"},
+        )
+        page = path.with_suffix(".html").read_text()
+        _assert((Path(tmp) / "latest.html").read_text() == page, "latest-<name>.html is the same page")
+    _assert("<script" not in page and "&lt;script&gt;" in page, "a detail is text, never markup")
+    _assert(
+        "log &lt;b&gt;" in page and "restart &lt;it&gt;" in page and "&lt;X&gt;" in page,
+        "names, hints and the title too",
+    )
+    _assert("http://" not in page and "https://" not in page and "src=" not in page, "the page fetches nothing")
+    _assert("COULD NOT RUN" not in page and ">FAILED<" in page, "a failure heads the page over a check that broke")
+    _assert("1 pass, 1 fail, 1 could not run" in page, "the tally names each status that occurred", page[:900])
+    _assert("<dt>kit</dt><dd>Trust_9</dd>" in page and "trust-api ghcr.io/x/trust-api:v1" in page, "identity heads it")
+    _assert("<li>two hosts were tried</li>" in page and "SR-1" in page, "limits and requirement references are there")
+    _, plain, _ = _report([Check("a", Status.PASS)])
+    _assert("Not covered" not in plain, "no limits, no section")
+
+
 def test_only_a_row_that_ran_states_its_limits_and_each_limit_once() -> None:
     limits = {"a": ("shared", "only a"), "b": ("shared",), "c": ("only c",), "d": ("only d",)}
     checks = [
@@ -191,6 +228,7 @@ def main() -> None:
     test_markdown_shows_each_status_and_the_headline()
     test_the_report_says_what_was_checked_and_what_a_pass_does_not_show()
     test_only_a_row_that_ran_states_its_limits_and_each_limit_once()
+    test_the_report_is_also_one_html_page_that_fetches_nothing_and_escapes_what_checks_wrote()
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
     sys.exit(0 if FAIL == 0 else 1)
