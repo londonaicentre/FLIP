@@ -203,7 +203,9 @@ as `FLIP_E2E_TOKEN` (the Cognito **AccessToken** of a TOTP-enrolled admin) plus 
 can renew it across a long training run (through Cognito: a supplied token is never sent to the local Keycloak, even
 when `.env.development` makes it the configured backend). The module also imports flip-api `Settings`, whose dev class requires
 `POSTGRES_PASSWORD` even though the smoke never opens the database — export any dummy value on an LZA env, which has
-none (IAM DB auth). `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
+none (IAM DB auth). The same holds for `KEYCLOAK_ADMIN_CLIENT_SECRET` where the env file sets none: without it the
+import fails with `AUTH_BACKEND=keycloak requires KEYCLOAK_ADMIN_CLIENT_SECRET`, and a supplied token never reaches
+Keycloak, so any value does. `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
 `FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
 The targets with no root form run the same way, `make -C flip-api e2e_smoke_spleen HUB=prod …`: flip-api's
 Makefile loads the hub's env file itself when `HUB` is set. A CPU-only trust also needs `--gpus 0` in

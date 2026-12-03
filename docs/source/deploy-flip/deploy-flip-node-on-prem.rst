@@ -215,11 +215,30 @@ Makefiles that run the images come from this checkout.
 
    git fetch --tags origin && git checkout v<X.Y.Z>
 
-***********************
-Step 2 — Unpack the kit
-***********************
+******************************
+Step 2 — Put the kit in place
+******************************
 
 *Who: trust operator, from the repo root*
+
+The kit reaches a Docker Compose host in one of two ways. Use the one your site was given.
+
+A kit downloaded from the FLIP UI
+=================================
+
+This is the usual route. The site's Trust Admin downloads ``flip-trust-kit-<CODE>-<date>.tar.gz.enc`` from
+**My Trust** and saves its passphrase (:ref:`onboarding-kit-from-ui`). Copy the file to the host and run:
+
+.. code-block:: shell
+
+   make -C trust install-kit FILE=<path to the downloaded file>
+
+It asks for the passphrase, writes the kit file ``trust/.env.<CODE>.prod``, generates the trust-local passwords on
+the host and puts the FL files under the kit's ``FL_KIT_DIR`` with the right owner. Nothing is unpacked by hand. Add
+``HUB=stag`` for the staging hub.
+
+A tarball from the FLIP admin
+=============================
 
 .. code-block:: shell
 
@@ -249,9 +268,6 @@ Skip the ``chown`` when the kit sets ``FLIP_UID`` to your own uid, or when the h
 in Step 4: it gives the kit to the same uid. Run the readiness checklist with ``sudo -E`` afterwards to let it look
 inside the kit, or it reports the kit as not checked. A kit unpacked from an older tarball has world-readable files:
 run ``chmod -R go-rwx`` on its ``fl-kit/`` folder too (``prepare-host-dirs`` does that as well).
-
-A kit downloaded from the FLIP UI is not unpacked by hand. ``make -C trust install-kit FILE=<path>`` writes the kit
-file and the FL files for you (:ref:`onboarding-kit-from-ui`).
 
 ***********************************
 Step 3 — Edit the kit for your host
@@ -300,6 +316,10 @@ the admin manages them.
        unset on a test trust, which gets the sample data. The DICOM vocabulary normally comes with the sample data:
        see :ref:`onprem-core-vocabulary`.
      - Real trusts
+   * - ``SOURCE_TRUST``
+     - ``1`` or ``2``, on a test trust in FL slot 3 or above (``FL_KIT_SLOT_NUMBER``). The sample data has two
+       partitions and the first start takes the slot number as its default choice.
+     - Test trusts on slot 3+
    * - ``NUM_AVAILABLE_GPUS``
      - Number of GPUs for FL jobs; ``0`` on a CPU-only host.
      - If needed

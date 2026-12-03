@@ -274,6 +274,12 @@ that takes part in imaging rounds also needs ``trustData.seed.orthanc: true`` in
 the default seeds OMOP only, so its cohorts match patients whose studies its PACS does not have. For the
 DICOM vocabulary that normally comes with the sample data, see :ref:`onprem-core-vocabulary`.
 
+**A test trust on FL slot 3 or above:** set ``trustData.seed.sourceTrust: "1"`` (or ``"2"``) in your values file
+before the first deploy. The sample data has two partitions and the seed takes the slot number
+(``FL_KIT_SLOT_NUMBER`` in the kit) as its default choice, so on slot 3 or above the seed job fails with
+``trust_index must be in [1, 2]``, and a failed seed job fails the whole release. Give trusts that train together
+different partitions where you can.
+
 **********************************
 Step 2 — Generate the secrets file
 **********************************
@@ -545,7 +551,8 @@ Load the OMOP core vocabulary
 *****************************
 
 *Who: trust operator.* Why the vocabulary is needed, and how to export it, is step 7 of :doc:`onboarding-a-trust`.
-After a default install, Helm prints a warning that it is not loaded. The chart loads it from a folder you stage
+After a default install, Helm prints a warning that it is not loaded. If you already have the folder, do steps 1 to 3
+before the first deploy and Step 4 loads it in the same run. The chart loads it from a folder you stage
 onto the node; it fetches nothing and needs no cloud credentials, so this works without AWS access:
 
 1. Get the vocabulary as a folder of Athena CSVs. With access to the AI Centre bucket, run
@@ -557,7 +564,8 @@ onto the node; it fetches nothing and needs no cloud credentials, so this works 
    one node, name it with ``NODE=<name>`` and pin the load job to it with ``omopDb.vocabLoad.nodeSelector`` (for
    example ``kubernetes.io/hostname: <node>``). The folder is read only for the first load: once the database holds the
    vocabulary, later upgrades skip it, so you may remove it.
-3. Set ``OMOP_VOCAB_DIR`` in the kit to the path ``stage-vocab`` printed and re-run Step 4. ``sync-kit`` writes it into
+3. Set ``OMOP_VOCAB_DIR`` in the kit to the path ``stage-vocab`` printed (the kit ships the line commented out:
+   remove the ``#`` and put your path) and re-run Step 4. The full roster took about eight minutes on an NVMe disk. ``sync-kit`` writes it into
    ``omopDb.vocabLoad.hostPath`` and a load job runs after each install or upgrade, loading only what is missing.
 
 .. warning::
