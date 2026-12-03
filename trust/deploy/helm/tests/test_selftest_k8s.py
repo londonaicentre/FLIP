@@ -265,7 +265,7 @@ def test_omop_without_imaging_rows_is_not_seeded(row):
 def test_orthanc_holding_studies_is_seeded_and_the_credential_goes_on_stdin():
     cluster = FakeCluster()
 
-    seeded, _auth = selftest.check_orthanc(cluster)
+    seeded = selftest.check_orthanc_seeded(cluster)
 
     assert seeded.ok, seeded.detail
     stats_call = next(call for call in cluster.exec_log if "/statistics" in call[1])
@@ -274,16 +274,40 @@ def test_orthanc_holding_studies_is_seeded_and_the_credential_goes_on_stdin():
 
 
 def test_an_empty_orthanc_is_not_seeded():
-    seeded, _ = selftest.check_orthanc(FakeCluster(orthanc_statistics='{"CountInstances": 0, "CountStudies": 0}'))
+    seeded = selftest.check_orthanc_seeded(FakeCluster(orthanc_statistics='{"CountInstances": 0, "CountStudies": 0}'))
 
     assert not seeded.ok
+    assert seeded.detail == selftest.ORTHANC_EMPTY
+
+
+def test_an_unreadable_orthanc_count_fails_and_is_not_called_empty():
+    seeded = selftest.check_orthanc_seeded(FakeCluster(orthanc_statistics="<html>502</html>"))
+
+    assert not seeded.ok
+    assert seeded.detail != selftest.ORTHANC_EMPTY
+
+
+def test_an_orthanc_that_cannot_be_asked_reports_its_rows_instead_of_skipping_them():
+    """An error reading Orthanc is no evidence it is empty: nothing is skipped as 'reports no instance'."""
+
+    class Broken(FakeCluster):
+        def orthanc_credentials(self):
+            raise RuntimeError("Secret unreadable")
+
+    checks = {
+        c.name: c for c in selftest.run_checks(Broken(), _values(orthanc=False), lambda: (0, "C-STORE sent", ""), 0, 0)
+    }
+
+    assert checks["orthanc seeded"].status is selftest.trust_checks.Status.ERROR
+    assert checks["orthanc requires auth"].ok, "the auth check needs no credentials"
+    assert checks["xnat c-store"].status is not selftest.trust_checks.Status.SKIPPED
 
 
 # ── Orthanc auth ────────────────────────────────────────────────────────────────────
 
 
 def test_orthanc_refusing_an_anonymous_request_passes():
-    _, auth = selftest.check_orthanc(FakeCluster())
+    auth = selftest.check_orthanc_auth(FakeCluster())
 
     assert auth.ok, auth.detail
     assert auth.name == "orthanc requires auth"
@@ -291,7 +315,7 @@ def test_orthanc_refusing_an_anonymous_request_passes():
 
 @pytest.mark.parametrize("code", ["200", "000", ""])
 def test_orthanc_answering_anonymously_or_not_at_all_fails(code):
-    _, auth = selftest.check_orthanc(FakeCluster(orthanc_anonymous_code=code))
+    auth = selftest.check_orthanc_auth(FakeCluster(orthanc_anonymous_code=code))
 
     assert not auth.ok
 
@@ -824,7 +848,8 @@ def test_a_release_without_sample_data_skips_what_needs_it_and_says_why():
     checks = _checks(_values(enabled=False), imaging_row="", orthanc_statistics='{"CountStudies": 0}')
     for name in ("omop seeded", "orthanc seeded", "xnat c-store", "dcm2niix conversion"):
         assert checks[name].ok, checks[name]
-        assert checks[name].detail.startswith("skipped: trustData.seed.enabled=false"), checks[name]
+        assert checks[name].status is selftest.trust_checks.Status.SKIPPED, checks[name]
+        assert checks[name].detail.startswith("trustData.seed.enabled=false"), checks[name]
     assert checks["orthanc requires auth"].ok
     assert all(c.ok for c in checks.values()), checks
 
@@ -833,7 +858,7 @@ def test_the_chart_default_without_orthanc_seeding_skips_only_the_orthanc_checks
     checks = _checks(_values(orthanc=False), orthanc_statistics='{"CountStudies": 0}')
     assert checks["omop seeded"].detail == "omop.image_occurrence holds rows"
     for name in ("orthanc seeded", "xnat c-store", "dcm2niix conversion"):
-        assert checks[name].detail.startswith("skipped: trustData.seed.orthanc=false"), checks[name]
+        assert checks[name].detail.startswith("trustData.seed.orthanc=false"), checks[name]
 
 
 @pytest.mark.parametrize("senders", ["PACSSTORE@10.0.0.10", ["PACSSTORE@10.0.0.10", "10.0.0.0/24"]])
@@ -841,8 +866,8 @@ def test_a_release_with_the_sender_whitelist_on_skips_the_orthanc_stores_and_say
     """pacs.storeSenders refuses a store from the trust's own Orthanc (FLIP#1143); that is not a broken receiver."""
     checks = _checks({**_values(), "pacs": {"storeSenders": senders}})
     for name in ("xnat c-store", "dcm2niix conversion"):
-        assert checks[name].ok, checks[name]
-        assert checks[name].detail.startswith("skipped: XNAT's sender whitelist is on"), checks[name]
+        assert checks[name].status is selftest.trust_checks.Status.SKIPPED, checks[name]
+        assert checks[name].detail.startswith("XNAT's sender whitelist is on"), checks[name]
         assert "PACSSTORE@10.0.0.10" in checks[name].detail, checks[name]
 
 
@@ -861,10 +886,10 @@ def test_store_senders_reads_the_value_the_init_job_gets(value, expected):
 def test_an_orthanc_holding_studies_is_stored_and_converted_whatever_the_seed_values_say(monkeypatch, seed):
     """Orthanc's count decides, not the seed values: a broken DICOM import (FLIP#1411) on a trust whose Orthanc
     holds its own or otherwise-loaded studies must not hide behind a skip."""
-    converted = selftest.Check("dcm2niix conversion", True, "converted")
+    converted = selftest.passed("dcm2niix conversion", "converted")
     monkeypatch.setattr(selftest, "check_conversion", lambda *args: converted)
     checks = _checks(_values(**seed), smoke=lambda: (1, "❌ XNAT received nothing", ""))
-    assert checks["xnat c-store"] == selftest.Check("xnat c-store", False, "❌ XNAT received nothing")
+    assert checks["xnat c-store"] == selftest.failed("xnat c-store", "❌ XNAT received nothing")
     assert checks["dcm2niix conversion"] is converted
     assert checks["orthanc seeded"].detail == "25 studies"
 
@@ -873,21 +898,35 @@ def test_an_orthanc_holding_studies_is_stored_and_converted_whatever_the_seed_va
 
 
 def test_the_report_matches_the_node_self_tests_shape(tmp_path):
-    checks = [selftest.Check("a", True, "fine"), selftest.Check("b", False, "broken | piped\nsecond line")]
+    checks = [selftest.passed("a", "fine"), selftest.failed("b", "broken | piped\nsecond line")]
 
-    ok = selftest.write_report(
+    selftest.write_report(
         checks, tmp_path, "nvflare", "2026-10-10T10:00:00Z", "2026-10-10T10:05:00Z", "20261010T100000Z"
     )
 
-    assert ok is False
     report = json.loads((tmp_path / "selftest-k8s-nvflare-20261010T100000Z.json").read_text())
+    assert list(report) == ["shape", "backend", "checker", "started", "finished", "ok", "checks"]
     assert report["ok"] is False
     assert report["backend"] == "nvflare"
-    assert report["checks"][1] == {"name": "b", "ok": False, "detail": "broken | piped\nsecond line"}
+    assert report["checks"][1] == {
+        "name": "b",
+        "ok": False,
+        "status": "fail",
+        "detail": "broken | piped\nsecond line",
+    }
     md = (tmp_path / "latest-k8s-nvflare.md").read_text()
     assert "FAILED" in md
-    assert "| ❌ | b | broken \\| piped second line |" in md, "one row, three cells"
+    assert "| ❌ | b | broken \\| piped second line |" in md, "one row, the pipe escaped"
 
 
-def test_a_report_with_no_checks_is_not_a_pass(tmp_path):
-    assert selftest.write_report([], tmp_path, "flower", "s", "f", "x") is False
+def test_a_check_that_raises_could_not_run_and_the_rest_still_report(monkeypatch):
+    def broken_smoke():
+        raise RuntimeError("kubectl is not on PATH")
+
+    monkeypatch.setattr(selftest, "check_conversion", lambda *args: selftest.passed("dcm2niix conversion"))
+    checks = _checks(_values(orthanc=True), smoke=broken_smoke)
+
+    assert checks["xnat c-store"].status is selftest.trust_checks.Status.ERROR
+    assert "kubectl is not on PATH" in checks["xnat c-store"].detail
+    assert "fl client running" in checks, "later checks still ran"
+    assert selftest.trust_checks.exit_code(list(checks.values())) == 2

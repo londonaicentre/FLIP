@@ -27,7 +27,8 @@ absent so a first-time operator can run `make onboard-onprem-trust`
 straight after cloning the repo and see what they need to ask the FLIP
 admin for.
 
-Exits 0 when every check passes, 1 otherwise. The root Makefile's
+Exits 0 when ready (warnings allowed), 1 when a check failed or is pending, 2 when
+the checklist itself could not run. The root Makefile's
 `up-onprem-trust` target wraps this script as a precheck so an operator
 gets diagnostics instead of a cryptic compose / pydantic failure deeper
 in the stack.
@@ -55,14 +56,16 @@ import tempfile
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from enum import Enum
+from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import site_upgrade  # noqa: E402 — resolves a CI-deployed hub's sha build to this checkout's release
+import trust_checks  # noqa: E402 — the result type and report every trust check shares
 import trust_kit_lib  # noqa: E402 — the one Python reader of TRUST_DATA_SEED
+from trust_checks import Check, Status  # noqa: E402
 
 WIDTH = 71
 
@@ -116,29 +119,7 @@ RED = "\033[31m" if _TTY else ""
 YELLOW = "\033[33m" if _TTY else ""
 
 
-class Status(Enum):
-    PASS = ("✅", GREEN)
-    FAIL = ("❌", RED)
-    PENDING = ("⏳", YELLOW)
-    WARN = ("⚠️ ", YELLOW)  # trailing space — ⚠️ renders narrow on some terminals
-
-    @property
-    def glyph(self) -> str:
-        return self.value[0]
-
-    @property
-    def colour(self) -> str:
-        return self.value[1]
-
-
-@dataclass
-class Check:
-    """One row of the checklist."""
-
-    label: str
-    status: Status
-    detail: str = ""
-    hints: list[str] = field(default_factory=list)
+COLOUR = {Status.PASS: GREEN, Status.FAIL: RED, Status.PENDING: YELLOW, Status.WARN: YELLOW}
 
 
 def rule(char: str = "═") -> None:
@@ -153,8 +134,10 @@ def heading(text: str) -> None:
 
 def render_check(c: Check, label_width: int) -> None:
     """Render one check row + any indented hints."""
-    label = f"{c.label}:".ljust(label_width)
-    print(f"  {c.status.colour}{c.status.glyph}{RESET} {label} {c.detail}")
+    label = f"{c.name}:".ljust(label_width)
+    # ⚠️ renders narrow on some terminals, so it takes a trailing space.
+    glyph = c.status.glyph + (" " if c.status is Status.WARN else "")
+    print(f"  {COLOUR.get(c.status, '')}{glyph}{RESET} {label} {c.detail}")
     for hint in c.hints:
         print(f"       {DIM}→ {hint}{RESET}")
 
@@ -1579,6 +1562,50 @@ def kit_file_label(kit_file: Path, repo_root: Path) -> str:
         return str(kit_file)
 
 
+# What a READY checklist does not show (FLIP#2075). The first line heads every report; the rest are keyed
+# by row name and written only when that row ran.
+STARTS_NOTHING = "The checklist starts nothing: whether the stack comes up and works is not shown here."
+_FROM_THIS_HOST = (
+    "Outbound reachability was asked from this host, as the user who ran the checklist, at the time of the run. "
+    "The containers' own route, with their proxy settings, was not tried, and an endpoint that answers does not "
+    "show that anything else is blocked."
+)
+_KIT_FILES_ONLY = (
+    "The FL kit was checked for its folders and files, and that the FL client can read them. Its certificates "
+    "were not read, so one that has expired or was issued for another hub is not seen."
+)
+_DATA_DIRS = (
+    "The data directories were checked for where they are, who owns them and whether they are empty. What they "
+    "hold, and the free space under them, were not."
+)
+LIMITS: dict[str, tuple[str, ...]] = {
+    "Hub API reachable": (_FROM_THIS_HOST,),
+    "FL endpoint reachable": (
+        _FROM_THIS_HOST,
+        "The FL endpoint was asked for a TCP connection only: a proxy that re-signs TLS breaks the FL client and "
+        "is not seen here.",
+    ),
+    "Image registries reachable": (
+        _FROM_THIS_HOST,
+        "The registry hosts were asked for a TCP connection only: no image was pulled and no login was tried.",
+    ),
+    "Kit credentials (5 keys)": (
+        "The kit's credentials are filled in. Whether the hub accepts them is not shown until the trust's first "
+        "heartbeat.",
+    ),
+    "FL kit contents (nvflare)": (_KIT_FILES_ONLY,),
+    "FL kit contents (flower)": (_KIT_FILES_ONLY,),
+    "Trust-local passwords": (
+        "Trust-local passwords were compared with the template's defaults only. Their strength was not judged.",
+    ),
+    "DICOM sender whitelist": (
+        "The DICOM sender list was read from the kit file. The running receiver was not asked what it accepts.",
+    ),
+    "OMOP data dir": (_DATA_DIRS,),
+    "Orthanc storage dir": (_DATA_DIRS,),
+}
+
+
 def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[Check]:
     kit_file = kit_file or repo_root / "trust" / f".env.{kit}"
     kit_path = kit_file_label(kit_file, repo_root)
@@ -1586,33 +1613,70 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
     kit_present = kit_file.is_file()
     fl_kit_dir = kit_vars.get("FL_KIT_DIR", "")
 
-    return [
-        check_host_os(),
-        check_swarm(),
-        check_kit_file(kit, kit_file, kit_path),
-        check_hub_shared(kit_vars, kit_present),
-        check_hub_shared_current(kit_vars, kit_present),
-        check_hub_reachable(kit_vars, kit_present),
-        check_fl_endpoint_reachable(kit_vars, kit_present),
-        check_registries_reachable(),
-        check_kit_credentials(kit_vars, kit_present, kit, kit_path),
-        check_expected_trust_id_self_check(kit_vars, kit_present, kit, kit_path),
-        check_fl_kit_dir_set(kit_vars, kit_present, kit, kit_path),
-        check_fl_kit_dir_exists(fl_kit_dir, kit_present),
-        check_fl_kit_contents(kit_vars, kit_present),
-        check_gpu_capacity(kit_vars, kit_present, kit, kit_path),
-        check_site_privacy_policy(kit_vars, kit_present, kit, repo_root, kit_path),
-        check_governance_document(kit_vars, kit_present, kit, repo_root, kit_file),
-        check_unrotated_passwords(kit_vars, kit_present, repo_root, kit, kit_path),
-        check_log_level(kit_vars, kit_present, kit_path),
-        check_dicom_senders(kit_vars, kit_present, kit_path),
-        check_sample_data(kit_vars, kit_present, kit_path),
-        check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
-        check_data_dir("Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit_vars, kit_present, repo_root, image_uid=999),
-        check_data_dir_paths(kit_vars, kit_present, kit_path, kit),
-        check_data_root(kit_vars, kit_present, kit_file, kit_path),
-        check_container_uid(kit_vars, kit_present, kit_path, kit),
+    rows = [
+        partial(check_host_os),
+        partial(check_swarm),
+        partial(check_kit_file, kit, kit_file, kit_path),
+        partial(check_hub_shared, kit_vars, kit_present),
+        partial(check_hub_shared_current, kit_vars, kit_present),
+        partial(check_hub_reachable, kit_vars, kit_present),
+        partial(check_fl_endpoint_reachable, kit_vars, kit_present),
+        partial(check_registries_reachable),
+        partial(check_kit_credentials, kit_vars, kit_present, kit, kit_path),
+        partial(check_expected_trust_id_self_check, kit_vars, kit_present, kit, kit_path),
+        partial(check_fl_kit_dir_set, kit_vars, kit_present, kit, kit_path),
+        partial(check_fl_kit_dir_exists, fl_kit_dir, kit_present),
+        partial(check_fl_kit_contents, kit_vars, kit_present),
+        partial(check_gpu_capacity, kit_vars, kit_present, kit, kit_path),
+        partial(check_site_privacy_policy, kit_vars, kit_present, kit, repo_root, kit_path),
+        partial(check_governance_document, kit_vars, kit_present, kit, repo_root, kit_file),
+        partial(check_unrotated_passwords, kit_vars, kit_present, repo_root, kit, kit_path),
+        partial(check_log_level, kit_vars, kit_present, kit_path),
+        partial(check_dicom_senders, kit_vars, kit_present, kit_path),
+        partial(check_sample_data, kit_vars, kit_present, kit_path),
+        partial(check_data_dir, "OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
+        partial(
+            check_data_dir,
+            "Orthanc storage dir",
+            "ORTHANC_STORAGE_DIR",
+            kit_vars,
+            kit_present,
+            repo_root,
+            image_uid=999,
+        ),
+        partial(check_data_dir_paths, kit_vars, kit_present, kit_path, kit),
+        partial(check_data_root, kit_vars, kit_present, kit_file, kit_path),
+        partial(check_container_uid, kit_vars, kit_present, kit_path, kit),
     ]
+    checks: list[Check] = []
+    for row in rows:
+        try:
+            checks.append(row())
+        except Exception as error:  # noqa: BLE001 — one row that raises is that row's ERROR; the rest still report
+            checks.append(trust_checks.could_not_run(row.func.__name__.removeprefix("check_").replace("_", " "), error))
+    return checks
+
+
+def write_report(checks: list[Check], out: Path, kit: str, started: datetime) -> None:
+    """The checklist as a report file. A folder that cannot be written is a note, never a failed checklist."""
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        path = trust_checks.write_report(
+            checks,
+            out,
+            stem=f"checklist-{kit}-{started:%Y%m%dT%H%M%SZ}",
+            latest=f"latest-checklist-{kit}",
+            title=f"Onboarding checklist: {kit}",
+            started=started.strftime(form),
+            finished=datetime.now(timezone.utc).strftime(form),
+            not_covered=[STARTS_NOTHING, *trust_checks.not_covered(checks, LIMITS)],
+            shape="compose",
+            kit=kit,
+        )
+    except OSError as error:
+        print(f"\n  Report not written to {out}: {error}")
+        return
+    print(f"\n  Report: {path}")
 
 
 def main() -> None:
@@ -1637,6 +1701,7 @@ def main() -> None:
         help="Running as the gate of a make verb (up-onprem-trust, upgrade-onprem-trust): on READY, "
         "let it continue rather than suggest a command.",
     )
+    parser.add_argument("--out", type=Path, help="Also write the checklist as a JSON and markdown report here.")
     args = parser.parse_args()
 
     # The governance and site-privacy checks run stdlib tomllib under this interpreter.
@@ -1661,10 +1726,16 @@ def main() -> None:
     print(f"  {BOLD}Checks:{RESET}")
     print()
 
-    checks = run_checks(kit, repo_root, kit_file)
-    label_width = max(len(c.label) + 1 for c in checks)  # +1 for the trailing ":"
+    started = datetime.now(timezone.utc)
+    try:
+        checks = run_checks(kit, repo_root, kit_file)
+    except Exception as error:  # noqa: BLE001 — a checklist that broke says nothing about the host
+        checks = [trust_checks.could_not_run("Checklist", error)]
+    label_width = max(len(c.name) + 1 for c in checks)  # +1 for the trailing ":"
     for c in checks:
         render_check(c, label_width)
+    if args.out:
+        write_report(checks, args.out, kit, started)
 
     n_pass = sum(1 for c in checks if c.status == Status.PASS)
     n_fail = sum(1 for c in checks if c.status == Status.FAIL)
@@ -1672,7 +1743,7 @@ def main() -> None:
     n_warn = sum(1 for c in checks if c.status == Status.WARN)
     # Warnings are advisory — they don't block readiness, but they DO count
     # toward the summary so the operator can see them in the headline.
-    is_ready = n_fail == 0 and n_pending == 0
+    is_ready = trust_checks.exit_code(checks) == 0
 
     print()
     if is_ready:
@@ -1713,10 +1784,16 @@ def main() -> None:
     parts = [f"{n_pass} pass", f"{n_fail} fail", f"{n_pending} pending"]
     if n_warn:
         parts.append(f"{n_warn} warn")
+    n_error = sum(1 for c in checks if c.status == Status.ERROR)
+    if n_error:
+        parts.append(f"{n_error} could not run")
     heading(f"Status: NOT READY  ({', '.join(parts)})")
-    print(f"  Fix the {RED}❌{RESET} items and resolve the {YELLOW}⏳{RESET} pending steps above.")
+    if n_error:
+        print(f"  The checklist itself broke ({Status.ERROR.glyph} above): that says nothing about this host yet.")
+    if n_fail or n_pending:
+        print(f"  Fix the {RED}❌{RESET} items and resolve the {YELLOW}⏳{RESET} pending steps above.")
     print()
-    sys.exit(1)
+    sys.exit(trust_checks.exit_code(checks))
 
 
 if __name__ == "__main__":
