@@ -457,7 +457,8 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
 
    make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
 
-It takes the same options as the on-premises upgrade and never re-seeds data. ``make deploy`` remains the
+It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
+on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
 first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive.
 
 .. _upgrade-rolling-back:

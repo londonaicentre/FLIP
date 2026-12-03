@@ -33,11 +33,12 @@ KIT_OUT="${SELFTEST_KIT_OUT:-${REPO_ROOT}/trust/.env.SELFTEST.prod}"
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 CHECKS_FILE="$(mktemp)"
+DECLARED_FILE="$(mktemp)"
 STACK_STARTED=false
 # Teardown lives in the EXIT trap, so an interrupt or an unbound variable under set -u cannot
 # leave the self-test stack running on a node whose next step may be a join.
 cleanup() {
-    rm -f "${CHECKS_FILE}"
+    rm -f "${CHECKS_FILE}" "${DECLARED_FILE}"
     if [ "${STACK_STARTED}" = true ] && [ "${SELFTEST_KEEP_UP:-0}" != 1 ]; then
         make -C "${REPO_ROOT}/trust" down-trust KIT=SELFTEST HUB=prod FL_BACKEND="${BACKEND}" >/dev/null 2>&1 || true
     fi
@@ -132,11 +133,15 @@ elif STACK_STARTED=true && make -C "${REPO_ROOT}/trust" up-trust KIT=SELFTEST HU
 else
     record "stack up" false "up-trust failed; see the output above"
 fi
+# What up-trust rendered, for the drift row: a stack started seconds ago must match it, so a check-node that
+# renders differently from up-trust (an override missed, a variable unset) shows as drift here first.
+make -s --no-print-directory -C "${REPO_ROOT}/trust" _declared-hashes KIT=SELFTEST HUB=prod FL_BACKEND="${BACKEND}" \
+    > "${DECLARED_FILE}" || true
 
 # The checks themselves are check_node.py's, the ones every trust shape runs (node_checks.py). It
 # heads its report with the rows recorded above, and its exit code is this script's.
 PREFIX="${FLIP_INSTANCE:+${FLIP_INSTANCE}-}"
 python3 "${REPO_ROOT}/trust/deploy/scripts/check_node.py" --project "${PREFIX}trust1" --xnat-stack "${PREFIX}xnat1" --backend "${BACKEND}" \
-    --kit-file "${KIT_OUT}" --out "${OUT}" --earlier-rows "${CHECKS_FILE}" \
+    --kit-file "${KIT_OUT}" --out "${OUT}" --earlier-rows "${CHECKS_FILE}" --declared-hashes "${DECLARED_FILE}" \
     --stem "selftest-${BACKEND}-${STAMP}" --latest "latest-${BACKEND}" --title "Node self-test: ${BACKEND}" \
     --fl-settle-seconds "${SELFTEST_FL_SETTLE_SECONDS:-45}"

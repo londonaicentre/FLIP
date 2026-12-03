@@ -47,6 +47,15 @@ DICOM_LOG = "/data/xnat/home/logs/dicom.log"
 IMPORTER_ERRORS = "AbstractMethodError|NoSuchMethodError|unable to read DICOM object null"
 
 
+# What a pass of the drift row does not show here (DockerNode.drift says why).
+DRIFT_LIMITS = (
+    "Drift was compared for the Compose project only: XNAT's swarm stack carries no configuration hash.",
+    "A change made to a running container without recreating it (docker network connect, docker update) does not "
+    "show: the hash is stamped when the container is created.",
+    node_checks.DRIFT_BELOW_THE_NODE,
+)
+
+
 class DockerNode:
     """A trust's Compose project and its XNAT swarm stack, reached through docker."""
 
@@ -188,6 +197,42 @@ class DockerNode:
                 down.append(f"{name} {running}/{desired} running")
         return down
 
+    def drift(self, declared: dict[str, str]) -> list[str]:
+        """How the Compose project differs from what its compose files and kit describe (FLIP#2078).
+
+        ``declared`` is `docker compose config --hash '*'`: each service and the hash of its rendered configuration.
+        Compose stamps that hash on every container it creates, so a service whose compose file, kit value or image
+        name changed since it was started shows here. The hash covers the image's name and not its content, so each
+        container's image is also compared with the image its name now resolves to on this host.
+
+        Not covered: XNAT's swarm stack, which carries no such hash; a change made to a running container without
+        recreating it (`docker network connect`, `docker update`), since the hash is stamped when it is created; and
+        a container made by hand with the label copied.
+        """
+        differences = []
+        seen: set[str] = set()
+        for name in self._names(f"label=com.docker.compose.project={self.project}", everything=True):
+            container = self._inspect(name)
+            labels = container.get("Config", {}).get("Labels") or {}
+            if labels.get("com.docker.compose.oneoff") == "True":
+                continue
+            service = labels.get("com.docker.compose.service", "")
+            seen.add(service)
+            if service not in declared:
+                differences.append(f"{name} runs a service the compose files do not declare")
+                continue
+            if labels.get("com.docker.compose.config-hash") != declared[service]:
+                differences.append(f"{service}: its configuration differs from the compose files and kit")
+            image = container.get("Config", {}).get("Image", "")
+            ok, current = self._run(["docker", "image", "inspect", "--format", "{{.Id}}", image])
+            if not ok:
+                differences.append(
+                    f"{service}: its image {image or '(unnamed)'} is no longer on this host to compare with"
+                )
+            elif current.strip() != container.get("Image"):
+                differences.append(f"{service}: runs a different image than {image} now names on this host")
+        return differences + [f"{service}: declared, and has no container" for service in sorted(set(declared) - seen)]
+
 
 def check_ready(node: DockerNode) -> Check:
     """Every container of the Compose project is running, and every service of the XNAT stack."""
@@ -198,6 +243,23 @@ def check_ready(node: DockerNode) -> Check:
     if stopped:
         return failed("services ready", "not running: " + ", ".join(stopped))
     return passed("services ready", f"{node.project} and {node.xnat_stack} are running")
+
+
+def check_drift(node: DockerNode, declared: dict[str, str]) -> Check:
+    """The Compose project still is what its compose files and kit describe: :meth:`DockerNode.drift`."""
+    if not declared:
+        raise RuntimeError("no declared configuration: `docker compose config --hash '*'` printed nothing")
+    return node_checks.drift(
+        node.drift(declared),
+        f"{len(declared)} services match their compose configuration and image (XNAT's stack not compared)",
+    )
+
+
+def read_declared(path: Path | None) -> dict[str, str] | None:
+    """`docker compose config --hash '*'` as {service: hash}; None when no file was given."""
+    if path is None:
+        return None
+    return dict(line.split()[:2] for line in path.read_text().splitlines() if len(line.split()) >= 2)
 
 
 def cstore(
@@ -295,6 +357,11 @@ def main(argv: list[str] | None = None) -> int:
         help="this is the site's own stack: it should reach its hub, and no study is sent unless the kit "
         "loads the sample data",
     )
+    parser.add_argument(
+        "--declared-hashes",
+        type=Path,
+        help="output of `docker compose config --hash '*'` for this kit: what the drift row compares the node with",
+    )
     parser.add_argument("--earlier-rows", type=Path, help="rows recorded before these checks, to head the report")
     parser.add_argument("--fl-settle-seconds", type=int, default=45)
     parser.add_argument("--conversion-timeout", type=int, default=600)
@@ -315,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     site_data = args.site and not seeded
     no_data = "" if seeded else "TRUST_DATA_SEED=false, so the node holds no sample data"
     node = DockerNode(args.project, args.xnat_stack)
+    declared = read_declared(args.declared_hashes)
     started = datetime.now(timezone.utc)
     print(f"== Trust node check ({backend}) of {args.project}, started {started:%Y-%m-%dT%H:%M:%SZ}")
     checks = earlier_rows(args.earlier_rows) + node_checks.run_checks(
@@ -328,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         no_study=no_kit
         or ("TRUST_DATA_SEED=false: the node holds the site's own data, so no study is sent" if site_data else ""),
         no_hub="" if args.site else "a self-test stack is joined to no hub",
+        find_drift=(lambda: check_drift(node, declared)) if declared is not None else None,
         conversion_timeout=args.conversion_timeout,
         fl_settle_seconds=args.fl_settle_seconds,
     )
@@ -341,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
         finished=f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
         shape="compose",
         backend=backend,
-        not_covered=node_checks.not_covered(checks),
+        not_covered=node_checks.not_covered(checks, {"no configuration drift": DRIFT_LIMITS}),
         kit=kit_code(args.kit_file),
         project=args.project,
         **node_checks.identity(node, hub=args.site),

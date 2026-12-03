@@ -13,14 +13,15 @@
 
 The Kubernetes form of the node checks every trust shape runs (trust/deploy/scripts/node_checks.py, whose
 `ROWS` lists them): services ready, the FL kit, the three APIs, OMOP and Orthanc, a real C-STORE into XNAT
-(smoke-cstore.sh), a dcm2niix conversion, the FL client, and the hub heartbeat. A row that needs sample data the
-release does not load is skipped, saying why. Without `--hub` it needs no hub: the heartbeat row is skipped, and an
-unreachable hub or FL server is not a failure. It runs from the operator's machine through kubectl, as `status` and
-`smoke-cstore` do, and writes the report every trust check writes.
+(smoke-cstore.sh), a dcm2niix conversion, the FL client, the hub heartbeat, the two egress rows, and drift. A
+row that needs sample data the release does not load is skipped, saying why. Without `--hub` it needs no hub:
+the heartbeat row is skipped, and an unreachable hub or FL server is not a failure. It runs from the operator's
+machine through kubectl, as `status` and `smoke-cstore` do, and writes the report every trust check writes.
 
 The checks run in pods the release already has, so the self-test adds no RBAC and no NetworkPolicy exception to
-the trust. Unless Orthanc is empty it sends one study to XNAT, which stays in the prearchive, and the conversion
-check starts one dcm2niix Job, the same way a cohort pull does, in a throwaway XNAT project it deletes afterwards.
+the trust. Drift alone is read from outside, with the operator's own helm and kubectl (`kubectl diff`). Unless
+Orthanc is empty it sends one study to XNAT, which stays in the prearchive, and the conversion check starts one
+dcm2niix Job, the same way a cohort pull does, in a throwaway XNAT project it deletes afterwards.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -50,6 +52,10 @@ class Cluster(node_checks.Node, Protocol):
     """A node that is a Helm release: the shared checks' Node, plus the workloads its readiness is read from."""
 
     def workloads(self) -> list[dict]: ...
+    def manifest(self) -> str: ...
+    def manifest_diff(self, manifest: str) -> tuple[int, str]: ...
+    def manifest_objects(self, manifest: str) -> list[dict] | None: ...
+    def manifest_documents(self, manifest: str) -> list[dict]: ...
 
 
 def _is_ready(pod: dict) -> bool:
@@ -160,6 +166,62 @@ class KubectlCluster:
                     return next((f"{user}:{password}" for user, password in users.items()), None)
         return None
 
+    def manifest(self) -> str:
+        """The manifest Helm deployed (hooks excluded); raises when there is none to compare with."""
+        ok, manifest = self._run([*self.helm, "get", "manifest", self.release])
+        if not ok or not manifest.strip():
+            raise RuntimeError(f"helm get manifest: {manifest[:200] or 'empty'}")
+        return manifest
+
+    def manifest_objects(self, manifest: str) -> list[dict] | None:
+        """The release's objects as the cluster holds them, with who owns each field; None when they cannot be read."""
+        # An object deleted by hand is not an unreadable release: kubectl diff names it as one to create.
+        ok, out = self._run(
+            [*self.kubectl, "get", "-f", "-", "-o", "json", "--show-managed-fields", "--ignore-not-found"],
+            stdin=manifest,
+        )
+        try:
+            found = json.loads(out) if ok else None
+        except json.JSONDecodeError:
+            return None
+        return None if found is None else found.get("items", [found])
+
+    def manifest_documents(self, manifest: str) -> list[dict]:
+        """The manifest's objects as JSON, converted by kubectl with a client-side dry run that sends nothing.
+
+        `create`, not `apply`: a client-side apply prints the manifest merged onto the live object, which would
+        count every field added by hand as declared.
+        """
+        ok, out = self._run([*self.kubectl, "create", "--dry-run=client", "-o", "json", "-f", "-"], stdin=manifest)
+        if not ok:
+            raise RuntimeError(f"kubectl could not read the release's manifest: {out[:200]}")
+        documents, decoder, at = [], json.JSONDecoder(), 0
+        while at < len(out):  # one List, or one JSON object per manifest object
+            found, end = decoder.raw_decode(out, at)
+            documents += found["items"] if found.get("kind") == "List" else [found]
+            at = len(out) - len(out[end:].lstrip())
+        return documents
+
+    def manifest_diff(self, manifest: str) -> tuple[int, str]:
+        """`kubectl diff` of the release's own manifest against the cluster: (exit code, output).
+
+        0 nothing differs, 1 something does, anything else the comparison did not run. A server-side dry run: it
+        asks the API server what applying the manifest would change, and changes nothing. The diff program is
+        pinned, whatever the operator's KUBECTL_EXTERNAL_DIFF, because DIFFED reads its header lines.
+        """
+        try:
+            result = subprocess.run(
+                [*self.kubectl, "diff", "-f", "-"],
+                input=manifest,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env={**os.environ, "KUBECTL_EXTERNAL_DIFF": "diff -u -N"},
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 2, str(e)
+        return result.returncode, result.stdout if result.returncode == 1 else result.stderr
+
     def exec(self, pod: str, script: str, stdin: str | None = None) -> tuple[bool, str]:
         return self._run(
             [*self.kubectl, "exec", *(["-i"] if stdin is not None else []), pod, "--", "sh", "-c", script], stdin=stdin
@@ -214,6 +276,140 @@ def check_release_ready(cluster: Cluster) -> Check:
     if short:
         return failed("services ready", "not ready: " + ", ".join(short))
     return passed("services ready", f"{len(items)} workloads ready")
+
+
+DIFFED = re.compile(r"^diff -u.* \S*/LIVE-[^/]+/(\S+)", re.M)
+
+
+# Field managers whose writes are not a change to what was deployed:
+#   helm                      what was deployed
+#   kube-controller-manager,  the cluster's own bookkeeping, such as the volume a claim was bound to. k3s runs its
+#   kube-scheduler, kubelet,  controllers in one process and writes as `k3s` (seen on a k3s trust: every
+#   k3s                       PersistentVolumeClaim's spec.volumeName)
+#   kubectl-rollout           `kubectl rollout restart`, which only stamps a restartedAt annotation
+OWN_MANAGERS = ("helm", "kube-controller-manager", "kube-scheduler", "kubelet", "k3s", "kubectl-rollout")
+
+
+def _fields(tree: dict, path: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    """Every field a managedFields entry names, as paths: its fieldsV1 tree flattened."""
+    found = set()
+    for key, below in tree.items():
+        found |= _fields(below, (*path, key)) if below else {(*path, key)}
+    return found
+
+
+def _readable(path: tuple[str, ...]) -> str:
+    """A field path as a person would write it: spec.template.spec.containers[trust-api].env[NAME]."""
+    text = ""
+    for key in path:
+        if key.startswith("f:"):
+            text += f".{key[2:]}"
+        elif key.startswith("k:"):  # the API server writes these as a JSON object of the item's key fields
+            text += f"[{next(iter(json.loads(key[2:]).values()))}]"
+    return text.lstrip(".")
+
+
+def _in_manifest(document: dict, path: tuple[str, ...]) -> bool:
+    """Whether the manifest's own object sets the field a managedFields path names (``f:`` a key, ``k:`` a list
+    item by its key fields, ``v:`` a list value)."""
+    node: object = document
+    for key in path:
+        if key == ".":
+            return True
+        if key.startswith("f:") and isinstance(node, dict) and key[2:] in node:
+            node = node[key[2:]]
+        elif key.startswith("k:") and isinstance(node, list):
+            want = json.loads(key[2:])
+            node = next((i for i in node if isinstance(i, dict) and all(i.get(k) == v for k, v in want.items())), None)
+            if node is None:
+                return False
+        elif key.startswith("v:") and isinstance(node, list):
+            return json.loads(key[2:]) in node
+        else:
+            return False
+    return True
+
+
+def changed_by_hand(objects: list[dict], documents: list[dict]) -> list[str]:
+    """Objects holding a field that the manifest does not set, from the API server's own record of who wrote what.
+
+    `kubectl diff` shows what applying the manifest would change, so it misses what was only added (a new
+    environment variable, say): applying the manifest would leave that in place. Kubernetes records who wrote each
+    field (managedFields), which catches additions too. A field someone set by hand that the manifest also sets is
+    not an addition, whoever owns it now (a `kubectl rollout undo` takes the fields it restores from Helm): if the
+    two values differed, `kubectl diff` would say so.
+
+    Not counted: status (the cluster writes it); labels and annotations (hand-added ones are deliberately left
+    alone, and a changed chart label is `kubectl diff`'s to report); and a Secret's data, whose kit keys
+    `patch-kit-secrets` writes with `kubectl patch` by design, taking them over from Helm for good on Helm 3.
+    """
+    declared = {(d.get("kind"), d.get("metadata", {}).get("name")): d for d in documents}
+    found = []
+    for item in objects:
+        document = declared.get((item.get("kind"), item.get("metadata", {}).get("name")), {})
+        managed = item.get("metadata", {}).get("managedFields")
+        if not managed:
+            raise RuntimeError(f"the cluster returned no field ownership for {item.get('kind')}: nothing was compared")
+        secret = item.get("kind") == "Secret"
+        ours = set().union(*(_fields(e.get("fieldsV1", {})) for e in managed if _own(e)))
+        for entry in managed:
+            added = sorted(
+                path
+                for path in _fields(entry.get("fieldsV1", {})) - ours
+                # "." marks a list item as present; the fields under it say what was set.
+                if path[0] not in ("f:status", "f:metadata")
+                and path[-1] != "."
+                and not (secret and path[0] == "f:data")
+                and not _in_manifest(document, path)
+            )
+            if added and not _own(entry):
+                more = f" and {len(added) - 1} more" if len(added) > 1 else ""
+                found.append(
+                    f"{item.get('kind')} {item['metadata'].get('name')}: {_readable(added[0])}{more} set by "
+                    f"{entry.get('manager')} on {entry.get('time', 'an unrecorded date')}, not by Helm"
+                )
+    return found
+
+
+def _own(entry: dict) -> bool:
+    return entry.get("manager", "").startswith(OWN_MANAGERS)
+
+
+# What a pass of the drift row does not show here (changed_by_hand says why).
+DRIFT_LIMITS = (
+    "Drift was compared for the objects of the Helm release. Labels and annotations added by hand, a Secret's data, "
+    "and objects outside the release (job pods, anything created by hand) were not compared.",
+    node_checks.DRIFT_BELOW_THE_NODE,
+)
+
+
+def check_drift(cluster: Cluster) -> Check:
+    """Every object of the release still matches the manifest Helm deployed (FLIP#2078).
+
+    Names the objects that differ and never prints the difference: it can hold a Secret's content. Unlike the other
+    checks this one does not run in a pod: it reads the release through the operator's own kubectl and helm, and
+    `kubectl diff` needs the right to dry-run a patch of each object.
+    """
+    manifest = cluster.manifest()
+    objects = cluster.manifest_objects(manifest)
+    if objects is None:
+        raise RuntimeError("could not read the release's objects from the cluster")
+    code, out = cluster.manifest_diff(manifest)
+    if code not in (0, 1):
+        raise RuntimeError(f"kubectl diff did not run: {out.strip()[:200]}")
+    differing = []
+    for path in DIFFED.findall(out) if code == 1 else []:
+        parts = path.split(".")  # <group>.<version>.<Kind>.<namespace>.<name>, the group absent for core kinds
+        kind = next((i for i, part in enumerate(parts) if part[:1].isupper()), 0)
+        differing.append(f"{parts[kind]} {'.'.join(parts[kind + 2 :])} differs from the release's manifest")
+    if code == 1 and not differing:
+        # Never the output itself: it is the difference, and can hold a Secret's content.
+        raise RuntimeError("kubectl diff reported a difference, but named no object this check could read")
+    return node_checks.drift(
+        differing + changed_by_hand(objects, cluster.manifest_documents(manifest)),
+        f"all {len(objects)} objects of the release match its Helm manifest, and nothing but Helm and the "
+        "cluster's own controllers has set a field it does not declare",
+    )
 
 
 def run_smoke(namespace: str, release: str, context: str | None) -> tuple[int, str, str]:
@@ -298,6 +494,7 @@ def run_checks(
         no_orthanc=no_orthanc,
         no_study=no_study,
         no_hub="" if hub else "not asked for: --hub checks the heartbeat of a release joined to a hub",
+        find_drift=lambda: check_drift(cluster),
         conversion_timeout=conversion_timeout,
         fl_settle_seconds=fl_settle_seconds,
     )
@@ -343,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         started,
         now(),
         stamp,
-        not_covered=node_checks.not_covered(checks),
+        not_covered=node_checks.not_covered(checks, {"no configuration drift": DRIFT_LIMITS}),
         namespace=args.namespace,
         helm_release=args.release,
         **node_checks.identity(cluster, hub=args.hub),

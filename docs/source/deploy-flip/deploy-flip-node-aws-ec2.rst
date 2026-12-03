@@ -273,10 +273,11 @@ Before ``deploy``:
 Operate and remove
 ******************
 
-- ``make check-node KIT=… HUB=…`` checks the running stack from your machine, over the same docker context:
-  service health, the data, a C-STORE through to XNAT, the FL client and the hub heartbeat. It writes a report
-  under ``build/checks/`` in the checkout. ``make deploy`` and ``make upgrade`` end with it; a check that does
-  not pass is a warning and never fails either verb.
+- ``make check-node KIT=… HUB=…`` checks the running stack from your machine, over the same docker context. It
+  runs the checks of an on-prem node and writes the same report, under ``build/checks/`` in the checkout
+  (:ref:`what it checks <onprem-node-check>`). ``make deploy`` and ``make upgrade`` end with it; a check that does not pass is a
+  warning and never fails either verb. This node's security group allows 80 and 443 to any address, so expect the
+  ⚠️ row about destinations outside FLIP's list.
 - ``make upgrade KIT=… HUB=… TAG=vX.Y.Z`` moves the node to a release with its data in place (see
   :doc:`/sys-admin/admin-upgrading-sites`). ``make deploy`` is the first-install verb: never use it on a
   live node.

@@ -207,6 +207,38 @@ Central Hub
 The hub must be deployed in AWS (:doc:`deploy-central-hub-aws-lza`) before a trust can be registered and receive its
 FL participant kit. Shared prerequisites are in :doc:`deploy-central-hub`.
 
+.. _deploy-trust-node-checks:
+
+Checking a node
+===============
+
+Every platform runs the same checks against a running node and writes the same report: JSON, markdown and one HTML
+page. A report is headed by what it checked and closes with what a pass does not show.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 40 36
+
+   * - Platform
+     - Command
+     - Runs by itself
+   * - Docker Compose host
+     - ``make check-onprem-trust KIT=<CODE>`` (:ref:`what it checks <onprem-node-check>`)
+     - After every install and upgrade
+   * - AWS EC2
+     - ``make check-node KIT=<CODE> HUB=<env>`` in ``trust/deploy/terraform/aws/ec2``
+     - After every deploy and upgrade
+   * - Azure VM
+     - ``make selftest`` in ``trust/deploy/terraform/azure/vm`` (:doc:`deploy-flip-node-azure`)
+     - On request, on a throwaway stack with no hub; after ``join``, as a Compose host
+   * - Kubernetes (k3s, EKS, AKS)
+     - ``make -C trust/deploy/helm selftest`` (:doc:`deploy-flip-node-kubernetes`)
+     - On request; the hub rows only with ``HUB_CHECK=1``
+
+On a Compose host the readiness checklist (``make onboard-onprem-trust KIT=<CODE>``) checks the host and the kit
+before anything starts, and writes the same kind of report. A Snowflake node has its own self-test
+(:doc:`deploy-flip-node-snowflake`).
+
 .. _deploy-trust-node-network:
 
 Network requirements

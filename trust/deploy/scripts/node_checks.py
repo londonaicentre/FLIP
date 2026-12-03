@@ -61,7 +61,9 @@ ROWS = (
     "declared endpoints reachable",
     "undeclared destinations blocked",
     "fl client isolated",
+    "no configuration drift",
 )
+DRIFT_REFS = ("SATRE 5.5.01", "SATRE 2.4.03", "SATRE 2.4.04")
 # Two well-known hosts no trust node has a reason to reach, tried on 443 to see what the node's network lets out.
 # A sample: a node that blocks both may still allow others. test_trust_endpoints.py keeps them off the declared list.
 UNDECLARED = ("example.com", "www.wikipedia.org")
@@ -71,6 +73,7 @@ ROW_REFS = {
     "declared endpoints reachable": EGRESS_REFS,
     "undeclared destinations blocked": EGRESS_REFS,
     "fl client isolated": ("FLIP-SR-102",),
+    "no configuration drift": DRIFT_REFS,
 }
 # The services the FL client must not reach, and the ports each listens on (DICOM and HTTP for Orthanc and XNAT).
 # The FL client runs the researcher's code: inside the trust it calls imaging-api and data-access-api and nothing
@@ -91,6 +94,11 @@ LIMITS = {
         "Other ports, and containers started later for a training job, were not tried.",
     ),
 }
+# What no platform's drift row compares; each platform lists it after its own limits.
+DRIFT_BELOW_THE_NODE = (
+    "The infrastructure under the node (firewall rules, security groups, the host or the cluster itself) was not "
+    "compared."
+)
 # Run inside a container: says for each target what answered. A URL goes the way the container's own traffic
 # does (its proxy settings included); a host:port gets a TLS hello, which is what a firewall that filters by
 # server name judges, sent through the container's proxy only when asked to (the Flower client uses it, the
@@ -287,6 +295,18 @@ def check_hub_heartbeat(
         f"trust-api has no accepted heartbeat on record after {waited}s: its last one failed or was refused "
         "(a wrong TRUST_API_KEY looks like this). Its log says which",
     )
+
+
+def drift(differences: list[str], compared: str) -> Check:
+    """The drift row: what differs between the running node and what it was deployed from, or that nothing does.
+
+    Each platform finds the differences its own way (Helm's manifest, Compose's configuration); ``compared`` says
+    what was compared, so a pass states its own reach.
+    """
+    name = "no configuration drift"
+    if differences:
+        return failed(name, "; ".join(differences))
+    return passed(name, compared)
 
 
 def probe(node: Node, pod: str, targets: list[str], proxied: bool = False) -> dict[str, str]:
@@ -787,6 +807,7 @@ def run_checks(
     no_study: str = "",
     no_hub: str = "",
     hub_wait_seconds: int = 90,
+    find_drift: Callable[[], Check] | None = None,
     conversion_timeout: int = 600,
     fl_settle_seconds: int = 45,
 ) -> list[Check]:
@@ -795,7 +816,8 @@ def run_checks(
     ``ready`` is the platform's own answer to "is every service up". ``no_omop`` and ``no_orthanc`` say why the node
     holds no sample data, and skip the rows that need it. ``no_study`` says why no study may be sent at all (a site
     holding real data), and skips the C-STORE and the conversion whatever Orthanc holds. ``no_hub`` says why the node
-    is not expected to reach a hub (a hubless self-test).
+    is not expected to reach a hub (a hubless self-test). ``find_drift`` is the platform's comparison of the running
+    node with what it was deployed from; without one the row is skipped.
     """
     checks: list[Check] = []
 
@@ -855,4 +877,8 @@ def run_checks(
     attempt("undeclared destinations blocked", lambda: check_undeclared_blocked(node, fl_enabled))
     if fl_enabled:
         attempt("fl client isolated", lambda: check_fl_client_isolated(node))
+    if find_drift:
+        attempt("no configuration drift", find_drift)
+    else:
+        skip("no configuration drift", "no declared configuration was given to compare the node with")
     return checks

@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node restart-trust upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
+.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
@@ -578,12 +578,23 @@ build:
 # one sample study to XNAT (left in the prearchive) and converts one in a throwaway project, unless the
 # kit has TRUST_DATA_SEED=false: then the node holds the site's own data and no study is sent.
 # Report under CHECKS_OUT.
+# Its drift row compares the running containers with what the compose files and this kit render to now
+# (`docker compose config --hash`, with the files and variables up-trust uses), so run it from the checkout
+# the stack was started from.
+DECLARED_HASHES = $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
+	$(TRUST_OVERRIDE) -p $(TRUST_PROJECT) config --hash '*'
 check-node:
 	$(require_kit_file)
-	@python3 deploy/scripts/check_node.py --site --project $(TRUST_PROJECT) \
+	@$(DECLARED_HASHES) \
+	| python3 deploy/scripts/check_node.py --site --project $(TRUST_PROJECT) \
 	  --xnat-stack $(INSTANCE_PREFIX)xnat$(TRUST_NUM) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
 	  --kit-file '$(subst ','"'"',$(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),$(CURDIR)/$(KIT_FILE)))' \
-	  --out '$(subst ','"'"',$(CHECKS_OUT))'
+	  --out '$(subst ','"'"',$(CHECKS_OUT))' --declared-hashes /dev/stdin
+
+# The same render on its own, for selftest_node.sh's drift row on the stack it has just started.
+_declared-hashes:
+	$(require_kit_file)
+	@$(DECLARED_HASHES)
 
 # The root on-prem verbs delegate here so readiness checks exactly the kit that
 # up-trust / upgrade-trust will read, including env suffixes and KIT_FILE overrides.
