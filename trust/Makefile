@@ -886,13 +886,20 @@ reconvert-nifti:
 	  $(foreach id,$(PROJECT),--project $(id)) $(if $(LAUNCH),--launch) $(if $(WAIT),--wait $(WAIT)) \
 	  $(if $(MAX_ATTEMPTS),--max-attempts $(MAX_ATTEMPTS)) $(if $(RELAUNCH_UNFINISHED),--relaunch-unfinished)
 
+# A kit still holding register-trust's placeholder slot was never registered, so up-trust (which refuses
+# placeholders) never started it and there is nothing to stop; the placeholder in the compose project name
+# would otherwise reach the shell as a `<` redirect (FLIP#2297).
 down-trust:
 	$(require_kit)
+ifneq ($(filter <%,$(TRUST_NUM)),)
+	@echo "ℹ️  $(KIT) has no FL kit slot yet (never registered), so nothing of it is running."
+else
 	$(check_slot_not_taken)
 	@echo "🛑 Stopping Trust services (KIT=$(KIT))..."
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --remove-orphans
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+endif
 
 # The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
 # Steps in the recipe, not prerequisites, so `make -j` cannot start down-trust beside the guard.

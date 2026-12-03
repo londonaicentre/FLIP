@@ -254,6 +254,10 @@ def _move_to_the_new_major(stack):
     assert (stack.plan / "plan").read_text().strip() == "dump", decide.stdout
     assert "PostgreSQL 12 to 16" in decide.stdout
 
+    # The new image restores only a dump newer than the old server's postmaster.opts, and its /bin/sh is dash,
+    # which compares whole seconds: a dump in the second the server started reads as "not newer" (FLIP#2296).
+    # A real dump comes long after the server's start, so put it a second away rather than race the runner.
+    time.sleep(2)
     # The scaler's half, which has no cluster here: xnat-web is stopped, so the dump may start.
     (stack.plan / "go").write_text("")
     dump = stack.hook("xnat-db-migrate-dump.sh")
