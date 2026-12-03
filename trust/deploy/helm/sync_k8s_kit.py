@@ -813,8 +813,8 @@ def render_override(
     # named — the chart default is empty, and a release installed without this
     # has NO vocabulary (cohort queries joining omop.concept return nothing).
     # The mock-data partition the seed hook loads (trustData.seed.sourceTrust). The chart falls back
-    # to the slot number, and the published data has only two partitions, so a trust on Trust_3 or
-    # above names one in its kit (SOURCE_TRUST, as for the Compose stack) — FLIP#1390.
+    # to the slot number wrapped round the data's two partitions (FLIP#2234); a trust that wants a
+    # particular one names it in its kit (SOURCE_TRUST, as for the Compose stack) — FLIP#1390.
     # A real trust turns the hook off with the kit's TRUST_DATA_SEED=false, as on Compose (FLIP#1687);
     # unset or true leaves the chart's value, and anything else is refused.
     seed = _kit_lib().trust_data_seed(kit)

@@ -1507,8 +1507,8 @@ names them. A replacement then creates the new group and its rules, moves the se
 deployment), and deletes the old group once the old task has stopped. The old rules still go before the old task
 stops, so a replacement costs a minute or two while the new task starts: do it in a quiet FL window. Moving
 `fl-server-net-1` or `fl-api-net-1` to a new group starts a new task, which the FL gate above holds like any other
-FL change. On NVFLARE, restart the trusts' FL clients afterwards (a client that reconnects to a restarted server
-can lose its org). On Flower the key-registration one-shot re-runs by itself.
+FL change. On NVFLARE the trusts' FL clients reconnect by themselves, and the server gives each its organisation
+back (FLIP#2158). On Flower the key-registration one-shot re-runs by itself.
 
 `scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
 fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).

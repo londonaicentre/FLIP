@@ -17,6 +17,7 @@ Identity comes from ``Depends(authenticate_trust)``, which returns the resolved
 """
 
 import hashlib
+import json
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -208,6 +209,55 @@ def test_submit_task_result_failure(trust_id, task_id, mock_auth):
     assert response.status_code == 200
     assert mock_task.status == TaskStatus.FAILED
     assert mock_db.commit.called
+
+    app.dependency_overrides.pop(get_session, None)
+
+
+@pytest.mark.parametrize("task_type", [TaskType.COHORT_QUERY, TaskType.PERSIST_COHORT])
+@pytest.mark.parametrize(
+    ("reported", "stored"),
+    [
+        (
+            json.dumps({"error": "400: The table 'ROWMARK7' does not exist.", "status_code": 400}),
+            {"error": "internal_error", "status_code": 400},
+        ),
+        (json.dumps({"error": "500: query_failed", "status_code": 500}), {"error": "query_failed", "status_code": 500}),
+        (json.dumps({"error": 'relation "ROWMARK7" does not exist'}), {"error": "internal_error"}),
+        ("ROWMARK7 is not JSON", {"error": "internal_error"}),
+        (json.dumps(["ROWMARK7"]), {"error": "internal_error"}),
+        (None, {"error": "internal_error"}),
+    ],
+    ids=["status-and-text", "known-category", "text-only", "not-json", "not-an-object", "empty"],
+)
+def test_failed_cohort_task_result_is_stored_as_a_category(trust_id, task_id, mock_auth, task_type, reported, stored):
+    """The error text a trust reports for a task that ran cohort SQL is not kept, only its category."""
+    mock_task = _mock_task_owned_by(trust_id, task_id, task_type)
+    mock_db = MagicMock()
+    mock_db.exec.return_value.first.return_value = mock_task
+    app.dependency_overrides[get_session] = lambda: mock_db
+
+    response = client.post(f"/api/tasks/{task_id}/result", json={"success": False, "result": reported})
+
+    assert response.status_code == 200
+    assert mock_task.status == TaskStatus.FAILED
+    assert json.loads(mock_task.result) == stored
+    assert "ROWMARK7" not in mock_task.result
+
+    app.dependency_overrides.pop(get_session, None)
+
+
+def test_failed_result_of_another_task_type_is_stored_as_sent(trust_id, task_id, mock_auth):
+    """Imaging failures keep their text: the hub reads a status code out of it (FLIP#1022)."""
+    mock_task = _mock_task_owned_by(trust_id, task_id, TaskType.GET_IMAGING_STATUS)
+    mock_db = MagicMock()
+    mock_db.exec.return_value.first.return_value = mock_task
+    app.dependency_overrides[get_session] = lambda: mock_db
+
+    reported = json.dumps({"error": "404: project not found"})
+    response = client.post(f"/api/tasks/{task_id}/result", json={"success": False, "result": reported})
+
+    assert response.status_code == 200
+    assert mock_task.result == reported
 
     app.dependency_overrides.pop(get_session, None)
 
