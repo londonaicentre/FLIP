@@ -29,6 +29,10 @@ def configure(monkeypatch):
     saved = [(lg, lg.level) for lg in touched]
     handlers = root.handlers[:]
     monkeypatch.setattr(log_config, "_configured", False)
+    # The app's own import already configured logging at the environment's LOG_LEVEL (DEBUG in the CI
+    # container), so clear what it set: a fresh process starts with every logger at NOTSET.
+    for lg in touched[1:]:
+        lg.setLevel(logging.NOTSET)
 
     def _configure(level: str) -> None:
         log_config.configure_logging(api_name="trust-api", level=level)
