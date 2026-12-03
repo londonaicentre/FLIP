@@ -12,13 +12,15 @@
 #
 """Bring up an isolated FLIP instance for a release's gates, built entirely from this checkout (FLIP#1608).
 
-``make release-instance TAG=v0.13.0 [INSTANCE=rel0130] [PORT_OFFSET=10000] [PR=<n>] [FORCE=1]``
+``make release-instance TAG=v0.13.0 [INSTANCE=rel0130] [PORT_OFFSET=10000] [PR=<n>] [FORCE=1] [DATA_ROOT=<dir>]``
 
 1. Refuses a dirty checkout, or one that is not the release PR's head when ``PR`` is given.
 2. Writes the hub env file ``.env.<INSTANCE>.development`` and each dev trust kit from the shipped examples:
    every host port moved by ``PORT_OFFSET``, the instance's own hub URLs, every image tag set to the instance
    name (never the shared ``:dev`` / ``:stag``), the kits' ``NUM_AVAILABLE_GPUS`` set to the host's GPU count, and
-   the example's placeholder secrets minted. Secret values are never printed.
+   the example's placeholder secrets minted. Secret values are never printed. Each trust keeps its stores in its
+   own folder under ``<DATA_ROOT>/<INSTANCE>`` (default ``.release-data/``, FLIP#2301), and runs as the operator
+   (``FLIP_UID``) when the operator has no passwordless sudo.
 3. Provisions both FL backends, builds the FL images at the instance tag, fetches the XNAT plugins, and runs
    ``make up BUILD=true`` so every repo-built image (hub, trusts, omop-db, XNAT, FL) comes from this commit.
 
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import os
 import secrets
 import subprocess
 import sys
@@ -140,15 +143,51 @@ def host_gpus() -> int:
     return sum(line.startswith("GPU ") for line in out.splitlines())
 
 
-def trust_kit(example: str, instance: str, offset: int, gpus: int = 0) -> str:
+def data_root(instance: str, base: Path | None = None) -> Path:
+    """The one folder the instance's trusts keep their stores in (``<base>/<instance>``); teardown removes it."""
+    return (base or REPO / ".release-data").resolve() / instance
+
+
+def own_ids() -> tuple[int, int] | None:
+    """The operator's uid and gid when the trusts must run as them, else None.
+
+    The dev XNAT reset, and removing what the stores' default users wrote, need root unless the files are the
+    operator's own. With passwordless sudo the trusts keep their images' users, the shape sites run; without it
+    they run as the operator (``FLIP_UID``, FLIP#1731), so no step waits on a password a background run cannot give.
+    """
+    try:
+        sudo = subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
+    except OSError:  # no sudo at all
+        sudo = False
+    return None if sudo else (os.getuid(), os.getgid())
+
+
+def trust_kit(
+    example: str,
+    instance: str,
+    offset: int,
+    gpus: int = 0,
+    root: Path | None = None,
+    ids: tuple[int, int] | None = None,
+) -> str:
     """A dev trust kit with its host ports moved, omop-db at the instance tag and the host's GPU count.
 
     The examples say ``NUM_AVAILABLE_GPUS=0``, which starts the FL clients CPU-only, so on a GPU host the smokes
-    would train on the CPU. The kit's ``<run-make-...>`` placeholders stay: ``make up`` → ``register-trusts`` fills
-    them on the running hub.
+    would train on the CPU. ``root`` is the trust's ``FLIP_DATA_ROOT``, ``ids`` its ``FLIP_UID``/``FLIP_GID``. The
+    kit's ``<run-make-...>`` placeholders stay: ``make up`` → ``register-trusts`` fills them on the running hub.
     """
     kit = set_env(shift_ports(example, TRUST_HOST_PORTS, offset), "OMOP_DB_TAG", instance)
-    return set_env(kit, "NUM_AVAILABLE_GPUS", str(gpus))
+    kit = set_env(kit, "NUM_AVAILABLE_GPUS", str(gpus))
+    if root:
+        kit = set_env(kit, "FLIP_DATA_ROOT", str(root))
+    if ids:
+        kit = set_env(set_env(kit, "FLIP_UID", str(ids[0])), "FLIP_GID", str(ids[1]))
+    return kit
+
+
+def kit_code(kit: Path) -> str:
+    """``trust/.env.GSTT.development`` -> ``GSTT``."""
+    return kit.name.split(".")[2]
 
 
 def kit_examples(repo: Path = REPO) -> dict[Path, Path]:
@@ -168,14 +207,14 @@ def foreign_kits(instance: str, repo: Path = REPO) -> list[Path]:
     return [p for p in kit_examples(repo) if p.exists() and read_env(p).get("OMOP_DB_TAG") != instance]
 
 
-def write_files(instance: str, offset: int, force: bool, repo: Path = REPO) -> list[Path]:
+def write_files(instance: str, offset: int, force: bool, repo: Path = REPO, base: Path | None = None) -> list[Path]:
     """Write the hub env file and every dev kit; refuse to overwrite one unless ``force`` (it may be someone's)."""
     targets = {
         repo / env_file_name(instance): hub_env((repo / ".env.development.example").read_text(), instance, offset)
     }
-    gpus = host_gpus()
+    gpus, ids, root = host_gpus(), own_ids(), data_root(instance, base or repo / ".release-data")
     for kit, example in kit_examples(repo).items():
-        targets[kit] = trust_kit(example.read_text(), instance, offset, gpus)
+        targets[kit] = trust_kit(example.read_text(), instance, offset, gpus, root / kit_code(kit), ids)
     existing = [p for p in targets if p.exists()]
     if existing and not force:
         names = ", ".join(str(p.relative_to(repo)) for p in existing)
@@ -237,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--write-only", action="store_true")
     parser.add_argument("--build-only", action="store_true")
+    parser.add_argument("--data-root", type=Path, help="the folder the instance's data goes under")
     a = parser.parse_args(argv)
     try:
         instance = a.instance or default_instance(a.tag)
@@ -247,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             bring_up(instance, build_only=True)
             print(f"✅ {instance}'s FL images and XNAT plugins are built")
             return 0
-        write_files(instance, a.port_offset, a.force)
+        write_files(instance, a.port_offset, a.force, base=a.data_root)
         if not a.write_only:
             bring_up(instance)
             print(f"✅ {instance} is up. Next: make release-verify TAG={a.tag} INSTANCE={instance}")

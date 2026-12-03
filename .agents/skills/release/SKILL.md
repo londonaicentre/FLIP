@@ -56,14 +56,14 @@ the root `Makefile`). Your work is the judgement around them: scope, the notes' 
    plumbing out of the generated notes. The gates run at its head; if the head moves,
    rerun the gates it affects.
 4. **On the GPU host, at the PR head:** `make release-gates TAG=… PR=<n>`. It refuses a dirty checkout or one that
-   is not the PR head. It runs the quickest gates first (unit, integration, then both tutorial suites) on a quiet
+   is not the PR head, and stops at its preflight (`make release-preflight`, seconds) when the host lacks something
+   a selected gate needs: a Docker network, free ports, tutorial data, disk, or a clean slate from the last run. It runs the quickest gates first (unit, integration, then both tutorial suites) on a quiet
    host, building the instance's FL images while the tutorials run (`head-start.log`), then brings up the isolated instance (`release-instance`), verifies provenance before each smoke, records
    `release-gates/<TAG>/<gate>.json`, keeps every container's log when a stack gate fails, and tears the instance
    down.
 5. **`make release-record TAG=… PR=<n> APPLY=1`** writes *Release checks* from those results (it refuses results
-   from another commit). Commit and push; wait for CI to go green; mark the PR ready; request review from a
-   maintainer other than the person running the release (e.g. `garciadias`, or `atriaybagur` when garciadias runs
-   it) and confirm with `gh pr view <n> --json reviewRequests`. A gate that did not pass stays `[ ]` and goes in the
+   from another commit). Commit and push; wait for CI to go green; mark the PR ready; if the user names a reviewer,
+   request their review and confirm it with `gh pr view <n> --json reviewRequests`. A gate that did not pass stays `[ ]` and goes in the
    report as pending or failed — never as passed.
 
 ## The GPU host
@@ -82,7 +82,8 @@ stack wrote.
   shared `:dev`/`:stag` tags or the default `deploy` stack. Pick another `PORT_OFFSET` if those ports are taken.
   `FORCE=1` replaces the worktree's own env and kit files only. A Flower simulator run hijacked by an orphaned
   SuperLink is someone's leftover process: check whose before killing it.
-- **Partial reruns.** `GATES=smoke-nvflare,smoke-flower KEEP=1` reruns a subset and leaves the instance up;
+- **Partial reruns.** `RESUME=1` reruns only what has not passed at this commit (a stack gate takes the stack gates
+  after it along). `GATES=smoke-nvflare,smoke-flower KEEP=1` reruns a subset and leaves the instance up;
   `CONTINUE=1` runs past a failure. Results for a gate not reached are written as `not-run`, so a stale pass never
   stands in for one.
 

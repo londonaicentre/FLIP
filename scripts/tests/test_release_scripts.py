@@ -29,6 +29,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release"))
 import gates  # noqa: E402
 import instance  # noqa: E402
 import main_check  # noqa: E402
+import preflight  # noqa: E402
 import prepare  # noqa: E402
 import record  # noqa: E402
 import tutorials  # noqa: E402
@@ -534,7 +536,7 @@ class Gates(unittest.TestCase):
     def test_a_failed_teardown_names_what_remains(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
-        check = gates.build_gates("v0.0.1", "rel0001", lambda: "")["teardown"].steps[-1]
+        check = gates.build_gates("v0.0.1", "rel0001", lambda: "")["teardown"].steps[-2]
         ps = mock.Mock(stdout="rel0001-flip-db-1\n")
         with (
             mock.patch.object(gates.subprocess, "run", return_value=ps),
@@ -954,3 +956,194 @@ class TutorialRunner(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
+
+
+def kit_lines(text: str) -> dict[str, str]:
+    return dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", text, re.M))
+
+
+class Reproducible(unittest.TestCase):
+    """FLIP#2301: the instance's data in one place, whom the trusts run as, the run's environment, RESUME."""
+
+    def test_a_kit_carries_its_data_root_and_the_operator_ids_when_given(self):
+        example = KIT_EXAMPLES[0].read_text()
+        kit = kit_lines(instance.trust_kit(example, "rel0130", 10000, 1, Path("/d/rel0130/GSTT"), (1234, 5678)))
+        assert (kit["FLIP_DATA_ROOT"], kit["FLIP_UID"], kit["FLIP_GID"]) == ("/d/rel0130/GSTT", "1234", "5678")
+        plain = kit_lines(instance.trust_kit(example, "rel0130", 10000))
+        assert not {"FLIP_DATA_ROOT", "FLIP_UID", "FLIP_GID"} & plain.keys()
+
+    def test_each_trust_gets_its_own_folder_under_the_instance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            shutil.copy(ROOT / ".env.development.example", repo)
+            (repo / "trust").mkdir()
+            for example in KIT_EXAMPLES:
+                shutil.copy(example, repo / "trust")
+            with (
+                mock.patch.object(instance, "_mint", return_value=MINTED),
+                mock.patch.object(instance, "own_ids", return_value=None),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                written = instance.write_files("rel0130", 10000, False, repo, base=repo / "data")
+            roots = {kit_lines(p.read_text()).get("FLIP_DATA_ROOT") for p in written if p.parent.name == "trust"}
+            assert roots == {str((repo / "data" / "rel0130" / instance.kit_code(k)).resolve()) for k in written[1:]}
+            assert len(roots) == len(KIT_EXAMPLES)
+            assert not any("FLIP_UID" in kit_lines(p.read_text()) for p in written)
+
+    def test_the_trusts_run_as_the_operator_only_without_passwordless_sudo(self):
+        with mock.patch.object(instance.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            assert instance.own_ids() is None
+        with mock.patch.object(instance.subprocess, "run", return_value=mock.Mock(returncode=1)):
+            assert instance.own_ids() == (instance.os.getuid(), instance.os.getgid())
+        with mock.patch.object(instance.subprocess, "run", side_effect=FileNotFoundError):
+            assert instance.own_ids() == (instance.os.getuid(), instance.os.getgid())
+
+    def test_teardown_removes_the_data_as_whoever_wrote_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "rel0130"
+            (root / "GSTT" / "omop").mkdir(parents=True)
+            with mock.patch.object(instance, "own_ids", return_value=(1, 1)):
+                assert gates.remove_data(root) == []
+            assert not root.exists()
+            root.mkdir()
+            with (
+                mock.patch.object(instance, "own_ids", return_value=None),
+                mock.patch.object(gates.subprocess, "run") as run,
+            ):
+                assert gates.remove_data(root) == [f"{root} remains"]  # the mocked sudo removed nothing
+            assert run.call_args.args[0] == ["sudo", "-n", "rm", "-rf", "--", str(root)]
+        teardown = gates.build_gates("v0.0.1", "rel0001", lambda: "", data_root=Path("/d/rel0001"))["teardown"]
+        assert isinstance(teardown.steps[-1], gates.Check)
+
+    def test_the_instance_gate_puts_its_data_where_teardown_removes_it(self):
+        step = gates.build_gates("v0.0.1", "rel0001", lambda: "", data_root=Path("/d/rel0001"))["instance"].steps[0]
+        assert step[step.index("--data-root") + 1] == "/d"
+
+    def test_resume_skips_what_passed_at_this_commit(self):
+        sha = "a" * 40
+        earlier = {g: {"status": "passed", "sha": sha} for g in gates.ORDER}
+        earlier["smoke-flower"] = {"status": "failed", "sha": sha}
+        earlier["teardown"] = {"status": "failed", "sha": sha}
+        assert gates.resume_plan(list(gates.ORDER), earlier, sha) == ["smoke-flower", "teardown"]
+
+    def test_resume_reruns_the_stack_from_the_first_gate_that_did_not_pass(self):
+        sha = "a" * 40
+        earlier = {g: {"status": "passed", "sha": sha} for g in gates.ORDER}
+        earlier["smoke-nvflare"] = {"status": "failed", "sha": sha}
+        # teardown passed, so the stack is gone and the instance comes back first
+        assert gates.resume_plan(list(gates.ORDER), earlier, sha) == [
+            "instance",
+            "smoke-nvflare",
+            "switch-flower",
+            "smoke-flower",
+            "teardown",
+        ]
+
+    def test_resume_reruns_a_gate_that_passed_at_another_commit(self):
+        earlier = {"unit": {"status": "passed", "sha": "b" * 40}, "integration": {"status": "passed", "sha": "a" * 40}}
+        assert gates.resume_plan(["unit", "integration"], earlier, "a" * 40) == ["unit"]
+
+    def test_the_environment_names_the_tools_and_whom_the_trusts_ran_as(self):
+        with mock.patch.object(instance, "own_ids", return_value=(1, 1)):
+            env = gates.host_environment()
+        assert env["trusts_run_as"] == "operator (FLIP_UID)"
+        assert {"docker", "compose", "nvidia_driver", "uv", "python"} <= env.keys()
+
+    def test_record_shows_the_environment_and_the_data(self):
+        env = {"docker": "29.1", "compose": "2.40", "uv": "0.11.16", "python": "3.13.1", "trusts_run_as": "operator"}
+        results = {
+            "unit": {**result("unit"), "environment": env},
+            "tutorials-nvflare": {
+                **result("tutorials-nvflare", tutorials=[], total=0),
+                "environment": env,
+                "datasets": {"spleen": "0123456789ab", "ad_biomarkers": "present"},
+            },
+        }
+        text = record.render(results)
+        assert "Environment: Docker 29.1, Compose 2.40, uv 0.11.16, Python 3.13.1;" in text
+        assert "the instance's trusts ran as the operator (`FLIP_UID`)" in text
+        assert "spleen `0123456789ab`, ad_biomarkers present" in text
+        results["unit"]["environment"] = {**env, "docker": "29.2"}
+        assert "Environment (unit): Docker 29.2" in record.render(results)
+
+
+class Preflight(unittest.TestCase):
+    def test_every_tutorial_reads_data_the_parser_finds(self):
+        inputs = preflight.tutorial_inputs()
+        names = {d.name for d in tutorials.tutorial_dirs()}
+        assert names <= inputs.keys(), names - inputs.keys()
+        assert preflight.dataset_of(next(iter(inputs["xray_classification"]))) == "xrays_mini_300"
+
+    def test_the_access_controlled_datasets_come_from_the_simulator_script(self):
+        assert preflight.access_controlled() == {"ad_biomarkers"}
+
+    def test_missing_data_fails_and_absent_restricted_data_warns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "spleen").mkdir()
+            (data / "spleen" / "dataframe.csv").write_text("x")
+            inputs = {
+                "spleen_seg": {data / "spleen" / "dataframe.csv"},
+                "xray": {data / "xrays" / "dataframe.csv"},
+                "causal": {data / "ad_biomarkers" / "dataframe.csv"},
+            }
+            failures, warnings = preflight.check_data(inputs, {"ad_biomarkers"}, data)
+        assert failures == ["xray: dataset xrays missing under fl-tutorials/data (see its README)"]
+        assert warnings == ["causal will be skipped: access-controlled dataset ad_biomarkers absent"]
+
+    def test_a_fingerprint_follows_the_file_list_and_names_nothing_of_restricted_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("spleen", "ad_biomarkers"):
+                (data / name).mkdir()
+                (data / name / "dataframe.csv").write_text("abc")
+            inputs = {"a": {data / "spleen" / "dataframe.csv"}, "b": {data / "ad_biomarkers" / "dataframe.csv"}}
+            inputs["c"] = {data / "xrays" / "x.csv"}
+            first = preflight.dataset_fingerprints(inputs, {"ad_biomarkers"}, data)
+            (data / "spleen" / "dataframe.csv").write_text("abcd")
+            second = preflight.dataset_fingerprints(inputs, {"ad_biomarkers"}, data)
+        assert first["ad_biomarkers"] == "present"
+        assert first["xrays"] == "absent"
+        assert len(first["spleen"]) == 12
+        assert first["spleen"] != second["spleen"]
+
+    def test_a_network_docker_cannot_create_fails_with_the_fix(self):
+        refusal = mock.Mock(returncode=1, stderr="all predefined address pools have been fully subnetted")
+        with mock.patch.object(preflight.subprocess, "run", return_value=refusal):
+            (problem,) = preflight.network_probe("rel0130")
+        assert "fully subnetted" in problem
+        assert "docker network rm" in problem
+
+    def test_an_earlier_runs_containers_and_data_are_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "rel0130"
+            (root / "GSTT").mkdir(parents=True)
+            ps = mock.Mock(stdout="rel0130-flip-db-1\n")
+            with mock.patch.object(preflight.subprocess, "run", return_value=ps):
+                found = preflight.leftovers("rel0130", root)
+        assert "1 container(s) of rel0130 remain" in found[0]
+        assert found[1].startswith(f"{root} holds an earlier run's data")
+        assert "GATES=teardown" in found[1]
+
+    def test_busy_ports_finds_a_listener(self):
+        with socket.socket() as s:
+            s.bind(("0.0.0.0", 0))
+            s.listen()
+            port = s.getsockname()[1]
+            assert preflight.busy_ports([port]) == [port]
+
+    def test_the_instance_ports_are_the_examples_moved_by_the_offset(self):
+        ports = preflight.instance_ports(10000)
+        assert int(documented_value((ROOT / ".env.development.example").read_text(), "API_PORT")) + 10000 in ports
+
+    def test_only_what_the_selected_gates_need_is_checked(self):
+        with (
+            mock.patch.object(preflight, "network_probe", return_value=[]) as probe,
+            mock.patch.object(preflight, "check_data", return_value=([], [])) as data,
+            mock.patch.object(preflight, "gpu_processes", return_value=[]),
+        ):
+            assert preflight.run(["unit"], "rel0130", 10000, Path("/nope")) == ([], [], [])
+            data.assert_not_called()
+            preflight.run(["tutorials-flower"], "rel0130", 10000, Path("/nope"))
+            probe.assert_called_once()
+            data.assert_called_once()
