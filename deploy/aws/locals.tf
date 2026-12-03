@@ -252,6 +252,9 @@ locals {
       SIGNER_KMS_KEY_IDS   = jsonencode({ for net, key in aws_kms_key.fl_root : net => key.arn })
       SIGNER_OIDC_ISSUER   = "https://cognito-idp.${var.AWS_REGION}.amazonaws.com/${module.cognito.user_pool_id}"
       SIGNER_OIDC_AUDIENCE = module.cognito.app_client_id
+      # Always rendered: an empty list is the signer's own refusal to issue, said in its log.
+      SIGNER_APPROVER_SUBJECTS     = jsonencode(var.fl_signer_approver_subjects)
+      SIGNER_HUB_APPROVER_SUBJECTS = jsonencode(var.fl_signer_hub_approver_subjects)
     }
     # Flower SuperLink (compose.prod.flower.yml fl-server-net-1), run by its supervisor
     # (#2162). TLS + SuperNode-auth flags travel as the container command (ecs_tasks.tf),

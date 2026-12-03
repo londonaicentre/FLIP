@@ -48,7 +48,10 @@ services:
       # The approving admin's Cognito access token is verified here too, by the rules flip-api uses.
       - SIGNER_OIDC_ISSUER=https://cognito-idp.${AWS_REGION}.amazonaws.com/${AWS_COGNITO_USER_POOL_ID}
       - SIGNER_OIDC_AUDIENCE=${AWS_COGNITO_APP_CLIENT_ID}
+      # JSON lists of the Cognito user ids (token `sub`) that may approve: /issue, then /issue-hub.
+      # An empty list refuses its route (403), so set both in the env file.
       - SIGNER_APPROVER_SUBJECTS=${SIGNER_APPROVER_SUBJECTS:-[]}
+      - SIGNER_HUB_APPROVER_SUBJECTS=${SIGNER_HUB_APPROVER_SUBJECTS:-[]}
     read_only: true
     security_opt:
       - no-new-privileges:true

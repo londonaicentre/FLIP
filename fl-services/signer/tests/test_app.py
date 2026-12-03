@@ -146,11 +146,73 @@ def test_issuing_needs_a_valid_approver_token(client, idp, route, caplog):
     assert not issuance_lines(caplog)
 
 
-def test_issuing_honours_the_approver_allowlist(settings, backend, idp):
-    listed = settings.model_copy(update={"SIGNER_APPROVER_SUBJECTS": ["someone-else"]})
+def test_issuing_honours_the_approver_allowlists(settings, backend, idp):
+    listed = settings.model_copy(
+        update={"SIGNER_APPROVER_SUBJECTS": ["someone-else"], "SIGNER_HUB_APPROVER_SUBJECTS": ["someone-else"]}
+    )
     client = TestClient(create_app(listed, {"net-1": backend}))
     assert client.post("/issue", json=issue_body(idp)).status_code == 403
     assert client.post("/issue-hub", json=hub_body(idp)).status_code == 403
+
+
+def test_a_trust_approver_cannot_issue_hub_certificates(settings, backend, idp, caplog):
+    listed = settings.model_copy(update={"ENV": "production", "SIGNER_APPROVER_SUBJECTS": [SUBJECT]})
+    client = TestClient(create_app(listed, {"net-1": backend}))
+
+    with caplog.at_level(logging.INFO, logger="fl_signer"):
+        assert client.post("/issue", json=issue_body(idp)).status_code == 200
+        reply = client.post("/issue-hub", json=hub_body(idp))
+
+    assert reply.status_code == 403
+    assert reply.json() == {"detail": "no approver is configured"}
+    assert [line["role"] for line in issuance_lines(caplog) if line["event"] == "issued"] == ["client"]
+
+
+def test_a_hub_approver_cannot_approve_a_trust(settings, backend, idp):
+    listed = settings.model_copy(update={"ENV": "production", "SIGNER_HUB_APPROVER_SUBJECTS": [SUBJECT]})
+    client = TestClient(create_app(listed, {"net-1": backend}))
+    assert client.post("/issue-hub", json=hub_body(idp)).status_code == 200
+    assert client.post("/issue", json=issue_body(idp)).json() == {"detail": "no approver is configured"}
+
+
+def test_with_no_approver_outside_development_only_issuing_is_refused(settings, backend, idp, caplog):
+    """Fail closed: any signed-in user holds a valid token, so no list means no approver. The rest still serves."""
+    production = settings.model_copy(update={"ENV": "production"})
+    key = new_key()
+    certificate = pem(Authority("net-1", backend).issue(key.public_key(), "Trust_3", "AICentre", "client", 90))
+
+    with caplog.at_level(logging.INFO, logger="fl_signer"):
+        client = TestClient(create_app(production, {"net-1": backend}))
+        issue = client.post("/issue", json=issue_body(idp))
+        issue_hub = client.post("/issue-hub", json=hub_body(idp))
+        assert client.get("/health").status_code == 200
+        assert "BEGIN CERTIFICATE" in client.get("/roots").json()["net-1"]
+        assert client.post("/renew", json=renew_body(key, certificate)).status_code == 200
+
+    for reply in (issue, issue_hub):
+        assert reply.status_code == 403
+        assert reply.json() == {"detail": "no approver is configured"}
+    warnings = [json.loads(r.message) for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [
+        {"event": "no_approver", "setting": "SIGNER_APPROVER_SUBJECTS", "refusing": "/issue"},
+        {"event": "no_approver", "setting": "SIGNER_HUB_APPROVER_SUBJECTS", "refusing": "/issue-hub"},
+    ]
+    assert [line["approver"] for line in issuance_lines(caplog) if line["event"] == "issued"] == ["renewal"]
+
+
+@pytest.mark.parametrize(
+    ("env", "lists", "warned"),
+    [
+        ("development", {}, []),
+        ("production", {"SIGNER_APPROVER_SUBJECTS": ["a"], "SIGNER_HUB_APPROVER_SUBJECTS": ["b"]}, []),
+        ("production", {"SIGNER_APPROVER_SUBJECTS": ["a"]}, ["SIGNER_HUB_APPROVER_SUBJECTS"]),
+        ("staging", {"SIGNER_HUB_APPROVER_SUBJECTS": ["b"]}, ["SIGNER_APPROVER_SUBJECTS"]),
+    ],
+)
+def test_start_up_warns_once_for_each_empty_list_outside_development(settings, backend, caplog, env, lists, warned):
+    with caplog.at_level(logging.WARNING, logger="fl_signer"):
+        create_app(settings.model_copy(update={"ENV": env} | lists), {"net-1": backend})
+    assert [json.loads(r.message)["setting"] for r in caplog.records] == warned
 
 
 def test_issue_refuses_a_csr_that_is_not_one_or_does_not_verify(client, idp):

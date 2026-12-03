@@ -410,6 +410,13 @@ never plans to destroy the key; the service itself runs on NVFLARE only.
   the workload permissions boundary must allow `kms:Sign` and `kms:GetPublicKey`, and the app subnets must reach KMS.
 - **Image.** `ghcr.io/londonaicentre/fl-signer`, pinned by `DOCKER_FL_SIGNER_TAG`; with none built at the deployed
   commit the running tag is kept, and on a first deploy the configured FL tag.
+- **Who may approve (set this, or nothing is issued).** The signer refuses to issue until it is told whose token
+  counts. Two optional keys, each a comma-separated list of Cognito `sub` values (user ids, not secrets):
+  `FL_SIGNER_APPROVER_SUBJECTS`, the hub admins allowed to approve a trust's FL enrolment, and
+  `FL_SIGNER_HUB_APPROVER_SUBJECTS`, the operators allowed to issue the hub's own FL certificates
+  (`make -C fl-services/nvflare issue-hub-certs`). For CI, create both as GitHub environment **variables** on
+  `aws-stag` and `aws-prod`; for a laptop run, put the same lines in the operator env file. A user's `sub` is
+  `aws cognito-idp admin-get-user --user-pool-id <pool> --username <email>`. Unset means an empty list.
 - **Enrolment for every trust.** `fl_enrolment_required` (default `false`) sets flip-api's `FL_ENROLMENT_REQUIRED`.
 
 ### Growing the FL kit-slot pool (`add-fl-kits`)

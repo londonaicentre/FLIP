@@ -42,7 +42,13 @@ class ApproverTokens:
         self._issuer = settings.SIGNER_OIDC_ISSUER
         self._audience = settings.SIGNER_OIDC_AUDIENCE
         self._jwks_url = settings.SIGNER_OIDC_JWKS_URL
-        self._subjects = frozenset(settings.SIGNER_APPROVER_SUBJECTS)
+        # Keyed by "is this for /issue-hub": being listed for one route allows nothing on the other.
+        self._subjects = {
+            False: frozenset(settings.SIGNER_APPROVER_SUBJECTS),
+            True: frozenset(settings.SIGNER_HUB_APPROVER_SUBJECTS),
+        }
+        # Only development may run without a list: any signed-in user holds a valid token.
+        self._open = settings.ENV == "development"
         self._jwks: PyJWKClient | None = None
 
     def _jwks_client(self) -> PyJWKClient:
@@ -57,13 +63,20 @@ class ApproverTokens:
             self._jwks = PyJWKClient(url, cache_keys=True, max_cached_keys=16, lifespan=300, timeout=5)
         return self._jwks
 
-    def subject(self, token: str) -> str:
-        """The ``sub`` of a valid approver token.
+    def subject(self, token: str, hub: bool = False) -> str:
+        """The ``sub`` of a valid token whose bearer may approve.
+
+        Args:
+            token: The approver's bearer token.
+            hub: Check the ``/issue-hub`` list instead of the ``/issue`` one.
 
         Raises:
-            Refusal: 401 for a token that does not verify, 403 for a subject that is not allowed,
-                503 when the issuer's keys cannot be fetched.
+            Refusal: 401 for a token that does not verify, 403 for a subject that is not listed or
+                when no approver is configured, 503 when the issuer's keys cannot be fetched.
         """
+        subjects = self._subjects[hub]
+        if not subjects and not self._open:
+            raise Refusal(403, "no approver is configured")
         try:
             key = self._jwks_client().get_signing_key_from_jwt(token).key
             claims = jwt.decode(
@@ -81,6 +94,6 @@ class ApproverTokens:
             raise Refusal(503, "could not read the issuer's OpenID configuration") from None
         if not _is_for(claims, self._audience):
             raise Refusal(401, "approver_token is not an access token for this hub")
-        if self._subjects and claims["sub"] not in self._subjects:
+        if subjects and claims["sub"] not in subjects:
             raise Refusal(403, "this approver may not issue certificates")
         return claims["sub"]

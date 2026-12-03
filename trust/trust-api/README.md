@@ -132,7 +132,9 @@ Once a minute the poll loop (`trust_api/services/fl_enrolment.py`):
 
 A root certificate already in the store (the kit's, placed by the deploy tooling, or the one written at the
 first approval) is pinned: a hub reply naming a different root is refused and logged, and no certificate is
-written.
+written. With no root in the store the hub's is written and a warning says so
+(`FL root certificate for net-N taken from the hub: no root was pinned from the kit`). Net names in a reply
+must be `net-<N>`, and the stores write only the file names listed below; anything else is refused.
 
 Files in the store (`net-N/...` is spelt `net-N__...` in the Kubernetes Secret):
 

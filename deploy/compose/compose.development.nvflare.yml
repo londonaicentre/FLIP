@@ -46,7 +46,9 @@ services:
       - SIGNER_OIDC_ISSUER=http://localhost:${KEYCLOAK_PORT:-8180}/realms/${KEYCLOAK_REALM:-flip}
       - SIGNER_OIDC_JWKS_URL=http://keycloak:8080/realms/${KEYCLOAK_REALM:-flip}/protocol/openid-connect/certs
       - SIGNER_OIDC_AUDIENCE=${KEYCLOAK_AUDIENCE:-flip-api}
+      # Who may approve (token `sub`): /issue, then /issue-hub. Empty admits any valid token, in development only.
       - SIGNER_APPROVER_SUBJECTS=${SIGNER_APPROVER_SUBJECTS:-[]}
+      - SIGNER_HUB_APPROVER_SUBJECTS=${SIGNER_HUB_APPROVER_SUBJECTS:-[]}
     volumes:
       - fl-signer-keys:/keys
     read_only: true

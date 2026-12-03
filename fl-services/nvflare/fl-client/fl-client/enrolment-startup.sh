@@ -17,8 +17,10 @@
 # the hub issues, in the store at FL_ENROLMENT_DIR. Called by entrypoint.sh before it starts the client:
 #
 #   1. waits until the store holds client.key and this net's client.crt and rootCA.pem;
-#   2. builds /app/startup, a scratch volume, from the kit's startup/ (read-only at KIT_STARTUP) and those three;
-#   3. leaves a watcher behind that ends the client when the store's certificate changes, so the
+#   2. refuses a root certificate that is not the one the kit pins (startup/rootCA.pem), or a client
+#      certificate that does not chain to it;
+#   3. builds /app/startup, a scratch volume, from the kit's startup/ (read-only at KIT_STARTUP) and those three;
+#   4. leaves a watcher behind that ends the client when the store's certificate changes, so the
 #      container's restart policy starts it again on the new one. trust-api swaps a renewal in only
 #      while no job runs.
 #
@@ -48,6 +50,39 @@ credential_ready() {
     [ "$(openssl x509 -in "$crt" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "$store/client.key" -pubout 2>/dev/null)" ]
 }
 
+# One certificate's identity: its fingerprint, or without openssl its text less any carriage returns.
+cert_id() {
+    if command -v openssl >/dev/null 2>&1; then
+        openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null
+    else
+        tr -d '\r' <"$1" | cksum
+    fi
+}
+
+# Whether the store's credential is one this kit trusts. The root the hub hands trust-api is only
+# trusted when it is the certificate the kit carries; a store that starts empty (a Kubernetes Secret)
+# pins nothing itself.
+credential_trusted() {
+    local root crt pinned
+    root="$(net_file rootCA.pem)"
+    crt="$(net_file client.crt)"
+    if [ -e "$kit/rootCA.pem" ]; then
+        pinned="$(cert_id "$kit/rootCA.pem")"
+        if [ -z "$pinned" ] || [ "$pinned" != "$(cert_id "$root")" ]; then
+            echo "❌ [fl-enrolment] the hub's FL root certificate is not the one this kit pins ($kit/rootCA.pem)" >&2
+            return 1
+        fi
+    fi
+    if command -v openssl >/dev/null 2>&1 && ! openssl verify -CAfile "$root" "$crt" >/dev/null 2>&1; then
+        echo "❌ [fl-enrolment] the client certificate in $store does not chain to this net's root certificate" >&2
+        return 1
+    fi
+}
+
+if [ ! -e "$kit/rootCA.pem" ]; then
+    echo "[fl-enrolment] WARNING: the kit in $kit carries no rootCA.pem, so no root certificate is pinned"
+fi
+
 waited=0
 until credential_ready; do
     if [ $((waited % 60)) -eq 0 ]; then
@@ -57,20 +92,22 @@ until credential_ready; do
     waited=$((waited + 5))
 done
 
+credential_trusted
 cp -Lf "$kit"/* "$startup"/
 install -m 0600 "$store/client.key" "$startup/client.key"
-cp -Lf "$(net_file client.crt)" "$startup/client.crt"
 cp -Lf "$(net_file rootCA.pem)" "$startup/rootCA.pem"
+cp -Lf "$(net_file client.crt)" "$startup/client.crt"
 echo "[fl-enrolment] $startup built from $kit and the credential in $store"
 
 # Polled, never inotify: a Snowflake stage volume has none. A missing, empty or half-written
-# certificate is waited out, and a new one must be seen at two polls running before it counts.
+# certificate is waited out, one this kit does not trust is never acted on, and a new one must be
+# seen at two polls running before it counts.
 (
     seen=""
     while sleep "${FL_ENROLMENT_WATCH_SECONDS:-30}"; do
         crt="$(net_file client.crt)"
         sum="$([ -s "$crt" ] && cksum <"$crt" 2>/dev/null)" || { seen=""; continue; }
-        if [ "$sum" = "$(cksum <"$startup/client.crt")" ] || ! credential_ready; then
+        if [ "$sum" = "$(cksum <"$startup/client.crt")" ] || ! credential_ready || ! credential_trusted; then
             seen=""
         elif [ "$sum" != "$seen" ]; then
             seen="$sum"

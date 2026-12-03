@@ -61,6 +61,10 @@ def create_app(settings: Settings | None = None, backends: dict[str, KeyBackend]
 
     authorities = {net: Authority(net, backend) for net, backend in (backends or build_backends(settings)).items()}
     tokens = ApproverTokens(settings)
+    if settings.ENV != "development":
+        for name, route in (("SIGNER_APPROVER_SUBJECTS", "/issue"), ("SIGNER_HUB_APPROVER_SUBJECTS", "/issue-hub")):
+            if not getattr(settings, name):
+                logger.warning(json.dumps({"event": "no_approver", "setting": name, "refusing": route}))
     docs = settings.ENV == "development"
     app = FastAPI(
         title="FLIP FL signer",
@@ -122,7 +126,7 @@ def create_app(settings: Settings | None = None, backends: dict[str, KeyBackend]
     @app.post("/issue-hub")
     def issue_hub(body: IssueHubRequest) -> IssuedCertificate:
         ca = authority(body.net)
-        approver = tokens.subject(body.approver_token)
+        approver = tokens.subject(body.approver_token, hub=True)
         key = load_csr_key(body.csr)
         certificate = ca.issue(key, body.name, body.org, body.role, body.days, tuple(body.dns_names))
         return issued(body.net, body.role, approver, certificate)

@@ -228,6 +228,11 @@ OPTIONAL_KEYS=(
     DOCKER_FL_PROXY_TAG
     DOCKER_FL_SIGNER_TAG
 
+    # Who may approve at the fl-signer (FLIP#1851): comma-separated Cognito `sub` values,
+    # GitHub environment variables. Unset is a real answer: the signer issues nothing.
+    FL_SIGNER_APPROVER_SUBJECTS
+    FL_SIGNER_HUB_APPROVER_SUBJECTS
+
     # The public demo's own bucket (FLIP#2012). Empty means no demo on this
     # estate, a real answer; clearing it where the bucket exists plans a destroy
     # that prevent_destroy turns into a failed apply.

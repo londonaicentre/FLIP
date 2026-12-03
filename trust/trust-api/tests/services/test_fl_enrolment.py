@@ -541,7 +541,7 @@ async def test_dir_store_round_trips_nested_names_with_the_given_mode(tmp_path):
     assert await store.load() == {"client.key": b"k", "net-1/client.crt": b"c"}
     assert stat.S_IMODE((tmp_path / "store" / "net-1" / "client.crt").stat().st_mode) == 0o600
 
-    await store.save({"client.key": None, "absent": None})
+    await store.save({"client.key": None, "client.csr": None})
     assert await store.load() == {"net-1/client.crt": b"c"}
 
 
@@ -633,6 +633,98 @@ async def test_a_renewal_swap_names_the_new_key_before_its_certificate(hub, sett
         await _tick(hub)  # writes the first approval, stages the renewal and swaps it in
 
     assert order[-4:] == ["client.key", "client.csr", "state.json", "net-1/client.crt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    ["../escape", "/etc/passwd", "net-1/../../escape", "net-x/client.crt", "net-1/sub/client.crt", "other", ""],
+)
+async def test_stores_refuse_any_name_that_is_not_a_credential_file(tmp_path, service_account, name):
+    store_dir = tmp_path / "store"
+    store_dir.mkdir()
+    for change in ({name: b"x"}, {name: None}):
+        with pytest.raises(ValueError, match="not a credential file"):
+            await DirStore(store_dir, 0o600).save({"client.key": b"k", **change})
+        with pytest.raises(ValueError, match="not a credential file"):
+            await _k8s(service_account, lambda request: pytest.fail("the API was called")).save(change)
+    assert list(tmp_path.rglob("escape")) == []
+    assert await DirStore(store_dir, 0o600).load() == {}
+
+
+@pytest.mark.asyncio
+async def test_dir_store_refuses_a_path_that_leaves_the_store_through_a_symlink(tmp_path):
+    store_dir, outside = tmp_path / "store", tmp_path / "outside"
+    store_dir.mkdir()
+    outside.mkdir()
+    (store_dir / "net-1").symlink_to(outside)
+    with pytest.raises(ValueError, match="outside"):
+        await DirStore(store_dir, 0o600).save({"client.key": b"k", "net-1/client.crt": b"c"})
+    assert list(outside.iterdir()) == []
+    assert not (store_dir / "client.key").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["certificates", "root_certificates"])
+@pytest.mark.parametrize("net", ["../../etc", "net-1/../..", "/abs", "net-", "net-1__x", "NET-1"])
+async def test_a_reply_naming_a_net_that_is_not_net_n_is_refused_whole(hub, settings, caplog, field, net):
+    settings.FL_BACKEND = "nvflare"
+    await _tick(hub)
+    hub.approve()
+    hub.row[field][net] = hub.row[field]["net-1"]
+    before = _files(settings)
+    await _tick(hub)
+
+    assert _files(settings) == before  # not even net-1's certificate
+    assert _state(settings)["status"] == "PENDING"
+    assert "not net-<N>" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_root_taken_from_the_hub_is_said_once_and_never_replaced(hub, settings, caplog):
+    """Nothing pinned (the Helm Secret starts empty): the hub's root is written, with a warning, and is then the pin."""
+    settings.FL_BACKEND = "nvflare"
+    await _tick(hub)
+    hub.approve()
+    with caplog.at_level("WARNING"):
+        await _tick(hub)
+        await _tick(hub)
+    warning = "FL root certificate for net-1 taken from the hub: no root was pinned from the kit"
+    assert caplog.text.count(warning) == 1
+    files = _files(settings)
+    assert files["net-1/rootCA.pem"].decode() == ROOT_PEM
+
+    # The hub later names another root, with a certificate to match: neither is written.
+    hub.row["root_certificates"]["net-1"] = _root()[1]
+    hub.row["certificates"]["net-1"] = _issue(files["client.csr"].decode(), 60)[0]
+    await _tick(hub)
+    assert _files(settings) == files
+    assert "not the one pinned" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_root_is_not_announced_as_taken_from_the_hub(hub, settings, caplog):
+    settings.FL_BACKEND = "nvflare"
+    os.makedirs(os.path.join(settings.FL_ENROLMENT_DIR, "net-1"))
+    with open(os.path.join(settings.FL_ENROLMENT_DIR, "net-1", "rootCA.pem"), "w") as f:
+        f.write(ROOT_PEM)
+    await _tick(hub)
+    hub.approve()
+    await _tick(hub)
+    assert "taken from the hub" not in caplog.text
+    assert _state(settings)["status"] == "APPROVED"
+
+
+@pytest.mark.asyncio
+async def test_a_new_key_leaves_files_that_are_not_the_credentials(hub, settings):
+    await _tick(hub)
+    stray = os.path.join(settings.FL_ENROLMENT_DIR, "README")
+    with open(stray, "w") as f:
+        f.write("operator note")
+    os.remove(os.path.join(settings.FL_ENROLMENT_DIR, "supernode_key"))
+    await _tick(hub)
+    assert os.path.exists(stray)
+    assert _state(settings)["status"] == "PENDING"
 
 
 # ---- the Kubernetes Secret store ----

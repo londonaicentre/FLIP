@@ -244,6 +244,20 @@ variable "flower_kit_date" {
   default     = ""
 }
 
+# Who may approve at the fl-signer (FLIP#1851): the `sub` claim of each allowed Cognito
+# user. Not secrets. The signer fails closed: with an empty list it issues nothing.
+variable "fl_signer_approver_subjects" {
+  description = "Cognito `sub` of each hub admin allowed to approve a trust's FL enrolment (the signer's /issue)"
+  type        = list(string)
+  default     = []
+}
+
+variable "fl_signer_hub_approver_subjects" {
+  description = "Cognito `sub` of each operator allowed to issue the hub's own FL certificates (the signer's /issue-hub)"
+  type        = list(string)
+  default     = []
+}
+
 # Hub setting FL_ENROLMENT_REQUIRED (FLIP#1851): false keeps today's kits, with enrolment
 # opt-in per trust; true makes flip-api issue keyless kits, once a network has been
 # switched. No Makefile export: a network is switched by changing this default.

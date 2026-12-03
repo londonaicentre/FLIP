@@ -118,11 +118,13 @@ def test_settings_read_the_documented_environment(monkeypatch):
     monkeypatch.setenv("SIGNER_OIDC_ISSUER", "https://issuer.example")
     monkeypatch.setenv("SIGNER_OIDC_AUDIENCE", "client-id")
     monkeypatch.setenv("SIGNER_APPROVER_SUBJECTS", '["a", "b"]')
+    monkeypatch.setenv("SIGNER_HUB_APPROVER_SUBJECTS", '["c"]')
 
     settings = Settings()
 
     assert settings.SIGNER_KMS_KEY_IDS == {"net-1": "alias/flip-fl-root-net-1"}
     assert settings.SIGNER_APPROVER_SUBJECTS == ["a", "b"]
+    assert settings.SIGNER_HUB_APPROVER_SUBJECTS == ["c"]
 
 
 def test_build_backends_makes_one_kms_backend_per_net(monkeypatch):

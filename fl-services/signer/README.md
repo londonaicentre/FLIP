@@ -36,7 +36,7 @@ take a new name need the approving admin's own token.
 
 `/issue`, `/renew` and `/issue-hub` reply `{"certificate": "<PEM>", "expires_at": "<ISO 8601>"}`.
 A refusal is `{"detail": "..."}` with 400 (malformed CSR, certificate or signature; unchanged key),
-401 (token), 403 (approver not allowed; renewal not proved), 404 (unknown net), 422 (a field outside
+401 (token), 403 (approver not listed, or none configured; renewal not proved), 404 (unknown net), 422 (a field outside
 its limits, or a field the route does not take) or 503 (KMS or the identity provider unreachable).
 
 From a CSR the signer takes the public key and nothing else, after checking the CSR's own signature.
@@ -71,7 +71,12 @@ The rules are flip-api's (`flip_api/auth/token_verifier.py`): RS256, exact issue
 
 The signing keys come from the `jwks_uri` in `<issuer>/.well-known/openid-configuration`, fetched once
 and refreshed on an unknown key id. The signer does not know FLIP's roles: flip-api decides who is a
-hub admin. `SIGNER_APPROVER_SUBJECTS` narrows it further to named users.
+hub admin. A valid token alone is not enough, since every signed-in FLIP user holds one: the bearer's
+`sub` must also be listed, in `SIGNER_APPROVER_SUBJECTS` for `/issue` and in
+`SIGNER_HUB_APPROVER_SUBJECTS` for `/issue-hub`. The lists are independent, so approving trusts does
+not allow issuing a server or admin identity. Outside development an empty list refuses its route
+with 403 `no approver is configured` and logs a warning at start-up; `/health`, `/roots` and `/renew`
+are unaffected. With `ENV=development` an empty list admits any valid token.
 
 ## Root certificates
 
@@ -91,7 +96,8 @@ deterministic, so `/roots` recomputes the same bytes every time and nothing is s
 | `SIGNER_OIDC_ISSUER` | Exact `iss` of an approver token. Required. |
 | `SIGNER_OIDC_AUDIENCE` | Cognito app client id, or Keycloak audience. Required. |
 | `SIGNER_OIDC_JWKS_URL` | Optional. Fetch the keys here instead of through discovery. The dev stack needs it: Keycloak's issuer is its public URL, which a container cannot reach. |
-| `SIGNER_APPROVER_SUBJECTS` | Optional JSON list of token `sub` values that may approve. Empty: any valid token. |
+| `SIGNER_APPROVER_SUBJECTS` | JSON list of the token `sub` values that may approve `/issue`. Empty: `/issue` answers 403 (development: any valid token). |
+| `SIGNER_HUB_APPROVER_SUBJECTS` | The same for `/issue-hub`. Not implied by the list above. |
 | `ENV` | Default `production`. The `file` backend starts only with `development`, which also serves `/docs`. |
 | `AWS_REGION` | `kms`: read by boto3, with the task or instance role's credentials. |
 | `LOG_LEVEL` | Default `INFO`. |

@@ -26,6 +26,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import ssl
 import tempfile
 import time
@@ -55,8 +56,32 @@ _CERT = "client.crt"
 _ROOT = "rootCA.pem"
 _STATE = "state.json"
 
+# Net names come from the hub and become file and Secret key names: nothing else is accepted.
+_NET = re.compile(r"net-[0-9]+")
+_NAMES = {
+    "supernode_key",
+    "supernode_key.pub",
+    "client.key",
+    "client.csr",
+    "client.key.next",
+    "client.csr.next",
+    _STATE,
+}
+
 Files = dict[str, bytes]
 Changes = Mapping[str, bytes | None]  # None deletes
+
+
+def _known(name: str) -> bool:
+    """Whether ``name`` is one of the credential's own files: the only names a store writes or deletes."""
+    net, _, leaf = name.partition("/")
+    return name in _NAMES or (leaf in {_CERT, _ROOT} and _NET.fullmatch(net) is not None)
+
+
+def _check(changes: Changes) -> None:
+    unknown = sorted(name for name in changes if not _known(name))
+    if unknown:
+        raise ValueError(f"not a credential file: {unknown}")
 
 
 class CredentialStore(Protocol):
@@ -97,12 +122,18 @@ class DirStore:
 
     async def save(self, changes: Changes) -> None:
         """Write every file fully before the first rename, certificates last, then delete."""
+        _check(changes)
+        root = self._dir.resolve()
+        paths = {name: (root / name).resolve() for name in changes}
+        # A known name can still lead out of the store through a symlink planted in it.
+        if any(not path.is_relative_to(root) for path in paths.values()):
+            raise ValueError(f"credential path outside {self._dir}")
         staged: list[tuple[str, Path]] = []
         try:
             for name, content in changes.items():
                 if content is None:
                     continue
-                path = self._dir / name
+                path = paths[name]
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=self._TMP)
                 staged.append((tmp, path))
@@ -118,7 +149,7 @@ class DirStore:
                 Path(tmp).unlink(missing_ok=True)
         for name, content in changes.items():
             if content is None:
-                (self._dir / name).unlink(missing_ok=True)
+                paths[name].unlink(missing_ok=True)
 
     def _chmod(self, fd: int) -> None:
         try:
@@ -173,6 +204,7 @@ class K8sSecretStore:
 
     async def save(self, changes: Changes) -> None:
         """Apply the change as one JSON merge patch (a null value removes the key)."""
+        _check(changes)
         data = {
             name.replace("/", "__"): None if content is None else base64.b64encode(content).decode()
             for name, content in changes.items()
@@ -249,6 +281,7 @@ _status: dict[str, str | None] = dict(_UNKNOWN)
 _next_tick = 0.0
 _announced: str | None = None  # the fingerprint already logged for the operator
 _renewal_asked: float | None = None
+_root_taken_from_hub: set[str] = set()  # nets already warned about
 
 
 def current() -> dict[str, str | None] | None:
@@ -263,6 +296,7 @@ def reset() -> None:
     _next_tick = 0.0
     _announced = None
     _renewal_asked = None
+    _root_taken_from_hub.clear()
 
 
 def _state(own: str, reply: dict) -> dict[str, str | None]:
@@ -278,17 +312,25 @@ def _der(pem: bytes) -> bytes:
 
 
 def _certificate_files(files: Files, reply: dict) -> Files | None:
-    """Return the per-net files of an approved NVFLARE reply, or ``None`` when a root is not the pinned one.
+    """Return the per-net files of an approved NVFLARE reply, or ``None`` when the reply is refused.
 
     A ``rootCA.pem`` already in the store (from the kit, or from the first approval) is the root
-    this trust trusts: a hub that names another one is not written over it.
+    this trust trusts: a hub that names another one is not written over it. With none stored the
+    hub's is written, and said: the fl-client checks it against the kit's before it starts.
     """
+    nets = set(reply["certificates"]) | set(reply["root_certificates"])
+    if not all(_NET.fullmatch(net) for net in nets):
+        logger.error("FL enrolment: the hub's reply names a net that is not net-<N>; the credential is not written.")
+        return None
     out = {f"{net}/{_CERT}": pem.encode() for net, pem in reply["certificates"].items()}
     for net, pem in reply["root_certificates"].items():
         name = f"{net}/{_ROOT}"
         pinned = files.get(name)
         if pinned is None:
             out[name] = pem.encode()
+            if net not in _root_taken_from_hub:
+                logger.warning(f"FL root certificate for {net} taken from the hub: no root was pinned from the kit")
+                _root_taken_from_hub.add(net)
         elif _der(pinned) != _der(pem.encode()):
             logger.error(
                 f"FL enrolment: the hub's root certificate for {net} is not the one pinned on this trust; "
@@ -411,7 +453,8 @@ async def _run(client: httpx.AsyncClient, headers: dict[str, str]) -> None:
         key, material = generate_key(backend)
         # What was issued to an earlier key is void; the pinned roots stay.
         kept = {name: content for name, content in files.items() if name.endswith(_ROOT)}
-        await store.save({**{name: None for name in files if name not in kept}, key_name: key, material_name: material})
+        void = {name: None for name in files if name not in kept and _known(name)}
+        await store.save({**void, key_name: key, material_name: material})
         files = {**kept, key_name: key, material_name: material}
 
     material = files[material_name]

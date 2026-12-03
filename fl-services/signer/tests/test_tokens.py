@@ -107,6 +107,47 @@ def test_the_subject_allowlist(settings, idp):
     assert refused(others, idp.token()) == 403
 
 
+def test_the_two_lists_are_independent(settings, idp):
+    trust_only = ApproverTokens(
+        settings.model_copy(update={"ENV": "production", "SIGNER_APPROVER_SUBJECTS": [SUBJECT]})
+    )
+    hub_only = ApproverTokens(
+        settings.model_copy(update={"ENV": "production", "SIGNER_HUB_APPROVER_SUBJECTS": [SUBJECT]})
+    )
+
+    assert trust_only.subject(idp.token()) == SUBJECT
+    assert hub_only.subject(idp.token(), hub=True) == SUBJECT
+    for tokens, hub in ((trust_only, True), (hub_only, False)):
+        with pytest.raises(Refusal, match="no approver is configured") as refusal:
+            tokens.subject(idp.token(), hub=hub)
+        assert refusal.value.status_code == 403
+
+
+def test_a_listed_trust_approver_is_not_a_hub_approver(settings, idp):
+    lists = {"SIGNER_APPROVER_SUBJECTS": [SUBJECT], "SIGNER_HUB_APPROVER_SUBJECTS": ["someone-else"]}
+    for env in ("development", "production"):
+        tokens = ApproverTokens(settings.model_copy(update={"ENV": env} | lists))
+        assert tokens.subject(idp.token()) == SUBJECT
+        with pytest.raises(Refusal, match="may not issue") as refusal:
+            tokens.subject(idp.token(), hub=True)
+        assert refusal.value.status_code == 403
+
+
+@pytest.mark.parametrize("env", ["production", "staging"])
+@pytest.mark.parametrize("hub", [False, True])
+def test_an_empty_list_refuses_every_token_outside_development(settings, idp, env, hub):
+    tokens = ApproverTokens(settings.model_copy(update={"ENV": env}))
+    for token in (idp.token(), idp.cognito_token(), "not-a-token"):
+        with pytest.raises(Refusal, match="no approver is configured") as refusal:
+            tokens.subject(token, hub=hub)
+        assert refusal.value.status_code == 403
+
+
+@pytest.mark.parametrize("hub", [False, True])
+def test_an_empty_list_admits_any_valid_token_in_development(settings, idp, hub):
+    assert ApproverTokens(settings).subject(idp.token(), hub=hub) == SUBJECT
+
+
 def test_an_unreachable_issuer_is_a_503_not_a_refused_token(settings, idp):
     # Port 9 (discard) on loopback: nothing listens there.
     discovery = ApproverTokens(settings.model_copy(update={"SIGNER_OIDC_ISSUER": "http://127.0.0.1:9/realms/flip"}))

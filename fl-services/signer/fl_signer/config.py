@@ -32,7 +32,9 @@ class Settings(BaseSettings):
         SIGNER_OIDC_AUDIENCE: The client id (Cognito) or audience (Keycloak) the token must be for.
         SIGNER_OIDC_JWKS_URL: Where to fetch the signing keys when the issuer's own discovery
             document names a URL this container cannot reach (the dev Keycloak's public one).
-        SIGNER_APPROVER_SUBJECTS: When not empty, the only ``sub`` values that may approve.
+        SIGNER_APPROVER_SUBJECTS: The ``sub`` values that may approve ``/issue``. Empty refuses every
+            approver, except in development, where it admits any valid token.
+        SIGNER_HUB_APPROVER_SUBJECTS: The same for ``/issue-hub``; the two lists are independent.
     """
 
     ENV: str = "production"
@@ -45,6 +47,7 @@ class Settings(BaseSettings):
     SIGNER_OIDC_AUDIENCE: str
     SIGNER_OIDC_JWKS_URL: str | None = None
     SIGNER_APPROVER_SUBJECTS: list[str] = []
+    SIGNER_HUB_APPROVER_SUBJECTS: list[str] = []
 
     @model_validator(mode="after")
     def _backend_is_usable(self) -> Self:

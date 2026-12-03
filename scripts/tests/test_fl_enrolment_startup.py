@@ -13,9 +13,10 @@
 """The NVFLARE fl-client's enrolment start-up, run against temp directories with a stub client (FLIP#1851).
 
 ``fl-enrolment-startup.sh`` waits for the credential trust-api enrols, builds the client's ``startup/``
-from the kit and that credential, and leaves a watcher that ends the client when the certificate is
-replaced. The harness below stands in for ``entrypoint.sh``: the same call and trap, then a client
-that only sleeps. ``sleep`` is stubbed so the script's 5 s and 30 s polls take a fraction of a second.
+from the kit and that credential once its root is the one the kit pins, and leaves a watcher that ends
+the client when the certificate is replaced. The harness below stands in for ``entrypoint.sh``: the
+same call and trap, then a client that only sleeps. ``sleep`` is stubbed so the script's 5 s and
+30 s polls take a fraction of a second.
 
 Stdlib-only and run as a plain script, like the rest of scripts/tests; needs bash and openssl.
 """
@@ -52,16 +53,31 @@ def _assert(condition: bool, label: str) -> None:
         FAIL += 1
 
 
-def _pair(directory: Path, name: str) -> tuple[bytes, bytes]:
-    """A fresh RSA key and its self-signed certificate."""
-    key, crt = directory / f"{name}.key", directory / f"{name}.crt"
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", f"/CN={name}"]
-        + ["-keyout", str(key), "-out", str(crt)],
-        check=True,
-        capture_output=True,
-    )
-    return key.read_bytes(), crt.read_bytes()
+def _openssl(*args: str) -> None:
+    subprocess.run(["openssl", *args], check=True, capture_output=True)
+
+
+class Authority:
+    """A root certificate and the client credentials it signs."""
+
+    def __init__(self, directory: Path, name: str) -> None:
+        self.dir, self.name = directory, name
+        self.key, self.crt = directory / f"{name}-root.key", directory / f"{name}-root.crt"
+        _openssl(
+            *("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", f"/CN={name} root"),
+            *("-addext", "basicConstraints=critical,CA:TRUE", "-keyout", str(self.key), "-out", str(self.crt)),
+        )
+        self.root = self.crt.read_bytes()
+
+    def pair(self, name: str) -> tuple[bytes, bytes]:
+        """A fresh client key and its certificate, signed by this root."""
+        key, csr, crt = (self.dir / f"{self.name}-{name}.{ext}" for ext in ("key", "csr", "crt"))
+        _openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={name}", "-keyout", str(key), "-out", str(csr))
+        _openssl(
+            *("x509", "-req", "-in", str(csr), "-CA", str(self.crt), "-CAkey", str(self.key), "-CAcreateserial"),
+            *("-days", "1", "-out", str(crt)),
+        )
+        return key.read_bytes(), crt.read_bytes()
 
 
 def _replace(path: Path, content: bytes) -> None:
@@ -74,7 +90,7 @@ def _replace(path: Path, content: bytes) -> None:
 class Client:
     """The harness running the script with its own store, kit and scratch ``startup/``."""
 
-    def __init__(self, tmp: Path, flat: bool = False) -> None:
+    def __init__(self, tmp: Path, root: bytes | None, flat: bool = False) -> None:
         self.store, self.kit, self.startup = tmp / "store", tmp / "kit", tmp / "startup"
         for directory in (self.store, self.kit, self.startup, tmp / "bin"):
             directory.mkdir()
@@ -82,8 +98,9 @@ class Client:
         (self.kit / "fed_client.json").write_text("{}")
         (self.kit / "start.sh").write_text("#!/bin/bash\n")
         (self.kit / "start.sh").chmod(0o755)
-        (self.kit / "rootCA.pem").write_text("the kit's root")
-        (self.kit / "rootCA.pem").chmod(0o444)
+        if root:
+            (self.kit / "rootCA.pem").write_bytes(root)
+            (self.kit / "rootCA.pem").chmod(0o444)
         fast_sleep = tmp / "bin" / "sleep"
         fast_sleep.write_text("#!/bin/sh\nexec /bin/sleep 0.2\n")
         fast_sleep.chmod(0o755)
@@ -107,11 +124,14 @@ class Client:
         (self.store / "net-1").mkdir(exist_ok=True)
         return self.store / "net-1" / name
 
-    def enrol(self, key: bytes, crt: bytes) -> None:
+    def enrol(self, key: bytes, crt: bytes, root: bytes) -> None:
         """The whole credential, the certificate last."""
         _replace(self.store / "client.key", key)
-        _replace(self.net_file("rootCA.pem"), b"the signer's root")
+        _replace(self.net_file("rootCA.pem"), root)
         _replace(self.net_file("client.crt"), crt)
+
+    def output(self) -> str:
+        return self.process.stdout.read().decode() if self.process.stdout else ""
 
     def built(self, crt: bytes, timeout: float = 10.0) -> bool:
         deadline = time.monotonic() + timeout
@@ -134,28 +154,25 @@ class Client:
         self.process.wait()
 
 
-def test_waits_then_builds_startup(tmp: Path, pairs: list[tuple[bytes, bytes]], flat: bool) -> None:
+def test_waits_then_builds_startup(tmp: Path, hub: Authority, flat: bool) -> None:
     print(f"\n── waits for the credential, then builds startup/ ({'flat' if flat else 'nested'} store) ──")
-    key, crt = pairs[0]
-    client = Client(tmp, flat)
+    (key, crt), (other_key, _) = hub.pair("first"), hub.pair("other")
+    crlf_root = hub.root.replace(b"\n", b"\r\n")
+    client = Client(tmp, hub.root, flat)
     try:
         _assert(
             client.exit_code(1.0) is None and not (client.startup / "client.key").exists(), "waits on an empty store"
         )
-        _replace(client.store / "client.key", pairs[1][0])
-        _replace(client.net_file("rootCA.pem"), b"the signer's root")
-        _replace(client.net_file("client.crt"), crt)
+        client.enrol(other_key, crt, crlf_root)
         _assert(
             client.exit_code(1.0) is None and not (client.startup / "client.key").exists(),
             "waits on another key's certificate",
         )
-        client.enrol(key, crt)
+        client.enrol(key, crt, crlf_root)
         _assert(client.built(crt), "startup/ holds the store's certificate")
         _assert((client.startup / "client.key").read_bytes() == key, "and its private key")
         _assert(stat.S_IMODE((client.startup / "client.key").stat().st_mode) == 0o600, "client.key is 0600")
-        _assert(
-            (client.startup / "rootCA.pem").read_bytes() == b"the signer's root", "the store's root replaces the kit's"
-        )
+        _assert((client.startup / "rootCA.pem").read_bytes() == crlf_root, "the pinned root passes with CRLF endings")
         _assert((client.startup / "fed_client.json").exists(), "the kit's startup files are copied from KIT_STARTUP")
         _assert(os.access(client.startup / "start.sh", os.X_OK), "start.sh stays executable")
         _assert(client.exit_code(1.5) is None, "the client keeps running on an unchanged certificate")
@@ -163,12 +180,42 @@ def test_waits_then_builds_startup(tmp: Path, pairs: list[tuple[bytes, bytes]], 
         client.stop()
 
 
-def test_watcher_restarts_on_a_new_certificate_only(tmp: Path, pairs: list[tuple[bytes, bytes]]) -> None:
-    print("\n── the watcher ends the client on a whole new credential, and on nothing less ──")
-    (key, crt), (new_key, new_crt) = pairs
-    client = Client(tmp)
+def test_a_root_the_kit_does_not_pin_is_refused(tmp: Path, hub: Authority, rogue: Authority) -> None:
+    print("\n── the hub's root must be the one the kit pins, and the certificate must chain to it ──")
+    cases = {
+        "another root": (rogue.pair("first"), rogue.root, "not the one this kit pins"),
+        "a certificate of another root": (rogue.pair("second"), hub.root, "does not chain"),
+    }
+    for label, ((key, crt), root, message) in cases.items():
+        (tmp / label).mkdir()
+        client = Client(tmp / label, hub.root)
+        try:
+            client.enrol(key, crt, root)
+            code = client.exit_code(10.0)
+            _assert(code == 1, f"{label}: the entrypoint exits 1 (got {code})")
+            _assert(message in client.output(), f"{label}: and says why")
+            _assert(not list(client.startup.iterdir()), f"{label}: startup/ is not built")
+        finally:
+            client.stop()
+
+    (tmp / "unpinned").mkdir()
+    client = Client(tmp / "unpinned", None)
     try:
-        client.enrol(key, crt)
+        key, crt = rogue.pair("third")
+        client.enrol(key, crt, rogue.root)
+        _assert(client.built(crt), "a kit with no rootCA.pem starts on the store's root")
+        client.stop()
+        _assert("WARNING" in client.output(), "and warns that no root is pinned")
+    finally:
+        client.stop()
+
+
+def test_watcher_restarts_on_a_new_certificate_only(tmp: Path, hub: Authority, rogue: Authority) -> None:
+    print("\n── the watcher ends the client on a whole new credential, and on nothing less ──")
+    (key, crt), (new_key, new_crt) = hub.pair("old"), hub.pair("new")
+    client = Client(tmp, hub.root)
+    try:
+        client.enrol(key, crt, hub.root)
         _assert(client.built(crt), "started on the first certificate")
         client.net_file("client.crt").write_bytes(b"")
         _assert(client.exit_code(1.5) is None, "an empty certificate is waited out")
@@ -176,11 +223,16 @@ def test_watcher_restarts_on_a_new_certificate_only(tmp: Path, pairs: list[tuple
         _assert(client.exit_code(1.5) is None, "a missing certificate is waited out")
         _replace(client.net_file("client.crt"), new_crt)
         _assert(client.exit_code(1.5) is None, "a new certificate without its key is waited out")
-        _replace(client.store / "client.key", new_key)
+        client.enrol(*rogue.pair("swap"), rogue.root)
+        _assert(client.exit_code(1.5) is None, "a new pair under a root the kit does not pin is never acted on")
+        client.enrol(*rogue.pair("stray"), hub.root)
+        _assert(client.exit_code(1.5) is None, "nor one that does not chain to the pinned root")
+        client.enrol(new_key, new_crt, hub.root)
         code = client.exit_code(10.0)
         _assert(code == 1, f"the new pair ends the client and the entrypoint exits 1 (got {code})")
-        output = client.process.stdout.read().decode() if client.process.stdout else ""
+        output = client.output()
         _assert("certificate" in output and "changed" in output, "and says why")
+        _assert("not the one this kit pins" in output, "having said why it ignored the other root")
         _assert(new_key.decode() not in output and key.decode() not in output, "without printing a key")
     finally:
         client.stop()
@@ -208,14 +260,13 @@ def main() -> int:
         print("❌ bash and openssl are needed to run the script")
         return 1
     with tempfile.TemporaryDirectory(prefix="fl-enrolment-") as root:
-        keys = Path(root) / "keys"
-        keys.mkdir()
-        pairs = [_pair(keys, "first"), _pair(keys, "second")]
+        for name in ("keys", "nested", "flat", "pin", "watch"):
+            (Path(root) / name).mkdir()
+        hub, rogue = Authority(Path(root) / "keys", "hub"), Authority(Path(root) / "keys", "rogue")
         for case, flat in (("nested", False), ("flat", True)):
-            (Path(root) / case).mkdir()
-            test_waits_then_builds_startup(Path(root) / case, pairs, flat)
-        (Path(root) / "watch").mkdir()
-        test_watcher_restarts_on_a_new_certificate_only(Path(root) / "watch", pairs)
+            test_waits_then_builds_startup(Path(root) / case, hub, flat)
+        test_a_root_the_kit_does_not_pin_is_refused(Path(root) / "pin", hub, rogue)
+        test_watcher_restarts_on_a_new_certificate_only(Path(root) / "watch", hub, rogue)
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

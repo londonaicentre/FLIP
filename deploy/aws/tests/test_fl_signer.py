@@ -21,6 +21,7 @@ are source-level assertions, like the rest of this suite; no plan is made.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 from tf_source import hcl_block, strip_comments
@@ -189,9 +190,44 @@ def test_flip_api_is_told_the_signer_url_on_nvflare_only_and_the_signer_its_keys
         "SIGNER_KMS_KEY_IDS": "jsonencode({ for net, key in aws_kms_key.fl_root : net => key.arn })",
         "SIGNER_OIDC_ISSUER": '"https://cognito-idp.${var.AWS_REGION}.amazonaws.com/${module.cognito.user_pool_id}"',
         "SIGNER_OIDC_AUDIENCE": "module.cognito.app_client_id",
+        "SIGNER_APPROVER_SUBJECTS": "jsonencode(var.fl_signer_approver_subjects)",
+        "SIGNER_HUB_APPROVER_SUBJECTS": "jsonencode(var.fl_signer_hub_approver_subjects)",
     }
+    task = hcl_block(SOURCES["ecs_tasks.tf"], 'resource "aws_ecs_task_definition" "fl_signer"')
+    assert "environment = [for k, v in local.ecs_task_env.fl_signer : { name = k, value = v }]" in task
     variable = hcl_block(SOURCES["variables.tf"], 'variable "fl_enrolment_required"')
     assert "default = false" in variable
+
+
+def test_the_approver_lists_default_to_nobody_and_reach_terraform_as_lists(tmp_path):
+    """The signer fails closed on an empty list, so unset must stay empty, never a list holding ""."""
+    for name in ("fl_signer_approver_subjects", "fl_signer_hub_approver_subjects"):
+        variable = hcl_block(SOURCES["variables.tf"], f'variable "{name}"')
+        assert "type = list(string)" in variable
+        assert "default = []" in variable
+        assert "sensitive" not in variable
+    makefile = (AWS_DIR / "Makefile").read_text()
+    start = makefile.index("fl_signer_comma := ,")
+    snippet = makefile[start : makefile.index("export TF_VAR_docker_registry", start)]
+    probe = tmp_path / "Makefile"
+    probe.write_text(
+        snippet
+        + "show:\n\t@echo 'A=$(TF_VAR_fl_signer_approver_subjects)'\n"
+        + "\t@echo 'H=$(TF_VAR_fl_signer_hub_approver_subjects)'\n"
+    )
+
+    def show(*args: str) -> list[str]:
+        result = subprocess.run(["make", "-s", "-f", str(probe), "show", *args], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.splitlines()
+
+    assert show() == ["A=", "H="]
+    assert show("FL_SIGNER_APPROVER_SUBJECTS=aa-1, bb-2 ", "FL_SIGNER_HUB_APPROVER_SUBJECTS=cc-3") == [
+        'A=["aa-1","bb-2"]',
+        'H=["cc-3"]',
+    ]
+    manifest = (AWS_DIR / "scripts" / "compose-ci-env.sh").read_text()
+    assert "\n    FL_SIGNER_APPROVER_SUBJECTS\n    FL_SIGNER_HUB_APPROVER_SUBJECTS\n" in manifest
 
 
 def test_the_signer_image_is_pinned_like_the_other_fl_images():
