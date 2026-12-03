@@ -250,7 +250,7 @@ ifneq ($(strip $(TAG)),)
 	VALUES_OPTS := $(VALUES_OPTS) --set global.image.tag=$(TAG)
 endif
 
-.PHONY: install-kit sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
+.PHONY: install-kit restart-fl-clients sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 help: ## Display this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
@@ -340,7 +340,17 @@ install-kit: ## Install a kit downloaded from the FLIP UI: the kit file, then it
 		KIT_SRC="$$src" KUBE_CONTEXT=$(KUBE_CONTEXT) $(if $(NODE),NODE=$(NODE)) $(if $(KIT_MOVED),KIT_MOVED=$(KIT_MOVED))
 	@echo "✅ Kit installed. Next, in trust/deploy/helm:"
 	@echo "   a new trust:      make sync-kit KIT=$(KIT) HUB=$(HUB) KUBE_CONTEXT=$(KUBE_CONTEXT), then make deploy-trust-k8s with the same arguments"
-	@echo "   a running trust:  make upgrade-trust-k8s KIT=$(KIT) HUB=$(HUB) KUBE_CONTEXT=$(KUBE_CONTEXT)"
+	@echo "   a running trust:  with no FL job running, make restart-fl-clients KUBE_CONTEXT=$(KUBE_CONTEXT), then"
+	@echo "                     make upgrade-trust-k8s KIT=$(KIT) HUB=$(HUB) KUBE_CONTEXT=$(KUBE_CONTEXT)"
+
+# A running FL client holds the kit it started with: the mounts of a kit folder that was replaced on
+# the node are left empty, and a kit Secret is laid out only when the pod starts. Not part of
+# install-kit or an upgrade, because a restart ends the FL job a client is running.
+FL_CLIENT_SELECTOR = app.kubernetes.io/component=fl-client,app.kubernetes.io/instance=$(RELEASE_NAME)
+restart-fl-clients: ## Restart the FL clients so they read a kit staged again (ends a running FL job)
+	@[ -n "$(KUBE_CONTEXT)" ] || { echo "❌ KUBE_CONTEXT is required."; exit 1; }
+	$(KUBECTL) rollout restart deployment -n $(NAMESPACE) -l $(FL_CLIENT_SELECTOR)
+	$(KUBECTL) rollout status deployment -n $(NAMESPACE) -l $(FL_CLIENT_SELECTOR) --timeout=$(HELM_TIMEOUT)
 
 stage-kit: ## Place this trust's FL participant kit onto the node (run BEFORE deploy)
 	## The chart never fetches the kit — a trust holds no FLIP AWS credentials, and the

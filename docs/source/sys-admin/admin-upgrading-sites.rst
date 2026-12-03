@@ -112,8 +112,9 @@ of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the imag
 command in step 4, which also recreates the containers on the new values.
 
 On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
-KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), and step 4's
-upgrade applies it.
+KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
+``make -C trust/deploy/helm restart-fl-clients KUBE_CONTEXT=<kube-context>`` so the FL client reads the new FL files;
+step 4's upgrade applies the rest.
 
 .. important::
 

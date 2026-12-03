@@ -50,6 +50,15 @@ def test_the_folder_is_removed_however_the_install_ends():
     assert "trap 'rm -rf" in make(*ARGS)
 
 
+def test_a_running_trusts_fl_clients_are_restarted_by_their_own_target():
+    """Live check for FLIP#2300: a running client's mounts of a re-staged kit folder are empty."""
+    cmd = ["make", "-n", "restart-fl-clients", "KUBE_CONTEXT=test"]
+    out = subprocess.run(cmd, cwd=CHART_DIR, capture_output=True, text=True, timeout=120).stdout
+    assert "rollout restart deployment" in out
+    assert "app.kubernetes.io/component=fl-client,app.kubernetes.io/instance=" in out
+    assert "restart-fl-clients" in make(*ARGS), "install-kit names it as the next step"
+
+
 def test_missing_arguments_are_refused_before_anything_is_decrypted():
     for args in (ARGS[1:], (ARGS[0], *ARGS[2:]), (*ARGS[:2], ARGS[3]), ARGS[:3], (*ARGS, "KIT_SOURCE=s3")):
         out = make(*args, dry=False)

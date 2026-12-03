@@ -348,6 +348,9 @@ creates or updates the kit file and stages its FL files, so run it before Step 2
 
    make -C trust/deploy/helm install-kit FILE=<downloaded file> KIT=<CODE> HUB=<env> KUBE_CONTEXT=<kube-context>
 
+On a trust that is already running, follow it with ``make -C trust/deploy/helm restart-fl-clients
+KUBE_CONTEXT=<kube-context>`` while no FL job runs: a running FL client keeps the kit it started with.
+
 ``NODE`` and ``KIT_MOVED`` mean what they mean for ``stage-kit`` below, and ``KIT_SOURCE=secret`` writes the kit
 Secret instead (see the managed-cluster section). The decrypted FL files exist only for the length of the command, in
 an owner-only folder under the chart's ``build/``.

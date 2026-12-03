@@ -525,11 +525,12 @@ last downloaded from the UI. A trust whose kit was never downloaded there shows 
    ``install-kit`` replaces the hub-shared settings and the FL files and keeps everything the site set. It also keeps
    the image tags (``DOCKER_TAG``, ``DOCKER_FL_TAG``): those move only with ``upgrade-onprem-trust``.
 
-   On a Kubernetes cluster the same two steps are:
+   On a Kubernetes cluster the same steps are:
 
    .. code-block:: shell
 
       make -C trust/deploy/helm install-kit FILE=<path to the downloaded file> KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>
+      make -C trust/deploy/helm restart-fl-clients KUBE_CONTEXT=<kube-context>   # so the FL client reads the new FL files
       make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=prod TAG=<the release the trust runs> KUBE_CONTEXT=<kube-context>
 
    Add ``KIT_SOURCE=secret`` to the first where the kit is in a Secret (AKS, EKS).
