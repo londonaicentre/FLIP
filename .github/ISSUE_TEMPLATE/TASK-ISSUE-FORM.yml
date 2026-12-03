@@ -16,7 +16,7 @@ title: "[Task]: "
 type: Task
 projects: ["londonaicentre/10"]
 body:
-  - type: input
+  - type: textarea
     id: short-description
     attributes:
       label: Description
@@ -47,10 +47,3 @@ body:
       placeholder: ex. The Network Team are currently at capacity and may be unable to complete the task in the usual timeframe
     validations:
       required: false
-  - type: checkboxes
-    id: project-admin
-    attributes:
-      label: Assign the relevant label(s) and, if known, Milestone to this task
-      options:
-        - label: I confirm I have assigned the relevant label(s) and, if known, Milestone to this task
-          required: true

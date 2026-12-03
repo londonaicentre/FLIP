@@ -72,8 +72,8 @@ backends are also provisioned in-tree (gitignored): `deploy/fl_backend.mk` point
 | Containers | Docker, Docker Compose, Docker Swarm (XNAT) |
 | Infrastructure | Terraform/OpenTofu (AWS), Ansible (EC2 + on-prem provisioning) |
 | FL frameworks | NVIDIA FLARE, Flower |
-| Auth | AWS Cognito |
-| Storage | AWS S3 |
+| Auth | AWS Cognito (stag/prod), Keycloak (development) |
+| Storage | AWS S3 (stag/prod), RustFS (development) |
 | CI/CD | GitHub Actions |
 
 ## Common Commands
@@ -135,7 +135,7 @@ the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
 ### Testing
 
 ```bash
-make unit_test             # All unit tests across all services (from root)
+make unit_test             # Unit tests of flip-api, flip-ui and the trust services (from root); every other tree has its own target
 make integration_test      # flip-api + trust integration tests (from root)
 make tests                 # flip-ui unit + e2e tests, then flip-api test suite (from root)
 make -C fl-tutorials test  # ruff + both CPU-only pytest suites (tutorial-app + per-dataset; no GPU/dataset/FL image)
@@ -407,13 +407,13 @@ After changes, evaluate if docs need updating:
 | Change Type | Documentation to Review |
 |-------------|------------------------|
 | New service/component | `README.md`, `CONTRIBUTING.md`, `docs/source/components.rst` |
-| New API endpoints | `docs/source/api-reference.rst`, service `README.md` |
-| Changed env vars | `.env.development.example`, `CONTRIBUTING.md`, `docs/source/sys-admin.rst` |
+| New API endpoints | `docs/source/components/component-central-hub.rst` (the hub's REST endpoint table), service `README.md` |
+| Changed env vars | `.env.development.example`, the `AGENTS.md` that documents the variable (see Key Environment Variables), the `docs/source/deploy-flip/` page of the deployment that sets it |
 | New dependencies | `CONTRIBUTING.md`, service `README.md` |
-| Changed deployment config | `deploy/README.md`, `docs/source/sys-admin.rst` |
+| Changed deployment config | `deploy/README.md`, the matching page under `docs/source/deploy-flip/` |
 | Central Hub AWS resources (`deploy/aws/*.tf`) | `deploy/aws/architecture/central_hub.py` — the drawn-node map; `tests/test_architecture_diagram.py` fails CI when a drawn resource disappears or a load-bearing one is added undrawn. Then `make aws-diagram` for the two README copies; `docs/source/deploy-flip/deploy-central-hub-aws-lza.rst` if the prose changes (the components page is deployment-agnostic) |
 | Trust node Terraform (`trust/deploy/terraform/{aws/ec2,aws/eks,azure}/**/*.tf`) | That tree's `architecture/` script (`trust_ec2.py` / `trust_eks.py` / `trust_azure.py`): its `tests/test_architecture_diagram.py` fails when a drawn resource disappears or a load-bearing one is added undrawn. The docs build renders the figures on `deploy-flip-node-aws-ec2.rst` / `deploy-flip-node-aws-eks.rst` / `deploy-flip-node-azure.rst` + `deploy-flip-node-azure-aks.rst` |
-| New Make targets | `CONTRIBUTING.md`, this file |
+| New Make targets | The `AGENTS.md` nearest the Makefile. This file only for a command used across the repo |
 | User-facing workflow changes | `docs/source/user-guides.rst` |
 | FL framework features | `docs/source/components/component-fl-nets.rst` |
 | Trust service changes | `trust/README.md`, relevant `trust/*/README.md`, `docs/source/components/component-trust-apis.rst` |
@@ -425,7 +425,7 @@ After changes, evaluate if docs need updating:
 ### Python
 
 - Line length: 120. Linter: Ruff (`[tool.ruff.lint]`, `preview = true`: `select = ['I', 'F', 'E', 'W', 'PT', 'UP006', 'UP007', 'UP035', 'UP042', 'UP045']`; `UP042` enforces `StrEnum` over the legacy `(str, Enum)` pattern). Type checker: mypy.
-- Docstrings: Google style. Naming: snake_case. Imports: alphabetically sorted.
+- Docstrings: Google style, with `Args`/`Returns`/`Raises` sections where they say more than the signature does (always in `flip-utils`, whose reference is generated from them). Naming: snake_case. Imports: alphabetically sorted.
 - Source layout: one package per service, named after it — under `src/` in flip-api and trust/omop-db (`src/flip_api/`, `src/omop_db_tools/`), at the service root in trust-api, imaging-api and data-access-api (`trust_api/`, …), and `flip/` in flip-utils. Tests: `tests/unit/` + `tests/integration/` in flip-api, `tests/unit/` in flip-utils; the trust APIs keep unit tests directly under `tests/` (by module) beside `tests/integration/`.
 - Test placement: a test goes in `tests/integration/` if and only if it touches a real backing service (Postgres via `session` fixture, real AWS, a running sibling API, real Orthanc/XNAT/OMOP). If every external dependency is mocked, it's a unit test (in `tests/unit/` where the project has one). FastAPI `TestClient` alone does not make a test "integration". Tests for the tutorial tree live outside any service, in `fl-tutorials/tests/` — CPU-only, running in flip-utils' env (`flip-utils[nvflare,flower,full]`), with fixtures synthesised in-process; anything needing real training stays with the GPU simulator harness. See `CONTRIBUTING.md` ("Where does my test go?") for the canonical rule.
 - Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates through RDS Proxy with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
@@ -439,7 +439,7 @@ After changes, evaluate if docs need updating:
 ### General
 
 - All files include Apache 2.0 copyright header.
-- Commits must be signed off (DCO): `git commit -s`
+- Commits must be signed off (DCO) as the configured git user, with no co-author or tool trailer: `git commit -s`
 - Every issue carries its metadata from creation. The issue forms set some of it, but `gh issue create` uses none of
   them, so pass it yourself:
   - **Type** (`--type`, always): one of the org's types, `Bug`, `Feature`, `Task` or `Spike`. The type is what kind of
@@ -458,6 +458,12 @@ After changes, evaluate if docs need updating:
   - **Assignee** (`--assignee`) when someone is picking it up; **parent** (`--parent <epic>`) and `--blocked-by` /
     `--blocking` when it belongs to an epic or a dependency is known.
 - PRs target `develop`. Branch naming: `[ticket_id]-[task_name]`.
+- A PR body says why, what changes, how it was checked (the commands and what they printed) and what was not checked or
+  is still owed. `gh pr create --body` does not apply `.github/pull_request_template.md`, so write those sections
+  yourself, and give the PR one of the release-notes labels `.github/release.yml` sorts by (`make release-prepare`
+  catches only a PR with no label at all; one with only an area label lands under "Other Changes").
+- Comments describe the code as it is and the reason for it. What it used to be, and the review that changed it, belong
+  in the commit message.
 - A PR links its issue on the template's `Fixes #<issue>` line and has a title written for the release notes, which
   are built from PR titles: the issue's title usually fits, the branch name never does. The reviewer checks the change
   against the issue's acceptance criteria. No bot does either (FLIP#2257).
@@ -565,13 +571,13 @@ Every workflow with a `pull_request` trigger carries the same `concurrency` bloc
 
 ### PR path gate: service suites run only for the paths they cover (PRs into develop)
 
-The eight service test workflows (`test_flip_ui.yml`, `test_flip_api.yml`, the four `test_trust_*_api.yml`/`test_trust_omop_db.yml`, `test_trust_data_tools.yml`, and `local_auth_smoke.yml` — the AWS-free hub boot, Keycloak login and object-store round-trip smoke, FLIP#919/#1291) fire on every PR but run their jobs only when the PR touches the paths they cover; a PR into `main` always runs everything. A `paths:` filter on `pull_request` cannot express that (one list for every target branch), so each workflow's first job calls the reusable `.github/workflows/pr_paths_changed.yml`, which runs `scripts/pr_paths_changed.py` against the PR's file list (`gh api pulls/N/files`, hence `pull-requests: read` on that job; a renamed file counts under its old name too, and a listing at the API's 3000-file cap, or shorter than the PR's `changed_files`, runs every suite) and every test job `needs: changes` + `if: needs.changes.outputs.run == 'true'` — a skipped job reports *skipped*, never a missing check. The gate's list is the workflow's push `paths:` filter **verbatim** (GitHub's own pattern syntax, `*` stops at `/`, `**` does not); `scripts/tests/test_pr_paths_changed.py` fails when the two drift, when a job in a gated workflow lacks the `needs`/`if` pair, or when a `paths:` filter appears on `pull_request`. Touching the gate itself (script or reusable workflow) re-runs every suite. A workflow's list must name every input its suite consumes, including the ones outside its own tree — the root `.env.development.example` (copied to `.env.development`, which `flip_api`/`trust_api`/`data_access_api` `config.py` read as their `env_file`) and the `deploy/*.mk` fragments the Makefiles parse-time-include — or a PR confined to one of those reaches `develop` with no service suite having run. Adding a service test workflow with a push path filter means gating it the same way and listing it in the test's `GATED_WORKFLOWS`. `docs.yml` and the secret-scanning workflow stay unfiltered on purpose.
+The service test workflows in `GATED_WORKFLOWS` (`scripts/tests/test_pr_paths_changed.py`: `test_flip_ui.yml`, `test_flip_api.yml`, the four `test_trust_*_api.yml`/`test_trust_omop_db.yml`, `test_trust_data_tools.yml`, `test_snowflake_specs.yml`, and `local_auth_smoke.yml` — the AWS-free hub boot, Keycloak login and object-store round-trip smoke, FLIP#919/#1291) fire on every PR but run their jobs only when the PR touches the paths they cover; a PR into `main` always runs everything. A `paths:` filter on `pull_request` cannot express that (one list for every target branch), so each workflow's first job calls the reusable `.github/workflows/pr_paths_changed.yml`, which runs `scripts/pr_paths_changed.py` against the PR's file list (`gh api pulls/N/files`, hence `pull-requests: read` on that job; a renamed file counts under its old name too, and a listing at the API's 3000-file cap, or shorter than the PR's `changed_files`, runs every suite) and every test job `needs: changes` + `if: needs.changes.outputs.run == 'true'` — a skipped job reports *skipped*, never a missing check. The gate's list is the workflow's push `paths:` filter **verbatim** (GitHub's own pattern syntax, `*` stops at `/`, `**` does not); `scripts/tests/test_pr_paths_changed.py` fails when the two drift, when a job in a gated workflow lacks the `needs`/`if` pair, or when a `paths:` filter appears on `pull_request`. Touching the gate itself (script or reusable workflow) re-runs every suite. A workflow's list must name every input its suite consumes, including the ones outside its own tree — the root `.env.development.example` (copied to `.env.development`, which `flip_api`/`trust_api`/`data_access_api` `config.py` read as their `env_file`) and the `deploy/*.mk` fragments the Makefiles parse-time-include — or a PR confined to one of those reaches `develop` with no service suite having run. Adding a service test workflow with a push path filter means gating it the same way and listing it in the test's `GATED_WORKFLOWS`. `docs.yml` and the secret-scanning workflow stay unfiltered on purpose.
 
 ### Terraform runs in CI (FLIP#962)
 
 `validate_terraform.yml` does the credential-free `fmt`/`validate` pass for the hub tree, and
 `validate_terraform_azure.yml`, `validate_terraform_aws_node.yml` and `validate_terraform_snowflake.yml` do it
-for the trust roots, each on its own paths (FLIP#2021). On top of that, three
+for the trust roots, each on its own paths (FLIP#2021). On top of that, these
 OIDC-authenticated workflows drive real state — no long-lived AWS keys in GitHub: `terraform_plan.yml`
 (plan staging on every PR touching `deploy/aws/**`), `terraform_apply.yml` (every push to
 `develop` → stag, which starts staging first and stops it again after a hold; every push to `main` → **prod**),
@@ -616,7 +622,7 @@ A run of an image workflow on a `v*.*.*` tag ref builds **every** image at that 
 `:v<X.Y.Z>` (FLIP#1204) — release identity for the sites — and **only** that tag: the `sha-` tags belong to
 the branch build of the same commit and stay immutable (a second push would swap the image under a
 sha-pinned hub, with a different `FLIP_RELEASE` baked in). For a real release `release.yml`
-**dispatches** the fourteen builds at the tag it created (`gh workflow run … --ref v<X.Y.Z>`): the tag is
+**dispatches** every image build at the tag it created (`gh workflow run … --ref v<X.Y.Z>`): the tag is
 pushed with `GITHUB_TOKEN`, and GitHub starts no workflow for an event created that way, so the
 workflows' own `push.tags` trigger only ever fires for a hand-pushed tag (a release candidate), and MONAI Label's has none: it builds only at a real release (FLIP#2180).
 `.github/tests/workflows/test_release.py` pins the dispatch roster to the publishing workflows. Every
@@ -682,23 +688,3 @@ training code never handles the header — it calls `flip.*` and the package for
 
 Threat model, per-service code paths and key rotation:
 [`trust/AGENTS.md`](trust/AGENTS.md#trust-internal-service-authentication).
-
-## Code Modification Rules
-
-1. Follow existing code style and conventions.
-2. Add/update tests covering new functionality.
-3. Run `make test` or `make unit_test` before committing.
-4. Update documentation as needed.
-5. Commit with clear messages. All commits signed off by human author alone (`git commit -s`).
-6. Add new deps to `pyproject.toml` or `package.json`, document in service README.
-7. Use SOLID principles. Aim for high test coverage on critical paths.
-
-## Documentation Files
-
-Key docs (read on demand):
-
-- Auth/deployment: `docs/source/sys-admin.rst`
-- Components: `docs/source/components.rst`
-- API reference: `docs/source/api-reference.rst`
-- User guides: `docs/source/user-guides.rst`
-- AWS deployment: `deploy/aws/README.md`
