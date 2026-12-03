@@ -12,11 +12,11 @@
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
 		check-onprem-trust \
-		restart restart-fl restart-no-trust ci tests debug create-networks remove-networks recreate-networks \
+		restart restart-fl restart-no-trust tests debug create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
-		deploy-trust-k8s undeploy-trust-k8s \
+		deploy-trust-k8s undeploy-trust-k8s help \
 		up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust \
 		demo-video demo-users seed-demo-projects reset-keycloak \
 		_release-tag release-prepare release-instance release-verify release-gates release-record release-main-check
@@ -27,7 +27,7 @@
 # name the AWS Makefile and register-trusts.sh use; KIT= finds a kit under its
 # pre-FLIP#1479 name too (env_mode.mk's kit_file). The hub env-file check runs for every
 # goal but the on-prem trust verbs, which read only the trust's kit.
-READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust,$(MAKECMDGOALS)),yes)
+READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust check-onprem-trust deploy-trust-k8s undeploy-trust-k8s,$(MAKECMDGOALS)),yes)
 include deploy/env_mode.mk
 MAIN_ENV_FILE=$(ENV_FILE_NAME)
 
@@ -36,7 +36,7 @@ MAIN_ENV_FILE=$(ENV_FILE_NAME)
 # hardcoding .env.development. That is what lets a second hub run from ONE checkout:
 #     make up MAIN_ENV_FILE=.env.b.development
 export MAIN_ENV_FILE
-$(info Using MAIN_ENV_FILE: $(MAIN_ENV_FILE))
+$(if $(READS_HUB_ENV_FILE),$(info Using MAIN_ENV_FILE: $(MAIN_ENV_FILE)))
 
 # Replace environment variables by the values from the .env files.
 # The sed extracts ONLY real assignments (`^KEY=`): a plain `sed 's/=.*//'` also
@@ -332,7 +332,8 @@ down-onprem-trust:
 # the operator's behalf because Hub-shared values + FL kit S3 slice both
 # need prod AWS creds the operator doesn't have.
 onboard-onprem-trust:
-	@$(MAKE) -C trust onboard-onprem-trust KIT=$(or $(KIT),Trust_2) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
+	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
+	@$(MAKE) -C trust onboard-onprem-trust KIT=$(KIT) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
 
 # Stop all containers
 down: _check-compose-project-owner generate-keycloak-secrets
@@ -437,8 +438,6 @@ restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
 	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
 	${DOCKER_COMMAND} rm -fsv flip-api
 	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
-ci:
-	act --env-file .env.development
 # Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
@@ -578,7 +577,7 @@ integration_test:
 	$(MAKE) -C flip-api integration_test
 	$(MAKE) -C trust integration_test
 
-# Release pipeline (FLIP#1608, CONTRIBUTING § Cutting a release). Each step is one script under
+# Release pipeline (FLIP#1608, docs/developer/releasing.md). Each step is one script under
 # scripts/release/; TAG=vX.Y.Z throughout, INSTANCE defaults to rel<XYZ>. PR=<n> pins the gates to the
 # release PR's head.
 #   release-prepare   bump versions, make lock, empty Release checks (DRY_RUN=1 previews)
@@ -816,10 +815,34 @@ sync-trust-kits:
 	@rc=0; for code in $(call kit_codes,trust/); do $(MAKE) sync-trust-kit KIT="$$code" || rc=1; done; exit $$rc
 
 # ---------------------------------------------------------------------------
+# The everyday verbs only; each tree's own Makefile and AGENTS.md hold the rest.
+help: ## Show the everyday commands
+	@echo "FLIP: everyday commands (run from the repo root)"
+	@echo ""
+	@echo "Development stack (hub + two example trusts on this machine):"
+	@echo "  make up [BUILD=true]            start everything (BUILD=true rebuilds from local source)"
+	@echo "  make down                       stop everything"
+	@echo "  make restart                    stop, then start"
+	@echo "  make unit_test                  unit tests of every service"
+	@echo "  make e2e_smoke                  one project end to end against the running stack"
+	@echo ""
+	@echo "A trust on this host with Docker Compose (KIT=<CODE>, the <CODE> in trust/.env.<CODE>.prod; HUB=stag for staging):"
+	@echo "  make -C trust install-kit FILE=<downloaded kit>   install a kit downloaded from the FLIP UI"
+	@echo "  make onboard-onprem-trust KIT=<CODE>              readiness checklist; starts nothing"
+	@echo "  make up-onprem-trust KIT=<CODE>                   FIRST install only: it starts XNAT empty"
+	@echo "  make check-onprem-trust KIT=<CODE>                check the running node"
+	@echo "  make upgrade-onprem-trust KIT=<CODE>              move to the hub's release, data kept"
+	@echo "  make down-onprem-trust KIT=<CODE>                 stop the node, data kept"
+	@echo ""
+	@echo "A trust on Kubernetes:"
+	@echo "  make deploy-trust-k8s KIT=<CODE> HUB=<env>        install or update the flip-trust chart"
+	@echo ""
+	@echo "More: make -C trust help | make -C trust/deploy/helm help | make -C deploy/aws help HUB=<env>"
+
 # Kubernetes Helm chart targets
 # ---------------------------------------------------------------------------
 deploy-trust-k8s: ## Deploy trust services to Kubernetes via Helm
-	$(MAKE) -C trust/deploy/helm deploy
+	$(MAKE) -C trust/deploy/helm deploy-trust-k8s
 
 undeploy-trust-k8s: ## Remove trust services from Kubernetes
 	$(MAKE) -C trust/deploy/helm undeploy

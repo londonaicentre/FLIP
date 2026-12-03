@@ -49,7 +49,6 @@ from flip_api.model_services import (
     get_job_types,
     get_metrics,
     retrieve_logs_for_model,
-    retrieve_model_status_from_logs,
     retrieve_trusts_in_model,
     save_model,
 )
@@ -212,7 +211,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_all_models.router,
     get_metrics.router,
     retrieve_logs_for_model.router,
-    retrieve_model_status_from_logs.router,
     retrieve_trusts_in_model.router,
     save_model.router,
     # Private services

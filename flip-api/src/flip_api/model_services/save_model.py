@@ -29,7 +29,6 @@ from flip_api.utils.project_manager import get_project_by_id
 router = APIRouter(prefix="/model", tags=["model_services"])
 
 
-# [#114] ✅
 @router.post("", status_code=status.HTTP_200_OK, response_model=IId)
 def save_model(
     request: Request,

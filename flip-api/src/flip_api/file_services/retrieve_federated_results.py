@@ -26,7 +26,6 @@ from flip_api.utils.s3_client import PresignAudience, S3Client
 router = APIRouter(prefix="/files", tags=["file_services"])
 
 
-# [#114] ✅
 @router.get("/model/{model_id}/fl/results", response_model=list[str])
 def retrieve_federated_results(
     model_id: UUID,

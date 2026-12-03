@@ -416,6 +416,8 @@ AWS_STUB_ENV = {
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
+    "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FL_API_KEY": "probe",  # pragma: allowlist secret
     "MANAGE_DNS": "false",
 }
@@ -493,6 +495,12 @@ class MakeKitSelection(unittest.TestCase):
         assert Path(args[args.index("--kit-file") + 1]) == self.root / "trust" / expected, args
         assert self.hub_file.read_text() == (hub or ("" if subdir == "trust" else "prod"))
         return output
+
+    def test_the_checklist_needs_a_kit_named(self):
+        """It checked `Trust_2` when none was given; its sibling verbs refuse."""
+        result = self.make("onboard-onprem-trust")
+        assert result.returncode != 0, result.stdout
+        assert "KIT=<CODE> is required" in result.stdout, result.stdout + result.stderr
 
     def test_a_kit_under_two_names_is_refused(self):
         """Only one of them holds the live kit; choosing either silently could deploy the stale one."""
@@ -831,7 +839,7 @@ print(json.dumps({'ready': ready, 'governance': hint[1:hint.rfind('`')]}))
             expected = requested if Path(requested).is_absolute() else f"trust/{requested}"
             assert result.returncode != 0, result.stdout
             assert f"Kit file {expected} not found" in result.stdout, result.stdout
-            assert f"Copy {expected}.example to {expected}" in result.stdout, result.stdout
+            assert f"copy it to {expected}." in result.stdout, result.stdout
             assert "trust//" not in result.stdout, result.stdout
 
     def test_both_gate_callers_and_the_deployment_use_the_same_file(self):

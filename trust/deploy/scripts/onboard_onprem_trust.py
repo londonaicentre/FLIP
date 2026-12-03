@@ -23,9 +23,10 @@ on-disk contents, OMOP / Orthanc data dirs.
 Each check renders ✅ (pass), ❌ (fail with concrete fix hint), or ⏳
 (pending — depends on something earlier that hasn't been satisfied yet,
 typically the kit file). Runs every check even when the kit file is
-absent so a first-time operator can run `make onboard-onprem-trust`
-straight after cloning the repo and see what they need to ask the FLIP
-admin for.
+absent so a first-time operator can run `make onboard-onprem-trust KIT=<CODE>`
+straight after cloning the repo, with the code the FLIP admin will register the
+trust under, and see what they need to ask the FLIP admin for. The root Makefile
+requires KIT; run directly, the script still defaults to Trust_2.
 
 Exits 0 when ready (warnings allowed), 1 when a check failed or is pending, 2 when
 the checklist itself could not run. The root Makefile's
@@ -35,7 +36,8 @@ in the stack.
 
 Usage:
     uv run trust/deploy/scripts/onboard_onprem_trust.py [KIT] [--kit-file PATH]
-    # KIT defaults to Trust_2; without --kit-file, reads trust/.env.<KIT>.
+    # KIT defaults to Trust_2 here (`make onboard-onprem-trust` requires it); without --kit-file,
+    # reads trust/.env.<KIT>.
     # Make passes its resolved kit path, including the selected environment suffix.
 """
 
@@ -1686,7 +1688,7 @@ def main() -> None:
         "kit",
         nargs="?",
         default=None,
-        help="Slot name (e.g. Trust_2). Defaults to Trust_2 — the conventional on-prem slot.",
+        help="Kit code, the <CODE> in trust/.env.<CODE>.<hub> (e.g. GSTT). Defaults to Trust_2 when run directly.",
     )
     parser.add_argument(
         "--kit-file",

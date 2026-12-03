@@ -437,21 +437,25 @@ To check a host before deploying, run the preflight alone:
 
 .. note::
 
-   The repo-root ``make deploy-trust-k8s`` and the chart's plain ``make -C trust/deploy/helm deploy`` install the
-   chart **without** the per-trust override and without patching the keys. Use the ``deploy-trust-k8s KIT=<CODE>``
-   form above for a registered trust.
+   The chart's plain ``make -C trust/deploy/helm deploy`` installs the chart **without** the per-trust override
+   and without patching the keys. Use the ``deploy-trust-k8s KIT=<CODE>`` form above for a registered trust; the
+   repo-root ``make deploy-trust-k8s KIT=<CODE> HUB=<env>`` runs the same recipe.
+
+The preflight refuses a first install that has no ``values-secrets.yaml`` (step 2) on a cluster that holds no trust
+Secret: the chart would create none, and every pod would wait on it for the whole ``HELM_TIMEOUT``. If an earlier
+install was interrupted in that state, see :ref:`ts-k8s-pending-install`.
 
 The wait budget: ``HELM_TIMEOUT``
 =================================
 
 The deploy waits for the core workloads to roll out, then for the ``xnat-init`` job, which configures XNAT after
-install. ``HELM_TIMEOUT`` (default ``30m``) bounds each of those waits (the rollout wait is one budget shared by all the
+install. ``HELM_TIMEOUT`` (default ``45m``) bounds each of those waits (the rollout wait is one budget shared by all the
 core workloads), and the standalone ``make -C trust/deploy/helm xnat-init`` uses the same budget. Time one run on
 your cluster (``kubectl get job -n flip-trust -w``), then raise it if needed:
 
 .. code-block:: shell
 
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=60m
 
 .. warning::
 
@@ -774,7 +778,8 @@ Uninstalling
 
    make -C trust/deploy/helm undeploy
 
-This runs ``helm uninstall`` on the release (``make undeploy-trust-k8s`` from the repo root does the same). To see
+This asks for a typed ``yes``, naming the release, namespace and context, then runs ``helm uninstall`` on the release
+(``make undeploy-trust-k8s`` from the repo root does the same; ``YES=1`` skips the question in a script). To see
 what is installed: ``make -C trust/deploy/helm list``.
 
 .. warning::

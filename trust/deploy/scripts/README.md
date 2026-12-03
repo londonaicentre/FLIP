@@ -83,7 +83,7 @@ a re-run.
 - **`site_upgrade.py`** — the plan phase of a site release upgrade (FLIP#1204): it picks the target
   tag, runs the guards, and pins the tag in the kit. It is invoked by `make -C trust upgrade-trust` and
   by the EC2 and Helm equivalents (see
-  [`AGENTS.md` "Site release upgrades"](../../../AGENTS.md#site-release-upgrades-flip1204)).
+  [`trust/deploy/AGENTS.md` "Site release upgrades"](../AGENTS.md#site-release-upgrades-flip1204)).
   - **Target tag**: defaults to what the hub reports on `/api/health`; `--tag vX.Y.Z` or
     `--tag sha-<short7>` overrides it. The script says when GitHub lists a newer release, and offers to
     stop and move to it only when the hub already runs it.

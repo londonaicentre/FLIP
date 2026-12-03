@@ -128,7 +128,7 @@ fi
 
 if [ "${PREP_OK}" != true ]; then
     record "stack up" false "skipped: a preparation step above failed"
-elif STACK_STARTED=true && make -C "${REPO_ROOT}/trust" up-trust KIT=SELFTEST HUB=prod FL_BACKEND="${BACKEND}"; then
+elif STACK_STARTED=true && make -C "${REPO_ROOT}/trust" up-trust KIT=SELFTEST HUB=prod FL_BACKEND="${BACKEND}" RESET_XNAT=1; then
     record "stack up" true "make -C trust up-trust KIT=SELFTEST HUB=prod"
 else
     record "stack up" false "up-trust failed; see the output above"

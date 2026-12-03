@@ -104,7 +104,7 @@ def test_undeploy_deletes_the_namespace_and_destroy_refuses_left_volumes():
 def test_undeploy_asks_before_it_deletes():
     out = make("undeploy", "KIT=EKS1", "HUB=stag").stdout
     assert "on context flip-stag-eks1? Type yes to continue" in out
-    assert out.index("Type yes") < out.index("undeploy || true")
+    assert out.index("Type yes") < out.index("undeploy YES=1 || true")
 
 
 def test_undeploy_without_a_kit_stops():
