@@ -48,6 +48,10 @@ workflow; the other three are CI-only:
   understand the dependency cooldown (`exclude-newer = "3 days"`, which needs uv >= 0.10.0). An
   older uv silently discards the whole `[tool.uv]` table and resolves with no cooldown at all,
   rewriting `uv.lock` with no warning worth noticing.
+- **`check_encryption_sync.sh`** (CI: `encryption-sync.yml`) — verifies that the hub-trust payload
+  envelope, `utils/encryption.py`, and its `test_encryption.py` are the same file in flip-api,
+  trust-api, imaging-api and data-access-api apart from the package name. The reason they are
+  copies is the one below; where each service reads the key from is its `utils/aes_key_source.py`.
 - **`check_fl_api_validation_sync.sh`** (CI: `fl-api-validation-sync.yml`) — verifies that the
   code the FLARE and Flower fl-api services share stays in sync: `safe_join` and
   `validate_bundle_url` (the SSRF and path-traversal guards in front of the server-side bundle

@@ -37,6 +37,11 @@ rewriting the unauthenticated ``task_type`` beside it.
 There is deliberately no fallback to the pre-FLIP#1179 CBC format: an unauthenticated
 ciphertext is never accepted, so a peer on either side of that change cannot exchange
 payloads with a peer on the other (the roll-out is a flag day; see ``deploy/README.md``).
+
+flip-api, trust-api, imaging-api and data-access-api each ship this file, and the four differ
+only in the package name of the import below (``scripts/check_encryption_sync.sh`` fails CI
+otherwise): change one and copy it to the rest. Where a service reads the key from is the part
+that does differ, and lives in its ``aes_key_source.py``.
 """
 
 import base64
@@ -48,8 +53,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from flip_api.config import get_settings
-from flip_api.utils.get_secrets import get_secret
+from flip_api.utils.aes_key_source import aes_key_base64
 
 _aes_key_cache: bytes | None = None
 
@@ -67,9 +71,8 @@ def _require_aes256(key: bytes) -> bytes:
 
 
 def get_aes_key() -> bytes:
-    """Retrieve the AES key and return it as bytes.
+    """Return the shared AES key as bytes.
 
-    In production, fetches from AWS Secrets Manager. In dev, uses the environment variable directly.
     Cached after first call — the key does not change during the lifetime of a process.
 
     Returns:
@@ -82,21 +85,19 @@ def get_aes_key() -> bytes:
     if _aes_key_cache is not None:
         return _aes_key_cache
 
-    stt = get_settings()
-    aes_key_b64 = get_secret("aes_key") if stt.ENV == "production" else stt.AES_KEY_BASE64
-    _aes_key_cache = _require_aes256(base64.b64decode(aes_key_b64))
+    _aes_key_cache = _require_aes256(base64.b64decode(aes_key_base64()))
     return _aes_key_cache
 
 
-#: Hex chars of the key fingerprint carried in the heartbeat reply (FLIP#1204). 48 bits of a
-#: SHA-256 over a 256-bit random key discloses nothing usable, and the route is API-key
-#: authenticated; it exists so a trust can tell a stale kit from a working one before a
-#: task fails to decrypt. trust-api computes the same digest over its own decoded key.
+#: Hex chars of the key fingerprint the hub sends in its heartbeat reply (FLIP#1204). trust-api
+#: digests its own decoded key the same way, so a trust can tell a stale kit from a working one
+#: before a task fails to decrypt. 48 bits of a SHA-256 over a 256-bit random key discloses
+#: nothing usable, and the route is API-key authenticated.
 _KEY_FINGERPRINT_CHARS = 12
 
 
 def aes_key_fingerprint() -> str:
-    """Short SHA-256 fingerprint of the raw shared key, for the trust heartbeat reply."""
+    """Short SHA-256 fingerprint of the raw shared key; the hub and a trust holding the same key agree on it."""
     return hashlib.sha256(get_aes_key()).hexdigest()[:_KEY_FINGERPRINT_CHARS]
 
 
