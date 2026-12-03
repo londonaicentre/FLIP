@@ -195,8 +195,7 @@ clients. On a deployed hub the workspace must hold the current kits (the ones un
 then:
 
 1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRYRUN=`).
-2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it. A
-   server restart needs every trust's FL client restarted afterwards.
+2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.

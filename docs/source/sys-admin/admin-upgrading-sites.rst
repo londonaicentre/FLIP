@@ -213,6 +213,10 @@ playbook; see :ref:`onprem-operator-access`):
    upgrade from one of them are lost.
 #. **Pull and recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on
    their bind mounts.
+#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
+   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
+   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
+   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>``.
 #. **Upgrade XNAT in place**:
 
    - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete

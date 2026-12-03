@@ -67,6 +67,32 @@ Onboarding is split between two people. Neither needs access to the other's mach
 On a Docker Compose host the site's Trust Admin downloads the kit from the FLIP UI instead of receiving it from the
 FLIP admin (:ref:`onboarding-kit-from-ui`). Kubernetes, AWS EC2 and Azure nodes still receive it from the FLIP admin.
 
+.. _deploy-trust-node-order:
+
+The order of the steps
+======================
+
+**A trust is registered on the hub before its node is installed.** The node cannot start without its kit, and the
+kit exists only once the hub knows the trust.
+
+#. **Prepare** (the trust). Work through :doc:`trust-readiness-checklist`. The host, the firewall rules and the data
+   can be made ready before the trust is registered, and the readiness command on a Docker Compose host changes
+   nothing, so it can run before the kit arrives.
+#. **Register** (FLIP admin). The trust is added to the hub and given an FL slot.
+#. **Get the kit** (Trust Admin or FLIP admin). On a Docker Compose host the site's Trust Admin downloads it from
+   the FLIP UI; on every other platform the FLIP admin sends it.
+#. **Tell the FLIP team your outbound address** (trust operator), so the hub's FL endpoint admits the node. Do it
+   before the install: on a Docker Compose host the node does not start while the FL endpoint drops its address.
+#. **Install** (trust operator). Check out the release the hub runs, put the kit in place and start the node, on the
+   page for your platform.
+#. **Check** (trust operator). The node polls the hub; on Kubernetes, also verify the DICOM path.
+#. **Load the vocabulary and the data** (trust operator, data team). The OMOP vocabulary, and the trust's own data
+   where the node's database does not already hold it.
+#. **First project** (researcher, Trust Admin). A project is staged at the trust, the Trust Admin approves it, and
+   the first training round runs.
+
+Steps 2 to 7 are the runbook on :doc:`onboarding-a-trust`.
+
 What is a kit?
 ==============
 

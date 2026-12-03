@@ -109,8 +109,9 @@ trustData:
     # DICOM set for. Since FLIP#1221 that is cxr_project: spleen and brain_mri publish tables
     # only and regenerate their DICOMs locally, which no in-cluster hook can do.
     projects: "cxr_project"
-    # The dataset partition (source_trust) this trust receives; defaults to trustNumber. The
-    # two are separate axes — see trust/README.md "Which partition a trust is seeded with".
+    # The dataset partition (source_trust) this trust receives. Empty = trustNumber wrapped round
+    # numTrusts (slot 3 of a two-partition dataset gets partition 1). The two are separate axes —
+    # see trust/README.md "Which partition a trust is seeded with".
     sourceTrust: ""
     numTrusts: 2
     # The FLIP git ref the seed tools (trust/omop-db's omop_db_tools, trust/orthanc/

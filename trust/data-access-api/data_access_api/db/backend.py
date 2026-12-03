@@ -38,6 +38,7 @@ from typing import Any, Literal
 
 import pandas as pd
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.exc import DisconnectionError
 from sqlglot import exp
 
 from data_access_api.config import OMOP_BACKEND_SNOWFLAKE, Settings, get_settings
@@ -114,6 +115,22 @@ class OmopBackend(ABC):
 
         Returns:
             str | None: The refusal reason, or None when the reference is acceptable.
+        """
+        return None
+
+    def reject_statement(self, sql: str) -> str | None:
+        """A reason the engine must not be sent this text, judged with the engine's own grammar.
+
+        The cohort validator works on sqlglot's reading of a query, and the engine reads the
+        emitted text with its own lexer. Where the engine's grammar is available it is asked
+        directly, on the validated text and again just before execution.
+
+        Args:
+            sql (str): The text about to be sent to the engine.
+
+        Returns:
+            str | None: The refusal reason, or None when the text is acceptable or the backend
+            has no grammar of its own to ask.
         """
         return None
 
@@ -199,8 +216,20 @@ class PostgresOmopBackend(OmopBackend):
     allowed_functions = allowed_table_functions | frozenset({"age", "make_date"})
 
     def create_engine(self) -> Engine:
-        """Build the psycopg2 engine, exactly as before the backend seam existed."""
-        return create_engine(get_settings().OMOP_DATABASE_URL.get_secret_value(), echo=False)
+        """Build the psycopg2 engine: read-only sessions, reset every time one is handed out.
+
+        The pool keeps a handful of server sessions and gives the next request whichever is
+        free, so anything one request leaves on its session is the next request's starting
+        point. ``_POSTGRES_SESSION_OPTIONS`` sets what a clean session is, and the ``checkout``
+        hook puts each session back to it before use.
+        """
+        engine = create_engine(
+            get_settings().OMOP_DATABASE_URL.get_secret_value(),
+            echo=False,
+            connect_args={"options": _POSTGRES_SESSION_OPTIONS},
+        )
+        event.listen(engine, "checkout", _postgres_reset_session)
+        return engine
 
     def allows_catalog(self, catalog: exp.Identifier) -> bool:
         """Never: Postgres has no cross-database references, so this can only be confusion."""
@@ -208,6 +237,53 @@ class PostgresOmopBackend(OmopBackend):
 
     def pinned_catalog(self) -> str | None:
         """None — there is no catalog namespace to pin on PostgreSQL."""
+        return None
+
+    def reject_statement(self, sql: str) -> str | None:
+        """Require that PostgreSQL's own parser reads the text as one SELECT over ``omop``.
+
+        pglast wraps libpg_query, the parser the server itself is built from, so this is the
+        server's reading of the text rather than sqlglot's: how many statements it holds, and
+        which relations it names. psycopg2 sends a query with the simple protocol, where the
+        server runs every statement in the string, so "exactly one" is checked here and not
+        left to the driver. Every relation must be ``omop``-qualified, or unqualified and the
+        name of a CTE in the statement: the validator qualifies every other reference, so an
+        unqualified name that is not a CTE is text the validator did not put there.
+        """
+        from pglast import ast, parse_sql
+        from pglast.parser import ParseError
+        from pglast.visitors import Visitor
+
+        try:
+            statements = parse_sql(sql)
+        except ParseError:
+            return "Could not validate query."
+        if len(statements) != 1:
+            return "Exactly one SQL statement is allowed per request."
+        statement = statements[0].stmt
+        if not isinstance(statement, ast.SelectStmt):
+            return "Only SELECT statements are allowed."
+
+        class Relations(Visitor):
+            def __init__(self) -> None:
+                super().__init__()
+                self.ctes: set[str] = set()
+                self.relations: list[ast.RangeVar] = []
+
+            def visit_CommonTableExpr(self, ancestors: object, node: ast.CommonTableExpr) -> None:
+                if node.ctename:
+                    self.ctes.add(node.ctename)
+
+            def visit_RangeVar(self, ancestors: object, node: ast.RangeVar) -> None:
+                self.relations.append(node)
+
+        found = Relations()
+        found(statement)
+        for relation in found.relations:
+            in_omop = relation.schemaname == "omop" and relation.catalogname is None
+            is_cte = relation.schemaname is None and relation.relname in found.ctes
+            if not (in_omop or is_cte):
+                return "A table reference is outside the 'omop' schema."
         return None
 
     def classify_error(self, orig: BaseException | None, message: str) -> MissingIdentifier | None:
@@ -229,6 +305,42 @@ class PostgresOmopBackend(OmopBackend):
     def age_years_sql(self, column: str) -> str:
         """``AGE()`` in whole years — the historical expression, kept byte for byte."""
         return f"DATE_PART('year', AGE(CURRENT_DATE, {column}))"
+
+
+# Session defaults sent in the connection's startup packet, which makes them the values
+# ``DISCARD ALL`` returns a session to.
+#   - default_transaction_read_only: every transaction on the session is READ ONLY. The role
+#     already holds no write grant; this also stops what a grant does not cover, such as the
+#     role altering its own password or settings.
+#   - standard_conforming_strings: a backslash in a plain ``'...'`` literal is a backslash.
+#     The cohort validator and pglast both read literals that way, so the server must too,
+#     whatever its own default.
+_POSTGRES_SESSION_OPTIONS = "-c default_transaction_read_only=on -c standard_conforming_strings=on"
+
+
+def _postgres_reset_session(dbapi_connection: Any, _connection_record: object, _connection_proxy: object) -> None:
+    """SQLAlchemy ``checkout`` hook: hand out a session that carries nothing from its last use.
+
+    ``DISCARD ALL`` puts every setting back to the connection's defaults and drops temporary
+    tables, prepared statements, cursors, advisory locks and LISTEN registrations. The pool's
+    own rollback on return does not: it undoes nothing that was committed. ``DISCARD ALL``
+    cannot run inside a transaction block, hence autocommit around it.
+
+    Args:
+        dbapi_connection (Any): The psycopg2 connection being checked out.
+
+    Raises:
+        DisconnectionError: When the session cannot be reset. The pool discards the connection
+            and tries another, so a session that cannot be cleaned is never used.
+    """
+    try:
+        dbapi_connection.autocommit = True
+        with dbapi_connection.cursor() as cursor:
+            cursor.execute("DISCARD ALL")
+        dbapi_connection.autocommit = False
+    except Exception as e:
+        logger.error(f"OMOP session could not be reset ({type(e).__name__}); discarding the connection")
+        raise DisconnectionError("OMOP session could not be reset") from None
 
 
 class SnowflakeOmopBackend(OmopBackend):

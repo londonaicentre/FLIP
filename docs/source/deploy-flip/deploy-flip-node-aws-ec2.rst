@@ -255,8 +255,10 @@ Before ``deploy``:
   (``/opt/flip/omop/db_data``) unless it does and the node has no kit bucket to load the vocabulary from.
   ``XNAT_DATA_DIR`` and ``COHORT_SNAPSHOT_STORAGE_DIR`` take any absolute path. ``upgrade`` fills nothing, so a
   live node keeps whatever absolute paths its kit names.
-- **A trust on slot 3 or above** needs ``SOURCE_TRUST=1`` (or 2): the mock dataset has two partitions,
-  and the seed defaults to the slot number.
+- **A trust on slot 3 or above** shares a partition of the mock dataset, which has two: the seed takes the slot
+  wrapped round them (slot 3 gets partition 1, slot 4 partition 2). ``SOURCE_TRUST=1`` (or 2) picks one, on the
+  ``make`` command line or as a line in the kit file, which ``seed`` and ``deploy`` read when the command line
+  names none. Put it in the kit so every later seed uses the same partition.
 - **A trust with its own data** sets ``TRUST_DATA_SEED=false`` in the kit: ``deploy`` and ``seed`` then load
   none of the sample data into its OMOP or Orthanc, only the vocabulary (with a ``KIT_BUCKET``). Any other
   value than ``true`` or ``false`` stops them before the stack is touched.
