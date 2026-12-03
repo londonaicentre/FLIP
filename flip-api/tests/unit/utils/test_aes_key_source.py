@@ -12,9 +12,14 @@
 
 """Tests for where the service reads the shared AES key from."""
 
+import base64
 from unittest.mock import patch
 
+import pytest
+
+from flip_api.config import get_settings
 from flip_api.utils.aes_key_source import aes_key_base64
+from flip_api.utils.encryption import get_aes_key
 
 
 def test_production_reads_the_key_from_secrets_manager():
@@ -39,3 +44,25 @@ def test_development_reads_the_key_from_the_env_file():
 
         assert aes_key_base64() == "from-env"
     get_secret.assert_not_called()
+
+
+@pytest.mark.parametrize(("env", "message"), [("production", "aes_key secret is empty"), ("development", "not set")])
+def test_an_empty_key_is_refused_by_name(env, message):
+    with (
+        patch("flip_api.utils.aes_key_source.get_settings") as get_settings_mock,
+        patch("flip_api.utils.aes_key_source.get_secret", return_value=""),
+    ):
+        get_settings_mock.return_value.ENV = env
+        get_settings_mock.return_value.AES_KEY_BASE64 = ""
+
+        with pytest.raises(ValueError, match=message):
+            aes_key_base64()
+
+
+def test_the_configured_key_reaches_the_envelope():
+    """Unmocked from settings to key, which every envelope test mocks (tests run with the development settings)."""
+    with patch("flip_api.utils.encryption._aes_key_cache", None):
+        key = get_aes_key()
+
+    assert key == base64.b64decode(get_settings().AES_KEY_BASE64)
+    assert len(key) == 32

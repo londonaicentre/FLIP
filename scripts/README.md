@@ -196,22 +196,11 @@ detect-secrets audit .secrets.baseline
 
 ### Troubleshooting
 
-#### uv, pre-commit or detect-secrets not found
+#### pre-commit or detect-secrets not found
 
-Install `uv` as in [Prerequisites](#prerequisites). Then make sure `~/.local/bin`, where uv puts itself and the
-tools it installs, is on your PATH:
-
-```bash
-# Add to your ~/.bashrc, ~/.zshrc, or ~/.config/fish/config.fish
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-If `pre-commit` or `detect-secrets` is still missing after fixing PATH, install them via Homebrew:
-
-```bash
-brew install pre-commit
-pip install detect-secrets  # Only if using pipx or virtual environment
-```
+`pip install pre-commit` puts the command in the active Python's scripts directory; if your shell cannot find it,
+install it with Homebrew (`brew install pre-commit`) instead. `detect-secrets` runs inside pre-commit's own environment,
+so it needs installing (`pip install detect-secrets`) only to run it by hand.
 
 #### TruffleHog Not Found
 
