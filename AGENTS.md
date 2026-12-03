@@ -72,6 +72,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 ### Running Services
 
 ```bash
+make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`)
 make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
 make up-no-trust           # Start central hub only

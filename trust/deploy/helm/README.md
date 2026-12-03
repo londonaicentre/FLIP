@@ -141,7 +141,7 @@ images that exist.
   will not run the pod (the image out of reach, an admission policy) gets the same steps printed as one command
   to run as root on the node (FLIP#1477). Under Pod Security `baseline` the chart's own hostPath mounts are refused
   too, so use the kit Secret there. `stage-vocab` goes the same way.
-- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) is `helm uninstall`. Every standalone PVC in the
+- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) asks for a typed `yes` (`YES=1` skips it), then is `helm uninstall`. Every standalone PVC in the
   chart has no `helm.sh/resource-policy: keep`, so uninstall deletes them (orthanc, xnat-web,
   data-access-api's cohort snapshots, grafana, shared images); only StatefulSet `volumeClaimTemplates`
   (`omop-db`, `xnat-db`, `loki`) survive.
