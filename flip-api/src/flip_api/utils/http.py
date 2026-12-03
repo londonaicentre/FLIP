@@ -146,7 +146,33 @@ def http_post(
             raise
 
 
-def http_delete(url: str, request_id: str | None = None, params: Sequence[tuple[str, str]] | None = None) -> Any:
+def http_put(url: str, data: dict, timeout: float | None = None) -> None:
+    """Perform an HTTP PUT request with a JSON body, for routes that answer with no content.
+
+    Args:
+        url (str): The URL to PUT to.
+        data (dict): JSON-serialisable body to send.
+        timeout (float | None): Optional request timeout in seconds. When None, httpx defaults are used.
+
+    Raises:
+        httpx.RequestError: If the request cannot be sent (connection, timeout, etc.).
+        httpx.HTTPStatusError: If the response status is 4xx/5xx (via ``raise_for_status``).
+    """
+    with httpx.Client() as client:
+        try:
+            response = client.put(url, headers=_headers(None, json_body=True), json=data, **_optional(timeout=timeout))
+            response.raise_for_status()
+        except httpx.RequestError as e:
+            logger.error(f"HTTP PUT failed for {url}: {e}")
+            raise
+
+
+def http_delete(
+    url: str,
+    request_id: str | None = None,
+    params: Sequence[tuple[str, str]] | None = None,
+    timeout: float | None = None,
+) -> Any:
     """Perform an HTTP DELETE request to the specified URL with optional request ID for tracing.
 
     Args:
@@ -154,6 +180,7 @@ def http_delete(url: str, request_id: str | None = None, params: Sequence[tuple[
         request_id (str | None): Optional value for the ``x-request-id`` header used for
             distributed tracing.
         params (Sequence[tuple[str, str]] | None): Optional query parameters; a key may repeat.
+        timeout (float | None): Optional request timeout in seconds. When None, httpx defaults are used.
 
     Returns:
         Any: Parsed JSON body when the response is JSON; otherwise the raw response text.
@@ -165,7 +192,7 @@ def http_delete(url: str, request_id: str | None = None, params: Sequence[tuple[
     headers = _headers(request_id)
     with httpx.Client() as client:
         try:
-            response = client.delete(url, headers=headers, **_optional(params=params))
+            response = client.delete(url, headers=headers, **_optional(params=params, timeout=timeout))
             response.raise_for_status()
             try:
                 return response.json()

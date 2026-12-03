@@ -189,6 +189,27 @@ def test_http_delete_no_request_id_sends_only_the_key(json_response):
     mock_del.assert_called_once_with("http://example.com/resource/1", headers=KEY_HEADER)
 
 
+# ---------------------------------------------------------------------------
+# http_put
+# ---------------------------------------------------------------------------
+
+
+def test_http_put_sends_the_key_and_the_json_body(json_response):
+    with patch.object(httpx.Client, "put", return_value=json_response) as mock_put:
+        http.http_put("http://example.com/supernode_keys/Trust_1", {"public_key": "KEY"}, timeout=30)
+    mock_put.assert_called_once_with(
+        "http://example.com/supernode_keys/Trust_1",
+        headers={**KEY_HEADER, "Content-Type": "application/json"},
+        json={"public_key": "KEY"},
+        timeout=30,
+    )
+
+
+def test_http_put_raises_on_an_error_status(error_response):
+    with patch.object(httpx.Client, "put", return_value=error_response), pytest.raises(httpx.HTTPStatusError):
+        http.http_put("http://example.com/supernode_keys/Trust_1", {"public_key": "KEY"})
+
+
 # --- query parameters (the FL API's ?study=, repeated per study) ---------------------------------
 
 STUDY_PARAMS = [("study", "a"), ("study", "b")]

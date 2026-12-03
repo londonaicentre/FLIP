@@ -689,3 +689,14 @@ def test_render_override_kit_host_path_is_under_the_data_root():
     kit = _FL_KIT | {"FL_KIT_DIR": "/opt/flip/fl-kit", "FLIP_DATA_ROOT": "/data/flip/ABC-prod"}
     out = sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
     assert "\nflClient:\n  kitHostPath: /data/flip/ABC-prod/fl-kit\n" in out
+
+
+def test_render_override_carries_the_kits_fl_enrolment():
+    """FL_ENROLMENT=true (FLIP#1851) turns the chart's enrolment on; anything but true or false is refused."""
+    out = sync_k8s_kit.render_override({**_FL_KIT, "FL_ENROLMENT": "true"}, "Trust_K8s", "eu-west-2")
+    assert "\n  enrolment:\n    enabled: true\n" in out
+    assert yaml.safe_load(out)["flClient"]["enrolment"] == {"enabled": True}
+    for kit in (_FL_KIT, {**_FL_KIT, "FL_ENROLMENT": "false"}):
+        assert "enrolment" not in sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
+    with pytest.raises(ValueError, match="FL_ENROLMENT must be true or false"):
+        sync_k8s_kit.render_override({**_FL_KIT, "FL_ENROLMENT": "1"}, "Trust_K8s", "eu-west-2")

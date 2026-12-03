@@ -41,7 +41,8 @@ Glossary
 
     FL kit slot
       The name an FL client is known by inside a federation (``Trust_1``, ``Trust_2``, …), fixed by its provisioned
-      participant kit: a certificate on FLARE, a SuperNode key pair on Flower. Slots are provisioned once per
+      participant kit or its :ref:`FL enrolment <admin-fl-enrolment>`: a certificate on FLARE, a SuperNode key pair
+      on Flower. Slots are provisioned once per
       :term:`FL net`; a trust claims one when it registers with the Central Hub, and that name, not the trust's
       hub-side name, is what appears in FL logs and in an app's ``AGGREGATION_WEIGHTS`` keys. See
       :ref:`flip-fl-nets`.

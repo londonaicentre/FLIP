@@ -184,6 +184,55 @@ def test_flower_kit_holds_the_ca_cert_and_this_supernodes_key_only(flower_kits, 
     assert members["fl-kit/net-1/keys/supernode_credentials_2"] == b"KEY-2"
 
 
+def test_keyless_flare_kit_has_no_credential_and_the_signers_root(flare_kits, hub, monkeypatch):
+    """FLIP#1851: the trust enrols its own key, and pins the root the signer signs with."""
+    hub(str(flare_kits))
+    monkeypatch.setattr(get_settings(), "FL_ENROLMENT_REQUIRED", True)
+    monkeypatch.setattr(trust_kit.fl_signer, "roots", lambda: {"net-1": "ROOT-1", "net-2": "ROOT-2"})
+    # A slot provisioned without credentials is complete in this mode.
+    for net in (1, 2):
+        (flare_kits / f"net-{net}/services/Trust_2/startup/client.key").unlink()
+
+    members = _open(_build(_registered(number=2, keys=True)))
+
+    kit_json = json.loads(members.pop("kit.json"))
+    assert kit_json["kit"]["fl_enrolment"] is True
+    startup = {name.rsplit("/", 1)[1] for name in members if "/net-1/" in name and "/startup/" in name}
+    assert startup == {"rootCA.pem", "fed_client.json", "sub_start.sh", "start.sh"}
+    assert members["fl-kit/net-1/services/Trust_2/startup/rootCA.pem"] == b"ROOT-1"
+    assert members["fl-kit/net-2/services/Trust_2/startup/rootCA.pem"] == b"ROOT-2"
+    assert set(kit_json["files"]) == set(members)
+
+
+def test_keyless_flare_kit_needs_the_signer(flare_kits, hub, monkeypatch):
+    hub(str(flare_kits))
+    monkeypatch.setattr(get_settings(), "FL_ENROLMENT_REQUIRED", True)
+    monkeypatch.setattr(get_settings(), "FL_SIGNER_URL", None)
+
+    with pytest.raises(TrustKitError, match="FL_SIGNER_URL not set"):
+        _build(_registered())
+
+    monkeypatch.setattr(trust_kit.fl_signer, "roots", lambda: {"net-1": "ROOT-1"})
+    with pytest.raises(TrustKitError, match="no root for net-2"):
+        _build(_registered())
+
+
+def test_keyless_flower_kit_is_the_ca_cert_alone(flower_kits, hub, monkeypatch):
+    hub(str(flower_kits), FLBackend.FLOWER)
+    monkeypatch.setattr(get_settings(), "FL_ENROLMENT_REQUIRED", True)
+
+    members = _open(_build(_registered(number=7)))  # a slot with no provisioned key at all
+
+    assert sorted(members) == ["fl-kit/net-1/certificates/ca.crt", "kit.json"]
+    assert json.loads(members["kit.json"])["kit"]["fl_enrolment"] is True
+
+
+def test_a_kit_says_nothing_of_enrolment_while_it_is_not_required(flare_kits, hub):
+    hub(str(flare_kits))
+
+    assert "fl_enrolment" not in json.loads(_open(_build(_registered()))["kit.json"])["kit"]
+
+
 @mock_aws
 def test_kits_are_read_from_an_s3_prefix(flower_kits, hub, monkeypatch):
     # The env file a test run loads may name a profile or a dev endpoint; moto needs a vanilla client.

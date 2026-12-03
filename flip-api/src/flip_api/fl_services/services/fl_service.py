@@ -37,6 +37,7 @@ from flip_api.domain.interfaces.fl import (
 )
 from flip_api.domain.schemas.status import FLJobStatus, JobStatus
 from flip_api.domain.schemas.types import FLBackend
+from flip_api.trusts_services.services.fl_enrolment import push_flower_keys
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT, encrypt
 from flip_api.utils.exceptions import JobAbortedError, NotFoundError
 from flip_api.utils.http import fl_api_error_message, http_delete, http_get, http_post
@@ -540,6 +541,8 @@ def submit_job(
     """
     url = f"{endpoint}/submit_job/{model_id}"
     if fl_backend == FLBackend.FLOWER:
+        # Keys the trusts enrolled themselves live only in the SuperLink's key volume (FLIP#1851).
+        push_flower_keys(endpoint, session)
         # Flower's submit restarts the SuperLink for the run, and on ECS waits for a fresh ServerApp task, before it
         # starts the run: see SUBMIT_JOB_TIMEOUT_BASE_SECONDS.
         timeout = flower_submit_timeout_seconds(len(trusts))

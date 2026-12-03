@@ -17,6 +17,9 @@ state lives in memory, and registers exactly the SuperNode keys of the slots it 
 so each Flower run gets a SuperLink that admits only its selected trusts' SuperNodes. Every start of the SuperLink
 has its own lifetime id, which ``GET {SUPERVISOR_URL}/lifetime`` reports for the SuperLink running now.
 
+``PUT`` and ``DELETE {SUPERVISOR_URL}/keys/<slot>`` give it, or take from it, the public key of a SuperNode whose
+trust made its own key pair and was approved on the hub (FLIP#1851).
+
 A net without ``SUPERVISOR_URL`` runs nothing unless the operator opts out with ``FLOWER_SUPERVISOR_DISABLED=1``:
 an unscoped net is a visible choice, never a missing variable.
 """
@@ -24,6 +27,7 @@ an unscoped net is a visible choice, never a missing variable.
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, NamedTuple
 
@@ -44,6 +48,9 @@ RESET_TIMEOUT_BASE_SECONDS = 180.0
 RESET_TIMEOUT_PER_SLOT_SECONDS = 30.0
 # How long fl-api waits for GET /lifetime.
 LIFETIME_TIMEOUT_SECONDS = 10.0
+# How long fl-api waits for a key change: one unregistration and one registration, up to 30 s each. One that queues
+# behind a reset can outlast it; the supervisor still completes it, and asking again changes nothing more.
+KEY_TIMEOUT_SECONDS = 90.0
 
 
 class SuperLinkLifetime(NamedTuple):
@@ -56,6 +63,14 @@ class SuperLinkLifetime(NamedTuple):
     ready: bool
     slots: list[str] | None = None
     keys: tuple[str, ...] = ()
+
+
+class SlotNode(NamedTuple):
+    """A slot after a key change: the id of the SuperLink lifetime running now and the slot's node on it, each None
+    when there is none (no SuperLink ready; a key the lifetime does not hold)."""
+
+    lifetime: str | None
+    node_id: str | None
 
 
 def _slot_list(value: Any) -> list[str] | None:
@@ -202,8 +217,57 @@ def read_lifetime() -> SuperLinkLifetime:
     return SuperLinkLifetime(lifetime, registered, True, slots, tuple(keys))
 
 
-def _call(path: str, body: dict[str, Any] | None, timeout: float) -> Any:
-    """Send one request to the supervisor with the key and return its JSON reply.
+def change_supernode_key(slot: str, public_key: str | None) -> SlotNode:
+    """Give the supervisor a slot's SuperNode public key, or with None have it remove the slot's key.
+
+    An idle SuperLink registers or unregisters the key at once; during a run only the supervisor's key file changes.
+
+    Args:
+        slot: The kit slot (``Trust_<N>``).
+        public_key: The SuperNode's OpenSSH public key line, or None to remove the slot's key.
+
+    Returns:
+        The SuperLink lifetime running now and the slot's node on it.
+
+    Raises:
+        HTTPException: 400 when the supervisor refuses the slot or the key (nothing changed); 503 when this net has
+            no supervisor; 502 when the change failed or the supervisor could not be asked.
+    """
+    if not supervisor_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"{SUPERVISOR_URL_ENV} is not set, so this net has no supervisor to hold SuperNode keys.",
+        )
+    path = "/keys/" + urllib.parse.quote(slot, safe="")
+    try:
+        if public_key is None:
+            reply = _call(path, None, KEY_TIMEOUT_SECONDS, "DELETE")
+        else:
+            reply = _call(path, {"public_key": public_key}, KEY_TIMEOUT_SECONDS, "PUT")
+    except urllib.error.HTTPError as err:
+        detail = _detail(err)
+        if err.code == status.HTTP_400_BAD_REQUEST:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"The SuperLink's supervisor refused the key: {detail}",
+            ) from err
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor could not change the key of {slot} ({err.code}): {detail}",
+        ) from err
+    fields = reply if isinstance(reply, dict) else {}
+    lifetime, node_id = fields.get("lifetime"), fields.get("node_id")
+    if "node_id" not in fields or not isinstance(lifetime, str | None) or isinstance(node_id, dict | list | bool):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"The SuperLink's supervisor answered without the slot's node: {reply!r}",
+        )
+    return SlotNode(lifetime, None if node_id is None else str(node_id))
+
+
+def _call(path: str, body: dict[str, Any] | None, timeout: float, method: str | None = None) -> Any:
+    """Send one request to the supervisor with the key and return its JSON reply; a GET without a body, else a POST,
+    unless ``method`` says otherwise.
 
     Raises:
         urllib.error.HTTPError: The supervisor answered with an error status.
@@ -221,7 +285,9 @@ def _call(path: str, body: dict[str, Any] | None, timeout: float) -> Any:
     if body is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode()
-    request = urllib.request.Request(url, data=data, method="GET" if body is None else "POST", headers=headers)
+    request = urllib.request.Request(
+        url, data=data, method=method or ("GET" if body is None else "POST"), headers=headers
+    )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)

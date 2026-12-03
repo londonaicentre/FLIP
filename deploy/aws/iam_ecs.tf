@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Four task roles, plus the ServerApp's on Flower, + one execution role. Per-service task roles enforce least
+# Four task roles, plus the ServerApp's on Flower and the signer's (run on NVFLARE only), + one execution role. Per-service task roles enforce least
 # privilege at the IAM layer: even if fl-server is compromised via an untrusted
 # FL client connection, its role cannot read AES_KEY_BASE64, trust API key
 # hashes, or any other flip-api-only secret because those ARNs are absent
@@ -480,6 +480,38 @@ resource "aws_iam_role" "ecs_fl_serverapp_task" {
   # FLIP#962: the CI apply role may only create or grant to a boundary-carrying
   # role. See locals.tf and ci/main.tf.
   permissions_boundary = local.iam_permissions_boundary_arn
+}
+
+############################
+# fl-signer task role
+############################
+#
+# The only role that may sign with the FL root keys (kms.tf, FLIP#1851), and it holds
+# nothing else: no secret, no bucket, and no ECS Exec, which would hand its
+# credentials to whoever may exec into the task. The keys' policy names this role;
+# the statement here is the identity half of the same grant. Like the keys it exists
+# on both backends (their policy names it); only NVFLARE runs a task under it.
+
+resource "aws_iam_role" "ecs_fl_signer_task" {
+  name               = "ecs-fl-signer-task-role"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  # FLIP#962: the CI apply role may only create or grant to a boundary-carrying
+  # role. See locals.tf and ci/main.tf.
+  permissions_boundary = local.iam_permissions_boundary_arn
+}
+
+data "aws_iam_policy_document" "ecs_fl_signer_task" {
+  statement {
+    sid       = "SignWithFlRootKeys"
+    actions   = ["kms:GetPublicKey", "kms:Sign"]
+    resources = [for key in aws_kms_key.fl_root : key.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "ecs_fl_signer_task" {
+  name   = "fl-signer-task-policy"
+  role   = aws_iam_role.ecs_fl_signer_task.id
+  policy = data.aws_iam_policy_document.ecs_fl_signer_task.json
 }
 
 ############################

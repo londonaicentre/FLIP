@@ -302,6 +302,14 @@
             "secretName": { "type": "string" }
           }
         },
+        "enrolment": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "FL enrolment (FLIP#1851): the FL credential is made on the trust and kept in the Secret <fullname>-fl-enrolment.",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
         "resources": {
           "type": "object",
           "properties": {

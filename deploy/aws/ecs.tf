@@ -56,3 +56,10 @@ resource "aws_cloudwatch_log_group" "ecs_fl_server_net_1" {
   name              = "/ecs/fl-server-net-1"
   retention_in_days = local.log_retention_days
 }
+
+# NVFLARE only (FLIP#1851). Each certificate the signer issues is one line here.
+resource "aws_cloudwatch_log_group" "ecs_fl_signer" {
+  count             = local.fl_signer_enabled ? 1 : 0
+  name              = "/ecs/fl-signer"
+  retention_in_days = local.log_retention_days
+}

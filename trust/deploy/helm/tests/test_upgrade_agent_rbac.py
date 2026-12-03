@@ -84,6 +84,9 @@ VARIANTS = [
     # The agent beside XNAT, which is every production trust: the Role has to cover XNAT's own
     # kinds and those of the xnat-db dump hook the upgrade runs (FLIP#2071).
     ("with-xnat", ["--set", "autoUpgrade.enabled=true", "--set", "xnat.enabled=true"]),
+    # FL enrolment (FLIP#1851) adds trust-api's Role on one Secret: the Secret itself must stay out of the
+    # render (the agent cannot write one) and that Role must not change between releases.
+    ("fl-enrolment", [*AGENT_ON, "--set", "flClient.enrolment.enabled=true"]),
 ]
 
 

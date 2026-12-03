@@ -406,6 +406,24 @@ kit (e.g., `/opt/flip/k8s-fl-client-kits/Trust_K8s/startup/`):
 
 ---
 
+### 7.8 An Enrolling Trust's FL Client Never Connects (FLIP#1851)
+
+`make fl-enrolment-status` says where it stopped:
+
+- **`FL enrolment is off`**: the kit file has no `FL_ENROLMENT=true`, or `make sync-kit` and `make deploy` have
+  not run since it was added.
+- **no fingerprint**: trust-api could not store the key. Its log names the cause: the Secret
+  `<release>-flip-trust-fl-enrolment` is missing (with automatic upgrades it is made by `make deploy AUTO_UPGRADE=1`
+  or `make fl-enrolment-secret`, not by the chart), or the cluster's API server listens on a port outside
+  `autoUpgrade.apiServerPorts`.
+- **`PENDING`**: read the fingerprint to the hub admin, who approves the key on the hub. The fl-client waits
+  until then and its log says so.
+- **`REJECTED`**: the hub admin refused the key; settle why with them before enrolling again.
+- **`APPROVED`, client still down**: `kubectl describe` the fl-client pod; the kubelet brings a new Secret
+  into `/fl-enrolment` within a minute or so.
+
+---
+
 ## 8. Trust Governance Policy (FLIP#1259)
 
 Moved to the docs: [A service will not start after a governance edit](https://londonaicentreflip.readthedocs.io/en/latest/troubleshooting/trust-node-kubernetes.html#ts-k8s-governance) and

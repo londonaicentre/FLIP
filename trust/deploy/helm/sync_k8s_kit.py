@@ -726,7 +726,7 @@ def render_override(
         GovernanceDocumentError: If the kit's governance configuration cannot be deployed — an
             ``ACCESS_POLICY_FILE`` that cannot be read or is invalid, or a site privacy filter
             that is invalid or would be ignored by this trust's backend.
-        ValueError: If ``TRUST_DATA_SEED`` is neither ``true`` nor ``false``.
+        ValueError: If ``TRUST_DATA_SEED`` or ``FL_ENROLMENT`` is neither ``true`` nor ``false``.
     """
     trust_name = kit.get("TRUST_NAME", code)
     slot_number = kit.get("FL_KIT_SLOT_NUMBER", "").strip()
@@ -844,6 +844,9 @@ def render_override(
     ]
     if fl_client_pin:
         fl_section += ["  image:", f"    pin: {fl_client_pin}"]
+    # The kit's FL_ENROLMENT (FLIP#1851): the FL credential is made on the trust, not carried by the kit.
+    if _generate_values().fl_enrolment(kit):
+        fl_section += ["  enrolment:", "    enabled: true"]
     # The kit's FL_SITE_PRIVACY_* (FLIP#851) reach the chart's flClient.nvflare.sitePrivacy, as
     # they reach the Compose client, so check-governance's view of the filter is what runs.
     site_privacy = [

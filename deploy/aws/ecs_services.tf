@@ -62,6 +62,11 @@ data "aws_ecs_task_definition" "fl_serverapp_net_1" {
   task_definition = aws_ecs_task_definition.fl_serverapp_net_1[0].family
 }
 
+data "aws_ecs_task_definition" "fl_signer" {
+  count           = local.fl_signer_enabled ? 1 : 0
+  task_definition = aws_ecs_task_definition.fl_signer[0].family
+}
+
 ############################
 # flip-api
 ############################
@@ -293,6 +298,48 @@ resource "aws_ecs_service" "fl_serverapp_net_1" {
   depends_on = [
     aws_ecs_task_definition.fl_serverapp_net_1[0],
     null_resource.provision_efs_certs[0],
+  ]
+
+  # desired_count is operational state after create (FLIP#1596, see flip-api above).
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
+}
+
+############################
+# fl-signer (NVFLARE only)
+############################
+
+# One task, no load balancer: flip-api reaches it over Cloud Map (locals.tf FL_SIGNER_URL).
+resource "aws_ecs_service" "fl_signer" {
+  count = var.enable_service_discovery && local.fl_signer_enabled ? 1 : 0
+
+  name    = "fl-signer"
+  cluster = aws_ecs_cluster.flip.id
+  # Track whichever revision is newer (see the revision-tracking block above, FLIP#751).
+  task_definition = "${aws_ecs_task_definition.fl_signer[0].family}:${max(
+    aws_ecs_task_definition.fl_signer[0].revision,
+    data.aws_ecs_task_definition.fl_signer[0].revision,
+  )}"
+  desired_count = 1
+  launch_type   = "FARGATE"
+  # No ECS Exec: a shell in this task could sign with its role (iam_ecs.tf).
+  enable_execute_command = false
+
+  network_configuration {
+    subnets          = local.app_subnet_ids
+    security_groups  = [aws_security_group.ecs_fl_signer[0].id]
+    assign_public_ip = false
+  }
+
+  service_registries {
+    registry_arn = aws_service_discovery_service.fl_signer[0].arn
+  }
+
+  # The key policy and the role's grant exist before the first task asks KMS for the public key.
+  depends_on = [
+    aws_ecs_task_definition.fl_signer[0],
+    aws_iam_role_policy.ecs_fl_signer_task,
   ]
 
   # desired_count is operational state after create (FLIP#1596, see flip-api above).

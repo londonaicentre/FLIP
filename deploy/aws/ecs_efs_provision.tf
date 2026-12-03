@@ -168,15 +168,17 @@ resource "aws_ecs_task_definition" "efs_provision" {
         # stale. certificates/ carries ca.crt + server.pem/server.key for the
         # SuperLink; keys/ the per-slot SuperNode public keys its supervisor
         # registers (#2162). Only the *.pub files: a SuperNode's private key
-        # belongs to its trust. add_fl_kits_flower.sh runs this task with the
-        # keys/ sync below alone as its command (no wipe), to copy new keys
-        # beside the ones already there.
+        # belongs to its trust. keys/ is not wiped: it also holds the keys of
+        # enrolled trusts, which the supervisor writes and S3 never has
+        # (FLIP#1851). --exact-timestamps replaces the kit's own keys instead:
+        # without it a same-sized key uploaded later is skipped.
+        # add_fl_kits_flower.sh runs this task with the keys/ sync alone as its
+        # command, to copy new keys beside the ones already there.
         mkdir -p /mnt/flower-certs /mnt/flower-keys /mnt/flower-jobs /mnt/flower-ca
         find /mnt/flower-certs -mindepth 1 -delete 2>/dev/null || true
-        find /mnt/flower-keys -mindepth 1 -delete 2>/dev/null || true
         find /mnt/flower-ca -mindepth 1 -delete 2>/dev/null || true
         aws s3 sync "$S3_BASE/certificates/" /mnt/flower-certs/
-        aws s3 sync "$S3_BASE/keys/" /mnt/flower-keys/ --exclude "*" --include "*.pub"
+        aws s3 sync "$S3_BASE/keys/" /mnt/flower-keys/ --exclude "*" --include "*.pub" --exact-timestamps
         # The ServerApp's access point gets the CA certificate and nothing else (efs.tf).
         cp /mnt/flower-certs/ca.crt /mnt/flower-ca/ca.crt
 

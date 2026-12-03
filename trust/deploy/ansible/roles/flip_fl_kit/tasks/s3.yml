@@ -200,8 +200,9 @@
       --exclude "*" \
       --include "certificates/ca.crt" \
       --include "keys/supernode_credentials_{{ trust_num }}"
-    if [ ! -s "{{ fl_kit_dir }}/net-1/certificates/ca.crt" ] ||
-       [ ! -s "{{ fl_kit_dir }}/net-1/keys/supernode_credentials_{{ trust_num }}" ]; then
+    # An enrolment kit carries no key: the trust makes its own (fl_enrolment, FLIP#1851).
+    if [ ! -s "{{ fl_kit_dir }}/net-1/certificates/ca.crt" ]{% if not fl_enrolment | bool %} ||
+       [ ! -s "{{ fl_kit_dir }}/net-1/keys/supernode_credentials_{{ trust_num }}" ]{% endif %}; then
       echo "ERROR: Flower kit staging produced no usable kit in {{ fl_kit_dir }}/net-1." >&2
       echo "       Source: {{ trust_s3_source }} (slot {{ trust_num }})" >&2
       echo "       Check FLOWER_KIT_DATE matches an S3 prefix, that a kit exists for this" >&2

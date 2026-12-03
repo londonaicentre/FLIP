@@ -123,6 +123,35 @@ def test_a_flower_kit_beyond_one_slots_files_is_refused(tmp_path, extra, named):
         assert name in result.stderr
 
 
+def test_an_enrolling_flower_kit_needs_no_key(tmp_path):
+    """The trust makes its own key (FLIP#1851), so its kit is ca.crt alone; without the flag that is still refused."""
+    kit = _tree(tmp_path / "kit", {"certificates/ca.crt": "ca"})
+    assert _run(kit).returncode != 0
+    result = _run(kit, "--enrolment")
+    assert result.returncode == 0, result.stderr
+    assert set(yaml.safe_load(result.stdout)["data"]) == {"certificates__ca.crt"}
+
+
+def test_an_enrolling_flower_kit_still_holds_one_slots_files_only(tmp_path):
+    result = _run(_tree(tmp_path / "kit", {"certificates/ca.crt": "ca", "certificates/server.key": "x"}), "--enrolment")
+    assert result.returncode != 0
+    assert "server.key" in result.stderr
+
+
+def test_make_kit_secret_passes_the_kits_enrolment_on(tmp_path):
+    import shutil
+
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+
+    def recipe(*extra: str) -> str:
+        cmd = ["make", "-n", "-C", str(CHART_DIR), "kit-secret", "KIT_SRC=/tmp/kit", *extra]
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+
+    assert "--enrolment" not in recipe()
+    assert "--kit-src /tmp/kit --enrolment" in recipe("FL_ENROLMENT=true")
+
+
 def test_make_kit_secret_pipes_the_secret_to_kubectl():
     """Dry-run: the target builds the Secret the chart's default secretName expects and applies it."""
     import shutil

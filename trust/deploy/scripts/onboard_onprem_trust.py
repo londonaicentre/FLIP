@@ -765,7 +765,63 @@ def _sealed_from_me(root: Path, target: Path) -> str:
     return ""
 
 
+def _enrolling(kit_vars: dict[str, str]) -> bool:
+    return kit_vars.get("FL_ENROLMENT", "").strip() == "true"
+
+
+def check_fl_enrolment(kit_vars: dict[str, str], kit_present: bool) -> Check:
+    """Where this trust's FL enrolment stands, asked of the running trust-api (FLIP#1851).
+
+    trust-api makes the FL client's key and enrols it; the FL client starts once a hub admin has
+    approved the key's fingerprint, which only the operator can read to them.
+    """
+    label = "FL enrolment"
+    if not kit_present:
+        return Check(label, Status.PENDING, "pending — needs kit file")
+    if not _enrolling(kit_vars):
+        return Check(label, Status.PASS, "off — the FL key comes in the FL kit")
+    port = kit_vars.get("TRUST_API_PORT", "8020")
+    try:
+        enrolment = fetch_local_trust_health(port).get("fl_enrolment")
+    except Exception:
+        return Check(
+            label,
+            Status.WARN,
+            f"not verified — trust-api not answering on 127.0.0.1:{port} (checked once the stack is up)",
+        )
+    status = enrolment.get("status") if isinstance(enrolment, dict) else None
+    fingerprint = enrolment.get("fingerprint") if isinstance(enrolment, dict) else None
+    if status == "APPROVED":
+        expiry = enrolment.get("expires_at")
+        return Check(label, Status.PASS, f"approved — {fingerprint}" + (f", expires {expiry}" if expiry else ""))
+    if status == "REJECTED":
+        return Check(
+            label,
+            Status.FAIL,
+            f"rejected by the hub — {fingerprint}",
+            hints=["Ask the FLIP hub admin why; the FL client stays down until an enrolment is approved."],
+        )
+    if status == "PENDING":
+        return Check(
+            label,
+            Status.WARN,
+            f"pending approval — fingerprint {fingerprint}",
+            hints=["Give this fingerprint to the FLIP hub admin, who approves it; the FL client starts after that."],
+        )
+    return Check(
+        label,
+        Status.WARN,
+        "not enrolled yet — trust-api has not reached the hub, or was started before FL_ENROLMENT=true "
+        "(recreate it: make -C trust upgrade-trust)",
+    )
+
+
 def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
+    """The FL kit's layout and that the client can read its key.
+
+    With FL_ENROLMENT=true the kit carries no key (FLIP#1851): trust-api makes it in
+    ``FL_KIT_DIR/enrolment``, and the FL enrolment row says where that stands.
+    """
     if not kit_present:
         return Check("FL kit contents", Status.PENDING, "pending — needs kit file")
     fl_kit_dir = kit_vars.get("FL_KIT_DIR", "")
@@ -791,6 +847,12 @@ def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
             return Check("FL kit contents (nvflare)", Status.WARN, f"not checked: {sealed}", hints=[_KIT_AS_ROOT_HINT])
         sub = {p: (target / p).is_dir() for p in ("local", "startup", "transfer")}
         if all(sub.values()):
+            if _enrolling(kit_vars):
+                return Check(
+                    "FL kit contents (nvflare)",
+                    Status.PASS,
+                    f"{target}/{{local,startup,transfer}}; the key is made in {root / 'enrolment'} (FL_ENROLMENT)",
+                )
             if why := _client_cannot_read(target / "startup" / "client.key", kit_vars, 1000):
                 return Check(
                     "FL kit contents (nvflare)",
@@ -815,6 +877,19 @@ def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
     creds = root / "net-1" / "keys" / f"supernode_credentials_{slot_number}"
     if sealed := _sealed_from_me(root, creds.parent):
         return Check("FL kit contents (flower)", Status.WARN, f"not checked: {sealed}", hints=[_KIT_AS_ROOT_HINT])
+    if _enrolling(kit_vars):
+        if certs.is_dir():
+            return Check(
+                "FL kit contents (flower)",
+                Status.PASS,
+                f"{certs}/; the key is made in {root / 'enrolment'} (FL_ENROLMENT)",
+            )
+        return Check(
+            "FL kit contents (flower)",
+            Status.FAIL,
+            f"missing: {certs}/",
+            hints=["Install the kit again: make -C trust install-kit FILE=<downloaded kit>"],
+        )
     if certs.is_dir() and creds.is_file():
         if why := _client_cannot_read(creds, kit_vars, 49999):
             return Check(
@@ -1600,6 +1675,7 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
         check_fl_kit_dir_set(kit_vars, kit_present, kit, kit_path),
         check_fl_kit_dir_exists(fl_kit_dir, kit_present),
         check_fl_kit_contents(kit_vars, kit_present),
+        check_fl_enrolment(kit_vars, kit_present),
         check_gpu_capacity(kit_vars, kit_present, kit, kit_path),
         check_site_privacy_policy(kit_vars, kit_present, kit, repo_root, kit_path),
         check_governance_document(kit_vars, kit_present, kit, repo_root, kit_file),

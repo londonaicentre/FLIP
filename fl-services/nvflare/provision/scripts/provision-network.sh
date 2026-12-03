@@ -42,6 +42,16 @@ source "${SCRIPT_DIR}/restructure-lib.sh"
 WORKSPACE_DIR="${WORKSPACE_PARENT_DIR}/net-${NET_NUMBER}"
 SERVICES_DIR="${WORKSPACE_DIR}/services"
 
+# KEYLESS=1 provisions with no centrally made key (FLIP#1851): each trust makes its own and enrols it,
+# and the hub's two identities come from the signer (issue-hub-fl-certs.py).
+KEYLESS="${KEYLESS:-}"
+if [[ -n "${KEYLESS}" ]]; then
+    KEYLESS_YAML="$(mktemp -t keyless_project.XXXXXX.yml)"
+    trap 'rm -f "${KEYLESS_YAML}"' EXIT
+    keyless_project_yaml "${PROJECT_YAML}" > "${KEYLESS_YAML}"
+    PROJECT_YAML="${KEYLESS_YAML}"
+fi
+
 # Clean up any existing workspace directory for this network
 if [[ -d "${WORKSPACE_DIR}" ]]; then
     echo "🧹 Cleaning up existing workspace directory: ${WORKSPACE_DIR}"
@@ -117,5 +127,12 @@ rm -rf "${PROD_DIR}"
 
 echo ""
 echo "Network ${NET_NUMBER} provisioned successfully"
+if [[ -n "${KEYLESS}" ]]; then
+    # NVFLARE leaves an empty state/ behind; a keyless workspace has none.
+    rm -rf "${WORKSPACE_DIR}/state"
+    echo "  Keyless kits are in: ${SERVICES_DIR}/ (gitignored), with no key or certificate"
+    echo "  Next: make -C fl-services/nvflare issue-hub-certs NET_NUMBER=${NET_NUMBER}"
+    exit 0
+fi
 echo "  Secrets are in: ${SERVICES_DIR}/ (gitignored)"
 echo "  Run 'make up NET_NUMBER=${NET_NUMBER}' to start the network"

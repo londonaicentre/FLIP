@@ -112,3 +112,13 @@ async def test_health_is_ok_with_no_dead_tasks(client):
     reset_dead_background_tasks()
     assert client.get("/health/").json()["status"] == "ok"
     assert client.get("/health/").json()["dead_tasks"] == []
+
+
+@pytest.mark.asyncio
+async def test_health_reports_fl_enrolment_only_when_it_is_on(client):
+    """Null with enrolment off (the default); else what the operator reads to the hub admin (FLIP#1851)."""
+    assert client.get("/health/").json()["fl_enrolment"] is None
+
+    status = {"status": "PENDING", "fingerprint": "SHA256:abc", "expires_at": None}
+    with patch("trust_api.routers.health.fl_enrolment.current", return_value=status):
+        assert client.get("/health/").json()["fl_enrolment"] == status

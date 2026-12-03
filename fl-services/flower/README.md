@@ -292,6 +292,33 @@ The supervisors' environment:
 
 A hub dev stack mints the two secrets with `make generate-flower-hub-secrets` (run by `make up`).
 
+### A key the trust made itself (FLIP#1851)
+
+A trust that enrols makes its SuperNode key pair on its own host and sends the hub the public key alone;
+the private key never leaves the trust, so the hub never holds one for it. When a hub admin approves the
+request, flip-api gives the public key to every net's fl-api, and takes it away again when the enrolment
+is revoked:
+
+- `PUT /supernode_keys/{slot_name}` with `{"public_key": "<OpenSSH line>"}` → 204
+- `DELETE /supernode_keys/{slot_name}` → 204, also when the slot has no key
+
+Both need the FL API key. fl-api forwards them to the supervisor (`PUT` / `DELETE /keys/<slot>`, header
+`X-Flower-Supervisor-Key`), which checks the key as it checks every key file (an OpenSSH ECDSA key on a
+NIST curve, and not one another slot holds) and writes or removes `KEYS_DIR/supernode_credentials_<N>.pub`
+in one rename. `KEYS_DIR` must therefore be writable by the SuperLink's user. From there the file is a key
+like any provisioned one:
+
+- On an **idle lifetime** the supervisor registers the key at once, unregistering the slot's old one
+  first (`flwr supernode unregister <node-id>`), so the SuperLink goes on holding exactly the keys in
+  `KEYS_DIR`. flwr never registers again a key it unregistered in the same lifetime, so putting back a key
+  that was removed restarts the idle SuperLink.
+- During a **run lifetime** only the file changes: the run keeps the selection it started with, and the
+  return to idle at its end registers what `KEYS_DIR` then holds. A revoked trust selected for a run under
+  way stays in that run.
+
+Putting the key a slot already holds changes nothing, which is what lets flip-api put every approved key
+again before each submit: a keys volume that was rebuilt gets them back.
+
 ### Adding SuperNode keys to a deployed hub
 
 A SuperNode key pair is not signed by the CA, so more can be minted at any time without touching the

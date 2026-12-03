@@ -46,7 +46,7 @@ import yaml_min  # noqa: E402
 from kitfile import kit_path, read_env_vars, resolve_env  # noqa: E402
 from mirror_images import source_tag  # noqa: E402
 from naming import FL_CLIENT_IMAGES, Names, NamingError, fl_client_image  # noqa: E402
-from spec_templates import build_all  # noqa: E402
+from spec_templates import build_all, fl_enrolment  # noqa: E402
 
 REPO_ROOT = HERE.parents[2]
 
@@ -216,6 +216,8 @@ def main() -> None:
         print("   ⚠  No image digests for this trust - specs reference images by TAG. Run `make mirror-images`")
         print("      before deploying anything you intend to keep: a tag in the account repository")
         print("      can be moved, a digest cannot.")
+    if fl_enrolment(kit):
+        print("   FL enrolment: on - the FL client starts once trust-api has enrolled its key (FL_ENROLMENT stage).")
     for service in manifest["services"]:
         print(f"   • {service['name']:<20} {service['kind']:<8} pool={service['pool']}")
 

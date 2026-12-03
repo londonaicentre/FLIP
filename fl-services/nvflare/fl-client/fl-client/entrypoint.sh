@@ -20,6 +20,14 @@ if ! id -un >/dev/null 2>&1 || [ ! -w "${HOME:-/}" ]; then
     export HOME=/tmp USER=flip LOGNAME=flip
 fi
 
+# Enrolment (FLIP#1851): the kit carries no private key. Wait for the credential trust-api enrols and
+# build /app/startup from it; the script's watcher sends this process group SIGTERM when the
+# certificate changes, and exiting non-zero lets the restart policy start the client on the new one.
+if [ "${FL_ENROLMENT:-false}" = "true" ]; then
+    /opt/flip/fl-enrolment-startup.sh || exit 1
+    trap 'exit 1' TERM
+fi
+
 #################################################################
 ###### Kit check ################################################
 #################################################################

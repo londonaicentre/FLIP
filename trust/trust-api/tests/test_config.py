@@ -24,3 +24,31 @@ def test_internal_url_vars_default(monkeypatch):
 
     assert settings.DATA_ACCESS_API_URL == "http://data-access-api:8000"
     assert settings.IMAGING_API_URL == "http://imaging-api:8000"
+
+
+def test_fl_enrolment_is_off_by_default_and_an_empty_kit_line_means_the_default(monkeypatch):
+    """Compose passes a kit's missing line as an empty string: that must not stop trust-api booting (FLIP#1851)."""
+    for name in ("FL_ENROLMENT", "FL_BACKEND", "FL_ENROLMENT_STORE", "FL_ENROLMENT_DIR", "FL_ENROLMENT_SECRET_NAME"):
+        monkeypatch.setenv(name, "")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.FL_ENROLMENT is False
+    assert settings.FL_BACKEND == "nvflare"
+    assert settings.FL_ENROLMENT_STORE == "dir"
+    assert settings.FL_ENROLMENT_DIR == "/fl-enrolment"
+    assert not settings.FL_ENROLMENT_SECRET_NAME
+
+
+def test_fl_enrolment_settings_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("FL_ENROLMENT", "true")
+    monkeypatch.setenv("FL_BACKEND", "flower")
+    monkeypatch.setenv("FL_ENROLMENT_STORE", "k8s-secret")
+    monkeypatch.setenv("FL_ENROLMENT_SECRET_NAME", "flip-fl-enrolment")  # pragma: allowlist secret
+
+    settings = Settings(_env_file=None)
+
+    assert settings.FL_ENROLMENT is True
+    assert settings.FL_BACKEND == "flower"
+    assert settings.FL_ENROLMENT_STORE == "k8s-secret"
+    assert settings.FL_ENROLMENT_SECRET_NAME == "flip-fl-enrolment"  # pragma: allowlist secret

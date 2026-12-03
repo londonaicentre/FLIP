@@ -93,6 +93,12 @@ the **FL kit slots** (``Trust_1``, ``Trust_2``, …): a fixed pool provisioned o
 claims one when it registers with the hub. The slot name is what appears in FL logs, and what an app's
 ``AGGREGATION_WEIGHTS`` keys must use (see :ref:`fl-training-configuration`).
 
+The credential behind a slot is a certificate on NVIDIA FLARE and a key pair on Flower. It is either made centrally
+with the net and delivered in the Trust's kit, or, with :ref:`FL enrolment <admin-fl-enrolment>`, made on the Trust's
+own node: the private key never leaves the Trust, and a FLIP admin accepts the public half by its fingerprint. On
+NVIDIA FLARE the certificate is then issued by the hub's signer, the only service allowed to sign with the net's
+root key, and lasts 90 days; the node renews it by itself.
+
 How a job reaches a net
 =======================
 

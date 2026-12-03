@@ -87,6 +87,8 @@ The flip-api is configured via environment variables. In development these are s
 | `SCANNED_MODEL_FILES_BUCKET` | S3 bucket that promoted clean files land in — the platform's quarantine boundary; every consumer reads from here |
 | `FL_APP_DESTINATION_BUCKET` | S3 bucket for bundled FL applications served to trusts |
 | `UPLOADED_FEDERATED_DATA_BUCKET` | S3 bucket for storing models and artefacts |
+| `FL_ENROLMENT_REQUIRED` | `true` makes trust kits keyless: each trust enrols an FL key it makes itself (`/trust/fl-enrolment`) instead of receiving one in its kit. Default `false`; the hub accepts enrolments either way |
+| `FL_SIGNER_URL` | Base URL of the fl-signer, which issues NVFLARE client certificates for approved enrolments. Unset or empty, an NVFLARE enrolment cannot be approved (503) |
 
 See [`.env.development.example`](../.env.development.example) for the full list of required variables.
 

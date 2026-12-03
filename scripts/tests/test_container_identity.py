@@ -116,6 +116,7 @@ BIND_MOUNT_WRITERS = {
     ("compose_trust.prod.yml", "orthanc"): "999:999",
     ("compose_trust.prod.yml", "imaging-api"): "1000:1000",
     ("compose_trust.prod.yml", "data-access-api"): "1000:1000",
+    ("compose_trust.prod.yml", "trust-api"): "1000:1000",  # the FL enrolment store (FLIP#1851)
     ("compose_trust.prod.nvflare.yml", "fl-governance-init"): "1000:1000",
     ("compose_trust.prod.nvflare.yml", "fl-client-init"): "1000:1000",
     ("compose_trust.prod.nvflare.yml", "fl-client-net-1"): "1000:1000",
@@ -183,7 +184,8 @@ class Service:
         """Each `- <source>:<target>[:<mode>]` volume's container path -> (source, mode), "rw" when none is given."""
         mounts: dict[str, tuple[str, str]] = {}
         for line in self.lines:
-            stripped = line.lstrip()
+            # A target the Makefile may re-point (`${FL_KIT_STARTUP_MOUNT:-/app/startup}`) reads as its default.
+            stripped = re.sub(r":\$\{\w+:-(/[^}:]*)\}", r":\1", line.lstrip())
             if not stripped.startswith("- ") or ":/" not in stripped:
                 continue
             parts = stripped[2:].strip().strip("\"'").split(":")
@@ -427,6 +429,39 @@ def check_bind_mount_writers_follow_flip_uid(failures: list[str]) -> None:
         failures.append(f"{key[0]}:{key[1]}: listed in BIND_MOUNT_WRITERS but not found; update the table.")
 
 
+def check_nvflare_enrolment_overlay(failures: list[str]) -> None:
+    """With FL_ENROLMENT=true the NVFLARE client builds startup/ in memory from a read-only kit and store.
+
+    The overlay must cover every client of its base file, as that client's uid: one left out would
+    keep the kit's startup/ at /app/kit-startup and find no /app/startup at all (FLIP#1851).
+    """
+    for rel in (f for f in NVFLARE_CLIENT_COMPOSE_FILES if f.startswith("trust/")):
+        base = {
+            svc.name: svc for svc in parse_services(REPO_ROOT / rel) if re.fullmatch(r"fl-client-net-\d+", svc.name)
+        }
+        overlay_rel = rel.replace(".nvflare.yml", ".nvflare.enrolment.yml")
+        overlay = {svc.name: svc for svc in parse_services(REPO_ROOT / overlay_rel)}
+        if overlay.keys() != base.keys():
+            failures.append(f"{overlay_rel}: covers {sorted(overlay)}, but {rel} has {sorted(base)}.")
+        for name, svc in overlay.items():
+            block = "\n".join(svc.lines)
+            if name not in base:
+                continue
+            if "${FL_KIT_STARTUP_MOUNT:-/app/startup}:ro" not in "\n".join(base[name].lines):
+                failures.append(f"{rel}:{name}: the kit's startup/ mount no longer follows FL_KIT_STARTUP_MOUNT.")
+            if svc.mount_modes().get("/fl-enrolment") != "ro":
+                failures.append(f"{svc.where}: must mount the enrolment store read-only at /fl-enrolment.")
+            uid, _, gid = (base[name].user or "").partition("}:")
+            uid += "}"
+            if f"- /app/startup:exec,mode=0700,uid={uid},gid={gid}" not in block:
+                failures.append(
+                    f"{svc.where}: /app/startup must be a tmpfs owned by the client's `user:` ({uid}:{gid})."
+                )
+            net = name.removeprefix("fl-client-")
+            if "- FL_ENROLMENT=true" not in block or f"- FL_NET={net}" not in block:
+                failures.append(f"{svc.where}: must set FL_ENROLMENT=true and FL_NET={net}.")
+
+
 def check_images_tolerate_a_foreign_uid(failures: list[str]) -> None:
     """Each image a prod compose may re-point still carries the change that lets an unknown uid run it."""
     for rel, needles in FOREIGN_UID_IMAGE_FIXES.items():
@@ -570,6 +605,7 @@ def main() -> int:
         check_images_hand_back_to_their_user(failures)
         check_container_service_jobs_follow_flip_uid(failures)
         check_nvflare_client_kit_is_read_only(failures)
+        check_nvflare_enrolment_overlay(failures)
         check_no_uname_runtime_paths(failures)
         check_host_gid_is_required(failures)
     except ValueError as exc:

@@ -166,7 +166,9 @@ services:
       # arbitrary name (name≠slot), and the nvflare material is slot-keyed.
       # local/ and startup/ read-only: fl-client-init above did every write (FLIP#1570).
       - ${FL_KIT_DIR}/net-1/services/${FL_KIT_SLOT}/local:/app/local:ro
-      - ${FL_KIT_DIR}/net-1/services/${FL_KIT_SLOT}/startup:/app/startup:ro
+      # With FL_ENROLMENT=true the trust Makefile moves startup/ to /app/kit-startup and adds
+      # compose_trust.prod.nvflare.enrolment.yml, where /app/startup is built from it (FLIP#1851).
+      - ${FL_KIT_DIR}/net-1/services/${FL_KIT_SLOT}/startup:${FL_KIT_STARTUP_MOUNT:-/app/startup}:ro
       - ${FL_KIT_DIR}/net-1/services/${FL_KIT_SLOT}/transfer:/app/transfer
     environment:
       - NET_ID=net-1

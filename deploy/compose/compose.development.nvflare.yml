@@ -25,6 +25,38 @@ services:
       - ${FL_PROVISIONED_DIR}:/fl-kits:ro
     environment:
       - FL_KITS_URI=/fl-kits
+      # Where NVFLARE enrolments are signed (FLIP#1851); unset, they stay pending.
+      - FL_SIGNER_URL=http://fl-signer:8080
+
+  # The only holder of the FL networks' root keys (FLIP#1851): it signs the certificate of a trust
+  # that enrols. On the hub network alone and with no published port, since flip-api is its one caller.
+  fl-signer:
+    # Built here, as flip-ui is: no image is published until the build workflow reaches develop.
+    build:
+      context: ../fl-services/signer
+      dockerfile: Dockerfile
+    environment:
+      - ENV=development
+      # Dev only: root keys in files, made on first use. Deployed hubs use SIGNER_KEY_BACKEND=kms.
+      - SIGNER_KEY_BACKEND=file
+      - SIGNER_KEY_DIR=/keys
+      - SIGNER_NETS=["net-1","net-2"]
+      # The approving admin's token is verified here too. Issuer is the public URL Keycloak stamps
+      # into tokens, the keys come over the docker network, as for flip-api (compose.development.yml).
+      - SIGNER_OIDC_ISSUER=http://localhost:${KEYCLOAK_PORT:-8180}/realms/${KEYCLOAK_REALM:-flip}
+      - SIGNER_OIDC_JWKS_URL=http://keycloak:8080/realms/${KEYCLOAK_REALM:-flip}/protocol/openid-connect/certs
+      - SIGNER_OIDC_AUDIENCE=${KEYCLOAK_AUDIENCE:-flip-api}
+      - SIGNER_APPROVER_SUBJECTS=${SIGNER_APPROVER_SUBJECTS:-[]}
+    volumes:
+      - fl-signer-keys:/keys
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - default
+    restart: unless-stopped
 
   #################### CENTRAL HUB FL ####################
 
@@ -230,3 +262,7 @@ services:
       - fl-net-2
     restart: unless-stopped
     init: true
+
+volumes:
+  # The dev root keys: kept across `make down`, so kits and certificates already issued stay valid.
+  fl-signer-keys:

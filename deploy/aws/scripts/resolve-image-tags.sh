@@ -93,7 +93,8 @@
 # Hence three outputs (DOCKER_TAG / DOCKER_FL_TAG / DOCKER_FL_API_TAG) and
 # Terraform's separate `fl_api_image_tag` variable — four on Flower, whose
 # fleet-proxy sidecar (FLIP#1517) is a repository of its own: DOCKER_FL_PROXY_TAG,
-# Terraform's `fl_fleet_proxy_image_tag`, empty on NVFLARE.
+# Terraform's `fl_fleet_proxy_image_tag`, empty on NVFLARE. NVFLARE's fourth is the
+# fl-signer (FLIP#1851): DOCKER_FL_SIGNER_TAG, `fl_signer_image_tag`, empty on Flower.
 #
 # When RELEASE_TAG is unset or empty the release path is skipped entirely.
 #
@@ -143,6 +144,7 @@
 #     DOCKER_FL_TAG=...
 #     DOCKER_FL_API_TAG=...
 #     DOCKER_FL_PROXY_TAG=...  (empty on NVFLARE)
+#     DOCKER_FL_SIGNER_TAG=... (empty on Flower)
 
 set -euo pipefail
 
@@ -231,6 +233,10 @@ case "${FL_BACKEND}" in
         ;;
     *) die "FL_BACKEND must be 'nvflare' or 'flower' (got '${FL_BACKEND}')" ;;
 esac
+# NVFLARE's fl-signer (FLIP#1851). Not one of the backend's FL images above: its own
+# workflow (fl-docker-build-signer.yml) builds it, so it has no wait group.
+SIGNER_IMAGE=""
+[[ "${FL_BACKEND}" != "nvflare" ]] || SIGNER_IMAGE="fl-signer"
 
 # Probe the registry rather than the build workflow: the tag existing is the
 # condition that actually matters, and it stays true however the image got there
@@ -448,6 +454,7 @@ resolve() {
     case "${wait_group}" in
         hub) budget="${GHCR_WAIT_SECONDS_HUB}" ;;
         fl) budget="${GHCR_WAIT_SECONDS_FL}" ;;
+        once) budget=0 ;;
         *) die "unknown wait group '${wait_group}'" ;;
     esac
 
@@ -554,8 +561,17 @@ if [[ -n "${FL_PROXY_IMAGE}" ]]; then
     resolve "FL fleet proxy image" "${FL_PROXY_IMAGE}" "fl-server-net-1" "fleet-proxy" "${FALLBACK_DOCKER_FL_TAG}" "fl"
     fl_proxy_tag="${RESOLVED_TAG}"
 fi
+# NVFLARE's fl-signer (FLIP#1851), a service of its own. Probed once, last: no budget
+# follows its build workflow, and a build this probe misses is pinned by the next
+# develop apply (CATCH_UP) or by the release.
+fl_signer_tag=""
+if [[ -n "${SIGNER_IMAGE}" ]]; then
+    resolve "FL signer image" "${SIGNER_IMAGE}" "fl-signer" "fl-signer" "${FALLBACK_DOCKER_FL_TAG}" "once"
+    fl_signer_tag="${RESOLVED_TAG}"
+fi
 
 echo "DOCKER_TAG=${hub_tag}"
 echo "DOCKER_FL_TAG=${fl_tag}"
 echo "DOCKER_FL_API_TAG=${fl_api_tag}"
 echo "DOCKER_FL_PROXY_TAG=${fl_proxy_tag}"
+echo "DOCKER_FL_SIGNER_TAG=${fl_signer_tag}"

@@ -162,7 +162,9 @@ define play
 	cd $(ANSIBLE_DIR) && $(ANSIBLE) ansible-galaxy install -r requirements.yml >/dev/null && \
 	$(ANSIBLE) ansible-playbook aws-ec2.yml \
 		-e node_alias=$(NAME) -e trust_data_version=$(TRUST_DATA_VERSION) \
-		-e fl_backend=$(FL_BACKEND) -e trust_num=$(KIT_SLOT) $(if $(FL_KIT),-e fl_kit_dir=$(FL_KIT)) \
+		-e fl_backend=$(FL_BACKEND) -e trust_num=$(KIT_SLOT) \
+		-e fl_enrolment=$(or $(call kit_get,FL_ENROLMENT),false) \
+		$(if $(FL_KIT),-e fl_kit_dir=$(FL_KIT) -e flip_fl_enrolment_dir=$(FL_KIT)/enrolment) \
 		$(KIT_SOURCE_ARGS) \
 		$(1)
 endef

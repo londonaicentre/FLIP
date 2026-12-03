@@ -194,6 +194,10 @@ endif
 ifneq ($(DOCKER_FL_PROXY_TAG),)
 export TF_VAR_fl_fleet_proxy_image_tag=${DOCKER_FL_PROXY_TAG}
 endif
+# NVFLARE's fl-signer, likewise (FLIP#1851).
+ifneq ($(DOCKER_FL_SIGNER_TAG),)
+export TF_VAR_fl_signer_image_tag=${DOCKER_FL_SIGNER_TAG}
+endif
 export TF_VAR_docker_registry=${DOCKER_REGISTRY}
 # One-shot EFS-provision utility image (default amazon/aws-cli from Docker Hub
 # in variables.tf). An LZA account has no internet egress, so its env file

@@ -15,7 +15,7 @@
 	create-networks remove-networks recreate-networks tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
-	reconvert-nifti install-kit rotate-internal-service-key
+	reconvert-nifti install-kit rotate-internal-service-key fl-enrolment-status
 # HUB selects the compose-file suffix (__DCKR_SUFFIX: every deployed environment
 # runs the prod compose) and the kit-file env token (ENV: .env.<CODE>.stag / .prod,
 # the files the AWS-side register-trusts writes), both from ../deploy/env_mode.mk.
@@ -193,7 +193,7 @@ endef
 # targets that don't set KIT leave the flag empty
 # (compose tolerates absence of --env-file just fine).
 __ENV_FILE_FLAG := $(if $(wildcard $(KIT_FILE)),--env-file $(KIT_FILE),)
-DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE)
+DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(FL_ENROLMENT_OVERRIDE)
 # $(MONAILABEL_OVERRIDE) is load-bearing here even though nothing in the debug override
 # touches monailabel: the debug targets run `up --remove-orphans`, so a compose invocation
 # that omits this overlay sees the running monailabel container as an orphan and DELETES it.
@@ -260,6 +260,22 @@ COHORT_SNAPSHOT_OWNER := $(if $(filter prod,$(__DCKR_SUFFIX)),$(API_UID):$(API_G
 # Dev only: expose this trust's APIs on the host. The override binds a single
 # fixed host-port set, so only the trust assigned slot Trust_1 claims it.
 TRUST_OVERRIDE := $(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,)
+
+# FL enrolment (FLIP#1851): with the kit's FL_ENROLMENT=true the FL client's key is made on the trust by
+# trust-api, which keeps it in the enrolment store: FL_KIT_DIR/enrolment on a deployed trust, the dev
+# trust's own directory in development (never the hub's provisioned keys). The composes mount the store
+# only through these variables (and, on NVFLARE, this overlay), so with it off the stack is what it was.
+FL_ENROLMENT_ON := $(filter true,$(strip $(FL_ENROLMENT)))
+FL_ENROLMENT_DIR_HOST := $(abspath $(if $(IS_DEPLOYED),$(FL_KIT_DIR)/enrolment,./fl-enrolment-data/$(KIT)))
+FL_ENROLMENT_OVERRIDE := $(if $(FL_ENROLMENT_ON),$(if $(filter nvflare,$(FL_BACKEND)),-f deploy/compose/compose_trust.$(__DCKR_SUFFIX).nvflare.enrolment.yml))
+FL_ENROLMENT_VARS = $(if $(FL_ENROLMENT_ON),FL_ENROLMENT_HOST_DIR="$(FL_ENROLMENT_DIR_HOST)" \
+	$(if $(filter flower,$(FL_BACKEND)),FL_SUPERNODE_KEYS_MOUNT=/fl-enrolment FL_SUPERNODE_KEY=/fl-enrolment/supernode_key,FL_KIT_STARTUP_MOUNT=/app/kit-startup))
+# trust-api writes the store and the fl-client reads it. FLARE's client is trust-api's uid, so the store
+# is that uid's alone. Flower's is 49999 (or, in development, 49999 with the host group), so there it is
+# group-readable and setgid, which hands the key trust-api writes to the client's group; under a deployed
+# kit's FLIP_UID both run as that one user.
+FL_ENROLMENT_OWNER = $(if $(IS_DEPLOYED),$(API_UID):$(if $(filter flower,$(FL_BACKEND)),$(or $(FLIP_GID),49999),$(API_GID)),$(shell id -u):$(DOCKER_GID))
+FL_ENROLMENT_MODE = $(if $(filter flower,$(FL_BACKEND)),$(if $(and $(IS_DEPLOYED),$(FLIP_UID)),700,2750),700)
 
 # GPU passthrough: apply the device-reservation overlay (compose_trust.<env>.gpu.yml)
 # only when the kit declares NUM_AVAILABLE_GPUS > 0. A GPU-less host (the AWS EC2
@@ -346,6 +362,7 @@ TRUST_VARS = \
 	TRUST_NUMBER=$(TRUST_NUM) \
 	COHORT_SNAPSHOT_STORAGE_DIR="$(COHORT_SNAPSHOT_DIR_HOST)" \
 	$(TRUST_DATA_DIR_VARS) \
+	$(FL_ENROLMENT_VARS) \
 	TRUST_NAME="$(or $(TRUST_NAME),$(FL_KIT_SLOT),$(KIT))"
 
 # Non-KIT targets such as `make build` do not load a trust kit, but Docker
@@ -409,6 +426,30 @@ define ensure_snapshot_dir
 	  $(if $(IS_DEPLOYED),,docker run --rm -v "$$(cd "$$dir" && pwd)":/d $(HOST_TOOLS_IMAGE) chown "$$owner" /d ||) { \
 	    echo "❌ $$dir must be owned by $$owner (data-access-api) and is $$($(call stat_fmt,%u:%g) "$$dir")"; \
 	    echo "   Fix: sudo chown $$owner $$dir"; $(prepare_host_dirs_hint); exit 1; }; \
+	fi
+endef
+
+# Prepare the FL enrolment store before compose would create it root-owned (trust-api could then
+# write no key, and the fl-client would wait for one for ever). Nothing to do with FL_ENROLMENT off.
+# Created and owned here when this runs as root or already as its owner; otherwise `prepare-host-dirs`
+# must have (FLIP#1723). Not called by up-trust-ec2: there the path is on the docker host, where
+# the flip_trust_dirs role made it.
+define ensure_enrolment_dir
+	@$(if $(FL_ENROLMENT_ON),,exit 0;) \
+	dir="$(FL_ENROLMENT_DIR_HOST)"; owner="$(FL_ENROLMENT_OWNER)"; mode=$(FL_ENROLMENT_MODE); \
+	if [ -n "$(IS_DEPLOYED)" ] && [ -z "$(FL_KIT_DIR)" ]; then \
+	  echo "❌ FL_ENROLMENT=true needs FL_KIT_DIR in $(KIT_FILE_LABEL): the enrolment store is FL_KIT_DIR/enrolment."; exit 1; \
+	fi; \
+	mkdir -p "$$dir" || { echo "❌ cannot create $$dir"; $(prepare_host_dirs_hint); exit 1; }; \
+	if ! chown -R "$$owner" "$$dir" 2>/dev/null || ! chmod "$$mode" "$$dir" 2>/dev/null; then \
+	  got="$$($(call stat_fmt,%u:%g %a) "$$dir")"; \
+	  if [ "$$got" != "$$owner $$mode" ]; then \
+	    echo "❌ $$dir is $$got but must be $$owner $$mode: trust-api keeps the FL client's key there"; \
+	    echo "   and the $(FL_BACKEND) fl-client reads it (FL_ENROLMENT=true)."; \
+	    echo "   Fix: sudo chown -R $$owner $$dir && sudo chmod $$mode $$dir"; \
+	    $(prepare_host_dirs_hint); \
+	    exit 1; \
+	  fi; \
 	fi
 endef
 
@@ -575,6 +616,16 @@ install-kit:
 	@[ -n "$(FILE)" ] || { echo "❌ FILE=<downloaded kit> is required. Usage: make -C trust install-kit FILE=<path> [HUB=stag]"; exit 1; }
 	@uv run --no-config deploy/scripts/install_kit.py '$(subst ','"'"',$(FILE))' --env $(if $(IS_DEPLOYED),$(ENV),prod) $(if $(KIT),--kit $(KIT)) $(if $(DELETE),--delete-file)
 
+# Where this trust's FL enrolment stands (FLIP#1851), as its running trust-api reports it on /health:
+# status (PENDING until a hub admin approves it), the key's fingerprint, which the operator reads to
+# that admin, and the certificate's expiry (NVFLARE). Asked inside the container, so it needs no host port.
+#   make -C trust fl-enrolment-status KIT=<CODE> [HUB=stag]
+fl-enrolment-status:
+	$(require_kit_file)
+	@c=$(call trust_container,trust-api); \
+	if [ -z "$$c" ]; then echo "❌ trust-api for $(KIT) (compose project $(TRUST_PROJECT)) is not running."; exit 1; fi; \
+	docker exec "$$c" python -c 'import json, urllib.request; e = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=10)).get("fl_enrolment"); print("FL enrolment is off: FL_ENROLMENT is not true in the kit this trust-api was started from." if e is None else "\n".join(f"{k}: {e.get(k)}" for k in ("status", "fingerprint", "expires_at")))'
+
 # Prepare the third-party artifacts a development trust needs before `make up` (FLIP#1292): the
 # XNAT plugins its dev stack bind-mounts. They are public upstream downloads, pinned with their
 # checksums in xnat/artifacts.manifest, so no AWS access is involved. `make up` only checks the
@@ -588,7 +639,8 @@ prepare-artifacts:
 # bring-up that does: whoever prepares the host runs it once, as root, on the host itself; a
 # non-root bring-up then only checks. It deletes nothing and never touches xnat-db's data dir,
 # so it is safe to re-run beside a live site. It also gives the FL kit to its client's uid
-# (ensure_fl_kit_owner). The on-prem Ansible playbook does the same for
+# (ensure_fl_kit_owner) and, with FL_ENROLMENT=true, prepares the enrolment store
+# (ensure_enrolment_dir). The on-prem Ansible playbook does the same for
 # /opt/flip. The images base hands its owner to the net dirs, so whoever created it (root, or
 # the operator before the first refusal) it goes to imaging-api's uid first. A kit whose
 # FLIP_UID/FLIP_GID are the operator's own ids needs none of this: its containers run as them (FLIP#1731).
@@ -603,6 +655,7 @@ prepare-host-dirs:
 	$(call ensure_data_dirs,$(OMOP_DATA_ABS),$(ORTHANC_STORAGE_ABS))
 	$(ensure_net_dirs)
 	$(ensure_snapshot_dir)
+	$(ensure_enrolment_dir)
 	$(MAKE) --no-print-directory -C xnat xnat-prepare-dirs KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	$(ensure_fl_kit_owner)
 	@echo "✅ Host directories for $(KIT) are ready; the bring-up needs only Docker access from here."
@@ -628,6 +681,7 @@ up-trust: require-xnat-aetitle create-networks create-trust-network
 	$(call ensure_data_dirs,$(OMOP_DATA_ABS),$(ORTHANC_STORAGE_ABS))
 	$(ensure_net_dirs)
 	$(ensure_snapshot_dir)
+	$(ensure_enrolment_dir)
 	@echo "$(GPU_STATUS_MSG)"
 	@$(if $(MONAILABEL_OVERRIDE),echo "$(MONAI_LABEL_STATUS_MSG)",:)
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
@@ -888,6 +942,8 @@ _upgrade-trust-apply:
 	@echo "$(GPU_STATUS_MSG)"
 	# A site upgrading from before the membership store (FLIP#857) has no directory for it yet.
 	$(ensure_snapshot_dir)
+	# Nor has a site whose kit has just turned FL enrolment on (FLIP#1851).
+	$(ensure_enrolment_dir)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) pull
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
@@ -989,6 +1045,7 @@ up-fl-clients-kit:
 	$(check_slot_not_taken)
 	@echo "$(GPU_STATUS_MSG)"
 	$(ensure_net_dirs)
+	$(ensure_enrolment_dir)
 	@$(resolve_fl_clients); \
 	  $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
 	    up -d --no-deps $(UP_PULL_FLAGS) $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients

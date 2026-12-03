@@ -88,6 +88,7 @@ def _run(
     xnat_up: bool = True,
     instances: str = '["abc123"]',
     template_line: str = "",
+    enrolment: bool = False,
 ) -> tuple[subprocess.CompletedProcess, dict | None, Path, Path]:
     tmp = Path(tempfile.mkdtemp(prefix=f"selftest-{case}-"))
     bin_dir, out, data = tmp / "bin", tmp / "out", tmp / "data"
@@ -162,6 +163,9 @@ def _run(
     }
     if keep_up:
         env["SELFTEST_KEEP_UP"] = "1"
+    if enrolment:
+        env["SELFTEST_FL_ENROLMENT"] = "1"
+        (tmp / "devkit" / "net-1" / "keys" / "supernode_credentials_1").unlink()
     if seed:
         env["SELFTEST_TRUST_DATA_SEED"] = seed
     if bad_template:
@@ -236,6 +240,14 @@ def main() -> int:
     _assert(key.exists() and (key.stat().st_mode & 0o777) == 0o640, "the private key is 0640")
     _assert(ca.exists() and (ca.stat().st_mode & 0o777) == 0o644, "the CA certificate is 0644")
     _assert(f"chgrp 49999 {key}" in calls.read_text(), "the key's group is the supernode's gid 49999")
+
+    print("a_keyless_flower_kit_is_staged_without_a_key")
+    result, report, calls, tmp = _run("keyless", backend="flower", enrolment=True)
+    _assert(_check(report, "fl kit staged").get("ok") is True, "staged", result.stdout + result.stderr)
+    _assert((tmp / "fl-kit" / "net-1" / "certificates" / "ca.crt").exists(), "the CA certificate is staged")
+    _assert(not (tmp / "fl-kit" / "net-1" / "keys" / "supernode_credentials_1").exists(), "and no key")
+    _assert("FL_ENROLMENT=true\n" in (tmp / ".env.SELFTEST.prod").read_text(), "the kit turns FL enrolment on")
+    _assert("up-trust" in calls.read_text(), "and the stack is started")
 
     print("crash_looping_fl_client_fails_run")
     result, report, _, _ = _run("loop", fl_states=("true false 3", "true false 4"))

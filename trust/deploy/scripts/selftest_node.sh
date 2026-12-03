@@ -86,7 +86,8 @@ fi
 # The dev kit is provisioned by root, but neither FL client runs as root: the NVFLARE client
 # is uid 1000 and writes into its slot's local/, and the Flower supernode is uid/gid 49999
 # and must read its private key. Stage a copy the client can use, as the EC2 path does when
-# it syncs the kit from S3.
+# it syncs the kit from S3. A delivered kit for FL enrolment (SELFTEST_FL_ENROLMENT=1, FLIP#1851)
+# carries no private key: the stack makes its own, and with no hub to approve it the client waits.
 stage_fl_kit() {
     rm -rf "${FL_KIT_DIR}/net-1"
     if [ "${BACKEND}" = nvflare ]; then
@@ -97,8 +98,9 @@ stage_fl_kit() {
         local key="${FL_KIT_DIR}/net-1/keys/supernode_credentials_1"
         mkdir -p "${FL_KIT_DIR}/net-1/certificates" "${FL_KIT_DIR}/net-1/keys" &&
             cp "${DEV_KIT_DIR}/net-1/certificates/ca.crt" "${FL_KIT_DIR}/net-1/certificates/ca.crt" &&
-            chmod 0644 "${FL_KIT_DIR}/net-1/certificates/ca.crt" &&
-            cp "${DEV_KIT_DIR}/net-1/keys/supernode_credentials_1" "${key}" &&
+            chmod 0644 "${FL_KIT_DIR}/net-1/certificates/ca.crt" || return 1
+        [ "${SELFTEST_FL_ENROLMENT:-0}" != 1 ] || return 0
+        cp "${DEV_KIT_DIR}/net-1/keys/supernode_credentials_1" "${key}" &&
             chgrp 49999 "${key}" &&
             chmod 0640 "${key}"
     fi
@@ -117,6 +119,9 @@ KIT_ARGS=(--backend "${BACKEND}" --fl-kit-dir "${FL_KIT_DIR}" --data-root "${DAT
     --docker-tag "${DOCKER_TAG}" --out "${KIT_OUT}" --force)
 if [ -n "${SELFTEST_KIT_TEMPLATE:-}" ]; then
     KIT_ARGS+=(--template "${SELFTEST_KIT_TEMPLATE}")
+fi
+if [ "${SELFTEST_FL_ENROLMENT:-0}" = 1 ]; then
+    KIT_ARGS+=(--fl-enrolment)
 fi
 # false: no sample data, for a node with no route to Hugging Face or PyPI.
 if [ -n "${SELFTEST_TRUST_DATA_SEED:-}" ]; then

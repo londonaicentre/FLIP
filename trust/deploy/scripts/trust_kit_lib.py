@@ -24,6 +24,8 @@ preserving the operator's host-local edits:
   is present on both paths and upserted unconditionally.
 - The hub-shared block is upserted under a sentinel header; the header is added
   once on first write.
+- ``FL_ENROLMENT=true`` is written when the kit says it carries no FL key
+  (``fl_enrolment``, FLIP#1851), and otherwise left as the site has it.
 
 Also the one Python reader of the kit's TRUST_DATA_SEED (:func:`trust_data_seed`).
 """
@@ -267,6 +269,10 @@ def write_kit(target: Path, kit: dict, example: Path | None = None, hub_shared_c
         value = kit.get(_FIELD_BY_ENV_KEY[env_key])
         if value is not None:
             lines = upsert(lines, env_key, str(value))
+
+    # A kit that carries no FL key (FLIP#1851). A keyed kit leaves the site's own choice alone.
+    if kit.get("fl_enrolment") is True:
+        lines = upsert(lines, "FL_ENROLMENT", "true")
 
     if hub_shared_commented:
         # Dev kit: document the hub-shared keys under the sentinel but keep them

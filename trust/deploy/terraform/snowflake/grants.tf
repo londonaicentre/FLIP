@@ -60,6 +60,18 @@ resource "snowflake_grant_privileges_to_account_role" "svc_stages" {
   depends_on = [snowflake_stage_internal.trust]
 }
 
+# trust-api writes the FL credential it enrols for (FLIP#1851). By name as well as through the ALL
+# grant above, which is issued once and so does not reach a stage added to a root already applied.
+resource "snowflake_grant_privileges_to_account_role" "svc_fl_enrolment_stage" {
+  account_role_name = local.roles.svc
+  privileges        = ["READ", "WRITE"]
+
+  on_schema_object {
+    object_type = "STAGE"
+    object_name = snowflake_stage_internal.trust["FL_ENROLMENT"].fully_qualified_name
+  }
+}
+
 resource "snowflake_grant_privileges_to_account_role" "svc_image_repository" {
   account_role_name = local.roles.svc
   privileges        = ["READ"]
@@ -110,7 +122,7 @@ resource "snowflake_grant_privileges_to_account_role" "svc_future_secrets" {
 # --- fl: the role the FL client services run as ---------------------------------------------------
 # The FL client runs researcher code, and SPCS hands every container a session token for the role
 # that owns its service. So this role holds only what the client mounts: the images tree to read
-# and write, the FL kit to read, and the image repository and pools a service needs to start. No
+# and write, the FL kit and its enrolled credential to read, and the image repository and pools a service needs to start. No
 # OMOP, no snapshot or governance stage, no warehouse, and no secret but the trust-internal key
 # (granted by `make sync-kit`).
 #
@@ -158,6 +170,18 @@ resource "snowflake_grant_privileges_to_account_role" "fl_kit_stage" {
   on_schema_object {
     object_type = "STAGE"
     object_name = snowflake_stage_internal.trust["FL_KIT"].fully_qualified_name
+  }
+}
+
+# The client's own FL credential, which trust-api enrols and writes (FLIP#1851). READ only: without
+# WRITE the mount is read-only, so researcher code cannot replace the key.
+resource "snowflake_grant_privileges_to_account_role" "fl_enrolment_stage" {
+  account_role_name = local.roles.fl
+  privileges        = ["READ"]
+
+  on_schema_object {
+    object_type = "STAGE"
+    object_name = snowflake_stage_internal.trust["FL_ENROLMENT"].fully_qualified_name
   }
 }
 

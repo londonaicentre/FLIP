@@ -1,0 +1,63 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+[project]
+name = "flip-fl-signer"
+version = "0.16.2"
+description = "Signs FL network certificates with a root key it never holds (FLIP#1851)."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "boto3>=1.40.0",
+    "cryptography>=50.0.0",
+    "fastapi>=0.115.11",
+    "pydantic>=2.11.0",
+    "pydantic-settings>=2.11.0",
+    "pyjwt[crypto]>=2.10.1",
+    "uvicorn>=0.34.0",
+]
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[kms]>=1.40.0",
+    "httpx>=0.28.1",
+    "mypy>=1.19.1",
+    "pytest-cov>=6.0.0",
+    "pytest>=8.3.5",
+    "ruff>=0.15.0",
+]
+
+[tool.uv]
+# 72h supply-chain cooldown; see CONTRIBUTING.md ("Dependency cooldown").
+exclude-newer = "3 days"
+# Security: minimum versions for transitive packages with open CVEs.
+constraint-dependencies = [
+    "anyio>=4.14.2",  # CVE-2026-63374, CVE-2026-64847, CVE-2026-63349; transitive via httpx, starlette
+    "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
+]
+
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
+
+[tool.coverage.report]
+omit = ["*.venv/*", "*/tests/*", "*/__init__.py"]
+
+[tool.pytest.ini_options]
+python_files = ["test_*.py"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+preview = true
+select = ['I', 'F', 'E', 'W', 'PT', 'UP006', 'UP007', 'UP035', 'UP042', 'UP045']

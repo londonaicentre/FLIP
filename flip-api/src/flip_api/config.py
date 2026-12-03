@@ -108,6 +108,19 @@ class Settings(BaseSettings):
     # be downloaded from the UI.
     FL_KITS_URI: str | None = None
 
+    # FL enrolment (FLIP#1851). The hub always accepts a trust enrolling an FL key it made itself.
+    # FL_ENROLMENT_REQUIRED switches the kits to keyless: a kit then ships no FL private key and the
+    # slot pool stops requiring one per slot. FL_SIGNER_URL is the fl-signer that issues NVFLARE
+    # client certificates; unset, an NVFLARE enrolment cannot be approved (503) and stays PENDING.
+    FL_ENROLMENT_REQUIRED: bool = False
+    FL_SIGNER_URL: str | None = None
+
+    # FL kit slot names. Development's slot pool, and a deployed Flower hub's once
+    # FL_ENROLMENT_REQUIRED is set, when no per-slot key is left in the kit source to derive the
+    # names from. Every other deployed hub ignores it and reads the kits themselves — see
+    # db/seed/fl_kit_slots.resolve_fl_kit_slot_names.
+    FL_KIT_SLOT_NAMES: list[str] = []
+
     # The dev object store (FLIP#1291): development runs an S3-compatible
     # RustFS container in the dev compose instead of AWS S3, reached through
     # boto3's native AWS_ENDPOINT_URL_S3 and AWS_ACCESS_KEY_ID env like any
@@ -527,16 +540,6 @@ class DevSettings(Settings):
     AWS_SES_SENDER_EMAIL_ADDRESS: EmailStr = "flip-no-reply@example.com"
 
     AES_KEY_BASE64: str  # in dev, get AES key from env variable
-
-    # FL kit slot pool names — one per pre-provisioned FL kit (workspace/net-N/services/<slot>).
-    # Seeded into `fl_kit_slot` so POST /admin/trusts can hand each joining trust the next
-    # free slot regardless of the trust's friendly name. Dev-only on purpose, so a stale env
-    # copy can never mask production's source: the kits (NVFLARE) or SuperNode keys
-    # (Flower) in S3 — see
-    # db/seed/fl_kit_slots.resolve_fl_kit_slot_names. Defaults to []
-    # so existing dev envs aren't required to set it; in that case the pool is empty until
-    # the admin provisions kits and adds them here.
-    FL_KIT_SLOT_NAMES: list[str] = []
 
     @field_validator("AWS_SES_ADMIN_EMAIL_ADDRESS", "AWS_SES_SENDER_EMAIL_ADDRESS", mode="before")
     @classmethod

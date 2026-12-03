@@ -67,7 +67,7 @@ platform root and #1582 derive the same names from the same `trust_code`. With
 | Database | `FLIP_TRUST_GSTT`, schemas `APP`, `OMOP`, `STAGES`, `OBS` | here |
 | Warehouse | `FLIP_GSTT_WH` (XSMALL) | platform root |
 | Compute pools | `FLIP_GSTT_POOL`, `FLIP_GSTT_JOB_POOL`, `FLIP_GSTT_GPU_POOL` (optional) | here |
-| Stages (`STAGES`, all SSE) | `FL_KIT`, `SEED`, `XNAT_ARCHIVE`, `IMAGES`, `CONVERTER_IO`, `GOVERNANCE`, `COHORT_SNAPSHOTS` | here |
+| Stages (`STAGES`, all SSE) | `FL_KIT`, `SEED`, `XNAT_ARCHIVE`, `IMAGES`, `CONVERTER_IO`, `GOVERNANCE`, `COHORT_SNAPSHOTS`, `FL_ENROLMENT` | here |
 | Image repository | `FLIP_TRUST_GSTT.APP.IMAGES` | here |
 | Converter procedures | `FLIP_TRUST_GSTT.APP.CONVERT_SCAN`, `CONVERT_STATUS` (owned by `CONVERTER`) | here |
 

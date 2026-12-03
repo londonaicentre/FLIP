@@ -137,7 +137,8 @@ class FlowerHubIsolation(unittest.TestCase):
             with self.subTest(where, net=n):
                 volumes = svc[f"fl-server-net-{n}"]["volumes"]
                 assert sorted(v.split(":")[1] for v in volumes) == ["/certs", "/keys"], volumes
-                assert all(v.endswith(":ro") for v in volumes), volumes
+                # /keys is writable: an approved trust's public key is registered at run time (FLIP#1851).
+                assert [v.split(":")[1] for v in volumes if not v.endswith(":ro")] == ["/keys"], volumes
 
     def test_serverapp_container_is_read_only_and_recycled(self):
         for where, svc, _, n in self.each_net():

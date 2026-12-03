@@ -23,6 +23,7 @@ from flip_api.domain.schemas.actions import ModelAuditAction, ProjectAuditAction
 from flip_api.domain.schemas.file import FileUploadStatus
 from flip_api.domain.schemas.status import (
     DecisionMaker,
+    FLEnrolmentStatus,
     JobStatus,
     ModelStatus,
     NetStatus,
@@ -412,6 +413,30 @@ class FLKitSlot(SQLModel, table=True):
     slot_number: int = Field()
     assigned_to_trust_id: UUID | None = Field(default=None, foreign_key="trust.id", index=True)
     assigned_at: datetime | None = Field(default=None)
+
+
+class FLEnrolment(SQLModel, table=True):
+    """A trust's request to enrol an FL key it made itself, and what the hub decided (FLIP#1851).
+
+    The hub only ever holds the public half: a SuperNode public key (Flower) or a certificate signing
+    request (NVFLARE). A hub admin approves a first enrolment against ``fingerprint``; an NVFLARE renewal,
+    proven with the trust's current certificate, is approved with ``decided_by_user_id`` NULL.
+    """
+
+    __tablename__ = "fl_enrolment"  # type: ignore
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    trust_id: UUID = Field(foreign_key="trust.id", index=True)
+    fl_backend: FLBackend = Field()
+    public_material: str = Field(sa_column=Column("public_material", Text, nullable=False))
+    # SHA-256 of the public key (DER SubjectPublicKeyInfo), base64: what the admin compares with the operator.
+    fingerprint: str = Field(index=True)
+    status: FLEnrolmentStatus = Field(default=FLEnrolmentStatus.PENDING)
+    requested_at: Annotated[datetime, Field(default_factory=lambda: datetime.now(timezone.utc))]
+    decided_by_user_id: UUID | None = Field(default=None)
+    decided_at: datetime | None = Field(default=None)
+    # NVFLARE only: the certificate issued on each FL net, ``{"net-1": "<PEM>"}``, and when they expire.
+    certificates: dict | None = Field(default=None, sa_column=Column("certificates", JSONB, nullable=True))
+    expires_at: datetime | None = Field(default=None)
 
 
 class TrustTask(SQLModel, table=True):

@@ -22,6 +22,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "generate_values.py"
 _spec = importlib.util.spec_from_file_location("generate_values", _SCRIPT)
 generate_values = importlib.util.module_from_spec(_spec)
@@ -152,3 +154,16 @@ def test_kit_host_path_is_under_the_data_root_whatever_fl_kit_dir_says():
     kit = {k: v for k, v in _KIT.items() if k != "FL_KIT_DIR"}
     assert kit_host_path({**kit, "FLIP_DATA_ROOT": "/data/flip/ABC-prod/"}) == "/data/flip/ABC-prod/fl-kit"
     assert kit_host_path({**_KIT, "FLIP_DATA_ROOT": "/data/flip/ABC-prod"}) == "/data/flip/ABC-prod/fl-kit"
+
+
+def test_the_kits_fl_enrolment_turns_the_charts_enrolment_on():
+    """FL_ENROLMENT=true (FLIP#1851): trust-api makes the FL credential; unset or false leaves the chart default."""
+    overrides, _ = generate_values.build_values({**_KIT, "FL_ENROLMENT": "true"})
+    assert overrides["flClient"]["enrolment"] == {"enabled": True}
+    for env in (_KIT, {**_KIT, "FL_ENROLMENT": "false"}):
+        assert "enrolment" not in generate_values.build_values(env)[0]["flClient"]
+
+
+def test_an_fl_enrolment_that_is_neither_true_nor_false_is_refused():
+    with pytest.raises(ValueError, match="FL_ENROLMENT must be true or false"):
+        generate_values.build_values({**_KIT, "FL_ENROLMENT": "yes"})

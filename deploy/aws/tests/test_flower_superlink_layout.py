@@ -204,11 +204,12 @@ def test_no_task_definition_disables_the_supervisor():
         assert "FLOWER_SUPERVISOR_DISABLED" not in source, name
 
 
-def test_superlink_mounts_keys_read_only_and_no_jobs_volume():
+def test_superlink_mounts_keys_writable_certs_read_only_and_no_jobs_volume():
+    """The supervisor writes the public key of each enrolment an admin approves into KEYS_DIR (FLIP#1851)."""
     task = _superlink()
     mounts = _flower_branch(task[task.index("mountPoints = concat(") :], "")
     assert re.search(
-        r'sourceVolume\s*=\s*"efs-fl-net-1-keys"\s*containerPath\s*=\s*"/keys"\s*readOnly\s*=\s*true', mounts
+        r'sourceVolume\s*=\s*"efs-fl-net-1-keys"\s*containerPath\s*=\s*"/keys"\s*readOnly\s*=\s*false', mounts
     )
     assert re.search(
         r'sourceVolume\s*=\s*"efs-fl-net-1-certs"\s*containerPath\s*=\s*"/certs"\s*readOnly\s*=\s*true', mounts
@@ -216,6 +217,19 @@ def test_superlink_mounts_keys_read_only_and_no_jobs_volume():
     assert "efs-fl-net-1-jobs" not in mounts
     volumes = hcl_block(hcl_block(TASKS, "fl_server_task_volumes = {"), "flower = {")
     assert set(re.findall(r'"([\w-]+)"\s*=', volumes)) == {"efs-fl-net-1-certs", "efs-fl-net-1-keys"}
+
+
+def test_provisioning_never_removes_a_key_it_did_not_sync():
+    """KEYS_DIR also holds enrolled trusts' keys, which S3 never has; the kit's own are replaced by timestamp."""
+    flower = _resource("aws_ecs_task_definition", "efs_provision").split(" : [", 1)[0]
+    assert "/mnt/flower-keys -mindepth" not in flower
+    sync = next(line for line in flower.splitlines() if "/mnt/flower-keys/" in line and "aws s3 sync" in line)
+    assert "--delete" not in sync
+    assert sync.rstrip().endswith('--exclude "*" --include "*.pub" --exact-timestamps')
+    # The access point acts as its own uid whoever the caller is, so the SuperLink's user can write it.
+    assert "FlServer = {" in SOURCES["efs.tf"]
+    server = hcl_block(SOURCES["efs.tf"], "FlServer = {")
+    assert "actions = local.efs_read_write" in server
 
 
 def test_runtime_proxy_sidecar_serves_the_runtime_map():

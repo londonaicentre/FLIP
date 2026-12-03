@@ -11,14 +11,15 @@
 #
 
 import re
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from flip_api.domain.schemas.status import DecisionMaker
-from flip_api.domain.schemas.types import TrimStr
+from flip_api.domain.schemas.status import DecisionMaker, FLEnrolmentStatus
+from flip_api.domain.schemas.types import FLBackend, TrimStr
 
 # ---------------------------------------------------------------------------
 # Automatic upgrades (trust auto-upgrade)
@@ -198,3 +199,71 @@ class UpgradeStatusInput(BaseModel):
     # `detail` because the UI keys its wording off the code while `detail` carries the specifics
     # (which health check failed, and why) that no fixed string can express.
     blocker: str | None = Field(default=None, max_length=64)
+
+
+# ---------------------------------------------------------------------------
+# FL enrolment (FLIP#1851). snake_case throughout: trust-api reads the same shapes.
+# ---------------------------------------------------------------------------
+
+
+class FLEnrolmentRenewal(BaseModel):
+    """Proof that an NVFLARE renewal comes from the holder of the trust's current key."""
+
+    # The trust's current certificate on each net, ``{"net-1": "<PEM>"}``.
+    certificates: dict[str, str]
+    # RSASSA-PKCS1-v1_5 SHA-256 by the current private key over the new CSR's PEM bytes, base64.
+    signature: str = Field(min_length=1, max_length=4096)
+
+
+class FLEnrolmentRequest(BaseModel):
+    """What a trust posts to enrol an FL key it made itself (``POST /trust/fl-enrolment``)."""
+
+    fl_backend: FLBackend
+    # Flower: one OpenSSH public key line. NVFLARE: a certificate signing request, PEM.
+    public_material: str = Field(min_length=1, max_length=16384)
+    renewal: FLEnrolmentRenewal | None = None
+
+
+class FLEnrolmentForTrust(BaseModel):
+    """A trust's own enrolment, as trust-api reads it."""
+
+    id: UUID
+    status: FLEnrolmentStatus
+    fl_backend: FLBackend
+    fl_name: str
+    fingerprint: str
+    # NVFLARE, once APPROVED: the certificate issued on each net, and each net's root to compare with the kit's.
+    certificates: dict[str, str] | None = None
+    root_certificates: dict[str, str] | None = None
+    expires_at: datetime | None = None
+    # An FL job involving this trust is running: a renewed credential is swapped in only when false.
+    busy: bool
+
+
+class FLEnrolmentView(BaseModel):
+    """One enrolment request as an admin sees it: no key material, only its fingerprint."""
+
+    id: UUID
+    status: FLEnrolmentStatus
+    fl_backend: FLBackend
+    fl_name: str
+    # None on a PENDING request for every viewer but the trust's own Trust Admin: the hub admin who approves
+    # it must type the fingerprint the trust's operator reads out, not copy it from here.
+    fingerprint: str | None
+    requested_at: datetime
+    decided_at: datetime | None = None
+    decided_by: str | None = None  # the approving admin's email; None for a renewal or a deleted user
+    expires_at: datetime | None = None
+
+
+class FLEnrolmentState(BaseModel):
+    """A trust's enrolment for its card: the key in use, and a request awaiting a decision."""
+
+    current: FLEnrolmentView | None = None
+    pending: FLEnrolmentView | None = None
+
+
+class FLEnrolmentApproval(BaseModel):
+    """Body of the approve route: the fingerprint the admin read from the trust's operator."""
+
+    fingerprint: str

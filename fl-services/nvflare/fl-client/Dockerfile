@@ -27,9 +27,11 @@ ARG UNAME=flip
 # Root-owned, like the venv: the runtime user executes them and can neither edit nor replace them.
 COPY fl-client/entrypoint.sh /opt/flip/entrypoint.sh
 COPY fl-client/init.sh /opt/flip/fl-client-init.sh
+# The start-up step of a client whose credential comes from enrolment (FL_ENROLMENT=true, FLIP#1851).
+COPY fl-client/enrolment-startup.sh /opt/flip/fl-enrolment-startup.sh
 
 # Make entrypoint and init scripts executable
-RUN chmod +x /opt/flip/entrypoint.sh /opt/flip/fl-client-init.sh
+RUN chmod +x /opt/flip/entrypoint.sh /opt/flip/fl-client-init.sh /opt/flip/fl-enrolment-startup.sh
 
 # Expose necessary ports
 EXPOSE 8081 8082

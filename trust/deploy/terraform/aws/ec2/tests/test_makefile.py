@@ -304,6 +304,16 @@ def test_the_fl_kit_is_staged_where_the_kit_file_says(tmp_path, target):
     assert not calls.exists()
 
 
+@pytest.mark.parametrize("target", ["provision", "stage-kit"])
+def test_the_play_is_told_whether_the_kit_enrols_its_fl_key(tmp_path, target):
+    """An enrolment kit holds no SuperNode key, and its store is FL_KIT_DIR/enrolment (FLIP#1851)."""
+    kit = kit_with(tmp_path, "FL_ENROLMENT=true\nFL_KIT_DIR=/data/flip/fl-kit\n")
+    enrolled = make(target, kit, f"KIT_SRC={tmp_path}").stdout
+    assert "-e fl_enrolment=true" in enrolled
+    assert "-e flip_fl_enrolment_dir=/data/flip/fl-kit/enrolment" in enrolled
+    assert "-e fl_enrolment=false" in make(target, kit_with(tmp_path, ""), f"KIT_SRC={tmp_path}").stdout
+
+
 def test_the_host_verbs_take_the_kit_bucket_the_node_was_applied_with(tmp_path):
     """Given to Terraform at plan, it used to be retyped on every host verb: a forgotten one skipped the
     vocabulary and switched provision to an empty pre-created kit tree, both with exit 0."""

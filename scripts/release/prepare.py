@@ -51,6 +51,7 @@ SERVICES = (
     "trust/data-access-api/pyproject.toml",
     "fl-services/nvflare/fl-api-base/pyproject.toml",
     "fl-services/flower/fl-api-flower/pyproject.toml",
+    "fl-services/signer/pyproject.toml",
 )
 FLIP_UTILS = "flip-utils/flip/__init__.py"
 PR_LIMIT = 1000  # merged PRs the label check reads in one search

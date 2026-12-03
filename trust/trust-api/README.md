@@ -82,6 +82,11 @@ trust's kit file (`trust/.env.<CODE>.<env>`); hub-shared values (`AES_KEY_BASE64
 | `OMOP_DB_HOST` / `OMOP_DB_PORT` | OMOP PostgreSQL address for the TCP health probe (defaults `omop-db` / 5432) |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Forwarded outbound on every call to imaging-api and data-access-api so those services can authenticate the caller. Minted into the kit file by `make register-trust KIT=<CODE>` |
+| `FL_ENROLMENT` | `true` makes trust-api enrol the FL client with the hub (default `false`: the credential comes from the kit and none of the `FL_ENROLMENT_*` settings is read). See [FL enrolment](#fl-enrolment) |
+| `FL_BACKEND` | `nvflare` (default) or `flower`: which credential is enrolled |
+| `FL_ENROLMENT_STORE` | Where the credential is written: `dir` (default; Compose, Snowflake) or `k8s-secret` (Helm) |
+| `FL_ENROLMENT_DIR` | The `dir` store's directory, shared with the fl-client (default `/fl-enrolment`) |
+| `FL_ENROLMENT_SECRET_NAME` | The `k8s-secret` store's Secret, in trust-api's own namespace |
 
 `XNAT_URL`, `OMOP_DB_HOST`/`OMOP_DB_PORT`, `DATA_ACCESS_API_URL`, `IMAGING_API_URL` and
 `TRUST_INTERNAL_SERVICE_KEY_HEADER` are internal-topology constants fixed by the compose network.
@@ -107,6 +112,41 @@ trust-api authenticates **outbound** in two directions:
 - **To sibling trust services** (imaging-api, data-access-api): every request carries `TRUST_INTERNAL_SERVICE_KEY` in the configured header. Receivers compare with `hmac.compare_digest` against their own copy of the same per-trust key. See the [public security model](../../docs/source/security.rst#trust-internal-service-authentication) for the threat model.
 
 trust-api only polls the [flip-api](../../flip-api/) (Central Hub) outbound. It accepts no inbound requests from the hub or any external caller and exposes no external user interface, so it does not validate an inbound trust-internal header.
+
+## FL enrolment
+
+With `FL_ENROLMENT=true` the FL client's private key is made on the trust and never leaves it (FLIP#1851).
+Once a minute the poll loop (`trust_api/services/fl_enrolment.py`):
+
+1. makes the key pair when the store has none: for Flower an ECDSA P-384 SuperNode key, for NVFLARE an
+   RSA-2048 key and a CSR;
+2. sends the public half to the hub (`POST /trust/fl-enrolment`) and logs
+   `FL enrolment requested, fingerprint SHA256:...`. The operator reads that fingerprint (also on
+   `/health`, under `fl_enrolment`) to the hub admin, who approves the request by it;
+3. reads the request (`GET /trust/fl-enrolment`) until it is decided. `APPROVED`: the NVFLARE certificate
+   and root certificate of each net are written. `REJECTED`: nothing more is asked until the key changes
+   (delete the private key from the store to enrol again with a new one);
+4. NVFLARE only: from 30 days before the certificate expires, at most once a day, stages a new key and
+   CSR, proves the request with a signature by the current key, and swaps key and certificates in together
+   once the hub says no FL job involving this trust is running.
+
+A root certificate already in the store (the kit's, placed by the deploy tooling, or the one written at the
+first approval) is pinned: a hub reply naming a different root is refused and logged, and no certificate is
+written.
+
+Files in the store (`net-N/...` is spelt `net-N__...` in the Kubernetes Secret):
+
+| Backend | Files |
+| --- | --- |
+| Flower | `supernode_key`, `supernode_key.pub` |
+| NVFLARE | `client.key`, `client.csr`, per net `net-N/client.crt` and `net-N/rootCA.pem`; during a renewal `client.key.next`, `client.csr.next` |
+| both | `state.json`: `{"fingerprint", "status", "expires_at"}` |
+
+The `dir` store writes each file whole to a temporary file (`.tmp-*`) beside it and renames it, a
+certificate last, so the fl-client never pairs a new certificate with an old key. File modes are `0600`
+(NVFLARE) or `0640` (Flower, whose client reads the key through the directory's group); a volume that
+cannot set modes is written all the same. The `k8s-secret` store sends each change as one merge patch
+with trust-api's ServiceAccount token, and needs `get` and `patch` on that one Secret.
 
 ## Scaling Assumptions
 

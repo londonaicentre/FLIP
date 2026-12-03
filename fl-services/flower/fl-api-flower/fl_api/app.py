@@ -40,6 +40,7 @@ from fl_api.schemas import (
     JobMetadata,
     JobStatus,
     ServerInfoModel,
+    SuperNodeKeyRequest,
     UploadAppRequest,
     is_known_status,
     normalize_status,
@@ -56,7 +57,9 @@ from fl_api.utils.serverapp_recycle import (
 )
 from fl_api.utils.supervisor import (
     LIFETIME_TIMEOUT_SECONDS,
+    SlotNode,
     SuperLinkLifetime,
+    change_supernode_key,
     read_lifetime,
     require_supervisor_or_opt_out,
     reset_superlink,
@@ -1011,6 +1014,34 @@ def check_client_status(
             client_status = "CONNECTED" if name_online.get(name, False) else "DISCONNECTED"
         result.append(ClientInfoModel(name=name, status=client_status))
     return result
+
+
+def _record_slot_node(slot: str, now: SlotNode, *, held: bool) -> None:
+    """Keep the idle slots and the node map in step with a key the supervisor was given or has removed."""
+    with _node_mapping_lock:
+        if held:
+            _idle_slots.add(slot)
+        else:
+            _idle_slots.discard(slot)
+        # A lifetime fl-api has yet to learn of brings its own map (_follow_superlink_lifetime).
+        if now.lifetime is None or now.lifetime != _superlink_lifetime:
+            return
+        for node_id in [node_id for node_id, name in _node_trust_mapping.items() if name == slot]:
+            del _node_trust_mapping[node_id]
+        if now.node_id is not None:
+            _node_trust_mapping[now.node_id] = slot
+
+
+@router.put("/supernode_keys/{slot_name}", status_code=status.HTTP_204_NO_CONTENT)
+def put_supernode_key(slot_name: str, body: SuperNodeKeyRequest) -> None:
+    """Admit the SuperNode holding this key as the slot's, from now if the net is idle, else from its run's end."""
+    _record_slot_node(slot_name, change_supernode_key(slot_name, body.public_key), held=True)
+
+
+@router.delete("/supernode_keys/{slot_name}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_supernode_key(slot_name: str) -> None:
+    """Stop admitting the slot's SuperNode, from now if the net is idle, else from its run's end; absent or not."""
+    _record_slot_node(slot_name, change_supernode_key(slot_name, None), held=False)
 
 
 @router.get("/list_runs", status_code=status.HTTP_200_OK, response_model=list[JobMetadata])

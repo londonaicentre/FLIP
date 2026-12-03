@@ -24,6 +24,10 @@ A *full* kit carries the trust's two keys: it is the first install, or the keys 
 (``FL_KIT_DIR`` is added when absent), and on an installed trust neither are ``DOCKER_TAG`` /
 ``DOCKER_FL_TAG``, which record what runs and belong to the upgrade verb (site_upgrade.py).
 
+A kit for FL enrolment (``kit.json``'s ``fl_enrolment``, FLIP#1851) carries no FL private key: the
+trust makes its own. It sets ``FL_ENROLMENT=true`` in the kit file, and on NVFLARE each net's
+``rootCA.pem`` is copied into the enrolment store, where trust-api holds the hub's root to it.
+
 The passphrase is prompted for, or read as one line of stdin, and reaches openssl through a pipe:
 never an argument or an environment variable, which ``ps`` and the shell history would show.
 """
@@ -174,6 +178,14 @@ def fl_units(manifest: dict) -> list[str]:
         units.add(match.group(1) or match.group(2))
     if not units:
         raise KitError("the kit holds no FL files.")
+    if kit.get("fl_enrolment") is True and [
+        name for name in manifest["files"] if "/keys/" in name or name.endswith(".key")
+    ]:
+        raise KitError("the kit is for FL enrolment yet carries a private key.")
+    if kit.get("fl_enrolment") is True and manifest["fl_backend"] == "nvflare":
+        unpinned = [unit for unit in sorted(units) if f"fl-kit/{unit}/startup/rootCA.pem" not in manifest["files"]]
+        if unpinned:
+            raise KitError(f"the kit holds no startup/rootCA.pem for {', '.join(unpinned)}.")
     return sorted(units)
 
 
@@ -193,6 +205,7 @@ def validate(manifest: dict) -> None:
             (not kit["trust_id"] or kit["trust_id"] != trust["id"]) and "trust id",
             # A full kit carries both keys, an update kit neither.
             (all(keys) if manifest["kind"] == "update" else not all(keys)) and "trust keys",
+            not isinstance(kit.get("fl_enrolment", False), bool) and "fl_enrolment",
             any(tkl.unsafe_value(value) for value in written) and "values",
         ]
     except (KeyError, TypeError, AttributeError) as error:
@@ -263,6 +276,21 @@ def swap_fl_kit(swaps: list[tuple[Path, Path]]) -> None:
         _remove(old)
 
 
+def pin_roots(fl_kit_dir: Path, units: list[str], owner: tuple[int, int]) -> None:
+    """Copy each net's root certificate into the enrolment store (FLIP#1851).
+
+    trust-api, which runs as the FLARE client's uid, writes a certificate there only when the hub's
+    root for that net is this one.
+    """
+    store = fl_kit_dir / "enrolment"
+    for unit in units:
+        net = store / unit.split("/")[0]
+        net.mkdir(parents=True, exist_ok=True)
+        shutil.copy(fl_kit_dir / unit / "startup" / "rootCA.pem", net / "rootCA.pem")
+        for path in (store, net, net / "rootCA.pem"):
+            _own(path, owner)
+
+
 def install(args: argparse.Namespace) -> None:
     """Install the kit named on the command line and print what changed and what to run next."""
     source = Path(args.file).expanduser()
@@ -280,6 +308,7 @@ def install(args: argparse.Namespace) -> None:
         validate(manifest)
         units = fl_units(manifest)
         kit, backend, code = manifest["kit"], manifest["fl_backend"], manifest["trust"]["code"]
+        enrolling = kit.get("fl_enrolment") is True
 
         if args.kit and args.kit != code:
             raise KitError(f"this kit is for trust {code}, not KIT={args.kit}.")
@@ -338,6 +367,8 @@ def install(args: argparse.Namespace) -> None:
                 hub_shared = {key: value for key, value in (kit.get("hub_shared") or {}).items() if key not in kept}
                 tkl.write_kit(kit_file, {**kit, "hub_shared": hub_shared})
                 swap_fl_kit(swaps)
+                if enrolling and backend == "nvflare":
+                    pin_roots(fl_kit_dir, units, (int(uid), int(gid)))
             finally:
                 for staged, _ in swaps:
                     _remove(staged)
@@ -350,7 +381,7 @@ def install(args: argparse.Namespace) -> None:
             ) from error
 
     after = read_kit_vars(kit_file)
-    managed = (*tkl.CREDENTIAL_KEYS, *tkl.METADATA_KEYS, *tkl.HUB_SHARED_KEYS)
+    managed = (*tkl.CREDENTIAL_KEYS, *tkl.METADATA_KEYS, "FL_ENROLMENT", *tkl.HUB_SHARED_KEYS)
     unfilled = [key for key, value in after.items() if "<run-make-" in value]
     changed = [key for key in managed if after.get(key) != before.get(key) and key not in unfilled]
     hub = "" if args.env == "prod" else f" HUB={args.env}"
@@ -371,6 +402,10 @@ def install(args: argparse.Namespace) -> None:
     print(f"   FL kit ({backend}, {kit['fl_kit_slot']}) staged in {fl_kit_dir}, owned by uid {uid}:{gid}:")
     for unit in units:
         print(f"     {unit}")
+    if enrolling:
+        print("   The kit carries no FL key (FL_ENROLMENT=true): this trust makes its own once trust-api starts, and")
+        print("   the FL client starts when a FLIP hub admin has approved it. Read them its fingerprint from:")
+        print(f"        make -C trust fl-enrolment-status KIT={code} HUB={args.env}")
     print()
     if first:
         print("   Next:")

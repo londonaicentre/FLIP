@@ -140,9 +140,10 @@ services:
     group_add: ["${DOCKER_GID:?DOCKER_GID must be the host user's gid; make up exports it}"]
     volumes:
       # Provisioned Flower secrets: the TLS certificates, and the SuperNode public keys the
-      # supervisor registers when fl-api resets the SuperLink for a run (#2162).
+      # supervisor registers when fl-api resets the SuperLink for a run (#2162). The keys are
+      # writable: the supervisor adds the public key of a trust that made its own (FLIP#1851).
       - ${FL_PROVISIONED_DIR}/net-1/certificates:/certs:ro
-      - ${FL_PROVISIONED_DIR}/net-1/keys:/keys:ro
+      - ${FL_PROVISIONED_DIR}/net-1/keys:/keys
     environment:
       # The overridden uid has no /etc/passwd entry, so pwd.getpwuid() raises and the
       # image's own HOME (`/app`, baked into flwr/base) is all that is left, which this
@@ -321,7 +322,7 @@ services:
     volumes:
       # The TLS certificates and the SuperNode public keys — see fl-server-net-1 above.
       - ${FL_PROVISIONED_DIR}/net-2/certificates:/certs:ro
-      - ${FL_PROVISIONED_DIR}/net-2/keys:/keys:ro
+      - ${FL_PROVISIONED_DIR}/net-2/keys:/keys
     environment:
       # Same HOME and supervisor rationale as fl-server-net-1 above.
       - HOME=/tmp

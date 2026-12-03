@@ -29,6 +29,7 @@ import _process  # noqa: E402
 import superlink_supervisor  # noqa: E402
 
 KEY = "test-supervisor-key"  # pragma: allowlist secret
+KEY_HEADER = supervisor.KEY_HEADER
 LIFETIME = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret
 
 
@@ -47,6 +48,17 @@ def supervisor_server(monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             Handler.requests.append({"path": self.path, "key": self.headers.get(supervisor.KEY_HEADER), "body": body})
+            self._answer()
+
+        def do_PUT(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            Handler.requests.append(
+                {"method": "PUT", "path": self.path, "key": self.headers.get(KEY_HEADER), "body": body}
+            )
+            self._answer()
+
+        def do_DELETE(self):
+            Handler.requests.append({"method": "DELETE", "path": self.path, "key": self.headers.get(KEY_HEADER)})
             self._answer()
 
         def _answer(self):
@@ -308,3 +320,74 @@ def test_an_unreachable_supervisor_has_no_lifetime(monkeypatch):
         supervisor.read_lifetime()
 
     assert exc.value.status_code == 502
+
+
+# --- SuperNode keys given to, and taken from, the supervisor (FLIP#1851) ---
+
+PUBLIC_KEY = "ecdsa-sha2-nistp384 AAAAE2VjZHNh"
+
+
+def test_a_key_is_put_with_the_supervisor_key_and_returns_the_slots_node(supervisor_server):
+    supervisor_server.answer = (200, {"lifetime": LIFETIME, "node_id": 104})
+
+    assert supervisor.change_supernode_key("Trust_4", PUBLIC_KEY) == supervisor.SlotNode(LIFETIME, "104")
+    assert supervisor_server.requests == [
+        {"method": "PUT", "path": "/keys/Trust_4", "key": KEY, "body": {"public_key": PUBLIC_KEY}}
+    ]
+
+
+def test_no_key_is_a_delete_and_a_slot_without_a_node_is_none(supervisor_server):
+    supervisor_server.answer = (200, {"lifetime": None, "node_id": None})
+
+    assert supervisor.change_supernode_key("Trust_4", None) == supervisor.SlotNode(None, None)
+    assert supervisor_server.requests == [{"method": "DELETE", "path": "/keys/Trust_4", "key": KEY}]
+
+
+def test_a_slot_name_cannot_reach_another_path_of_the_supervisor(supervisor_server):
+    supervisor_server.answer = (200, {"lifetime": None, "node_id": None})
+
+    supervisor.change_supernode_key("../reset", None)
+
+    assert supervisor_server.requests[0]["path"] == "/keys/..%2Freset"
+
+
+def test_a_refused_key_is_a_400_with_the_supervisors_detail(supervisor_server):
+    supervisor_server.answer = (400, {"detail": "the key of Trust_4 is not an OpenSSH ECDSA public key"})
+
+    with pytest.raises(HTTPException) as err:
+        supervisor.change_supernode_key("Trust_4", "ssh-ed25519 AAAA")
+
+    assert err.value.status_code == 400
+    assert "not an OpenSSH ECDSA public key" in err.value.detail
+
+
+@pytest.mark.parametrize("code", [401, 500, 502, 503])
+def test_a_failed_key_change_is_a_502(supervisor_server, code):
+    supervisor_server.answer = (code, {"detail": "the SuperLink refused the key of Trust_4"})
+
+    with pytest.raises(HTTPException) as err:
+        supervisor.change_supernode_key("Trust_4", PUBLIC_KEY)
+
+    assert err.value.status_code == 502
+    assert f"({code})" in err.value.detail
+    assert "refused the key of Trust_4" in err.value.detail
+
+
+@pytest.mark.parametrize("reply", [{}, {"lifetime": LIFETIME}, {"lifetime": 1, "node_id": "104"}, ["104"]])
+def test_a_malformed_key_reply_is_a_502(supervisor_server, reply):
+    supervisor_server.answer = (200, reply)
+
+    with pytest.raises(HTTPException) as err:
+        supervisor.change_supernode_key("Trust_4", PUBLIC_KEY)
+
+    assert err.value.status_code == 502
+
+
+def test_a_net_without_a_supervisor_holds_no_keys(monkeypatch):
+    monkeypatch.delenv("SUPERVISOR_URL", raising=False)
+
+    with pytest.raises(HTTPException) as err:
+        supervisor.change_supernode_key("Trust_4", PUBLIC_KEY)
+
+    assert err.value.status_code == 503
+    assert "SUPERVISOR_URL" in err.value.detail

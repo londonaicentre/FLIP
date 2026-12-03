@@ -2887,6 +2887,29 @@ def test_submit_job_sends_the_trust_slot_names():
     assert ("study", "proj") in params
 
 
+def test_submit_job_registers_the_enrolled_flower_keys_before_it_submits():
+    """A SuperLink whose key volume was rebuilt gets the trusts' own keys back before the run (FLIP#1851)."""
+    order = MagicMock()
+    session = MagicMock()
+    with (
+        patch("flip_api.fl_services.services.fl_service.add_fl_backend_job_id"),
+        patch("flip_api.fl_services.services.fl_service.push_flower_keys", order.push),
+        patch("flip_api.fl_services.services.fl_service.http_post", order.post),
+    ):
+        order.post.return_value = "job-1"
+        fl_service.submit_job(
+            uuid4(), "endpoint", uuid4(), session, study="proj", trusts=["Trust_1"], fl_backend=FLBackend.FLOWER
+        )
+        order.push.assert_called_once_with("endpoint", session)
+        assert [c[0] for c in order.mock_calls] == ["push", "post"]
+
+        order.reset_mock()
+        fl_service.submit_job(
+            uuid4(), "endpoint", uuid4(), session, study="proj", trusts=["Trust_1"], fl_backend=FLBackend.NVFLARE
+        )
+        order.push.assert_not_called()
+
+
 @patch("flip_api.fl_services.services.fl_service.http_get")
 def test_list_backend_jobs_sends_each_study(mock_http_get):
     mock_http_get.return_value = []

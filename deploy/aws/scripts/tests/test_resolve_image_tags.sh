@@ -179,7 +179,8 @@ SHA_TAG="sha-abc1234"
 # fl-server ones unless a case overrides the fixture files afterwards: the two FL
 # images are resolved independently (FLIP#1283) but move together in every
 # ordinary case, and mirroring keeps the pre-existing cases asserting exactly
-# what they asserted before.
+# what they asserted before. NVFLARE's fl-signer service and repository (FLIP#1851)
+# are mirrored the same way.
 fixture() {
     FIXTURE_DIR="${TEST_ROOT}/fx-${RANDOM}"
     mkdir -p "${FIXTURE_DIR}"
@@ -187,6 +188,7 @@ fixture() {
         printf '%s\n' "$1"
         # Same tags, fl-api repository.
         printf '%s\n' "$1" | sed -e 's/flare-fl-server:/flare-fl-api:/' -e 's/flower-superlink:/flower-fl-api:/'
+        printf '%s\n' "$1" | sed -n 's/flare-fl-server:/fl-signer:/p'
     } >"${FIXTURE_DIR}/published"
     printf '%s' "$2" >"${FIXTURE_DIR}/flip-api.taskdef"
     printf '%s' "$3" >"${FIXTURE_DIR}/flip-api.image"
@@ -195,6 +197,8 @@ fixture() {
     printf '%s' "${4:+fl-api-net-1:${4##*:}}" >"${FIXTURE_DIR}/fl-api-net-1.taskdef"
     printf '%s' "$(printf '%s' "$5" | sed -e 's/flare-fl-server/flare-fl-api/' -e 's/flower-superlink/flower-fl-api/')" \
         >"${FIXTURE_DIR}/fl-api-net-1.image"
+    printf '%s' "${4:+fl-signer:${4##*:}}" >"${FIXTURE_DIR}/fl-signer.taskdef"
+    printf '%s' "$(printf '%s' "$5" | sed -n 's/flare-fl-server/fl-signer/p')" >"${FIXTURE_DIR}/fl-signer.image"
     : >"${FIXTURE_DIR}/aws-exit"
     : >"${FIXTURE_DIR}/aws-failure-reason"
     : >"${FIXTURE_DIR}/docker-error"
@@ -366,13 +370,25 @@ ghcr.io/londonaicentre/flare-fl-server:${SHA_TAG}" \
     "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-9999999" \
     "fl-server-net-1:12" "ghcr.io/londonaicentre/flare-fl-server:sha-9999999"
 run_resolve "stdout carries only KEY=value lines"
-if [[ "$(printf '%s\n' "${STDOUT}" | grep -cvE '^(DOCKER_TAG|DOCKER_FL_TAG|DOCKER_FL_API_TAG|DOCKER_FL_PROXY_TAG)=')" -eq 0 ]]; then
-    ok "stdout is exactly the four assignments"
+if [[ "$(printf '%s\n' "${STDOUT}" | grep -cvE '^(DOCKER_TAG|DOCKER_FL_TAG|DOCKER_FL_API_TAG|DOCKER_FL_PROXY_TAG|DOCKER_FL_SIGNER_TAG)=')" -eq 0 ]]; then
+    ok "stdout is exactly the five assignments"
 else
-    no "stdout is exactly the four assignments" "stdout: ${STDOUT}"
+    no "stdout is exactly the five assignments" "stdout: ${STDOUT}"
 fi
 # NVFLARE has no fleet proxy (FLIP#1517): the key is there, empty, so Terraform falls back.
 expect_tag DOCKER_FL_PROXY_TAG ""
+# ...and it has the fl-signer (FLIP#1851), pinned like the other FL images.
+expect_tag DOCKER_FL_SIGNER_TAG "${SHA_TAG}"
+
+# The first apply with a signer: no service yet, and no build of this commit, so it takes
+# the configured tag while the other FL images keep the ones they run.
+fixture "" \
+    "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-9999999" \
+    "fl-server-net-1:12" "ghcr.io/londonaicentre/flare-fl-server:sha-8888888"
+: >"${FIXTURE_DIR}/fl-signer.taskdef"
+run_resolve "an absent fl-signer service takes the configured tag"
+expect_tag DOCKER_FL_TAG "sha-8888888"
+expect_tag DOCKER_FL_SIGNER_TAG "stag"
 
 # 11. FAIL CLOSED ON AN AWS ERROR. The invariant in the header only holds if
 #     "no service" is distinguishable from "the call did not work". An expired
@@ -718,6 +734,7 @@ fi
 API_DIGEST="sha256:3333333333333333333333333333333333333333333333333333333333333333"
 HUB_DIGEST="sha256:4444444444444444444444444444444444444444444444444444444444444444"
 PROXY_DIGEST="sha256:5555555555555555555555555555555555555555555555555555555555555555"
+SIGNER_DIGEST="sha256:6666666666666666666666666666666666666666666666666666666666666666"
 
 fixture "ghcr.io/londonaicentre/flip-api:v1.2.3
 ghcr.io/londonaicentre/flare-fl-server:v1.2.3" \
@@ -726,11 +743,23 @@ ghcr.io/londonaicentre/flare-fl-server:v1.2.3" \
 printf '%s' "${HUB_DIGEST}" >"${FIXTURE_DIR}/digest.flip-api"
 printf '%s' "${FL_DIGEST}" >"${FIXTURE_DIR}/digest.flare-fl-server"
 printf '%s' "${API_DIGEST}" >"${FIXTURE_DIR}/digest.flare-fl-api"
+printf '%s' "${SIGNER_DIGEST}" >"${FIXTURE_DIR}/digest.fl-signer"
 run_resolve "each repository is pinned with its OWN digest" RELEASE_TAG=v1.2.3
 expect_rc 0 "exits 0"
 expect_tag DOCKER_TAG "v1.2.3@${HUB_DIGEST}"
 expect_tag DOCKER_FL_TAG "v1.2.3@${FL_DIGEST}"
 expect_tag DOCKER_FL_API_TAG "v1.2.3@${API_DIGEST}"
+expect_tag DOCKER_FL_SIGNER_TAG "v1.2.3@${SIGNER_DIGEST}"
+
+# A release whose fl-signer image is missing fails closed like any other release image.
+sed -i.bak '/fl-signer:/d' "${FIXTURE_DIR}/published"
+run_resolve "NVFLARE release with no fl-signer image" RELEASE_TAG=v1.2.3
+expect_rc 1 "dies"
+if [[ "${STDERR}" == *"fl-signer:v1.2.3 is not published"* ]]; then
+    ok "names the missing signer image"
+else
+    no "names the missing signer image" "stderr: ${STDERR}"
+fi
 
 # ...and the same under flower, where the two FL repositories are
 # flower-superlink and flower-fl-api.
@@ -747,6 +776,8 @@ expect_tag DOCKER_FL_TAG "v1.2.3@${FL_DIGEST}"
 expect_tag DOCKER_FL_API_TAG "v1.2.3@${API_DIGEST}"
 # ...and the fleet proxy, a third FL repository, with its own (FLIP#1517).
 expect_tag DOCKER_FL_PROXY_TAG "v1.2.3@${PROXY_DIGEST}"
+# Flower has no fl-signer (FLIP#1851).
+expect_tag DOCKER_FL_SIGNER_TAG ""
 
 # The proxy's live tag is read off the fl-server task's `fleet-proxy` container, and a
 # release whose proxy image is missing fails closed like any other release image.
@@ -925,7 +956,8 @@ fi
 # default budget, never 0.
 run_resolve "an empty group budget is GHCR_WAIT_SECONDS" \
     GHCR_WAIT_SECONDS=2 GHCR_WAIT_SECONDS_HUB= GHCR_WAIT_SECONDS_FL= GHCR_POLL_SECONDS=2
-if [[ "${STDERR}" == *"not published within 2s"* && "${STDERR}" != *"probed once"* ]]; then
+# The fl-signer, resolved last, has no group and always probes once (FLIP#1851).
+if [[ "${STDERR}" == *"not published within 2s"* && "${STDERR%%🔎 FL signer image*}" != *"probed once"* ]]; then
     ok "falls back to GHCR_WAIT_SECONDS"
 else
     no "falls back to GHCR_WAIT_SECONDS" "stderr: ${STDERR}"

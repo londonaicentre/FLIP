@@ -86,3 +86,22 @@ resource "aws_service_discovery_service" "fl_server" {
     failure_threshold = 1
   }
 }
+
+# NVFLARE only (FLIP#1851): flip-api reaches the signer at this name (FL_SIGNER_URL).
+resource "aws_service_discovery_service" "fl_signer" {
+  count = var.enable_service_discovery && local.fl_signer_enabled ? 1 : 0
+  name  = "fl-signer"
+
+  dns_config {
+    namespace_id = aws_service_discovery_private_dns_namespace.flip_local[0].id
+    dns_records {
+      ttl  = 60
+      type = "A"
+    }
+    routing_policy = "MULTIVALUE"
+  }
+
+  health_check_custom_config {
+    failure_threshold = 1
+  }
+}

@@ -85,9 +85,12 @@ describe("makeDemoServer route coverage", () => {
         // the signed-in identity — MainLayout resolves permissions from it.
         const resPermissions = await client.get("/users/demo-researcher/permissions");
         expect(resPermissions.status).toBe(200);
-        // Neither an admin nor a Trust Admin, so the trust card's kit section stays hidden and its
-        // routes, which this server does not serve, are never called (FLIP#1852).
+        // Neither an admin nor a Trust Admin, so the kit and FL enrolment sections stay hidden and their
+        // routes, which this server does not serve, are never called (FLIP#1852, FLIP#1851).
         expect(resPermissions.data).toEqual({ permissions: [] });
+        for (const route of ["kit", "fl-enrolment"]) {
+            await expect(client.get(`/trust/${DEMO_SITES[0].id}/${route}`), route).rejects.toThrow("no route defined");
+        }
     });
 
     it("lists every registered project, in registry order", async () => {

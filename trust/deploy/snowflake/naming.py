@@ -46,6 +46,7 @@ STAGES = (
     "CONVERTER_IO",
     "GOVERNANCE",
     "COHORT_SNAPSHOTS",
+    "FL_ENROLMENT",
 )
 
 #: Secrets (APP schema, GENERIC_STRING). Values are written ONLY by `make sync-kit`,

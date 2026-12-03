@@ -307,6 +307,27 @@ TRUST_NUMBER: {{ .Values.trustNumber | quote }}
 FL_CLIENT_IMAGE_TAG: {{ include "flip-trust.imageTag" (dict "pin" .Values.flClient.image.pin "global" .Values.global.image.tag "own" .Values.flClient.image.tag) | quote }}
 # Reported beside the tag: whether each FL job runs in a pod of its own (FLIP#1739).
 FL_CLIENT_JOB_MODE: {{ include "flip-trust.flClientJobMode" . | quote }}
+{{- if include "flip-trust.flEnrolment" . }}
+# FL enrolment (FLIP#1851): trust-api makes the FL credential and keeps it in this Secret.
+FL_ENROLMENT: "true"
+FL_BACKEND: {{ .Values.flBackend | quote }}
+FL_ENROLMENT_STORE: "k8s-secret"
+FL_ENROLMENT_SECRET_NAME: {{ include "flip-trust.flEnrolmentSecretName" . | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+"true" when the FL client's credential comes from enrolment (FLIP#1851), not from the kit.
+*/}}
+{{- define "flip-trust.flEnrolment" -}}
+{{- if and .Values.flClient.enabled .Values.flClient.enrolment.enabled }}true{{ end }}
+{{- end }}
+
+{{/*
+The Secret trust-api writes the enrolled FL credential to and the fl-client mounts.
+*/}}
+{{- define "flip-trust.flEnrolmentSecretName" -}}
+{{ include "flip-trust.fullname" . }}-fl-enrolment
 {{- end }}
 
 {{/*

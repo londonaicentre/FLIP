@@ -12,7 +12,7 @@
 
 from fastapi import APIRouter
 
-from trust_api.services import hub_status
+from trust_api.services import fl_enrolment, hub_status
 from trust_api.utils.background import dead_background_tasks
 from trust_api.utils.version import build_identity
 
@@ -39,7 +39,9 @@ async def health_check() -> dict[str, object]:
         a reply has been seen, after a failed heartbeat, or when a reply omits them or
         carries them as null; ``hub_key_match`` also when this trust's own key cannot be
         fingerprinted.
-        The on-prem readiness checklist reads them.
+        The on-prem readiness checklist reads them. ``fl_enrolment`` is ``None`` with FL enrolment
+        off, else ``{status, fingerprint, expires_at}`` of the FL client's credential (FLIP#1851):
+        the fingerprint is what the operator reads to the hub admin who approves it.
     """
     dead = dead_background_tasks()
 
@@ -47,5 +49,6 @@ async def health_check() -> dict[str, object]:
         "status": "degraded" if dead else "ok",
         "version": build_identity(),
         **hub_status.current(),
+        "fl_enrolment": fl_enrolment.current(),
         "dead_tasks": sorted(dead),
     }

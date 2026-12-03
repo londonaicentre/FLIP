@@ -250,7 +250,7 @@ ifneq ($(strip $(TAG)),)
 	VALUES_OPTS := $(VALUES_OPTS) --set global.image.tag=$(TAG)
 endif
 
-.PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
+.PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret fl-enrolment-secret fl-enrolment-status migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 help: ## Display this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
@@ -297,6 +297,16 @@ apply-trust-secret: ## (AUTO_UPGRADE) Apply the trust Secret from values-secrets
 		--set secrets.create=true --set autoUpgrade.enabled=false --show-only templates/secrets.yaml \
 		| $(KUBECTL) apply --namespace $(NAMESPACE) -f -
 
+# AUTO_UPGRADE only (FLIP#1851): the Secret trust-api keeps the enrolled FL credential in. The chart creates it
+# itself except beside the agent, which has no `secrets` verbs and so could neither look it up nor create it.
+# Created empty when the values turn enrolment on and it does not exist; an existing one is never touched.
+fl-enrolment-secret: ## (AUTO_UPGRADE) Create the empty FL enrolment Secret outside the Helm release, when the values enrol and it is absent
+	@name=$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) \
+		| sed -n 's/^ *FL_ENROLMENT_SECRET_NAME: "\(.*\)"$$/\1/p' | head -1); \
+	[ -n "$$name" ] || exit 0; \
+	$(KUBECTL) get secret "$$name" --namespace $(NAMESPACE) >/dev/null 2>&1 \
+		|| $(KUBECTL) create secret generic "$$name" --namespace $(NAMESPACE)
+
 # FLIP#1997: a trust deployed before automatic upgrades has its release recorded in Secrets, which the agent cannot
 # see. This moves the record to ConfigMaps (every revision, with the passwords taken out of the values and the chart's
 # Secret out of the stored manifest) and touches no workload or volume. A plan unless CONFIRM=1; a second run is a
@@ -308,10 +318,12 @@ migrate-release-driver: ## (AUTO_UPGRADE) Move an existing trust's Helm release 
 upgrade-agent-tick: ## (AUTO_UPGRADE) Run one auto-upgrade tick now from the trust's own CronJob; DRY_RUN=1 prints the decision only
 	KUBECTL="$(KUBECTL)" $(CHART_DIR)/scripts/upgrade-agent-tick.sh --namespace $(NAMESPACE) $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
+# An enrolling trust's kit carries no private key (FLIP#1851): KIT=<CODE> reads the kit file's FL_ENROLMENT.
+FL_ENROLMENT ?= $(if $(KIT),$(shell sed -n 's/^FL_ENROLMENT=//p' $(KIT_FILE) 2>/dev/null | tail -1))
 kit-secret: ## Put this trust's FL kit in a Secret for flClient.kit.source=secret (managed node pools, e.g. AKS)
 	@[ -n "$(KIT_SRC)" ] || { echo "❌ KIT_SRC=<the slot's kit directory: local/ startup/ … or certificates/ keys/> is required"; exit 1; }
 	$(ENSURE_NAMESPACE)
-	python3 $(CHART_DIR)/scripts/kit_secret.py --kit-src $(KIT_SRC) \
+	python3 $(CHART_DIR)/scripts/kit_secret.py --kit-src $(KIT_SRC) $(if $(filter true,$(strip $(FL_ENROLMENT))),--enrolment) \
 		--name $(RELEASE_NAME)-flip-trust-fl-kit --namespace $(NAMESPACE) | $(KUBECTL) apply -f -
 
 stage-kit: ## Place this trust's FL participant kit onto the node (run BEFORE deploy)
@@ -389,6 +401,7 @@ stage-vocab: ## Place the unpacked OMOP core vocabulary onto the node (omopDb.vo
 deploy-release: preflight ## Apply the chart and wait for the core workloads to roll out (no xnat-init)
 	$(ENSURE_NAMESPACE)
 	$(if $(AUTO_UPGRADE_ON),@$(SUBMAKE) --no-print-directory apply-trust-secret)
+	$(if $(AUTO_UPGRADE_ON),@$(SUBMAKE) --no-print-directory fl-enrolment-secret)
 	$(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) | \
 		NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBECTL="$(KUBECTL)" $(CHART_DIR)/scripts/migrate-strategy.sh
 	@$(CHECK_KIT_PATH)
@@ -586,6 +599,16 @@ sync-project-studies: ## Not needed since v0.16 (job pods build each project's s
 	$(KUBECTL) create configmap $(RELEASE_NAME)-flip-trust-fl-studies-$(FL_NET) -n $(NAMESPACE) \
 	  --from-file=study_runtime.yaml="$$file" --dry-run=client -o yaml | $(KUBECTL) apply -f -; \
 	echo "✅ study entries for $$(echo $$projects | wc -w | tr -d ' ') project(s) on $(FL_NET)"
+
+# FL enrolment (FLIP#1851) as trust-api's /health reports it, asked inside its pod as the self-test asks. The
+# fingerprint is what the operator reads to the hub admin who approves the trust's key.
+fl-enrolment-status: ## Show the trust's FL enrolment: status, key fingerprint and expiry (from trust-api /health)
+	@pod=$$($(FL_STUDIES_POD)=trust-api | head -1); \
+	[ -n "$$pod" ] || { echo "❌ no running trust-api in $(NAMESPACE)"; exit 1; }; \
+	port=$$($(KUBECTL) get -n $(NAMESPACE) "$$pod" -o jsonpath='{.spec.containers[0].ports[0].containerPort}'); \
+	$(KUBECTL) exec -n $(NAMESPACE) "$$pod" -- python3 -c 'import json, sys, urllib.request; \
+	e = json.load(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/health", timeout=10)).get("fl_enrolment"); \
+	print("FL enrolment is off (the kit sets no FL_ENROLMENT=true)" if e is None else "\n".join(k + ": " + str(e.get(k) or "-") for k in ("status", "fingerprint", "expires_at")))' "$${port:-8000}"
 
 status: ## Show the status of the Helm release and run smoke tests
 	@echo "=== Helm Release Status ==="

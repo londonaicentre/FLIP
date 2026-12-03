@@ -164,6 +164,8 @@ variable "managed_role_names" {
     "ecs-fl-server-task-role",
     # Flower estates only (#2162)
     "ecs-fl-serverapp-task-role",
+    # Both backends: its FL root key outlives a backend switch (FLIP#1851)
+    "ecs-fl-signer-task-role",
     "ecs-fl-kit-provision-task-role",
     # rds_proxy.tf
     "flip-rds-proxy-role",

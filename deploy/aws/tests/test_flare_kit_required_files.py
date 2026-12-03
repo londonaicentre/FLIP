@@ -28,3 +28,11 @@ def test_script_and_flip_api_require_the_same_startup_files():
     assert script_files
     assert resolver_files
     assert set(script_files.group(1).split()) == set(re.findall(r'"([^"]+)"', resolver_files.group(1)))
+
+    # A keyless network's kits (FLIP#1851) hold no key, certificate or root CA.
+    script_keyless = re.search(r"^KEYLESS_STARTUP_FILES=\(([^)]*)\)", script, re.M)
+    resolver_keyless = re.search(r"^FLARE_KEYLESS_KIT_REQUIRED_FILES = frozenset\(\{([^}]*)\}\)", resolver, re.M)
+
+    assert script_keyless
+    assert resolver_keyless
+    assert set(script_keyless.group(1).split()) == set(re.findall(r'"([^"]+)"', resolver_keyless.group(1)))

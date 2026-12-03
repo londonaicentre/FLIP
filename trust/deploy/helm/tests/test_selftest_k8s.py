@@ -891,3 +891,68 @@ def test_the_report_matches_the_node_self_tests_shape(tmp_path):
 
 def test_a_report_with_no_checks_is_not_a_pass(tmp_path):
     assert selftest.write_report([], tmp_path, "flower", "s", "f", "x") is False
+
+
+# ── FL enrolment (FLIP#1851) ────────────────────────────────────────────────────────
+
+
+def _enrolling(**state):
+    return FakeCluster(health=json.dumps({"status": "ok", "fl_enrolment": state}))
+
+
+@pytest.mark.parametrize("status", [None, "PENDING", "APPROVED"])
+def test_a_stored_key_passes_whatever_the_hub_has_said_so_far(status):
+    """The self-test needs no hub: the key being stored is what the trust itself can get right."""
+    check = selftest.check_fl_enrolment(_enrolling(status=status, fingerprint="ab:cd", expires_at=None))
+
+    assert check.ok, check.detail
+    assert "ab:cd" in check.detail
+
+
+def test_the_enrolment_check_reports_the_expiry():
+    state = {"status": "APPROVED", "fingerprint": "ab:cd", "expires_at": "2027-12-01T00:00:00Z"}
+    assert "expires 2027-12-01T00:00:00Z" in selftest.check_fl_enrolment(_enrolling(**state)).detail
+
+
+@pytest.mark.parametrize(
+    "cluster",
+    [
+        _enrolling(status=None, fingerprint=None, expires_at=None),
+        _enrolling(status="REJECTED", fingerprint="ab:cd", expires_at=None),
+        FakeCluster(),  # trust-api does not report fl_enrolment: FL_ENROLMENT is off in it
+        FakeCluster(health=None),
+    ],
+    ids=["no-key-stored", "rejected", "enrolment-off-in-trust-api", "no-answer"],
+)
+def test_an_enrolment_that_cannot_work_fails(cluster):
+    assert not selftest.check_fl_enrolment(cluster).ok
+
+
+def test_an_enrolling_flower_kit_is_checked_for_its_ca_alone():
+    cluster = FakeCluster()
+
+    check = selftest.check_fl_kit(cluster, "flower", enrolment=True)
+
+    assert check.ok, check.detail
+    assert cluster.exec_log[-1][1] == "test -s /certs/ca.crt"
+
+
+def test_an_enrolling_nvflare_kit_is_read_where_the_pod_mounts_it():
+    cluster = FakeCluster(
+        fl_mounts=[
+            {"name": "fl-client-kit", "mountPath": "/app/kit-startup", "subPath": "startup", "readOnly": True},
+            {"name": "fl-startup", "mountPath": "/app/startup"},
+        ]
+    )
+
+    assert selftest.check_fl_kit(cluster, "nvflare", enrolment=True).ok
+    assert cluster.exec_log[-1][1] == "test -s /app/kit-startup/fed_client.json"
+
+
+def test_the_enrolment_check_runs_only_on_an_enrolling_release():
+    health = json.dumps({"status": "ok", "fl_enrolment": {"status": "PENDING", "fingerprint": "ab:cd"}})
+    enrolling = {**_values(enabled=False), "flClient": {"enrolment": {"enabled": True}}}
+
+    empty = {"imaging_row": "", "orthanc_statistics": '{"CountStudies": 0}'}
+    assert "fl enrolment" in _checks(enrolling, health=health, **empty)
+    assert "fl enrolment" not in _checks(_values(enabled=False), **empty)

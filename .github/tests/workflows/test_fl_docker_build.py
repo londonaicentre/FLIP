@@ -38,6 +38,7 @@ from image_workflows import (  # noqa: E402
 IMAGES = {
     "fl-docker-build-nvflare.yml": ("BASE", "SERVER", "CLIENT", "API"),
     "fl-docker-build-flower.yml": ("BASE", "SERVER", "CLIENT", "API", "PROXY"),
+    "fl-docker-build-signer.yml": ("SIGNER",),
 }
 
 
@@ -48,7 +49,7 @@ class FlDockerBuildReleaseTags(ReleaseTagContract, unittest.TestCase):
     workflows = FL_DOCKER_BUILD_WORKFLOWS
 
     def test_roster_is_not_empty(self) -> None:
-        assert len(self.workflows) == 2, [p.name for p in self.workflows]
+        assert len(self.workflows) == 3, [p.name for p in self.workflows]
         assert sorted(IMAGES) == sorted(p.name for p in self.workflows)
 
     def test_a_release_run_lists_only_the_release_tag(self) -> None:
@@ -81,7 +82,10 @@ class FlDockerBuildReleaseTags(ReleaseTagContract, unittest.TestCase):
 FL_API_DOCKERFILES = {
     "fl-docker-build-nvflare.yml": "fl-services/nvflare/fl-api-base/Dockerfile",
     "fl-docker-build-flower.yml": "fl-services/flower/fl-api-flower/Dockerfile",
+    "fl-docker-build-signer.yml": "fl-services/signer/Dockerfile",
 }
+# The build step, where it is not the FL API's.
+BUILD_STEPS = {"fl-docker-build-signer.yml": "Build FL Signer Image"}
 
 
 class FlApiFlipReleaseBuildArg(unittest.TestCase):
@@ -97,7 +101,7 @@ class FlApiFlipReleaseBuildArg(unittest.TestCase):
             with self.subTest(workflow=wf.name):
                 assert 'RELEASE="sha-${SHORT_SHA}"' in step_block(text, "Determine image tags"), wf.name
                 assert 'echo "release=${RELEASE}" >> $GITHUB_OUTPUT' in text, wf.name
-                api_build = step_block(text, "Build FL API Image")
+                api_build = step_block(text, BUILD_STEPS.get(wf.name, "Build FL API Image"))
                 assert f"-f {FL_API_DOCKERFILES[wf.name]}" in api_build, wf.name
                 assert "FLIP_RELEASE: ${{ steps.tags.outputs.release }}" in api_build, wf.name
                 assert '--build-arg FLIP_RELEASE="$FLIP_RELEASE"' in api_build, wf.name

@@ -36,7 +36,9 @@ services:
       - ${BASE_IMAGES_DOWNLOAD_DIR:?set in the trust kit file}/net-1:/app/data/images/net-1
       # Provisioned Flower secrets (certificates, keys)
       - ${FL_PROVISIONED_DIR}/net-1/certificates:/certs:ro
-      - ${FL_PROVISIONED_DIR}/net-1/keys:/keys:ro
+      # With FL_ENROLMENT=true the trust Makefile re-points this mount at the trust's own enrolment store
+      # (so not the hub's whole keys/), and the key below at the one trust-api made there (FLIP#1851).
+      - ${FL_ENROLMENT_HOST_DIR:-${FL_PROVISIONED_DIR}/net-1/keys}:${FL_SUPERNODE_KEYS_MOUNT:-/keys}:ro
     environment:
       - NET_ID=net-1
       - SUPERNODE_NAME=${FL_KIT_SLOT}
@@ -59,7 +61,7 @@ services:
       - --superlink
       - fl-server-net-1:9092
       - --auth-supernode-private-key
-      - /keys/supernode_credentials_${FL_KIT_SLOT_NUMBER}
+      - ${FL_SUPERNODE_KEY:-/keys/supernode_credentials_${FL_KIT_SLOT_NUMBER}}
       # flwr>=1.36 split the old --clientappio-api-address into --host/--port;
       # host stays at flower-supernode's own 127.0.0.1 default (loopback-only,
       # never overridden in any FLIP env file).
@@ -91,7 +93,9 @@ services:
       - ${BASE_IMAGES_DOWNLOAD_DIR:?set in the trust kit file}/net-2:/app/data/images/net-2
       # Provisioned Flower secrets (certificates, keys)
       - ${FL_PROVISIONED_DIR}/net-2/certificates:/certs:ro
-      - ${FL_PROVISIONED_DIR}/net-2/keys:/keys:ro
+      # With FL_ENROLMENT=true the trust Makefile re-points this mount at the trust's own enrolment store
+      # (so not the hub's whole keys/), and the key below at the one trust-api made there (FLIP#1851).
+      - ${FL_ENROLMENT_HOST_DIR:-${FL_PROVISIONED_DIR}/net-2/keys}:${FL_SUPERNODE_KEYS_MOUNT:-/keys}:ro
     environment:
       - NET_ID=net-2
       - SUPERNODE_NAME=${FL_KIT_SLOT}
@@ -114,7 +118,7 @@ services:
       - --superlink
       - fl-server-net-2:9092
       - --auth-supernode-private-key
-      - /keys/supernode_credentials_${FL_KIT_SLOT_NUMBER}
+      - ${FL_SUPERNODE_KEY:-/keys/supernode_credentials_${FL_KIT_SLOT_NUMBER}}
       # flwr>=1.36 split the old --clientappio-api-address into --host/--port;
       # host stays at flower-supernode's own 127.0.0.1 default (loopback-only,
       # never overridden in any FLIP env file).

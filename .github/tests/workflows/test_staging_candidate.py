@@ -29,7 +29,7 @@ from image_workflows import IMAGE_WORKFLOWS, WORKFLOWS, code_text, step_block  #
 
 CANDIDATE_WORKFLOW = WORKFLOWS / "staging_candidate.yml"
 # What the trust chart does not deploy: the hub and MONAI Label.
-NOT_IN_THE_CHART = {"docker_build_flip_api.yml", "docker_build_monailabel.yml"}
+NOT_IN_THE_CHART = {"docker_build_flip_api.yml", "docker_build_monailabel.yml", "fl-docker-build-signer.yml"}
 
 
 def _steps() -> str:

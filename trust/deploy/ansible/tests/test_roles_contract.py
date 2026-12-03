@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 
@@ -156,6 +157,21 @@ def test_trust_dirs_role_creates_the_cohort_membership_stores() -> None:
         "data-access-api runs as uid 1000 in its image and must be able to write its store"
     )
     assert "flkit" in (stores.get("tags") or []), "an EC2 --tags flkit re-stage must lay the stores down too"
+
+
+def test_trust_dirs_role_creates_the_fl_enrolment_store() -> None:
+    """trust-api (uid 1000) writes the FL client's key there; Flower's client reads it through gid 49999."""
+    defaults = _load(ROLES_DIR / "flip_trust_dirs" / "defaults" / "main.yml") or {}
+    assert defaults.get("flip_fl_enrolment_dir") == "{{ flip_dir }}/fl-kit/enrolment"
+    tasks = _load(ROLES_DIR / "flip_trust_dirs" / "tasks" / "main.yml") or []
+    [store] = [task for task in tasks if "flip_fl_enrolment_dir" in str((task.get("file") or {}).get("path", ""))]
+    body = store["file"]
+    rendered = {
+        backend: tuple(jinja2.Template(str(body[key])).render(fl_backend=backend) for key in ("owner", "group", "mode"))
+        for backend in ("nvflare", "flower")
+    }
+    assert rendered == {"nvflare": ("1000", "1000", "0700"), "flower": ("1000", "49999", "2750")}, rendered
+    assert "flkit" in (store.get("tags") or [])
 
 
 def test_fl_kit_is_readable_by_the_fl_client_alone() -> None:
