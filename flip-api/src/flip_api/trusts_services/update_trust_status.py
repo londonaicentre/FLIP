@@ -57,7 +57,6 @@ def check_trust_exists(trust_id: str, db: Session) -> bool:
     return db.exec(statement).first() is not None
 
 
-# [#114] ✅
 @router.put("/{trust_id}/model/{model_id}/status/{trust_status}", response_model=dict[str, str])
 def update_trust_status(
     request: Request,

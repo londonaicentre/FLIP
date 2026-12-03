@@ -51,7 +51,7 @@ def pr_workflows() -> list[Path]:
 class PrRunsCancelWhenSuperseded(unittest.TestCase):
     def test_every_pr_workflow_carries_the_block(self) -> None:
         missing = [w.name for w in pr_workflows() if w.name not in EXEMPT and BLOCK not in w.read_text()]
-        assert not missing, f"add the concurrency block (see AGENTS.md, PR concurrency): {missing}"
+        assert not missing, f"add the concurrency block (see .github/AGENTS.md, PR concurrency): {missing}"
 
     def test_the_exemptions_are_still_pr_workflows(self) -> None:
         assert EXEMPT <= {w.name for w in pr_workflows()}, EXEMPT

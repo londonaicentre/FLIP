@@ -37,6 +37,11 @@ rewriting the unauthenticated ``task_type`` beside it.
 There is deliberately no fallback to the pre-FLIP#1179 CBC format: an unauthenticated
 ciphertext is never accepted, so a peer on either side of that change cannot exchange
 payloads with a peer on the other (the roll-out is a flag day; see ``deploy/README.md``).
+
+flip-api, trust-api, imaging-api and data-access-api each ship this file, and the four differ
+only in the package name of the import below (``scripts/check_encryption_sync.sh`` fails CI
+otherwise): change one and copy it to the rest. Where a service reads the key from is the part
+that does differ, and lives in its ``aes_key_source.py``.
 """
 
 import base64
@@ -48,7 +53,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from trust_api.config import get_settings
+from trust_api.utils.aes_key_source import aes_key_base64
 
 _aes_key_cache: bytes | None = None
 
@@ -66,7 +71,7 @@ def _require_aes256(key: bytes) -> bytes:
 
 
 def get_aes_key() -> bytes:
-    """Retrieve the AES key from the environment and return it as bytes.
+    """Return the shared AES key as bytes.
 
     Cached after first call — the key does not change during the lifetime of a process.
 
@@ -80,18 +85,19 @@ def get_aes_key() -> bytes:
     if _aes_key_cache is not None:
         return _aes_key_cache
 
-    _aes_key_cache = _require_aes256(base64.b64decode(get_settings().AES_KEY_BASE64))
+    _aes_key_cache = _require_aes256(base64.b64decode(aes_key_base64()))
     return _aes_key_cache
 
 
-#: Hex chars of the key fingerprint the hub sends in its heartbeat reply (FLIP#1204); this trust
-#: digests its own decoded key the same way to detect a kit whose key was rotated under it.
-#: 48 bits of a SHA-256 over a 256-bit random key discloses nothing usable.
+#: Hex chars of the key fingerprint the hub sends in its heartbeat reply (FLIP#1204). trust-api
+#: digests its own decoded key the same way, so a trust can tell a stale kit from a working one
+#: before a task fails to decrypt. 48 bits of a SHA-256 over a 256-bit random key discloses
+#: nothing usable, and the route is API-key authenticated.
 _KEY_FINGERPRINT_CHARS = 12
 
 
 def aes_key_fingerprint() -> str:
-    """Short SHA-256 fingerprint of the raw shared key — the hub computes the identical digest."""
+    """Short SHA-256 fingerprint of the raw shared key; the hub and a trust holding the same key agree on it."""
     return hashlib.sha256(get_aes_key()).hexdigest()[:_KEY_FINGERPRINT_CHARS]
 
 

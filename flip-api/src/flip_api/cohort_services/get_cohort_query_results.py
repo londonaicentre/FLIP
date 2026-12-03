@@ -28,7 +28,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/cohort", tags=["cohort_services"])
 
 
-# [#114] ✅
 @router.get(
     "/{query_id}",
     response_model=OmopCohortResultsResponse,

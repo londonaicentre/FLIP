@@ -28,7 +28,6 @@ from flip_api.utils.s3_client import PresignAudience, S3Client
 router = APIRouter(prefix="/files", tags=["file_services"])
 
 
-# [#114] ✅
 @router.get("/model/{model_id}/{file_name}", response_model=PresignedDownloadResponse)
 def download_file(
     model_id: UUID,
