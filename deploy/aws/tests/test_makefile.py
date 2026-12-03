@@ -178,6 +178,33 @@ def test_the_seeded_cognito_users_come_from_the_env_file(tmp_path: Path) -> None
     assert "TF_VAR_flip_cognito_researcher_email=res@example.org" in named.stdout, named.stdout
 
 
+def _tf_env(tmp_path: Path, **changes: str | None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["make", "-s", "print-tf-env", "HUB=stag", f"MAIN_ENV_FILE={_env_file(tmp_path, **changes)}"],
+        cwd=AWS_PROVIDER_DIR,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_unset_or_empty_seeded_users_keep_the_estates_own_and_none_skips_the_researcher(tmp_path: Path) -> None:
+    """The AI Centre's pools hold prevent_destroy users: an unset key must not plan them away."""
+    unset = _tf_env(tmp_path).stdout
+    empty = _tf_env(tmp_path, COGNITO_ADMIN_EMAIL="", COGNITO_RESEARCHER_EMAIL="").stdout
+    admin = re.search(r"^TF_VAR_flip_cognito_admin_email=(.+)$", unset, re.M)
+    assert admin, unset
+    assert admin.group(0) in empty, "empty is unset"
+    skipped = _tf_env(tmp_path, COGNITO_RESEARCHER_EMAIL="none").stdout
+    assert re.search(r"^TF_VAR_flip_cognito_researcher_email=$", skipped, re.M), skipped
+
+
+def test_a_placeholder_seeded_user_is_refused(tmp_path: Path) -> None:
+    result = _tf_env(tmp_path, COGNITO_ADMIN_EMAIL="<address>")
+    assert result.returncode != 0
+    assert "COGNITO_ADMIN_EMAIL is still a placeholder" in result.stderr
+
+
 def test_lint_runs_the_three_static_checks_ci_runs(tmp_path: Path) -> None:
     result = _make_dry_run("lint", tmp_path=tmp_path)
     assert result.returncode == 0, result.stderr

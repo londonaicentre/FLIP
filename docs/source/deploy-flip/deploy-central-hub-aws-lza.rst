@@ -270,7 +270,7 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
   provisioning file instead (``connect_to`` in ``fl-services/nvflare/provision/net-1_project_stag.yml``).
 - ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Left
   unset they are the AI Centre's own accounts, so **a hub run by another organisation must set both before its
-  first apply**: the users cannot be changed afterwards without removing them from the Terraform state. They are
+  first apply** (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher): the users cannot be changed afterwards without removing them from the Terraform state. They are
   read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables
   of the same names by the CI apply.
 - Mint the secrets (``AES_KEY_BASE64``, ``FL_API_KEY``, ``ADMIN_USER_PASSWORD``) for the account. Do not
