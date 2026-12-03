@@ -133,6 +133,13 @@ def test_a_report_names_the_kit_and_each_image() -> None:
     _assert(found["flip_release"] == "v0.17.0" and "hub" not in found, "what the node runs, from the node", str(found))
 
 
+def test_a_container_has_an_address_on_each_of_its_networks() -> None:
+    attached = {"trust": {"IPAddress": "172.20.0.5"}, "fl-clients": {"IPAddress": "172.21.0.3"}, "none": {}}
+    node = FakeDocker({"docker inspect": (True, json.dumps([{**INSPECT, "NetworkSettings": {"Networks": attached}}]))})
+    _assert(node.addresses("x") == ["172.20.0.5", "172.21.0.3"], "one per network it is attached to")
+    _assert(FakeDocker().addresses("x") == [], "none when docker reports no network")
+
+
 def test_the_logs_carry_stderr_too() -> None:
     node = FakeDocker({"docker logs": (True, "the last lines")})
     _assert(node.logs("trust1-fl-client-net-1-1", 5) == "the last lines", "the container's last lines")
@@ -334,6 +341,7 @@ def main() -> None:
     test_a_container_is_found_by_its_compose_or_swarm_label()
     test_a_container_answers_what_the_shared_checks_ask()
     test_a_report_names_the_kit_and_each_image()
+    test_a_container_has_an_address_on_each_of_its_networks()
     test_the_logs_carry_stderr_too()
     test_services_ready_names_what_is_not_running()
     test_a_docker_that_cannot_run_could_not_run()

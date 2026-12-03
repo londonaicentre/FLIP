@@ -58,7 +58,107 @@ ROWS = (
     "dcm2niix conversion",
     "fl client running",
     "hub heartbeat",
+    "declared endpoints reachable",
+    "undeclared destinations blocked",
+    "fl client isolated",
 )
+# Two well-known hosts no trust node has a reason to reach, tried on 443 to see what the node's network lets out.
+# A sample: a node that blocks both may still allow others. test_trust_endpoints.py keeps them off the declared list.
+UNDECLARED = ("example.com", "www.wikipedia.org")
+EGRESS_REFS = ("SATRE 5.5.01", "SATRE 2.2.11")
+# The requirements a row tests, set on the row whatever it reports (an ERROR or an early FAIL included).
+ROW_REFS = {
+    "declared endpoints reachable": EGRESS_REFS,
+    "undeclared destinations blocked": EGRESS_REFS,
+    "fl client isolated": ("FLIP-SR-102",),
+}
+# The services the FL client must not reach, and the ports each listens on (DICOM and HTTP for Orthanc and XNAT).
+# The FL client runs the researcher's code: inside the trust it calls imaging-api and data-access-api and nothing
+# else (FLIP-SR-102), or that code could read the PACS mirror, XNAT or the OMOP database past them.
+ISOLATED_FROM = {"orthanc": (4242, 8042), "xnat-web": (8104, 8080), "omop-db": (5432,)}
+# What a row that ran does not show, for the report's "Not covered" section. A platform adds its own.
+LIMITS = {
+    "declared endpoints reachable": (
+        "Of FLIP's endpoint list (trust/deploy/endpoints.toml), only the hub API and the FL server were asked. The "
+        "image registry is the onboarding checklist's row; the first-install and provisioning rows are not checked.",
+    ),
+    "undeclared destinations blocked": (
+        f"Outbound access was sampled, not proven: {' and '.join(UNDECLARED)} on port 443, from trust-api and the FL "
+        "client. Other hosts, ports and containers were not tried.",
+    ),
+    "fl client isolated": (
+        "Isolation was tried from the FL client's container to the ports its row names, at the time of the run. "
+        "Other ports, and containers started later for a training job, were not tried.",
+    ),
+}
+# Run inside a container: says for each target what answered. A URL goes the way the container's own traffic
+# does (its proxy settings included); a host:port gets a TLS hello, which is what a firewall that filters by
+# server name judges, sent through the container's proxy only when asked to (the Flower client uses it, the
+# NVFLARE client dials directly). A tcp://host:port only has to accept a connection.
+# Reads {"targets": [...], "proxied": bool} as JSON on its last line and prints
+# {target: answer}:
+# "reached" (a 2xx, or a completed handshake), "answered …" (something replied, but not that: an HTTP error, a
+# certificate the container does not trust, a refused hello), or the reason nothing did. `answered()` reads it.
+PROBE = r"""
+import http.client, json, socket, ssl, sys, urllib.error, urllib.parse, urllib.request
+
+UNTRUSTED = "answered with a certificate this container does not trust"
+
+def url(url):
+    try:
+        urllib.request.urlopen(url, timeout=8)
+    except urllib.error.HTTPError as error:
+        return f"answered HTTP {error.code}"
+    except Exception as error:
+        reason = getattr(error, "reason", error)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            return UNTRUSTED
+        return f"{type(reason).__name__}: {reason}"
+    return "reached"
+
+def dial(host, port, proxied):
+    proxy = urllib.request.getproxies().get("https") if proxied else None
+    if not proxy or urllib.request.proxy_bypass(host):
+        return socket.create_connection((host, port), timeout=8)
+    via = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    tunnel = http.client.HTTPConnection(via.hostname, via.port or 80, timeout=8)
+    tunnel.set_tunnel(host, port)
+    tunnel.connect()  # a refused CONNECT raises "Tunnel connection failed: 403"
+    return tunnel.sock
+
+def tls(target, proxied):
+    host, _, port = target.rpartition(":")
+    try:
+        with dial(host, int(port), proxied) as raw:
+            with ssl.create_default_context().wrap_socket(raw, server_hostname=host):
+                pass
+    except ssl.SSLCertVerificationError:
+        return UNTRUSTED
+    except (ssl.SSLEOFError, ssl.SSLZeroReturnError) as error:
+        return f"closed during the TLS hello: {error}"
+    except ssl.SSLError as error:
+        # Any other TLS error is a reply from a peer: an FL server that wants a client certificate sends one.
+        return f"answered, refusing the TLS hello ({error.reason})"
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return "reached"
+
+def tcp(target):
+    host, _, port = target[len("tcp://"):].rpartition(":")
+    try:
+        socket.create_connection((host, int(port)), timeout=4).close()
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return "reached"
+
+def ask(target, proxied):
+    if target.startswith("tcp://"):
+        return tcp(target)
+    return url(target) if target.startswith("http") else tls(target, proxied)
+
+asked = json.loads(sys.stdin.readlines()[-1])
+print(json.dumps({t: ask(t, asked["proxied"]) for t in asked["targets"]}))
+"""
 
 
 class Node(Protocol):
@@ -72,6 +172,7 @@ class Node(Protocol):
     def exec(self, pod: str, script: str, stdin: str | None = None) -> tuple[bool, str]: ...
     def logs(self, pod: str, lines: int) -> str: ...
     def image(self, pod: str) -> str: ...
+    def addresses(self, pod: str) -> list[str]: ...
 
 
 def nvflare_startup_dir(node: Node, pod: str) -> str | None:
@@ -186,6 +287,165 @@ def check_hub_heartbeat(
         f"trust-api has no accepted heartbeat on record after {waited}s: its last one failed or was refused "
         "(a wrong TRUST_API_KEY looks like this). Its log says which",
     )
+
+
+def probe(node: Node, pod: str, targets: list[str], proxied: bool = False) -> dict[str, str]:
+    """What answered from inside a container: {target: "reached" or why not}. Raises when the probe cannot run.
+
+    ``proxied`` sends a host:port target's TLS hello through the container's proxy, as the Flower client's is.
+    """
+    script = f"python3 -c {shlex.quote(PROBE)}"
+    ok, out = node.exec(pod, script, stdin=json.dumps({"targets": targets, "proxied": proxied}))
+    try:
+        answers = json.loads(out.strip().splitlines()[-1]) if ok else None
+    except (json.JSONDecodeError, IndexError):
+        answers = None
+    if not isinstance(answers, dict):
+        raise RuntimeError(f"the probe did not run in {pod}: {out[:160]}")
+    return answers
+
+
+def fl_server(node: Node, pod: str, backend: str) -> str | None:
+    """host:port the FL client dials, read from the client itself: its kit (NVFLARE) or its arguments (Flower)."""
+    if backend == "nvflare":
+        startup = nvflare_startup_dir(node, pod)
+        ok, out = node.exec(pod, f"cat {shlex.quote(f'{startup}/fed_client.json')}") if startup else (False, "")
+        try:
+            return str(json.loads(out)["servers"][0]["service"]["target"]) if ok else None
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+            return None
+    ok, out = node.exec(pod, "tr '\\0' '\\n' < /proc/1/cmdline")
+    args = out.split() if ok else []
+    return args[args.index("--superlink") + 1] if "--superlink" in args[:-1] else None
+
+
+def answered(answer: str) -> bool:
+    """Whether a probe's answer means the far side replied at all, whatever it said."""
+    return answer.startswith(("reached", "answered"))
+
+
+def check_declared_reachable(node: Node, backend: str, fl_enabled: bool) -> Check:
+    """The hub API answers trust-api and the FL server answers the FL client, each asked from its own container.
+
+    The hub must answer its /health with a 2xx over a connection the container trusts: an error page, or a
+    certificate a firewall put in the way, is not the hub. The FL server only has to reply: its certificate comes
+    from the FL network's own CA, which the client holds and this probe does not, so the client is its judge.
+    The image registry is not asked from here: the host pulls images, and the onboarding checklist probes it.
+    """
+    name = "declared endpoints reachable"
+    api = node.pod("trust-api")
+    if not api:
+        return failed(name, "no running trust-api container")
+    ok, hub = node.exec(api, "printenv CENTRAL_HUB_API_URL")
+    health = f"{hub.strip()}/health"
+    if not ok or not health.startswith("http"):
+        return failed(name, "trust-api has no CENTRAL_HUB_API_URL, or it is not a URL")
+    found = [f"hub API {health}"]
+    problems = []
+    answer = probe(node, api, [health])[health]
+    if answer != "reached":
+        problems.append(f"hub API {health}: {answer}")
+    if fl_enabled:
+        client = node.pod("fl-client")
+        if not client:
+            return failed(name, "no running fl-client container to ask the FL server from")
+        target = fl_server(node, client, backend)
+        if not target:
+            return failed(name, f"could not read the FL server's address from {client}")
+        answer = probe(node, client, [target], proxied=backend == "flower")[target]
+        found.append(f"FL server {target}")
+        if not answered(answer):
+            problems.append(f"FL server {target}: {answer}")
+    if problems:
+        return failed(name, "; ".join(problems))
+    return passed(name, ", ".join(found) + " answered")
+
+
+def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
+    """The node's network lets nothing out to a sample of destinations no trust needs.
+
+    A destination that answers is a warning, never a failure: what a site's network allows is the site's decision,
+    and this row tells its IT and governance teams what it found. Asked from trust-api and from the FL client,
+    which runs the researcher's code; a container that should be there and is not fails the row, since nothing
+    was learned about it. A pass gives the reason each attempt failed, so "blocked" can be told from "no DNS".
+    """
+    name = "undeclared destinations blocked"
+    pods = [node.pod(component) for component in ("trust-api", *(["fl-client"] if fl_enabled else []))]
+    if not all(pods):
+        return failed(name, "trust-api or the fl-client is not running, so its network could not be sampled")
+    targets = {f"https://{host}/": host for host in UNDECLARED}
+    reached, middlebox, blocked = [], [], []
+    for pod in pods:
+        for target, answer in probe(node, pod, list(targets)).items():
+            where = f"{targets[target]} from {pod}"
+            # Both sample hosts serve a 2xx under a public certificate: anything else that answered is a firewall's
+            # block page or a TLS-inspecting proxy, which is the network saying no.
+            if answer == "reached":
+                reached.append(where)
+            elif answered(answer):
+                middlebox.append(f"{where}: {answer}")
+            else:
+                blocked.append(f"{where}: {answer}")
+    if reached:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            "answered on 443: " + ", ".join(reached) + ". The node's network allows destinations outside FLIP's list",
+            hints=("FLIP's list: docs → Deploy a trust node → Network requirements",),
+        )
+    found = blocked + [f"{m} (a middlebox answered)" for m in middlebox]
+    return passed(name, "none answered (a sample, not a proof): " + "; ".join(found))
+
+
+def check_fl_client_isolated(node: Node) -> Check:
+    """The FL client connects to imaging-api and to none of the services it is kept from (FLIP-SR-102).
+
+    Asked from the FL client's own container, by address: on Compose it cannot even resolve the other services'
+    names, which would pass without showing the network keeps it out. imaging-api is tried first as the control:
+    a probe that reaches nothing at all has shown nothing. Unlike an open outbound network this is a failure, since
+    the rule is FLIP's own and not the site's choice.
+    """
+    name = "fl client isolated"
+    client = node.pod("fl-client")
+    if not client:
+        return failed(name, "no running fl-client container to ask from")
+
+    def targets(component: str, ports: tuple[int, ...]) -> dict[str, str]:
+        pod = node.pod(component)
+        addresses = node.addresses(pod) if pod else []
+        return {f"tcp://{address}:{port}": f"{component}:{port}" for address in addresses for port in ports}
+
+    api = node.pod("imaging-api")
+    allowed = targets("imaging-api", (node.container_port(api) or 8000,)) if api else {}
+    kept_from: dict[str, str] = {}
+    for component, ports in ISOLATED_FROM.items():
+        kept_from |= targets(component, ports)
+    if not allowed or not kept_from:
+        raise RuntimeError("found no address of imaging-api, or of any service the FL client is kept from")
+    answers = probe(node, client, [*allowed, *kept_from])
+    if not any(answers.get(target) == "reached" for target in allowed):
+        return failed(
+            name, f"{client} could not connect to imaging-api, so nothing was learned about what it is kept from"
+        )
+    reached = sorted({where for target, where in kept_from.items() if answers.get(target) == "reached"})
+    if reached:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"{client} connected to {', '.join(reached)}. It runs the researcher's code and may reach imaging-api "
+            "and data-access-api only",
+            hints=(
+                "Compose: the FL client belongs on the fl-clients network alone, never the trust network",
+                "Kubernetes: networkPolicies.enabled must be on, and the cluster's network plugin must enforce "
+                "NetworkPolicy (a plugin that ignores it lets every pod reach every other)",
+            ),
+        )
+    return passed(name, f"{client} reached imaging-api and none of {', '.join(sorted(set(kept_from.values())))}")
+
+
+def not_covered(checks: list[Check], limits: dict[str, tuple[str, ...]] | None = None) -> list[str]:
+    """What this run's rows do not show: the stated limits of each row that ran (:data:`LIMITS`, plus a platform's)."""
+    return trust_checks.not_covered(checks, {**LIMITS, **(limits or {})})
 
 
 def check_omop_seeded(node: Node) -> Check:
@@ -540,14 +800,15 @@ def run_checks(
     checks: list[Check] = []
 
     def record(check: Check) -> None:
-        checks.append(check)
-        print(f"  ✅ {check.name}" if check.ok else f"  {check.status.glyph} {check.name}: {check.detail}")
+        checks.append(replace(check, refs=ROW_REFS[check.name]) if check.name in ROW_REFS else check)
+        is_pass = check.status is trust_checks.Status.PASS
+        print(f"  ✅ {check.name}" if is_pass else f"  {check.status.glyph} {check.name}: {check.detail}")
 
     def attempt(name: str, check: Callable[[], Check]) -> None:
         record(trust_checks.run(name, check))
 
     def skip(name: str, reason: str) -> None:
-        checks.append(skipped(name, reason))
+        checks.append(replace(skipped(name, reason), refs=ROW_REFS.get(name, ())))
         print(f"  ⏭️  {name}: skipped, {reason}")
 
     attempt("services ready", ready)
@@ -587,6 +848,11 @@ def run_checks(
         attempt("fl client running", lambda: check_fl_client(node, fl_settle_seconds))
     if no_hub:
         skip("hub heartbeat", no_hub)
+        skip("declared endpoints reachable", no_hub)
     else:
         attempt("hub heartbeat", lambda: check_hub_heartbeat(node, hub_wait_seconds))
+        attempt("declared endpoints reachable", lambda: check_declared_reachable(node, backend, fl_enabled))
+    attempt("undeclared destinations blocked", lambda: check_undeclared_blocked(node, fl_enabled))
+    if fl_enabled:
+        attempt("fl client isolated", lambda: check_fl_client_isolated(node))
     return checks

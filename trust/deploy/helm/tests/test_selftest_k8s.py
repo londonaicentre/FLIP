@@ -68,6 +68,11 @@ class FakeCluster:
             },
         ]
         self.health = '{"status":"ok","version":"sha-1"}'
+        self.hub_url = "https://hub.example/api"
+        self.fl_target = "fl.hub.example:8002"
+        self.unreachable = {"https://example.com/", "https://www.wikipedia.org/"}  # what the node's network blocks
+        self.answers = {}  # a target that answers something other than "reached"
+        self.fl_client_reaches = {"imaging-api:8000"}  # the services that accept a connection from the FL client
         self.imaging_row = "1"
         self.orthanc_creds = "flip:s3cret"
         self.orthanc_statistics = '{"CountInstances": 250, "CountStudies": 25}'
@@ -99,6 +104,9 @@ class FakeCluster:
     def mounts(self, pod, container):
         return self.fl_mounts if container == "fl-client" else []
 
+    def addresses(self, pod):
+        return [f"ip-{pod}"]
+
     def image(self, pod):
         return f"ghcr.io/londonaicentre/{pod.removesuffix('-0')}:v1"
 
@@ -107,6 +115,20 @@ class FakeCluster:
 
     def exec(self, pod, script, stdin=None):
         self.exec_log.append((pod, script, stdin))
+        if "urllib.error" in script:  # the egress probe: its targets arrive on stdin
+            targets = json.loads(stdin)["targets"]
+            # A tcp://ip-<pod>:<port> target is another service of the trust, asked by address.
+            shut = {
+                t for t in targets if t.startswith("tcp://") and t[9:].replace("-0", "") not in self.fl_client_reaches
+            }
+            answers = {t: "TimeoutError: timed out" if t in self.unreachable | shut else "reached" for t in targets}
+            return True, json.dumps({t: self.answers.get(t, answer) for t, answer in answers.items()})
+        if script == "printenv CENTRAL_HUB_API_URL":
+            return True, self.hub_url
+        if script.startswith("cat ") and "fed_client.json" in script:
+            return True, json.dumps({"servers": [{"service": {"target": self.fl_target}}]})
+        if "/proc/1/cmdline" in script:
+            return True, f"flower-supernode\n--superlink\n{self.fl_target}\n--insecure"
         if "/health" in script:
             return (self.health is not None), self.health or "connection refused"
         if "omop.image_occurrence" in script:
@@ -927,9 +949,284 @@ def test_the_heartbeat_is_checked_only_when_asked_for():
     assert skipped.status.value == "skipped"
     assert "--hub" in skipped.detail
     cluster = FakeCluster(health='{"status":"ok","hub_key_match":true}')
-    asked = selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)
-    assert asked[-1].name == "hub heartbeat"
-    assert asked[-1].status.value == "pass"
+    asked = {c.name: c for c in selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)}
+    assert asked["hub heartbeat"].status.value == "pass"
+    assert asked["declared endpoints reachable"].status.value == "pass"
+
+
+# ── egress (FLIP#2077) ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("backend", ["nvflare", "flower"])
+def test_declared_endpoints_are_asked_from_the_containers_that_use_them(backend):
+    cluster = FakeCluster()
+    check = selftest.node_checks.check_declared_reachable(cluster, backend, fl_enabled=True)
+    assert check.status.value == "pass", check
+    assert "hub API https://hub.example/api/health" in check.detail
+    assert "FL server fl.hub.example:8002" in check.detail
+    probes = [(pod, json.loads(stdin)) for pod, script, stdin in cluster.exec_log if "urllib.error" in script]
+    assert probes == [
+        ("trust-api-0", {"targets": ["https://hub.example/api/health"], "proxied": False}),
+        # The Flower client dials through the container's proxy; the NVFLARE client ignores it.
+        ("fl-client-0", {"targets": ["fl.hub.example:8002"], "proxied": backend == "flower"}),
+    ]
+
+
+def test_a_declared_endpoint_that_does_not_answer_is_a_failure_naming_it():
+    cluster = FakeCluster(unreachable={"fl.hub.example:8002"})
+    check = selftest.node_checks.check_declared_reachable(cluster, "nvflare", fl_enabled=True)
+    assert check.status.value == "fail"
+    assert check.detail == "FL server fl.hub.example:8002: TimeoutError: timed out"
+
+
+def test_a_trust_api_with_no_hub_url_is_a_failure_before_anything_is_dialled():
+    cluster = FakeCluster(hub_url="")
+    check = selftest.node_checks.check_declared_reachable(cluster, "nvflare", fl_enabled=True)
+    assert check.status.value == "fail"
+    assert "no CENTRAL_HUB_API_URL" in check.detail
+    assert not [1 for _, script, _ in cluster.exec_log if "urllib.error" in script]
+
+
+def test_a_development_hub_over_plain_http_is_asked_like_any_other():
+    cluster = FakeCluster(hub_url="http://flip-api:8000/api")
+    check = selftest.node_checks.check_declared_reachable(cluster, "nvflare", fl_enabled=True)
+    assert check.status.value == "pass", check
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["answered HTTP 403", "answered with a certificate this container does not trust"],
+    ids=["an error page", "a certificate put in the way"],
+)
+def test_a_hub_that_answers_but_is_not_the_hub_is_a_failure(answer):
+    """A refused request, or a firewall's own certificate, is an answer and not the hub (FLIP#2094 review)."""
+    cluster = FakeCluster(answers={"https://hub.example/api/health": answer})
+    check = selftest.node_checks.check_declared_reachable(cluster, "nvflare", fl_enabled=True)
+    assert check.status.value == "fail"
+    assert check.detail == f"hub API https://hub.example/api/health: {answer}"
+
+
+def test_the_fl_servers_certificate_is_the_clients_to_judge_not_the_probes():
+    """It is signed by the FL network's own CA, which the probe does not hold: any reply is the server."""
+    untrusted = "answered with a certificate this container does not trust"
+    cluster = FakeCluster(answers={"fl.hub.example:8002": untrusted})
+    assert selftest.node_checks.check_declared_reachable(cluster, "nvflare", fl_enabled=True).status.value == "pass"
+
+
+def test_an_fl_client_that_should_be_there_and_is_not_fails_both_rows():
+    """It runs the researcher's code: a pass that never asked from it would say nothing about it."""
+    cluster = FakeCluster()
+    del cluster.pods["fl-client"]
+    declared = selftest.node_checks.check_declared_reachable(cluster, "nvflare", fl_enabled=True)
+    sampled = selftest.node_checks.check_undeclared_blocked(cluster, fl_enabled=True)
+    assert declared.status.value == "fail"
+    assert "no running fl-client" in declared.detail
+    assert sampled.status.value == "fail"
+    assert selftest.node_checks.check_undeclared_blocked(cluster, fl_enabled=False).status.value == "pass"
+
+
+def test_a_node_whose_network_blocks_the_sample_passes_and_says_it_is_a_sample():
+    check = selftest.node_checks.check_undeclared_blocked(FakeCluster(), fl_enabled=True)
+    assert check.status.value == "pass", check
+    assert "a sample, not a proof" in check.detail
+    assert "example.com from trust-api-0: TimeoutError: timed out" in check.detail, "each attempt's reason is kept"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["answered HTTP 403", "answered with a certificate this container does not trust"],
+    ids=["a block page", "a TLS-inspecting proxy"],
+)
+def test_a_middlebox_answering_for_an_undeclared_host_is_the_network_saying_no(answer):
+    """Both sample hosts serve a 2xx under a public certificate: anything else came from in between (FLIP#2094)."""
+    cluster = FakeCluster(unreachable={"https://www.wikipedia.org/"}, answers={"https://example.com/": answer})
+    check = selftest.node_checks.check_undeclared_blocked(cluster, fl_enabled=False)
+    assert check.status.value == "pass", check
+    assert f"example.com from trust-api-0: {answer} (a middlebox answered)" in check.detail
+
+
+# The probe itself, run for real against sockets on this machine: the fakes above answer in its place.
+
+
+def _probe(targets, proxied=False, env=None):
+    out = subprocess.run(
+        [sys.executable, "-c", selftest.node_checks.PROBE],
+        input=json.dumps({"targets": targets, "proxied": proxied}),
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return json.loads(out.stdout)
+
+
+def _serve(reply):
+    """A one-connection server on a free local port that sends `reply` (None: just close) and its address."""
+    import socket
+    import threading
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+
+    def answer():
+        connection, _ = server.accept()
+        connection.recv(4096)
+        if reply:
+            connection.sendall(reply)
+        connection.close()
+        server.close()
+
+    threading.Thread(target=answer, daemon=True).start()
+    return f"127.0.0.1:{server.getsockname()[1]}"
+
+
+def test_the_probe_tells_an_answer_from_silence():
+    ok = _serve(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+    refused = _serve(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+    hung_up, not_tls = _serve(None), _serve(b"this is not a TLS server hello\r\n")
+    closed = "127.0.0.1:1"  # nothing listens on port 1
+    answers = _probe([f"http://{ok}/", f"http://{refused}/", hung_up, not_tls, closed, "https://no-such-host.invalid/"])
+    assert answers[f"http://{ok}/"] == "reached"
+    assert answers[f"http://{refused}/"] == "answered HTTP 403"
+    assert answers[hung_up].startswith("closed during the TLS hello")
+    assert answers[not_tls].startswith("answered, refusing the TLS hello")
+    assert "refused" in answers[closed].lower()
+    assert "gaierror" in answers["https://no-such-host.invalid/"]
+    judged = {target: selftest.node_checks.answered(answer) for target, answer in answers.items()}
+    assert list(judged.values()) == [True, True, False, True, False, False]
+
+
+def test_a_proxied_tls_hello_goes_through_the_containers_proxy():
+    """The Flower client's own traffic takes HTTPS_PROXY, so its probe does too; a refused CONNECT says so."""
+    import os
+    import socket
+    import threading
+
+    proxy = socket.socket()
+    proxy.bind(("127.0.0.1", 0))
+    proxy.listen(1)
+    asked = []
+
+    def refuse():
+        connection, _ = proxy.accept()
+        asked.append(connection.recv(4096).split(b"\r\n", 1)[0].decode())
+        connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        connection.close()
+
+    threading.Thread(target=refuse, daemon=True).start()
+    env = {**os.environ, "HTTPS_PROXY": f"http://127.0.0.1:{proxy.getsockname()[1]}", "NO_PROXY": ""}
+    env.pop("no_proxy", None)
+    target = "fl.hub.example:9092"
+
+    answer = _probe([target], proxied=True, env=env)[target]
+
+    assert asked == [f"CONNECT {target} HTTP/1.1"]
+    assert "Tunnel connection failed: 403" in answer
+    assert not selftest.node_checks.answered(answer)
+    proxy.close()
+
+
+def test_an_open_network_is_a_warning_that_names_what_answered_and_never_fails_the_run():
+    cluster = FakeCluster(unreachable={"https://www.wikipedia.org/"})
+    check = selftest.node_checks.check_undeclared_blocked(cluster, fl_enabled=True)
+    assert check.status.value == "warn"
+    assert check.ok
+    assert "example.com from trust-api-0, example.com from fl-client-0" in check.detail
+    assert "wikipedia" not in check.detail
+
+
+def test_an_fl_client_that_reaches_only_the_apis_is_isolated():
+    cluster = FakeCluster()
+    check = selftest.node_checks.check_fl_client_isolated(cluster)
+    assert check.status.value == "pass", check
+    assert "none of omop-db:5432, orthanc:4242, orthanc:8042, xnat-web:8080, xnat-web:8104" in check.detail
+    pod, _, stdin = next(entry for entry in cluster.exec_log if "urllib.error" in entry[1])
+    assert pod == "fl-client-0", "asked from the FL client's own container"
+    assert "tcp://ip-orthanc-0:4242" in json.loads(stdin)["targets"], "by address, not by a name it may not resolve"
+
+
+def test_an_fl_client_that_reaches_the_pacs_fails_and_names_the_port():
+    cluster = FakeCluster(fl_client_reaches={"imaging-api:8000", "orthanc:4242", "xnat-web:8104"})
+    check = selftest.node_checks.check_fl_client_isolated(cluster)
+    assert check.status.value == "fail"
+    assert "fl-client-0 connected to orthanc:4242, xnat-web:8104." in check.detail
+    assert any("NetworkPolicy" in hint for hint in check.hints)
+
+
+def test_an_fl_client_that_reaches_nothing_has_shown_nothing():
+    """The control: a probe that cannot even reach imaging-api must not read as isolation."""
+    check = selftest.node_checks.check_fl_client_isolated(FakeCluster(fl_client_reaches=set()))
+    assert check.status.value == "fail"
+    assert "could not connect to imaging-api" in check.detail
+
+
+def test_isolation_with_nothing_to_ask_could_not_run_and_a_release_without_fl_has_no_such_row():
+    cluster = FakeCluster()
+    cluster.addresses = lambda pod: []
+    check = selftest.trust_checks.run(
+        "fl client isolated", lambda: selftest.node_checks.check_fl_client_isolated(cluster)
+    )
+    assert check.status.value == "error"
+    values = {**_values(), "flClient": {"enabled": False}}
+    assert "fl client isolated" not in _checks(values, smoke=lambda: (0, "ok", ""))
+    assert _checks(_values(), smoke=lambda: (0, "ok", ""))["fl client isolated"].refs == ("FLIP-SR-102",)
+
+
+def test_the_probe_tells_an_open_port_from_a_closed_one():
+    import socket
+
+    listening = socket.socket()
+    listening.bind(("127.0.0.1", 0))
+    listening.listen(1)
+    shut = socket.socket()
+    shut.bind(("127.0.0.1", 0))  # bound and never listening: no connection is accepted
+    targets = [f"tcp://127.0.0.1:{s.getsockname()[1]}" for s in (listening, shut)]
+    answers = _probe(targets)
+    listening.close()
+    shut.close()
+    assert answers[targets[0]] == "reached"
+    assert answers[targets[1]] != "reached", "refused or timed out, as the platform has it"
+
+
+def test_a_report_closes_with_what_its_rows_do_not_show():
+    checks = [
+        selftest.passed("undeclared destinations blocked"),
+        selftest.node_checks.skipped("declared endpoints reachable", "no hub"),
+        selftest.failed("fl client isolated"),
+    ]
+    lines = selftest.node_checks.not_covered(checks, {"services ready": ("never ran",), "fl client isolated": ("x",)})
+    assert len(lines) == 2, "a row that was skipped states no limit, and a platform's line replaces the shared one"
+    assert lines[0].startswith("Outbound access was sampled, not proven: example.com and www.wikipedia.org")
+    assert lines[1] == "x"
+
+
+def test_the_egress_rows_cite_satre_whatever_they_report():
+    """An early failure or an error is still the row that tests SATRE 5.5.01 and 2.2.11."""
+    cluster = FakeCluster(hub_url="", health='{"status":"ok","hub_key_match":true}')
+    cluster.pods.pop("fl-client")
+    checks = {c.name: c for c in selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)}
+    for name in ("declared endpoints reachable", "undeclared destinations blocked"):
+        assert checks[name].status.value in ("fail", "error"), checks[name]
+        assert checks[name].refs == ("SATRE 5.5.01", "SATRE 2.2.11"), checks[name]
+    skipped = _checks(_values(), smoke=lambda: (0, "ok", ""))["declared endpoints reachable"]
+    assert skipped.status.value == "skipped"
+    assert skipped.refs == ("SATRE 5.5.01", "SATRE 2.2.11")
+
+
+def test_a_probe_that_cannot_run_could_not_run():
+    cluster = FakeCluster()
+    cluster.exec = lambda pod, script, stdin=None: (False, "sh: python3: not found")
+    check = selftest.trust_checks.run(
+        "undeclared destinations blocked", lambda: selftest.node_checks.check_undeclared_blocked(cluster, True)
+    )
+    assert check.status.value == "error"
+    assert "python3: not found" in check.detail
+
+
+def test_a_hubless_run_skips_the_declared_endpoints_and_still_samples_the_network():
+    checks = _checks(_values(), smoke=lambda: (0, "ok", ""))
+    assert checks["declared endpoints reachable"].status.value == "skipped"
+    assert checks["undeclared destinations blocked"].status.value == "pass"
 
 
 def test_the_release_reports_the_rows_every_platform_reports():

@@ -123,6 +123,11 @@ class DockerNode:
             ["docker", "exec", *(["-i"] if stdin is not None else []), pod, "sh", "-c", script], stdin=stdin
         )
 
+    def addresses(self, pod: str) -> list[str]:
+        """The container's address on each network it is attached to."""
+        networks = self._inspect(pod).get("NetworkSettings", {}).get("Networks") or {}
+        return [network["IPAddress"] for network in networks.values() if network.get("IPAddress")]
+
     def image(self, pod: str) -> str:
         return self._inspect(pod).get("Config", {}).get("Image", "")
 
@@ -336,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         finished=f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
         shape="compose",
         backend=backend,
+        not_covered=node_checks.not_covered(checks),
         kit=kit_code(args.kit_file),
         project=args.project,
         **node_checks.identity(node, hub=args.site),
