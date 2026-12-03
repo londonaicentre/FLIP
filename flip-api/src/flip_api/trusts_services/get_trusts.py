@@ -83,7 +83,7 @@ def _as_service_entries(raw: dict | None, trust_name: str) -> dict[str, ServiceH
         return None
 
 
-# [#114][#609] Single trust-list endpoint — authenticated, NOT admin-gated.
+# [#609] Single trust-list endpoint — authenticated, NOT admin-gated.
 @router.get("", response_model=list[ITrustStatus], status_code=status.HTTP_200_OK)
 def get_trusts(
     db: Session = Depends(get_session),

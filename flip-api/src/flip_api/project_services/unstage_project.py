@@ -26,7 +26,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# [#114] ✅
 @router.post(
     "/{project_id}/unstage",
     summary="Unstage a project that is currently staged for approval.",

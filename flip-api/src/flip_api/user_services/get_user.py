@@ -157,7 +157,6 @@ def lookup_project_member(
     )  # type: ignore[call-arg]
 
 
-# [#114] ✅
 @router.get(
     "/{user_id}",
     response_model=CognitoUser,
