@@ -34,6 +34,10 @@
 - **Two kit values take effect** (#2054). `EXPECTED_TRUST_ID` is now checked: a trust whose kit holds a stale id has trust-api exit on its first heartbeat, with a log line naming both ids (download a fresh kit). On Helm the kit's `TRUST_API_KEY_HEADER` replaces the chart's `Authorization`.
 - **The FLARE FL API serves only what the platform calls** (#2154). Its unused admin routes (restart, shutdown, job errors and stats, delete and download job) are removed; the FLARE admin console still has them.
 - **Makefiles export only the variables an env or kit file assigns** (#2160). A line that is not `KEY=value` (or a hub file's `export TF_VAR_…=…`) is no longer exported.
+- **First-install verbs no longer wipe a deployed trust's XNAT** (#2287). On a trust with `HUB` set whose `XNAT_DATA_DIR` holds data, `up-trust`, `restart-trust` and `up-onprem-trust` stop before anything is stopped, and name `upgrade-trust`. A first install that failed part-way, or a second Azure `join` on the same node, re-runs with `RESET_XNAT=1`.
+- **Helm `undeploy` asks first** (#2272). `make -C trust/deploy/helm undeploy` and the root `undeploy-trust-k8s` want a typed `yes`; a script passes `YES=1`. The Helm preflight now fails, instead of warning, when `values-secrets.yaml` is missing and the namespace holds no trust Secret.
+- **Hub env files name the seeded Cognito users** (#2282, #2293). `make -C deploy/aws plan|apply` (and the other goals that run Terraform) need `COGNITO_ADMIN_EMAIL` and `COGNITO_RESEARCHER_EMAIL` in `.env.stag` / `.env.prod`, set to the addresses the pool already holds. CI's GitHub environments already set them.
+- **`GET /api/model/{model_id}/training/log` is removed** (#2270). It read an Elasticsearch no deployment runs, and failed on every call.
 
 ## :arrows_counterclockwise: Site upgrade
 
@@ -66,6 +70,8 @@
 - Deploys wait for FL to go quiet and can quiesce it themselves (#2204, #2210).
 - XNAT downloads and uploads on per-project accounts; projects private, created only by site administrators (#2028, #2226).
 - FLARE kits: one provisioning builder, one start-up renderer and a least-privilege site authorization policy for new kits; optional kit setting `FL_LOG_LEVEL` (#2215).
+- One AES envelope module, the same text in the hub and the three trust APIs, with a CI check for drift; an empty `AES_KEY_BASE64` is refused by name in every service (#2285).
+- `make help` at the repo root and in `trust/`; `make -C trust up-trust` checks the kit before creating anything, and both `deploy-trust-k8s` spellings run the same recipe (#2272).
 - Docs: one path for a trust operator from registration to a first job, a pilot on synthetic data, a node for health-record data only, and loading a trust's own OMOP data (#2237).
 
 ## :bug: Bug Fixes
@@ -82,7 +88,7 @@
 
 ## :book: Documentation
 
-- The trust operator path, a synthetic-data pilot and loading your own OMOP data (#2237); CPU-only and no-root TRE nodes (#2128); the weekly drift sweep (#2126).
+- The trust operator path, a synthetic-data pilot and loading your own OMOP data (#2237); CPU-only and no-root TRE nodes (#2128); the weekly drift sweep (#2126); the trust operator pages agree with each other and the code (#2280); the kit template says what a site operator sets (#2284); CONTRIBUTING is the guide for a person, the runbooks move to `docs/developer/` (#2290, #2291).
 
 ## :white_check_mark: Release checks
 
