@@ -247,6 +247,8 @@ SAMPLE_DATA_OFF = $(filter false,$(TRUST_DATA_SEED_EFFECTIVE))
 SEED_SKIP_TAGS = $(if $(NODE_KIT_BUCKET),$(if $(SAMPLE_DATA_OFF),--skip-tags seed),--skip-tags omop-vocab)
 # The seed's images at the tags compose runs them at: the kit's OMOP_DB_TAG / ORTHANC_TAG pin, else DOCKER_TAG.
 seed_tag = $(or $(call kit_get,$(1)),$(call kit_get,DOCKER_TAG))
+# The partition the seed loads: the command line, else the kit file, as `make -C trust` reads it.
+SEED_SOURCE_TRUST = $(or $(SOURCE_TRUST),$(call kit_get,SOURCE_TRUST))
 
 # The vocabulary comes from the kit bucket; without one the seed loads the dataset only, as on the
 # Azure node, and cohort queries need the vocabulary-free form. Each store is seeded only while it is
@@ -262,7 +264,7 @@ seed: ## Seed OMOP + Orthanc from the canonical dataset (not with TRUST_DATA_SEE
 		-e orthanc_username=$(call kit_get,ORTHANC_USERNAME) -e orthanc_password=$(call kit_get,ORTHANC_PASSWORD) \
 		-e vocab_s3_bucket=$(NODE_KIT_BUCKET) -e omop_db_tag=$(call seed_tag,OMOP_DB_TAG) -e orthanc_tag=$(call seed_tag,ORTHANC_TAG) \
 		$(if $(SEED_PROJECTS),-e seed_projects="$(SEED_PROJECTS)") $(if $(SEED_ORTHANC),-e seed_orthanc=$(SEED_ORTHANC)) \
-		$(if $(SOURCE_TRUST),-e source_trust=$(SOURCE_TRUST)) $(if $(filter 1,$(FORCE_DICOM_VOCAB)),-e force_dicom_vocab=true) \
+		$(if $(SEED_SOURCE_TRUST),-e source_trust=$(SEED_SOURCE_TRUST)) $(if $(filter 1,$(FORCE_DICOM_VOCAB)),-e force_dicom_vocab=true) \
 		$(if $(filter 1,$(RESEED)),-e seed_reseed=true)))
 
 # First install: the stack is stopped before the seed and started after it. The kit is read here, on

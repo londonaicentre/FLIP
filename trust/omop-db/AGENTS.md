@@ -29,7 +29,10 @@ profile; config from gitignored `.env.build`), NOT the runtime trust stack.
 No published artifact (image, HF dataset) carries the licensed core vocabulary. Every
 environment loads it ONCE into the running database via `files/load_core_vocab.sh` (client-side
 `COPY FROM STDIN` over TCP — no mounts, no server-side files; idempotent via core-aware guards that
-tolerate the DICOM vocab the seed has already loaded):
+tolerate the DICOM vocab the seed has already loaded). Each table loads in one transaction that drops
+its plain indexes, copies, and rebuilds them from their catalog definitions: a COPY into the indexed
+`concept_relationship` took over five hours on a spinning disk. An interrupted load rolls back with its
+indexes intact, and the table is locked against readers until it commits:
 
 - **Dev**: `make load-omop-vocab [OMOP_DB_PORT=5436]` (after the stack is up and seeded). Cohort
   queries joining `omop.concept` return nothing until this runs.
@@ -64,7 +67,14 @@ tolerate the DICOM vocab the seed has already loaded):
   before the OMOP rows.
 - **Read-only roles are a security boundary**: `files/create_readonly_users.sql` creates
   `omop_readonly_base` + `data_analyst_reader` (SELECT-only, explicit REVOKEs) — the database half of
-  data-access-api's SQL-injection defence-in-depth (`data_access_api/services/cohort.py`). The analyst
+  data-access-api's SQL-injection defence-in-depth (`data_access_api/services/cohort.py`). It also
+  sets `default_transaction_read_only` for the reader and revokes from `PUBLIC` what a SELECT-only
+  grant leaves in place: `TEMPORARY` on the database and `EXECUTE` on `query_to_xml*`, `lo_*`,
+  `set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend` / `pg_terminate_backend`;
+  and `CONNECT` + `TEMPORARY` on every OTHER database of the cluster (`postgres`, `template1`), so the
+  reader logs in to the OMOP database only. Any new non-superuser role for this cluster needs explicit grants.
+  The file runs at first initdb on Compose, at every pod start on Kubernetes, and again from
+  `make -C trust upgrade-trust` / `omop-db-roles`, so every statement in it must stay re-runnable. The analyst
   password is NOT in the image — it is set at first init from `DATA_ACCESS_POSTGRES_PASSWORD` and lives
   in the pgdata volume; rotate via `ALTER ROLE` + kit update, or re-initialise the trust's data dir
   with the new kit value (see CONTRIBUTING.md).
@@ -79,7 +89,8 @@ tolerate the DICOM vocab the seed has already loaded):
 - **Seeding a running trust** (#1100): `make -C trust seed KIT=<CODE> PROJECTS="…"` loads the listed
   projects' rows (`import_tables --clean projects`, by the projects' own `person_id`s — Synthea rows
   and other projects untouched, one transaction per project) and their DICOMs (`orthanc/seed_orthanc.py`)
-  into that trust, selected by `source_trust == FL_KIT_SLOT_NUMBER`. Same lifecycle as
+  into that trust, selected by `source_trust == SOURCE_TRUST` (the kit's, else `FL_KIT_SLOT_NUMBER` wrapped
+  round the dataset's `NUM_TRUSTS` partitions: slot 3 of two gets 1, FLIP#2234). Same lifecycle as
   `load-omop-vocab`: idempotent, persists in the bind-mounted volume. `up-trust` runs it at bring-up
   (`make -C trust ensure-seeded`, #1187) on the empty database the container initialises, and only
   there: it asks `omop.image_occurrence` for a row, so a later `up` skips a seeded trust and a

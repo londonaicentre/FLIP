@@ -169,9 +169,10 @@ def _project_id_for_policy(encrypted_project_id: str) -> str | None:
 
 # Two routers under the same /cohort prefix, split by privilege (FLIP#857).
 #
-# read_router — statistics + the two row-level serve routes. Gated on the trust-internal key
-# alone: every trust-internal service (trust-api, imaging-api, fl-client) legitimately reads
-# here, and the routes serve only the approved, project-scoped, threshold-gated cohort.
+# read_router — the two row-level serve routes, gated on the trust-internal key alone: every
+# trust-internal service (trust-api, imaging-api, fl-client) legitimately reads here, and the
+# routes serve only the approved, project-scoped, threshold-gated cohort. The statistics route
+# sits on this router too but carries cohort-admin as a dependency of its own (see below).
 #
 # write_router — the routes that DEFINE/destroy the frozen membership the row-level routes then
 # serve. Gated on the trust-internal key AND cohort-admin (proof of possessing AES_KEY_BASE64),
@@ -327,7 +328,13 @@ def _count_subjects_or_zero(df: pd.DataFrame, project_id: str) -> int:
         return 0
 
 
-@read_router.post("", response_model=StatisticsResponse)
+# Statistics is the one route that runs SQL the caller supplies, on live OMOP, before any
+# approval. Only trust-api calls it, relaying a hub task, so it requires cohort-admin as the
+# snapshot routes do: job code in the fl-client holds the trust-internal key and no AES key, and
+# has no use for this route (it reads /cohort/dataframe and, through imaging-api,
+# /cohort/accession-ids). Declared on the route so it runs after the router's trust-internal
+# check: 401 without the key, 403 with the key alone.
+@read_router.post("", response_model=StatisticsResponse, dependencies=[Depends(authenticate_cohort_admin)])
 def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     """
     Receives a cohort query and returns the aggregated statistics.
@@ -400,15 +407,16 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         # drop duplicate columns
         df = df.loc[:, ~df.columns.duplicated()]
     except Exception as e:
-        logger.error(f"Error executing query: {str(e)}")
+        logger.error(f"Error executing query ({type(e).__name__})")
         raise
 
     try:
         results = get_statistics(df, query_input=query_input, threshold=minimum_cohort_size)
-    except Exception:
+    except Exception as e:
         # Detail is category-only: the trust forwards it to the hub, which shows it to every
         # project member, and raw exception text from the aggregation can carry row values.
-        logger.exception("Cohort statistics aggregation failed")
+        # The log names the class alone for the same reason.
+        logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
 
     logger.info("Cohort query returned results")

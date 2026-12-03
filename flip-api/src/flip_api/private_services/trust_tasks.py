@@ -19,6 +19,7 @@ the hub tells it via the response body, and the trust-api self-checks against an
 opt-in ``EXPECTED_TRUST_ID`` from its kit file.
 """
 
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -33,6 +34,7 @@ from flip_api.db.models.main_models import Trust, TrustTask
 from flip_api.domain.schemas.private import TaskResultInput, TrustHeartbeatInput, TrustTaskResponse
 from flip_api.domain.schemas.status import TaskStatus, TaskType
 from flip_api.private_services.imaging_notifications import handle_imaging_task_completed
+from flip_api.private_services.receive_cohort_results import _redact_trust_error
 from flip_api.private_services.snapshot_notifications import handle_snapshot_task_completed
 from flip_api.utils.encryption import aes_key_fingerprint, encrypt, task_context
 from flip_api.utils.logger import logger
@@ -43,6 +45,33 @@ router = APIRouter(tags=["private_services"])
 
 # Max tasks returned per poll to prevent unbounded responses
 PENDING_TASKS_LIMIT = 50
+
+
+# The task types that run cohort SQL at the trust, so a failure's text can quote its database.
+_COHORT_SQL_TASK_TYPES: frozenset[TaskType] = frozenset({TaskType.COHORT_QUERY, TaskType.PERSIST_COHORT})
+
+
+def _failure_category(reported: str | None) -> str:
+    """Reduce a failed cohort task's reported result to what the hub keeps.
+
+    Args:
+        reported (str | None): The ``result`` the trust sent: JSON carrying ``error`` and,
+            when the failure had one, ``status_code``.
+
+    Returns:
+        str: JSON with the error collapsed to a category, and the status code when it is one.
+    """
+    try:
+        result = json.loads(reported) if reported else {}
+    except ValueError:
+        result = {}
+    if not isinstance(result, dict):
+        result = {}
+    error = result.get("error")
+    kept: dict[str, object] = {"error": _redact_trust_error(error if isinstance(error, str) else None)}
+    if isinstance(result.get("status_code"), int):
+        kept["status_code"] = result["status_code"]
+    return json.dumps(kept)
 
 
 def _trust_identity(trust: Trust) -> dict[str, str]:
@@ -164,6 +193,8 @@ def _submit_task_result(trust: Trust, task_id: UUID, task_result: TaskResultInpu
 
         task.status = TaskStatus.COMPLETED if task_result.success else TaskStatus.FAILED
         task.result = task_result.result
+        if not task_result.success and task.task_type in _COHORT_SQL_TASK_TYPES:
+            task.result = _failure_category(task_result.result)
         task.updated_at = datetime.now(timezone.utc)
         task.needs_post_processing = needs_post_processing
         db.commit()

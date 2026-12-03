@@ -16,7 +16,7 @@ Onboard a trust
 ################
 
 This is the runbook for adding a trust to a running FLIP network, on any platform. Steps 1 to 4 are the FLIP
-admin's; steps 5 to 7 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
+admin's; steps 5 to 8 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
 the platform's own page.
 
 A site on a Docker Compose host gets its kit from the FLIP UI instead: `Docker Compose host — download the kit from
@@ -173,8 +173,10 @@ checks out that release before installing.
        any placeholder is still unfilled. It fetches the FL kit share from S3 and writes the
        tarball under ``deploy/aws/build/trust-kits/``. It does not modify the kit file.
    * - Kubernetes
-     - The kit file ``trust/.env.<CODE>.prod`` and this trust's share of the FL participant kit. The operator
-       stages the FL kit onto the node with ``stage-kit``.
+     - The same tarball, made with the same command. The operator copies the kit file out of it into ``trust/``
+       and stages its ``fl-kit/net-1/services/<slot>`` folder (FLARE) or ``fl-kit/net-1`` folder (Flower) onto the
+       node with ``stage-kit``. The next steps the packager prints are for a Compose host: on Kubernetes follow
+       :doc:`deploy-flip-node-kubernetes` instead.
 
 .. warning::
 
@@ -187,7 +189,9 @@ Step 5 — Install on your platform
 
 *Who: trust operator*
 
-Follow your platform's page, then come back here for step 6:
+First send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Then
+follow your platform's page, and come back here for step 6:
 
 - **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
 - **Existing Kubernetes cluster**: :doc:`deploy-flip-node-kubernetes`
@@ -258,7 +262,8 @@ allow that redistribution.
         OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' \
         ./files/load_core_vocab.sh <export dir> files/OMOPCDM_postgresql_5.4_constraints.sql
 
-   The full roster takes about 25 minutes. Re-running is safe: tables that already hold the vocabulary are skipped.
+   The full roster takes up to about 25 minutes, depending on the database's disk: a few minutes on a fast local
+   disk. Re-running is safe: tables that already hold the vocabulary are skipped.
    On Kubernetes, run it over a ``kubectl port-forward`` to the ``omop-db`` service, or stage the same folder onto
    the node and let the chart load it; see "Load the OMOP core vocabulary" on :doc:`deploy-flip-node-kubernetes`.
 
@@ -297,6 +302,135 @@ allow that redistribution.
    .. code-block:: shell
 
       mkdir -p trust/omop-db/data && cp vocab_dicom_paulnagy_20260109.zip trust/omop-db/data/
+
+.. _onboarding-load-data:
+
+*********************************
+Step 8 — Load the trust's data
+*********************************
+
+*Who: trust operator with the trust's data team, after the vocabulary*
+
+A node installed with FLIP's sample data (the default) already answers cohort queries, on synthetic patients. A
+trust that will hold its own data sets ``TRUST_DATA_SEED=false`` in the kit before the first start, and loads its
+own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
+
+What the node's database expects
+================================
+
+- **OMOP CDM 5.4**, in the ``omop`` schema. The node creates every table, empty, at its first start. An extract
+  made for CDM 5.3 does not load as it is: ``visit_occurrence``, for one, has other column names in 5.4
+  (``admitted_from_concept_id``, ``discharged_to_concept_id``).
+- **The core vocabulary loaded first** (Step 7). That load also applies the foreign keys, so from then on a row
+  whose concept id is not in the vocabulary, or whose person is not in ``person``, is refused. Load the tables in
+  this order: ``location``, ``care_site``, ``provider``, ``person``, ``observation_period``, ``visit_occurrence``,
+  ``visit_detail``, then the clinical tables (``condition_occurrence``, ``drug_exposure``,
+  ``procedure_occurrence``, ``measurement``, ``observation``, ``death``, ...).
+- **Imaging projects** also need ``image_occurrence``, the table that ties a person to a study in the PACS by its
+  ``accession_id``. It is the OHDSI medical-imaging extension, and the node creates it with the rest. A project on
+  health-record data alone needs none of it.
+- **Every cohort query must return** ``person_id`` **or** ``accession_id``\ **.** The node counts distinct patients before
+  it answers, and gives no answer below the trust's threshold (``COHORT_QUERY_THRESHOLD`` in the kit, 10 unless
+  changed).
+
+Connect to the database
+=======================
+
+The database user and password are ``OMOP_POSTGRES_USER`` and ``OMOP_POSTGRES_PASSWORD`` in the kit file, and the
+database is ``OMOP_POSTGRES_DB``. You need ``psql`` on the host.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Platform
+     - How to reach it
+   * - Docker Compose host
+     - ``127.0.0.1``, port ``OMOP_DB_PORT`` from the kit file. The port is published on the host itself only.
+   * - Kubernetes
+     - The database has no port on the host. Forward one for the length of the load, from the machine you run
+       ``kubectl`` on, and use ``127.0.0.1`` port ``5999``:
+
+       .. code-block:: shell
+
+          kubectl -n flip-trust port-forward svc/omop-db 5999:5432 &
+
+Load the tables
+===============
+
+Any tool that writes to PostgreSQL works, including the trust's own ETL pointed at this database. For an extract
+that is a folder of CSV files, one per table, each with a header row of column names, load each table with
+``psql``'s ``\copy``, all in one transaction so that a failure leaves the database as it was:
+
+.. code-block:: shell
+
+   export PGPASSWORD='<OMOP_POSTGRES_PASSWORD>'
+   psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p <port> -U <OMOP_POSTGRES_USER> -d <OMOP_POSTGRES_DB> <<'SQL'
+   BEGIN;
+   \copy omop.person (person_id, gender_concept_id, year_of_birth, ...) FROM 'person.csv' WITH (FORMAT csv, HEADER true)
+   \copy omop.visit_occurrence (visit_occurrence_id, person_id, ...) FROM 'visit_occurrence.csv' WITH (FORMAT csv, HEADER true)
+   COMMIT;
+   SQL
+
+Name the columns as the file has them, in the file's order. The load runs on the host: the file is read where
+``psql`` runs, and no file is copied into the node.
+
+Three faults stop most first loads. Each one fails the whole transaction and names the table and the row:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Error
+     - Cause
+   * - ``column "admitting_source_concept_id" of relation "visit_occurrence" does not exist``
+     - The extract is CDM 5.3. Rename the columns to their 5.4 names.
+   * - ``violates foreign key constraint ... Key (visit_detail_id)=(0) is not present``
+     - The extract writes ``0`` where it has no value. An optional key with no value must be empty (NULL).
+   * - ``duplicate key value violates unique constraint "measurement_pkey"``
+     - The extract repeats an id, or the table already holds those rows from an earlier load.
+
+Check it
+========
+
+#. **Count the rows** and compare with the extract:
+
+   .. code-block:: shell
+
+      psql -h 127.0.0.1 -p <port> -U <OMOP_POSTGRES_USER> -d <OMOP_POSTGRES_DB> -c \
+        "select 'person', count(*) from omop.person union all select 'visit_occurrence', count(*) from omop.visit_occurrence"
+
+#. **Restart data-access-api** (the commands are in Step 7). It keeps the answers to earlier cohort queries, and an
+   answer given before the load would be given again.
+
+#. **Run a cohort query** from a project in the FLIP web application, or ask the FLIP team to. The count it shows
+   for the trust should match what the same query returns in ``psql``.
+
+A pilot on synthetic data
+=========================
+
+A site in a pilot (:ref:`readiness-pilot`) loads the synthetic data it was given the same way. For a first check
+with no data of its own, the public 1,000-patient Synthea dataset loads with one command, each trust taking a
+different share of the patients. ``NUM_TRUSTS`` is the number of trusts sharing the dataset and ``TRUST_INDEX`` a
+number from 1 to ``NUM_TRUSTS``, different at each trust. Without them the loader splits the dataset in two and
+takes the trust's FL slot wrapped round the halves, so the trusts on slots 1 and 3 would load the same people and a
+run across them would count every patient twice. On a Docker Compose host:
+
+.. code-block:: shell
+
+   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod TRUST_INDEX=<i> NUM_TRUSTS=<n>
+
+It refuses a trust whose kit sets ``TRUST_DATA_SEED=false`` (Step 8), since it would add patients to the trust's own
+data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward above:
+
+.. code-block:: shell
+
+   make -C trust/omop-db load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n> \
+     OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
+     OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
+
+It loads ``person``, ``condition_occurrence`` and ``visit_occurrence``, needs ``uv`` and access to PyPI and to
+``synthea-omop.s3.amazonaws.com``, and is safe to run again. Restart data-access-api afterwards.
 
 The trust is now onboarded. The sections below are for later.
 

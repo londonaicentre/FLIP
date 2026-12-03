@@ -97,3 +97,21 @@ def test_a_tag_that_names_no_ref_fails_the_render(tag):
 def test_a_tag_that_names_no_ref_is_fine_when_nothing_seeds():
     """The ref is only needed by the hook: a trust with seeding off renders on any tag."""
     assert _render("global.image.tag=latest", "trustData.seed.enabled=false").returncode == 0
+
+
+@pytest.mark.parametrize(("slot", "partition"), [(1, "1"), (2, "2"), (3, "1"), (4, "2"), (5, "1")])
+def test_the_default_partition_wraps_the_fl_slot_round_the_dataset(slot, partition):
+    """The slot pool is larger than the two-partition sample data: slot 3 failed the release (FLIP#2234)."""
+    env = _env(_job(f"trustNumber={slot}"))
+    assert env["SOURCE_TRUST"] == partition
+    assert env["FL_SLOT"] == str(slot), "seed_trust.sh says when the partition is shared"
+
+
+def test_a_named_partition_is_not_told_it_is_shared():
+    """FL_SLOT is what makes seed_trust.sh print the line, so a chosen sourceTrust leaves it out."""
+    assert "FL_SLOT" not in _env(_job("trustNumber=4", "trustData.seed.sourceTrust=1"))
+
+
+def test_a_named_partition_wins_and_a_larger_dataset_is_not_wrapped_early():
+    assert _env(_job("trustNumber=4", "--set-string", "trustData.seed.sourceTrust=1"))["SOURCE_TRUST"] == "1"
+    assert _env(_job("trustNumber=3", "trustData.seed.numTrusts=4"))["SOURCE_TRUST"] == "3"
