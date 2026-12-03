@@ -274,12 +274,6 @@ that takes part in imaging rounds also needs ``trustData.seed.orthanc: true`` in
 the default seeds OMOP only, so its cohorts match patients whose studies its PACS does not have. For the
 DICOM vocabulary that normally comes with the sample data, see :ref:`onprem-core-vocabulary`.
 
-**A test trust on FL slot 3 or above:** set ``trustData.seed.sourceTrust: "1"`` (or ``"2"``) in your values file
-before the first deploy. The sample data has two partitions and the seed takes the slot number
-(``FL_KIT_SLOT_NUMBER`` in the kit) as its default choice, so on slot 3 or above the seed job fails with
-``trust_index must be in [1, 2]``, and a failed seed job fails the whole release. Give trusts that train together
-different partitions where you can.
-
 **********************************
 Step 2 — Generate the secrets file
 **********************************

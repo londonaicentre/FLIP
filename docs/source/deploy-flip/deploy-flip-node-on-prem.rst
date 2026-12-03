@@ -316,10 +316,6 @@ the admin manages them.
        unset on a test trust, which gets the sample data. The DICOM vocabulary normally comes with the sample data:
        see :ref:`onprem-core-vocabulary`.
      - Real trusts
-   * - ``SOURCE_TRUST``
-     - ``1`` or ``2``, on a test trust in FL slot 3 or above (``FL_KIT_SLOT_NUMBER``). The sample data has two
-       partitions and the first start takes the slot number as its default choice.
-     - Test trusts on slot 3+
    * - ``NUM_AVAILABLE_GPUS``
      - Number of GPUs for FL jobs; ``0`` on a CPU-only host.
      - If needed
