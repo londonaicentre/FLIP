@@ -50,3 +50,4 @@ def test_the_default_partition_wraps_the_fl_slot_round_the_dataset():
     render = Template(defaults["seed_source_trust"]).render
     assert [render(seed_trust_num=str(n), seed_num_trusts="2") for n in (1, 2, 3, 4, 5)] == list("12121")
     assert render(seed_trust_num="4", seed_num_trusts="2", source_trust="1") == "1"
+    assert "-e FL_SLOT={{ seed_trust_num }}" in (SEED_ROLE / "tasks/main.yml").read_text()

@@ -102,7 +102,9 @@ def test_a_tag_that_names_no_ref_is_fine_when_nothing_seeds():
 @pytest.mark.parametrize(("slot", "partition"), [(1, "1"), (2, "2"), (3, "1"), (4, "2"), (5, "1")])
 def test_the_default_partition_wraps_the_fl_slot_round_the_dataset(slot, partition):
     """The slot pool is larger than the two-partition sample data: slot 3 failed the release (FLIP#2234)."""
-    assert _env(_job(f"trustNumber={slot}"))["SOURCE_TRUST"] == partition
+    env = _env(_job(f"trustNumber={slot}"))
+    assert env["SOURCE_TRUST"] == partition
+    assert env["FL_SLOT"] == str(slot), "seed_trust.sh says when the partition is shared"
 
 
 def test_a_named_partition_wins_and_a_larger_dataset_is_not_wrapped_early():
