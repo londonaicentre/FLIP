@@ -230,19 +230,14 @@ provision: ## Configure the host (aws-ec2.yml), all but the data plays
 # A kit downloaded from the FLIP UI (FLIP#2300), for a node that reads nothing from the hub's account.
 # install-kit creates or updates the kit file, which plan needs, and keeps no FL file: the node is not
 # there yet. stage-kit FILE= decrypts the same download again and copies its FL files to the node. A
-# kit file created here names the store paths this root's first install prepares; FLIP_DATA_ROOT is
-# refused by this root.
+# kit file created here names no store path and no FLIP_DATA_ROOT (this root refuses one), so compose
+# uses its defaults, which are the paths this root's first install prepares.
 UI_KIT_DIR = build/ui-kit-$(KIT)
 ui_kit = [ -f "$(FILE)" ] && [ -n "$(KIT)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }; \
 	[ "$(IS_DEPLOYED)" = "1" ] || { echo "❌ HUB=<stag|prod> is required."; exit 1; }; \
-	new=1; [ -f "$(KIT_FILE)" ] && new=; \
 	rm -rf "$(UI_KIT_DIR)"; trap 'rm -rf "$(UI_KIT_DIR)"' EXIT; mkdir -p -m 700 "$(UI_KIT_DIR)"; \
 	$(MAKE) --no-print-directory -C $(REPO_ROOT)/trust install-kit FILE='$(subst ','"'"',$(abspath $(FILE)))' HUB=$(HUB) KIT=$(KIT) \
-		FL_KIT_OUT="$(abspath $(UI_KIT_DIR))" NO_NEXT_STEP=1 NO_DATA_ROOT=1 || exit 1; \
-	if [ -n "$$new" ]; then slot=$$(sed -n 's/^FL_KIT_SLOT_NUMBER=//p' "$(KIT_FILE)" | tail -1); \
-		printf '%s\n' '' '\# ── Node paths, written by install-kit for the EC2 node ──' \
-			"BASE_IMAGES_DOWNLOAD_DIR=/opt/flip/data/trust-$$slot" 'ORTHANC_STORAGE_DIR=/opt/flip/orthanc/orthanc-storage' \
-			'OMOP_DATA_DIR=/opt/flip/omop/db_data' >> "$(KIT_FILE)"; fi
+		FL_KIT_OUT="$(abspath $(UI_KIT_DIR))" NO_NEXT_STEP=1 NO_DATA_ROOT=1 || exit 1
 
 install-kit: ## Create or update the kit file from a kit downloaded from the FLIP UI (FILE=<path>); run it before plan
 	@$(ui_kit)

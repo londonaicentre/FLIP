@@ -230,7 +230,7 @@ Build the node and join
 
 With a kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) there is no kit file or kit folder to be
 sent: ``make install-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` creates the kit file before ``plan``, with the
-store paths this node prepares, and ``make stage-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` replaces the
+stores left at the paths this node prepares, and ``make stage-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` replaces the
 ``stage-kit`` line above. Both ask for the file's passphrase, and the decrypted FL files exist only for the length of
 ``stage-kit``. For a later update kit, run both again and then ``make upgrade``.
 
