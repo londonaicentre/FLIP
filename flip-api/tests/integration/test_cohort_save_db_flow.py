@@ -71,10 +71,10 @@ def _cohort_results(query_id: uuid.UUID, trust_id: uuid.UUID, count: int) -> Omo
         record_count=count,
         data=[
             OmopData(
-                name="age_group",
+                name="Age Distribution",
                 results=[
-                    Results(value="<50", count=half),
-                    Results(value=">=50", count=count - half),
+                    Results(value="40-49", count=half),
+                    Results(value="50-59", count=count - half),
                 ],
             ),
         ],
@@ -95,8 +95,8 @@ def test_save_individual_persists_serialized_payload(session, trust_a, seeded_qu
 
     parsed = json.loads(persisted.data)
     assert parsed["record_count"] == 10
-    assert parsed["data"][0]["name"] == "age_group"
-    assert {r["value"] for r in parsed["data"][0]["results"]} == {"<50", ">=50"}
+    assert parsed["data"][0]["name"] == "Age Distribution"
+    assert {r["value"] for r in parsed["data"][0]["results"]} == {"40-49", "50-59"}
 
 
 def test_save_individual_updates_existing_row_on_resubmit(session, trust_a, seeded_query):

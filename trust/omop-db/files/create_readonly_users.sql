@@ -93,6 +93,11 @@ CREATE ROLE data_analyst_reader WITH
 GRANT omop_readonly_base TO data_analyst_reader;
 ALTER ROLE data_analyst_reader CONNECTION LIMIT 5;
 ALTER ROLE data_analyst_reader SET statement_timeout = '300s';
+-- Every transaction the role opens is READ ONLY unless the session says otherwise.
+-- data-access-api asks for the same in its connection options; this covers any other
+-- client that logs in as the role. It is a default, not a lock: a session can still
+-- SET it off, which is why the role has no write grant in the first place.
+ALTER ROLE data_analyst_reader SET default_transaction_read_only = on;
 
 -- =============================================================================
 -- Revoke dangerous permissions explicitly (defense in depth)
@@ -135,6 +140,91 @@ BEGIN
         END IF;
 
         RAISE NOTICE 'Ensured read-only restrictions for user: %', readonly_user;
+    END LOOP;
+END
+$$;
+
+-- =============================================================================
+-- Withdraw what PUBLIC holds by default and a cohort reader has no use for
+-- =============================================================================
+-- Every role is a member of PUBLIC, and PostgreSQL grants PUBLIC two things by
+-- default that a SELECT-only grant does not take away: TEMPORARY on every
+-- database, and EXECUTE on almost every built-in function. Both are withdrawn
+-- from PUBLIC in this database, and CONNECT with TEMPORARY on every other
+-- database of the cluster. A superuser (the owner the loaders and pg_dump
+-- connect as) is not subject to any of it, so only non-superuser roles lose them.
+-- Applied on every run, like the block above; REVOKE of a privilege that is
+-- not held is silent.
+
+-- 1. Temporary tables. One can be created inside a READ ONLY transaction, lasts
+--    for the session, and takes any name and any column names.
+DO $$
+BEGIN
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+    RAISE NOTICE 'Revoked TEMPORARY on database % from PUBLIC', current_database();
+END
+$$;
+
+-- 2. Built-in functions that do more than compute a value from their arguments:
+--      query_to_xml / cursor_to_xml / table_to_xml / schema_to_xml / database_to_xml
+--                          run a SQL string, or read a relation named at run time
+--      lo_*, loread, lowrite  large objects (the server-file ones are superuser-only already)
+--      set_config          changes a session setting from inside a SELECT
+--      pg_sleep*           holds a connection of the role's five for as long as asked
+--      pg_advisory_* / pg_try_advisory_*  session locks that outlive the statement
+--      pg_notify           writes to a channel other sessions listen on
+--      pg_cancel_backend / pg_terminate_backend  act on the role's other sessions
+--    Matched by name in pg_catalog, so every overload is covered. Left alone: the
+--    functions a query needs to compute anything (operators resolve to functions,
+--    and EXECUTE is checked for those too), and read-only introspection such as
+--    current_setting, version and the pg_stat views, which the role can read as
+--    any role can.
+DO $$
+DECLARE
+    fn regprocedure;
+    revoked integer := 0;
+BEGIN
+    FOR fn IN
+        SELECT p.oid::regprocedure
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'pg_catalog'
+          AND (
+              p.proname IN (
+                  'set_config', 'pg_sleep', 'pg_sleep_for', 'pg_sleep_until', 'pg_notify',
+                  'pg_cancel_backend', 'pg_terminate_backend', 'loread', 'lowrite'
+              )
+              OR p.proname ~ '^(query|cursor|table|schema|database)_to_xml'
+              OR p.proname ~ '^lo_'
+              OR p.proname ~ '^pg_(try_)?advisory_'
+          )
+    LOOP
+        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', fn);
+        revoked := revoked + 1;
+    END LOOP;
+    RAISE NOTICE 'Revoked EXECUTE from PUBLIC on % built-in functions', revoked;
+END
+$$;
+
+-- 3. The cluster's other databases. CONNECT, like TEMPORARY, comes to every
+--    role through PUBLIC, on every database: without this the reader can log in
+--    to `postgres` or `template1` and create temporary objects there, whatever
+--    it holds on the OMOP database. Both are withdrawn from PUBLIC on every
+--    database but this one. From PUBLIC, not from the reader: it holds neither
+--    directly, so a REVOKE naming it would change nothing. The reader keeps its
+--    CONNECT here through the explicit grant to omop_readonly_base above.
+--    Everything else that logs in to this cluster does so as the superuser,
+--    which no ACL binds, and to this database; pg_isready, which the health
+--    checks use, never logs in at all.
+DO $$
+DECLARE
+    other_database name;
+BEGIN
+    FOR other_database IN
+        SELECT datname FROM pg_catalog.pg_database WHERE datname <> current_database()
+    LOOP
+        EXECUTE format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', other_database);
+        RAISE NOTICE 'Revoked CONNECT and TEMPORARY on database % from PUBLIC', other_database;
     END LOOP;
 END
 $$;

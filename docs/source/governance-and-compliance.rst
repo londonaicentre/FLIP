@@ -89,9 +89,9 @@ Neither is copied to the Central Hub.
 **What leaves a trust** is limited to:
 
 - aggregate cohort statistics, suppressed whole when the cohort has fewer patients than
-  a minimum group size. Above it, the age, sex and modality breakdowns group small
-  categories, but per-column counts of present and missing values have no small-number
-  floor;
+  a minimum group size. Above it, the trust releases the record count and the age, sex
+  and modality breakdowns, which group small categories. No figure is released per
+  column of the query's result;
 - model updates produced during federated training. On FLARE these always pass through
   a privacy filter before transmission; on Flower, only if the researcher's code enables
   one;

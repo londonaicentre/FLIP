@@ -39,7 +39,16 @@
             <div v-else data-test="no-results-message">
                 <div class="py-4">
                     <div>
-                        <p class="mt-2 text-lg text-gray-500 dark:text-gray-300">
+                        <!-- Records but no series: results stored before the charts were
+                        limited to the age, sex and modality distributions. -->
+                        <p
+                            v-if="results.recordCount > 0"
+                            data-test="no-charts-message"
+                            class="mt-2 text-lg text-gray-500 dark:text-gray-300"
+                        >
+                            No charts are available for these results.
+                        </p>
+                        <p v-else class="mt-2 text-lg text-gray-500 dark:text-gray-300">
                             No results can be shown as your query did not return enough records.
                             Please expand your search.
                         </p>

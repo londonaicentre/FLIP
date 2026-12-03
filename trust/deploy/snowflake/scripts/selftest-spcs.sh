@@ -80,8 +80,15 @@ backend = body.get("backend") if isinstance(body, dict) else None
 check("omop-reachable", status == 200 and isinstance(body, dict) and body.get("status") == "ok", f"backend={backend}")
 check("omop-backend-is-snowflake", backend == "snowflake", f"backend={backend}")
 
-# 3. A cohort statistics query against the seeded OMOP.
+# 3. A cohort statistics query against the seeded OMOP. Statistics and the snapshot routes
+#    need the cohort-admin proof on top of the trust-internal key, as trust-api sends it.
 headers = {os.environ["TRUST_INTERNAL_SERVICE_KEY_HEADER"]: os.environ["TRUST_INTERNAL_SERVICE_KEY"]}
+admin = {
+    **headers,
+    os.environ.get("COHORT_ADMIN_KEY_HEADER", "X-Cohort-Admin-Key"): hashlib.sha256(
+        os.environ["AES_KEY_BASE64"].encode()
+    ).hexdigest(),
+}
 project = str(uuid.uuid4())
 query = {
     "encrypted_project_id": encrypt(project, context=PROJECT_ID_CONTEXT),
@@ -90,12 +97,12 @@ query = {
     "query": "SELECT person_id, gender_concept_id FROM omop.person LIMIT 1000",
     "trust_id": "selftest",
 }
-status, body = call(f"{daa}/cohort", query, headers)
+status, body = call(f"{daa}/cohort", query, admin)
 count = body.get("record_count") if isinstance(body, dict) else None
 check("cohort-statistics", status == 200 and isinstance(count, int) and count > 0, f"-> {status}, record_count={count}")
 
 # 4a. A write is refused by query validation.
-status, _ = call(f"{daa}/cohort", {**query, "query": "INSERT INTO omop.person (person_id) VALUES (1)"}, headers)
+status, _ = call(f"{daa}/cohort", {**query, "query": "INSERT INTO omop.person (person_id) VALUES (1)"}, admin)
 check("write-refused-by-validation", status == 400, f"-> {status}")
 
 # 4b. ...and by the database, for the read-only role data-access-api connects as.
@@ -127,12 +134,6 @@ for name, statement in (
 # 5. The approved cohort can be frozen and removed, as trust-api does at approval. With the
 #    snapshot stage not writable this is a 500 while every check above passes, and no
 #    project can then train or pull images.
-admin = {
-    **headers,
-    os.environ.get("COHORT_ADMIN_KEY_HEADER", "X-Cohort-Admin-Key"): hashlib.sha256(
-        os.environ["AES_KEY_BASE64"].encode()
-    ).hexdigest(),
-}
 status, _ = call(f"{daa}/cohort/snapshot", {k: query[k] for k in ("encrypted_project_id", "query")}, admin)
 check("cohort-frozen", status == 200, f"-> {status}")
 status, _ = call(f"{daa}/cohort/snapshot/delete", {"encrypted_project_id": query["encrypted_project_id"]}, admin)

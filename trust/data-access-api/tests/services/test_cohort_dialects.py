@@ -26,8 +26,11 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+import sqlglot
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
+from sqlglot.dialects.postgres import Postgres
+from sqlglot.tokens import TokenType
 
 from data_access_api.db import backend as backend_module
 from data_access_api.db.backend import PostgresOmopBackend, SnowflakeOmopBackend
@@ -137,12 +140,24 @@ def test_time_travel_is_refused(backend, query):
     "query",
     [
         pytest.param("SELECT * FROM omop.person TABLESAMPLE BERNOULLI (10)", id="tablesample"),
-        pytest.param("SELECT * FROM ONLY omop.person", id="only"),
         pytest.param("SELECT p.person_id FROM omop.person AS p", id="alias"),
     ],
 )
 def test_ordinary_table_clauses_survive(backend, query):
     assert "omop.person" in validate_query(query)
+
+
+def test_only_survives_on_postgres_and_is_refused_where_it_cannot_be_read_back():
+    """``ONLY`` is PostgreSQL syntax; the Snowflake dialect cannot parse its own emit of it."""
+    query = "SELECT * FROM ONLY omop.person"
+    with patch.object(cohort_service, "get_backend", return_value=PostgresOmopBackend()):
+        assert validate_query(query) == query
+    with (
+        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
+        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+    ):
+        with pytest.raises(HTTPException, match="Could not validate query"):
+            validate_query(query)
 
 
 def test_an_unqualified_table_is_pinned_to_omop(backend):
@@ -169,6 +184,329 @@ def test_an_unrecognised_function_is_refused(backend):
     """Reject-unknown-by-default is what makes a per-backend allowlist tractable."""
     with pytest.raises(HTTPException, match="is not an allowed function"):
         validate_query("SELECT some_function_nobody_models(1) FROM omop.person")
+
+
+# ── Fail closed: only named nodes, in checked positions, read back as written ────────
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Nodes that print a string argument as a function name.
+        "SELECT ANONYMOUS_AGG_FUNC('pg_sleep', 1) FROM person",
+        "SELECT ANONYMOUS_AGG_FUNC('query_to_xml', 'select rolname from pg_roles', true, true, '') AS v FROM person",
+        "SELECT ANONYMOUS_AGG_FUNC('set_config', 'statement_timeout', '0', false) FROM person",
+        "SELECT ANONYMOUS_AGG_FUNC('pg_catalog.pg_sleep', 1) FROM person",
+        "SELECT ANONYMOUS_AGG_FUNC('1 FROM pg_roles; SELECT pg_sleep', 1) FROM person",
+        "SELECT ANONYMOUS_AGG_FUNC('version') FROM person",
+        "SELECT Anonymous_Agg_Func('Pg_Sleep', 1)",
+        "SELECT COMBINED_AGG_FUNC('lo_from_bytea', 0, 'x') FROM person",
+        "SELECT PARAMETERIZED_AGG('pg_sleep', 1, 2) FROM person",
+        "SELECT COMBINED_PARAMETERIZED_AGG('pg_sleep', 1, 2) FROM person",
+        "SELECT * FROM ANONYMOUS_AGG_FUNC('pg_ls_dir', '.')",
+        "SELECT * FROM person, LATERAL ANONYMOUS_AGG_FUNC('pg_ls_dir', '.') x",
+        "SELECT * FROM omop.ANONYMOUS_AGG_FUNC('generate_series', 1, 2)",
+        # Nodes that print a string argument as a keyword, a unit or part of a name.
+        "SELECT DATE_PART('year FROM now()) + (SELECT 1', birth_datetime) FROM person",
+        "SELECT SHA2(person_source_value, '256(x), pg_sleep') FROM person",
+        "SELECT NEXT_VALUE_FOR(a, 'b) x') FROM person",
+        "SELECT DATETIME_TRUNC(birth_datetime, 'day) x') FROM person",
+        "SELECT TIMESTAMP_ADD(birth_datetime, '1', 'day) x') FROM person",
+        "SELECT DATE_DIFF(a, 'x', 'day) y') FROM person",
+        "SELECT LAST_DAY(a, 'month) y') FROM person",
+        "SELECT MAKE_INTERVAL('1) y') FROM person",
+        # Typed functions that are not on the list.
+        "SELECT CURRENT_SCHEMAS(true), VERSION(), CURRENT_USER, SESSION_USER, CURRENT_CATALOG",
+        "SELECT person_id, current_user() AS u FROM omop.person",
+        "SELECT APPLY(x, y) FROM person",
+        "SELECT NET_FUNC(x) FROM person",
+        "SELECT SAFE_FUNC(x) FROM person",
+        "SELECT SCOPE_RESOLUTION(a, b) FROM person",
+        "SELECT COLUMNS('.*') FROM person",
+        "SELECT OPENJSON(x) FROM person",
+        "SELECT READ_CSV('/etc/passwd') FROM person",
+        "SELECT TO_FILE('x') FROM person",
+        "SELECT XMLTABLE('/a' PASSING x COLUMNS a int) FROM person",
+        "SELECT MEDIAN(year_of_birth) FROM person",
+        "SELECT REPEAT(person_source_value, 100000000) FROM person",
+    ],
+)
+def test_a_function_the_validator_does_not_name_is_refused(backend, query):
+    """Typed by sqlglot or not: nothing function-shaped is emitted unless it is on the list."""
+    with pytest.raises(HTTPException) as error:
+        validate_query(query)
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # The sub-query of a set operation's FETCH FIRST / ORDER BY belongs to no scope.
+        "SELECT person_id FROM omop.person UNION SELECT 1 FETCH FIRST (SELECT count(*) FROM pg_roles) ROWS ONLY",
+        "SELECT person_id FROM omop.person UNION ALL SELECT person_id FROM omop.person "
+        "FETCH FIRST (SELECT count(*) FROM pg_catalog.pg_roles) ROWS ONLY",
+        "SELECT person_id FROM omop.person UNION ALL SELECT person_id FROM omop.person "
+        "ORDER BY 1 FETCH FIRST (SELECT 30 FROM pg_sleep(3)) ROWS ONLY",
+        "(SELECT person_id FROM omop.person) UNION ALL (SELECT person_id FROM omop.person) "
+        "FETCH FIRST (SELECT count(*) FROM pg_roles) ROWS ONLY",
+        "SELECT person_id FROM omop.person UNION ALL SELECT person_id FROM omop.person "
+        "ORDER BY person_id OFFSET 1 ROWS FETCH NEXT (SELECT count(*) FROM pg_roles) ROWS ONLY",
+        "SELECT person_id FROM omop.person UNION SELECT 1 ORDER BY (SELECT count(*) FROM pg_roles)",
+        "SELECT person_id FROM omop.person EXCEPT ALL SELECT 1 ORDER BY (SELECT count(*) FROM pg_roles) LIMIT 5",
+        "WITH c AS (SELECT person_id FROM omop.person UNION SELECT 1 ORDER BY (SELECT count(*) FROM pg_roles)) "
+        "SELECT person_id FROM c",
+        "SELECT person_id FROM omop.person UNION ALL SELECT person_id FROM omop.person "
+        "FETCH FIRST (SELECT count(*) FROM other_db.information_schema.tables) ROWS ONLY",
+        # So does the first relation of a parenthesised, aliased join.
+        "SELECT person_id FROM (pg_roles r CROSS JOIN omop.person p) AS j",
+        "SELECT person_id FROM (pg_sleep(1) s CROSS JOIN omop.person p) AS j",
+        "SELECT person_id FROM (query_to_xml('select 1', true, false, '') x CROSS JOIN omop.person p) AS j",
+        "SELECT person_id FROM (set_config('statement_timeout', '0', false) x CROSS JOIN omop.person p) AS j",
+        "SELECT j.person_id FROM (current_setting('statement_timeout') x CROSS JOIN omop.person p) AS j",
+        "SELECT j.person_id FROM (pg_read_file('/etc/hostname') x CROSS JOIN omop.person p) AS j",
+        "SELECT j.person_id FROM (pg_roles r JOIN omop.person p ON true) j",
+        "SELECT j.person_id FROM (pg_roles r LEFT JOIN omop.person p ON true) AS j",
+        "SELECT j.person_id FROM omop.person q, (pg_roles r CROSS JOIN omop.person p) AS j",
+        "SELECT j.person_id FROM omop.person q JOIN (pg_roles r CROSS JOIN omop.person p) AS j ON true",
+        "SELECT person_id FROM (pg_roles r CROSS JOIN omop.person p) AS j(a)",
+        "SELECT * FROM (pg_roles) AS j",
+        "SELECT * FROM (pg_roles AS r) AS j",
+        "SELECT * FROM (SELECT 1) AS j, (pg_roles NATURAL JOIN omop.person) k",
+        "SELECT j.person_id FROM (other_db.s.t r CROSS JOIN omop.person p) AS j",
+        "SELECT j.person_id FROM (system$allowlist() r CROSS JOIN omop.person p) AS j",
+        "SELECT j.person_id FROM (result_scan(last_query_id()) r CROSS JOIN omop.person p) AS j",
+    ],
+)
+def test_a_table_or_function_in_an_unchecked_position_is_refused(backend, query):
+    """A reference the scope walk never reached was neither pinned nor allowlisted."""
+    with pytest.raises(HTTPException) as error:
+        validate_query(query)
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("SELECT person_id FROM omop.person FETCH FIRST (SELECT 5) ROWS ONLY", id="fetch-sub-query"),
+        pytest.param(
+            "SELECT person_id FROM omop.person FETCH FIRST (CASE WHEN (SELECT year_of_birth FROM omop.person "
+            "WHERE person_id = 1) > 1970 THEN 20 ELSE 30 END) ROWS ONLY",
+            id="fetch-oracle",
+        ),
+    ],
+)
+def test_fetch_first_must_be_a_literal_integer(backend, query):
+    """FETCH FIRST is LIMIT under another spelling, so it carries the same rule."""
+    with pytest.raises(HTTPException, match="literal integer"):
+        validate_query(query)
+
+
+def test_a_literal_fetch_first_survives(backend):
+    assert "FETCH FIRST 5 ROWS ONLY" in validate_query("SELECT person_id FROM omop.person FETCH FIRST 5 ROWS ONLY")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(r"SELECT E'a\\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", id="escape-string"),
+        pytest.param(
+            r"SELECT person_id, E'a\\' AS x, ' AS x FROM omop.person; SET statement_timeout = 1; COMMIT; "
+            r"SELECT g AS person_id FROM generate_series(1,11) g --' AS y FROM omop.person",
+            id="escape-string-stacked",
+        ),
+        pytest.param(
+            r"SELECT E'a\\' AS z, ' AS z, g AS person_id FROM generate_series(1, 37) g --' AS y FROM omop.person",
+            id="escape-string-from-swap",
+        ),
+        pytest.param(r"SELECT person_id, E'a\'b' AS x FROM omop.person", id="escape-string-quote"),
+        pytest.param("SELECT person_id, N'a' AS x FROM omop.person", id="national"),
+        pytest.param("SELECT person_id, X'1F' AS x FROM omop.person", id="hex"),
+        pytest.param("SELECT person_id, B'101' AS x FROM omop.person", id="bit"),
+        pytest.param("SELECT person_id, $$a'b$$ AS x FROM omop.person", id="dollar-quoted"),
+        pytest.param("SELECT person_id, $t$a$$b'$t$ AS x FROM omop.person", id="tagged-dollar-quoted"),
+        pytest.param(r"SELECT person_id, U&'a\0027' AS x FROM omop.person", id="unicode-escape"),
+    ],
+)
+def test_only_plain_string_literals_are_accepted(backend, query):
+    """Escape, national, hex, bit and dollar-quoted strings are not re-emitted as they were read."""
+    with pytest.raises(HTTPException) as error:
+        validate_query(query)
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("SELECT person_id FROM omop.person WHERE person_source_value = :x", id="named-placeholder"),
+        pytest.param("SELECT person_id FROM omop.person WHERE person_source_value = $1", id="numbered-parameter"),
+        pytest.param("SELECT person_id FROM omop.person WHERE person_source_value = ?", id="question-mark"),
+        pytest.param("SELECT person_id FROM omop.person FOR UPDATE", id="for-update"),
+        pytest.param("SELECT person_id FROM omop.person FOR SHARE NOWAIT", id="for-share"),
+        pytest.param("SELECT 1 OPERATOR(pg_catalog.+) 2 AS person_id FROM omop.person", id="operator-by-name"),
+        pytest.param("SELECT (p).person_id FROM omop.person p", id="field-selection"),
+        pytest.param("SELECT person_id FROM omop.person TABLESAMPLE pg_sleep (10)", id="sampling-method"),
+        pytest.param(
+            "SELECT person_id FROM omop.person TABLESAMPLE BERNOULLI ((SELECT count(*) FROM omop.person))",
+            id="sampling-sub-query",
+        ),
+        pytest.param("SELECT person_id, a -> 'k' FROM omop.person", id="json-operator"),
+    ],
+)
+def test_syntax_the_validator_does_not_name_is_refused(backend, query):
+    """The node list is the whole vocabulary: anything else is refused, whatever it would do."""
+    with pytest.raises(HTTPException) as error:
+        validate_query(query)
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("SELECT INTERVAL 'a'' || (SELECT 1) || ''' FROM omop.person", id="expression"),
+        pytest.param("SELECT INTERVAL 'x''; SELECT pg_sleep(5); --' FROM omop.person", id="second-statement"),
+        pytest.param("SELECT birth_datetime + INTERVAL '1'' day' FROM omop.person", id="quote"),
+    ],
+)
+def test_an_interval_quantity_is_a_plain_quantity(backend, query):
+    """sqlglot prints an interval's quantity between quotes as it stands, so it may hold no quote."""
+    with pytest.raises(HTTPException) as error:
+        validate_query(query)
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize("quantity", ["5 years", "90 days", "1", "01:30:00", "1 year 2 months", "-3 months"])
+def test_an_ordinary_interval_survives(backend, quantity):
+    assert "INTERVAL" in validate_query(f"SELECT birth_datetime + INTERVAL '{quantity}' FROM omop.person")
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["year FROM now()) + (SELECT 1", "pg_sleep", "year; SELECT 1", "x) y"],
+)
+def test_a_keyword_argument_is_one_of_a_fixed_set_of_words(backend, unit):
+    """A unit sqlglot would print as bare text must be a date or time field."""
+    with pytest.raises(HTTPException) as error:
+        validate_query(f"SELECT DATE_PART('{unit}', birth_datetime) FROM omop.person")
+    assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT EXTRACT(YEAR FROM birth_datetime) FROM omop.person",
+        "SELECT DATE_PART('year', birth_datetime), DATE_PART('month', birth_datetime) FROM omop.person",
+        "SELECT DATE_TRUNC('month', birth_datetime) FROM omop.person",
+        "SELECT EXTRACT(EPOCH FROM (death_datetime - birth_datetime)) / 86400 FROM omop.person",
+    ],
+)
+def test_the_ordinary_date_fields_survive(backend, query):
+    assert validate_query(query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("SELECT otherdb.sch.seq.nextval FROM omop.person", id="other-database"),
+        pytest.param("SELECT pg_catalog.pg_class.relname FROM omop.person", id="other-schema"),
+        pytest.param("SELECT person_id FROM omop.person WHERE public.t.x = 1", id="other-schema-in-where"),
+    ],
+)
+def test_a_column_qualified_outside_omop_is_refused(backend, query):
+    """A column's schema and database parts carry the same pin as a table's."""
+    with pytest.raises(HTTPException, match="column reference"):
+        validate_query(query)
+
+
+def test_a_column_qualified_with_omop_survives(backend):
+    assert validate_query("SELECT omop.person.person_id FROM omop.person WHERE omop.person.year_of_birth > 1950")
+
+
+@pytest.mark.parametrize(
+    "in_list",
+    [
+        pytest.param("ANY ORDER BY k", id="any"),
+        pytest.param("ANY", id="bare-any"),
+        pytest.param("SELECT DISTINCT person_source_value FROM omop.person", id="sub-query"),
+    ],
+)
+def test_a_pivot_whose_columns_come_from_the_rows_is_refused(backend, in_list):
+    """Such a PIVOT names the result's columns after the values the rows hold."""
+    query = (
+        "SELECT * FROM (SELECT person_id, year_of_birth, person_source_value AS k FROM person) "
+        f"PIVOT (MAX(year_of_birth) FOR k IN ({in_list}))"
+    )
+    with pytest.raises(HTTPException) as error:
+        validate_query(query)
+    assert error.value.status_code == 400
+
+
+def test_a_pivot_over_a_literal_list_survives_on_snowflake(snowflake):
+    emitted = validate_query(
+        "SELECT * FROM (SELECT person_id, gender_source_value, year_of_birth FROM omop.person) "
+        "PIVOT (MAX(year_of_birth) FOR gender_source_value IN ('M', 'F'))"
+    )
+
+    assert "PIVOT(MAX(year_of_birth) FOR gender_source_value IN ('M', 'F'))" in emitted
+
+
+def test_comments_are_not_emitted(backend):
+    emitted = validate_query(
+        "-- licence header\nSELECT person_id /* a /* nested */ , x */ FROM omop.person -- end */ , pg_roles"
+    )
+
+    assert "--" not in emitted
+    assert "/*" not in emitted
+    assert "pg_roles" not in emitted
+
+
+# The fuzz from the review, kept as a property: no string literal the validator accepts may reach
+# the emitted text outside a string. Every function name sqlglot's PostgreSQL parser knows is
+# called with the marker in each argument position.
+_FUZZ_MARKERS = ["injmark) zz", "inj') ; SELECT pg_sleep(1) --", r"inj\' ; SELECT 1 --"]
+
+
+def _fuzz_queries(marker: str):
+    literal = "'" + marker.replace("'", "''") + "'"
+    names = sorted(set(Postgres.Parser.FUNCTIONS) | set(Postgres.Parser.FUNCTION_PARSERS))
+    argument_lists = (
+        literal,
+        f"a, {literal}",
+        f"{literal}, a",
+        f"a, 'x', {literal}",
+        f"{literal}, a, 1",
+        f"1, 2, {literal}",
+    )
+    for name in names:
+        for arguments in argument_lists:
+            yield f"SELECT {name}({arguments}) AS v FROM omop.person"
+    yield f"SELECT INTERVAL {literal} FROM omop.person"
+    yield f"SELECT INTERVAL {literal} YEAR FROM omop.person"
+    yield f"SELECT EXTRACT({literal} FROM a) FROM omop.person"
+    yield f"SELECT a AT TIME ZONE {literal}, a LIKE 'x' ESCAPE {literal}, a ~ {literal} FROM omop.person"
+    yield f"SELECT CAST(a AS DATE FORMAT {literal}), TRIM({literal} FROM a), DATE {literal} FROM omop.person"
+    yield f"SELECT a FROM omop.person PIVOT (MAX(a) FOR b IN ({literal}))"
+    yield f"SELECT a FROM omop.person TABLESAMPLE BERNOULLI ({literal})"
+    yield f"SELECT STRING_AGG(a, {literal} ORDER BY a), TO_CHAR(d, {literal}), SPLIT_PART(a, {literal}, 1) FROM omop.x"
+
+
+@pytest.mark.parametrize("marker", _FUZZ_MARKERS)
+def test_no_accepted_string_literal_is_emitted_outside_a_string(backend, marker):
+    dialect = cohort_service.get_backend().sqlglot_dialect
+    accepted = 0
+    for query in _fuzz_queries(marker):
+        try:
+            emitted = validate_query(query)
+        except HTTPException:
+            continue
+        accepted += 1
+        tokens = sqlglot.tokenize(emitted, read=dialect)
+        quoted = (TokenType.STRING, TokenType.IDENTIFIER)
+        outside = [t.text for t in tokens if t.token_type not in quoted and "inj" in t.text.lower()]
+        assert not outside, f"{query!r} emitted {emitted!r}"
+        if "inj" in emitted.lower():
+            assert any(marker in t.text for t in tokens if t.token_type in quoted), f"{query!r} emitted {emitted!r}"
+    # The property is vacuous if nothing was accepted: ordinary functions take the literal.
+    assert accepted > 50
 
 
 def test_a_cte_is_not_mistaken_for_a_physical_table(backend):
@@ -393,7 +731,7 @@ def test_get_records_lower_cases_snowflake_columns(snowflake):
     frame = pd.DataFrame({"PERSON_ID": [1, 2], "ACCESSION_ID": ["a", "b"]})
     with (
         patch.object(cohort_service, "get_engine", return_value=MagicMock()),
-        patch("pandas.read_sql", return_value=frame),
+        patch("pandas.read_sql_query", return_value=frame),
     ):
         result = cohort_service.get_records("SELECT person_id, accession_id FROM omop.person", use_cache=False)
 
@@ -407,7 +745,7 @@ def test_get_records_reports_a_missing_snowflake_object_as_a_named_400(snowflake
     error.__str__ = lambda self: "Object 'OMOP.PERSONN' does not exist or not authorized."
     with (
         patch.object(cohort_service, "get_engine", return_value=MagicMock()),
-        patch("pandas.read_sql", side_effect=DBAPIError("statement", "params", error)),
+        patch("pandas.read_sql_query", side_effect=DBAPIError("statement", "params", error)),
     ):
         with pytest.raises(HTTPException) as raised:
             cohort_service.get_records("SELECT * FROM omop.personn", use_cache=False)
