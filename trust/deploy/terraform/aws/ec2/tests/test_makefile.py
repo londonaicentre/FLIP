@@ -480,6 +480,25 @@ def test_upgrade_keeps_the_data_and_the_fl_client_on_cpu(kit):
         assert forbidden not in out, f"upgrade must not run {forbidden}"
 
 
+def test_the_node_check_runs_from_here_over_the_nodes_docker_context(kit):
+    """FLIP#1449: the kit never leaves the workstation, so the check is the trust Makefile's, aimed at the node."""
+    out = make("check-node", kit).stdout.replace("\\\n", " ")
+    call = next(line for line in out.splitlines() if "/trust check-node " in line)
+    assert call.startswith("DOCKER_CONTEXT=flip-stag-test "), call
+    assert "NUM_AVAILABLE_GPUS=0" in call, "rendered as up-trust-ec2 started it, or the drift row sees a GPU overlay"
+    assert "terraform" not in out, "the check reads no state"
+
+
+@pytest.mark.parametrize("target", ["deploy", "upgrade"])
+def test_deploy_and_upgrade_end_with_the_node_check_and_keep_their_own_result(kit, target):
+    lines = make(target, kit).stdout.replace("\\\n", " ").splitlines()
+    verb = "up-trust-ec2 " if target == "deploy" else "upgrade-trust "
+    last = next(i for i, line in enumerate(lines) if verb in line)
+    check = next(i for i, line in enumerate(lines) if "check-node KIT=TEST" in line and "||" in line)
+    assert check > last, "the stack is started or moved first"
+    assert "The node check did not pass" in lines[check], "a failed check is a warning, not a failed deploy"
+
+
 def test_no_target_reads_a_hub_env_file():
     text = (ROOT / "Makefile").read_text()
     assert not re.search(r"^-?include .*MAIN_ENV_FILE", text, re.M)
