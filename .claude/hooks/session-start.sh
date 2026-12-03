@@ -67,8 +67,12 @@ if command -v uv >/dev/null 2>&1; then
         if ! printf '%s\n' "$SYNCED" | grep -qxF "$p"; then
           SYNCED="${SYNCED}${p}
 "
-          ( cd "$p" && run_bounded 120 uv sync --locked --quiet >/dev/null 2>&1 ) \
-            && echo "uv sync: $p ✓" || echo "uv sync: $p (skipped: timeout or stale lock)"
+          # --locked where uv.lock is tracked, so the hook cannot rewrite it; many tutorial and
+          # dataset projects gitignore their lock by design, and --locked would refuse them.
+          lock_flag=""
+          git ls-files --error-unmatch "$p/uv.lock" >/dev/null 2>&1 && lock_flag="--locked"
+          ( cd "$p" && run_bounded 120 uv sync $lock_flag --quiet >/dev/null 2>&1 ) \
+            && echo "uv sync: $p ✓" || echo "uv sync: $p (skipped: failed or timed out; run uv sync there to see why)"
         fi
         break
       fi

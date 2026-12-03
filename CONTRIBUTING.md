@@ -519,7 +519,7 @@ service workflows in `GATED_WORKFLOWS` (`scripts/tests/test_pr_paths_changed.py`
 the trust service suites, `test_snowflake_specs.yml` and `local_auth_smoke.yml`) still start, but each gates its jobs on
 [`pr_paths_changed.yml`](.github/workflows/pr_paths_changed.yml), which runs the suite only when a changed file
 matches the paths that workflow covers — the same list as its push `paths:` filter, plus the gate itself. A PR into
-`main` always runs everything. So a `flip-ui`-only change legitimately shows the six trust and flip-api suites as
+`main` always runs everything. So a `flip-ui`-only change legitimately shows every other gated suite as
 skipped, and that is not a fork restriction, a missing check, or something to re-run: check the `changes / decide`
 job, which prints the file that matched or the number of files that did not.
 
@@ -1099,7 +1099,7 @@ The mechanical steps are make targets (FLIP#1608), each a script under [`scripts
 The list below is what they check and do, and what stays manual (the notes' prose, Dependabot fixes, the PRs).
 
 - `develop` is green in [CI](https://github.com/londonaicentre/FLIP/actions).
-- All PRs intended for this release are merged into `develop` and carry an appropriate label. The release-notes categories come from [`.github/release.yml`](.github/release.yml): `enhancement` / `feature`, `bug` / `fix`, `documentation` / `docs`, `ci` / `build`, `chore` / `dependencies`. PRs labelled `ignore-for-release` are excluded.
+- All PRs intended for this release are merged into `develop` and carry an appropriate label. The release-notes categories come from [`.github/release.yml`](.github/release.yml): `enhancement`, `bug`, `documentation`, `ci`, `chore` and `dependencies`. PRs labelled `ignore-for-release` are excluded.
 - Bump the `version` in the root `pyproject.toml` to the new release version. Set every service file listed under [Versioning](#versioning) to the same version.
 - If `flip-utils/**` changed in this release, bump `__version__` in [`flip-utils/flip/__init__.py`](flip-utils/flip/__init__.py) — [`check-version-bump.yml`](.github/workflows/check-version-bump.yml) fails the `develop` → `main` PR unless it is valid semver and strictly higher than the latest `flip-utils-v*.*.*` tag. It need not match — or differ from — the root version; the two trains tag in separate namespaces (see [flip-utils and the PyPI release path](#flip-utils-and-the-pypi-release-path)).
 - Curate the release-notes header in [`.github/RELEASE_NOTES_TEMPLATE.md`](.github/RELEASE_NOTES_TEMPLATE.md) — Highlights, Breaking Changes, **Site upgrade**, New Features, Bug Fixes. Editing the file is the only way to change those sections; the preview comment on the PR is regenerated from it on every push. The *Site upgrade* section is the prompt trust operators act on (FLIP#1204): say whether the upgrade is required, the ordering (hub first / sites first / one Deployment-Mode window — a flag-day such as FLIP#1179's cipher change or an FL-framework bump is the latter), and whether a **refreshed kit** is needed because the Hub-shared block changed.
@@ -1135,7 +1135,7 @@ The release is not deployed by merging. Two steps, in this order:
 
 There is no `CHANGELOG.md` — the GitHub Releases page is the changelog. Release notes come from two pieces:
 
-- **The generated changelog** — GitHub's release-notes API lists every PR merged since the previous `v*.*.*` tag, plus a contributors section, categorised by PR label according to [`.github/release.yml`](.github/release.yml): `enhancement` / `feature`, `bug` / `fix`, `documentation` / `docs`, `ci` / `build`, `chore` / `dependencies`, then Other Changes. PRs labelled `ignore-for-release` are excluded. Curating this means labelling each PR correctly **before** it merges into `develop` — it cannot be fixed at release time.
+- **The generated changelog** — GitHub's release-notes API lists every PR merged since the previous `v*.*.*` tag, plus a contributors section, categorised by PR label according to [`.github/release.yml`](.github/release.yml): `enhancement`, `bug`, `documentation`, `ci`, `chore` and `dependencies`, then Other Changes. PRs labelled `ignore-for-release` are excluded. Curating this means labelling each PR correctly **before** it merges into `develop` — it cannot be fixed at release time.
 - **The hand-written header** — [`.github/RELEASE_NOTES_TEMPLATE.md`](.github/RELEASE_NOTES_TEMPLATE.md), with `{{VERSION}}`, `{{TAG}}`, and `{{PREV_TAG}}` substituted. Edit this file on the release branch to fill in Highlights and the Breaking Changes / New Features / Bug Fixes summaries.
 
 Both are rendered into the preview comment on the `develop` → `main` PR (and on a hotfix PR), and both go into the platform release published by `release.yml` — the template header above the generated changelog. The flip-utils release carries neither: it lists the PRs that changed the package. (Until FLIP#1204 the platform release carried the generated changelog only, so the curated sections never reached the page trust operators read.)

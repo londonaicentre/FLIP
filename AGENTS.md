@@ -461,7 +461,8 @@ After changes, evaluate if docs need updating:
 - PRs target `develop`. Branch naming: `[ticket_id]-[task_name]`.
 - A PR body says why, what changes, how it was checked (the commands and what they printed) and what was not checked or
   is still owed. `gh pr create --body` does not apply `.github/pull_request_template.md`, so write those sections
-  yourself, and give the PR one of the release-notes labels `.github/release.yml` sorts by.
+  yourself, and give the PR one of the release-notes labels `.github/release.yml` sorts by (`make release-prepare`
+  catches only a PR with no label at all; one with only an area label lands under "Other Changes").
 - Comments describe the code as it is and the reason for it. What it used to be, and the review that changed it, belong
   in the commit message.
 - A PR links its issue on the template's `Fixes #<issue>` line and has a title written for the release notes, which
