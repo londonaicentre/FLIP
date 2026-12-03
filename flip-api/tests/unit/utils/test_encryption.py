@@ -14,6 +14,7 @@
 
 import base64
 import binascii
+import hashlib
 import json
 import os
 from unittest.mock import patch
@@ -24,10 +25,12 @@ from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+# The same file in all four services apart from the package name (scripts/check_encryption_sync.sh).
 from flip_api.utils.encryption import (
     PROJECT_ID_CONTEXT,
     SHARED_KID,
     XNAT_SETUP_PATH_CONTEXT,
+    aes_key_fingerprint,
     decrypt,
     encrypt,
     get_aes_key,
@@ -41,22 +44,13 @@ OTHER_KEY = os.urandom(32)
 
 
 @pytest.fixture
-def mock_settings():
-    """Production-shaped settings with an empty key cache."""
+def key_source():
+    """The service's key source, mocked, with an empty key cache."""
     with (
-        patch("flip_api.utils.encryption.get_settings") as mock_get_settings,
+        patch("flip_api.utils.encryption.aes_key_base64", return_value=ENCODED_KEY) as source,
         patch("flip_api.utils.encryption._aes_key_cache", None),
     ):
-        mock_get_settings.return_value.ENV = "production"
-        mock_get_settings.return_value.AES_KEY_BASE64 = ENCODED_KEY
-        yield mock_get_settings
-
-
-@pytest.fixture
-def shared_key(mock_settings):
-    """Resolve the shared key from a (mocked) Secrets Manager, as production does."""
-    with patch("flip_api.utils.encryption.get_secret", return_value=ENCODED_KEY):
-        yield RAW_KEY_BYTES
+        yield source
 
 
 def _envelope(encoded: str) -> dict:
@@ -79,23 +73,31 @@ def _legacy_cbc(plaintext: str, key: bytes) -> str:
 # ---- key resolution ----
 
 
-def test_get_aes_key_returns_decoded_bytes(mock_settings):
-    with patch("flip_api.utils.encryption.get_secret", return_value=ENCODED_KEY):
-        assert get_aes_key() == RAW_KEY_BYTES
+def test_get_aes_key_returns_decoded_bytes(key_source):
+    assert get_aes_key() == RAW_KEY_BYTES
 
 
-def test_get_aes_key_raises_if_secret_invalid_base64(mock_settings):
-    with patch("flip_api.utils.encryption.get_secret", return_value="not-base64"):
-        with pytest.raises(binascii.Error, match="Invalid base64-encoded string"):
-            get_aes_key()
+def test_get_aes_key_reads_the_source_once(key_source):
+    assert get_aes_key() is get_aes_key()
+    key_source.assert_called_once()
 
 
-@pytest.mark.parametrize("length", [16, 24])
-def test_get_aes_key_rejects_non_256_bit_keys(mock_settings, length):
+def test_get_aes_key_raises_if_key_is_invalid_base64(key_source):
+    key_source.return_value = "not-base64"
+    with pytest.raises(binascii.Error, match="Invalid base64-encoded string"):
+        get_aes_key()
+
+
+@pytest.mark.parametrize("length", [0, 10, 16, 24])
+def test_get_aes_key_rejects_non_256_bit_keys(key_source, length):
     """AESGCM would run AES-128/192 under a shorter key; the platform contract is AES-256, so refuse at load."""
-    with patch("flip_api.utils.encryption.get_secret", return_value=base64.b64encode(os.urandom(length)).decode()):
-        with pytest.raises(ValueError, match=f"AES key must be 32 bytes \\(AES-256-GCM\\), got {length}"):
-            get_aes_key()
+    key_source.return_value = base64.b64encode(os.urandom(length)).decode()
+    with pytest.raises(ValueError, match=f"AES key must be 32 bytes \\(AES-256-GCM\\), got {length}"):
+        get_aes_key()
+
+
+def test_key_fingerprint_is_the_start_of_the_key_digest(key_source):
+    assert aes_key_fingerprint() == hashlib.sha256(RAW_KEY_BYTES).hexdigest()[:12]
 
 
 @pytest.mark.parametrize("length", [5, 16, 24])
@@ -133,7 +135,7 @@ def test_roundtrip_with_explicit_key():
     assert decrypt(encrypt("This is a test message", RAW_KEY_BYTES), RAW_KEY_BYTES) == "This is a test message"
 
 
-def test_roundtrip_via_shared_key(shared_key):
+def test_roundtrip_via_shared_key(key_source):
     assert decrypt(encrypt("via the keyring")) == "via the keyring"
 
 
@@ -168,7 +170,7 @@ def test_wrong_key_fails_closed():
         decrypt(encrypt("payload", RAW_KEY_BYTES), OTHER_KEY)
 
 
-def test_unknown_kid_raises(shared_key):
+def test_unknown_kid_raises(key_source):
     envelope = _envelope(encrypt("payload"))
     envelope["kid"] = "trust-unknown"
 
@@ -200,8 +202,8 @@ def test_non_envelope_json_is_rejected():
 KAT_KEY = bytes.fromhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
 KAT_CONTEXT = "kat"
 KAT_PLAINTEXT = "known-answer"
-#: encrypt(KAT_PLAINTEXT, KAT_KEY, context=KAT_CONTEXT) with nonce 0x00..0x0b. Identical in all four services'
-#: test suites, so a copy that drifts from the others fails here instead of in production.
+#: encrypt(KAT_PLAINTEXT, KAT_KEY, context=KAT_CONTEXT) with nonce 0x00..0x0b: a change to the wire
+#: format fails here instead of against a peer on another release.
 KAT_ENVELOPE = (
     "eyJ2IjogMSwgImtpZCI6ICJzaGFyZWQiLCAiaXYiOiAiQUFFQ0F3UUZCZ2NJQ1FvTCIsICJj"  # pragma: allowlist secret
     "dCI6ICJMR3k1Ykt2SW8zWCtOdkw1MFo3MFNwSTgzd1NLbGlyaUxJa25PQT09In0="  # pragma: allowlist secret
@@ -213,11 +215,10 @@ def test_known_answer_vector_decrypts():
 
 
 def test_context_labels_are_the_cross_service_wire_strings():
-    """The KAT pins the envelope format; this pins the *values* the other three services seal and open with.
+    """The KAT pins the envelope format; this pins the *values* every service seals and opens with.
 
-    Each service carries its own copy of these constants and every other test reaches them by name, so
-    nothing else notices when one copy drifts — the other side just answers ``InvalidTag`` at runtime.
-    Change a value here only together with the three sibling modules.
+    Every other test reaches these constants by name, so nothing else notices a changed value: a peer
+    on another release just answers ``InvalidTag`` at runtime.
     """
     assert PROJECT_ID_CONTEXT == "project_id"
     assert XNAT_SETUP_PATH_CONTEXT == "xnat_setup_path"
