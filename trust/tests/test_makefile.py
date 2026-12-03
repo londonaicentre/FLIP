@@ -862,7 +862,8 @@ class DownUnregisteredKitTests(unittest.TestCase):
 
     def test_an_unregistered_kit_stops_nothing_and_passes(self):
         planned = run_target("down-trust", kit=self.UNREGISTERED, hub="", dry=True)
-        assert planned.returncode == 0 and "compose" not in planned.stdout, planned.stdout + planned.stderr
+        assert planned.returncode == 0, planned.stdout + planned.stderr
+        assert "compose" not in planned.stdout, planned.stdout
         result = run_target("down-trust", kit=self.UNREGISTERED, hub="")
         assert result.returncode == 0, result.stdout + result.stderr
         assert "never registered" in result.stdout, result.stdout
