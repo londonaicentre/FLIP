@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shlex
 import shutil
@@ -34,8 +35,11 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
@@ -255,6 +259,13 @@ class Verify(unittest.TestCase):
         ):
             assert verify.check_health("18080", "v0.13.0") == []
         assert get.call_count == 3
+
+    def test_health_reports_an_error_status_at_once(self):
+        error = verify.urllib.error.HTTPError("http://x", 404, "Not Found", {}, None)
+        with mock.patch.object(verify.urllib.request, "urlopen", side_effect=error) as get:
+            (problem,) = verify.check_health("18080", "v0.13.0")
+        assert get.call_count == 1
+        assert "answered 404 Not Found" in problem
 
     def test_health_gives_up_at_the_deadline(self):
         with (
@@ -876,6 +887,48 @@ class TutorialRunner(unittest.TestCase):
         dirs = [self.tutorial(self.tmp, "restricted", "echo '⏭️ tutorial restricted skipped'")]
         _, out, _ = self.run_all(dirs, 2)
         assert gates.tutorial_metrics([(0.0, line) for line in out.splitlines()])["skipped"] == 1
+
+    def test_a_makefile_default_is_not_overridden_by_the_shell(self):
+        d = self.tutorial(self.tmp, "ws", 'echo "workspace=$(WORKSPACE)"')
+        (d / "Makefile").write_text("WORKSPACE ?= /tmp/nvflare/ws\nrun:\n\t@echo workspace=$(WORKSPACE)\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tutorials.run_all([d], 1, {"PATH": "/usr/bin:/bin", "WORKSPACE": "/shared"})
+        assert "workspace=/tmp/nvflare/ws" in out.getvalue(), out.getvalue()
+        assert "WORKSPACE" in tutorials.own_settings(
+            next(t for t in tutorials.tutorial_dirs() if t.name == "arkplus_fine_tuning")
+        )
+
+    def test_each_tutorial_writes_its_own_log_as_it_runs(self):
+        d = self.tutorial(self.tmp, "slow", "echo first; sleep 2; echo second")
+        logs = self.tmp / "logs"
+        logs.mkdir()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            future = ThreadPoolExecutor(1).submit(tutorials.run_all, [d], 1, {"PATH": "/usr/bin:/bin"}, logs)
+            log = logs / "slow.log"
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline and not (log.exists() and log.read_text()):
+                time.sleep(0.05)
+            assert log.read_text() == "first\n"  # while the tutorial is still running
+            assert future.result() == 0
+        assert log.read_text() == "first\nsecond\n"
+
+    def test_a_new_release_orders_by_the_latest_earlier_result(self):
+        for tag, age in (("v0.1.0", 200), ("v0.2.0", 100)):
+            path = self.tmp / "release-gates" / tag / "tutorials-nvflare.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("{}")
+            os.utime(path, (time.time() - age, time.time() - age))
+        assert (
+            gates.tutorial_times("v0.3.0", self.tmp) == self.tmp / "release-gates" / "v0.2.0" / "tutorials-nvflare.json"
+        )
+        assert gates.tutorial_times("v0.1.0", self.tmp).parent.name == "v0.1.0"
+        assert gates.tutorial_times("v0.1.0", self.tmp / "nowhere") is None
+
+    def test_tutorial_jobs_below_one_is_refused_before_any_gate(self):
+        with contextlib.redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
+            gates.main(["--tag", "v0.0.1", "--tutorial-jobs", "0"])
 
     def test_the_longest_start_first_and_new_ones_before_them(self):
         dirs = [Path(n) for n in ("a", "b", "c", "new")]

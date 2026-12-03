@@ -194,9 +194,11 @@ class _Stack:
         the same second as ``path`` is "not newer". In a real upgrade the next step comes minutes later; here it can
         come in the same second, so the tests wait for that second to pass rather than race the runner (FLIP#2296).
         """
-        changed = int(self.sh(f"stat -c %Y {path}"))
-        while time.time() < changed + 1:
-            time.sleep(0.05)
+        # Both clocks are read inside one container, so a host whose clock differs from Docker's cannot end it early.
+        done = self.sh(
+            f'test -e {path} || exit 1; while [ "$(date +%s)" -le "$(stat -c %Y {path})" ]; do sleep 0.1; done; echo ok'
+        )
+        assert done == "ok", f"{path} is not in the data volume"
 
     def psql(self, container: str, sql: str) -> str:
         return _run("docker", "exec", container, "psql", "-XqAt", "-U", "postgres", "-d", "xnat", "-c", sql).stdout

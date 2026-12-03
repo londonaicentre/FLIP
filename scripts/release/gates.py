@@ -339,6 +339,15 @@ def remove_data(root: Path) -> list[str]:
     return [f"{root} remains"] if root.exists() else []
 
 
+def tutorial_times(tag: str, repo: Path = REPO) -> Path | None:
+    """The FLARE tutorial result to order this run by: this release's, else the latest earlier release's."""
+    own = gates_dir(tag, repo) / "tutorials-nvflare.json"
+    if own.exists():
+        return own
+    earlier = sorted((repo / "release-gates").glob("*/tutorials-nvflare.json"), key=lambda p: p.stat().st_mtime)
+    return earlier[-1] if earlier else None
+
+
 def build_gates(
     tag: str,
     instance: str,
@@ -351,7 +360,9 @@ def build_gates(
     args = instance_make_args(instance)
     release = Path(__file__).resolve().parent
     flare_tutorials = [sys.executable, str(release / "tutorials.py"), "--jobs", str(tutorial_jobs)]
-    flare_tutorials += ["--times", str(gates_dir(tag) / "tutorials-nvflare.json")]
+    flare_tutorials += ["--log-dir", str(gates_dir(tag) / "tutorials-nvflare")]
+    times = tutorial_times(tag)
+    flare_tutorials += ["--times", str(times)] if times else []
     root = data_root or instance_mod.data_root(instance)
 
     def verified() -> list[str]:
@@ -505,7 +516,12 @@ def run(
             # Its own session (see main), so this stops the make and docker build under it, not only Python.
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(building.pid, signal.SIGTERM)
-            building.wait()
+            try:
+                building.wait(timeout=60)
+            except subprocess.TimeoutExpired:  # a build that ignores SIGTERM must not keep teardown from running
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(building.pid, signal.SIGKILL)
+                building.wait()
         if "teardown" in selected:
             results["teardown"] = run_gate(gates["teardown"], out_dir, base, env() if callable(env) else env)
     return results
@@ -535,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true", help="skip the gates that passed at this commit")
     parser.add_argument("--data-root", type=Path, help="the folder the instance's data goes under")
     a = parser.parse_args(argv)
+    if a.tutorial_jobs < 1:
+        parser.error("--tutorial-jobs must be 1 or more")
     try:
         instance = a.instance or default_instance(a.tag)
         assert_clean()
@@ -600,6 +618,7 @@ def main(argv: list[str] | None = None) -> int:
                 [*cmd, "--instance", instance, "--build-only"],
                 cwd=REPO,
                 env=instance_env(instance),
+                stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
