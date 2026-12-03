@@ -273,6 +273,10 @@ Before ``deploy``:
 Operate and remove
 ******************
 
+- ``make check-node KIT=… HUB=…`` checks the running stack from your machine, over the same docker context:
+  service health, the data, a C-STORE through to XNAT, the FL client and the hub heartbeat. It writes a report
+  under ``build/checks/`` in the checkout. ``make deploy`` and ``make upgrade`` end with it; a check that does
+  not pass is a warning and never fails either verb.
 - ``make upgrade KIT=… HUB=… TAG=vX.Y.Z`` moves the node to a release with its data in place (see
   :doc:`/sys-admin/admin-upgrading-sites`). ``make deploy`` is the first-install verb: never use it on a
   live node.

@@ -175,7 +175,7 @@ KIT_SOURCE_ARGS = $(if $(KIT_SRC),-e fl_kit_source=local -e fl_kit_local_src=$(a
 	$(NODE_KIT_BUCKET),-e flip_aicentre_bucket=$(NODE_KIT_BUCKET) -e fl_kit_date=$(FL_KIT_DATE),-e fl_kit_source=precreate \
 	-e fl_kit_precreate_slot=Trust_$(KIT_SLOT)))
 
-.PHONY: help init plan apply destroy output ssh-config provision stage-kit seed deploy upgrade shell test lint
+.PHONY: help init plan apply destroy output ssh-config provision stage-kit seed deploy upgrade check-node shell test lint
 
 help: ## Show this help message
 	@echo "FLIP AWS EC2 trust node (KIT=<CODE> HUB=<env>):"
@@ -284,6 +284,7 @@ deploy: ## First install: networks, seed with the stack down, then start the tru
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB) 2>/dev/null || true
 	$(MAKE) seed KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust up-trust-ec2 KIT=$(KIT) HUB=$(HUB)
+	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 upgrade: ## Move the node to a release tag, data in place (TAG=, FL_TAG=, FORCE=1, YES=1)
 	$(require_kit)
@@ -291,6 +292,16 @@ upgrade: ## Move the node to a release tag, data in place (TAG=, FL_TAG=, FORCE=
 	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust upgrade-trust KIT=$(KIT) HUB=$(HUB) TAG=$(TAG) FL_TAG=$(FL_TAG) \
 		FORCE=$(FORCE) YES=$(YES) ALLOW_CHECKOUT_DRIFT=$(ALLOW_CHECKOUT_DRIFT) NUM_AVAILABLE_GPUS=0
+	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
+
+# The checks of the running stack (FLIP#1449), from this workstation over the docker context deploy uses:
+# the kit is read here and nothing runs on the node but `docker exec`. deploy and upgrade end with it, and
+# its result never changes theirs: the stack is up either way. NUM_AVAILABLE_GPUS=0 as up-trust-ec2 has it.
+CHECK_LATER = ⚠️  The node check did not pass (its rows above say why). To run it again: make check-node KIT=$(KIT) HUB=$(HUB)
+check-node: ## Check the running stack (health, data, C-STORE, FL client, hub); report under build/checks/
+	$(require_kit)
+	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust check-node KIT=$(KIT) HUB=$(HUB) NUM_AVAILABLE_GPUS=0
 
 shell: ## Open a shell on the node over SSM
 	aws ssm start-session --region $(REGION) --target "$$($(TF) output -raw instance_id)"

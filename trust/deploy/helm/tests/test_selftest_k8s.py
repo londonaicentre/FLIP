@@ -31,6 +31,7 @@ selftest = importlib.util.module_from_spec(_spec)
 # A dataclass resolves its annotations through sys.modules, so the module must be registered first.
 sys.modules["selftest_k8s"] = selftest
 _spec.loader.exec_module(selftest)
+node_checks = selftest.node_checks  # the shared checks the self-test runs (FLIP#1449)
 
 
 class FakeCluster:
@@ -97,6 +98,12 @@ class FakeCluster:
 
     def mounts(self, pod, container):
         return self.fl_mounts if container == "fl-client" else []
+
+    def image(self, pod):
+        return f"ghcr.io/londonaicentre/{pod.removesuffix('-0')}:v1"
+
+    def logs(self, pod, lines):
+        return "connecting to fl-server\nTraceback: ConnectionRefusedError\n"
 
     def exec(self, pod, script, stdin=None):
         self.exec_log.append((pod, script, stdin))
@@ -178,7 +185,7 @@ def test_a_release_with_no_workloads_fails():
 def test_the_kit_check_looks_for_the_backends_own_kit_files(backend):
     cluster = FakeCluster()
 
-    check = selftest.check_fl_kit(cluster, backend)
+    check = node_checks.check_fl_kit(cluster, backend)
 
     assert check.ok, check.detail
     script = cluster.exec_log[-1][1]
@@ -187,7 +194,7 @@ def test_the_kit_check_looks_for_the_backends_own_kit_files(backend):
 
 
 def test_a_client_without_its_kit_fails():
-    assert not selftest.check_fl_kit(FakeCluster(kit_present=False), "nvflare").ok
+    assert not node_checks.check_fl_kit(FakeCluster(kit_present=False), "nvflare").ok
 
 
 def test_the_nvflare_kit_check_reads_the_kit_where_the_pod_mounts_it():
@@ -203,7 +210,7 @@ def test_the_nvflare_kit_check_reads_the_kit_where_the_pod_mounts_it():
         ]
     )
 
-    check = selftest.check_fl_kit(cluster, "nvflare")
+    check = node_checks.check_fl_kit(cluster, "nvflare")
 
     assert check.ok, check.detail
     assert cluster.exec_log[-1][1] == f"test -s {workspace}/startup/fed_client.json"
@@ -213,7 +220,7 @@ def test_the_nvflare_kit_check_reads_the_kit_where_the_pod_mounts_it():
 def test_a_client_mounting_no_kit_folder_fails_without_exec():
     cluster = FakeCluster(fl_mounts=[{"name": "workspace", "mountPath": "/var/tmp/nvflare/workspace"}])
 
-    check = selftest.check_fl_kit(cluster, "nvflare")
+    check = node_checks.check_fl_kit(cluster, "nvflare")
 
     assert not check.ok
     assert "startup/" in check.detail
@@ -221,7 +228,7 @@ def test_a_client_mounting_no_kit_folder_fails_without_exec():
 
 
 def test_a_missing_kit_is_reported_at_the_path_the_client_reads():
-    check = selftest.check_fl_kit(FakeCluster(kit_present=False), "nvflare")
+    check = node_checks.check_fl_kit(FakeCluster(kit_present=False), "nvflare")
 
     assert not check.ok
     assert "/app/startup/fed_client.json" in check.detail
@@ -231,14 +238,14 @@ def test_no_fl_client_pod_fails_the_kit_check():
     cluster = FakeCluster()
     del cluster.pods["fl-client"]
 
-    assert not selftest.check_fl_kit(cluster, "nvflare").ok
+    assert not node_checks.check_fl_kit(cluster, "nvflare").ok
 
 
 # ── API health ──────────────────────────────────────────────────────────────────────
 
 
 def test_an_api_answering_status_ok_passes():
-    check = selftest.check_health(FakeCluster(), "trust-api")
+    check = node_checks.check_health(FakeCluster(), "trust-api")
 
     assert check.ok, check.detail
     assert check.name == "trust-api health"
@@ -246,26 +253,26 @@ def test_an_api_answering_status_ok_passes():
 
 @pytest.mark.parametrize("body", ['{"status":"degraded"}', "not json", None])
 def test_an_api_not_answering_status_ok_fails(body):
-    assert not selftest.check_health(FakeCluster(health=body), "imaging-api").ok
+    assert not node_checks.check_health(FakeCluster(health=body), "imaging-api").ok
 
 
 # ── seeding ─────────────────────────────────────────────────────────────────────────
 
 
 def test_omop_with_imaging_rows_is_seeded():
-    assert selftest.check_omop_seeded(FakeCluster()).ok
+    assert node_checks.check_omop_seeded(FakeCluster()).ok
 
 
 @pytest.mark.parametrize("row", ["", None, "ERROR: x"], ids=["empty table", "no table", "error"])
 def test_omop_without_imaging_rows_is_not_seeded(row):
     """Persons alone (Synthea's) do not count: the imaging projects were never loaded."""
-    assert not selftest.check_omop_seeded(FakeCluster(imaging_row=row)).ok
+    assert not node_checks.check_omop_seeded(FakeCluster(imaging_row=row)).ok
 
 
 def test_orthanc_holding_studies_is_seeded_and_the_credential_goes_on_stdin():
     cluster = FakeCluster()
 
-    seeded = selftest.check_orthanc_seeded(cluster)
+    seeded = node_checks.check_orthanc_seeded(cluster)
 
     assert seeded.ok, seeded.detail
     stats_call = next(call for call in cluster.exec_log if "/statistics" in call[1])
@@ -274,17 +281,19 @@ def test_orthanc_holding_studies_is_seeded_and_the_credential_goes_on_stdin():
 
 
 def test_an_empty_orthanc_is_not_seeded():
-    seeded = selftest.check_orthanc_seeded(FakeCluster(orthanc_statistics='{"CountInstances": 0, "CountStudies": 0}'))
+    seeded = node_checks.check_orthanc_seeded(
+        FakeCluster(orthanc_statistics='{"CountInstances": 0, "CountStudies": 0}')
+    )
 
     assert not seeded.ok
-    assert seeded.detail == selftest.ORTHANC_EMPTY
+    assert seeded.detail == node_checks.ORTHANC_EMPTY
 
 
 def test_an_unreadable_orthanc_count_fails_and_is_not_called_empty():
-    seeded = selftest.check_orthanc_seeded(FakeCluster(orthanc_statistics="<html>502</html>"))
+    seeded = node_checks.check_orthanc_seeded(FakeCluster(orthanc_statistics="<html>502</html>"))
 
     assert not seeded.ok
-    assert seeded.detail != selftest.ORTHANC_EMPTY
+    assert seeded.detail != node_checks.ORTHANC_EMPTY
 
 
 def test_an_orthanc_that_cannot_be_asked_reports_its_rows_instead_of_skipping_them():
@@ -307,7 +316,7 @@ def test_an_orthanc_that_cannot_be_asked_reports_its_rows_instead_of_skipping_th
 
 
 def test_orthanc_refusing_an_anonymous_request_passes():
-    auth = selftest.check_orthanc_auth(FakeCluster())
+    auth = node_checks.check_orthanc_auth(FakeCluster())
 
     assert auth.ok, auth.detail
     assert auth.name == "orthanc requires auth"
@@ -315,7 +324,7 @@ def test_orthanc_refusing_an_anonymous_request_passes():
 
 @pytest.mark.parametrize("code", ["200", "000", ""])
 def test_orthanc_answering_anonymously_or_not_at_all_fails(code):
-    auth = selftest.check_orthanc_auth(FakeCluster(orthanc_anonymous_code=code))
+    auth = node_checks.check_orthanc_auth(FakeCluster(orthanc_anonymous_code=code))
 
     assert not auth.ok
 
@@ -324,10 +333,10 @@ def test_orthanc_answering_anonymously_or_not_at_all_fails(code):
 
 
 def test_the_cstore_check_is_the_smokes_verdict_with_its_last_line():
-    passed = selftest.check_cstore(
+    passed = node_checks.check_cstore(
         lambda: (0, "\x1b[0;32m✓ received\x1b[0m\n\x1b[0;32m✅ C-STORE smoke passed\x1b[0m\n", "")
     )
-    failed = selftest.check_cstore(lambda: (1, "▶ start\n\x1b[0;31m✗ no receiver-side evidence\x1b[0m\n", ""))
+    failed = node_checks.check_cstore(lambda: (1, "▶ start\n\x1b[0;31m✗ no receiver-side evidence\x1b[0m\n", ""))
 
     assert passed.ok
     assert passed.detail == "✅ C-STORE smoke passed"
@@ -338,7 +347,7 @@ def test_the_cstore_check_is_the_smokes_verdict_with_its_last_line():
 def test_an_inconclusive_smoke_fails_the_checklist():
     # smoke-cstore exits 2 when an arrival-time match is its only evidence (FLIP#1378). That is
     # a warning for an operator at a terminal, but an acceptance checklist must not pass on it.
-    check = selftest.check_cstore(lambda: (2, "⚠ inconclusive: the only evidence is an arrival time\n", ""))
+    check = node_checks.check_cstore(lambda: (2, "⚠ inconclusive: the only evidence is an arrival time\n", ""))
 
     assert not check.ok
     assert check.detail.startswith("⚠ inconclusive")
@@ -348,13 +357,13 @@ def test_kubectls_stderr_chatter_is_not_mistaken_for_the_verdict():
     """kubectl exec says which container it defaulted to on stderr; the smoke speaks on stdout."""
     noise = 'Defaulted container "tomcat" out of: tomcat, prepare-data-dirs (init)\n'
 
-    check = selftest.check_cstore(lambda: (0, "✅ C-STORE smoke passed\n", noise))
+    check = node_checks.check_cstore(lambda: (0, "✅ C-STORE smoke passed\n", noise))
 
     assert check.detail == "✅ C-STORE smoke passed"
 
 
 def test_a_smoke_that_died_silently_on_stdout_reports_its_stderr():
-    check = selftest.check_cstore(lambda: (127, "", "bash: smoke-cstore.sh: No such file or directory\n"))
+    check = node_checks.check_cstore(lambda: (127, "", "bash: smoke-cstore.sh: No such file or directory\n"))
 
     assert not check.ok
     assert "No such file" in check.detail
@@ -367,7 +376,7 @@ def test_a_smoke_that_cannot_run_is_a_failed_check_not_a_crash(monkeypatch, erro
 
     monkeypatch.setattr(selftest.subprocess, "run", boom)
 
-    check = selftest.check_cstore(lambda: selftest.run_smoke("flip-trust", "trust-release", None))
+    check = node_checks.check_cstore(lambda: selftest.run_smoke("flip-trust", "trust-release", None))
 
     assert not check.ok
     assert check.detail == str(error)
@@ -377,7 +386,7 @@ def test_a_smoke_that_cannot_run_is_a_failed_check_not_a_crash(monkeypatch, erro
 
 
 def test_a_client_running_with_no_new_restarts_is_steady():
-    check = selftest.check_fl_client(
+    check = node_checks.check_fl_client(
         FakeCluster(fl_states=[(True, 2), (True, 2)]), settle_seconds=0, sleep=lambda _: None
     )
 
@@ -386,15 +395,16 @@ def test_a_client_running_with_no_new_restarts_is_steady():
 
 @pytest.mark.parametrize("states", [[(True, 0), (True, 1)], [(False, 0), (False, 0)], [(True, 0), (False, 1)]])
 def test_a_crash_looping_or_stopped_client_is_not_steady(states):
-    check = selftest.check_fl_client(FakeCluster(fl_states=states), settle_seconds=0, sleep=lambda _: None)
+    check = node_checks.check_fl_client(FakeCluster(fl_states=states), settle_seconds=0, sleep=lambda _: None)
 
     assert not check.ok
+    assert check.detail.endswith("last log: connecting to fl-server Traceback: ConnectionRefusedError"), check.detail
 
 
 def test_the_client_is_sampled_a_settle_period_apart():
     waited = []
 
-    selftest.check_fl_client(FakeCluster(), settle_seconds=45, sleep=waited.append)
+    node_checks.check_fl_client(FakeCluster(), settle_seconds=45, sleep=waited.append)
 
     assert waited == [45]
 
@@ -476,7 +486,7 @@ class Clock:
 
 def _convert(xnat, timeout=600, creds="flip:s3cret"):
     clock = Clock()
-    return selftest.check_conversion(xnat, creds, timeout, poll=10, sleep=clock.sleep, clock=clock)
+    return node_checks.check_conversion(xnat, creds, timeout, poll=10, sleep=clock.sleep, clock=clock)
 
 
 def test_a_series_converted_to_nifti_passes_and_the_project_is_deleted():
@@ -785,7 +795,9 @@ class ShellCluster:
 def test_an_xnat_call_reads_status_and_body_and_keeps_the_credential_off_the_command_line(tmp_path):
     cluster = ShellCluster(tmp_path, body='{"a": 1}', code="201")
 
-    status, body = selftest.XnatPod(cluster, "xnat-web-0").request("POST", "/data/projects", "<x/>", "application/xml")
+    status, body = node_checks.XnatPod(cluster, "xnat-web-0").request(
+        "POST", "/data/projects", "<x/>", "application/xml"
+    )
 
     assert (status, body) == (201, '{"a": 1}')
     assert "password" not in cluster.args()
@@ -797,7 +809,7 @@ def test_the_smallest_series_is_chosen_and_orthancs_credential_goes_on_stdin(tmp
     found = [{"ID": "big", "Instances": ["1", "2", "3"]}, {"ID": "small", "Instances": ["1"]}, {"ID": "empty"}]
     cluster = ShellCluster(tmp_path, find_answer=json.dumps(found))
 
-    series = selftest.XnatPod(cluster, "xnat-web-0").smallest_series("flip:s3cret")
+    series = node_checks.XnatPod(cluster, "xnat-web-0").smallest_series("flip:s3cret")
 
     assert series == ("small", 1)
     assert "s3cret" not in cluster.args()
@@ -807,7 +819,7 @@ def test_the_smallest_series_is_chosen_and_orthancs_credential_goes_on_stdin(tmp
 def test_the_import_posts_the_series_zip_into_the_project(tmp_path):
     cluster = ShellCluster(tmp_path, body="/data/archive/projects/FLIPSELFTEST", code="200")
 
-    status, _ = selftest.XnatPod(cluster, "xnat-web-0").import_series("flip:s3cret", "series-a", "FLIPSELFTEST")
+    status, _ = node_checks.XnatPod(cluster, "xnat-web-0").import_series("flip:s3cret", "series-a", "FLIPSELFTEST")
 
     assert status == 200
     args = cluster.args()
@@ -823,7 +835,7 @@ def test_no_answer_from_xnat_is_status_zero(tmp_path):
     cluster = ShellCluster(tmp_path)
     cluster.env["PATH"] = "/nonexistent"
 
-    status, _ = selftest.XnatPod(cluster, "xnat-web-0").request("GET", "/xapi/commands")
+    status, _ = node_checks.XnatPod(cluster, "xnat-web-0").request("GET", "/xapi/commands")
 
     assert status == 0
 
@@ -841,6 +853,89 @@ def _no_smoke():
 
 def _checks(values, smoke=_no_smoke, **cluster):
     return {c.name: c for c in selftest.run_checks(FakeCluster(**cluster), values, smoke, 0, 0)}
+
+
+@pytest.mark.parametrize(
+    ("health", "status", "says"),
+    [
+        ('{"status":"ok","hub_version":"v0.16.0","hub_key_match":true}', "pass", "it runs v0.16.0"),
+        ('{"status":"ok","hub_key_match":false}', "fail", "key differs"),
+        ('{"status":"ok","hub_key_match":null}', "fail", "no accepted heartbeat on record"),
+        ('{"status":"ok"}', "fail", "a wrong TRUST_API_KEY looks like this"),
+        (None, "error", "did not answer its own /health"),
+    ],
+    ids=["matching key", "different key", "refused or failed", "older trust-api", "trust-api down"],
+)
+def test_the_hub_heartbeat_is_read_from_trust_apis_health(health, status, says):
+    """trust-api forgets the hub's answer when a heartbeat is refused, so "nothing on record" is a failure."""
+    cluster = FakeCluster(health=health)
+    check = selftest.trust_checks.run(
+        "hub heartbeat", lambda: selftest.node_checks.check_hub_heartbeat(cluster, wait_seconds=0)
+    )
+    assert check.status.value == status, check
+    assert says in check.detail
+
+
+def test_the_heartbeat_waits_for_a_stack_that_has_only_just_come_up():
+    cluster, naps = FakeCluster(health='{"status":"ok","hub_key_match":null}'), []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 2:
+            cluster.health = '{"status":"ok","hub_key_match":true}'
+
+    check = selftest.node_checks.check_hub_heartbeat(cluster, wait_seconds=90, sleep=nap)
+    assert check.status.value == "pass"
+    assert naps == [10, 10]
+
+
+def test_an_orthanc_that_could_not_be_asked_is_a_failure_never_a_skip():
+    """Only Orthanc saying it is empty skips the rows that need a study (FLIP#2090 review)."""
+    unreadable = _checks(_values(orthanc=False), orthanc_statistics=None)
+    assert unreadable["orthanc seeded"].status.value == "fail"
+    assert unreadable["xnat c-store"].status.value != "skipped"
+    empty = _checks(_values(orthanc=False), orthanc_statistics='{"CountStudies": 0}')
+    assert empty["orthanc seeded"].status.value == "skipped"
+    assert empty["xnat c-store"].status.value == "skipped"
+
+
+def test_the_orthanc_credential_never_reaches_a_command_line():
+    cluster = FakeCluster()
+    node_checks.check_orthanc_seeded(cluster)
+    asked = [(script, stdin) for _, script, stdin in cluster.exec_log if "/statistics" in script]
+    assert asked
+    for script, stdin in asked:
+        assert stdin
+        assert stdin not in script
+        assert " -u " not in script
+        assert "curl -fsS -K -" in script
+
+
+def test_a_kubectl_that_cannot_run_could_not_run(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("kubectl")
+
+    monkeypatch.setattr(selftest.subprocess, "run", missing)
+    cluster = selftest.KubectlCluster("ns", "rel", None)
+    check = selftest.trust_checks.run("trust-api health", lambda: node_checks.check_health(cluster, "trust-api"))
+    assert check.status.value == "error"
+    assert "`kubectl` did not run" in check.detail
+
+
+def test_the_heartbeat_is_checked_only_when_asked_for():
+    skipped = _checks(_values(), smoke=lambda: (0, "ok", ""))["hub heartbeat"]
+    assert skipped.status.value == "skipped"
+    assert "--hub" in skipped.detail
+    cluster = FakeCluster(health='{"status":"ok","hub_key_match":true}')
+    asked = selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)
+    assert asked[-1].name == "hub heartbeat"
+    assert asked[-1].status.value == "pass"
+
+
+def test_the_release_reports_the_rows_every_platform_reports():
+    """The contract that keeps the platforms from drifting (FLIP#1449); Compose's half is in test_check_node.py."""
+    checks = _checks(_values(), smoke=lambda: (0, "ok", ""))
+    assert list(checks) == list(selftest.node_checks.ROWS)
 
 
 def test_a_release_without_sample_data_skips_what_needs_it_and_says_why():
@@ -880,21 +975,55 @@ def test_store_senders_reads_the_value_the_init_job_gets(value, expected):
     assert selftest.store_senders({}) == ""
 
 
-@pytest.mark.parametrize(
-    "seed", [{}, {"enabled": False}, {"orthanc": False}], ids=["seeded", "seed off", "chart default"]
-)
-def test_an_orthanc_holding_studies_is_stored_and_converted_whatever_the_seed_values_say(monkeypatch, seed):
-    """Orthanc's count decides, not the seed values: a broken DICOM import (FLIP#1411) on a trust whose Orthanc
-    holds its own or otherwise-loaded studies must not hide behind a skip."""
+@pytest.mark.parametrize("seed", [{}, {"orthanc": False}], ids=["seeded", "chart default"])
+def test_an_orthanc_holding_studies_is_stored_and_converted_whatever_the_orthanc_seed_says(monkeypatch, seed):
+    """Orthanc's count decides, not trustData.seed.orthanc: a broken DICOM import (FLIP#1411) on a release whose
+    Orthanc holds otherwise-loaded studies must not hide behind a skip."""
     converted = selftest.passed("dcm2niix conversion", "converted")
-    monkeypatch.setattr(selftest, "check_conversion", lambda *args: converted)
+    monkeypatch.setattr(selftest.node_checks, "check_conversion", lambda *args: converted)
     checks = _checks(_values(**seed), smoke=lambda: (1, "❌ XNAT received nothing", ""))
     assert checks["xnat c-store"] == selftest.failed("xnat c-store", "❌ XNAT received nothing")
     assert checks["dcm2niix conversion"] is converted
     assert checks["orthanc seeded"].detail == "25 studies"
 
 
+def test_a_release_holding_the_sites_own_data_sends_no_study():
+    """trustData.seed.enabled=false means real data, as TRUST_DATA_SEED=false on Compose (FLIP#1449)."""
+    checks = _checks(_values(enabled=False))  # _no_smoke: the C-STORE must not run
+    assert checks["orthanc seeded"].detail == "25 studies"
+    for name in ("xnat c-store", "dcm2niix conversion"):
+        assert checks[name].status is selftest.trust_checks.Status.SKIPPED, checks[name]
+        assert "site's own data" in checks[name].detail, checks[name]
+
+
 # ── the report ──────────────────────────────────────────────────────────────────────
+
+
+def test_a_report_is_headed_by_what_the_node_runs_and_the_hub_it_is_joined_to():
+    cluster = FakeCluster(health='{"status":"ok","version":"v0.17.0","hub_version":"v0.17.1"}')
+    asked = cluster.exec
+    cluster.exec = lambda pod, script, stdin=None: (
+        (True, "https://hub.example/api\n") if "printenv" in script else asked(pod, script, stdin)
+    )
+
+    alone = selftest.node_checks.identity(cluster, hub=False)
+    joined = selftest.node_checks.identity(cluster, hub=True)
+
+    assert alone["flip_release"] == "v0.17.0"
+    assert alone["images"]["fl-client"] == "ghcr.io/londonaicentre/fl-client:v1"
+    assert "hub" not in alone
+    assert (joined["hub"], joined["hub_version"]) == ("https://hub.example/api", "v0.17.1")
+
+
+def test_an_identity_that_cannot_be_read_never_stops_the_report():
+    cluster = FakeCluster()
+
+    def gone(component):
+        raise RuntimeError("kubectl did not answer")
+
+    cluster.pod = gone
+
+    assert "kubectl did not answer" in selftest.node_checks.identity(cluster, hub=True)["identity"]
 
 
 def test_the_report_matches_the_node_self_tests_shape(tmp_path):
@@ -923,7 +1052,7 @@ def test_a_check_that_raises_could_not_run_and_the_rest_still_report(monkeypatch
     def broken_smoke():
         raise RuntimeError("kubectl is not on PATH")
 
-    monkeypatch.setattr(selftest, "check_conversion", lambda *args: selftest.passed("dcm2niix conversion"))
+    monkeypatch.setattr(selftest.node_checks, "check_conversion", lambda *args: selftest.passed("dcm2niix conversion"))
     checks = _checks(_values(orthanc=True), smoke=broken_smoke)
 
     assert checks["xnat c-store"].status is selftest.trust_checks.Status.ERROR
