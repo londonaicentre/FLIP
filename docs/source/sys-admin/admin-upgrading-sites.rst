@@ -556,7 +556,7 @@ Upgrading the hub
 
 .. seealso::
 
-   :gh:`deploy/aws/README.md` and *Cutting a release* in :gh:`CONTRIBUTING.md` for the full hub procedure.
+   :gh:`deploy/aws/README.md` and *Cutting a release* in :gh:`docs/developer/releasing.md` for the full hub procedure.
 
 Approved cohorts after an upgrade
 =================================

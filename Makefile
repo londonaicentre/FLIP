@@ -576,7 +576,7 @@ integration_test:
 	$(MAKE) -C flip-api integration_test
 	$(MAKE) -C trust integration_test
 
-# Release pipeline (FLIP#1608, CONTRIBUTING § Cutting a release). Each step is one script under
+# Release pipeline (FLIP#1608, docs/developer/releasing.md). Each step is one script under
 # scripts/release/; TAG=vX.Y.Z throughout, INSTANCE defaults to rel<XYZ>. PR=<n> pins the gates to the
 # release PR's head.
 #   release-prepare   bump versions, make lock, empty Release checks (DRY_RUN=1 previews)

@@ -20,7 +20,7 @@ limitations under the License.
 Target: **$ARGUMENTS** (default: the next minor after the latest `v*.*.*` tag; mode `prepare`).
 
 Read `.agents/skills/release/SKILL.md` and follow it. That file is shared with other agents and holds the
-procedure, the scope limits and the GPU-host gates. Also read the CONTRIBUTING section it points to.
+procedure, the scope limits and the GPU-host gates. Also read `docs/developer/releasing.md`, which it points to.
 
 On top of it, for Claude Code:
 

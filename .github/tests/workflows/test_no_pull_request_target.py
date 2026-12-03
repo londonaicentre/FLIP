@@ -13,7 +13,7 @@
 
 The trigger hands a run any fork PR can start the base repository's write token and secrets, and
 since 2 December 2026 GitHub blocks it in public repositories unless an org policy allows it. We
-chose not to allow it: see CONTRIBUTING.md, "CI checks on forks". Read as text, like the other
+chose not to allow it: see docs/developer/ci-checks.md, "CI checks on forks". Read as text, like the other
 workflow tests.
 
 Usage:
@@ -38,7 +38,7 @@ TRIGGER = re.compile(
 class NoPullRequestTarget(unittest.TestCase):
     def test_no_workflow_uses_the_trigger(self) -> None:
         found = [w.name for w in sorted(WORKFLOWS.glob("*.y*ml")) if TRIGGER.search(w.read_text())]
-        assert not found, f"pull_request_target is not used here (CONTRIBUTING.md, CI checks on forks): {found}"
+        assert not found, f"pull_request_target is not used here (docs/developer/ci-checks.md, forks): {found}"
 
 
 if __name__ == "__main__":

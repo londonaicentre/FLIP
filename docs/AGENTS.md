@@ -31,6 +31,13 @@
 | `source/working-with-flip-apps/` | `choosing-an-fl-framework`, `flip-utils-package` (the flip-utils SDK), the paired FLARE / Flower app-authoring pages, `wrap-model-for-deployment` (MAP tutorial) and `map-toolchain-reference` |
 | `source/troubleshooting/` | Symptom-first troubleshooting: FL training/projects, Central Hub on AWS, trust on Compose, trust on Kubernetes (index: `source/troubleshooting.rst`) |
 
+## Contributor guides (not built by Sphinx)
+
+`docs/developer/` holds the contributor runbooks that `CONTRIBUTING.md` links to, in Markdown, outside `source/` so the
+ReadTheDocs build never sees them: `dev-environment.md`, `dependencies.md`, `ci-checks.md`, `testing.md` and
+`releasing.md` (the release procedure that `scripts/release/` and the release skill follow). Building these docs, and
+the user-guide GIFs, is in `docs/README.md`.
+
 ## Paired pages
 
 `source/working-with-flip-apps/create-flip-app-from-flare.rst` and `create-flip-app-from-flower.rst` are twins: same section order, same SDK touchpoints, each ending in a `Common pitfalls` list, and each carrying a note at the top pointing at the other. When one page changes — a new SDK call, a renamed run-config key, a new pitfall, a restructured section — check whether the other needs the same change, and make both edits in the same PR. The backend-specific facts differ (the comparison table at the top of the FLARE page summarises them), but the *shape* of the two pages should not drift apart.
