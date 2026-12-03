@@ -1557,6 +1557,50 @@ def kit_file_label(kit_file: Path, repo_root: Path) -> str:
         return str(kit_file)
 
 
+# What a READY checklist does not show (FLIP#2075). The first line heads every report; the rest are keyed
+# by row name and written only when that row ran.
+STARTS_NOTHING = "The checklist starts nothing: whether the stack comes up and works is not shown here."
+_FROM_THIS_HOST = (
+    "Outbound reachability was asked from this host, as the user who ran the checklist, at the time of the run. "
+    "The containers' own route, with their proxy settings, was not tried, and an endpoint that answers does not "
+    "show that anything else is blocked."
+)
+_KIT_FILES_ONLY = (
+    "The FL kit was checked for its folders and files, and that the FL client can read them. Its certificates "
+    "were not read, so one that has expired or was issued for another hub is not seen."
+)
+_DATA_DIRS = (
+    "The data directories were checked for where they are, who owns them and whether they are empty. What they "
+    "hold, and the free space under them, were not."
+)
+LIMITS: dict[str, tuple[str, ...]] = {
+    "Hub API reachable": (_FROM_THIS_HOST,),
+    "FL endpoint reachable": (
+        _FROM_THIS_HOST,
+        "The FL endpoint was asked for a TCP connection only: a proxy that re-signs TLS breaks the FL client and "
+        "is not seen here.",
+    ),
+    "Image registries reachable": (
+        _FROM_THIS_HOST,
+        "The registry hosts were asked for a TCP connection only: no image was pulled and no login was tried.",
+    ),
+    "Kit credentials (5 keys)": (
+        "The kit's credentials are filled in. Whether the hub accepts them is not shown until the trust's first "
+        "heartbeat.",
+    ),
+    "FL kit contents (nvflare)": (_KIT_FILES_ONLY,),
+    "FL kit contents (flower)": (_KIT_FILES_ONLY,),
+    "Trust-local passwords": (
+        "Trust-local passwords were compared with the template's defaults only. Their strength was not judged.",
+    ),
+    "DICOM sender whitelist": (
+        "The DICOM sender list was read from the kit file. The running receiver was not asked what it accepts.",
+    ),
+    "OMOP data dir": (_DATA_DIRS,),
+    "Orthanc storage dir": (_DATA_DIRS,),
+}
+
+
 def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[Check]:
     kit_file = kit_file or repo_root / "trust" / f".env.{kit}"
     kit_path = kit_file_label(kit_file, repo_root)
@@ -1620,6 +1664,7 @@ def write_report(checks: list[Check], out: Path, kit: str, started: datetime) ->
             title=f"Onboarding checklist: {kit}",
             started=started.strftime(form),
             finished=datetime.now(timezone.utc).strftime(form),
+            not_covered=[STARTS_NOTHING, *trust_checks.not_covered(checks, LIMITS)],
             shape="compose",
             kit=kit,
         )
