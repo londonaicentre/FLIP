@@ -18,7 +18,7 @@ limitations under the License.
 
 # FLIP release
 
-[`CONTRIBUTING.md` § Cutting a release](../../../CONTRIBUTING.md#cutting-a-release) is the procedure: versioning
+[`docs/developer/releasing.md`](../../../docs/developer/releasing.md) is the procedure: versioning
 rules, the two tag namespaces, the pre-release checklist, merge rules and roll-out. Read it and
 `.github/workflows/release.yml` first; this skill adds only what an agent needs on top and does not restate them.
 
@@ -41,7 +41,7 @@ the root `Makefile`). Your work is the judgement around them: scope, the notes' 
    worktree off `origin/develop` (branch `release-v<X.Y.Z>`); leave the main checkout's untracked files alone.
    `develop` CI must be green and every intended PR merged.
 2. **`make release-prepare TAG=v<X.Y.Z>`** (`DRY_RUN=1` first). A release from `develop` is always the next
-   **minor** (`v0.16.2` → `v0.17.0`); a patch comes only from a hotfix branch (CONTRIBUTING § Versioning), or staging
+   **minor** (`v0.16.2` → `v0.17.0`); a patch comes only from a hotfix branch (`docs/developer/releasing.md`, Versioning), or staging
    trusts on `v0.17.0-dev.N` candidates would never move to it. It refuses while a merged PR is unlabelled — label
    it from `.github/release.yml`'s categories and rerun. It prints the open Dependabot alerts: fix every actionable one
    **together, in one** `v<X.Y.Z> dependency fixes` PR (never one PR per package, and never in the bump PR), merged
@@ -74,7 +74,7 @@ ask only if you find none. Keep a release worktree there at the PR head and run 
 has to be a dedicated one: `release-gates` refuses a checkout whose `trust/.env.<KIT>.development` kits another
 stack wrote.
 
-- **Inputs.** The tutorials need the datasets, the prostate prep and the Ark+ checkpoint (CONTRIBUTING).
+- **Inputs.** The tutorials need the datasets, the prostate prep and the Ark+ checkpoint (`docs/developer/releasing.md`, Pre-release checklist).
   `fl-tutorials/data/` is gitignored, so point a new worktree's at the main checkout's copy (symlink) rather than
   downloading again.
 - **Shared host.** The instance (`release-instance`, run by `release-gates`) gets its own `FLIP_INSTANCE`, ports (`PORT_OFFSET`, default

@@ -117,7 +117,7 @@ workflows' own `push.tags` trigger only ever fires for a hand-pushed tag (a rele
 `.github/tests/workflows/test_release.py` pins the dispatch roster to the publishing workflows. Every
 image workflow runs `.github/actions/release-tag-guard` first: a **stable** `v<X.Y.Z>` whose commit is
 not on `main` fails the build, pre-release `v<X.Y.Z>-rc.N` tags pass (the release-candidate path,
-CONTRIBUTING "Testing a release candidate"). Who may create `v*` tags is left to write access by
+`docs/developer/releasing.md`, "Testing a release candidate"). Who may create `v*` tags is left to write access by
 decision (no tag ruleset — GitHub cannot exempt the built-in Actions app from one).
 
 A branch ruleset restricting creation of `stag`, `prod`, `latest`, `dev`, `sha-*` and `v[0-9]*` is the control that stops a dispatched branch build publishing a tag a deploy resolves; `release-pypi.yml` publishes only when `github.ref` is `refs/heads/main`.
@@ -136,7 +136,7 @@ gh run list --workflow=docker_build_flip_api.yml --branch <branch>
 
 ## Pre-commit hooks
 
-TruffleHog, detect-secrets (also enforced repo-wide by the `Detect Secrets Scan` CI job against `.secrets.baseline` — allowlist a dummy value inline with `# pragma: allowlist secret`, see CONTRIBUTING.md "Secret scanning"), large file check (max 1000KB), merge conflict markers, YAML validation, end-of-file-fixer, private key detection, env var validation, fl-apps required-files generation (`fl-apps-required-files` — regenerates each `fl-apps/<backend>/required_files.json` from its per-template arrays via `fl-apps/check_required_files.sh`; rewrites-and-fails on drift like `prettier`, so re-stage and commit again — backstopped by the `fl-apps-check-required-files.yml` CI workflow. The aggregate is `linguist-generated` in `.gitattributes`; never hand-edit it — edit the per-template `required_files.json`), `xnat-dcm2niix-pin-sync` (checks the pinned `DCM2NIIX_VERSION` image tag stays in sync across the three hand-written sites that reference it; report-only, backstopped by the dcm2niix-pin-sync job in `test_trust_xnat.yml` — #980), `prettier` (scoped to `deploy/aws/**/*.{yml,yaml}`), uv lockfile sync (`uv-lock`, one entry per uv project). Install: `pre-commit install`.
+TruffleHog, detect-secrets (also enforced repo-wide by the `Detect Secrets Scan` CI job against `.secrets.baseline` — allowlist a dummy value inline with `# pragma: allowlist secret`, see `docs/developer/ci-checks.md`, "Secret scanning"), large file check (max 1000KB), merge conflict markers, YAML validation, end-of-file-fixer, private key detection, env var validation, fl-apps required-files generation (`fl-apps-required-files` — regenerates each `fl-apps/<backend>/required_files.json` from its per-template arrays via `fl-apps/check_required_files.sh`; rewrites-and-fails on drift like `prettier`, so re-stage and commit again — backstopped by the `fl-apps-check-required-files.yml` CI workflow. The aggregate is `linguist-generated` in `.gitattributes`; never hand-edit it — edit the per-template `required_files.json`), `xnat-dcm2niix-pin-sync` (checks the pinned `DCM2NIIX_VERSION` image tag stays in sync across the three hand-written sites that reference it; report-only, backstopped by the dcm2niix-pin-sync job in `test_trust_xnat.yml` — #980), `prettier` (scoped to `deploy/aws/**/*.{yml,yaml}`), uv lockfile sync (`uv-lock`, one entry per uv project). Install: `pre-commit install`.
 
 ## Release pipeline (FLIP#1608)
 

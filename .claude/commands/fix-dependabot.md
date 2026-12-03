@@ -24,7 +24,7 @@ Target: **$ARGUMENTS** (default: every open alert on `londonaicentre/FLIP`).
   out of the version-bump PR and merges before the release gates run, so they test it.
 - `--dry-run` → stop after the triage table (step 2).
 
-**All the alerts go in one PR**, never one PR per package or ecosystem. Read CONTRIBUTING.md *Dependency cooldown*
+**All the alerts go in one PR**, never one PR per package or ecosystem. Read `docs/developer/dependencies.md` *Dependency cooldown*
 and *Security floors* first: they are the rules this command applies. Past examples: #1697 + #1703 (lock bumps, then
 the floors the review asked for), #1674 + #1670 (53 alerts, then floors), #1388 (npm relock), #1038 (ghosts and
 blocked alerts), #1555 (an alert cleared by removing an unused dependency).

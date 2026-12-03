@@ -237,4 +237,4 @@ If pre-commit hooks fail due to missing tools:
 For issues or questions about secret scanning:
 
 - Check tool documentation: [TruffleHog](https://github.com/trufflesecurity/trufflehog), [detect-secrets](https://github.com/Yelp/detect-secrets)
-- Review [CONTRIBUTING.md](../CONTRIBUTING.md) for security guidelines
+- Review [`docs/developer/ci-checks.md`](../docs/developer/ci-checks.md#secret-scanning-detect-secrets) for the secret-scanning rules
