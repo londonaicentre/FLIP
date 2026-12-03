@@ -33,7 +33,7 @@ a re-run.
   registration to fill in credentials (`make -C deploy/aws register-trusts KIT=<CODE>
   HUB=<hub>` on a deployed hub, `make register-trust KIT=<CODE>` in development).
 - **`trust_checks.py`** — the one result type (`Check`: pass, fail, warn, skipped, pending, or
-  could not run) and the one JSON + markdown report writer behind every check of a trust node:
+  could not run) and the one report writer (JSON, markdown and a self-contained HTML page) behind every check of a trust node:
   the onboarding checklist here and the Kubernetes self-test (`trust/deploy/helm/scripts/selftest_k8s.py`).
   A run exits 0 when ready, 1 when a check failed or is pending, 2 when nothing failed but a
   check could not run.
