@@ -73,7 +73,7 @@ def _preflight(tmp_path: Path, **env: str) -> tuple[str, str]:
             "RELEASE_NAME": "trust-release",
             "TRUST_SECRET_REF": "flip-trust-secrets",  # pragma: allowlist secret (a Secret's name)
             "CHART_OWN_SECRET": "trust-release-flip-trust-secrets",  # pragma: allowlist secret (a Secret's name)
-            "SECRETS_PRESENT": "flip-trust-secrets",
+            "SECRETS_PRESENT": "flip-trust-secrets",  # pragma: allowlist secret (Secret names)
             **env,
         },
     )
