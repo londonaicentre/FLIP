@@ -271,7 +271,8 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
 - ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Left
   unset they are the AI Centre's own accounts, so **a hub run by another organisation must set both before its
   first apply**: the users cannot be changed afterwards without removing them from the Terraform state. They are
-  read from the env file by ``make plan`` and ``make apply`` on a laptop; the CI apply does not pass them yet.
+  read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables
+  of the same names by the CI apply.
 - Mint the secrets (``AES_KEY_BASE64``, ``FL_API_KEY``, ``ADMIN_USER_PASSWORD``) for the account. Do not
   reuse another account's Secrets Manager secret.
 
