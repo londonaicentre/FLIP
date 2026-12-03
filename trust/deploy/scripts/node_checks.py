@@ -95,7 +95,10 @@ LIMITS = {
     ),
 }
 # What no platform's drift row compares; each platform lists it after its own limits.
-DRIFT_BELOW_THE_NODE = "The infrastructure under the node (firewall rules, security groups, the host or the cluster itself) was not compared."
+DRIFT_BELOW_THE_NODE = (
+    "The infrastructure under the node (firewall rules, security groups, the host or the cluster itself) was not "
+    "compared."
+)
 # Run inside a container: says for each target what answered. A URL goes the way the container's own traffic
 # does (its proxy settings included); a host:port gets a TLS hello, which is what a firewall that filters by
 # server name judges, sent through the container's proxy only when asked to (the Flower client uses it, the
