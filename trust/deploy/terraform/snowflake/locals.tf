@@ -60,6 +60,7 @@ locals {
     "CONVERTER_IO",
     "GOVERNANCE",
     "COHORT_SNAPSHOTS",
+    "FL_ENROLMENT",
   ]
 
   # Secrets are created by `make sync-kit` (#1582), never here. Terraform only declares the future

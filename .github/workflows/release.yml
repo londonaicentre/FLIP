@@ -150,7 +150,8 @@ jobs:
                       docker_build_xnat_nginx.yml \
                       docker_build_xnat_web.yml \
                       fl-docker-build-flower.yml \
-                      fl-docker-build-nvflare.yml; do
+                      fl-docker-build-nvflare.yml \
+                      fl-docker-build-signer.yml; do
                     # One failed dispatch must not stop the rest: try all fourteen, then fail
                     # naming the ones to re-run (a re-run of this workflow dispatches them all).
                     if gh workflow run "$wf" --ref "$TAG"; then

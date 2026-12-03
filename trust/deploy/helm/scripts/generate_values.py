@@ -88,6 +88,18 @@ def kit_host_path(env: dict[str, str]) -> str:
     return f"{root}/fl-kit" if root else (env.get("FL_KIT_DIR", "").strip() or DEFAULT_KIT_HOST_PATH)
 
 
+def fl_enrolment(env: dict[str, str]) -> bool:
+    """flClient.enrolment.enabled for this kit: its FL_ENROLMENT (FLIP#1851), false when unset.
+
+    Raises:
+        ValueError: If the value is neither true nor false.
+    """
+    value = env.get("FL_ENROLMENT", "").strip().lower()
+    if value not in ("", "true", "false"):
+        raise ValueError(f"FL_ENROLMENT must be true or false, not {value!r}")
+    return value == "true"
+
+
 # The chart's credential slots, as (env var name, Secret key name) pairs. Both
 # sides are identifiers; no value appears here, which is why the entries
 # detect-secrets' keyword rule matches carry an inline pragma. Nothing in this
@@ -165,6 +177,8 @@ def build_values(env: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     deep_set(overrides, "flClient.kitHostPath", kit_host_path(env))
     if fl_client_pin(env):
         deep_set(overrides, "flClient.image.pin", fl_client_pin(env))
+    if fl_enrolment(env):
+        deep_set(overrides, "flClient.enrolment.enabled", True)
 
     secrets: dict[str, str] = {}
     for env_var, secret_key in SECRET_VAR_MAP.items():
@@ -260,7 +274,10 @@ def main() -> None:
         print("ERROR: No env vars found. Exiting.", file=sys.stderr)
         sys.exit(1)
 
-    overrides, secrets = build_values(env)
+    try:
+        overrides, secrets = build_values(env)
+    except ValueError as e:
+        sys.exit(f"ERROR: {e}")
 
     if not overrides and not secrets:
         print("WARNING: No recognised env vars found in the file.", file=sys.stderr)

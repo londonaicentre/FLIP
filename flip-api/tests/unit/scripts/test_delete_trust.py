@@ -19,12 +19,12 @@ splitting them across two files would just add ceremony.
 
 import json
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
-from flip_api.db.models.main_models import FLKitSlot, Trust
+from flip_api.db.models.main_models import FLEnrolment, FLKitSlot, Trust
 from flip_api.scripts.delete_trust import _DEPENDENT_TABLES, delete_one_trust
 
 
@@ -53,7 +53,8 @@ def _make_session(*, trust: Trust | None, slot: FLKitSlot | None = None, depende
     trust_exec.first.return_value = trust
     slot_exec = MagicMock()
     slot_exec.first.return_value = slot
-    session.exec.side_effect = [trust_exec, slot_exec]
+    # With a slot, revoking the trust's FL enrolment adds two more: the row lock and the enrolment SELECT.
+    session.exec.side_effect = [trust_exec, slot_exec, MagicMock(), MagicMock()]
 
     # session.execute(delete(...)) returns a CursorResult-like object with
     # .rowcount; the script writes one row per dependent table.
@@ -133,6 +134,26 @@ def test_delete_one_trust_happy_path_cascades_dependents_and_frees_slot():
     # commits once at the very end.
     session.delete.assert_called_once_with(trust)
     session.commit.assert_called_once()
+
+
+def test_delete_one_trust_revokes_its_fl_enrolment_first():
+    """The enrolled key is revoked under the slot name the trust still holds, and a net that
+    will not unregister it stops the deletion before anything is removed (FLIP#1851).
+    """
+    trust = _make_trust("GSTT")
+    slot = FLKitSlot(slot_name="Trust_007", slot_number=7, assigned_to_trust_id=trust.id)
+    session = _make_session(trust=trust, slot=slot)
+
+    with patch("flip_api.scripts.delete_trust.fl_enrolment.withdraw", side_effect=RuntimeError("net down")) as revoke:
+        with pytest.raises(RuntimeError):
+            delete_one_trust("GSTT", session)
+
+    revoke.assert_called_once_with(trust, "Trust_007", None, session)
+    assert slot.assigned_to_trust_id == trust.id
+    session.execute.assert_not_called()
+    session.delete.assert_not_called()
+    session.commit.assert_not_called()
+    assert FLEnrolment in dict(_DEPENDENT_TABLES)
 
 
 def test_delete_one_trust_clears_trust_scoped_role_grants():

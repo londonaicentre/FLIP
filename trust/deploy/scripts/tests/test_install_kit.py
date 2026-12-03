@@ -249,6 +249,65 @@ def test_first_install_flower() -> None:
         _assert_owned(net / "keys")
 
 
+KEYLESS_FILES = {
+    "nvflare": {
+        "fl-kit/net-1/services/Trust_2/startup/rootCA.pem": b"flare root",
+        "fl-kit/net-1/services/Trust_2/startup/fed_client.json": b'{"client": {"fqsn": "Trust_2"}}',
+        "fl-kit/net-1/services/Trust_2/local/resources.json.default": b"{}",
+    },
+    "flower": {"fl-kit/net-1/certificates/ca.crt": b"flower ca"},
+}
+
+
+def test_keyless_nvflare_kit_turns_enrolment_on_and_pins_the_root() -> None:
+    with site() as s:
+        result = s.install(s.kit("nvflare", files=KEYLESS_FILES["nvflare"], kit__fl_enrolment=True))
+        _assert_first_install(s, result, "nvflare")
+        assert s.values()["FL_ENROLMENT"] == "true"
+        slot = s.fl_kit / "net-1" / "services" / "Trust_2"
+        assert not (slot / "startup" / "client.key").exists()
+        assert (slot / "transfer").is_dir()
+        assert (s.fl_kit / "enrolment" / "net-1" / "rootCA.pem").read_bytes() == b"flare root"
+        _assert_owned(s.fl_kit / "enrolment")
+        assert "fl-enrolment-status KIT=DEMO" in result.stdout
+
+
+def test_keyless_flower_kit_turns_enrolment_on() -> None:
+    with site() as s:
+        result = s.install(s.kit("flower", files=KEYLESS_FILES["flower"], kit__fl_enrolment=True))
+        _assert_first_install(s, result, "flower")
+        assert s.values()["FL_ENROLMENT"] == "true"
+        assert (s.fl_kit / "net-1" / "certificates" / "ca.crt").read_bytes() == b"flower ca"
+        assert not (s.fl_kit / "net-1" / "keys").exists()
+        assert not (s.fl_kit / "enrolment").exists(), "Flower pins nothing: trust-api makes the store's contents"
+
+
+def test_keyed_kit_leaves_enrolment_as_the_site_has_it() -> None:
+    with site() as s:
+        result = s.install(s.kit("nvflare"))
+        assert result.returncode == 0, result.stderr
+        assert s.values()["FL_ENROLMENT"] == "false"
+        assert "fl-enrolment-status" not in result.stdout
+        assert not (s.fl_kit / "enrolment").exists()
+
+
+def test_enrolment_kit_refusals() -> None:
+    no_root = {k: v for k, v in KEYLESS_FILES["nvflare"].items() if not k.endswith("rootCA.pem")}
+    cases = {
+        "a private key": ("nvflare", FL_FILES["nvflare"] | KEYLESS_FILES["nvflare"], True, "private key"),
+        "a flower key": ("flower", FL_FILES["flower"], True, "private key"),
+        "no root to pin": ("nvflare", no_root, True, "rootCA.pem"),
+        "not a boolean": ("flower", KEYLESS_FILES["flower"], "yes", "fl_enrolment"),
+    }
+    for label, (backend, files, flag, message) in cases.items():
+        with site() as s:
+            result = s.install(s.kit(backend, files=files, kit__fl_enrolment=flag))
+            assert result.returncode != 0, label
+            assert message in result.stderr, f"{label}: {result.stderr}"
+            assert not s.kit_file.exists(), label
+            assert not s.fl_kit.exists(), label
+
+
 def test_first_install_from_a_hub_between_releases_says_the_tags_need_setting() -> None:
     with site() as s:
         shared = {**HUB_SHARED, "FL_BACKEND": "nvflare", "DOCKER_TAG": "sha-0123abc"}

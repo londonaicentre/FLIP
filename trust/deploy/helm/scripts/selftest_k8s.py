@@ -244,8 +244,11 @@ def nvflare_startup_dir(cluster: Cluster, pod: str) -> str | None:
     return next((m["mountPath"] for m in mounts if m.get("subPath") == "startup"), None)
 
 
-def check_fl_kit(cluster: Cluster, backend: str) -> Check:
-    """The FL client sees its participant kit where the image reads it (templates/fl-client.yaml)."""
+def check_fl_kit(cluster: Cluster, backend: str, enrolment: bool = False) -> Check:
+    """The FL client sees its participant kit where the image reads it (templates/fl-client.yaml).
+
+    An enrolling trust's kit carries no key (FLIP#1851): check_fl_enrolment looks at the credential.
+    """
     pod = cluster.pod("fl-client")
     if not pod:
         return Check("fl kit delivered", False, "no running fl-client pod")
@@ -255,10 +258,24 @@ def check_fl_kit(cluster: Cluster, backend: str) -> Check:
             return Check("fl kit delivered", False, f"{pod} mounts no startup/ folder from the kit")
         where = f"{startup}/fed_client.json"
         ok, _ = cluster.exec(pod, f"test -s {shlex.quote(where)}")
+    elif enrolment:
+        where = "/certs/ca.crt"
+        ok, _ = cluster.exec(pod, "test -s /certs/ca.crt")
     else:
         where = "/certs/ca.crt and /keys"
         ok, _ = cluster.exec(pod, 'test -s /certs/ca.crt && [ -n "$(ls -A /keys)" ]')
     return Check("fl kit delivered", ok, f"{where} in {pod}" if ok else f"{pod} has no kit at {where}")
+
+
+def get_health(cluster: Cluster, pod: str) -> tuple[int, bool, str]:
+    """An API's own /health, asked from inside its pod: (port, answered, body)."""
+    port = cluster.container_port(pod) or 8000
+    script = (
+        'python3 -c "import urllib.request; '
+        f"print(urllib.request.urlopen('http://127.0.0.1:{port}/health', timeout=10).read().decode())\""
+    )
+    ok, body = cluster.exec(pod, script)
+    return port, ok, body
 
 
 def check_health(cluster: Cluster, component: str) -> Check:
@@ -267,12 +284,7 @@ def check_health(cluster: Cluster, component: str) -> Check:
     pod = cluster.pod(component)
     if not pod:
         return Check(name, False, f"no running {component} pod")
-    port = cluster.container_port(pod) or 8000
-    script = (
-        'python3 -c "import urllib.request; '
-        f"print(urllib.request.urlopen('http://127.0.0.1:{port}/health', timeout=10).read().decode())\""
-    )
-    ok, body = cluster.exec(pod, script)
+    port, ok, body = get_health(cluster, pod)
     try:
         healthy = ok and json.loads(body).get("status") == "ok"
     except (json.JSONDecodeError, AttributeError):
@@ -280,6 +292,32 @@ def check_health(cluster: Cluster, component: str) -> Check:
     return Check(
         name, healthy, f"ok from :{port}/health" if healthy else f"no healthy answer from :{port}/health ({body[:120]})"
     )
+
+
+def check_fl_enrolment(cluster: Cluster) -> Check:
+    """trust-api has made and stored the trust's FL key, as its /health reports (FLIP#1851).
+
+    A fingerprint means the key is in the enrolment Secret, so the Secret, trust-api's Role on it and its way to
+    the Kubernetes API all work. Approval is the hub admin's step and the self-test needs no hub, so a key the
+    hub has not approved yet passes; one it rejected does not.
+    """
+    name = "fl enrolment"
+    pod = cluster.pod("trust-api")
+    if not pod:
+        return Check(name, False, "no running trust-api pod")
+    _, ok, body = get_health(cluster, pod)
+    try:
+        state = json.loads(body).get("fl_enrolment") if ok else None
+    except (json.JSONDecodeError, AttributeError):
+        state = None
+    if not isinstance(state, dict):
+        return Check(name, False, "trust-api /health reports no fl_enrolment: FL_ENROLMENT is not on in trust-api")
+    if not state.get("fingerprint"):
+        return Check(name, False, "trust-api has stored no FL key yet; its log says why (the enrolment Secret)")
+    detail = f"{state.get('status') or 'not yet sent to the hub'}, key {state['fingerprint']}"
+    if state.get("expires_at"):
+        detail += f", expires {state['expires_at']}"
+    return Check(name, state.get("status") != "REJECTED", detail)
 
 
 def check_omop_seeded(cluster: Cluster) -> Check:
@@ -686,6 +724,7 @@ def run_checks(
     """Every check, in report order, printing each as it lands; a check with no data to work on is skipped."""
     backend = values.get("flBackend", "nvflare")
     fl_enabled = values.get("flClient", {}).get("enabled", True)
+    enrolment = fl_enabled and values.get("flClient", {}).get("enrolment", {}).get("enabled", False)
     no_omop, no_orthanc = missing_sample_data(values)
     checks: list[Check] = []
 
@@ -699,9 +738,11 @@ def run_checks(
 
     record(check_release_ready(cluster))
     if fl_enabled:
-        record(check_fl_kit(cluster, backend))
+        record(check_fl_kit(cluster, backend, enrolment))
     for component in API_COMPONENTS:
         record(check_health(cluster, component))
+    if enrolment:
+        record(check_fl_enrolment(cluster))
     if no_omop:
         skip("omop seeded", no_omop)
     else:

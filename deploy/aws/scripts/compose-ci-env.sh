@@ -222,9 +222,16 @@ OPTIONAL_KEYS=(
     # exports TF_VAR_fl_api_image_tag only when it is set (FLIP#1283). Listed as
     # optional so the Makefile/manifest drift guard is satisfied and so an
     # operator CAN pin it by hand if they ever need to. DOCKER_FL_PROXY_TAG is the
-    # same for Flower's fleet proxy (TF_VAR_fl_fleet_proxy_image_tag, FLIP#1517).
+    # same for Flower's fleet proxy (TF_VAR_fl_fleet_proxy_image_tag, FLIP#1517),
+    # and DOCKER_FL_SIGNER_TAG for NVFLARE's fl-signer (TF_VAR_fl_signer_image_tag, FLIP#1851).
     DOCKER_FL_API_TAG
     DOCKER_FL_PROXY_TAG
+    DOCKER_FL_SIGNER_TAG
+
+    # Who may approve at the fl-signer (FLIP#1851): comma-separated Cognito `sub` values,
+    # GitHub environment variables. Unset is a real answer: the signer issues nothing.
+    FL_SIGNER_APPROVER_SUBJECTS
+    FL_SIGNER_HUB_APPROVER_SUBJECTS
 
     # The public demo's own bucket (FLIP#2012). Empty means no demo on this
     # estate, a real answer; clearing it where the bucket exists plans a destroy

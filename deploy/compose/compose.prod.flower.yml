@@ -78,9 +78,10 @@ services:
     image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_SERVER_NAME}:${DOCKER_FL_TAG}
     volumes:
       # The TLS certificates, and the SuperNode public keys the supervisor registers when
-      # fl-api resets the SuperLink for a run (#2162).
+      # fl-api resets the SuperLink for a run (#2162). The keys are writable, by the image's
+      # user (uid 49999): the supervisor adds the public key of a trust that made its own (FLIP#1851).
       - /opt/flip/services/net-1/certificates:/certs:ro
-      - /opt/flip/services/net-1/keys:/keys:ro
+      - /opt/flip/services/net-1/keys:/keys
     environment:
       # The ServerApp runs in its own container (fl-serverapp-net-1), which carries the same
       # setting; kept here so this image never installs per run if it is started otherwise (FLIP#1418).

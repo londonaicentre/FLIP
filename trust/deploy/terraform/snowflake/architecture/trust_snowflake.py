@@ -301,7 +301,7 @@ def _draw_account(drawn: _Drawn) -> None:
         with _cluster("Workload tier — snowflake, own state, applied as the deploy user"):
             with _cluster(drawn.mark("Trust database") + " FLIP_TRUST_<CODE> (schemas APP · OMOP · STAGES · OBS)"):
                 repo = drawn.node("Image repository", Docker, caption="Image repository\nAPP.IMAGES")
-                stages = drawn.node("Stages", Storage, caption="Seven internal stages\n(SSE, directory tables)")
+                stages = drawn.node("Stages", Storage, caption="Eight internal stages\n(SSE, directory tables)")
                 procedures = drawn.node(
                     "Converter procedures",
                     PredefinedProcess,

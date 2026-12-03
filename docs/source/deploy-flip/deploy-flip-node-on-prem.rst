@@ -88,13 +88,17 @@ No FLIP command on this page runs ``sudo`` itself. The account that runs them ne
          like the rest of the kit is readable by its owner alone, and writes ``local/`` and ``transfer/`` at
          start, so the whole slot directory must be that uid's. ``prepare-host-dirs`` gives it to 1000, or
          ``chown -R 1000:1000`` it yourself (Step 2); the playbook does it when it downloads the kit from S3, and
-         under ``FLIP_UID`` the kit you extracted is already yours.
+         under ``FLIP_UID`` the kit you extracted is already yours. With ``FL_ENROLMENT=true`` the key is not in
+         the kit: trust-api makes it in ``FL_KIT_DIR/enrolment``, which the client mounts read-only and
+         ``prepare-host-dirs`` prepares for trust-api's user (:ref:`admin-fl-enrolment`).
      * - the Flower SuperNode alone
        - 49999
        - ``FL_KIT_DIR/net-1``: ``certificates/`` and ``keys/supernode_credentials_<N>``, readable by their owner
          alone. ``prepare-host-dirs`` gives the ``net-1`` directory to 49999, or ``chown -R 49999:49999`` it
          yourself (Step 2); the playbook does it when it downloads the kit from S3, and under ``FLIP_UID`` the kit
-         you extracted is already yours.
+         you extracted is already yours. With ``FL_ENROLMENT=true`` the kit holds ``certificates/ca.crt`` only,
+         and the SuperNode's key is the one trust-api makes in ``FL_KIT_DIR/enrolment``
+         (:ref:`admin-fl-enrolment`).
      * - xnat-web
        - 1001
        - ``XNAT_DATA_DIR``

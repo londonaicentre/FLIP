@@ -66,9 +66,9 @@ ENV = [
     ("fl_serverapp_flower =", "WORKING_DIR", "/tmp/runs"),
 ]
 ONE_SHOTS = [("ecs_efs_provision.tf", "efs_provision")]
-# Never exec'd into, so read-only whatever var.ecs_exec_enabled says: the one-shot, and the
-# Flower ServerApp, which runs researcher code.
-ALWAYS_READ_ONLY = [*ONE_SHOTS, ("ecs_tasks.tf", "fl_serverapp_net_1")]
+# Never exec'd into, so read-only whatever var.ecs_exec_enabled says: the one-shot, the
+# Flower ServerApp, which runs researcher code, and the fl-signer, whose role may sign.
+ALWAYS_READ_ONLY = [*ONE_SHOTS, ("ecs_tasks.tf", "fl_serverapp_net_1"), ("ecs_tasks.tf", "fl_signer")]
 
 
 def _task(tf_file: str, task: str) -> str:
@@ -92,6 +92,7 @@ def test_the_task_definitions_are_the_ones_expected():
         "fl_server_net_1",
         "efs_provision",
         "fl_serverapp_net_1",
+        "fl_signer",
     }
 
 

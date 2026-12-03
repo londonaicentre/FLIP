@@ -188,6 +188,20 @@ variable "fl_fleet_proxy_image_tag" {
   }
 }
 
+# The fl-signer (FLIP#1851), a repository of its own like the fleet proxy: CI's
+# resolve-image-tags.sh pins its own tag or `v<X.Y.Z>@sha256:…`. Empty means "the
+# FL server's tag, minus any digest". Unused on Flower.
+variable "fl_signer_image_tag" {
+  description = "Docker image tag for the fl-signer. Empty falls back to flip_fl_image_tag without its digest."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = lower(var.fl_signer_image_tag) != "latest" && !endswith(lower(var.fl_signer_image_tag), "-latest")
+    error_message = "fl_signer_image_tag must not be 'latest' (case-insensitive). Use an explicit immutable tag."
+  }
+}
+
 variable "docker_registry" {
   description = "Docker image registry prefix (e.g. ghcr.io/londonaicentre/). On the LZA account point it at the ECR pull-through cache mirror (<account>.dkr.ecr.<region>.amazonaws.com/ghcr/londonaicentre/) — there is no internet egress to reach GHCR directly (FLIP#749)."
   type        = string
@@ -228,6 +242,29 @@ variable "flower_kit_date" {
   description = "Date stamp for the Flower provisioned kit"
   type        = string
   default     = ""
+}
+
+# Who may approve at the fl-signer (FLIP#1851): the `sub` claim of each allowed Cognito
+# user. Not secrets. The signer fails closed: with an empty list it issues nothing.
+variable "fl_signer_approver_subjects" {
+  description = "Cognito `sub` of each hub admin allowed to approve a trust's FL enrolment (the signer's /issue)"
+  type        = list(string)
+  default     = []
+}
+
+variable "fl_signer_hub_approver_subjects" {
+  description = "Cognito `sub` of each operator allowed to issue the hub's own FL certificates (the signer's /issue-hub)"
+  type        = list(string)
+  default     = []
+}
+
+# Hub setting FL_ENROLMENT_REQUIRED (FLIP#1851): false keeps today's kits, with enrolment
+# opt-in per trust; true makes flip-api issue keyless kits, once a network has been
+# switched. No Makefile export: a network is switched by changing this default.
+variable "fl_enrolment_required" {
+  description = "Whether flip-api issues keyless FL kits, so every trust enrols its own FL key"
+  type        = bool
+  default     = false
 }
 
 # The port trusts dial for FL, where the edge remaps it (LZA staging listens on

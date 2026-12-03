@@ -487,6 +487,15 @@ flClient:
     source: hostPath
     # The Secret's name; empty means <release fullname>-fl-kit.
     secretName: ""
+  # FL enrolment (FLIP#1851): the client's FL credential is made on this trust and approved on the hub,
+  # instead of arriving in the kit. sync-kit sets it from the kit's FL_ENROLMENT. trust-api makes the key
+  # pair and keeps it, with what the hub issues, in the Secret <release fullname>-fl-enrolment, which the
+  # fl-client mounts read-only at /fl-enrolment. The chart creates that Secret empty, once, and never
+  # touches it again; with autoUpgrade.enabled it is created outside the release, as the trust Secret is
+  # (`make deploy` does it; by hand: kubectl create secret generic <release fullname>-fl-enrolment).
+  # trust-api reaches the API server on autoUpgrade.apiServerPorts.
+  enrolment:
+    enabled: false
   # Static /etc/hosts entries for the FL client (and its job pods). Empty by default: both
   # backends dial the hub's public FL name from the kit, which DNS resolves.
   hostAliases: []

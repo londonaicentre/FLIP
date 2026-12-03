@@ -61,6 +61,7 @@ CONTAINERS = {
     ("fl_server_net_1", "fleet-proxy"): {"flower": "fl-services/flower/fleet-proxy/Dockerfile"},
     ("fl_server_net_1", "runtime-proxy"): {"flower": "fl-services/flower/fleet-proxy/Dockerfile"},
     ("fl_serverapp_net_1", "fl-serverapp-net-1"): {"flower": SUPERLINK},
+    ("fl_signer", "fl-signer"): {"nvflare": "fl-services/signer/Dockerfile"},
     ("efs_provision", "provision-efs-certs"): dict.fromkeys(BACKENDS, EFS_ACCESS_POINT_USER),
 }
 

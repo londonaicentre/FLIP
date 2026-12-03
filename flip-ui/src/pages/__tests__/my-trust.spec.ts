@@ -186,6 +186,10 @@ const stubs = {
         props: ["trust"],
         template: "<div data-test='kit-section'>{{ trust.code }}</div>"
     },
+    TrustFlEnrolmentSection: {
+        props: ["trust"],
+        template: "<div data-test='fl-enrolment-section'>{{ trust.code }}</div>"
+    },
     AiConfirmModal: {
         props: ["dialog", "continueAction", "confirmationText", "title", "continueButtonText"],
         emits: ["close-modal"],
@@ -333,6 +337,7 @@ describe("My Trust", () => {
         await wrapper.find("[data-test='settings-btn']").trigger("click");
         expect(wrapper.find("[data-test='settings-label']").text()).toBe("Decision Trust A · DTA");
         expect(wrapper.find("[data-test='kit-section']").text()).toBe("DTA");
+        expect(wrapper.find("[data-test='fl-enrolment-section']").text()).toBe("DTA");
 
         const other = mountPage();
         await nextTick();

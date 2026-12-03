@@ -207,3 +207,40 @@ def test_runs_as_a_script_over_real_helm_status_shape():
     assert proc.returncode == 0
     assert "trust-seed (Failed)" in proc.stdout
     assert "revision 4" in proc.stdout
+
+
+# ---------------------------------------------------------------- FL enrolment Secret (FLIP#1851)
+
+
+def _recipe(*args: str) -> str:
+    cmd = ["make", "-n", "-C", str(CHART_DIR), *args]
+    return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
+
+
+@needs_make
+def test_an_auto_upgrade_deploy_makes_the_enrolment_secret_before_helm_runs():
+    """Beside the agent the chart renders no Secret, so the deploy creates it, outside the release, first."""
+    recipe = _recipe("deploy", "AUTO_UPGRADE=1")
+    assert recipe.index("fl-enrolment-secret") < recipe.index("helm upgrade --install"), recipe
+    assert "fl-enrolment-secret" not in _recipe("deploy"), "without the agent the chart creates it"
+
+
+@needs_make
+def test_the_enrolment_secret_is_created_only_when_absent_and_never_replaced():
+    recipe = _recipe("fl-enrolment-secret", "KUBE_CONTEXT=ctx")
+    assert '[ -n "$name" ] || exit 0' in recipe, "a trust that does not enrol gets no Secret"
+    assert 'get secret "$name"' in recipe
+    assert '|| kubectl --context ctx create secret generic "$name"' in recipe
+    for verb in ("apply", "replace", "delete"):
+        assert verb not in recipe
+
+
+@needs_make
+def test_the_enrolment_status_is_read_from_trust_api_inside_its_pod():
+    recipe = _recipe("fl-enrolment-status", "KUBE_CONTEXT=ctx")
+    assert "app.kubernetes.io/component=trust-api" in recipe
+    assert "kubectl --context ctx exec -n flip-trust" in recipe
+    assert "/health" in recipe
+    assert "fl_enrolment" in recipe
+    for field in ("status", "fingerprint", "expires_at"):
+        assert f'"{field}"' in recipe

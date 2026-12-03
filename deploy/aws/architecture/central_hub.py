@@ -113,6 +113,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "fl-api-net-1": ("aws_ecs_service.fl_api_net_1", "aws_ecs_task_definition.fl_api_net_1"),
     "fl-server-net-1": ("aws_ecs_service.fl_server_net_1", "aws_ecs_task_definition.fl_server_net_1"),
     "fl-serverapp-net-1": ("aws_ecs_service.fl_serverapp_net_1", "aws_ecs_task_definition.fl_serverapp_net_1"),
+    "fl-signer": ("aws_ecs_service.fl_signer", "aws_ecs_task_definition.fl_signer"),
     "RDS Proxy": ("aws_db_proxy.flip_db",),
     "RDS PostgreSQL": ("module.flip_db", "aws_db_subnet_group.flip_db_subnet_group"),
     "EFS": ("aws_efs_file_system.flip_fl",),
@@ -130,6 +131,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
         "aws_ssm_parameter.ci_host_aws_public_key",
     ),
     "KMS": ("aws_kms_key.flip_app_key",),
+    "FL root keys": ("aws_kms_key.fl_root",),
     "Model files bucket": ("module.flip_model_files_uploads_bucket",),
     "FL results bucket": ("module.flip_fl_results_bucket",),
     "App bundles bucket": ("module.flip_app_bundles_bucket",),
@@ -140,6 +142,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
         "aws_cloudwatch_log_group.ecs_flip_api",
         "aws_cloudwatch_log_group.ecs_fl_api_net_1",
         "aws_cloudwatch_log_group.ecs_fl_server_net_1",
+        "aws_cloudwatch_log_group.ecs_fl_signer",
         "aws_cloudwatch_log_group.rds_proxy",
     ),
 }
@@ -244,7 +247,7 @@ class _Drawn:
             raise RuntimeError(f"TERRAFORM_ADDRESSES declares labels the pictures never draw: {unused}")
 
 
-def _fargate_services(drawn: _Drawn) -> tuple[Node, Node, Node, Node]:
+def _fargate_services(drawn: _Drawn) -> tuple[Node, Node, Node, Node, Node]:
     """Draw the ECS cluster with its services; shared by every picture."""
     with _cluster(drawn.mark("ECS Fargate cluster")):
         flip_api = drawn.node("flip-api", Fargate)
@@ -253,7 +256,8 @@ def _fargate_services(drawn: _Drawn) -> tuple[Node, Node, Node, Node]:
         fl_serverapp = drawn.node(
             "fl-serverapp-net-1", Fargate, caption="fl-serverapp-net-1\n(Flower: one run per task)"
         )
-    return flip_api, fl_api, fl_server, fl_serverapp
+        fl_signer = drawn.node("fl-signer", Fargate, caption="fl-signer\n(NVFLARE: signs certificates)")
+    return flip_api, fl_api, fl_server, fl_serverapp, fl_signer
 
 
 def _draw_network(drawn: _Drawn) -> None:
@@ -279,7 +283,7 @@ def _draw_network(drawn: _Drawn) -> None:
                 internal_nlb = drawn.node(
                     "Internal NLB", NLB, caption="Internal NLB\nstatic .251 per subnet\n:443 web · :8002 FL"
                 )
-                flip_api, fl_api, fl_server, fl_serverapp = _fargate_services(drawn)
+                flip_api, fl_api, fl_server, fl_serverapp, fl_signer = _fargate_services(drawn)
                 cloud_map = drawn.node("Cloud Map", CloudMap, caption="Cloud Map\nflip.local")
                 drawn.node(
                     "SSM bastion", EC2, caption="SSM bastion\n(Session Manager over the\ncentral endpoints, no inbound)"
@@ -314,6 +318,8 @@ def _draw_network(drawn: _Drawn) -> None:
     # Flower: the ServerApp reaches the SuperLink only through its runtime proxy sidecar (#2162).
     fl_serverapp >> Edge(label="Runtime API :9091") >> fl_server
     fl_serverapp >> Edge(label="logs, metrics, status\nper-job credential", style="dashed") >> flip_api
+    # NVFLARE: flip-api is the signer's only caller (FLIP#1851).
+    flip_api >> Edge(label="issue, renew\ncertificates :8080") >> fl_signer
     cloud_map - Edge(style="dotted", label="service discovery") - fl_api
 
     # The two-phase handoff: this root publishes the NLB's static IPs and ports, the edge stack registers them once.
@@ -332,7 +338,7 @@ def _draw_data(drawn: _Drawn) -> None:
     """
     with _cluster(drawn.mark("Workload account VPC (accelerator-provisioned)")):
         with _cluster(drawn.mark("App subnets") + "\n(route to the TGW)"):
-            flip_api, fl_api, fl_server, fl_serverapp = _fargate_services(drawn)
+            flip_api, fl_api, fl_server, fl_serverapp, fl_signer = _fargate_services(drawn)
             rds_proxy = drawn.node("RDS Proxy", RDS, caption="RDS Proxy\n(IAM auth, TLS)")
             efs = drawn.node("EFS", EFS, caption="EFS\n(FL workspaces)")
         with _cluster(drawn.mark("Data subnets") + "\n(local routes only)"):
@@ -360,6 +366,7 @@ def _draw_data(drawn: _Drawn) -> None:
         secrets = drawn.node("Secrets Manager", SecretsManager, caption="Secrets Manager\nFLIP_API · flower-hub")
         params = drawn.node("Parameter Store", ParameterStore, caption="Parameter Store\n/flip/*")
         kms = drawn.node("KMS", KMS, caption="KMS\nflip-app-key")
+        fl_root_keys = drawn.node("FL root keys", KMS, caption="KMS FL root keys\n(RSA 4096, one per net)")
         logs = drawn.node("CloudWatch Logs", CloudwatchLogs)
         drawn.node("ACM certificates", ACM, caption="ACM cert, NLB :443\n(once DNS moves)")
 
@@ -382,6 +389,10 @@ def _draw_data(drawn: _Drawn) -> None:
     fl_server >> Edge(style="dotted") >> secrets
     fl_serverapp >> Edge(style="dotted") >> secrets
     fl_api >> Edge(style="dotted") >> logs
+    # NVFLARE: only the signer's role may sign with a net's root key (FLIP#1851).
+    fl_signer >> Edge(label="kms:Sign") >> fl_root_keys
+    fl_signer >> Edge(label="JWKS", style="dotted") >> cognito
+    fl_signer >> Edge(style="dotted") >> logs
     kms - Edge(style="dotted") - model_files
     kms - Edge(style="dotted") - secrets
 

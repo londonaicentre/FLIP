@@ -10,6 +10,7 @@ FastAPI gateway running on each trust. Polls the Central Hub for tasks (cohort q
 - Polling loop checks hub for pending tasks at regular intervals
 - Encrypts payloads with `AES_KEY_BASE64` before sending to hub
 - Communicates with sibling services (imaging-api, data-access-api) on the trust Docker network
+- FL enrolment (FLIP#1851, `FL_ENROLMENT=true`, off by default): `services/fl_enrolment.py` `tick()` runs from the poll loop once a minute and never raises into it. It makes the FL client's key on the trust, sends the hub only the public half (`POST`/`GET /trust/fl-enrolment`), and writes the result to the store the fl-client reads (`FL_ENROLMENT_STORE=dir` under `FL_ENROLMENT_DIR`, or `k8s-secret` named by `FL_ENROLMENT_SECRET_NAME`). The store is the only state, re-read every tick. Never log or send a private key; keep the `dir` store's order (every file complete before the first rename, `client.crt` last) — the fl-client restarts on a changed certificate. `/health` reports `fl_enrolment: {status, fingerprint, expires_at}`. File list and flow: `README.md` ("FL enrolment")
 
 ## Commands
 

@@ -87,6 +87,7 @@ from flip_api.step_functions_services import (
 )
 from flip_api.trusts_services import (
     admin_create_trust,
+    fl_enrolment,
     get_trust_decisions,
     get_trusts,
     trust_auto_upgrade,
@@ -247,6 +248,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     retrieve_model_step_function.router,
     # Trust services
     admin_create_trust.router,
+    fl_enrolment.router,
     get_trust_decisions.router,
     get_trusts.router,
     trust_auto_upgrade.router,

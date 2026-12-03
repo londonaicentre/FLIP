@@ -25,7 +25,39 @@
 # `fl-api-net-<N>` is what NET_ENDPOINTS dials. The `/opt/flip/services/flip-fl-api-net-1/…` bind
 # mounts below are unrelated — those are directory names in the provisioned FLARE kit layout.
 services:
+  flip-api:
+    environment:
+      # Where NVFLARE enrolments are signed (FLIP#1851). Empty unless the env file sets it
+      # (http://fl-signer:8080, with COMPOSE_PROFILES=fl-enrolment to start the service below).
+      - FL_SIGNER_URL=${FL_SIGNER_URL:-}
+
   #################### CENTRAL HUB FL ####################
+
+  # The only holder of kms:Sign on the FL networks' root keys (FLIP#1851). Behind a profile: it
+  # cannot start without SIGNER_KMS_KEY_IDS, and a hub that takes no enrolments does not need it.
+  # No published port: flip-api is its one caller.
+  fl-signer:
+    profiles: ["fl-enrolment"]
+    image: ${DOCKER_FL_REGISTRY}fl-signer:${DOCKER_FL_TAG}
+    environment:
+      - ENV=production
+      - SIGNER_KEY_BACKEND=kms
+      # JSON, net to KMS key id or ARN: {"net-1": "arn:aws:kms:..."}
+      - SIGNER_KMS_KEY_IDS=${SIGNER_KMS_KEY_IDS:-}
+      - AWS_REGION=${AWS_REGION}
+      # The approving admin's Cognito access token is verified here too, by the rules flip-api uses.
+      - SIGNER_OIDC_ISSUER=https://cognito-idp.${AWS_REGION}.amazonaws.com/${AWS_COGNITO_USER_POOL_ID}
+      - SIGNER_OIDC_AUDIENCE=${AWS_COGNITO_APP_CLIENT_ID}
+      # JSON lists of the Cognito user ids (token `sub`) that may approve: /issue, then /issue-hub.
+      # An empty list refuses its route (403), so set both in the env file.
+      - SIGNER_APPROVER_SUBJECTS=${SIGNER_APPROVER_SUBJECTS:-[]}
+      - SIGNER_HUB_APPROVER_SUBJECTS=${SIGNER_HUB_APPROVER_SUBJECTS:-[]}
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
 
   fl-api-net-1:
     image: ${DOCKER_FL_REGISTRY}${DOCKER_FL_API_NAME}:${DOCKER_FL_TAG}

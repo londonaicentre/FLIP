@@ -140,4 +140,40 @@ spec:
   selector:
     {{- include "flip-trust.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: trust-api
+{{- if include "flip-trust.flEnrolment" . }}
+---
+# FL enrolment (FLIP#1851): trust-api reads and writes the one Secret that holds the trust's FL credential,
+# and no other. No `create` (resourceNames cannot scope it, so the Secret is made for it: fl-enrolment-secret.yaml)
+# and no `list`, which returns every Secret's contents.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-trust-api-fl-enrolment
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
+    app.kubernetes.io/component: trust-api
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ include "flip-trust.flEnrolmentSecretName" . | quote }}]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-trust-api-fl-enrolment
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.rbacLabels" . | nindent 4 }}
+    app.kubernetes.io/component: trust-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "flip-trust.fullname" . }}-trust-api-fl-enrolment
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "flip-trust.fullname" . }}-trust-api
+    namespace: {{ include "flip-trust.namespace" . }}
+{{- end }}
 {{- end }}

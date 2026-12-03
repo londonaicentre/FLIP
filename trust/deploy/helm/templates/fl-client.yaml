@@ -35,6 +35,11 @@
 {{- if and (eq .Values.flBackend "nvflare") .Values.flClient.gpu.enabled (ne (int .Values.flClient.gpu.count) 1) }}
 {{- fail "flClient.gpu.count must be 1 when GPU mode is enabled on NVFLARE: the pod sees GPU 0 only (CUDA_VISIBLE_DEVICES and NVIDIA_VISIBLE_DEVICES are 0). Set flClient.gpu.count to 1, or disable flClient.gpu.enabled for CPU-only mode." }}
 {{- end }}
+{{- /* FL enrolment (FLIP#1851): the credential comes from the Secret trust-api writes, not from the kit. */}}
+{{- $enrol := include "flip-trust.flEnrolment" . }}
+{{- if and $enrol (not .Values.trustApi.enabled) }}
+{{- fail "flClient.enrolment.enabled needs trustApi.enabled: trust-api makes the FL credential the client waits for." }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -191,10 +196,16 @@ spec:
                 cp "$f" "/kit/$dir/$file"
               done
               {{- if eq .Values.flBackend "flower" }}
+              {{- if $enrol }}
+              # An enrolling trust's kit carries no key (FLIP#1851), and one it still holds is not mounted.
+              chmod 0755 /kit /kit/certificates
+              chmod 0644 /kit/certificates/*
+              {{- else }}
               chmod 0755 /kit /kit/certificates /kit/keys
               chmod 0644 /kit/certificates/*
               chgrp 49999 /kit/keys/*
               chmod 0640 /kit/keys/*
+              {{- end }}
               {{- else }}
               mkdir -p /kit/local /kit/startup /kit/transfer
               chown -R 1000:1000 /kit
@@ -407,7 +418,12 @@ spec:
             - "--superlink"
             - {{ .Values.flClient.flower.superlink | quote }}
             - "--auth-supernode-private-key"
+            {{- if $enrol }}
+            # The key trust-api made on this trust (FLIP#1851): there once the hub has approved it.
+            - "/fl-enrolment/supernode_key"
+            {{- else }}
             - "/keys/supernode_credentials_{{ .Values.trustNumber }}"
+            {{- end }}
             # flwr>=1.36 replaced --clientappio-api-address with --host/--port.
             # Loopback by default: the API is unauthenticated and its ClientApps run
             # in this container (see the values.yaml comment, FLIP#1017).
@@ -441,8 +457,19 @@ spec:
               python -m flip.nvflare.site_policy --assert-rendered {{ $ws }}/local/privacy.json
               pkill -f nvflare 2>/dev/null || true
               rm -f {{ $ws }}/pid.fl {{ $ws }}/daemon_pid.fl
+              {{- if $enrol }}
+              # FL enrolment (FLIP#1851): the image's script waits for the credential and fills startup/ with
+              # the kit's files and the credential. Its watcher sends this process group SIGTERM when the
+              # certificate is replaced; exiting restarts the container, and the client, on the new one.
+              /opt/flip/fl-enrolment-startup.sh || exit 1
+              trap 'exit 1' TERM
+              cd {{ $ws }}/startup
+              ./sub_start.sh &
+              wait
+              {{- else }}
               cd {{ $ws }}/startup
               exec ./sub_start.sh
+              {{- end }}
           {{- end }}
           envFrom:
             - configMapRef:
@@ -473,6 +500,15 @@ spec:
               value: {{ .Values.logLevel | quote }}
             # The policy fl-client-init rendered, which the client checks that render against.
             {{- include "flip-trust.flSitePrivacyEnv" . | nindent 12 }}
+            {{- if $enrol }}
+            # Read by /opt/flip/fl-enrolment-startup.sh: this net's certificate, and the startup/ it fills.
+            - name: FL_ENROLMENT
+              value: "true"
+            - name: FL_NET
+              value: {{ .Values.flClient.netId | quote }}
+            - name: FL_STARTUP_DIR
+              value: {{ $ws }}/startup
+            {{- end }}
             {{- end }}
             {{- if .Values.flClient.gpu.enabled }}
             # The pod's one GPU is index 0 inside the container either way.
@@ -520,10 +556,21 @@ spec:
               mountPath: {{ $ws }}/local
               subPath: local
               readOnly: true
+            {{- if $enrol }}
+            # The kit's startup/ beside a scratch one the client runs from, which holds the kit's files and
+            # the enrolled credential. With job pods, NVFLARE builds each job's startup Secret from it.
+            - name: fl-client-kit
+              mountPath: /app/kit-startup
+              subPath: startup
+              readOnly: true
+            - name: fl-startup
+              mountPath: {{ $ws }}/startup
+            {{- else }}
             - name: fl-client-kit
               mountPath: {{ $ws }}/startup
               subPath: startup
               readOnly: true
+            {{- end }}
             - name: fl-client-kit
               mountPath: {{ $ws }}/transfer
               subPath: transfer
@@ -531,9 +578,17 @@ spec:
             - name: fl-client-kit
               mountPath: /certs
               subPath: certificates
+            {{- if not $enrol }}
             - name: fl-client-kit
               mountPath: /keys
               subPath: keys
+            {{- end }}
+          {{- end }}
+          {{- if $enrol }}
+            # The whole Secret, not a subPath, so the kubelet brings a new or renewed credential in.
+            - name: fl-enrolment
+              mountPath: /fl-enrolment
+              readOnly: true
           {{- end }}
           {{- if $governed }}
             # The extract only (see governance-extract). Read-only — a site must not be able
@@ -566,7 +621,13 @@ spec:
               command:
                 - /bin/bash
                 - -c
+                {{- if $enrol }}
+                # Or still waiting for the hub to approve the trust's key (FLIP#1851): startup/ is filled only
+                # then, and restarting the wait would gain nothing.
+                - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null || [ ! -e {{ $ws }}/startup/client.crt ]
+                {{- else }}
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
+                {{- end }}
 {{- else }}
             # The SuperNode's retry loop is alive: it touches the heartbeat file every retry interval, admitted to
             # the current run or not (flClient.flower.heartbeatFile, #2162).
@@ -589,7 +650,13 @@ spec:
               command:
                 - /bin/bash
                 - -c
+                {{- if $enrol }}
+                # Or still waiting for the hub to approve the trust's key (FLIP#1851): startup/ is filled only
+                # then, and restarting the wait would gain nothing.
+                - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null || [ ! -e {{ $ws }}/startup/client.crt ]
+                {{- else }}
                 - pgrep -f nvflare.private.fed.app.client.client_train > /dev/null
+                {{- end }}
 {{- else }}
             # The SuperNode's retry loop is alive: it touches the heartbeat file every retry interval, admitted to
             # the current run or not (flClient.flower.heartbeatFile, #2162).
@@ -655,6 +722,22 @@ spec:
           hostPath:
             path: {{ required "flClient.kitHostPath is required when flClient.enabled — the absolute path ON THE NODE holding this trust's provisioned FL participant kit. Stage it with `make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<ctx>` and deploy with the kit (sync-kit renders this from the kit file: fl-kit/ under its FLIP_DATA_ROOT, else its FL_KIT_DIR), or --set flClient.kitHostPath=/opt/flip/fl-kit" .Values.flClient.kitHostPath | quote }}
             type: Directory
+        {{- end }}
+        {{- if $enrol }}
+        - name: fl-enrolment
+          secret:
+            secretName: {{ include "flip-trust.flEnrolmentSecretName" . }}
+            # Empty until trust-api has enrolled; the client waits for its credential.
+            optional: true
+            # Readable by the client's own user (1000, Flower 49999): a Secret's files are root's, and an
+            # fsGroup would re-own the shared images volume. Only this container mounts it.
+            defaultMode: 0444
+        {{- if eq .Values.flBackend "nvflare" }}
+        - name: fl-startup
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        {{- end }}
         {{- end }}
         {{- if $governed }}
         - name: governance

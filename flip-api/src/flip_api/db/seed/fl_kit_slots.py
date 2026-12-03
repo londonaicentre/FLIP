@@ -25,6 +25,8 @@ from flip_api.utils.s3_client import S3Client
 # add_fl_kits.sh uploads them last, so a half-uploaded kit never qualifies; the hub's own
 # server and admin kits have no fed_client.json, so they never do either.
 FLARE_KIT_REQUIRED_FILES = frozenset({"client.crt", "client.key", "rootCA.pem", "fed_client.json", "sub_start.sh"})
+# With FL_ENROLMENT_REQUIRED a kit holds no credential (FLIP#1851): the trust enrols its own key.
+FLARE_KEYLESS_KIT_REQUIRED_FILES = frozenset({"fed_client.json", "sub_start.sh"})
 # What marks a kit as the hub's own (server, admin): expected to fall short, so not warned about.
 _HUB_KIT_FILES = frozenset({"fed_server.json", "fed_admin.json"})
 _KIT_KEY_RE = re.compile(r"(net-\d+)/(?:services/([^/]+)/(?:startup/([^/]+)$)?)?")
@@ -63,11 +65,13 @@ def _slot_number(slot_name: str) -> int:
 def resolve_fl_kit_slot_names() -> list[str] | None:
     """Resolve the FL kit-slot names from their environment's single source.
 
-    - Development: the ``FL_KIT_SLOT_NAMES`` env var (a ``DevSettings``-only field).
+    - Development: the ``FL_KIT_SLOT_NAMES`` env var.
     - Production, NVFLARE: the kits themselves — every slot with a complete kit on every
-      net under ``FLARE_KITS_S3_URI``.
+      net under ``FLARE_KITS_S3_URI``. With ``FL_ENROLMENT_REQUIRED`` a kit is complete
+      without its client key and certificates.
     - Production, Flower: the SuperNode keys themselves — every slot with a complete key
-      pair on every net under ``FLOWER_KITS_S3_URI``.
+      pair on every net under ``FLOWER_KITS_S3_URI``. With ``FL_ENROLMENT_REQUIRED`` no key
+      is provisioned to derive a name from, so the names are ``FL_KIT_SLOT_NAMES``.
 
     register_trust reads this at every registration and claims only from the names it
     returns: a slot added since boot is claimable with no restart, and one withdrawn
@@ -83,15 +87,17 @@ def resolve_fl_kit_slot_names() -> list[str] | None:
     """
     settings = get_settings()
     if settings.ENV != "production":
-        # getattr: the field exists only on DevSettings, and mypy sees the
-        # DevSettings | ProdSettings union here.
-        return getattr(settings, "FL_KIT_SLOT_NAMES", []) or []
+        return settings.FL_KIT_SLOT_NAMES
+    keyless = settings.FL_ENROLMENT_REQUIRED
     if settings.FL_BACKEND == FLBackend.NVFLARE:
-        return _complete_flare_kit_names(getattr(settings, "FLARE_KITS_S3_URI", ""))
+        required = FLARE_KEYLESS_KIT_REQUIRED_FILES if keyless else FLARE_KIT_REQUIRED_FILES
+        return _complete_flare_kit_names(getattr(settings, "FLARE_KITS_S3_URI", ""), required)
+    if keyless:
+        return settings.FL_KIT_SLOT_NAMES
     return _complete_flower_key_names(getattr(settings, "FLOWER_KITS_S3_URI", ""))
 
 
-def _complete_flare_kit_names(kits_uri: str) -> list[str] | None:
+def _complete_flare_kit_names(kits_uri: str, required: frozenset[str] = FLARE_KIT_REQUIRED_FILES) -> list[str] | None:
     """List the slots whose FLARE kit is complete on every net under ``kits_uri``.
 
     A trust needs a working kit for every net, so a kit incomplete or missing on any net
@@ -99,6 +105,7 @@ def _complete_flare_kit_names(kits_uri: str) -> list[str] | None:
 
     Args:
         kits_uri (str): ``s3://<bucket>/fl-flare-participant-kits/<FLARE_KIT_DATE>``.
+        required (frozenset[str]): The startup files that make a kit complete.
 
     Returns:
         list[str] | None: The complete slot names, empty when there are none; ``None`` when
@@ -130,7 +137,7 @@ def _complete_flare_kit_names(kits_uri: str) -> list[str] | None:
         return []
     complete = []
     for slot, files_by_net in kits.items():
-        missing = {net: FLARE_KIT_REQUIRED_FILES - files_by_net.get(net, set()) for net in sorted(nets)}
+        missing = {net: required - files_by_net.get(net, set()) for net in sorted(nets)}
         if not any(missing.values()):
             if slot.startswith(TRUST_SLOT_PREFIX):
                 complete.append(slot)

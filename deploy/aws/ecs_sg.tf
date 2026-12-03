@@ -331,3 +331,54 @@ resource "aws_security_group_rule" "ecs_fl_serverapp_egress_all" {
     create_before_destroy = true
   }
 }
+
+############################
+# fl-signer (NVFLARE only)
+############################
+
+# The signer issues a certificate to whoever reaches it with a valid approver token or
+# renewal, so flip-api is the only source admitted (FLIP#1851).
+resource "aws_security_group" "ecs_fl_signer" {
+  count       = local.fl_signer_enabled ? 1 : 0
+  name_prefix = "ecs-fl-signer-"
+  description = "ECS fl-signer task - inbound HTTP from flip-api only"
+  vpc_id      = local.vpc_id
+
+  tags = {
+    FlipSG = "true"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_security_group_rule" "ecs_fl_signer_ingress_flip_api_http" {
+  count                    = local.fl_signer_enabled ? 1 : 0
+  type                     = "ingress"
+  description              = "HTTP from flip-api task"
+  from_port                = local.fl_signer_port
+  to_port                  = local.fl_signer_port
+  protocol                 = "tcp"
+  security_group_id        = aws_security_group.ecs_fl_signer[0].id
+  source_security_group_id = aws_security_group.ecs_flip_api.id
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_security_group_rule" "ecs_fl_signer_egress_all" {
+  count             = local.fl_signer_enabled ? 1 : 0
+  type              = "egress"
+  description       = "Allow all outbound (KMS and the identity provider signing keys)"
+  from_port         = 0
+  to_port           = 0
+  protocol          = "-1"
+  security_group_id = aws_security_group.ecs_fl_signer[0].id
+  cidr_blocks       = ["0.0.0.0/0"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}

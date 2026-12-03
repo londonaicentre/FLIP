@@ -182,6 +182,8 @@ runs:
         FLOWER_KIT_DATE: ${{ env.CI_VARS_FLOWER_KIT_DATE }}
         JOB_RESOURCE_SPEC_NUM_GPUS: ${{ env.CI_VARS_JOB_RESOURCE_SPEC_NUM_GPUS }}
         FL_EDGE_PORT: ${{ env.CI_VARS_FL_EDGE_PORT }}
+        FL_SIGNER_APPROVER_SUBJECTS: ${{ env.CI_VARS_FL_SIGNER_APPROVER_SUBJECTS }}
+        FL_SIGNER_HUB_APPROVER_SUBJECTS: ${{ env.CI_VARS_FL_SIGNER_HUB_APPROVER_SUBJECTS }}
         # The LZA keys (FLIP#749), required — see compose-ci-env.sh. The last three have no
         # `export TF_VAR_…` line in the Makefile, so the script writes them into
         # the env file as raw exports. The two web-edge values are optional on

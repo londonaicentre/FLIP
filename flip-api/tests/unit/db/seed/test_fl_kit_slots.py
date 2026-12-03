@@ -112,8 +112,23 @@ _SERVER_AND_ADMIN_KITS = [
 class TestCompleteFlareKitNames:
     """Prod NVFLARE: the pool is every slot whose kit is complete on every net."""
 
-    def _settings(self, mock_get_settings, uri=_KITS):
-        mock_get_settings.return_value = SimpleNamespace(ENV="production", FL_BACKEND="nvflare", FLARE_KITS_S3_URI=uri)
+    def _settings(self, mock_get_settings, uri=_KITS, keyless=False):
+        mock_get_settings.return_value = SimpleNamespace(
+            ENV="production", FL_BACKEND="nvflare", FLARE_KITS_S3_URI=uri, FL_ENROLMENT_REQUIRED=keyless
+        )
+
+    def test_a_keyless_kit_is_claimable_only_once_enrolment_is_required(self, mock_get_settings, mock_s3):
+        """FLIP#1851: with the trusts making their own keys, a slot needs no client key or certificate."""
+        mock_s3.return_value.list_objects.return_value = [
+            *_SERVER_AND_ADMIN_KITS,
+            *_kit("net-1", "Trust_1"),
+            *_kit("net-1", "Trust_2", ["fed_client.json", "sub_start.sh"]),
+        ]
+
+        self._settings(mock_get_settings)
+        assert resolve_fl_kit_slot_names() == ["Trust_1"]
+        self._settings(mock_get_settings, keyless=True)
+        assert resolve_fl_kit_slot_names() == ["Trust_1", "Trust_2"]
 
     def test_kit_complete_on_every_net_is_claimable(self, mock_get_settings, mock_s3, caplog):
         self._settings(mock_get_settings)
@@ -230,7 +245,18 @@ class TestCompleteFlowerKeyNames:
     """Prod Flower: the pool is every slot whose SuperNode key pair is complete on every net."""
 
     def _settings(self, mock_get_settings, uri=_KEYS):
-        mock_get_settings.return_value = SimpleNamespace(ENV="production", FL_BACKEND="flower", FLOWER_KITS_S3_URI=uri)
+        mock_get_settings.return_value = SimpleNamespace(
+            ENV="production", FL_BACKEND="flower", FLOWER_KITS_S3_URI=uri, FL_ENROLMENT_REQUIRED=False
+        )
+
+    def test_with_enrolment_required_the_names_come_from_the_setting(self, mock_get_settings, mock_s3):
+        """FLIP#1851: no SuperNode key is provisioned any more, so there is none to derive a name from."""
+        mock_get_settings.return_value = SimpleNamespace(
+            ENV="production", FL_BACKEND="flower", FL_ENROLMENT_REQUIRED=True, FL_KIT_SLOT_NAMES=["Trust_1", "Trust_2"]
+        )
+
+        assert resolve_fl_kit_slot_names() == ["Trust_1", "Trust_2"]
+        mock_s3.assert_not_called()
 
     def test_key_pair_complete_on_every_net_is_claimable(self, mock_get_settings, mock_s3, caplog):
         self._settings(mock_get_settings)

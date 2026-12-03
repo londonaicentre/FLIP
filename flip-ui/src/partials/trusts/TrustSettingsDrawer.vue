@@ -11,9 +11,9 @@
     limitations under the License.
 -->
 
-<!-- My Trust's settings panel (FLIP#2182), opened from the gear: the trust kit, then automatic upgrades. The same
-     side-panel shell as the trust detail drawer; the page supplies each section through the default slot, divided
-     by hairlines, so it keeps the fetches and the saves. -->
+<!-- My Trust's settings panel (FLIP#2182), opened from the gear: the trust kit, the FL enrolment, then automatic
+     upgrades. The same side-panel shell as the trust detail drawer; the page supplies each section through the
+     default slot, divided by hairlines, so it keeps the fetches and the saves. -->
 <template>
     <TransitionRoot as="template" :show="show">
         <Dialog as="div" class="fixed inset-0 z-10 overflow-hidden" :unmount="true" @close="emit('close')">

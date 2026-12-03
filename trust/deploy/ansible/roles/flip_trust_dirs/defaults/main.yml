@@ -48,4 +48,7 @@ flip_cohort_snapshot_dirs:
 
 # Host-side Loki/Grafana data dirs (/opt/flip/volumes/*). Only the EC2 stack bind-mounts
 # them; the on-prem prod compose defaults to Docker-managed named volumes.
+# FL_KIT_DIR/enrolment, as the trust Makefile reads it from the kit file (flip_fl_kit's fl_kit_dir).
+flip_fl_enrolment_dir: "{{ flip_dir }}/fl-kit/enrolment"
+
 flip_observability_volume_dirs: false

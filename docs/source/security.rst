@@ -300,6 +300,12 @@ pair, registered with the SuperLink. Either way the FL server and each client
 authenticate *each other*, rather than one side trusting the network. A client cannot join a training network without a valid
 provisioned identity.
 
+**A trust can hold the only copy of its FL key.** With FL enrolment the key pair is made on the trust's own node and
+the private half never leaves it. The hub receives the public half, and an administrator accepts it only after
+confirming its fingerprint with the trust's operator. On NVIDIA FLARE the certificate is then signed by a root key
+held in AWS KMS, which cannot be exported and which one dedicated service alone may use; the Central Hub API cannot
+sign. See :ref:`admin-fl-enrolment`.
+
 **Privacy filtering of model updates differs by FL backend** (see
 :ref:`fl-update-privacy`):
 

@@ -1473,6 +1473,51 @@ def test_59_standalone_ready_also_names_the_upgrade() -> None:
     _assert("reset XNAT" in footer, "says why", footer)
 
 
+def test_69_fl_enrolment_row_reads_trust_apis_health() -> None:
+    """PENDING prints the fingerprint the hub admin approves; APPROVED passes; REJECTED fails (FLIP#1851)."""
+    print("▶ FL enrolment: off, unreachable, pending, approved, rejected")
+    kit = {"TRUST_API_PORT": "8020", "FL_ENROLMENT": "true"}
+
+    def row(health, kit_vars=kit):
+        effect = {"side_effect": health} if isinstance(health, BaseException) else {"return_value": health}
+        with mock.patch.object(mod, "fetch_local_trust_health", **effect) as fetch:
+            return mod.check_fl_enrolment(kit_vars, True), fetch
+
+    off, fetch = row({}, {"FL_ENROLMENT": "false"})
+    _assert(off.status == mod.Status.PASS and not fetch.called, "off: PASS without asking trust-api", str(off))
+    _assert(mod.check_fl_enrolment(kit, False).status == mod.Status.PENDING, "no kit file: PENDING")
+    _assert(row(OSError("refused"))[0].status == mod.Status.WARN, "trust-api down: WARN")
+    for health in ({}, {"fl_enrolment": None}, {"fl_enrolment": {"status": None, "fingerprint": None}}):
+        _assert(row(health)[0].status == mod.Status.WARN, f"not enrolled yet: WARN ({health})")
+    pending = row({"fl_enrolment": {"status": "PENDING", "fingerprint": "SHA256:abc", "expires_at": None}})[0]
+    _assert(pending.status == mod.Status.WARN and "SHA256:abc" in pending.detail, "pending: WARN with it", str(pending))
+    _assert("hub admin" in pending.hints[0], "and who to give it to", str(pending.hints))
+    approved = row({"fl_enrolment": {"status": "APPROVED", "fingerprint": "SHA256:abc", "expires_at": "2027-01-01"}})
+    _assert(approved[0].status == mod.Status.PASS and "2027-01-01" in approved[0].detail, "approved: PASS + expiry")
+    rejected = row({"fl_enrolment": {"status": "REJECTED", "fingerprint": "SHA256:abc", "expires_at": None}})[0]
+    _assert(rejected.status == mod.Status.FAIL, "rejected: FAIL", str(rejected))
+
+
+def test_70_fl_kit_contents_expects_no_key_in_an_enrolment_kit() -> None:
+    print("▶ FL kit contents: FL_ENROLMENT=true -> a keyless kit passes on both backends")
+    with tempfile.TemporaryDirectory() as td:
+        slot = Path(td) / "net-1" / "services" / "Trust_1"
+        for d in ("local", "startup", "transfer"):
+            (slot / d).mkdir(parents=True)
+        (Path(td) / "net-1" / "certificates").mkdir()
+        base = {"FL_KIT_DIR": td, "FL_BACKEND": "nvflare", "FL_KIT_SLOT": "Trust_1", "FL_KIT_SLOT_NUMBER": "1"}
+        me = {"FLIP_UID": str(os.getuid()), "FLIP_GID": str(os.getgid())}
+        on = {**base, **me, "FL_ENROLMENT": "true"}
+        flare, flower = (
+            mod.check_fl_kit_contents(on, True),
+            mod.check_fl_kit_contents({**on, "FL_BACKEND": "flower"}, True),
+        )
+        keyed = mod.check_fl_kit_contents({**base, **me, "FL_BACKEND": "flower"}, True)
+    _assert(flare.status == mod.Status.PASS and "enrolment" in flare.detail, "nvflare: PASS", str(flare))
+    _assert(flower.status == mod.Status.PASS and "enrolment" in flower.detail, "flower: PASS", str(flower))
+    _assert(keyed.status == mod.Status.FAIL, "a keyed Flower kit without its key still FAILs", str(keyed))
+
+
 def main() -> None:
     if not SCRIPT.is_file():
         sys.exit(f"❌ {SCRIPT} not found")
@@ -1548,6 +1593,8 @@ def main() -> None:
     test_63_a_data_root_never_strands_a_store_or_is_shared()
     test_64_a_data_dir_below_a_closed_directory_names_it()
     test_68_host_os_row_names_the_release_and_warns_on_22_04()
+    test_69_fl_enrolment_row_reads_trust_apis_health()
+    test_70_fl_kit_contents_expects_no_key_in_an_enrolment_kit()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")

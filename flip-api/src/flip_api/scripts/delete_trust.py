@@ -14,7 +14,7 @@
 
 Removes the trust row entirely so the slot can be UI-re-registered cleanly
 (name free, FL kit slot free, no archived row left behind). Handles the
-trust.id FK landscape explicitly — the schema has eleven tables that reference
+trust.id FK landscape explicitly — the schema has twelve tables that reference
 trust.id and none of them declare ON DELETE CASCADE, so a naive
 ``session.delete(trust)`` would fail with a foreign-key violation. This
 script clears each dependent table in the right order before deleting the
@@ -36,6 +36,10 @@ flip_api.db.models.user_models)::
     | user_role                | trust_id (nullable)       | DELETE rows     |
     | xnat_project_status      | trust_id (nullable)       | DELETE rows     |
     | cohort_snapshot_status   | trust_id (NOT NULL)       | DELETE rows     |
+    | fl_enrolment             | trust_id (NOT NULL)       | DELETE rows     |
+
+A trust that enrolled its own FL key (FLIP#1851) has it revoked first: a Flower key is unregistered
+on every net, and a net that cannot be reached fails the deletion.
 
 For the nullable FKs we could either NULL or DELETE — DELETE makes the
 intent clearer (a metric/log/result tied to a now-gone trust serves no
@@ -72,6 +76,7 @@ from flip_api.auth import trust_key_cache
 from flip_api.db.database import get_engine
 from flip_api.db.models.main_models import (
     CohortSnapshotStatus,
+    FLEnrolment,
     FLJobTrust,
     FLKitSlot,
     FLLogs,
@@ -85,6 +90,7 @@ from flip_api.db.models.main_models import (
 )
 from flip_api.db.models.user_models import UserRole
 from flip_api.domain.schemas.actions import TrustAuditAction
+from flip_api.trusts_services.services import fl_enrolment
 from flip_api.trusts_services.utils.audit_helper import audit_trust_action
 from flip_api.utils.logger import logger
 
@@ -101,6 +107,7 @@ _DEPENDENT_TABLES: tuple[tuple[type, str], ...] = (
     (UserRole, "trust_id"),
     (XNATProjectStatus, "trust_id"),
     (CohortSnapshotStatus, "trust_id"),
+    (FLEnrolment, "trust_id"),
 )
 
 
@@ -131,6 +138,8 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
     freed_slot: str | None = None
     slot = session.exec(select(FLKitSlot).where(FLKitSlot.assigned_to_trust_id == trust_id)).first()
     if slot is not None:
+        # Before anything is deleted: a Flower key still registered on a net fails the deletion (FLIP#1851).
+        fl_enrolment.withdraw(trust, slot.slot_name, None, session)
         slot.assigned_to_trust_id = None
         slot.assigned_at = None
         session.add(slot)

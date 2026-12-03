@@ -293,3 +293,56 @@ def test_an_unset_orthanc_password_leaves_the_user_map_absent(kit: dict) -> None
     partial = dict(kit)
     partial["ORTHANC_PASSWORD"] = ""
     assert {"ORTHANC_PASSWORD", "ORTHANC_REGISTERED_USERS"} <= set(sync.absent_kit_entries(partial))
+
+
+# --- FL enrolment (FLIP#1851) -----------------------------------------------------------------------
+
+# Dummy headers only: the check reads the first line.
+FLARE_KEY = "-----BEGIN PRIVATE KEY-----\nSENTINEL-flare-key\n-----END PRIVATE KEY-----\n"  # pragma: allowlist secret
+FLOWER_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nSENTINEL-flower-key\n"  # pragma: allowlist secret
+
+
+def _push(tmp_path: Path, kit: dict, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Run push_fl_kit over a kit holding both backends' private keys; return the files pushed."""
+    net = tmp_path / "fl-kit" / "net-1"
+    (net / "startup").mkdir(parents=True)
+    (net / "keys").mkdir()
+    (net / "startup" / "fed_client.json").write_text("{}\n")
+    (net / "startup" / "rootCA.pem").write_text("-----BEGIN CERTIFICATE-----\n")
+    (net / "startup" / "client.key").write_text(FLARE_KEY)
+    (net / "keys" / "supernode_credentials_1").write_text(FLOWER_KEY)
+    (net / "keys" / "supernode_credentials_1.pub").write_text("ecdsa-sha2-nistp384 AAAA\n")
+    pushed: list[str] = []
+
+    def record(snow: str, connection: str, source: Path, stage_ref: str, dry_run: bool) -> None:
+        pushed.extend(sorted(str(p.relative_to(source)) for p in source.rglob("*") if p.is_file()))
+
+    monkeypatch.setattr(sync, "stage_push", record)
+    sync.push_fl_kit("snow", "review", sync.Names(CODE), kit, tmp_path / "fl-kit", dry_run=False)
+    return pushed
+
+
+def test_an_enrolling_trust_never_uploads_a_private_key(
+    kit: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pushed = _push(tmp_path, {**kit, "FL_ENROLMENT": "true"}, monkeypatch)
+    assert pushed == ["keys/supernode_credentials_1.pub", "startup/fed_client.json", "startup/rootCA.pem"]
+    out = capsys.readouterr().out
+    assert "net-1/startup/client.key not uploaded" in out
+    assert "SENTINEL" not in out
+
+
+def test_a_keyless_kit_is_pushed_whole(fake_snow, tmp_path: Path, kit: dict) -> None:
+    """A kit built for enrolment holds no key at all, and that is not an error."""
+    path = tmp_path / f".env.{CODE}.{ENV}"
+    path.write_text("".join(f"{key}={value}\n" for key, value in {**kit, "FL_ENROLMENT": "true"}.items()))
+    result = run_sync(fake_snow, path, tmp_path)
+    assert result.returncode == 0, result.stdout
+    assert "not uploaded" not in result.stdout
+    assert f"@FLIP_TRUST_{CODE}.STAGES.FL_KIT/net-1/" in result.stdout
+
+
+def test_a_provisioned_trust_still_uploads_its_kit_as_it_is(
+    kit: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "startup/client.key" in _push(tmp_path, kit, monkeypatch)

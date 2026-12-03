@@ -324,6 +324,10 @@ restart. Every complete kit in S3 can be claimed, so delete a kit there rather t
 handed out; a trust that already holds that slot keeps it. On Flower, delete only the private key: the public key
 keeps the number from being used again, and the hub's log then lists that slot as not claimable.
 
+On a hub that requires :ref:`FL enrolment <admin-fl-enrolment>` (``FL_ENROLMENT_REQUIRED=true``) the kits hold no
+private key, and a slot is claimable without one. A Flower hub then has no key to read its slot names from: set
+``FL_KIT_SLOT_NAMES`` (a JSON list such as ``["Trust_1", "Trust_2"]``) together with it.
+
 .. warning::
 
    If a run stops part-way, it prints what it uploaded. A kit that is not complete on every net is never

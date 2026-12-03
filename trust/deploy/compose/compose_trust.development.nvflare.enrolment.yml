@@ -1,0 +1,42 @@
+# Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# The NVFLARE fl-client with FL_ENROLMENT=true (FLIP#1851), added by the trust Makefile (FL_ENROLMENT_OVERRIDE),
+# which also moves the kit's read-only startup/ to /app/kit-startup (FL_KIT_STARTUP_MOUNT). The kit then
+# carries no private key: /opt/flip/fl-enrolment-startup.sh waits for the credential trust-api keeps in the
+# enrolment store and builds /app/startup, in memory, from the kit's startup/ and that credential.
+
+services:
+
+  fl-client-net-1:
+    # The client ends itself when its certificate is renewed; this starts it on the new one.
+    restart: unless-stopped
+    environment:
+      - FL_ENROLMENT=true
+      - FL_NET=net-1
+    volumes:
+      - ${FL_ENROLMENT_HOST_DIR:?set by the trust Makefile when FL_ENROLMENT=true}:/fl-enrolment:ro
+    tmpfs:
+      # exec: Docker mounts a tmpfs noexec by default, and start.sh runs from here.
+      - /app/startup:exec,mode=0700,uid=${UID:-1000},gid=1000
+
+  fl-client-net-2:
+    # The client ends itself when its certificate is renewed; this starts it on the new one.
+    restart: unless-stopped
+    environment:
+      - FL_ENROLMENT=true
+      - FL_NET=net-2
+    volumes:
+      - ${FL_ENROLMENT_HOST_DIR:?set by the trust Makefile when FL_ENROLMENT=true}:/fl-enrolment:ro
+    tmpfs:
+      # exec: Docker mounts a tmpfs noexec by default, and start.sh runs from here.
+      - /app/startup:exec,mode=0700,uid=${UID:-1000},gid=1000

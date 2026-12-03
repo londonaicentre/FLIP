@@ -5,7 +5,7 @@ System administration
 ######################
 
 Day-to-day administration of a running FLIP deployment: managing projects and users,
-user roles, supported platforms, upgrading sites, and backup and restore.
+user roles, supported platforms, upgrading sites, FL enrolment, and backup and restore.
 
 .. toctree::
    :maxdepth: 2
@@ -15,6 +15,8 @@ user roles, supported platforms, upgrading sites, and backup and restore.
    sys-admin/admin-platform-support
    sys-admin/admin-upgrading-sites
    sys-admin/admin-trust-auto-upgrade
+   sys-admin/admin-fl-enrolment
+   sys-admin/admin-fl-key-switch
    sys-admin/admin-backup-and-restore
 
 .. seealso::

@@ -406,6 +406,15 @@ export STUB_ECS_fl_serverapp_net_1=1
 run status
 expect_stdout "fl_stopped=false" "a ServerApp still up means FL is not stopped"
 
+# An NVFLARE estate's fl-signer (FLIP#1851) stops and starts with the rest.
+up_world
+stag_env
+export STUB_ECS_fl_signer=1
+run stop
+expect_called "ecs update-service --cluster flip-cluster --service fl-signer --desired-count 0" \
+    "an NVFLARE estate's fl-signer is scaled to 0"
+unset STUB_ECS_fl_signer
+
 up_world
 stag_env
 export STUB_RDS_STATUS="backing-up"

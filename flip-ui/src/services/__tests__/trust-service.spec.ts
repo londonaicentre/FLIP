@@ -14,16 +14,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { _http } from "@/services/api";
-import { clearAutoUpgradeFailure,
+import { approveTrustFlEnrolment,
+    clearAutoUpgradeFailure,
     downloadTrustKit,
     getAutoUpgrade,
     getHubHealth,
     getTrustDecisions,
+    getTrustFlEnrolment,
     getTrustKitStatus,
     getTrusts,
     getTrustStatuses,
     type IAutoUpgrade,
     isImageTag,
+    rejectTrustFlEnrolment,
+    revokeTrustFlEnrolment,
     rotateTrustKit,
     updateAutoUpgrade } from "@/services/trust-service";
 
@@ -41,6 +45,7 @@ describe("trust-service", () => {
         vi.mocked(_http.get).mockReset();
         vi.mocked(_http.post).mockReset();
         vi.mocked(_http.put).mockReset();
+        vi.mocked(_http.delete).mockReset();
     });
 
     describe("getTrusts", () => {
@@ -215,6 +220,46 @@ describe("trust-service", () => {
             vi.mocked(_http.post).mockRejectedValue(new Error("409"));
 
             await expect(downloadTrustKit("t-1")).rejects.toThrow("409");
+        });
+    });
+
+    describe("FL enrolment", () => {
+        it("GETs one trust's current and pending enrolment", async () => {
+            const enrolment = {
+                current: null,
+                pending: { id: "e-1" }
+            };
+            vi.mocked(_http.get).mockResolvedValue({ data: enrolment } as never);
+
+            expect(await getTrustFlEnrolment("t-1")).toEqual(enrolment);
+            expect(_http.get).toHaveBeenCalledWith("/trust/t-1/fl-enrolment");
+        });
+
+        it("POSTs the fingerprint the admin typed to approve a request", async () => {
+            vi.mocked(_http.post).mockResolvedValue({ data: {} } as never);
+
+            await approveTrustFlEnrolment("t-1", "e-1", "SHA256:abc");
+            expect(_http.post).toHaveBeenCalledWith("/trust/t-1/fl-enrolment/e-1/approve", { fingerprint: "SHA256:abc" });
+        });
+
+        it("POSTs to reject a request", async () => {
+            vi.mocked(_http.post).mockResolvedValue({ data: {} } as never);
+
+            await rejectTrustFlEnrolment("t-1", "e-1");
+            expect(_http.post).toHaveBeenCalledWith("/trust/t-1/fl-enrolment/e-1/reject");
+        });
+
+        it("DELETEs the trust's enrolment to revoke it", async () => {
+            vi.mocked(_http.delete).mockResolvedValue({ data: {} } as never);
+
+            await revokeTrustFlEnrolment("t-1");
+            expect(_http.delete).toHaveBeenCalledWith("/trust/t-1/fl-enrolment");
+        });
+
+        it("lets a refusal reach the caller, which shows the hub's reason", async () => {
+            vi.mocked(_http.post).mockRejectedValue(new Error("409"));
+
+            await expect(approveTrustFlEnrolment("t-1", "e-1", "SHA256:abc")).rejects.toThrow("409");
         });
     });
 

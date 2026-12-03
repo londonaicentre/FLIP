@@ -250,6 +250,36 @@ spec:
   policyTypes:
     - Egress
 {{- end }}
+{{- if include "flip-trust.flEnrolment" . }}
+---
+# FL enrolment (FLIP#1851): trust-api keeps the trust's FL credential in a Secret, through the Kubernetes
+# API. The upgrade agent's rule above, for trust-api alone: the API server's real ports, nothing wider.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-trust-api-apiserver
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flip-trust.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: trust-api
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+      ports:
+{{- range .Values.autoUpgrade.apiServerPorts }}
+        - port: {{ . }}
+          protocol: TCP
+{{- end }}
+  policyTypes:
+    - Egress
+{{- end }}
 {{- end }}
 {{- if and .Values.networkPolicies.enabled .Values.networkPolicies.apiServer.cidrs .Values.xnat.enabled .Values.xnat.web.enabled }}
 ---

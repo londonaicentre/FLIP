@@ -17,8 +17,8 @@
 
 <!-- A Trust Admin's page (FLIP#1258, laid out again in FLIP#2182): titled with the Trust's name, a strip with the
      node, the requests awaiting a decision and the release, then the requests themselves. The node opens the same
-     side panel as Connection Status; the gear and the release open Trust settings (the kit, then automatic
-     upgrades). A hub admin opens it for any trust from a picker (FLIP#2177): support settings work as for the
+     side panel as Connection Status; the gear and the release open Trust settings (the kit, the FL enrolment, then
+     automatic upgrades). A hub admin opens it for any trust from a picker (FLIP#2177): support settings work as for the
      trust's admin, and project decisions stay with a trust that has its own admin. -->
 <template>
     <div class="flex flex-col w-full h-full">
@@ -199,6 +199,7 @@
 
         <TrustSettingsDrawer :show="showSettings" :trust-label="settingsLabel" @close="showSettings = false">
             <TrustKitSection v-if="kitTrust" :trust="kitTrust" />
+            <TrustFlEnrolmentSection v-if="kitTrust" :trust="kitTrust" />
             <div
                 v-if="autoUpgradeFailed"
                 data-test="auto-upgrade-error"
@@ -229,6 +230,7 @@ import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import { usePermissions } from "@/composables/usePermissions";
 import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
+import TrustFlEnrolmentSection from "@/partials/connection/TrustFlEnrolmentSection.vue";
 import TrustKitSection from "@/partials/connection/TrustKitSection.vue";
 import TrustAutoUpgradeCard from "@/partials/trusts/TrustAutoUpgradeCard.vue";
 import TrustDecisionsTable from "@/partials/trusts/TrustDecisionsTable.vue";

@@ -38,6 +38,8 @@ REQUIRED = {
     "nvflare": ["startup/fed_client.json"],
     "flower": ["certificates/ca.crt", "keys/supernode_credentials_*"],
 }
+# An enrolling trust makes its own key (FLIP#1851), so its kit carries none.
+REQUIRED_ENROLLING = {**REQUIRED, "flower": ["certificates/ca.crt"]}
 # The only Flower files a SuperNode reads. A provisioning tree also holds ca.key, the SuperLink's
 # server.key and every other slot's credential, none of which may reach this trust (FLIP#965).
 FLOWER_CA = "certificates__ca.crt"
@@ -60,23 +62,26 @@ def collect(kit_src: Path) -> dict[str, bytes]:
     return data
 
 
-def backend_of(kit_src: Path) -> str | None:
+def backend_of(kit_src: Path, required_files: dict[str, list[str]] = REQUIRED) -> str | None:
     """The backend whose required files the kit carries, or None."""
-    for backend, required in REQUIRED.items():
+    for backend, required in required_files.items():
         if all(any(kit_src.glob(pattern)) for pattern in required):
             return backend
     return None
 
 
-def flower_problems(data: dict[str, bytes]) -> list[str]:
-    """Why a Flower kit is not one slot's: files beyond ca.crt and its own credential, or not one credential."""
+def flower_problems(data: dict[str, bytes], enrolment: bool = False) -> list[str]:
+    """Why a Flower kit is not one slot's: files beyond ca.crt and its own credential, or not one credential.
+
+    An enrolling trust's kit may carry none (FLIP#1851).
+    """
     credentials = [key for key in data if FLOWER_CREDENTIAL.fullmatch(key)]
     problems = [
         f"{key.replace('__', '/', 1)} does not belong in a trust's kit"
         for key in sorted(data)
         if key != FLOWER_CA and key not in credentials
     ]
-    if len(credentials) != 1:
+    if len(credentials) != 1 and not (enrolment and not credentials):
         problems.append(f"needs exactly one keys/supernode_credentials_<slot>, found {len(credentials)}")
     return problems
 
@@ -103,14 +108,16 @@ def main() -> int:
     parser.add_argument("--kit-src", type=Path, required=True, help="the slot's kit directory")
     parser.add_argument("--name", required=True, help="Secret name (the chart's flClient.kit.secretName)")
     parser.add_argument("--namespace", required=True)
+    parser.add_argument("--enrolment", action="store_true", help="the trust enrols (FL_ENROLMENT=true): no key needed")
     args = parser.parse_args()
 
     if not args.kit_src.is_dir():
         print(f"❌ {args.kit_src} is not a directory", file=sys.stderr)
         return 1
-    backend = backend_of(args.kit_src)
+    required = REQUIRED_ENROLLING if args.enrolment else REQUIRED
+    backend = backend_of(args.kit_src, required)
     if backend is None:
-        wanted = "; ".join(f"{b}: {', '.join(r)}" for b, r in REQUIRED.items())
+        wanted = "; ".join(f"{b}: {', '.join(r)}" for b, r in required.items())
         print(f"❌ {args.kit_src} is not a slot's FL kit (needs {wanted})", file=sys.stderr)
         return 1
     try:
@@ -118,7 +125,7 @@ def main() -> int:
     except ValueError as e:
         print(f"❌ {e}", file=sys.stderr)
         return 1
-    if backend == "flower" and (problems := flower_problems(data)):
+    if backend == "flower" and (problems := flower_problems(data, args.enrolment)):
         print(f"❌ {args.kit_src} is not one slot's Flower kit:", *problems, sep="\n  ", file=sys.stderr)
         return 1
     encoded = {key: base64.b64encode(value).decode() for key, value in data.items()}

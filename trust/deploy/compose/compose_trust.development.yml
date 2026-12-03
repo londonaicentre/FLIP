@@ -288,6 +288,12 @@ services:
       # The fl-client has no health endpoint; its configured image tag is what the health
       # collector reports for it (FLIP#1204). Same variable the fl-client-net-* overlays use.
       FL_CLIENT_IMAGE_TAG: ${DOCKER_FL_TAG:-}
+      # FL enrolment (FLIP#1851): with the kit's FL_ENROLMENT=true trust-api makes the FL client's key here,
+      # enrols it with the hub and keeps the credential in /fl-enrolment, which the fl-client reads.
+      FL_ENROLMENT: ${FL_ENROLMENT:-false}
+      FL_BACKEND: ${FL_BACKEND}
+      FL_ENROLMENT_STORE: dir
+      FL_ENROLMENT_DIR: /fl-enrolment
       # Dev-on-pull (see `user:` above): import via PYTHONPATH, skip the editable
       # install (UV_NO_SYNC), keep uv's cache + HOME writable.
       HOME: /tmp
@@ -298,6 +304,9 @@ services:
       - ./trust-api/trust_api:/app/trust_api
       - ./trust-api/tests:/app/tests
       - ./observability/log_config:/app/log_config:ro
+      # The enrolment store, this dev trust's own directory (never the hub's provisioned keys): set and
+      # prepared by the trust Makefile only when FL_ENROLMENT=true, else /dev/null stands in.
+      - ${FL_ENROLMENT_HOST_DIR:-/dev/null}:/fl-enrolment
     networks:
       - default
       - central-hub-trust-apis-network

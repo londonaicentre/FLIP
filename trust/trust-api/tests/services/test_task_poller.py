@@ -592,3 +592,48 @@ async def test_run_poller_continues_on_polling_error():
         # Should not raise (exception is caught), but CancelledError from sleep breaks the loop
         with pytest.raises(asyncio.CancelledError):
             await run_poller()
+
+
+@pytest.mark.asyncio
+async def test_run_poller_ticks_fl_enrolment_with_the_hub_auth_headers():
+    """FL enrolment (FLIP#1851) rides the poll loop, authenticated as the trust."""
+    with (
+        patch("trust_api.services.task_poller._send_heartbeat", new_callable=AsyncMock),
+        patch("trust_api.services.task_poller._poll_for_tasks", new_callable=AsyncMock, return_value=[]) as mock_poll,
+        patch("trust_api.services.task_poller.fl_enrolment.tick", new_callable=AsyncMock) as mock_tick,
+        patch("trust_api.services.task_poller.asyncio.sleep", side_effect=asyncio.CancelledError),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await run_poller()
+
+    mock_tick.assert_awaited_once_with(mock_tick.call_args[0][0], task_poller._auth_headers())
+    mock_poll.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_run_poller_still_polls_when_fl_enrolment_cannot_reach_its_store(tmp_path):
+    """An enrolment fault is logged by tick() itself and never costs the task poll."""
+    from types import SimpleNamespace
+
+    from trust_api.services import fl_enrolment
+
+    broken = SimpleNamespace(
+        FL_ENROLMENT=True,
+        FL_BACKEND="nvflare",
+        FL_ENROLMENT_STORE="k8s-secret",
+        FL_ENROLMENT_SECRET_NAME="absent",  # pragma: allowlist secret
+        FL_ENROLMENT_DIR=str(tmp_path),
+        CENTRAL_HUB_API_URL="http://hub/api",
+    )
+    fl_enrolment.reset()
+    with (
+        patch.object(fl_enrolment, "get_settings", return_value=broken),
+        patch("trust_api.services.task_poller._send_heartbeat", new_callable=AsyncMock),
+        patch("trust_api.services.task_poller._poll_for_tasks", new_callable=AsyncMock, return_value=[]) as mock_poll,
+        patch("trust_api.services.task_poller.asyncio.sleep", side_effect=asyncio.CancelledError),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await run_poller()
+    fl_enrolment.reset()
+
+    mock_poll.assert_called_once()

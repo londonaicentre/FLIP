@@ -91,6 +91,19 @@
   loop: "{{ flip_cohort_snapshot_dirs | unique }}"
   tags: flkit
 
+# The FL enrolment store (FLIP#1851): with the kit's FL_ENROLMENT=true trust-api (uid 1000) makes the
+# FL client's key here and the client reads it. FLARE's client is uid 1000 too; Flower's is 49999, so
+# there the store is group-readable and setgid, which hands the key to that group. The ids are the
+# containers', not flip_owner's. Keep in sync with the trust Makefile's $(ensure_enrolment_dir).
+- name: create the FL enrolment store (owned by trust-api's uid 1000)
+  file:
+    path: "{{ flip_fl_enrolment_dir }}"
+    state: directory
+    owner: "1000"
+    group: "{{ '49999' if fl_backend == 'flower' else '1000' }}"
+    mode: "{{ '2750' if fl_backend == 'flower' else '0700' }}"
+  tags: flkit
+
 # XNAT containers run as the in-image `xnat` user (UID 1001) after the
 # Docker-hardening pass on `trust/xnat/xnat/Dockerfile`. Bind-mounted host
 # paths must be writable by that UID or first-boot writes (archive ingest,

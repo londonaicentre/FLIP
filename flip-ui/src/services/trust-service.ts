@@ -133,6 +133,52 @@ export async function rotateTrustKit(trustId: string, confirmCode: string): Prom
     return response.data;
 }
 
+/** One FL enrolment request of a trust: the key its node made and asked the hub to accept (FLIP#1851). */
+export interface IFlEnrolment {
+    id: string;
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    fl_backend: "nvflare" | "flower";
+    fl_name: string;
+    // "SHA256:…" of the public key, the same on the trust host and here. Null on a pending request unless the
+    // viewer is the trust's own admin: a hub admin approves by typing what the trust's operator reads out.
+    fingerprint: string | null;
+    requested_at: string;
+    decided_at: string | null;
+    // The approver's email; null on an approved request means the hub renewed it without anyone.
+    decided_by: string | null;
+    // NVFLARE certificates expire; a Flower key does not.
+    expires_at: string | null;
+}
+
+/** The enrolment a trust's FL client runs on, and a request waiting for a hub admin. */
+export interface ITrustFlEnrolment {
+    current: IFlEnrolment | null;
+    pending: IFlEnrolment | null;
+}
+
+export async function getTrustFlEnrolment(trustId: string): Promise<ITrustFlEnrolment> {
+    const response = await _http.get<ITrustFlEnrolment>(`/trust/${trustId}/fl-enrolment`);
+
+    return response.data;
+}
+
+// The hub compares the fingerprint with the request: it is what the admin heard from the trust's operator.
+export async function approveTrustFlEnrolment(
+    trustId: string,
+    enrolmentId: string,
+    fingerprint: string
+): Promise<void> {
+    await _http.post(`/trust/${trustId}/fl-enrolment/${enrolmentId}/approve`, { fingerprint });
+}
+
+export async function rejectTrustFlEnrolment(trustId: string, enrolmentId: string): Promise<void> {
+    await _http.post(`/trust/${trustId}/fl-enrolment/${enrolmentId}/reject`);
+}
+
+export async function revokeTrustFlEnrolment(trustId: string): Promise<void> {
+    await _http.delete(`/trust/${trustId}/fl-enrolment`);
+}
+
 // Connection-status view over the same GET /trust endpoint. Readable by any
 // authenticated user (Researcher / Viewer / Admin). Errors are intentionally
 // NOT swallowed: a rejection lets SWRV keep the page's loader rather than

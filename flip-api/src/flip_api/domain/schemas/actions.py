@@ -73,3 +73,9 @@ class TrustAuditAction(StrEnum):
     # FLIP#1714, staged key rotation: the trust's first call with the staged key, or its deadline passing.
     KEY_PROMOTED = "KEY_PROMOTED"
     KEY_EXPIRED = "KEY_EXPIRED"
+    # FLIP#1851, a trust enrolling an FL key it made itself. ``detail`` names the backend and the key's fingerprint.
+    FL_ENROLMENT_REQUESTED = "FL_ENROLMENT_REQUESTED"
+    FL_ENROLMENT_APPROVED = "FL_ENROLMENT_APPROVED"
+    FL_ENROLMENT_REJECTED = "FL_ENROLMENT_REJECTED"
+    FL_ENROLMENT_RENEWED = "FL_ENROLMENT_RENEWED"
+    FL_ENROLMENT_REVOKED = "FL_ENROLMENT_REVOKED"

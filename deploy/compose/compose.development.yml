@@ -358,6 +358,7 @@ services:
       - FL_BACKEND=${FL_BACKEND}
       - ADMIN_USER_PASSWORD=${ADMIN_USER_PASSWORD}
       - FL_KIT_SLOT_NAMES=${FL_KIT_SLOT_NAMES}
+      - FL_ENROLMENT_REQUIRED=${FL_ENROLMENT_REQUIRED:-false}
       # Hub-shared kit values — must be readable inside the container by
       # flip-api/src/flip_api/scripts/register_trust.py::_hub_shared_from_env() so that
       # `make register-trusts` populates the per-trust kit file's managed

@@ -43,6 +43,11 @@
 #   - uploads a kit's required startup files last, so a half-uploaded kit never counts
 #   - refuses to upload a minted kit that lacks one of them: flip-api would never count it
 #   - a mid-run failure prints exactly what was uploaded and how to recover
+#
+# A keyless network (FLIP#1851: no CA here, each trust enrols its own key) has no CA
+# state anywhere and no key in its kits. It is recognised by both, and then the new
+# kits are minted with KEYLESS=1, numbered from the kits in S3 alone, and no CA state
+# is restored, verified or uploaded.
 
 set -euo pipefail
 
@@ -96,6 +101,8 @@ CA_STATE_S3="s3://${AICENTRE_BUCKET_NAME}/fl-flare-ca-state/${FLARE_KIT_DATE}"
 # A kit is complete on a net once these startup files are there: flip-api's
 # FLARE_KIT_REQUIRED_FILES (db/seed/fl_kit_slots.py; a test keeps the two in step).
 REQUIRED_STARTUP_FILES=(client.crt client.key rootCA.pem fed_client.json sub_start.sh)
+# ... and on a keyless network these: flip-api's FLARE_KEYLESS_KIT_REQUIRED_FILES.
+KEYLESS_STARTUP_FILES=(fed_client.json sub_start.sh)
 
 log() { echo "🧩 $*"; }
 
@@ -144,13 +151,34 @@ if [[ "${#NETS[@]}" -eq 0 ]]; then
 fi
 log "Nets in S3 (${FLARE_KIT_DATE}): ${NETS[*]}"
 
+# A net with no CA state is keyless only if an existing kit in S3 holds no key either:
+# a keyed net whose CA state was never uploaded must stay refused. Fails CLOSED like the
+# never-overwrite probe (an S3 error aborts, it is never read as "no key").
+net_is_keyless() {  # <net> <services listing>
+    local kit count
+    kit="$(printf '%s\n' "$2" | awk '{print $2}' | grep -oE '^Trust_[^/]+' | head -1 || true)"
+    [[ -n "${kit}" ]] || return 1
+    count="$(aws s3api list-objects-v2 --bucket "${AICENTRE_BUCKET_NAME}" \
+        --prefix "${KEY_PREFIX}/$1/services/${kit}/startup/client.key" --max-keys 1 \
+        --query 'KeyCount' --output text)" ||
+        die "❌ $1: could not check whether ${kit} holds a key in S3 — refusing to guess the network's kind."
+    [[ "${count}" == "0" ]]
+}
+
 # Existing slot names: every net's services/Trust_* prefixes, plus every name the net's
 # CA has signed (state/cert.json). The max trailing number decides where new names start,
 # so a name is never reused: not a half-uploaded one, and not one whose kit was deleted
 # from S3 to withdraw it, or was minted by a run that failed before its upload.
+# (A keyless net keeps no such record: there the kits in S3 are all there is.)
 existing_names=()
+KEYLESS_NETS=()
 for net in "${NETS[@]}"; do
     workspace="${WORKSPACE_PARENT}/${net}"
+    services_listing="$(aws s3 ls "${BASE_S3}/${net}/services/")" || {
+        echo "❌ Could not list ${BASE_S3}/${net}/services/ — refusing to compute slot numbers" >&2
+        echo "   from an incomplete view (a missed name here could reuse a live trust's slot)." >&2
+        exit 1
+    }
     # Restore the CA state from the S3 mirror if this checkout has never provisioned
     # (or added to) this net.
     if [[ ! -f "${workspace}/state/cert.json" ]]; then
@@ -162,24 +190,34 @@ for net in "${NETS[@]}"; do
             aws s3 cp "${BASE_S3}/${net}/state/" "${workspace}/state/" --recursive --only-show-errors
         fi
         if [[ ! -f "${workspace}/state/cert.json" ]]; then
-            die "❌ ${net}: the S3 mirror has no cert.json — this net's CA state was never" \
-                "   uploaded, so kits can only be minted from the checkout that provisioned it." \
-                "   (Do NOT re-provision: that rotates the CA and forces a fleet-wide redeploy.)"
+            if net_is_keyless "${net}" "${services_listing}"; then
+                log "${net}: keyless network (no CA state, no key in its kits)"
+                KEYLESS_NETS+=("${net}")
+            else
+                die "❌ ${net}: the S3 mirror has no cert.json — this net's CA state was never" \
+                    "   uploaded, so kits can only be minted from the checkout that provisioned it." \
+                    "   (Do NOT re-provision: that rotates the CA and forces a fleet-wide redeploy.)"
+            fi
         fi
     fi
-    while IFS= read -r name; do
-        [[ -n "${name}" ]] && existing_names+=("${name}")
-    done < <(grep -oE '"Trust_[0-9]+"[[:space:]]*:' "${workspace}/state/cert.json" | grep -oE 'Trust_[0-9]+' || true)
+    if [[ -f "${workspace}/state/cert.json" ]]; then
+        while IFS= read -r name; do
+            [[ -n "${name}" ]] && existing_names+=("${name}")
+        done < <(grep -oE '"Trust_[0-9]+"[[:space:]]*:' "${workspace}/state/cert.json" | grep -oE 'Trust_[0-9]+' || true)
+    fi
 
-    services_listing="$(aws s3 ls "${BASE_S3}/${net}/services/")" || {
-        echo "❌ Could not list ${BASE_S3}/${net}/services/ — refusing to compute slot numbers" >&2
-        echo "   from an incomplete view (a missed name here could reuse a live trust's slot)." >&2
-        exit 1
-    }
     while IFS= read -r name; do
         [[ -n "${name}" ]] && existing_names+=("${name}")
     done < <(printf '%s\n' "${services_listing}" | awk '{print $2}' | grep -oE '^Trust_[^/]+' || true)
 done
+
+KEYLESS=""
+if [[ "${#KEYLESS_NETS[@]}" -gt 0 ]]; then
+    [[ "${#KEYLESS_NETS[@]}" -eq "${#NETS[@]}" ]] ||
+        die "❌ Only ${KEYLESS_NETS[*]} of ${NETS[*]} are keyless — a slot needs the same kind of kit on every net."
+    KEYLESS=1
+    REQUIRED_STARTUP_FILES=("${KEYLESS_STARTUP_FILES[@]}")
+fi
 
 max_num=0
 for name in ${existing_names[@]+"${existing_names[@]}"}; do
@@ -204,6 +242,7 @@ echo "   Plan (${ENV_NAME}):  mint ${N} kit slot(s)"
 echo "     bucket        ${AICENTRE_BUCKET_NAME} (kit date ${FLARE_KIT_DATE})"
 echo "     nets          ${NETS[*]}"
 echo "     mint          ${MINT_NAMES[*]}  (existing max: Trust_${max_num})"
+[[ -z "${KEYLESS}" ]] || echo "     keys          none — keyless network, each trust enrols its own"
 echo ""
 if [[ "${YES}" != "1" ]]; then
     read -r -p "   Proceed? [y/N] " answer
@@ -222,21 +261,26 @@ for net in "${NETS[@]}"; do
     workspace="${WORKSPACE_PARENT}/${net}"
     server_kit="services/fl-server-${net}"
 
-    # The CA state was restored above; the server kit is the other thing add-client.sh needs.
-    if [[ ! -f "${workspace}/${server_kit}/startup/rootCA.pem" ]]; then
+    # The CA state was restored above; the server kit is the other thing add-client.sh needs
+    # (a keyless one is known by its fed_server.json: its rootCA.pem comes later, from the signer).
+    server_kit_file="startup/$([[ -n "${KEYLESS}" ]] && echo fed_server.json || echo rootCA.pem)"
+    if [[ ! -f "${workspace}/${server_kit}/${server_kit_file}" ]]; then
         aws s3 cp "${BASE_S3}/${net}/${server_kit}/" "${workspace}/${server_kit}/" --recursive --only-show-errors
     fi
 
     # The local CA must be the one that signed the live kits: compare root-CA
     # fingerprints (bucket ETags are SSE-KMS, not MD5s, so hash the cert itself).
-    aws s3 cp "${BASE_S3}/${net}/${server_kit}/startup/rootCA.pem" "${s3_root_ca}" --only-show-errors
-    local_fp="$(openssl x509 -in "${workspace}/${server_kit}/startup/rootCA.pem" -noout -fingerprint -sha256)"
-    s3_fp="$(openssl x509 -in "${s3_root_ca}" -noout -fingerprint -sha256)"
-    if [[ "${local_fp}" != "${s3_fp}" ]]; then
-        die "❌ ${net}: local root CA does not match the live S3 kits — refusing to mint." \
-            "   local: ${local_fp}" \
-            "   s3:    ${s3_fp}" \
-            "   The workspace at ${workspace} is not the one that provisioned this net."
+    # A keyless net has no local CA, and its new kits carry nothing a CA signed.
+    if [[ -z "${KEYLESS}" ]]; then
+        aws s3 cp "${BASE_S3}/${net}/${server_kit}/startup/rootCA.pem" "${s3_root_ca}" --only-show-errors
+        local_fp="$(openssl x509 -in "${workspace}/${server_kit}/startup/rootCA.pem" -noout -fingerprint -sha256)"
+        s3_fp="$(openssl x509 -in "${s3_root_ca}" -noout -fingerprint -sha256)"
+        if [[ "${local_fp}" != "${s3_fp}" ]]; then
+            die "❌ ${net}: local root CA does not match the live S3 kits — refusing to mint." \
+                "   local: ${local_fp}" \
+                "   s3:    ${s3_fp}" \
+                "   The workspace at ${workspace} is not the one that provisioned this net."
+        fi
     fi
 
     for name in "${MINT_NAMES[@]}"; do
@@ -252,8 +296,9 @@ for net in "${NETS[@]}"; do
             die "❌ ${net}: ${BASE_S3}/${net}/services/${name}/ already has objects — refusing to overwrite."
         fi
 
-        log "${net}: minting ${name} against the existing root CA..."
-        make -C "${NVFLARE_DIR}" "provision-add-client-${ENV_NAME}" NET_NUMBER="${net_number}" CLIENT_NAME="${name}"
+        log "${net}: minting ${name} ${KEYLESS:+with no key}${KEYLESS:-against the existing root CA}..."
+        make -C "${NVFLARE_DIR}" "provision-add-client-${ENV_NAME}" NET_NUMBER="${net_number}" CLIENT_NAME="${name}" \
+            KEYLESS="${KEYLESS}"
         for f in "${REQUIRED_STARTUP_FILES[@]}"; do
             [[ -f "${workspace}/services/${name}/startup/${f}" ]] ||
                 die "❌ ${net}: the minted ${name} kit has no startup/${f}, so flip-api would never count it complete." \
@@ -275,6 +320,10 @@ for net in "${NETS[@]}"; do
             --recursive --only-show-errors --exclude '*' "${includes[@]}"
     done
 
+    if [[ -n "${KEYLESS}" ]]; then
+        log "${net}: done (${#MINT_NAMES[@]} keyless kits minted + uploaded)."
+        continue
+    fi
     # Refresh the mirrored CA registry so the next add from a fresh checkout signs
     # with a registry that knows these identities.
     aws s3 cp "${workspace}/state/cert.json" "${CA_STATE_S3}/${net}/cert.json" --only-show-errors

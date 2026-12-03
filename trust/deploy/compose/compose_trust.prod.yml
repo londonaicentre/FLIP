@@ -215,6 +215,8 @@ services:
     # fl-client did not, which is how AICP sat half-dead for weeks (FLIP#1204).
     # unless-stopped rather than always so an explicit `docker stop` is still honoured.
     restart: unless-stopped
+    # FLIP_UID or the image's flip user (FLIP#1731, see omop-db): it writes the FL enrolment store.
+    user: "${FLIP_UID:-1000}:${FLIP_GID:-1000}"
     # Port exposed on host for SSM port forwarding (swagger docs debugging).
     # Security group blocks all inbound — only reachable via SSM tunnel.
     ports:
@@ -226,6 +228,8 @@ services:
     cap_add:
       - CHOWN
     environment:
+      # uv's cache dir: under FLIP_UID the uid has no home (see imaging-api).
+      UV_CACHE_DIR: /tmp/uv-cache
       CENTRAL_HUB_API_URL: ${CENTRAL_HUB_API_URL}
       # DATA_ACCESS_API_URL, IMAGING_API_URL and TRUST_INTERNAL_SERVICE_KEY_HEADER
       # default in trust_api/config.py — not injected (see imaging-api note above).
@@ -244,6 +248,17 @@ services:
       # collector reports for it, so the hub's Connection Status names the FL build this
       # site runs (FLIP#1204). Same variable the fl-client-net-* overlays pin the image to.
       FL_CLIENT_IMAGE_TAG: ${DOCKER_FL_TAG:-}
+      # FL enrolment (FLIP#1851): with the kit's FL_ENROLMENT=true trust-api makes the FL client's key here,
+      # enrols it with the hub and keeps the credential in /fl-enrolment, which the fl-client reads.
+      FL_ENROLMENT: ${FL_ENROLMENT:-false}
+      FL_BACKEND: ${FL_BACKEND}
+      FL_ENROLMENT_STORE: dir
+      FL_ENROLMENT_DIR: /fl-enrolment
+    volumes:
+      # The enrolment store, ${FL_KIT_DIR}/enrolment: the trust Makefile sets the variable, and prepares the
+      # directory with its owner, only when FL_ENROLMENT=true. Otherwise nothing is written and /dev/null
+      # stands in (it exists on every Docker host, see data-access-api).
+      - ${FL_ENROLMENT_HOST_DIR:-/dev/null}:/fl-enrolment
 
   # --- Observability infrastructure ---
   # Third-party images come from FLIP's GHCR mirror, pinned by digest (trust/deploy/mirror-images.manifest).

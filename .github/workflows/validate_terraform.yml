@@ -36,6 +36,7 @@ on:
       # write paths; test_register_trusts_task_override.py reads flip-api's.
       - "flip-api/Dockerfile"
       - "fl-services/*/*/Dockerfile"
+      - "fl-services/signer/Dockerfile"
       - "fl-services/nvflare/fl-server/fl-server/entrypoint.sh"
       # test_flip_api_ses_iam.py reads the sender address the SES policy must allow.
       - "flip-api/src/flip_api/utils/constants.py"
@@ -86,6 +87,7 @@ on:
       # write paths; test_register_trusts_task_override.py reads flip-api's.
       - "flip-api/Dockerfile"
       - "fl-services/*/*/Dockerfile"
+      - "fl-services/signer/Dockerfile"
       - "fl-services/nvflare/fl-server/fl-server/entrypoint.sh"
       # test_flip_api_ses_iam.py reads the sender address the SES policy must allow.
       - "flip-api/src/flip_api/utils/constants.py"

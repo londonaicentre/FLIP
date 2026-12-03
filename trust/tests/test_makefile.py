@@ -742,5 +742,58 @@ class FlKitOwner(unittest.TestCase):
                     assert p.stat().st_mode & 0o077 == 0, f"{p} is {oct(p.stat().st_mode & 0o777)}"
 
 
+class FlEnrolment(unittest.TestCase):
+    """FL_ENROLMENT=true re-points the fl-client at the enrolment store; off, the stack is what it was (FLIP#1851)."""
+
+    PROBE = "probe-store:\n\t$(ensure_enrolment_dir)\n"
+    ON = KIT + "FL_ENROLMENT=true\n"
+    FLOWER_ON = kit_with("FL_BACKEND=nvflare", "FL_BACKEND=flower") + "FL_ENROLMENT=true\n"
+
+    def test_off_names_nothing_of_it(self):
+        for kit in (KIT, KIT + "FL_ENROLMENT=false\n"):
+            out = dry_run("up-fl-clients-kit", kit=kit)
+            for word in ("FL_ENROLMENT_HOST_DIR", "FL_KIT_STARTUP_MOUNT", "FL_SUPERNODE_KEY", "enrolment.yml"):
+                assert word not in out, f"{word} reached a kit without FL enrolment:\n{out}"
+            assert run_target("probe-store", kit=kit, probe=self.PROBE).returncode == 0
+
+    def test_nvflare_adds_the_overlay_and_moves_the_kit_startup(self):
+        out = dry_run("up-fl-clients-kit", kit=self.ON)
+        up = "\n".join(line for line in out.splitlines() if "docker compose" in line)
+        assert "-f deploy/compose/compose_trust.prod.nvflare.enrolment.yml" in up, up
+        assert 'FL_ENROLMENT_HOST_DIR="/nonexistent/fl-kit/enrolment" FL_KIT_STARTUP_MOUNT=/app/kit-startup' in up, up
+
+    def test_flower_reads_the_key_from_the_store(self):
+        out = dry_run("up-fl-clients-kit", kit=self.FLOWER_ON)
+        up = "\n".join(line for line in out.splitlines() if "docker compose" in line)
+        assert up
+        assert "enrolment.yml" not in up, up
+        assert "FL_SUPERNODE_KEYS_MOUNT=/fl-enrolment FL_SUPERNODE_KEY=/fl-enrolment/supernode_key" in up, up
+
+    def test_the_store_is_trust_apis_and_readable_by_the_client(self):
+        cases = {
+            self.ON: 'owner="1000:1000"; mode=700',
+            self.FLOWER_ON: 'owner="1000:49999"; mode=2750',
+            self.FLOWER_ON + "FLIP_UID=4242\nFLIP_GID=4243\n": 'owner="4242:4243"; mode=700',
+        }
+        for kit, expected in cases.items():
+            out = run_target("probe-store", kit=kit, probe=self.PROBE, dry=True).stdout
+            assert f'dir="/nonexistent/fl-kit/enrolment"; {expected}' in out, out
+
+    def test_bring_up_and_prepare_host_dirs_prepare_the_store(self):
+        for target in ("up-trust", "_upgrade-trust-apply", "up-fl-clients-kit", "prepare-host-dirs"):
+            assert 'dir="/nonexistent/fl-kit/enrolment"' in dry_run(target, kit=self.ON), target
+
+    def test_a_store_owned_by_someone_else_stops_the_bring_up(self):
+        """Run for real, unprivileged: the store cannot be given to uid 1000, so the fix is named."""
+        if os.getuid() in (0, 1000):
+            self.skipTest("this user can own the store")
+        with tempfile.TemporaryDirectory() as td:
+            kit = self.ON.replace("FL_KIT_DIR=/nonexistent/fl-kit", f"FL_KIT_DIR={td}")
+            result = run_target("probe-store", kit=kit, probe=self.PROBE)
+        assert result.returncode != 0, result.stdout
+        assert "must be 1000:1000 700" in result.stdout, result.stdout
+        assert "prepare-host-dirs" in result.stdout, result.stdout
+
+
 if __name__ == "__main__":
     main()

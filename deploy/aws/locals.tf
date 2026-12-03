@@ -48,6 +48,7 @@ locals {
     flip_api  = "flip-api.${local.flip_local_domain}"
     fl_api    = "fl-api-net-1.${local.flip_local_domain}"
     fl_server = "fl-server-net-1.${local.flip_local_domain}"
+    fl_signer = "fl-signer.${local.flip_local_domain}"
   }
 
   # Container port for flip-api. On EC2 + Docker Compose, the compose API_PORT is the
@@ -114,6 +115,12 @@ locals {
     AUTO_UPGRADE_TARGET_RELEASE = var.AUTO_UPGRADE_TARGET_RELEASE
   }
 
+  # FL_SIGNER_URL (FLIP#1851): where flip-api asks for NVFLARE certificates. Omitted on
+  # Flower, which has no signer; flip-api then leaves NVFLARE enrolments pending.
+  fl_signer_env = local.fl_signer_enabled ? {
+    FL_SIGNER_URL = "http://${local.service_discovery_names.fl_signer}:${local.fl_signer_port}"
+  } : {}
+
   # Env vars per service — the CANONICAL definition of production container
   # config (#936; the compose.prod*.yml files mirror a subset as the
   # local prod-image harness). fl_server/fl_api are the FLARE maps
@@ -130,7 +137,7 @@ locals {
   s3_regional_endpoint_host = "s3.${var.AWS_REGION}.amazonaws.com"
 
   ecs_task_env = {
-    flip_api = merge(local.enforce_mfa_env, local.auto_upgrade_target_env, {
+    flip_api = merge(local.enforce_mfa_env, local.auto_upgrade_target_env, local.fl_signer_env, {
       ENV        = "production"
       AWS_REGION = var.AWS_REGION
       # Pin boto3 to the regional S3 endpoint: the legacy global endpoint's
@@ -155,6 +162,7 @@ locals {
       FL_APP_DESTINATION_BUCKET      = local.fl_app_destination_uri
       NET_ENDPOINTS                  = local.net_endpoints_json
       FL_BACKEND                     = var.fl_backend
+      FL_ENROLMENT_REQUIRED          = tostring(var.fl_enrolment_required)
       # 5e9 (SI 5 GB), just under the 5 GiB Settings default: the browser upload
       # is a single presigned S3 POST (services.tf), capped by S3 at 5 GiB, and the
       # file plus _MULTIPART_OVERHEAD_BUFFER_BYTES and framing must fit. Larger files
@@ -234,6 +242,19 @@ locals {
       # Inert: the fl-api no longer reads it (#1479). Kept so this release plans as moves only;
       # it goes with the moved/removed cleanup once that has applied on both estates.
       BUNDLE_URL_ALLOWED_HOSTS = local.s3_regional_endpoint_host
+    }
+    # fl-signer (NVFLARE only, FLIP#1851). It checks the approving admin's token itself,
+    # against the user pool and app client flip-api signs users in with.
+    fl_signer = {
+      ENV                  = "production"
+      AWS_REGION           = var.AWS_REGION
+      SIGNER_KEY_BACKEND   = "kms"
+      SIGNER_KMS_KEY_IDS   = jsonencode({ for net, key in aws_kms_key.fl_root : net => key.arn })
+      SIGNER_OIDC_ISSUER   = "https://cognito-idp.${var.AWS_REGION}.amazonaws.com/${module.cognito.user_pool_id}"
+      SIGNER_OIDC_AUDIENCE = module.cognito.app_client_id
+      # Always rendered: an empty list is the signer's own refusal to issue, said in its log.
+      SIGNER_APPROVER_SUBJECTS     = jsonencode(var.fl_signer_approver_subjects)
+      SIGNER_HUB_APPROVER_SUBJECTS = jsonencode(var.fl_signer_hub_approver_subjects)
     }
     # Flower SuperLink (compose.prod.flower.yml fl-server-net-1), run by its supervisor
     # (#2162). TLS + SuperNode-auth flags travel as the container command (ecs_tasks.tf),

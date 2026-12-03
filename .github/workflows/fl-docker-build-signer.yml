@@ -1,0 +1,121 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+name: Build and Push FL Signer Docker Image
+
+on:
+  push:
+    branches: [main, develop]
+    # Release builds (FLIP#1204): every image, at the tag — see AGENTS.md "Docker image builds".
+    tags: ['v*.*.*']
+    paths:
+      - "fl-services/signer/**"
+      - ".github/workflows/fl-docker-build-signer.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    # Skip on forks: they cannot push to ghcr.io/londonaicentre, so this whole
+    # build-and-publish job would otherwise show a spurious CI failure on fork
+    # pushes. Upstream main/develop publishing is unchanged.
+    if: github.repository == 'londonaicentre/FLIP'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      REGISTRY: ghcr.io
+      ORG: londonaicentre
+      SIGNER_IMAGE: fl-signer
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      # A stable v<X.Y.Z> tag must point at a commit on main — releases are cut there by
+      # release.yml; pre-release (-rc.N) tags are the release-candidate path and pass.
+      - name: Release tag guard
+        uses: ./.github/actions/release-tag-guard
+
+      - name: Determine image tags
+        id: tags
+        run: |
+          # Immutable short-SHA tag (FLIP#751), the one a hub deploy pins. Length 7
+          # must match the tag resolution in deploy/aws/Makefile.
+          SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
+          [[ -n "$SHORT_SHA" ]] || { echo "::error::empty commit SHA — cannot compute the sha-<short7> tag"; exit 1; }
+          echo "SHORT_SHA=${SHORT_SHA}" >> $GITHUB_ENV
+
+          SIGNER_TAGS="${REGISTRY}/${ORG}/${SIGNER_IMAGE}:${{ github.sha }},${REGISTRY}/${ORG}/${SIGNER_IMAGE}:sha-${SHORT_SHA}"
+
+          # A release-tag run publishes :v<X.Y.Z> only — see AGENTS.md "Docker image builds".
+          # RELEASE is baked into the image as FLIP_RELEASE so its /health names the build.
+          RELEASE="sha-${SHORT_SHA}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RELEASE="${GITHUB_REF_NAME}"
+            SIGNER_TAGS="${REGISTRY}/${ORG}/${SIGNER_IMAGE}:${GITHUB_REF_NAME}"
+          fi
+
+          if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            SIGNER_TAGS="${SIGNER_TAGS},${REGISTRY}/${ORG}/${SIGNER_IMAGE}:prod"
+          elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
+            SIGNER_TAGS="${SIGNER_TAGS},${REGISTRY}/${ORG}/${SIGNER_IMAGE}:stag"
+          fi
+
+          echo "signer_tags=${SIGNER_TAGS}" >> $GITHUB_OUTPUT
+          echo "release=${RELEASE}" >> $GITHUB_OUTPUT
+          echo "Generated tags: ${SIGNER_TAGS}"
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login $REGISTRY -u ${{ github.actor }} --password-stdin
+
+      - name: Build FL Signer Image
+        env:
+          # Baked into the image as FLIP_RELEASE so /health names the build.
+          FLIP_RELEASE: ${{ steps.tags.outputs.release }}
+        run: |
+          docker build \
+            --build-arg FLIP_RELEASE="$FLIP_RELEASE" \
+            -f fl-services/signer/Dockerfile \
+            -t $REGISTRY/$ORG/$SIGNER_IMAGE:${{ github.sha }} fl-services/signer
+
+      # The image must start as a non-root user on a read-only root filesystem and refuse the
+      # dev-only file backend outside development; runs before the push, so a build that cannot is never published.
+      - name: Smoke test the image
+        run: |
+          img="$REGISTRY/$ORG/$SIGNER_IMAGE:${{ github.sha }}"
+          [[ "$(docker run --rm "$img" id -u)" != "0" ]] || { echo "::error::the image runs as root"; exit 1; }
+          oidc=(-e SIGNER_OIDC_ISSUER=https://issuer.invalid -e SIGNER_OIDC_AUDIENCE=smoke)
+          if docker run --rm --read-only "${oidc[@]}" -e ENV=production -e SIGNER_KEY_BACKEND=file -e SIGNER_KEY_DIR=/keys "$img"; then
+            echo "::error::the file backend started with ENV=production"; exit 1
+          fi
+          docker run -d --name signer-smoke --read-only --cap-drop ALL -p 127.0.0.1:8080:8080 "${oidc[@]}" \
+            -e ENV=development -e SIGNER_KEY_BACKEND=file -e SIGNER_KEY_DIR=/keys "$img"
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS http://127.0.0.1:8080/roots | grep -q "BEGIN CERTIFICATE" \
+            || { docker logs signer-smoke; echo "::error::no root certificate from /roots"; exit 1; }
+          docker rm -f signer-smoke
+
+      - name: Push FL Signer Image
+        env:
+          TAGS: ${{ steps.tags.outputs.signer_tags }}
+        run: |
+          for tag in ${TAGS//,/ }; do
+            docker tag "$REGISTRY/$ORG/$SIGNER_IMAGE:${{ github.sha }}" "$tag"
+            docker push "$tag"
+          done
+          echo "✅ Pushed FL signer."

@@ -194,6 +194,21 @@ endif
 ifneq ($(DOCKER_FL_PROXY_TAG),)
 export TF_VAR_fl_fleet_proxy_image_tag=${DOCKER_FL_PROXY_TAG}
 endif
+# NVFLARE's fl-signer, likewise (FLIP#1851).
+ifneq ($(DOCKER_FL_SIGNER_TAG),)
+export TF_VAR_fl_signer_image_tag=${DOCKER_FL_SIGNER_TAG}
+endif
+# Who may approve at the fl-signer (FLIP#1851): comma-separated Cognito `sub` values, turned
+# into the list Terraform reads. Unset leaves the default, an empty list: nothing is issued.
+fl_signer_comma := ,
+fl_signer_space := $(subst ,, )
+fl_signer_subjects = ["$(subst $(fl_signer_space),"$(fl_signer_comma)",$(strip $(subst $(fl_signer_comma), ,$(1))))"]
+ifneq ($(strip $(FL_SIGNER_APPROVER_SUBJECTS)),)
+export TF_VAR_fl_signer_approver_subjects=$(call fl_signer_subjects,$(FL_SIGNER_APPROVER_SUBJECTS))
+endif
+ifneq ($(strip $(FL_SIGNER_HUB_APPROVER_SUBJECTS)),)
+export TF_VAR_fl_signer_hub_approver_subjects=$(call fl_signer_subjects,$(FL_SIGNER_HUB_APPROVER_SUBJECTS))
+endif
 export TF_VAR_docker_registry=${DOCKER_REGISTRY}
 # One-shot EFS-provision utility image (default amazon/aws-cli from Docker Hub
 # in variables.tf). An LZA account has no internet egress, so its env file

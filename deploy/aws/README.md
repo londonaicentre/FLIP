@@ -392,6 +392,33 @@ curl -sSi -X OPTIONS "https://<api-host>/api/projects" \
 Step 5 is the one that matters: steps 2–4 can all look right while the browser is still blocked,
 because the allowlist the API is *serving* only changes at the restart in step 3.
 
+### The FL root key and the signer (NVFLARE, FLIP#1851)
+
+On an NVFLARE estate the root of each FL net is an asymmetric KMS key (`alias/flip-fl-root-net-1`, `kms.tf`), and the
+`fl-signer` service is the only thing that can sign with it. The first apply creates the key, and the net's root
+certificate is derived from its public key, so the key is never replaced: it carries `prevent_destroy`. The key, its
+alias and policy and the signer's role exist on a Flower estate too, unused, so that switching an estate's backend
+never plans to destroy the key; the service itself runs on NVFLARE only.
+
+- **Key policy.** The account can manage the key (describe, tag, enable, disable, change the policy, schedule deletion)
+  and cannot sign with it; `kms:Sign` and `kms:GetPublicKey` belong to `ecs-fl-signer-task-role` alone. An IAM policy
+  cannot grant signing, because the key policy does not delegate to IAM.
+- **Service.** One small Fargate task in the app subnets, no load balancer, no ECS Exec. flip-api reaches it at
+  `fl-signer.<namespace>:8080` (`FL_SIGNER_URL`); its security group admits only flip-api's. It verifies the approving
+  admin's token against the Cognito pool itself, so it needs HTTPS to KMS and to `cognito-idp.<region>.amazonaws.com`.
+- **Before the first apply.** The platform's CI bootstrap must list `ecs-fl-signer-task-role` among its managed roles,
+  the workload permissions boundary must allow `kms:Sign` and `kms:GetPublicKey`, and the app subnets must reach KMS.
+- **Image.** `ghcr.io/londonaicentre/fl-signer`, pinned by `DOCKER_FL_SIGNER_TAG`; with none built at the deployed
+  commit the running tag is kept, and on a first deploy the configured FL tag.
+- **Who may approve (set this, or nothing is issued).** The signer refuses to issue until it is told whose token
+  counts. Two optional keys, each a comma-separated list of Cognito `sub` values (user ids, not secrets):
+  `FL_SIGNER_APPROVER_SUBJECTS`, the hub admins allowed to approve a trust's FL enrolment, and
+  `FL_SIGNER_HUB_APPROVER_SUBJECTS`, the operators allowed to issue the hub's own FL certificates
+  (`make -C fl-services/nvflare issue-hub-certs`). For CI, create both as GitHub environment **variables** on
+  `aws-stag` and `aws-prod`; for a laptop run, put the same lines in the operator env file. A user's `sub` is
+  `aws cognito-idp admin-get-user --user-pool-id <pool> --username <email>`. Unset means an empty list.
+- **Enrolment for every trust.** `fl_enrolment_required` (default `false`) sets flip-api's `FL_ENROLMENT_REQUIRED`.
+
 ### Growing the FL kit-slot pool (`add-fl-kits`)
 
 When to run `make add-fl-kits N=<n>`, what it asks and how to recover a failed run:
@@ -419,6 +446,12 @@ whose kit was deleted is never signed twice) via `nvflare provision --add_client
 uploads **only** the new kits additively (never `aws s3 sync --delete`), the five required startup files last so a
 half-uploaded kit never counts, and refreshes each net's mirrored CA state (`cert.json` under `fl-flare-ca-state/`,
 a prefix no ECS task role can read; see the nvflare README for estates that still hold it among the kits).
+
+**A keyless network (FLIP#1851)** has no CA here: each trust makes its own key and enrols it. The script
+recognises one by a net with no CA state anywhere whose kits in S3 hold no `client.key`, and then mints with
+`KEYLESS=1`, requires only `fed_client.json` and `sub_start.sh`, numbers from the kits in S3 alone, and restores,
+verifies and uploads no CA state. A net with no CA state whose kits do hold a key is still refused, as is a mix
+of keyed and keyless nets.
 
 **On a Flower hub the SuperNode keys are the pool (FLIP#1942).** flip-api's slot pool is every slot `Trust_<N>`
 whose key pair `keys/supernode_credentials_<N>` and `.pub` is complete on every net under
@@ -746,7 +779,7 @@ deploy/aws/
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
 ├── rds_proxy.tf                # RDS Proxy + IAM DB auth
-├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
+├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager); the FL root signing key per net (used on NVFLARE)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories
 ├── s3_logging.tf               # S3 server-access-log bucket for every FLIP application bucket
 ├── data.tf                     # Shared data sources

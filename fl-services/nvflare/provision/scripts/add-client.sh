@@ -57,13 +57,25 @@ fi
 # holds the root CA the new client's cert is signed against. provision-network.sh
 # leaves state/ in place (it only deletes the prod_NN snapshot), so a prior
 # `make provision`/`provision-prod` is the prerequisite.
-if [[ ! -f "${WORKSPACE_DIR}/state/cert.json" ]]; then
+#
+# KEYLESS=1 (FLIP#1851): the net holds no CA, so the new kit is the client template under another
+# name, with no key or certificate, and there is no state/ to need.
+KEYLESS="${KEYLESS:-}"
+if [[ -n "${KEYLESS}" ]]; then
+    if [[ -f "${WORKSPACE_DIR}/state/cert.json" ]]; then
+        echo "Error: net-${NET_NUMBER} in ${WORKSPACE_PARENT_DIR} was provisioned with keys; drop KEYLESS=1." >&2
+        exit 1
+    fi
+elif [[ ! -f "${WORKSPACE_DIR}/state/cert.json" ]]; then
     echo "Error: ${WORKSPACE_DIR}/state/cert.json not found — net-${NET_NUMBER} is not provisioned." >&2
-    echo "       Provision it first (e.g. make -C fl-services/nvflare provision NET_NUMBER=${NET_NUMBER})." >&2
+    echo "       Provision it first (e.g. make -C fl-services/nvflare provision NET_NUMBER=${NET_NUMBER})," >&2
+    echo "       or pass KEYLESS=1 if it was provisioned keyless." >&2
     exit 1
 fi
 
-if [[ ! -f "${SERVICES_DIR}/${SERVER_DEST}/startup/rootCA.pem" ]]; then
+# A keyless server kit gets its rootCA.pem later, from the signer; fed_server.json is always there.
+SERVER_KIT_FILE="startup/$([[ -n "${KEYLESS}" ]] && echo fed_server.json || echo rootCA.pem)"
+if [[ ! -f "${SERVICES_DIR}/${SERVER_DEST}/${SERVER_KIT_FILE}" ]]; then
     echo "Error: server kit not found at ${SERVICES_DIR}/${SERVER_DEST}/ — net-${NET_NUMBER} is not fully provisioned." >&2
     exit 1
 fi
@@ -98,7 +110,13 @@ fi
 TEMPLATE="$(yq -o=json '[.participants[] | select(.type == "client")][0] | del(.name)' "${PROJECT_YAML}" | yq -P '.' -)"
 
 ADD_CLIENT_YAML="$(mktemp -t add_client.XXXXXX.yml)"
-trap 'rm -f "${ADD_CLIENT_YAML}"' EXIT
+KEYLESS_YAML=""
+trap 'rm -f "${ADD_CLIENT_YAML}" "${KEYLESS_YAML}"' EXIT
+if [[ -n "${KEYLESS}" ]]; then
+    KEYLESS_YAML="$(mktemp -t keyless_project.XXXXXX.yml)"
+    keyless_project_yaml "${PROJECT_YAML}" > "${KEYLESS_YAML}"
+    PROJECT_YAML="${KEYLESS_YAML}"
+fi
 {
     printf 'name: %s\n' "${NEW_CLIENT_NAME}"
     printf '%s\n' "${TEMPLATE}"
@@ -139,14 +157,16 @@ vlog "New prod snapshot: ${PROD_DIR}"
 echo "Restructuring new client into ${SERVICES_DIR}/${NEW_CLIENT_NAME}..."
 restructure_participant "${NEW_CLIENT_NAME}" "${NEW_CLIENT_NAME}"
 
-# Sanity check: the new client must be on the network's existing root CA.
-NEW_CA="${SERVICES_DIR}/${NEW_CLIENT_NAME}/startup/rootCA.pem"
-SERVER_CA="${SERVICES_DIR}/${SERVER_DEST}/startup/rootCA.pem"
-if ! cmp -s "${SERVER_CA}" "${NEW_CA}"; then
-    echo "Error: ${NEW_CLIENT_NAME}'s rootCA.pem does not match the server's — CA mismatch, aborting." >&2
-    exit 1
+# Sanity check: the new client must be on the network's existing root CA (a keyless kit holds none).
+if [[ -z "${KEYLESS}" ]]; then
+    NEW_CA="${SERVICES_DIR}/${NEW_CLIENT_NAME}/startup/rootCA.pem"
+    SERVER_CA="${SERVICES_DIR}/${SERVER_DEST}/startup/rootCA.pem"
+    if ! cmp -s "${SERVER_CA}" "${NEW_CA}"; then
+        echo "Error: ${NEW_CLIENT_NAME}'s rootCA.pem does not match the server's — CA mismatch, aborting." >&2
+        exit 1
+    fi
+    vlog "rootCA.pem matches the server — new client is on the existing CA."
 fi
-vlog "rootCA.pem matches the server — new client is on the existing CA."
 
 # --- Clean up -----------------------------------------------------------------
 
@@ -155,6 +175,11 @@ vlog "Removing directory: ${PROD_DIR}"
 rm -rf "${PROD_DIR}"
 
 echo ""
+if [[ -n "${KEYLESS}" ]]; then
+    rm -rf "${WORKSPACE_DIR}/state"  # NVFLARE leaves it empty
+    echo "Client '${NEW_CLIENT_NAME}' added to net-${NET_NUMBER}: a keyless kit at ${SERVICES_DIR}/${NEW_CLIENT_NAME}/"
+    exit 0
+fi
 echo "Client '${NEW_CLIENT_NAME}' added to net-${NET_NUMBER} successfully"
 echo "  Kit: ${SERVICES_DIR}/${NEW_CLIENT_NAME}/ (gitignored), signed by the existing root CA"
 echo "  Existing participants were left untouched (no re-provision, no cert churn)."

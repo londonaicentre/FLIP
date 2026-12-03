@@ -46,6 +46,14 @@ then, so that no reset can be overtaken by the start-up's, it serves on ``SUPERV
   the SuperLink running now, null and empty while none is ready, and the slot of every key in ``KEYS_DIR``.
   Every start of ``flower-superlink`` (start-up, each reset, the restart after a failed one) has a fresh random
   id, so a caller that compares ids before and after a step knows whether the SuperLink restarted in between.
+- ``PUT /keys/<slot>`` with ``{"public_key": "<OpenSSH line>"}`` and ``DELETE /keys/<slot>``, with the same header:
+  write or remove the slot's key file in ``KEYS_DIR`` (FLIP#1851: a key a trust made itself, approved on the hub)
+  and answer 200 ``{"lifetime": "<id>" | null, "node_id": "<node-id>" | null}``, the slot's node on the SuperLink
+  running now. An idle lifetime registers or unregisters the key at once, so it goes on holding every key; a run
+  lifetime keeps its selection, and only the file changes. ``DELETE`` of an absent key is a 200 too. Their errors:
+  400 for a malformed slot or body, a key that is not an OpenSSH EC key on a NIST curve, or one another slot
+  holds; 401; 502 when the SuperLink refused the change; 503 when it did not answer in time or ``KEYS_DIR``
+  cannot be written; 500 for anything else. The key file is changed first, so the next reset agrees with it.
 
 If the SuperLink exits outside a reset, the supervisor exits with its status, so the container restarts idle.
 
@@ -70,6 +78,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
@@ -130,6 +139,18 @@ def log(message: str) -> None:
     print(f"superlink-supervisor: {message}", file=sys.stderr, flush=True)
 
 
+def slot_key_path(slot: str, keys_dir: Path) -> Path:
+    """Return where a kit slot's SuperNode public key file is kept, present or not.
+
+    Raises:
+        ValueError: If the name is not ``Trust_<N>``.
+    """
+    match = SLOT.fullmatch(slot)
+    if match is None:
+        raise ValueError(f"unknown slot {slot!r}: a slot is named Trust_<N>")
+    return keys_dir / f"supernode_credentials_{match.group(1)}.pub"
+
+
 def slot_key_file(slot: str, keys_dir: Path) -> Path:
     """Return the SuperNode public key file of a kit slot.
 
@@ -143,10 +164,7 @@ def slot_key_file(slot: str, keys_dir: Path) -> Path:
     Raises:
         ValueError: If the name is not ``Trust_<N>`` or the key file is missing.
     """
-    match = SLOT.fullmatch(slot)
-    if match is None:
-        raise ValueError(f"unknown slot {slot!r}: a slot is named Trust_<N>")
-    path = keys_dir / f"supernode_credentials_{match.group(1)}.pub"
+    path = slot_key_path(slot, keys_dir)
     if not path.is_file():
         raise ValueError(f"no key file for slot {slot!r}: {path.name} is not in {keys_dir}")
     check_key_file(path)
@@ -163,26 +181,55 @@ def check_key_file(path: Path) -> None:
         text = path.read_text()
     except (OSError, UnicodeDecodeError) as e:
         raise ValueError(f"{path.name} cannot be read: {e}") from e
+    check_key(text, path.name)
+
+
+def check_key(text: str, name: str) -> None:
+    """Check that a text is a key ``flwr supernode register`` loads; ``name`` is what an error calls it.
+
+    Raises:
+        ValueError: When it is anything but an OpenSSH ECDSA public key on a NIST curve.
+    """
     fields = text.split()
     if len(fields) < 2 or fields[0] not in KEY_TYPES:
-        raise ValueError(f"{path.name} is not an OpenSSH ECDSA public key ({', '.join(KEY_TYPES)})")
+        raise ValueError(f"{name} is not an OpenSSH ECDSA public key ({', '.join(KEY_TYPES)})")
     try:
         blob = base64.b64decode(fields[1], validate=True)
     except binascii.Error as e:
-        raise ValueError(f"{path.name} does not hold a base64 key: {e}") from e
+        raise ValueError(f"{name} does not hold a base64 key: {e}") from e
     # The blob opens with its own key type, length-prefixed; a key labelled with another curve is refused.
-    name = fields[0].encode()
-    if blob[:4] != len(name).to_bytes(4, "big") or blob[4 : 4 + len(name)] != name:
-        raise ValueError(f"{path.name} holds a key that is not the {fields[0]} key it is labelled as")
+    kind = fields[0].encode()
+    if blob[:4] != len(kind).to_bytes(4, "big") or blob[4 : 4 + len(kind)] != kind:
+        raise ValueError(f"{name} holds a key that is not the {fields[0]} key it is labelled as")
     if serialization is None:
         return
     # Loaded as flwr loads it, so a truncated or corrupt key is refused too.
     try:
         key = serialization.load_ssh_public_key(text.encode())
     except (ValueError, UnsupportedAlgorithm) as e:
-        raise ValueError(f"{path.name} does not hold a key that loads: {e}") from e
+        raise ValueError(f"{name} does not hold a key that loads: {e}") from e
     if not isinstance(key, EllipticCurvePublicKey):
-        raise ValueError(f"{path.name} does not hold an EC public key")
+        raise ValueError(f"{name} does not hold an EC public key")
+
+
+def held_key(path: Path) -> str | None:
+    """The base64 key a key file holds, None when it holds none."""
+    try:
+        return path.read_text().split()[1]
+    except (OSError, UnicodeDecodeError, IndexError):
+        return None
+
+
+def write_key_file(path: Path, text: str) -> None:
+    """Write a key file whole or not at all (0644, a public key): no reset ever reads half of one."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def warn_if_keys_checked_by_form() -> None:
@@ -253,6 +300,10 @@ class Supervisor:
         self._nodes: dict[str, str] = {}
         self._slots: list[str] | None = None
         self.ready = False
+        # Under the reset lock: the key each slot is registered with in this lifetime, and the keys unregistered
+        # in it, which flwr goes on counting as in use.
+        self._held: dict[str, str | None] = {}
+        self._retired: set[str | None] = set()
 
     def lifetime(self) -> dict[str, Any]:
         """The SuperLink running now (null and empty while none is ready), and the slot of every key file."""
@@ -317,28 +368,32 @@ class Supervisor:
                 key registered.
         """
         with self._lock:
-            names = self._every_slot() if slots is None else list(dict.fromkeys(slots))
-            key_files = {slot: slot_key_file(slot, self._keys_dir) for slot in names}
+            return self._reset(slots)
+
+    def _reset(self, slots: list[str] | None) -> tuple[str, dict[str, str], list[str] | None]:
+        """``reset``, under the reset lock."""
+        names = self._every_slot() if slots is None else list(dict.fromkeys(slots))
+        key_files = {slot: slot_key_file(slot, self._keys_dir) for slot in names}
+        self.stop()
+        try:
+            self._start()
+            nodes = {slot: self._register(slot, path) for slot, path in key_files.items()}
+        except Exception as e:
+            # Never leave the SuperLink holding part of the selection.
             self.stop()
             try:
                 self._start()
-                nodes = {slot: self._register(slot, path) for slot, path in key_files.items()}
-            except Exception as e:
-                # Never leave the SuperLink holding part of the selection.
-                self.stop()
-                try:
-                    self._start()
-                except Exception as err:
-                    log(f"the SuperLink did not restart with no key registered: {err!r}")
-                if isinstance(e, (RefusedError, NotReadyError)):
-                    raise
-                # Anything else also happened after the stop: never reported as "nothing restarted".
-                raise NotReadyError(f"the SuperLink could not be restarted: {e!r}") from e
-            selection = None if slots is None else names
-            with self._state_lock:
-                self._nodes, self._slots = nodes, selection
-                self.ready = True
-                return str(self._lifetime), nodes, selection
+            except Exception as err:
+                log(f"the SuperLink did not restart with no key registered: {err!r}")
+            if isinstance(e, (RefusedError, NotReadyError)):
+                raise
+            # Anything else also happened after the stop: never reported as "nothing restarted".
+            raise NotReadyError(f"the SuperLink could not be restarted: {e!r}") from e
+        selection = None if slots is None else names
+        with self._state_lock:
+            self._nodes, self._slots = nodes, selection
+            self.ready = True
+            return str(self._lifetime), nodes, selection
 
     def _every_slot(self) -> list[str]:
         try:
@@ -356,6 +411,7 @@ class Supervisor:
         """
         with self._state_lock:
             self.ready, self._lifetime, self._nodes, self._slots = False, None, {}, None
+        self._held, self._retired = {}, set()
         child, self._child = self._child, None
         if child is not None:
             stop_group(child, STOP_TIMEOUT_SECONDS, log)
@@ -394,7 +450,81 @@ class Supervisor:
         # Flower answers a refused key with exit status 0 and "success": false, so only the reply counts.
         if reply.get("success") is not True or "node-id" not in reply:
             raise RefusedError(f"the SuperLink refused the key of {slot}: {reply.get('error-message', reply)}")
+        self._held[slot] = held_key(key_file)
         return str(reply["node-id"])
+
+    def _unregister(self, slot: str) -> None:
+        try:
+            reply = self._flwr(["unregister", self._nodes[slot], "local"], FLWR_TIMEOUT_SECONDS)
+        except FlwrTimeoutError as e:
+            raise NotReadyError(f"the SuperLink did not unregister {slot} within {e}") from e
+        except FlwrOutputError as e:
+            raise RefusedError(f"flwr printed no JSON for unregistering {slot}: {e}") from e
+        if reply.get("success") is not True:
+            raise RefusedError(f"the SuperLink did not unregister {slot}: {reply.get('error-message', reply)}")
+        with self._state_lock:
+            del self._nodes[slot]
+        self._retired.add(self._held.pop(slot))
+
+    def put_key(self, slot: str, public_key: str) -> dict[str, str | None]:
+        """Write a slot's key file and, on an idle lifetime, register it at once in place of the slot's old key.
+
+        Args:
+            slot: The slot name, ``Trust_<N>``.
+            public_key: The SuperNode's OpenSSH public key line.
+
+        Returns:
+            The id of the SuperLink lifetime running now and the slot's node on it, each None when it has none.
+
+        Raises:
+            ValueError: The slot is malformed, or the key is not one flwr loads or is another slot's; nothing changed.
+            OSError: The key file could not be written.
+            RefusedError: The SuperLink refused the change; the key file is written, and the next reset registers it.
+            NotReadyError: The SuperLink did not answer in time; as above.
+        """
+        path = slot_key_path(slot, self._keys_dir)
+        text = " ".join(public_key.split()[:2]) + "\n"
+        check_key(text, f"the key of {slot}")
+        key = text.split()[1]
+        with self._lock:
+            # flwr registers a key once, so two slots holding one key would fail every reset to idle.
+            for other in self._keys_dir.iterdir():
+                if KEY_FILE.fullmatch(other.name) and other != path and held_key(other) == key:
+                    raise ValueError(f"the key of {slot} is the key in {other.name}")
+            if held_key(path) != key:
+                write_key_file(path, text)
+            if self.ready and self._slots is None:
+                if slot in self._nodes and self._held[slot] != key:
+                    self._unregister(slot)
+                if slot not in self._nodes and key in self._retired:
+                    self._reset(None)  # the only way flwr takes back a key it unregistered
+                elif slot not in self._nodes:
+                    node_id = self._register(slot, path)
+                    with self._state_lock:
+                        self._nodes[slot] = node_id
+            return self._key_reply(slot)
+
+    def delete_key(self, slot: str) -> dict[str, str | None]:
+        """Remove a slot's key file, absent or not, and on an idle lifetime unregister its key at once.
+
+        Returns:
+            As ``put_key``.
+
+        Raises:
+            ValueError: The slot is malformed.
+            OSError: The key file could not be removed.
+            RefusedError: The SuperLink did not unregister the key; the file is gone, and asking again retries it.
+            NotReadyError: The SuperLink did not answer in time; as above.
+        """
+        path = slot_key_path(slot, self._keys_dir)
+        with self._lock:
+            path.unlink(missing_ok=True)
+            if self.ready and self._slots is None and slot in self._nodes:
+                self._unregister(slot)
+            return self._key_reply(slot)
+
+    def _key_reply(self, slot: str) -> dict[str, str | None]:
+        return {"lifetime": self._lifetime if self.ready else None, "node_id": self._nodes.get(slot)}
 
     def _flwr(self, args: list[str], timeout: float) -> dict[str, Any]:
         """Run ``flwr supernode <args> --format json`` and return the JSON object it prints.
@@ -427,7 +557,7 @@ class Supervisor:
 
 
 def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler]:
-    """Build the request handler serving ``/health`` and ``/reset``."""
+    """Build the request handler serving ``/health``, ``/lifetime``, ``/reset`` and ``/keys/<slot>``."""
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10  # a client that stops sending cannot hold a server thread
@@ -465,14 +595,51 @@ def handler_for(supervisor: Supervisor, key: str) -> type[BaseHTTPRequestHandler
             log(f"reset: registered {', '.join(nodes) or 'no slot'}")
             self._reply(200, {"lifetime": lifetime, "nodes": nodes, "slots": selection})
 
+        def do_PUT(self) -> None:
+            self._change_key(lambda slot: supervisor.put_key(slot, self._public_key()))
+
+        def do_DELETE(self) -> None:
+            self._change_key(supervisor.delete_key)
+
+        def _change_key(self, change: Callable[[str], dict[str, str | None]]) -> None:
+            if not self.path.startswith("/keys/"):
+                return self._reply(404, {"detail": "not found"})
+            if not self._authorised():
+                return self._reply(401, {"detail": f"missing or wrong {KEY_HEADER}"})
+            slot = self.path.removeprefix("/keys/")
+            try:
+                reply = change(slot)
+            except ValueError as e:
+                return self._reply(400, {"detail": str(e)})
+            except RefusedError as e:
+                log(f"key change failed: {e}")
+                return self._reply(502, {"detail": str(e)})
+            except (NotReadyError, OSError) as e:
+                log(f"key change failed: {e}")
+                return self._reply(503, {"detail": str(e)})
+            except Exception as e:  # answer the caller rather than drop the connection
+                log(f"key change failed: {e!r}")
+                return self._reply(500, {"detail": "the key change failed; see the supervisor's log"})
+            log(f"{self.command} key of {slot}: node {reply['node_id']}")
+            self._reply(200, reply)
+
+        def _public_key(self) -> str:
+            body = self._body('{"public_key": "<OpenSSH public key>"}')
+            if not isinstance(body, dict) or not isinstance(body.get("public_key"), str):
+                raise ValueError('the body must be {"public_key": "<OpenSSH public key>"}')
+            return body["public_key"]
+
+        def _body(self, shape: str) -> Any:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= MAX_BODY_BYTES:
+                raise ValueError(f"the body must be {shape}, at most {MAX_BODY_BYTES} bytes")
+            return json.loads(self.rfile.read(length))
+
         def _authorised(self) -> bool:
             return hmac.compare_digest(self.headers.get(KEY_HEADER, "").encode(), key.encode())
 
         def _slots(self) -> list[str] | None:
-            length = int(self.headers.get("Content-Length") or 0)
-            if not 0 < length <= MAX_BODY_BYTES:
-                raise ValueError(f'the body must be {{"slots": [...] | null}}, at most {MAX_BODY_BYTES} bytes')
-            body = json.loads(self.rfile.read(length))
+            body = self._body('{"slots": [...] | null}')
             if not isinstance(body, dict) or "slots" not in body:
                 raise ValueError('the body must be {"slots": [...] | null}')
             slots = body["slots"]

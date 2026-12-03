@@ -43,6 +43,7 @@ from flip_api.config import get_settings
 from flip_api.db.models.main_models import FLKitSlot, Trust
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.scripts.register_trust import HUB_SHARED_ENV_KEYS
+from flip_api.trusts_services.services import fl_signer
 from flip_api.trusts_services.services.register_trust import KIT_UNSAFE, TRUST_CODE, RegisteredTrust
 from flip_api.utils.encryption import get_aes_key
 from flip_api.utils.s3_client import S3Client, parse_s3_path
@@ -52,6 +53,8 @@ PBKDF2_ITERATIONS = 600_000
 
 # The files a FLARE client cannot start without; a slot missing one on any net is not handed out.
 _FLARE_REQUIRED = ("client.crt", "client.key", "rootCA.pem", "fed_client.json", "sub_start.sh")
+# Of those, what a keyless kit leaves out (FLIP#1851): the trust enrols its own key, and the root is the signer's.
+_FLARE_CREDENTIALS = ("client.crt", "client.key", "rootCA.pem")
 
 # Hub-shared keys that record what a site has installed. install-kit never overwrites them on a live
 # site (the upgrade verb owns them), so a new hub build alone is not a kit update.
@@ -69,6 +72,8 @@ class KitParts:
     backend: FLBackend
     shared: dict[str, str]
     files: dict[str, bytes]
+    # A keyless kit: the trust enrols an FL key it makes itself (FL_ENROLMENT_REQUIRED).
+    fl_enrolment: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,26 +148,52 @@ def hub_shared_digest(shared: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(visible, sort_keys=True).encode()).hexdigest()
 
 
+def _signer_roots(nets: list[str]) -> dict[str, str]:
+    """Each net's root certificate from the fl-signer, for a keyless NVFLARE kit."""
+    try:
+        roots = fl_signer.roots()
+    except (fl_signer.SignerUnavailable, fl_signer.SignerRefused) as e:
+        raise TrustKitError(f"This hub cannot issue kits: {e}.") from e
+    missing = sorted(set(nets) - set(roots))
+    if missing:
+        raise TrustKitError(f"This hub cannot issue kits: the FL signer has no root for {', '.join(missing)}.")
+    return roots
+
+
 def _fl_files(
-    source: _KitSource, backend: FLBackend, slot_name: str, slot_number: int, nets: list[str]
+    source: _KitSource, backend: FLBackend, slot_name: str, slot_number: int, nets: list[str], keyless: bool = False
 ) -> dict[str, bytes]:
     """This slot's FL files on every net the hub runs, keyed by their path inside the kit.
 
     Flower's are picked by name, never by folder: the same tree holds the SuperLink's private key and
-    every other trust's.
+    every other trust's. A keyless kit carries no credential: NVFLARE's ``startup/`` goes without the
+    client key and certificate and takes ``rootCA.pem`` from the fl-signer; Flower's is ``ca.crt`` alone.
 
     Raises:
         TrustKitError: The slot lacks a file on one of the nets, so its client could not join that net.
     """
     files: dict[str, bytes] = {}
+    roots = _signer_roots(nets) if keyless and backend is FLBackend.NVFLARE else {}
     for net in nets:
         if backend is FLBackend.NVFLARE:
             slot_dir = f"{net}/services/{slot_name}"
-            paths = [p for p in source.list(slot_dir) if p.startswith((f"{slot_dir}/startup/", f"{slot_dir}/local/"))]
-            missing = [name for name in _FLARE_REQUIRED if f"{slot_dir}/startup/{name}" not in paths]
+            left_out = tuple(f"{slot_dir}/startup/{name}" for name in _FLARE_CREDENTIALS) if keyless else ()
+            paths = [
+                p
+                for p in source.list(slot_dir)
+                if p.startswith((f"{slot_dir}/startup/", f"{slot_dir}/local/")) and p not in left_out
+            ]
+            required = [name for name in _FLARE_REQUIRED if not (keyless and name in _FLARE_CREDENTIALS)]
+            missing = [name for name in required if f"{slot_dir}/startup/{name}" not in paths]
+            if keyless:
+                files[f"fl-kit/{slot_dir}/startup/rootCA.pem"] = roots[net].encode()
         else:
-            wanted = [f"{net}/certificates/ca.crt", f"{net}/keys/supernode_credentials_{slot_number}"]
-            present = set(source.list(f"{net}/certificates")) | set(source.list(f"{net}/keys"))
+            wanted = [f"{net}/certificates/ca.crt"]
+            if not keyless:
+                wanted.append(f"{net}/keys/supernode_credentials_{slot_number}")
+            present = set(source.list(f"{net}/certificates"))
+            if not keyless:
+                present |= set(source.list(f"{net}/keys"))
             paths = [p for p in wanted if p in present]
             missing = [p.rsplit("/", 1)[1] for p in wanted if p not in present]
         if missing:
@@ -233,8 +264,11 @@ def load_kit_parts(trust: Trust, slot: FLKitSlot) -> KitParts:
         slot.slot_name,
         slot.slot_number,
         sorted(settings.NET_ENDPOINTS),
+        keyless=settings.FL_ENROLMENT_REQUIRED,
     )
-    return KitParts(backend=settings.FL_BACKEND, shared=shared, files=files)
+    return KitParts(
+        backend=settings.FL_BACKEND, shared=shared, files=files, fl_enrolment=settings.FL_ENROLMENT_REQUIRED
+    )
 
 
 def build_kit(registered: RegisteredTrust, parts: KitParts) -> BuiltKit:
@@ -256,6 +290,8 @@ def build_kit(registered: RegisteredTrust, parts: KitParts) -> BuiltKit:
         "fl_kit_slot_number": slot.slot_number,
         "hub_shared": parts.shared,
     }
+    if parts.fl_enrolment:
+        kit["fl_enrolment"] = True
     kind: Literal["full", "update"] = "update"
     if registered.trust_api_key and registered.trust_internal_service_key:
         kind = "full"

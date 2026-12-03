@@ -44,6 +44,14 @@ class ClientInfoModel(BaseModel):
     status: str
 
 
+class SuperNodeKeyRequest(BaseModel):
+    """The public key of a SuperNode whose trust made its own key pair (FLIP#1851); the private key stays there."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    public_key: str = Field(max_length=1024)
+
+
 # Sanity cap on a job's GPU count — the same contract as the FLARE fl-api's (FLIP#70).
 MAX_GPUS_PER_SITE = 8
 

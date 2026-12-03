@@ -522,6 +522,14 @@ cache and the cohort snapshots all land under that one directory (FLIP#2113); an
 own settings, sending the host's public egress IP to the hub team, and `make onboard-onprem-trust` /
 `make up-onprem-trust`. This replaces steps 1 to 4 below. Kubernetes, EC2 and Azure nodes keep the route below.
 
+**FL enrolment.** With `FL_ENROLMENT=true` in the kit file (set for you when the hub issues kits without FL
+keys) the kit holds no FL private key. trust-api makes one on this host at first start, keeps it under
+`FL_KIT_DIR/enrolment`, and sends only the public half to the hub. The FL client starts once a FLIP admin has
+approved it: read them the fingerprint that `make -C trust fl-enrolment-status KIT=<CODE>` prints (the
+readiness checklist's *FL enrolment* row shows it too), by phone or in person. `prepare-host-dirs` prepares
+that directory with the others. See
+[FL enrolment](https://londonaicentreflip.readthedocs.io/en/latest/sys-admin/admin-fl-enrolment.html).
+
 **Kit sent by the hub admin.**
 
 1. The hub admin scaffolds and registers your kit

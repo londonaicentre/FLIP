@@ -47,8 +47,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -57,7 +59,7 @@ if str(HERE) not in sys.path:
 
 from kitfile import is_placeholder, kit_path, read_env_vars, resolve_env  # noqa: E402
 from naming import SECRET_KIT_VAR, SECRETS, Names, NamingError, with_derived_secrets  # noqa: E402
-from spec_templates import SECRET_MAP, governance_document  # noqa: E402
+from spec_templates import SECRET_MAP, fl_enrolment, governance_document  # noqa: E402
 
 #: The secrets the FL client's own role may read: what its spec maps, nothing more.
 FL_CLIENT_SECRETS = frozenset(SECRET_MAP["fl-client"])
@@ -208,12 +210,34 @@ def fl_nets_from_kit(kit: dict[str, str]) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def _is_private_key(path: Path) -> bool:
+    """A PEM or OpenSSH private key, by its first line (FLARE ``client.key``, Flower ``supernode_credentials_<N>``)."""
+    with open(path, "rb") as f:
+        return b"PRIVATE KEY-----" in f.read(64)
+
+
+def _copy_without_private_keys(source: Path, target: Path) -> list[str]:
+    """Copy a kit tree leaving every private key behind. Returns the names left out."""
+    left_out: list[str] = []
+
+    def private_keys(directory: str, entries: list[str]) -> list[str]:
+        keys = [e for e in entries if (Path(directory) / e).is_file() and _is_private_key(Path(directory) / e)]
+        left_out.extend(str((Path(directory) / e).relative_to(source)) for e in keys)
+        return keys
+
+    shutil.copytree(source, target, ignore=private_keys)
+    return left_out
+
+
 def push_fl_kit(snow: str, connection: str, names: Names, kit: dict[str, str], kit_dir: Path, dry_run: bool) -> None:
     """Push each FL net's participant material under its own ``net-<N>/`` prefix.
 
     The prefix is the whole point: the fl-client spec mounts ``@...FL_KIT/net-<N>``, so
     material pushed to the stage root, or to the wrong prefix, is either invisible to
     the client or visible to every client (which is the isolation rule this preserves).
+
+    An enrolling trust (``FL_ENROLMENT=true``, FLIP#1851) makes its own key, so a private key
+    still in the kit directory is never uploaded.
     """
     if not kit_dir.exists():
         raise SyncError(
@@ -224,8 +248,16 @@ def push_fl_kit(snow: str, connection: str, names: Names, kit: dict[str, str], k
         source = kit_dir / f"net-{net}"
         if not source.exists():
             raise SyncError(f"FL kit has no net-{net} directory at {source} (FL_NETS names it)")
-        stage_push(snow, connection, source, f"@{names.stage('FL_KIT')}/net-{net}/", dry_run)
-        print(f"  ✓ FL kit net-{net} -> @{names.stage('FL_KIT')}/net-{net}/")
+        target = f"@{names.stage('FL_KIT')}/net-{net}/"
+        if fl_enrolment(kit):
+            with tempfile.TemporaryDirectory() as scratch:
+                left_out = _copy_without_private_keys(source, Path(scratch) / source.name)
+                stage_push(snow, connection, Path(scratch) / source.name, target, dry_run)
+            for name in left_out:
+                print(f"  ⓘ  FL enrolment: private key net-{net}/{name} not uploaded")
+        else:
+            stage_push(snow, connection, source, target, dry_run)
+        print(f"  ✓ FL kit net-{net} -> {target}")
 
 
 def push_governance(snow: str, connection: str, names: Names, kit: dict[str, str], dry_run: bool) -> Path | None:
@@ -315,7 +347,7 @@ def main() -> int:
             push_fl_kit(args.snow, args.connection, names, kit, kit_dir, args.dry_run)
         if not args.no_governance:
             push_governance(args.snow, args.connection, names, kit, args.dry_run)
-    except SyncError as e:
+    except (SyncError, ValueError) as e:
         print(f"❌ {e}")
         return 1
 

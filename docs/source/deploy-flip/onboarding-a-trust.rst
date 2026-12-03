@@ -23,6 +23,10 @@ A site on a Docker Compose host gets its kit from the FLIP UI instead: `Docker C
 the FLIP UI`_ replaces steps 1 to 4 there. Steps 1 to 4 are the command-line route, for Kubernetes, the AWS and Azure
 nodes, and any node the hub team runs itself.
 
+On a hub that uses :ref:`FL enrolment <admin-fl-enrolment>` the kit carries no FL private key. The node makes its
+own when it first starts, and its FL client connects once a FLIP admin has approved the key's fingerprint:
+`Step 6 — Check the trust is polling`_ says when.
+
 Before you start, the trust should have worked through :doc:`trust-readiness-checklist`, and you should check the
 requirements on :doc:`deploy-trust-node`.
 
@@ -89,8 +93,8 @@ Docker Compose host — download the kit from the FLIP UI
 
 .. warning::
 
-   The downloaded file holds the platform encryption key and an FL TLS private key and, in a full kit, the trust's
-   API key. Download it
+   The downloaded file holds the platform encryption key and, in a full kit, the trust's API key. Unless the hub
+   uses FL enrolment, it also holds an FL TLS private key. Download it
    on a machine you trust and delete it once it is installed. Each download is recorded in the trust's audit log
    against the account that made it.
 
@@ -180,8 +184,8 @@ checks out that release before installing.
 
 .. warning::
 
-   Either way, the delivery holds a plaintext API key, the encryption key and an FL TLS private key. Send it over an
-   encrypted channel only.
+   Either way, the delivery holds a plaintext API key, the encryption key and, unless the hub uses FL enrolment, an
+   FL TLS private key. Send it over an encrypted channel only.
 
 *************************************
 Step 5 — Install on your platform
@@ -219,6 +223,11 @@ Step 6 — Check the trust is polling
 
 You should see successful polls against the Central Hub: ``POST .../api/trust/heartbeat`` and
 ``GET .../api/tasks/pending`` answered with ``200 OK``.
+
+**With FL enrolment** (``FL_ENROLMENT=true`` in the kit file) the same log shows
+``FL enrolment requested, fingerprint SHA256:…``, and ``make -C trust fl-enrolment-status KIT=<CODE>`` prints the
+fingerprint with the request's status. Read that fingerprint to the FLIP admin by phone or in person; the FL client
+starts once they have approved it. See :ref:`admin-fl-enrolment`.
 
 If nothing polls, check that the node is running and that the host and network firewalls allow outbound HTTPS (443)
 and the FL port (see :ref:`deploy-trust-node-network`). Platform-specific checks are on

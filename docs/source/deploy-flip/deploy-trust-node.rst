@@ -109,12 +109,13 @@ A trust's **kit** is everything it needs to join one FLIP network:
   The admin owns the first two; the operator edits only the last two.
 
 - **This trust's share of the FL participant kit**: the certificates and keys its FL client uses to reach the FL
-  server.
+  server. With :ref:`FL enrolment <admin-fl-enrolment>` it holds no private key: the node makes its own, and the hub
+  receives only the public half.
 
 .. warning::
 
-   A kit holds a plaintext API key, the encryption key and an FL TLS private key. Move it over an encrypted channel
-   only.
+   A kit holds a plaintext API key, the encryption key and, unless the hub uses FL enrolment, an FL TLS private
+   key. Move it over an encrypted channel only.
 
 .. seealso::
 

@@ -103,10 +103,10 @@ One SPCS service per container. All endpoints `public: false`.
 
 | Service | Storage | Secrets mapped | Endpoints |
 |---|---|---|---|
-| `trust-api` | none | TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
+| `trust-api` | none; stage FL_ENROLMENT with `FL_ENROLMENT=true` | TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `data-access-api` | stages COHORT_SNAPSHOTS, GOVERNANCE (read-only) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `imaging-api` | stage IMAGES (all nets) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64, XNAT_SERVICE_PASSWORD | HTTP 8000 |
-| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_INTERNAL_SERVICE_KEY only | none |
+| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only; stage FL_ENROLMENT read-only with `FL_ENROLMENT=true` | TRUST_INTERNAL_SERVICE_KEY only | none |
 | `xnat-web` | stages XNAT_ARCHIVE, CONVERTER_IO | XNAT_ADMIN_PASSWORD, XNAT_SERVICE_PASSWORD, XNAT_DB_PASSWORD | HTTP 8080, **TCP `XNAT_PORT`** |
 | `xnat-db` | block volume | XNAT_DB_ADMIN_PASSWORD, XNAT_DB_PASSWORD | TCP 5432 |
 | `orthanc` | block volume | ORTHANC_REGISTERED_USERS (composed by sync-kit) | HTTP 8042, **TCP 4242** |
@@ -245,6 +245,32 @@ at `container-service` and are unchanged):
 REST registration addresses the **experiment id**. The two are different things and both
 appear on this path.
 
+### FL enrolment (FLIP#1851)
+
+With `FL_ENROLMENT=true` in the kit the FL client's credential is made on the trust and never
+travels in the kit. trust-api mounts the `FL_ENROLMENT` stage read-write at `/fl-enrolment`
+(`FL_ENROLMENT_STORE=dir`) and writes the key and, once the hub approves, the certificates
+there; each fl-client mounts the same stage at the same path, read-only because its role holds
+READ and no WRITE. The Flower client authenticates with `/fl-enrolment/supernode_key`. The FLARE
+client starts through the image's `/opt/flip/fl-enrolment-startup.sh`, which builds
+`/app/startup` from the kit's `startup/` (read at `/app/fl-kit/startup`) and the credential.
+With `FL_ENROLMENT` unset or `false` the specs are what they were.
+
+It is a stage and not a SECRET object because a running service does not see a SECRET that
+changes, and trust-api could not write one. What a stage volume does not give:
+
+- **Rename is not atomic** (Snowflake's stage-volume page). The store writes a temporary file
+  and renames it, which here is a copy then a delete: a reader sees the old file or the whole
+  new one, and for a moment may see both names.
+- **No file modes.** `0600` means nothing on a stage; who reads the key is decided by the
+  grants: the services role (read and write) and the FL role (read).
+- **No inotify**, so anything watching the store has to poll.
+- Each stage mount takes about 512 MB of its container's memory.
+
+`make sync-kit` uploads no private key for an enrolling trust: a `client.key` or
+`supernode_credentials_<N>` still in the kit directory stays there. One uploaded before the
+switch stays on the `FL_KIT` stage until it is removed (`snow stage remove`).
+
 ### Secret handling
 
 `sync-kit` feeds every statement to `snow sql` on **stdin**. A secret value never appears
@@ -328,7 +354,7 @@ connects through it) and writes every stage. On the test account a job owned lik
 fl-client used the token against the SQL API to `SELECT` from `OMOP.PERSON`, past the
 cohort threshold and the frozen cohort, and wrote to the governance and cohort-snapshot
 stages. So FL client services are created as `FLIP_<CODE>_FL`, which holds the images
-stage (read and write), the FL kit stage (read), the image repository, the pools, the
+stage (read and write), the FL kit stage and the enrolled credential (read), the image repository, the pools, the
 egress integration and the trust-internal key: no OMOP role, no other stage, no
 warehouse. A stage grant covers the whole stage, so through SQL this role can still list
 the file names of another FL net's images; the mount itself stays sliced to its own net.

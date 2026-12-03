@@ -127,6 +127,13 @@ def main() -> int:
     lines = [line for line in noseed.read_text().splitlines() if line.startswith("TRUST_DATA_SEED=")]
     _assert(lines == ["TRUST_DATA_SEED=false"], "written once, as false", "\n".join(lines))
 
+    print("fl_enrolment_follows_the_flag")
+    _assert(kv.get("FL_ENROLMENT") == "false", "off by default: the key comes in the FL kit")
+    keyless = tmp / ".env.KEYLESS.prod"
+    _assert(_run(keyless, "--fl-enrolment").returncode == 0, "--fl-enrolment accepted")
+    lines = [line for line in keyless.read_text().splitlines() if line.startswith("FL_ENROLMENT=")]
+    _assert(lines == ["FL_ENROLMENT=true"], "written once, as true", "\n".join(lines))
+
     print("a_template_setting_is_written_as_selftest_node_compares_it")
     # selftest_node.sh compares the kit's line to `false` exactly; make reads these spellings as false too.
     template = tmp / "seed-template"

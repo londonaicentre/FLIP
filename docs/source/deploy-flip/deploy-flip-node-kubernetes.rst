@@ -400,6 +400,9 @@ with ``flClient.kit.source=secret``:
   ``certificates/ca.crt`` and one ``keys/supernode_credentials_<slot>``, so a whole provisioning tree never lands
   in one trust's Secret. Set ``flClient.kit.secretName`` only for a Secret you build yourself with
   ``scripts/kit_secret.py --name``.
+- With ``FL_ENROLMENT=true`` in the kit file the FL client's private key is in neither: trust-api makes it and keeps
+  it in the Secret ``<release>-flip-trust-fl-enrolment``, which the chart creates empty and never overwrites.
+  ``make fl-enrolment-status`` prints the key's fingerprint to read to the FLIP admin (:ref:`admin-fl-enrolment`).
 - At pod start the ``stage-fl-kit`` init container copies the files into the pod's own kit volume, because a Secret
   volume is read-only and NVFLARE writes into ``local/``, ``startup/`` and ``transfer/``. That volume lives as long
   as the pod, so anything NVFLARE leaves in ``transfer/`` goes with it.

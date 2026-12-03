@@ -200,6 +200,47 @@ then:
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
+### Keyless provisioning (FL enrolment)
+
+With [FL enrolment](https://londonaicentreflip.readthedocs.io/en/latest/sys-admin/admin-fl-enrolment.html)
+(FLIP#1851) no participant key is made centrally: each trust makes its own and the hub's `fl-signer` issues
+its certificate from a root key held in KMS. `KEYLESS=1` provisions for that, from the same project files:
+
+```sh
+make -C fl-services/nvflare provision KEYLESS=1 NET_NUMBER=<N>     # also provision-stag / provision-prod
+make -C fl-services/nvflare provision-add-client KEYLESS=1 NET_NUMBER=<N> CLIENT_NAME=Trust_3   # and -stag / -prod
+```
+
+`provision-network.sh` provisions from a temporary copy of the project file without NVFLARE's `CertBuilder`
+and `SignatureBuilder` (the second raises without the first). The kits are otherwise the same, FLIP's
+defaults included, but hold no key, certificate, `rootCA.pem` or `signature.json`, and the workspace has no
+`state/`. A client kit is then the template under another name, so `provision-add-client KEYLESS=1` needs no
+CA state, and `upload-kits-to-s3` uploads no CA state. Without `KEYLESS` everything above is unchanged.
+
+A client's three missing files come from its trust's enrolment. The hub's own two identities, the FL server
+and the fl-api's admin, come from the signer:
+
+```sh
+make -C fl-services/nvflare issue-hub-certs NET_NUMBER=<N> SIGNER_URL=<fl-signer URL> [HUB=stag|prod]
+```
+
+[`provision/scripts/issue-hub-fl-certs.py`](./provision/scripts/issue-hub-fl-certs.py) makes both key pairs in
+the workspace (RSA-2048, owner-only; in development the admin key gets the same group rule as `provision`
+gives it), asks the signer for `server.crt` and `client.crt` (`POST /issue-hub`) and the net's `rootCA.pem`
+(`GET /roots`), and writes them where `fed_server.json` and `fed_admin.json` expect them. The subjects are
+the ones NVFLARE's provisioning would have written: the server's name with the project file's `host_names`
+as extra DNS names, and `admin@nvidia.com` with the role `project_admin`. It refuses a workspace that has
+its own CA, and a certificate that is not for the key it made or not under the root the signer serves. An
+existing key is kept, so running it again renews the certificates (they last 365 days).
+
+The signer checks the caller's sign-in token, a hub admin's. The script reads it from `FL_SIGNER_TOKEN`, or
+from stdin when that is unset, never from the command line. `SIGNER_URL` defaults to the env file's
+`FL_SIGNER_URL`, which resolves only inside the hub's network, so from a workstation pass the address of a
+tunnel to the signer.
+
+An NVFLARE server trusts one root, so an existing network moves to keyless kits in one cut-over:
+[Switching an FL network to Trust-made keys](https://londonaicentreflip.readthedocs.io/en/latest/sys-admin/admin-fl-key-switch.html).
+
 ### Onboarding a new client onto an existing network
 
 The **default** is over-provisioning: stag/prod networks are minted up front with spare

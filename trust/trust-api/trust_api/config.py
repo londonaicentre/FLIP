@@ -13,7 +13,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -103,6 +103,21 @@ class Settings(BaseSettings):
     # per job (the chart with NVFLARE job pods). So the hub can later decide whether two jobs may share a net
     # (FLIP#1739).
     FL_CLIENT_JOB_MODE: Literal["process", "pods"] = "process"
+
+    # FL enrolment (FLIP#1851). Off: the FL client's credential comes from the kit and nothing below is
+    # read. On: trust-api makes the client's key here, sends the hub its public half and writes what the
+    # hub issues to the store the fl-client reads — a directory both mount, or (Helm) one Secret.
+    FL_ENROLMENT: bool = False
+    FL_BACKEND: str = "nvflare"
+    FL_ENROLMENT_STORE: Literal["dir", "k8s-secret"] = "dir"
+    FL_ENROLMENT_DIR: str = "/fl-enrolment"
+    FL_ENROLMENT_SECRET_NAME: str | None = None
+
+    @field_validator("FL_ENROLMENT", "FL_BACKEND", "FL_ENROLMENT_STORE", "FL_ENROLMENT_DIR", mode="before")
+    @classmethod
+    def default_when_empty(cls, v: object, info: ValidationInfo) -> object:
+        """A kit line left empty (``FL_ENROLMENT=``) means the default, not a boot failure."""
+        return cls.model_fields[str(info.field_name)].default if v == "" else v
 
 
 # Eager load once (for app use)

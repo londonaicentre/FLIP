@@ -51,7 +51,12 @@ PROD_WORKSPACE_DIR ?= $(PROVISION)/workspace-prod
 STAG_NUM_CLIENTS   ?= 50
 PROD_NUM_CLIENTS   ?= 500
 
-.PHONY: build provision provision-2-nets provision-add-client provision-add-client-stag provision-add-client-prod provision-stag provision-prod apply-kit-defaults upload-kits-to-s3 up down submit
+# KEYLESS=1 on a provision* target writes kits with no key, certificate or root CA, and no state/
+# (FLIP#1851): each trust makes its own key and enrols it, and issue-hub-certs fetches the hub's two.
+KEYLESS ?=
+export KEYLESS
+
+.PHONY: build provision provision-2-nets provision-add-client provision-add-client-stag provision-add-client-prod provision-stag provision-prod issue-hub-certs apply-kit-defaults upload-kits-to-s3 up down submit
 
 # Build the FLARE images, tagged $(FL_BUILD_TAG) (:dev unless DOCKER_FL_TAG is given). fl-base must build first, in its own invocation:
 # a plain `FROM flare-fl-base` in the derived Dockerfiles is invisible to Compose's
@@ -72,10 +77,12 @@ build:
 FL_API_ADMIN_KEY = $(DEV_WORKSPACE_DIR)/net-$(NET_NUMBER)/services/flip-fl-api-net-$(NET_NUMBER)/startup/client.key
 provision:
 	$(SCRIPTS)/provision-network.sh $(PROVISION)/net-$(NET_NUMBER)_project_dev.yml $(NET_NUMBER) $(DEV_WORKSPACE_DIR)
+ifeq ($(KEYLESS),)
 	@test -f $(FL_API_ADMIN_KEY) || { echo "❌ Provisioning produced no FL API admin key at $(FL_API_ADMIN_KEY)" \
 		"(check the admin participant in $(PROVISION)/net-$(NET_NUMBER)_project_dev.yml)" >&2; exit 1; }
 	chgrp $$(id -g) $(FL_API_ADMIN_KEY)
 	chmod 640 $(FL_API_ADMIN_KEY)
+endif
 
 provision-2-nets:
 	$(MAKE) provision NET_NUMBER=1
@@ -115,6 +122,23 @@ provision-add-client-prod:
 	@[ -n "$(CLIENT_NAME)" ] || { echo "❌ CLIENT_NAME required (e.g. CLIENT_NAME=Trust_501)"; exit 1; }
 	$(SCRIPTS)/add-client.sh $(NET_NUMBER) $(CLIENT_NAME) $(PROVISION)/net-$(NET_NUMBER)_project_prod.yml $(PROD_WORKSPACE_DIR)
 
+# Give a KEYLESS net's fl-server and fl-api their identities (FLIP#1851): both key pairs are made here,
+# in the workspace, and the signer returns the certificates (POST /issue-hub) and the net's root
+# (GET /roots). Development workspace unless HUB=stag|prod. SIGNER_URL must be reachable from where
+# this runs; the approver's bearer token is read from FL_SIGNER_TOKEN, else from stdin, never argv.
+FL_ENV_NAME      := $(if $(IS_DEPLOYED),$(ENV_CLASS),dev)
+FL_WORKSPACE_DIR  = $(if $(IS_DEPLOYED),$(FL_KIT_WORKSPACE),$(DEV_WORKSPACE_DIR))
+SIGNER_URL ?= $(FL_SIGNER_URL)
+issue-hub-certs:
+	@[ -n "$(SIGNER_URL)" ] || { echo "❌ SIGNER_URL required (the fl-signer's base URL)"; exit 1; }
+	uv run --project fl-api-base python $(SCRIPTS)/issue-hub-fl-certs.py --signer-url $(SIGNER_URL) \
+		--net-number $(NET_NUMBER) --project-file $(PROVISION)/net-$(NET_NUMBER)_project_$(FL_ENV_NAME).yml \
+		--workspace $(FL_WORKSPACE_DIR)
+ifeq ($(IS_DEPLOYED),)
+	chgrp $$(id -g) $(FL_API_ADMIN_KEY)
+	chmod 640 $(FL_API_ADMIN_KEY)
+endif
+
 # Upload the provisioned FLARE participant kits to S3 under the FLARE_KIT_DATE prefix
 # the deploy flow pulls from (deploy/aws Makefile `provision-local-trust`,
 # which reads s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FLARE_KIT_DATE)/
@@ -122,7 +146,7 @@ provision-add-client-prod:
 # load from the matching .env. Defaults to a dry run — pass DRYRUN= to upload for real. The
 # workspace follows ENV_CLASS whatever the network mode (same FQDN + CA by design, FLIP#749).
 # state/ holds the root CA's private key, so it goes to its own prefix, which no ECS task
-# role can read, never among the kits.
+# role can read, never among the kits. A KEYLESS workspace has no state/ and uploads none.
 FL_KIT_WORKSPACE := $(if $(filter prod,$(ENV_CLASS)),$(PROD_WORKSPACE_DIR),$(STAG_WORKSPACE_DIR))
 FL_KIT_S3 = s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FLARE_KIT_DATE)/net-$(NET_NUMBER)
 FL_CA_STATE_S3 = s3://$(AICENTRE_BUCKET_NAME)/fl-flare-ca-state/$(FLARE_KIT_DATE)/net-$(NET_NUMBER)
@@ -132,7 +156,9 @@ upload-kits-to-s3:
 	@[ -n "$(FLARE_KIT_DATE)" ] || { echo "❌ FLARE_KIT_DATE not set — run with HUB=stag|prod"; exit 1; }
 	@echo "⬆️  Uploading FLARE kits (net-$(NET_NUMBER), $(FL_KIT_WORKSPACE)) → $(FL_KIT_S3), CA state → $(FL_CA_STATE_S3) $(DRYRUN)"
 	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER) $(FL_KIT_S3) --delete --exclude "state/*" $(DRYRUN)
-	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3) --delete $(DRYRUN)
+	@if [ -d ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state ]; then \
+		aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3) --delete $(DRYRUN); \
+	else echo "ℹ️  No state/ in the workspace (keyless): no CA state to upload"; fi
 
 # Set FLIP's kit defaults (provision/flip_kit_builder.py: the site authorization policy, the foreground
 # start.sh) in the kits a net ALREADY has, for a network provisioned before a default changed.
@@ -141,7 +167,7 @@ upload-kits-to-s3:
 # site: see README.md, "Site authorization policy".
 apply-kit-defaults:
 	PYTHONPATH=$(PROVISION) uv run --project fl-api-base python -m flip_kit_builder \
-		$(if $(IS_DEPLOYED),$(FL_KIT_WORKSPACE),$(DEV_WORKSPACE_DIR))/net-$(NET_NUMBER)/services
+		$(FL_WORKSPACE_DIR)/net-$(NET_NUMBER)/services
 
 # Standalone FL services for one net (fl-server + fl-api + 2 clients), no hub/trusts.
 # Needs `make provision` first; runs on the local :$(FL_BUILD_TAG) images.

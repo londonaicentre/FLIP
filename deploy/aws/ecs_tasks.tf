@@ -20,6 +20,7 @@
 #   fl-api-net-1        — FL network API (container port 8000)
 #   fl-server-net-1     — FL server (container port 8002; Flower: the SuperLink)
 #   fl-serverapp-net-1  — Flower only: each run's ServerApp (#2162)
+#   fl-signer           — NVFLARE only: signs trusts' certificates (container port 8080, FLIP#1851)
 #
 # Images are tagged with var.docker_image_tag for flip-api and
 # var.flip_fl_image_tag for FL services. Env vars come from
@@ -40,6 +41,10 @@ locals {
   # own digest); otherwise the server's, minus any digest, which is that repository's.
   fl_fleet_proxy_tag   = var.fl_fleet_proxy_image_tag != "" ? var.fl_fleet_proxy_image_tag : split("@", var.flip_fl_image_tag)[0]
   fl_fleet_proxy_image = "${var.docker_registry}flower-fleet-proxy:${local.fl_fleet_proxy_tag}"
+  # The fl-signer (FLIP#1851), tagged like the fleet proxy: its own tag when CI resolved one.
+  fl_signer_tag   = var.fl_signer_image_tag != "" ? var.fl_signer_image_tag : split("@", var.flip_fl_image_tag)[0]
+  fl_signer_image = "${var.docker_registry}fl-signer:${local.fl_signer_tag}"
+  fl_signer_port  = 8080
 
   # FL backend shape (#566): the same task FAMILIES (fl-api-net-1,
   # fl-server-net-1 — deploy-centralhub addresses services by family) serve
@@ -69,8 +74,8 @@ locals {
   # EFS volumes per backend and task, name → access-point key (efs.tf).
   # Flower's jobs volume (/app/src — uploaded bundles + checkpoints, the ECS
   # analogue of compose's ${FL_JOBS_DIR}/net-1 bind) is written by fl-api and
-  # read by the ServerApp. The SuperLink mounts its certs and the SuperNode
-  # public keys its supervisor registers, both read-only, and no jobs volume.
+  # read by the ServerApp. The SuperLink mounts its certs read-only, the SuperNode
+  # public keys its supervisor registers and writes (FLIP#1851), and no jobs volume.
   # The fl_server_certs / fl_server_keys access points were FLARE leftovers
   # kept for state continuity — Flower now genuinely uses them.
   fl_api_task_volumes = {
@@ -437,7 +442,8 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
       # (SERVER_CHECKPOINT_ROOT — FLIP#695).
       # Flower (compose.prod.flower.yml): SuperLink TLS material
       # read-only at /certs (referenced by the command flags above) + the
-      # SuperNode public keys the supervisor registers (KEYS_DIR), read-only.
+      # SuperNode public keys the supervisor registers (KEYS_DIR), writable: it
+      # writes the key of each trust enrolment an admin approves (FLIP#1851).
       # No jobs volume: the ServerApp, which reads it, runs in its own task.
       readonlyRootFilesystem = local.service_readonly_root
       mountPoints = concat(
@@ -452,7 +458,7 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
           {
             sourceVolume  = "efs-fl-net-1-keys"
             containerPath = "/keys"
-            readOnly      = true
+            readOnly      = false
           },
           ] : [
           {
@@ -716,5 +722,77 @@ resource "aws_ecs_task_definition" "fl_serverapp_net_1" {
 
   tags = {
     Name = "fl-serverapp-net-1"
+  }
+}
+
+############################
+# fl-signer (NVFLARE only)
+############################
+
+# Signs trusts' NVFLARE certificates with the nets' root keys in KMS (kms.tf, FLIP#1851).
+# It mounts nothing but /tmp and keeps no state: a net's root certificate is derived
+# from its key. Not gated on var.enable_efs, which it does not use.
+resource "aws_ecs_task_definition" "fl_signer" {
+  count                    = local.fl_signer_enabled ? 1 : 0
+  family                   = "fl-signer"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "256"
+  memory                   = "512"
+  execution_role_arn       = aws_iam_role.ecs_task_execution.arn
+  task_role_arn            = aws_iam_role.ecs_fl_signer_task.arn
+
+  container_definitions = jsonencode([
+    {
+      name   = "fl-signer"
+      image  = local.fl_signer_image
+      cpu    = 256
+      memory = 512
+      # The image's own user, app (fl-services/signer/Dockerfile).
+      user = "1000:1000"
+
+      portMappings = [
+        {
+          containerPort = local.fl_signer_port
+          protocol      = "tcp"
+        }
+      ]
+
+      environment = [for k, v in local.ecs_task_env.fl_signer : { name = k, value = v }]
+
+      # Never exec'd into (ecs_services.tf), so its root stays read-only whatever
+      # var.ecs_exec_enabled says. The signer writes no file; /tmp is a task volume
+      # as on every container, so nothing can reach the root filesystem through it.
+      readonlyRootFilesystem = true
+      mountPoints = [
+        { sourceVolume = "tmp", containerPath = "/tmp", readOnly = false },
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.ecs_fl_signer[0].name
+          awslogs-region        = var.AWS_REGION
+          awslogs-stream-prefix = "fl-signer"
+        }
+      }
+
+      # Same probe as fl-api-net-1: the image has no curl, the venv python is on PATH.
+      healthCheck = {
+        command     = ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:${local.fl_signer_port}/health', timeout=4).getcode()==200 else 1)\""]
+        interval    = 30
+        timeout     = 5
+        retries     = 3
+        startPeriod = 60
+      }
+    }
+  ])
+
+  volume {
+    name = "tmp"
+  }
+
+  tags = {
+    Name = "fl-signer"
   }
 }

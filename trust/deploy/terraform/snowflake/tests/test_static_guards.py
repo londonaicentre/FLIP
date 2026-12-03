@@ -66,7 +66,7 @@ FORBIDDEN_RESOURCES = (
 )
 
 # The stages the naming contract (#1589) requires, each mounted by a different service.
-STAGES = ("FL_KIT", "SEED", "XNAT_ARCHIVE", "IMAGES", "CONVERTER_IO", "GOVERNANCE", "COHORT_SNAPSHOTS")
+STAGES = ("FL_KIT", "SEED", "XNAT_ARCHIVE", "IMAGES", "CONVERTER_IO", "GOVERNANCE", "COHORT_SNAPSHOTS", "FL_ENROLMENT")
 
 # Kit values that `make sync-kit` writes into Snowflake SECRET objects (#1582). None of them may
 # appear as a Terraform variable, local or literal here.
@@ -212,19 +212,21 @@ def test_the_fl_role_holds_only_what_the_client_mounts():
         "fl_schemas",
         "fl_images_stage",
         "fl_kit_stage",
+        "fl_enrolment_stage",
         "fl_image_repository",
         "fl_pools",
     }
     assert 'privileges        = ["READ"]' in grants["fl_kit_stage"], "the kit is read, never written"
+    assert 'privileges        = ["READ"]' in grants["fl_enrolment_stage"], "trust-api writes the key"
     assert "local.schemas.omop" not in grants["fl_schemas"]
     for body in grants.values():
         for forbidden in ("STAGES", "SECRETS", "WAREHOUSE", "PROCEDURE", "TABLES", "future", "all {"):
             assert forbidden not in body, f"the FL role must not hold a grant over {forbidden}:\n{body}"
 
 
-def test_the_fl_role_reaches_two_stages_by_name():
+def test_the_fl_role_reaches_three_stages_by_name():
     stages = set(re.findall(r'snowflake_stage_internal\.trust\["(\w+)"\]', "\n".join(_fl_grants().values())))
-    assert stages == {"IMAGES", "FL_KIT"}
+    assert stages == {"IMAGES", "FL_KIT", "FL_ENROLMENT"}
 
 
 # --- the converter launch path (FLIP#1578) ------------------------------------------------------

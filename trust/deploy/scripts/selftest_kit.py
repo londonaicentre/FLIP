@@ -59,7 +59,9 @@ def managed_values(backend: str, docker_tag: str) -> dict[str, str]:
     }
 
 
-def host_values(fl_kit_dir: str, data_root: str, trust_data_seed: str | None = None) -> dict[str, str]:
+def host_values(
+    fl_kit_dir: str, data_root: str, trust_data_seed: str | None = None, fl_enrolment: bool = False
+) -> dict[str, str]:
     """Host-local settings for a CPU-only node with its data under data_root."""
     values = {
         "NUM_AVAILABLE_GPUS": "0",
@@ -74,11 +76,19 @@ def host_values(fl_kit_dir: str, data_root: str, trust_data_seed: str | None = N
     }
     if trust_data_seed:
         values["TRUST_DATA_SEED"] = trust_data_seed
+    if fl_enrolment:
+        values["FL_ENROLMENT"] = "true"
     return values
 
 
 def render(
-    template: str, backend: str, docker_tag: str, fl_kit_dir: str, data_root: str, trust_data_seed: str | None = None
+    template: str,
+    backend: str,
+    docker_tag: str,
+    fl_kit_dir: str,
+    data_root: str,
+    trust_data_seed: str | None = None,
+    fl_enrolment: bool = False,
 ) -> str:
     """Fill every placeholder and host setting in the template; refuse an unknown placeholder."""
     own_seed = [line.split("=", 1)[1] for line in template.splitlines() if line.startswith("TRUST_DATA_SEED=")]
@@ -87,7 +97,7 @@ def render(
         # (FLIP#1687); a value up-trust would refuse is refused here.
         trust_data_seed = "true" if trust_kit_lib.trust_data_seed({"TRUST_DATA_SEED": own_seed[-1]}) else "false"
     managed = managed_values(backend, docker_tag)
-    host = host_values(fl_kit_dir, data_root, trust_data_seed)
+    host = host_values(fl_kit_dir, data_root, trust_data_seed, fl_enrolment)
     seen: set[str] = set()
     lines = ["TRUST_NAME=Self-test node", "TRUST_CODE=SELFTEST"]
     unfilled = []
@@ -122,6 +132,8 @@ def main() -> int:
     parser.add_argument("--template", default=str(REPO_ROOT / "trust" / ".env.example"))
     # false: the stack loads no sample data, for a node that cannot reach Hugging Face or PyPI.
     parser.add_argument("--trust-data-seed", choices=["true", "false"])
+    # The delivered FL kit carries no private key (FLIP#1851): the stack makes its own.
+    parser.add_argument("--fl-enrolment", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
@@ -137,6 +149,7 @@ def main() -> int:
             args.fl_kit_dir,
             args.data_root,
             args.trust_data_seed,
+            args.fl_enrolment,
         )
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -819,3 +819,98 @@ def test_an_invalid_backend_is_a_message_not_a_traceback(kit: dict, tmp_path: Pa
     assert result.returncode == 1
     assert "Traceback" not in result.stderr
     assert "FL_BACKEND" in result.stderr
+
+
+# --- FL enrolment (FLIP#1851) -----------------------------------------------------------------------
+
+FLOWER = {"FL_BACKEND": "flower", "NLB_SUBDOMAIN": "fl.example", "FL_SERVER_PORT": "9092"}
+
+
+def _built(kit: dict) -> dict:
+    import spec_templates
+
+    return {r.name: r for r in spec_templates.build_all(kit, "GSTT")}
+
+
+@pytest.mark.parametrize("backend", [{}, FLOWER])
+@pytest.mark.parametrize("off", [{}, {"FL_ENROLMENT": "false"}])
+def test_without_enrolment_nothing_mentions_it(kit: dict, backend: dict, off: dict) -> None:
+    """The centrally provisioned path: no enrolment stage, variable, script or key path in any spec."""
+    built = _built({**kit, **backend, **off})
+    assert {name: r.spec for name, r in built.items()} == {name: r.spec for name, r in _built(kit | backend).items()}
+    text = repr([(r.spec, r.read_only_volumes) for r in built.values()]).lower()
+    assert "enrolment" not in text
+    assert "volumes" not in built["trust-api"].spec["spec"]
+
+
+@pytest.mark.parametrize("backend", ["nvflare", "flower"])
+def test_an_enrolling_trust_api_writes_the_credential_store(kit: dict, backend: str) -> None:
+    built = _built({**kit, **(FLOWER if backend == "flower" else {}), "FL_ENROLMENT": "true"})
+    spec = built["trust-api"].spec["spec"]
+    container = spec["containers"][0]
+    assert {k: v for k, v in container["env"].items() if k.startswith("FL_ENROLMENT") or k == "FL_BACKEND"} == {
+        "FL_ENROLMENT": "true",
+        "FL_BACKEND": backend,
+        "FL_ENROLMENT_STORE": "dir",
+        "FL_ENROLMENT_DIR": "/fl-enrolment",
+    }
+    assert container["volumeMounts"] == [{"name": "fl-enrolment", "mountPath": "/fl-enrolment"}]
+    # Owned by trust-api's uid, or it could not write the key.
+    assert spec["volumes"] == [
+        {
+            "name": "fl-enrolment",
+            "source": "stage",
+            "stageConfig": {"name": "@FLIP_TRUST_GSTT.STAGES.FL_ENROLMENT"},
+            "uid": 1000,
+            "gid": 1000,
+        }
+    ]
+    assert built["trust-api"].read_only_volumes == []
+
+
+@pytest.mark.parametrize("backend", ["nvflare", "flower"])
+def test_an_enrolling_fl_client_only_reads_the_credential_store(kit: dict, backend: str) -> None:
+    client = _built({**kit, **(FLOWER if backend == "flower" else {}), "FL_ENROLMENT": "true"})["fl-client-net-1"]
+    container = client.spec["spec"]["containers"][0]
+    assert {"name": "fl-enrolment", "mountPath": "/fl-enrolment"} in container["volumeMounts"]
+    volume = next(v for v in client.spec["spec"]["volumes"] if v["name"] == "fl-enrolment")
+    assert volume == {
+        "name": "fl-enrolment",
+        "source": "stage",
+        "stageConfig": {"name": "@FLIP_TRUST_GSTT.STAGES.FL_ENROLMENT"},
+    }
+    assert client.read_only_volumes == ["fl-kit", "fl-enrolment"]
+    # Still no secret but the trust-internal key.
+    assert [s["envVarName"] for s in container["secrets"]] == ["TRUST_INTERNAL_SERVICE_KEY"]
+
+
+def test_an_enrolling_flower_client_authenticates_with_the_enrolled_key(kit: dict) -> None:
+    args = _built({**kit, **FLOWER, "FL_ENROLMENT": "true"})["fl-client-net-1"].spec["spec"]["containers"][0]["args"]
+    assert args[args.index("--auth-supernode-private-key") + 1] == "/fl-enrolment/supernode_key"
+    assert not any("supernode_credentials" in a for a in args)
+    assert "/app/fl-kit/certificates/ca.crt" in args
+
+
+def test_an_enrolling_flare_client_starts_through_the_enrolment_script(kit: dict) -> None:
+    """The script fills /app/startup (a local volume) from the kit's startup/ and the store, so
+    the kit's own startup/ is not copied over it."""
+    spec = _built({**kit, "FL_ENROLMENT": "true", "FL_NETS": "2"})["fl-client-net-2"].spec["spec"]
+    container = spec["containers"][0]
+    command = container["command"][-1]
+    assert command.endswith("exec /opt/flip/fl-enrolment-startup.sh")
+    assert "/app/startup" not in command
+    for part in ("local", "transfer"):
+        assert f"cp -R /app/fl-kit/{part}/. /app/{part}/" in command
+    assert container["env"]["FL_ENROLMENT"] == "true"
+    assert container["env"]["FL_NET"] == "net-2"
+    assert container["env"]["KIT_STARTUP"] == "/app/fl-kit/startup"
+    mounts = {m["mountPath"]: m["name"] for m in container["volumeMounts"]}
+    volumes = {v["name"]: v for v in spec["volumes"]}
+    assert volumes[mounts["/app/startup"]]["source"] == "local"
+
+
+def test_a_misspelt_enrolment_switch_is_refused(kit: dict) -> None:
+    import spec_templates
+
+    with pytest.raises(ValueError, match="FL_ENROLMENT must be true or false"):
+        spec_templates.build_all({**kit, "FL_ENROLMENT": "yes"}, "GSTT")

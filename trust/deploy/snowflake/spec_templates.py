@@ -191,6 +191,25 @@ def hub_egress(kit: dict[str, str]) -> bool:
     raise ValueError(f"HUB_EGRESS must be true or false, not {kit.get('HUB_EGRESS')!r}")
 
 
+def fl_enrolment(kit: dict[str, str]) -> bool:
+    """Whether the FL client's credential comes from enrolment (FLIP#1851), from the kit's ``FL_ENROLMENT``.
+
+    Literally ``true`` or ``false``, as ``HUB_EGRESS`` is; absent means false.
+    """
+    raw = (kit.get("FL_ENROLMENT") or "").strip().lower()
+    if raw in ("", "false"):
+        return False
+    if raw == "true":
+        return True
+    raise ValueError(f"FL_ENROLMENT must be true or false, not {kit.get('FL_ENROLMENT')!r}")
+
+
+#: Where trust-api writes the enrolled FL credential and the fl-client reads it: the
+#: FL_ENROLMENT stage. Not a SECRET object, which a running service cannot re-read after it
+#: changes and trust-api could not write.
+FL_ENROLMENT_DIR = "/fl-enrolment"
+
+
 def _egress(service: str, kit: dict[str, str], names: Names) -> list[str]:
     """The egress integrations a service is created with: the trust's one, or none.
 
@@ -317,20 +336,30 @@ def _trust_api(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Re
         # has no health endpoint of its own (FLIP#1204).
         "FL_CLIENT_IMAGE_TAG": kit.get("DOCKER_FL_TAG", ""),
     }
+    container: dict[str, Any] = {
+        "name": "trust-api",
+        "image": _image(names, "trust-api", kit, digests),
+        "env": env,
+        "readinessProbe": _probe(8000),
+        "livenessProbe": _probe(8000),
+        "resources": _resources("0.5", "1Gi", "1", "2Gi"),
+        "secrets": _secrets("trust-api", names),
+    }
+    volumes: dict[str, Any] = {}
+    if fl_enrolment(kit):
+        env |= {
+            "FL_ENROLMENT": "true",
+            "FL_BACKEND": (kit.get("FL_BACKEND", "").strip() or "nvflare").lower(),
+            "FL_ENROLMENT_STORE": "dir",
+            "FL_ENROLMENT_DIR": FL_ENROLMENT_DIR,
+        }
+        container["volumeMounts"] = [{"name": "fl-enrolment", "mountPath": FL_ENROLMENT_DIR}]
+        volumes = {"volumes": [_stage_volume("fl-enrolment", names.stage_ref("FL_ENROLMENT"), API_UID)]}
     spec = {
         "spec": {
-            "containers": [
-                {
-                    "name": "trust-api",
-                    "image": _image(names, "trust-api", kit, digests),
-                    "env": env,
-                    "readinessProbe": _probe(8000),
-                    "livenessProbe": _probe(8000),
-                    "resources": _resources("0.5", "1Gi", "1", "2Gi"),
-                    "secrets": _secrets("trust-api", names),
-                }
-            ],
+            "containers": [container],
             "endpoints": [{"name": "api", "port": 8000, "protocol": "HTTP", "public": False}],
+            **volumes,
             **_event_table_exports(),
         }
     }
@@ -503,6 +532,7 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
     backend = (kit.get("FL_BACKEND", "").strip() or "nvflare").lower()
     repo = fl_client_image(kit)
     uid = FLOWER_UID if backend == "flower" else API_UID
+    enrolling = fl_enrolment(kit)
     env = {
         "NET_ID": net_id,
         "LOCAL_DEV": "false",
@@ -548,7 +578,7 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
             "--superlink",
             f"{superlink}:{port}",
             "--auth-supernode-private-key",
-            f"/app/fl-kit/keys/supernode_credentials_{slot}",
+            f"{FL_ENROLMENT_DIR}/supernode_key" if enrolling else f"/app/fl-kit/keys/supernode_credentials_{slot}",
             "--port",
             kit.get("SUPERNODE_1_CLIENTAPPIO_PORT", "9094"),
         ]
@@ -563,8 +593,20 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
         copies = " && ".join(
             f"if [ -d /app/fl-kit/{part} ]; then cp -R /app/fl-kit/{part}/. /app/{part}/; fi"
             for part in FLARE_WORKSPACE
+            # Enrolling, the image's start-up script fills /app/startup: the kit's files, then the credential.
+            if not (enrolling and part == "startup")
         )
-        container["command"] = ["/bin/sh", "-c", f"{copies} && exec /opt/flip/entrypoint.sh"]
+        start = "/opt/flip/entrypoint.sh"
+        if enrolling:
+            # The kit's startup/ is read where it is already mounted: every stage mount costs the container memory.
+            env |= {"FL_ENROLMENT": "true", "FL_NET": net_id, "KIT_STARTUP": "/app/fl-kit/startup"}
+            start = "/opt/flip/fl-enrolment-startup.sh"
+        container["command"] = ["/bin/sh", "-c", f"{copies} && exec {start}"]
+    enrolment_volume: list[dict[str, Any]] = []
+    if enrolling:
+        # No owner and READ only for the FL role: trust-api writes the credential, the client reads it.
+        container["volumeMounts"].append({"name": "fl-enrolment", "mountPath": FL_ENROLMENT_DIR})
+        enrolment_volume = [_stage_volume("fl-enrolment", names.stage_ref("FL_ENROLMENT"))]
     if int(kit.get("NUM_AVAILABLE_GPUS", "0") or 0) > 0:
         gpus = kit["NUM_AVAILABLE_GPUS"]
         container["resources"]["requests"]["nvidia.com/gpu"] = gpus
@@ -582,6 +624,7 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
                 # the Compose stack's shm_size: 8gb equivalent.
                 {"name": "dshm", "source": "memory", "size": "8Gi"},
                 *flare_workspace,
+                *enrolment_volume,
             ],
             **_event_table_exports(),
         }
@@ -592,7 +635,7 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
         "service",
         pool,
         spec,
-        read_only_volumes=["fl-kit"],
+        read_only_volumes=["fl-kit", *(volume["name"] for volume in enrolment_volume)],
         external_access_integrations=_egress("fl-client", kit, names),
     )
 

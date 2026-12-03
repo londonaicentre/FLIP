@@ -57,6 +57,14 @@ get_participant_names_by_type() {
     "$project_yaml"
 }
 
+# Print a project YAML with the two builders that make keys removed, for KEYLESS=1 (FLIP#1851):
+# the kits are then complete but hold no key, certificate or root, and no state/cert.json is written.
+# SignatureBuilder goes too because it raises without CertBuilder.
+keyless_project_yaml() {
+  yq 'del(.builders[] | select(.path == "nvflare.lighter.impl.cert.CertBuilder"
+        or .path == "nvflare.lighter.impl.signature.SignatureBuilder"))' "$1"
+}
+
 # Restructure a single participant's kit from PROD_DIR into SERVICES_DIR.
 restructure_participant() {
     local participant_name="$1"

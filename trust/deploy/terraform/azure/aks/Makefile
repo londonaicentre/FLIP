@@ -133,7 +133,7 @@ join: ## Install a hub-registered kit on the cluster and deploy the trust (TARBA
 		--output-dir "$(KIT_DIR)" --secrets-file $(HELM_DIR)/values-secrets.yaml
 	$(KUBECTL) create namespace $(K8S_NAMESPACE) --dry-run=client -o yaml | $(KUBECTL) apply -f -
 	$(MAKE) _fl-kit KIT_DIR="$(KIT_DIR)" SLOT="$$(sed -n 's/^FL_KIT_SLOT=//p' "$(KIT_DIR)/.env.$(KIT).$(ENV)" | head -1)"
-	$(CHART) kit-secret KIT_SRC="$(abspath $(KIT_DIR))/fl-kit-secret"
+	$(CHART) kit-secret KIT_SRC="$(abspath $(KIT_DIR))/fl-kit-secret" KIT=$(KIT) HUB=$(HUB)
 	$(deploy_from_kit)
 
 # What goes into the FL kit Secret. NVFLARE: the slot's services/<SLOT>/ as shipped (SLOT is the kit's FL_KIT_SLOT). Flower: only what
@@ -144,7 +144,7 @@ _fl-kit:
 	@k="$(KIT_DIR)/fl-kit/net-1"; s="$(KIT_DIR)/fl-kit-secret"; rm -rf "$$s"; \
 	if [ -d "$$k/services/$(SLOT)" ]; then cp -Rp "$$k/services/$(SLOT)" "$$s"; \
 	else mkdir -p -m 700 "$$s/certificates" "$$s/keys" && cp -p "$$k/certificates/ca.crt" "$$s/certificates/" && \
-	  for f in "$$k"/keys/supernode_credentials_*; do case "$$f" in *.pub) ;; *) cp -p "$$f" "$$s/keys/" ;; esac; done; fi
+	  for f in "$$k"/keys/supernode_credentials_*; do [ -e "$$f" ] || continue; case "$$f" in *.pub) ;; *) cp -p "$$f" "$$s/keys/" ;; esac; done; fi
 
 # The overlays come from the kit file's K8S_PLATFORM_VALUES, which join recorded: passing AKS_VALUES
 # here would drop any join was given (MOCK_PACS=1, an operator's own).

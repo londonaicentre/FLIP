@@ -33,7 +33,7 @@ import httpx
 from cryptography.exceptions import InvalidTag
 
 from trust_api.config import get_settings
-from trust_api.services import hub_status
+from trust_api.services import fl_enrolment, hub_status
 from trust_api.services.health_collector import current_snapshot
 from trust_api.services.task_handlers import TASK_HANDLERS
 from trust_api.utils.encryption import decrypt, task_context
@@ -289,6 +289,9 @@ async def run_poller() -> None:
             try:
                 # Send heartbeat (first call also runs the EXPECTED_TRUST_ID self-check).
                 await _send_heartbeat(client)
+
+                # FL enrolment (off by default); it catches its own errors.
+                await fl_enrolment.tick(client, _auth_headers())
 
                 # Poll for tasks
                 tasks = await _poll_for_tasks(client)

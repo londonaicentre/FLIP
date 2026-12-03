@@ -688,6 +688,29 @@ helm install trust-release ./ --set flBackend=nvflare
 helm install trust-release ./ --set flBackend=flower
 ```
 
+### FL enrolment: the trust makes its own FL key (FLIP#1851)
+
+With `FL_ENROLMENT=true` in the kit file (`flClient.enrolment.enabled`, off by default) the FL kit carries no
+private key. trust-api makes the key on the trust, sends the public half to the hub, and a hub admin approves it
+after checking its fingerprint with the trust. `make sync-kit` and `make deploy` carry the setting; a kit Secret is
+built with `make kit-secret KIT=<CODE>` so a Flower kit of `ca.crt` alone is accepted.
+
+- **Where the key lives.** In the Secret `<release>-flip-trust-fl-enrolment` and nowhere else: not in the kit,
+  the values or the Helm release. The chart creates it empty on the first deploy and never renders it again, and
+  it survives `helm uninstall` (delete it by hand to make the trust enrol afresh, which needs a new approval).
+  With automatic upgrades it is created outside the release, by `make deploy AUTO_UPGRADE=1`
+  (`make fl-enrolment-secret`); on a plain `helm install` with `autoUpgrade.enabled`, create it first with
+  `kubectl create secret generic <release>-flip-trust-fl-enrolment -n <namespace>`.
+- **Who reaches it.** trust-api alone may `get` and `patch` that one Secret, and with network policies on it
+  alone gains egress to the Kubernetes API (`autoUpgrade.apiServerPorts`). The fl-client mounts the Secret
+  read-only at `/fl-enrolment`; nothing else does.
+- **Until then** the fl-client has no credential: a Flower SuperNode's container restarts until trust-api has
+  stored the key, and an NVFLARE client waits, ready, for its certificate, which the hub admin's approval issues.
+  A renewed certificate restarts the NVFLARE client by itself.
+- **Reading the fingerprint.** `make fl-enrolment-status` prints the status, the key's fingerprint and the
+  certificate's expiry from trust-api's `/health`; `make selftest` fails when no key is stored or the hub
+  rejected it.
+
 ### GPU Configuration
 
 ```yaml

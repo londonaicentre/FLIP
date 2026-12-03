@@ -50,6 +50,8 @@ mkdir -p "${MOCKBIN}"
 #   <net>.services        — one Trust_*/fl-server-* per line (s3 ls of a net's services/)
 #   <net>.<name>.keycount — override the never-overwrite KeyCount probe; default 0 (empty)
 #   ca-state / kit-state  — the CA state exists under fl-flare-ca-state/ / among the kits
+#   keyless               — the kits in S3 hold no client.key (a keyless network, FLIP#1851)
+#   make.log              — written by the mock make: its arguments, one line per mint
 #   uploads               — written by the mock: one line per upload to s3, with its args
 #   cp.log                — written by the mock: every `s3 cp` as "<src> <dst>"
 cat > "${MOCKBIN}/aws" <<'MOCK_AWS'
@@ -63,6 +65,11 @@ fi
 if [[ "$1" == "s3api" && "$2" == "list-objects-v2" ]]; then  # never-overwrite KeyCount probe
     prefix=""
     while [[ $# -gt 0 ]]; do [[ "$1" == "--prefix" ]] && prefix="$2"; shift; done
+    if [[ "$prefix" == */startup/client.key ]]; then  # does an existing kit hold a key?
+        [[ ! -f "${FIXTURE_DIR}/s3-error" ]] || exit 1
+        if [[ -f "${FIXTURE_DIR}/keyless" ]]; then echo 0; else echo 1; fi
+        exit 0
+    fi
     [[ "$prefix" =~ /(net-[0-9]+)/services/(Trust_[^/]+)/$ ]] || exit 1
     fx="${FIXTURE_DIR}/${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.keycount"
     if [[ -f "$fx" ]]; then cat "$fx"; else echo 0; fi
@@ -100,21 +107,25 @@ exit 1
 MOCK_AWS
 
 # Mock make (the provision-add-client-<env> mint): writes the kit's required startup
-# files, minus any named in the case's `unminted` fixture. Mock openssl: fingerprints
+# files, minus any named in the case's `unminted` fixture; with KEYLESS=1, as add-client.sh
+# does, a kit with no key, certificate or root CA. Mock openssl: fingerprints
 # always match — the mismatch path is a pure string compare, not worth real certs.
 cat > "${MOCKBIN}/make" <<'MOCK_MAKE'
 #!/usr/bin/env bash
+echo "$*" >> "${FIXTURE_DIR}/make.log"
+files="client.crt client.key rootCA.pem fed_client.json sub_start.sh"
 for a in "$@"; do
     case "$a" in
     provision-add-client-*) env="${a#provision-add-client-}" ;;
     NET_NUMBER=*) net="net-${a#NET_NUMBER=}" ;;
     CLIENT_NAME=*) name="${a#CLIENT_NAME=}" ;;
+    KEYLESS=1) files="fed_client.json sub_start.sh" ;;
     esac
 done
 startup="$2/provision/workspace-${env}/${net}/services/${name}/startup"
 rm -rf "${startup}"
 mkdir -p "${startup}"
-for f in client.crt client.key rootCA.pem fed_client.json sub_start.sh; do
+for f in ${files}; do
     grep -qx "$f" "${FIXTURE_DIR}/unminted" 2>/dev/null || : > "${startup}/${f}"
 done
 MOCK_MAKE
@@ -332,6 +343,78 @@ YES_MODE=1
 run_case "no CA state anywhere is refused (N=1)" 1 "net-1" \
     "net-1=Trust_1 Trust_2 fl-server-net-1"
 check_contains "refuses to mint without the CA state" 1 "the S3 mirror has no cert.json"
+
+# --- Keyless network (FLIP#1851): no CA state anywhere and no key in the kits ------------
+
+# 14. KEYLESS=1 reaches the mint, the kit is complete without a key, and no CA state is read or written.
+rm -rf "${WORKSPACE_PARENT}"
+STATE_FIXTURES=(keyless)
+YES_MODE=1
+run_case "keyless network mints keyless kits (N=1)" 1 "net-1 net-2" \
+    "net-1=Trust_1 Trust_2 fl-server-net-1" "net-2=Trust_1 Trust_2 fl-server-net-2"
+check_contains "run succeeds, numbered from the kits in S3" 0 "Minted Trust_3"
+check_contains "the plan says there are no keys" 0 "keys          none — keyless network"
+check_lacks "no CA state is said to be refreshed" "cert.json refreshed"
+if [[ "$(grep -c ' KEYLESS=1$' "${FX}/make.log")" == "2" ]]; then
+    echo "   ✅ both nets minted with KEYLESS=1"
+    PASS=$((PASS + 1))
+else
+    echo "   ❌ both nets minted with KEYLESS=1 (make log: $(cat "${FX}/make.log"))"
+    FAIL=$((FAIL + 1))
+fi
+last="$(grep "^net-1/services/Trust_3/ " "${FX}/uploads" | tail -1)"
+if [[ "${last}" == *"--exclude * --include startup/fed_client.json --include startup/sub_start.sh" ]]; then
+    echo "   ✅ the keyless kit's two required files uploaded last"
+    PASS=$((PASS + 1))
+else
+    echo "   ❌ the keyless kit's two required files uploaded last (uploads: $(cat "${FX}/uploads"))"
+    FAIL=$((FAIL + 1))
+fi
+check_cp_log "no CA state uploaded" 1 ' s3://testbucket/fl-flare-ca-state/'
+check_cp_log "no root CA fetched to compare" 1 'startup/rootCA\.pem '
+check_cp_log "the server kit is still restored for add-client.sh" 0 '/net-1/services/fl-server-net-1/ '
+
+# 15. A keyed mint passes no KEYLESS=1 (case 11's shape).
+rm -rf "${WORKSPACE_PARENT}"
+STATE_FIXTURES=(ca-state)
+YES_MODE=1
+run_case "keyed network mints as before (N=1)" 1 "net-1" \
+    "net-1=Trust_1 Trust_2 fl-server-net-1"
+check_contains "run succeeds" 0 "Minted Trust_3"
+if grep -q ' KEYLESS=$' "${FX}/make.log" && ! grep -q 'KEYLESS=1' "${FX}/make.log"; then
+    echo "   ✅ KEYLESS stays empty"
+    PASS=$((PASS + 1))
+else
+    echo "   ❌ KEYLESS stays empty (make log: $(cat "${FX}/make.log"))"
+    FAIL=$((FAIL + 1))
+fi
+
+# 16. The key probe fails closed: an S3 error is never read as "keyless".
+rm -rf "${WORKSPACE_PARENT}"
+STATE_FIXTURES=(keyless s3-error)
+YES_MODE=1
+run_case "keyless probe error aborts (N=1)" 1 "net-1" \
+    "net-1=Trust_1 Trust_2 fl-server-net-1"
+check_contains "refuses to guess" 1 "could not check whether Trust_1 holds a key in S3"
+
+# 17. No client kit to look at: the net's kind is unknown, so it is refused as before.
+rm -rf "${WORKSPACE_PARENT}"
+STATE_FIXTURES=(keyless)
+YES_MODE=1
+run_case "no CA state and no client kit is refused (N=1)" 1 "net-1" \
+    "net-1=fl-server-net-1"
+check_contains "refuses to mint" 1 "the S3 mirror has no cert.json"
+
+# 18. One net keyed (its CA state is local), the other keyless: refused.
+rm -rf "${WORKSPACE_PARENT}"
+seed_workspace net-1
+STATE_FIXTURES=(keyless)
+YES_MODE=1
+run_case "a keyed net beside a keyless one is refused (N=1)" 1 "net-1 net-2" \
+    "net-1=Trust_1 Trust_2 fl-server-net-1" "net-2=Trust_1 Trust_2 fl-server-net-2"
+check_contains "refuses mixed nets" 1 "Only net-2 of net-1 net-2 are keyless"
+check_contains "nothing reached S3" 1 "Nothing was uploaded"
+rm -rf "${WORKSPACE_PARENT}"
 
 # --- ENV_NAME (FLIP#749): the environment CLASS the Makefile derives from HUB (deploy/env_mode.mk's
 # --- ENV_CLASS); anything else is refused ---

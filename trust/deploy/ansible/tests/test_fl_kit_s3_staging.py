@@ -47,6 +47,8 @@ by a comment that merely mentions the thing.
 import re
 from pathlib import Path
 
+import jinja2
+
 # The two S3 stages live in the shared flip_fl_kit role (FLIP#1213); aws-ec2-host.yml composes it
 # with fl_kit_source=s3. The role's task list sits at the top level of its file.
 KIT_STAGE_TASKS = Path(__file__).resolve().parent.parent / "roles" / "flip_fl_kit" / "tasks" / "s3.yml"
@@ -149,6 +151,25 @@ def test_nvflare_stage_proves_the_kit_belongs_to_this_slot():
     script = _task_shell(NVFLARE_SYNC_TASK)
     assert "fqsn" in script, "the FLARE stage no longer checks fed_client.json's site name"
     assert "fl_kit_slot" in script.split("fqsn")[1], "the fqsn check no longer compares against the staged slot"
+
+
+def test_flower_stage_demands_the_key_unless_the_trust_enrols():
+    """An enrolment kit holds no SuperNode key (FLIP#1851); any other kit without one is still refused."""
+    script = _task_shell(FLOWER_SYNC_TASK)
+    key_check = '[ ! -s "{{ fl_kit_dir }}/net-1/keys/supernode_credentials_{{ trust_num }}" ]'
+    env = jinja2.Environment()
+    env.filters["bool"] = bool  # Ansible's own filter
+    keyed, enrolling = (
+        env.from_string(script).render(fl_enrolment=flag, fl_kit_dir="/k", trust_num=2, trust_s3_source="s3://b/p")
+        for flag in (False, True)
+    )
+    rendered_check = '[ ! -s "/k/net-1/keys/supernode_credentials_2" ]'
+    assert key_check in script
+    assert rendered_check in keyed
+    assert rendered_check not in enrolling
+    assert '[ ! -s "/k/net-1/certificates/ca.crt" ]; then' in enrolling
+    defaults = (KIT_STAGE_TASKS.parents[1] / "defaults" / "main.yml").read_text()
+    assert "\nfl_enrolment: false\n" in defaults, "a keyed kit must stay the default"
 
 
 def test_flower_sync_fetches_only_this_hosts_credential():

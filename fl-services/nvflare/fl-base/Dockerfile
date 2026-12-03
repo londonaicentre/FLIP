@@ -24,7 +24,7 @@ RUN mkdir -p /opt/flip/empty-pythonpath && chmod 555 /opt/flip/empty-pythonpath
 
 # Minimal OS deps including procps for pkill
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends procps ca-certificates && \
+    apt-get install -y --no-install-recommends procps ca-certificates openssl && \
     rm -rf /var/lib/apt/lists/*
 
 # Add uv

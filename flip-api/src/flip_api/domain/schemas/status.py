@@ -129,6 +129,16 @@ class DecisionMaker(StrEnum):
     SITE = "SITE"
 
 
+class FLEnrolmentStatus(StrEnum):
+    """Where a trust's request to enrol its own FL key stands (FLIP#1851)."""
+
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    # A later request from the same trust replaced this one before or after it was decided.
+    SUPERSEDED = "SUPERSEDED"
+
+
 class ProjectType(StrEnum):
     """Kind of project, for the projects-list filter (FLIP#1071): imaging, or tabular-only."""
 

@@ -20,7 +20,8 @@ The supervisor runs for real, on a free port, with stubs on PATH:
   sleeps until SIGTERM, or exits by itself with the status in `exit-code` once that file exists.
 - `flwr` logs its argv; `supernode ls` answers ready from its second call in each SuperLink lifetime, never
   while `never-ready` exists; `supernode register` hands out incrementing node ids, refuses a slot while
-  `refuse-<slot>` exists, and prints no JSON (exit status 3, a line on stderr) while `garbage-<slot>` exists.
+  `refuse-<slot>` exists, and prints no JSON (exit status 3, a line on stderr) while `garbage-<slot>` exists;
+  `supernode unregister` succeeds, or is refused while `refuse-unregister` exists.
 
 The key files are real OpenSSH ECDSA public keys, as the kit's generate_creds.py writes them.
 """
@@ -94,6 +95,12 @@ case "$2" in
     echo "$n" > "$STUB_DIR/node.count"
     echo "end $6" >> "$STUB_DIR/register.events"
     echo "{\\"success\\": true, \\"node-id\\": $n}" ;;
+  unregister)
+    if [ -e "$STUB_DIR/refuse-unregister" ]; then
+      echo '{"success": false, "error-message": "Failed to unregister."}'
+    else
+      echo "{\\"success\\": true, \\"node-id\\": $3}"
+    fi ;;
 esac
 """
 
@@ -906,3 +913,230 @@ def test_a_supervisor_without_cryptography_says_so_once_at_start_up(monkeypatch,
     monkeypatch.setattr(s, "serialization", None)
     s.warn_if_keys_checked_by_form()
     assert "cryptography" in capsys.readouterr().err
+
+
+# --- A trust's own key is added, replaced and removed at run time (FLIP#1851) ---
+
+
+def _key_file(sup, n: int) -> Path:
+    return sup.tmp_path / "keys" / f"supernode_credentials_{n}.pub"
+
+
+def _nodes(sup) -> dict:
+    return sup.get("/lifetime", key=KEY).json["nodes"]
+
+
+def test_a_key_put_while_idle_is_written_and_registered_at_once(sup):
+    key = _ecdsa_key()
+
+    r = sup.request("PUT", "/keys/Trust_4", {"public_key": key.strip() + " a comment\n"}, key=KEY)
+
+    assert r.status == 200
+    assert r.json == {"lifetime": sup.get("/lifetime", key=KEY).json["lifetime"], "node_id": "104"}
+    assert _key_file(sup, 4).read_text() == key
+    assert stat.S_IMODE(_key_file(sup, 4).stat().st_mode) == 0o644
+    assert sorted(p.name for p in _key_file(sup, 4).parent.iterdir() if p.name.startswith(".")) == []
+    assert sup.flwr_calls("register")[-1] == ["supernode_credentials_4.pub", "--name", "Trust_4"]
+    assert _nodes(sup)["Trust_4"] == "104"
+    assert sup.superlink_starts() == 1
+
+
+def test_a_key_put_during_a_run_changes_only_the_file(sup):
+    assert sup.post("/reset", {"slots": ["Trust_2"]}, key=KEY).status == 200
+    key = _ecdsa_key()
+
+    r = sup.request("PUT", "/keys/Trust_4", {"public_key": key}, key=KEY)
+
+    assert r.status == 200
+    assert r.json["node_id"] is None
+    assert _key_file(sup, 4).read_text() == key
+    assert sup.registered_since_last_start() == ["Trust_2"]
+    assert set(_nodes(sup)) == {"Trust_2"}
+    # The run's end registers it with every other key.
+    assert set(sup.post("/reset", {"slots": None}, key=KEY).json["nodes"]) == {
+        "Trust_1",
+        "Trust_2",
+        "Trust_3",
+        "Trust_4",
+    }
+
+
+def test_replacing_a_key_while_idle_leaves_exactly_the_new_key_registered(sup):
+    key = _ecdsa_key()
+
+    r = sup.request("PUT", "/keys/Trust_2", {"public_key": key}, key=KEY)
+
+    assert r.status == 200
+    assert _key_file(sup, 2).read_text() == key
+    # Trust_2's start-up node, 102, is unregistered, and the new key registered as node 104.
+    assert sup.flwr_calls("unregister") == [["102", "local", "--format", "json"]]
+    assert sup.flwr_calls("register")[-1] == ["supernode_credentials_2.pub", "--name", "Trust_2"]
+    assert _nodes(sup) == {"Trust_1": "101", "Trust_2": "104", "Trust_3": "103"}
+    assert sup.superlink_starts() == 1
+
+
+def test_putting_the_key_a_slot_already_holds_changes_nothing(sup):
+    """flip-api puts every approved key again before each run."""
+    before = _key_file(sup, 2).read_text()
+    registered = sup.flwr_calls("register")
+
+    r = sup.request("PUT", "/keys/Trust_2", {"public_key": before.strip() + " another comment"}, key=KEY)
+
+    assert r.status == 200
+    assert r.json["node_id"] == "102"
+    assert _key_file(sup, 2).read_text() == before
+    assert sup.flwr_calls("register") == registered
+    assert sup.flwr_calls("unregister") == []
+
+
+def test_a_key_deleted_while_idle_is_removed_and_unregistered_at_once(sup):
+    r = sup.request("DELETE", "/keys/Trust_2", key=KEY)
+
+    assert r.status == 200
+    assert r.json["node_id"] is None
+    assert not _key_file(sup, 2).exists()
+    assert sup.flwr_calls("unregister") == [["102", "local", "--format", "json"]]
+    lifetime = sup.get("/lifetime", key=KEY).json
+    assert lifetime["nodes"] == {"Trust_1": "101", "Trust_3": "103"}
+    assert lifetime["keys"] == ["Trust_1", "Trust_3"]
+    assert sup.superlink_starts() == 1
+
+
+def test_deleting_an_absent_key_is_a_200_that_changes_nothing(sup):
+    r = sup.request("DELETE", "/keys/Trust_9", key=KEY)
+
+    assert r.status == 200
+    assert r.json["node_id"] is None
+    assert sup.flwr_calls("unregister") == []
+
+
+def test_a_key_deleted_during_a_run_stays_registered_until_the_run_ends(sup):
+    assert sup.post("/reset", {"slots": ["Trust_2"]}, key=KEY).status == 200
+
+    r = sup.request("DELETE", "/keys/Trust_2", key=KEY)
+
+    assert r.status == 200
+    assert r.json["node_id"] == "104"
+    assert not _key_file(sup, 2).exists()
+    assert sup.flwr_calls("unregister") == []
+    assert set(sup.post("/reset", {"slots": None}, key=KEY).json["nodes"]) == {"Trust_1", "Trust_3"}
+
+
+def test_a_key_put_back_after_its_removal_restarts_the_idle_superlink(sup):
+    """flwr goes on counting an unregistered key as in use, so only a fresh SuperLink registers it again."""
+    key = _key_file(sup, 2).read_text()
+    before = sup.get("/lifetime", key=KEY).json["lifetime"]
+    assert sup.request("DELETE", "/keys/Trust_2", key=KEY).status == 200
+
+    r = sup.request("PUT", "/keys/Trust_2", {"public_key": key}, key=KEY)
+
+    assert r.status == 200
+    assert r.json["lifetime"] != before
+    assert sup.superlink_starts() == 2
+    assert sup.registered_since_last_start() == ["Trust_1", "Trust_2", "Trust_3"]
+    assert sup.get("/lifetime", key=KEY).json["slots"] is None
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("slot", ["GSTT", "trust_1", "Trust_", "Trust_1/x", "..%2FTrust_1", "Trust_%D9%A1"])
+def test_a_key_change_for_a_malformed_slot_is_400(sup, method, slot):
+    before = sorted(p.name for p in _key_file(sup, 1).parent.iterdir())
+
+    r = sup.request(method, f"/keys/{slot}", {"public_key": _ecdsa_key()}, key=KEY)
+
+    assert r.status == 400
+    assert "Trust_<N>" in r.json["detail"]
+    assert sorted(p.name for p in _key_file(sup, 1).parent.iterdir()) == before
+    assert sup.flwr_calls("unregister") == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("ecdsa-sha2-nistp384 !!!notbase64\n", id="not-base64"),
+        pytest.param(_mislabelled_key(), id="type-mismatch"),
+        pytest.param(_ed25519_key(), id="ed25519"),
+        pytest.param(_pem_key(), id="pem"),
+        pytest.param(_truncated_key(), id="truncated"),
+    ],
+)
+def test_a_key_flwr_would_refuse_is_400_and_the_slot_keeps_its_key(sup, content):
+    before = _key_file(sup, 2).read_text()
+
+    r = sup.request("PUT", "/keys/Trust_2", {"public_key": content}, key=KEY)
+
+    assert r.status == 400
+    assert "Trust_2" in r.json["detail"]
+    assert _key_file(sup, 2).read_text() == before
+    assert sup.flwr_calls("unregister") == []
+
+
+def test_a_key_another_slot_holds_is_400(sup):
+    r = sup.request("PUT", "/keys/Trust_4", {"public_key": _key_file(sup, 1).read_text()}, key=KEY)
+
+    assert r.status == 400
+    assert "supernode_credentials_1.pub" in r.json["detail"]
+    assert not _key_file(sup, 4).exists()
+
+
+@pytest.mark.parametrize("body", [{}, {"public_key": 1}, {"key": "x"}, ["x"], None, "x" * 70000])
+def test_a_malformed_key_body_is_400(sup, body):
+    r = sup.request("PUT", "/keys/Trust_4", body, key=KEY)
+
+    assert r.status == 400
+    assert not _key_file(sup, 4).exists()
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("key", [None, "", "wrong", KEY + "x"])
+def test_a_key_change_needs_the_supervisor_key(sup, method, key):
+    before = _key_file(sup, 2).read_text()
+
+    r = sup.request(method, "/keys/Trust_2", {"public_key": _ecdsa_key()}, key=key)
+
+    assert r.status == 401
+    assert _key_file(sup, 2).read_text() == before
+    assert sup.flwr_calls("unregister") == []
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_any_other_path_of_a_key_change_is_404(sup, method):
+    assert sup.request(method, "/reset", {"public_key": _ecdsa_key()}, key=KEY).status == 404
+
+
+def test_a_refused_registration_is_502_and_the_next_reset_registers_the_key(sup):
+    (sup.stub / "refuse-Trust_4").touch()
+
+    r = sup.request("PUT", "/keys/Trust_4", {"public_key": _ecdsa_key()}, key=KEY)
+
+    assert r.status == 502
+    assert "Trust_4" in r.json["detail"]
+    assert sup.superlink_starts() == 1
+    assert sup.get("/health").json == {"superlink": "running"}
+    (sup.stub / "refuse-Trust_4").unlink()
+    assert "Trust_4" in sup.post("/reset", {"slots": None}, key=KEY).json["nodes"]
+
+
+def test_a_refused_removal_is_502_and_asking_again_unregisters_the_key(sup):
+    (sup.stub / "refuse-unregister").touch()
+    assert sup.request("DELETE", "/keys/Trust_2", key=KEY).status == 502
+    assert "Trust_2" in _nodes(sup)
+
+    (sup.stub / "refuse-unregister").unlink()
+    assert sup.request("DELETE", "/keys/Trust_2", key=KEY).status == 200
+    assert "Trust_2" not in _nodes(sup)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only directory")
+def test_a_keys_directory_that_cannot_be_written_is_503(sup):
+    keys = _key_file(sup, 1).parent
+    keys.chmod(0o555)
+    try:
+        r = sup.request("PUT", "/keys/Trust_4", {"public_key": _ecdsa_key()}, key=KEY)
+    finally:
+        keys.chmod(0o755)
+
+    assert r.status == 503
+    assert not _key_file(sup, 4).exists()
+    assert sup.get("/health").json == {"superlink": "running"}
