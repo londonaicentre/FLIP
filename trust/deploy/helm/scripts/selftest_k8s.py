@@ -165,6 +165,9 @@ class KubectlCluster:
             [*self.kubectl, "exec", *(["-i"] if stdin is not None else []), pod, "--", "sh", "-c", script], stdin=stdin
         )
 
+    def image(self, pod: str) -> str:
+        return self._pod_json(pod).get("spec", {}).get("containers", [{}])[0].get("image", "")
+
     def logs(self, pod: str, lines: int) -> str:
         return self._run([*self.kubectl, "logs", f"--tail={lines}", pod])[1]
 
@@ -224,7 +227,9 @@ def run_smoke(namespace: str, release: str, context: str | None) -> tuple[int, s
 # ── the report ──────────────────────────────────────────────────────────────────────
 
 
-def write_report(checks: list[Check], out: Path, backend: str, started: str, finished: str, stamp: str) -> None:
+def write_report(
+    checks: list[Check], out: Path, backend: str, started: str, finished: str, stamp: str, **identity: object
+) -> None:
     """Write the JSON and markdown report, in the shape every trust check shares."""
     path = trust_checks.write_report(
         checks,
@@ -236,6 +241,7 @@ def write_report(checks: list[Check], out: Path, backend: str, started: str, fin
         finished=finished,
         shape="kubernetes",
         backend=backend,
+        **identity,
     )
     print(f"Report: {path}")
 
@@ -326,7 +332,17 @@ def main(argv: list[str] | None = None) -> int:
         args.fl_settle_seconds,
         args.hub,
     )
-    write_report(checks, args.out, backend, started, now(), stamp)
+    write_report(
+        checks,
+        args.out,
+        backend,
+        started,
+        now(),
+        stamp,
+        namespace=args.namespace,
+        helm_release=args.release,
+        **node_checks.identity(cluster, hub=args.hub),
+    )
     return trust_checks.exit_code(checks)
 
 

@@ -123,6 +123,9 @@ class DockerNode:
             ["docker", "exec", *(["-i"] if stdin is not None else []), pod, "sh", "-c", script], stdin=stdin
         )
 
+    def image(self, pod: str) -> str:
+        return self._inspect(pod).get("Config", {}).get("Image", "")
+
     def logs(self, pod: str, lines: int) -> str:
         """The container's last lines, stdout and stderr together, as `docker logs` prints them."""
         return self._run(["sh", "-c", 'docker logs --tail "$1" "$2" 2>&1', "logs", str(lines), pod])[1]
@@ -265,6 +268,12 @@ def earlier_rows(path: Path | None) -> list[Check]:
     return rows
 
 
+def kit_code(kit_file: Path) -> str:
+    """The trust's code from its kit file's name, .env.<CODE>.<hub>; any other name as it is."""
+    parts = kit_file.name.split(".")
+    return parts[2] if kit_file.name.startswith(".env.") and len(parts) >= 4 else kit_file.name
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. trust1")
@@ -327,6 +336,9 @@ def main(argv: list[str] | None = None) -> int:
         finished=f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
         shape="compose",
         backend=backend,
+        kit=kit_code(args.kit_file),
+        project=args.project,
+        **node_checks.identity(node, hub=args.site),
     )
     print(f"Report: {path}")
     return trust_checks.exit_code(checks)

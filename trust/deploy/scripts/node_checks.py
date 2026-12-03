@@ -41,6 +41,8 @@ SELFTEST_NAME = "FLIP self-test"
 # How many Orthanc series the conversion check looks at to pick the smallest one to convert.
 SERIES_SAMPLE = 50
 API_COMPONENTS = ("trust-api", "imaging-api", "data-access-api")
+# The services whose images head a report.
+IMAGE_COMPONENTS = (*API_COMPONENTS, "fl-client", "omop-db", "orthanc", "xnat-web")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -69,6 +71,7 @@ class Node(Protocol):
     def mounts(self, pod: str, container: str) -> list[dict]: ...
     def exec(self, pod: str, script: str, stdin: str | None = None) -> tuple[bool, str]: ...
     def logs(self, pod: str, lines: int) -> str: ...
+    def image(self, pod: str) -> str: ...
 
 
 def nvflare_startup_dir(node: Node, pod: str) -> str | None:
@@ -110,6 +113,28 @@ def _health(node: Node, pod: str) -> tuple[int, object, str]:
         return port, json.loads(body) if ok else None, body
     except json.JSONDecodeError:
         return port, None, body
+
+
+def identity(node: Node, hub: bool) -> dict[str, object]:
+    """What the node runs, for the head of its report: FLIP's release, each service's image and, joined, its hub.
+
+    Read from the node itself. What cannot be read is left out: the report still has its rows, which say why.
+    """
+    found: dict[str, object] = {}
+    try:
+        api = node.pod("trust-api")
+        health = _health(node, api)[1] if api else None
+        if isinstance(health, dict):
+            found["flip_release"] = health.get("version") or ""
+        if api and hub:
+            ok, url = node.exec(api, "printenv CENTRAL_HUB_API_URL")
+            found["hub"] = url.strip() if ok else ""
+            found["hub_version"] = (health.get("hub_version") or "") if isinstance(health, dict) else ""
+        pods = {component: node.pod(component) for component in IMAGE_COMPONENTS}
+        found["images"] = {component: node.image(pod) for component, pod in pods.items() if pod}
+    except Exception as error:  # noqa: BLE001 — a report without its heading still reports its rows
+        found["identity"] = f"not read in full: {type(error).__name__}: {error}"
+    return found
 
 
 def check_health(node: Node, component: str) -> Check:

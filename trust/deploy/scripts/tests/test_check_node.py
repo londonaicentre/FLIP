@@ -57,6 +57,7 @@ def _assert(condition: bool, label: str, detail: str = "") -> None:
 
 INSPECT = {
     "Config": {
+        "Image": "ghcr.io/londonaicentre/trust-api:v0.17.0",
         "ExposedPorts": {"8000/tcp": {}},
         "Env": ["PATH=/bin", 'ORTHANC__REGISTERED_USERS={"orthanc": "s3cret"}'],  # pragma: allowlist secret
     },
@@ -119,6 +120,17 @@ def test_a_container_answers_what_the_shared_checks_ask() -> None:
     _assert(node.orthanc_credentials() == "orthanc:s3cret", "Orthanc's user comes from its container's environment")
     node.exec("x", "true", stdin="secret")
     _assert(node.calls[-1] == (["docker", "exec", "-i", "x", "sh", "-c", "true"], "secret"), "stdin goes to exec -i")
+
+
+def test_a_report_names_the_kit_and_each_image() -> None:
+    _assert(check_node.kit_code(Path("/opt/flip/trust/.env.GSTT.prod")) == "GSTT", "the code from .env.<CODE>.<hub>")
+    _assert(check_node.kit_code(Path("/tmp/site.env")) == "site.env", "any other file name as it is")
+    _assert(
+        FakeDocker().image("x") == "ghcr.io/londonaicentre/trust-api:v0.17.0", "a container's image is the name it runs"
+    )
+    node = FakeDocker({"docker ps": (True, "trust1-trust-api-1"), "docker exec": (True, '{"version": "v0.17.0"}')})
+    found = node_checks.identity(node, hub=False)
+    _assert(found["flip_release"] == "v0.17.0" and "hub" not in found, "what the node runs, from the node", str(found))
 
 
 def test_the_logs_carry_stderr_too() -> None:
@@ -321,6 +333,7 @@ def test_both_platforms_report_the_same_rows() -> None:
 def main() -> None:
     test_a_container_is_found_by_its_compose_or_swarm_label()
     test_a_container_answers_what_the_shared_checks_ask()
+    test_a_report_names_the_kit_and_each_image()
     test_the_logs_carry_stderr_too()
     test_services_ready_names_what_is_not_running()
     test_a_docker_that_cannot_run_could_not_run()
