@@ -56,7 +56,8 @@ def test_a_running_trusts_fl_clients_are_restarted_by_their_own_target():
     out = subprocess.run(cmd, cwd=CHART_DIR, capture_output=True, text=True, timeout=120).stdout
     assert "rollout restart deployment" in out
     assert "app.kubernetes.io/component=fl-client,app.kubernetes.io/instance=" in out
-    assert "restart-fl-clients" in make(*ARGS), "install-kit names it as the next step"
+    recipe = (CHART_DIR / "Makefile").read_text().split("\ninstall-kit:", 1)[1].split("\n\n", 1)[0]
+    assert "make restart-fl-clients" in recipe, "install-kit names it as the next step"
 
 
 def test_missing_arguments_are_refused_before_anything_is_decrypted():
