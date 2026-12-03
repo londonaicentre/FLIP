@@ -21,6 +21,11 @@ Sphinx source for the FLIP documentation published on Read the Docs. The Python 
 - graphviz (`dot` on PATH, e.g. `apt-get install graphviz`). At build time `source/conf.py` renders the Central Hub
   AWS diagrams from `../deploy/aws/architecture/central_hub.py`, and the build fails without graphviz.
   Read the Docs installs it through `build.apt_packages`.
+  Those diagrams are drift-guarded against the Terraform: `deploy/aws/tests/test_architecture_diagram.py`
+  fails when a drawn resource disappears from the `.tf` files or a load-bearing one (an ECS service, bucket,
+  load balancer, …) is added without being drawn. A Terraform change of that kind updates
+  `TERRAFORM_ADDRESSES` in the script in the same PR, then `make aws-diagram` refreshes the two committed
+  copies the AWS README embeds.
 - Network access to `huggingface.co` and `*.hf.co`. The user-guide GIFs are not tracked in git (FLIP#1236).
   `source/conf.py` fetches them from the public dataset `aicentreflip/docs-gifs` into the gitignored
   `source/assets/generated/gifs/` and verifies every file. The build fails if it cannot fetch them.
@@ -59,27 +64,6 @@ make -C docs test
 ```
 
 Runs the GIF fetcher, publisher and release-tagger suites.
-
-## Building the documentation
-
-The ReadTheDocs site is Sphinx over `docs/`; build it locally with `make -C docs docs` (see
-[`docs/README.md`](README.md)). Two things about that build are easy to trip over:
-
-- It needs **graphviz** (`dot` on PATH). `docs/source/conf.py` renders the Central Hub AWS diagrams from
-  `deploy/aws/architecture/central_hub.py` at build time — no PNG is committed for the site — and
-  fails loudly without it. `FLIP_DOCS_SKIP_DIAGRAMS=1 make -C docs docs` gives a text-only build on a host
-  without graphviz. ReadTheDocs and the docs CI job install graphviz themselves.
-- Those diagrams are **drift-guarded against the Terraform**: `deploy/aws/tests/test_architecture_diagram.py`
-  fails when a drawn resource disappears from the `.tf` files or a load-bearing one (an ECS service, bucket,
-  load balancer, …) is added without being drawn. A Terraform change of that kind updates
-  `TERRAFORM_ADDRESSES` in the script in the same PR, then `make aws-diagram` refreshes the two committed
-  copies the AWS README embeds.
-- It needs **network access to huggingface.co** (and `*.hf.co`). The user-guide GIFs are not tracked in git
-  (FLIP#1236): `conf.py` fetches them from the public dataset `aicentreflip/docs-gifs` into the gitignored
-  `docs/source/assets/generated/gifs/`, verifying every file against the published manifest, and fails loudly
-  if it cannot. A repeat build downloads only what changed.
-  `FLIP_DOCS_SKIP_GIF_FETCH=1 make -C docs docs` builds text-only offline (the user-guide pages then warn
-  about their missing images). See "Documentation GIFs" below.
 
 ## Documentation GIFs
 

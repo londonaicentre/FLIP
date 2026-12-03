@@ -11,15 +11,12 @@
     limitations under the License.
 -->
 
-
-
 # Contributing to FLIP
 
 - [Introduction](#introduction)
 - [The contribution process](#the-contribution-process)
   - [Preparing pull requests](#preparing-pull-requests)
-    1. [Checking the coding style](docs/developer/testing.md#checking-the-coding-style)
-    1. [Unit testing](docs/developer/testing.md#unit-testing)
+    1. [Checking the coding style and running the tests](#checking-the-coding-style-and-running-the-tests)
     1. [Where does my test go?](#where-does-my-test-go)
     1. [Signing your work](#signing-your-work)
   - [Submitting pull requests](#submitting-pull-requests)
@@ -83,7 +80,7 @@ are provisioned in-tree (gitignored) under `fl-services/<backend>/provision/`. S
   tests): earlier npm ignores `flip-ui/.npmrc`'s `min-release-age` without a word, so installs skip the cooldown
   (see [Dependency cooldown](docs/developer/dependencies.md#dependency-cooldown-supply-chain-protection)). The stack itself builds flip-ui in Docker.
 - No AWS account for `make up`: sign-in is the local Keycloak, object storage the local RustFS container (see
-  [Environment variables](#environment-variables)), and the two example Trusts' XNAT plugins are public upstream
+  [the development environment in detail](docs/developer/dev-environment.md#object-storage-and-aws-in-development)), and the two example Trusts' XNAT plugins are public upstream
   downloads that `make -C trust prepare-artifacts` fetches once, checksum-verified. The AWS CLI with SSO is only for
   the AWS-backed targets: the optional OMOP vocabulary load, FL kit uploads and `deploy/aws`
 - **GHCR login** — `make up` pulls the repo-built service images from GitHub Container Registry by default, so authenticate once with a PAT that has `read:packages`:
@@ -188,6 +185,20 @@ secret (`KEYCLOAK_ADMIN_CLIENT_SECRET`) there too. It also runs `make generate-f
 `FLOWER_SUPERVISOR_KEY` (what fl-api presents to the SuperLink's supervisor); they are only read when the stack runs
 `FL_BACKEND=flower`.
 
+For the full local stack, replace every placeholder in these minimum groups before running `make up`:
+
+| Group | Required development values |
+| --- | --- |
+| AWS region | `AWS_REGION` — what SigV4 signs with; the dev object store accepts any. `AWS_PROFILE` stays commented out unless you run an AWS-backed target (below) |
+| Central Hub auth | `ADMIN_USER_PASSWORD` — the password of every seeded dev identity (the Keycloak realm imports it). Development signs in through Keycloak, the identity-provider container in `deploy/compose/compose.development.yml`, and nothing else: there is no `AUTH_BACKEND` to set (flip-api pins `keycloak` in development and `cognito` in staging/production) and no AWS account needed to sign in |
+| Local secrets | `POSTGRES_PASSWORD`, a base64-encoded 32-byte `AES_KEY_BASE64` |
+| Object store | Nothing: `FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME`, `FLIP_FL_RESULTS_BUCKET_NAME` and `FLIP_APP_BUNDLES_BUCKET_NAME` ship with working names, created in the local store at `make up` |
+| FL kits (AWS, optional) | `AICENTRE_BUCKET_NAME` — only for staging/production kit uploads and kit staging onto an AWS node; leave it commented out for a local stack, since the two shipped dev kits are provisioned in-tree and never fetch it (see [What still needs AWS in development](docs/developer/dev-environment.md#what-still-needs-aws-in-development)) |
+| XNAT plugins | Nothing to set. Run `make -C trust prepare-artifacts` before the first `make up`, and again after a pull that changes `trust/xnat/artifacts.manifest`: it downloads the plugins from their public upstream URLs, checksum-verified, with no AWS access (see [`trust/xnat/README.md`](trust/xnat/README.md#plugins)) |
+
+After a pull, [`docs/developer/dev-environment.md`](docs/developer/dev-environment.md#updating-an-existing-checkout)
+lists the env-file changes an existing checkout has to make by hand.
+
 ### Running the stack (pull vs. build)
 
 In development (`HUB` unset), `make up` **pulls** the repo-built service images
@@ -215,7 +226,7 @@ compose with baked images and no bind-mounts.
 
 | Topic | Where |
 |-------|-------|
-| Updating a checkout after a pull, what still needs AWS in development, AWS access, test data | [`docs/developer/dev-environment.md`](docs/developer/dev-environment.md) |
+| Updating a checkout after a pull, object storage, what still needs AWS in development, registering trusts, the environment variable reference, AWS access, test data | [`docs/developer/dev-environment.md`](docs/developer/dev-environment.md) |
 | The dependency cooldown, security floors, third-party images | [`docs/developer/dependencies.md`](docs/developer/dependencies.md) |
 | CI on forks, skipped suites, secret scanning, Checkov, TFLint, the Snowflake and Azure checks | [`docs/developer/ci-checks.md`](docs/developer/ci-checks.md) |
 | Style checks, unit and integration tests, test placement in detail | [`docs/developer/testing.md`](docs/developer/testing.md) |
@@ -237,8 +248,8 @@ To ensure code quality, FLIP relies on linting tools ([ruff](https://docs.astral
 
 This section highlights all the necessary preparation steps required before sending a pull request. To collaborate efficiently, please read through this section and follow them. Make sure you configure your coding environment to follow the configurations in the `pyproject.toml` files so these are automatically enforced.
 
-- [Checking the coding style](docs/developer/testing.md#checking-the-coding-style)
-- [Unit testing](docs/developer/testing.md#unit-testing)
+- [Checking the coding style and running the tests](#checking-the-coding-style-and-running-the-tests)
+- [Where does my test go?](#where-does-my-test-go)
 - [Signing your work](#signing-your-work)
 
 #### Checking the coding style and running the tests

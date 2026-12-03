@@ -1,21 +1,21 @@
 <!--
-Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+    Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+        http://www.apache.org/licenses/LICENSE-2.0
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
 -->
 
 # Development environment, in detail
 
 The short version is in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#setting-up-the-development-environment).
 
-### Updating an existing checkout
+## Updating an existing checkout
 
 These changes affect checkouts created before them. None is picked up automatically, because
 `.env.development` and the trust kit files are gitignored and never rewritten for you.
@@ -31,16 +31,7 @@ These changes affect checkouts created before them. None is picked up automatica
 | `NUM_AVAILABLE_GPUS` defaults to `0` in the two shipped dev kit examples (`trust/.env.GSTT.development.example`, `trust/.env.KCH.development.example`) | Only those two pre-populated example kits were changed; the base template (`trust/.env.example`) that `make new-trust` scaffolds from still defaults to `1`, and an existing `trust/.env.<CODE>.<env>` keeps its own value regardless. On a GPU dev host, set `NUM_AVAILABLE_GPUS=1` in the kit to restore passthrough — `make up-trust` prints a warning naming the variable when it is zero, so this is not silent. |
 | `MIN_CLIENTS` is removed everywhere (FLIP#1230) | Nothing to add. Delete the `MIN_CLIENTS=` line from your `.env.development` and from any `trust/.env.<CODE>.<env>` kit if you like — a leftover is ignored. The FL images no longer read it: the per-job quorum is the participating-trust count, which fl-api writes into every job (`min_clients = len(trusts)` on FLARE, `flip-min-clients` on Flower), so a hub-wide value could only ever veto a legitimate project (set to 3, a 2-trust project never starts) and never lowered anything. On stag/prod the `MIN_CLIENTS` GitHub environment variable is now unread and can be deleted. |
 
-For the full local stack, replace every placeholder in these minimum groups before running `make up`:
-
-| Group | Required development values |
-| --- | --- |
-| AWS region | `AWS_REGION` — what SigV4 signs with; the dev object store accepts any. `AWS_PROFILE` stays commented out unless you run an AWS-backed target (below) |
-| Central Hub auth | `ADMIN_USER_PASSWORD` — the password of every seeded dev identity (the Keycloak realm imports it). Development signs in through Keycloak, the identity-provider container in `deploy/compose/compose.development.yml`, and nothing else: there is no `AUTH_BACKEND` to set (flip-api pins `keycloak` in development and `cognito` in staging/production) and no AWS account needed to sign in |
-| Local secrets | `POSTGRES_PASSWORD`, a base64-encoded 32-byte `AES_KEY_BASE64` |
-| Object store | Nothing: `FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME`, `FLIP_FL_RESULTS_BUCKET_NAME` and `FLIP_APP_BUNDLES_BUCKET_NAME` ship with working names, created in the local store at `make up` |
-| FL kits (AWS, optional) | `AICENTRE_BUCKET_NAME` — only for staging/production kit uploads and kit staging onto an AWS node; leave it commented out for a local stack, since the two shipped dev kits are provisioned in-tree and never fetch it (see [What still needs AWS in development](#what-still-needs-aws-in-development)) |
-| XNAT plugins | Nothing to set. Run `make -C trust prepare-artifacts` before the first `make up`, and again after a pull that changes `trust/xnat/artifacts.manifest`: it downloads the plugins from their public upstream URLs, checksum-verified, with no AWS access (see [`trust/xnat/README.md`](../../trust/xnat/README.md#plugins)) |
+## Object storage and AWS in development
 
 **Object storage needs no configuration in development** (FLIP#1291). `make up` starts `object-store`, an S3-compatible
 [RustFS](https://github.com/rustfs/rustfs) container whose data directory is `./object-store/` (gitignored): a
@@ -65,7 +56,7 @@ vocabulary fetch — read `AWS_PROFILE` as before and are guarded by `make check
 runs. Authorised FLIP developers can use the shared development values for those; other deployers should create their own resources with the
 [Central Hub deployment guide](../source/deploy-flip/deploy-central-hub.rst).
 
-### What still needs AWS in development
+## What still needs AWS in development
 
 The step-by-step local-deployment walkthrough is
 [`docs/source/deploy-flip/deploy-local-dev.rst`](../source/deploy-flip/deploy-local-dev.rst); this
@@ -108,6 +99,8 @@ that sign in (`make e2e_smoke`, `make -C flip-api create_testing_projects`, `mak
 the demo recorder) go through the configured provider, so they need no AWS session either. Details:
 [`deploy/keycloak/README.md`](../../deploy/keycloak/README.md).
 
+## Registering trusts
+
 Trusts are registered on the **running hub** with `make register-trusts` (shipped dev roster) or
 `make register-trust KIT=<CODE>` (one trust), which inserts each `trust` row (with its
 `api_key_hash`), claims an FL kit slot, and fills that trust's kit file `trust/.env.<CODE>.<env>`
@@ -144,6 +137,8 @@ under `build/checks/`; `up-onprem-trust` and `upgrade-onprem-trust` end with it 
 `make -C trust check-node`, the Compose form of the checks `make -C trust/deploy/helm selftest` runs
 (`trust/deploy/scripts/node_checks.py`).
 
+## Environment variable reference
+
 Docker services receive these variables via the `env_file` directive in the
 compose file — avoid hardcoding values in Dockerfiles or compose files directly.
 
@@ -176,7 +171,7 @@ Hub) communicates with flip-api. FL clients relay metrics and exceptions to the 
 - `FL_API_PORT` — port for FL API services (default: `8000`).
 - `HUB_BIND_ADDRESS` — address the hub composes publish host ports on (default `127.0.0.1`; set `0.0.0.0` to publish on every interface). Trust kits have `TRUST_BIND_ADDRESS` for the same purpose.
 
-### Setting up AWS access
+## Setting up AWS access
 
 Some services (e.g. `flip-api`) interact with AWS via `boto3` in staging and production. In development none
 of them does: sign-in is the local Keycloak, email the console backend and object storage the local RustFS
@@ -213,7 +208,7 @@ To avoid specifying the profile name on every command:
 export AWS_PROFILE=<your-profile-name>
 ```
 
-### Creating test data for manual testing
+## Creating test data for manual testing
 
 To create projects in various pipeline stages (`unstaged`, `staged`, `approved`) for manual testing:
 

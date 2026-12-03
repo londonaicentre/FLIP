@@ -1,14 +1,14 @@
 <!--
-Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+    Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+        http://www.apache.org/licenses/LICENSE-2.0
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
 -->
 
 # Style checks and tests
@@ -166,9 +166,9 @@ make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1
 ```
 
 `make -C trust/deploy/helm deploy` (and `deploy-trust-k8s`) take `HELM_TIMEOUT` (default
-`30m`), the single budget for every wait on the `xnat-init` job — the Helm hook wait in
+`45m`), the single budget for every wait on the `xnat-init` job — the Helm hook wait in
 `deploy` and the `kubectl wait` in `xnat-init` alike. Raise it per site
-(`HELM_TIMEOUT=45m`) rather than editing the Makefile; set below the job's real duration
+(`HELM_TIMEOUT=60m`) rather than editing the Makefile; set below the job's real duration
 it reports a Helm timeout *after* the new pod spec has been applied, which reads as a hook
 failure rather than an un-deployed chart.
 
