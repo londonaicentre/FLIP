@@ -269,7 +269,8 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
   they carry ``FL_SERVER_PORT``. FLARE kits take the port from the staging
   provisioning file instead (``connect_to`` in ``fl-services/nvflare/provision/net-1_project_stag.yml``).
 - ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Both
-  are **required**: ``make`` refuses to run without them (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher).
+  are **required**: ``make plan`` and ``make apply`` refuse to run without them (targets that run no Terraform,
+  such as registering a trust, do not need them) (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher).
   Set them before the first apply: the users cannot be changed afterwards without removing them from the Terraform
   state, so on an existing hub they must be the addresses its pool already holds. They are
   read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables

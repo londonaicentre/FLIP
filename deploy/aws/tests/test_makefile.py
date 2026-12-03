@@ -199,6 +199,22 @@ def test_a_seeded_user_with_no_address_is_refused(tmp_path: Path, value: str | N
     assert "@gmail.com" not in result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("goal", ["register-trusts", "deploy-centralhub", "rotate-trust-keys", "add-fl-kits"])
+def test_a_goal_that_runs_no_terraform_does_not_need_the_seeded_users(tmp_path: Path, goal: str) -> None:
+    """Only Terraform reads them: registering a trust or deploying an image must not ask for them."""
+    env = _env_file(tmp_path, COGNITO_ADMIN_EMAIL=None, COGNITO_RESEARCHER_EMAIL=None)
+    result = _make_dry_run(goal, "KIT=X", "N=1", tmp_path=tmp_path, env_file=env)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("goal", ["plan", "apply", "full-deploy"])
+def test_a_goal_that_runs_terraform_needs_the_seeded_users(tmp_path: Path, goal: str) -> None:
+    env = _env_file(tmp_path, COGNITO_ADMIN_EMAIL=None)
+    result = _make_dry_run(goal, tmp_path=tmp_path, env_file=env)
+    assert result.returncode != 0
+    assert "COGNITO_ADMIN_EMAIL must be set" in result.stderr
+
+
 def test_none_seeds_no_researcher(tmp_path: Path) -> None:
     skipped = _tf_env(tmp_path, COGNITO_RESEARCHER_EMAIL="none").stdout
     assert re.search(r"^TF_VAR_flip_cognito_researcher_email=$", skipped, re.M), skipped

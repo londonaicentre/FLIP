@@ -26,6 +26,10 @@ include ../env_mode.mk
 override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
+# Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
+# registering a trust or deploying an image does not need it (FLIP#2292). Goals from outside, or none, check it.
+override TF_INPUT_GOALS := plan apply plan-cert apply-cert destroy-cert refresh destroy print-tf-env full-deploy
+override TF_INPUT_RUN := $(if $(_GOALS_FROM_OUTSIDE),yes,$(if $(MAKECMDGOALS),$(filter $(TF_INPUT_GOALS),$(MAKECMDGOALS)),yes))
 MAIN_ENV_FILE=../../$(ENV_FILE_NAME)
 ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
@@ -160,8 +164,9 @@ $(if $(call unset_or_placeholder,$(FLIP_APP_BUNDLES_BUCKET_NAME)),$(error 🪶 F
 # AICENTRE_BUCKET_NAME is guarded on the same terms: `variable "AICENTRE_BUCKET_NAME"` has no
 # default, and it also names the bucket the FL participant-kit targets below read and write.
 $(if $(call unset_or_placeholder,$(AICENTRE_BUCKET_NAME)),$(error 🪶 AICENTRE_BUCKET_NAME must be set to a real bucket name in $(MAIN_ENV_FILE)),)
-# Required, and a <placeholder> copied from the docs would reach Cognito and fail the first apply part-way.
-$(foreach k,COGNITO_ADMIN_EMAIL COGNITO_RESEARCHER_EMAIL,$(if $(call unset_or_placeholder,$($(k))),$(error 🪶 $(k) must be set in $(MAIN_ENV_FILE) to the address of the Cognito pool's first $(if $(findstring ADMIN,$(k)),admin,researcher - or none for no researcher). On an existing hub use the address its pool already holds: those users are prevent_destroy)))
+# Required by the goals that run Terraform, and a <placeholder> copied from the docs would reach Cognito and fail
+# the first apply part-way.
+$(if $(TF_INPUT_RUN),$(foreach k,COGNITO_ADMIN_EMAIL COGNITO_RESEARCHER_EMAIL,$(if $(call unset_or_placeholder,$($(k))),$(error 🪶 $(k) must be set in $(MAIN_ENV_FILE) to the address of the Cognito pool's first $(if $(findstring ADMIN,$(k)),admin,researcher - or none for no researcher). On an existing hub use the address its pool already holds: those users are prevent_destroy))))
 # Fail fast with a useful message when this is missing — the variable is
 # `sensitive` with no default, so otherwise Terraform errors out mid-plan
 # with a generic "no value for required variable" that gives no hint about
