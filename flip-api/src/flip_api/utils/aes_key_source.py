@@ -16,6 +16,17 @@ from flip_api.utils.get_secrets import get_secret
 
 
 def aes_key_base64() -> str:
-    """Return the shared key, base64-encoded: from AWS Secrets Manager in production, else from the env file."""
+    """Return the shared key, base64-encoded: from AWS Secrets Manager in production, else from the env file.
+
+    Raises:
+        ValueError: The key is empty.
+    """
     stt = get_settings()
-    return get_secret("aes_key") if stt.ENV == "production" else stt.AES_KEY_BASE64
+    if stt.ENV == "production":
+        key = get_secret("aes_key")
+        if not key:
+            raise ValueError("The aes_key secret is empty")
+        return key
+    if not stt.AES_KEY_BASE64:
+        raise ValueError("AES_KEY_BASE64 is not set in the env file")
+    return stt.AES_KEY_BASE64

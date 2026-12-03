@@ -12,13 +12,36 @@
 
 """Tests for where the service reads the shared AES key from."""
 
+import base64
 from unittest.mock import patch
 
+import pytest
+
+from imaging_api.config import get_settings
 from imaging_api.utils.aes_key_source import aes_key_base64
+from imaging_api.utils.encryption import get_aes_key
 
 
 def test_reads_the_key_from_settings():
-    with patch("imaging_api.utils.aes_key_source.get_settings") as get_settings:
-        get_settings.return_value.AES_KEY_BASE64 = "from-the-kit-file"
+    with patch("imaging_api.utils.aes_key_source.get_settings") as settings:
+        settings.return_value.AES_KEY_BASE64 = "from-the-kit-file"
 
         assert aes_key_base64() == "from-the-kit-file"
+
+
+@pytest.mark.parametrize("value", ["", None])
+def test_an_empty_key_is_refused_by_name(value):
+    with patch("imaging_api.utils.aes_key_source.get_settings") as settings:
+        settings.return_value.AES_KEY_BASE64 = value
+
+        with pytest.raises(ValueError, match="AES_KEY_BASE64 is not set"):
+            aes_key_base64()
+
+
+def test_the_configured_key_reaches_the_envelope():
+    """Unmocked from settings to key, which every envelope test mocks."""
+    with patch("imaging_api.utils.encryption._aes_key_cache", None):
+        key = get_aes_key()
+
+    assert key == base64.b64decode(get_settings().AES_KEY_BASE64)
+    assert len(key) == 32

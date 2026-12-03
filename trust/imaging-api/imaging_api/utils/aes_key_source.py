@@ -15,5 +15,12 @@ from imaging_api.config import get_settings
 
 
 def aes_key_base64() -> str:
-    """Return the shared key, base64-encoded, from the trust's kit file (``AES_KEY_BASE64``)."""
-    return get_settings().AES_KEY_BASE64
+    """Return the shared key, base64-encoded, from the trust's kit file (``AES_KEY_BASE64``).
+
+    Raises:
+        ValueError: The key is empty.
+    """
+    key = get_settings().AES_KEY_BASE64
+    if not key:
+        raise ValueError("AES_KEY_BASE64 is not set in the trust's kit file")
+    return key
