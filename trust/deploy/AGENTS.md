@@ -20,6 +20,7 @@ make -C trust/deploy/terraform/azure/vm init plan apply AZ_SUBSCRIPTION="<name>"
 make -C trust/deploy/terraform/azure/vm selftest-kit AZ_SUBSCRIPTION="<name>" FL_BACKEND=nvflare  # pack the FL kit HERE, put it in the kit drop
 make -C trust/deploy/terraform/azure/vm selftest report AZ_SUBSCRIPTION="<name>" FL_BACKEND=nvflare  # node fetches that kit and self-tests on it
 make -C trust/deploy/terraform/azure/vm kit-upload AZ_SUBSCRIPTION="<name>" TARBALL=<flip-trust-kit-….tar.gz>
+make -C trust/deploy/terraform/azure/vm kit-upload-ui AZ_SUBSCRIPTION="<name>" FILE=<kit downloaded from the FLIP UI> KIT=<CODE> HUB=<env>  # decrypts here, uploads flip-trust-kit-<CODE>.tar.gz (FLIP#2300)
 make -C trust/deploy/terraform/azure/vm join AZ_SUBSCRIPTION="<name>" NAME=<blob> KIT=<kit> HUB=<env>  # install a hub-registered kit + up-onprem-trust
 make -C trust/deploy/terraform/azure/vm destroy AZ_SUBSCRIPTION="<name>"
 make -C trust/deploy/terraform/azure/aks init plan apply AZ_SUBSCRIPTION="<name>"  # AKS instead of the VM (refused while the VM exists)

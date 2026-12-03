@@ -12,12 +12,17 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Install a trust kit downloaded from the FLIP UI on a Docker Compose trust host (stdlib only).
+"""Install a trust kit downloaded from the FLIP UI (stdlib only).
 
 The download is an OpenSSL password-encrypted gzip tar holding ``kit.json`` (the kit dict
 ``trust_kit_lib.write_kit`` consumes, plus a SHA-256 for every other member) and the trust's FL
 files under ``fl-kit/``. This decrypts it, checks it, creates or updates ``trust/.env.<CODE>.<env>``
 and stages the FL files under the kit file's ``FL_KIT_DIR``. Driven by ``make -C trust install-kit``.
+
+That is a Docker Compose host, which runs the FL client itself. For a trust whose FL client runs
+elsewhere (a Kubernetes node, a VM reached through a kit drop), ``--fl-kit-out DIR`` writes the FL
+files to ``DIR`` instead, as the invoking user's, for that platform's own staging step
+(``make -C trust/deploy/helm install-kit``); ``FL_KIT_DIR`` in the kit file is then a path on the node.
 
 A *full* kit carries the trust's two keys: it is the first install, or the keys were re-issued. An
 *update* kit carries none and leaves the installed ones alone. Site-local lines are never changed
@@ -313,20 +318,30 @@ def install(args: argparse.Namespace) -> None:
             for key in XNAT_PASSWORD_KEYS:
                 lines = tkl.upsert(lines, key, secrets.token_urlsafe(32))
             lines = [f"# {line}" if line.split("=", 1)[0] in STORE_KEYS else line for line in lines]
-            lines = tkl.upsert(lines, "FLIP_DATA_ROOT", f"/opt/flip/{code}-{args.env}")
+            if not args.no_data_root:
+                lines = tkl.upsert(lines, "FLIP_DATA_ROOT", f"/opt/flip/{code}-{args.env}")
             tkl.write_secure(kit_file, lines)
             if os.geteuid() == 0:
                 # Under sudo the file would be root's, and make skips a kit file it cannot read without a word.
                 os.chown(kit_file, *invoking_ids())
 
         settings = read_kit_vars(kit_file)
-        if not settings.get("FL_KIT_DIR"):
-            tkl.write_secure(kit_file, tkl.upsert(kit_file.read_text().splitlines(), "FL_KIT_DIR", DEFAULT_FL_KIT_DIR))
-        fl_kit_dir = trust_dir / (settings.get("FL_KIT_DIR") or DEFAULT_FL_KIT_DIR)  # relative: from trust/, as compose
-        uid = settings.get("FLIP_UID", "").strip() or str(CLIENT_UID[backend])
-        gid = settings.get("FLIP_GID", "").strip() or uid
-        if not (uid.isdigit() and gid.isdigit()):
-            raise KitError(f"FLIP_UID / FLIP_GID in {kit_file} must be numbers.")
+        if args.fl_kit_out:
+            # The FL client runs elsewhere: the files stay the operator's until that platform stages them.
+            fl_kit_dir = Path(args.fl_kit_out).expanduser().resolve()
+            fl_kit_dir.mkdir(parents=True, exist_ok=True)
+            fl_kit_dir.chmod(0o700)  # it will hold the trust's FL private key
+            uid, gid = map(str, invoking_ids())
+        else:
+            if not settings.get("FL_KIT_DIR"):
+                lines = tkl.upsert(kit_file.read_text().splitlines(), "FL_KIT_DIR", DEFAULT_FL_KIT_DIR)
+                tkl.write_secure(kit_file, lines)
+            # relative: from trust/, as compose
+            fl_kit_dir = trust_dir / (settings.get("FL_KIT_DIR") or DEFAULT_FL_KIT_DIR)
+            uid = settings.get("FLIP_UID", "").strip() or str(CLIENT_UID[backend])
+            gid = settings.get("FLIP_GID", "").strip() or uid
+            if not (uid.isdigit() and gid.isdigit()):
+                raise KitError(f"FLIP_UID / FLIP_GID in {kit_file} must be numbers.")
 
         # Stage first, so a host that cannot hold the FL files leaves an installed kit's values as they were.
         kept = [
@@ -342,6 +357,10 @@ def install(args: argparse.Namespace) -> None:
                 for staged, _ in swaps:
                     _remove(staged)
         except PermissionError as error:
+            if args.fl_kit_out:
+                raise KitError(
+                    f"cannot write the FL kit to {fl_kit_dir} ({error.strerror}: {error.filename})."
+                ) from error
             raise KitError(
                 f"cannot stage the FL kit in {fl_kit_dir} for uid {uid}:{gid}, the {backend} client's"
                 f" ({error.strerror}: {error.filename}).\n"
@@ -368,11 +387,19 @@ def install(args: argparse.Namespace) -> None:
     if first and any(after.get(key, "").startswith("sha-") for key in TAG_KEYS):
         print("   ⚠️  The hub runs a build between releases (a sha- image tag); not every trust image has one.")
         print(f"      Set DOCKER_TAG / DOCKER_FL_TAG in {kit_file} to the release the FLIP hub team names.")
-    print(f"   FL kit ({backend}, {kit['fl_kit_slot']}) staged in {fl_kit_dir}, owned by uid {uid}:{gid}:")
+    if args.fl_kit_out:
+        print(f"   FL kit ({backend}, {kit['fl_kit_slot']}) written to {fl_kit_dir}, not staged for a client:")
+    else:
+        print(f"   FL kit ({backend}, {kit['fl_kit_slot']}) staged in {fl_kit_dir}, owned by uid {uid}:{gid}:")
     for unit in units:
         print(f"     {unit}")
     print()
-    if first:
+    if args.fl_kit_out:
+        if not args.no_next_step:
+            print("   Next: stage those FL files where the trust's FL client reads them, then delete them here:")
+            print("   they hold the trust's FL private key. On Kubernetes, make -C trust/deploy/helm install-kit")
+            print("   does this whole step.")
+    elif first:
         print("   Next:")
         print(f"   1. Edit {kit_file}: the site's own settings (PACS_*, XNAT_AETITLE, ports, the data dirs,")
         print("      NUM_AVAILABLE_GPUS, and TRUST_DATA_SEED=false if OMOP and the PACS hold real data).")
@@ -402,6 +429,19 @@ def main() -> None:
     parser.add_argument("--kit", default=None, help="Trust code the kit must be for (optional check).")
     parser.add_argument("--delete-file", action="store_true", help="Delete the downloaded file once installed.")
     parser.add_argument("--trust-dir", default=None, help="Override the trust/ directory (testing).")
+    parser.add_argument(
+        "--fl-kit-out",
+        default=None,
+        help="Write the FL files here, as yours, instead of staging them for an FL client on this host.",
+    )
+    parser.add_argument(
+        "--no-data-root",
+        action="store_true",
+        help="A new kit file gets no FLIP_DATA_ROOT: its stores stay at the paths compose defaults to.",
+    )
+    parser.add_argument(
+        "--no-next-step", action="store_true", help="With --fl-kit-out: the caller prints what is next."
+    )
     try:
         install(parser.parse_args())
     except KitError as error:
