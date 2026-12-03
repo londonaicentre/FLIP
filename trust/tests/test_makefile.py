@@ -397,7 +397,8 @@ class ObservabilityConfigDir(unittest.TestCase):
     PROBE = "obs:\n\t@echo OBS=$(OBSERVABILITY_CONFIG_DIR)\n\t@echo ENV=$$OBSERVABILITY_CONFIG_DIR\n"
 
     def _dir(self, *extra: str, kit: str = KIT) -> str:
-        result = run_target("obs", *extra, kit=kit, probe=self.PROBE)
+        # Emptied: under `make test-trust-data-tools` this suite inherits the value that Makefile exported.
+        result = run_target("obs", *extra, kit=kit, probe=self.PROBE, env={"OBSERVABILITY_CONFIG_DIR": ""})
         assert result.returncode == 0, result.stdout + result.stderr
         shown = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
         assert shown["ENV"] == shown["OBS"], "compose reads it from the environment"
@@ -414,7 +415,8 @@ class ObservabilityConfigDir(unittest.TestCase):
             assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
 
     def test_a_kit_that_names_the_directory_wins(self):
-        assert self._dir(kit=KIT + "OBSERVABILITY_CONFIG_DIR=/srv/obs\n") == "/srv/obs"
+        named = KIT + "OBSERVABILITY_CONFIG_DIR=/srv/obs\n"  # pragma: allowlist secret
+        assert self._dir(kit=named) == "/srv/obs"
 
 
 MONAI_KIT = KIT.replace("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
