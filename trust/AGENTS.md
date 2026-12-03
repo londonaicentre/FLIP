@@ -172,7 +172,7 @@ make seed-omop KIT=GSTT PROJECTS=brain_mri_project CANONICAL_DIR=/abs/canonical 
 make seed-orthanc KIT=GSTT PROJECTS=brain_mri_project DICOM_SOURCE=/abs/dicom TABLES_DIR=/abs/canonical  # a regenerated DICOM tree (spleen, brain_mri: never published)
                                # …both wrapped by `make -C fl-tutorials seed-spleen|seed-brain-mri KIT=<CODE>`
 make unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911  # take a project OUT (rows by its person ids, studies by its accessions, as those tables name them) — the move off a re-cut project; other projects untouched
-make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot, which is a convention, not an invariant (see README "Which partition a trust is seeded with")
+make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot wrapped round the two partitions (slot 3 gets 1), which is a convention, not an invariant (see README "Which partition a trust is seeded with")
 make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on aicentreflip/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc). DELETE= retires a file from main (earlier tags keep it)
 make test-trust-data-tools  # publisher + Makefile pytest (tests/, ensure-seeded among them) + ruff, and shellcheck over seed_trust.sh
 make check-governance KIT=GSTT   # Validate the trust's governance document — both halves, on the host's Python (no project sync), starts nothing
@@ -297,7 +297,8 @@ omop-db image's init scripts need `DATA_ACCESS_POSTGRES_PASSWORD` in the contain
 passes it) to create the read-only role on that first start. Adding a dataset means publishing its
 `omop-csv/<project>/` tables and `dicom/<project>.tar.gz` (`trust/orthanc/publish_dicom.py` verifies
 both agree before packaging). `prostate_project` (PI-CAI fold 0, 300 bpMRI studies, one center per
-`source_trust` — ZGT → 1, PCNN → 2, RUMC → 3 waiting for a third trust — in
+`source_trust` — ZGT → 1, PCNN → 2, RUMC → 3, which a third trust takes only with
+`SOURCE_TRUST=3 NUM_TRUSTS=3`, since the default wraps slot 3 round two partitions to ZGT — in
 `fl-tutorials/datasets/prostate/`) publishes both halves but is not in the default `PROJECTS`: seed it
 with `make -C trust seed-trusts PROJECTS=prostate_project`. `arkplus_project` (FLIP#2084, the Ark+
 tutorials' synthetic chest X-rays, `fl-tutorials/datasets/arkplus/`) is opt-in the same way, its

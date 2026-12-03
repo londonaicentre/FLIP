@@ -63,7 +63,7 @@ make -C fl-tutorials seed-spleen KIT=GSTT                                 # sple
 `seed_orthanc.py` is the DICOM twin of `omop_db_tools.import_tables`. For each project it:
 
 1. reads the published `omop-csv/<project>/image_occurrence.csv` at the pinned data version (the tag in `trust/.data_version`; override with `--revision` / `HF_TRUST_DATA_REVISION`);
-2. keeps the accession numbers whose `source_trust` is this trust's slot number;
+2. keeps the accession numbers whose `source_trust` is this trust's partition: `SOURCE_TRUST` where the kit or the command line names one, else the slot number wrapped round the dataset's partitions (slot 3 of two gets 1);
 3. streams the project's DICOM set (`dicom/<project>.tar.gz` at that tag — one archive per project, one copy, `<accession>/*.dcm` inside) into `volumes/dicom/<revision>/`, once;
 4. POSTs each matching instance to `/instances` on `PACS_UI_PORT`.
 

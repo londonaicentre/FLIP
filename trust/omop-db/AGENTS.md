@@ -82,7 +82,8 @@ indexes intact, and the table is locked against readers until it commits:
 - **Seeding a running trust** (#1100): `make -C trust seed KIT=<CODE> PROJECTS="…"` loads the listed
   projects' rows (`import_tables --clean projects`, by the projects' own `person_id`s — Synthea rows
   and other projects untouched, one transaction per project) and their DICOMs (`orthanc/seed_orthanc.py`)
-  into that trust, selected by `source_trust == FL_KIT_SLOT_NUMBER`. Same lifecycle as
+  into that trust, selected by `source_trust == SOURCE_TRUST` (the kit's, else `FL_KIT_SLOT_NUMBER` wrapped
+  round the dataset's `NUM_TRUSTS` partitions: slot 3 of two gets 1, FLIP#2234). Same lifecycle as
   `load-omop-vocab`: idempotent, persists in the bind-mounted volume. `up-trust` runs it at bring-up
   (`make -C trust ensure-seeded`, #1187) on the empty database the container initialises, and only
   there: it asks `omop.image_occurrence` for a row, so a later `up` skips a seeded trust and a
