@@ -90,10 +90,11 @@ export DOCKER_GID := $(shell id -g)
 # The logging config (Loki, Alloy, Grafana) the deployed compose mounts. A kit that names the
 # directory wins; else the copy the playbook left on the host (flip_observability_config), and on a
 # host no playbook prepared the checkout's own tree, which is what that role copies (FLIP#2246).
-# Without this default Docker created the missing /opt path as root-owned empty directories.
+# Without this default Docker created the missing /opt path as root-owned empty directories, which is
+# why the test is for a file: a host that failed that way has a directory named config.alloy.
 OBSERVABILITY_PLAYBOOK_DIR ?= /opt/flip/config/observability
 ifeq ($(strip $(OBSERVABILITY_CONFIG_DIR)),)
-OBSERVABILITY_CONFIG_DIR := $(if $(wildcard $(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy),$(OBSERVABILITY_PLAYBOOK_DIR),$(CURDIR)/observability)
+OBSERVABILITY_CONFIG_DIR := $(if $(shell [ -f '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' ] && echo y),$(OBSERVABILITY_PLAYBOOK_DIR),$(CURDIR)/observability)
 endif
 export OBSERVABILITY_CONFIG_DIR
 

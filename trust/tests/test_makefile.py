@@ -326,6 +326,12 @@ class ObservabilityConfigDir(unittest.TestCase):
             (Path(copy) / "alloy" / "config.alloy").write_text("")
             assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
 
+    def test_the_directories_docker_left_at_the_path_are_not_a_copy(self):
+        """A start that failed on the missing path leaves `alloy/config.alloy` there as an empty directory."""
+        with tempfile.TemporaryDirectory() as left:
+            (Path(left) / "alloy" / "config.alloy").mkdir(parents=True)
+            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={left}").endswith("/trust/observability")
+
     def test_a_kit_that_names_the_directory_wins(self):
         named = KIT + "OBSERVABILITY_CONFIG_DIR=/srv/obs\n"  # pragma: allowlist secret
         assert self._dir(kit=named) == "/srv/obs"
