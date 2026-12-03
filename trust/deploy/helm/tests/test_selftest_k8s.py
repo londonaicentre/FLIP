@@ -905,7 +905,7 @@ def test_the_report_matches_the_node_self_tests_shape(tmp_path):
     )
 
     report = json.loads((tmp_path / "selftest-k8s-nvflare-20261010T100000Z.json").read_text())
-    assert list(report) == ["shape", "backend", "started", "finished", "ok", "checks"]
+    assert list(report) == ["shape", "backend", "checker", "started", "finished", "ok", "checks"]
     assert report["ok"] is False
     assert report["backend"] == "nvflare"
     assert report["checks"][1] == {
