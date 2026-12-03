@@ -32,6 +32,7 @@ import json
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -129,6 +130,8 @@ def check_health(api_port: str, tag: str, wait: float = 120) -> list[str]:
             with urllib.request.urlopen(f"http://localhost:{api_port}/api/health", timeout=10) as r:  # noqa: S310
                 body = json.loads(r.read())
             break
+        except urllib.error.HTTPError as e:  # the hub answered: waiting longer changes nothing
+            return [f"hub /api/health on :{api_port} answered {e.code} {e.reason}"]
         except OSError as e:
             if time.monotonic() >= deadline:
                 return [f"hub /api/health on :{api_port} unreachable after {wait:.0f} s: {e}"]
