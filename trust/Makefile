@@ -678,8 +678,9 @@ prepare-host-dirs:
 # Bring up the trust stack selected by KIT (e.g. KIT=GSTT) from trust/.env.<KIT>.<env>.
 # Containers start on empty, pre-created volumes; ensure-seeded then loads PROJECTS at the
 # pinned data version (FLIP#1101/#1187), and later `up`s just mount the persisted volumes.
-# Pull/build behaviour: see UP_PULL_FLAGS above. require-xnat-aetitle goes first so a bad
-# kit is refused before anything is created or fetched.
+# Pull/build behaviour: see UP_PULL_FLAGS above. require-kit-file and require-xnat-aetitle go
+# first so a missing or bad kit is refused before anything is created or fetched. That relies
+# on make's left-to-right order, which holds for the serial make these verbs are run with.
 #
 # FIRST-INSTALL VERB. Its ensure-seeded step seeds an empty OMOP or PACS (never with
 # TRUST_DATA_SEED=false), and its up-xnat step runs xnat-reset, which wipes the XNAT archive and database — never run

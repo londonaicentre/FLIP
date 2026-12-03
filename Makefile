@@ -27,7 +27,7 @@
 # name the AWS Makefile and register-trusts.sh use; KIT= finds a kit under its
 # pre-FLIP#1479 name too (env_mode.mk's kit_file). The hub env-file check runs for every
 # goal but the on-prem trust verbs, which read only the trust's kit.
-READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust,$(MAKECMDGOALS)),yes)
+READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust check-onprem-trust deploy-trust-k8s undeploy-trust-k8s,$(MAKECMDGOALS)),yes)
 include deploy/env_mode.mk
 MAIN_ENV_FILE=$(ENV_FILE_NAME)
 

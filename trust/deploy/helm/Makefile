@@ -282,6 +282,11 @@ preflight: ## Check all prerequisites before deploying (tools, cluster, files, k
 	 OVERRIDES_FILE="$(OVERRIDES_FILE)" \
 	 HELM="$(HELM_BIN)" \
 	 KUBE_CONTEXT="$(KUBE_CONTEXT)" \
+	 TRUST_SECRET_REF="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>/dev/null \
+		| grep -B1 'key: omop-postgres-password' | sed -n 's/^ *name: //p' | sort -u | head -n 1)" \
+	 CHART_OWN_SECRET="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) \
+		--set secrets.create=true --set autoUpgrade.enabled=false --show-only templates/secrets.yaml 2>/dev/null \
+		| sed -n 's/^  name: //p' | head -n 1)" \
 	 CHART_KINDS="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>/dev/null | sed -n 's/^kind: //p' | sort -u | tr '\n' ' ')" \
 	 bash $(CHART_DIR)/scripts/preflight.sh
 	@python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) --namespace $(NAMESPACE) \
