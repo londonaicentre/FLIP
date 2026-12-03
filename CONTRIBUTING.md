@@ -119,7 +119,8 @@ then the `.venv`), and run **Developer: Reload Window** if an import is still fl
 #### Coding-agent instructions (`AGENTS.md`)
 
 This repo's instructions for coding agents live in [`AGENTS.md`](AGENTS.md), with one more in each tree that needs its
-own (the table at the top of the root file lists them). `AGENTS.md` is the cross-tool standard and the only copy: there
+own (the table at the top of the root file lists them). The root file holds only what is true across the repo; a
+fact about one tree goes in that tree's file. `AGENTS.md` is the cross-tool standard and the only copy: there
 is no `CLAUDE.md` beside any of them, and `.github/copilot-instructions.md` only points at it.
 
 Claude Code reads `AGENTS.md` only from **version 2.1.277** onward, so check `claude --version` and upgrade if you are
