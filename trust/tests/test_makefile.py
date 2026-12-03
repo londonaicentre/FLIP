@@ -828,5 +828,32 @@ class FlKitOwner(unittest.TestCase):
                     assert p.stat().st_mode & 0o077 == 0, f"{p} is {oct(p.stat().st_mode & 0o777)}"
 
 
+class KitIsCheckedFirstTests(unittest.TestCase):
+    def test_a_wrong_kit_stops_before_anything_is_created(self):
+        """The check sat in the recipe, behind prerequisites that create five Docker networks."""
+        out = dry_run("up-trust")
+        assert out.index("Kit file") < out.index("docker network"), out
+        result = run_target("up-trust", "KIT=NOPE")
+        assert result.returncode != 0
+        assert "Kit file trust/.env.NOPE.prod not found." in result.stdout, result.stdout + result.stderr
+        assert "make -C trust install-kit FILE=<downloaded kit> HUB=prod" in result.stdout, result.stdout
+        assert "network" not in result.stdout + result.stderr, result.stdout + result.stderr
+
+    def test_a_development_kit_is_still_told_to_register(self):
+        result = run_target("up-trust", "KIT=NOPE", hub="")
+        assert "make register-trusts" in result.stdout, result.stdout + result.stderr
+
+    def test_help_lists_the_operator_verbs(self):
+        out = run_target("help").stdout
+        for verb in (
+            "install-kit",
+            "up-onprem-trust",
+            "check-onprem-trust",
+            "upgrade-onprem-trust",
+            "down-onprem-trust",
+        ):
+            assert verb in out, out
+
+
 if __name__ == "__main__":
     main()

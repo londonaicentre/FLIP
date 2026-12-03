@@ -146,7 +146,7 @@ deploy: ## Deploy or upgrade the trust from its installed kit
 undeploy: ## Remove the release and its namespace, and with it the trust's volumes (asks first: the data goes)
 	$(require_name)
 	@read -r -p "Delete the release, namespace $(K8S_NAMESPACE) and the trust's volumes on context $(NAME)? Type yes to continue: " answer; [ "$$answer" = "yes" ] || { echo "Not removed."; exit 1; }
-	$(CHART) undeploy || true
+	$(CHART) undeploy YES=1 || true
 	$(KUBECTL) delete namespace $(K8S_NAMESPACE) --ignore-not-found --wait
 
 # EBS CSI tags each volume with the claim's namespace.

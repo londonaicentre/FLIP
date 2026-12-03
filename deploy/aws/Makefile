@@ -122,8 +122,12 @@ export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # trust/xnat/Makefile.
 unset_or_placeholder = $(if $(1),$(if $(filter <%>,$(patsubst <%,<%>,$(1))),placeholder,),unset)
 
-export TF_VAR_flip_cognito_admin_email=aicentreflip@gmail.com
-export TF_VAR_flip_cognito_researcher_email=rafaelagd@gmail.com
+# The two users Terraform seeds in the Cognito pool. Another organisation's hub names its own with
+# COGNITO_ADMIN_EMAIL / COGNITO_RESEARCHER_EMAIL in the hub env file (COGNITO_RESEARCHER_EMAIL=none seeds no
+# researcher). Unset or empty keeps the AI Centre's, which its pools were created with: both users are
+# prevent_destroy, so a changed address fails the plan there. A <placeholder> is refused below.
+export TF_VAR_flip_cognito_admin_email=$(or $(COGNITO_ADMIN_EMAIL),aicentreflip@gmail.com)
+export TF_VAR_flip_cognito_researcher_email=$(if $(filter none,$(COGNITO_RESEARCHER_EMAIL)),,$(or $(COGNITO_RESEARCHER_EMAIL),rafaelagd@gmail.com))
 export TF_VAR_POSTGRES_DB=${POSTGRES_DB}
 export TF_VAR_AES_KEY_BASE64=${AES_KEY_BASE64}
 export TF_VAR_FL_API_KEY=${FL_API_KEY}
@@ -157,6 +161,8 @@ $(if $(call unset_or_placeholder,$(FLIP_APP_BUNDLES_BUCKET_NAME)),$(error 🪶 F
 # AICENTRE_BUCKET_NAME is guarded on the same terms: `variable "AICENTRE_BUCKET_NAME"` has no
 # default, and it also names the bucket the FL participant-kit targets below read and write.
 $(if $(call unset_or_placeholder,$(AICENTRE_BUCKET_NAME)),$(error 🪶 AICENTRE_BUCKET_NAME must be set to a real bucket name in $(MAIN_ENV_FILE)),)
+# Optional, but a <placeholder> copied from the docs would reach Cognito and fail the first apply part-way.
+$(foreach k,COGNITO_ADMIN_EMAIL COGNITO_RESEARCHER_EMAIL,$(if $(filter placeholder,$(call unset_or_placeholder,$($(k)))),$(error 🪶 $(k) is still a placeholder in $(MAIN_ENV_FILE): set an address, or remove the line)))
 # Fail fast with a useful message when this is missing — the variable is
 # `sensitive` with no default, so otherwise Terraform errors out mid-plan
 # with a generic "no value for required variable" that gives no hint about
@@ -865,7 +871,7 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 help: ## Show this help message
 	@echo "FLIP AWS Deployment Commands:"
 	@echo ""
-	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?##"}; {printf "  \033[36m%-20s\033[0m %s\n", $$0, $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## *"}; {printf "  \033[36m%-28s\033[0m %s\n", $$1, $$2}'
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 

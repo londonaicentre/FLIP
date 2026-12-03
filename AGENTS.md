@@ -72,6 +72,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 ### Running Services
 
 ```bash
+make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`)
 make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
 make up-no-trust           # Start central hub only
@@ -167,10 +168,10 @@ After changes, evaluate if docs need updating:
 
 | Change Type | Documentation to Review |
 |-------------|------------------------|
-| New service/component | `README.md`, `CONTRIBUTING.md`, `docs/source/components.rst` |
+| New service/component | `README.md`, `CONTRIBUTING.md` ("Adding a new service"), `docs/source/components.rst` |
 | New API endpoints | `docs/source/components/component-central-hub.rst` (the hub's REST endpoint table), service `README.md` |
 | Changed env vars | `.env.development.example`, the `AGENTS.md` that documents the variable (see Key Environment Variables), the `docs/source/deploy-flip/` page of the deployment that sets it |
-| New dependencies | `CONTRIBUTING.md`, service `README.md` |
+| New dependencies | `docs/developer/dependencies.md` (cooldown, security floors, third-party images), service `README.md` |
 | Changed deployment config | `deploy/README.md`, the matching page under `docs/source/deploy-flip/` |
 | Central Hub AWS resources (`deploy/aws/*.tf`) | The architecture diagram's node map: [`deploy/aws/AGENTS.md`](deploy/aws/AGENTS.md#after-changing-the-hubs-aws-resources) |
 | Trust node Terraform (`trust/deploy/terraform/**/*.tf`) | That tree's architecture script: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#after-changing-trust-node-terraform) |
@@ -316,7 +317,7 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
 - Never bypass TLS (`curl -k` prohibited).
 - No workflow runs on `pull_request_target` (FLIP#2257): it gives a run that any fork PR can start the repository's
   write token and secrets, and GitHub blocks it in public repositories by default since 2 December 2026. We removed
-  our one use rather than allow it through an org policy; see CONTRIBUTING.md, "CI checks on forks".
+  our one use rather than allow it through an org policy; see `docs/developer/ci-checks.md`, "CI checks on forks".
   `.github/tests/workflows/test_no_pull_request_target.py` fails if one is added.
 - Use `AES_KEY_BASE64` for trust communication encryption (AES-256-GCM envelope; the key-match and flag-day rules are in
   [`trust/AGENTS.md`](trust/AGENTS.md#keys-and-the-trust-roster)).
@@ -342,8 +343,7 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
   from `docker.io`: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#a-trust-node-pulls-from-one-registry-1721).
 - 72-hour supply-chain cooldown on Python/npm package installs — enforced by uv `exclude-newer` (`[tool.uv]` in every
   locked uv project's `pyproject.toml`) and npm `min-release-age` (`flip-ui/.npmrc`, requires npm >= 11.10 which Node 24
-  LTS ships), backstopped by a `uv lock --check` CI gate in `secret-scanning.yml`. See CONTRIBUTING.md ("Dependency
-  cooldown").
+  LTS ships), backstopped by a `uv lock --check` CI gate in `secret-scanning.yml`. See `docs/developer/dependencies.md`.
 
 ## Trust-internal Service Authentication
 

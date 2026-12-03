@@ -234,6 +234,22 @@ for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
     fi
 done
 
+# 1b'. The apply workflow only sets CI_VARS_<KEY>; its composite action's compose step is what hands each one
+#     to compose-ci-env.sh. A key missing there is silently unset in the apply alone (FLIP#2281).
+echo ""
+echo "-- the apply's composite action hands every manifest key to the compose step"
+action_path="${WORKFLOW_DIR}/../actions/prepare-terraform/action.yml"
+# Secrets arrive as the action's inputs (`KEY: ${{ inputs.key }}`), everything else as env.CI_VARS_<KEY>.
+action_keys="$(grep -oE '^[[:space:]]+[A-Za-z][A-Za-z0-9_]*:[[:space:]]+\$\{\{[[:space:]]*(env\.CI_(VARS|SECRETS)_|inputs\.)' "${action_path}" |
+    sed -E 's/^[[:space:]]+([A-Za-z0-9_]+):.*/\1/' | LC_ALL=C sort -u)"
+absent="$(LC_ALL=C comm -23 <(echo "${manifest}" | grep -vE "${exempt}") <(echo "${action_keys}"))"
+if [[ -z "${absent}" ]]; then
+    ok "every manifest key reaches the compose step in prepare-terraform/action.yml"
+else
+    no "every manifest key reaches the compose step in prepare-terraform/action.yml" \
+        "set by terraform_apply.yml but never passed on, so unset in the apply alone:" ${absent}
+fi
+
 # 1c. EVERY WORKFLOW MUST READ TF_HUB, WITH NO FALLBACK, IN BOTH STEPS THAT NEED IT.
 #
 #     TF_HUB is the only selector input, and two steps consume it: the compose step

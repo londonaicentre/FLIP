@@ -14,11 +14,11 @@
 
 ``make release-record TAG=v0.13.0 [PR=<n>] [APPLY=1]``
 
-The section lives in ``.github/RELEASE_NOTES_TEMPLATE.md`` and is published with the release (CONTRIBUTING
-§ Pre-release checklist). A box is ticked only by a passing result; anything failed or not run stays ``[ ]``
-and says so. Refuses results from another commit: the gates must have run at the PR head, or at a commit that
-differs from it only in the template itself (the commit that records them). Prints the section; ``APPLY=1``
-writes it into the template, leaving the commit to you.
+The section lives in ``.github/RELEASE_NOTES_TEMPLATE.md`` and is published with the release
+(docs/developer/releasing.md, Pre-release checklist). A box is ticked only by a passing result; anything
+failed or not run stays ``[ ]`` and says so. Refuses results from another commit: the gates must have run at
+the PR head, or at a commit that differs from it only in the template itself (the commit that records them).
+Prints the section; ``APPLY=1`` writes it into the template, leaving the commit to you.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ HEADING = "## :white_check_mark: Release checks"
 COMMENT = (
     "<!-- The gates that cannot run in CI: no GitHub-hosted runner has a GPU, and both the suite and the smoke "
     "test need real hardware and a full stack. Written by `make release-record` from `make release-gates` "
-    "results — see *Pre-release checklist* in CONTRIBUTING.md. -->"
+    "results — see *Pre-release checklist* in docs/developer/releasing.md. -->"
 )
 
 

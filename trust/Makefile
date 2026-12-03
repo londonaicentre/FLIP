@@ -10,12 +10,12 @@
 # limitations under the License.
 #
 
-.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
+.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
-	reconvert-nifti install-kit rotate-internal-service-key
+	reconvert-nifti install-kit rotate-internal-service-key require-kit-file help
 # HUB selects the compose-file suffix (__DCKR_SUFFIX: every deployed environment
 # runs the prod compose) and the kit-file env token (ENV: .env.<CODE>.stag / .prod,
 # the files the AWS-side register-trusts writes), both from ../deploy/env_mode.mk.
@@ -427,7 +427,7 @@ endef
 # network and kit-file path).
 define require_kit
 	@if [ -z "$(KIT)" ]; then \
-	    echo "❌ KIT is required. Usage: make $@ KIT=<name>  (e.g. KIT=Trust_1)"; exit 1; \
+	    echo "❌ KIT is required. Usage: make $@ KIT=<CODE>  (the <CODE> in trust/.env.<CODE>.<env>, e.g. KIT=GSTT)"; exit 1; \
 	fi
 endef
 
@@ -466,12 +466,17 @@ endef
 # would parse `<` as a stdin redirect (cryptic "No such file or directory" crash).
 define require_kit_file
 	@if [ -z "$(KIT)" ]; then \
-	    echo "❌ KIT is required. Usage: make $@ KIT=<name>  (e.g. KIT=Trust_1)"; exit 1; \
+	    echo "❌ KIT is required. Usage: make $(or $(firstword $(MAKECMDGOALS)),$@) KIT=<CODE>  (the <CODE> in trust/.env.<CODE>.<env>, e.g. KIT=GSTT)"; exit 1; \
 	fi; \
 	if [ ! -f "$(KIT_FILE)" ]; then \
 	    echo "❌ Kit file $(KIT_FILE_LABEL) not found."; \
-	    echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
-	    echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
+	    $(if $(IS_DEPLOYED),\
+	      echo "   A kit downloaded from the FLIP UI: make -C trust install-kit FILE=<downloaded kit> HUB=$(HUB)"; \
+	      echo "   A kit sent to you as a file: copy it to $(KIT_FILE_LABEL)."; \
+	    ,\
+	      echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
+	      echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
+	    ) \
 	    exit 1; \
 	fi; \
 	if grep -qE '^[A-Z0-9_]+=<run-make-' $(KIT_FILE); then \
@@ -485,6 +490,32 @@ define require_kit_file
 	    exit 1; \
 	fi
 endef
+
+# A site operator's verbs only. HUB= names the hub the kit belongs to (prod or stag); the repo root's
+# *-onprem-trust verbs default it to prod and add the readiness gate, so they are the ones to type.
+help: ## Show a trust operator's commands
+	@echo "FLIP trust node on Docker Compose (KIT=<CODE> HUB=<prod|stag>; the kit file is trust/.env.<CODE>.<hub>)"
+	@echo ""
+	@echo "Install and run (from the repo root):"
+	@echo "  make -C trust install-kit FILE=<downloaded kit> [HUB=stag]   install a kit downloaded from the FLIP UI"
+	@echo "  make -C trust prepare-host-dirs KIT= HUB=                    as root, once: the data directories (not needed with FLIP_UID in the kit)"
+	@echo "  make onboard-onprem-trust KIT=                               readiness checklist; starts nothing"
+	@echo "  make up-onprem-trust KIT=                                    FIRST install only: it starts XNAT empty"
+	@echo "  make check-onprem-trust KIT=                                 check the running node"
+	@echo "  make upgrade-onprem-trust KIT=                               move to the hub's release, data kept"
+	@echo "  make down-onprem-trust KIT=                                  stop the node, data kept"
+	@echo ""
+	@echo "Data (make -C trust <verb> KIT= HUB=):"
+	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                               load the published sample data"
+	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo ""
+	@echo "Governance and keys (make -C trust <verb> KIT= HUB=):"
+	@echo "  check-governance | reload-governance                         validate, then apply, the trust's governance document"
+	@echo "  rotate-internal-service-key                                  new trust-internal service key"
+
+# require_kit_file as a prerequisite, for a verb whose other prerequisites create things: a wrong KIT stops here.
+require-kit-file:
+	$(require_kit_file)
 
 # Guard: refuse an explicitly-empty XNAT_AETITLE before either stack sees it. The value has two
 # kinds of consumer with opposite empty-value behaviour, and the kit file is the one place an
@@ -647,14 +678,15 @@ prepare-host-dirs:
 # Bring up the trust stack selected by KIT (e.g. KIT=GSTT) from trust/.env.<KIT>.<env>.
 # Containers start on empty, pre-created volumes; ensure-seeded then loads PROJECTS at the
 # pinned data version (FLIP#1101/#1187), and later `up`s just mount the persisted volumes.
-# Pull/build behaviour: see UP_PULL_FLAGS above. require-xnat-aetitle goes first so a bad
-# kit is refused before anything is created or fetched.
+# Pull/build behaviour: see UP_PULL_FLAGS above. require-kit-file and require-xnat-aetitle go
+# first so a missing or bad kit is refused before anything is created or fetched. That relies
+# on make's left-to-right order, which holds for the serial make these verbs are run with.
 #
 # FIRST-INSTALL VERB. Its ensure-seeded step seeds an empty OMOP or PACS (never with
 # TRUST_DATA_SEED=false), and its up-xnat step runs xnat-reset, which wipes the XNAT archive and database — never run
 # it, or restart-trust, to move a live site to a release; that is upgrade-trust (FLIP#1204).
-up-trust: require-xnat-aetitle create-networks create-trust-network
-	$(require_kit_file)
+up-trust: require-kit-file require-xnat-aetitle create-networks create-trust-network
+	$(xnat_reset_guard)
 	$(require_trust_data_seed)
 	@echo "🚢 Starting Trust services (KIT=$(KIT))..."
 	@echo "⚙️ Using kit file $(KIT_FILE_LABEL)"
@@ -862,7 +894,19 @@ down-trust:
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
-restart-trust: down-trust up-trust
+# The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
+# Steps in the recipe, not prerequisites, so `make -j` cannot start down-trust beside the guard.
+restart-trust:
+	$(require_kit_file)
+	$(xnat_reset_guard)
+	$(MAKE) down-trust KIT=$(KIT) HUB=$(HUB)
+	$(MAKE) up-trust KIT=$(KIT) HUB=$(HUB)
+
+# First-install verbs delete XNAT's data; trust/xnat's guard refuses that on a deployed trust that holds any.
+xnat_reset_guard = @$(MAKE) --no-print-directory -C xnat xnat-first-install-guard KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+xnat-first-install-guard:
+	$(require_kit_file)
+	$(xnat_reset_guard)
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
 # Move a LIVE trust to a release, data intact: "pull the target tag, recreate what
@@ -962,6 +1006,7 @@ up-trust-ec2: require-xnat-aetitle
 	$(require_kit_file)
 	$(check_slot_not_taken)
 	$(refuse_remote_governance)
+	$(xnat_reset_guard)
 	@echo "🚢 Starting Trust services on EC2 (KIT=$(KIT))..."
 	@echo "⚙️ Using kit file $(KIT_FILE_LABEL)"
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"

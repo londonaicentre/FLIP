@@ -71,7 +71,7 @@ GPU-backed examples need a CUDA GPU on the host.
 
 Dataset tooling lives in [`datasets/`](datasets/) and is shared by both backends. Downloads land in the shared, gitignored `data/` root, so one download serves both. Generated runs stay in gitignored per-backend output directories.
 
-`make -C fl-tutorials run-all-tutorials` runs the full, heavyweight suite, so run it only when you mean to. It is the pre-release gate, run for both backends before a release is published (see [*Pre-release checklist*](../CONTRIBUTING.md#pre-release-checklist)). The record of that run is the *Release checks* section of the release notes.
+`make -C fl-tutorials run-all-tutorials` runs the full, heavyweight suite, so run it only when you mean to. It is the pre-release gate, run for both backends before a release is published (see [*Pre-release checklist*](../docs/developer/releasing.md#pre-release-checklist)). The record of that run is the *Release checks* section of the release notes.
 
 ## Check the sources without a GPU
 

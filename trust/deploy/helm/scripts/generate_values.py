@@ -303,7 +303,14 @@ def main() -> None:
     # Print helm invocation hint
     print()
     print("---")
-    print("To use with helm:")
+    chart_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    print("To deploy with the Makefile, which reads values-secrets.yaml from the chart directory and takes the")
+    print("non-sensitive values from the kit itself (it does not read values-override.yaml):")
+    if secrets and os.path.abspath(secrets_path) != os.path.join(chart_dir, "values-secrets.yaml"):
+        print("  first move {} to {}/, or re-run with --output-dir {}".format(secrets_path, chart_dir, chart_dir))
+    print("  make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>")
+    print()
+    print("To use with helm directly:")
     print("  helm upgrade --install trust-release . \\")
     print("    -f {} \\".format(overrides_path))
     if secrets:
