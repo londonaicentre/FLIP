@@ -200,8 +200,8 @@ shows nothing until the first run ends.
    next; a second one is refused with
    ``Conflict: Run command extension execution is in progress``.
 
-The reports stay on the node, under ``/opt/flip/selftest/`` (``selftest-<backend>-<time>.md`` and
-``.json``), and ``make destroy`` deletes them: keep a copy of each ``make report`` first.
+The reports stay on the node, under ``/opt/flip/selftest/`` (``selftest-<backend>-<time>.md``,
+``.json`` and ``.html``), and ``make destroy`` deletes them: keep a copy of each ``make report`` first.
 
 .. _deploy-flip-node-azure-join:
 

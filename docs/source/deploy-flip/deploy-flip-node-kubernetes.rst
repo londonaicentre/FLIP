@@ -539,7 +539,8 @@ A check that needs sample data the release does not load passes as *skipped*, wi
   check starts one dcm2niix job and deletes its ``FLIPSELFTEST`` project when it ends, pass or fail. If other
   conversions are queued, its job waits for a slot under the cap (:ref:`ts-k8s-dcm2niix-jobs-cap`), so run the
   self-test on an idle trust.
-- **Report.** It writes ``selftest-k8s-<backend>-<stamp>.json`` and ``.md`` (and ``latest-k8s-<backend>.md``) under
+- **Report.** It writes ``selftest-k8s-<backend>-<stamp>.json``, ``.md`` and ``.html`` (and ``latest-k8s-<backend>.md``
+  and ``.html``; the HTML is one page that needs no internet access to open or print) under
   ``SELFTEST_OUT`` (default ``build/selftest/`` in the checkout) and exits non-zero on any failure.
 
 Continue at step 6 of :doc:`onboarding-a-trust`.
