@@ -410,7 +410,7 @@ release and images the node runs, the hub, and the version of the checks) and cl
 what a pass of its rows does not show. Keep the report as the record of the install.
 
 The install has worked when trust-api's log shows its polls answered ``200 OK``
-(``docker logs -f trust<N>-trust-api-1``) and, within about 30 seconds, the hub's **Connection Status** page shows
+(``docker logs -f trust<N>-trust-api-1``, where ``<N>`` is the kit's ``FL_KIT_SLOT_NUMBER``) and, within about 30 seconds, the hub's **Connection Status** page shows
 the trust online. Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 .. tip::

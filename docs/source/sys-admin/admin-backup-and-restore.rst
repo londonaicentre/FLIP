@@ -320,8 +320,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
   ``POST /api/projects/{project_id}/cohort-snapshots?include_frozen=true``. Sites that still hold their cohort keep it;
   yours freezes afresh from its live database. Until then your site refuses the project's training and imaging pulls.
 - **Lost OMOP core vocabulary.** Load it again from your own export: :ref:`onprem-core-vocabulary`.
-- **Lost kit file.** The hub cannot show a trust's keys again, so the trust is issued new ones, from its card in the
-  FLIP UI or by the admin from the command line: "Later — issue new keys" on :doc:`/deploy-flip/onboarding-a-trust`.
+- **Lost kit file.** The hub cannot show a trust's keys again, so the trust is issued new ones, from **Trust settings**
+  on **My Trust** in the FLIP UI or by the admin from the command line: "Later — issue new keys" on :doc:`/deploy-flip/onboarding-a-trust`.
   The trust-local passwords were only ever in the kit file; the databases on the host still expect them.
 
 .. warning::

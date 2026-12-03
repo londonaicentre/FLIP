@@ -336,10 +336,11 @@ different load balancers, so allow both. This is everything a node connects out 
      - Docker Engine and its updates, where FLIP's provisioning installs it
      - Yes, Nov 2026
 
-Three destinations are not in the table, because no running node calls them. The host a Docker Compose node is
-installed from needs ``github.com`` to clone the repository, and ``astral.sh`` with ``releases.astral.sh`` where
-``uv`` is installed with its installer. The pilot's Synthea loader (:doc:`onboarding-a-trust`) fetches from
-``synthea-omop.s3.amazonaws.com``. All three are port 443.
+Some hosts are not in the table, because no running node calls them. The host a Docker Compose node is installed
+from needs ``github.com`` to clone the repository, and ``astral.sh`` with ``releases.astral.sh`` where ``uv`` is
+installed with its installer; where ``uv`` downloads its own Python, that comes from ``github.com`` too, redirected to
+``release-assets.githubusercontent.com``. The pilot's Synthea loader (:doc:`onboarding-a-trust`) fetches from
+``synthea-omop.s3.amazonaws.com``. All are port 443.
 
 *Measured* means a node ran behind a firewall that denied everything not listed: an Azure node in October 2026,
 and an EC2 node in the hub's own Landing Zone Accelerator account in November 2026, which installed from scratch and

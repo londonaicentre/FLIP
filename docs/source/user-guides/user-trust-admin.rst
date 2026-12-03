@@ -90,7 +90,7 @@ node are on :ref:`onboarding-kit-from-ui`.
 
 - **Download kit** saves the file and shows its passphrase once. FLIP keeps neither, so save the passphrase before
   you close the dialog. The first download creates your Trust's keys; later ones carry no keys and are safe to take
-  whenever the card shows *Kit update available*.
+  whenever **Trust settings** shows *Update available*.
 - **Issue new keys** replaces your Trust's keys and downloads a kit that carries them. The node stops connecting at
   once and stays offline until that kit is installed, so agree a time with whoever runs it. You type your Trust's
   code to confirm.

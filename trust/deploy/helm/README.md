@@ -911,8 +911,9 @@ Network policies are enabled by default and implement the zero-inbound-trust
 model:
 
 - Deny all ingress from outside the namespace
-- Allow intra-namespace communication, except to and from the pods that run training code (the FL client and
-  NVFLARE job pods, labelled `flip/fl-workload`): those reach only imaging-api and data-access-api
+- Allow intra-namespace communication, except from the pods that run training code (the FL client and NVFLARE
+  job pods, labelled `flip/fl-workload`): those reach only imaging-api and data-access-api, and a job pod also its
+  own net's parent on the `fl-parent` port. The rule filters by source, so other trust pods can still reach them
 - Allow egress to DNS (port 53) and HTTPS (port 443)
 - Allow custom egress CIDRs via `networkPolicies.allowedEgressCIDRs`
 
