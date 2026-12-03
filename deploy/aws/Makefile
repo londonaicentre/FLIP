@@ -122,8 +122,11 @@ export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # trust/xnat/Makefile.
 unset_or_placeholder = $(if $(1),$(if $(filter <%>,$(patsubst <%,<%>,$(1))),placeholder,),unset)
 
-export TF_VAR_flip_cognito_admin_email=aicentreflip@gmail.com
-export TF_VAR_flip_cognito_researcher_email=rafaelagd@gmail.com
+# The two users Terraform seeds in the Cognito pool. Another organisation's hub names its own with
+# COGNITO_ADMIN_EMAIL / COGNITO_RESEARCHER_EMAIL in the hub env file. Unset keeps the AI Centre's, which its
+# pools were created with: both users are prevent_destroy, so a changed address fails the plan there.
+export TF_VAR_flip_cognito_admin_email=$(or $(COGNITO_ADMIN_EMAIL),aicentreflip@gmail.com)
+export TF_VAR_flip_cognito_researcher_email=$(or $(COGNITO_RESEARCHER_EMAIL),rafaelagd@gmail.com)
 export TF_VAR_POSTGRES_DB=${POSTGRES_DB}
 export TF_VAR_AES_KEY_BASE64=${AES_KEY_BASE64}
 export TF_VAR_FL_API_KEY=${FL_API_KEY}
@@ -865,7 +868,7 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 help: ## Show this help message
 	@echo "FLIP AWS Deployment Commands:"
 	@echo ""
-	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?##"}; {printf "  \033[36m%-20s\033[0m %s\n", $$0, $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## *"}; {printf "  \033[36m%-28s\033[0m %s\n", $$1, $$2}'
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 

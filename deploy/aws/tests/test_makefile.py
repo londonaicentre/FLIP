@@ -155,6 +155,29 @@ def test_a_static_goal_needs_no_env_file(goal: str, hub: str, tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
 
 
+def test_help_names_each_target_beside_its_description(tmp_path: Path) -> None:
+    """Three arguments went to two `%s`, so each line printed the raw grep line and then the target."""
+    result = subprocess.run(["make", "-s", "help"], cwd=AWS_PROVIDER_DIR, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "##" not in result.stdout, result.stdout
+    line = next(line for line in result.stdout.splitlines() if "print-tf-env" in line)
+    assert line.split("print-tf-env", 1)[1].strip().startswith("\x1b[0m Print the resolved"), line
+
+
+def test_the_seeded_cognito_users_come_from_the_env_file(tmp_path: Path) -> None:
+    """They were two literals: another organisation's first admin account would have been the AI Centre's."""
+    env = _env_file(tmp_path, COGNITO_ADMIN_EMAIL="admin@example.org", COGNITO_RESEARCHER_EMAIL="res@example.org")
+    named = subprocess.run(
+        ["make", "-s", "print-tf-env", "HUB=stag", f"MAIN_ENV_FILE={env}"],
+        cwd=AWS_PROVIDER_DIR,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert "TF_VAR_flip_cognito_admin_email=admin@example.org" in named.stdout, named.stdout + named.stderr
+    assert "TF_VAR_flip_cognito_researcher_email=res@example.org" in named.stdout, named.stdout
+
+
 def test_lint_runs_the_three_static_checks_ci_runs(tmp_path: Path) -> None:
     result = _make_dry_run("lint", tmp_path=tmp_path)
     assert result.returncode == 0, result.stderr
