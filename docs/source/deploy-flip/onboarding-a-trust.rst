@@ -19,10 +19,9 @@ This is the runbook for adding a trust to a running FLIP network, on any platfor
 admin's; steps 5 to 8 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
 the platform's own page.
 
-A site can get its kit from the FLIP UI instead: `Download the kit from the FLIP UI`_ replaces steps 1 to 4 on a
-Docker Compose host, a Kubernetes cluster (AKS and EKS included) and the Azure VM node. Steps 1 to 4 are the
-command-line route, for the AWS EC2 node, which reads its kit from the hub's kit bucket, and for any node the hub
-team runs itself.
+A site can get its kit from the FLIP UI instead: `Download the kit from the FLIP UI`_ replaces steps 1 to 4 on
+every platform, and the site then needs nothing from the hub's AWS account. Steps 1 to 4 are the command-line route,
+for a node the hub team runs itself.
 
 Before you start, the trust should have worked through :doc:`trust-readiness-checklist`, and you should check the
 requirements on :doc:`deploy-trust-node`.
@@ -90,6 +89,16 @@ Download the kit from the FLIP UI
         - From the cluster's Terraform root, in place of ``TARBALL=``:
 
           ``make join FILE=<file> KIT=<CODE> HUB=prod``
+      * - AWS EC2
+        - From ``trust/deploy/terraform/aws/ec2``, before ``plan``:
+
+          ``make install-kit FILE=<file> KIT=<CODE> HUB=prod``
+
+          and, once the node is provisioned, in place of ``stage-kit KIT_SRC=``:
+
+          ``make stage-kit FILE=<file> KIT=<CODE> HUB=prod``
+
+          Each asks for the passphrase. Plan the node with no ``KIT_BUCKET``.
       * - Azure VM
         - From ``trust/deploy/terraform/azure/vm``, in place of ``kit-upload``:
 

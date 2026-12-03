@@ -228,7 +228,13 @@ Build the node and join
    make stage-kit KIT=$KIT HUB=$HUB KIT_SRC=<slot kit dir> # copy the FL kit from the hub admin onto the node
    make deploy    KIT=$KIT HUB=$HUB                        # networks, seed with the stack down, start
 
-The FL kit arrives out of band with the kit file. ``KIT_SRC`` is the slot's own kit, as the Kubernetes
+With a kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) there is no kit file or kit folder to be
+sent: ``make install-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` creates the kit file before ``plan``, with the
+store paths this node prepares, and ``make stage-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` replaces the
+``stage-kit`` line above. Both ask for the file's passphrase, and the decrypted FL files exist only for the length of
+``stage-kit``. For a later update kit, run both again and then ``make upgrade``.
+
+Otherwise the FL kit arrives out of band with the kit file. ``KIT_SRC`` is the slot's own kit, as the Kubernetes
 chart takes it: ``local/``, ``startup/`` and ``transfer/`` for FLARE, ``certificates/`` and ``keys/`` for
 Flower. ``stage-kit`` refuses a FLARE kit that names another slot. On a node planned without a
 ``KIT_BUCKET`` the seed loads no OMOP vocabulary, so cohort queries use the vocabulary-free form. The seed

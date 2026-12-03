@@ -317,8 +317,9 @@ def install(args: argparse.Namespace) -> None:
             lines = kit_file.read_text().splitlines()
             for key in XNAT_PASSWORD_KEYS:
                 lines = tkl.upsert(lines, key, secrets.token_urlsafe(32))
-            lines = [f"# {line}" if line.split("=", 1)[0] in STORE_KEYS else line for line in lines]
-            lines = tkl.upsert(lines, "FLIP_DATA_ROOT", f"/opt/flip/{code}-{args.env}")
+            if not args.no_data_root:
+                lines = [f"# {line}" if line.split("=", 1)[0] in STORE_KEYS else line for line in lines]
+                lines = tkl.upsert(lines, "FLIP_DATA_ROOT", f"/opt/flip/{code}-{args.env}")
             tkl.write_secure(kit_file, lines)
             if os.geteuid() == 0:
                 # Under sudo the file would be root's, and make skips a kit file it cannot read without a word.
@@ -432,6 +433,11 @@ def main() -> None:
         "--fl-kit-out",
         default=None,
         help="Write the FL files here, as yours, instead of staging them for an FL client on this host.",
+    )
+    parser.add_argument(
+        "--no-data-root",
+        action="store_true",
+        help="A new kit file gets no FLIP_DATA_ROOT: the platform installing it names the store paths itself.",
     )
     parser.add_argument(
         "--no-next-step", action="store_true", help="With --fl-kit-out: the caller prints what is next."

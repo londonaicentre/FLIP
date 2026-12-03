@@ -132,6 +132,27 @@ def test_a_local_kit_dir_is_copied_over(kit, tmp_path):
     assert f"-e fl_kit_source=local -e fl_kit_local_src={tmp_path}" in out
 
 
+def test_a_kit_from_the_ui_is_decrypted_here_and_its_fl_files_copied_over(kit):
+    """FLIP#2300: a node in another account reads nothing from the hub's bucket."""
+    out = make("stage-kit", kit, "FILE=Makefile").stdout
+    assert "install-kit FILE=" in out
+    assert "NO_DATA_ROOT=1" in out, "this root refuses FLIP_DATA_ROOT"
+    assert "trap 'rm -rf" in out, "the decrypted FL files do not outlive the command"
+    assert 'stage-kit FILE= KIT=TEST HUB=stag KIT_SRC="$src"' in out
+
+
+def test_install_kit_writes_the_kit_file_before_there_is_a_node(kit):
+    out = make("install-kit", kit, "FILE=Makefile").stdout
+    assert "install-kit FILE=" in out
+    assert "ansible-playbook" not in out, "nothing reaches for a node"
+
+
+def test_install_kit_needs_the_download(kit):
+    result = make("install-kit", kit, dry=False)
+    assert result.returncode != 0
+    assert "FILE=" in result.stdout + result.stderr
+
+
 def test_stage_kit_needs_a_bucket_or_a_local_dir(kit):
     result = make("stage-kit", kit, dry=False)
     assert result.returncode != 0

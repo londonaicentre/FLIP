@@ -505,6 +505,16 @@ def test_fl_kit_out_update_keeps_the_keys_and_leaves_the_node_path_alone() -> No
         assert (out / "net-1" / "services" / "Trust_2" / "startup" / "client.key").is_file()
 
 
+def test_no_data_root_leaves_the_store_paths_to_the_platform() -> None:
+    """The EC2 root refuses FLIP_DATA_ROOT and names its own store paths (FLIP#2300)."""
+    with site(own_as_me=False) as s:
+        result = s.install(s.kit("nvflare"), "--fl-kit-out", str(s.root / "out"), "--no-data-root")
+        assert result.returncode == 0, result.stderr
+        values = s.values()
+        assert not values.get("FLIP_DATA_ROOT")
+        assert values.get("ORTHANC_STORAGE_DIR"), "the template's store lines stay live"
+
+
 def test_old_kit_name_is_not_doubled() -> None:
     with site() as s:
         (s.trust / ".env.DEMO.production").write_text("TRUST_CODE=DEMO\n")
