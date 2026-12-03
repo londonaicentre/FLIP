@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
+.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
@@ -655,6 +655,7 @@ prepare-host-dirs:
 # it, or restart-trust, to move a live site to a release; that is upgrade-trust (FLIP#1204).
 up-trust: require-xnat-aetitle create-networks create-trust-network
 	$(require_kit_file)
+	$(xnat_reset_guard)
 	$(require_trust_data_seed)
 	@echo "🚢 Starting Trust services (KIT=$(KIT))..."
 	@echo "⚙️ Using kit file $(KIT_FILE_LABEL)"
@@ -862,7 +863,14 @@ down-trust:
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
-restart-trust: down-trust up-trust
+# The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
+restart-trust: xnat-first-install-guard down-trust up-trust
+
+# First-install verbs delete XNAT's data; trust/xnat's guard refuses that on a deployed trust that holds any.
+xnat_reset_guard = @$(MAKE) --no-print-directory -C xnat xnat-first-install-guard KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+xnat-first-install-guard:
+	$(require_kit_file)
+	$(xnat_reset_guard)
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
 # Move a LIVE trust to a release, data intact: "pull the target tag, recreate what

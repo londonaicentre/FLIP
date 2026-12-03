@@ -407,7 +407,9 @@ Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 .. warning::
 
-   ``up-onprem-trust`` is the first-install command and resets XNAT. To change a running trust, use the rotate and
+   ``up-onprem-trust`` is the first-install command and resets XNAT. On a trust whose XNAT already holds data it
+   stops before touching anything and names the upgrade command; ``RESET_XNAT=1`` is the deliberate wipe, for
+   example to repeat a first install that failed part-way. To change a running trust, use the rotate and
    upgrade sections of :doc:`onboarding-a-trust`.
 
 ***************

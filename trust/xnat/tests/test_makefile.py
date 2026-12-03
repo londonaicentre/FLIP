@@ -39,6 +39,41 @@ def _path_with(tmp: str, **stubs: str) -> str:
     return f"{bin_dir}:{os.environ['PATH']}"
 
 
+class FirstInstallGuard(unittest.TestCase):
+    """A first-install verb deletes XNAT's archive and database: on a deployed trust that holds any, it stops first."""
+
+    def _guard(self, data_dir: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["make", "-s", "xnat-first-install-guard", "KIT=SCR", f"XNAT_DATA_DIR={data_dir}", *args],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_a_deployed_trust_that_holds_data_is_refused_before_anything_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "archive").mkdir()
+            (Path(tmp) / "archive" / "scan.dcm").touch()
+            refused = self._guard(Path(tmp), "HUB=prod")
+            assert refused.returncode != 0
+            assert "upgrade-trust KIT=SCR HUB=prod" in refused.stdout
+            assert "RESET_XNAT=1" in refused.stdout
+            assert self._guard(Path(tmp), "HUB=prod", "RESET_XNAT=1").returncode == 0, "the deliberate wipe"
+            assert self._guard(Path(tmp)).returncode == 0, "development resets as before"
+
+    def test_a_first_install_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "archive").mkdir()  # what prepare-host-dirs leaves: directories, no files
+            assert self._guard(Path(tmp), "HUB=prod").returncode == 0
+            assert self._guard(Path(tmp) / "absent", "HUB=prod").returncode == 0
+
+    def test_the_guard_runs_before_xnat_or_the_trust_is_stopped(self):
+        up_xnat = dry_run("up-xnat", subdir="trust/xnat")
+        assert up_xnat.index("xnat-first-install-guard") < up_xnat.index("down-xnat")
+        makefile = (Path(__file__).resolve().parents[2] / "Makefile").read_text()
+        assert "restart-trust: xnat-first-install-guard down-trust up-trust" in makefile
+
+
 class UpgradeXnat(unittest.TestCase):
     recipe: str
 
