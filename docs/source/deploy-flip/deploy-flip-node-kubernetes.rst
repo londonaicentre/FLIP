@@ -532,6 +532,15 @@ shares, the same one as the VM node self-test, against the deployed release:
        allows 443 to any address, so expect the warning unless you have narrowed it
        (:gh:`NETWORK-POLICY.md <trust/deploy/helm/NETWORK-POLICY.md>`) or a firewall does.
 
+   * - fl client isolated
+     - The FL client's pod connects to imaging-api and to none of Orthanc (4242, 8042), XNAT (8104, 8080) and the OMOP
+       database (5432), each tried by pod address. The FL client runs the researcher's code, so one that answers
+       **fails** the self-test. The chart's NetworkPolicies are what keep it out: this row fails on a cluster whose
+       network plugin does not enforce them, or with ``networkPolicies.enabled`` off.
+
+Each report is headed by what it checked (the release, each service's image, the hub when ``HUB_CHECK=1``, and the
+version of the checks) and closes with a **Not covered** list: what a pass of its rows does not show.
+
 A check that needs sample data the release does not load passes as *skipped*, with the reason:
 
 - With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit) the release holds your own data:

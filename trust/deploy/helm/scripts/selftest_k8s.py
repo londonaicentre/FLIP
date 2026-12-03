@@ -165,6 +165,10 @@ class KubectlCluster:
             [*self.kubectl, "exec", *(["-i"] if stdin is not None else []), pod, "--", "sh", "-c", script], stdin=stdin
         )
 
+    def addresses(self, pod: str) -> list[str]:
+        address = self._pod_json(pod).get("status", {}).get("podIP")
+        return [address] if address else []
+
     def image(self, pod: str) -> str:
         return self._pod_json(pod).get("spec", {}).get("containers", [{}])[0].get("image", "")
 
@@ -339,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         started,
         now(),
         stamp,
+        not_covered=node_checks.not_covered(checks),
         namespace=args.namespace,
         helm_release=args.release,
         **node_checks.identity(cluster, hub=args.hub),
