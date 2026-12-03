@@ -125,8 +125,9 @@ then the `.venv`), and run **Developer: Reload Window** if an import is still fl
 
 #### Coding-agent instructions (`AGENTS.md`)
 
-This repo's instructions for coding agents live in [`AGENTS.md`](AGENTS.md), with one more per service directory.
-`AGENTS.md` is the cross-tool standard and the only copy: there is no `CLAUDE.md` beside any of them.
+This repo's instructions for coding agents live in [`AGENTS.md`](AGENTS.md), with one more in each tree that needs its
+own (the table at the top of the root file lists them). `AGENTS.md` is the cross-tool standard and the only copy: there
+is no `CLAUDE.md` beside any of them, and `.github/copilot-instructions.md` only points at it.
 
 Claude Code reads `AGENTS.md` only from **version 2.1.277** onward, so check `claude --version` and upgrade if you are
 behind. Three situations silently give a session **no project instructions at all** — no error, and nothing in the
@@ -514,8 +515,8 @@ needs to write to fork PRs is a design question for an issue, not a workflow edi
 ### Why a test suite shows as skipped
 
 Skipped is also the normal result for a service test suite your change does not touch. On a PR into `develop` the
-seven service workflows (`test_flip_ui.yml`, `test_flip_api.yml`, the three `test_trust_*_api.yml`,
-`test_trust_omop_db.yml` and `test_trust_data_tools.yml`) still start, but each gates its jobs on
+service workflows in `GATED_WORKFLOWS` (`scripts/tests/test_pr_paths_changed.py`: `test_flip_ui.yml`, `test_flip_api.yml`,
+the trust service suites, `test_snowflake_specs.yml` and `local_auth_smoke.yml`) still start, but each gates its jobs on
 [`pr_paths_changed.yml`](.github/workflows/pr_paths_changed.yml), which runs the suite only when a changed file
 matches the paths that workflow covers — the same list as its push `paths:` filter, plus the gate itself. A PR into
 `main` always runs everything. So a `flip-ui`-only change legitimately shows the six trust and flip-api suites as
@@ -666,7 +667,7 @@ false positive.
 ### Running the stack (pull vs. build)
 
 In development (`HUB` unset), `make up` **pulls** the repo-built service images
-(`flip-api`, `trust-api`, `imaging-api`, `data-access-api`, `orthanc`) from GHCR
+(`flip-api`, `trust-api`, `imaging-api`, `data-access-api`, `orthanc`, `omop-db`) from GHCR
 instead of building them — each carries `image:` + `pull_policy: always` in the dev
 compose, and your local `src/` is bind-mounted on top, so editing a `.py` still
 hot-reloads against the pulled image. Startup is fast and matches the published
@@ -965,7 +966,7 @@ flip-api's PostgreSQL schema is owned by Alembic, not `SQLModel.metadata.create_
 
 #### Signing your work
 
-FLIP enforces the [Developer Certificate of Origin](https://developercertificate.org/) (DCO) on all pull requests. All commit messages should contain the `Signed-off-by` line with an email address.
+FLIP asks for the [Developer Certificate of Origin](https://developercertificate.org/) (DCO) on every commit; no automated check enforces it. All commit messages should contain the `Signed-off-by` line with an email address. When a coding agent writes the commit, the person directing it signs off, as the configured git user, with no co-author or tool trailer.
 
 Git has a `-s` (or `--signoff`) command-line option to append this automatically to your commit message:
 
@@ -1037,7 +1038,7 @@ the review still says whether the original is approved or needs changes.
 
 Releases are cut from `main`. The version is set in the root `pyproject.toml`, and merging to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which reads that version, creates a `v<MAJOR.MINOR.PATCH>` git tag, and publishes a GitHub Release with auto-generated notes. On the same merge, the per-service `.github/workflows/docker_build_*.yml` workflows rebuild every service and push the `:prod` image tag (alongside `:<sha>`) to GHCR. There is no separate release-publishing step beyond merging to `main`.
 
-`release.yml` does not finish when the GitHub Release is published. Because the `v<X.Y.Z>` tag is pushed with the workflow's own `GITHUB_TOKEN` — and GitHub starts no workflow for an event created that way — it explicitly dispatches the fourteen image builds *at the tag*, so the `:v<X.Y.Z>` images carry `FLIP_RELEASE=v<X.Y.Z>` rather than the `sha-<short7>` the branch build bakes. It then **waits** for those runs to go green and dispatches `terraform_apply.yml` on `refs/heads/main` with `release_tag: v<X.Y.Z>`, which re-pins production onto the release images (FLIP#1283). The GitHub Release is created **last**, after the apply has been dispatched: everything after the tag is keyed on the Release not existing, so creating it earlier would let a failed dispatch go green on a re-run with production still on the previous release. Three things follow for whoever cuts the release:
+`release.yml` does not finish when the GitHub Release is published. Because the `v<X.Y.Z>` tag is pushed with the workflow's own `GITHUB_TOKEN` — and GitHub starts no workflow for an event created that way — it explicitly dispatches every image build *at the tag*, so the `:v<X.Y.Z>` images carry `FLIP_RELEASE=v<X.Y.Z>` rather than the `sha-<short7>` the branch build bakes. It then **waits** for those runs to go green and dispatches `terraform_apply.yml` on `refs/heads/main` with `release_tag: v<X.Y.Z>`, which re-pins production onto the release images (FLIP#1283). The GitHub Release is created **last**, after the apply has been dispatched: everything after the tag is keyed on the Release not existing, so creating it earlier would let a failed dispatch go green on a re-run with production still on the previous release. Three things follow for whoever cuts the release:
 
 - **The release job runs as long as the slowest image build** (xnat-web, ~30 min). A red build, or an expired wait budget, fails the release job and names what to re-run; production stays on the sha pin it got from the push apply. Re-running `release.yml` is safe — everything after the tag is keyed on the GitHub Release not existing, so a re-run re-dispatches the builds and re-tries the apply.
 - **Nothing may merge to `main` during the wait.** The release apply runs `main` as it is when the dispatch fires, so a hotfix merged in that window would have the *release's* images applied over its code — a silent production rollback. Both ends refuse it: `release.yml` checks `main`'s HEAD before dispatching, and `terraform_apply.yml` refuses unless `release_tag` resolves to the very commit it has checked out. Recovery is to cut a release from the newer commit, not to re-run the old one.
@@ -1121,7 +1122,7 @@ The list below is what they check and do, and what stays manual (the notes' pros
    - [`release-pypi.yml`](.github/workflows/release-pypi.yml) reads `flip-utils/flip/__init__.py` and, if that version is not yet tagged, lints + tests + builds the package, publishes it to PyPI via OIDC trusted publishing, tags it, and publishes a GitHub Release named `flip-utils v<X.Y.Z>` with the build artifacts attached. Its notes list only the PRs that changed `flip-utils/` since the previous `flip-utils-v*` tag ([`flip-utils-release-notes.sh`](.github/scripts/flip-utils-release-notes.sh)) and point to the platform release for everything else; it is never marked *Latest*.
    - Every `docker_build_*.yml` workflow under [`.github/workflows/`](.github/workflows/) rebuilds its service and pushes the `:prod` and `:<sha>` tags to GHCR.
    - `release.yml` then **dispatches** every image workflow — `docker_build_*.yml` and both `fl-docker-build-*.yml` — at the new tag (`gh workflow run <wf> --ref v<X.Y.Z>`), building every image at the release commit, unfiltered, and pushing `:v<X.Y.Z>` (FLIP#1204). This is the tag hub and sites deploy: a release is one identity across the whole stack, not a different `sha-` per service. The image workflows also carry a `push.tags: ['v*.*.*']` trigger, but it cannot serve the real release: the tag is pushed with the workflow's own `GITHUB_TOKEN`, and GitHub starts no workflow for an event created that way (only `workflow_dispatch` / `repository_dispatch` are exempt) — the push trigger is what a **hand-pushed** tag uses, i.e. a release candidate. `.github/tests/workflows/test_release.py` holds the dispatch roster to the exact set of publishing workflows, so one added without being listed fails CI.
-1. Verify on the [Releases page](https://github.com/londonaicentre/FLIP/releases) that the new release exists and the notes look right — the curated header (including *Site upgrade*) now sits above the generated changelog. Verify on [GHCR](https://github.com/orgs/londonaicentre/packages) that every image carries `:v<X.Y.Z>` (fourteen workflows; `.github/tests/workflows/test_docker_build.py` and `test_fl_docker_build.py` guard the triggers) and that the `:prod` tags were updated. If the package was released, verify it on [PyPI](https://pypi.org/project/flip-utils/).
+1. Verify on the [Releases page](https://github.com/londonaicentre/FLIP/releases) that the new release exists and the notes look right — the curated header (including *Site upgrade*) now sits above the generated changelog. Verify on [GHCR](https://github.com/orgs/londonaicentre/packages) that every image carries `:v<X.Y.Z>` (`.github/tests/workflows/test_docker_build.py` and `test_fl_docker_build.py` guard the triggers) and that the `:prod` tags were updated. If the package was released, verify it on [PyPI](https://pypi.org/project/flip-utils/).
 
 ### Rolling the release out
 

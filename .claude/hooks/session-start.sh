@@ -22,7 +22,7 @@ cd "$REPO_ROOT" || exit 0
 
 echo "== FLIP session bootstrap =="
 
-# 1. Install pre-commit hooks (TruffleHog, detect-secrets, uv-lock, header/env checks).
+# 1. Install pre-commit hooks (TruffleHog, detect-secrets, uv-lock, env checks).
 if command -v pre-commit >/dev/null 2>&1; then
   if [ ! -f .git/hooks/pre-commit ]; then
     pre-commit install >/dev/null 2>&1 && echo "pre-commit: hooks installed" || echo "pre-commit: install skipped"
@@ -67,8 +67,8 @@ if command -v uv >/dev/null 2>&1; then
         if ! printf '%s\n' "$SYNCED" | grep -qxF "$p"; then
           SYNCED="${SYNCED}${p}
 "
-          ( cd "$p" && run_bounded 120 uv sync --quiet >/dev/null 2>&1 ) \
-            && echo "uv sync: $p ✓" || echo "uv sync: $p (skipped/timeout)"
+          ( cd "$p" && run_bounded 120 uv sync --locked --quiet >/dev/null 2>&1 ) \
+            && echo "uv sync: $p ✓" || echo "uv sync: $p (skipped: timeout or stale lock)"
         fi
         break
       fi
