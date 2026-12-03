@@ -137,7 +137,8 @@ Governance and people
     always applied and a trust can enforce its own;
   - a trust that declines a project still receives and runs that project's code, and its own services refuse the
     code any data;
-  - the working copy of images the FL client keeps has no time limit yet.
+  - the working copy of images the FL client keeps is deleted after each run on FLARE, but on Flower only by the
+    retention sweep, seven days after a study was last used (``IMAGE_CACHE_RETENTION_HOURS`` in the kit).
 
   :doc:`../governance-and-compliance` has the detail under "Data residency and what actually moves" and "Retention
   and deletion".

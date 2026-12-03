@@ -206,7 +206,7 @@ when `.env.development` makes it the configured backend). The module also import
 none (IAM DB auth). The same holds for `KEYCLOAK_ADMIN_CLIENT_SECRET` where the env file sets none: without it the
 import fails with `AUTH_BACKEND=keycloak requires KEYCLOAK_ADMIN_CLIENT_SECRET`, and a supplied token never reaches
 Keycloak, so any value does. `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
-`FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
+`FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x KEYCLOAK_ADMIN_CLIENT_SECRET=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
 The targets with no root form run the same way, `make -C flip-api e2e_smoke_spleen HUB=prod …`: flip-api's
 Makefile loads the hub's env file itself when `HUB` is set. A CPU-only trust also needs `--gpus 0` in
 `EXTRA_ARGS` and the tutorial's CPU settings (its README, "On a CPU-only trust").
@@ -217,6 +217,7 @@ until a marker appears.
 
 ```bash
 mkdir -p /tmp/spleen && FLIP_E2E_BASE_URL=… FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x \
+  KEYCLOAK_ADMIN_CLIENT_SECRET=x \
   make -C flip-api e2e_smoke_spleen HUB=prod FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>" \
   ENRICHMENT_ARGS="--data-enrichment-cwd /tmp/spleen --data-enrichment-cmd 'echo \$\$FLIP_PROJECT_ID > /tmp/spleen/project-id; until [ -f /tmp/spleen/labels-done ]; do sleep 10; done'"
 # when /tmp/spleen/project-id appears: on the trust host, run upload_spleen_labels_to_xnat.py with that

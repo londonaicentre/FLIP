@@ -16,7 +16,7 @@ Onboard a trust
 ################
 
 This is the runbook for adding a trust to a running FLIP network, on any platform. Steps 1 to 4 are the FLIP
-admin's; steps 5 to 7 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
+admin's; steps 5 to 8 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
 the platform's own page.
 
 A site on a Docker Compose host gets its kit from the FLIP UI instead: `Docker Compose host — download the kit from
@@ -189,7 +189,9 @@ Step 5 — Install on your platform
 
 *Who: trust operator*
 
-Follow your platform's page, then come back here for step 6:
+First send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Then
+follow your platform's page, and come back here for step 6:
 
 - **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
 - **Existing Kubernetes cluster**: :doc:`deploy-flip-node-kubernetes`
@@ -260,7 +262,8 @@ allow that redistribution.
         OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' \
         ./files/load_core_vocab.sh <export dir> files/OMOPCDM_postgresql_5.4_constraints.sql
 
-   The full roster takes about 25 minutes. Re-running is safe: tables that already hold the vocabulary are skipped.
+   The full roster takes up to about 25 minutes, depending on the database's disk: a few minutes on a fast local
+   disk. Re-running is safe: tables that already hold the vocabulary are skipped.
    On Kubernetes, run it over a ``kubectl port-forward`` to the ``omop-db`` service, or stage the same folder onto
    the node and let the chart load it; see "Load the OMOP core vocabulary" on :doc:`deploy-flip-node-kubernetes`.
 
@@ -326,7 +329,7 @@ What the node's database expects
 - **Imaging projects** also need ``image_occurrence``, the table that ties a person to a study in the PACS by its
   ``accession_id``. It is the OHDSI medical-imaging extension, and the node creates it with the rest. A project on
   health-record data alone needs none of it.
-- **Every cohort query must return ``person_id`` or ``accession_id``.** The node counts distinct patients before
+- **Every cohort query must return** ``person_id`` **or** ``accession_id``\ **.** The node counts distinct patients before
   it answers, and gives no answer below the trust's threshold (``COHORT_QUERY_THRESHOLD`` in the kit, 10 unless
   changed).
 
@@ -408,18 +411,20 @@ A pilot on synthetic data
 
 A site in a pilot (:ref:`readiness-pilot`) loads the synthetic data it was given the same way. For a first check
 with no data of its own, the public 1,000-patient Synthea dataset loads with one command, each trust taking a
-different share of the patients. On a Docker Compose host:
+different share of the patients. ``NUM_TRUSTS`` is the number of trusts sharing the dataset and ``TRUST_INDEX`` a
+number from 1 to ``NUM_TRUSTS``, different at each trust. Without them the loader takes the trust's FL slot as
+``TRUST_INDEX`` and 2 as ``NUM_TRUSTS``, and refuses a trust on slot 3 or higher. On a Docker Compose host:
 
 .. code-block:: shell
 
-   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod
+   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod TRUST_INDEX=<i> NUM_TRUSTS=<n>
 
-On Kubernetes, over the port-forward above, with ``TRUST_INDEX`` the trust's FL slot number
-(``FL_KIT_SLOT_NUMBER`` in the kit) and ``NUM_TRUSTS`` the number of trusts sharing the dataset:
+It refuses a trust whose kit sets ``TRUST_DATA_SEED=false`` (Step 8), since it would add patients to the trust's own
+data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward above:
 
 .. code-block:: shell
 
-   make -C trust/omop-db load-synthea-ehr TRUST_INDEX=<slot> NUM_TRUSTS=<n> \
+   make -C trust/omop-db load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n> \
      OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
      OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
 

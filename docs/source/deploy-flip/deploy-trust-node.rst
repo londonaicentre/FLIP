@@ -81,9 +81,10 @@ kit exists only once the hub knows the trust.
 #. **Register** (FLIP admin). The trust is added to the hub and given an FL slot.
 #. **Get the kit** (Trust Admin or FLIP admin). On a Docker Compose host the site's Trust Admin downloads it from
    the FLIP UI; on every other platform the FLIP admin sends it.
+#. **Tell the FLIP team your outbound address** (trust operator), so the hub's FL endpoint admits the node. Do it
+   before the install: on a Docker Compose host the node does not start while the FL endpoint drops its address.
 #. **Install** (trust operator). Check out the release the hub runs, put the kit in place and start the node, on the
    page for your platform.
-#. **Tell the FLIP team your outbound address** (trust operator), so the hub's FL endpoint admits the node.
 #. **Check** (trust operator). The node polls the hub; on Kubernetes, also verify the DICOM path.
 #. **Load the vocabulary and the data** (trust operator, data team). The OMOP vocabulary, and the trust's own data
    where the node's database does not already hold it.

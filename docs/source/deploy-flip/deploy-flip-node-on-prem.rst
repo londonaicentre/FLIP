@@ -235,7 +235,8 @@ This is the usual route. The site's Trust Admin downloads ``flip-trust-kit-<CODE
 
 It asks for the passphrase, writes the kit file ``trust/.env.<CODE>.prod``, generates the trust-local passwords on
 the host and puts the FL files under the kit's ``FL_KIT_DIR`` with the right owner. Nothing is unpacked by hand. Add
-``HUB=stag`` for the staging hub.
+``HUB=stag`` for the staging hub. It needs ``openssl`` and ``uv``, and a relative ``FILE`` is read from ``trust/``,
+not the repo root, so give an absolute path. The whole route is in :ref:`onboarding-kit-from-ui`.
 
 A tarball from the FLIP admin
 =============================

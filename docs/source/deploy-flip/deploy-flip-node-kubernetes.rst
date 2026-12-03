@@ -559,7 +559,8 @@ onto the node; it fetches nothing and needs no cloud credentials, so this works 
    example ``kubernetes.io/hostname: <node>``). The folder is read only for the first load: once the database holds the
    vocabulary, later upgrades skip it, so you may remove it.
 3. Set ``OMOP_VOCAB_DIR`` in the kit to the path ``stage-vocab`` printed (the kit ships the line commented out:
-   remove the ``#`` and put your path) and re-run Step 4. The full roster took about eight minutes on an NVMe disk. ``sync-kit`` writes it into
+   remove the ``#`` and put your path), then run (or re-run) Step 4. The full roster loaded in about eight minutes on
+   an NVMe disk; on slower storage allow up to the 25 minutes step 7 of :doc:`onboarding-a-trust` gives. ``sync-kit`` writes it into
    ``omopDb.vocabLoad.hostPath`` and a load job runs after each install or upgrade, loading only what is missing.
 
 .. warning::
