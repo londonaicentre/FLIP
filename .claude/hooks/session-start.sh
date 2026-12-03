@@ -22,7 +22,7 @@ cd "$REPO_ROOT" || exit 0
 
 echo "== FLIP session bootstrap =="
 
-# 1. Install pre-commit hooks (TruffleHog, detect-secrets, uv-lock, header/env checks).
+# 1. Install pre-commit hooks (TruffleHog, detect-secrets, uv-lock, env checks).
 if command -v pre-commit >/dev/null 2>&1; then
   if [ ! -f .git/hooks/pre-commit ]; then
     pre-commit install >/dev/null 2>&1 && echo "pre-commit: hooks installed" || echo "pre-commit: install skipped"
@@ -67,8 +67,12 @@ if command -v uv >/dev/null 2>&1; then
         if ! printf '%s\n' "$SYNCED" | grep -qxF "$p"; then
           SYNCED="${SYNCED}${p}
 "
-          ( cd "$p" && run_bounded 120 uv sync --quiet >/dev/null 2>&1 ) \
-            && echo "uv sync: $p ✓" || echo "uv sync: $p (skipped/timeout)"
+          # --locked where uv.lock is tracked, so the hook cannot rewrite it; many tutorial and
+          # dataset projects gitignore their lock by design, and --locked would refuse them.
+          lock_flag=""
+          git ls-files --error-unmatch "$p/uv.lock" >/dev/null 2>&1 && lock_flag="--locked"
+          ( cd "$p" && run_bounded 120 uv sync $lock_flag --quiet >/dev/null 2>&1 ) \
+            && echo "uv sync: $p ✓" || echo "uv sync: $p (skipped: failed or timed out; run uv sync there to see why)"
         fi
         break
       fi

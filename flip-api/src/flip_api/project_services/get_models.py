@@ -26,7 +26,6 @@ from flip_api.utils.paging_utils import IPagedData, PagingInfo, get_total_pages,
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# [#114] ✅
 @router.get(
     "/{project_id}/models",
     summary="Get the models of an imaging project.",

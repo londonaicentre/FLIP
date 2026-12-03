@@ -29,7 +29,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/users", tags=["user_services"])
 
 
-# [#114] ✅
 @router.put(
     "/{user_id}",
     summary="Update user",
