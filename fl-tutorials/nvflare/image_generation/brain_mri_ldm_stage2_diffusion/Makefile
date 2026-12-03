@@ -21,11 +21,10 @@ FL_TUTORIALS := $(REPO_ROOT)/fl-tutorials
 UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full --group diffusion
 
 # --- Load app-specific env ---
-# Comment lines must be dropped before building the export list: a leading `#` token would start a
-# make comment inside the `export` directive and silently un-export every variable listed after it.
+# Export only the names the file assigns: any other line's words would be exported as empty variables.
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed -e '/^[[:space:]]*\#/d' -e 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 # --- Local-run knobs ---

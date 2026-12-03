@@ -12,7 +12,7 @@
 # Flower fleet proxy (FLIP#1517): the SuperLink's only trust-facing listener. See
 # templates/fleet-proxy.conf.template for why it exists and fleet-routes.map for what it lets through.
 
-ARG NGINX_VERSION=1.30.1-alpine
+ARG NGINX_VERSION=1.30.8-alpine
 FROM nginx:${NGINX_VERSION}
 
 # Defaults fit the ECS task, where the proxy shares the SuperLink's network namespace;
@@ -23,18 +23,20 @@ ENV FLEET_PROXY_LISTEN_PORT=9092 \
     FLEET_PROXY_RESOLVER=127.0.0.11 \
     FLEET_PROXY_CERTS_DIR=/certs \
     FLEET_PROXY_MAX_BODY_SIZE=64m \
+    FLEET_PROXY_ROUTES_MAP=/etc/nginx/fleet-routes.map \
     NGINX_ENVSUBST_FILTER=^FLEET_PROXY_ \
     NGINX_ENVSUBST_OUTPUT_DIR=/tmp
 
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY fleet-routes.map /etc/nginx/fleet-routes.map
+COPY runtime-routes.map /etc/nginx/runtime-routes.map
 COPY templates/ /etc/nginx/templates/
 COPY healthcheck.sh /usr/local/bin/fleet-proxy-healthcheck
 
 # The entrypoint renders the template into /tmp (NGINX_ENVSUBST_OUTPUT_DIR), and every
 # other writable path is under /tmp too, so the image needs no writable path of its own.
 RUN rm -f /etc/nginx/conf.d/default.conf \
-    && chmod 644 /etc/nginx/nginx.conf /etc/nginx/fleet-routes.map \
+    && chmod 644 /etc/nginx/nginx.conf /etc/nginx/fleet-routes.map /etc/nginx/runtime-routes.map \
     && chmod 755 /usr/local/bin/fleet-proxy-healthcheck
 
 # Must stay a VOLUME for ECS's read-only root filesystem (FLIP#1795, deploy/aws/AGENTS.md).

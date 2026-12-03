@@ -83,7 +83,7 @@ class EdgePort(unittest.TestCase):
         compose = (REPO / "trust" / "deploy" / "compose" / "compose_trust.prod.nvflare.yml").read_text()
         assert "- FL_EDGE_PORT=${FL_EDGE_PORT_OVERRIDE:-${FL_EDGE_PORT:-}}" in compose
         init = (REPO / "fl-services" / "nvflare" / "fl-client" / "fl-client" / "init.sh").read_text()
-        assert 'python -m flip.nvflare.server_port "$kit/startup/fed_client.json"' in init
+        assert 'python -m flip.nvflare.site_config "$kit"' in init
 
 
 if __name__ == "__main__":

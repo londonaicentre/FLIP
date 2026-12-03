@@ -97,4 +97,16 @@ async def test_health_still_answers_when_the_version_cannot_be_read(client, unre
     response = client.get("/health/")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": None}
+    assert response.json() == {"status": "ok", "version": None, "xnat_data_account": "pending"}
+
+
+@pytest.mark.parametrize("state", ["pending", "ready", "unavailable"])
+def test_health_reports_the_xnat_data_accounts_and_stays_a_200(client, monkeypatch, state):
+    """FLIP#2011: data accounts that could not be set up must not fail the liveness probe (provisioning still
+    works); trust-api reads the field and reports imaging-api as degraded."""
+    from imaging_api.services import data_account
+
+    monkeypatch.setattr(data_account, "_state", data_account.DataAccountState(state))
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["xnat_data_account"] == state

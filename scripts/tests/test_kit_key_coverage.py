@@ -97,7 +97,7 @@ SNOWFLAKE_OMOP = (
 
 # shape -> reason -> keys. Keep the reason to a few words.
 COMPOSE_BOTH = {
-    "Helm only": "OMOP_VOCAB_DIR K8S_PLATFORM_VALUES",
+    "Helm only": "OMOP_VOCAB_DIR K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
     "Snowflake only: the hub's external access integration": "HUB_EGRESS",
     "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
     "the hub's kit prefix; only an EC2 node's S3 kit fetch reads it": "FLOWER_KIT_DATE FLARE_KIT_DATE",
@@ -126,10 +126,10 @@ NOT_APPLICABLE = {
         "read through trust_kit_lib.trust_data_seed, which names it": "TRUST_DATA_SEED",
         "set as a chart value, the kit line is not read": (
             "OMOP_POSTGRES_USER OMOP_POSTGRES_DB DATA_ACCESS_POSTGRES_USER XNAT_ADMIN_USER XNAT_PORT XNAT_AETITLE "
-            "PACS_HOST PACS_AETITLE PACS_QR_PORT PACS_LABEL PACS_SUPPORTS_EXTENDED_NEGOTIATIONS "
+            "PACS_HOST PACS_AETITLE PACS_QR_PORT PACS_LABEL PACS_SUPPORTS_EXTENDED_NEGOTIATIONS PACS_STORE_SENDERS "
             "PACS_AVAILABILITY_DAYS PACS_AVAILABILITY_START PACS_AVAILABILITY_END PACS_THREADS "
             "PACS_UTILIZATION_PERCENT DQR_MAX_PACS_REQUEST_ATTEMPTS DQR_RETRY_WAIT_SECONDS POLL_INTERVAL_SECONDS "
-            "TRUST_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
+            "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
         ),
         "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
@@ -157,10 +157,9 @@ NOT_APPLICABLE = {
         "SPCS injects it into every container": "SNOWFLAKE_ACCOUNT SNOWFLAKE_HOST",
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",
         "MONAI Label is not deployed on SPCS": MONAI_LABEL,
-        "Helm only": "K8S_PLATFORM_VALUES",
+        "Helm only": "K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
         "kit uploaded by make sync-kit, not fetched by date": "FLOWER_KIT_DATE FLARE_KIT_DATE",
-        "Compose first start only; SPCS sets the admin one": "XNAT_ADMIN_INITIAL_PASSWORD",  # pragma: allowlist secret
-        "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA",
+        "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA FL_LOG_LEVEL",
         "not wired (#2047, seed-orthanc never reads it)": "TRUST_DATA_SEED",
         "not wired (#2047, no finding ID)": (
             "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS"

@@ -1099,41 +1099,97 @@ def test_50_fl_endpoint_timeout_hints_at_the_hub_source_address_list() -> None:
             _assert(mod.lookup_egress_ip() is None, f"{type(error).__name__} -> None, not a crash")
 
 
-def test_51_log_level_debug_fails_a_deployed_kit() -> None:
-    """FLIP-SR-050: a prod/stag kit left at TRUST_LOG_LEVEL=DEBUG is a blocking FAIL."""
-    print("\n[51] TRUST_LOG_LEVEL=DEBUG on a deployed kit -> FAIL")
-    for env in ("prod", "stag"):
-        with mock.patch.dict(os.environ, {"HUB": env}):
-            result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, f"trust/.env.SITE.{env}")
-        _assert(result.status == mod.Status.FAIL, f".{env} at DEBUG is a FAIL", result.detail)
+def test_51_log_level_debug_warns_on_every_kit() -> None:
+    """FLIP-SR-050: DEBUG no longer logs credentials, so it is a WARN wherever the kit is deployed."""
+    print("\n[51] TRUST_LOG_LEVEL=DEBUG -> WARN, deployed or not")
+    for hub in ("prod", "stag", ""):
+        with mock.patch.dict(os.environ, {"HUB": hub}):
+            result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, "trust/.env.SITE")
+        _assert(result.status == mod.Status.WARN, f"HUB={hub!r} at DEBUG is a WARN, not a blocker", result.detail)
+        _assert("credentials" not in result.detail, "detail does not claim DEBUG logs credentials", result.detail)
         _assert(any("INFO" in h for h in result.hints), "hint names INFO", result.detail)
+        _assert(any("v0.16.0" in h for h in result.hints), "hint names the images that did log them")
         _assert(any("rotate" in h for h in result.hints), "hint says to rotate the keys")
-
-
-def test_52_log_level_debug_warns_a_development_kit() -> None:
-    """DEBUG on a development kit is a non-blocking WARN (mock data, throwaway creds)."""
-    print("\n[52] TRUST_LOG_LEVEL=DEBUG on a development kit -> WARN")
-    with mock.patch.dict(os.environ, {"HUB": ""}):
-        result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, "trust/.env.SITE.development")
-    _assert(result.status == mod.Status.WARN, "development at DEBUG is a WARN, not a blocker", result.detail)
 
 
 def test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name() -> None:
     """A prod kit under a pre-#1479 name, a bare name or a KIT_FILE= path is still a deployed kit (FLIP#2047)."""
     print("\n[65] deployed kit: HUB decides, whatever the file is called")
-    debug = {"TRUST_LOG_LEVEL": "DEBUG"}
+    repo_root = SCRIPTS_DIR.parents[2]
+    emptied = {key: "" for key in mod.TRUST_LOCAL_PASSWORD_KEYS}
+
+    def judged(name: str):
+        return mod.check_unrotated_passwords(emptied, True, repo_root, "GSTT", name)
+
     for name in ("trust/.env.GSTT.development", "trust/.env.GSTT", "/srv/kits/gstt.env"):
         for hub in ("prod", "stag"):
             with mock.patch.dict(os.environ, {"HUB": hub}):
-                _assert(mod.check_log_level(debug, True, name).status == mod.Status.FAIL, f"HUB={hub} {name}: FAIL")
+                _assert(judged(name).status == mod.Status.FAIL, f"HUB={hub} {name}: FAIL")
         # What `make -C trust onboard-onprem-trust` passes in development.
         with mock.patch.dict(os.environ, {"HUB": ""}):
-            _assert(mod.check_log_level(debug, True, name).status == mod.Status.WARN, f"HUB= {name}: WARN")
+            _assert(judged(name).status == mod.Status.WARN, f"HUB= {name}: WARN")
     without_hub = {k: v for k, v in os.environ.items() if k != "HUB"}
     with mock.patch.dict(os.environ, without_hub, clear=True):  # run by hand: prod, as make defaults
-        check = mod.check_log_level(debug, True, "trust/.env.GSTT.development")
+        check = judged("trust/.env.GSTT.development")
     _assert(check.status == mod.Status.FAIL, "no HUB: deployed", check.detail)
     _assert(any("HUB=prod" in h and "run with HUB=" in h for h in check.hints), "says how it was judged", str(check))
+
+
+def test_68_host_os_row_names_the_release_and_warns_on_22_04() -> None:
+    """24.04 or newer passes; 22.04 warns with its end date; older, another OS or none warns (FLIP#2201)."""
+    print("\n[68] Host OS row")
+
+    def host(release: dict[str, str] | None):
+        side_effect = OSError("no os-release") if release is None else None
+        with mock.patch.object(mod.platform, "freedesktop_os_release", return_value=release, side_effect=side_effect):
+            return mod.check_host_os()
+
+    for version in ("24.04", "26.04"):
+        check = host({"ID": "ubuntu", "VERSION_ID": version, "PRETTY_NAME": f"Ubuntu {version} LTS"})
+        _assert(check.status == mod.Status.PASS, f"Ubuntu {version} passes", str(check))
+    check = host({"ID": "ubuntu", "VERSION_ID": "22.04", "PRETTY_NAME": "Ubuntu 22.04.5 LTS"})
+    _assert(check.status == mod.Status.WARN, "22.04 warns", str(check))
+    _assert(
+        "May 2027" in check.detail and "24.04" in check.hints[0], "22.04 gives its end date and the move", str(check)
+    )
+    check = host({"ID": "ubuntu", "VERSION_ID": "20.04", "PRETTY_NAME": "Ubuntu 20.04.6 LTS"})
+    _assert(check.status == mod.Status.WARN and "older" in check.detail, "20.04 warns as unsupported", str(check))
+    check = host({"ID": "rhel", "VERSION_ID": "9.4", "PRETTY_NAME": "Red Hat Enterprise Linux 9.4"})
+    _assert(check.status == mod.Status.WARN and "Red Hat" in check.detail, "another OS warns, named", str(check))
+    _assert(host(None).status == mod.Status.WARN, "no /etc/os-release warns, not a traceback")
+
+
+def test_67_dicom_sender_whitelist_row() -> None:
+    """Real PACS: unset or not address-bound is a WARN, AE@IP or an address passes; mocked PACS: set is a WARN."""
+    print("\n[67] DICOM sender whitelist row")
+    kit = "trust/.env.SITE.prod"
+    check = mod.check_dicom_senders
+    _assert(check({}, False, kit).status == mod.Status.PENDING, "no kit: pending")
+    for pacs in ({}, {"PACS_HOST": "orthanc"}):
+        _assert(check(pacs, True, kit).status == mod.Status.PASS, f"mocked PACS {pacs or '(unset)'}: PASS")
+    mock_set = check({"PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10"}, True, kit)
+    _assert(mock_set.status == mod.Status.WARN, "mocked PACS with a list: WARN", mock_set.detail)
+    _assert(any("upgrade-xnat" in h for h in mock_set.hints), "hint names the redeploy verb", str(mock_set))
+    _assert(check({"PACS_HOST": " "}, True, kit).status == mod.Status.FAIL, "empty PACS_HOST: FAIL")
+    real = {"PACS_HOST": "pacs.trust.nhs.uk"}
+    unset = check(real, True, kit)
+    _assert(unset.status == mod.Status.WARN, "real PACS, unset: WARN, never FAIL", unset.detail)
+    _assert(any("PACS_STORE_SENDERS=<AE>@<IP>" in h for h in unset.hints), "hint names the AE@IP form", str(unset))
+    _assert(any("upgrade-xnat" in h for h in unset.hints), "hint applies it with upgrade-xnat", str(unset))
+    _assert(not any("xnat-configure" in h for h in unset.hints), "not with xnat-configure alone", str(unset))
+    for senders, bad in (
+        ("PACSSTORE@10.0.0.10, PACSSTORE", "PACSSTORE:"),
+        ("PACSSTORE@", "PACSSTORE@:"),
+        ("PACSSTORE@pacs.trust.nhs.uk", "PACSSTORE@pacs.trust.nhs.uk:"),
+        ("PACSSTORE@0.0.0.0/0", "PACSSTORE@0.0.0.0/0:"),
+        ("::/0", "::/0:"),
+    ):
+        weak = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
+        _assert(weak.status == mod.Status.WARN, f"{senders!r}: WARN", weak.detail)
+        _assert(bad in weak.detail, f"{senders!r}: the WARN names the entry", weak.detail)
+    for senders in ("PACSSTORE@10.0.0.10", "10.0.0.10", "10.0.0.0/24, PACSSTORE@10.0.0.0/28"):
+        ok = check({**real, "PACS_STORE_SENDERS": senders}, True, kit)
+        _assert(ok.status == mod.Status.PASS, f"{senders!r}: PASS", ok.detail)
 
 
 def test_66_an_unset_data_dir_fails_naming_the_shared_fallback() -> None:
@@ -1162,19 +1218,17 @@ def test_53_log_level_info_passes_and_unset_warns() -> None:
     _assert(unset.status == mod.Status.WARN, "unset level is a WARN", unset.detail)
 
 
-def test_60_log_level_passes_only_a_level_quieter_than_debug() -> None:
-    """NOTSET and a numeric level log everything, as DEBUG does, so only the named quiet levels pass."""
+def test_60_log_level_passes_only_the_named_quiet_levels() -> None:
+    """Only the four named levels pass; anything else is a WARN that says what the APIs do with it."""
     print("\n[60] TRUST_LOG_LEVEL: only INFO / WARNING / ERROR / CRITICAL pass")
     for level in ("INFO", "warning", "ERROR", "CRITICAL"):
         result = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
         _assert(result.status == mod.Status.PASS, f"{level} passes", result.detail)
     for level in ("NOTSET", "0", "5", "TRACE"):
         with mock.patch.dict(os.environ, {"HUB": "prod"}):
-            deployed = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
-        _assert(deployed.status == mod.Status.FAIL, f"{level} on a deployed kit is a FAIL", deployed.detail)
-        with mock.patch.dict(os.environ, {"HUB": ""}):
-            dev = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.development")
-        _assert(dev.status == mod.Status.WARN, f"{level} on a development kit is a WARN", dev.detail)
+            result = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
+        _assert(result.status == mod.Status.WARN, f"{level} is a WARN", result.detail)
+        _assert("log at INFO" in result.detail, f"{level}: says the APIs log at INFO", result.detail)
 
 
 def test_61_an_empty_trust_local_password_is_not_a_rotated_one() -> None:
@@ -1422,6 +1476,11 @@ def test_59_standalone_ready_also_names_the_upgrade() -> None:
 def main() -> None:
     if not SCRIPT.is_file():
         sys.exit(f"❌ {SCRIPT} not found")
+    # install_kit.py imports this module on the hosts' oldest Python (3.10), so loading it above is
+    # itself the test there; the checks need 3.11, which the checklist demands when it runs.
+    if sys.version_info < (3, 11):
+        print(f"⏭️  module loads on Python {sys.version.split()[0]}; its checks need 3.11, skipped")
+        return
 
     test_1_unreadable_dir_passes_not_crashes()
     test_2_populated_dir_passes()
@@ -1472,10 +1531,10 @@ def main() -> None:
     test_47_empty_dir_with_sample_data_off_says_nothing_is_seeded()
     test_49_a_sample_data_value_up_trust_refuses_fails_the_checklist()
     test_50_fl_endpoint_timeout_hints_at_the_hub_source_address_list()
-    test_51_log_level_debug_fails_a_deployed_kit()
-    test_52_log_level_debug_warns_a_development_kit()
+    test_51_log_level_debug_warns_on_every_kit()
     test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name()
     test_66_an_unset_data_dir_fails_naming_the_shared_fallback()
+    test_67_dicom_sender_whitelist_row()
     test_53_log_level_info_passes_and_unset_warns()
     test_54_hub_shared_allows_the_other_backends_kit_date_empty()
     test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones()
@@ -1483,11 +1542,12 @@ def main() -> None:
     test_57_fl_kit_contents_a_closed_folder_above_the_slot_is_named_not_crashed_on()
     test_58_a_site_without_the_membership_store_dir_is_told_the_exact_root_step()
     test_59_standalone_ready_also_names_the_upgrade()
-    test_60_log_level_passes_only_a_level_quieter_than_debug()
+    test_60_log_level_passes_only_the_named_quiet_levels()
     test_61_an_empty_trust_local_password_is_not_a_rotated_one()
     test_62_flip_data_root_holds_every_store_the_kit_does_not_name()
     test_63_a_data_root_never_strands_a_store_or_is_shared()
     test_64_a_data_dir_below_a_closed_directory_names_it()
+    test_68_host_os_row_names_the_release_and_warns_on_22_04()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")

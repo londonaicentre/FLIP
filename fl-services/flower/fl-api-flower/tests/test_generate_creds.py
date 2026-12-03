@@ -25,6 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import load_ssh_private_key, load_ssh_public_key
 
@@ -124,3 +125,13 @@ def test_the_server_certificate_passes_strict_verification(tmp_path):
     certs = tmp_path / "certificates"
     for name in ("fl-server-net-1", "localhost"):
         _handshake(certs / "ca.crt", certs / "server.pem", certs / "server.key", name)
+
+
+def test_the_server_certificate_names_the_runtime_proxies(tmp_path):
+    """The hub's ServerApp dials the Runtime API at fl-runtime-proxy-net-<N>, which serves this certificate (#2162)."""
+    result = subprocess.run([sys.executable, str(SCRIPT)], cwd=tmp_path, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    cert = x509.load_pem_x509_certificate((tmp_path / "certificates" / "server.pem").read_bytes())
+    names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+    assert {"fl-runtime-proxy-net-1", "fl-runtime-proxy-net-2"} <= set(names), names

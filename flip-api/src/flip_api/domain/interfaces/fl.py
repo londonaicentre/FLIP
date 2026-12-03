@@ -226,6 +226,7 @@ class IClientStatus(BaseModel):
         offline_statuses = {
             ClientStatus.NO_REPLY,
             ClientStatus.DISCONNECTED,
+            ClientStatus.NOT_IN_RUN,
         }
         return self.status not in offline_statuses
 

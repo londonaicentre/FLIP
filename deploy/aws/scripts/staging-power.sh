@@ -52,8 +52,9 @@
 #     GITHUB_REF_NAME    branch the run was loaded from. Must not be main, when set.
 #     AWS_REGION         region for every call (default eu-west-2).
 #     ECS_CLUSTER        default flip-cluster.
-#     ECS_SERVICES       space separated, default "flip-api fl-server-net-1 fl-api-net-1".
-#     FL_ECS_SERVICES    the FL subset, default "fl-server-net-1 fl-api-net-1".
+#     ECS_SERVICES       space separated, default "flip-api fl-server-net-1 fl-api-net-1
+#                        fl-serverapp-net-1" (the last a Flower estate's only, #2162; absent elsewhere).
+#     FL_ECS_SERVICES    the FL subset, default "fl-server-net-1 fl-api-net-1 fl-serverapp-net-1".
 #     RDS_INSTANCE_ID    default flip-database.
 #     EC2_NAME_TAG       Name tag of the hub host, default Ec2Instance.
 #     RUNNING_DESIRED_COUNT  what start scales each service to, default 1.
@@ -85,8 +86,8 @@ emit_outputs() { tee -a "${GITHUB_OUTPUT:-/dev/null}"; }
 
 AWS_REGION="${AWS_REGION:-eu-west-2}"
 ECS_CLUSTER="${ECS_CLUSTER:-flip-cluster}"
-ECS_SERVICES="${ECS_SERVICES:-flip-api fl-server-net-1 fl-api-net-1}"
-FL_ECS_SERVICES="${FL_ECS_SERVICES:-fl-server-net-1 fl-api-net-1}"
+ECS_SERVICES="${ECS_SERVICES:-flip-api fl-server-net-1 fl-api-net-1 fl-serverapp-net-1}"
+FL_ECS_SERVICES="${FL_ECS_SERVICES:-fl-server-net-1 fl-api-net-1 fl-serverapp-net-1}"
 RDS_INSTANCE_ID="${RDS_INSTANCE_ID:-flip-database}"
 EC2_NAME_TAG="${EC2_NAME_TAG:-Ec2Instance}"
 RUNNING_DESIRED_COUNT="${RUNNING_DESIRED_COUNT:-1}"

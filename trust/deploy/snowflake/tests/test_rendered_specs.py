@@ -22,6 +22,7 @@ account, no credentials and no network: everything is read off the rendered file
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -464,7 +465,7 @@ def test_the_flare_client_gets_a_writable_workspace_seeded_from_the_kit(specs: d
         assert volumes[mounts[f"/app/{part}"]]["source"] == "local", part
         assert f"cp -R /app/fl-kit/{part}/. /app/{part}/" in container["command"][-1]
     assert volumes[mounts["/app/fl-kit"]]["source"] == "stage"
-    assert container["command"][-1].endswith("exec /app/entrypoint.sh")
+    assert container["command"][-1].endswith("exec /opt/flip/entrypoint.sh")
 
 
 def test_the_flower_client_reads_the_kit_at_the_mount_root(kit: dict, tmp_path: Path) -> None:
@@ -526,11 +527,11 @@ def test_no_container_has_args_beside_a_multi_element_command(specs: dict) -> No
 
 
 def test_no_kit_password_reaches_a_spec_in_plain_env(kit: dict) -> None:
-    """xnat-configure once carried the kit's XNAT_ADMIN_INITIAL_PASSWORD as plain env."""
+    """xnat-configure once carried a kit admin password as plain env; it reaches the specs as a secret only."""
     import spec_templates
 
-    marker = "SENTINEL-initial-admin-7f30"  # pragma: allowlist secret
-    for rendered in spec_templates.build_all({**kit, "XNAT_ADMIN_INITIAL_PASSWORD": marker}, "GSTT"):
+    marker = "SENTINEL-admin-7f30"  # pragma: allowlist secret
+    for rendered in spec_templates.build_all({**kit, "XNAT_ADMIN_PASSWORD": marker}, "GSTT"):
         assert marker not in json.dumps(rendered.spec), rendered.name
 
 
@@ -547,6 +548,30 @@ def test_smoke_cstore_fails_fast_on_an_orthanc_error(specs: dict) -> None:
     assert script.index(".HttpStatus") < script.index("EVIDENCE_TIMEOUT_SECONDS )")
 
 
+def test_smoke_cstore_skips_while_the_sender_whitelist_is_on(specs: dict, tmp_path: Path) -> None:
+    """PACS_STORE_SENDERS refuses a store from the trust's own Orthanc (FLIP#1143): skip, never call it broken."""
+    container = containers(specs["smoke-cstore"])[0]
+    assert container["env"]["PACS_STORE_SENDERS"] == "", "the shared test kit sets no whitelist"
+    script = tmp_path / "smoke.sh"
+    script.write_text(container["args"][-1])
+    curl = tmp_path / "bin" / "curl"
+    curl.parent.mkdir()
+    curl.write_text("#!/bin/sh\necho CURL; exit 1\n")
+    curl.chmod(0o755)
+    env = {"PATH": f"{curl.parent}:/usr/bin:/bin", "PACS_STORE_SENDERS": "PACSSTORE@10.0.0.10"}
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)  # noqa: S603
+    assert result.returncode == 0, result.stderr
+    assert "SKIPPED" in result.stdout, result.stdout
+    assert "PACSSTORE@10.0.0.10" in result.stdout, result.stdout
+    assert "CURL" not in result.stdout
+
+
+@pytest.mark.parametrize(("value", "expected"), [(" , ,", ""), (" A@10.0.0.1, ,B ", "A@10.0.0.1,B")])
+def test_store_senders_reach_the_specs_as_configure_reads_them(value: str, expected: str) -> None:
+    """Blanks and empty entries leave the whitelist off, so the smoke must not skip on them."""
+    assert spec_templates._store_senders({"PACS_STORE_SENDERS": value}) == expected
+
+
 def test_orthanc_knows_xnat_as_a_modality(specs: dict) -> None:
     """Without ORTHANC__DICOM_MODALITIES, a C-STORE to XNAT is a 404 (live account)."""
     env = containers(specs["orthanc"])[0]["env"]
@@ -555,6 +580,8 @@ def test_orthanc_knows_xnat_as_a_modality(specs: dict) -> None:
     # Orthanc refused the full SPCS name as too long; the bare name resolves via the search list.
     assert modalities["XNAT"]["Host"] == "xnat-web"
     assert modalities["XNAT"]["Port"] == env["XNAT_PORT"]
+    # XNAT never C-GETs or C-STOREs, so a caller naming itself XNAT gets neither (FLIP-SR-102).
+    assert (modalities["XNAT"]["AllowGet"], modalities["XNAT"]["AllowStore"]) == (False, False)
 
 
 # --- found on the live account (review of #1600, #1710, #1756) ------------------------------------

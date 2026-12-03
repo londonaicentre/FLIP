@@ -75,7 +75,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${FL_BACKEND:-nvflare}" in
 nvflare) ;;
 flower)
-    export N YES ENV_NAME
+    export N YES ENV_NAME FORCE
     exec "${SCRIPT_DIR}/add_fl_kits_flower.sh"
     ;;
 *)

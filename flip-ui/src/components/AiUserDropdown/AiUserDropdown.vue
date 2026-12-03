@@ -25,8 +25,11 @@
                 >
                     <span class="flex items-center justify-between w-full">
                         <span class="flex items-center justify-between min-w-0 space-x-3">
-                            <icon-ph-user-circle
-                                class="flex-shrink-0 w-7 h-7 text-gray-500 dark:text-gray-300"
+                            <UserAvatar
+                                :name="avatarName"
+                                :email="emailAddress"
+                                :role-name="role"
+                                :size="28"
                             />
                             <span class="flex-col flex-1 hidden min-w-0 md:flex">
                                 <span class="font-semibold truncate select-none">
@@ -125,8 +128,13 @@
                         </button>
                     </MenuItem>
                 </div>
-                <p v-if="appVersion" class="px-4 py-1 text-xs text-right text-gray-500 dark:text-gray-300 truncate">
-                    {{ appVersion }}
+                <p
+                    v-for="line in versionLines"
+                    :key="line"
+                    class="px-4 py-1 text-xs text-right text-gray-500 dark:text-gray-300 truncate"
+                    data-test="app-version"
+                >
+                    {{ line }}
                 </p>
             </MenuItems>
         </transition>
@@ -137,7 +145,9 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/vue";
 import { computed } from "vue";
 
+import { useHubVersion } from "@/composables/useTrustPolls";
 import { IS_DEMO } from "@/demo/bootstrap";
+import UserAvatar from "@/partials/users/UserAvatar.vue";
 import { routeChange } from "@/router";
 
 interface IAiUserDropdownProps {
@@ -159,6 +169,9 @@ const emit = defineEmits(["signOut", "toggleDarkMode"]);
 
 const displayName = computed(() => props.displayName || props.emailAddress);
 
+// The layout falls back to the email for displayName; initials from an email read as a name would be wrong.
+const avatarName = computed(() => (props.displayName === props.emailAddress ? "" : props.displayName));
+
 const signOut = () => {
     emit("signOut");
 };
@@ -168,5 +181,15 @@ const changePassword = () => {
 };
 
 const appVersion = window.RELEASE_VERSION;
+const hubVersion = useHubVersion();
+
+// The UI is republished at every apply, the hub API only rebuilt when flip-api changes, so on staging the two
+// builds differ: name both then. A release rebuilds both, so production shows one line (FLIP#2195).
+const versionLines = computed(() => {
+    const api = hubVersion.value;
+    if (!appVersion) return api ? [`API ${api}`] : [];
+
+    return !api || api === appVersion ? [appVersion] : [`UI ${appVersion}`, `API ${api}`];
+});
 
 </script>

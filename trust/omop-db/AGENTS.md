@@ -29,7 +29,10 @@ profile; config from gitignored `.env.build`), NOT the runtime trust stack.
 No published artifact (image, HF dataset) carries the licensed core vocabulary. Every
 environment loads it ONCE into the running database via `files/load_core_vocab.sh` (client-side
 `COPY FROM STDIN` over TCP — no mounts, no server-side files; idempotent via core-aware guards that
-tolerate the DICOM vocab the seed has already loaded):
+tolerate the DICOM vocab the seed has already loaded). Each table loads in one transaction that drops
+its plain indexes, copies, and rebuilds them from their catalog definitions: a COPY into the indexed
+`concept_relationship` took over five hours on a spinning disk. An interrupted load rolls back with its
+indexes intact, and the table is locked against readers until it commits:
 
 - **Dev**: `make load-omop-vocab [OMOP_DB_PORT=5436]` (after the stack is up and seeded). Cohort
   queries joining `omop.concept` return nothing until this runs.

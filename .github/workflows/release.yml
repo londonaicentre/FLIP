@@ -143,6 +143,7 @@ jobs:
                       docker_build_trust_data_access_api.yml \
                       docker_build_trust_imaging_api.yml \
                       docker_build_trust_trust_api.yml \
+                      docker_build_trust_upgrade_agent.yml \
                       docker_build_xnat_db.yml \
                       docker_build_xnat_dcm2niix.yml \
                       docker_build_xnat_export_mask.yml \
@@ -334,10 +335,9 @@ jobs:
                   fi
                   echo "dispatched terraform_apply.yml on refs/heads/main with release_tag=$TAG"
 
-            # A successful dispatch is not a run. `tf-apply-main` keeps one pending run, so the
-            # next apply queued on main — an operator's `fl_quiesced: true` re-dispatch of a held
-            # push apply, say — replaces the queued release apply, and without this step the
-            # release goes green with production still on the previous one (FLIP#1283).
+            # A successful dispatch is not a run. `tf-apply-main` queues runs in order, but a
+            # queued release apply can still be cancelled before it starts, and without this
+            # step the release goes green with production still on the previous one (FLIP#1283).
             - name: Confirm the release apply actually ran
               if: steps.release_check.outputs.exists == 'false'
               env:

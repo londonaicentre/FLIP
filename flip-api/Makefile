@@ -20,12 +20,12 @@ include ../deploy/env_mode.mk
 MAIN_ENV_FILE ?= $(ENV_FILE_NAME)
 ifneq ("$(wildcard ../$(MAIN_ENV_FILE))","")
 include ../$(MAIN_ENV_FILE)
-export $(shell sed 's/=.*//' ../$(MAIN_ENV_FILE))
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ../$(MAIN_ENV_FILE))
 endif
 # Load GITHUB secrets if they exist
 ifneq ("$(wildcard ../.env.github)","")
 include ../.env.github
-export $(shell sed 's/=.*//' ../.env.github)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ../.env.github)
 endif
 
 # COMPOSE_PROJECT for the -p below. Must follow the .env includes above, which is where
@@ -290,5 +290,9 @@ _require_flower_backend:
 
 generate-fl-api-key:
 	uv run python -m flip_api.scripts.generate_fl_api_key $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
+generate-flower-hub-secrets:
+	uv run python -m flip_api.scripts.generate_flower_hub_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
+generate-keycloak-secrets:
+	uv run python -m flip_api.scripts.generate_keycloak_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 generate-xnat-credentials:
 	uv run python -m flip_api.scripts.generate_xnat_credentials $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)

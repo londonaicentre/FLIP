@@ -121,7 +121,7 @@ def test_the_snowflake_schema_defaults_to_omop():
 
 @pytest.mark.parametrize("value", ["", None])
 def test_an_empty_snowflake_schema_falls_back_to_omop(value):
-    """A commented-out kit entry arrives as an empty string (the Makefile's sed export)."""
+    """A kit entry with no value arrives as an empty string."""
     assert snowflake_settings(SNOWFLAKE_SCHEMA=value).SNOWFLAKE_SCHEMA == "OMOP"
 
 

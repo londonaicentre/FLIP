@@ -12,12 +12,14 @@
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlmodel import Session, select
+from sqlalchemy import update
+from sqlmodel import Session, col, select
 
 from flip_api.config import get_settings
 from flip_api.db.models.main_models import SiteBanner, SiteConfig
 from flip_api.domain.interfaces.site import ISiteBanner, ISiteDetails
 from flip_api.utils.logger import logger
+from flip_api.utils.site_manager import DEPLOYMENT_MODE_HELD_BY_DEPLOY
 
 
 def get_site_details(db: Session) -> ISiteDetails:
@@ -106,6 +108,12 @@ def update_site_details(site_details: ISiteDetails, db: Session) -> None:
         # Update or insert deployment mode
         config = db.exec(select(SiteConfig).where(SiteConfig.key == "DeploymentMode")).first()
         logger.info(f"Current deployment mode config: {config}")
+
+        if config and config.value != site_details.deploymentMode:
+            # A person changing the mode takes it over from a deploy that holds it (FLIP#2209).
+            db.execute(
+                update(SiteConfig).where(col(SiteConfig.key) == DEPLOYMENT_MODE_HELD_BY_DEPLOY).values(value=False)
+            )
 
         if config:
             config.value = site_details.deploymentMode

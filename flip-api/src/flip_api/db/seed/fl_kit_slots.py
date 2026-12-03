@@ -28,12 +28,14 @@ FLARE_KIT_REQUIRED_FILES = frozenset({"client.crt", "client.key", "rootCA.pem", 
 # What marks a kit as the hub's own (server, admin): expected to fall short, so not warned about.
 _HUB_KIT_FILES = frozenset({"fed_server.json", "fed_admin.json"})
 _KIT_KEY_RE = re.compile(r"(net-\d+)/(?:services/([^/]+)/(?:startup/([^/]+)$)?)?")
+# flip-api's role reads only Trust_* kits (S3ReadFlKits, deploy/aws/iam_ecs.tf): no other can be handed out.
+TRUST_SLOT_PREFIX = "Trust_"
 
 # A Flower slot is complete on a net once both halves of its SuperNode key pair are there
-# (FLIP#1942). add_fl_kits_flower.sh uploads the private key last, after the SuperLink has
-# registered the public one, so a slot is never claimable before its SuperNode is admitted.
-# Slot Trust_<N> is keys/supernode_credentials_<N>{,.pub}: the name
-# register-supernode-keys.sh gives the same key at the SuperLink.
+# (FLIP#1942). add_fl_kits_flower.sh uploads the private key last, after the public one is on
+# the hub, where the SuperLink's supervisor registers it at its next reset to idle.
+# Slot Trust_<N> is keys/supernode_credentials_<N>{,.pub}: the name the supervisor
+# gives the same key at the SuperLink (#2162).
 _FLOWER_KEY_RE = re.compile(r"(net-\d+)/(?:keys/(supernode_credentials_(\d+)(?:\.pub)?)$)?")
 
 _SLOT_NUMBER_RE = re.compile(r"_(\d+)$")
@@ -130,7 +132,10 @@ def _complete_flare_kit_names(kits_uri: str) -> list[str] | None:
     for slot, files_by_net in kits.items():
         missing = {net: FLARE_KIT_REQUIRED_FILES - files_by_net.get(net, set()) for net in sorted(nets)}
         if not any(missing.values()):
-            complete.append(slot)
+            if slot.startswith(TRUST_SLOT_PREFIX):
+                complete.append(slot)
+            else:
+                logger.warning(f"FLARE kit '{slot}' is not claimable: its name is not {TRUST_SLOT_PREFIX}*.")
         elif not any(files & _HUB_KIT_FILES for files in files_by_net.values()):
             # Not one of the hub's own kits, so a client kit: say why it is left out.
             gaps = "; ".join(f"{net} lacks {', '.join(sorted(files))}" for net, files in missing.items() if files)

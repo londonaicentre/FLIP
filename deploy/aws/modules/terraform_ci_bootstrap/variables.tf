@@ -133,6 +133,16 @@ variable "flip_api_secret_name" {
   default     = "FLIP_API"
 }
 
+variable "flower_hub_secret_name" {
+  description = <<-EOT
+    Name of the Secrets Manager secret a Flower FLIP root manages
+    (module.flower_hub_secret in ../../main.tf, #2162), which the plan role reads
+    for the same reason as flip_api_secret_name. An NVFLARE estate has no such secret.
+  EOT
+  type        = string
+  default     = "flower-hub"
+}
+
 # Every IAM role the FLIP root manages, by literal name. All of them are named
 # rather than generated, which is what makes it possible to scope the escalation
 # primitives — iam:PassRole and iam:UpdateAssumeRolePolicy — to a list instead of
@@ -152,6 +162,8 @@ variable "managed_role_names" {
     "ecs-flip-api-task-role",
     "ecs-fl-api-task-role",
     "ecs-fl-server-task-role",
+    # Flower estates only (#2162)
+    "ecs-fl-serverapp-task-role",
     "ecs-fl-kit-provision-task-role",
     # rds_proxy.tf
     "flip-rds-proxy-role",

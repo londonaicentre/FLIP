@@ -47,6 +47,15 @@
 
 set -euo pipefail
 
+# With the kit's sender whitelist on (PACS_STORE_SENDERS, FLIP#1143) XNAT refuses this store from
+# the trust's own Orthanc, so a run would report a broken receiver that is working as configured.
+if [ -n "${PACS_STORE_SENDERS:-}" ]; then
+  echo "⏭️  C-STORE smoke SKIPPED: XNAT's sender whitelist is on, so it accepts C-STORE only from"
+  echo "   ${PACS_STORE_SENDERS}, and this smoke stores from the trust's own Orthanc. Verify the DICOM"
+  echo "   path by importing one study from the PACS instead."
+  exit 0
+fi
+
 ORTHANC_URL="${ORTHANC_URL:?ORTHANC_URL must be set}"
 ORTHANC_USERNAME="${ORTHANC_USERNAME:-admin}"
 ORTHANC_PASSWORD="${ORTHANC_PASSWORD:?ORTHANC_PASSWORD must be set}"

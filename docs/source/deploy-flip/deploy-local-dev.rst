@@ -123,9 +123,9 @@ placeholders:
      - A new 32-byte key:
        ``python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"``
 
-Leave these alone: ``FL_API_KEY`` (``make up`` generates it), the Cognito and SES settings (staging and
-production only) and the object-store keys (defaults are in
-``deploy/compose/compose.development.yml``).
+Leave these alone: ``FL_API_KEY``, ``FLOWER_SUPEREXEC_SECRET`` and ``FLOWER_SUPERVISOR_KEY`` (``make up``
+generates them), the Cognito and SES settings (staging and production only) and the object-store keys (defaults
+are in ``deploy/compose/compose.development.yml``).
 
 .. warning::
 
@@ -335,7 +335,8 @@ Step 8 — Sign in and check
 
 - UI: ``http://localhost:<UI_PORT>``
 - API docs: ``http://localhost:8080/api/docs``
-- Keycloak console: ``http://localhost:8180/admin`` (``admin`` / ``admin``)
+- Keycloak console: ``http://localhost:8180/admin`` (user ``admin``, password
+  ``KEYCLOAK_ADMIN_PASSWORD`` from ``.env.development``, which ``make up`` generates)
 - Object store console: ``http://localhost:9001`` (access key ``flip-dev``,
   secret key ``flip-dev-object-store`` unless you set
   ``OBJECT_STORE_ACCESS_KEY`` / ``OBJECT_STORE_SECRET_KEY``)
