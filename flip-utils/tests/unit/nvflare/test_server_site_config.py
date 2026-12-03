@@ -38,6 +38,7 @@ def test_it_registers_the_scheduling_reporter_and_every_component_path_imports(t
     config = json.loads(path.read_text())
     paths = [c["path"] for c in config["components"]]
     assert "flip.nvflare.components.job_scheduling_reporter.JobSchedulingReporter" in paths
+    assert "flip.nvflare.components.reactivated_client_org.ReactivatedClientOrg" in paths
     for dotted in paths:
         module, _, name = dotted.rpartition(".")
         assert hasattr(importlib.import_module(module), name), dotted
