@@ -62,7 +62,7 @@ spec:
       # `--timeout $(HELM_TIMEOUT)`, which bounds the hook below both, and did so
       # before this change too. Observed installs complete in 37-69s on a laptop
       # kind cluster and ~22 minutes on a real trust cluster. If a budget here is
-      # ever raised past HELM_TIMEOUT (30m by default, trust/deploy/helm/Makefile),
+      # ever raised past HELM_TIMEOUT (45m by default, trust/deploy/helm/Makefile),
       # raise that with it: the extra budget is otherwise unreachable, because Helm
       # stops waiting first and marks the release failed. (It does not stop this Job —
       # there is no activeDeadlineSeconds here and the delete policy is

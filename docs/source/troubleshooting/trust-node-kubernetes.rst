@@ -380,7 +380,7 @@ budget, or failed. The release is already applied and rolled out by then; only X
 unfinished. A job that fails ends the wait at once and its log follows the message; see the next entry for the most
 common failure on a cluster you run yourself.
 
-**Fix.** Time one run of the job, then deploy with a larger budget (the default is ``30m``):
+**Fix.** Time one run of the job, then deploy with a larger budget (the default is ``45m``):
 
 .. code-block:: shell
 

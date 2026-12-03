@@ -193,7 +193,7 @@ Provision the host with Ansible
 .. code-block:: shell
 
    read -rsp 'Sudo password: ' ANSIBLE_BECOME_PASS && export ANSIBLE_BECOME_PASS
-   make -C deploy/aws provision-local-trust
+   make -C deploy/aws provision-local-trust KIT=<CODE> HUB=<hub>
 
 It installs Docker and the base packages, creates the directories under ``/opt/flip``, pre-creates the FL kit tree
 under ``/opt/flip/fl-kit`` and copies the logging stack's config into place.
@@ -212,11 +212,20 @@ Step 1 — Check out the release
 *Who: trust operator, on the trust host*
 
 Check out the release the hub runs; the admin tells you the version. Never use a branch tip: the compose files and
-Makefiles that run the images come from this checkout.
+Makefiles that run the images come from this checkout. On a host with no checkout yet, clone the repository first
+(the host needs ``github.com`` for this):
+
+.. code-block:: shell
+
+   git clone https://github.com/londonaicentre/FLIP.git && cd FLIP
+
+Then, in the checkout:
 
 .. code-block:: shell
 
    git fetch --tags origin && git checkout v<X.Y.Z>
+
+``make help`` from the repo root lists the commands this page uses.
 
 ******************************
 Step 2 — Put the kit in place
@@ -327,8 +336,9 @@ the admin manages them.
        see :ref:`onprem-core-vocabulary`.
      - Real trusts
    * - ``NUM_AVAILABLE_GPUS``
-     - Number of GPUs for FL jobs; ``0`` on a CPU-only host.
-     - If needed
+     - Number of GPUs for FL jobs. The kit ships ``1``: set ``0`` on a host with no NVIDIA GPU, or the first
+       start fails with ``could not select device driver``.
+     - CPU-only hosts
    * - ``FL_LOG_LEVEL``
      - Log level of the FL client itself (FLARE only); ``INFO`` when unset.
      - Optional
@@ -399,7 +409,9 @@ HTML page that opens and prints with no internet access. A report is headed by w
 release and images the node runs, the hub, and the version of the checks) and closes with a **Not covered** list:
 what a pass of its rows does not show. Keep the report as the record of the install.
 
-Then continue at step 6 of :doc:`onboarding-a-trust`.
+The install has worked when trust-api's log shows its polls answered ``200 OK``
+(``docker logs -f trust<N>-trust-api-1``, where ``<N>`` is the kit's ``FL_KIT_SLOT_NUMBER``) and, within about 30 seconds, the hub's **Connection Status** page shows
+the trust online. Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 .. tip::
 

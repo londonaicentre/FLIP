@@ -531,8 +531,8 @@ On a host whose kit file is lost as well, ``install-kit`` writes a new one with 
 databases already on the host keep the passwords they were created with, so copy those into the new kit file before
 starting anything.
 
-A trust registered from the command line gets update kits and new keys from its card in the same way; its card
-shows *Kit update available* only after a first download from the UI. For a node the
+A trust registered from the command line gets update kits and new keys from **Trust settings** in the same way;
+it shows *Update available* only after a first download from the UI. For a node the
 UI route does not cover (Kubernetes, AWS EC2, Azure), the FLIP admin rotates from the command line instead:
 :ref:`deploy-central-hub-rotate-trust-keys`.
 
