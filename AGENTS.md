@@ -17,7 +17,7 @@ FLIP/
 ├── fl-services/        # FL Docker services + network provisioning, per backend (nvflare/, flower/)
 ├── fl-apps/            # FL app templates per backend
 ├── fl-tutorials/       # FL tutorials per backend, the shared dataset tooling (datasets/) and CPU-only tests (tests/)
-├── map-apps/           # MONAI Application Package (MAP) templates, for clinical deployment of FLIP-trained models
+├── map-apps/           # MONAI Application Package (MAP) templates for clinical deployment: classification/ (DICOM SR), segmentation/ (DICOM SEG), tests/
 ├── trust/
 │   ├── trust-api/      # Trust API gateway (Python/FastAPI)
 │   ├── data-access-api/# OMOP database queries (Python/FastAPI)
@@ -32,9 +32,6 @@ FLIP/
 ├── docs/               # Sphinx documentation (ReadTheDocs)
 └── scripts/            # Utility scripts (incl. check-fl-provisioned.sh — the `make up` FL-kit guard)
 ```
-
-`map-apps/`: MONAI Application Package (MAP) templates for packaging FLIP-trained models for clinical deployment:
-map-apps/{classification,segmentation} (DICOM SR / DICOM SEG output templates) + map-apps/tests/
 
 Detail lives with the code it describes. This file keeps what is true across the repo; each tree's own
 `AGENTS.md` carries the rest. Add a fact to the nearest one, and here only when it holds across the repo:
@@ -186,7 +183,7 @@ After changes, evaluate if docs need updating:
 
 ### Agent instruction files (`AGENTS.md`)
 
-Edit it directly. `AGENTS.md` is the cross-tool standard and is the only copy: there is no `CLAUDE.md` beside it at any
+Edit an `AGENTS.md` directly. `AGENTS.md` is the cross-tool standard and is the only copy: there is no `CLAUDE.md` beside it at any
 level, neither as a file nor as a symlink — do not add one. Claude Code reads `AGENTS.md` only from version 2.1.277
 onward and only where no CLAUDE-named file takes its place, so three situations hand a session **no project instructions
 at all**, silently and without an error: a CLI older than 2.1.277; the `instructionFiles` option set to `claude-md`,
@@ -321,8 +318,8 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
   write token and secrets, and GitHub blocks it in public repositories by default since 2 December 2026. We removed
   our one use rather than allow it through an org policy; see CONTRIBUTING.md, "CI checks on forks".
   `.github/tests/workflows/test_no_pull_request_target.py` fails if one is added.
-- Use `AES_KEY_BASE64` for trust communication encryption (AES-256-GCM envelope; see the env var entry above for the
-  key-match and flag-day rules).
+- Use `AES_KEY_BASE64` for trust communication encryption (AES-256-GCM envelope; the key-match and flag-day rules are in
+  [`trust/AGENTS.md`](trust/AGENTS.md#keys-and-the-trust-roster)).
 - Hub user auth is provider-shaped (`AUTH_BACKEND`): Cognito in stag/prod, Keycloak in development. Trusts
   authenticate to the hub with per-trust API keys, and fl-server callbacks with a per-job credential bound to the
   model: [`flip-api/AGENTS.md`](flip-api/AGENTS.md#authentication-rules).
