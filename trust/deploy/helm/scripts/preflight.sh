@@ -152,13 +152,6 @@ else
     fi
 fi
 
-if ! command -v kubeconform >/dev/null 2>&1; then
-    warn "kubeconform not installed — 'make validate' schema checks will be skipped"
-    hint "macOS:  brew install kubeconform"
-    hint "Linux:  go install github.com/yannh/kubeconform/cmd/kubeconform@latest"
-    hint "Repo:   https://github.com/yannh/kubeconform"
-fi
-
 # ════════════════════════════════════════════════════════════════════════════════
 section "2. Kubernetes cluster"
 # ════════════════════════════════════════════════════════════════════════════════
@@ -269,15 +262,27 @@ else
     hint "This file is bundled with the chart and must not be deleted"
 fi
 
+# Without the file the chart creates no Secret and its pods read one named by secrets.existingName:
+# on a cluster that holds none, every pod waits in CreateContainerConfigError for the whole
+# HELM_TIMEOUT and the release is left pending-install (FLIP#2254). A cluster that cannot be asked
+# keeps the warning.
+SECRETS_HINT=(
+    "Generate it before deploying (never hand-write it — it is gitignored):"
+    "  python3 ${CHART_DIR}/scripts/generate_values.py \\"
+    "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} --output-dir ${CHART_DIR}"
+    "Then hand-fill any slot it reports unfilled"
+)
 if [ -f "${CHART_DIR}/values-secrets.yaml" ]; then
     pass "values-secrets.yaml  (will be merged into deploy)"
+elif [ "$CLUSTER_OK" != "true" ]; then
+    warn "values-secrets.yaml not found — the release needs it unless the cluster already holds the trust Secret"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
+elif kctl get secret flip-trust-secrets --namespace "$NAMESPACE" >/dev/null 2>&1 \
+    || kctl get secret "${RELEASE_NAME}-flip-trust-secrets" --namespace "$NAMESPACE" >/dev/null 2>&1; then
+    pass "values-secrets.yaml not found — the trust Secret already in '${NAMESPACE}' is used"
 else
-    warn "values-secrets.yaml not found — XNAT/OMOP/S3 secrets will use chart defaults"
-    hint "Patch secrets after the first deploy: make patch-kit-secrets KIT=<KIT> HUB=${HUB:-(env)}"
-    hint "Or generate it before deploying (never hand-write it — it is gitignored):"
-    hint "  python3 ${CHART_DIR}/scripts/generate_values.py \\"
-    hint "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} --output-dir ${CHART_DIR}"
-    hint "Then hand-fill any slot it reports unfilled"
+    fail "values-secrets.yaml not found, and '${NAMESPACE}' holds no trust Secret — every pod would wait on a missing Secret"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
 fi
 
 if [ -n "$OVERRIDES_FILE" ]; then

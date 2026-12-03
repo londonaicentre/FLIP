@@ -253,7 +253,7 @@ endif
 .PHONY: sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 help: ## Display this help
-	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
 
 lint: ## Lint the Helm chart
 	$(HELM) lint $(CHART_DIR)
@@ -424,7 +424,12 @@ failing-hooks: ## Name the post-upgrade hooks that did not succeed on the curren
 	-@$(HELM) status $(RELEASE_NAME) --namespace $(NAMESPACE) -o json 2>/dev/null \
 		| python3 $(CHART_DIR)/scripts/failing_hooks.py 2>/dev/null
 
-undeploy: ## Remove the Helm release from the cluster
+# Asks first: nothing else stands between a mistyped context and a removed trust. YES=1 is for scripts.
+undeploy: ## Remove the Helm release from the cluster (asks first; YES=1 skips the question)
+	@[ "$(YES)" = 1 ] || { \
+		printf "This removes release '%s' from namespace '%s' on context '%s'. Type yes to continue: " \
+			"$(RELEASE_NAME)" "$(NAMESPACE)" "$(or $(KUBE_CONTEXT),$(shell kubectl config current-context 2>/dev/null))"; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
 	$(HELM) uninstall $(RELEASE_NAME) --namespace $(NAMESPACE)
 
 up: deploy ## Deploy the trust K8s release (alias for deploy)
@@ -729,7 +734,7 @@ _reseed-job:
 	$(call run_chart_job,trust-seed,trustData.seed.reseed=true,Trust re-seed,Seeding is off for this release (trustData.seed) — nothing to re-seed.)
 
 sync-kit-override: ## Regenerate the k8s-trust-<KIT>.yaml override from the kit (validates its governance document) without touching the cluster Secret
-	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make sync-kit-override KIT=Trust_K8s HUB=stag"; exit 1)
+	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make sync-kit-override KIT=<CODE> HUB=<env>  (the <CODE> in trust/.env.<CODE>.<env>)"; exit 1)
 	@uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
 		--kit $(KIT) \
 		--env $(ENV) \
@@ -744,7 +749,7 @@ sync-kit-override: ## Regenerate the k8s-trust-<KIT>.yaml override from the kit 
 		--no-next-step
 
 patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Secret WITHOUT overwriting the override YAML (safe after helm upgrade)
-	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make patch-kit-secrets KIT=Trust_K8s HUB=stag"; exit 1)
+	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make patch-kit-secrets KIT=<CODE> HUB=<env>  (the <CODE> in trust/.env.<CODE>.<env>)"; exit 1)
 	@# The three APIs restart on every run. The FL clients read the trust-internal service key and its
 	@# header name from the same Secret, but a restart ends an in-flight FL job and this target runs
 	@# on every deploy-trust-k8s, so a client restarts only when the Secret no longer holds what it
@@ -820,7 +825,7 @@ patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Sec
 # chart's Kubernetes Secret, and writes a secret-free Helm override. Then deploy with
 # `make deploy-trust-k8s KIT=<KIT> HUB=<env>`, which keeps the kit's platform values. Env from $(HUB).
 sync-kit: ## Sync a registered trust KIT into the cluster (patches Secret + writes k8s-trust-<KIT>.yaml override)
-	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make sync-kit KIT=Trust_K8s HUB=stag"; exit 1)
+	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make sync-kit KIT=<CODE> HUB=<env>  (the <CODE> in trust/.env.<CODE>.<env>)"; exit 1)
 	@uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
 		--kit $(KIT) \
 		--env $(ENV) \

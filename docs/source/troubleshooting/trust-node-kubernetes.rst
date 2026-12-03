@@ -70,6 +70,27 @@ Many entries below use ``$XNAT_POD``. If you jumped straight to one, set it firs
 Pods and deployments
 **********************
 
+.. _ts-k8s-pending-install:
+
+Deploy refused: ``another operation (install/upgrade/rollback) is in progress``
+===============================================================================
+
+A first install that was stopped part-way leaves the release ``pending-install``, and Helm refuses every later
+``upgrade`` of it. The usual cause was an install started without ``values-secrets.yaml``: every pod waits in
+``CreateContainerConfigError`` on ``secret "flip-trust-secrets" not found`` until the wait budget runs out. The
+preflight now refuses that install before Helm runs.
+
+.. code-block:: shell
+
+   helm status trust-release -n flip-trust          # STATUS: pending-install
+   make -C trust/deploy/helm undeploy               # remove the half-made release (asks first)
+   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> --output-dir trust/deploy/helm
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
+
+Removing a release that never finished installing loses nothing a trust has stored: its databases were never
+started. Do not do this to a release that has run (``STATUS: deployed`` or ``failed`` after an upgrade); see
+:ref:`ts-k8s-pods-not-starting` instead.
+
 .. _ts-k8s-pods-not-starting:
 
 A pod does not start

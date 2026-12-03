@@ -40,6 +40,7 @@ case "$1 $2" in
   "cluster-info "*) echo 'services is forbidden' >&2; exit 1 ;;
   "get namespace") [ -n "$NAMESPACE_EXISTS" ] || exit 1 ;;
   "get storageclass") echo 'storageclasses is forbidden' >&2; exit 1 ;;
+  "get secret") [ -z "$NO_SECRET" ] || exit 1 ;;
   "auth can-i") case " $DENY " in *" $4 "*) echo no; exit 1 ;; *) echo yes ;; esac ;;
 esac
 exit 0
@@ -115,6 +116,16 @@ def test_storage_classes_the_account_cannot_list_are_not_reported_as_missing(tmp
     out, _ = _preflight(tmp_path)
     assert "cannot list StorageClasses" in out
     assert "No default StorageClass found" not in out
+
+
+@pytest.mark.skipif((CHART_DIR / "values-secrets.yaml").exists(), reason="this checkout holds a values-secrets.yaml")
+def test_a_first_install_without_the_secrets_file_is_refused(tmp_path):
+    """It only warned: every pod then waited on a Secret nothing creates, and the release stayed pending-install."""
+    out, _ = _preflight(tmp_path, NO_SECRET="1")
+    assert "holds no trust Secret" in out
+    assert "generate_values.py" in out
+    assert "chart defaults" not in out
+    assert "already in 'flip-site' is used" in _preflight(tmp_path)[0], "a Secret made outside the release is enough"
 
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
