@@ -102,6 +102,17 @@ class FLIP_Session(Session):
                 logger.error("Retry after reconnect failed for command: %s", command)
                 raise
 
+    def submit_job(self, job_definition_path: str, submit_token: str | None = None) -> str:
+        """Submit a job, first making sure the FL server still holds this session (FLIP#2158).
+
+        An FL server that restarted has lost every admin session. NVFLARE recreates one from its token on the
+        next command, except when that command uploads a folder: the server then fails with an
+        ``AssertionError``, on every submission, until some other command has recreated the session. Listing
+        one job is that other command.
+        """
+        super().list_jobs(limit=1)
+        return super().submit_job(job_definition_path, submit_token)
+
     def check_server_status(self) -> ServerInfoModel:
         """
         Checks the status of the server.

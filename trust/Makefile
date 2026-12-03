@@ -13,7 +13,7 @@
 .PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node restart-trust upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks tests \
-	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db wait-pacs load-synthea-ehr load-adni-cohort \
+	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
 	reconvert-nifti install-kit rotate-internal-service-key
 # HUB selects the compose-file suffix (__DCKR_SUFFIX: every deployed environment
@@ -86,6 +86,17 @@ include ../deploy/instance.mk
 
 # Host gid for group_add on FL containers reading host-provisioned 640 certs/keys (dev).
 export DOCKER_GID := $(shell id -g)
+
+# The logging config (Loki, Alloy, Grafana) the deployed compose mounts. A kit that names the
+# directory wins; else the copy the playbook left on the host (flip_observability_config), and on a
+# host no playbook prepared the checkout's own tree, which is what that role copies (FLIP#2246).
+# Without this default Docker created the missing /opt path as root-owned empty directories, which is
+# why the test is for a file: a host that failed that way has a directory named config.alloy.
+OBSERVABILITY_PLAYBOOK_DIR ?= /opt/flip/config/observability
+ifeq ($(strip $(OBSERVABILITY_CONFIG_DIR)),)
+OBSERVABILITY_CONFIG_DIR := $(if $(shell [ -f '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' ] && echo y),$(OBSERVABILITY_PLAYBOOK_DIR),$(CURDIR)/observability)
+endif
+export OBSERVABILITY_CONFIG_DIR
 
 COMMON_COMPOSE_FILE := deploy/compose/compose_trust.$(__DCKR_SUFFIX).yml
 FL_BACKEND_COMPOSE_FILE := deploy/compose/compose_trust.$(__DCKR_SUFFIX).$(FL_BACKEND).yml
@@ -905,6 +916,11 @@ _upgrade-trust-apply:
 	$(ensure_snapshot_dir)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) pull
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
+	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
+	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
+	# fails — the services are already on the new release and the operator can run it again.
+	@$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
+	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)"
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
 	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	@echo "⬆️  $(KIT): kit pinned to $(DOCKER_TAG), images pulled, containers recreated and XNAT upgraded. The trust containers were not checked."
@@ -1046,6 +1062,17 @@ wait-omop-db:
 	  sleep 2; \
 	done; echo "❌ omop-db ($(KIT)) not ready after 240s — docker logs $(call trust_container,omop-db)"; exit 1
 
+# Re-apply the read-only role's grants and settings in a RUNNING omop-db, from the script its
+# image ships (trust/omop-db/files/create_readonly_users.sql). The postgres entrypoint runs that
+# script at first initdb only, so a site that keeps its database across an upgrade would
+# otherwise keep the grants its first image gave it. upgrade-trust runs this; the Kubernetes
+# chart does the same from its omop-db postStart hook. Safe to repeat, changes no data and
+# never touches the role's password.
+#   make -C trust omop-db-roles KIT=<CODE> [HUB=<env>]
+omop-db-roles: wait-omop-db
+	@echo "🔐 Re-applying the read-only role's grants in omop-db ($(KIT))..."
+	@docker exec "$(call trust_container,omop-db)" /docker-entrypoint-initdb.d/50_create_readonly_users.sh
+
 wait-pacs:
 	$(require_kit)
 	@echo "⏳ Waiting for Orthanc ($(KIT)) on 127.0.0.1:$(PACS_UI_PORT)..."
@@ -1077,28 +1104,30 @@ else
 	    -tAc 'SELECT 1 FROM omop.image_occurrence LIMIT 1' 2>/dev/null | grep -qx 1; then \
 	  echo "✅ OMOP ($(KIT)) already holds data, left as it is (re-seed: make -C trust seed-omop KIT=$(KIT))"; \
 	else \
-	  $(MAKE) seed-omop KIT=$(KIT) HUB=$(HUB) PROJECTS="$(PROJECTS)" SOURCE_TRUST=$(SOURCE_TRUST) || exit 1; \
+	  $(MAKE) seed-omop KIT=$(KIT) HUB=$(HUB) PROJECTS="$(PROJECTS)" SOURCE_TRUST=$(SOURCE_TRUST) SOURCE_TRUST_IS_DEFAULT=$(SOURCE_TRUST_IS_DEFAULT) || exit 1; \
 	fi; \
 	if curl -fs --max-time 30 -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_UI_PORT)/statistics" 2>/dev/null \
 	    | grep -Eq '"CountStudies"[[:space:]]*:[[:space:]]*[1-9]'; then \
 	  echo "✅ PACS ($(KIT)) already holds studies, left as they are (re-seed: make -C trust seed-orthanc KIT=$(KIT) CLEAR=1)"; \
 	else \
-	  $(MAKE) seed-orthanc KIT=$(KIT) HUB=$(HUB) PROJECTS="$(PROJECTS)" SOURCE_TRUST=$(SOURCE_TRUST) || exit 1; \
+	  $(MAKE) seed-orthanc KIT=$(KIT) HUB=$(HUB) PROJECTS="$(PROJECTS)" SOURCE_TRUST=$(SOURCE_TRUST) SOURCE_TRUST_IS_DEFAULT=$(SOURCE_TRUST_IS_DEFAULT) || exit 1; \
 	fi
 endif
 
 # Load the public Synthea-in-OMOP EHR cohort into a running trust omop-db — the populate step for
 # the EHR risk-prediction tutorial (fl-tutorials/.../ehr_risk_prediction; the shipped mock OMOP has
 # no condition rows). On any trust, from its kit: the kit's OMOP port and credentials, and its
-# SOURCE_TRUST (the slot unless given) as the Synthea half, so two sites never load the same people;
-# refused where the kit turns the sample data off, as the seed verbs are (FLIP#2107):
+# SOURCE_TRUST (the slot, wrapped round the NUM_TRUSTS halves, unless given) as the Synthea half.
+# Slots 1 and 3 then load the same people, so a pilot names both: TRUST_INDEX=<i> NUM_TRUSTS=<n>.
+# Refused where the kit turns the sample data off, as the seed verbs are (FLIP#2107):
 #   make -C trust load-synthea-ehr KIT=BDMS HUB=prod
 # Without KIT, a dev trust by its index + published OMOP port, as before:
 #   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
 #   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
 load-synthea-ehr:
 	$(if $(KIT),$(refuse_seed_when_off))
-	$(OMOP_DB_CMD) load-synthea-ehr TRUST_INDEX=$(or $(TRUST_INDEX),$(SOURCE_TRUST),1) OMOP_DB_PORT=$(OMOP_DB_PORT) \
+	$(if $(and $(KIT),$(if $(TRUST_INDEX),,1)),$(note_shared_partition))
+	$(OMOP_DB_CMD) load-synthea-ehr TRUST_INDEX=$(or $(TRUST_INDEX),$(SOURCE_TRUST),1) OMOP_DB_PORT=$(OMOP_DB_PORT) NUM_TRUSTS=$(NUM_TRUSTS) \
 	  $(if $(KIT),OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB))
 
@@ -1140,7 +1169,27 @@ PROJECTS ?= cxr_project
 # other, they just belong to another institution — so the assumption gets a name
 # and an override rather than living inside `TRUST_INDEX=$(TRUST_NUM)`.
 #   make -C trust seed KIT=GSTT SOURCE_TRUST=2
-SOURCE_TRUST ?= $(TRUST_NUM)
+# The dataset has NUM_TRUSTS partitions (the loaders' own name for it, passed on to them) and the
+# slot pool is larger, so the default wraps round them: slots 1 and 2 keep partitions 1 and 2,
+# slot 3 gets 1, slot 4 gets 2 (FLIP#2234). Trusts a whole number of rounds apart then hold the
+# same patients; name SOURCE_TRUST to choose. prostate_project has three: a third trust takes
+# RUMC with SOURCE_TRUST=3 NUM_TRUSTS=3.
+NUM_TRUSTS ?= 2
+# 1 when nobody named the partition (command line, kit file or environment). ensure-seeded hands
+# it to its sub-makes, where SOURCE_TRUST always arrives on the command line.
+ifeq ($(origin SOURCE_TRUST_IS_DEFAULT),undefined)
+SOURCE_TRUST_IS_DEFAULT := $(if $(filter undefined,$(origin SOURCE_TRUST)),1)
+endif
+SOURCE_TRUST_DEFAULT := $(shell n='$(TRUST_NUM)'; if [ "$$n" -gt 0 ] 2>/dev/null; then \
+	echo $$(( (n - 1) % $(NUM_TRUSTS) + 1 )); else echo "$$n"; fi)
+SOURCE_TRUST ?= $(SOURCE_TRUST_DEFAULT)
+# A slot past the partitions that took the default says which one, on every seed verb: a trust
+# first seeded with another partition would otherwise change partition with no word.
+define note_shared_partition
+	@case "$(SOURCE_TRUST_IS_DEFAULT):$(TRUST_NUM)" in 1:|1:*[!0-9]*) ;; 1:*) if [ "$(TRUST_NUM)" -gt "$(NUM_TRUSTS)" ]; then \
+	    echo "ℹ️  $(KIT) is on FL slot $(TRUST_NUM) and the sample data has $(NUM_TRUSTS) partitions: using partition $(SOURCE_TRUST) by default, which another trust may hold too. If this trust was seeded with another, pass SOURCE_TRUST=<n> again or set it in the kit file."; \
+	fi;; esac
+endef
 # CANONICAL_DIR=<dir> loads a project's tables from a local canonical tree
 # (<dir>/<project>/<table>.csv) instead of the published tag — how a project is
 # proven on a running trust BEFORE its data version is tagged (FLIP#1221):
@@ -1151,7 +1200,8 @@ SOURCE_TRUST ?= $(TRUST_NUM)
 #   make -C trust seed-omop KIT=GSTT PROJECTS="cxr_project spleen_project" CLEAN=all CANONICAL_DIR=…
 seed-omop:
 	$(refuse_seed_when_off)
-	$(OMOP_DB_CMD) seed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
+	$(note_shared_partition)
+	$(OMOP_DB_CMD) seed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
 	  OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \
@@ -1167,6 +1217,7 @@ seed-omop:
 #   make -C trust seed-orthanc KIT=GSTT PROJECTS=brain_mri_project DICOM_SOURCE=/abs/dicom TABLES_DIR=/abs/canonical
 seed-orthanc:
 	$(refuse_seed_when_off)
+	$(note_shared_partition)
 	$(ORTHANC_CMD) seed-orthanc TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
 	  PACS_UI_PORT=$(PACS_UI_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
@@ -1194,7 +1245,8 @@ seed-trusts:
 #   make -C fl-tutorials seed-spleen KIT=GSTT
 unseed-omop:
 	$(refuse_seed_when_off)
-	$(OMOP_DB_CMD) unseed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
+	$(note_shared_partition)
+	$(OMOP_DB_CMD) unseed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
 	  OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \
@@ -1202,6 +1254,7 @@ unseed-omop:
 
 unseed-orthanc:
 	$(refuse_seed_when_off)
+	$(note_shared_partition)
 	$(ORTHANC_CMD) unseed-orthanc TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
 	  PACS_UI_PORT=$(PACS_UI_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
@@ -1216,7 +1269,8 @@ unseed: unseed-orthanc unseed-omop
 #   make -C trust remove-stray-studies KIT=BDMS PROJECTS=arkplus_project DRY_RUN=1
 remove-stray-studies:
 	$(refuse_seed_when_off)
-	$(OMOP_DB_CMD) remove-stray-studies TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
+	$(note_shared_partition)
+	$(OMOP_DB_CMD) remove-stray-studies TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
 	  OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \

@@ -319,7 +319,11 @@ variable reaches the Kubernetes hook (`trustData.seed.forceDicomVocab`) and the 
 ### Which partition a trust is seeded with
 
 `make -C trust seed KIT=<CODE>` loads the OMOP `source_trust` partition matching the trust's **FL
-kit slot** — partition 1 into the trust holding `Trust_1`, and so on. That is a default, not an
+kit slot** — partition 1 into the trust holding `Trust_1`, partition 2 into `Trust_2`. The sample
+data has two partitions and the slot pool is larger, so the default wraps round them: `Trust_3`
+gets partition 1, `Trust_4` partition 2, and the seed says so. Trusts on slots 1 and 3 then hold the
+same patients, which is fine for a test trust and wrong for a federated run that should count each
+patient once. The Helm seed hook and the EC2 play use the same default. That is a default, not an
 invariant: the kit slot and the OMOP partition are separate axes that happen to line up on the
 shipped GSTT/KCH roster. Slots are claimed from a pool in registration order, so a re-registered
 trust, or a third one, can hold slot 2 while the data meant for it is partition 1.
@@ -334,6 +338,13 @@ make -C trust seed KIT=<CODE> SOURCE_TRUST=1        # slot stays as assigned; lo
 
 `SOURCE_TRUST` moves only the partition. The trust's volumes and ports stay keyed to its kit slot, which is why it exists as its own variable rather than an override of
 `TRUST_NUM`.
+
+A partition named on the command line is not remembered. Put `SOURCE_TRUST=<n>` in the kit file so
+every later seed verb (`seed`, `unseed`, `remove-stray-studies`, `load-synthea-ehr`) uses the same
+one; a trust on a slot past the partitions that leaves it out is told on each of them which
+partition the default gives it. `NUM_TRUSTS` (default 2) is the number of partitions, used for the
+wrap and passed to the loader: `prostate_project` has three, so a third trust takes its third
+center with `SOURCE_TRUST=3 NUM_TRUSTS=3`.
 
 To seed the whole shipped dev roster in one go — `seed KIT=GSTT` then `seed KIT=KCH`, same
 projects, same partition-by-slot default:

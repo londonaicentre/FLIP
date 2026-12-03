@@ -32,6 +32,16 @@ Usage: {{ include "flip-trust.imageTag" (dict "global" .Values.global.image.tag 
 {{- end }}
 
 {{/*
+The sample-data partition the seed loads: trustData.seed.sourceTrust, else the FL slot (trustNumber)
+wrapped round the dataset's partitions, so slots 1 and 2 keep partitions 1 and 2 and slot 3 gets 1
+(FLIP#2234). The slot pool is larger than the dataset, and an unwrapped slot 3 failed the release.
+*/}}
+{{- define "flip-trust.seedSourceTrust" -}}
+{{- $n := max 1 (int .Values.trustData.seed.numTrusts) -}}
+{{- default (add1 (mod (sub (max 1 (int .Values.trustNumber)) 1) $n)) .Values.trustData.seed.sourceTrust -}}
+{{- end -}}
+
+{{/*
 The FLIP git ref the trust-seed hook fetches its tools from (FLIP#2118): trustData.seed.sourceRef
 when set, else the ref of the tag trust-api runs, so the tools are the ones that release shipped
 with its hook image and schema. A release tag (the shape of site_upgrade.py's _RELEASE_TAG /
