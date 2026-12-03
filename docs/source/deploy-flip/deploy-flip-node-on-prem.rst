@@ -337,25 +337,41 @@ and credentials being filled in, the hub API and the FL endpoint reachable from 
 as a warning), trust-local passwords, ``FL_KIT_DIR`` and the FL kit contents, and GPU capacity. Fix every ❌ row;
 ``up-onprem-trust`` runs the same checks and will not start until they pass.
 
-Once the stack is up, ``up-onprem-trust`` checks it: every service is running, the FL client sees its kit, the three
-APIs answer, OMOP and Orthanc hold data, Orthanc refuses a request without credentials, a study sent from Orthanc
-reaches XNAT and is converted, the FL client stays up, trust-api's heartbeat has reached the hub, and the hub API and
-FL server answer from the containers that use them. It also tries two hosts no trust needs (``example.com``,
-``www.wikipedia.org``) from inside the stack: one that answers is a ⚠️ row naming it, for your network and governance
-teams, and never fails the check. Last, it compares the running containers with what the compose files and your kit
-describe now, and names any service that differs: run it from the checkout the stack was started from. XNAT's own
-stack is not part of that comparison, nor is a change made to a running container without recreating it
-(``docker network connect``, ``docker update``). It writes the result as a report under ``build/checks/``. The check never changes the outcome of the install: a service that is still starting shows
-as a ❌ row, and you run the check again when it has settled:
+.. _onprem-node-check:
+
+Once the stack is up, ``up-onprem-trust`` checks it and writes a report. The check never changes the outcome of the
+install: a service that is still starting shows as a ❌ row, and you run the check again when it has settled:
 
 .. code-block:: shell
 
    make check-onprem-trust KIT=<CODE>
 
+It checks, in this order:
+
+- **The stack works.** Every service is running, the FL client sees its kit, the three APIs answer, OMOP and Orthanc
+  hold data, Orthanc refuses a request without credentials, a study sent from Orthanc reaches XNAT and is converted,
+  and the FL client stays up.
+- **The node has joined its hub.** trust-api's heartbeat has reached the hub, and the hub API and the FL server
+  answer from the containers that use them.
+- **What the network lets out.** It tries two hosts no trust needs (``example.com``, ``www.wikipedia.org``) from
+  inside the stack. One that answers is a ⚠️ row naming it, for your network and governance teams, and never fails
+  the check. It is a sample of two hosts, not a proof.
+- **The FL client is kept apart.** The FL client runs the researcher's code. From its container, the check connects
+  to imaging-api and must reach none of Orthanc, XNAT and the OMOP database. One that answers fails the check.
+- **Nothing has drifted.** It compares the running containers with what the compose files and your kit describe
+  now, and names any service that differs: run it from the checkout the stack was started from. XNAT's own stack is
+  not part of that comparison, nor is a change made to a running container without recreating it
+  (``docker network connect``, ``docker update``).
+
 It starts no service. With the sample data loaded it sends one sample study from Orthanc to XNAT, where it stays in
 the prearchive, and converts one in a throwaway XNAT project that it deletes. On a kit with
 ``TRUST_DATA_SEED=false`` the node holds your own data: no study is sent, and the rows that need sample data are
 skipped, saying why.
+
+Both the checklist and this check write a report under ``build/checks/`` in the checkout, as JSON, markdown and one
+HTML page that opens and prints with no internet access. A report is headed by what it checked (the kit, the FLIP
+release and images the node runs, the hub, and the version of the checks) and closes with a **Not covered** list:
+what a pass of its rows does not show. Keep the report as the record of the install.
 
 Then continue at step 6 of :doc:`onboarding-a-trust`.
 
