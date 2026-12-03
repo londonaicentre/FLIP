@@ -18,6 +18,8 @@
 services:
 
   fl-client-net-1:
+    # The client ends itself when its certificate is renewed; this starts it on the new one.
+    restart: unless-stopped
     environment:
       - FL_ENROLMENT=true
       - FL_NET=net-1
@@ -28,6 +30,8 @@ services:
       - /app/startup:exec,mode=0700,uid=${UID:-1000},gid=1000
 
   fl-client-net-2:
+    # The client ends itself when its certificate is renewed; this starts it on the new one.
+    restart: unless-stopped
     environment:
       - FL_ENROLMENT=true
       - FL_NET=net-2

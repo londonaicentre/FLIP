@@ -45,11 +45,14 @@ SERVICES_DIR="${WORKSPACE_DIR}/services"
 # KEYLESS=1 provisions with no centrally made key (FLIP#1851): each trust makes its own and enrols it,
 # and the hub's two identities come from the signer (issue-hub-fl-certs.py).
 KEYLESS="${KEYLESS:-}"
+# What NVFLARE provisions from. yq goes on reading PROJECT_YAML (the participants are the same):
+# a snap-installed yq cannot open a file in the temporary directory.
+PROVISION_YAML="${PROJECT_YAML}"
 if [[ -n "${KEYLESS}" ]]; then
     KEYLESS_YAML="$(mktemp -t keyless_project.XXXXXX.yml)"
     trap 'rm -f "${KEYLESS_YAML}"' EXIT
     keyless_project_yaml "${PROJECT_YAML}" > "${KEYLESS_YAML}"
-    PROJECT_YAML="${KEYLESS_YAML}"
+    PROVISION_YAML="${KEYLESS_YAML}"
 fi
 
 # Clean up any existing workspace directory for this network
@@ -71,7 +74,7 @@ log "Provisioning network ${NET_NUMBER}..."
 # uv older than 0.10.0 cannot parse `exclude-newer = "3 days"`; it warns, drops
 # the cooldown and rewrites uv.lock. Fail here instead of silently re-resolving.
 "${SCRIPT_DIR}/../../../../scripts/check-uv-version.sh"
-PYTHONPATH="${SCRIPT_DIR}/.." uv run --project fl-api-base nvflare provision -p "${PROJECT_YAML}" -w "${WORKSPACE_PARENT_DIR}"
+PYTHONPATH="${SCRIPT_DIR}/.." uv run --project fl-api-base nvflare provision -p "${PROVISION_YAML}" -w "${WORKSPACE_PARENT_DIR}"
 
 echo "Restructuring provisioned files in workspace..."
 

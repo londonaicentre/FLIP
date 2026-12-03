@@ -86,6 +86,40 @@ def test_a_keyless_kit_still_carries_flips_defaults(workspace, site):
     assert os.access(start, os.X_OK)
 
 
+def test_keyless_provisioning_has_yq_read_nothing_in_the_temporary_directory(tmp_path):
+    """A snap-installed yq cannot open files there, and that is where the keyless project file is made."""
+    yq = shutil.which("yq")
+    if not yq:
+        pytest.skip("the provisioning scripts need yq")
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    confined = tmp_path / "bin" / "yq"
+    confined.parent.mkdir()
+    confined.write_text(
+        "#!/bin/sh\n"
+        'for arg in "$@"; do case "$arg" in "$TMPDIR"/*) echo "Error: open $arg" >&2; exit 1 ;; esac; done\n'
+        f'exec "{yq}" "$@"\n'
+    )
+    confined.chmod(0o755)
+    env = {
+        **os.environ,
+        "KEYLESS": "1",
+        "TMPDIR": str(temporary),
+        "PATH": f"{confined.parent}{os.pathsep}{os.environ['PATH']}",
+    }
+
+    result = subprocess.run(
+        [str(SCRIPTS / "provision-network.sh"), "provision/net-1_project_dev.yml", "1", str(tmp_path / "workspace")],
+        cwd=NVFLARE_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "workspace" / "net-1" / "services" / "Trust_1" / "startup" / "fed_client.json").is_file()
+
+
 def test_a_client_is_added_to_a_keyless_net_without_any_ca_state(workspace):
     result = _run("add-client.sh", 1, "Trust_3", "provision/net-1_project_dev.yml", workspace)
 
