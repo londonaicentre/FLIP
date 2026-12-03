@@ -21,10 +21,14 @@ from conftest import run_make
 from test_static_guards import TARGETS
 
 
+# Added in vm/ after the move, so it never had a name here.
+NEVER_HERE = {"help", "kit-upload-ui"}
+
+
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        *[(t, f"make -C trust/deploy/terraform/azure/vm {t}") for t in TARGETS["vm"] if t != "help"],
+        *[(t, f"make -C trust/deploy/terraform/azure/vm {t}") for t in TARGETS["vm"] if t not in NEVER_HERE],
         *[(f"aks-{t}", f"make -C trust/deploy/terraform/azure/aks {t}") for t in TARGETS["aks"] if t != "help"],
     ],
 )
