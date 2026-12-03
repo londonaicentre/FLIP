@@ -183,8 +183,9 @@ Set these in the Trust's kit file (``trust/.env.<CODE>.<env>``):
      - Description
    * - ``TRUST_LOG_LEVEL``
      - All three APIs (as ``LOG_LEVEL`` inside each container)
-     - Python log level for the Trust APIs. The kit template sets ``DEBUG``. On Kubernetes the chart's
-       ``logLevel`` value sets it instead (default ``INFO``).
+     - Python log level for the Trust APIs. The kit template sets ``INFO``. ``DEBUG`` adds the APIs' own
+       debug lines; the libraries they use stay at ``INFO``. On Kubernetes the chart's ``logLevel`` value
+       sets it instead (default ``INFO``).
    * - ``GRAFANA_PORT``
      - Grafana
      - Host port for the Grafana UI (default ``3000``)
@@ -313,3 +314,8 @@ the chart's ``logLevel`` value instead.
 .. note::
 
    ``docker compose restart`` is not enough: it restarts the existing container with its old environment.
+
+``DEBUG`` is meant for an investigation: set it, reproduce the problem, then set ``INFO`` again. The debug
+lines name request headers and body fields but never print their values. Releases before v0.16.0 did print
+them, so a site that ran one of those at ``DEBUG`` should rotate both of its Trust keys
+(``make rotate-trust-keys KIT=<CODE>``).
