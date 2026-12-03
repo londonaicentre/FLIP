@@ -247,6 +247,11 @@ OPTIONAL_KEYS=(
     # environment once its precondition holds (README, "SES Prerequisites").
     SES_SENDER_EMAIL
     COGNITO_EMAIL_VIA_SES
+
+    # The Cognito pool's two seeded users (FLIP#2281). Unset keeps the Makefile's
+    # defaults, which the AI Centre's pools were created with.
+    COGNITO_ADMIN_EMAIL
+    COGNITO_RESEARCHER_EMAIL
 )
 
 # ---------------------------------------------------------------------------
