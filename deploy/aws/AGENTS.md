@@ -1,5 +1,9 @@
 # AGENTS.md — AWS Deployment
 
+## Layout
+
+- `deploy/aws/` — Terraform/OpenTofu IaC for the hub only (no trust since #1438), plus the bastion play bastion.yml. deploy/providers/AWS/GNUmakefile forwards `make -C deploy/providers/AWS …` here for one release
+
 ## Terraform Files
 
 | File | Resources |
@@ -315,3 +319,7 @@ An FL redeploy is `make deploy-centralhub` (branch-tip resolution, or `TAG=sha-<
 
 - Remote state in S3 (`FLIP_TFSTATE_BUCKET_NAME`) with S3 native locking (`use_lockfile = true` in `backend.tf`; no DynamoDB lock table)
 - Persistent resources (S3, Secrets, Cognito) preserved during destroy
+
+## After changing the hub's AWS resources
+
+Central Hub AWS resources (`deploy/aws/*.tf`): `deploy/aws/architecture/central_hub.py` — the drawn-node map; `tests/test_architecture_diagram.py` fails CI when a drawn resource disappears or a load-bearing one is added undrawn. Then `make aws-diagram` for the two README copies; `docs/source/deploy-flip/deploy-central-hub-aws-lza.rst` if the prose changes (the components page is deployment-agnostic)

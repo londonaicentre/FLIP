@@ -24,6 +24,10 @@ make -C fl-tutorials test   # ruff + both CPU-only pytest suites (tutorial-app +
                             # per project still resolves wheels)
 ```
 
+## Layout
+
+- `fl-tutorials/` — FL tutorials per backend (all FLARE ones are Client-API apps): both trees are <backend>/<category>/<name> (#1500): fl-tutorials/nvflare/{image_*,tabular_classification,tabular_causal_discovery}/…, fl-tutorials/flower/{image_classification/xray_classification,image_segmentation/{3d_spleen_segmentation,3d_prostate_segmentation},image_evaluation/3d_spleen_segmentation_evaluation,tabular_classification/ehr_risk_prediction,tabular_causal_discovery/biomarker_causal_discovery} (`fl-tutorials/Makefile` forwards by FL_BACKEND — the repo-root Makefile forwards no tutorial target; a tutorial is addressed by <name> on both); xray classification, Ark+ fine-tuning (`arkplus_fine_tuning`) and the two Ark+ evaluations (`arkplus_baseline_classification_evaluation`, `arkplus_multimodel_classification_evaluation`; all three FLARE-only, on the raw Ark+ checkpoint from `make download-raw-checkpoint`), spleen seg/eval, prostate zonal seg (PI-CAI, nnU-Net-planned, Flower only), image generation (brain MRI latent diffusion in two jobs, chest X-ray diffusion; FLARE-only), EHR risk prediction (tabular/OMOP-only, Synthea open data → `make -C trust load-synthea-ehr`), biomarker causal discovery (tabular/OMOP-only; bootstrapped FCI federated as pooled statistics through the plain FedAvg job; real ADNI data under the reader's own licence → `make -C fl-tutorials convert-adni-cohort ADNI_DIR=<IDA download>`, nothing derived from it committed — the tutorial-contract skill's access-controlled shape). Shared dataset tooling in fl-tutorials/datasets/ (download/derive/enrich, single copy for both backends — the download-*-data + upload-spleen-labels / upload-prostate-labels targets), outputs in the shared gitignored fl-tutorials/data/. fl-tutorials/datasets/utils/ holds the OMOP CDM contract shared by the per-dataset generation chains (#1092): schemas, concept mappings, the per-project surrogate-key blocks (omop_ids.py), the one verification gate (verify_omop_tables.py --project <name>) and the deterministic NIfTI→DICOM writer + synthetic identities (dicom_writer.py, synthetic_identity.py) the converters share. fl-tutorials/datasets/arkplus/ downloads the Ark+ chest X-ray splits (TRAIN + HOLD-OUT) backing the three Ark+ tutorials; fl-tutorials/datasets/xrays_mini_300/ downloads the reference x-ray dataset backing xray_classification (both backends). spleen and brain_mri carry the full chain from a public MSD download (`convert-<dataset>-to-dicom`, `create-<dataset>-metadata-table`, `build-<dataset>-omop-tables`, `build-<dataset>-canonical`, `verify-<dataset>-dicom`, `seed-<dataset> KIT=`, plus the reproducible-path/verification targets); their DICOM sets are regenerated locally and never published (only the OMOP tables + metadata table go to HF). cxr carries the OMOP conversion only (`reproduce-cxr-omop`) because image generation lives in the private londonaicentre/xraycat. Plus fl-tutorials/tests/ — CPU-only pytest over the tutorial transform chains (#871) plus a static `min_clients` wiring guard covering fl-apps/flower too, run by `make -C fl-tutorials test`
+
 ## Running the tutorials
 
 The FLARE tutorials live in `fl-tutorials/` and are all **Client-API** apps (the `*_client_api`
@@ -35,6 +39,8 @@ GPU). From the repo root:
 ```bash
 make -C fl-tutorials list-tutorials
 make -C fl-tutorials download-xray-data                  # xray dataset (HF); spleen: download-spleen-data
+make -C fl-tutorials download-arkplus-finetuning-data    # Ark+ TRAIN splits (HF, ~6.3 GB): arkplus_fine_tuning
+make -C fl-tutorials download-arkplus-eval-data          # Ark+ HOLD-OUT splits (HF, ~1.6 GB): the two arkplus evaluation tutorials
 make -C fl-tutorials run-tutorial TUTORIAL=xray_classification
 make -C fl-tutorials run-all-tutorials                   # every tutorial (heavy; stops on first failure)
 make -C fl-tutorials run-tutorial TUTORIAL=xray_classification FL_BACKEND=flower   # Flower's simulator (= sim-tutorial)
@@ -124,3 +130,14 @@ Running a tutorial through the full platform lifecycle (project → cohort → i
 training → results) is the `e2e_smoke` harness, driven from flip-api — see
 [`../flip-api/AGENTS.md`](../flip-api/AGENTS.md#end-to-end-smoke-test). The spleen
 tutorials additionally need the data-enrichment label upload documented there.
+
+Seeding a trust with the spleen or brain MRI set:
+
+```bash
+make -C fl-tutorials seed-spleen KIT=GSTT      # spleen / brain_mri: DICOMs regenerate locally (#1221), so their
+make -C fl-tutorials seed-brain-mri KIT=GSTT   # seeding runs from fl-tutorials (CANONICAL_DIR / DICOM_SOURCE / TABLES_DIR)
+```
+
+## FL apps never download at run time (#1206)
+
+- **FL apps never download at run time** (#1206). No `pretrained=True`, `weights=<torchvision enum>`, `torch.hub.load`, `from_pretrained("org/x")`, `load_state_dict_from_url` or MONAI bundle download in anything under `fl-tutorials/**/app*/` or `fl-apps/`, and no `PerceptualLoss`/`LPIPS` construction unless the module first stages a torch.hub dir: on a platform-managed estate the FL server has no internet route, nor does a trust host behind an NHS firewall (the server-side job process hangs; on FLARE the client dies with `cannot sync with server Runner`, on Flower the run never issues a round; the net stays BUSY), and a run-time fetch skips the upload path — the file a Trust can inspect is no longer the file that runs. That path checks file names and runs a denylist scan over pickle files, which is no guarantee: what makes loading a checkpoint safe is `weights_only=True` or `.safetensors` (below). Weights ship as uploaded files (`.safetensors` preferred); a tutorial that needs one stages it with its own `make weights` (shared, hash-checked download `make -C fl-tutorials download-weights ARCH=<arch>`, checkpoints listed in `fl-tutorials/datasets/weights/fetch_weights.py`). `fl-tutorials/tests/test_offline_apps.py` is the AST guard (import aliases and module constants resolved; a lint, not a sandbox); `fl-tutorials/datasets/` (host-side download tooling) is exempt by design. The same guard holds every `torch.load` in those app dirs to an explicit `weights_only=True` (#1245/#1249): leaving it off is only safe while torch's default says so, and a checkpoint that unpickles arbitrary objects is the same code-execution class. Raw upstream checkpoints that need full unpickling are converted host-side in the tutorials' `process_tools/`, outside the walked app dirs.
