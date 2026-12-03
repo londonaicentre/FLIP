@@ -215,11 +215,31 @@ Makefiles that run the images come from this checkout.
 
    git fetch --tags origin && git checkout v<X.Y.Z>
 
-***********************
-Step 2 — Unpack the kit
-***********************
+******************************
+Step 2 — Put the kit in place
+******************************
 
 *Who: trust operator, from the repo root*
+
+The kit reaches a Docker Compose host in one of two ways. Use the one your site was given.
+
+A kit downloaded from the FLIP UI
+=================================
+
+This is the usual route. The site's Trust Admin downloads ``flip-trust-kit-<CODE>-<date>.tar.gz.enc`` from
+**My Trust** and saves its passphrase (:ref:`onboarding-kit-from-ui`). Copy the file to the host and run:
+
+.. code-block:: shell
+
+   make -C trust install-kit FILE=<path to the downloaded file>
+
+It asks for the passphrase, writes the kit file ``trust/.env.<CODE>.prod``, generates the trust-local passwords on
+the host and puts the FL files under the kit's ``FL_KIT_DIR`` with the right owner. Nothing is unpacked by hand. Add
+``HUB=stag`` for the staging hub. It needs ``openssl`` and ``uv``, and a relative ``FILE`` is read from ``trust/``,
+not the repo root, so give an absolute path. The whole route is in :ref:`onboarding-kit-from-ui`.
+
+A tarball from the FLIP admin
+=============================
 
 .. code-block:: shell
 
@@ -250,9 +270,6 @@ in Step 4: it gives the kit to the same uid. Run the readiness checklist with ``
 inside the kit, or it reports the kit as not checked. A kit unpacked from an older tarball has world-readable files:
 run ``chmod -R go-rwx`` on its ``fl-kit/`` folder too (``prepare-host-dirs`` does that as well).
 
-A kit downloaded from the FLIP UI is not unpacked by hand. ``make -C trust install-kit FILE=<path>`` writes the kit
-file and the FL files for you (:ref:`onboarding-kit-from-ui`).
-
 ***********************************
 Step 3 — Edit the kit for your host
 ***********************************
@@ -281,8 +298,14 @@ the admin manages them.
        ``127.0.0.1``), so reach Grafana, Orthanc or the database over an SSH tunnel. Change any that clash
        with something already there.
      - If needed
-   * - Storage and bind-mount directories
-     - Point them at your host's disk layout.
+   * - ``FLIP_DATA_ROOT``
+     - One absolute directory, this trust's alone, for all five data stores (:ref:`onprem-operator-access`). In a
+       kit that came as a tarball, also comment out ``ORTHANC_STORAGE_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and
+       ``XNAT_DATA_DIR``: they carry development paths inside the checkout, and a store's own line wins over the
+       root. ``install-kit`` has already done both.
+     - Yes
+   * - Other storage and bind-mount directories
+     - Only to place one store somewhere else than under the root.
      - If needed
    * - ``FLIP_UID`` and ``FLIP_GID``
      - Your own ids (``id -u``, ``id -g``) to run the containers as you, so the directories you create need no root
