@@ -37,6 +37,12 @@ SERVER_COMPONENTS = [
         "path": "flip.nvflare.components.job_scheduling_reporter.JobSchedulingReporter",
         "args": {},
     },
+    {
+        # NVFLARE 2.9 only: after a server restart, lets jobs be submitted without each site restarting its client.
+        "id": "flip_reactivated_client_org",
+        "path": "flip.nvflare.components.reactivated_client_org.ReactivatedClientOrg",
+        "args": {},
+    },
 ]
 
 

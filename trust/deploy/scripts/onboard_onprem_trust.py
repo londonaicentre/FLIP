@@ -844,8 +844,8 @@ def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
 def check_gpu_capacity(kit_vars: dict[str, str], kit_present: bool, kit: str, kit_path: str | None = None) -> Check:
     """Warn when the kit claims more GPUs than the host actually exposes.
 
-    The fl-client container expands resources.json from a template using
-    NUM_AVAILABLE_GPUS at start-up. If the kit says e.g. 1 but the host has 0
+    The fl-client's init step writes NUM_AVAILABLE_GPUS into resources.json
+    at start-up. If the kit says e.g. 1 but the host has 0
     (Mac without GPU passthrough, CPU-only Linux box, etc.), nvflare crashes
     with `ValueError: num_of_gpus specified (N) exceeds available GPUs: 0.`
     before it ever dials the FL server — and the failure is opaque in the
@@ -1095,36 +1095,39 @@ def check_unrotated_passwords(
 
 
 def check_log_level(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
-    """Refuse a deployed kit left at ``TRUST_LOG_LEVEL=DEBUG`` (FLIP-SR-050).
+    """Warn about a kit left at ``TRUST_LOG_LEVEL=DEBUG`` (FLIP-SR-050).
 
-    At DEBUG the trust APIs log request headers and bodies into Loki, which runs with auth
-    disabled, shares the trust network with the FL client, and keeps 30 days of history — so the
-    trust's hub API key and internal key land where researcher FL code can read
-    them. On a deployed kit (any non-empty HUB) that is a FAIL; on a development kit it is a WARN
-    (mock data, throwaway credentials).
+    Images before v0.16.0 logged every outbound request's headers and body at DEBUG, which put the
+    trust's hub API key, internal key and cohort-admin proof into Loki (no auth, 30 days of
+    history). Since v0.16.0 the trust APIs log names only, and DEBUG reaches their own loggers and
+    no library's, so it is safe to turn on for an investigation. It is still a WARN: debug lines
+    are verbose, Loki keeps them for 30 days, and a site that ran an older image at DEBUG has keys
+    to rotate.
     """
     label = "Trust log level"
     if not kit_present:
         return Check(label, Status.PENDING, "pending — needs kit file")
     level = (kit_vars.get("TRUST_LOG_LEVEL") or "").strip().upper()
-    # Named, not "anything but DEBUG": NOTSET and a numeric level below 20 log everything too.
     if level in ("INFO", "WARNING", "ERROR", "CRITICAL"):
         return Check(label, Status.PASS, f"TRUST_LOG_LEVEL={level}")
     if not level:
         # Unset falls back to each service's own default; name it rather than assume.
         return Check(label, Status.WARN, "TRUST_LOG_LEVEL unset — set it to INFO explicitly")
-    hub = os.environ.get("HUB", "prod")
-    deployed = hub != ""
+    if level != "DEBUG":
+        return Check(
+            label,
+            Status.WARN,
+            f"TRUST_LOG_LEVEL={level} is not DEBUG, INFO, WARNING, ERROR or CRITICAL — the trust APIs log at INFO",
+            hints=[f"Edit {kit_path} → set TRUST_LOG_LEVEL=INFO."],
+        )
     return Check(
         label,
-        Status.FAIL if deployed else Status.WARN,
-        f"TRUST_LOG_LEVEL={level} logs trust credentials into Loki (FLIP-SR-050)"
-        if level == "DEBUG"
-        else f"TRUST_LOG_LEVEL={level} is not INFO, WARNING, ERROR or CRITICAL, and may log as DEBUG does",
+        Status.WARN,
+        "TRUST_LOG_LEVEL=DEBUG — fine for an investigation, set it back to INFO afterwards",
         hints=[
             f"Edit {kit_path} → set TRUST_LOG_LEVEL=INFO, then recreate the trust APIs.",
-            "A site that already ran at DEBUG should rotate both trust keys.",
-            f"Judged by HUB={hub}; run with HUB= for a development kit.",
+            "Images before v0.16.0 logged trust credentials at DEBUG (FLIP-SR-050): a site that ran",
+            "  one at DEBUG should rotate both trust keys (`make rotate-trust-keys KIT=<CODE>`).",
         ],
     )
 

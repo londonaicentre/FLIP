@@ -108,6 +108,8 @@ services:
       - LOGNAME=flip
       - NUM_AVAILABLE_GPUS=${NUM_AVAILABLE_GPUS}
       - MEMORY_PER_GPU_IN_GIB=${MEMORY_PER_GPU_IN_GIB}
+      # The FLARE client's own log level (the kit's optional FL_LOG_LEVEL), rendered into log_config.json.
+      - LOG_LEVEL=${FL_LOG_LEVEL:-INFO}
       - FL_SITE_PRIVACY_POLICY=${FL_SITE_PRIVACY_POLICY:-}
       - FL_SITE_PRIVACY_PERCENTILE=${FL_SITE_PRIVACY_PERCENTILE:-}
       - FL_SITE_PRIVACY_GAMMA=${FL_SITE_PRIVACY_GAMMA:-}
@@ -141,7 +143,7 @@ services:
     # published :stag images used to crash-loop here for any developer who was not uid
     # 1000. Instead of chowning the kit dirs to the container (the previous advice, and
     # what this comment used to say), `user:` below runs the container as the host user
-    # that already owns them. What aborted the entrypoint in that case was the envsubst
+    # that already owns them. What aborted the entrypoint in that case was the
     # write into the bind-mounted local/, a write fl-client-init now does (FLIP#1570).
     #
     # uid = the host user, so the provisioned kit and this net's images slice are

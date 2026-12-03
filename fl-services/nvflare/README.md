@@ -23,7 +23,7 @@ fl-services/nvflare/
 ├── fl-server/        # FLARE server image                       (flare-fl-server)
 ├── fl-client/        # FLARE client image                       (flare-fl-client)
 ├── fl-api-base/      # FastAPI admin-API image — see its README (flare-fl-api)
-├── provision/        # project YAMLs, scripts/, and the gitignored workspace-{dev,stag,prod}/ output
+├── provision/        # project YAMLs, FLIP's kit builder + authorization policy, scripts/, and the gitignored workspace-{dev,stag,prod}/ output
 ├── compose.dev.yml   # build + standalone-run definitions for the four FL images
 ├── Makefile          # this backend's build / provision / up / down / submit
 └── README.md
@@ -149,6 +149,11 @@ the repo-root `flip` project has no dependencies. End to end, the target:
    (`start.sh`, `sub_start.sh`, `stop_fl.sh`), per-service config (`fed_[service_name].json`), and the
    signature + certificate files. Those certs link the participants together and make the kits
    **non-reusable** across nets.
+   The project file's last content builder is FLIP's own, [`provision/flip_kit_builder.py`](./provision/flip_kit_builder.py)
+   (the scripts put `provision/` on `PYTHONPATH`). It is the one place that sets what a FLIP kit holds
+   beyond NVFLARE's: the site authorization policy and a `start.sh` that keeps FLARE in the foreground.
+   A deployment's own values (GPU count, log level, server port) are not in the kit: the container sets
+   them at start, from the kit's `*.json.default` files (`python -m flip.nvflare.site_config`).
 2. **Moves them into place.** The make target relocates every service into
    `provision/workspace-dev/net-${NET_NUMBER}/services/`.
 3. **Adds the runtime code.** Files the `nvflare provision` CLI doesn't emit but the services still
@@ -156,6 +161,44 @@ the repo-root `flip` project has no dependencies. End to end, the target:
    `fl-api-base` (API).
 
 Once your network is provisioned, test it by bringing it up standalone (no hub/trusts) on the local `:dev` images. Build them first with `make build-fl` (see [Images](#images-built-in-ci-or-locally-as-dev)), then follow [Standalone targets](#standalone-targets).
+
+### Site authorization policy
+
+Every server and client kit carries [`provision/authorization.json`](./provision/authorization.json) as its
+`local/authorization.json.default`, in place of NVFLARE's default, which gives `project_admin` every right.
+FLIP's hub is the only `project_admin`, and its fl-api sends only `submit_job` (with custom code),
+`list_jobs`, `get_job_meta`, `check_status` and `abort_job`, so the policy grants those and refuses the rest:
+
+| Right | NVFLARE's default | FLIP's default |
+|---|---|---|
+| `submit_job`, `byoc`, `abort_job`, view (`list_jobs`, `get_job_meta`, `check_status`, …) | allowed | allowed |
+| shell commands: `ls`, `cat`, `pwd`, `grep`, `head`, `tail` | allowed | refused |
+| `download_job`, `clone_job`, `delete_job` and the rest of `manage_job` | allowed | refused |
+| operate: `shutdown`, `restart`, `remove_client`, `sys_info`, … | allowed | refused |
+| any other role | per NVFLARE's default | nothing |
+
+Study commands are unaffected: NVFLARE checks them against the certificate's role, not this policy. Each site
+checks the commands addressed to it against its own file (a client authorizes a shell command the server
+forwards), and reads it once, at start. The FLARE admin console with the hub's admin kit is held to the same
+rights. A site receives the policy with its kit.
+
+A network provisioned before the policy existed (or before a later change to it) gets it without new
+certificates, so no trust is re-enrolled:
+
+```sh
+make -C fl-services/nvflare apply-kit-defaults NET_NUMBER=<N> [HUB=stag|prod]   # the kits already in the workspace
+```
+
+It rewrites only `local/authorization.json.default` (and a `start.sh` that still backgrounds FLARE) in the
+server kit and every client kit; nothing in a kit is signed. In development, restart the FL server and
+clients. On a deployed hub the workspace must hold the current kits (the ones under the hub's `FLARE_KIT_DATE`),
+then:
+
+1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRYRUN=`).
+2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
+3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
+   Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
+`fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
 
