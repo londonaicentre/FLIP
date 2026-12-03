@@ -26,6 +26,10 @@ include ../env_mode.mk
 override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
+# Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
+# registering a trust or deploying an image does not need it (FLIP#2292). Goals from outside, or none, check it.
+override TF_INPUT_GOALS := plan apply plan-cert apply-cert destroy-cert refresh destroy print-tf-env full-deploy
+override TF_INPUT_RUN := $(if $(_GOALS_FROM_OUTSIDE),yes,$(if $(MAKECMDGOALS),$(filter $(TF_INPUT_GOALS),$(MAKECMDGOALS)),yes))
 MAIN_ENV_FILE=../../$(ENV_FILE_NAME)
 ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
@@ -122,12 +126,11 @@ export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # trust/xnat/Makefile.
 unset_or_placeholder = $(if $(1),$(if $(filter <%>,$(patsubst <%,<%>,$(1))),placeholder,),unset)
 
-# The two users Terraform seeds in the Cognito pool. Another organisation's hub names its own with
-# COGNITO_ADMIN_EMAIL / COGNITO_RESEARCHER_EMAIL in the hub env file (COGNITO_RESEARCHER_EMAIL=none seeds no
-# researcher). Unset or empty keeps the AI Centre's, which its pools were created with: both users are
-# prevent_destroy, so a changed address fails the plan there. A <placeholder> is refused below.
-export TF_VAR_flip_cognito_admin_email=$(or $(COGNITO_ADMIN_EMAIL),aicentreflip@gmail.com)
-export TF_VAR_flip_cognito_researcher_email=$(if $(filter none,$(COGNITO_RESEARCHER_EMAIL)),,$(or $(COGNITO_RESEARCHER_EMAIL),rafaelagd@gmail.com))
+# The two users Terraform seeds in the Cognito pool, named by COGNITO_ADMIN_EMAIL / COGNITO_RESEARCHER_EMAIL in
+# the hub env file (COGNITO_RESEARCHER_EMAIL=none seeds no researcher). Required, with no default (FLIP#2292): a
+# default seeded someone else's mailbox into every hub that forgot them, as prevent_destroy users.
+export TF_VAR_flip_cognito_admin_email=$(COGNITO_ADMIN_EMAIL)
+export TF_VAR_flip_cognito_researcher_email=$(if $(filter none,$(COGNITO_RESEARCHER_EMAIL)),,$(COGNITO_RESEARCHER_EMAIL))
 export TF_VAR_POSTGRES_DB=${POSTGRES_DB}
 export TF_VAR_AES_KEY_BASE64=${AES_KEY_BASE64}
 export TF_VAR_FL_API_KEY=${FL_API_KEY}
@@ -161,8 +164,9 @@ $(if $(call unset_or_placeholder,$(FLIP_APP_BUNDLES_BUCKET_NAME)),$(error 🪶 F
 # AICENTRE_BUCKET_NAME is guarded on the same terms: `variable "AICENTRE_BUCKET_NAME"` has no
 # default, and it also names the bucket the FL participant-kit targets below read and write.
 $(if $(call unset_or_placeholder,$(AICENTRE_BUCKET_NAME)),$(error 🪶 AICENTRE_BUCKET_NAME must be set to a real bucket name in $(MAIN_ENV_FILE)),)
-# Optional, but a <placeholder> copied from the docs would reach Cognito and fail the first apply part-way.
-$(foreach k,COGNITO_ADMIN_EMAIL COGNITO_RESEARCHER_EMAIL,$(if $(filter placeholder,$(call unset_or_placeholder,$($(k)))),$(error 🪶 $(k) is still a placeholder in $(MAIN_ENV_FILE): set an address, or remove the line)))
+# Required by the goals that run Terraform, and a <placeholder> copied from the docs would reach Cognito and fail
+# the first apply part-way.
+$(if $(TF_INPUT_RUN),$(foreach k,COGNITO_ADMIN_EMAIL COGNITO_RESEARCHER_EMAIL,$(if $(call unset_or_placeholder,$($(k))),$(error 🪶 $(k) must be set in $(MAIN_ENV_FILE) to the address of the Cognito pool's first $(if $(findstring ADMIN,$(k)),admin,researcher - or none for no researcher). On an existing hub use the address its pool already holds: those users are prevent_destroy))))
 # Fail fast with a useful message when this is missing — the variable is
 # `sensitive` with no default, so otherwise Terraform errors out mid-plan
 # with a generic "no value for required variable" that gives no hint about
