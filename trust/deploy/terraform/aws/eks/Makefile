@@ -62,7 +62,7 @@ KUBECTL = kubectl --context $(NAME)
 CHART = $(MAKE) -C $(HELM_DIR) KUBE_CONTEXT=$(NAME) NAMESPACE=$(K8S_NAMESPACE)
 # Relative to the chart directory, where helm runs: the kit file records them.
 EKS_VALUES ?= values-eks.yaml values-small-node.yaml$(if $(filter 1,$(MOCK_PACS)), ../terraform/azure/aks/values-mock-pacs.yaml)
-KIT_DIR = build/kits/$(notdir $(TARBALL:.tar.gz=))
+KIT_DIR = build/kits/$(if $(FILE),$(KIT),$(notdir $(TARBALL:.tar.gz=)))
 KIT_FILE = $(REPO_ROOT)/trust/.env.$(KIT).$(ENV)
 
 .PHONY: help init plan apply destroy credentials storage-class join _fl-kit deploy undeploy selftest status test lint
@@ -110,19 +110,29 @@ storage-class: ## Create the xnat-efs storage class on the cluster's EFS file sy
 	  "  fileSystemId: $$fs" '  directoryPerms: "755"' '  uid: "1001"' '  gid: "1001"' '  basePath: /xnat' \
 	| $(KUBECTL) apply -f -
 
-join: ## Install a hub-registered kit on the cluster and deploy the trust (TARBALL=<path> [MOCK_PACS=1])
-	@[ -f "$(TARBALL)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ TARBALL=<kit tarball from the hub admin> KIT=<trust code> HUB=<env> are required."; exit 1; }
+join: ## Install a kit on the cluster and deploy the trust (FILE=<kit downloaded from the FLIP UI>, or TARBALL=<path>; [MOCK_PACS=1])
+	@{ [ -f "$(TARBALL)" ] || [ -f "$(FILE)" ]; } && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> (or TARBALL=<kit tarball from the hub admin>), KIT=<trust code> and HUB=<env> are required."; exit 1; }
+ifneq ($(FILE),)
+	@# A kit downloaded from the FLIP UI (FLIP#2300): the chart's install-kit decrypts it, creates or updates the kit
+	@# file (an update kit keeps the trust's keys and its site's own lines) and writes the kit Secret.
+	@mkdir -p -m 700 "$(KIT_DIR)"
+	$(CHART) install-kit FILE='$(subst ','"'"',$(abspath $(FILE)))' KIT=$(KIT) HUB=$(HUB) KIT_SOURCE=secret $(if $(DELETE),DELETE=1)
+else
 	@rm -rf "$(KIT_DIR)" && mkdir -p -m 700 "$(KIT_DIR)" && tar -xzf "$(TARBALL)" -C "$(KIT_DIR)" --no-same-owner
 	@[ -f "$(KIT_DIR)/.env.$(KIT).$(ENV)" ] || { echo "❌ $(notdir $(TARBALL)) has no .env.$(KIT).$(ENV); is KIT the code it was packaged for?"; exit 1; }
 	install -m 0600 "$(KIT_DIR)/.env.$(KIT).$(ENV)" "$(KIT_FILE)"
-	@# Recorded in the kit file, so a plain upgrade-trust-k8s keeps the overlays too.
-	printf 'K8S_PLATFORM_VALUES=%s\n' "$(EKS_VALUES)" >> "$(KIT_FILE)"
+endif
+	@# Recorded in the kit file, so a plain upgrade-trust-k8s keeps the overlays too. Once per value:
+	@# a kit file an update kit refreshed keeps the line it already has.
+	grep -qxF 'K8S_PLATFORM_VALUES=$(EKS_VALUES)' "$(KIT_FILE)" || printf 'K8S_PLATFORM_VALUES=%s\n' "$(EKS_VALUES)" >> "$(KIT_FILE)"
 	python3 $(HELM_DIR)/scripts/generate_values.py --env-file "$(KIT_FILE)" \
 		--output-dir "$(KIT_DIR)" --secrets-file $(HELM_DIR)/values-secrets.yaml
 	$(KUBECTL) create namespace $(K8S_NAMESPACE) --dry-run=client -o yaml | $(KUBECTL) apply -f -
 	$(MAKE) storage-class
+ifeq ($(FILE),)
 	$(MAKE) _fl-kit KIT_DIR="$(KIT_DIR)" SLOT="$$(sed -n 's/^FL_KIT_SLOT=//p' "$(KIT_FILE)" | tail -1)"
 	$(CHART) kit-secret KIT_SRC="$(abspath $(KIT_DIR))/fl-kit-secret"
+endif
 	$(MAKE) deploy KIT=$(KIT) HUB=$(HUB)
 
 # What goes into the FL kit Secret, as on AKS. NVFLARE: the slot's services/<SLOT>/. Flower: ca.crt

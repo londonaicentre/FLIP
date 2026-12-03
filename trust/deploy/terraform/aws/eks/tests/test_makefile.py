@@ -57,6 +57,16 @@ def test_join_needs_a_tarball():
     assert "TARBALL=" in result.stdout + result.stderr
 
 
+def test_join_takes_a_kit_downloaded_from_the_ui():
+    """FLIP#2300: the chart's install-kit writes the kit file and the kit Secret, so no tarball is unpacked."""
+    out = make("join", "KIT=EKS1", "HUB=stag", "FILE=kit.enc").stdout
+    assert "install-kit FILE=" in out
+    assert "KIT_SOURCE=secret" in out
+    assert "tar -xzf" not in out
+    assert "_fl-kit" not in out
+    assert "deploy KIT=EKS1 HUB=stag" in out
+
+
 def test_join_records_the_eks_overlays_in_the_kit():
     out = make("join", "KIT=EKS1", "HUB=stag", "TARBALL=kit.tar.gz", "MOCK_PACS=1").stdout
     overlays = "values-eks.yaml values-small-node.yaml ../terraform/azure/aks/values-mock-pacs.yaml"
