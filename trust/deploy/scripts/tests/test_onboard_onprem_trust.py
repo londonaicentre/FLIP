@@ -432,6 +432,9 @@ def test_67_out_writes_the_checklist_as_a_report_and_never_fails_on_it() -> None
     checks = [
         mod.Check("Kit file present", mod.Status.PASS, "trust/.env.Trust_9"),
         mod.Check("x", mod.Status.WARN, "w"),
+        mod.Check("Hub API reachable", mod.Status.PASS, "answers"),
+        mod.Check("Image registries reachable", mod.Status.WARN, "ghcr.io: timed out"),
+        mod.Check("Trust-local passwords", mod.Status.SKIPPED, "not asked"),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         blocked = Path(tmp) / "a-file"
@@ -453,10 +456,30 @@ def test_67_out_writes_the_checklist_as_a_report_and_never_fails_on_it() -> None
             report = json.loads(next(out.glob("checklist-Trust_9-*.json")).read_text())
             _assert(report["shape"] == "compose" and report["kit"] == "Trust_9", "the report names the kit")
             _assert(
-                report["ok"] is True and [c["status"] for c in report["checks"]] == ["pass", "warn"],
+                report["ok"] is True
+                and [c["status"] for c in report["checks"]] == ["pass", "warn", "pass", "warn", "skipped"],
                 "rows keep their status",
             )
+            limits = report["not_covered"]
+            _assert(limits[0] == mod.STARTS_NOTHING, "the report says first that nothing was started")
+            _assert(
+                sum("from this host" in line for line in limits) == 1
+                and any("no image was pulled" in line for line in limits),
+                "a limit two rows share is said once, beside each row's own",
+                str(limits),
+            )
+            _assert(not any("passwords" in line for line in limits), "a row that did not run states no limit")
+            md = (out / "latest-checklist-Trust_9.md").read_text()
+            _assert("## Not covered" in md and mod.STARTS_NOTHING in md, "the markdown closes with the limits")
             _assert((out / "latest-checklist-Trust_9.md").is_file(), "latest-checklist-<kit>.md is written")
+
+
+def test_67b_every_stated_limit_belongs_to_a_row_the_checklist_writes() -> None:
+    """A renamed row would otherwise drop its limit from the report without a word."""
+    print("▶ each limit is keyed by a row name the checklist uses")
+    source = Path(mod.__file__).read_text()
+    for name in mod.LIMITS:
+        _assert(source.count(f'"{name}"') >= 2, f"{name!r} is a row's name as well as a limit's key")
 
 
 def test_68_a_checklist_that_breaks_is_not_ready_and_exits_2() -> None:
@@ -1618,6 +1641,7 @@ def main() -> None:
     test_63_a_data_root_never_strands_a_store_or_is_shared()
     test_64_a_data_dir_below_a_closed_directory_names_it()
     test_67_out_writes_the_checklist_as_a_report_and_never_fails_on_it()
+    test_67b_every_stated_limit_belongs_to_a_row_the_checklist_writes()
     test_68_a_checklist_that_breaks_is_not_ready_and_exits_2()
     test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report()
     test_68_host_os_row_names_the_release_and_warns_on_22_04()
