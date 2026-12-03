@@ -639,9 +639,13 @@ onboard-onprem-trust:
 # kit, so this needs no KIT and no kit file; HUB defaults to prod, as the root on-prem verbs do.
 # The passphrase is prompted for (or read from stdin), never a variable here: `ps` would show it.
 #   make -C trust install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]
+# FL_KIT_OUT=<dir> is for a trust whose FL client does not run on this host (FLIP#2300): the FL
+# files go there as yours, for that platform's staging step. `make -C trust/deploy/helm install-kit`
+# and the cloud roots' `join FILE=` pass it; on a Compose host leave it out.
 install-kit:
 	@[ -n "$(FILE)" ] || { echo "❌ FILE=<downloaded kit> is required. Usage: make -C trust install-kit FILE=<path> [HUB=stag]"; exit 1; }
-	@uv run --no-config deploy/scripts/install_kit.py '$(subst ','"'"',$(FILE))' --env $(if $(IS_DEPLOYED),$(ENV),prod) $(if $(KIT),--kit $(KIT)) $(if $(DELETE),--delete-file)
+	@uv run --no-config deploy/scripts/install_kit.py '$(subst ','"'"',$(FILE))' --env $(if $(IS_DEPLOYED),$(ENV),prod) $(if $(KIT),--kit $(KIT)) $(if $(DELETE),--delete-file) \
+		$(if $(FL_KIT_OUT),--fl-kit-out '$(subst ','"'"',$(FL_KIT_OUT))') $(if $(NO_NEXT_STEP),--no-next-step)
 
 # Prepare the third-party artifacts a development trust needs before `make up` (FLIP#1292): the
 # XNAT plugins its dev stack bind-mounts. They are public upstream downloads, pinned with their
