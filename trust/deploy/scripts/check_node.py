@@ -47,6 +47,15 @@ DICOM_LOG = "/data/xnat/home/logs/dicom.log"
 IMPORTER_ERRORS = "AbstractMethodError|NoSuchMethodError|unable to read DICOM object null"
 
 
+# What a pass of the drift row does not show here (DockerNode.drift says why).
+DRIFT_LIMITS = (
+    "Drift was compared for the Compose project only: XNAT's swarm stack carries no configuration hash.",
+    "A change made to a running container without recreating it (docker network connect, docker update) does not "
+    "show: the hash is stamped when the container is created.",
+    node_checks.DRIFT_BELOW_THE_NODE,
+)
+
+
 class DockerNode:
     """A trust's Compose project and its XNAT swarm stack, reached through docker."""
 
@@ -122,6 +131,14 @@ class DockerNode:
         return self._run(
             ["docker", "exec", *(["-i"] if stdin is not None else []), pod, "sh", "-c", script], stdin=stdin
         )
+
+    def addresses(self, pod: str) -> list[str]:
+        """The container's address on each network it is attached to."""
+        networks = self._inspect(pod).get("NetworkSettings", {}).get("Networks") or {}
+        return [network["IPAddress"] for network in networks.values() if network.get("IPAddress")]
+
+    def image(self, pod: str) -> str:
+        return self._inspect(pod).get("Config", {}).get("Image", "")
 
     def logs(self, pod: str, lines: int) -> str:
         """The container's last lines, stdout and stderr together, as `docker logs` prints them."""
@@ -318,6 +335,12 @@ def earlier_rows(path: Path | None) -> list[Check]:
     return rows
 
 
+def kit_code(kit_file: Path) -> str:
+    """The trust's code from its kit file's name, .env.<CODE>.<hub>; any other name as it is."""
+    parts = kit_file.name.split(".")
+    return parts[2] if kit_file.name.startswith(".env.") and len(parts) >= 4 else kit_file.name
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. trust1")
@@ -387,6 +410,10 @@ def main(argv: list[str] | None = None) -> int:
         finished=f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
         shape="compose",
         backend=backend,
+        not_covered=node_checks.not_covered(checks, {"no configuration drift": DRIFT_LIMITS}),
+        kit=kit_code(args.kit_file),
+        project=args.project,
+        **node_checks.identity(node, hub=args.site),
     )
     print(f"Report: {path}")
     return trust_checks.exit_code(checks)

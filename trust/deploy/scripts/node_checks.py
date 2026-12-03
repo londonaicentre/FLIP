@@ -41,6 +41,8 @@ SELFTEST_NAME = "FLIP self-test"
 # How many Orthanc series the conversion check looks at to pick the smallest one to convert.
 SERIES_SAMPLE = 50
 API_COMPONENTS = ("trust-api", "imaging-api", "data-access-api")
+# The services whose images head a report.
+IMAGE_COMPONENTS = (*API_COMPONENTS, "fl-client", "omop-db", "orthanc", "xnat-web")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -58,6 +60,7 @@ ROWS = (
     "hub heartbeat",
     "declared endpoints reachable",
     "undeclared destinations blocked",
+    "fl client isolated",
     "no configuration drift",
 )
 DRIFT_REFS = ("SATRE 5.5.01", "SATRE 2.4.03", "SATRE 2.4.04")
@@ -69,12 +72,35 @@ EGRESS_REFS = ("SATRE 5.5.01", "SATRE 2.2.11")
 ROW_REFS = {
     "declared endpoints reachable": EGRESS_REFS,
     "undeclared destinations blocked": EGRESS_REFS,
+    "fl client isolated": ("FLIP-SR-102",),
     "no configuration drift": DRIFT_REFS,
 }
+# The services the FL client must not reach, and the ports each listens on (DICOM and HTTP for Orthanc and XNAT).
+# The FL client runs the researcher's code: inside the trust it calls imaging-api and data-access-api and nothing
+# else (FLIP-SR-102), or that code could read the PACS mirror, XNAT or the OMOP database past them.
+ISOLATED_FROM = {"orthanc": (4242, 8042), "xnat-web": (8104, 8080), "omop-db": (5432,)}
+# What a row that ran does not show, for the report's "Not covered" section. A platform adds its own.
+LIMITS = {
+    "declared endpoints reachable": (
+        "Of FLIP's endpoint list (trust/deploy/endpoints.toml), only the hub API and the FL server were asked. The "
+        "image registry is the onboarding checklist's row; the first-install and provisioning rows are not checked.",
+    ),
+    "undeclared destinations blocked": (
+        f"Outbound access was sampled, not proven: {' and '.join(UNDECLARED)} on port 443, from trust-api and the FL "
+        "client. Other hosts, ports and containers were not tried.",
+    ),
+    "fl client isolated": (
+        "Isolation was tried from the FL client's container to the ports its row names, at the time of the run. "
+        "Other ports, and containers started later for a training job, were not tried.",
+    ),
+}
+# What no platform's drift row compares; each platform lists it after its own limits.
+DRIFT_BELOW_THE_NODE = "The infrastructure under the node (firewall rules, security groups, the host or the cluster itself) was not compared."
 # Run inside a container: says for each target what answered. A URL goes the way the container's own traffic
 # does (its proxy settings included); a host:port gets a TLS hello, which is what a firewall that filters by
 # server name judges, sent through the container's proxy only when asked to (the Flower client uses it, the
-# NVFLARE client dials directly). Reads {"targets": [...], "proxied": bool} as JSON on its last line and prints
+# NVFLARE client dials directly). A tcp://host:port only has to accept a connection.
+# Reads {"targets": [...], "proxied": bool} as JSON on its last line and prints
 # {target: answer}:
 # "reached" (a 2xx, or a completed handshake), "answered …" (something replied, but not that: an HTTP error, a
 # certificate the container does not trust, a refused hello), or the reason nothing did. `answered()` reads it.
@@ -122,8 +148,21 @@ def tls(target, proxied):
         return f"{type(error).__name__}: {error}"
     return "reached"
 
+def tcp(target):
+    host, _, port = target[len("tcp://"):].rpartition(":")
+    try:
+        socket.create_connection((host, int(port)), timeout=4).close()
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return "reached"
+
+def ask(target, proxied):
+    if target.startswith("tcp://"):
+        return tcp(target)
+    return url(target) if target.startswith("http") else tls(target, proxied)
+
 asked = json.loads(sys.stdin.readlines()[-1])
-print(json.dumps({t: url(t) if t.startswith("http") else tls(t, asked["proxied"]) for t in asked["targets"]}))
+print(json.dumps({t: ask(t, asked["proxied"]) for t in asked["targets"]}))
 """
 
 
@@ -137,6 +176,8 @@ class Node(Protocol):
     def mounts(self, pod: str, container: str) -> list[dict]: ...
     def exec(self, pod: str, script: str, stdin: str | None = None) -> tuple[bool, str]: ...
     def logs(self, pod: str, lines: int) -> str: ...
+    def image(self, pod: str) -> str: ...
+    def addresses(self, pod: str) -> list[str]: ...
 
 
 def nvflare_startup_dir(node: Node, pod: str) -> str | None:
@@ -178,6 +219,28 @@ def _health(node: Node, pod: str) -> tuple[int, object, str]:
         return port, json.loads(body) if ok else None, body
     except json.JSONDecodeError:
         return port, None, body
+
+
+def identity(node: Node, hub: bool) -> dict[str, object]:
+    """What the node runs, for the head of its report: FLIP's release, each service's image and, joined, its hub.
+
+    Read from the node itself. What cannot be read is left out: the report still has its rows, which say why.
+    """
+    found: dict[str, object] = {}
+    try:
+        api = node.pod("trust-api")
+        health = _health(node, api)[1] if api else None
+        if isinstance(health, dict):
+            found["flip_release"] = health.get("version") or ""
+        if api and hub:
+            ok, url = node.exec(api, "printenv CENTRAL_HUB_API_URL")
+            found["hub"] = url.strip() if ok else ""
+            found["hub_version"] = (health.get("hub_version") or "") if isinstance(health, dict) else ""
+        pods = {component: node.pod(component) for component in IMAGE_COMPONENTS}
+        found["images"] = {component: node.image(pod) for component, pod in pods.items() if pod}
+    except Exception as error:  # noqa: BLE001 — a report without its heading still reports its rows
+        found["identity"] = f"not read in full: {type(error).__name__}: {error}"
+    return found
 
 
 def check_health(node: Node, component: str) -> Check:
@@ -349,6 +412,59 @@ def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
         )
     found = blocked + [f"{m} (a middlebox answered)" for m in middlebox]
     return passed(name, "none answered (a sample, not a proof): " + "; ".join(found))
+
+
+def check_fl_client_isolated(node: Node) -> Check:
+    """The FL client connects to imaging-api and to none of the services it is kept from (FLIP-SR-102).
+
+    Asked from the FL client's own container, by address: on Compose it cannot even resolve the other services'
+    names, which would pass without showing the network keeps it out. imaging-api is tried first as the control:
+    a probe that reaches nothing at all has shown nothing. Unlike an open outbound network this is a failure, since
+    the rule is FLIP's own and not the site's choice.
+    """
+    name = "fl client isolated"
+    client = node.pod("fl-client")
+    if not client:
+        return failed(name, "no running fl-client container to ask from")
+
+    def targets(component: str, ports: tuple[int, ...]) -> dict[str, str]:
+        pod = node.pod(component)
+        addresses = node.addresses(pod) if pod else []
+        return {f"tcp://{address}:{port}": f"{component}:{port}" for address in addresses for port in ports}
+
+    api = node.pod("imaging-api")
+    allowed = targets("imaging-api", (node.container_port(api) or 8000,)) if api else {}
+    kept_from: dict[str, str] = {}
+    for component, ports in ISOLATED_FROM.items():
+        kept_from |= targets(component, ports)
+    if not allowed or not kept_from:
+        raise RuntimeError("found no address of imaging-api, or of any service the FL client is kept from")
+    answers = probe(node, client, [*allowed, *kept_from])
+    if not any(answers.get(target) == "reached" for target in allowed):
+        return failed(
+            name, f"{client} could not connect to imaging-api, so nothing was learned about what it is kept from"
+        )
+    reached = sorted({where for target, where in kept_from.items() if answers.get(target) == "reached"})
+    if reached:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"{client} connected to {', '.join(reached)}. It runs the researcher's code and may reach imaging-api "
+            "and data-access-api only",
+            hints=(
+                "Compose: the FL client belongs on the fl-clients network alone, never the trust network",
+                "Kubernetes: networkPolicies.enabled must be on, and the cluster's network plugin must enforce "
+                "NetworkPolicy (a plugin that ignores it lets every pod reach every other)",
+            ),
+        )
+    return passed(name, f"{client} reached imaging-api and none of {', '.join(sorted(set(kept_from.values())))}")
+
+
+def not_covered(checks: list[Check], limits: dict[str, tuple[str, ...]] | None = None) -> list[str]:
+    """What this run's rows do not show: the stated limits of each row that ran (:data:`LIMITS`, plus a platform's)."""
+    ran = (trust_checks.Status.PASS, trust_checks.Status.WARN, trust_checks.Status.FAIL)
+    known = {**LIMITS, **(limits or {})}
+    return [line for check in checks if check.status in ran for line in known.get(check.name, ())]
 
 
 def check_omop_seeded(node: Node) -> Check:
@@ -758,6 +874,8 @@ def run_checks(
         attempt("hub heartbeat", lambda: check_hub_heartbeat(node, hub_wait_seconds))
         attempt("declared endpoints reachable", lambda: check_declared_reachable(node, backend, fl_enabled))
     attempt("undeclared destinations blocked", lambda: check_undeclared_blocked(node, fl_enabled))
+    if fl_enabled:
+        attempt("fl client isolated", lambda: check_fl_client_isolated(node))
     if find_drift:
         attempt("no configuration drift", find_drift)
     else:

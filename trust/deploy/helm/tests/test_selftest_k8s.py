@@ -101,6 +101,7 @@ class FakeCluster:
                 "Deployment", "trust-api", helm=[_ENV % "ENV"], **{"kube-controller-manager": ["f:status/f:replicas"]}
             )
         ]
+        self.fl_client_reaches = {"imaging-api:8000"}  # the services that accept a connection from the FL client
         self.imaging_row = "1"
         self.orthanc_creds = "flip:s3cret"
         self.orthanc_statistics = '{"CountInstances": 250, "CountStudies": 25}'
@@ -144,6 +145,12 @@ class FakeCluster:
     def manifest_documents(self, manifest):
         return self.documents
 
+    def addresses(self, pod):
+        return [f"ip-{pod}"]
+
+    def image(self, pod):
+        return f"ghcr.io/londonaicentre/{pod.removesuffix('-0')}:v1"
+
     def logs(self, pod, lines):
         return "connecting to fl-server\nTraceback: ConnectionRefusedError\n"
 
@@ -151,7 +158,11 @@ class FakeCluster:
         self.exec_log.append((pod, script, stdin))
         if "urllib.error" in script:  # the egress probe: its targets arrive on stdin
             targets = json.loads(stdin)["targets"]
-            answers = {t: "TimeoutError: timed out" if t in self.unreachable else "reached" for t in targets}
+            # A tcp://ip-<pod>:<port> target is another service of the trust, asked by address.
+            shut = {
+                t for t in targets if t.startswith("tcp://") and t[9:].replace("-0", "") not in self.fl_client_reaches
+            }
+            answers = {t: "TimeoutError: timed out" if t in self.unreachable | shut else "reached" for t in targets}
             return True, json.dumps({t: self.answers.get(t, answer) for t, answer in answers.items()})
         if script == "printenv CENTRAL_HUB_API_URL":
             return True, self.hub_url
@@ -1165,6 +1176,76 @@ def test_an_open_network_is_a_warning_that_names_what_answered_and_never_fails_t
     assert "wikipedia" not in check.detail
 
 
+def test_an_fl_client_that_reaches_only_the_apis_is_isolated():
+    cluster = FakeCluster()
+    check = selftest.node_checks.check_fl_client_isolated(cluster)
+    assert check.status.value == "pass", check
+    assert "none of omop-db:5432, orthanc:4242, orthanc:8042, xnat-web:8080, xnat-web:8104" in check.detail
+    pod, _, stdin = next(entry for entry in cluster.exec_log if "urllib.error" in entry[1])
+    assert pod == "fl-client-0", "asked from the FL client's own container"
+    assert "tcp://ip-orthanc-0:4242" in json.loads(stdin)["targets"], "by address, not by a name it may not resolve"
+
+
+def test_an_fl_client_that_reaches_the_pacs_fails_and_names_the_port():
+    cluster = FakeCluster(fl_client_reaches={"imaging-api:8000", "orthanc:4242", "xnat-web:8104"})
+    check = selftest.node_checks.check_fl_client_isolated(cluster)
+    assert check.status.value == "fail"
+    assert "fl-client-0 connected to orthanc:4242, xnat-web:8104." in check.detail
+    assert any("NetworkPolicy" in hint for hint in check.hints)
+
+
+def test_an_fl_client_that_reaches_nothing_has_shown_nothing():
+    """The control: a probe that cannot even reach imaging-api must not read as isolation."""
+    check = selftest.node_checks.check_fl_client_isolated(FakeCluster(fl_client_reaches=set()))
+    assert check.status.value == "fail"
+    assert "could not connect to imaging-api" in check.detail
+
+
+def test_isolation_with_nothing_to_ask_could_not_run_and_a_release_without_fl_has_no_such_row():
+    cluster = FakeCluster()
+    cluster.addresses = lambda pod: []
+    check = selftest.trust_checks.run(
+        "fl client isolated", lambda: selftest.node_checks.check_fl_client_isolated(cluster)
+    )
+    assert check.status.value == "error"
+    values = {**_values(), "flClient": {"enabled": False}}
+    assert "fl client isolated" not in _checks(values, smoke=lambda: (0, "ok", ""))
+    assert _checks(_values(), smoke=lambda: (0, "ok", ""))["fl client isolated"].refs == ("FLIP-SR-102",)
+
+
+def test_the_probe_tells_an_open_port_from_a_closed_one():
+    import socket
+
+    listening = socket.socket()
+    listening.bind(("127.0.0.1", 0))
+    listening.listen(1)
+    shut = socket.socket()
+    shut.bind(("127.0.0.1", 0))  # bound and never listening: no connection is accepted
+    targets = [f"tcp://127.0.0.1:{s.getsockname()[1]}" for s in (listening, shut)]
+    answers = _probe(targets)
+    listening.close()
+    shut.close()
+    assert answers[targets[0]] == "reached"
+    assert answers[targets[1]] != "reached", "refused or timed out, as the platform has it"
+
+
+def test_a_report_closes_with_what_its_rows_do_not_show():
+    checks = [
+        selftest.passed("undeclared destinations blocked"),
+        selftest.node_checks.skipped("declared endpoints reachable", "no hub"),
+        selftest.failed("fl client isolated"),
+    ]
+    lines = selftest.node_checks.not_covered(checks, {"services ready": ("never ran",), "fl client isolated": ("x",)})
+    assert len(lines) == 2, "a row that was skipped states no limit, and a platform's line replaces the shared one"
+    assert lines[0].startswith("Outbound access was sampled, not proven: example.com and www.wikipedia.org")
+    assert lines[1] == "x"
+    drifted = selftest.node_checks.not_covered(
+        [selftest.passed("no configuration drift")], {"no configuration drift": selftest.DRIFT_LIMITS}
+    )
+    assert drifted[0].startswith("Drift was compared for the objects of the Helm release")
+    assert drifted[-1] == selftest.node_checks.DRIFT_BELOW_THE_NODE
+
+
 def test_the_egress_and_drift_rows_cite_satre_whatever_they_report():
     """An early failure, an error or a skip is still the row that tests its SATRE requirements."""
     cluster = FakeCluster(hub_url="", health='{"status":"ok","hub_key_match":true}')
@@ -1426,6 +1507,33 @@ def test_a_release_holding_the_sites_own_data_sends_no_study():
 # ── the report ──────────────────────────────────────────────────────────────────────
 
 
+def test_a_report_is_headed_by_what_the_node_runs_and_the_hub_it_is_joined_to():
+    cluster = FakeCluster(health='{"status":"ok","version":"v0.17.0","hub_version":"v0.17.1"}')
+    asked = cluster.exec
+    cluster.exec = lambda pod, script, stdin=None: (
+        (True, "https://hub.example/api\n") if "printenv" in script else asked(pod, script, stdin)
+    )
+
+    alone = selftest.node_checks.identity(cluster, hub=False)
+    joined = selftest.node_checks.identity(cluster, hub=True)
+
+    assert alone["flip_release"] == "v0.17.0"
+    assert alone["images"]["fl-client"] == "ghcr.io/londonaicentre/fl-client:v1"
+    assert "hub" not in alone
+    assert (joined["hub"], joined["hub_version"]) == ("https://hub.example/api", "v0.17.1")
+
+
+def test_an_identity_that_cannot_be_read_never_stops_the_report():
+    cluster = FakeCluster()
+
+    def gone(component):
+        raise RuntimeError("kubectl did not answer")
+
+    cluster.pod = gone
+
+    assert "kubectl did not answer" in selftest.node_checks.identity(cluster, hub=True)["identity"]
+
+
 def test_the_report_matches_the_node_self_tests_shape(tmp_path):
     checks = [selftest.passed("a", "fine"), selftest.failed("b", "broken | piped\nsecond line")]
 
@@ -1434,7 +1542,7 @@ def test_the_report_matches_the_node_self_tests_shape(tmp_path):
     )
 
     report = json.loads((tmp_path / "selftest-k8s-nvflare-20261010T100000Z.json").read_text())
-    assert list(report) == ["shape", "backend", "started", "finished", "ok", "checks"]
+    assert list(report) == ["shape", "backend", "checker", "started", "finished", "ok", "checks"]
     assert report["ok"] is False
     assert report["backend"] == "nvflare"
     assert report["checks"][1] == {
