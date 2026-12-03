@@ -33,7 +33,7 @@ def retrieve_model_step_function_endpoint(
     user_id: UUID = Depends(verify_token),
 ) -> IModelResponse:
     """
-    Retrieve model by ID, checking and updating its status first
+    Retrieve model by ID, after touching its status row (``update_model_status`` with no new status)
 
     This mimics the AWS Step Functions workflow defined in retrieveModel.yml
 
@@ -50,12 +50,6 @@ def retrieve_model_step_function_endpoint(
         HTTPException: If an error occurs during any step of the process.
     """
     try:
-        # Step 1: Retrieve Model Status
-        logger.info(f"Retrieving status for model: {model_id}")
-
-        # TODO: Implement actual logic to retrieve model status from logs
-
-        # Step 2: Update Model Status
         if not update_model_status(model_id=model_id, status=None, session=db):
             error_message = "Failed to update model status"
             logger.error(error_message)
@@ -64,7 +58,6 @@ def retrieve_model_step_function_endpoint(
                 detail=error_message,
             )
 
-        # Step 3: Retrieve Model
         logger.info(f"Retrieving model: {model_id}")
 
         model_response = retrieve_model(model_id=model_id, db=db, user_id=user_id)
