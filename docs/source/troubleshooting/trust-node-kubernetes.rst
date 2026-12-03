@@ -645,8 +645,8 @@ imaging-api gets 401 from XNAT
 ==============================
 
 Project creation fails at once. trust-api logs
-``External API error 401 for POST http://imaging-api:8000/projects/create-project-from-central-hub-project``, with
-XNAT's *Your login attempt failed* page in the body.
+``External API error 401 for POST http://imaging-api:8000/projects/create-project-from-central-hub-project``. It does
+not log the response body: XNAT's *Your login attempt failed* page is in imaging-api's log.
 
 **Cause.** XNAT's service account (``flipServiceAccount``) does not accept the password imaging-api sends. Older
 charts created the account directly in XNAT's database with a fixed password. On XNAT 1.10 and later an account
@@ -950,7 +950,8 @@ every later upgrade skips it. Force one reload: set ``trustData.seed.forceDicomV
 Every cohort query fails with ``query_failed``
 ==============================================
 
-data-access-api answers ``500 {"detail": "query_failed"}`` and logs
+data-access-api answers ``500 {"detail": "query_failed"}`` and logs ``Database error (OperationalError)``. It logs
+the error's class, never the database's message: that is in the omop-db pod's log, as
 ``FATAL: password authentication failed for user "data_analyst_reader"``. Unqualified table names may also fail
 with ``The table 'person' does not exist.``
 

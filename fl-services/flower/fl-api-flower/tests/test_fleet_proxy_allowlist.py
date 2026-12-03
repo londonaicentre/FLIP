@@ -147,3 +147,11 @@ def test_flip_utils_lock_carries_the_fl_base_images_flwr():
     # fl-base installs flip-utils' locked packages beside flwr/base's flwr (#1801); they were resolved with this flwr.
     locked, base = _locked_flwr(FLOWER_DIR.parents[1] / "flip-utils" / "uv.lock"), _fl_base_flwr()
     assert locked == base, f"flip-utils locks flwr {locked}; fl-base is flwr/base {base}"
+
+
+def test_the_flower_images_do_not_contact_flower_labs():
+    """flwr reads exactly these names and values: telemetry is off at "0", the version check at "1"."""
+    dockerfile = _read(FLOWER_DIR / "fl-base" / "Dockerfile")
+    env = " ".join(re.findall(r"^ENV ((?:.*\\\n)*.*)$", dockerfile, re.M))
+    assert re.search(r"\bFLWR_TELEMETRY_ENABLED=0\b", env), "fl-base no longer turns flwr's telemetry off"
+    assert re.search(r"\bFLWR_DISABLE_UPDATE_CHECK=1\b", env), "fl-base no longer turns flwr's version check off"

@@ -27,6 +27,8 @@
 #   ORTHANC_URL and either ORTHANC_USERNAME + ORTHANC_PASSWORD or ORTHANC_REGISTERED_USERS (the
 #   JSON user map Orthanc itself reads; its first entry is used)
 #   TRUST_DATA_VERSION (the dataset tag) HF_TRUST_DATA_REPO PROJECTS SOURCE_TRUST NUM_TRUSTS
+#   FL_SLOT (optional: the trust's FL slot number, set only when SOURCE_TRUST is the default for it;
+#   past NUM_TRUSTS, a line says the partition is shared)
 #   SEED_OMOP / SEED_ORTHANC ("true" to run that half) VOCAB_DICOM_BUNDLE WORK_DIR (scratch)
 #   FORCE_DICOM_VOCAB ("1" to reload the DICOM vocabulary over one that reports itself present;
 #   on a database that holds data, that reload is all it does)
@@ -112,6 +114,10 @@ dicom_vocab() {
 }
 
 echo "seed_trust: source_trust ${SOURCE_TRUST} of ${NUM_TRUSTS}; projects [${PROJECTS}]; data version ${TRUST_DATA_VERSION}; tools ${TOOLS_SPEC}"
+# The default partition is the slot wrapped round the dataset's (FLIP#2234); say so, as nothing else does.
+if [ "${FL_SLOT:-0}" -gt "${NUM_TRUSTS}" ] 2>/dev/null; then
+  echo "seed_trust: FL slot ${FL_SLOT} is past the sample data's ${NUM_TRUSTS} partitions: seeding partition ${SOURCE_TRUST} by default, which another trust may hold too. SOURCE_TRUST (Helm: trustData.seed.sourceTrust) picks one."
+fi
 
 RESEED="${RESEED:-false}"
 

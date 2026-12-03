@@ -43,7 +43,8 @@ mkdir -p "${MOCKBIN}"
 #   PRESENT_TABLES — space-separated lowercase table names whose guard returns 't'
 #   PSQL_FAIL      — non-empty: exit 2 without answering (unreachable database)
 #   PSQL_GARBAGE   — non-empty: answer guards with neither 't' nor 'f'
-#   PSQL_LOG       — file receiving one line per COPY / -f invocation
+#   PSQL_LOG       — file receiving one line per COPY / -f invocation; each COPY
+#                    invocation's full argument list goes to ${PSQL_LOG}.statements
 # Guard queries name the table lowercase (omop.concept), COPY names it uppercase
 # (omop.CONCEPT), so the table is matched case-insensitively.
 cat > "${MOCKBIN}/psql" <<'MOCK_PSQL'
@@ -57,7 +58,7 @@ mode="" payload=""
 for ((i = 0; i < ${#args[@]}; i++)); do
     case "${args[i]}" in
         -tAc) mode="query"; payload="${args[i + 1]:-}" ;;
-        -c)   mode="copy";  payload="${args[i + 1]:-}" ;;
+        -c)   mode="copy";  payload="${payload} ; ${args[i + 1]:-}" ;;
         -f)   mode="file";  payload="${args[i + 1]:-}" ;;
     esac
 done
@@ -68,8 +69,11 @@ case "${mode}" in
         if [[ " ${PRESENT_TABLES:-} " == *" ${table} "* ]]; then echo "t"; else echo "f"; fi
         ;;
     copy)
-        table="$(printf '%s' "${payload}" | grep -oiE 'omop\.[a-z_]+' | head -1 | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
+        table="$(printf '%s' "${payload}" | grep -oiE 'COPY omop\.[a-z_]+' | head -1 | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
         echo "COPY ${table}" >> "${PSQL_LOG}"
+        # One line per table load, holding every statement of the invocation in order.
+        echo "${args[*]}" | tr '\n' ' ' >> "${PSQL_LOG}.statements"
+        echo >> "${PSQL_LOG}.statements"
         ;;
     file)
         echo "FILE ${payload}" >> "${PSQL_LOG}"
@@ -99,6 +103,7 @@ pass() {
 run_script() {
     PSQL_LOG="${TEST_ROOT}/psql.log"
     : > "${PSQL_LOG}"
+    : > "${PSQL_LOG}.statements"
     # Every variable the script reads is set here, OMOP_DB_HOST included: under
     # `make local_test` the kit env file's keys are all exported into this
     # process, and a case must not depend on which of them happen to be set.
@@ -172,6 +177,21 @@ if [[ ${RC} -ne 0 ]]; then fail "expected exit 0, got ${RC}: ${OUT}"
 elif [[ "$(printf '%s\n' "${LOG}" | grep -c '^COPY ')" -ne 9 ]]; then fail "expected 9 COPYs, got: ${LOG}"
 elif [[ "$(printf '%s\n' "${LOG}" | tail -1)" != "FILE ${TEST_ROOT}/constraints.sql" ]]; then
     fail "constraints must be applied last, log ended: $(printf '%s\n' "${LOG}" | tail -1)"
+else pass; fi
+
+# A COPY into an indexed table updates every index row by row, which took hours
+# on a spinning disk. The indexes must go before the COPY and come back after it,
+# in the same transaction: outside one, an interrupted load would leave the table
+# without them and the next run's guard would skip it.
+CASE="each table loads in one transaction, its indexes dropped before the COPY and rebuilt after"
+BUNDLE="$(make_bundle)"
+PRESENT_TABLES="${ALL_TABLES/concept_relationship/}" PSQL_FAIL="" PSQL_GARBAGE="" run_script "${BUNDLE}"
+STATEMENTS="$(cat "${PSQL_LOG}.statements")"
+if [[ ${RC} -ne 0 ]]; then fail "expected exit 0, got ${RC}: ${OUT}"
+elif [[ "$(printf '%s\n' "${STATEMENTS}" | wc -l)" -ne 1 ]]; then fail "expected one psql invocation for the table, got: ${STATEMENTS}"
+elif [[ "${STATEMENTS}" != *"--single-transaction"* ]]; then fail "the load is not a single transaction: ${STATEMENTS}"
+elif [[ "${STATEMENTS}" != *"DROP INDEX"*"COPY omop.CONCEPT_RELATIONSHIP"*"EXECUTE r.definition"* ]]; then
+    fail "expected drop, COPY, rebuild in that order, got: ${STATEMENTS}"
 else pass; fi
 
 # The Kubernetes Job's no-bundle branch is legal only because of this: when the

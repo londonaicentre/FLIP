@@ -28,7 +28,7 @@ MOCK_STATS = {
     "record_count": 100,
     "trusts_results": [
         {
-            "name": "Result A",  # Correct field name
+            "name": "Age Distribution",  # Correct field name
             "results": [  # Correct field name
                 {
                     "trust_name": "Trust A",  # Correct field name
@@ -41,7 +41,7 @@ MOCK_STATS = {
             ],
         },
         {
-            "name": "Result B",  # Correct field name
+            "name": "Sex Distribution",  # Correct field name
             "results": [  # Correct field name
                 {
                     "trust_name": "Trust B",  # Correct field name
@@ -79,7 +79,7 @@ def test_get_cohort_results_success(mock_access):
 
     # Check trust 1
     trust_a = result.trusts_results[0]
-    assert trust_a.name == "Result A"  # Adjusted for name
+    assert trust_a.name == "Age Distribution"  # Adjusted for name
     assert len(trust_a.results) == 1
     assert trust_a.results[0].trust_name == "Trust A"
     assert trust_a.results[0].trust_id == "trust-1"
@@ -89,13 +89,39 @@ def test_get_cohort_results_success(mock_access):
 
     # Check trust 2
     trust_b = result.trusts_results[1]
-    assert trust_b.name == "Result B"  # Adjusted for name
+    assert trust_b.name == "Sex Distribution"  # Adjusted for name
     assert len(trust_b.results) == 1
     assert trust_b.results[0].trust_name == "Trust B"
     assert trust_b.results[0].trust_id == "trust-2"
     assert len(trust_b.results[0].data) == 2
     assert trust_b.results[0].data[0].value == "yet another value"
     assert trust_b.results[0].data[0].count == 30
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_serves_only_the_fixed_series(mock_access):
+    """Stats stored with series named after the query's own columns are served without them."""
+    marker = "QRYMARK7"
+    trust = {"trust_name": "Trust A", "trust_id": "trust-1"}
+    stored = {
+        "record_count": 30,
+        "trusts_results": [
+            {"name": "Age Distribution", "results": [{**trust, "data": [{"value": "30-39", "count": 30}]}]},
+            {"name": "Counts", "results": [{**trust, "data": [{"value": f"{marker}\nalias", "count": 1}]}]},
+            {"name": "Nulls", "results": [{**trust, "data": [{"value": f"{marker}\nalias", "count": 29}]}]},
+            {"name": f"{marker}_column", "results": [{**trust, "data": [{"value": marker, "count": 1}]}]},
+        ],
+        "trust_record_counts": {"trust-1": 30},
+    }
+    mock_db = MagicMock()
+    _configure_db_mock(mock_db, query_exists=True, stats_json=json.dumps(stored))
+
+    result = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert [series.name for series in result.trusts_results] == ["Age Distribution"]
+    assert result.record_count == 30
+    assert result.trust_record_counts == {"trust-1": 30}
+    assert marker not in result.model_dump_json()
 
 
 @patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)

@@ -252,7 +252,7 @@ from `dicom.log` and the container log alike. See
 | `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
 | `trustData.seed.omop` / `.orthanc` | `true` / `false` | Which stores to seed. Orthanc is off by default: ~2 GB of DICOM per trust, posted over REST (minutes, once) |
 | `trustData.seed.projects` | `cxr_project` | Published projects to load (`omop-csv/<project>/` + `dicom/<project>.tar.gz`). One list for both halves, so only projects the dataset carries both for; spleen and brain_mri publish tables only since FLIP#1221 and regenerate their DICOMs locally, which no in-cluster hook can do |
-| `trustData.seed.sourceTrust` | `""` (= `trustNumber`) | The dataset partition (`source_trust`) this trust receives |
+| `trustData.seed.sourceTrust` | `""` (= `trustNumber`, wrapped round `numTrusts`) | The dataset partition (`source_trust`) this trust receives |
 | `trustData.seed.sourceRef` | `""` (= the release's ref) | FLIP git ref the seed tools are installed from at run time. Empty takes it from the tag trust-api runs (FLIP#2118): `vX.Y.Z` (pre-releases too) as it is, `sha-<sha>` its commit, `prod`/`main` `main`, `stag`/`develop` `develop`. With seeding on, any other tag fails the render until this is set |
 | `trustData.seed.dicomVocabBundle` | `vocab_dicom_paulnagy_20260109` | The Apache-licensed DICOM vocabulary bundle loaded before the rows |
 | `trustData.seed.forceDicomVocab` | `false` | Recovery only: reload the DICOM vocabulary over one that reports itself present. The load skips on a single concept committed before the bulk load, so a Job killed between them leaves a half-loaded vocabulary every later upgrade skips. Set for one upgrade, then put it back |
@@ -653,11 +653,14 @@ trust's slot number, as in the compose examples.
 kubectl -n <ns> port-forward svc/omop-db 5999:5432 &
 PW=$(kubectl -n <ns> get secret <secret> \
        -o jsonpath='{.data.omop-postgres-password}' | base64 -d)
-make -C trust/omop-db load-synthea-ehr TRUST_INDEX=2 \
+make -C trust/omop-db load-synthea-ehr TRUST_INDEX=2 NUM_TRUSTS=2 \
   OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=postgres \
   OMOP_POSTGRES_PASSWORD="$PW" OMOP_POSTGRES_DB=trustomopdb
 kubectl -n <ns> rollout restart deployment/<release>-flip-trust-data-access-api
 ```
+
+`TRUST_INDEX` must be between 1 and `NUM_TRUSTS` (default 2): a trust on FL slot 4 of four
+passes `TRUST_INDEX=4 NUM_TRUSTS=4`.
 
 The restart is not optional here either: the tutorial's `query.sql` is a fixed
 text, so an empty answer cached from a cohort submitted before the load would be
@@ -1117,8 +1120,13 @@ provisioned by one file, `trust/omop-db/files/create_readonly_users.sql`, which
 the `omop-db` image ships at `/flip/omop/create_readonly_users.sql`: membership
 of `omop_readonly_base` — `CONNECT`, `USAGE` on the `omop` schema, `SELECT` on
 its tables and sequences (present and future), `INSERT`/`UPDATE`/`DELETE`/
-`TRUNCATE`/`CREATE` explicitly revoked — plus a five-connection limit and a
-300-second `statement_timeout`. Nothing wider: everything the trust reads lives
+`TRUNCATE`/`CREATE` explicitly revoked — plus a five-connection limit, a
+300-second `statement_timeout` and read-only transactions by default. The file
+also revokes from `PUBLIC`, in this database, `TEMPORARY` and `EXECUTE` on the
+built-in functions a reader has no use for (`query_to_xml*`, `lo_*`,
+`set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend`,
+`pg_terminate_backend`), and `CONNECT` and `TEMPORARY` on the cluster's other
+databases (`postgres`, `template1`). Nothing wider: everything the trust reads lives
 in `omop`, and the schema pin inside data-access-api's `validate_query` is a
 second layer over that grant, not the only one.
 
