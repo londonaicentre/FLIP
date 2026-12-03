@@ -391,6 +391,32 @@ class ReseedClearsThePacs(unittest.TestCase):
         assert "--clear-projects" in result.stdout, result.stdout
 
 
+class ObservabilityConfigDir(unittest.TestCase):
+    """Where the deployed compose mounts its logging config from (FLIP#2246)."""
+
+    PROBE = "obs:\n\t@echo OBS=$(OBSERVABILITY_CONFIG_DIR)\n\t@echo ENV=$$OBSERVABILITY_CONFIG_DIR\n"
+
+    def _dir(self, *extra: str, kit: str = KIT) -> str:
+        result = run_target("obs", *extra, kit=kit, probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        shown = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        assert shown["ENV"] == shown["OBS"], "compose reads it from the environment"
+        return shown["OBS"]
+
+    def test_a_host_no_playbook_prepared_mounts_the_checkout(self):
+        """The /opt default did not exist there, and Docker made it as root-owned empty directories."""
+        assert self._dir("OBSERVABILITY_PLAYBOOK_DIR=/nonexistent").endswith("/trust/observability")
+
+    def test_the_playbook_copy_is_kept_where_it_exists(self):
+        with tempfile.TemporaryDirectory() as copy:
+            (Path(copy) / "alloy").mkdir()
+            (Path(copy) / "alloy" / "config.alloy").write_text("")
+            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
+
+    def test_a_kit_that_names_the_directory_wins(self):
+        assert self._dir(kit=KIT + "OBSERVABILITY_CONFIG_DIR=/srv/obs\n") == "/srv/obs"
+
+
 MONAI_KIT = KIT.replace("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
 
 

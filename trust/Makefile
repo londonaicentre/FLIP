@@ -87,6 +87,16 @@ include ../deploy/instance.mk
 # Host gid for group_add on FL containers reading host-provisioned 640 certs/keys (dev).
 export DOCKER_GID := $(shell id -g)
 
+# The logging config (Loki, Alloy, Grafana) the deployed compose mounts. A kit that names the
+# directory wins; else the copy the playbook left on the host (flip_observability_config), and on a
+# host no playbook prepared the checkout's own tree, which is what that role copies (FLIP#2246).
+# Without this default Docker created the missing /opt path as root-owned empty directories.
+OBSERVABILITY_PLAYBOOK_DIR ?= /opt/flip/config/observability
+ifeq ($(strip $(OBSERVABILITY_CONFIG_DIR)),)
+OBSERVABILITY_CONFIG_DIR := $(if $(wildcard $(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy),$(OBSERVABILITY_PLAYBOOK_DIR),$(CURDIR)/observability)
+endif
+export OBSERVABILITY_CONFIG_DIR
+
 COMMON_COMPOSE_FILE := deploy/compose/compose_trust.$(__DCKR_SUFFIX).yml
 FL_BACKEND_COMPOSE_FILE := deploy/compose/compose_trust.$(__DCKR_SUFFIX).$(FL_BACKEND).yml
 

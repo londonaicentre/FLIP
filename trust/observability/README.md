@@ -34,8 +34,9 @@ They run alongside `trust-api`, `imaging-api`, `data-access-api`, `orthanc` and 
 
 - **Dev:** each API's compose service bind-mounts [`log_config/`](log_config/) at `/app/log_config`.
   The Loki, Alloy and Grafana configs are bind-mounted read-only from this directory.
-- **Production:** the three configs are read from
-  `${OBSERVABILITY_CONFIG_DIR:-/opt/flip/config/observability}`.
+- **Production:** the three configs are read from `OBSERVABILITY_CONFIG_DIR`. Unset in the kit, the
+  trust `Makefile` sets it to `/opt/flip/config/observability` where the Ansible play left a copy
+  there, and to this directory of the checkout otherwise (FLIP#2246).
 - **Data:** Loki and Grafana persist to `${LOKI_DATA_VOLUME:-trust-local-loki-data}` and
   `${GRAFANA_DATA_VOLUME:-trust-local-grafana-data}`. By default these are named volumes, compose-prefixed on
   disk (e.g. `trust<N>_trust-local-loki-data`). An Ansible-provisioned EC2 or on-prem kit overrides them to
