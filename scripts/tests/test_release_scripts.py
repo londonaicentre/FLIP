@@ -38,8 +38,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 
@@ -925,8 +923,15 @@ class TutorialRunner(unittest.TestCase):
         assert gates.tutorial_times("v0.1.0", self.tmp / "nowhere") is None
 
     def test_tutorial_jobs_below_one_is_refused_before_any_gate(self):
-        with contextlib.redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
-            gates.main(["--tag", "v0.0.1", "--tutorial-jobs", "0"])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(gates, "assert_clean") as started:
+            try:
+                gates.main(["--tag", "v0.0.1", "--tutorial-jobs", "0"])
+            except SystemExit as e:  # argparse refuses with exit 2
+                code = e.code
+        assert code == 2
+        assert "--tutorial-jobs must be 1 or more" in err.getvalue()
+        started.assert_not_called()
 
     def test_the_longest_start_first_and_new_ones_before_them(self):
         dirs = [Path(n) for n in ("a", "b", "c", "new")]
