@@ -129,6 +129,9 @@ No FLIP command on this page runs ``sudo`` itself. The account that runs them ne
   The checklist's *Data dir paths* row warns on a relative path and fails on one that does not exist yet and that
   you cannot create, or whose parent you cannot even enter.
 - **Read access to the checkout and the FL kit** (``FL_KIT_DIR``).
+- **The logging config** (Loki, Alloy, Grafana) is mounted from the checkout's ``trust/observability`` folder, so
+  keep the checkout where it is while the stack runs. A host the playbook provisioned mounts the copy it made under
+  ``/opt/flip/config/observability`` instead, and ``OBSERVABILITY_CONFIG_DIR`` in the kit names any other folder.
 - **Python 3.11 or later** for the readiness checklist and ``make -C trust check-governance``. ``uv`` installs one when
   it can download it; otherwise the host must provide a ``python3.11`` or newer. The checklist refuses an older
   interpreter up front.

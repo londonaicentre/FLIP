@@ -303,6 +303,40 @@ class SampleDataOff(unittest.TestCase):
         assert "GUARD-PASSED" in result.stdout, result.stdout
 
 
+class ObservabilityConfigDir(unittest.TestCase):
+    """Where the deployed compose mounts its logging config from (FLIP#2246)."""
+
+    PROBE = "obs:\n\t@echo OBS=$(OBSERVABILITY_CONFIG_DIR)\n\t@echo ENV=$$OBSERVABILITY_CONFIG_DIR\n"
+
+    def _dir(self, *extra: str, kit: str = KIT) -> str:
+        # Emptied: under `make test-trust-data-tools` this suite inherits the value that Makefile exported.
+        result = run_target("obs", *extra, kit=kit, probe=self.PROBE, env={"OBSERVABILITY_CONFIG_DIR": ""})
+        assert result.returncode == 0, result.stdout + result.stderr
+        shown = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        assert shown["ENV"] == shown["OBS"], "compose reads it from the environment"
+        return shown["OBS"]
+
+    def test_a_host_no_playbook_prepared_mounts_the_checkout(self):
+        """The /opt default did not exist there, and Docker made it as root-owned empty directories."""
+        assert self._dir("OBSERVABILITY_PLAYBOOK_DIR=/nonexistent").endswith("/trust/observability")
+
+    def test_the_playbook_copy_is_kept_where_it_exists(self):
+        with tempfile.TemporaryDirectory() as copy:
+            (Path(copy) / "alloy").mkdir()
+            (Path(copy) / "alloy" / "config.alloy").write_text("")
+            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
+
+    def test_the_directories_docker_left_at_the_path_are_not_a_copy(self):
+        """A start that failed on the missing path leaves `alloy/config.alloy` there as an empty directory."""
+        with tempfile.TemporaryDirectory() as left:
+            (Path(left) / "alloy" / "config.alloy").mkdir(parents=True)
+            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={left}").endswith("/trust/observability")
+
+    def test_a_kit_that_names_the_directory_wins(self):
+        named = KIT + "OBSERVABILITY_CONFIG_DIR=/srv/obs\n"  # pragma: allowlist secret
+        assert self._dir(kit=named) == "/srv/obs"
+
+
 def _command(out: str, start: str) -> str:
     """The make invocation in ``out`` beginning ``start``, its backslash-continued lines joined."""
     match = re.search(re.escape(start) + r"(?:[^\n]*\\\n)*[^\n]*", out)
