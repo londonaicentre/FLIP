@@ -18,6 +18,7 @@ them is only how they reach the node.
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -126,19 +127,48 @@ def as_dict(check: Check) -> dict:
     return row
 
 
+def checker_version() -> str:
+    """The checkout these checks ran from, as `git describe` names it; "unknown" outside a git checkout."""
+    command = ["git", "-C", str(Path(__file__).resolve().parent), "describe", "--tags", "--always", "--dirty"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else "unknown"
+
+
+def _identity_line(key: str, value: object) -> str:
+    if isinstance(value, dict):
+        value = ", ".join(f"{k} {v}" for k, v in value.items())
+    return f"- {key.replace('_', ' ')}: {' '.join(str(value).split())}"
+
+
 def write_report(
-    checks: list[Check], out: Path, *, stem: str, latest: str, title: str, started: str, finished: str, **meta: str
+    checks: list[Check],
+    out: Path,
+    *,
+    stem: str,
+    latest: str,
+    title: str,
+    started: str,
+    finished: str,
+    not_covered: Sequence[str] = (),
+    **meta: object,
 ) -> Path:
     """Write ``<stem>.json``, ``<stem>.md`` and ``<latest>.md`` under ``out``; return the markdown path.
 
-    ``meta`` holds what identifies the run (``backend``, ``shape``, ``kit``) and goes first in the JSON.
+    ``meta`` is what identifies the run: which node (``kit``, ``shape``, ``backend``) and what it runs. It goes
+    first in the JSON and heads the markdown, with the version of the checks themselves, so a report can be read
+    by someone who was not there. A value left empty is left out. ``not_covered`` says what a pass does not show.
     """
+    identity = {**{k: v for k, v in meta.items() if v}, "checker": checker_version()}
     report = {
-        **meta,
+        **identity,
         "started": started,
         "finished": finished,
         "ok": exit_code(checks) == 0,
         "checks": [as_dict(c) for c in checks],
+        **({"not_covered": list(not_covered)} if not_covered else {}),
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{stem}.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -150,7 +180,10 @@ def write_report(
         for c in checks
     )
     head = "| | Check | Detail | Tests |\n|---|---|---|---|" if cited else "| | Check | Detail |\n|---|---|---|"
-    md = f"# {title}\n\n{_headline(checks)} · {started} → {finished}\n\n{head}\n{rows}\n"
+    about = "\n".join(_identity_line(key, value) for key, value in identity.items())
+    md = f"# {title}\n\n{_headline(checks)} · {started} → {finished}\n\n{about}\n\n{head}\n{rows}\n"
+    if not_covered:
+        md += "\n## Not covered\n\n" + "\n".join(f"- {' '.join(line.split())}" for line in not_covered) + "\n"
     path = out / f"{stem}.md"
     path.write_text(md)
     (out / f"{latest}.md").write_text(md)

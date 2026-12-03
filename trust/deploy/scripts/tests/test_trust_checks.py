@@ -107,7 +107,11 @@ def test_report_json_shape_is_pinned() -> None:
         ),
     ]
     report, _, _ = _report(checks)
-    _assert(list(report) == ["backend", "started", "finished", "ok", "checks"], "top-level keys", str(list(report)))
+    _assert(
+        list(report) == ["backend", "checker", "started", "finished", "ok", "checks"],
+        "top-level keys",
+        str(list(report)),
+    )
     _assert(report["ok"] is True, "a run with only a warning is ok")
     _assert(
         report["checks"][0] == {"name": "hub reachable", "ok": True, "status": "pass", "detail": "200"},
@@ -135,6 +139,35 @@ def test_markdown_shows_each_status_and_the_headline() -> None:
     _assert("FAILED ·" in failed, "a failure is headlined FAILED")
 
 
+def test_the_report_says_what_was_checked_and_what_a_pass_does_not_show() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = tc.write_report(
+            [Check("a", Status.PASS)],
+            Path(tmp),
+            stem="node",
+            latest="latest",
+            title="Trust node check",
+            started="2026-12-03T10:00:00Z",
+            finished="2026-12-03T10:05:00Z",
+            not_covered=["two hosts were tried:\na sample"],
+            kit="Trust_9",
+            release="",
+            images={"trust-api": "ghcr.io/x/trust-api:v1"},
+        )
+        report, md = json.loads(path.with_suffix(".json").read_text()), path.read_text()
+    _assert(
+        list(report) == ["kit", "images", "checker", "started", "finished", "ok", "checks", "not_covered"],
+        "identity first, an empty value left out, the limits last",
+        str(list(report)),
+    )
+    _assert(bool(report["checker"]), "the report names the version of the checks that wrote it")
+    _assert("- kit: Trust_9\n- images: trust-api ghcr.io/x/trust-api:v1\n- checker: " in md, "the markdown too", md)
+    _assert(md.endswith("## Not covered\n\n- two hosts were tried: a sample\n"), "the limits close the markdown", md)
+    _, plain, _ = _report([Check("a", Status.PASS)])
+    _assert("Not covered" not in plain, "a report with no stated limit has no such section")
+    _assert(tc.checker_version() == tc.checker_version() != "", "the version is stable within a run")
+
+
 def main() -> None:
     test_warnings_and_skips_do_not_fail_a_run()
     test_a_failure_or_a_pending_check_exits_1()
@@ -142,6 +175,7 @@ def main() -> None:
     test_equal_checks_are_equal_whatever_sequence_the_caller_passed()
     test_report_json_shape_is_pinned()
     test_markdown_shows_each_status_and_the_headline()
+    test_the_report_says_what_was_checked_and_what_a_pass_does_not_show()
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
     sys.exit(0 if FAIL == 0 else 1)
