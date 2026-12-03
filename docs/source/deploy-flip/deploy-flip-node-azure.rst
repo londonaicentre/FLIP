@@ -177,17 +177,16 @@ again with ``FL_BACKEND=flower``.
    make logs         AZ_SUBSCRIPTION="$SUB" UNIT=flip-selftest-nvflare
    make report       AZ_SUBSCRIPTION="$SUB" FL_BACKEND=nvflare
 
-The report has twelve checks:
+The report checks:
 
 - the delivered kit, the kit staged for the FL client, and the kit file
 - the stack starting
-- the three API health endpoints
-- the sample data in OMOP and Orthanc (an imaging row, a study)
-- Orthanc refusing anonymous requests
-- a real DICOM C-STORE from Orthanc into XNAT
-- the FL client staying up
+- then everything an on-prem node checks after bring-up (:ref:`the list <onprem-node-check>`): the services, the sample data,
+  a real DICOM C-STORE from Orthanc into XNAT and its conversion, the FL client staying up, what the node's network
+  lets out, the FL client kept apart from the data stores, and no configuration drift
 
-An unreachable hub is expected at this stage, not a failure.
+The node has no hub at this stage, so the two hub rows are skipped and say why: an unreachable hub is not a failure.
+The drift row must pass here, on a stack started moments earlier.
 
 On a new node the first self-test takes about 20 minutes, most of it loading the mock OMOP and
 Orthanc data; later runs reuse that data and take about 10. ``make report`` shows the last
