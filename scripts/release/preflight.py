@@ -77,9 +77,7 @@ def dataset_of(path: Path, data: Path = DATA) -> str:
     return path.relative_to(data).parts[0]
 
 
-def check_data(
-    inputs: dict[str, set[Path]], restricted: set[str], data: Path = DATA
-) -> tuple[list[str], list[str]]:
+def check_data(inputs: dict[str, set[Path]], restricted: set[str], data: Path = DATA) -> tuple[list[str], list[str]]:
     """Missing tutorial inputs: failures, and warnings for the access-controlled ones."""
     failures, warnings = [], []
     for tutorial, paths in sorted(inputs.items()):
