@@ -103,6 +103,9 @@ class FakeCluster:
     def mounts(self, pod, container):
         return self.fl_mounts if container == "fl-client" else []
 
+    def image(self, pod):
+        return f"ghcr.io/londonaicentre/{pod.removesuffix('-0')}:v1"
+
     def logs(self, pod, lines):
         return "connecting to fl-server\nTraceback: ConnectionRefusedError\n"
 
@@ -1220,6 +1223,33 @@ def test_a_release_holding_the_sites_own_data_sends_no_study():
 # ── the report ──────────────────────────────────────────────────────────────────────
 
 
+def test_a_report_is_headed_by_what_the_node_runs_and_the_hub_it_is_joined_to():
+    cluster = FakeCluster(health='{"status":"ok","version":"v0.17.0","hub_version":"v0.17.1"}')
+    asked = cluster.exec
+    cluster.exec = lambda pod, script, stdin=None: (
+        (True, "https://hub.example/api\n") if "printenv" in script else asked(pod, script, stdin)
+    )
+
+    alone = selftest.node_checks.identity(cluster, hub=False)
+    joined = selftest.node_checks.identity(cluster, hub=True)
+
+    assert alone["flip_release"] == "v0.17.0"
+    assert alone["images"]["fl-client"] == "ghcr.io/londonaicentre/fl-client:v1"
+    assert "hub" not in alone
+    assert (joined["hub"], joined["hub_version"]) == ("https://hub.example/api", "v0.17.1")
+
+
+def test_an_identity_that_cannot_be_read_never_stops_the_report():
+    cluster = FakeCluster()
+
+    def gone(component):
+        raise RuntimeError("kubectl did not answer")
+
+    cluster.pod = gone
+
+    assert "kubectl did not answer" in selftest.node_checks.identity(cluster, hub=True)["identity"]
+
+
 def test_the_report_matches_the_node_self_tests_shape(tmp_path):
     checks = [selftest.passed("a", "fine"), selftest.failed("b", "broken | piped\nsecond line")]
 
@@ -1228,7 +1258,7 @@ def test_the_report_matches_the_node_self_tests_shape(tmp_path):
     )
 
     report = json.loads((tmp_path / "selftest-k8s-nvflare-20261010T100000Z.json").read_text())
-    assert list(report) == ["shape", "backend", "started", "finished", "ok", "checks"]
+    assert list(report) == ["shape", "backend", "checker", "started", "finished", "ok", "checks"]
     assert report["ok"] is False
     assert report["backend"] == "nvflare"
     assert report["checks"][1] == {
