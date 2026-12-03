@@ -28,7 +28,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# [#114] ✅
 @router.put(
     "/{project_id}",
     summary="Edit a project.",

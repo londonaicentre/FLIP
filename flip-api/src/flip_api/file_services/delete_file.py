@@ -27,7 +27,6 @@ from flip_api.utils.s3_client import S3Client
 router = APIRouter(prefix="/files", tags=["file_services"])
 
 
-# [#114] ✅
 @router.delete("/model/{model_id}/{file_name}", response_model=dict[str, str])
 def delete_model_file(
     model_id: UUID,

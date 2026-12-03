@@ -389,7 +389,6 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
         ) from e
 
 
-# [#114] ✅
 @router.post(
     "/cohort/results",
     summary="Receive and process cohort query results from a participating trust.",

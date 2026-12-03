@@ -54,9 +54,6 @@ def retrieve_model_step_function_endpoint(
         logger.info(f"Retrieving status for model: {model_id}")
 
         # TODO: Implement actual logic to retrieve model status from logs
-        # model_status = retrieve_model_status_from_logs(model_id=model_id, db=db, user_id=user_id)
-
-        # logger.info(f"Found status {model_status} for model {model_id} in logs")
 
         # Step 2: Update Model Status
         if not update_model_status(model_id=model_id, status=None, session=db):
