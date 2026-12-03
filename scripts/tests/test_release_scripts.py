@@ -245,6 +245,25 @@ class RunStep(unittest.TestCase):
 class Verify(unittest.TestCase):
     REPO = Path("/w/flip")
 
+    def test_health_waits_for_a_hub_that_is_still_starting(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = json.dumps({"status": "ok", "version": "0.13.0"}).encode()
+        starting = ConnectionResetError("Remote end closed connection without response")
+        with (
+            mock.patch.object(verify.urllib.request, "urlopen", side_effect=[starting, starting, answer]) as get,
+            mock.patch.object(verify.time, "sleep"),
+        ):
+            assert verify.check_health("18080", "v0.13.0") == []
+        assert get.call_count == 3
+
+    def test_health_gives_up_at_the_deadline(self):
+        with (
+            mock.patch.object(verify.urllib.request, "urlopen", side_effect=ConnectionRefusedError("refused")),
+            mock.patch.object(verify.time, "sleep"),
+        ):
+            (problem,) = verify.check_health("18080", "v0.13.0", wait=0)
+        assert "unreachable after 0 s" in problem
+
     def test_this_checkout_at_the_instance_tag_passes(self):
         found = [
             container("rel0130-deploy-flip-api-1", "ghcr.io/londonaicentre/flip-api:rel0130", "/w/flip/deploy"),
