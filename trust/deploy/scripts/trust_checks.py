@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -107,6 +107,17 @@ def exit_code(checks: list[Check]) -> int:
     if not checks or statuses & set(_NOT_READY):
         return 1
     return 2 if Status.ERROR in statuses else 0
+
+
+def not_covered(checks: list[Check], limits: Mapping[str, Sequence[str]]) -> list[str]:
+    """What this run's rows do not show: the stated limits of each row that ran, each said once.
+
+    ``limits`` is keyed by row name. A row that was skipped, is pending or could not run adds nothing: it
+    showed nothing a reader could take for more than it is.
+    """
+    ran = (Status.PASS, Status.WARN, Status.FAIL)
+    lines = (line for check in checks if check.status in ran for line in limits.get(check.name, ()))
+    return list(dict.fromkeys(lines))
 
 
 def _cell(text: str) -> str:

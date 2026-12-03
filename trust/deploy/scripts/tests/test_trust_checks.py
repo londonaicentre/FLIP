@@ -168,6 +168,20 @@ def test_the_report_says_what_was_checked_and_what_a_pass_does_not_show() -> Non
     _assert(tc.checker_version() == tc.checker_version() != "", "the version is stable within a run")
 
 
+def test_only_a_row_that_ran_states_its_limits_and_each_limit_once() -> None:
+    limits = {"a": ("shared", "only a"), "b": ("shared",), "c": ("only c",), "d": ("only d",)}
+    checks = [
+        Check("a", Status.PASS),
+        Check("b", Status.WARN),
+        Check("c", Status.PENDING),
+        Check("d", Status.SKIPPED),
+        Check("unlisted", Status.FAIL),
+    ]
+    said = tc.not_covered(checks, limits)
+    _assert(said == ["shared", "only a"], "rows that ran, in row order, a shared limit once", str(said))
+    _assert(tc.not_covered([Check("c", Status.ERROR)], limits) == [], "a row that could not run states none")
+
+
 def main() -> None:
     test_warnings_and_skips_do_not_fail_a_run()
     test_a_failure_or_a_pending_check_exits_1()
@@ -176,6 +190,7 @@ def main() -> None:
     test_report_json_shape_is_pinned()
     test_markdown_shows_each_status_and_the_headline()
     test_the_report_says_what_was_checked_and_what_a_pass_does_not_show()
+    test_only_a_row_that_ran_states_its_limits_and_each_limit_once()
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
     sys.exit(0 if FAIL == 0 else 1)

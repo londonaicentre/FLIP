@@ -465,9 +465,7 @@ def check_fl_client_isolated(node: Node) -> Check:
 
 def not_covered(checks: list[Check], limits: dict[str, tuple[str, ...]] | None = None) -> list[str]:
     """What this run's rows do not show: the stated limits of each row that ran (:data:`LIMITS`, plus a platform's)."""
-    ran = (trust_checks.Status.PASS, trust_checks.Status.WARN, trust_checks.Status.FAIL)
-    known = {**LIMITS, **(limits or {})}
-    return [line for check in checks if check.status in ran for line in known.get(check.name, ())]
+    return trust_checks.not_covered(checks, {**LIMITS, **(limits or {})})
 
 
 def check_omop_seeded(node: Node) -> Check:
