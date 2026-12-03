@@ -187,6 +187,19 @@ class _Stack:
         )
         return result.stdout.strip()
 
+    def into_the_next_second(self, path: str) -> None:
+        """Wait until the clock has left the second ``path`` was last changed in.
+
+        The rules under test compare two files with dash's ``-nt``, which reads whole seconds, so a file written in
+        the same second as ``path`` is "not newer". In a real upgrade the next step comes minutes later; here it can
+        come in the same second, so the tests wait for that second to pass rather than race the runner (FLIP#2296).
+        """
+        # Both clocks are read inside one container, so a host whose clock differs from Docker's cannot end it early.
+        done = self.sh(
+            f'test -e {path} || exit 1; while [ "$(date +%s)" -le "$(stat -c %Y {path})" ]; do sleep 0.1; done; echo ok'
+        )
+        assert done == "ok", f"{path} is not in the data volume"
+
     def psql(self, container: str, sql: str) -> str:
         return _run("docker", "exec", container, "psql", "-XqAt", "-U", "postgres", "-d", "xnat", "-c", sql).stdout
 
@@ -254,6 +267,8 @@ def _move_to_the_new_major(stack):
     assert (stack.plan / "plan").read_text().strip() == "dump", decide.stdout
     assert "PostgreSQL 12 to 16" in decide.stdout
 
+    # The new image restores only a dump newer than the old server's last start.
+    stack.into_the_next_second("/var/lib/postgresql/data/postmaster.opts")
     # The scaler's half, which has no cluster here: xnat-web is stopped, so the dump may start.
     (stack.plan / "go").write_text("")
     dump = stack.hook("xnat-db-migrate-dump.sh")
@@ -300,10 +315,8 @@ def test_a_rollback_is_dumped_again_on_the_next_upgrade(stack):
 
     # As the guard's remedy tells the operator: pin the old image, let it run again, then move forward.
     _run("docker", "stop", new)
-    # The rule being tested is `postmaster.opts -nt <restore marker>`, and the image's /bin/sh is dash,
-    # which compares whole seconds: a restart in the same second as the marker reads as "not newer".
-    # A real rollback is minutes later, so put the marker a second away rather than race the runner.
-    time.sleep(2)
+    # The rule being tested: the old server has started since the restore marker was written.
+    stack.into_the_next_second("/var/lib/postgresql/data/pg16/xnat-restored")
     _run("docker", "start", old)
     stack.wait_ready(old)
     decide = stack.hook("xnat-db-migrate-decide.sh")

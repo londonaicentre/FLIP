@@ -597,7 +597,7 @@ release-verify: _release-tag
 	@python3 scripts/release/verify.py $(RELEASE_ARGS)
 release-gates: _release-tag
 	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(GATES),--gates "$(GATES)") \
-		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep)
+		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep) $(if $(TUTORIAL_JOBS),--tutorial-jobs $(TUTORIAL_JOBS))
 release-record: _release-tag
 	@python3 scripts/release/record.py --tag "$(TAG)" $(if $(PR),--pr "$(PR)") $(if $(APPLY),--apply)
 release-main-check: _release-tag

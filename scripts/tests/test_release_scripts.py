@@ -25,13 +25,16 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -43,6 +46,7 @@ import instance  # noqa: E402
 import main_check  # noqa: E402
 import prepare  # noqa: E402
 import record  # noqa: E402
+import tutorials  # noqa: E402
 import verify  # noqa: E402
 from release_lib import ReleaseError, default_instance, documented_value, placeholders, read_env  # noqa: E402
 
@@ -240,6 +244,32 @@ class RunStep(unittest.TestCase):
 
 class Verify(unittest.TestCase):
     REPO = Path("/w/flip")
+
+    def test_health_waits_for_a_hub_that_is_still_starting(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = json.dumps({"status": "ok", "version": "0.13.0"}).encode()
+        starting = ConnectionResetError("Remote end closed connection without response")
+        with (
+            mock.patch.object(verify.urllib.request, "urlopen", side_effect=[starting, starting, answer]) as get,
+            mock.patch.object(verify.time, "sleep"),
+        ):
+            assert verify.check_health("18080", "v0.13.0") == []
+        assert get.call_count == 3
+
+    def test_health_reports_an_error_status_at_once(self):
+        error = verify.urllib.error.HTTPError("http://x", 404, "Not Found", {}, None)
+        with mock.patch.object(verify.urllib.request, "urlopen", side_effect=error) as get:
+            (problem,) = verify.check_health("18080", "v0.13.0")
+        assert get.call_count == 1
+        assert "answered 404 Not Found" in problem
+
+    def test_health_gives_up_at_the_deadline(self):
+        with (
+            mock.patch.object(verify.urllib.request, "urlopen", side_effect=ConnectionRefusedError("refused")),
+            mock.patch.object(verify.time, "sleep"),
+        ):
+            (problem,) = verify.check_health("18080", "v0.13.0", wait=0)
+        assert "unreachable after 0 s" in problem
 
     def test_this_checkout_at_the_instance_tag_passes(self):
         found = [
@@ -727,6 +757,199 @@ class MainCheck(unittest.TestCase):
             assert main_check.data_version_moved() is None
             moved = main_check.DATA_VERSION
             assert main_check.data_version_moved() == "20261125"
+
+
+class HeadStart(unittest.TestCase):
+    """The instance's images build beside the tutorials, and the instance gate waits for them (FLIP#2298)."""
+
+    def run_with(self, selected: list[str], codes: dict[str, int] | None = None, build: str = "pass"):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        order: list[str] = []
+        stamp = tmp / "built"
+        script = f"import pathlib,time; time.sleep(0.3); pathlib.Path({str(stamp)!r}).write_text('x')"
+        if build == "slow":
+            script = "import time; time.sleep(30)"
+
+        def head_start():
+            order.append("head-start")
+            return subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+
+        # Each gate records when it ran and whether the build had finished by then.
+        fake = {
+            n: gates.Gate(
+                n,
+                [[sys.executable, "-c", f"import pathlib; print(pathlib.Path({str(stamp)!r}).exists())"]],
+                lambda lines, n=n: order.append(f"{n}:{lines[-1][1]}") or {},
+            )
+            for n in gates.ORDER
+        }
+        for n, code in (codes or {}).items():
+            fake[n].steps = [[sys.executable, "-c", f"raise SystemExit({code})"]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            gates.run(fake, selected, tmp, {}, {}, False, "", head_start)
+        return order
+
+    def test_the_build_starts_with_the_tutorials_and_the_instance_waits_for_it(self):
+        order = self.run_with(list(gates.ORDER))
+        assert order.index("head-start") == order.index("integration:False") + 1, order
+        assert "instance:True" in order, order
+
+    def test_no_build_without_the_instance_gate_or_the_tutorials(self):
+        assert "head-start" not in self.run_with(["tutorials-nvflare", "tutorials-flower"])
+        assert "head-start" not in self.run_with(["instance", "smoke-nvflare"])
+
+    def test_a_failure_stops_the_build(self):
+        start = time.monotonic()
+        order = self.run_with(list(gates.ORDER), codes={"tutorials-nvflare": 1}, build="slow")
+        assert "head-start" in order
+        assert time.monotonic() - start < 20, "the head-start build was left running"
+
+    def test_build_only_runs_the_image_builds_and_nothing_else(self):
+        with mock.patch.object(instance, "run_step") as step, mock.patch.object(instance, "instance_env"):
+            instance.bring_up("rel0001", build_only=True)
+        ran = [c.args[0] for c in step.call_args_list]
+        assert ran == instance.build_steps("rel0001")
+        with mock.patch.object(instance, "run_step") as step, mock.patch.object(instance, "instance_env"):
+            instance.bring_up("rel0001")
+        full = [c.args[0] for c in step.call_args_list]
+        assert full[3:6] == instance.build_steps("rel0001"), full
+        assert full[-1][:2] == ["make", "up"], full
+
+
+class TutorialRunner(unittest.TestCase):
+    """The FLARE tutorials run a few at a time, each one's output in one block (FLIP#2298)."""
+
+    def tutorial(self, root: Path, name: str, recipe: str) -> Path:
+        d = root / "cat" / name
+        d.mkdir(parents=True)
+        (d / ".env.app").write_text("")
+        (d / "Makefile").write_text(f"run:\n\t@{recipe}\n")
+        return d
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def run_all(self, dirs: list[Path], jobs: int) -> tuple[int, str, float]:
+        out = io.StringIO()
+        start = time.monotonic()
+        with contextlib.redirect_stdout(out):
+            code = tutorials.run_all(dirs, jobs, {"PATH": "/usr/bin:/bin"})
+        return code, out.getvalue(), time.monotonic() - start
+
+    def test_the_tutorials_found_are_the_makefiles(self):
+        listed = subprocess.run(
+            ["make", "-s", "-C", str(ROOT / "fl-tutorials" / "nvflare"), "list-tutorials"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        names = re.findall(r"^\s+- (\S+)", listed, re.M)
+        assert [d.name for d in tutorials.tutorial_dirs()] == names
+
+    def test_each_tutorial_has_its_own_simulator_workspace(self):
+        workspaces = [
+            re.search(r'default="(/tmp/nvflare/[^"]+)"', (d / "job.py").read_text()) for d in tutorials.tutorial_dirs()
+        ]
+        assert all(workspaces), "a FLARE tutorial's job.py no longer names its workspace"
+        assert len({w[1] for w in workspaces}) == len(workspaces), "two tutorials share a simulator workspace"
+
+    def test_two_at_a_time_overlap_and_each_block_stays_whole(self):
+        dirs = [self.tutorial(self.tmp, n, f"echo {n} one; sleep 1; echo {n} two") for n in ("a", "b")]
+        code, out, seconds = self.run_all(dirs, 2)
+        assert code == 0, out
+        assert seconds < 1.9, (seconds, out)
+        for n in ("a", "b"):
+            block = out.split(f"🚀 Running FLARE tutorial {n}\n", 1)[1].split("⏱️", 1)[0]
+            assert block == f"{n} one\n{n} two\n", out
+        metrics = gates.tutorial_metrics([(0.0, line) for line in out.splitlines()])
+        assert [(r["name"], r["passed"], r["seconds"]) for r in metrics["tutorials"]] in (
+            [("a", True, 1), ("b", True, 1)],
+            [("b", True, 1), ("a", True, 1)],
+        ), metrics
+
+    def test_a_failure_starts_no_more_and_fails_the_run(self):
+        dirs = [self.tutorial(self.tmp, "bad", "exit 3"), self.tutorial(self.tmp, "next", "echo ran")]
+        code, out, _ = self.run_all(dirs, 1)
+        assert code == 1
+        assert "❌ tutorial bad failed" in out, out
+        assert "ran" not in out, out
+        metrics = gates.tutorial_metrics([(0.0, line) for line in out.splitlines()])
+        assert metrics["total"] == 1, metrics
+        assert metrics["passed"] == 0, metrics
+
+    def test_a_skip_inside_a_block_is_counted_as_skipped(self):
+        dirs = [self.tutorial(self.tmp, "restricted", "echo '⏭️ tutorial restricted skipped'")]
+        _, out, _ = self.run_all(dirs, 2)
+        assert gates.tutorial_metrics([(0.0, line) for line in out.splitlines()])["skipped"] == 1
+
+    def test_a_makefile_default_is_not_overridden_by_the_shell(self):
+        d = self.tutorial(self.tmp, "ws", 'echo "workspace=$(WORKSPACE)"')
+        (d / "Makefile").write_text("WORKSPACE ?= /tmp/nvflare/ws\nrun:\n\t@echo workspace=$(WORKSPACE)\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tutorials.run_all([d], 1, {"PATH": "/usr/bin:/bin", "WORKSPACE": "/shared"})
+        assert "workspace=/tmp/nvflare/ws" in out.getvalue(), out.getvalue()
+        assert "WORKSPACE" in tutorials.own_settings(
+            next(t for t in tutorials.tutorial_dirs() if t.name == "arkplus_fine_tuning")
+        )
+
+    def test_each_tutorial_writes_its_own_log_as_it_runs(self):
+        d = self.tutorial(self.tmp, "slow", "echo first; sleep 2; echo second")
+        logs = self.tmp / "logs"
+        logs.mkdir()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            future = ThreadPoolExecutor(1).submit(tutorials.run_all, [d], 1, {"PATH": "/usr/bin:/bin"}, logs)
+            log = logs / "slow.log"
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline and not (log.exists() and log.read_text()):
+                time.sleep(0.05)
+            assert log.read_text() == "first\n"  # while the tutorial is still running
+            assert future.result() == 0
+        assert log.read_text() == "first\nsecond\n"
+
+    def test_a_new_release_orders_by_the_latest_earlier_result(self):
+        for tag, age in (("v0.1.0", 200), ("v0.2.0", 100)):
+            path = self.tmp / "release-gates" / tag / "tutorials-nvflare.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("{}")
+            os.utime(path, (time.time() - age, time.time() - age))
+        assert (
+            gates.tutorial_times("v0.3.0", self.tmp) == self.tmp / "release-gates" / "v0.2.0" / "tutorials-nvflare.json"
+        )
+        assert gates.tutorial_times("v0.1.0", self.tmp).parent.name == "v0.1.0"
+        assert gates.tutorial_times("v0.1.0", self.tmp / "nowhere") is None
+
+    def test_tutorial_jobs_below_one_is_refused_before_any_gate(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(gates, "assert_clean") as started:
+            try:
+                gates.main(["--tag", "v0.0.1", "--tutorial-jobs", "0"])
+            except SystemExit as e:  # argparse refuses with exit 2
+                code = e.code
+        assert code == 2
+        assert "--tutorial-jobs must be 1 or more" in err.getvalue()
+        started.assert_not_called()
+
+    def test_the_longest_start_first_and_new_ones_before_them(self):
+        dirs = [Path(n) for n in ("a", "b", "c", "new")]
+        times = {"a": 30, "b": 200, "c": 90}
+        assert [d.name for d in tutorials.longest_first(dirs, times)] == ["new", "b", "c", "a"]
+
+    def test_times_come_from_an_earlier_result(self):
+        result = self.tmp / "tutorials-nvflare.json"
+        result.write_text(json.dumps({"metrics": {"tutorials": [{"name": "a", "seconds": 7}, {"name": "b"}]}}))
+        assert tutorials.earlier_times(result) == {"a": 7}
+        assert tutorials.earlier_times(self.tmp / "absent.json") == {}
+
+    def test_the_flare_gate_runs_them_with_the_jobs_asked_for(self):
+        step = gates.build_gates("v0.0.1", "rel0001", lambda: "", tutorial_jobs=3)["tutorials-nvflare"].steps[0]
+        assert step[1].endswith("tutorials.py"), step
+        assert step[step.index("--jobs") + 1] == "3", step
+        flower = gates.build_gates("v0.0.1", "rel0001", lambda: "")["tutorials-flower"].steps[0]
+        assert flower == ["make", "-C", "fl-tutorials", "run-all-tutorials", "FL_BACKEND=flower"]
 
 
 if __name__ == "__main__":

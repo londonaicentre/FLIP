@@ -22,7 +22,9 @@
 3. Provisions both FL backends, builds the FL images at the instance tag, fetches the XNAT plugins, and runs
    ``make up BUILD=true`` so every repo-built image (hub, trusts, omop-db, XNAT, FL) comes from this commit.
 
-``--write-only`` stops after step 2. Run ``make release-verify`` afterwards.
+``--write-only`` stops after step 2. ``--build-only`` does only step 3's image builds and the plugin download, and
+writes nothing else: ``release-gates`` runs it while the tutorials hold the GPU, so the bring-up finds them cached.
+Run ``make release-verify`` afterwards.
 """
 
 from __future__ import annotations
@@ -185,18 +187,24 @@ def write_files(instance: str, offset: int, force: bool, repo: Path = REPO) -> l
     return list(targets)
 
 
-def bring_up(instance: str, repo: Path = REPO) -> None:
-    """Provision, build every image at the instance tag and start the stack, each step through its make target."""
-    args = instance_make_args(instance)
-    steps = [
-        ["make", "-C", "fl-services/nvflare", "provision-2-nets"],
-        ["make", "-C", "fl-services/flower", "provision", "NET_NUMBER=1"],
-        ["make", "-C", "fl-services/flower", "provision", "NET_NUMBER=2"],
+def build_steps(instance: str) -> list[list[str]]:
+    """The slow part of the bring-up that needs no stack: both backends' FL images and the XNAT plugins."""
+    return [
         ["make", "build-fl", "FL_BACKEND=nvflare", f"DOCKER_FL_TAG={instance}"],
         ["make", "build-fl", "FL_BACKEND=flower", f"DOCKER_FL_TAG={instance}"],
         ["make", "-C", "trust", "prepare-artifacts"],
-        ["make", "up", "BUILD=true", "FL_BACKEND=nvflare", *args],
     ]
+
+
+def bring_up(instance: str, repo: Path = REPO, build_only: bool = False) -> None:
+    """Provision, build every image at the instance tag and start the stack, each step through its make target."""
+    provision = [
+        ["make", "-C", "fl-services/nvflare", "provision-2-nets"],
+        ["make", "-C", "fl-services/flower", "provision", "NET_NUMBER=1"],
+        ["make", "-C", "fl-services/flower", "provision", "NET_NUMBER=2"],
+    ]
+    up = [["make", "up", "BUILD=true", "FL_BACKEND=nvflare", *instance_make_args(instance)]]
+    steps = build_steps(instance) if build_only else provision + build_steps(instance) + up
     env = instance_env(instance, repo)
     for step in steps:
         run_step(step, repo, env)
@@ -228,12 +236,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr", default="")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--write-only", action="store_true")
+    parser.add_argument("--build-only", action="store_true")
     a = parser.parse_args(argv)
     try:
         instance = a.instance or default_instance(a.tag)
         assert_clean()
         sha = assert_at_pr_head(a.pr or None)
         print(f"🏷  {a.tag} at {sha[:9]} → instance {instance}, ports +{a.port_offset}")
+        if a.build_only:
+            bring_up(instance, build_only=True)
+            print(f"✅ {instance}'s FL images and XNAT plugins are built")
+            return 0
         write_files(instance, a.port_offset, a.force)
         if not a.write_only:
             bring_up(instance)

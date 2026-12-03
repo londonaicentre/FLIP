@@ -12,7 +12,7 @@
 #
 """Run a release's pre-release gates in order and record each as JSON (FLIP#1608).
 
-``make release-gates TAG=v0.13.0 [INSTANCE=rel0130] [PR=<n>] [GATES=a,b] [CONTINUE=1] [KEEP=1]``
+``make release-gates TAG=v0.13.0 [INSTANCE=rel0130] [PR=<n>] [GATES=a,b] [CONTINUE=1] [KEEP=1] [TUTORIAL_JOBS=2]``
 
 Gates, in this order, quickest feedback first: ``make unit_test`` and ``make integration_test`` (each suite starts
 its own throwaway containers, so neither needs the instance), then both tutorial suites, all on a quiet host (no stack
@@ -20,6 +20,11 @@ up yet: beside a full stack, other tenants' load pushed flip-ui's first tests pa
 (``release-instance``); the FLARE smoke (after ``release-verify``); the switch to Flower (``restart-fl``, then verify
 again); the Flower smoke, reusing the FLARE smoke's project so the images are pulled once; and teardown, which runs
 even after a failure unless ``KEEP=1``.
+
+Two things overlap to save time (FLIP#2298). The FLARE tutorials run ``TUTORIAL_JOBS`` at a time (``tutorials.py``);
+Flower's run one at a time. And when the tutorials start, the instance's FL images and XNAT plugins start building
+beside them (``instance.py --build-only``, logged to ``head-start.log``), so the instance gate finds them cached.
+That build fails nothing: the instance gate builds again and reports what went wrong.
 
 Each gate writes ``release-gates/<TAG>/<gate>.json`` (commit, host, GPU, times, exit code, log path, metrics)
 beside its log. A failed gate stops the run — later gates are recorded as not run — unless ``CONTINUE=1``; a
@@ -180,8 +185,12 @@ def tutorial_metrics(lines: list[tuple[float, str]]) -> dict:
             runs[-1]["dp_reports"] = runs[-1].get("dp_reports", 0) + 1
         elif DP_OVER_CLIPPED in line:
             runs[-1]["dp_over_clipped"] = runs[-1].get("dp_over_clipped", 0) + 1
+        elif took := re.search(r"⏱\S* tutorial \S+ took (\d+) s", line):
+            # tutorials.py prints each block when the tutorial ends, so the time between start lines is not its own.
+            runs[-1]["seconds"] = int(took[1])
     if runs and "_t" in runs[-1]:
-        runs[-1]["seconds"] = round(lines[-1][0] - runs[-1].pop("_t"))
+        t0 = runs[-1].pop("_t")
+        runs[-1].setdefault("seconds", round(lines[-1][0] - t0))
     skipped = sum(bool(r.get("skipped")) for r in runs)
     return {"tutorials": runs, "passed": sum(r["passed"] for r in runs), "skipped": skipped, "total": len(runs)}
 
@@ -309,9 +318,25 @@ def skip_gate(name: str, out_dir: Path, base: dict) -> dict:
     return result
 
 
-def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_offset: int = 10000) -> dict[str, Gate]:
+def tutorial_times(tag: str, repo: Path = REPO) -> Path | None:
+    """The FLARE tutorial result to order this run by: this release's, else the latest earlier release's."""
+    own = gates_dir(tag, repo) / "tutorials-nvflare.json"
+    if own.exists():
+        return own
+    earlier = sorted((repo / "release-gates").glob("*/tutorials-nvflare.json"), key=lambda p: p.stat().st_mtime)
+    return earlier[-1] if earlier else None
+
+
+def build_gates(
+    tag: str, instance: str, project_id: Callable[[], str], port_offset: int = 10000, tutorial_jobs: int = 2
+) -> dict[str, Gate]:
     """The gates, each through the repo's own make targets and with the instance's settings."""
     args = instance_make_args(instance)
+    release = Path(__file__).resolve().parent
+    flare_tutorials = [sys.executable, str(release / "tutorials.py"), "--jobs", str(tutorial_jobs)]
+    flare_tutorials += ["--log-dir", str(gates_dir(tag) / "tutorials-nvflare")]
+    times = tutorial_times(tag)
+    flare_tutorials += ["--times", str(times)] if times else []
 
     def verified() -> list[str]:
         return verify_mod.verify(tag, instance)
@@ -336,7 +361,7 @@ def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_off
         return ["make", "e2e_smoke", "FL_BACKEND=flower", *([f"EXTRA_ARGS=--project-id {pid}"] if pid else []), *args]
 
     gates = [
-        Gate("tutorials-nvflare", [["make", "-C", "fl-tutorials", "run-all-tutorials"]], tutorial_metrics),
+        Gate("tutorials-nvflare", [flare_tutorials], tutorial_metrics),
         Gate(
             "tutorials-flower",
             [["make", "-C", "fl-tutorials", "run-all-tutorials", "FL_BACKEND=flower"]],
@@ -349,7 +374,7 @@ def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_off
         Gate(
             "instance",
             [
-                [sys.executable, str(REPO / "scripts" / "release" / "instance.py"), "--tag", tag]
+                [sys.executable, str(release / "instance.py"), "--tag", tag]
                 + ["--instance", instance, "--port-offset", str(port_offset), "--force"]
             ],
         ),
@@ -378,10 +403,16 @@ def run(
     env: dict[str, str] | Callable[[], dict[str, str]],
     keep_going: bool,
     instance: str = "",
+    head_start: Callable[[], subprocess.Popen] | None = None,
 ) -> dict[str, dict]:
-    """Run the selected gates in order; after a failure the rest are not run (bar teardown) unless ``keep_going``."""
+    """Run the selected gates in order; after a failure the rest are not run (bar teardown) unless ``keep_going``.
+
+    ``head_start`` starts the instance's image builds; it is called when the first tutorial gate starts, if the
+    instance gate is selected, and the instance gate waits for it.
+    """
     results: dict[str, dict] = {}
     failed = False
+    building: subprocess.Popen | None = None
     try:
         for name in selected:
             if name == "teardown":
@@ -389,6 +420,16 @@ def run(
             if failed and not keep_going:
                 results[name] = skip_gate(name, out_dir, base)
                 continue
+            if head_start and building is None and name.startswith("tutorials-") and "instance" in selected:
+                building = head_start()
+            if name == "instance" and building is not None:
+                code = building.wait()
+                print(
+                    "🏗  the instance's images were built during the tutorials"
+                    if code == 0
+                    else f"⚠️  the head-start build failed ({code}, {out_dir / 'head-start.log'}); the instance builds",
+                    flush=True,
+                )
             results[name] = run_gate(gates[name], out_dir, base, env() if callable(env) else env)
             if results[name]["status"] == "failed":
                 failed = True
@@ -396,6 +437,16 @@ def run(
                     saved = collect_logs(instance, out_dir / "container-logs" / name)
                     print(f"🗂  saved {len(saved)} container log(s) → {out_dir / 'container-logs' / name}", flush=True)
     finally:
+        if building is not None and building.poll() is None:
+            # Its own session (see main), so this stops the make and docker build under it, not only Python.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(building.pid, signal.SIGTERM)
+            try:
+                building.wait(timeout=60)
+            except subprocess.TimeoutExpired:  # a build that ignores SIGTERM must not keep teardown from running
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(building.pid, signal.SIGKILL)
+                building.wait()
         if "teardown" in selected:
             results["teardown"] = run_gate(gates["teardown"], out_dir, base, env() if callable(env) else env)
     return results
@@ -421,7 +472,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gates", default="", help=f"comma-separated subset of: {', '.join(ORDER)}")
     parser.add_argument("--continue-on-failure", action="store_true")
     parser.add_argument("--keep", action="store_true", help="leave the instance up (skip teardown)")
+    parser.add_argument("--tutorial-jobs", type=int, default=2, help="FLARE tutorials run at a time")
     a = parser.parse_args(argv)
+    if a.tutorial_jobs < 1:
+        parser.error("--tutorial-jobs must be 1 or more")
     try:
         instance = a.instance or default_instance(a.tag)
         assert_clean()
@@ -456,8 +510,24 @@ def main(argv: list[str] | None = None) -> int:
     if not (REPO / env_file_name(instance)).exists():
         instance_mod.write_files(instance, a.port_offset, force=True)
 
-    gates = build_gates(a.tag, instance, project_id, a.port_offset)
-    results = run(gates, selected, out_dir, base, lambda: instance_env(instance), a.continue_on_failure, instance)
+    def head_start() -> subprocess.Popen:
+        print(f"🏗  building the instance's images while the tutorials run → {out_dir / 'head-start.log'}", flush=True)
+        cmd = [sys.executable, str(Path(__file__).resolve().parent / "instance.py"), "--tag", a.tag]
+        with (out_dir / "head-start.log").open("w") as log:
+            return subprocess.Popen(
+                [*cmd, "--instance", instance, "--build-only"],
+                cwd=REPO,
+                env=instance_env(instance),
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+    gates = build_gates(a.tag, instance, project_id, a.port_offset, a.tutorial_jobs)
+    results = run(
+        gates, selected, out_dir, base, lambda: instance_env(instance), a.continue_on_failure, instance, head_start
+    )
     failed = [n for n, r in results.items() if r["status"] == "failed"]
     print(f"{'❌ failed: ' + ', '.join(failed) if failed else '✅ all selected gates passed'} — results in {out_dir}")
     return 1 if failed else 0
