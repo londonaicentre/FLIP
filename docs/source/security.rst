@@ -439,8 +439,8 @@ Software supply chain and change control
 - **Container images publish only after their tests pass**, so a failing build cannot
   become a deployable artefact. Deployments pin immutable commit-sha tags rather than
   moving labels.
-- **Every change is peer-reviewed**, with automated acceptance checks, DCO sign-off, and a
-  protected mainline.
+- **Every change is peer-reviewed** against its issue's acceptance criteria, with automated
+  tests and checks in CI, DCO sign-off, and a protected mainline.
 - **Infrastructure is defined as code** and validated automatically in CI.
 
 *************************************

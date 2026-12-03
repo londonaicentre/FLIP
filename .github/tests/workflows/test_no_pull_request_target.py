@@ -27,7 +27,12 @@ import unittest
 from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
-TRIGGER = re.compile(r"^[^#]*\bpull_request_target\b", re.MULTILINE)
+# The trigger as a key (`pull_request_target:`), a list entry (`- pull_request_target`) or in `on:` itself;
+# a mention elsewhere, such as `github.event_name != 'pull_request_target'`, is not a trigger.
+TRIGGER = re.compile(
+    r"^\s*(?:-\s*pull_request_target\s*(?:#.*)?$|pull_request_target\s*:|on:[^#\n]*\bpull_request_target\b)",
+    re.MULTILINE,
+)
 
 
 class NoPullRequestTarget(unittest.TestCase):
