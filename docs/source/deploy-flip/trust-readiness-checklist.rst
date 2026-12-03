@@ -242,8 +242,10 @@ Most sites need only the usual outbound 443 rule. These answers, which only the 
 yours needs more. Settle them before the node is built:
 
 - **How does the node reach the internet?** Directly, through a firewall with an allow-list, is the normal case and
-  needs one rule. A site whose only route is an explicit web proxy is not supported yet. A site with no internet
-  route for this traffic needs a site-to-site VPN (:ref:`site-to-site-vpn`).
+  needs one rule. Where the only route is an explicit web proxy, a Flower node works through it once its containers
+  are given the proxy (:ref:`onprem-forward-proxy`); an NVIDIA FLARE client does not use a proxy and still needs a
+  firewall rule to the FL endpoint. A site with no internet route for this traffic needs a site-to-site VPN
+  (:ref:`site-to-site-vpn`).
 - **Does the firewall classify traffic by application?** Palo Alto, Fortinet and Check Point devices do. A rule that
   allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection
   opens, the TLS handshake starts, and the connection is reset with nothing read back. The FL endpoint listens on
