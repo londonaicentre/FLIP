@@ -28,9 +28,9 @@ directly:
   ``LocalDpMod(...)`` bakes its parameters into the module source. Reading them from
   ``context.run_config`` on each call gives the same ergonomics as the FLARE filter's ``off``
   flag: DP-on and DP-off runs use an identical app, with no component added or removed.
-* **Integer buffers are passed through untouched.** Flower's ``clip_inputs_inplace`` scales each
-  array in place by a float, which raises ``UFuncTypeError`` on an integer array the moment
-  clipping actually engages. Real models hit this: MONAI's ``DenseNet121`` state dict carries 121
+* **Integer buffers are passed through untouched.** Flower's DP helpers refuse any non-floating
+  array with a ``ValueError`` (flwr >= 1.45, flwrlabs/flower#8381), so a bare ``LocalDpMod`` fails
+  on every update that carries one. Real models do: MONAI's ``DenseNet121`` state dict carries 121
   int64 ``num_batches_tracked`` BatchNorm counters, and the spleen ``UNet`` (``norm="batch"``)
   carries its own. Those counters are step counts rather than learned parameters, so only the
   floating-point arrays are clipped and noised.
@@ -235,8 +235,8 @@ def flip_local_dp_mod(msg: Message, context: Context, call_next: ClientAppCallab
     reply_arrays = reply_record.to_numpy_ndarrays(keep_input=False)
 
     # Integer entries (BatchNorm's num_batches_tracked and friends) are step counters, not learned
-    # parameters. They are excluded because Flower's in-place float scaling cannot write back into
-    # an integer array once clipping engages. Any OTHER non-float dtype (bool masks, complex
+    # parameters. They are excluded because Flower's DP helpers reject any non-floating array.
+    # Any OTHER non-float dtype (bool masks, complex
     # weights, ...) has no counter precedent — it may carry learned values, so passing it through
     # would be a silent unprivatised release: fail loudly instead. (Integer-quantised weights would
     # also pass the integer test; dtype alone cannot tell them from counters — see the docs.)

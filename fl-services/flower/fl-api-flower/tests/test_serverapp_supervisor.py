@@ -69,7 +69,7 @@ fi
 sleep "${STUB_SERVERAPP_SECONDS:-1}"
 """
 
-# Launches flwr-serverapp the way flwr 1.43's SuperExec does: a Popen it never waits for.
+# Launches flwr-serverapp the way flwr 1.45's SuperExec does: a Popen it never waits for.
 PY_SUPEREXEC = """#!{python}
 import os, signal, subprocess, sys, time
 with open(os.path.join(os.environ["STUB_DIR"], "superexec.pid"), "w") as f:
