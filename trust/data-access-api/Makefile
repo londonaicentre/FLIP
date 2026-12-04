@@ -28,33 +28,37 @@ docker_command = docker compose --project-directory .. -f ../deploy/compose/comp
 run_clean = run --rm --remove-orphans
 mypy_command = uv run mypy . --ignore-missing-imports
 
-build:
+build: ## Build this service's image
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) -p trust1 build $(service_name)
-up:
+up: ## Start this service in Docker Compose
 #   For testing, set network to trust 1
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) up $(service_name)
-down:
+down: ## Stop this service's container
 	$(docker_command) down --remove-orphans $(service_name)
-shell:
+shell: ## A shell in a fresh container of this service
 	$(docker_command) $(run_clean) $(service_name) /bin/bash
-lint:
+lint: ## Ruff, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(lint_command)
-mypy:
+mypy: ## Mypy, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test:
+test: ## Ruff, mypy, then the tests with an HTML coverage report
 	BASE_IMAGES_DOWNLOAD_DIR="/tmp/images" \
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)
-local_lint:
+local_lint: ## Ruff, on this host
 	$(lint_command)
-local_mypy:
+local_mypy: ## Mypy, on this host
 	$(mypy_command)
-local_test:
+local_test: ## Ruff, mypy, then the unit tests, on this host
 	BASE_IMAGES_DOWNLOAD_DIR="/tmp/images" \
 	$(lint_command) && $(mypy_command) && $(test_coverage_html_command)
-unit_test: local_test
-integration_test:
+unit_test: local_test ## make local_test
+integration_test: ## Ruff, mypy, then the integration tests
 	@export BASE_IMAGES_DOWNLOAD_DIR="/tmp/images"; \
 	$(lint_command) && $(mypy_command) && $(test_coverage_html_command_integration)
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

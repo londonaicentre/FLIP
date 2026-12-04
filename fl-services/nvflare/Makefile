@@ -56,7 +56,7 @@ PROD_NUM_CLIENTS   ?= 500
 # Build the FLARE images, tagged $(FL_BUILD_TAG) (:dev unless DOCKER_FL_TAG is given). fl-base must build first, in its own invocation:
 # a plain `FROM flare-fl-base` in the derived Dockerfiles is invisible to Compose's
 # build graph, so a single `compose build` would build them against a stale base.
-build:
+build: ## Build the FLARE images at :dev (or DOCKER_FL_TAG)
 	@echo "🛠️  Building flare-fl-base:$(FL_BUILD_TAG) (LOCAL_DEV=$(LOCAL_DEV))..."
 	LOCAL_DEV=$(LOCAL_DEV) $(DEV_COMPOSE) --profile build-only build fl-base
 	@echo "🛠️  Building flare-fl-{server,api,client}:$(FL_BUILD_TAG)..."
@@ -70,14 +70,14 @@ build:
 # in deploy/compose/compose.development.nvflare.yml) — the 640 + group_add Flower's dev SuperNodes
 # use (FLIP#1384). The root `make up` checks the key still matches.
 FL_API_ADMIN_KEY = $(DEV_WORKSPACE_DIR)/net-$(NET_NUMBER)/services/flip-fl-api-net-$(NET_NUMBER)/startup/client.key
-provision:
+provision: ## Provision net NET_NUMBER's dev kits and FL API admin key
 	$(SCRIPTS)/provision-network.sh $(PROVISION)/net-$(NET_NUMBER)_project_dev.yml $(NET_NUMBER) $(DEV_WORKSPACE_DIR)
 	@test -f $(FL_API_ADMIN_KEY) || { echo "❌ Provisioning produced no FL API admin key at $(FL_API_ADMIN_KEY)" \
 		"(check the admin participant in $(PROVISION)/net-$(NET_NUMBER)_project_dev.yml)" >&2; exit 1; }
 	chgrp $$(id -g) $(FL_API_ADMIN_KEY)
 	chmod 640 $(FL_API_ADMIN_KEY)
 
-provision-2-nets:
+provision-2-nets: ## make provision for net 1, then net 2
 	$(MAKE) provision NET_NUMBER=1
 	$(MAKE) provision NET_NUMBER=2
 
@@ -86,11 +86,11 @@ provision-2-nets:
 # generate-project-yaml.sh clones into Trust_1 .. Trust_<N> before provisioning into
 # the gitignored {STAG,PROD}_WORKSPACE_DIR. N defaults to 50 (stag) / 500 (prod);
 # override e.g. `make -C fl-services/nvflare provision-prod PROD_NUM_CLIENTS=512`.
-provision-stag:
+provision-stag: ## Provision net NET_NUMBER for staging, STAG_NUM_CLIENTS spare slots (FLIP#626)
 	$(SCRIPTS)/generate-project-yaml.sh $(PROVISION)/net-$(NET_NUMBER)_project_stag.yml $(STAG_NUM_CLIENTS) $(STAG_WORKSPACE_DIR)/net-$(NET_NUMBER)_project.generated.yml
 	$(SCRIPTS)/provision-network.sh $(STAG_WORKSPACE_DIR)/net-$(NET_NUMBER)_project.generated.yml $(NET_NUMBER) $(STAG_WORKSPACE_DIR)
 
-provision-prod:
+provision-prod: ## Provision net NET_NUMBER for production, PROD_NUM_CLIENTS spare slots
 	$(SCRIPTS)/generate-project-yaml.sh $(PROVISION)/net-$(NET_NUMBER)_project_prod.yml $(PROD_NUM_CLIENTS) $(PROD_WORKSPACE_DIR)/net-$(NET_NUMBER)_project.generated.yml
 	$(SCRIPTS)/provision-network.sh $(PROD_WORKSPACE_DIR)/net-$(NET_NUMBER)_project.generated.yml $(NET_NUMBER) $(PROD_WORKSPACE_DIR)
 
@@ -103,15 +103,15 @@ provision-prod:
 # dev adds. CLIENT_NAME is the new slot, e.g. Trust_3. The -stag/-prod variants target
 # the matching base project YAML + workspace, mirroring provision / provision-{stag,prod}.
 CLIENT_NAME ?=
-provision-add-client:
+provision-add-client: ## Add one dev client to an existing net: CLIENT_NAME=<Trust_N>
 	@[ -n "$(CLIENT_NAME)" ] || { echo "❌ CLIENT_NAME required (e.g. CLIENT_NAME=Trust_3)"; exit 1; }
 	$(SCRIPTS)/add-client.sh $(NET_NUMBER) $(CLIENT_NAME) $(PROVISION)/net-$(NET_NUMBER)_project_dev.yml $(DEV_WORKSPACE_DIR)
 
-provision-add-client-stag:
+provision-add-client-stag: ## Add one staging client to an existing net: CLIENT_NAME=<Trust_N>
 	@[ -n "$(CLIENT_NAME)" ] || { echo "❌ CLIENT_NAME required (e.g. CLIENT_NAME=Trust_51)"; exit 1; }
 	$(SCRIPTS)/add-client.sh $(NET_NUMBER) $(CLIENT_NAME) $(PROVISION)/net-$(NET_NUMBER)_project_stag.yml $(STAG_WORKSPACE_DIR)
 
-provision-add-client-prod:
+provision-add-client-prod: ## Add one production client to an existing net: CLIENT_NAME=<Trust_N>
 	@[ -n "$(CLIENT_NAME)" ] || { echo "❌ CLIENT_NAME required (e.g. CLIENT_NAME=Trust_501)"; exit 1; }
 	$(SCRIPTS)/add-client.sh $(NET_NUMBER) $(CLIENT_NAME) $(PROVISION)/net-$(NET_NUMBER)_project_prod.yml $(PROD_WORKSPACE_DIR)
 
@@ -119,43 +119,50 @@ provision-add-client-prod:
 # the deploy flow pulls from (deploy/aws Makefile `provision-local-trust`,
 # which reads s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FLARE_KIT_DATE)/
 # net-N/services/<slot>/). Run with HUB=stag|prod so AICENTRE_BUCKET_NAME + FLARE_KIT_DATE
-# load from the matching .env. Defaults to a dry run — pass DRYRUN= to upload for real. The
+# load from the matching .env. A dry run until DRY_RUN=0. The
 # workspace follows ENV_CLASS whatever the network mode (same FQDN + CA by design, FLIP#749).
 # state/ holds the root CA's private key, so it goes to its own prefix, which no ECS task
 # role can read, never among the kits.
 FL_KIT_WORKSPACE := $(if $(filter prod,$(ENV_CLASS)),$(PROD_WORKSPACE_DIR),$(STAG_WORKSPACE_DIR))
 FL_KIT_S3 = s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FLARE_KIT_DATE)/net-$(NET_NUMBER)
 FL_CA_STATE_S3 = s3://$(AICENTRE_BUCKET_NAME)/fl-flare-ca-state/$(FLARE_KIT_DATE)/net-$(NET_NUMBER)
-DRYRUN ?= --dryrun
-upload-kits-to-s3:
+# A dry run by default; DRY_RUN=0 uploads. DRYRUN= (empty), the older spelling, still uploads, with a notice.
+DRY_RUN ?= 1
+S3_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),$(if $(filter 0 false no,$(DRY_RUN)),,--dryrun),$(DRYRUN))
+upload-kits-to-s3: ## Upload net-NET_NUMBER's kits and CA state to S3 (HUB=stag|prod; a dry run until DRY_RUN=0)
+	@[ "$(origin DRYRUN)" = undefined ] || echo "ℹ️  DRYRUN is deprecated: DRY_RUN=0 uploads, DRY_RUN=1 previews."
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }
 	@[ -n "$(FLARE_KIT_DATE)" ] || { echo "❌ FLARE_KIT_DATE not set — run with HUB=stag|prod"; exit 1; }
-	@echo "⬆️  Uploading FLARE kits (net-$(NET_NUMBER), $(FL_KIT_WORKSPACE)) → $(FL_KIT_S3), CA state → $(FL_CA_STATE_S3) $(DRYRUN)"
-	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER) $(FL_KIT_S3) --delete --exclude "state/*" $(DRYRUN)
-	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3) --delete $(DRYRUN)
+	@echo "⬆️  Uploading FLARE kits (net-$(NET_NUMBER), $(FL_KIT_WORKSPACE)) → $(FL_KIT_S3), CA state → $(FL_CA_STATE_S3) $(S3_DRYRUN)"
+	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER) $(FL_KIT_S3) --delete --exclude "state/*" $(S3_DRYRUN)
+	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3) --delete $(S3_DRYRUN)
 
 # Set FLIP's kit defaults (provision/flip_kit_builder.py: the site authorization policy, the foreground
 # start.sh) in the kits a net ALREADY has, for a network provisioned before a default changed.
 # Certificates and keys are not touched, so no trust is re-enrolled. Development workspace unless
 # HUB=stag|prod. A deployed net then needs the kits uploaded (upload-kits-to-s3) and re-staged at each
 # site: see README.md, "Site authorization policy".
-apply-kit-defaults:
+apply-kit-defaults: ## Apply FLIP's current kit defaults to a net's existing kits; certificates untouched
 	PYTHONPATH=$(PROVISION) uv run --project fl-api-base python -m flip_kit_builder \
 		$(if $(IS_DEPLOYED),$(FL_KIT_WORKSPACE),$(DEV_WORKSPACE_DIR))/net-$(NET_NUMBER)/services
 
 # Standalone FL services for one net (fl-server + fl-api + 2 clients), no hub/trusts.
 # Needs `make provision` first; runs on the local :$(FL_BUILD_TAG) images.
-up:
+up: ## Standalone FL services for one net (fl-server, fl-api, 2 clients); needs make provision
 	NET_NUMBER=$(NET_NUMBER) $(DEV_COMPOSE) up --remove-orphans
 
-down:
+down: ## Stop the standalone FL services
 	$(DEV_COMPOSE) down --remove-orphans
 
 # FLARE standalone job submission is intentionally NOT wired: it goes through the
 # FLARE admin API (provisioned admin kit), not a simple HTTP POST like Flower's
 # submit. Use the simulator harness for standalone FLARE jobs rather than faking
 # a success here.
-submit:
+submit: ## Not wired for FLARE: says to run the job in the simulator instead
 	@echo "⚠️  FLARE standalone 'submit' is not wired (admin-API based, unlike Flower's HTTP submit)."
 	@echo "    Run FLARE jobs standalone via the simulator: make -C fl-tutorials run-tutorial TUTORIAL=<name>"
 	@exit 1
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

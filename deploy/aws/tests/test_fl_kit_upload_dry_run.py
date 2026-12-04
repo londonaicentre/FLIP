@@ -13,7 +13,8 @@
 
 Each is an ``aws s3 sync --delete`` over a whole net's prefix, so run against a live kit date it
 removes every key ``add-fl-kits`` put there. The FLARE target always previewed unless given
-``DRYRUN=``; the Flower one used ``$(DRYRUN)`` without defining it and uploaded for real.
+``DRYRUN=``; the Flower one used ``$(DRYRUN)`` without defining it and uploaded for real. Both now
+upload on ``DRY_RUN=0``, as the rest of the repo spells it, and still on the older ``DRYRUN=`` (FLIP#2323).
 
 The last test covers the Flower Makefile's other guard, on ``up-secure``.
 """
@@ -27,7 +28,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 #: The caller's shell must not choose the mode under test, nor the developer's own env file
 #: (which both Makefiles include): the probe names one that does not exist.
-ENV = {k: v for k, v in os.environ.items() if k not in {"DRYRUN", "HUB", "MAKEFLAGS", "MAIN_ENV_FILE"}}
+ENV = {k: v for k, v in os.environ.items() if k not in {"DRYRUN", "DRY_RUN", "HUB", "MAKEFLAGS", "MAIN_ENV_FILE"}}
 NO_ENV_FILE = "MAIN_ENV_FILE=.env.fl-kit-upload-probe"
 
 UPLOADS = [("flower", "upload-creds-to-s3", "FLOWER_KIT_DATE"), ("nvflare", "upload-kits-to-s3", "FLARE_KIT_DATE")]
@@ -55,9 +56,19 @@ def test_the_upload_is_a_dry_run_unless_asked_otherwise(backend: str, target: st
 
 
 @pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
-def test_an_empty_dryrun_uploads_for_real(backend: str, target: str, kit_date_var: str) -> None:
-    for sync in _syncs(backend, target, kit_date_var, "DRYRUN="):
+@pytest.mark.parametrize("upload", ["DRY_RUN=0", "DRY_RUN=false", "DRYRUN="])
+def test_dry_run_0_or_the_older_empty_dryrun_uploads_for_real(
+    backend: str, target: str, kit_date_var: str, upload: str
+) -> None:
+    for sync in _syncs(backend, target, kit_date_var, upload):
         assert "--dryrun" not in sync
+
+
+@pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
+@pytest.mark.parametrize("preview", ["DRY_RUN=1", "DRYRUN=--dryrun"])
+def test_an_explicit_dry_run_previews(backend: str, target: str, kit_date_var: str, preview: str) -> None:
+    for sync in _syncs(backend, target, kit_date_var, preview):
+        assert sync.endswith(" --dryrun"), sync
 
 
 def test_the_secure_harness_refuses_to_start_without_the_fl_api_key() -> None:
