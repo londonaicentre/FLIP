@@ -816,31 +816,14 @@ sync-kit-override: ## Regenerate the k8s-trust-<KIT>.yaml override from the kit 
 		--no-apply-secret \
 		--no-next-step
 
+# The patch, then a restart of what reads the trust's keys from the Secret: the three APIs every
+# run, an FL client only when the key it was last restarted with has changed, since a restart ends
+# its in-flight FL job (FLIP#2047). How it tells, and what it waits on: scripts/patch-kit-secrets.sh.
 patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Secret WITHOUT overwriting the override YAML (safe after helm upgrade)
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make patch-kit-secrets KIT=<CODE> HUB=<env>  (the <CODE> in trust/.env.<CODE>.<env>)"; exit 1)
-	@# The three APIs restart on every run. The FL clients read the trust-internal service key and its
-	@# header name from the same Secret, but a restart ends an in-flight FL job and this target runs
-	@# on every deploy-trust-k8s, so a client restarts only when the Secret no longer holds what it
-	@# was last restarted with (FLIP#2047). That is a sha256 of the two entries, kept as an annotation
-	@# on the client's Deployment (its own metadata: on the pod template it would roll the pods, and
-	@# Helm does not template it, so an upgrade leaves it). It holds whichever verb patched the
-	@# Secret: sync-kit patches it and restarts nothing. A client with nothing recorded yet restarts
-	@# only if this run changed the Secret. "pending" is written before a restart, so a run that
-	@# failed there is repaired by the next. A Secret that cannot be read stops the target; only
-	@# NotFound, before the patch, is "no Secret yet". The entries are only ever piped into the hash.
-	@# Deployments are listed as <component>=<name>=<ready replicas>=<recorded>; one the release does
-	@# not render is not restarted, and a client that was not ready is not waited on: awaiting its
-	@# kit or a free GPU it stays Pending, and the wait could only time out (scripts/rollout_wait.py).
-	@# No trust API at all means the wrong release or namespace, whose Secret the patch just created.
-	@secret=$(RELEASE_NAME)-flip-trust-secrets; mark=flip/internal-service-key-sha256; \
-	fingerprint() { \
-		v=$$($(KUBECTL) get secret $$secret -n $(NAMESPACE) --ignore-not-found \
-			-o jsonpath='{.data.trust-internal-service-key}:{.data.trust-internal-service-key-header}') || return 1; \
-		[ -n "$$v" ] || return 0; \
-		printf '%s' "$$v" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'; \
-	}; \
-	before=$$(fingerprint) || { echo "❌  could not read $$secret — nothing patched or restarted."; exit 1; }; \
-	uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
+	@RELEASE_NAME=$(RELEASE_NAME) NAMESPACE=$(NAMESPACE) KUBECTL="$(KUBECTL)" \
+		$(CHART_DIR)/scripts/patch-kit-secrets.sh \
+		uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
 		--kit $(KIT) \
 		--env $(ENV) \
 		--kit-file $(KIT_FILE) \
@@ -850,40 +833,7 @@ patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Sec
 		--output-dir $(CHART_DIR) \
 		$(if $(NO_VOCAB_LOAD),--no-vocab-load) \
 		$(KUBE_CONTEXT_ARG) \
-		--no-write-override || exit 1; \
-	now=$$(fingerprint) && [ -n "$$now" ] || { echo "❌  could not read $$secret after the patch — nothing restarted."; exit 1; }; \
-	deployments=$$($(KUBECTL) get deployment -n $(NAMESPACE) -l app.kubernetes.io/instance=$(RELEASE_NAME) \
-		-o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/component}={.metadata.name}={.status.readyReplicas}={.metadata.annotations.flip/internal-service-key-sha256}{" "}{end}') || exit 1; \
-	apis=; clients=; record=; wait=; \
-	for d in $$deployments; do \
-		component=$${d%%=*}; d=$${d#*=}; name=$${d%%=*}; d=$${d#*=}; ready=$${d%%=*}; recorded=$${d#*=}; \
-		case "$$component" in \
-		trust-api|data-access-api|imaging-api) apis="$$apis $$name"; wait="$$wait $$name" ;; \
-		fl-client) \
-			if [ "$$recorded" = "$$now" ] || { [ -z "$$recorded" ] && [ "$$before" = "$$now" ]; }; then \
-				echo "ⓘ  $$name: internal service key unchanged: FL client left running"; \
-				[ -n "$$recorded" ] || record="$$record $$name"; \
-			else \
-				echo "🔄 $$name: internal service key changed: restarting the FL client"; \
-				clients="$$clients $$name"; \
-				case "$$ready" in ""|0) ;; *) wait="$$wait $$name" ;; esac; \
-			fi ;; \
-		esac; \
-	done; \
-	[ -n "$$apis" ] || { echo "❌  no trust API Deployment for release $(RELEASE_NAME) in $(NAMESPACE) — pass RELEASE_NAME/NAMESPACE."; exit 1; }; \
-	for name in $$apis; do \
-		$(KUBECTL) rollout restart deployment/$$name -n $(NAMESPACE) || exit 1; \
-	done; \
-	for name in $$clients; do \
-		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark=pending > /dev/null \
-		&& $(KUBECTL) rollout restart deployment/$$name -n $(NAMESPACE) || exit 1; \
-	done; \
-	for name in $$clients $$record; do \
-		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark=$$now > /dev/null || exit 1; \
-	done; \
-	for name in $$wait; do \
-		$(KUBECTL) rollout status deployment/$$name -n $(NAMESPACE) --timeout=120s || exit 1; \
-	done
+		--no-write-override
 
 # Registration is done ONCE on the hub, not here:
 #   make new-trust TRUST_CODE=<KIT> TRUST_NAME="..."

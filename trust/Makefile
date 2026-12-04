@@ -856,7 +856,7 @@ endef
 # and compares its digest with the document's: an image that predates governance support
 # prints no such line, and a mismatch means the service is not reading this file — either is
 # a failure, not a ✅. On FLARE this interrupts any job the fl-clients are running: apply
-# between runs.
+# between runs. The image probes, the recreate and the wait: deploy/scripts/reload_governance.sh.
 reload-governance: check-governance
 	$(require_kit_file)
 	$(check_slot_not_taken)
@@ -867,51 +867,14 @@ reload-governance: check-governance
 	    $(resolve_fl_clients); \
 	    services="$$services $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients"; \
 	  fi; \
-	  if [ -n "$(GOVERNANCE_INIT)" ] && [ -n "$(strip $(ACCESS_POLICY_FILE))" ] \
-	      && grep -q fl_privacy "$(abspath $(ACCESS_POLICY_FILE))" \
-	      && ! $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) run --rm --no-deps -T --entrypoint python \
-	          $(GOVERNANCE_INIT) -m flip.nvflare.site_policy --help 2>/dev/null | grep -q -- --extract; then \
-	    echo "❌ The document carries an [fl_privacy] section, but the fl-client image (DOCKER_FL_TAG=$(DOCKER_FL_TAG))"; \
-	    echo "   predates governance support and cannot extract it — the clients would not start. Nothing was"; \
-	    echo "   recreated. Move the FL client to a release that has it, or state the filter in FL_SITE_PRIVACY_*."; \
-	    exit 1; \
-	  fi; \
-	  if [ -n "$(FL_CLIENT_INIT)" ] \
-	      && ! $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) run --rm --no-deps -T --entrypoint /bin/sh \
-	          $(FL_CLIENT_INIT) -c '$(FL_CLIENT_INIT_PROBE)' 2>/dev/null | grep -q -- --assert-rendered; then \
-	    echo "❌ The fl-client image (DOCKER_FL_TAG=$(DOCKER_FL_TAG)) predates the read-only client kit (FLIP#1570)"; \
-	    echo "   and these compose files: the clients would not start. Nothing was recreated. Move the FL client"; \
-	    echo "   to an image from the same release as this checkout."; \
-	    exit 1; \
-	  fi; \
-	  echo "   recreating: $$services"; \
-	  $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
-	    up -d --no-deps --force-recreate --pull never $$services
-	@echo "⏳ Waiting for data-access-api to report the policy it loaded..."
-	@doc="$(if $(strip $(ACCESS_POLICY_FILE)),$(abspath $(ACCESS_POLICY_FILE)))"; \
-	  want=""; \
-	  if [ -n "$$doc" ]; then want=$$( (sha256sum "$$doc" 2>/dev/null || shasum -a 256 "$$doc") | cut -c1-12); fi; \
-	  line=""; \
-	  for _ in $$(seq 1 30); do \
-	    line=$$($(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) logs --no-log-prefix data-access-api 2>/dev/null \
-	      | grep -o '\[governance\][^"]*' | tail -1); \
-	    [ -n "$$line" ] && break; \
-	    sleep 2; \
-	  done; \
-	  if [ -z "$$line" ]; then \
-	    echo "❌ data-access-api logged no [governance] line within 60 s. Either it failed to start, or its image"; \
-	    echo "   (DOCKER_TAG=$(DOCKER_TAG)) predates governance support and is ignoring the document. Look at:"; \
-	    echo "     docker compose -p $(TRUST_PROJECT) logs data-access-api"; \
-	    exit 1; \
-	  fi; \
-	  echo "   $$line"; \
-	  if [ -z "$$want" ]; then \
-	    case "$$line" in *"no policy configured"*) echo "✅ No governance document: data-access-api runs on the platform defaults.";; \
-	      *) echo "❌ ACCESS_POLICY_FILE is unset, but data-access-api still reports a policy."; exit 1;; esac; \
-	  else \
-	    case "$$line" in *"sha256=$$want"*) echo "✅ data-access-api enforces the document you validated (sha256 $$want…)$(if $(GOVERNANCE_INIT),; the fl-clients re-read its [fl_privacy.nvflare] section (their logs name it as '[site-privacy] …').)";; \
-	      *) echo "❌ data-access-api reports a different document than $$doc (sha256 $$want…)."; exit 1;; esac; \
-	  fi
+	  $(TRUST_VARS) SERVICES="$$services" UP_DEBUG="${DEBUG}" \
+	  COMPOSE="${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT)" \
+	  COMPOSE_UP="${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT)" \
+	  TRUST_PROJECT=$(TRUST_PROJECT) \
+	  POLICY_DOC='$(subst ','"'"',$(if $(strip $(ACCESS_POLICY_FILE)),$(abspath $(ACCESS_POLICY_FILE))))' \
+	  GOVERNANCE_INIT=$(GOVERNANCE_INIT) FL_CLIENT_INIT=$(FL_CLIENT_INIT) \
+	  FL_CLIENT_INIT_PROBE='$(FL_CLIENT_INIT_PROBE)' API_IMAGE_TAG=$(DOCKER_TAG) FL_IMAGE_TAG=$(DOCKER_FL_TAG) \
+	  bash deploy/scripts/reload_governance.sh
 
 # Convert the archived scans that have DICOM but no NIfTI (a trigger fires on new scans only), through
 # Container Service's bulk launch. Report only without LAUNCH=1. PROJECT, not PROJECTS (the datasets to

@@ -116,8 +116,10 @@ class UpgradeXnat(unittest.TestCase):
         port published twice (BDMS, v0.8.0 to v0.15.0). The guard must run before anything changes.
         """
         out = self.recipe
-        assert "must differ" in out, f"upgrade-xnat has no port guard:\n{out}"
-        assert out.index("must differ") < out.index("xnat-backup"), f"the guard must come first:\n{out}"
+        guard = "bash scripts/xnat_check_ports.sh"
+        assert guard in out, f"upgrade-xnat has no port guard:\n{out}"
+        assert out.index(guard) < out.index("xnat-backup"), f"the guard must come first:\n{out}"
+        assert "must differ" in (Path(__file__).resolve().parents[1] / "scripts" / "xnat_check_ports.sh").read_text()
 
     def test_the_port_guard_refuses_a_kit_it_did_not_read(self):
         """With no kit read both ports fall back to one default: say so, not that the ports collide."""

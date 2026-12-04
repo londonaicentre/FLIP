@@ -90,9 +90,9 @@ def test_the_rollout_waits_are_not_swept_up_by_the_same_knob() -> None:
     literal anywhere": a 120s rollout wait on three small API Deployments has nothing to
     do with how long XNAT takes to initialise.
     """
-    text = MAKEFILE.read_text()
+    text = MAKEFILE.read_text() + (MAKEFILE.parent / "scripts" / "patch-kit-secrets.sh").read_text()
 
-    assert "rollout status deployment/" in text, "the rollout-status wait has gone — re-check the guard above"
+    assert 'rollout status "deployment/' in text, "the rollout-status wait has gone — re-check the guard above"
     assert "--timeout=120s" in text or "$(ROLLOUT_TIMEOUT)" in text, (
         "the rollout wait lost its own budget; if it now reads $(HELM_TIMEOUT), a site that "
         "raises the XNAT budget to 45m also waits 45m for a trust-api that will never come up"

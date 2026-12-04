@@ -37,6 +37,9 @@ on:
       - "trust/tests/**"
       - "trust/Makefile"
       - "trust/xnat/Makefile"
+      # The bodies of reload-governance and xnat-check-ports, which trust/tests runs (FLIP#2324).
+      - "trust/deploy/scripts/reload_governance.sh"
+      - "trust/xnat/scripts/xnat_check_ports.sh"
       - "tests/make_dry_run.py"
       # trust/tests renders these to check the fl-client list (FLIP#1677).
       - "trust/deploy/compose/**"
@@ -89,6 +92,8 @@ jobs:
         trust/tests/**
         trust/Makefile
         trust/xnat/Makefile
+        trust/deploy/scripts/reload_governance.sh
+        trust/xnat/scripts/xnat_check_ports.sh
         tests/make_dry_run.py
         trust/deploy/compose/**
         .github/workflows/test_trust_data_tools.yml

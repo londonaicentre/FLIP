@@ -126,6 +126,7 @@ def run_target(
             "fl-services/nvflare/Makefile",
             "trust/Makefile",
             "trust/xnat/Makefile",
+            "trust/xnat/scripts/xnat_check_ports.sh",
             "trust/xnat/scripts/xnat_db_drop_unused_dump.sh",
             "trust/xnat/scripts/xnat_db_migrate_dump.sh",
             "trust/xnat/scripts/xnat_db_remove_old_cluster.sh",
@@ -138,6 +139,7 @@ def run_target(
         (root / "trust" / f".env.SCR.{hub or 'development'}").write_text(kit)
         # The resolver must exist to be printed; an empty file is enough for -n.
         (root / "trust" / "deploy" / "scripts").mkdir(parents=True)
+        shutil.copy(REPO / "trust/deploy/scripts/reload_governance.sh", root / "trust/deploy/scripts")
         (root / "trust" / "deploy" / "scripts" / "site_upgrade.py").write_text("")
         files: list[str] = []
         if probe:

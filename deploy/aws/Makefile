@@ -430,204 +430,14 @@ provision-bastion: ssh-config ## Install the minimal operator tooling on the Cen
 	@echo "✅ Central Hub SSM bastion provisioned."
 
 .PHONY: deploy-centralhub
-# Immutable deploy (FLIP#751). The tag is resolved INSIDE the recipe (not a Make-level
-# shell function) so the git fetch only runs when this target does; `cut -c1-7` pins the
-# abbreviation to exactly 7 chars to match CI's sha-tag truncation — `git rev-parse --short=7`
-# can grow beyond 7 when abbreviations become ambiguous, and the GHCR guard below
-# catches any residual mismatch loudly. Two phases: EVERY service's target image is
-# resolved and its GHCR manifest verified before ANY service is mutated, so a missing
-# tag (builds are path-filtered — a merge that didn't touch a service publishes no new
-# tag for it) aborts with nothing deployed. Non-ghcr.io registries skip the manifest
-# check (LZA ECR pull-through cache, FLIP#749). The app container is selected BY NAME —
-# never by index — matching the describe-tasks convention in TROUBLESHOOTING.md §1.8
-# and staying robust to sidecar/ordering changes; only its image tag is swapped before
-# registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy and
-# runtime-proxy sidecars (FLIP#1517, #2162), whose allowlists must track the SuperLink's flwr:
-# they move to the same TAG through the same base_ref and GHCR check. On Flower the ServerApp
-# service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are carried over only when non-empty
-# (register-task-definition rejects an empty tags array). Pass TAG=sha-<short7> to
-# deploy a hotfix / feature-branch image (build it first via workflow_dispatch — see
-# AGENTS.md); revert with `make rollback-centralhub`.
-# FL quiesce warning (FLIP#770): an ECS replacement kills any in-flight training run
-# (fl-server run state is ephemeral) and strands its model/net BUSY. For now this is a
-# printed reminder only, not an enforced gate — enable Deployment Mode first (it pauses
-# FL job pickup) and wait for any running job to finish; GET /fl/quiesce reports both.
-# On HUB=prod the reminder also asks for interactive confirmation; stag proceeds
-# without prompting so scripted staging deploys stay non-interactive.
-# A release apply pins `repo:v<X.Y.Z>@sha256:…` (FLIP#1283) — the release name is still
-# there to swap TAG onto, so the digest is stripped and the deploy proceeds; only a
-# digest-ONLY reference (no tag at all) has nothing to replace and is refused.
+# Immutable deploy (FLIP#751): new task-definition revisions at TAG (default: the env branch tip's
+# sha-<short7>), every image checked in GHCR before any service moves; prints the FL quiesce reminder
+# (FLIP#770) and asks first on HUB=prod. The steps and their reasons: scripts/deploy-centralhub.sh.
 deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new task-def revisions) and publish the UI
-	@set -e; \
-	export AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION); \
-	base_ref() { \
-	  _img="$$1"; _svc="$$2"; _base="$$_img"; \
-	  case "$$_img" in \
-	  *@*) \
-	    _base="$${_img%@*}"; \
-	    case "$$_base" in \
-	    *:*) ;; \
-	    *) echo "❌ $$_svc: digest-only image '$$_img' — cannot swap a tag onto it" >&2; return 1;; \
-	    esac;; \
-	  esac; \
-	  printf '%s' "$$_base"; \
-	}; \
-	verify_image() { \
-	  _svc="$$1"; _img="$$2"; \
-	  case "$$_img" in \
-	  ghcr.io/*) \
-	    repo=$${_img#ghcr.io/}; repo=$${repo%:*}; \
-	    token=$$(curl -fsSL "https://ghcr.io/token?scope=repository:$$repo:pull" | jq -r '.token // empty'); \
-	    [ -n "$$token" ] || { \
-	      echo "❌ GHCR token fetch failed (network/registry problem) — cannot verify $$_img."; \
-	      echo "   This is NOT a missing build; retry once GHCR is reachable. Nothing has been deployed."; \
-	      exit 1; }; \
-	    accept='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json'; \
-	    accept="$$accept, application/vnd.docker.distribution.manifest.list.v2+json"; \
-	    accept="$$accept, application/vnd.docker.distribution.manifest.v2+json"; \
-	    status=$$(curl -sSI -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$token" \
-	      -H "Accept: $$accept" "https://ghcr.io/v2/$$repo/manifests/$$TAG") || status=000; \
-	    case "$$status" in \
-	    200) echo "   ✓ $$_svc: $$_img verified in GHCR";; \
-	    404) \
-	      case "$$_svc" in \
-	        flip-api) wf=docker_build_flip_api.yml; is_fl=false;; \
-	        *) wf=fl-docker-build-$(FL_BACKEND).yml; is_fl=true;; \
-	      esac; \
-	      echo "❌ $$_img not found in GHCR."; \
-	      echo "   Builds are path-filtered (a merge that didn't touch this service publishes no new"; \
-	      echo "   tag for it), and flip-api's is additionally test-gated so it may still be running:"; \
-	      echo "     gh run list --workflow=$$wf"; \
-	      if [ "$$is_fl" = true ]; then \
-	        echo "   $$wf builds every image of the backend together, so their sha-<short7>"; \
-	        echo "   tags publish as one set — a 404 here means that whole backend build did not run for"; \
-	        echo "   this commit, not that a single image within the multi-image build is missing."; \
-	      fi; \
-	      echo "   To build a missing / branch / hotfix image: gh workflow run $$wf --ref <branch>"; \
-	      echo "   Nothing has been deployed."; \
-	      exit 1;; \
-	    *) \
-	      echo "❌ GHCR manifest check for $$_img returned HTTP $$status — a registry/auth/"; \
-	      echo "   network problem, not a missing build. Do not dispatch rebuilds; retry the deploy."; \
-	      echo "   Nothing has been deployed."; \
-	      exit 1;; \
-	    esac;; \
-	  *) echo "   ⚠️  $$_img is not on ghcr.io — skipping the registry existence check (FLIP#749)";; \
-	  esac; \
-	}; \
-	echo "⚠️  FL quiesce reminder (FLIP#770): replacing fl-server-net-1 kills any in-flight"; \
-	echo "   training run and strands its model at TRAINING_STARTED with its net stuck BUSY."; \
-	echo "   Before deploying: enable Deployment Mode (Admin → Deployments) — it pauses FL job"; \
-	echo "   pickup, so queued jobs hold — and wait for any running job to finish."; \
-	echo "   GET $(CENTRAL_HUB_API_URL)/fl/quiesce reports both (deployment_mode + fl_quiesced)."; \
-	if [ "$(HUB)" = "prod" ]; then \
-	  printf "   Are you sure you want to continue? [y/N] "; \
-	  read -r answer; \
-	  case "$$answer" in \
-	    [Yy]|[Yy][Ee][Ss]) ;; \
-	    *) echo "❌ Aborted — nothing has been deployed."; exit 1;; \
-	  esac; \
-	fi; \
-	TAG="$(TAG)"; \
-	if [ -z "$$TAG" ]; then \
-	  echo "🔎 Resolving deploy tag from the tip of $(DEPLOY_GIT_REF)..."; \
-	  git fetch -q origin; \
-	  sha=$$(git rev-parse $(DEPLOY_GIT_REF)) || { echo "❌ Cannot resolve $(DEPLOY_GIT_REF)"; exit 1; }; \
-	  TAG="sha-$$(printf '%s' "$$sha" | cut -c1-7)"; \
-	fi; \
-	printf '%s' "$$TAG" | grep -Eq '^(sha-[0-9a-f]{7}|v[0-9]+\.[0-9]+\.[0-9]+)$$' || { \
-	  echo "❌ TAG '$$TAG' is not an immutable tag: sha-<short7> (7 hex chars) or a release v<X.Y.Z>."; \
-	  echo "   deploy-centralhub only deploys CI-published immutable tags — a mutable tag here would"; \
-	  echo "   defeat the revision audit trail. Omit TAG= to deploy the tip of $(DEPLOY_GIT_REF)."; \
-	  exit 1; }; \
-	echo "🚀 Deploying Central Hub ECS services in $(ECS_CLUSTER) at $$TAG..."; \
-	for service in $(CENTRALHUB_ECS_SERVICES); do \
-	  current_td=$$($(_AWS_ENV) aws ecs describe-services --cluster $(ECS_CLUSTER) --services $$service \
-	    --query 'services[0].taskDefinition' --output text); \
-	  if [ -z "$$current_td" ] || [ "$$current_td" = "None" ]; then \
-	    echo "❌ $$service not found in cluster $(ECS_CLUSTER)"; exit 1; \
-	  fi; \
-	  td_json=$$($(_AWS_ENV) aws ecs describe-task-definition --task-definition "$$current_td"); \
-	  image=$$(printf '%s' "$$td_json" | jq -r --arg name "$$service" \
-	    '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
-	  [ -n "$$image" ] || { echo "❌ $$service: no container named '$$service' in $$current_td"; exit 1; }; \
-	  base_image=$$(base_ref "$$image" "$$service") || exit 1; \
-	  new_image="$${base_image%:*}:$$TAG"; \
-	  verify_image "$$service" "$$new_image"; \
-	  for sidecar in fleet-proxy runtime-proxy; do \
-	    proxy=$$(printf '%s' "$$td_json" | jq -r --arg name "$$sidecar" \
-	      '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
-	    if [ -n "$$proxy" ]; then \
-	      proxy_base=$$(base_ref "$$proxy" "$$service $$sidecar") || exit 1; \
-	      verify_image "$$service" "$${proxy_base%:*}:$$TAG"; \
-	    fi; \
-	  done; \
-	done; \
-	deployed=""; tmp_td=""; \
-	trap 'rm -f $$tmp_td' EXIT; \
-	warn_mixed() { \
-	  [ -n "$$deployed" ] || return 0; \
-	  echo ""; \
-	  echo "   ============================== MIXED STATE =============================="; \
-	  echo "   ⚠️  PARTIAL DEPLOY — some services were already repointed this run before"; \
-	  echo "       this failure; the Central Hub now runs a mix of old and new revisions."; \
-	  echo "       Already repointed:$$deployed"; \
-	  echo "       → Fix the error above and re-run 'make deploy-centralhub' to converge."; \
-	  echo "       → Do NOT 'make rollback-centralhub' blindly: it would also downgrade the"; \
-	  echo "         services that deployed cleanly this run."; \
-	  echo "   ========================================================================="; \
-	  echo ""; \
-	}; \
-	for service in $(CENTRALHUB_ECS_SERVICES); do \
-	  current_td=$$($(_AWS_ENV) aws ecs describe-services --cluster $(ECS_CLUSTER) --services $$service \
-	    --query 'services[0].taskDefinition' --output text); \
-	  td_json=$$($(_AWS_ENV) aws ecs describe-task-definition --task-definition "$$current_td" --include TAGS); \
-	  image=$$(printf '%s' "$$td_json" | jq -r --arg name "$$service" \
-	    '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
-	  [ -n "$$image" ] || { echo "❌ $$service: no container named '$$service' in $$current_td"; exit 1; }; \
-	  new_image=$$(base_ref "$$image" "$$service") || { warn_mixed; exit 1; }; \
-	  new_image="$${new_image%:*}:$$TAG"; \
-	  new_fleet_proxy=""; new_runtime_proxy=""; \
-	  for sidecar in fleet-proxy runtime-proxy; do \
-	    proxy=$$(printf '%s' "$$td_json" | jq -r --arg name "$$sidecar" \
-	      '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
-	    [ -n "$$proxy" ] || continue; \
-	    new_proxy=$$(base_ref "$$proxy" "$$service $$sidecar") || { warn_mixed; exit 1; }; \
-	    case "$$sidecar" in \
-	    fleet-proxy) new_fleet_proxy="$${new_proxy%:*}:$$TAG";; \
-	    runtime-proxy) new_runtime_proxy="$${new_proxy%:*}:$$TAG";; \
-	    esac; \
-	  done; \
-	  jq_prog='.taskDefinition.containerDefinitions |= map(if .name == $$name then .image = $$image'; \
-	  jq_prog="$$jq_prog elif .name == \"fleet-proxy\" then .image = \$$fleet_proxy_image"; \
-	  jq_prog="$$jq_prog elif .name == \"runtime-proxy\" then .image = \$$runtime_proxy_image else . end)"; \
-	  jq_prog="$$jq_prog | (.taskDefinition | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,"; \
-	  jq_prog="$$jq_prog .compatibilities, .registeredAt, .registeredBy, .deregisteredAt))"; \
-	  jq_prog="$$jq_prog + (if ((.tags // []) | length) > 0 then {tags: .tags} else {} end)"; \
-	  tmp_td=$$(mktemp); \
-	  printf '%s' "$$td_json" | jq --arg name "$$service" --arg image "$$new_image" \
-	    --arg fleet_proxy_image "$$new_fleet_proxy" --arg runtime_proxy_image "$$new_runtime_proxy" \
-	    "$$jq_prog" > $$tmp_td; \
-	  if ! new_td_arn=$$($(_AWS_ENV) aws ecs register-task-definition --cli-input-json file://$$tmp_td \
-	      --query 'taskDefinition.taskDefinitionArn' --output text); then \
-	    echo "❌ $$service: register-task-definition failed."; \
-	    warn_mixed; \
-	    exit 1; \
-	  fi; \
-	  rm -f $$tmp_td; tmp_td=""; \
-	  echo "   ↻ $$service: $${current_td##*/} → $${new_td_arn##*/} ($$new_image)"; \
-	  if ! ( $(_AWS_ENV) aws ecs update-service --cluster $(ECS_CLUSTER) --service $$service \
-	      --task-definition "$$new_td_arn" \
-	      --query 'service.serviceName' --output text >/dev/null ); then \
-	    echo "❌ $$service: update-service failed — deregistering the just-registered $${new_td_arn##*/}"; \
-	    echo "   so the latest-ACTIVE lookups in ecs_services.tf keep tracking the running revision."; \
-	    $(_AWS_ENV) aws ecs deregister-task-definition --task-definition "$$new_td_arn" >/dev/null \
-	      || echo "   ⚠️  deregister failed too — deregister $${new_td_arn##*/} manually, or the next terraform apply will adopt it."; \
-	    warn_mixed; \
-	    exit 1; \
-	  fi; \
-	  deployed="$$deployed $$service"; \
-	done
+	@$(_AWS_ENV) AWS_REGION=$(AWS_REGION) ECS_CLUSTER=$(ECS_CLUSTER) \
+	  CENTRALHUB_ECS_SERVICES="$(CENTRALHUB_ECS_SERVICES)" DEPLOY_GIT_REF=$(DEPLOY_GIT_REF) \
+	  FL_BACKEND=$(FL_BACKEND) HUB=$(HUB) TAG=$(TAG) CENTRAL_HUB_API_URL="$(CENTRAL_HUB_API_URL)" \
+	  ./scripts/deploy-centralhub.sh
 	@echo "⏳ Waiting for Central Hub ECS services to stabilise..."
 	@$(_AWS_ENV) AWS_REGION=$(AWS_REGION) aws ecs wait services-stable \
 	  --cluster $(ECS_CLUSTER) \
@@ -641,65 +451,13 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	@echo "✅ Central Hub ECS services and UI deployed."
 
 .PHONY: rollback-centralhub
-# Reverts the last deploy-centralhub in seconds — no rebuild, no env-file edit. Each
-# service moves to the highest ACTIVE revision below its current one (CLI- and
-# Terraform-registered revisions both count), then the rolled-away revision is
-# DEREGISTERED so the latest-ACTIVE lookups in ecs_services.tf converge back to the
-# running revision — without this, the next `terraform apply` would re-adopt the very
-# revision just rolled back from (its max() tracks latest ACTIVE, not what runs).
-# Deregistered revisions stay describable for forensics. If the rolled-away revision
-# is Terraform's own (a rollback straight after an apply), the next apply re-registers
-# the family — that is the documented bootstrap-tag path; re-run deploy-centralhub
-# after it. The UI is NOT rolled back — re-run `make deploy-ui` from the matching
-# commit if the UI must move too.
-# On FLARE it first empties the fl-server's local/ on EFS and re-syncs the kit
-# (scripts/reset-fl-server-local.sh, the efs-provision-certs task, a minute or two):
-# since FLIP#1390 the fl-server writes local/flip__p_resources.json, and an older
-# fl-server image cannot load it and fails to start. If that step fails nothing is
-# rolled back. SKIP_FL_LOCAL_RESET=1 skips it, for when the file is already gone or
-# the revision rolled back to is FLIP#1390 or later (it rewrites the file at start).
+# Each service back to its previous ACTIVE revision, the rolled-away one deregistered; on FLARE the
+# fl-server's EFS local/ is reset first (FLIP#1390; SKIP_FL_LOCAL_RESET=1 skips it). The UI is not rolled
+# back. The steps and their reasons: scripts/rollback-centralhub.sh.
 rollback-centralhub: ## Repoint each Central Hub ECS service at its previous ACTIVE task-definition revision
-	@set -e; \
-	unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; export AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION); \
-	fl_server="$(firstword $(filter fl-server-net-%,$(CENTRALHUB_ECS_SERVICES)))"; \
-	if [ "$(FL_BACKEND)" = "nvflare" ] && [ -n "$$fl_server" ] && [ "$(SKIP_FL_LOCAL_RESET)" != "1" ]; then \
-	  ./scripts/reset-fl-server-local.sh $(ECS_CLUSTER) "$$fl_server" || { \
-	    echo "   Nothing has been rolled back. An fl-server image older than FLIP#1390 fails to start"; \
-	    echo "   while local/flip__p_resources.json is on EFS. Fix the step above and re-run, or remove"; \
-	    echo "   the file yourself (fl-services/nvflare/fl-server/README.md) and re-run with"; \
-	    echo "   SKIP_FL_LOCAL_RESET=1."; \
-	    exit 1; }; \
-	fi; \
-	echo "⏪ Rolling back Central Hub ECS services in $(ECS_CLUSTER)..."; \
-	for service in $(CENTRALHUB_ECS_SERVICES); do \
-	  current_td=$$($(_AWS_ENV) aws ecs describe-services --cluster $(ECS_CLUSTER) --services $$service \
-	    --query 'services[0].taskDefinition' --output text); \
-	  if [ -z "$$current_td" ] || [ "$$current_td" = "None" ]; then \
-	    echo "❌ $$service not found in cluster $(ECS_CLUSTER)"; exit 1; \
-	  fi; \
-	  family=$${current_td##*/}; family=$${family%%:*}; rev=$${current_td##*:}; \
-	  arns=$$($(_AWS_ENV) aws ecs list-task-definitions --family-prefix $$family --status ACTIVE --sort DESC \
-	    --query 'taskDefinitionArns' --output json); \
-	  jq_prev='map(select(contains("/" + $$family + ":")))'; \
-	  jq_prev="$$jq_prev"' | map(select((split(":") | last | tonumber) < $$rev)) | first // empty'; \
-	  previous=$$(printf '%s' "$$arns" | jq -r --arg family "$$family" --argjson rev "$$rev" "$$jq_prev"); \
-	  if [ -z "$$previous" ]; then \
-	    echo "❌ $$service: no ACTIVE revision below $${current_td##*/} to roll back to"; exit 1; \
-	  fi; \
-	  echo "   ⏪ $$service: $${current_td##*/} → $${previous##*/}"; \
-	  $(_AWS_ENV) aws ecs update-service --cluster $(ECS_CLUSTER) --service $$service \
-	    --task-definition "$$previous" \
-	    --query 'service.serviceName' --output text >/dev/null; \
-	  if ! ( $(_AWS_ENV) aws ecs deregister-task-definition --task-definition "$$current_td" \
-	      --query 'taskDefinition.status' --output text >/dev/null ); then \
-	    echo "❌ $$service rolled back to $${previous##*/}, but deregistering $${current_td##*/} failed —"; \
-	    echo "   it is still the latest ACTIVE revision, so the next terraform apply would re-adopt"; \
-	    echo "   it. Deregister manually:"; \
-	    echo "     aws ecs deregister-task-definition --task-definition $$current_td"; \
-	    exit 1; \
-	  fi; \
-	  echo "   🗑  $$service: deregistered $${current_td##*/} (stays describable, no longer ACTIVE)"; \
-	done
+	@$(_AWS_ENV) AWS_REGION=$(AWS_REGION) ECS_CLUSTER=$(ECS_CLUSTER) \
+	  CENTRALHUB_ECS_SERVICES="$(CENTRALHUB_ECS_SERVICES)" FL_BACKEND=$(FL_BACKEND) \
+	  SKIP_FL_LOCAL_RESET=$(SKIP_FL_LOCAL_RESET) ./scripts/rollback-centralhub.sh
 	@echo "⏳ Waiting for Central Hub ECS services to stabilise..."
 	@$(_AWS_ENV) AWS_REGION=$(AWS_REGION) aws ecs wait services-stable \
 	  --cluster $(ECS_CLUSTER) \
@@ -753,84 +511,13 @@ FL_KIT_SLOT_NUMBER = $(shell sed -n 's/^FL_KIT_SLOT_NUMBER=//p' $(KIT_FILE) 2>/d
 
 
 .PHONY: provision-local-trust
-# Run this ON the trust host. Configures the machine via Ansible (local connection) and
-# downloads the FL participant kit from S3. Requires ANSIBLE_BECOME_PASS in the environment.
-# The S3 kit download needs AWS credentials (fine for FLIP-team testing); for real on-prem
-# trusts the participant kit is delivered to the operator out-of-band.
+# Run ON the trust host, with ANSIBLE_BECOME_PASS set: Ansible over a local connection, then the FL kit
+# from S3. The steps and their reasons: scripts/provision-local-trust.sh.
 provision-local-trust: ## Provision the on-prem (local) trust host: install Docker + deps, stage the FL kit
-	@echo "🔧 Provisioning the on-premises Trust host (this machine)..."
-	@uv sync
-	@uv run ansible-galaxy install -r $(ONPREM_ANSIBLE_DIR)/requirements.yml
-	@if [ -z "$$ANSIBLE_BECOME_PASS" ]; then \
-		echo ""; \
-		echo "❌  ANSIBLE_BECOME_PASS is not set. Run this in your fish terminal first:"; \
-		echo ""; \
-		echo "     set -x ANSIBLE_BECOME_PASS (read -s -P 'Sudo password: ')"; \
-		echo ""; \
-		echo "   Then re-run this make target."; \
-		echo ""; \
-		exit 1; \
-	fi
-	@echo "🔐 Authenticating sudo and creating temporary NOPASSWD entry..."
-	@CURR_USER=$$(id -un); \
-		echo "$$ANSIBLE_BECOME_PASS" | sudo -S sh -c \
-			"echo '$$CURR_USER ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/flip-ansible-local && chmod 440 /etc/sudoers.d/flip-ansible-local" \
-			2>/dev/null || { echo "❌  sudo authentication failed — check your password."; exit 1; }; \
-		echo "✅ Authenticated. Running Ansible playbook..."; \
-		trap 'sudo -n rm -f /etc/sudoers.d/flip-ansible-local' EXIT INT TERM; \
-		ANSIBLE_BECOME_PASS= uv run ansible-playbook \
-			-i "localhost," \
-			-e ansible_connection=local \
-			-e ansible_python_interpreter=/usr/bin/python3 \
-			-e fl_backend=$(FL_BACKEND) \
-			$(ONPREM_ANSIBLE_DIR)/onprem.yml; \
-		PLAY_RC=$$?; \
-		exit $$PLAY_RC
-	@echo "📦 Downloading the FL participant kit for the on-prem trust from S3..."
-ifeq ($(FL_BACKEND),nvflare)
-	@[ -n "$(FL_KIT_SLOT)" ] || (echo ""; echo "❌  FL_KIT_SLOT not found — is $(KIT_FILE_LABEL) present with FL_KIT_SLOT set?"; echo ""; exit 1)
-	@umask 077 && TRUST_KIT_DIR=/tmp/$(FL_KIT_SLOT)_kit && \
-	  rm -rf $$TRUST_KIT_DIR && mkdir -p $$TRUST_KIT_DIR && \
-	  $(_AWS_ENV) aws s3 sync \
-	    s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FL_KIT_DATE)/net-1/services/$(FL_KIT_SLOT)/ \
-	    $$TRUST_KIT_DIR && \
-	  echo "" && \
-	  echo "  # Deploy the $(FL_KIT_SLOT) FLARE participant kit (staged at $$TRUST_KIT_DIR):" && \
-	  echo "  # \$$FL_KIT_DIR is the kit root from $(KIT_FILE_LABEL) (default /opt/flip/fl-kit):" && \
-	  echo "  sudo mkdir -p /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/startup /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/local /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/transfer" && \
-	  echo "  sudo rsync -av --delete $$TRUST_KIT_DIR/startup/ /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/startup/" && \
-	  echo "  sudo rsync -av --delete $$TRUST_KIT_DIR/local/ /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/local/" && \
-	  echo "  # fl-client now runs as a non-root uid (GHSA-8465) — hand the rsync'd kit back to" && \
-	  echo "  # this shell's own user so the container can read/write it:" && \
-	  echo "  sudo chown -R \$$(id -u):\$$(id -g) /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)" && \
-	  echo "✅ $(FL_KIT_SLOT) FLARE kit staged"
-else
-	@[ -n "$(FL_KIT_SLOT_NUMBER)" ] || (echo ""; echo "❌  FL_KIT_SLOT_NUMBER not found — is $(KIT_FILE_LABEL) present with FL_KIT_SLOT_NUMBER set?"; echo ""; exit 1)
-	@# The trust's own two files, in a directory of its own that only this user can read: the
-	@# prefix also holds the SuperLink's TLS key and every other slot's credential.
-	@umask 077 && TRUST_KIT_DIR=$$(mktemp -d "$${TMPDIR:-/tmp}/$(KIT)_kit.XXXXXX") && \
-	  $(_AWS_ENV) aws s3 sync \
-	    s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FL_KIT_DATE)/net-1/ \
-	    $$TRUST_KIT_DIR/net-1/ \
-	    --exclude "*" --include "certificates/ca.crt" --include "keys/supernode_credentials_$(FL_KIT_SLOT_NUMBER)" && \
-	  [ -s $$TRUST_KIT_DIR/net-1/certificates/ca.crt ] && \
-	  [ -s $$TRUST_KIT_DIR/net-1/keys/supernode_credentials_$(FL_KIT_SLOT_NUMBER) ] || \
-	  { echo "❌  No Flower kit for slot $(FL_KIT_SLOT_NUMBER) under fl-flower-participant-kits/$(FL_KIT_DATE)/net-1/ — check FLOWER_KIT_DATE."; exit 1; }; \
-	  echo "" && \
-	  echo "  # Deploy the Flower participant kit (staged at $$TRUST_KIT_DIR):" && \
-	  echo "  # \$$FL_KIT_DIR is the kit root from $(KIT_FILE_LABEL) (default /opt/flip/fl-kit);" && \
-	  echo "  # the compose mounts \$$FL_KIT_DIR/net-1/{certificates,keys}:" && \
-	  echo "  sudo mkdir -p /opt/flip/fl-kit/net-1" && \
-	  echo "  sudo rsync -av --delete $$TRUST_KIT_DIR/net-1/ /opt/flip/fl-kit/net-1/" && \
-	  echo "✅ Flower kit staged"
-endif
-	@echo ""
-	@echo "✅ On-premises Trust host provisioned!"
-	@echo ""
-	@echo "⚠️  REMAINING MANUAL STEPS:"
-	@echo "   1. Deploy the staged FL kit into /opt/flip (run the commands printed above)."
-	@echo "   2. Start the trust stack (sudo: this playbook leaves the login user without docker access):"
-	@echo "      cd ../.. && sudo -E make -C trust up-trust KIT=$(KIT) HUB=$(HUB)"
+	@AWS_PROFILE=$(AWS_PROFILE) ONPREM_ANSIBLE_DIR=$(ONPREM_ANSIBLE_DIR) FL_BACKEND=$(FL_BACKEND) \
+	  FL_KIT_SLOT=$(FL_KIT_SLOT) FL_KIT_SLOT_NUMBER=$(FL_KIT_SLOT_NUMBER) KIT_FILE_LABEL=$(KIT_FILE_LABEL) \
+	  AICENTRE_BUCKET_NAME=$(AICENTRE_BUCKET_NAME) FL_KIT_DATE=$(FL_KIT_DATE) KIT=$(KIT) HUB=$(HUB) \
+	  ./scripts/provision-local-trust.sh
 
 .PHONY: status
 status: ## Check deployment status
