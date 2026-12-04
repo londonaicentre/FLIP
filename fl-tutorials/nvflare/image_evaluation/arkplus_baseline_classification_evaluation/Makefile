@@ -62,6 +62,8 @@ WORKSPACE ?= /tmp/nvflare/arkplus_baseline_eval
 # RAW_CHECKPOINT points at against the same digest before loading it.
 ARKPLUS_ARCH := arkplus_ark6_swinlarge768
 FETCH_WEIGHTS := $(FL_TUTORIALS)/datasets/weights/fetch_weights.py
+# The three Ark+ tutorials' prepare-checkpoint, beside fetch_weights.py.
+PREPARE_ARKPLUS_CHECKPOINT := $(FL_TUTORIALS)/datasets/weights/prepare_arkplus_checkpoint.sh
 
 download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, into fl-tutorials/data/weights/
 	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
@@ -70,33 +72,11 @@ download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, in
 # The evaluation app needs the foundation-model checkpoint as a clean `.pt` at
 # app_files/arkplus_pretrained_weights.pt. The server (EvaluationModelLocator) loads it and broadcasts
 # the weights to clients over the validate task. `prepare-checkpoint` is a no-op if it already exists.
+# The steps are fl-tutorials/datasets/weights/prepare_arkplus_checkpoint.sh, shared by the three Ark+ tutorials.
 prepare-checkpoint: ## Make app_files/arkplus_pretrained_weights.pt from the raw checkpoint (no-op if present)
-	@if [ -f "$(PROCESSED_CHECKPOINT)" ]; then \
-		echo "✅ Processed Ark+ checkpoint found."; \
-	elif [ -z "$(RAW_CHECKPOINT)" ]; then \
-		echo "❌ RAW_CHECKPOINT is not set, and no processed checkpoint exists yet."; \
-		echo ""; \
-		echo "Point RAW_CHECKPOINT at the Ark+ foundation model checkpoint"; \
-		echo "(Ark6_swinLarge768_ep50.pth.tar). An app-relative path is fine, e.g."; \
-		echo "set RAW_CHECKPOINT=../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth in .env.app."; \
-		echo ""; \
-		echo "Don't have the file? Fetch it with: make download-raw-checkpoint"; \
-		echo "Or request access: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
-		exit 1; \
-	elif [ ! -f "$(RAW_CHECKPOINT)" ]; then \
-		echo "❌ Raw Ark+ checkpoint not found at: $(RAW_CHECKPOINT)"; \
-		echo ""; \
-		echo "Fetch it automatically with: make download-raw-checkpoint, which stages it at"; \
-		echo "fl-tutorials/data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth (the default RAW_CHECKPOINT in .env.app),"; \
-		echo "then drop the RAW_CHECKPOINT override or point it there."; \
-		echo "Or request access to Ark6_swinLarge768_ep50.pth.tar: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
-		exit 1; \
-	else \
-		$(UV_RUN) python "$(FETCH_WEIGHTS)" $(ARKPLUS_ARCH) --check "$(RAW_CHECKPOINT)" || exit 1; \
-		echo "Processing raw checkpoint..."; \
-		uv run python "$(APP_DIR)/process_tools/preprocess_checkpoints.py" \
-			--entry "$(RAW_CHECKPOINT)" "$(PROCESSED_CHECKPOINT)" arkplus_pretrained; \
-	fi
+	@APP_DIR="$(APP_DIR)" PROCESSED_CHECKPOINT="$(PROCESSED_CHECKPOINT)" RAW_CHECKPOINT="$(RAW_CHECKPOINT)" \
+		UV_RUN="$(UV_RUN)" FETCH_WEIGHTS="$(FETCH_WEIGHTS)" ARKPLUS_ARCH=$(ARKPLUS_ARCH) \
+		bash "$(PREPARE_ARKPLUS_CHECKPOINT)"
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_evaluation/ including meta.json, app/config/, and
