@@ -133,14 +133,15 @@ def network_probe(instance: str) -> list[str]:
 
 
 def busy_ports(ports: Iterable[int]) -> list[int]:
-    """The ports something on this host already listens on."""
+    """The ports something on this host already answers on, over loopback.
+
+    A connection, not a bind: Docker publishes on 0.0.0.0 or 127.0.0.1, and either answers on 127.0.0.1.
+    """
     taken = []
     for port in ports:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                s.bind(("0.0.0.0", port))
-            except OSError:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
                 taken.append(port)
     return taken
 

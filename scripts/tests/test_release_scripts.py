@@ -1125,12 +1125,13 @@ class Preflight(unittest.TestCase):
         assert found[1].startswith(f"{root} holds an earlier run's data")
         assert "GATES=teardown" in found[1]
 
-    def test_busy_ports_finds_a_listener(self):
+    def test_busy_ports_finds_a_listener_and_only_it(self):
         with socket.socket() as s:
-            s.bind(("0.0.0.0", 0))
+            s.bind(("127.0.0.1", 0))
             s.listen()
             port = s.getsockname()[1]
             assert preflight.busy_ports([port]) == [port]
+        assert preflight.busy_ports([port]) == []
 
     def test_the_instance_ports_are_the_examples_moved_by_the_offset(self):
         ports = preflight.instance_ports(10000)

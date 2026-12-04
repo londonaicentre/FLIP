@@ -464,7 +464,7 @@ def host_environment() -> dict[str, str]:
         "docker": first_line("docker", "version", "-f", "{{.Server.Version}}"),
         "compose": first_line("docker", "compose", "version", "--short"),
         "nvidia_driver": first_line("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"),
-        "uv": first_line("uv", "--version").removeprefix("uv "),
+        "uv": first_line("uv", "--version").removeprefix("uv ").split(" ")[0],
         "python": sys.version.split()[0],
         "trusts_run_as": "operator (FLIP_UID)" if ids else "image users",
     }
