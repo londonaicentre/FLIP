@@ -157,12 +157,14 @@ def _is_torchscript(path: str) -> bool:
 
     Returns:
         bool: True for a TorchScript archive; False for anything else, a zip or not.
+
+    Raises:
+        zipfile.BadZipFile: For a file that looks like a zip but will not open, so the scan fails closed.
     """
-    try:
-        with zipfile.ZipFile(path) as archive:
-            names = archive.namelist()
-    except (zipfile.BadZipFile, OSError):
+    if not zipfile.is_zipfile(path):
         return False
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
     return any(name.split("/")[1:2] == ["code"] or name.rsplit("/", 1)[-1] == "constants.pkl" for name in names)
 
 
@@ -202,6 +204,7 @@ def main(argv: list[str]) -> int:
 
     try:
         result = scan_file_path(path)
+        torchscript = _is_torchscript(path)
     except Exception as e:
         # Deliberately broad, and deliberately not re-raised: a traceback on
         # stderr says nothing the parent can use, and under a hit address-space
@@ -218,7 +221,7 @@ def main(argv: list[str]) -> int:
             "issues_count": int(result.issues_count),
             "infected_files": int(result.infected_files),
             "scan_err": bool(result.scan_err),
-            "torchscript": _is_torchscript(path),
+            "torchscript": torchscript,
         },
         sys.stdout,
     )
