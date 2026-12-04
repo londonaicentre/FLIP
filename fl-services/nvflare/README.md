@@ -194,7 +194,7 @@ server kit and every client kit; nothing in a kit is signed. In development, res
 clients. On a deployed hub the workspace must hold the current kits (the ones under the hub's `FLARE_KIT_DATE`),
 then:
 
-1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRYRUN=`).
+1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRY_RUN=0`).
 2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
@@ -307,8 +307,8 @@ aws s3 cp provision/workspace-<env>/net-<N>/state/cert.json \
 > wipes `state/`, rotates the root CA, and so **forces a redeploy of every already-onboarded
 > trust** (the same fleet-wide churn called out above). Only take this route in a maintenance
 > window where redeploying the whole fleet is acceptable, then re-upload:
-> `make -C fl-services/nvflare provision-prod PROD_NUM_CLIENTS=1000 && make -C fl-services/nvflare upload-kits-to-s3 HUB=prod DRYRUN=`
-> (without `DRYRUN=` the upload is a dry run).
+> `make -C fl-services/nvflare provision-prod PROD_NUM_CLIENTS=1000 && make -C fl-services/nvflare upload-kits-to-s3 HUB=prod DRY_RUN=0`
+> (without `DRY_RUN=0` the upload is a dry run).
 
 ### Activating the new slot on the hub
 

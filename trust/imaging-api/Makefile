@@ -25,36 +25,40 @@ docker_command = docker compose --project-directory .. -f ../deploy/compose/comp
 run_clean = run --rm --remove-orphans
 mypy_command = uv run mypy . --ignore-missing-imports
 
-build:
+build: ## Build this service's image
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) -p trust1 build $(service_name)
-up:
+up: ## Start this service in Docker Compose
 # 	Set the XNAT_PORT to the trust 1 value
 	@export XNAT_PORT=8104; \
 	export BASE_IMAGES_DOWNLOAD_DIR=/tmp/images; \
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) up $(service_name)
-down:
+down: ## Stop this service's container
 	$(docker_command) down --remove-orphans $(service_name)
-shell:
+shell: ## A shell in a fresh container of this service
 	$(docker_command) $(run_clean) $(service_name) /bin/bash
-lint:
+lint: ## Ruff, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(lint_command)
-mypy:
+mypy: ## Mypy, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test:
+test: ## Ruff in the service container, then mypy and the tests on this host (HTML coverage)
 # 	Just set the XNAT_PORT to a dummy value for the tests to run
 	@export XNAT_PORT=1111; \
 	export BASE_IMAGES_DOWNLOAD_DIR=/tmp/images; \
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)
-local_lint:
+local_lint: ## Ruff, on this host
 	$(lint_command)
-local_mypy:
+local_mypy: ## Mypy, on this host
 	$(mypy_command)
-local_test:
+local_test: ## Ruff, mypy, then the unit tests, on this host
 # 	Just set the XNAT_PORT to a dummy value for the tests to run
 	@export XNAT_PORT=1111; \
 	export BASE_IMAGES_DOWNLOAD_DIR=/tmp/images; \
 	$(lint_command) && $(mypy_command) && $(test_coverage_html_command)
-unit_test: local_test
+unit_test: local_test ## make local_test
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

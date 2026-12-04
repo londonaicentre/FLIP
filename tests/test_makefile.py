@@ -418,6 +418,60 @@ class EveryRootVerbIsInAHelp(unittest.TestCase):
         assert not missing, f"in neither make help nor make help-dev: {missing}"
 
 
+SERVICE_MAKEFILES = (
+    "fl-services/flower",
+    "fl-services/flower/fl-api-flower",
+    "fl-services/nvflare",
+    "fl-services/nvflare/fl-api-base",
+    "flip-api",
+    "flip-ui",
+    "flip-utils",
+    "trust/data-access-api",
+    "trust/imaging-api",
+    "trust/omop-db",
+    "trust/orthanc",
+    "trust/trust-api",
+)
+
+
+class ServiceMakefilesDescribeTheirTargets(unittest.TestCase):
+    """Each service Makefile's `make help` lists its `## `-described targets (FLIP#2323)."""
+
+    def test_help_lists_every_described_target(self):
+        env = {**os.environ, "MAIN_ENV_FILE": ".env.help-probe"}
+        env.pop("HUB", None)
+        for directory in SERVICE_MAKEFILES:
+            with self.subTest(directory=directory):
+                makefile = (REPO / directory / "Makefile").read_text()
+                described = set(re.findall(r"^([a-zA-Z0-9_-]+):.*## ", makefile, re.MULTILINE))
+                out = subprocess.run(
+                    ["make", "-s", "-C", str(REPO / directory), "help"], capture_output=True, text=True, env=env
+                )
+                assert out.returncode == 0, out.stdout + out.stderr
+                listed = set(re.findall(r"^  make (\S+) ", out.stdout, re.MULTILINE))
+                assert listed == described, (directory, described ^ listed)
+
+    def test_the_deprecated_tls_shortcut_runs_provision(self):
+        env = {**os.environ, "MAIN_ENV_FILE": ".env.help-probe"}
+        env.pop("HUB", None)
+        out = subprocess.run(
+            ["make", "-n", "-C", str(REPO / "fl-services/flower"), "generate-tls-certificates-net-1"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "is now: make provision NET_NUMBER=1" in out.stdout, out.stdout
+        assert "generate-tls-certificates.sh net-1" in out.stdout, out.stdout
+
+    def test_flip_utils_answers_to_unit_test(self):
+        out = subprocess.run(
+            ["make", "-n", "-C", str(REPO / "flip-utils"), "unit_test"], capture_output=True, text=True
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "pytest" in out.stdout, out.stdout
+
+
 class HubScratchVolumes(unittest.TestCase):
     """restart-fl and down remove a hub container's anonymous volumes with it (FLIP#1795).
 

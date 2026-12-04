@@ -208,9 +208,8 @@ FLOWER_EXTRA_SERVER_SANS="fl-server-net-1.flip.local,fl.stag.flip.aicentre.co.uk
   make -C fl-services/flower provision NET_NUMBER=1 HUB=stag
 ```
 
-`make -C fl-services/flower generate-tls-certificates-net-1` and `-net-2` are shortcuts for
-`provision NET_NUMBER=1` and `=2` (same script, same `NUM_SUPERNODES` derivation), for a Makefile or
-script that targets one net by name.
+`make -C fl-services/flower generate-tls-certificates-net-1` is a deprecated name for `provision NET_NUMBER=1`: it
+prints the new name and runs it. Use `make -C fl-services/flower provision NET_NUMBER=<n>` for any net.
 
 `creds/` is the gitignored `FL_PROVISIONED_DIR` for Flower (see
 [`deploy/fl_backend.mk`](../../deploy/fl_backend.mk)); the dev compose overlays and the standalone
@@ -349,7 +348,7 @@ out at the next registration. Keep the public key: it is what keeps the number f
 (a key provisioned with the kit is only in the minted-names record once an `add-fl-kits` run has seen
 it), and flip-api then logs the slot as not claimable at every registration, which is expected. `upload-creds-to-s3` is for a **new** kit date only, since its
 `--delete` removes every key added under a live one; like FLARE's `upload-kits-to-s3` it is a dry run unless
-given `DRYRUN=`.
+given `DRY_RUN=0` (the older `DRYRUN=` still uploads, with a notice).
 
 **Registrations are per lifetime.** The SuperLink runs without `--database`, so its registrations are
 in memory. Its supervisor starts it idle, with every key on EFS registered, and fl-api resets it: to every

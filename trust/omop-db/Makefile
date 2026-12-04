@@ -39,7 +39,7 @@ test_coverage_command = uv run pytest tests/unit --tb=short --disable-warnings -
 # Runtime-stack helpers (the omop-db service inside a trust stack)
 # ─────────────────────────────────────────────────────────────────────────────
 
-up-test-omop-trust1:
+up-test-omop-trust1: ## Start a test OMOP database for trust 1 (pulls the image)
 # 	This will just be used for testing
 	BASE_IMAGES_DOWNLOAD_DIR=${BASE_IMAGES_DOWNLOAD_DIR} \
 	OMOP_DB_PORT=${OMOP_DB_PORT} \
@@ -47,7 +47,7 @@ up-test-omop-trust1:
 	TRUST_NAME=Trust_1 \
 	$(docker_command) up $(service_name) --pull always
 
-down-test-omop-trust1:
+down-test-omop-trust1: ## Stop the test OMOP database and DELETE its volumes (down -v)
 # 	This will just be used for testing
 	BASE_IMAGES_DOWNLOAD_DIR=${BASE_IMAGES_DOWNLOAD_DIR} \
 	OMOP_DB_PORT=${OMOP_DB_PORT} \
@@ -55,7 +55,7 @@ down-test-omop-trust1:
 	TRUST_NAME=Trust_1 \
 	$(docker_command) down --remove-orphans $(service_name) -v
 
-shell:
+shell: ## A shell in the running omop-db container
 	docker exec -it $$(docker ps -qf "name=$(service_name)") /bin/bash
 
 # Load the licensed core vocabulary into a RUNNING trust omop-db and apply the
@@ -68,6 +68,7 @@ shell:
 # is either in the core bundle or in the DICOM vocabulary seed-omop loads first.
 # Port defaults to the GSTT kit's OMOP_DB_PORT; override for other trusts,
 # e.g. `make load-omop-vocab OMOP_DB_PORT=5436` (KCH).
+load-omop-vocab: ## Load the licensed core vocabulary into a running trust omop-db, then the constraints
 load-omop-vocab: fetch-vocab-core
 	OMOP_DB_PORT=$(OMOP_DB_PORT) ./files/load_core_vocab.sh \
 		data/$(VOCAB_CORE_BUNDLE) files/OMOPCDM_postgresql_5.4_constraints.sql
@@ -76,7 +77,7 @@ load-omop-vocab: fetch-vocab-core
 # trust omop-db. Skips itself when the vocabulary is already there — the loader's
 # concept_relationship rows carry no unique key, so a blind re-run would duplicate
 # them (FORCE_DICOM_VOCAB=1 re-runs anyway, for a partial load).
-load-dicom-vocab: fetch-vocab-dicom
+load-dicom-vocab: fetch-vocab-dicom ## Load the DICOM vocabulary into a running trust omop-db (skips if loaded)
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.load_dicom_vocab \
 		--vocab-dir data/$(VOCAB_DICOM_BUNDLE) $(if $(filter 1,$(FORCE_DICOM_VOCAB)),--force,--skip-if-loaded)
 
@@ -96,7 +97,7 @@ SYNTHEA_EHR_BASE_URL ?= https://synthea-omop.s3.amazonaws.com/synthea1k
 SYNTHEA_EHR_CACHE_DIR ?= data/synthea-ehr
 TRUST_INDEX ?= 1
 
-load-synthea-ehr:
+load-synthea-ehr: ## Load this trust's share of the Synthea health records: TRUST_INDEX= NUM_TRUSTS=
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.synthea_ehr \
 		--trust-index $(TRUST_INDEX) --num-trusts $(NUM_TRUSTS) \
 		--base-url $(SYNTHEA_EHR_BASE_URL) --cache-dir $(SYNTHEA_EHR_CACHE_DIR)
@@ -111,7 +112,7 @@ load-synthea-ehr:
 #   make load-adni-cohort TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
 #   make load-adni-cohort TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
 ADNI_COHORT ?= ../../fl-tutorials/data/ad_biomarkers/dataframe.csv
-load-adni-cohort:
+load-adni-cohort: ## Load this trust's share of an ADNI cohort: ADNI_COHORT=<file> TRUST_INDEX= NUM_TRUSTS=
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.adni_cohort \
 		--cohort "$(ADNI_COHORT)" --trust-index $(TRUST_INDEX) --num-trusts $(NUM_TRUSTS)
 
@@ -152,6 +153,7 @@ SEED_PROVENANCE = $(if $(CANONICAL_DIR),source=$(CANONICAL_DIR),version=$(HF_TRU
 CLEAN ?= projects
 # load-dicom-vocab is unconditional: it fetches the free DICOM vocabulary, not the trust-data
 # tag, so a CANONICAL_DIR seed needs it just as much (#1187).
+seed-omop: ## Load the listed projects into a running trust omop-db: PROJECTS="..."
 seed-omop: $(if $(CANONICAL_DIR),,fetch-dataset) load-dicom-vocab
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.import_tables \
 		--trust-index $(SOURCE_TRUST) --num-trusts $(NUM_TRUSTS) --partition $(PARTITION) \
@@ -163,6 +165,7 @@ seed-omop: $(if $(CANONICAL_DIR),,fetch-dataset) load-dicom-vocab
 # re-cut project whose person ids all changed — e.g. `make unseed-omop PROJECTS=spleen_project
 # HF_TRUST_DATA_REVISION=20260911` removes the pre-FLIP#1221 spleen cut, then `seed-omop` loads
 # the new one — without `CLEAN=all`'s wipe of every other project.
+unseed-omop: ## DELETE the listed projects' rows from a running trust omop-db: PROJECTS="..."
 unseed-omop: $(if $(CANONICAL_DIR),,fetch-dataset)
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.import_tables \
 		--trust-index $(SOURCE_TRUST) --remove-only --projects $(PROJECTS) --data-dir $(SEED_DATA_SOURCE)
@@ -173,6 +176,7 @@ unseed-omop: $(if $(CANONICAL_DIR),,fetch-dataset)
 # loader on AICP and BDMS, which the seed's clean (by the project's person ids) never finds.
 # Loads nothing; DRY_RUN=1 only counts. Mock-data trusts only.
 #   make remove-stray-studies PROJECTS=arkplus_project DRY_RUN=1
+remove-stray-studies: ## DELETE the rows an older loader left for the listed projects (DRY_RUN=1 counts)
 remove-stray-studies: $(if $(CANONICAL_DIR),,fetch-dataset)
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.import_tables \
 		--trust-index $(SOURCE_TRUST) --remove-strays --projects $(PROJECTS) --data-dir $(SEED_DATA_SOURCE) \
@@ -223,6 +227,7 @@ check-kit:
 # the DICOM vocabulary is free and is fetched whether or not the trust-data tag
 # is being used. The seeder skips the load when the vocabulary is already in the
 # trust's OMOP, so the fetched bundle is simply unused in that case.
+seed-omop-snowflake: ## Seed a Snowflake-hosted OMOP: KIT=<CODE> SNOW_CONNECTION=<name> (DRY_RUN=1 prints)
 seed-omop-snowflake: check-kit $(if $(CANONICAL_DIR),,fetch-dataset) fetch-vocab-dicom
 	uv run python -m omop_db_tools.snowflake_seed $(SNOWFLAKE_SEED_ARGS) \
 		--vocab-dir data/$(VOCAB_DICOM_BUNDLE)
@@ -231,7 +236,7 @@ seed-omop-snowflake: check-kit $(if $(CANONICAL_DIR),,fetch-dataset) fetch-vocab
 # nothing, and seeds only one that holds no imaging row yet. A probe that cannot ask (a bad
 # connection) stops here rather than read as empty. After a .data_version bump, re-seed with
 # seed-omop-snowflake, which always seeds. DRY_RUN=1 asks nothing and prints the whole seed.
-ensure-seeded-snowflake: check-kit
+ensure-seeded-snowflake: check-kit ## Seed a Snowflake-hosted OMOP only if it holds no imaging row (FLIP#2111)
 	@if [ -n "$(filter 1 true,$(DRY_RUN))" ]; then $(MAKE) seed-omop-snowflake KIT=$(KIT); exit; fi; \
 	held=$$(uv run python -m omop_db_tools.snowflake_seed --code $(KIT) --connection $(SNOW_CONNECTION) \
 	  --snow $(SNOW) --holds-data) || exit 1; \
@@ -241,6 +246,7 @@ ensure-seeded-snowflake: check-kit
 	  $(MAKE) seed-omop-snowflake KIT=$(KIT); \
 	fi
 
+unseed-omop-snowflake: ## DELETE the listed projects' rows from a Snowflake-hosted OMOP
 unseed-omop-snowflake: check-kit $(if $(CANONICAL_DIR),,fetch-dataset)
 	uv run python -m omop_db_tools.snowflake_seed $(SNOWFLAKE_SEED_ARGS) --remove-only
 
@@ -299,7 +305,7 @@ check-build-env:
 	fi
 
 # The image is vocab-free — building needs no data/ inputs at all.
-build:
+build: ## Build the omop-db image (vocab-free; needs no data)
 	$(build_compose) build
 
 # Docker creates a missing bind-mount source itself — as root — so a build stack
@@ -319,17 +325,17 @@ ensure-build-volumes: check-num-trusts
 	done
 	@mkdir -p $(addsuffix /db_data,$(addprefix volumes/Trust_,$(shell seq 1 $(NUM_TRUSTS))))
 
-up-build: check-build-env build ensure-build-volumes
+up-build: check-build-env build ensure-build-volumes ## Start the build stack's databases (.env.build)
 	$(build_compose) up -d omop-db-trust1 omop-db-trust2
 
-down-build:
+down-build: ## Stop the build stack
 	$(build_compose) down --remove-orphans
 
 # Primary source for the core vocab: the org S3 bucket (same bundle the private
 # repo used; see README "The core vocabulary bundle" for its contents). All
 # stages land in temp paths and rename on success, so a failed/interrupted
 # download or extraction is never mistaken for a present bundle on the next run.
-fetch-vocab-core:
+fetch-vocab-core: ## Fetch the core vocabulary bundle into data/ (skips if present)
 	@if [ -d "data/$(VOCAB_CORE_BUNDLE)" ]; then \
 		echo "data/$(VOCAB_CORE_BUNDLE) already present — skipping."; \
 	else \
@@ -365,7 +371,7 @@ fetch-vocab-core:
 # Downloaded to a temp file and renamed on success, so a partial download is
 # never mistaken for a present bundle on the next run. A zip already present is
 # checked against the manifest; an extracted directory cannot be, and is used as it is.
-fetch-vocab-dicom:
+fetch-vocab-dicom: ## Fetch the DICOM vocabulary into data/ (skips if present)
 	@if [ -d "data/$(VOCAB_DICOM_BUNDLE)" ]; then \
 		echo "data/$(VOCAB_DICOM_BUNDLE) already present — skipping."; \
 	elif [ -f "data/$(VOCAB_DICOM_BUNDLE).zip" ]; then \
@@ -389,7 +395,7 @@ fetch-vocab-dicom:
 # --projects $(PROJECTS): fetch what seed-omop is about to load, not the default pair — a
 # non-default project (brain_mri_project, prostate_project) otherwise fails validate_data_dir
 # on a table that was never fetched.
-fetch-dataset:
+fetch-dataset: ## Fetch the trust-data tables at HF_TRUST_DATA_REVISION into data/canonical
 	uv run python -m omop_db_tools.dataset fetch --revision $(HF_TRUST_DATA_REVISION) --dest data/canonical --projects $(PROJECTS)
 
 # Every fan-out below is `$(addprefix …,$(shell seq 1 $(NUM_TRUSTS)))`. `$(shell)`
@@ -412,6 +418,7 @@ check-num-trusts:
 # Populate every build database with its slice of the canonical dataset, then
 # `make apply-constraints`. Constraints are deliberately NOT part of image init:
 # loading data after applying them fails.
+populate: ## Load every build database with its slice of the dataset, then apply the constraints
 populate: check-num-trusts fetch-vocab-dicom fetch-dataset $(addprefix populate-trust-,$(shell seq 1 $(NUM_TRUSTS)))
 
 populate-trust-%: check-build-env
@@ -432,6 +439,7 @@ populate-trust-%: check-build-env
 		--trust-index $* --num-trusts $(NUM_TRUSTS) --partition $(PARTITION) --data-dir data/canonical \
 		--clean all
 
+apply-constraints: ## Apply the OMOP foreign-key constraints to every build database
 apply-constraints: check-num-trusts check-build-env $(addprefix apply-constraints-trust-,$(shell seq 1 $(NUM_TRUSTS)))
 
 apply-constraints-trust-%:
@@ -444,7 +452,7 @@ apply-constraints-trust-%:
 # push silently repoints the "newest release" pointer at a local build. No
 # deployment path resolves :latest any more — the trust composes follow
 # DOCKER_TAG, the Helm chart and the Ansible vocab-load play default to stag.
-push:
+push: ## Push the built image to GHCR (asks first)
 	@printf "About to push %s — continue? [y/N] " "$(GHCR_IMAGE):$(OMOP_DB_TAG)"; \
 	read ans; \
 	if [ "$$ans" != "y" ] && [ "$$ans" != "Y" ]; then echo "aborted"; exit 1; fi
@@ -454,16 +462,20 @@ push:
 # Lint & tests (the populate tooling has no service container — all local uv)
 # ─────────────────────────────────────────────────────────────────────────────
 
-lint: local_lint
-mypy: local_mypy
-local_lint:
+lint: local_lint ## make local_lint
+mypy: local_mypy ## make local_mypy
+local_lint: ## Ruff, on this host
 	$(lint_command)
-local_mypy:
+local_mypy: ## Mypy, on this host
 	$(mypy_command)
 # tests/test_load_core_vocab.sh is bash, not pytest: it drives files/load_core_vocab.sh
 # with a stubbed psql, so it needs no Postgres and stays a unit test. It runs here
 # rather than under pytest because pytest only collects tests/unit/.
-local_test:
+local_test: ## Ruff, mypy, pytest with coverage, then the vocabulary loader's bash test
 	$(lint_command) && $(mypy_command) && $(test_coverage_command) && bash tests/test_load_core_vocab.sh
-unit_test: local_test
-test: local_test
+unit_test: local_test ## make local_test
+test: local_test ## make local_test
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

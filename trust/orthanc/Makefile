@@ -32,13 +32,13 @@ TRUST_1_VARS = \
 	XNAT_PORT=${XNAT_PORT} \
 	TRUST_NETWORK_NAME=${network1}
 
-build:
+build: ## Build the Orthanc image
 	$(docker_command) build $(service_name)
-up-trust-1:
+up-trust-1: ## Start trust 1's Orthanc
 	$(TRUST_1_VARS) $(docker_command) up $(service_name)
-down:
+down: ## Stop trust 1's Orthanc
 	$(TRUST_1_VARS) $(docker_command) down --remove-orphans $(service_name)
-shell:
+shell: ## A shell in a fresh Orthanc container
 	$(TRUST_1_VARS) $(docker_command) $(run_clean) $(service_name) /bin/bash
 
 # Seed a RUNNING trust Orthanc with this trust's slice of each listed project's
@@ -72,7 +72,7 @@ TABLES_DIR ?=
 ifdef HF_TRUST_DATA_REVISION
 export TRUST_DATA_UNPINNED = 1
 endif
-seed-orthanc:
+seed-orthanc: ## Upload the listed projects' studies to a running Orthanc: PROJECTS="..."
 	PACS_UI_PORT=$(PACS_UI_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  uv run seed_orthanc.py --trust-index $(SOURCE_TRUST) --projects $(PROJECTS) \
 	  $(if $(DICOM_SOURCE),--source $(DICOM_SOURCE)) $(if $(TABLES_DIR),--tables-dir $(TABLES_DIR)) \
@@ -81,7 +81,7 @@ seed-orthanc:
 # Unseed: delete this trust's studies for the listed projects, as the tables at
 # HF_TRUST_DATA_REVISION (or TABLES_DIR=) name them, and upload nothing — the PACS half
 # of moving off a re-cut project.
-unseed-orthanc:
+unseed-orthanc: ## DELETE the listed projects' studies from a running Orthanc: PROJECTS="..."
 	PACS_UI_PORT=$(PACS_UI_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  uv run seed_orthanc.py --trust-index $(SOURCE_TRUST) --projects $(PROJECTS) --remove-only \
 	  $(if $(TABLES_DIR),--source $(or $(DICOM_SOURCE),.) --tables-dir $(TABLES_DIR)) \
@@ -90,6 +90,10 @@ unseed-orthanc:
 # seed_orthanc.py's unit tests (pure selection/guard logic + the upload contract
 # against a scripted session) and publish_dicom.py's (the both-ways verification).
 # PEP 723 scripts, no project: pytest via uv.
-test:
+test: ## The seeder's and publisher's unit tests, then ruff
 	uv run --no-project --with pytest --with 'requests>=2.32.5' --with 'pydicom>=3.0.1' pytest tests -q
 	uvx ruff@0.14.7 check . && uvx ruff@0.14.7 format --check .
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'
