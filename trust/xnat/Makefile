@@ -739,7 +739,7 @@ xnat-stack-down:
 # unused network and dangling image on the HOST, FLIP's or not (volumes are left alone). Asks first, before
 # anything stops; YES=1 skips the question.
 clean:
-	@[ "$(YES)" = 1 ] || { \
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
 		echo "This stops every XNAT stack, then runs 'docker system prune -f' on the WHOLE host."; \
 		printf "Type yes to continue: "; \
 		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }

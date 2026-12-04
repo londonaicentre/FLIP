@@ -327,13 +327,26 @@ def stub_docker(tmp: str) -> dict[str, str]:
 
 
 class UnseedHasNoOmopDryRun(unittest.TestCase):
-    """`unseed DRY_RUN=1` counts the PACS half, then stops: the OMOP half has no dry run and would delete."""
+    """`unseed DRY_RUN=1` counts the PACS half and skips the OMOP half, which has no dry run and would delete."""
 
     def test_unseed_omop_refuses_a_dry_run_before_the_loader_runs(self):
-        result = run_target("unseed-omop", "DRY_RUN=1", "PROJECTS=spleen_project")
-        assert result.returncode != 0, result.stdout
-        assert "unseed-omop has no dry run" in result.stdout, result.stdout + result.stderr
-        assert "unseed-omop TRUST_INDEX" not in result.stdout, result.stdout
+        for value in ("1", "true"):
+            with self.subTest(value=value):
+                result = run_target("unseed-omop", f"DRY_RUN={value}", "PROJECTS=spleen_project")
+                assert result.returncode != 0, result.stdout
+                assert "unseed-omop has no dry run" in result.stdout, result.stdout + result.stderr
+                assert "unseed-omop TRUST_INDEX" not in result.stdout, result.stdout
+
+    def test_a_dry_unseed_counts_the_pacs_half_and_skips_the_omop_half(self):
+        # orthanc's Makefile reads only DRY_RUN=1: DRY_RUN=true used to reach it as a real delete.
+        for value in ("1", "true"):
+            with self.subTest(value=value):
+                result = run_target("unseed", f"DRY_RUN={value}", "PROJECTS=spleen_project", dry=True)
+                assert result.returncode == 0, result.stdout + result.stderr
+                pacs = result.stdout.split("unseed-orthanc TRUST_INDEX", 1)[1].split("\n\n", 1)[0]
+                assert "DRY_RUN=1" in pacs, pacs
+                assert "unseed-omop skipped" in result.stdout, result.stdout
+                assert "unseed-omop TRUST_INDEX" not in result.stdout, result.stdout
 
     def test_without_dry_run_it_still_removes(self):
         out = dry_run("unseed-omop", "PROJECTS=spleen_project")
@@ -349,6 +362,12 @@ class MissingKitNamesTheHub(unittest.TestCase):
         assert "Kit file trust/.env.SCR.development not found" in result.stdout, result.stdout + result.stderr
         assert "For the kit at trust/.env.SCR.prod add HUB=prod." in result.stdout, result.stdout
         assert "Copy trust/.env.SCR.development.example" not in result.stdout, result.stdout
+
+    def test_a_site_kit_under_an_older_name_is_named_too(self):
+        result = run_target("up-trust", "HUB=", hub="production")
+        assert result.returncode != 0, result.stdout
+        assert "For the kit at trust/.env.SCR.production add HUB=prod." in result.stdout, result.stdout
+        assert result.stdout.count("Without HUB this reads the development kit.") == 1, result.stdout
 
     def test_with_no_site_kit_the_development_advice_is_unchanged(self):
         result = run_target("up-trust", "KIT=NOSUCH", "HUB=", hub="prod")
@@ -371,7 +390,7 @@ class XnatCleanAsks(unittest.TestCase):
 
     def test_yes_or_yes_1_stops_every_stack_then_prunes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for extra, answer in (((), "yes\n"), (("YES=1",), "")):
+            for extra, answer in (((), "yes\n"), (("YES=1",), ""), (("YES=true",), "")):
                 with self.subTest(extra=extra):
                     result = run_target("clean", *extra, subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
                     assert result.returncode == 0, result.stdout + result.stderr

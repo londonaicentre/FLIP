@@ -447,6 +447,10 @@ define require_trust_data_seed
 	esac
 endef
 
+# A dry run for any DRY_RUN but 0, false or no; the (un)seed verbs hand it down as DRY_RUN=1, the one value
+# every sub-make reads.
+IS_DRY_RUN := $(filter-out 0 false no,$(DRY_RUN))
+
 # Guard: the explicit (un)seed verbs refuse a trust whose kit turns the sample data off, unless FORCE_SEED=1:
 # its own name, as a plain FORCE=1 given to an outer make (upgrade-onprem-trust, release-instance) reaches every
 # sub-make. A DRY_RUN=1 of the ones that honour it (seed-orthanc, unseed-orthanc, remove-stray-studies) writes
@@ -458,7 +462,7 @@ define refuse_seed_when_off
 	@[ -f "$(KIT_FILE)" ] || { echo "❌ Kit file $(KIT_FILE_LABEL) not found: $@ reads TRUST_DATA_SEED from it."; exit 1; }
 	$(require_trust_data_seed)
 	@if [ "$(TRUST_DATA_SEED_EFFECTIVE)" = false ] && [ "$(FORCE_SEED)" != 1 ] && \
-	    [ "$(if $(filter seed-orthanc unseed-orthanc remove-stray-studies,$@),$(DRY_RUN))" != 1 ]; then \
+	    [ -z "$(if $(filter seed-orthanc unseed-orthanc remove-stray-studies,$@),$(IS_DRY_RUN))" ]; then \
 	    echo "❌ $(KIT) has TRUST_DATA_SEED=false: its OMOP and PACS hold its own data, which $@ would change. FORCE_SEED=1 runs it anyway."; \
 	    exit 1; \
 	fi
@@ -470,6 +474,9 @@ endef
 # in the kit file. Without this, an unfilled value like FL_KIT_SLOT=<run-make-register-trusts>
 # would flow into the docker compose command line as TRUST_NAME=<…> and the shell
 # would parse `<` as a stdin redirect (cryptic "No such file or directory" crash).
+# hub:name of every kit name HUB=prod or HUB=stag reads (env_mode.mk's kit_names), for the hint below.
+SITE_KIT_NAMES = $(foreach n,prod production lza-prod,prod:.env.$(KIT).$(n)) prod:.env.$(KIT) \
+	$(foreach n,stag lza-stag,stag:.env.$(KIT).$(n))
 define require_kit_file
 	@if [ -z "$(KIT)" ]; then \
 	    echo "❌ KIT is required. Usage: make $(or $(firstword $(MAKECMDGOALS)),$@) KIT=<CODE>  (the <CODE> in trust/.env.<CODE>.<env>, e.g. KIT=GSTT)"; exit 1; \
@@ -480,12 +487,11 @@ define require_kit_file
 	      echo "   A kit downloaded from the FLIP UI: make -C trust install-kit FILE=<downloaded kit> HUB=$(HUB)"; \
 	      echo "   A kit sent to you as a file: copy it to $(KIT_FILE_LABEL)."; \
 	    ,\
-	      site=; for hub in prod stag; do \
-	        if [ -f "$(dir $(KIT_FILE)).env.$(KIT).$$hub" ]; then site=1; \
-	          echo "   Without HUB this reads the development kit."; \
-	          echo "   For the kit at trust/.env.$(KIT).$$hub add HUB=$$hub."; \
-	        fi; \
-	      done; \
+	      site=; $(if $(filter command line,$(origin KIT_FILE)),,for pair in $(SITE_KIT_NAMES); do \
+	        [ -f "$${pair#*:}" ] || continue; \
+	        [ -n "$$site" ] || echo "   Without HUB this reads the development kit."; site=1; \
+	        echo "   For the kit at trust/$${pair#*:} add HUB=$${pair%%:*}."; \
+	      done;) \
 	      if [ -z "$$site" ]; then \
 	        echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
 	        echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
@@ -523,7 +529,7 @@ help: ## Show a trust operator's commands
 	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
 	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
 	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
-	@echo "                                                               (DRY_RUN=1: counts the PACS half, then stops)"
+	@echo "                                                               (DRY_RUN=1: counts the PACS half, skips OMOP)"
 	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"
 	@echo "                                                               (DRY_RUN=1 only counts)"
 	@echo "  reconvert-nifti [PROJECT=<id>] [LAUNCH=1]                    list scans with DICOM but no NIfTI;"
@@ -1326,7 +1332,7 @@ seed-orthanc:
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
 	  $(if $(DICOM_SOURCE),DICOM_SOURCE=$(DICOM_SOURCE)) $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) \
-	  $(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+	  $(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
 # Both halves for one trust, then for the shipped dev roster — unconditionally, unlike
 # ensure-seeded (use these to add projects to a running trust, or to re-seed one after a
@@ -1347,10 +1353,10 @@ seed-trusts:
 #   make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911
 #   make -C fl-tutorials seed-spleen KIT=GSTT
 # The OMOP half has no dry run (import_tables --remove-only deletes), so DRY_RUN is refused here
-# rather than ignored: `unseed DRY_RUN=1` counts the PACS half in unseed-orthanc, then stops.
+# rather than ignored. `unseed DRY_RUN=1` counts the PACS half in unseed-orthanc and skips this one.
 unseed-omop:
 	$(refuse_seed_when_off)
-	@[ -z "$(filter 1 true,$(DRY_RUN))" ] || { echo "❌ unseed-omop has no dry run: it deletes the rows."; \
+	@[ -z "$(IS_DRY_RUN)" ] || { echo "❌ unseed-omop has no dry run: it deletes the rows."; \
 	  echo "   unseed-orthanc DRY_RUN=1 counts the PACS half;"; \
 	  echo "   run unseed-omop without DRY_RUN to remove the rows."; exit 1; }
 	$(note_shared_partition)
@@ -1367,9 +1373,15 @@ unseed-orthanc:
 	  PACS_UI_PORT=$(PACS_UI_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
-	  $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+	  $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
-unseed: unseed-orthanc unseed-omop
+# The OMOP half runs after the PACS half, never beside it under make -j, and not at all on a dry run.
+unseed: unseed-orthanc
+ifneq ($(IS_DRY_RUN),)
+	@echo "ℹ️  DRY_RUN: unseed-omop skipped (it has no dry run: it deletes the rows)"
+else
+	@$(MAKE) --no-print-directory unseed-omop
+endif
 
 # Before seeding arkplus_project on a trust the pre-FLIP#2084 loader filled (AICP, BDMS): remove
 # those rows, which carry other person ids, or every Ark+ study is in OMOP twice. PACS needs
@@ -1382,7 +1394,7 @@ remove-stray-studies:
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
 	  OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \
-	  $(if $(CANONICAL_DIR),CANONICAL_DIR=$(CANONICAL_DIR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+	  $(if $(CANONICAL_DIR),CANONICAL_DIR=$(CANONICAL_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
 # Publish a new data version to aicentreflip/trust-data (FLIP#1100): ONE commit on
 # main that replaces exactly the artefacts passed, then ONE tag = VERSION. The

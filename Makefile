@@ -380,7 +380,7 @@ clean-object-store: _check-compose-project-owner
 # which removes every stopped container, unused network and dangling image on the HOST, FLIP's or not
 # (volumes are left alone). Asks first; YES=1 skips the question.
 clean: _check-compose-project-owner
-	@[ "$(YES)" = 1 ] || { \
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
 		echo "This removes the FLIP stack and its built images, then runs 'docker system prune -f',"; \
 		echo "which prunes the WHOLE host: every stopped container, unused network and dangling image."; \
 		printf "Type yes to continue: "; \

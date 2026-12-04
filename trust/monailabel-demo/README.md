@@ -39,6 +39,7 @@ MONAI Label, the viewer, the export and the converter on that trust.
 
 ```sh
 make -C trust/monailabel-demo demo-video KIT=GSTT XNAT_EXPERIMENT=XNAT_E02855   # KIT is required: no default trust
+# On a site's trust host add HUB=prod (or stag), as for every other trust verb, to read its deployed kit.
 # -> trust/monailabel-demo/out/monailabel-demo.mp4 (2560x1600; DEMO_VIDEO_SCALE=3 for 4K)
 ```
 
