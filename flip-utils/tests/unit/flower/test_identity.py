@@ -26,6 +26,7 @@ from flip.flower import identity
 from flip.flower.identity import (
     COMPOSE_STACK_SUPERNODES,
     UNKNOWN_CLIENT,
+    assign_splits,
     check_splits_are_populated,
     client_identity,
     partition_cohort,
@@ -187,3 +188,58 @@ def test_message_mentions_partitioning_only_when_partitioned():
     with pytest.raises(ValueError, match="split val is empty") as whole:
         check_splits_are_populated({"val": 0}, cohort_rows=3, client_name="site-1")
     assert "partitioning" not in str(whole.value)
+
+
+def _ids(count: int) -> list[str]:
+    return [f"acc{i}" for i in range(count)]
+
+
+def _members(splits: dict[str, str], name: str) -> set[str]:
+    return {accession_id for accession_id, split in splits.items() if split == name}
+
+
+def test_assign_splits_covers_the_cohort_with_exact_counts():
+    """Every id gets exactly one split, and the counts are the int(fraction * n) the tutorials used."""
+    splits = assign_splits(_ids(23), val_split=0.2, test_split=0.3)
+
+    assert set(splits) == set(_ids(23))
+    assert set(splits.values()) == {"train", "val", "test"}
+    assert len(_members(splits, "test")) == int(0.3 * 23)
+    assert len(_members(splits, "val")) == int(0.2 * 23)
+    assert len(_members(splits, "train")) == 23 - int(0.3 * 23) - int(0.2 * 23)
+
+
+def test_assign_splits_is_pinned_across_processes():
+    """A known mapping: built-in hash() is salted per interpreter and would not reproduce this."""
+    splits = assign_splits(_ids(10), val_split=0.2, test_split=0.2)
+
+    assert _members(splits, "test") == {"acc0", "acc2"}
+    assert _members(splits, "val") == {"acc3", "acc9"}
+
+
+def test_assign_splits_ignores_order_duplicates_and_id_type():
+    """One row per series, or a reordered dataframe, is the same cohort and so the same split."""
+    reference = assign_splits(_ids(12), val_split=0.25, test_split=0.25)
+
+    assert assign_splits(list(reversed(_ids(12))) + _ids(12), val_split=0.25, test_split=0.25) == reference
+    assert assign_splits(pd.Series(_ids(12)), val_split=0.25, test_split=0.25) == reference
+    assert set(assign_splits([101, 102, 103], val_split=0.0, test_split=0.0)) == {"101", "102", "103"}
+
+
+def test_assign_splits_changes_with_the_seed():
+    default = assign_splits(_ids(10), val_split=0.2, test_split=0.2)
+    other = assign_splits(_ids(10), val_split=0.2, test_split=0.2, seed=7)
+
+    assert _members(other, "test") == {"acc6", "acc8"}
+    assert other != default
+
+
+def test_assign_splits_without_fractions_is_all_train():
+    assert set(assign_splits(_ids(5), val_split=0.0, test_split=0.0).values()) == {"train"}
+    assert assign_splits([], val_split=0.2, test_split=0.2) == {}
+
+
+@pytest.mark.parametrize(("val_split", "test_split"), [(0.5, 0.5), (0.8, 0.3), (-0.1, 0.2), (0.2, -0.1)])
+def test_assign_splits_refuses_fractions_that_leave_no_training_set(val_split: float, test_split: float):
+    with pytest.raises(ValueError, match="Invalid split configuration"):
+        assign_splits(_ids(10), val_split=val_split, test_split=test_split)

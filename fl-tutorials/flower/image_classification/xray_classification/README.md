@@ -152,12 +152,18 @@ DICOMs land in `DEV_IMAGES_DIR` keyed by accession number. With `LOCAL_DEV=true`
 |----------------------|---------|---------|
 | `LOCAL_ROUNDS`       | 3       | Local epochs per global round |
 | `LR_START` / `LR_END`| 1e-3 / 1e-4 | ExponentialLR sweep across the local round, restarted every round (the FLARE twin decays once over the whole job) |
-| `VAL_SPLIT`          | 0.2     | Validation fraction |
-| `TEST_SPLIT`         | 0.2     | Test fraction (used by `@app.evaluate`) |
+| `VAL_SPLIT`          | 0.2     | Validation fraction of the site's accessions |
+| `TEST_SPLIT`         | 0.2     | Test fraction of the site's accessions (used by `@app.evaluate`) |
 | `BATCH_SIZE`         | 8       | DataLoader batch size |
 | `LESIONS`            | Effusion / Edema / "Lungs in normal arrangement" | Multi-label heads + the normal-override column |
 | `value_to_numerical` | {0:"No",1:"Yes"} | Maps dataframe string values to binary labels |
 | `VALIDATE_EVERY`     | 1       | Not read by the app: it validates after every epoch |
+
+**Each case keeps its split.** `flip.flower.identity.assign_splits` gives every accession its
+train, validation or test split from the cohort and a fixed seed, before any image is fetched, and
+the loader is rebuilt on every round and again for evaluation. An accession that cannot be fetched
+is dropped from its own split and logged with a count per split, so it never moves another case,
+and every image of one study lands in the same split.
 
 ## Best-model selection
 

@@ -17,9 +17,9 @@ from logging import INFO
 from pathlib import Path
 
 import nibabel as nib
-import numpy as np
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.flower.identity import SPLIT_NAMES, assign_splits
 from flwr.common import log
 from tqdm import tqdm
 
@@ -41,6 +41,11 @@ class FLIP_BASE:
 
         Each dict contains the path to an image and its corresponding label.
 
+        Every accession's split is fixed from the cohort and ``SEED`` before anything is fetched
+        (``flip.flower.identity.assign_splits``), and an accession that cannot be used is dropped
+        from its own split. Splitting the pairs that survived the fetch would let one failed fetch
+        move every other case, and a test case could be trained on (FLIP#1407).
+
         Args:
             _val_split (float): Fraction of the dataset to use for validation.
             _test_split (float): Fraction of the dataset to use for testing.
@@ -54,10 +59,15 @@ class FLIP_BASE:
                 val_datalist (list): List of dicts containing image and label paths for the validation set.
         """
 
-        datalist = []
+        split_of = assign_splits(self.dataframe["accession_id"], _val_split, _test_split, seed=SEED)
+        datalists: dict[str, list[dict[str, str]]] = {name: [] for name in SPLIT_NAMES}
+        skipped = dict.fromkeys(SPLIT_NAMES, 0)
         images_found = 0
-        # loop over each accession id in the train set
-        for accession_id in tqdm(self.dataframe["accession_id"], desc="Preparing dataset", unit="accession"):
+        # loop over each accession id of the cohort, once (a cohort may carry several rows per study)
+        for accession_id in tqdm(self.dataframe["accession_id"].unique(), desc="Preparing dataset", unit="accession"):
+            split = split_of[str(accession_id)]
+            pairs = datalists[split]
+            n_before = len(pairs)
             try:
                 accession_folder_path = self.flip.get_by_accession_number(
                     self.project_id,
@@ -68,7 +78,8 @@ class FLIP_BASE:
                     ],
                 )
             except Exception as err:
-                log(INFO, "⚠️ Could not fetch images for accession_id=%s: %s", accession_id, err)
+                log(INFO, "⚠️ Could not fetch images for accession_id=%s (%s split): %s", accession_id, split, err)
+                skipped[split] += 1
                 continue
 
             log(INFO, str(accession_folder_path))
@@ -108,13 +119,22 @@ class FLIP_BASE:
                     )
                     continue
 
-                datalist.append({"image": str(img), "label": seg})
+                pairs.append({"image": str(img), "label": seg})
 
-        log(INFO, "Dataset ready: %d image/label pairs", len(datalist))
+            if len(pairs) == n_before:
+                skipped[split] += 1
+
+        log(
+            INFO,
+            "Dataset ready: %d image/label pairs (%s); skipped accessions: %s",
+            sum(len(pairs) for pairs in datalists.values()),
+            ", ".join(f"{name}={len(datalists[name])}" for name in SPLIT_NAMES),
+            ", ".join(f"{name}={skipped[name]}" for name in SPLIT_NAMES),
+        )
 
         # Fail here rather than letting an empty dataset surface downstream as torch's opaque
         # "num_samples should be a positive integer value, but got num_samples=0".
-        if not datalist:
+        if not any(datalists.values()):
             raise RuntimeError(
                 f"No image/label pairs found: {images_found} input_*.nii.gz image(s) across "
                 f"{len(self.dataframe['accession_id'])} accession(s), none with a matching label_*.nii.gz. "
@@ -122,21 +142,7 @@ class FLIP_BASE:
                 "run, and did it run after DICOM-to-NIfTI conversion? See the Data Enrichment user guide."
             )
 
-        # Calculate split indices
-        n_total = len(datalist)
-        n_test = int(_test_split * n_total)
-        n_val = int(_val_split * n_total)
-        n_train = n_total - n_val - n_test
-
-        # Shuffle datalist for random split
-        rng = np.random.default_rng(seed=SEED)
-        rng.shuffle(datalist)
-
-        train_datalist = datalist[:n_train]
-        val_datalist = datalist[n_train : n_train + n_val]
-        test_datalist = datalist[n_train + n_val :]
-
         if is_test:
-            return test_datalist
+            return datalists["test"]
 
-        return train_datalist, val_datalist
+        return datalists["train"], datalists["val"]

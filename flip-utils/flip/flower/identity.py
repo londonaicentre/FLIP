@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -206,6 +207,59 @@ def partition_cohort(
             lambda value: int.from_bytes(hashlib.sha256(value.encode()).digest(), "big") % num_partitions
         )
     return dataframe[buckets == index].reset_index(drop=True)
+
+
+SPLIT_NAMES = ("train", "val", "test")
+
+
+def assign_splits(
+    accession_ids: Iterable[object],
+    val_split: float,
+    test_split: float,
+    seed: int = 42,
+) -> dict[str, str]:
+    """Give every accession of a cohort its train / val / test split, before anything is fetched.
+
+    The split is a function of the cohort and the seed alone. Ids are ranked by a hash of
+    ``seed:id`` and sliced, so a datalist built from this map keeps every case in its split when
+    some other accession fails to fetch in one call and not the next (FLIP#1407). Splitting the
+    cases that *survived* a fetch does not have that property: one timeout reorders the rest, and a
+    test case can be trained on.
+
+    Ranking, rather than an independent bucket per id, keeps the counts exact
+    (``int(fraction * n)``), which a site holding a handful of cases needs for every split to be
+    populated. If the cohort itself changes, at most one case moves across each boundary.
+
+    Args:
+        accession_ids: The cohort's ids, e.g. ``dataframe["accession_id"]``. Duplicates and order
+            do not matter; each id is compared as ``str``.
+        val_split: Validation fraction, ``0 <= val_split``.
+        test_split: Test fraction, ``0 <= test_split`` and ``val_split + test_split < 1``.
+        seed: Changes the ranking, so a different seed is a different split.
+
+    Returns:
+        dict[str, str]: ``str(id)`` to ``"train"``, ``"val"`` or ``"test"``.
+
+    Raises:
+        ValueError: If the fractions are negative or leave nothing for training.
+    """
+    if val_split < 0 or test_split < 0 or val_split + test_split >= 1.0:
+        raise ValueError(
+            "Invalid split configuration: val_split and test_split must be >= 0 and "
+            f"val_split + test_split must be < 1.0 (got val_split={val_split!r}, test_split={test_split!r})"
+        )
+    # Python's built-in hash() is salted per interpreter, so it would rank differently in train()
+    # and in evaluate() whenever they run in different processes.
+    ranked = sorted(
+        {str(accession_id) for accession_id in accession_ids},
+        key=lambda accession_id: (hashlib.sha256(f"{seed}:{accession_id}".encode()).digest(), accession_id),
+    )
+    n_test = int(test_split * len(ranked))
+    n_val = int(val_split * len(ranked))
+    splits = dict.fromkeys(ranked, "train")
+    splits.update(dict.fromkeys(ranked[:n_test], "test"))
+    splits.update(dict.fromkeys(ranked[n_test : n_test + n_val], "val"))
+    return splits
 
 
 def check_splits_are_populated(

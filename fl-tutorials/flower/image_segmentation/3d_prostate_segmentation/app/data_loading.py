@@ -17,11 +17,11 @@ from logging import INFO, WARNING
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import requests
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.flower.identity import SPLIT_NAMES, assign_splits
 from flwr.common import log
 from monai.data import Dataset
 from monai.transforms import Compose
@@ -129,6 +129,11 @@ class FLIP_BASE:
     ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Return train/val (or test) datalists of `{IMAGE_KEY, WHOLE_GLAND_KEY, PZ_TZ_KEY}` paths.
 
+        Every accession's split is fixed from the cohort and `SEED` before anything is fetched
+        (`flip.flower.identity.assign_splits`), and a skipped study is dropped from its own split.
+        Splitting the cases that survived the fetch would let one skipped study move every other
+        case, and a test case could be trained on (FLIP#1407).
+
         Args:
             modality: Which of the study's three scans (`t2w`, `adc`, `hbv`) to train on. query.sql
                 returns one row per series under one shared `accession_id`, so each study is pulled
@@ -143,15 +148,18 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call fetch_dataframe() first.")
 
-        datalist = []
+        datalists: dict[str, list[dict[str, Any]]] = {name: [] for name in SPLIT_NAMES}
+        skipped_in = dict.fromkeys(SPLIT_NAMES, 0)
         # We only skip a study when the problem is with that study: imaging-api returns 404 for it,
         # it has no input NIfTI, or its masks are missing. Any other error (wrong trust key, a 5xx,
         # a timeout, a full disk) is raised as is, so the user sees the real cause.
         skipped: dict[str, list[str]] = {"not_found": [], "no_image": [], "no_labels": []}
         first_skip: Exception | None = None
         accession_ids = self.dataframe["accession_id"].unique()
+        split_of = assign_splits(accession_ids, val_split, test_split, seed=SEED)
         # One row per modality per study (see query.sql); pull each study's files once.
         for accession_id in accession_ids:
+            split = split_of[str(accession_id)]
             try:
                 accession_folder = self.flip.get_by_accession_number(
                     self.project_id, accession_id, resource_type=[ResourceType.NIFTI]
@@ -161,6 +169,7 @@ class FLIP_BASE:
                     raise
                 log(WARNING, f"Skipping accession_id={accession_id}: imaging-api has no such study (404): {err}")
                 skipped["not_found"].append(accession_id)
+                skipped_in[split] += 1
                 first_skip = first_skip or err
                 continue
 
@@ -169,6 +178,7 @@ class FLIP_BASE:
             except FileNotFoundError as err:
                 log(WARNING, f"Skipping accession_id={accession_id}: {err}")
                 skipped["no_image"].append(accession_id)
+                skipped_in[split] += 1
                 first_skip = first_skip or err
                 continue
             whole_gland_path = Path(str(image_path).replace("/input_", "/label_"))
@@ -177,10 +187,11 @@ class FLIP_BASE:
             if missing:
                 log(WARNING, f"Skipping accession_id={accession_id}: no enrichment mask(s) {missing}")
                 skipped["no_labels"].append(accession_id)
+                skipped_in[split] += 1
                 first_skip = first_skip or FileNotFoundError(f"missing masks for {accession_id}: {missing}")
                 continue
 
-            datalist.append(
+            datalists[split].append(
                 {
                     IMAGE_KEY: image_path,
                     WHOLE_GLAND_KEY: whole_gland_path,
@@ -190,8 +201,15 @@ class FLIP_BASE:
             )
 
         counts = ", ".join(f"{len(ids)} {reason}" for reason, ids in skipped.items() if ids) or "none"
-        log(INFO, f"Dataset ready: {len(datalist)} of {len(accession_ids)} case(s); skipped: {counts}")
-        if not datalist:
+        n_cases = sum(len(cases) for cases in datalists.values())
+        per_split = ", ".join(f"{name}={len(datalists[name])}" for name in SPLIT_NAMES)
+        skipped_per_split = ", ".join(f"{name}={skipped_in[name]}" for name in SPLIT_NAMES)
+        log(
+            INFO,
+            f"Dataset ready: {n_cases} of {len(accession_ids)} case(s) ({per_split}); "
+            f"skipped: {counts} ({skipped_per_split})",
+        )
+        if not n_cases:
             hints = []
             if skipped["not_found"]:
                 hints.append(f"{len(skipped['not_found'])} not found in XNAT — has the image pull finished?")
@@ -208,21 +226,9 @@ class FLIP_BASE:
                 f"No usable cases across {len(accession_ids)} accession(s): " + " ".join(hints)
             ) from first_skip
 
-        n_total = len(datalist)
-        n_test = int(test_split * n_total)
-        n_val = int(val_split * n_total)
-        n_train = n_total - n_val - n_test
-
-        rng = np.random.default_rng(seed=SEED)
-        rng.shuffle(datalist)
-
-        train_datalist = datalist[:n_train]
-        val_datalist = datalist[n_train : n_train + n_val]
-        test_datalist = datalist[n_train + n_val :]
-
         if is_test:
-            return test_datalist
-        return train_datalist, val_datalist
+            return datalists["test"]
+        return datalists["train"], datalists["val"]
 
 
 def build_dataset(
