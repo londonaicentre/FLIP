@@ -332,6 +332,3 @@ def test_register_trusts_never_rotates_the_xnat_credentials(tmp_path: Path) -> N
     assert result.returncode == 0, result.stderr
     assert "generate_xnat_credentials --env-file " in result.stdout
     assert "--force" not in result.stdout
-
-
-# ── provision-local-trust stages a Flower kit (FLIP-SR-074) ──────────────────────────────────

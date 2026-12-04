@@ -39,12 +39,13 @@ mkdir -p "$out/logs" "$out/provenance"
 			echo "⚠️  Excluding $f from bundle logs/ (size ${sz} bytes, >= 64 MiB cap)" \
 				"— the fl-server log is the most important file here, so check this isn't it"
 		else
-			cp --parents "$f" "$out/logs/" || { echo "❌ Failed to copy $f into bundle logs/" >&2; exit 1; }
+			{ mkdir -p "$out/logs/$(dirname "$f")" && cp "$f" "$out/logs/$f"; } \
+				|| { echo "❌ Failed to copy $f into bundle logs/" >&2; exit 1; }
 		fi
 	done )
 cp "$APP_DIR/app_files/config.json" "$out/provenance/config.json"
 cp "$APP_DIR/.env.app" "$out/provenance/env.app.txt" 2>/dev/null || true
-{ echo "generated: $(date -Is)"
+{ echo "generated: $(date +%Y-%m-%dT%H:%M:%S%z)"
   echo "host: $(hostname)"
   echo "git_commit: $(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
   echo "git_branch: $(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"

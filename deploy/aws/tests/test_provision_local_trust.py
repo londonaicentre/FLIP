@@ -11,8 +11,8 @@
 """``make provision-local-trust`` (scripts/provision-local-trust.sh, FLIP#2324), with uv, sudo and aws stubbed.
 
 The temporary NOPASSWD sudoers entry is removed as soon as the playbook ends, whatever it returns, and
-before the kit download; the AWS CLI alone runs without the caller's static keys. Only the Flower
-branch runs here: the FLARE one stages into a fixed /tmp path.
+before the kit download; the AWS CLI alone runs without the caller's static keys; each backend's kit is
+staged in a fresh private directory under TMPDIR.
 """
 
 from pathlib import Path
@@ -25,13 +25,14 @@ STUB_SUDO = '#!/bin/sh\ncat >/dev/null\necho "sudo $*" >>"$CALLS"\n'
 STUB_AWS = """#!/bin/sh
 echo "aws $* key=${AWS_ACCESS_KEY_ID:-}" >>"$CALLS"
 for a in "$@"; do case "$a" in */net-1/) dest="$a" ;; esac; done
+[ -n "$dest" ] || exit 0
 mkdir -p "$dest/certificates" "$dest/keys"
 echo ca >"$dest/certificates/ca.crt"
 echo key >"$dest/keys/supernode_credentials_3"
 """
 
 
-def _provision(tmp_path: Path, **env: str) -> StubRun:
+def _provision(tmp_path: Path, backend: str = "flower", **env: str) -> StubRun:
     kit = tmp_path / ".env.SCR.stag"
     kit.write_text("FL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n")
     scratch = tmp_path / "scratch"
@@ -43,7 +44,7 @@ def _provision(tmp_path: Path, **env: str) -> StubRun:
         {"ANSIBLE_BECOME_PASS": "probe", "TMPDIR": str(scratch), "AWS_ACCESS_KEY_ID": "caller-key", **env},
         KIT="SCR",
         KIT_FILE=str(kit),
-        FL_BACKEND="flower",
+        FL_BACKEND=backend,
     )
 
 
@@ -71,6 +72,17 @@ def test_only_this_trusts_flower_files_are_staged_privately(tmp_path: Path) -> N
     assert (dest / "keys" / "supernode_credentials_3").stat().st_mode & 0o077 == 0, (
         "the credential is readable by others"
     )
+
+
+def test_the_flare_kit_is_staged_in_a_fresh_private_directory(tmp_path: Path) -> None:
+    run = _provision(tmp_path, backend="nvflare")
+    assert run.returncode == 0, run.output
+    sync = next(call for call in run.calls if call.startswith("aws s3 sync "))
+    dest = Path(sync.split()[4])
+    assert dest.parent == tmp_path / "scratch", sync
+    assert dest.name.startswith("Trust_3_kit."), sync
+    assert dest.stat().st_mode & 0o077 == 0, "the staged kit is readable by others"
+    assert f"rsync -av --delete {dest}/startup/" in run.output, run.output
 
 
 def test_a_failed_playbook_still_removes_the_entry_and_stops(tmp_path: Path) -> None:

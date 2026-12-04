@@ -67,10 +67,9 @@ if [ "${FL_BACKEND}" = nvflare ]; then
     echo ""; echo "❌  FL_KIT_SLOT not found — is ${KIT_FILE_LABEL} present with FL_KIT_SLOT set?"; echo ""
     exit 1; }
   kit_root=/opt/flip/fl-kit/net-1/services/${FL_KIT_SLOT}
+  # A fresh directory only this user can read: a fixed path on a shared /tmp can be prepared by another user.
   umask 077
-  TRUST_KIT_DIR=/tmp/${FL_KIT_SLOT}_kit
-  rm -rf "$TRUST_KIT_DIR"
-  mkdir -p "$TRUST_KIT_DIR"
+  TRUST_KIT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${FL_KIT_SLOT}_kit.XXXXXX")
   aws_cli s3 sync \
     "s3://${AICENTRE_BUCKET_NAME}/fl-flare-participant-kits/${FL_KIT_DATE}/net-1/services/${FL_KIT_SLOT}/" \
     "$TRUST_KIT_DIR"
