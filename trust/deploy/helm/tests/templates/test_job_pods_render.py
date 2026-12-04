@@ -173,6 +173,8 @@ def test_a_job_pod_gets_what_the_client_container_has():
     volumes = {v["name"]: v for v in pod["spec"]["volumes"]}
     assert volumes["dshm"]["emptyDir"]["medium"] == "Memory"
     assert pod["spec"]["automountServiceAccountToken"] is False
+    # The image's own user, as a number: the kubelet refuses to start the pod as root.
+    assert pod["spec"]["securityContext"] == {"runAsNonRoot": True, "runAsUser": 1000}
     # None by default: both backends dial the hub's public FL name.
     assert "hostAliases" not in pod["spec"]
     assert "hostAliases" not in client_spec
@@ -253,7 +255,7 @@ def test_an_archive_job_pod_template_carries_nothing_of_xnats():
     assert [v["name"] for v in pod["spec"]["volumes"]] == ["dshm", "images-scratch"]
     # A tabular or streaming job runs on any node, xnat-web up or not.
     assert "affinity" not in pod["spec"]
-    assert "securityContext" not in pod["spec"]
+    assert "supplementalGroups" not in pod["spec"]["securityContext"]
 
 
 def test_the_archive_patch_holds_xnats_volume_read_only_its_group_and_its_node():

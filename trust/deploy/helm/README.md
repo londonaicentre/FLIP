@@ -1409,7 +1409,8 @@ with the fix resets it.
   (trust-api, imaging-api, data-access-api, fl-client) plus `monailabel`
   apply a container `securityContext` (`allowPrivilegeEscalation: false`, drop
   `ALL` capabilities, `seccompProfile: RuntimeDefault`) from `.Values.securityContext`.
-  `runAsNonRoot` / `readOnlyRootFilesystem` are left opt-in (image-dependent).
+  `runAsNonRoot` / `readOnlyRootFilesystem` are left opt-in (image-dependent), except on NVFLARE job
+  pods, which run researcher code and are always `runAsNonRoot` as the FL image's user (uid 1000).
   **Remaining for full `restricted` enforcement:** the images that own a
   PersistentVolume (`xnat-web`, `xnat-db`, `omop-db`, `orthanc`, and `monailabel`
   — whose weights PVC the server writes at model-load time) need `fsGroup`/chown
