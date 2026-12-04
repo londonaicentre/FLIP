@@ -34,8 +34,9 @@ from typing import Any
 
 import torch
 from flip.flower.identity import check_splits_are_populated, client_identity, partition_cohort, partition_count
+from flip.flower.model_state import exchange_arrays, load_exchange_arrays
 from flip.flower.privacy import flip_local_dp_mod
-from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
+from flwr.app import ConfigRecord, Context, Message, MetricRecord, RecordDict
 from flwr.clientapp import ClientApp
 from flwr.common import log
 from monai.data import DataLoader, list_data_collate
@@ -80,10 +81,9 @@ def _fetch_cohort(run_config: dict[str, Any], context: Context) -> FLIP_BASE:
 
 def _load_global_model(msg: Message, conf: dict[str, Any], device: torch.device) -> torch.nn.Module:
     model = get_model()
-    # strict=True (default) — server and client build get_model() from the same plan, so any
-    # missing/unexpected key means the wire format has drifted from the architecture; better to
-    # fail than train with random weights in mismatched layers.
-    model.load_state_dict(msg.content["arrays"].to_torch_state_dict())
+    # Floating-point state only, so this site keeps its own integer buffers. A missing float entry
+    # or an unexpected key means server and client built different architectures: fail the round.
+    load_exchange_arrays(model, msg.content["arrays"])
     set_deep_supervision_enabled(bool(conf.get("deep_supervision", True)), network=model)
     return model.to(device)
 
@@ -213,7 +213,7 @@ def train(msg: Message, context: Context) -> Message:
     )
     content = RecordDict(
         {
-            "arrays": ArrayRecord(model.state_dict()),
+            "arrays": exchange_arrays(model),
             "metrics": metrics_record,
             "config": ConfigRecord({"site": client_name}),
         }

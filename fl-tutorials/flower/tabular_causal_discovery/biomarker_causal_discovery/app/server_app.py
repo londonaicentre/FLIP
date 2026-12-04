@@ -22,9 +22,10 @@ import torch
 from flip import FLIP
 from flip.constants import PTConstants
 from flip.constants.flip_constants import ModelStatus
+from flip.flower.model_state import exchange_arrays, load_exchange_arrays
 from flip.flower.selection import parse_best_model_run_config
 from flip.flower.strategy import min_clients_from_run_config
-from flwr.app import ArrayRecord, Context
+from flwr.app import Context
 from flwr.common import log
 from flwr.serverapp import Grid, ServerApp
 
@@ -71,7 +72,9 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
     model = get_model()
     flip.update_status(model_id, ModelStatus.PREPARED)
 
-    arrays = ArrayRecord(model.state_dict())
+    # Floating-point state only: integer buffers such as BatchNorm's num_batches_tracked stay on each
+    # site (flip.flower.model_state).
+    arrays = exchange_arrays(model)
 
     # Use FedAvg strategy with per-client metrics tracking.
     # FlipFedAvg rejects a quorum below 1, and that check runs in the constructor — outside the
@@ -111,8 +114,9 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
     # Save final model to disk using constant filename
     log(INFO, "Saving %s to %s...", FinalModelFilename, output_dir)
     try:
-        state_dict = result.arrays.to_torch_state_dict()
-        torch.save(state_dict, output_dir / FinalModelFilename)
+        # Loaded back into the model so the checkpoint is a complete state dict, buffers included.
+        load_exchange_arrays(model, result.arrays)
+        torch.save(model.state_dict(), output_dir / FinalModelFilename)
         log(INFO, "✓ Final model saved to %s", output_dir / FinalModelFilename)
     except Exception as e:
         log(INFO, "Failed to save final model: %s", str(e))
@@ -126,7 +130,8 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
     best_model_saved = False
     if strategy.best_model_arrays is not None:
         try:
-            torch.save(strategy.best_model_arrays.to_torch_state_dict(), output_dir / BestModelFilename)
+            load_exchange_arrays(model, strategy.best_model_arrays)
+            torch.save(model.state_dict(), output_dir / BestModelFilename)
             best_model_saved = True
             log(
                 INFO,

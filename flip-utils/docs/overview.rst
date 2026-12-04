@@ -102,7 +102,10 @@ The ``flip`` package is organized into logical modules:
 
    - ``strategy.py`` — ``FlipFedAvg`` (FedAvg with FLIP hub telemetry and optional best-model
      selection) and ``min_clients_from_run_config``
-   - ``privacy.py`` — ``flip_local_dp_mod``, the client-side local differential-privacy mod
+   - ``model_state.py`` — ``exchange_arrays`` / ``load_exchange_arrays``, the floating-point model state a
+     Flower app sends; integer buffers stay local
+   - ``privacy.py`` — ``flip_local_dp_mod``, the client-side local differential-privacy mod (Flower's
+     ``LocalDpMod``, configured from the run config)
    - ``selection.py`` — ``BestModelSelector``, best-model tracking across rounds
    - ``metrics.py`` — Server-side metrics collection and reporting for Flower runs
    - ``progress.py`` — Progress/status reporting helpers for Flower runs

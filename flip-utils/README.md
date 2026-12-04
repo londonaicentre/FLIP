@@ -114,7 +114,8 @@ flip/
 └── flower/       # Flower helpers (mix of server-side and client-side modules)
     ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site-identity fallback
     ├── metrics.py    # Server-side: handle_client_metrics / handle_client_exception (hub only)
-    ├── privacy.py    # Client-side: flip_local_dp_mod (Flower local DP mod: clipping + Gaussian noise)
+    ├── model_state.py # Both sides: exchange_arrays / load_exchange_arrays (float state only; integer buffers stay local)
+    ├── privacy.py    # Client-side: flip_local_dp_mod (Flower's LocalDpMod, configured from run_config)
     ├── progress.py   # Server-side: RoundTelemetry + typed round events
     ├── selection.py  # Server-side: BestModelSelector + best-model run-config parsing
     └── strategy.py   # Server-side: FlipFedAvg (hub telemetry + best-model wiring; needs flwr)
