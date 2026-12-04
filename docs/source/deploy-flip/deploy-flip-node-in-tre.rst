@@ -94,8 +94,9 @@ XNAT's plugins are built into the XNAT image, so the node downloads no plugins a
 
 - Allow the outbound connections in :ref:`deploy-trust-node-network`. The Central Hub API
   and the FL server are **separate** hosts, and the FL server must be exempt from TLS
-  inspection. Once the kit file is on the host, ``make onboard-onprem-trust KIT=<CODE>`` probes
-  them from there and prints what it cannot reach: run it before and after the firewall change.
+  inspection. The hub's HTTPS may be inspected (see `Networking`_). Once the kit file is on the
+  host, ``make onboard-onprem-trust KIT=<CODE>`` probes them from there and prints what it
+  cannot reach: run it before and after the firewall change.
 - No inbound ports need to be opened on the TRE perimeter.
 
 **Output review**
@@ -293,6 +294,12 @@ in :ref:`deploy-trust-node-network`. No inbound connections are needed.
 The FL connection goes direct, not through an inspecting proxy (see below). If the TRE's firewall can
 allow it direct on 8002 but not on 443, the production default, set ``FL_EDGE_PORT_OVERRIDE=8002`` in the
 kit file; hub tooling never overwrites that key.
+
+The hub's HTTPS can go through a proxy that inspects it. Such a proxy re-signs each response with a
+certificate from the institution's own CA, which the TRE host trusts and a container does not. On a Docker
+Compose node, set ``SITE_CA_BUNDLE`` in the kit file to the host's CA bundle: trust-api, the only container
+that calls the hub, then verifies the hub against it (:ref:`onprem-forward-proxy`). Nobody issues a
+certificate for FLIP. A Kubernetes node has no such setting yet.
 
 The two FL frameworks look different on the wire:
 

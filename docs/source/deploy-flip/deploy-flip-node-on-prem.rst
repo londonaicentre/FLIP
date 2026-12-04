@@ -154,7 +154,7 @@ Rootless Docker is untested and not supported: its container uids map to subordi
 Behind a forward proxy
 **********************
 
-Where all outbound traffic goes through a proxy, as in most trusted research environments, three settings matter:
+Where all outbound traffic goes through a proxy, as in most trusted research environments, four settings matter:
 
 - **Image pulls** use the Docker daemon's own proxy setting (a systemd drop-in). The host owner sets it.
 - **Containers** get no proxy unless you give them one. Without it, trust-api cannot reach the hub and a Flower
@@ -178,6 +178,14 @@ Where all outbound traffic goes through a proxy, as in most trusted research env
   environment until they are recreated. The proxy must also allow the FL server's port (the kit's
   ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``) where it is not 443. The NVIDIA FLARE
   client does not use the proxy, so a FLARE trust needs a firewall rule to that port instead.
+- **A proxy that inspects HTTPS** re-signs every response with a certificate from your organisation's own CA.
+  The host already trusts that CA. A container does not, so trust-api's calls to the hub fail with
+  ``CERTIFICATE_VERIFY_FAILED``. Set ``SITE_CA_BUNDLE`` in the kit to the absolute path of the host's CA bundle:
+  ``/etc/ssl/certs/ca-certificates.crt`` on Debian and Ubuntu, ``/etc/pki/tls/certs/ca-bundle.crt`` on RHEL.
+  trust-api, the one container that calls the hub, gets that file read-only and verifies the hub against it. You
+  create no certificate. On a running trust, ``make upgrade-onprem-trust KIT=<CODE>`` recreates trust-api with
+  the bundle. The FL connection is not covered and must stay exempt from inspection
+  (:ref:`deploy-trust-node-network`).
 - **Your shell** may export ``http_proxy`` too. Then ``curl http://127.0.0.1:<port>`` goes to the proxy, and a
   published port seems not to answer. Use ``curl --noproxy '*' …``, or export ``NO_PROXY=localhost,127.0.0.1``
   (and ``no_proxy``). The readiness checklist's loopback probe of trust-api bypasses the proxy; its hub and
@@ -339,6 +347,10 @@ the admin manages them.
      - Number of GPUs for FL jobs. The kit ships ``1``: set ``0`` on a host with no NVIDIA GPU, or the first
        start fails with ``could not select device driver``.
      - CPU-only hosts
+   * - ``SITE_CA_BUNDLE``
+     - The host's CA bundle, where a proxy re-signs HTTPS with your organisation's own CA
+       (:ref:`onprem-forward-proxy`).
+     - Inspecting proxy
    * - ``FL_LOG_LEVEL``
      - Log level of the FL client itself (FLARE only); ``INFO`` when unset.
      - Optional
@@ -438,6 +450,10 @@ Every trust container is named ``trust<N>-<service>-1``, where ``<N>`` is ``FL_K
      - Check
    * - Trust not polling the hub
      - Is the stack running (``docker ps``)? Look for polling errors in ``docker logs trust<N>-trust-api-1``.
+   * - ``CERTIFICATE_VERIFY_FAILED`` in the trust-api log
+     - A proxy is re-signing the hub's HTTPS with a CA the container does not trust. Set ``SITE_CA_BUNDLE``
+       (:ref:`onprem-forward-proxy`). If it still fails and the message names a missing key identifier, the
+       proxy's certificates do not pass Python 3.13's strict X.509 checks: that is for the proxy's owner to fix.
    * - ``Connection timed out`` (FL)
      - Is a host or network firewall blocking outbound traffic on the FL port (the kit's ``FL_EDGE_PORT_OVERRIDE``,
        else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``; 443 for production, 8003 for staging)? Has the FLIP team

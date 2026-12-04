@@ -204,7 +204,7 @@ endef
 # targets that don't set KIT leave the flag empty
 # (compose tolerates absence of --env-file just fine).
 __ENV_FILE_FLAG := $(if $(wildcard $(KIT_FILE)),--env-file $(KIT_FILE),)
-DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE)
+DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(SITE_CA_OVERRIDE)
 # $(MONAILABEL_OVERRIDE) is load-bearing here even though nothing in the debug override
 # touches monailabel: the debug targets run `up --remove-orphans`, so a compose invocation
 # that omits this overlay sees the running monailabel container as an orphan and DELETES it.
@@ -271,6 +271,12 @@ COHORT_SNAPSHOT_OWNER := $(if $(filter prod,$(__DCKR_SUFFIX)),$(API_UID):$(API_G
 # Dev only: expose this trust's APIs on the host. The override binds a single
 # fixed host-port set, so only the trust assigned slot Trust_1 claims it.
 TRUST_OVERRIDE := $(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,)
+
+# A site whose proxy re-signs HTTPS with its own CA names the host's CA bundle in the kit, and
+# the overlay mounts it into trust-api. Part of DOCKER_COMPOSE_CMD (a recursive assignment, so
+# defining it below is safe): every verb and the node check's drift render get it. Compose reads
+# the path from the kit itself.
+SITE_CA_OVERRIDE := $(if $(strip $(SITE_CA_BUNDLE)),-f deploy/compose/compose_trust.site-ca.yml,)
 
 # GPU passthrough: apply the device-reservation overlay (compose_trust.<env>.gpu.yml)
 # only when the kit declares NUM_AVAILABLE_GPUS > 0. A GPU-less host (the AWS EC2
