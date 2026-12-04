@@ -2,7 +2,7 @@
 
 ## Layout
 
-- `deploy/aws/` — Terraform/OpenTofu IaC for the hub only (no trust since #1438), plus the bastion play bastion.yml. deploy/providers/AWS/GNUmakefile forwards `make -C deploy/providers/AWS …` here for one release
+- `deploy/aws/` — Terraform/OpenTofu IaC for the hub only (no trust since #1438), plus the bastion play bastion.yml.
 
 ## Terraform Files
 
@@ -51,8 +51,9 @@ re-created, not edited.
 ## Key Deploy Commands
 
 ```bash
-# Every target but the static ones (lint, fmt-check, tflint-lint, checkov-lint, help) needs HUB=stag|prod —
-# there is no default — and its env file (.env.stag / .env.prod).
+# Every target but the static ones (lint, fmt-check, tflint-lint, checkov-lint, help, trigger-builds) needs
+# HUB=stag|prod — there is no default — and its env file (.env.stag / .env.prod). `make help` groups the verbs and
+# marks with `!` those that change the hub HUB names (FLIP#2322).
 make full-deploy HUB=stag                    # Full staging deploy (the hub only — trusts deploy from trust/deploy/, FLIP#1438)
 make full-deploy HUB=prod                    # Full prod deploy
 make init/plan/apply HUB=prod                # BREAK-GLASS ONLY on the LZA estate — CI applies it (apply on push to `main`, nightly drift; see "Terraform CI" below and README "Repointing CI at the LZA accounts"), and the next CI run reverts a laptop apply. The full-deploy chains are untested there (README "Deploying onto an LZA estate"). HUB=stag requires LZA_VPC_NAME in .env.stag
