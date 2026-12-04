@@ -407,15 +407,20 @@ xnat_curl "$XNAT_URL/data/projects?format=json" -u "${XNAT_SERVICE_USER}:${XNAT_
           -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" >/dev/null
       fi
     done
+# Accounts are made by imaging-api alone, so nobody registers themselves, and only site
+# administrators list the site's users (their e-mails and last logins).
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \
-  -d '{"uiAllowNonAdminProjectCreation": false, "securityAllowNonPrivateProjects": false}'
-# Read both back: the POST's 200 does not say XNAT has a property of that name.
-for setting in uiAllowNonAdminProjectCreation securityAllowNonPrivateProjects; do
+  -d '{"uiAllowNonAdminProjectCreation": false, "securityAllowNonPrivateProjects": false,
+       "securityNewUserRegistrationDisabled": true, "restrictUserListAccessToAdmins": true}'
+# Read each back: the POST's 200 does not say XNAT has a property of that name.
+for expected in uiAllowNonAdminProjectCreation=false securityAllowNonPrivateProjects=false \
+  securityNewUserRegistrationDisabled=true restrictUserListAccessToAdmins=true; do
+  setting="${expected%%=*}"
   value=$(xnat_curl "$XNAT_URL/xapi/siteConfig/${setting}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}")
-  if [[ "$value" != "false" ]]; then
-    echo "ERROR: XNAT reports ${setting}=${value} after it was set to false." >&2
+  if [[ "$value" != "${expected#*=}" ]]; then
+    echo "ERROR: XNAT reports ${setting}=${value} after it was set to ${expected#*=}." >&2
     exit 1
   fi
 done

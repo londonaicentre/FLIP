@@ -187,6 +187,9 @@ case "$url" in
   *"/xapi/siteConfig/uiAllowNonAdminProjectCreation"|*"/xapi/siteConfig/securityAllowNonPrivateProjects")
     body="${PROJECT_SETTING_BODY:-false}"
     ;;
+  *"/xapi/siteConfig/securityNewUserRegistrationDisabled"|*"/xapi/siteConfig/restrictUserListAccessToAdmins")
+    body="${USER_SETTING_BODY:-true}"
+    ;;
   *"/data/projects?format=json")
     body='{"ResultSet":{"Result":[]}}'
     [ -n "${PROJECTS_BODY:-}" ] && body="$PROJECTS_BODY"
@@ -1298,7 +1301,14 @@ def test_only_administrators_create_projects_and_projects_are_private(tmp_path):
     code, payloads, output = run_configure(tmp_path, {"PROJECTS_BODY": projects})
     assert code == 0, output
     settings = [p for p in site_config_payloads(payloads) if "uiAllowNonAdminProjectCreation" in p]
-    assert settings == [{"uiAllowNonAdminProjectCreation": False, "securityAllowNonPrivateProjects": False}]
+    assert settings == [
+        {
+            "uiAllowNonAdminProjectCreation": False,
+            "securityAllowNonPrivateProjects": False,
+            "securityNewUserRegistrationDisabled": True,
+            "restrictUserListAccessToAdmins": True,
+        }
+    ]
 
     made = requests_made(payloads)
     made_private = [url for method, url in made if method == "PUT" and url.endswith("/accessibility/private")]
@@ -1312,6 +1322,13 @@ def test_a_project_setting_xnat_did_not_take_fails_the_run(tmp_path):
     code, _, output = run_configure(tmp_path, {"PROJECT_SETTING_BODY": "true"})
     assert code != 0
     assert "uiAllowNonAdminProjectCreation=true" in output
+
+
+def test_a_user_setting_xnat_did_not_take_fails_the_run(tmp_path):
+    """Self-registration or a user list open to every account must not pass unnoticed."""
+    code, _, output = run_configure(tmp_path, {"USER_SETTING_BODY": "false"})
+    assert code != 0
+    assert "securityNewUserRegistrationDisabled=false after it was set to true" in output
 
 
 def test_guest_account_is_disabled(tmp_path):
