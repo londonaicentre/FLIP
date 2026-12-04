@@ -518,7 +518,7 @@ class FakeXnat:
         self.calls.append((method, path, body))
         if (method, path) == ("GET", "/xapi/projects/FLIPSELFTEST/containers"):
             return 200, json.dumps(self._next(self.container_answers))
-        if (method, path) == ("GET", "/data/projects/FLIPSELFTEST/experiments?format=json"):
+        if (method, path) == ("GET", "/data/experiments?project=FLIPSELFTEST&format=json"):
             return 200, json.dumps({"ResultSet": {"Result": self._next(self.experiment_answers)}})
         if (method, path) not in self.routes:
             raise AssertionError(f"unexpected XNAT call: {method} {path}")
@@ -666,7 +666,7 @@ def test_each_step_that_fails_is_named(route, answer, says):
     assert says in check.detail
 
 
-EXPERIMENTS = "/data/projects/FLIPSELFTEST/experiments?format=json"
+EXPERIMENTS = "/data/experiments?project=FLIPSELFTEST&format=json"
 
 
 def test_the_archived_session_is_read_once_right_after_the_import_with_no_wait():
@@ -877,6 +877,15 @@ def test_the_smallest_series_is_chosen_and_orthancs_credential_goes_on_stdin(tmp
     assert series == ("small", 1)
     assert "s3cret" not in cluster.args()
     assert cluster.credential() == "flip:s3cret"
+
+
+def test_the_series_is_chosen_among_the_modalities_xnat_can_convert(tmp_path):
+    """A DX chest X-ray archives, but XNAT's Container Service cannot resolve its scan, so it is never offered."""
+    cluster = ShellCluster(tmp_path, find_answer="[]")
+
+    node_checks.XnatPod(cluster, "xnat-web-0").smallest_series("flip:s3cret")
+
+    assert '"Modality": "CR\\\\CT\\\\MR\\\\PT"' in cluster.args()
 
 
 def test_the_import_posts_the_series_zip_into_the_project(tmp_path):

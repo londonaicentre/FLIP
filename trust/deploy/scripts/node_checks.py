@@ -41,6 +41,11 @@ SELFTEST_PROJECT = "FLIPSELFTEST"
 SELFTEST_NAME = "FLIP self-test"
 # How many Orthanc series the conversion check looks at to pick the smallest one to convert.
 SERIES_SAMPLE = 50
+# The modalities whose sessions XNAT registers for access out of the box (xnat:cr/ct/mr/petSessionData).
+# XNAT archives a series of another modality, but its Container Service cannot resolve the scan
+# ("Parent input's XNAT object is null"), so dcm2niix never runs: on DX, the commonest chest X-ray, the
+# check would time out on a node that converts everything it is asked to (FLIP#612 is the same gap).
+CONVERTIBLE_MODALITIES = ("CR", "CT", "MR", "PT")
 API_COMPONENTS = ("trust-api", "imaging-api", "data-access-api")
 # The services whose images head a report.
 IMAGE_COMPONENTS = (*API_COMPONENTS, "fl-client", "omop-db", "orthanc", "xnat-web")
@@ -575,8 +580,9 @@ class XnatPod:
         return self._xnat(f"-X {method} {data}{shlex.quote(XNAT_URL + path)}")
 
     def smallest_series(self, orthanc_creds: str) -> tuple[str, int] | None:
-        """The Orthanc series with the fewest instances among the first SERIES_SAMPLE, and its size."""
-        query = json.dumps({"Level": "Series", "Query": {}, "Limit": SERIES_SAMPLE, "Expand": True})
+        """The convertible Orthanc series with the fewest instances among the first SERIES_SAMPLE, and its size."""
+        modality = "\\".join(CONVERTIBLE_MODALITIES)  # DICOM list matching: any one of them
+        query = json.dumps({"Level": "Series", "Query": {"Modality": modality}, "Limit": SERIES_SAMPLE, "Expand": True})
         script = (
             f"{CURL_AUTH}\nread -r ocreds\n{ORTHANC_CURL} -X POST --data-binary {shlex.quote(query)} "
             f"{ORTHANC_URL}/tools/find"
@@ -666,7 +672,7 @@ def check_conversion(
         return failed(name, f"no dcm2niix command is registered (HTTP {status}: {body[:120]})")
     series = xnat.smallest_series(orthanc_creds)
     if series is None:
-        return failed(name, "Orthanc lists no series to convert")
+        return failed(name, f"Orthanc lists no {'/'.join(CONVERTIBLE_MODALITIES)} series to convert")
 
     # A project left behind by an interrupted run would hold its old scan, so clear it first. Only
     # one this check created, though: the service user is an XNAT administrator, and a project
@@ -717,7 +723,10 @@ def _convert(
     status, body = xnat.import_series(orthanc_creds, series_id, project)
     if status != 200:
         return failed(name, f"XNAT did not import Orthanc series {series_id} (HTTP {status}: {body[:200]})")
-    experiments = _results(xnat.request("GET", f"/data/projects/{project}/experiments?format=json")[1])
+    # XNAT's global listing filtered by project, as imaging-api reads it (FLIP#612): the project-scoped one,
+    # /data/projects/{id}/experiments, leaves out sessions of a data type XNAT has not registered, so an
+    # archived chest X-ray (xnat:dxSessionData) read as "archived no session".
+    experiments = _results(xnat.request("GET", f"/data/experiments?project={project}&format=json")[1])
     if not experiments:
         return failed(
             name,
