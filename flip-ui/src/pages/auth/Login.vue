@@ -101,7 +101,7 @@ import AiButton from "@/components/AiButton/AiButton.vue";
 import AiInput from "@/components/AiInput/AiInput.vue";
 import { routeChange } from "@/router";
 import { useAuthStore } from "@/store/auth";
-import { emailValidation, passwordValidation } from "@/utils/forms/validation";
+import { emailValidation, signInPasswordValidation } from "@/utils/forms/validation";
 import { Snackbar } from "@/utils/snackbar";
 import AccountOutline from "~icons/mdi/account-outline";
 import LockOutline from "~icons/mdi/lock-outline";
@@ -136,7 +136,7 @@ onBeforeMount(async () => {
 
 const schema = object().shape({
     email: emailValidation,
-    password: passwordValidation
+    password: signInPasswordValidation
 });
 
 /*

@@ -31,13 +31,6 @@ How FLIP uses it:
 service sets from the hub env file (`ADMIN_USER_PASSWORD`, `KEYCLOAK_ADMIN_CLIENT_SECRET`,
 `UI_PORT`). Keycloak rejects unknown top-level keys, so the file carries no comments.
 
-The realm sets no password policy, so the import accepts any `ADMIN_USER_PASSWORD`. The FLIP
-sign-in form does not: it validates the password before calling Keycloak
-(`flip-ui/src/utils/forms/validation.ts`: at least 8 characters, with an uppercase letter, a
-lowercase letter, a digit and a special character). A weaker value gives users that exist in
-Keycloak and cannot sign in through the UI. Change the value in the env file, then recreate the
-container as below.
-
 ## Editing it
 
 `--import-realm` skips a realm that already exists, so an edit only applies to a fresh

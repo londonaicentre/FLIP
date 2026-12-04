@@ -118,12 +118,9 @@ placeholders:
      - Any password for the local hub database.
    * - ``ADMIN_USER_PASSWORD``
      - The password you will sign in with (it is set on every built-in dev
-       user in Keycloak). It must meet the sign-in form's rules: at least 8
-       characters, with an uppercase letter, a lowercase letter, a digit and a
-       special character. Keycloak accepts a weaker password, so the stack
-       starts and only the form refuses it. Do not use ``#`` or ``$``: make
-       cuts the value at ``#`` and expands ``$``. ``-``, ``_``, ``!`` and ``@``
-       are safe.
+       user in Keycloak). Do not use ``#`` or ``$`` in it: make cuts the
+       value at ``#`` and expands ``$``. After changing it on a running stack,
+       run ``make reset-keycloak``.
    * - ``AES_KEY_BASE64``
      - A new 32-byte key:
        ``python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"``
