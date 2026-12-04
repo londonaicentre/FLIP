@@ -150,17 +150,23 @@ def _watch_for_swallowed_exhaustion() -> _SwallowedMemoryError:
 
 
 def _is_torchscript(path: str) -> bool:
-    """Tell whether a file is a TorchScript archive: a zip with a ``code/`` folder or ``constants.pkl``.
+    """Tell whether a file is TorchScript, which ``torch.jit.load`` runs whatever its name.
+
+    Two forms load: a zip with a ``code/`` folder or ``constants.pkl``, and a flatbuffer, whose bytes 4-8
+    are ``PTMF`` (``torch.jit.save_jit_module_to_flatbuffer``).
 
     Args:
         path (str): The file to look at.
 
     Returns:
-        bool: True for a TorchScript archive; False for anything else, a zip or not.
+        bool: True for TorchScript in either form; False for anything else.
 
     Raises:
         zipfile.BadZipFile: For a file that looks like a zip but will not open, so the scan fails closed.
     """
+    with open(path, "rb") as f:
+        if f.read(8)[4:8] == b"PTMF":
+            return True
     if not zipfile.is_zipfile(path):
         return False
     with zipfile.ZipFile(path) as archive:

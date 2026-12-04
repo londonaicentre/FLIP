@@ -187,8 +187,11 @@ case "$url" in
   *"/xapi/siteConfig/uiAllowNonAdminProjectCreation"|*"/xapi/siteConfig/securityAllowNonPrivateProjects")
     body="${PROJECT_SETTING_BODY:-false}"
     ;;
-  *"/xapi/siteConfig/securityNewUserRegistrationDisabled"|*"/xapi/siteConfig/restrictUserListAccessToAdmins")
-    body="${USER_SETTING_BODY:-true}"
+  *"/xapi/siteConfig/securityNewUserRegistrationDisabled")
+    body="${REGISTRATION_DISABLED_BODY:-true}"
+    ;;
+  *"/xapi/siteConfig/restrictUserListAccessToAdmins")
+    body="${USER_LIST_RESTRICTED_BODY:-true}"
     ;;
   *"/data/projects?format=json")
     body='{"ResultSet":{"Result":[]}}'
@@ -1324,11 +1327,18 @@ def test_a_project_setting_xnat_did_not_take_fails_the_run(tmp_path):
     assert "uiAllowNonAdminProjectCreation=true" in output
 
 
-def test_a_user_setting_xnat_did_not_take_fails_the_run(tmp_path):
+@pytest.mark.parametrize(
+    ("body", "setting"),
+    [
+        ("REGISTRATION_DISABLED_BODY", "securityNewUserRegistrationDisabled"),
+        ("USER_LIST_RESTRICTED_BODY", "restrictUserListAccessToAdmins"),
+    ],
+)
+def test_a_user_setting_xnat_did_not_take_fails_the_run(tmp_path, body, setting):
     """Self-registration or a user list open to every account must not pass unnoticed."""
-    code, _, output = run_configure(tmp_path, {"USER_SETTING_BODY": "false"})
+    code, _, output = run_configure(tmp_path, {body: "false"})
     assert code != 0
-    assert "securityNewUserRegistrationDisabled=false after it was set to true" in output
+    assert f"{setting}=false after it was set to true" in output
 
 
 def test_guest_account_is_disabled(tmp_path):

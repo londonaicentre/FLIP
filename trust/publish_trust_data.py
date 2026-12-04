@@ -41,8 +41,8 @@ Usage (from ``trust/``; ``make publish-trust-data`` wraps it)::
 Needs ``hf auth login`` with write access to the dataset. Then bump ``trust/.data_version``.
 
 Publishing also writes ``trust/.data_manifest.json``: the tag's commit and the sha256 of every file a trust
-fetches at it. The seeders fetch at that commit and check each file against it before loading anything, so a
-moved tag or altered bytes stop a seed instead of reaching a trust. Commit it with the ``.data_version`` bump.
+fetches at it. The seeders fetch at that commit, so a moved tag is not followed, and refuse a file whose bytes
+differ before it is loaded. Commit it with the ``.data_version`` bump.
 ``--manifest-only`` writes it for a tag already published.
 """
 

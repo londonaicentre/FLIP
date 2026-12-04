@@ -260,6 +260,27 @@ class TestEnsureDicoms:
 
         assert len(calls) == 1
 
+    def test_a_cache_extracted_from_the_pinned_bytes_is_not_fetched_again(self, seed, tmp_path, monkeypatch):
+        calls = self._install(seed, monkeypatch, [])
+        project_dir = tmp_path / "v1" / "cxr_project"
+        project_dir.mkdir(parents=True)
+        (project_dir / seed.COMPLETE_MARKER).write_text(f"https://pinned\n{'a' * 64}\n")
+
+        seed.ensure_dicoms("v1", "cxr_project", tmp_path, expected={"dicom/cxr_project.tar.gz": "a" * 64})
+
+        assert calls == []
+
+    def test_an_archive_the_manifest_does_not_list_is_refused_even_from_the_cache(self, seed, tmp_path, monkeypatch):
+        """No pinned digest, nothing to compare a cached tree with: refuse rather than trust it."""
+        calls = self._install(seed, monkeypatch, [])
+        project_dir = tmp_path / "v1" / "cxr_project"
+        project_dir.mkdir(parents=True)
+        (project_dir / seed.COMPLETE_MARKER).write_text("https://old\n")
+
+        with pytest.raises(SystemExit, match="not in the dataset manifest"):
+            seed.ensure_dicoms("v1", "cxr_project", tmp_path, expected={"dicom/other_project.tar.gz": "a" * 64})
+        assert calls == []
+
 
 class TestManifest:
     def _manifest(self, tmp_path, sha256=None) -> Path:
@@ -270,7 +291,13 @@ class TestManifest:
     def test_the_pinned_version_resolves_at_its_commit(self, seed, tmp_path):
         assert seed.pin("20261125", self._manifest(tmp_path, {"a": "b"})) == ("c" * 40, {"a": "b"})
 
-    def test_another_revision_is_unchecked_and_says_so(self, seed, tmp_path, capsys):
+    def test_another_revision_is_refused_unless_asked_for(self, seed, tmp_path, monkeypatch):
+        monkeypatch.delenv("TRUST_DATA_UNPINNED", raising=False)
+        with pytest.raises(SystemExit, match="TRUST_DATA_UNPINNED=1"):
+            seed.pin("main", self._manifest(tmp_path))
+
+    def test_another_revision_asked_for_is_unchecked_and_says_so(self, seed, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("TRUST_DATA_UNPINNED", "1")
         assert seed.pin("main", self._manifest(tmp_path)) == ("main", None)
         assert "not checked" in capsys.readouterr().out
 
@@ -288,6 +315,43 @@ class TestManifest:
                 "v1", "cxr_project", tmp_path, expected={"omop-csv/cxr_project/image_occurrence.csv": "0" * 64}
             )
         assert not cache.exists()
+
+    def test_a_quoted_field_with_a_newline_survives_the_check(self, seed, tmp_path):
+        body = b'accession_id,source_trust,note\nA1,1,"two\nlines"\n'
+        cache = tmp_path / "v1" / "cxr_project" / "image_occurrence.csv"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(body)
+        expected = {"omop-csv/cxr_project/image_occurrence.csv": hashlib.sha256(body).hexdigest()}
+
+        rows = seed.fetch_image_occurrence("v1", "cxr_project", tmp_path, expected=expected)
+
+        assert rows == [{"accession_id": "A1", "source_trust": "1", "note": "two\nlines"}]
+
+    def test_main_seeds_at_the_commit_and_digests_the_manifest_pins(self, seed, tmp_path, monkeypatch):
+        manifest = self._manifest(tmp_path, {"dicom/cxr_project.tar.gz": "a" * 64})
+        monkeypatch.setenv("TRUST_DATA_MANIFEST", str(manifest))
+        monkeypatch.setenv("ORTHANC_USERNAME", "u")
+        monkeypatch.setenv("ORTHANC_PASSWORD", "p")
+        seen = []
+        monkeypatch.setattr(seed, "seed_project", lambda *a, **k: seen.append(k) or seed.Counter())
+
+        seed.main(["--trust-index", "1", "--revision", "20261125", "--orthanc-url", "http://pacs", "--dry-run"])
+
+        assert seen[0]["fetch_at"] == "c" * 40
+        assert seen[0]["expected"] == {"dicom/cxr_project.tar.gz": "a" * 64}
+
+    def test_main_seeds_a_local_tree_without_a_manifest(self, seed, tmp_path, monkeypatch):
+        monkeypatch.setenv("ORTHANC_USERNAME", "u")
+        monkeypatch.setenv("ORTHANC_PASSWORD", "p")
+        seen = []
+        monkeypatch.setattr(seed, "seed_project", lambda *a, **k: seen.append(k) or seed.Counter())
+
+        seed.main([
+            "--trust-index", "1", "--orthanc-url", "http://pacs", "--dry-run", "--manifest", str(tmp_path / "absent"),
+            "--source", str(tmp_path), "--tables-dir", str(tmp_path),
+        ])  # fmt: skip
+
+        assert seen[0]["expected"] is None
 
     def test_the_checkout_manifest_sits_beside_the_pin(self, seed):
         assert seed.MANIFEST_FILE.is_file()

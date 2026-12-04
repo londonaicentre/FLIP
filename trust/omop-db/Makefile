@@ -267,12 +267,17 @@ VOCAB_S3_BUCKET ?= flip-lza-stag-aicentre
 VOCAB_CORE_BUNDLE = vocab_aicentre_core_20240916
 VOCAB_DICOM_BUNDLE = vocab_dicom_paulnagy_20260109
 # The trust dataset is ONE copy at unversioned paths on aicentreflip/trust-data; a data version
-# is a git tag there, pinned by trust/.data_version. Everything fetched from the dataset
-# resolves at that tag, and is checked against trust/.data_manifest.json (the tag's commit and
-# each file's sha256) before it is used. HF_TRUST_DATA_REVISION overrides it (e.g. main, to build against content
+# is a git tag there, pinned by trust/.data_version. The tables are fetched at the commit
+# trust/.data_manifest.json names for that tag, the DICOM vocabulary at the tag, and each is checked
+# against the manifest's sha256 before it is used. HF_TRUST_DATA_REVISION overrides it (e.g. main, to build against content
 # that is not tagged yet).
 DATA_VERSION = $(shell tr -d ' \n\r\t' < ../.data_version)
 HF_TRUST_DATA_REVISION ?= $(DATA_VERSION)
+# Overridden, it may name a revision trust/.data_manifest.json does not pin: omop_db_tools fetches one
+# only with TRUST_DATA_UNPINNED=1, and then checks nothing.
+ifneq ($(origin HF_TRUST_DATA_REVISION),file)
+export TRUST_DATA_UNPINNED = 1
+endif
 HF_TRUST_DATA_BASE = https://huggingface.co/datasets/aicentreflip/trust-data/resolve/$(HF_TRUST_DATA_REVISION)
 
 # The shipped build stack is two-trust: compose.yml defines omop-db-trust1/2 and
@@ -358,10 +363,14 @@ fetch-vocab-core:
 # The DICOM vocab (NEMA PS3, via DICOM2OMOP — Apache 2.0) is freely
 # redistributable and fetched anonymously from the public HF dataset.
 # Downloaded to a temp file and renamed on success, so a partial download is
-# never mistaken for a present bundle on the next run.
+# never mistaken for a present bundle on the next run. A zip already present is
+# checked against the manifest; an extracted directory cannot be, and is used as it is.
 fetch-vocab-dicom:
-	@if [ -d "data/$(VOCAB_DICOM_BUNDLE)" ] || [ -f "data/$(VOCAB_DICOM_BUNDLE).zip" ]; then \
+	@if [ -d "data/$(VOCAB_DICOM_BUNDLE)" ]; then \
 		echo "data/$(VOCAB_DICOM_BUNDLE) already present — skipping."; \
+	elif [ -f "data/$(VOCAB_DICOM_BUNDLE).zip" ]; then \
+		uv run python -m omop_db_tools.dataset verify --revision $(HF_TRUST_DATA_REVISION) \
+			--path-in-repo omop-vocab/$(VOCAB_DICOM_BUNDLE).zip "data/$(VOCAB_DICOM_BUNDLE).zip"; \
 	else \
 		mkdir -p data; \
 		if ! curl -fSL -o "data/$(VOCAB_DICOM_BUNDLE).zip.tmp" "$(HF_TRUST_DATA_BASE)/omop-vocab/$(VOCAB_DICOM_BUNDLE).zip"; then \

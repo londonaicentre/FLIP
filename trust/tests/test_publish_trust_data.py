@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -228,3 +229,38 @@ class TestManifest:
         api = FakeApi(tags=["20261125"])
         with pytest.raises(SystemExit, match="no tag 20261201"):
             pub.write_manifest(api, "org/data", "20261201")
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_publish_writes_the_manifest_at_its_commit_and_a_dry_run_does_not(
+        self, pub, tmp_path, monkeypatch, dry_run
+    ):
+        api = FakeApi(tags=[])
+        lfs = SimpleNamespace(sha256="f" * 64)
+        api.list_repo_tree = lambda repo, revision, recursive, repo_type: [
+            SimpleNamespace(path="dicom/spleen_project.tar.gz", size=1, lfs=lfs)
+        ]
+        monkeypatch.setattr(pub, "HfApi", lambda: api)
+        monkeypatch.setattr(pub, "MANIFEST_FILE", tmp_path / ".data_manifest.json")
+        argv = ["--version", "20261201", "--dicom", str(touch(tmp_path / "spleen_project.tar.gz"))]
+
+        pub.main([*argv, "--dry-run"] if dry_run else argv)
+
+        if dry_run:
+            assert not (tmp_path / ".data_manifest.json").exists()
+        else:
+            assert json.loads((tmp_path / ".data_manifest.json").read_text()) == {
+                "version": "20261201",
+                "commit": "sha-1",
+                "sha256": {"dicom/spleen_project.tar.gz": "f" * 64},
+            }
+
+    def test_manifest_only_writes_it_for_an_existing_tag(self, pub, tmp_path, monkeypatch):
+        api = FakeApi(tags=["20261125"])
+        api.list_repo_tree = lambda repo, revision, recursive, repo_type: []
+        monkeypatch.setattr(pub, "HfApi", lambda: api)
+        monkeypatch.setattr(pub, "MANIFEST_FILE", tmp_path / ".data_manifest.json")
+
+        pub.main(["--version", "20261125", "--manifest-only"])
+
+        assert json.loads((tmp_path / ".data_manifest.json").read_text())["commit"] == "c" * 40
+        assert api.commits == []

@@ -198,9 +198,18 @@ def test_a_job_that_says_how_the_site_launches_it_is_refused(launcher, meta):
     launch.assert_not_called()
 
 
-def test_a_job_with_only_portable_resources_is_launched(launcher):
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {},
+        {"resource_spec": {"@default": {"num_of_gpus": 1}}},  # what the hub writes
+        {"resource_spec": {"Trust_1": {"num_of_gpus": 1}}},  # a site's portable block names no image
+        {"launcher_spec": {"Trust_2": {"k8s": {"image": "elsewhere"}}}},  # another site's, never read here
+    ],
+)
+def test_a_job_with_no_k8s_launch_block_for_this_site_is_launched(launcher, meta):
     fl_ctx = MagicMock(get_identity_name=MagicMock(return_value="Trust_1"))
-    meta = {"job_id": "j", "resource_spec": {"@default": {"num_of_gpus": 1}}}
+    meta = {"job_id": "j", **meta}
     with patch.object(ClientK8sJobLauncher, "launch_job", return_value="handle") as launch:
         assert launcher.launch_job(meta, fl_ctx) == "handle"
     launch.assert_called_once_with(meta, fl_ctx)

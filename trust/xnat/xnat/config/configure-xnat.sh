@@ -407,8 +407,8 @@ xnat_curl "$XNAT_URL/data/projects?format=json" -u "${XNAT_SERVICE_USER}:${XNAT_
           -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" >/dev/null
       fi
     done
-# Accounts are made by imaging-api alone, so nobody registers themselves, and only site
-# administrators list the site's users (their e-mails and last logins).
+# Accounts are made only here (the admin and service users) and by imaging-api, so nobody registers
+# themselves, and only site administrators list the site's users (their e-mails and last logins).
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \

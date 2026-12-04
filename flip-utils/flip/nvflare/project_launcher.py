@@ -32,9 +32,10 @@ images and streams them through imaging-api, whose download routes serve only th
 
 A job outside a project's study, which only a hub older than FLIP#1678 sends, runs as the kit's default study.
 
-A job whose meta says how this site launches it (``launcher_spec``, or a ``resource_spec`` block for this site) is
-refused. Such a block can name the pod's image, and the hub's fl-api refuses it in a researcher's upload; refusing it
-here too keeps the job image the site's whatever reaches the client.
+A job whose meta carries a Kubernetes launch block for this site is refused: in ``launcher_spec`` (the site's own
+or its ``default``) or in the site's ``resource_spec``, the places NVFLARE's launcher reads one from. Such a block can
+name the pod's image, and the hub's fl-api refuses it in a researcher's upload; refusing it here too keeps the job
+image the site's whatever reaches the client.
 """
 
 import json
@@ -64,7 +65,10 @@ class ProjectK8sJobLauncher(ClientK8sJobLauncher):
 
     def launch_job(self, job_meta: dict, fl_ctx: FLContext) -> JobHandleSpec:
         if get_job_launcher_spec(job_meta, fl_ctx.get_identity_name(), "k8s"):
-            raise RuntimeError("the job's meta sets how this site launches it (launcher_spec); the site decides that")
+            raise RuntimeError(
+                "the job's meta carries a k8s launch block for this site (launcher_spec or resource_spec); "
+                "how a job pod runs is the site's decision"
+            )
         return super().launch_job(job_meta, fl_ctx)
 
     def _resolve_study_runtime(self, workspace_root: str, study: str | None) -> StudyRuntime | None:

@@ -24,7 +24,7 @@
 #   SEEDER       the seed_orthanc.py to run; default: the raw file at FLIP_REF; EC2 a local copy.
 #   TRUST_DATA_MANIFEST  trust/.data_manifest.json, the pinned version's commit and the sha256 of
 #                every file in it; default: the raw file at FLIP_REF; EC2 a local copy. The loaders
-#                fetch the pinned version at that commit and refuse a file whose bytes differ.
+#                refuse a file whose bytes differ, and a TRUST_DATA_VERSION the manifest does not pin.
 # Everything else is plain environment:
 #   OMOP_DB_HOST OMOP_DB_PORT OMOP_POSTGRES_USER OMOP_POSTGRES_PASSWORD OMOP_POSTGRES_DB
 #   ORTHANC_URL and either ORTHANC_USERNAME + ORTHANC_PASSWORD or ORTHANC_REGISTERED_USERS (the
@@ -111,8 +111,9 @@ PY
 # it reloads, duplicating concept_relationship rows (no unique key there), the lesser of the two states.
 dicom_vocab() {
   local vocab="${WORK_DIR}/${VOCAB_DICOM_BUNDLE}" mode=--skip-if-loaded path="omop-vocab/${VOCAB_DICOM_BUNDLE}.zip"
-  if [ ! -f "${vocab}.zip" ] && [ ! -d "${vocab}" ]; then
-    fetch "https://huggingface.co/datasets/${HF_TRUST_DATA_REPO}/resolve/${TRUST_DATA_VERSION}/${path}" "${vocab}.zip"
+  # A zip, fetched now or left by an earlier run, is checked before it is loaded.
+  if [ ! -d "${vocab}" ]; then
+    [ -f "${vocab}.zip" ] || fetch "https://huggingface.co/datasets/${HF_TRUST_DATA_REPO}/resolve/${TRUST_DATA_VERSION}/${path}" "${vocab}.zip"
     tools python -m omop_db_tools.dataset verify --revision "${TRUST_DATA_VERSION}" --path-in-repo "${path}" "${vocab}.zip" ||
       { rm -f "${vocab}.zip"; exit 1; }
   fi

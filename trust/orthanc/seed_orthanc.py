@@ -29,7 +29,8 @@ unless ``--revision`` / ``HF_TRUST_DATA_REVISION`` says otherwise)::
 
 At the pinned version both files are fetched at the commit ``trust/.data_manifest.json`` names and
 checked against its sha256 before anything reaches Orthanc (``--manifest`` / ``TRUST_DATA_MANIFEST``
-point elsewhere). Any other revision is fetched as it is, with a warning that nothing was checked.
+point elsewhere). Any other revision is refused unless ``TRUST_DATA_UNPINNED=1`` says to fetch it
+unchecked.
 
 Idempotent by construction: Orthanc dedupes on SOPInstanceUID and answers ``AlreadyStored`` for a
 re-POST, so a re-run uploads nothing and changes nothing. Refuses to upload anything at all if any
@@ -57,6 +58,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -103,20 +105,34 @@ def resolve_revision(explicit: str | None) -> str:
 
 
 def pin(revision: str, manifest_path: Path) -> tuple[str, dict[str, str] | None]:
-    """The revision to fetch at and the sha256 each file must have; None when ``revision`` is not the pinned one."""
+    """The revision to fetch at and the sha256 each file must have; None for another revision allowed unchecked.
+
+    Raises:
+        SystemExit: If there is no manifest, or ``revision`` is not the pinned one and ``TRUST_DATA_UNPINNED``
+            is not 1.
+    """
     if not manifest_path.is_file():
         raise SystemExit(f"❌ no dataset manifest at {manifest_path}: pass --manifest or set TRUST_DATA_MANIFEST")
     manifest = json.loads(manifest_path.read_text())
     if revision in (manifest["version"], manifest["commit"]):
         return manifest["commit"], manifest["sha256"]
+    if os.environ.get("TRUST_DATA_UNPINNED") != "1":
+        raise SystemExit(
+            f"❌ revision {revision} is not the pinned version {manifest['version']} ({manifest_path.name}), "
+            "so its files cannot be checked; set TRUST_DATA_UNPINNED=1 to fetch it unchecked"
+        )
     print(f"⚠️  revision {revision} is not the pinned version {manifest['version']}: its files are not checked")
     return revision, None
 
 
 def check_sha256(path_in_repo: str, actual: str, expected: dict[str, str] | None) -> None:
     """Refuse a file unless it is the one the manifest pins (no check when unpinned)."""
-    if expected is not None and expected.get(path_in_repo) != actual:
-        raise SystemExit(f"❌ {path_in_repo}: sha256 {actual} is not the pinned {expected.get(path_in_repo)}")
+    if expected is None:
+        return
+    if path_in_repo not in expected:
+        raise SystemExit(f"❌ {path_in_repo} is not in the dataset manifest, so it cannot be checked")
+    if expected[path_in_repo] != actual:
+        raise SystemExit(f"❌ {path_in_repo}: sha256 {actual} is not the pinned {expected[path_in_repo]}")
 
 
 class _HashingReader:
@@ -194,7 +210,7 @@ def fetch_image_occurrence(
     except SystemExit:
         cache.unlink()
         raise
-    return list(csv.DictReader(content.decode("utf-8").splitlines()))
+    return list(csv.DictReader(io.StringIO(content.decode("utf-8"), newline="")))
 
 
 def ensure_dicoms(
@@ -221,7 +237,10 @@ def ensure_dicoms(
     project_dir = cache_dir / revision / project
     path_in_repo = f"dicom/{project}.tar.gz"
     marker = project_dir / COMPLETE_MARKER
-    if marker.is_file() and (expected is None or expected.get(path_in_repo, "") in marker.read_text()):
+    if expected is not None and path_in_repo not in expected:
+        raise SystemExit(f"❌ {path_in_repo} is not in the dataset manifest, so it cannot be checked")
+    pinned = expected[path_in_repo] if expected is not None else None
+    if marker.is_file() and (pinned is None or marker.read_text().splitlines()[1:2] == [pinned]):
         return project_dir
     url = hf_url(fetch_at or revision, path_in_repo)
     print(f"📦 {project}: streaming {url} into {project_dir}", flush=True)

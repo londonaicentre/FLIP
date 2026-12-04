@@ -399,7 +399,8 @@ reachable at their tags forever and are never duplicated. `HF_TRUST_DATA_REVISIO
 tag (`main` to work against content that is not tagged yet). Publishing a version is
 `make -C trust publish-trust-data VERSION=<tag> …` — one commit on the dataset plus one tag —
 then a bump of `trust/.data_version` with the `trust/.data_manifest.json` it writes (the tag's commit and
-every fetched file's sha256, which the seeders fetch at and check; a test fails a bump without it), then a re-seed of the trusts that hold sample data: nothing
+every fetched file's sha256, which the seeders fetch at and check; `make -C trust/orthanc test` fails a bump
+without it), then a re-seed of the trusts that hold sample data: nothing
 re-seeds them on its own. The dev trusts get `make -C trust seed-trusts PROJECTS="…" CLEAR=1` once the
 bump merges; the staging pool and the production sample-data sites follow at the release, whose
 `make release-main-check` checklist names the step whenever the pin moved (Kubernetes:

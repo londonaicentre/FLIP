@@ -36,9 +36,10 @@ referential integrity across tables without re-keying.
 
 A tag can be moved, so a fetch does not trust it: ``trust/.data_manifest.json`` names the commit the
 pinned tag was published at and the sha256 of every file under it. A fetch at the pinned version
-resolves at that commit, and a file whose bytes do not match is refused before anything is written.
-Any other revision (``HF_TRUST_DATA_REVISION=main``, to try content not yet tagged) is fetched as it
-is, with a warning that nothing was checked.
+resolves at that commit, and a file whose bytes do not match is refused before it is written. Any
+other revision is refused unless ``TRUST_DATA_UNPINNED=1`` says to fetch it unchecked: the omop-db
+Makefile sets it when ``HF_TRUST_DATA_REVISION`` is overridden (``main``, to try content not yet
+tagged).
 """
 
 import argparse
@@ -84,6 +85,7 @@ TEXT_COLUMNS = {"accession_id": str, "person_source_value": str}
 HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
 
 DATA_MANIFEST_ENV = "TRUST_DATA_MANIFEST"
+UNPINNED_ENV = "TRUST_DATA_UNPINNED"
 # trust/.data_manifest.json in a checkout. The Kubernetes seed Job installs only this package, so it
 # names its copy in TRUST_DATA_MANIFEST.
 CHECKOUT_MANIFEST = Path(__file__).resolve().parents[3] / ".data_manifest.json"
@@ -98,9 +100,18 @@ def load_manifest(path: Path | None = None) -> dict:
 
 
 def pin(revision: str, manifest: dict) -> tuple[str, dict[str, str] | None]:
-    """The revision to fetch at and the sha256 each file must have; None when ``revision`` is not the pinned one."""
+    """The revision to fetch at and the sha256 each file must have; None for another revision allowed unchecked.
+
+    Raises:
+        RuntimeError: If ``revision`` is not the pinned one and ``TRUST_DATA_UNPINNED`` is not 1.
+    """
     if revision in (manifest["version"], manifest["commit"]):
         return manifest["commit"], manifest["sha256"]
+    if os.environ.get(UNPINNED_ENV) != "1":
+        raise RuntimeError(
+            f"revision {revision} is not the pinned version {manifest['version']} (trust/.data_manifest.json), "
+            f"so its files cannot be checked; set {UNPINNED_ENV}=1 to fetch it unchecked"
+        )
     print(f"⚠️  revision {revision} is not the pinned version {manifest['version']}: its files are not checked")
     return revision, None
 

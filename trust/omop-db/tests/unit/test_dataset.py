@@ -297,7 +297,13 @@ def _fake_urlopen(responses: dict[str, bytes]):
 
 
 class TestFetchCanonical:
+    """The fetch itself, at revisions the checkout manifest does not pin (TestManifest covers the pin)."""
+
     CSV = b"person_id,source_trust\n1,1\n"
+
+    @pytest.fixture(autouse=True)
+    def unpinned(self, monkeypatch):
+        monkeypatch.setenv("TRUST_DATA_UNPINNED", "1")
 
     def test_url_is_revision_then_unversioned_path(self):
         """The version is the revision the URL resolves at, never a directory in the path."""
@@ -369,6 +375,7 @@ class TestMain:
         assert merged[SOURCE_TRUST_COLUMN].tolist() == [1, 1, 2, 2]
 
     def test_fetch_uses_the_given_revision_and_repo(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("TRUST_DATA_UNPINNED", "1")
         seen: list[str] = []
 
         def opener(url, timeout=0):
@@ -431,12 +438,49 @@ class TestManifest:
         with pytest.raises(RuntimeError, match="HTTP 404"):
             fetch_canonical("20261125", tmp_path, projects=["spleen_project"], manifest=self._manifest())
 
-    def test_another_revision_is_fetched_as_it_is_with_a_warning(self, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=0: _fake_response(b"anything\n"))
+    def test_another_revision_is_refused_unless_asked_for(self, tmp_path, monkeypatch):
+        """A pin that does not match the manifest must not quietly turn every check off."""
+        monkeypatch.delenv("TRUST_DATA_UNPINNED", raising=False)
+        monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=0: pytest.fail("must not fetch"))
 
+        with pytest.raises(RuntimeError, match="TRUST_DATA_UNPINNED=1"):
+            fetch_canonical("20261201", tmp_path, projects=["spleen_project"], manifest=self._manifest())
+
+    def test_another_revision_asked_for_is_fetched_at_it_unchecked(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("TRUST_DATA_UNPINNED", "1")
+        seen: list[str] = []
+
+        def opener(url, timeout=0):
+            seen.append(url)
+            return _fake_response(b"anything\n")
+
+        monkeypatch.setattr(urllib.request, "urlopen", opener)
         fetch_canonical("main", tmp_path, projects=["spleen_project"], manifest=self._manifest())
 
+        assert all("/resolve/main/" in url for url in seen)
+        assert (tmp_path / "spleen_project" / "person.csv").read_bytes() == b"anything\n"
         assert "not checked" in capsys.readouterr().out
+
+    def test_verify_refuses_a_file_the_manifest_does_not_list(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(json.dumps(self._manifest()))
+        monkeypatch.setenv("TRUST_DATA_MANIFEST", str(manifest))
+        file = tmp_path / "x.zip"
+        file.write_bytes(self.CSV)
+
+        with pytest.raises(RuntimeError, match="not in the dataset manifest"):
+            main(["verify", "--revision", "20261125", "--path-in-repo", "omop-vocab/x.zip", str(file)])
+
+    def test_verify_at_another_revision_fails_unless_asked_for(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(json.dumps(self._manifest()))
+        monkeypatch.setenv("TRUST_DATA_MANIFEST", str(manifest))
+        monkeypatch.delenv("TRUST_DATA_UNPINNED", raising=False)
+        file = tmp_path / "x.csv"
+        file.write_bytes(b"x")
+
+        with pytest.raises(RuntimeError, match="not the pinned version"):
+            main(["verify", "--revision", "main", "--path-in-repo", "omop-csv/spleen_project/person.csv", str(file)])
 
     def test_verify_checks_a_downloaded_file(self, tmp_path, monkeypatch):
         manifest = tmp_path / "manifest.json"

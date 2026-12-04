@@ -256,11 +256,14 @@ duplicated as a second directory or a suffixed filename. `HF_TRUST_DATA_REVISION
 tag everywhere (`main` to work against files uploaded but not tagged yet; a sha to freeze one).
 
 A tag can be moved, so the seeders do not trust one: [`.data_manifest.json`](.data_manifest.json) beside
-the pin names the commit the tag was published at and the sha256 of every file a trust fetches. At the
-pinned version the OMOP tables, the DICOM vocabulary and the DICOM sets are fetched at that commit and
-refused if their bytes differ, before anything is loaded. Any other revision is fetched unchecked, with
-a warning. Publishing writes the manifest; commit it with the `.data_version` bump
-(`uv run publish_trust_data.py --version <tag> --manifest-only` writes it for a tag already published).
+the pin names the commit the tag was published at and the sha256 of every file under `omop-csv/`,
+`omop-vocab/` and `dicom/`. At the pinned version the OMOP tables and the DICOM sets are fetched at that
+commit and the DICOM vocabulary at the tag, and each is refused if its bytes differ, before it is loaded.
+Any other revision is refused unless `TRUST_DATA_UNPINNED=1` says to fetch it unchecked, which the
+omop-db and Orthanc Makefiles set when `HF_TRUST_DATA_REVISION` is overridden. (The spleen label
+uploader, a developer tool, still reads at the tag unchecked.) Publishing writes the manifest; commit it
+with the `.data_version` bump (`uv run publish_trust_data.py --version <tag> --manifest-only` writes it
+for a tag already published).
 
 Publishing a new version needs `hf auth login` with write access to the dataset. It is one commit
 that replaces exactly the artefacts that changed, plus one tag. An existing tag is never moved, so a published version means one set of bytes for good. The
