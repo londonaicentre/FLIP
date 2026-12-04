@@ -243,8 +243,10 @@ install-kit: ## Create or update the kit file from a kit downloaded from the FLI
 	@$(ui_kit)
 	@echo "✅ Next: make plan KIT=$(KIT) HUB=$(HUB), or on a running node make stage-kit FILE=<the same file> and make upgrade."
 
+# With FILE=<path>: stage the FL kit of a kit downloaded from the FLIP UI. Undescribed here so help lists
+# stage-kit once, from the rule below, whose description names FILE= too.
 ifneq ($(FILE),)
-stage-kit: ## Stage the FL kit of a kit downloaded from the FLIP UI (FILE=<path>)
+stage-kit:
 	@$(ui_kit); \
 	src=$$(ls -d "$(UI_KIT_DIR)"/net-1/services/* 2>/dev/null | head -n 1); src=$${src:-$(UI_KIT_DIR)/net-1}; \
 	$(MAKE) --no-print-directory stage-kit FILE= KIT=$(KIT) HUB=$(HUB) KIT_SRC="$$src"
