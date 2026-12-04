@@ -369,6 +369,38 @@ class DebugOffTakesWhatDebugTakes(unittest.TestCase):
                     assert call.endswith(" up --remove-orphans -d fl-api-net-1"), call
 
 
+class CleanAsks(unittest.TestCase):
+    """`make clean` ends in `docker system prune -f`, which prunes the whole host, so it asks first (FLIP#2320)."""
+
+    def run_clean(self, *extra: str, answer: str) -> tuple[int, str, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp).resolve() / "docker"
+            docker.write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+            docker.chmod(0o755)
+            result = run_target(
+                "clean", *extra, subdir=".", hub="", stdin=answer, env={"PATH": f"{docker.parent}:{os.environ['PATH']}"}
+            )
+            calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+            return result.returncode, result.stdout + result.stderr, calls
+
+    def test_anything_but_yes_removes_nothing(self):
+        for answer in ("", "no\n", "Y\n"):
+            with self.subTest(answer=answer):
+                code, out, calls = self.run_clean(answer=answer)
+                assert code != 0, out
+                assert "Nothing removed." in out, out
+                assert calls == [], calls
+
+    def test_yes_or_yes_1_removes_the_stack_then_prunes(self):
+        for extra, answer in (((), "yes\n"), (("YES=1",), "")):
+            with self.subTest(extra=extra):
+                code, out, calls = self.run_clean(*extra, answer=answer)
+                assert code == 0, out
+                assert calls[0].startswith("CALLED docker compose -p deploy "), calls
+                assert calls[0].endswith(" down --rmi local"), calls
+                assert calls[-1] == "CALLED docker system prune -f", calls
+
+
 SERVICE_MAKEFILES = (
     "fl-services/flower",
     "fl-services/flower/fl-api-flower",

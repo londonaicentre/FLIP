@@ -382,6 +382,9 @@ make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=202
 make -C fl-tutorials seed-spleen KIT=GSTT                                              # the new cut, from the local tree
 ```
 
+`unseed` asks nothing. `DRY_RUN=1` counts what the PACS half would remove and then stops, because the OMOP half has
+no dry run; `make -C trust unseed-omop` without `DRY_RUN` removes the rows.
+
 `seed-omop CLEAN=all` is the blunt alternative (every project's rows go first); `populate` on the
 build stack is the same loader with that mode.
 

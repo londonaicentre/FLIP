@@ -73,7 +73,7 @@ override SITE2_IMAGES_DIR := $(call abspath_app,$(SITE2_IMAGES_DIR))
 override SITE2_DATAFRAME  := $(call abspath_app,$(SITE2_DATAFRAME))
 override DATA_ROOT        := $(call abspath_app,$(DATA_ROOT))
 
-.PHONY: run export sim round-metrics reproduce-overhead package-overhead-bundle download-raw-checkpoint prepare-checkpoint dataset-figure clean
+.PHONY: run export sim round-metrics reproduce-overhead package-overhead-bundle download-raw-checkpoint prepare-checkpoint dataset-figure clean help
 
 # --- Raw checkpoint download ---
 # The raw Ark+ checkpoint is listed with its full sha256 in fl-tutorials/datasets/weights/fetch_weights.py,
@@ -83,14 +83,14 @@ override DATA_ROOT        := $(call abspath_app,$(DATA_ROOT))
 ARKPLUS_ARCH := arkplus_ark6_swinlarge768
 FETCH_WEIGHTS := $(FL_TUTORIALS)/datasets/weights/fetch_weights.py
 
-download-raw-checkpoint:
+download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, into fl-tutorials/data/weights/
 	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
 
 # --- Checkpoint preprocessing ---
 # The finetuning app needs the foundation-model checkpoint as a clean backbone-only `.pt` at
 # app_files/pretrained_weights.pt. InitialCheckpointPTModelPersistor loads it (strict=False) into the
 # round-0 global model and broadcasts it. `prepare-checkpoint` is a no-op if it already exists.
-prepare-checkpoint:
+prepare-checkpoint: ## Make app_files/pretrained_weights.pt, the backbone the server loads (no-op if present)
 	@if [ -f "$(PROCESSED_CHECKPOINT)" ]; then \
 		echo "✅ Processed Ark+ checkpoint found."; \
 	elif [ -z "$(RAW_CHECKPOINT)" ]; then \
@@ -122,7 +122,7 @@ prepare-checkpoint:
 # Regenerates docs/dataset_examples.png (embedded in README.md) from the local dataset. Runs in the
 # tutorial-local env with the `docs` extra (matplotlib + pydicom). DATA_ROOT is the directory holding
 # the dataset split folders.
-dataset-figure:
+dataset-figure: ## Redraw docs/dataset_examples.png from the local dataset (DATA_ROOT=<split folders>)
 	@if [ -z "$(DATA_ROOT)" ]; then \
 		echo "❌ DATA_ROOT is not set."; \
 		echo "   Point it at the directory holding the dataset split folders, e.g."; \
@@ -134,7 +134,7 @@ dataset-figure:
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_fedavg/ including meta.json, app/config/, and
 # app/custom/ (bundled flip/ package + staged app_files/; the checkpoint is staged to the server only).
-export: prepare-checkpoint
+export: prepare-checkpoint ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -146,7 +146,7 @@ export: prepare-checkpoint
 # SITE{1,2}_* by flare.get_site_name() (see app_files/data_utils.py). DEV_*/SITE{1,2}_* are already
 # resolved to absolute paths above so the simulator's client workers (which run from the workspace dir,
 # not here) find the LOCAL_DEV dataset. FLIP-specific values come from FLIP_PROJECT_ID / FLIP_QUERY.
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU, the dataset and the checkpoint)
 	@echo "Running tutorial with: n_clients=$(N_CLIENTS), num_rounds=$(NUM_ROUNDS), max_samples=$(or $(MAX_SAMPLES),0) (0 = full dataset)"
 	MAX_SAMPLES="$(MAX_SAMPLES)" \
 	DEV_IMAGES_DIR="$(DEV_IMAGES_DIR)" DEV_DATAFRAME="$(DEV_DATAFRAME)" \
@@ -162,7 +162,7 @@ sim:
 # rounds.tsv / summary.md / boxplot artefacts as scripts/fl_round_metrics/extract_platform_round_timings.sh produces for a
 # platform run, so the two are directly comparable. Optional:
 # COMPARE=/path/to/platform/rounds.tsv adds a side-by-side steady-state overhead table.
-round-metrics:
+round-metrics: ## Round timings from the last simulator run (COMPARE=<platform rounds.tsv> sets them side by side)
 	bash "$(REPO_ROOT)/scripts/fl_round_metrics/extract_simulator_round_timings.sh" "$(WORKSPACE)" \
 		-o "$(METRICS_OUT)" $(if $(COMPARE),--compare "$(COMPARE)") $(if $(RUN_NAME),--run-name "$(RUN_NAME)")
 
@@ -172,7 +172,7 @@ round-metrics:
 # full-length, full-dataset simulator replica (OVERHEAD_ROUNDS, default 50; MAX_SAMPLES=0), then extract the round metrics
 # and pack metrics + simulator logs + host/provenance info into a single archive in this
 # directory. Requires Linux, uv, and an NVIDIA GPU (pick one with CUDA_VISIBLE_DEVICES).
-reproduce-overhead:
+reproduce-overhead: ## The full-length simulator replica, its metrics and logs, packed in one archive (Linux, GPU)
 	@# Directory existence alone doesn't mean the download finished (an interrupted `snapshot_download`
 	@# or Ctrl+C mid-copy leaves the directories present but partial) — check for the
 	@# .download-complete marker download-arkplus-finetuning-data writes only on success.
@@ -192,7 +192,7 @@ reproduce-overhead:
 # files excluded), config.json, .env.app, and host info (GPU, OS, git commit) into
 # arkplus_sim_experiment_<host>_<stamp>.zip (.tar.gz when zip is not installed). Split out from
 # `reproduce-overhead` so a finished run can be re-packaged without re-simulating.
-package-overhead-bundle:
+package-overhead-bundle: ## Pack the last run's metrics and logs into that archive again, without re-running
 	@set -e; \
 	stamp="$$(date +%Y%m%dT%H%M%S)"; host="$$(hostname -s)"; \
 	run_name="simulator-arkplus-$${host}-$${stamp}"; \
@@ -234,7 +234,10 @@ package-overhead-bundle:
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app and invokes
 # `make run`, which prepares the checkpoint and delegates to `sim` (the recipe/simulator path
 # via job.py).
-run: prepare-checkpoint sim
+run: prepare-checkpoint sim ## Prepare the checkpoint, then run in the simulator (what run-tutorial runs)
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'
