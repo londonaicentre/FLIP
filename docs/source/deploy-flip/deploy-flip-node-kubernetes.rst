@@ -541,6 +541,16 @@ shares, the same one as the VM node self-test, against the deployed release:
      - The smallest Orthanc series, imported into a throwaway ``FLIPSELFTEST`` project, is converted by a dcm2niix
        job: its container ends ``Complete`` and the scan holds a ``.nii``/``.nii.gz`` file within 10 minutes
        (``--conversion-timeout``).
+   * - gpu driver
+     - ``nvidia-smi`` answers on the machine the self-test runs on. It fails whenever ``nvidia-smi`` fails, notably
+       after an NVIDIA library update without a reboot (``Driver/library version mismatch``), which stops every new
+       GPU pod; with no ``nvidia-smi`` it warns. It runs only when the release asks for a GPU (the FL client's
+       ``flClient.gpu.enabled``, NVFLARE job pods with ``maxGpus``, or MONAI Label's ``gpu.enabled``) and the
+       kubeconfig's API server is a loopback address or local socket (k3s's own kubeconfig, on the node); a server
+       named by the node's own IP counts as another machine. Otherwise it skips and says why. ``upgrade-trust-k8s``
+       refuses to start in the same state, before anything is replaced (``SKIP_GPU_CHECK=1`` overrides). The
+       automatic upgrade agent does not check it: on a GPU node, reboot after an NVIDIA driver update before its
+       next tick.
    * - fl client running
      - The FL client is running, with no restart, at two samples 45 s apart.
    * - hub heartbeat

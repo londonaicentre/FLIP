@@ -197,12 +197,20 @@ playbook; see :ref:`onprem-operator-access`):
        checkout's compose files (see the note below).
    * - ``ALLOW_CHECKOUT_DRIFT=1``
      - Skip the checkout-at-tag check. Only for testing a branch that is not a release.
+   * - ``SKIP_GPU_CHECK=1``
+     - Upgrade even though this host's ``nvidia-smi`` fails (see *Check the GPU driver* below). The new FL client will
+       likely not start: reboot instead when you can.
 
 **What the upgrade does**, in order. Every check runs before anything changes; if one fails, nothing was changed.
 
 #. **Readiness checklist**, the same gate as the first install. Its *Hub-shared block current* row compares your
    kit's encryption key with the hub's and warns when the kit pins a release behind the hub. A just-refreshed kit
    passes with a warning that trust-api still runs the old key; the upgrade recreates it.
+#. **Check the GPU driver**, for a kit with ``NUM_AVAILABLE_GPUS`` above 0 on the host Docker runs on (a local
+   socket or loopback address): ``nvidia-smi`` must answer. After an NVIDIA update without a reboot it fails with
+   ``Driver/library version mismatch``, and no new GPU container can start, so the upgrade stops and names the reboot
+   to do. ``SKIP_GPU_CHECK=1`` skips the check. An EC2 node upgraded from its Terraform root is not checked: reboot it
+   after an NVIDIA update.
 #. **Pick the target**: ``TAG=``, else the hub's reported version, and print ``site <current> → target <release>``.
    A hub deployed by CI reports a ``sha-`` build; from a checkout at that commit's release tag, the release tag is
    targeted instead (same code).

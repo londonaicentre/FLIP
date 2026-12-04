@@ -1162,11 +1162,54 @@ class Preflight(unittest.TestCase):
         ports = preflight.instance_ports(10000)
         assert int(documented_value((ROOT / ".env.development.example").read_text(), "API_PORT")) + 10000 in ports
 
+    def test_a_gpu_driver_that_cannot_answer_fails_the_gpu_gates(self):
+        mismatch = "Failed to initialize NVML: Driver/library version mismatch"
+        with (
+            mock.patch.object(preflight, "check_data", return_value=([], [])),
+            mock.patch.object(preflight, "gpu_processes", return_value=[]),
+            mock.patch.object(preflight, "gpu_driver_error", return_value=mismatch),
+        ):
+            failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
+            assert any(mismatch in f and "reboot" in f for f in failures), failures
+            assert any(mismatch in f for f in preflight.run(["instance"], "rel0130", 10000, Path("/nope"))[0])
+            assert preflight.run(["unit"], "rel0130", 10000, Path("/nope"))[0] == []
+        with (
+            mock.patch.object(preflight, "check_data", return_value=([], [])),
+            mock.patch.object(preflight, "gpu_processes", return_value=[]),
+            mock.patch.object(preflight, "gpu_driver_error", return_value="nvidia-smi did not run: timed out"),
+        ):
+            failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
+            assert failures
+            assert not any("reboot" in f for f in failures), failures
+        with (
+            mock.patch.object(preflight, "check_data", return_value=([], [])),
+            mock.patch.object(preflight, "gpu_processes", return_value=[]),
+            mock.patch.object(preflight, "gpu_driver_error", return_value=None),
+        ):
+            failures, warnings, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
+            assert failures == [], failures
+            assert any("no nvidia-smi" in w for w in warnings), warnings
+
+    def test_gpu_driver_error_reads_nvidia_smi(self):
+        done = subprocess.CompletedProcess([], 18, "Failed to initialize NVML: Driver/library version mismatch\n", "")
+        with mock.patch.object(preflight.subprocess, "run", return_value=done):
+            assert "version mismatch" in preflight.gpu_driver_error()
+        with mock.patch.object(
+            preflight.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "GPU 0", "")
+        ):
+            assert preflight.gpu_driver_error() == ""
+        with mock.patch.object(preflight.subprocess, "run", side_effect=FileNotFoundError):
+            assert preflight.gpu_driver_error() is None
+        hung = subprocess.TimeoutExpired("nvidia-smi", 30)
+        with mock.patch.object(preflight.subprocess, "run", side_effect=hung):
+            assert "did not run" in preflight.gpu_driver_error()
+
     def test_only_what_the_selected_gates_need_is_checked(self):
         with (
             mock.patch.object(preflight, "network_probe", return_value=[]) as probe,
             mock.patch.object(preflight, "check_data", return_value=([], [])) as data,
             mock.patch.object(preflight, "gpu_processes", return_value=[]),
+            mock.patch.object(preflight, "gpu_driver_error", return_value=""),
         ):
             assert preflight.run(["unit"], "rel0130", 10000, Path("/nope")) == ([], [], [])
             data.assert_not_called()

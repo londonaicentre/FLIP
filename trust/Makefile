@@ -941,9 +941,17 @@ upgrade-trust: require-xnat-aetitle
 	$(require_kit_file)
 	$(check_slot_not_taken)
 	$(refuse_remote_governance)
+	$(refuse_gpu_driver_mismatch)
 	@$(MAKE) --no-print-directory -C xnat xnat-check-ports KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 	uv run --no-config deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
 	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB) DEBUG=$(DEBUG)
+
+# A GPU kit (GPU_OVERRIDE) refuses to upgrade while this host's nvidia-smi fails, typically NVIDIA libraries updated
+# without a reboot (FLIP#2309): checked before the kit is pinned, so the running FL client is left as it is.
+# gpu_driver.py skips when Docker drives another machine; SKIP_GPU_CHECK=1 skips it.
+define refuse_gpu_driver_mismatch
+	@[ -z "$(GPU_OVERRIDE)" ] || uv run --no-config deploy/scripts/gpu_driver.py --docker $(if $(filter 1 true,$(SKIP_GPU_CHECK)),--skip)
+endef
 
 # FLIP_UID is a first-install choice (FLIP#1731): a site's data dirs carry the ids its install
 # gave them, and a kit that turns FLIP_UID on, changes it or clears it afterwards recreates

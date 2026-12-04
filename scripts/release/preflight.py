@@ -186,6 +186,24 @@ def docker_free_gb() -> float:
         return float("inf")  # not readable as this user: nothing to judge by
 
 
+# The same words as trust/deploy/scripts/gpu_driver.py's MISMATCH (copied: scripts/release imports nothing outside
+# it): nvidia-smi's error for NVIDIA libraries updated without a reboot (FLIP#2309).
+MISMATCH = "Driver/library version mismatch"
+REBOOT_HINT = ". The NVIDIA libraries were updated but the loaded kernel module was not: reboot the host"
+
+
+def gpu_driver_error() -> str | None:
+    """Why nvidia-smi cannot answer ("" when it answers, None when there is none): a driver update without a reboot
+    starts no GPU container, so no tutorial or FL client would run (FLIP#2309)."""
+    try:
+        done = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        return None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"nvidia-smi did not run: {e}"
+    return "" if done.returncode == 0 else " ".join(f"{done.stdout} {done.stderr}".split())
+
+
 def gpu_processes() -> list[str]:
     """Processes holding the GPU now (another tenant's, on a shared host)."""
     try:
@@ -226,6 +244,11 @@ def run(selected: list[str], instance: str, offset: int, data_root: Path) -> tup
         failures += missing
         warnings += absent
     if wanted & (TUTORIAL_GATES | {"instance"}):
+        broken = gpu_driver_error()
+        if broken is None:
+            warnings.append("no nvidia-smi on this host, and the selected gates need an NVIDIA GPU")
+        elif broken:
+            failures.append(f"the GPU cannot be used: {broken}" + (REBOOT_HINT if MISMATCH in broken else ""))
         held = gpu_processes()
         if held:
             warnings.append(f"{len(held)} process(es) already on the GPU: {'; '.join(held[:3])}")

@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -241,6 +242,27 @@ def test_a_sites_own_stack_without_sample_data_is_sent_no_study() -> None:
     _assert(not any("/modalities/XNAT/store" in c[0][1] for c in fake.calls if c[0][0] == "exec"), "no store is sent")
     _assert(rows["hub heartbeat"]["status"] != "skipped", "and the hub heartbeat is checked")
     _assert(list(rows) == list(node_checks.ROWS), "main() reports every row, by name and in order", str(list(rows)))
+    _assert("NUM_AVAILABLE_GPUS=unset" in rows["gpu driver"]["detail"], "a kit without GPUs is not asked the driver")
+
+
+def test_a_gpu_kit_on_this_docker_reports_the_driver() -> None:
+    """FLIP#2309: main() hands the kit's GPU ask to the run, so a GPU kit on this machine's Docker asks the driver."""
+    with tempfile.TemporaryDirectory() as tmp:
+        kit = Path(tmp) / ".env.SITE.prod"
+        kit.write_text("TRUST_DATA_SEED=false\nNUM_AVAILABLE_GPUS=1\n")
+        broken = trust_checks.failed("gpu driver", "Driver/library version mismatch")
+        with (
+            mock.patch.object(check_node, "DockerNode", return_value=StoreNode(["10", "11"])),
+            mock.patch.object(node_checks, "check_gpu_driver", return_value=broken),
+            mock.patch.dict(os.environ, {"DOCKER_HOST": "unix:///var/run/docker.sock"}),
+            mock.patch.object(node_checks.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            argv = ["--site", "--project", "trust1", "--xnat-stack", "xnat1", "--backend", "nvflare"]
+            check_node.main([*argv, "--kit-file", str(kit), "--out", f"{tmp}/out", "--fl-settle-seconds", "0"])
+        report = json.loads(next((Path(tmp) / "out").glob("node-trust1-*.json")).read_text())
+    row = next(r for r in report["checks"] if r["name"] == "gpu driver")
+    _assert(row["status"] == "fail", "a GPU kit on this machine's Docker asks the driver", str(row))
 
 
 class StoreNode(FakeDocker):
@@ -430,6 +452,7 @@ def main() -> None:
     test_a_missing_kit_file_checks_nothing()
     test_a_kit_whose_seed_setting_is_not_true_or_false_checks_nothing()
     test_a_sites_own_stack_without_sample_data_is_sent_no_study()
+    test_a_gpu_kit_on_this_docker_reports_the_driver()
     test_cstore_reads_the_receipt_from_received_log()
     test_cstore_keeps_the_credential_out_of_argv_and_runs_nothing_a_container_prints()
     test_earlier_rows_keep_their_verdict()

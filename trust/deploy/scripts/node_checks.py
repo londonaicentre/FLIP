@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
+import gpu_driver
 import trust_checks
 from trust_checks import Check, failed, passed, skipped, verdict
 
@@ -56,6 +57,7 @@ ROWS = (
     "orthanc requires auth",
     "xnat c-store",
     "dcm2niix conversion",
+    "gpu driver",
     "fl client running",
     "hub heartbeat",
     "declared endpoints reachable",
@@ -88,6 +90,11 @@ LIMITS = {
     "undeclared destinations blocked": (
         f"Outbound access was sampled, not proven: {' and '.join(UNDECLARED)} on port 443, from trust-api and the FL "
         "client. Other hosts, ports and containers were not tried.",
+    ),
+    "gpu driver": (
+        "Only nvidia-smi was run, on the machine the check ran on; no GPU container was started, so the container "
+        "toolkit and, on Kubernetes, the device plugin were not tried. On a cluster with more than one GPU node, the "
+        "others were not asked.",
     ),
     "fl client isolated": (
         "Isolation was tried from the FL client's container to the ports its row names, at the time of the run. "
@@ -776,6 +783,18 @@ def _convert(
     return passed(name, f"a {instances}-instance series converted to {nifti[0]} in {elapsed}s")
 
 
+def check_gpu_driver(ask: Callable[[], tuple[bool | None, str]] = gpu_driver.nvml) -> Check:
+    """nvidia-smi answers on this host: a driver update without a reboot stops every new GPU container (FLIP#2309).
+
+    Asked only for a node that asks for a GPU, so a host without nvidia-smi is a warning, not a skip."""
+    ok, detail = ask()
+    if ok is None:
+        return Check("gpu driver", trust_checks.Status.WARN, f"{detail}, though the node asks for a GPU")
+    if ok:
+        return passed("gpu driver", f"nvidia-smi answers: {detail}")
+    return failed("gpu driver", gpu_driver.explain(detail))
+
+
 def check_fl_client(node: Node, settle_seconds: int, sleep: Callable[[float], None] = time.sleep) -> Check:
     """The FL client stays up. One look proves nothing (a crash-looping pod is briefly Running),
     so sample twice a settle period apart: running both times, no restart in between."""
@@ -810,14 +829,19 @@ def run_checks(
     find_drift: Callable[[], Check] | None = None,
     conversion_timeout: int = 600,
     fl_settle_seconds: int = 45,
+    no_gpu: str = "the platform did not ask for it",
+    gpu: Callable[[], Check] | None = None,
 ) -> list[Check]:
     """Every row of :data:`ROWS`, in order, printing each as it lands.
 
     ``ready`` is the platform's own answer to "is every service up". ``no_omop`` and ``no_orthanc`` say why the node
     holds no sample data, and skip the rows that need it. ``no_study`` says why no study may be sent at all (a site
     holding real data), and skips the C-STORE and the conversion whatever Orthanc holds. ``no_hub`` says why the node
-    is not expected to reach a hub (a hubless self-test). ``find_drift`` is the platform's comparison of the running
-    node with what it was deployed from; without one the row is skipped.
+    is not expected to reach a hub (a hubless self-test). ``no_gpu`` says why this machine's NVIDIA driver says nothing
+    about the node's FL client (it asks for no GPU, or the node is another machine) and skips the GPU row; ``gpu``
+    replaces that row's check.
+    ``find_drift`` is the platform's comparison of the running node with what it was deployed from; without one the
+    row is skipped.
     """
     checks: list[Check] = []
 
@@ -867,6 +891,10 @@ def run_checks(
 
         attempt("dcm2niix conversion", conversion)
     if fl_enabled:
+        if no_gpu:
+            skip("gpu driver", no_gpu)
+        else:
+            attempt("gpu driver", gpu or check_gpu_driver)
         attempt("fl client running", lambda: check_fl_client(node, fl_settle_seconds))
     if no_hub:
         skip("hub heartbeat", no_hub)
