@@ -26,7 +26,8 @@
 # registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy and
 # runtime-proxy sidecars (FLIP#1517, #2162), whose allowlists must track the SuperLink's flwr:
 # they move to the same TAG through the same base_ref and GHCR check. On Flower the ServerApp
-# service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are carried over only when non-empty
+# service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are
+# carried over only when non-empty
 # (register-task-definition rejects an empty tags array). Pass TAG=sha-<short7> to
 # deploy a hotfix / feature-branch image (build it first via workflow_dispatch — see
 # AGENTS.md); revert with `make rollback-centralhub`.
@@ -212,7 +213,8 @@ for service in ${CENTRALHUB_ECS_SERVICES}; do
     echo "❌ $service: update-service failed — deregistering the just-registered ${new_td_arn##*/}"
     echo "   so the latest-ACTIVE lookups in ecs_services.tf keep tracking the running revision."
     aws ecs deregister-task-definition --task-definition "$new_td_arn" >/dev/null \
-      || echo "   ⚠️  deregister failed too — deregister ${new_td_arn##*/} manually, or the next terraform apply will adopt it."
+      || echo "   ⚠️  deregister failed too — deregister ${new_td_arn##*/} manually, or the next" \
+        "terraform apply will adopt it."
     warn_mixed
     exit 1
   fi
