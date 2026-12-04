@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import functools
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -97,15 +99,25 @@ assert _DATASET_LINES, "fl-tutorials/Makefile no longer defines DATASET_TARGETS 
 _DATASET_TARGETS = _DATASET_LINES.group(1).replace("\\\n", " ").split()
 
 
+# A target name, as make help's grep reads one.
+_TARGET = r"[a-zA-Z0-9_-]+"
+# The tutorial Makefiles read their knobs with ?=, and xray_diffusion stops at parse time on a DATASET it does not
+# know: the caller's shell must not choose them.
+_HELP_ENV = {k: v for k, v in os.environ.items() if k not in {"DATASET", "N_CLIENTS", "MAKEFLAGS", "FL_BACKEND"}}
+
+
+@functools.cache
 def _help_output(*goals: str, directory: Path = FL_TUTORIALS) -> str:
-    result = subprocess.run(["make", "-s", "-C", str(directory), *goals], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        ["make", "-s", "-C", str(directory), *goals], capture_output=True, text=True, timeout=60, env=_HELP_ENV
+    )
     assert result.returncode == 0, result.stderr
     return result.stdout
 
 
 @pytest.mark.parametrize("target", _TUTORIAL_TARGETS + _DATASET_TARGETS)
 def test_forwarded_target_is_in_help(target: str):
-    listed = set(re.findall(r"[a-z][a-z0-9-]*", _help_output("help", "help-data")))
+    listed = set(re.findall(_TARGET, _help_output("help", "help-data")))
     assert target in listed, f"{target} is forwarded by fl-tutorials/Makefile but neither help nor help-data lists it"
 
 
@@ -116,7 +128,7 @@ _TUTORIAL_MAKEFILE_DIRS = sorted(
 
 @pytest.mark.parametrize("directory", _TUTORIAL_MAKEFILE_DIRS, ids=lambda p: p.name)
 def test_tutorial_makefile_help_lists_every_described_target(directory: Path):
-    described = re.findall(r"^([a-z][a-z0-9-]*):.*## ", (directory / "Makefile").read_text(encoding="utf-8"), re.M)
+    described = re.findall(rf"^({_TARGET}):.*## ", (directory / "Makefile").read_text(encoding="utf-8"), re.M)
     assert described, f"{directory}/Makefile describes no target with `##`"
     listed = re.findall(r"^  make (\S+)", _help_output("help", directory=directory), re.M)
     assert listed == described

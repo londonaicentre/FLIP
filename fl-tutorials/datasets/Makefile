@@ -35,6 +35,8 @@ HF_TEST_DATA_REPO := aicentreflip/flip-fl-base-test-data
 ARKPLUS_DATA_REPO := aicentreflip/tutorials-arkplus-cxr-classification
 # Number of MSD spleen cases to download for the spleen tutorials (1-41).
 NUM_CASES ?= 10
+# A dry run for any DRY_RUN but 0, false or no (unset: a real run), as fl-services' kit uploads read it.
+IS_DRY_RUN := $(filter-out 0 false no,$(DRY_RUN))
 # The MSD download/derive scripts run in spleen/'s own uv project (MONAI, pandas, natsort) —
 # --project keeps the cwd here while resolving that env. Same shape for the Synthea build.
 SPLEEN_UV := uv run --project spleen
@@ -76,7 +78,8 @@ PROSTATE_UV := uv run --project prostate
 	package-arkplus-dicom seed-arkplus help
 
 # These targets are typed from the repo root (make -C fl-tutorials <verb>), so their help lives there:
-# the researcher's verbs in help, the trust-data publishing pipeline in help-data.
+# the researcher's verbs in help, the trust-data publishing pipeline in help-data. First, so a bare `make`
+# here prints it rather than starting a download.
 help:
 	@$(MAKE) --no-print-directory -C .. help help-data
 
@@ -240,7 +243,7 @@ upload-prostate-labels:
 		$(if $(OVERWRITE),--overwrite) \
 		$(if $(ALLOW_NO_OP),--allow-no-op) \
 		$(if $(REQUIRE_FULL_COVERAGE),--require-full-coverage) \
-		$(if $(DRY_RUN),--dry-run)
+		$(if $(IS_DRY_RUN),--dry-run)
 
 # Data enrichment: upload the MSD spleen labels into a real FLIP project's XNAT, so the spleen
 # apps find a label_*.nii.gz beside each pulled input_*.nii.gz. Needs NUM_CASES=41 on the MSD
@@ -270,7 +273,7 @@ upload-spleen-labels:
 		$(if $(OVERWRITE),--overwrite) \
 		$(if $(ALLOW_NO_OP),--allow-no-op) \
 		$(if $(REQUIRE_FULL_COVERAGE),--require-full-coverage) \
-		$(if $(DRY_RUN),--dry-run)
+		$(if $(IS_DRY_RUN),--dry-run)
 
 # The OMOP-generation chains (FLIP#1092): spleen below, then cxr. Every vendored script uses
 # hardcoded, cwd-relative paths inherited from its original repo, so all these targets run from
@@ -378,11 +381,11 @@ verify-spleen-dicom:
 # other projects it holds in PROJECTS so they are reloaded too. DRY_RUN=1 counts the DICOM half only.
 seed-spleen:
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make seed-spleen KIT=GSTT [DRY_RUN=1] [CLEAR=1] [CLEAN=all]"; exit 1)
-	$(if $(DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=spleen_project \
+	$(if $(IS_DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=spleen_project \
 		CANONICAL_DIR=$(FL_TUTORIALS_DIR)/$(SPLEEN_DATA)/canonical $(if $(CLEAN),CLEAN=$(CLEAN)))
 	$(MAKE) -C ../../trust seed-orthanc KIT=$(KIT) PROJECTS=spleen_project \
 		DICOM_SOURCE=$(FL_TUTORIALS_DIR)/dicom_output TABLES_DIR=$(FL_TUTORIALS_DIR)/$(SPLEEN_DATA)/canonical \
-		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
 # ---------------------------------------------------------------------------------------------
 # cxr_project OMOP tables (FLIP#1092 wave 2)
@@ -506,11 +509,11 @@ verify-brain-mri-dicom:
 # nothing; CLEAR=1 removes the project's existing studies from Orthanc first.
 seed-brain-mri:
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make seed-brain-mri KIT=GSTT [DRY_RUN=1] [CLEAR=1]"; exit 1)
-	$(if $(DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=brain_mri_project \
+	$(if $(IS_DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=brain_mri_project \
 		CANONICAL_DIR=$(FL_TUTORIALS_DIR)/$(BRAIN_MRI_DATA)/canonical)
 	$(MAKE) -C ../../trust seed-orthanc KIT=$(KIT) PROJECTS=brain_mri_project \
 		DICOM_SOURCE=$(FL_TUTORIALS_DIR)/$(BRAIN_MRI_DATA)/dicom TABLES_DIR=$(FL_TUTORIALS_DIR)/$(BRAIN_MRI_DATA)/canonical \
-		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
 # prostate_project OMOP tables + DICOM set (the seed pipeline's third dataset — FLIP#1100 follow-on)
 #
@@ -640,8 +643,8 @@ package-arkplus-dicom:
 # published, `make -C trust seed KIT=<CODE> PROJECTS=arkplus_project` replaces it.
 seed-arkplus:
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make seed-arkplus KIT=GSTT [DRY_RUN=1] [CLEAR=1]"; exit 1)
-	$(if $(DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=arkplus_project \
+	$(if $(IS_DRY_RUN),@echo "DRY_RUN: skipping seed-omop",$(MAKE) -C ../../trust seed-omop KIT=$(KIT) PROJECTS=arkplus_project \
 		CANONICAL_DIR=$(ARKPLUS_DATA)/canonical)
 	$(MAKE) -C ../../trust seed-orthanc KIT=$(KIT) PROJECTS=arkplus_project \
 		DICOM_SOURCE=$(ARKPLUS_DATA)/dicom TABLES_DIR=$(ARKPLUS_DATA)/canonical \
-		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+		$(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
