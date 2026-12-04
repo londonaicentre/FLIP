@@ -82,8 +82,7 @@ infrastructure a trust Terraform root created or on infrastructure the site alre
 
 `deploy/aws/Makefile` still drives `trust/deploy/ansible/onprem.yml` (`provision-local-trust`): the play needs
 nothing from AWS, but its driver parses the hub env file, the one known exception to "the hub's tree holds only
-the hub". `deploy/providers/AWS/GNUmakefile` forwards `make -C deploy/providers/AWS <goals>` to `deploy/aws` for
-one release after the move (#1438), then goes.
+the hub".
 
 ## Supported PostgreSQL Versions
 

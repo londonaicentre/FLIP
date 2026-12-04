@@ -212,6 +212,7 @@ hot-reloads against the pulled image. Startup is fast and matches the published
 make up                # pull GHCR images (default; requires `docker login ghcr.io`)
 make up BUILD=true     # rebuild the repo-built services from local source instead
 make help              # the hub and trust commands, grouped; `make -C trust help` for the trust verbs
+make help-dev          # every other root command, for platform developers
 ```
 
 Use `BUILD=true` when you've changed **dependencies** (`uv.lock`/`pyproject.toml`),

@@ -151,7 +151,7 @@ def _env_file(tmp_path: Path, **changes: str | None) -> Path:
 
 
 @pytest.mark.parametrize("hub", ["", "stag", "prod"])
-@pytest.mark.parametrize("goal", ["lint", "fmt-check", "tflint-lint", "checkov-lint", "help"])
+@pytest.mark.parametrize("goal", ["lint", "fmt-check", "tflint-lint", "checkov-lint", "help", "trigger-builds"])
 def test_a_static_goal_needs_no_env_file(goal: str, hub: str, tmp_path: Path) -> None:
     result = _make_dry_run(goal, f"HUB={hub}", tmp_path=tmp_path)
     assert result.returncode == 0, result.stderr
@@ -163,7 +163,7 @@ def test_help_names_each_target_beside_its_description(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "##" not in result.stdout, result.stdout
     line = next(line for line in result.stdout.splitlines() if "print-tf-env" in line)
-    assert line.split("print-tf-env", 1)[1].strip().startswith("\x1b[0m Print the resolved"), line
+    assert line.split("print-tf-env", 1)[1].strip().startswith("Print the resolved"), line
 
 
 def test_the_seeded_cognito_users_come_from_the_env_file(tmp_path: Path) -> None:

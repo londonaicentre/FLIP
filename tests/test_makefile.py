@@ -401,6 +401,23 @@ class CleanAsks(unittest.TestCase):
                 assert calls[-1] == "CALLED docker system prune -f", calls
 
 
+class EveryRootVerbIsInAHelp(unittest.TestCase):
+    """A root target is listed by `make help` or `make help-dev` (FLIP#2322); `_`-prefixed ones are internal."""
+
+    def test_every_root_target_is_listed(self):
+        makefile = (REPO / "Makefile").read_text()
+        targets = dict.fromkeys(re.findall(r"^([a-zA-Z0-9][a-zA-Z0-9_-]*)\s*:(?!=)", makefile, re.MULTILINE))
+        env = {k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "HUB", "FLIP_INSTANCE", "FORCE"}}
+        listed = subprocess.run(
+            ["make", "-s", "-C", str(REPO), "help", "help-dev"], capture_output=True, text=True, check=True, env=env
+        ).stdout
+        # A verb is printed after `make `, after ` | ` in a row of alternatives, or as `(<verb>: ...)`; a word in a
+        # description is not a listing.
+        verbs = set(re.findall(r"(?:(?<![\w-])make |\| |\()([a-zA-Z0-9][\w-]*)", listed))
+        missing = [t for t in targets if t not in verbs and t != "help"]
+        assert not missing, f"in neither make help nor make help-dev: {missing}"
+
+
 SERVICE_MAKEFILES = (
     "fl-services/flower",
     "fl-services/flower/fl-api-flower",
