@@ -279,7 +279,9 @@ would for ``nvflare job submit``. FLIP keeps two keys and writes the rest from t
    Written by FLIP from the run: the job is named after the model, and every selected Trust must take part.
 
 **Any other key fails the job** when training starts, including ``launcher_spec``, ``study`` and ``scope``. These
-choose how a Trust runs the job (its container image, data and privacy scope), which is the Trust's decision.
+choose how a Trust runs the job (its container image, data and privacy scope), which is the Trust's decision. A
+Kubernetes Trust that runs jobs in their own pods also refuses, itself, a job carrying a Kubernetes launch block for
+that Trust.
 
 Flower apps have no ``meta.json``.
 

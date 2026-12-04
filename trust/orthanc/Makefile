@@ -46,8 +46,8 @@ shell: ## A shell in a fresh Orthanc container
 # the trust's studies by the same `source_trust` column of the published OMOP
 # tables, so the studies landing here are exactly the ones the trust's
 # image_occurrence rows point at. Streams dicom/<project>.tar.gz at the pinned
-# data version (a tag on the HF dataset; HF_TRUST_DATA_REVISION overrides) into
-# volumes/dicom/<revision>/ once (cached), then POSTs /instances; Orthanc dedupes on
+# data version (a tag on the HF dataset; HF_TRUST_DATA_REVISION overrides, and is then fetched
+# unchecked) into volumes/dicom/<revision>/ once (cached), then POSTs /instances; Orthanc dedupes on
 # SOPInstanceUID, so a re-run is a no-op. CLEAR=1 deletes these projects'
 # existing studies first (e.g. to replace unpatched instances — Orthanc never
 # overwrites an AlreadyStored one). Normally via `make -C trust seed-orthanc
@@ -67,6 +67,11 @@ PROJECTS ?= cxr_project
 # <dir>/<project>/*.csv>, the same two inputs publish_dicom.py verifies. Both or neither.
 DICOM_SOURCE ?=
 TABLES_DIR ?=
+# An overridden HF_TRUST_DATA_REVISION may name a revision trust/.data_manifest.json does not pin:
+# seed_orthanc.py fetches one only with TRUST_DATA_UNPINNED=1.
+ifdef HF_TRUST_DATA_REVISION
+export TRUST_DATA_UNPINNED = 1
+endif
 seed-orthanc: ## Upload the listed projects' studies to a running Orthanc: PROJECTS="..."
 	PACS_UI_PORT=$(PACS_UI_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  uv run seed_orthanc.py --trust-index $(SOURCE_TRUST) --projects $(PROJECTS) \

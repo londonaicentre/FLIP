@@ -52,6 +52,10 @@ spec:
   enableServiceLinks: false
   # A job pod never calls the Kubernetes API: no token to read.
   automountServiceAccountToken: false
+  # The FL image's own user (fl-base: flip, uid 1000), stated as a number so the kubelet can refuse root.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
   {{- with .Values.flClient.hostAliases }}
   hostAliases:
     {{- toYaml . | nindent 4 }}

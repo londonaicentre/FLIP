@@ -50,22 +50,35 @@ def _orthanc(studies: int, status: int = 200) -> ThreadingHTTPServer:
 
 
 def _seed(
-    tmp_path: Path, omop_holds: bool | str, studies: int, status: int = 200, ok: bool = True, **env: str
+    tmp_path: Path,
+    omop_holds: bool | str,
+    studies: int,
+    status: int = 200,
+    ok: bool = True,
+    vocab_zip: bool = False,
+    **env: str,
 ) -> tuple[str, str]:
     """Run the script; return what the stub uv was asked to run, and the script's output.
 
     ``omop_holds`` is the OMOP probe's answer (True/False for yes/no, or any other text it might print);
-    ``status`` what Orthanc answers /statistics with; ``ok`` whether the script must succeed.
+    ``status`` what Orthanc answers /statistics with; ``ok`` whether the script must succeed; ``vocab_zip``
+    leaves the DICOM vocabulary as a downloaded zip rather than an extracted directory. The stub uv logs the
+    manifest each call was handed, and fails ``dataset verify`` when ``VERIFY_EXIT`` says so.
     """
     answer = ("yes" if omop_holds else "no") if isinstance(omop_holds, bool) else omop_holds
     calls = tmp_path / "uv.log"
     stub = tmp_path / "bin" / "uv"
     stub.parent.mkdir()
     stub.write_text(
-        f'#!/bin/sh\necho "uv $*" >> "{calls}"\ncase "$*" in *--holds-data*) echo {answer};; esac\nexit 0\n'
+        f'#!/bin/sh\necho "uv $* [manifest=$TRUST_DATA_MANIFEST]" >> "{calls}"\n'
+        f'case "$*" in *--holds-data*) echo {answer};; *"dataset verify"*) exit "${{VERIFY_EXIT:-0}}";; esac\nexit 0\n'
     )
     stub.chmod(0o755)
-    (tmp_path / "work" / VOCAB).mkdir(parents=True)  # present, so nothing is downloaded
+    (tmp_path / "work").mkdir()
+    if vocab_zip:
+        (tmp_path / "work" / f"{VOCAB}.zip").write_bytes(b"PK")  # present, so nothing is downloaded
+    else:
+        (tmp_path / "work" / VOCAB).mkdir()
     server = _orthanc(studies, status)
     port = str(server.server_address[1])
     try:
@@ -88,6 +101,7 @@ def _seed(
                 "ORTHANC_PASSWORD": "p",
                 "TOOLS_SPEC": "omop-db-tools",
                 "SEEDER": "seed_orthanc.py",
+                "TRUST_DATA_MANIFEST": str(tmp_path / "manifest.json"),
                 **env,
             },
             capture_output=True,
@@ -171,3 +185,29 @@ def test_a_slot_past_the_partitions_says_the_partition_is_shared(tmp_path, slot,
     """The default partition wraps round the dataset's, and nothing else tells the operator (FLIP#2234)."""
     _, out = _seed(tmp_path, omop_holds=True, studies=12, **slot)
     assert ("FL slot 4 is past the sample data's 2 partitions: seeding partition 2 by default" in out) == said, out
+
+
+def test_without_a_manifest_or_a_ref_the_seed_stops_before_loading(tmp_path):
+    calls, out = _seed(tmp_path, False, 0, ok=False, TRUST_DATA_MANIFEST="", FLIP_REF="")
+    assert "dataset manifest" in out
+    assert calls == ""
+
+
+def test_the_manifest_reaches_every_loader(tmp_path):
+    calls, _ = _seed(tmp_path, False, 0)
+    manifest = f"[manifest={tmp_path / 'manifest.json'}]"
+    for loader in (FETCH, LOAD, PACS):
+        assert any(loader in line and manifest in line for line in calls.splitlines()), calls
+
+
+def test_a_vocabulary_zip_is_checked_before_it_is_loaded(tmp_path):
+    calls, _ = _seed(tmp_path, False, 0, vocab_zip=True)
+    assert f"omop_db_tools.dataset verify --revision 20261125 --path-in-repo omop-vocab/{VOCAB}.zip" in calls
+    assert calls.index("dataset verify") < calls.index("load_dicom_vocab")
+
+
+def test_a_vocabulary_zip_that_fails_its_check_is_removed_and_stops_the_seed(tmp_path):
+    calls, _ = _seed(tmp_path, False, 0, ok=False, vocab_zip=True, VERIFY_EXIT="1")
+    assert "load_dicom_vocab" not in calls, calls
+    assert LOAD not in calls, calls
+    assert not (tmp_path / "work" / f"{VOCAB}.zip").exists()
