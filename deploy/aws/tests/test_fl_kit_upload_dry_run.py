@@ -14,7 +14,8 @@
 Each is an ``aws s3 sync --delete`` over a whole net's prefix, so run against a live kit date it
 removes every key ``add-fl-kits`` put there. The FLARE target always previewed unless given
 ``DRYRUN=``; the Flower one used ``$(DRYRUN)`` without defining it and uploaded for real. Both now
-upload on ``DRY_RUN=0``, as the rest of the repo spells it, and still on the older ``DRYRUN=`` (FLIP#2323).
+upload on ``DRY_RUN=0`` given on the command line, and still on the older ``DRYRUN=`` (FLIP#2323); anything
+that asks for a preview wins.
 
 The last test covers the Flower Makefile's other guard, on ``up-secure``.
 """
@@ -34,11 +35,11 @@ NO_ENV_FILE = "MAIN_ENV_FILE=.env.fl-kit-upload-probe"
 UPLOADS = [("flower", "upload-creds-to-s3", "FLOWER_KIT_DATE"), ("nvflare", "upload-kits-to-s3", "FLARE_KIT_DATE")]
 
 
-def _syncs(backend: str, target: str, kit_date_var: str, *extra: str) -> list[str]:
+def _syncs(backend: str, target: str, kit_date_var: str, *extra: str, env: dict[str, str] = ENV) -> list[str]:
     result = subprocess.run(
         ["make", "-n", "-C", str(REPO_ROOT / "fl-services" / backend), target]
         + [NO_ENV_FILE, "AICENTRE_BUCKET_NAME=probe-bucket", f"{kit_date_var}=20260101", *extra],
-        env=ENV,
+        env=env,
         capture_output=True,
         text=True,
     )
@@ -68,6 +69,19 @@ def test_dry_run_0_or_the_older_empty_dryrun_uploads_for_real(
 @pytest.mark.parametrize("preview", ["DRY_RUN=1", "DRYRUN=--dryrun"])
 def test_an_explicit_dry_run_previews(backend: str, target: str, kit_date_var: str, preview: str) -> None:
     for sync in _syncs(backend, target, kit_date_var, preview):
+        assert sync.endswith(" --dryrun"), sync
+
+
+@pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
+def test_a_preview_wins_over_the_older_empty_dryrun(backend: str, target: str, kit_date_var: str) -> None:
+    for sync in _syncs(backend, target, kit_date_var, "DRY_RUN=1", "DRYRUN="):
+        assert sync.endswith(" --dryrun"), sync
+
+
+@pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
+@pytest.mark.parametrize("value", ["0", "false"])
+def test_a_dry_run_0_left_in_the_shell_still_previews(backend: str, target: str, kit_date_var: str, value: str) -> None:
+    for sync in _syncs(backend, target, kit_date_var, env={**ENV, "DRY_RUN": value}):
         assert sync.endswith(" --dryrun"), sync
 
 

@@ -103,9 +103,14 @@ provision-add-supernode: ## One more SuperNode key pair: KEY_NUMBER=<n> OUT_DIR=
 #     make provision NET_NUMBER=1
 #   make upload-creds-to-s3 NET_NUMBER=1 HUB=stag DRY_RUN=0
 # For a NEW kit date only: `--delete` removes every key add-fl-kits put under a live one.
-# A dry run by default; DRY_RUN=0 uploads. DRYRUN= (empty), the older spelling, still uploads, with a notice.
-DRY_RUN ?= 1
-S3_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),$(if $(filter 0 false no,$(DRY_RUN)),,--dryrun),$(DRYRUN))
+# A dry run unless asked to upload, and whenever anything asks for a preview. DRY_RUN=0 (false, no) uploads when
+# given on the command line: one left exported in a shell, as staging-power.sh's DRY_RUN=false would be, does not
+# start a sync --delete. DRYRUN= (empty), the older spelling, still uploads, with a notice; DRYRUN=--dryrun previews.
+_CLI_DRY_RUN = $(if $(filter command line,$(origin DRY_RUN)),$(DRY_RUN))
+_EMPTY_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),,$(if $(DRYRUN),,yes))
+_UPLOAD_ASKED = $(or $(filter 0 false no,$(_CLI_DRY_RUN)),$(_EMPTY_DRYRUN))
+_PREVIEW_ASKED = $(or $(filter-out 0 false no,$(_CLI_DRY_RUN)),$(filter --dryrun,$(DRYRUN)))
+S3_DRYRUN = $(if $(_UPLOAD_ASKED),$(if $(_PREVIEW_ASKED),--dryrun),--dryrun)
 upload-creds-to-s3: ## Upload net-NET_NUMBER's creds to the kit bucket (HUB=stag|prod; a dry run until DRY_RUN=0)
 	@[ "$(origin DRYRUN)" = undefined ] || echo "ℹ️  DRYRUN is deprecated: DRY_RUN=0 uploads, DRY_RUN=1 previews."
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }

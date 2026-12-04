@@ -42,7 +42,7 @@ lint: ## Ruff, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(lint_command)
 mypy: ## Mypy, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test: ## Ruff, mypy, then the tests with an HTML coverage report
+test: ## Ruff in the service container, then mypy and the tests on this host (HTML coverage)
 # 	Just set the XNAT_PORT to a dummy value for the tests to run
 	@export XNAT_PORT=1111; \
 	export BASE_IMAGES_DOWNLOAD_DIR=/tmp/images; \

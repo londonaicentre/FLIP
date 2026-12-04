@@ -43,7 +43,7 @@ lint: ## Ruff, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(lint_command)
 mypy: ## Mypy, in the service container
 	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test: ## Ruff, mypy, then the tests with an HTML coverage report
+test: ## Ruff in the service container, then mypy and the tests on this host (HTML coverage)
 	BASE_IMAGES_DOWNLOAD_DIR="/tmp/images" \
 	TRUST_NETWORK_NAME="deploy_trust-network-1" \
 	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)

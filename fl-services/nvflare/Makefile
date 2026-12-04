@@ -126,9 +126,14 @@ provision-add-client-prod: ## Add one production client to an existing net: CLIE
 FL_KIT_WORKSPACE := $(if $(filter prod,$(ENV_CLASS)),$(PROD_WORKSPACE_DIR),$(STAG_WORKSPACE_DIR))
 FL_KIT_S3 = s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FLARE_KIT_DATE)/net-$(NET_NUMBER)
 FL_CA_STATE_S3 = s3://$(AICENTRE_BUCKET_NAME)/fl-flare-ca-state/$(FLARE_KIT_DATE)/net-$(NET_NUMBER)
-# A dry run by default; DRY_RUN=0 uploads. DRYRUN= (empty), the older spelling, still uploads, with a notice.
-DRY_RUN ?= 1
-S3_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),$(if $(filter 0 false no,$(DRY_RUN)),,--dryrun),$(DRYRUN))
+# A dry run unless asked to upload, and whenever anything asks for a preview. DRY_RUN=0 (false, no) uploads when
+# given on the command line: one left exported in a shell, as staging-power.sh's DRY_RUN=false would be, does not
+# start a sync --delete. DRYRUN= (empty), the older spelling, still uploads, with a notice; DRYRUN=--dryrun previews.
+_CLI_DRY_RUN = $(if $(filter command line,$(origin DRY_RUN)),$(DRY_RUN))
+_EMPTY_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),,$(if $(DRYRUN),,yes))
+_UPLOAD_ASKED = $(or $(filter 0 false no,$(_CLI_DRY_RUN)),$(_EMPTY_DRYRUN))
+_PREVIEW_ASKED = $(or $(filter-out 0 false no,$(_CLI_DRY_RUN)),$(filter --dryrun,$(DRYRUN)))
+S3_DRYRUN = $(if $(_UPLOAD_ASKED),$(if $(_PREVIEW_ASKED),--dryrun),--dryrun)
 upload-kits-to-s3: ## Upload net-NET_NUMBER's kits and CA state to S3 (HUB=stag|prod; a dry run until DRY_RUN=0)
 	@[ "$(origin DRYRUN)" = undefined ] || echo "ℹ️  DRYRUN is deprecated: DRY_RUN=0 uploads, DRY_RUN=1 previews."
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }

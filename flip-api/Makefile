@@ -67,7 +67,7 @@ lint: ## Ruff, in the flip-api container
 	$(docker_command) $(run_clean) $(service_name) $(lint_command)
 mypy: ## Mypy, in the flip-api container
 	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test: ## Ruff, mypy, then every test with an HTML coverage report
+test: ## Ruff in the flip-api container, then mypy and every test on this host (HTML coverage)
 	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)
 local_lint: ## Ruff, on this host
 	$(lint_command)
@@ -85,10 +85,10 @@ integration_test: ## Ruff, mypy, then the integration tests (a throwaway Postgre
 build: ## Build the flip-api image
 	$(docker_command) build $(service_name)
 restart: down up ## make down, then make up
-debug: ## Restart flip-api in debug mode
-	@echo "🚨 Starting debug mode..."
-	@echo "🚨 Setting DEBUG=true"
-	$(docker_command) restart --remove-orphans $(service_name)
+# docker compose restart takes no --remove-orphans and applies no new env: the root target recreates the
+# container with DEBUG=true.
+debug: ## Restart flip-api in debug mode (port 5678): make debug SERVICE=flip-api from the root
+	$(MAKE) -C .. debug SERVICE=$(service_name)
 # --- Database migrations (Alembic) ---
 # Run inside the flip-api service container (same pattern as lint/test). The
 # entrypoint already runs `alembic upgrade head` at boot; these are for manual

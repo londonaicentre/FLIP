@@ -33,7 +33,7 @@ include ../deploy/instance.mk
 # a second stack, running these one-shots against the default stack's project (FLIP#957).
 docker_command = docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
 
-unit_test: ## The Vitest unit tests, in the flip-ui container
+unit_test: ## The Vitest unit tests, in the flip-ui container; rewrites changed snapshots (test:unit:update)
 	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-test flip-ui npm run test:unit:update
 shell: ## A shell in a fresh flip-ui container
 	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-shell flip-ui sh
