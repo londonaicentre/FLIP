@@ -276,7 +276,7 @@ jobs:
                   {
                     printf '%s\n\n' "$HEADER"
                     printf '%s\n' "$GENERATED"
-                  } > /tmp/release_notes.md
+                  } | python3 "$GITHUB_WORKSPACE/scripts/release/acknowledgements.py" > /tmp/release_notes.md
 
                   echo "notes_file=/tmp/release_notes.md" >> "$GITHUB_OUTPUT"
 

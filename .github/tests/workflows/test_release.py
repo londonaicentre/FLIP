@@ -82,6 +82,11 @@ class ReleaseDispatchesTheBuilds(unittest.TestCase):
         loop_end = step.index("done")
         assert step.index("exit 1") > loop_end, "the failure exit must come after every dispatch was tried"
 
+    def test_release_notes_fill_the_acknowledgements(self) -> None:
+        """The template's Acknowledgements placeholder is replaced by the PR authors (FLIP#2307)."""
+        step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
+        assert "scripts/release/acknowledgements.py" in step
+
     def test_release_notes_start_from_the_previous_stable_release(self) -> None:
         """Release-candidate tags sort above their release (sort -V), so they must not be the notes' start."""
         step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")

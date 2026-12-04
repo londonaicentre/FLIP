@@ -42,6 +42,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 
+import acknowledgements  # noqa: E402
 import gates  # noqa: E402
 import instance  # noqa: E402
 import main_check  # noqa: E402
@@ -952,6 +953,30 @@ class TutorialRunner(unittest.TestCase):
         assert step[step.index("--jobs") + 1] == "3", step
         flower = gates.build_gates("v0.0.1", "rel0001", lambda: "")["tutorials-flower"].steps[0]
         assert flower == ["make", "-C", "fl-tutorials", "run-all-tutorials", "FL_BACKEND=flower"]
+
+
+class AcknowledgementsTest(unittest.TestCase):
+    NOTES = (
+        "## :file_folder: PRs merged in this release\n\n<!-- auto-populated by the release workflow -->\n\n"
+        "## :star: Acknowledgements\n\nA big thank you:\n\n<!-- auto-populated by the release workflow -->\n\n"
+        "## What's Changed\n"
+        "* Fix it by @zoe in https://github.com/o/r/pull/3\n"
+        "* Bump x by @dependabot[bot] in https://github.com/o/r/pull/4\n"
+        "* Add it by @Amy-1 in https://github.com/o/r/pull/5\n"
+        "* More by @zoe in https://github.com/o/r/pull/6\n"
+    )
+
+    def test_fills_only_the_acknowledgements_placeholder(self):
+        out = acknowledgements.fill(self.NOTES)
+        assert "A big thank you:\n\n@Amy-1, @zoe\n" in out, out
+        assert out.count(acknowledgements.PLACEHOLDER) == 1, out
+        assert out.index(acknowledgements.PLACEHOLDER) < out.index("Acknowledgements"), out
+
+    def test_notes_without_prs_or_heading_pass_through(self):
+        no_prs = self.NOTES.split("## What's Changed")[0]
+        assert acknowledgements.fill(no_prs) == no_prs
+        no_heading = self.NOTES.replace(":star: Acknowledgements", "Thanks")
+        assert acknowledgements.fill(no_heading) == no_heading
 
 
 if __name__ == "__main__":
