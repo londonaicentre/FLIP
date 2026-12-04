@@ -38,7 +38,7 @@ MONAI Label, the viewer, the export and the converter on that trust.
 ## Usage
 
 ```sh
-make -C trust/monailabel-demo demo-video KIT=GSTT XNAT_EXPERIMENT=XNAT_E02855
+make -C trust/monailabel-demo demo-video KIT=GSTT XNAT_EXPERIMENT=XNAT_E02855   # KIT is required: no default trust
 # -> trust/monailabel-demo/out/monailabel-demo.mp4 (2560x1600; DEMO_VIDEO_SCALE=3 for 4K)
 ```
 

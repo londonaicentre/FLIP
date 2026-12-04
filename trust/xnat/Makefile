@@ -735,8 +735,15 @@ xnat-stack-down:
 	done
 	@echo "✅ $(STACK) fully removed."
 
-# Stop and clean up images
-clean: down
+# Stop every kit's XNAT stack, then `docker system prune -f`, which removes every stopped container,
+# unused network and dangling image on the HOST, FLIP's or not (volumes are left alone). Asks first, before
+# anything stops; YES=1 skips the question.
+clean:
+	@[ "$(YES)" = 1 ] || { \
+		echo "This stops every XNAT stack, then runs 'docker system prune -f' on the WHOLE host."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
+	$(MAKE) down
 	docker system prune -f
 
 # The third-party artifact caches (FLIP#1292). scripts/xnat_artifacts.sh reads artifacts.manifest:

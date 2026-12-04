@@ -318,6 +318,68 @@ class SampleDataOff(unittest.TestCase):
         assert "GUARD-PASSED" in result.stdout, result.stdout
 
 
+def stub_docker(tmp: str) -> dict[str, str]:
+    """A PATH whose ``docker`` prints each call (``CALLED docker …``) except ``ps`` (no containers)."""
+    docker = Path(tmp).resolve() / "docker"
+    docker.write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+    docker.chmod(0o755)
+    return {"PATH": f"{docker.parent}:{os.environ['PATH']}"}
+
+
+class UnseedHasNoOmopDryRun(unittest.TestCase):
+    """`unseed DRY_RUN=1` counts the PACS half, then stops: the OMOP half has no dry run and would delete."""
+
+    def test_unseed_omop_refuses_a_dry_run_before_the_loader_runs(self):
+        result = run_target("unseed-omop", "DRY_RUN=1", "PROJECTS=spleen_project")
+        assert result.returncode != 0, result.stdout
+        assert "unseed-omop has no dry run" in result.stdout, result.stdout + result.stderr
+        assert "unseed-omop TRUST_INDEX" not in result.stdout, result.stdout
+
+    def test_without_dry_run_it_still_removes(self):
+        out = dry_run("unseed-omop", "PROJECTS=spleen_project")
+        assert "unseed-omop TRUST_INDEX" in out, out
+
+
+class MissingKitNamesTheHub(unittest.TestCase):
+    """A command without HUB reads the development kit; a site's prod or stag kit beside it is named (FLIP#2320)."""
+
+    def test_a_site_kit_beside_the_missing_development_kit_is_named(self):
+        result = run_target("up-trust", "HUB=", hub="prod")
+        assert result.returncode != 0, result.stdout
+        assert "Kit file trust/.env.SCR.development not found" in result.stdout, result.stdout + result.stderr
+        assert "For the kit at trust/.env.SCR.prod add HUB=prod." in result.stdout, result.stdout
+        assert "Copy trust/.env.SCR.development.example" not in result.stdout, result.stdout
+
+    def test_with_no_site_kit_the_development_advice_is_unchanged(self):
+        result = run_target("up-trust", "KIT=NOSUCH", "HUB=", hub="prod")
+        assert result.returncode != 0, result.stdout
+        assert "Copy trust/.env.NOSUCH.development.example" in result.stdout, result.stdout + result.stderr
+        assert "add HUB=" not in result.stdout, result.stdout
+
+
+class XnatCleanAsks(unittest.TestCase):
+    """`make -C trust/xnat clean` prunes the whole host, so it asks before it stops anything (FLIP#2320)."""
+
+    def test_anything_but_yes_stops_before_any_stack_is_touched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for answer in ("", "no\n", "y\n"):
+                with self.subTest(answer=answer):
+                    result = run_target("clean", subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
+                    assert result.returncode != 0, result.stdout
+                    assert "Nothing removed." in result.stdout, result.stdout + result.stderr
+                    assert "CALLED " not in result.stdout, result.stdout
+
+    def test_yes_or_yes_1_stops_every_stack_then_prunes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra, answer in (((), "yes\n"), (("YES=1",), "")):
+                with self.subTest(extra=extra):
+                    result = run_target("clean", *extra, subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
+                    assert result.returncode == 0, result.stdout + result.stderr
+                    calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+                    assert calls[0].startswith("CALLED docker stack rm "), calls
+                    assert calls[-1] == "CALLED docker system prune -f", calls
+
+
 class ObservabilityConfigDir(unittest.TestCase):
     """Where the deployed compose mounts its logging config from (FLIP#2246)."""
 

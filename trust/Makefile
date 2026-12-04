@@ -480,8 +480,16 @@ define require_kit_file
 	      echo "   A kit downloaded from the FLIP UI: make -C trust install-kit FILE=<downloaded kit> HUB=$(HUB)"; \
 	      echo "   A kit sent to you as a file: copy it to $(KIT_FILE_LABEL)."; \
 	    ,\
-	      echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
-	      echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
+	      site=; for hub in prod stag; do \
+	        if [ -f "$(dir $(KIT_FILE)).env.$(KIT).$$hub" ]; then site=1; \
+	          echo "   Without HUB this reads the development kit."; \
+	          echo "   For the kit at trust/.env.$(KIT).$$hub add HUB=$$hub."; \
+	        fi; \
+	      done; \
+	      if [ -z "$$site" ]; then \
+	        echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
+	        echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
+	      fi; \
 	    ) \
 	    exit 1; \
 	fi; \
@@ -512,12 +520,26 @@ help: ## Show a trust operator's commands
 	@echo "  make down-onprem-trust KIT=                                  stop the node, data kept"
 	@echo ""
 	@echo "Data (make -C trust <verb> KIT= HUB=):"
-	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                               load the published sample data"
+	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
 	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
+	@echo "                                                               (DRY_RUN=1: counts the PACS half, then stops)"
+	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"
+	@echo "                                                               (DRY_RUN=1 only counts)"
+	@echo "  reconvert-nifti [PROJECT=<id>] [LAUNCH=1]                    list scans with DICOM but no NIfTI;"
+	@echo "                                                               LAUNCH=1 converts them"
+	@echo ""
+	@echo "XNAT (make -C trust/xnat <verb> KIT= HUB=; upgrade-onprem-trust runs the upgrade steps itself):"
+	@echo "  xnat-backup                                                  dump the XNAT database to its data directory"
+	@echo "  upgrade-xnat                                                 redeploy XNAT at the kit's release, data kept"
+	@echo "  xnat-db-remove-old-cluster [YES=1]                           list the database an upgrade kept for a"
+	@echo "                                                               rollback; YES=1 DELETES it"
 	@echo ""
 	@echo "Governance and keys (make -C trust <verb> KIT= HUB=):"
 	@echo "  check-governance | reload-governance                         validate, then apply, the trust's governance document"
 	@echo "  rotate-internal-service-key                                  new trust-internal service key"
+	@echo ""
+	@echo "Not for a running site: up-trust and restart-trust are first-install verbs that start XNAT empty."
 
 # require_kit_file as a prerequisite, for a verb whose other prerequisites create things: a wrong KIT stops here.
 require-kit-file:
@@ -1324,8 +1346,13 @@ seed-trusts:
 # FLIP#1221 cut), leaving every other project in place:
 #   make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911
 #   make -C fl-tutorials seed-spleen KIT=GSTT
+# The OMOP half has no dry run (import_tables --remove-only deletes), so DRY_RUN is refused here
+# rather than ignored: `unseed DRY_RUN=1` counts the PACS half in unseed-orthanc, then stops.
 unseed-omop:
 	$(refuse_seed_when_off)
+	@[ -z "$(filter 1 true,$(DRY_RUN))" ] || { echo "❌ unseed-omop has no dry run: it deletes the rows."; \
+	  echo "   unseed-orthanc DRY_RUN=1 counts the PACS half;"; \
+	  echo "   run unseed-omop without DRY_RUN to remove the rows."; exit 1; }
 	$(note_shared_partition)
 	$(OMOP_DB_CMD) unseed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \

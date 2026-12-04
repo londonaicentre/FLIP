@@ -376,8 +376,15 @@ clean-object-store: _check-compose-project-owner
 	${DOCKER_COMMAND} rm -sf object-store
 	rm -rf "$(OBJECT_STORE_DIR)"
 
-# Clean Docker resources
+# Clean Docker resources: this stack's containers and locally built images, then `docker system prune -f`,
+# which removes every stopped container, unused network and dangling image on the HOST, FLIP's or not
+# (volumes are left alone). Asks first; YES=1 skips the question.
 clean: _check-compose-project-owner
+	@[ "$(YES)" = 1 ] || { \
+		echo "This removes the FLIP stack and its built images, then runs 'docker system prune -f',"; \
+		echo "which prunes the WHOLE host: every stopped container, unused network and dangling image."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
 	${DOCKER_COMMAND} down --rmi local && \
 	docker system prune -f
 
