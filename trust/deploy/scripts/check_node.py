@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import gpu_driver  # noqa: E402
 import node_checks  # noqa: E402
 import trust_checks  # noqa: E402
 import trust_kit_lib  # noqa: E402
@@ -341,6 +342,15 @@ def kit_code(kit_file: Path) -> str:
     return parts[2] if kit_file.name.startswith(".env.") and len(parts) >= 4 else kit_file.name
 
 
+def gpu_not_checked(kit: dict[str, str], endpoint: Callable[[], str] = gpu_driver.docker_endpoint) -> str:
+    """Why this machine's NVIDIA driver says nothing about the trust's FL client ("" when it does): the kit asks for
+    no GPU (the GPU overlay is applied only for NUM_AVAILABLE_GPUS > 0), or Docker drives another machine."""
+    gpus = (kit.get("NUM_AVAILABLE_GPUS") or "").strip()
+    if gpus in ("", "0"):
+        return f"the kit asks for no GPU (NUM_AVAILABLE_GPUS={gpus or 'unset'})"
+    return gpu_driver.not_here(endpoint())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. trust1")
@@ -396,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         no_study=no_kit
         or ("TRUST_DATA_SEED=false: the node holds the site's own data, so no study is sent" if site_data else ""),
         no_hub="" if args.site else "a self-test stack is joined to no hub",
+        no_gpu=gpu_not_checked(kit),
         find_drift=(lambda: check_drift(node, declared)) if declared is not None else None,
         conversion_timeout=args.conversion_timeout,
         fl_settle_seconds=args.fl_settle_seconds,

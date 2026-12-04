@@ -1147,6 +1147,14 @@ class Preflight(unittest.TestCase):
             failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
             assert any(mismatch in f and "reboot" in f for f in failures), failures
             assert preflight.run(["unit"], "rel0130", 10000, Path("/nope"))[0] == []
+        with (
+            mock.patch.object(preflight, "check_data", return_value=([], [])),
+            mock.patch.object(preflight, "gpu_processes", return_value=[]),
+            mock.patch.object(preflight, "gpu_driver_error", return_value="nvidia-smi did not run: timed out"),
+        ):
+            failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
+            assert failures
+            assert not any("reboot" in f for f in failures), failures
 
     def test_gpu_driver_error_reads_nvidia_smi(self):
         done = subprocess.CompletedProcess([], 18, "Failed to initialize NVML: Driver/library version mismatch\n", "")

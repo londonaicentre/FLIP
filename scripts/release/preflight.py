@@ -186,6 +186,11 @@ def docker_free_gb() -> float:
         return float("inf")  # not readable as this user: nothing to judge by
 
 
+# nvidia-smi's words for libraries updated without a reboot (trust/deploy/scripts/gpu_driver.py, FLIP#2309).
+MISMATCH = "Driver/library version mismatch"
+REBOOT_HINT = ": the NVIDIA libraries were updated but the kernel module was not; reboot the host"
+
+
 def gpu_driver_error() -> str:
     """Why nvidia-smi cannot answer on a host that has it ("" when it answers or is absent): a driver update without a
     reboot starts no GPU container, so no tutorial or FL client would run (FLIP#2309)."""
@@ -240,7 +245,7 @@ def run(selected: list[str], instance: str, offset: int, data_root: Path) -> tup
     if wanted & (TUTORIAL_GATES | {"instance"}):
         broken = gpu_driver_error()
         if broken:
-            failures.append(f"the GPU cannot be used: {broken} (after a driver update, reboot the host)")
+            failures.append(f"the GPU cannot be used: {broken}" + (REBOOT_HINT if MISMATCH in broken else ""))
         held = gpu_processes()
         if held:
             warnings.append(f"{len(held)} process(es) already on the GPU: {'; '.join(held[:3])}")

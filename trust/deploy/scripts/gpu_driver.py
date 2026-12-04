@@ -16,19 +16,33 @@ version. Containers already running keep their GPU, but every new one fails to s
 Driver/library version mismatch"), so an upgrade that replaces the FL client takes it down. ``nvidia-smi`` fails the
 same way, which is what this asks.
 
-Run as a script, it is the upgrade verbs' guard: exit 1 with the reason and the fix when the driver cannot answer,
-0 when it can or when this host has no NVIDIA driver at all.
+The answer is about this machine, so it says something about a trust only when the trust runs here and its FL client
+asks for a GPU. :func:`not_here` and the ``wants_gpu`` helpers say when it does not.
+
+Run as a script, it is the upgrade verbs' guard: exit 1 with the reason and the fix when the trust runs here, wants a
+GPU and the driver cannot answer; 0 otherwise, saying why nothing was checked.
+
+    gpu_driver.py --docker                                   # Compose (the caller knows the kit wants a GPU)
+    gpu_driver.py --kube [--kube-context C] --namespace N --release R   # Helm: asks the live release
+    ... --skip                                               # skip the check (SKIP_GPU_CHECK=1)
 """
 
 from __future__ import annotations
 
+import argparse
+import ipaddress
+import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlparse
 
 MISMATCH = "Driver/library version mismatch"
 KERNEL_MODULE = Path("/proc/driver/nvidia/version")
+
+Run = Callable[..., subprocess.CompletedProcess]
 
 
 def kernel_module_version(path: Path = KERNEL_MODULE) -> str:
@@ -40,7 +54,7 @@ def kernel_module_version(path: Path = KERNEL_MODULE) -> str:
     return next((w for w in words if w[:1].isdigit() and "." in w), "")
 
 
-def nvml(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> tuple[bool | None, str]:
+def nvml(run: Run = subprocess.run) -> tuple[bool | None, str]:
     """Ask ``nvidia-smi``: (None, why) with no driver here, (True, driver) when it answers, else (False, reason)."""
     try:
         done = run(
@@ -60,7 +74,7 @@ def nvml(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> tu
 
 
 def explain(reason: str, module: str | None = None) -> str:
-    """The failure with its fix, naming the loaded kernel module when the libraries no longer match it."""
+    """The failure with its fix: a reboot only for a library/module mismatch, naming the loaded module."""
     if MISMATCH not in reason:
         return f"{reason}. No GPU container can start until the host's NVIDIA driver answers again"
     module = kernel_module_version() if module is None else module
@@ -71,12 +85,95 @@ def explain(reason: str, module: str | None = None) -> str:
     )
 
 
-def main() -> int:
-    """Exit 1 with the reason and the fix when the driver cannot start a GPU container."""
+def is_local(endpoint: str) -> bool:
+    """Whether a Docker or Kubernetes API endpoint is this machine: a unix socket, or a loopback address."""
+    if not endpoint or endpoint.startswith(("unix://", "npipe://")):
+        return True
+    host = urlparse(endpoint if "://" in endpoint else f"tcp://{endpoint}").hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _out(run: Run, cmd: list[str]) -> str:
+    try:
+        done = run(cmd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def docker_endpoint(run: Run = subprocess.run, env: dict[str, str] | None = None) -> str:
+    """The daemon Compose talks to, resolved as Docker does: DOCKER_HOST, else DOCKER_CONTEXT's, else the current."""
+    env = os.environ if env is None else env
+    if env.get("DOCKER_HOST"):
+        return env["DOCKER_HOST"]
+    context = [env["DOCKER_CONTEXT"]] if env.get("DOCKER_CONTEXT") else []
+    return _out(run, ["docker", "context", "inspect", *context, "--format", "{{.Endpoints.docker.Host}}"])
+
+
+def kube_endpoint(context: str | None, run: Run = subprocess.run) -> str:
+    """The API server the kubeconfig (or the named context) points at."""
+    ctx = ["--context", context] if context else []
+    return _out(run, ["kubectl", *ctx, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"])
+
+
+def not_here(endpoint: str) -> str:
+    """Why this machine's driver says nothing about the trust ("" when the trust runs here)."""
+    if is_local(endpoint):
+        return ""
+    return f"the trust runs at {endpoint}, not on this machine, so this machine's NVIDIA driver says nothing about it"
+
+
+def helm_wants_gpu(values: dict) -> bool:
+    """Whether a release's FL client, or the job pods it launches, asks for a GPU."""
+    fl = values.get("flClient") or {}
+    job_pods = (fl.get("nvflare") or {}).get("jobPods") or {}
+    return bool((fl.get("gpu") or {}).get("enabled")) or bool(job_pods.get("enabled") and job_pods.get("maxGpus"))
+
+
+def helm_values(context: str | None, namespace: str, release: str, run: Run = subprocess.run) -> dict | None:
+    """The live release's computed values, or None when they cannot be read."""
+    ctx = ["--kube-context", context] if context else []
+    text = _out(run, ["helm", *ctx, "-n", namespace, "get", "values", release, "--all", "-o", "json"])
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Exit 1 when the trust runs here, wants a GPU, and the driver cannot start a GPU container."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--docker", action="store_true", help="the trust is the Compose stack Docker points at")
+    where.add_argument("--kube", action="store_true", help="the trust is a Helm release")
+    parser.add_argument("--kube-context")
+    parser.add_argument("--namespace", default="flip-trust")
+    parser.add_argument("--release", default="trust-release")
+    parser.add_argument("--skip", action="store_true", help="skip the check")
+    args = parser.parse_args(argv)
+
+    if args.skip:
+        print("⏭️  NVIDIA driver not checked: SKIP_GPU_CHECK=1")
+        return 0
+    away = not_here(docker_endpoint() if args.docker else kube_endpoint(args.kube_context))
+    if away:
+        print(f"⏭️  NVIDIA driver not checked: {away}")
+        return 0
+    if args.kube:
+        values = helm_values(args.kube_context, args.namespace, args.release)
+        if values is not None and not helm_wants_gpu(values):
+            print(f"⏭️  NVIDIA driver not checked: {args.release} asks for no GPU")
+            return 0
     ok, detail = nvml()
     if ok is False:
         print(f"❌ This host's NVIDIA driver cannot start a GPU container: {explain(detail)}.", file=sys.stderr)
         print("   Nothing was changed; the running services keep their GPU until then.", file=sys.stderr)
+        print("   To upgrade anyway (the new FL client will not start), set SKIP_GPU_CHECK=1.", file=sys.stderr)
         return 1
     if ok:
         print(f"✅ NVIDIA {detail}")

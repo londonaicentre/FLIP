@@ -20,6 +20,8 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import check_node  # noqa: E402
 import gpu_driver  # noqa: E402
 import node_checks  # noqa: E402
 import trust_checks  # noqa: E402
@@ -101,19 +104,100 @@ def test_node_check_row() -> None:
     )
 
 
-def test_guard_exits_on_a_mismatch_only() -> None:
-    print("the upgrade guard (main) stops only a host whose driver is there and broken")
-    original = gpu_driver.nvml
+def _guard(
+    argv: list[str], *, answer, docker="unix:///var/run/docker.sock", kube="https://127.0.0.1:6443", values=None
+):
+    """Run main() with this machine's driver, Docker and Kubernetes endpoints and the release's values stubbed."""
+    saved = (gpu_driver.nvml, gpu_driver.docker_endpoint, gpu_driver.kube_endpoint, gpu_driver.helm_values)
+    asked = []
+
+    def ask():
+        asked.append(True)
+        return answer
+
+    gpu_driver.nvml = ask
+    gpu_driver.docker_endpoint = lambda: docker
+    gpu_driver.kube_endpoint = lambda context: kube
+    gpu_driver.helm_values = lambda *a: values
     try:
-        for answer, code, label in (
-            ((False, "Failed to initialize NVML: Driver/library version mismatch"), 1, "a mismatch stops the upgrade"),
-            ((True, "driver 580.196.07"), 0, "a working driver lets it go on"),
-            ((None, "no NVIDIA driver on this host (no nvidia-smi)"), 0, "no driver here lets it go on"),
-        ):
-            gpu_driver.nvml = lambda answer=answer: answer
-            _assert(gpu_driver.main() == code, label)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return gpu_driver.main(argv), bool(asked)
     finally:
-        gpu_driver.nvml = original
+        gpu_driver.nvml, gpu_driver.docker_endpoint, gpu_driver.kube_endpoint, gpu_driver.helm_values = saved
+
+
+def test_guard_stops_only_a_trust_here_that_wants_a_gpu() -> None:
+    print("the upgrade guard stops only when the trust runs here, wants a GPU and the driver is broken")
+    broken = (False, "Failed to initialize NVML: Driver/library version mismatch")
+    gpu = {"flClient": {"gpu": {"enabled": True}}}
+    for argv, kw, code, was_asked, label in (
+        (["--docker"], {"answer": broken}, 1, True, "Compose, local Docker, a mismatch: stops"),
+        (["--docker"], {"answer": (True, "driver 580.196.07")}, 0, True, "a working driver lets it go on"),
+        (["--docker"], {"answer": (None, "no nvidia-smi")}, 0, True, "no driver here lets it go on"),
+        (["--docker", "--skip"], {"answer": broken}, 0, False, "SKIP_GPU_CHECK skips it"),
+        (["--docker"], {"answer": broken, "docker": "ssh://ops@gpu-node"}, 0, False, "remote Docker: not asked"),
+        (["--kube"], {"answer": broken, "values": gpu}, 1, True, "k3s on this node, GPU release: stops"),
+        (
+            ["--kube"],
+            {"answer": broken, "values": {"flClient": {"gpu": {"enabled": False}}}},
+            0,
+            False,
+            "a release that asks for no GPU: not asked",
+        ),
+        (
+            ["--kube"],
+            {"answer": broken, "values": gpu, "kube": "https://abc.hcp.uksouth.azmk8s.io:443"},
+            0,
+            False,
+            "a remote cluster (AKS): not asked",
+        ),
+        (["--kube"], {"answer": broken, "values": None}, 1, True, "release values unreadable: asks, to be safe"),
+    ):
+        code_seen, asked = _guard(argv, **kw)
+        _assert(code_seen == code and asked == was_asked, label, f"exit {code_seen}, asked {asked}")
+
+
+def test_where_the_trust_runs() -> None:
+    print("is_local / docker_endpoint / helm_wants_gpu")
+    for endpoint, local in (
+        ("", True),
+        ("unix:///var/run/docker.sock", True),
+        ("tcp://127.0.0.1:2375", True),
+        ("https://127.0.0.1:6443", True),
+        ("https://[::1]:6443", True),
+        ("https://localhost:6443", True),
+        ("ssh://ops@10.0.0.5", False),
+        ("tcp://10.0.0.5:2376", False),
+        ("https://abc.hcp.uksouth.azmk8s.io:443", False),
+    ):
+        _assert(gpu_driver.is_local(endpoint) is local, f"{endpoint or '(none)'} is {'local' if local else 'remote'}")
+
+    def inspect(cmd, **_kw):
+        return subprocess.CompletedProcess(cmd, 0, f"ctx:{cmd[3] if len(cmd) > 5 else 'current'}\n", "")
+
+    _assert(gpu_driver.docker_endpoint(inspect, {"DOCKER_HOST": "ssh://x"}) == "ssh://x", "DOCKER_HOST first")
+    _assert(gpu_driver.docker_endpoint(inspect, {"DOCKER_CONTEXT": "ec2"}) == "ctx:ec2", "then DOCKER_CONTEXT's")
+    _assert(gpu_driver.docker_endpoint(inspect, {}) == "ctx:current", "then the current context")
+    _assert(gpu_driver.helm_wants_gpu({"flClient": {"gpu": {"enabled": True}}}), "flClient.gpu.enabled wants one")
+    _assert(
+        gpu_driver.helm_wants_gpu({"flClient": {"nvflare": {"jobPods": {"enabled": True, "maxGpus": 1}}}}),
+        "job pods with maxGpus want one",
+    )
+    _assert(
+        not gpu_driver.helm_wants_gpu({"flClient": {"nvflare": {"jobPods": {"enabled": True, "maxGpus": 0}}}}),
+        "job pods on CPU (maxGpus 0) want none",
+    )
+    _assert(not gpu_driver.helm_wants_gpu({}), "defaults want none")
+
+
+def test_compose_node_check_asks_only_for_a_local_gpu_kit() -> None:
+    print("check_node.gpu_not_checked: the Compose row runs for a GPU kit on a local Docker only")
+    local = lambda: "unix:///var/run/docker.sock"  # noqa: E731
+    _assert("NUM_AVAILABLE_GPUS=unset" in check_node.gpu_not_checked({}, local), "a kit without a GPU count")
+    _assert("NUM_AVAILABLE_GPUS=0" in check_node.gpu_not_checked({"NUM_AVAILABLE_GPUS": "0"}, local), "a CPU kit")
+    _assert(check_node.gpu_not_checked({"NUM_AVAILABLE_GPUS": "1"}, local) == "", "a GPU kit on this machine")
+    remote = check_node.gpu_not_checked({"NUM_AVAILABLE_GPUS": "1"}, lambda: "ssh://ops@ec2")
+    _assert("not on this machine" in remote, "a GPU kit driven over SSH", remote)
 
 
 def test_the_upgrade_verbs_run_the_guard() -> None:
@@ -125,7 +209,7 @@ def test_the_upgrade_verbs_run_the_guard() -> None:
     _assert(verb.index("refuse_gpu_driver_mismatch") < verb.index("site_upgrade.py"), "before the kit is pinned")
     helm = (repo / "trust" / "deploy" / "helm" / "Makefile").read_text()
     verb = helm.split("\nupgrade-trust-k8s:", 1)[1].split("\n\n", 1)[0]
-    _assert("gpu_driver.py" in verb, "Helm upgrade-trust-k8s", verb)
+    _assert("gpu_driver.py --kube" in verb and "SKIP_GPU_CHECK" in verb, "Helm upgrade-trust-k8s", verb)
     _assert(verb.index("gpu_driver.py") < verb.index("site_upgrade.py"), "before the kit is pinned")
 
 
@@ -134,7 +218,9 @@ def main() -> None:
     test_explain_names_the_fix()
     test_kernel_module_version_reads_proc()
     test_node_check_row()
-    test_guard_exits_on_a_mismatch_only()
+    test_guard_stops_only_a_trust_here_that_wants_a_gpu()
+    test_where_the_trust_runs()
+    test_compose_node_check_asks_only_for_a_local_gpu_kit()
     test_the_upgrade_verbs_run_the_guard()
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
