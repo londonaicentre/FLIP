@@ -13,10 +13,10 @@
 """Tests for flip.flower.privacy — the client-side (epsilon, delta) update filter.
 
 The counterpart of ``tests/unit/nvflare/components/test_custom_percentile_privacy.py``. As there,
-the DP maths itself belongs to the framework (Flower's ``get_norm``, ``clip_inputs_inplace`` and
-``add_gaussian_noise_inplace``) and is not re-tested here. What is pinned is FLIP's contribution:
-the config toggle, the config-driven parameters, the train-only scope, and the integer-buffer
-carve-out that keeps the mod from crashing on real BatchNorm models.
+the DP maths itself belongs to the framework (Flower's ``LocalDpMod``) and is not re-tested here.
+What is pinned is FLIP's contribution and the parts of ``LocalDpMod`` it relies on: the config
+toggle, the config-driven parameters, the train-only scope, the fail-closed checks and the
+refusal of integer arrays, which ``flip.flower.model_state`` keeps on the site.
 
 Unlike the other ``flip.flower`` test modules, these run against a real ``flwr`` — it is a
 flip-utils dev dependency precisely so this module's API assumptions are checked against the
@@ -267,13 +267,11 @@ class TestFlipLocalDpMod:
         expected = LocalDpConfig.from_run_config(run_config).noise_stddev
         assert np.std(released["w"]) == pytest.approx(expected, rel=0.05)
 
-    def test_integer_buffers_survive_bit_identical(self):
-        """Regression: Flower's DP helpers raise ValueError on int arrays (flwr >= 1.45).
+    def test_an_update_carrying_integer_buffers_is_refused(self):
+        """BatchNorm's int64 ``num_batches_tracked`` counters count a site's training steps.
 
-        Real models carry such arrays — MONAI's DenseNet121 state dict has 121 int64
-        ``num_batches_tracked`` counters and the spleen UNet is built with ``norm="batch"`` — so a
-        bare LocalDpMod would crash the client on its first update. The counters must pass through
-        untouched while the weights are privatised.
+        Clipping and noise cannot privatise them, so they must not be sent at all
+        (``flip.flower.model_state`` keeps them local); an update that still carries one fails.
         """
         global_arrays = {
             "features.norm0.weight": np.zeros(4, dtype=np.float32),
@@ -284,11 +282,8 @@ class TestFlipLocalDpMod:
             "features.norm0.num_batches_tracked": np.array(19, dtype=np.int64),
         }
 
-        released = _released(global_arrays, trained, {**NOISELESS, CONFIG_CLIPPING_NORM: 1.0})
-
-        assert released["features.norm0.num_batches_tracked"].dtype == np.int64
-        assert released["features.norm0.num_batches_tracked"] == 19
-        assert np.linalg.norm(released["features.norm0.weight"]) == pytest.approx(1.0, rel=1e-5)
+        with pytest.raises(ValueError, match=r"non-floating arrays \(\['features.norm0.num_batches_tracked'\]\)"):
+            _released(global_arrays, trained)
 
     def test_default_config_preserves_a_realistic_update(self):
         """The shipped defaults must not gut a realistic fine-tuning update.
@@ -323,22 +318,14 @@ class TestFlipLocalDpMod:
         assert reply.content["config"]["site"] == "Trust_1"
 
     def test_clipping_is_joint_across_float_arrays(self):
-        """The update is clipped to ONE L2 norm over all float arrays, with counters interleaved.
+        """The update is clipped to ONE L2 norm over all arrays.
 
         Per-array clipping would change the sensitivity bound (total norm sqrt(k), not C) and
-        silently invalidate the (epsilon, delta) accounting; a counter between the floats also
-        pins the index alignment between ``float_indices`` and the baselines.
+        silently invalidate the (epsilon, delta) accounting.
         """
-        global_arrays = {
-            "a": np.zeros(2, dtype=np.float32),
-            "counter": np.array(7, dtype=np.int64),
-            "b": np.zeros(2, dtype=np.float32),
-        }
-        trained = {
-            "a": np.array([3.0, 0.0], dtype=np.float32),
-            "counter": np.array(9, dtype=np.int64),
-            "b": np.array([0.0, 4.0], dtype=np.float32),
-        }  # joint update norm 5.0
+        global_arrays = {"a": np.zeros(2, dtype=np.float32), "b": np.zeros(2, dtype=np.float32)}
+        trained = {"a": np.array([3.0, 0.0], dtype=np.float32), "b": np.array([0.0, 4.0], dtype=np.float32)}
+        # joint update norm 5.0
 
         released = _released(global_arrays, trained, {**NOISELESS, CONFIG_CLIPPING_NORM: 1.0})
 
@@ -346,18 +333,19 @@ class TestFlipLocalDpMod:
         assert np.linalg.norm(joint) == pytest.approx(1.0, rel=1e-5)
         np.testing.assert_allclose(released["a"], [0.6, 0.0], rtol=1e-5)
         np.testing.assert_allclose(released["b"], [0.0, 0.8], rtol=1e-5)
-        assert released["counter"] == 9
 
     def test_rejects_a_reply_with_the_same_keys_in_a_different_order(self):
         """Alignment to the global model is positional; set-equality would difference a against b."""
         msg = _message({"a": np.array([1.0], dtype=np.float32), "b": np.array([2.0], dtype=np.float32)})
         reordered = {"b": np.array([2.0], dtype=np.float32), "a": np.array([1.0], dtype=np.float32)}
 
-        with pytest.raises(ValueError, match="same keys"):
-            flip_local_dp_mod(msg, _context(), _call_next(reordered))
+        reply = flip_local_dp_mod(msg, _context(), _call_next(reordered))
+
+        assert reply.has_error()
+        assert "match" in reply.error.reason
 
     def test_malformed_message_fails_before_training_runs(self):
-        """The docstring's promise: a malformed message must not cost a training epoch."""
+        """A malformed message is answered with an error before a training epoch is spent on it."""
         content = RecordDict(
             {
                 "arrays": _record({"w": np.array([1.0], dtype=np.float32)}),
@@ -372,16 +360,17 @@ class TestFlipLocalDpMod:
             trained = True
             return _reply_with({"w": np.array([1.0], dtype=np.float32)}, m)
 
-        with pytest.raises(ValueError, match="message from the ServerApp"):
-            flip_local_dp_mod(msg, _context(), call_next)
+        reply = flip_local_dp_mod(msg, _context(), call_next)
+
+        assert reply.has_error()
         assert not trained
 
-    def test_rejects_an_update_carrying_unclassifiable_dtypes(self):
-        """A bool mask (or complex weights) may be learned; only integer counters may pass raw."""
+    def test_rejects_an_update_carrying_other_non_floating_dtypes(self):
+        """A bool mask (or complex weights) may be learned; it cannot be released unprivatised."""
         global_arrays = {"w": np.array([0.0], dtype=np.float32), "mask": np.array([True, False])}
         trained = {"w": np.array([1.0], dtype=np.float32), "mask": np.array([True, True])}
 
-        with pytest.raises(ValueError, match="cannot classify"):
+        with pytest.raises(ValueError, match="non-floating arrays"):
             _released(global_arrays, trained)
 
     def test_rejects_a_reply_carrying_several_array_records(self):
@@ -397,22 +386,19 @@ class TestFlipLocalDpMod:
             )
             return Message(content=content, reply_to=m)
 
-        with pytest.raises(ValueError, match="exactly one ArrayRecord"):
-            flip_local_dp_mod(msg, _context(), call_next)
+        reply = flip_local_dp_mod(msg, _context(), call_next)
+
+        assert reply.has_error()
+        assert "exactly one ArrayRecord" in reply.error.reason
 
     def test_rejects_a_reply_whose_keys_do_not_match(self):
         """Misaligned keys mean the update cannot be differenced against the global model."""
         msg = _message({"w": np.array([1.0], dtype=np.float32)})
 
-        with pytest.raises(ValueError, match="same keys"):
-            flip_local_dp_mod(msg, _context(), _call_next({"other": np.array([2.0], dtype=np.float32)}))
+        reply = flip_local_dp_mod(msg, _context(), _call_next({"other": np.array([2.0], dtype=np.float32)}))
 
-    def test_rejects_an_update_with_no_floating_point_arrays(self):
-        """Nothing to privatise is not the same as nothing to do."""
-        msg = _message({"counter": np.array(1, dtype=np.int64)})
-
-        with pytest.raises(ValueError, match="no floating-point arrays"):
-            flip_local_dp_mod(msg, _context(), _call_next({"counter": np.array(2, dtype=np.int64)}))
+        assert reply.has_error()
+        assert "match" in reply.error.reason
 
 
 class TestClippingReport:
