@@ -268,14 +268,12 @@ class TestFlipLocalDpMod:
         assert np.std(released["w"]) == pytest.approx(expected, rel=0.05)
 
     def test_integer_buffers_survive_bit_identical(self):
-        """Regression: Flower's clip_inputs_inplace raises UFuncTypeError on int arrays.
+        """Regression: Flower's DP helpers raise ValueError on int arrays (flwr >= 1.45).
 
-        ``clip_inputs_inplace`` does ``array *= scaling_factor``, which numpy refuses to write back
-        into an int64 array once the factor drops below 1. Real models carry such arrays — MONAI's
-        DenseNet121 state dict has 121 int64 ``num_batches_tracked`` counters and the spleen UNet is
-        built with ``norm="batch"`` — so a bare LocalDpMod would crash the client on the first round
-        where clipping engages. The counters must pass through untouched while the weights are
-        privatised.
+        Real models carry such arrays — MONAI's DenseNet121 state dict has 121 int64
+        ``num_batches_tracked`` counters and the spleen UNet is built with ``norm="batch"`` — so a
+        bare LocalDpMod would crash the client on its first update. The counters must pass through
+        untouched while the weights are privatised.
         """
         global_arrays = {
             "features.norm0.weight": np.zeros(4, dtype=np.float32),
