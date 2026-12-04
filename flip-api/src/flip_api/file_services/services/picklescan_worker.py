@@ -49,7 +49,10 @@ suffix, while picklescan also scans members selected by pickle magic and
 
 On success a single JSON object is written to stdout::
 
-    {"issues_count": 0, "infected_files": 0, "scan_err": false}
+    {"issues_count": 0, "infected_files": 0, "scan_err": false, "torchscript": false}
+
+``torchscript`` marks a TorchScript archive. Its pickles name only TorchScript's own classes, so it
+scans clean, but loading it runs the program it carries (``code/``, ``constants.pkl``).
 
 Any other outcome is a non-zero exit, deliberately with no verdict to parse.
 """
@@ -58,6 +61,7 @@ import json
 import logging
 import resource
 import sys
+import zipfile
 
 # Exit codes. Anything non-zero is a failed scan to the caller; the distinct
 # values only make a failure legible in the logs.
@@ -145,6 +149,23 @@ def _watch_for_swallowed_exhaustion() -> _SwallowedMemoryError:
     return handler
 
 
+def _is_torchscript(path: str) -> bool:
+    """Tell whether a file is a TorchScript archive: a zip with a ``code/`` folder or ``constants.pkl``.
+
+    Args:
+        path (str): The file to look at.
+
+    Returns:
+        bool: True for a TorchScript archive; False for anything else, a zip or not.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return False
+    return any(name.split("/")[1:2] == ["code"] or name.rsplit("/", 1)[-1] == "constants.pkl" for name in names)
+
+
 def main(argv: list[str]) -> int:
     """Scan one file and print its raw picklescan counters as JSON.
 
@@ -197,6 +218,7 @@ def main(argv: list[str]) -> int:
             "issues_count": int(result.issues_count),
             "infected_files": int(result.infected_files),
             "scan_err": bool(result.scan_err),
+            "torchscript": _is_torchscript(path),
         },
         sys.stdout,
     )
