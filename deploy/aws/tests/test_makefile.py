@@ -27,14 +27,16 @@ import pytest
 
 AWS_PROVIDER_DIR = Path(__file__).resolve().parent.parent
 MAKEFILE = AWS_PROVIDER_DIR / "Makefile"
+#: deploy-centralhub's body (FLIP#2324).
+DEPLOY_SCRIPT = AWS_PROVIDER_DIR / "scripts" / "deploy-centralhub.sh"
 
 
 def _tag_guard_regex() -> str:
-    """The grep -E pattern deploy-centralhub applies to TAG, un-escaped from the Makefile."""
-    text = MAKEFILE.read_text()
-    m = re.search(r"printf '%s' \"\$\$TAG\" \| grep -Eq '(?P<pattern>[^']+)'", text)
+    """The grep -E pattern deploy-centralhub applies to TAG, read from its script."""
+    text = DEPLOY_SCRIPT.read_text()
+    m = re.search(r"printf '%s' \"\$TAG\" \| grep -Eq '(?P<pattern>[^']+)'", text)
     assert m, "deploy-centralhub's TAG guard (printf … | grep -Eq '…') not found"
-    return m.group("pattern").replace("$$", "$")
+    return m.group("pattern")
 
 
 @pytest.mark.parametrize("tag", ["sha-badcff1", "v0.6.0", "v10.2.13"])
@@ -59,12 +61,10 @@ def _recipe(target: str) -> str:
 
 
 def _base_ref_shell() -> str:
-    """deploy-centralhub's base_ref() helper, un-escaped from the Makefile into runnable sh."""
-    recipe = _recipe("deploy-centralhub")
-    m = re.search(r"(base_ref\(\) \{.*?\n\t\}; \\)", recipe, re.S)
+    """deploy-centralhub's base_ref() helper, cut from its script into runnable sh."""
+    m = re.search(r"^(base_ref\(\) \{.*?^\})$", DEPLOY_SCRIPT.read_text(), re.S | re.M)
     assert m, "deploy-centralhub's base_ref() helper not found"
-    body = m.group(1).replace("$$", "$")
-    return "\n".join(line.rstrip(" \\").lstrip("\t") for line in body.splitlines())
+    return m.group(1)
 
 
 @pytest.mark.parametrize(
@@ -96,9 +96,9 @@ def test_base_ref_refuses_a_digest_only_reference() -> None:
 
 def test_both_deploy_loops_swap_the_tag_onto_the_stripped_reference() -> None:
     """The verify loop and the register loop must agree, or the deploy verifies A and registers B."""
-    recipe = _recipe("deploy-centralhub")
-    assert '"$${image%:*}:$$TAG"' not in recipe, "a tag swap on the raw (possibly digest-pinned) image reference"
-    assert recipe.count('base_ref "$$image" "$$service"') == 2, "both loops must resolve through base_ref()"
+    script = DEPLOY_SCRIPT.read_text()
+    assert '"${image%:*}:$TAG"' not in script, "a tag swap on the raw (possibly digest-pinned) image reference"
+    assert script.count('base_ref "$image" "$service"') == 2, "both loops must resolve through base_ref()"
 
 
 # ── Static goals run without the deploy env file (FLIP#1440) ─────────────────────────────────
