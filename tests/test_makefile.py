@@ -369,6 +369,19 @@ class DebugOffTakesWhatDebugTakes(unittest.TestCase):
                     assert call.endswith(" up --remove-orphans -d fl-api-net-1"), call
 
 
+class EveryRootVerbIsInAHelp(unittest.TestCase):
+    """A root target is listed by `make help` or `make help-dev` (FLIP#2322); `_`-prefixed ones are internal."""
+
+    def test_every_root_target_is_listed(self):
+        makefile = (REPO / "Makefile").read_text()
+        targets = dict.fromkeys(re.findall(r"^([a-zA-Z0-9][a-zA-Z0-9_-]*)\s*:(?!=)", makefile, re.MULTILINE))
+        listed = subprocess.run(
+            ["make", "-s", "-C", str(REPO), "help", "help-dev"], capture_output=True, text=True, check=True
+        ).stdout
+        missing = [t for t in targets if not re.search(rf"(?<![\w-]){re.escape(t)}(?![\w-])", listed)]
+        assert not missing, f"in neither make help nor make help-dev: {missing}"
+
+
 class HubScratchVolumes(unittest.TestCase):
     """restart-fl and down remove a hub container's anonymous volumes with it (FLIP#1795).
 

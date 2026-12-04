@@ -22,7 +22,7 @@ provisioning live in [`../fl-services/AGENTS.md`](../fl-services/AGENTS.md).
 | `fl_backend.mk` | Derives `FL_PROVISIONED_DIR` and `DOCKER_FL_CLIENT_NAME` from `FL_BACKEND` |
 | `env_mode.mk` | Derives everything `HUB` means (`ENV`, `ENV_FILE_NAME`, `ENV_CLASS`, `IS_DEPLOYED`, `kit_file`) once, for every Makefile that takes it |
 | `portable.mk` | Portability helpers for the trust Makefiles (BSD/macOS hosts, Docker without root) and the GHCR-mirrored throwaway helper container (FLIP#1784) |
-| `aws/` | The hub's Terraform/OpenTofu root (moved from `providers/AWS/` in #1438; `providers/AWS/GNUmakefile` forwards there for one release) |
+| `aws/` | The hub's Terraform/OpenTofu root (moved from `providers/AWS/` in #1438) |
 | `README.md` | Compose file matrix and the external networks these files join |
 
 ## Dev object store (FLIP#1291)

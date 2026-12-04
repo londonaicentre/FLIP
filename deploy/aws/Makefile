@@ -23,7 +23,7 @@ include ../env_mode.mk
 # deploy env files can run them. Any other goal, alone or beside these, keeps every guard (FLIP#1440).
 # `override`, and trusting MAKECMDGOALS only when make set it, keep the switch out of reach of the
 # command line, MAKEFLAGS and the environment: one variable must not turn off the account guard.
-override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help
+override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help trigger-builds
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
 # Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
@@ -375,14 +375,14 @@ apply-cert: ## Apply only the ACM certificate (step 1 of 2 for HTTPS)
 	@echo "✅ Certificate created! Now run 'make plan' and 'make apply' to deploy DNS validation."
 
 .PHONY: add-fl-kits
+# Wraps scripts/add_fl_kits.sh. FLARE: restore/fingerprint-verify each net's CA workspace,
+# mint the next Trust_<n> names, upload only the new kits (never sync --delete).
+# Flower (FLIP#1942, #2162): mint the next SuperNode key pairs, copy the public keys to the
+# hub and restart the fl-api, whose start-up reset registers them (refused during a run
+# unless FORCE=1; the outcome is read from its log), upload the private keys last.
+# flip-api's pool is every kit (FLARE, FLIP#1720) or key pair (Flower) complete on every
+# net, so the slots are claimable at the next trust registration — no Terraform apply.
 add-fl-kits: ## Mint N more claimable FL kit slots (both FL backends; HUB=stag|prod)
-	## Wraps scripts/add_fl_kits.sh. FLARE: restore/fingerprint-verify each net's CA workspace,
-	## mint the next Trust_<n> names, upload only the new kits (never sync --delete).
-	## Flower (FLIP#1942, #2162): mint the next SuperNode key pairs, copy the public keys to the
-	## hub and restart the fl-api, whose start-up reset registers them (refused during a run
-	## unless FORCE=1; the outcome is read from its log), upload the private keys last.
-	## flip-api's pool is every kit (FLARE, FLIP#1720) or key pair (Flower) complete on every
-	## net, so the slots are claimable at the next trust registration — no Terraform apply.
 	@[ -n "$(N)" ] || { echo "❌ N is required, e.g. make add-fl-kits N=2 HUB=prod"; exit 1; }
 	@$(_AWS_ENV) N=$(N) YES=$(YES) FORCE=$(FORCE) FL_BACKEND=$(FL_BACKEND) ENV_NAME=$(ENV_CLASS) ./scripts/add_fl_kits.sh
 
@@ -430,34 +430,34 @@ provision-bastion: ssh-config ## Install the minimal operator tooling on the Cen
 	@echo "✅ Central Hub SSM bastion provisioned."
 
 .PHONY: deploy-centralhub
+# Immutable deploy (FLIP#751). The tag is resolved INSIDE the recipe (not a Make-level
+# shell function) so the git fetch only runs when this target does; `cut -c1-7` pins the
+# abbreviation to exactly 7 chars to match CI's sha-tag truncation — `git rev-parse --short=7`
+# can grow beyond 7 when abbreviations become ambiguous, and the GHCR guard below
+# catches any residual mismatch loudly. Two phases: EVERY service's target image is
+# resolved and its GHCR manifest verified before ANY service is mutated, so a missing
+# tag (builds are path-filtered — a merge that didn't touch a service publishes no new
+# tag for it) aborts with nothing deployed. Non-ghcr.io registries skip the manifest
+# check (LZA ECR pull-through cache, FLIP#749). The app container is selected BY NAME —
+# never by index — matching the describe-tasks convention in TROUBLESHOOTING.md §1.8
+# and staying robust to sidecar/ordering changes; only its image tag is swapped before
+# registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy and
+# runtime-proxy sidecars (FLIP#1517, #2162), whose allowlists must track the SuperLink's flwr:
+# they move to the same TAG through the same base_ref and GHCR check. On Flower the ServerApp
+# service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are carried over only when non-empty
+# (register-task-definition rejects an empty tags array). Pass TAG=sha-<short7> to
+# deploy a hotfix / feature-branch image (build it first via workflow_dispatch — see
+# AGENTS.md); revert with `make rollback-centralhub`.
+# FL quiesce warning (FLIP#770): an ECS replacement kills any in-flight training run
+# (fl-server run state is ephemeral) and strands its model/net BUSY. For now this is a
+# printed reminder only, not an enforced gate — enable Deployment Mode first (it pauses
+# FL job pickup) and wait for any running job to finish; GET /fl/quiesce reports both.
+# On HUB=prod the reminder also asks for interactive confirmation; stag proceeds
+# without prompting so scripted staging deploys stay non-interactive.
+# A release apply pins `repo:v<X.Y.Z>@sha256:…` (FLIP#1283) — the release name is still
+# there to swap TAG onto, so the digest is stripped and the deploy proceeds; only a
+# digest-ONLY reference (no tag at all) has nothing to replace and is refused.
 deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new task-def revisions) and publish the UI
-	## Immutable deploy (FLIP#751). The tag is resolved INSIDE the recipe (not a Make-level
-	## shell function) so the git fetch only runs when this target does; `cut -c1-7` pins the
-	## abbreviation to exactly 7 chars to match CI's sha-tag truncation — `git rev-parse --short=7`
-	## can grow beyond 7 when abbreviations become ambiguous, and the GHCR guard below
-	## catches any residual mismatch loudly. Two phases: EVERY service's target image is
-	## resolved and its GHCR manifest verified before ANY service is mutated, so a missing
-	## tag (builds are path-filtered — a merge that didn't touch a service publishes no new
-	## tag for it) aborts with nothing deployed. Non-ghcr.io registries skip the manifest
-	## check (LZA ECR pull-through cache, FLIP#749). The app container is selected BY NAME —
-	## never by index — matching the describe-tasks convention in TROUBLESHOOTING.md §1.8
-	## and staying robust to sidecar/ordering changes; only its image tag is swapped before
-	## registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy and
-	## runtime-proxy sidecars (FLIP#1517, #2162), whose allowlists must track the SuperLink's flwr:
-	## they move to the same TAG through the same base_ref and GHCR check. On Flower the ServerApp
-	## service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are carried over only when non-empty
-	## (register-task-definition rejects an empty tags array). Pass TAG=sha-<short7> to
-	## deploy a hotfix / feature-branch image (build it first via workflow_dispatch — see
-	## AGENTS.md); revert with `make rollback-centralhub`.
-	## FL quiesce warning (FLIP#770): an ECS replacement kills any in-flight training run
-	## (fl-server run state is ephemeral) and strands its model/net BUSY. For now this is a
-	## printed reminder only, not an enforced gate — enable Deployment Mode first (it pauses
-	## FL job pickup) and wait for any running job to finish; GET /fl/quiesce reports both.
-	## On HUB=prod the reminder also asks for interactive confirmation; stag proceeds
-	## without prompting so scripted staging deploys stay non-interactive.
-	## A release apply pins `repo:v<X.Y.Z>@sha256:…` (FLIP#1283) — the release name is still
-	## there to swap TAG onto, so the digest is stripped and the deploy proceeds; only a
-	## digest-ONLY reference (no tag at all) has nothing to replace and is refused.
 	@set -e; \
 	export AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION); \
 	base_ref() { \
@@ -641,24 +641,24 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	@echo "✅ Central Hub ECS services and UI deployed."
 
 .PHONY: rollback-centralhub
+# Reverts the last deploy-centralhub in seconds — no rebuild, no env-file edit. Each
+# service moves to the highest ACTIVE revision below its current one (CLI- and
+# Terraform-registered revisions both count), then the rolled-away revision is
+# DEREGISTERED so the latest-ACTIVE lookups in ecs_services.tf converge back to the
+# running revision — without this, the next `terraform apply` would re-adopt the very
+# revision just rolled back from (its max() tracks latest ACTIVE, not what runs).
+# Deregistered revisions stay describable for forensics. If the rolled-away revision
+# is Terraform's own (a rollback straight after an apply), the next apply re-registers
+# the family — that is the documented bootstrap-tag path; re-run deploy-centralhub
+# after it. The UI is NOT rolled back — re-run `make deploy-ui` from the matching
+# commit if the UI must move too.
+# On FLARE it first empties the fl-server's local/ on EFS and re-syncs the kit
+# (scripts/reset-fl-server-local.sh, the efs-provision-certs task, a minute or two):
+# since FLIP#1390 the fl-server writes local/flip__p_resources.json, and an older
+# fl-server image cannot load it and fails to start. If that step fails nothing is
+# rolled back. SKIP_FL_LOCAL_RESET=1 skips it, for when the file is already gone or
+# the revision rolled back to is FLIP#1390 or later (it rewrites the file at start).
 rollback-centralhub: ## Repoint each Central Hub ECS service at its previous ACTIVE task-definition revision
-	## Reverts the last deploy-centralhub in seconds — no rebuild, no env-file edit. Each
-	## service moves to the highest ACTIVE revision below its current one (CLI- and
-	## Terraform-registered revisions both count), then the rolled-away revision is
-	## DEREGISTERED so the latest-ACTIVE lookups in ecs_services.tf converge back to the
-	## running revision — without this, the next `terraform apply` would re-adopt the very
-	## revision just rolled back from (its max() tracks latest ACTIVE, not what runs).
-	## Deregistered revisions stay describable for forensics. If the rolled-away revision
-	## is Terraform's own (a rollback straight after an apply), the next apply re-registers
-	## the family — that is the documented bootstrap-tag path; re-run deploy-centralhub
-	## after it. The UI is NOT rolled back — re-run `make deploy-ui` from the matching
-	## commit if the UI must move too.
-	## On FLARE it first empties the fl-server's local/ on EFS and re-syncs the kit
-	## (scripts/reset-fl-server-local.sh, the efs-provision-certs task, a minute or two):
-	## since FLIP#1390 the fl-server writes local/flip__p_resources.json, and an older
-	## fl-server image cannot load it and fails to start. If that step fails nothing is
-	## rolled back. SKIP_FL_LOCAL_RESET=1 skips it, for when the file is already gone or
-	## the revision rolled back to is FLIP#1390 or later (it rewrites the file at start).
 	@set -e; \
 	unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; export AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=$(AWS_REGION); \
 	fl_server="$(firstword $(filter fl-server-net-%,$(CENTRALHUB_ECS_SERVICES)))"; \
@@ -753,11 +753,11 @@ FL_KIT_SLOT_NUMBER = $(shell sed -n 's/^FL_KIT_SLOT_NUMBER=//p' $(KIT_FILE) 2>/d
 
 
 .PHONY: provision-local-trust
+# Run this ON the trust host. Configures the machine via Ansible (local connection) and
+# downloads the FL participant kit from S3. Requires ANSIBLE_BECOME_PASS in the environment.
+# The S3 kit download needs AWS credentials (fine for FLIP-team testing); for real on-prem
+# trusts the participant kit is delivered to the operator out-of-band.
 provision-local-trust: ## Provision the on-prem (local) trust host: install Docker + deps, stage the FL kit
-	## Run this ON the trust host. Configures the machine via Ansible (local connection) and
-	## downloads the FL participant kit from S3. Requires ANSIBLE_BECOME_PASS in the environment.
-	## The S3 kit download needs AWS credentials (fine for FLIP-team testing); for real on-prem
-	## trusts the participant kit is delivered to the operator out-of-band.
 	@echo "🔧 Provisioning the on-premises Trust host (this machine)..."
 	@uv sync
 	@uv run ansible-galaxy install -r $(ONPREM_ANSIBLE_DIR)/requirements.yml
@@ -832,22 +832,9 @@ endif
 	@echo "   2. Start the trust stack (sudo: this playbook leaves the login user without docker access):"
 	@echo "      cd ../.. && sudo -E make -C trust up-trust KIT=$(KIT) HUB=$(HUB)"
 
-.PHONY: down
-down:
-	@echo "🛑 Stopping all containers..."
-	DOCKER_CONTEXT=flip $(MAKE) -C ../../ down
-	@echo "✅ Containers stopped and removed"
-
 .PHONY: status
 status: ## Check deployment status
 	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; uv run ./check_status.py
-
-check:
-	@echo "🔍 Checking Terraform state..."
-	@$(_TF) state list
-	@echo ""
-	@$(_TF) output
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; uv run ./check_status.py || true
 
 
 .PHONY: destroy
@@ -872,81 +859,106 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 
 
 .PHONY: help
+# help prints every `## ` description, grouped, from the HELP_* lists. HELP_CHANGES are the verbs that change the
+# hub HUB names (on HUB=prod, production), marked with a `!`. tests/test_help.py fails on a described target in no
+# group.
+HELP_SIGN_IN := aws-login github-login check-ssm-ready ssh-config
+HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env plan-cert apply-cert destroy-cert \
+	destroy full-deploy
+HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
+HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
+HELP_BASTION := ansible-init provision-bastion
+HELP_CHECKS := lint fmt-check tflint-lint checkov-lint prettier help
+HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
+	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits \
+	ansible-init provision-bastion
+
+help_group = @printf '\n%s\n' '$(1)'; for t in $(2); do \
+	d=$$(grep -hE "^$$t:.*\#\# " $(MAKEFILE_LIST) | head -1 | sed 's/^[^\#]*\#\# *//'); \
+	case " $(HELP_CHANGES) " in *" $$t "*) m='!';; *) m=' ';; esac; \
+	printf '%s %-26s %s\n' "$$m" "$$t" "$$d"; \
+	done
+
 help: ## Show this help message
-	@echo "FLIP AWS Deployment Commands:"
-	@echo ""
-	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## *"}; {printf "  \033[36m%-28s\033[0m %s\n", $$1, $$2}'
+	@echo "FLIP Central Hub on AWS: make -C deploy/aws <verb> HUB=<stag|prod>"
+	@echo "HUB is needed by all but: $(STATIC_GOALS). ! changes the hub HUB names (HUB=prod: production)."
+	$(call help_group,Sign in and connect:,$(HELP_SIGN_IN))
+	$(call help_group,Terraform:,$(HELP_TERRAFORM))
+	$(call help_group,Images and services:,$(HELP_DEPLOY))
+	$(call help_group,Trusts and FL kits:,$(HELP_TRUSTS))
+	$(call help_group,SSM bastion:,$(HELP_BASTION))
+	$(call help_group,Checks (lint and its parts need no credentials):,$(HELP_CHECKS))
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 
 .PHONY: register-trusts
+# Mirrors the dev `make register-trusts` (same register_trust CLI + kit-writer); the only
+# difference is transport — a one-off ECS task + SSM SecureString handoff (not CloudWatch).
+# Idempotent: an already-registered trust returns a metadata-only kit (no creds; the hub
+# stores only the SHA-256 hash), so re-running is safe. Delivery is command-driven
+# (package-onprem-trust-kit tarballs a kit for its operator).
+#   KIT=<CODE> → register that one kit (trust/.env.<CODE>.<env>)
+#   (no KIT)   → register every live trust/.env.*.<env> kit (an old-named one only with KIT=);
+#                 none is a warning, not an error: a new hub registers its trusts later
 register-trusts: ## Register CODE-named trust kit(s) on the hub and write trust/.env.<CODE>.<env>
-	## Mirrors the dev `make register-trusts` (same register_trust CLI + kit-writer); the only
-	## difference is transport — a one-off ECS task + SSM SecureString handoff (not CloudWatch).
-	## Idempotent: an already-registered trust returns a metadata-only kit (no creds; the hub
-	## stores only the SHA-256 hash), so re-running is safe. Delivery is command-driven
-	## (package-onprem-trust-kit tarballs a kit for its operator).
-	##   KIT=<CODE> → register that one kit (trust/.env.<CODE>.<env>)
-	##   (no KIT)   → register every live trust/.env.*.<env> kit (an old-named one only with KIT=);
-	##                 none is a warning, not an error: a new hub registers its trusts later
 	@:$(if $(KIT),,$(call old_kits_hint,$(REPO_ROOT)/trust/))
 	@KIT=$(KIT) ENV_CLASS=$(ENV_CLASS) MAIN_ENV_FILE=$(abspath $(MAIN_ENV_FILE)) KIT_FILES="$(REGISTER_KIT_FILES)" bash scripts/register-trusts.sh
 	@# The XNAT stack passwords are trust-side secrets the hub never mints, as in the dev register-trust.
 	@for kit in $(REGISTER_KIT_FILES); do $(MAKE) -C ../../flip-api generate-xnat-credentials ENV_FILE="$$kit" FORCE= || exit 1; done
 
 .PHONY: rotate-trust-keys
+# Same one-off ECS task + SSM handoff as register-trusts, with `--rotate`. KIT=<CODE> is
+# required and exactly one trust is rotated per run. The new key is STAGED: the hub accepts the
+# old and the new key until the site first calls it with the new one, so the site stays online
+# while its kit is delivered (an unused new key is dropped after TRUST_KEY_ROTATION_GRACE_DAYS).
+# REVOKE_OLD=1 refuses the old key at once, for a leaked key: the site is offline until its
+# containers come back on the new kit. Writes the fresh credentials back into
+# trust/.env.<CODE>.<env>. Deliver it with `make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>` on
+# EC2, or `package-onprem-trust-kit` for an on-prem site (copy the kit to trust/.env.<slot> first).
+# NEVER that root's `deploy`: it is a first-install verb and resets XNAT.
 rotate-trust-keys: ## Reissue one trust's api + internal-service keys in place (FLIP#1569); staged by default (FLIP#1714)
-	## Same one-off ECS task + SSM handoff as register-trusts, with `--rotate`. KIT=<CODE> is
-	## required and exactly one trust is rotated per run. The new key is STAGED: the hub accepts the
-	## old and the new key until the site first calls it with the new one, so the site stays online
-	## while its kit is delivered (an unused new key is dropped after TRUST_KEY_ROTATION_GRACE_DAYS).
-	## REVOKE_OLD=1 refuses the old key at once, for a leaked key: the site is offline until its
-	## containers come back on the new kit. Writes the fresh credentials back into
-	## trust/.env.<CODE>.<env>. Deliver it with `make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>` on
-	## EC2, or `package-onprem-trust-kit` for an on-prem site (copy the kit to trust/.env.<slot> first).
-	## NEVER that root's `deploy`: it is a first-install verb and resets XNAT.
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> required (e.g. KIT=KCL)"; exit 1; }
 	@KIT=$(KIT) ENV_CLASS=$(ENV_CLASS) MAIN_ENV_FILE=$(abspath $(MAIN_ENV_FILE)) ROTATE_KEYS=1 REVOKE_OLD=$(REVOKE_OLD) KIT_FILES="$(KIT_FILE)" bash scripts/register-trusts.sh
 
 .PHONY: package-onprem-trust-kit
+# Does NOT edit the kit file. The admin prepares it first (from the repo root):
+#   1. register-trusts with KIT=<CODE> HUB=prod fills trust/.env.<CODE>.prod
+#      (hub-shared block from the env file, and its XNAT passwords);
+#   2. run this with KIT=<CODE> HUB=prod (KIT_FILE=<path> packs a kit kept elsewhere).
+# This target then reads FL_BACKEND / FL_KIT_SLOT / etc. out of the populated
+# kit file, slices the operator's portion of the FL participant kit out of
+# S3 (net-1/services/<slot>/ for nvflare; certificates/ + one
+# supernode_credentials_<N> for flower), and tarballs the kit file + slice
+# into deploy/aws/build/trust-kits/flip-trust-kit-<slot>-<date>.tar.gz.
+# Hand the tarball to the operator over an encrypted channel.
+# Required: KIT=<CODE> (e.g. KIT=GSTT); the FL kit slice is the kit's FL_KIT_SLOT.
 package-onprem-trust-kit: ## Tarball trust/.env.<KIT>.<env> + FL kit slice for an on-prem operator
-	## Does NOT edit the kit file. The admin prepares it first (from the repo root):
-	##   1. register-trusts with KIT=<CODE> HUB=prod fills trust/.env.<CODE>.prod
-	##      (hub-shared block from the env file, and its XNAT passwords);
-	##   2. run this with KIT=<CODE> HUB=prod (KIT_FILE=<path> packs a kit kept elsewhere).
-	## This target then reads FL_BACKEND / FL_KIT_SLOT / etc. out of the populated
-	## kit file, slices the operator's portion of the FL participant kit out of
-	## S3 (net-1/services/<slot>/ for nvflare; certificates/ + one
-	## supernode_credentials_<N> for flower), and tarballs the kit file + slice
-	## into deploy/aws/build/trust-kits/flip-trust-kit-<slot>-<date>.tar.gz.
-	## Hand the tarball to the operator over an encrypted channel.
-	## Required: KIT=<CODE> (e.g. KIT=GSTT); the FL kit slice is the kit's FL_KIT_SLOT.
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required (e.g. KIT=GSTT)"; exit 1)
 	@KIT=$(KIT) KIT_FILE=$(KIT_FILE) bash scripts/package-onprem-trust-kit.sh
 
 .PHONY: delete-trust
+# Runs flip_api.scripts.delete_trust as a one-off ECS task. Removes the trust row
+# entirely, NULLs its fl_kit_slot.assigned_to_trust_id, and deletes rows from the
+# eight tables holding non-cascading trust.id FKs (trust_task, fl_metrics, fl_logs,
+# fl_job_trust, model_trust_intersect, project_trust_intersect, query_result,
+# xnat_project_status). Operator can then UI-add a new trust with the freed name.
+# Required: NAME=<trust-name> matching trust.name exactly.
 delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; cascades through dependent tables)
-	## Runs flip_api.scripts.delete_trust as a one-off ECS task. Removes the trust row
-	## entirely, NULLs its fl_kit_slot.assigned_to_trust_id, and deletes rows from the
-	## eight tables holding non-cascading trust.id FKs (trust_task, fl_metrics, fl_logs,
-	## fl_job_trust, model_trust_intersect, project_trust_intersect, query_result,
-	## xnat_project_status). Operator can then UI-add a new trust with the freed name.
-	## Required: NAME=<trust-name> matching trust.name exactly.
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)
 	@NAME="$(NAME)" bash scripts/delete-trust.sh
 
 .PHONY: full-deploy
+# Step order:
+# 1. login + init: auth and Terraform init
+# 2. plan+apply: provision the hub's AWS infrastructure (ECS, RDS, bastion, secrets)
+# 3. update-env: refresh .env with Terraform outputs (the two Cognito IDs)
+# 4. ssh-config + ansible-init: configure the SSM bastion
+# 5. deploy-centralhub: deploy Central Hub ECS services at the env branch tip (new task-def revisions) + publish the UI
+# 6. register-trusts: register every live trust/.env.*.<env> kit present (none yet is fine)
+# 7. status: verify
+# Each trust then joins with its kit, from its own shape under trust/deploy/ (on-prem, Helm,
+# trust/deploy/terraform/aws/{ec2,eks}, trust/deploy/terraform/azure), FLIP#1438:
+#   1. make new-trust TRUST_CODE=<CODE> ... HUB=$(HUB) && make register-trusts KIT=<CODE> HUB=$(HUB)
+#   2. make package-onprem-trust-kit KIT=<CODE> HUB=$(HUB), and hand the tarball to its operator
 full-deploy: ## Full AWS deployment of the Central Hub; trusts deploy from trust/deploy/ (honours HUB)
-	## Step order:
-	## 1. login + init: auth and Terraform init
-	## 2. plan+apply: provision the hub's AWS infrastructure (ECS, RDS, bastion, secrets)
-	## 3. update-env: refresh .env with Terraform outputs (the two Cognito IDs)
-	## 4. ssh-config + ansible-init: configure the SSM bastion
-	## 5. deploy-centralhub: deploy Central Hub ECS services at the env branch tip (new task-def revisions) + publish the UI
-	## 6. register-trusts: register every live trust/.env.*.<env> kit present (none yet is fine)
-	## 7. status: verify
-	## Each trust then joins with its kit, from its own shape under trust/deploy/ (on-prem, Helm,
-	## trust/deploy/terraform/aws/{ec2,eks}, trust/deploy/terraform/azure), FLIP#1438:
-	##   1. make new-trust TRUST_CODE=<CODE> ... HUB=$(HUB) && make register-trusts KIT=<CODE> HUB=$(HUB)
-	##   2. make package-onprem-trust-kit KIT=<CODE> HUB=$(HUB), and hand the tarball to its operator
 full-deploy: github-login aws-login init plan apply update-env ssh-config ansible-init deploy-centralhub register-trusts status
