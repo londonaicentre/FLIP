@@ -93,7 +93,9 @@ help:
 	@echo "  make test                                  Spec and sync-kit guards (no account needed)"
 	@echo ""
 	@echo "  Add DRY_RUN=true to any Snowflake target to print the SQL instead of running it."
-	@echo "  SNOW_CONNECTION=$(SNOW_CONNECTION)"
+	@echo "  Every target that reaches Snowflake needs SNOW_CONNECTION=<your 'snow connection add' entry>, e.g."
+	@echo "  SNOW_CONNECTION=flip-gstt. It has no default, which would act through whatever account the name points at."
+	@echo "  SNOW_CONNECTION is now: $(or $(SNOW_CONNECTION),unset)"
 
 require-kit:
 	@if [ -z "$(strip $(KIT))" ]; then \
