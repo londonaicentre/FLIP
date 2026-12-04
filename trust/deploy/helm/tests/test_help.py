@@ -38,8 +38,16 @@ def _help() -> dict[str, tuple[list[str], str]]:
     return rows
 
 
+def _described() -> dict[str, str]:
+    """Every `## `-described target help can print: this Makefile's and its includes' (help greps them all)."""
+    makefiles = [CHART_DIR / "Makefile"] + [
+        CHART_DIR.parents[2] / "deploy" / f for f in ("env_mode.mk", "data_root.mk")
+    ]
+    return {t: d for f in makefiles for t, d in DESCRIBED.findall(f.read_text())}
+
+
 def test_every_described_target_is_listed_or_named_as_an_alias():
-    described = dict(DESCRIBED.findall((CHART_DIR / "Makefile").read_text()))
+    described = _described()
     rows = _help()
     aliases = {alias: target for target, (names, _) in rows.items() for alias in names}
     missing = sorted(set(described) - set(rows) - set(aliases))
@@ -53,4 +61,7 @@ def test_an_alias_is_a_rule_on_its_target():
     makefile = (CHART_DIR / "Makefile").read_text()
     for target, (aliases, _) in _help().items():
         for alias in aliases:
-            assert re.search(rf"^{re.escape(alias)}: {re.escape(target)}\b", makefile, re.MULTILINE), (alias, target)
+            assert re.search(rf"^{re.escape(alias)}: {re.escape(target)}(?:\s|$)", makefile, re.MULTILINE), (
+                alias,
+                target,
+            )

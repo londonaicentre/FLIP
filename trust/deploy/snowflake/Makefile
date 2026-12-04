@@ -94,7 +94,8 @@ help:
 	@echo ""
 	@echo "  Add DRY_RUN=true to any Snowflake target to print the SQL instead of running it."
 	@echo "  Every target that reaches Snowflake needs SNOW_CONNECTION=<your 'snow connection add' entry>, e.g."
-	@echo "  SNOW_CONNECTION=flip-gstt. It has no default, which would act through whatever account the name points at."
+	@echo "  SNOW_CONNECTION=flip-gstt. It has no default: a default would act through"
+	@echo "  whatever account that name points at."
 	@echo "  SNOW_CONNECTION is now: $(or $(SNOW_CONNECTION),unset)"
 
 require-kit:
