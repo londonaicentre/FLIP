@@ -1573,7 +1573,7 @@ def test_a_check_that_raises_could_not_run_and_the_rest_still_report(monkeypatch
     ("gpu", "api_server", "asked"),
     [
         (False, "https://127.0.0.1:6443", False),  # the release asks for no GPU
-        (True, None, False),  # where the cluster is, unknown
+        (True, None, False),  # kubectl could not say where the cluster is
         (True, "https://abc.hcp.uksouth.azmk8s.io:443", False),  # a remote cluster: this machine says nothing
         (True, "https://127.0.0.1:6443", True),  # k3s, checked on the node itself
     ],
@@ -1596,3 +1596,13 @@ def test_the_gpu_row_asks_this_machine_only_for_a_gpu_release_on_it(monkeypatch,
     assert (checks["gpu driver"].status is selftest.trust_checks.Status.FAIL) is asked
     if not asked:
         assert checks["gpu driver"].status is selftest.trust_checks.Status.SKIPPED
+
+
+def test_the_charts_defaults_ask_for_no_gpu():
+    """FLIP#2309: ``helm get values --all`` of a default release carries jobPods.maxGpus 1 with job pods off, and
+    MONAI Label's gpu.enabled with MONAI Label off: neither asks for a GPU."""
+    import yaml
+
+    defaults = yaml.safe_load((CHART_DIR / "values.yaml").read_text())
+    assert not selftest.gpu_driver.helm_wants_gpu(defaults)
+    assert selftest.gpu_driver.helm_wants_gpu({**defaults, "monailabel": {**defaults["monailabel"], "enabled": True}})

@@ -1146,6 +1146,7 @@ class Preflight(unittest.TestCase):
         ):
             failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
             assert any(mismatch in f and "reboot" in f for f in failures), failures
+            assert any(mismatch in f for f in preflight.run(["instance"], "rel0130", 10000, Path("/nope"))[0])
             assert preflight.run(["unit"], "rel0130", 10000, Path("/nope"))[0] == []
         with (
             mock.patch.object(preflight, "check_data", return_value=([], [])),
@@ -1155,6 +1156,14 @@ class Preflight(unittest.TestCase):
             failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
             assert failures
             assert not any("reboot" in f for f in failures), failures
+        with (
+            mock.patch.object(preflight, "check_data", return_value=([], [])),
+            mock.patch.object(preflight, "gpu_processes", return_value=[]),
+            mock.patch.object(preflight, "gpu_driver_error", return_value=None),
+        ):
+            failures, warnings, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
+            assert failures == [], failures
+            assert any("no nvidia-smi" in w for w in warnings), warnings
 
     def test_gpu_driver_error_reads_nvidia_smi(self):
         done = subprocess.CompletedProcess([], 18, "Failed to initialize NVML: Driver/library version mismatch\n", "")
@@ -1165,7 +1174,10 @@ class Preflight(unittest.TestCase):
         ):
             assert preflight.gpu_driver_error() == ""
         with mock.patch.object(preflight.subprocess, "run", side_effect=FileNotFoundError):
-            assert preflight.gpu_driver_error() == ""
+            assert preflight.gpu_driver_error() is None
+        hung = subprocess.TimeoutExpired("nvidia-smi", 30)
+        with mock.patch.object(preflight.subprocess, "run", side_effect=hung):
+            assert "did not run" in preflight.gpu_driver_error()
 
     def test_only_what_the_selected_gates_need_is_checked(self):
         with (

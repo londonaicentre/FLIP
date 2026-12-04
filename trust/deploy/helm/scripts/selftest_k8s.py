@@ -42,7 +42,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR.parents[1] / "scripts"))
 
-import gpu_driver  # noqa: E402 — whether this machine's NVIDIA driver can start a GPU pod (FLIP#2309)
+import gpu_driver  # noqa: E402 — whether this machine's NVIDIA driver answers (FLIP#2309)
 import node_checks  # noqa: E402 — the checks themselves, shared with the Compose node (FLIP#1449)
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
 from store_senders import store_senders  # noqa: E402 — pacs.storeSenders, read as the smoke-cstore target reads it
@@ -477,8 +477,8 @@ def run_checks(
 ) -> list[Check]:
     """The shared node checks against this release; a check with no data to work on is skipped.
 
-    ``api_server`` is the cluster's API endpoint: the GPU row asks this machine's driver only when that is this machine
-    (a single-node k3s checked on the node) and the release asks for a GPU."""
+    ``api_server`` is the kubeconfig's API server: the GPU row asks this machine's driver only when that is a loopback
+    address or local socket (k3s's own kubeconfig, on the node) and the release asks for a GPU."""
     no_omop, no_orthanc = missing_sample_data(values)
     senders = store_senders(values)
     if not values.get("trustData", {}).get("seed", {}).get("enabled", True):
@@ -489,12 +489,10 @@ def run_checks(
         no_study = f"XNAT's sender whitelist is on (pacs.storeSenders: {senders}), and this check stores from Orthanc"
     else:
         no_study = ""
-    if not gpu_driver.helm_wants_gpu(values):
-        no_gpu = "the release asks for no GPU (flClient.gpu and the job pods' maxGpus are off)"
-    elif api_server is None:
-        no_gpu = "the cluster's API server was not given, so it is not known to be this machine"
-    else:
+    if gpu_driver.helm_wants_gpu(values):
         no_gpu = gpu_driver.not_here(api_server)
+    else:
+        no_gpu = "the release asks for no GPU (not for the FL client, NVFLARE job pods or MONAI Label)"
     return node_checks.run_checks(
         cluster,
         backend=values.get("flBackend", "nvflare"),

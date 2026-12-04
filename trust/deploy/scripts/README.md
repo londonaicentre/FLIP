@@ -112,8 +112,8 @@ a re-run.
 
 - **`node_checks.py`** — the checks of a running trust node, written once for every platform
   (FLIP#1449): services ready, FL kit delivered, the three APIs healthy, OMOP and Orthanc hold
-  data, Orthanc requires auth, a C-STORE reaches XNAT, dcm2niix converts it, the FL client stays
-  up, the hub heartbeat, and the two egress rows (FLIP#2077): the hub API and FL server answer
+  data, Orthanc requires auth, a C-STORE reaches XNAT, dcm2niix converts it, the host's NVIDIA
+  driver answers (a GPU trust checked on its own host, FLIP#2309), the FL client stays up, the hub heartbeat, and the two egress rows (FLIP#2077): the hub API and FL server answer
   from the containers that use them, and a sample of destinations no trust needs does not (one
   that answers is a warning for the site's IT team, never a failure). A third row is a failure: the
   FL client, which runs the researcher's code, must connect to imaging-api and to none of Orthanc,
@@ -125,6 +125,10 @@ a re-run.
   inside a container the node already runs,
   through a small interface (`Node`). `ROWS` is the list both platforms report, held by a test on
   each side.
+- **`gpu_driver.py`** — whether `nvidia-smi` answers on this host (FLIP#2309): the upgrade verbs'
+  guard (`upgrade-trust`, `upgrade-trust-k8s`; `SKIP_GPU_CHECK=1` skips it) and the self-tests'
+  `gpu driver` row. It asks only when the trust runs here (a local Docker socket or a loopback API
+  server) and asks for a GPU.
 - **`check_node.py`** (`make -C trust check-node KIT=<CODE>`, or `make check-onprem-trust
   KIT=<CODE>` from the repo root) — the Compose answer to that interface, through `docker`. It
   checks the stack that is running and starts no service; `up-onprem-trust` and

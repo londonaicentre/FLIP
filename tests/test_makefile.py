@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from make_dry_run import KIT as DRY_RUN_KIT  # noqa: E402
-from make_dry_run import REPO, assert_data_safe, dry_run, main, run_target  # noqa: E402
+from make_dry_run import REPO, assert_data_safe, dry_run, kit_with, main, run_target  # noqa: E402
 
 HUB_ONLY_SERVICES = {"flip-db", "flip-api"}  # what `make central-hub` starts (flip-api/Makefile `up`)
 
@@ -121,6 +121,41 @@ class UpgradeOnpremTrust(unittest.TestCase):
         for line in out.splitlines():
             if "-C xnat " in line and "KIT=SCR" in line:
                 assert "KIT_FILE='/" in line, line
+
+    def test_upgrade_trust_asks_the_gpu_driver_only_for_a_gpu_kit(self):
+        """FLIP#2309: a GPU kit's guard runs before the plan pins the kit; SKIP_GPU_CHECK=1 skips it, =0 does not."""
+        gpu_kit = kit_with("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
+        for kit, extra, gated_off, skip in (
+            (DRY_RUN_KIT, (), True, False),
+            (gpu_kit, (), False, False),
+            (gpu_kit, ("SKIP_GPU_CHECK=1",), False, True),
+            (gpu_kit, ("SKIP_GPU_CHECK=0",), False, False),
+        ):
+            out = dry_run("upgrade-trust", "YES=1", *extra, kit=kit)
+            guard = next(line for line in out.splitlines() if "gpu_driver.py --docker" in line)
+            assert guard.startswith('[ -z "" ]') is gated_off, guard
+            assert guard.rstrip().endswith("--skip") is skip, guard
+            assert out.index("gpu_driver.py") < out.index("site_upgrade.py plan"), out
+
+
+class UvScripts(unittest.TestCase):
+    def test_every_script_a_makefile_starts_with_uv_run_carries_its_own_metadata(self):
+        """Without a ``# /// script`` block, ``uv run --no-config x.py`` builds the root project and rewrites the
+        tracked uv.lock first (FLIP#2309's guard did): on a host with no PyPI route the verb fails before x.py runs."""
+        makefiles = subprocess.run(
+            ["git", "ls-files", "*Makefile", "*.mk"], cwd=REPO, capture_output=True, text=True, check=True
+        ).stdout.split()
+        found = 0
+        for makefile in makefiles:
+            text = (REPO / makefile).read_text()
+            for script in re.findall(r"uv run --no-config\s+((?:\$\([A-Z_]+\)/?)?[\w./-]+\.py)", text):
+                found += 1
+                relative = re.sub(r"^\$\((REPO_ROOT|CURDIR|CHART_DIR)\)/?", "", script)
+                base = REPO if script.startswith("$(REPO_ROOT)") else (REPO / makefile).parent
+                path = base / relative
+                assert path.is_file(), f"{makefile}: {script} not found at {path}"
+                assert "# /// script" in path.read_text(), f"{makefile} uv-runs {script}, which has no metadata"
+        assert found, "no uv run --no-config script found: the pattern no longer matches the Makefiles"
 
 
 class CheckOnpremTrust(unittest.TestCase):

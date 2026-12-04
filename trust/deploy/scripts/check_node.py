@@ -342,10 +342,11 @@ def kit_code(kit_file: Path) -> str:
     return parts[2] if kit_file.name.startswith(".env.") and len(parts) >= 4 else kit_file.name
 
 
-def gpu_not_checked(kit: dict[str, str], endpoint: Callable[[], str] = gpu_driver.docker_endpoint) -> str:
+def gpu_not_checked(kit: dict[str, str], endpoint: Callable[[], str | None] = gpu_driver.docker_endpoint) -> str:
     """Why this machine's NVIDIA driver says nothing about the trust's FL client ("" when it does): the kit asks for
-    no GPU (the GPU overlay is applied only for NUM_AVAILABLE_GPUS > 0), or Docker drives another machine."""
-    gpus = (kit.get("NUM_AVAILABLE_GPUS") or "").strip()
+    no GPU (as trust/Makefile's GPU_OVERRIDE: the overlay applies only when NUM_AVAILABLE_GPUS is set and not 0), or
+    Docker drives another machine."""
+    gpus = (kit.get("NUM_AVAILABLE_GPUS") or "").split("#")[0].strip()  # make drops a trailing comment
     if gpus in ("", "0"):
         return f"the kit asks for no GPU (NUM_AVAILABLE_GPUS={gpus or 'unset'})"
     return gpu_driver.not_here(endpoint())
