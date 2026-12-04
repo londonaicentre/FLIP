@@ -19,6 +19,7 @@ fails here rather than on a live site.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -32,6 +33,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
 from make_dry_run import KIT, assert_data_safe, dry_run, kit_with, main, run_target  # noqa: E402
+
+# What reload-governance runs once make has resolved the services (FLIP#2324).
+RELOAD_SCRIPT = Path(__file__).resolve().parents[1] / "deploy" / "scripts" / "reload_governance.sh"
 
 # The scratch kit as a site that never set the two data dirs.
 DATA_DIRS_UNSET = kit_with("ORTHANC_STORAGE_DIR=/nonexistent/orthanc\nOMOP_DATA_DIR=/nonexistent/omop\n", "")
@@ -642,6 +646,50 @@ FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flo
 ON_FLOWER = "FL_BACKEND=flower"
 
 
+def _reload(
+    probe_output: str, policy: bool = True, logged: str = "", up_debug: str = ""
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run reload_governance.sh on NVFLARE against a stub docker; return the result and the calls it made.
+
+    The stub prints ``probe_output`` for every ``compose run`` probe and a ``[governance]`` line naming
+    ``logged`` (by default the document's own hash) for ``compose logs``.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        doc = Path(tmp) / "governance.toml"
+        doc.write_text("[fl_privacy]\n")
+        want = hashlib.sha256(doc.read_bytes()).hexdigest()[:12]
+        calls = Path(tmp) / "calls"
+        stub = Path(tmp) / "docker"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'echo "DEBUG=$DEBUG $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
+            'case "$*" in *" run "*) echo "$PROBE";; *" logs "*) echo "[governance] $LOGGED";; esac\n'
+        )
+        stub.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{tmp}:{os.environ['PATH']}",
+            "CALLS": str(calls),
+            "PROBE": probe_output,
+            "LOGGED": logged or f"policy sha256={want}",
+            "SERVICES": "data-access-api fl-governance-init",
+            "COMPOSE": "docker compose -p trust9",
+            "COMPOSE_UP": "docker compose -p trust9",
+            "UP_DEBUG": up_debug,
+            "TRUST_PROJECT": "trust9",
+            "POLICY_DOC": str(doc) if policy else "",
+            "GOVERNANCE_INIT": "fl-governance-init",
+            "FL_CLIENT_INIT": "fl-client-init",
+            "FL_CLIENT_INIT_PROBE": "test -x /opt/flip/fl-client-init.sh",
+            "API_IMAGE_TAG": "v1",
+            "FL_IMAGE_TAG": "v1",
+        }
+        result = subprocess.run(
+            ["bash", str(RELOAD_SCRIPT)], env=env, capture_output=True, text=True, timeout=60, check=False
+        )
+        return result, calls.read_text() if calls.exists() else ""
+
+
 class Governance(unittest.TestCase):
     """check-governance / reload-governance and the remote-daemon refusal (FLIP#1259)."""
 
@@ -667,10 +715,12 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_on_nvflare_re_extracts_for_the_clients(self):
         out = dry_run("reload-governance", kit=GOVERNED_KIT)
+        script = RELOAD_SCRIPT.read_text()
         assert "fl-governance-init fl-client-init $clients" in out, out
-        assert "--force-recreate --pull never" in out, out
-        assert "[governance]" in out, out  # waits for the startup line
-        assert_data_safe(out, "reload-governance")
+        assert "bash deploy/scripts/reload_governance.sh" in out, out
+        assert "--force-recreate --pull never" in script
+        assert "[governance]" in script  # waits for the startup line
+        assert_data_safe(out + script, "reload-governance")
 
     def test_reload_governance_on_flower_leaves_the_clients_alone(self):
         """Nothing on Flower reads the document, so recreating its clients only killed their jobs."""
@@ -682,7 +732,7 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_neither_pulls_nor_prepares_data_dirs(self):
         """A policy edit must not swap the image (dev pull_policy: always) or touch data dirs."""
-        out = dry_run("reload-governance", kit=GOVERNED_KIT)
+        out = dry_run("reload-governance", kit=GOVERNED_KIT) + RELOAD_SCRIPT.read_text()
         assert 'mkdir -p "$base/net-1"' not in out, out
         assert " pull" not in out.replace("--pull never", ""), out
 
@@ -736,19 +786,39 @@ class Governance(unittest.TestCase):
         assert 'FL_SITE_PRIVACY_PERCENTIL="5"' in out, out
 
     def test_reload_governance_refuses_an_fl_image_that_cannot_extract_before_recreating(self):
-        out = dry_run("reload-governance", kit=GOVERNED_KIT)
-        preflight = out.index("site_policy --help")
-        recreate = out.index("--force-recreate")
-        assert preflight < recreate, out
+        script = RELOAD_SCRIPT.read_text()
+        preflight = script.index("site_policy --help")
+        recreate = script.index("--force-recreate")
+        assert preflight < recreate, script
+        result, calls = _reload(probe_output="")
+        assert result.returncode == 1, result.stdout
+        assert "cannot extract it" in result.stdout, result.stdout
+        assert " up " not in calls, calls
 
     def test_reload_governance_refuses_an_fl_image_without_the_init_step_before_recreating(self):
         """An FL client held back to an image from before FLIP#1570 would not start under these composes."""
         for kit in (KIT, GOVERNED_KIT):
             out = dry_run("reload-governance", kit=kit)
-            preflight = out.index("test -x /opt/flip/fl-client-init.sh")
-            assert "grep -q -- --assert-rendered" in out, out
-            assert preflight < out.index("--force-recreate"), out
+            assert "FL_CLIENT_INIT_PROBE='test -x /opt/flip/fl-client-init.sh" in out, out
+        script = RELOAD_SCRIPT.read_text()
+        assert script.index("grep -q -- --assert-rendered") < script.index("--force-recreate"), script
         assert "test -x" not in dry_run("reload-governance", ON_FLOWER, kit=FLOWER_GOVERNED_KIT)
+        result, calls = _reload(probe_output="--extract", policy=False)
+        assert result.returncode == 1, result.stdout
+        assert "predates the read-only client kit" in result.stdout, result.stdout
+        assert " up " not in calls, calls
+
+    def test_reload_governance_recreates_then_checks_the_document_it_validated(self):
+        """With both probes passing it recreates without pulling and reads back the document's hash."""
+        result, calls = _reload(probe_output="--extract --assert-rendered", up_debug="true")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "up -d --no-deps --force-recreate --pull never data-access-api fl-governance-init" in calls, calls
+        assert "DEBUG=true up " in calls, calls  # DEBUG reaches the recreate, and only there
+        assert "DEBUG=true run " not in calls, calls
+        assert "✅ data-access-api enforces the document you validated" in result.stdout, result.stdout
+        mismatch, _ = _reload(probe_output="--extract --assert-rendered", logged="policy sha256=000000000000")
+        assert mismatch.returncode == 1, mismatch.stdout
+        assert "reports a different document" in mismatch.stdout, mismatch.stdout
 
     def test_a_remote_daemon_without_a_document_is_not_refused(self):
         out = run_target("upgrade-trust", "YES=1", dry=True, env={"DOCKER_HOST": "ssh://flip-trust"})
