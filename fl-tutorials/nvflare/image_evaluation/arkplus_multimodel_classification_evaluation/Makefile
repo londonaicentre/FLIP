@@ -58,7 +58,7 @@ MAX_SAMPLES ?= 128
 # Simulator workspace root, matching job.py's default.
 WORKSPACE ?= /tmp/nvflare/arkplus_multimodel_eval
 
-.PHONY: run export sim download-raw-checkpoint prepare-checkpoint clean
+.PHONY: run export sim download-raw-checkpoint prepare-checkpoint clean help
 
 # --- Raw checkpoint download ---
 # The raw Ark+ checkpoint is listed with its full sha256 in fl-tutorials/datasets/weights/fetch_weights.py,
@@ -68,7 +68,7 @@ WORKSPACE ?= /tmp/nvflare/arkplus_multimodel_eval
 ARKPLUS_ARCH := arkplus_ark6_swinlarge768
 FETCH_WEIGHTS := $(FL_TUTORIALS)/datasets/weights/fetch_weights.py
 
-download-raw-checkpoint:
+download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, into fl-tutorials/data/weights/
 	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
 
 # --- Checkpoint preprocessing ---
@@ -76,7 +76,7 @@ download-raw-checkpoint:
 # (arkplus_pretrained_weights.pt) and the fine-tuned model (arkplus_finetuned_weights.pt). Only the
 # server-side locator reads them — it broadcasts each as a named validate task; clients score the
 # broadcast weights and never open the files. Each step is a no-op if its checkpoint already exists.
-prepare-checkpoint:
+prepare-checkpoint: ## Make both checkpoints in app_files/, foundation and fine-tuned (each a no-op if present)
 	@# --- Foundation model (identical flow to the baseline tutorial) ---
 	@if [ -f "$(PROCESSED_CHECKPOINT)" ]; then \
 		echo "✅ Processed Ark+ checkpoint found."; \
@@ -125,7 +125,7 @@ prepare-checkpoint:
 # Builds a complete FLARE job under ./fl_job/flip_evaluation/ including meta.json, app/config/, and
 # app/custom/ (bundled flip/ package + staged app_files/ incl. the checkpoints the server-side
 # locator loads and broadcasts).
-export: prepare-checkpoint
+export: prepare-checkpoint ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -136,7 +136,7 @@ export: prepare-checkpoint
 # reads SITE{1,2}_* by flare.get_site_name() (see app_files/data_utils.py). DEV_*/SITE{1,2}_* are already
 # resolved to absolute paths above so the simulator's client workers (which run from the workspace dir,
 # not here) find the LOCAL_DEV dataset. FLIP-specific values come from FLIP_PROJECT_ID / FLIP_QUERY.
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU, the dataset and the checkpoint)
 	@echo "Running evaluation with: max_samples=$(or $(MAX_SAMPLES),0) (0 = full dataset)"
 	MAX_SAMPLES="$(MAX_SAMPLES)" \
 	DEV_IMAGES_DIR="$(DEV_IMAGES_DIR)" DEV_DATAFRAME="$(DEV_DATAFRAME)" \
@@ -150,7 +150,10 @@ sim:
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app and invokes
 # `make run`, which prepares both checkpoints and delegates to `sim` (the recipe/simulator path
 # via job.py).
-run: prepare-checkpoint sim
+run: prepare-checkpoint sim ## Prepare the checkpoint, then run in the simulator (what run-tutorial runs)
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

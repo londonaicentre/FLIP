@@ -32,6 +32,10 @@ same relative path. The category names the task family (`image_classification`, 
 
 ## Run an example
 
+`make -C fl-tutorials help` lists every command below with the variables it takes, and which tutorial each dataset
+download serves (`help-data` lists the maintainers' trust-data publishing steps). Inside an NVFLARE tutorial's folder,
+`make help` lists that tutorial's own targets.
+
 List the examples supported by a backend:
 
 ```bash
