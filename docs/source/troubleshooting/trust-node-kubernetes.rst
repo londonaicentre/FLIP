@@ -337,6 +337,46 @@ leaves those keys alone:
 
 Helm 3 never raises this conflict.
 
+.. _ts-k8s-xnat-web-replicas-conflict:
+
+Upgrade refused: conflict on xnat-web's replicas
+================================================
+
+.. code-block:: text
+
+   Error: UPGRADE FAILED: conflict occurred while applying object
+   flip-trust/trust-release-flip-trust-xnat-web apps/v1, Kind=Deployment:
+   Apply failed with 1 conflict: conflict with "Python-urllib" using apps/v1: .spec.replicas
+
+The manager it names is ``Python-urllib`` or ``flip-xnat-db-migrate``. After a dump that succeeded XNAT is down:
+xnat-web is at 0 replicas, while xnat-db restores the dump on its new PostgreSQL major.
+
+**Cause.** An upgrade that moves xnat-db to a newer PostgreSQL major (v0.15.x or earlier to v0.17.0) runs a
+pre-upgrade hook that scales xnat-web to 0 to dump the database. Kubernetes makes whoever writes a field its owner,
+and Helm 4 applies the chart server-side and refuses a field another manager owns (Helm 3 never raises this
+conflict). v0.17.0's hook names no manager, so the owner is recorded as ``Python-urllib``, the name of the HTTP
+library it uses; a failed dump leaves the same claim, through the scale that starts xnat-web again. Later releases
+write as ``flip-xnat-db-migrate`` and remove their own claim, on every upgrade, so they only show this error when
+that removal failed. They do not remove a ``Python-urllib`` entry left by v0.17.0: that one stays until removed as
+below.
+
+**Fix.** Let xnat-db finish its restore (``kubectl -n flip-trust get pod trust-release-flip-trust-xnat-db-0``
+shows ``1/1``), then remove the entry of the manager the error names and upgrade again at the same tag:
+
+.. code-block:: shell
+
+   D=trust-release-flip-trust-xnat-web
+   M=Python-urllib  # or flip-xnat-db-migrate: the manager the error names
+   i=$(kubectl -n flip-trust get deploy $D --show-managed-fields -o json \
+     | python3 -c 'import json,sys; m=json.load(sys.stdin)["metadata"]["managedFields"]; print(next((n for n,e in enumerate(m) if e["manager"]==sys.argv[1]), ""))' "$M")
+   [ -n "$i" ] || echo "no $M entry on $D: nothing to remove"
+   kubectl -n flip-trust patch deploy $D --type=json -p "[{\"op\":\"test\",\"path\":\"/metadata/managedFields/$i/manager\",\"value\":\"$M\"},{\"op\":\"remove\",\"path\":\"/metadata/managedFields/$i\"}]"
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=<tag>
+
+The ``test`` operation makes the patch refuse to remove anything but that entry. The upgrade needs no ``FORCE=1``
+(that only allows a downgrade), and it ends with ``xnat-init``. Do not use ``--force-conflicts``, for the reason in
+:ref:`ts-k8s-secret-conflict`.
+
 .. _ts-k8s-recreate-forbidden:
 
 Upgrade refused: ``rollingUpdate: Forbidden`` on a ``Recreate`` Deployment

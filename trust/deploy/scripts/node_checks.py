@@ -40,6 +40,12 @@ SELFTEST_PROJECT = "FLIPSELFTEST"
 SELFTEST_NAME = "FLIP self-test"
 # How many Orthanc series the conversion check looks at to pick the smallest one to convert.
 SERIES_SAMPLE = 50
+# The modalities whose sessions XNAT registers for access out of the box (xnat:cr/ct/mr/petSessionData).
+# XNAT archives a series of another modality, but its Container Service cannot resolve the scan
+# ("Parent input's XNAT object is null"), so dcm2niix never runs on it. On DX, the commonest chest
+# X-ray, the check would time out for a reason that is XNAT's data-type registration (FLIP#612), not
+# this node's conversion path; and X-ray projects read DICOM, with conversion off.
+CONVERTIBLE_MODALITIES = ("CR", "CT", "MR", "PT")
 API_COMPONENTS = ("trust-api", "imaging-api", "data-access-api")
 # The services whose images head a report.
 IMAGE_COMPONENTS = (*API_COMPONENTS, "fl-client", "omop-db", "orthanc", "xnat-web")
@@ -548,6 +554,10 @@ XNAT_CURL = 'curl_auth "$XNAT_SERVICE_USER:$XNAT_SERVICE_PASSWORD" | curl -sS -K
 ORTHANC_CURL = 'curl_auth "$ocreds" | curl -fsS -K - --max-time 100'
 
 
+class OrthancQueryError(RuntimeError):
+    """Orthanc did not answer the series query (credentials, connectivity, a refused query)."""
+
+
 class XnatPod:
     """XNAT's REST API and the mocked PACS, both reached from inside the xnat-web pod."""
 
@@ -568,17 +578,24 @@ class XnatPod:
         return self._xnat(f"-X {method} {data}{shlex.quote(XNAT_URL + path)}")
 
     def smallest_series(self, orthanc_creds: str) -> tuple[str, int] | None:
-        """The Orthanc series with the fewest instances among the first SERIES_SAMPLE, and its size."""
-        query = json.dumps({"Level": "Series", "Query": {}, "Limit": SERIES_SAMPLE, "Expand": True})
+        """The smallest CONVERTIBLE_MODALITIES series among the first SERIES_SAMPLE, and its size.
+
+        None when Orthanc holds none; OrthancQueryError when it did not answer, so a credential or
+        network fault is not reported as missing modalities.
+        """
+        modality = "\\".join(CONVERTIBLE_MODALITIES)  # DICOM list matching: any one of them
+        query = json.dumps({"Level": "Series", "Query": {"Modality": modality}, "Limit": SERIES_SAMPLE, "Expand": True})
         script = (
             f"{CURL_AUTH}\nread -r ocreds\n{ORTHANC_CURL} -X POST --data-binary {shlex.quote(query)} "
             f"{ORTHANC_URL}/tools/find"
         )
         ok, out = self.node.exec(self.pod, script, stdin=orthanc_creds)
+        if not ok:
+            raise OrthancQueryError(out.strip()[:200] or "no answer")
         try:
-            series = [(s["ID"], len(s.get("Instances", []))) for s in json.loads(out)] if ok else []
-        except (json.JSONDecodeError, TypeError, KeyError):
-            series = []
+            series = [(s["ID"], len(s.get("Instances", []))) for s in json.loads(out)]
+        except (json.JSONDecodeError, TypeError, KeyError) as error:
+            raise OrthancQueryError(f"an answer that is not a series list ({out.strip()[:120]!r})") from error
         series = [s for s in series if s[1] > 0]
         return min(series, key=lambda s: s[1]) if series else None
 
@@ -643,10 +660,11 @@ def check_conversion(
 
     A C-STORE proves XNAT received a study, not that the Container Service can convert it: on
     Kubernetes the conversion is a Job of its own, which has to be admitted, scheduled, mount the
-    XNAT volume and hand its output back. So import the smallest series Orthanc holds into a
-    throwaway project, launch dcm2niix on its scan the way a cohort pull's event subscription
-    does, and require a Complete container and a NIfTI file on the scan. The project is deleted
-    afterwards, whatever the outcome.
+    XNAT volume and hand its output back. So import the smallest series Orthanc holds of a modality
+    XNAT converts (CONVERTIBLE_MODALITIES; none is a skip, not a failure) into a throwaway project,
+    launch dcm2niix on its scan the way a cohort pull's event subscription does, and require a
+    Complete container and a NIfTI file on the scan. The project is deleted afterwards, whatever the
+    outcome.
     """
     name = "dcm2niix conversion"
     if not orthanc_creds:
@@ -657,9 +675,16 @@ def check_conversion(
         command_id, wrapper = command["id"], command["xnat"][0]["name"]
     except (json.JSONDecodeError, LookupError, TypeError):
         return failed(name, f"no dcm2niix command is registered (HTTP {status}: {body[:120]})")
-    series = xnat.smallest_series(orthanc_creds)
+    try:
+        series = xnat.smallest_series(orthanc_creds)
+    except OrthancQueryError as error:
+        return failed(name, f"could not ask Orthanc for a series to convert: {error}")
     if series is None:
-        return failed(name, "Orthanc lists no series to convert")
+        return skipped(
+            name,
+            f"Orthanc holds no {', '.join(CONVERTIBLE_MODALITIES)} series, the modalities XNAT converts, "
+            "so no conversion was tried",
+        )
 
     # A project left behind by an interrupted run would hold its old scan, so clear it first. Only
     # one this check created, though: the service user is an XNAT administrator, and a project
@@ -710,7 +735,13 @@ def _convert(
     status, body = xnat.import_series(orthanc_creds, series_id, project)
     if status != 200:
         return failed(name, f"XNAT did not import Orthanc series {series_id} (HTTP {status}: {body[:200]})")
-    experiments = _results(xnat.request("GET", f"/data/projects/{project}/experiments?format=json")[1])
+    # XNAT's global listing filtered by project, as imaging-api reads it (FLIP#612). The project-scoped
+    # /data/projects/{id}/experiments leaves out sessions of a data type without access registration,
+    # which once made an archived DX chest X-ray read as "archived no session".
+    status, listing = xnat.request("GET", f"/data/experiments?project={project}&format=json")
+    if status != 200:
+        return failed(name, f"could not list the sessions in {project} (HTTP {status}: {listing[:120]})")
+    experiments = _results(listing)
     if not experiments:
         return failed(
             name,
