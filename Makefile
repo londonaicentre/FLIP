@@ -845,6 +845,9 @@ help: ## Show the everyday commands
 	@echo "A trust on Kubernetes:"
 	@echo "  make deploy-trust-k8s KIT=<CODE> HUB=<env>        install or update the flip-trust chart"
 	@echo ""
+	@echo "Tutorials and their datasets, in the simulator (no stack needed):"
+	@echo "  make -C fl-tutorials help                         list, download data for, and run the tutorials"
+	@echo ""
 	@echo "More: make -C trust help | make -C trust/deploy/helm help | make -C deploy/aws help HUB=<env>"
 
 # Kubernetes Helm chart targets

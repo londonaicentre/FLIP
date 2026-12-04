@@ -86,3 +86,37 @@ def test_flower_tutorial_targets_run_the_simulator(target: str):
     assert "flower/sim-tutorial.sh" in result.stdout, result.stdout
     # The compose runner this replaced was `bash .../flower/run-tutorial.sh` (FLIP#1435).
     assert "run-tutorial.sh" not in result.stdout, result.stdout
+
+
+# `make -C fl-tutorials help` is the researcher's list and `help-data` the trust-data maintainer's (FLIP#2319).
+# Every target the root forwards belongs in one of the two, so a new one is described where its users look.
+_DATASET_LINES = re.search(
+    r"^DATASET_TARGETS := ((?:.*\\\n)*.*)$", (FL_TUTORIALS / "Makefile").read_text(encoding="utf-8"), re.M
+)
+assert _DATASET_LINES, "fl-tutorials/Makefile no longer defines DATASET_TARGETS with `:=`; update this test"
+_DATASET_TARGETS = _DATASET_LINES.group(1).replace("\\\n", " ").split()
+
+
+def _help_output(*goals: str, directory: Path = FL_TUTORIALS) -> str:
+    result = subprocess.run(["make", "-s", "-C", str(directory), *goals], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("target", _TUTORIAL_TARGETS + _DATASET_TARGETS)
+def test_forwarded_target_is_in_help(target: str):
+    listed = set(re.findall(r"[a-z][a-z0-9-]*", _help_output("help", "help-data")))
+    assert target in listed, f"{target} is forwarded by fl-tutorials/Makefile but neither help nor help-data lists it"
+
+
+_TUTORIAL_MAKEFILE_DIRS = sorted(
+    p.parent for backend in ("nvflare", "flower") for p in (FL_TUTORIALS / backend).glob("*/*/Makefile")
+)
+
+
+@pytest.mark.parametrize("directory", _TUTORIAL_MAKEFILE_DIRS, ids=lambda p: p.name)
+def test_tutorial_makefile_help_lists_every_described_target(directory: Path):
+    described = re.findall(r"^([a-z][a-z0-9-]*):.*## ", (directory / "Makefile").read_text(encoding="utf-8"), re.M)
+    assert described, f"{directory}/Makefile describes no target with `##`"
+    listed = re.findall(r"^  make (\S+)", _help_output("help", directory=directory), re.M)
+    assert listed == described

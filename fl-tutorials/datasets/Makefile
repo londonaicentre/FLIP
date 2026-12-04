@@ -73,7 +73,12 @@ PROSTATE_UV := uv run --project prostate
 	verify-prostate-omop-tables reproduce-prostate-omop build-prostate-canonical package-prostate-dicom \
 	create-arkplus-metadata-table fetch-arkplus-metadata-table build-arkplus-omop-tables \
 	verify-arkplus-omop-tables reproduce-arkplus-omop build-arkplus-canonical prepare-arkplus-dicom \
-	package-arkplus-dicom seed-arkplus
+	package-arkplus-dicom seed-arkplus help
+
+# These targets are typed from the repo root (make -C fl-tutorials <verb>), so their help lives there:
+# the researcher's verbs in help, the trust-data publishing pipeline in help-data.
+help:
+	@$(MAKE) --no-print-directory -C .. help help-data
 
 # Download the x-ray reference dataset from Hugging Face and normalise it into the layout
 # both harnesses read (data/xrays_mini_300/, gitignored). Idempotent — safe to re-run.
