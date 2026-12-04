@@ -88,6 +88,7 @@ def _seed(
                 "ORTHANC_PASSWORD": "p",
                 "TOOLS_SPEC": "omop-db-tools",
                 "SEEDER": "seed_orthanc.py",
+                "TRUST_DATA_MANIFEST": str(tmp_path / "manifest.json"),
                 **env,
             },
             capture_output=True,
@@ -171,3 +172,9 @@ def test_a_slot_past_the_partitions_says_the_partition_is_shared(tmp_path, slot,
     """The default partition wraps round the dataset's, and nothing else tells the operator (FLIP#2234)."""
     _, out = _seed(tmp_path, omop_holds=True, studies=12, **slot)
     assert ("FL slot 4 is past the sample data's 2 partitions: seeding partition 2 by default" in out) == said, out
+
+
+def test_without_a_manifest_or_a_ref_the_seed_stops_before_loading(tmp_path):
+    calls, out = _seed(tmp_path, False, 0, ok=False, TRUST_DATA_MANIFEST="", FLIP_REF="")
+    assert "dataset manifest" in out
+    assert calls == ""

@@ -112,6 +112,7 @@
     mode: "0644"
   loop:
     - { src: "{{ flip_repo_root }}/trust/seed_trust.sh", dest: "seed_trust.sh" }
+    - { src: "{{ flip_repo_root }}/trust/.data_manifest.json", dest: "data_manifest.json" }
     - {
         src: "{{ flip_repo_root }}/trust/orthanc/seed_orthanc.py",
         dest: "seed_orthanc.py",
@@ -159,6 +160,7 @@
         -e WORK_DIR=/seed/work
         -e TOOLS_SPEC="omop-db-tools @ /seed/omop-db"
         -e SEEDER=/seed/seed_orthanc.py
+        -e TRUST_DATA_MANIFEST=/seed/data_manifest.json
         -e TRUST_DATA_VERSION={{ hf_trust_data_revision }}
         -e HF_TRUST_DATA_REPO={{ hf_trust_data_repo }}
         -e PROJECTS="{{ seed_project_list }}"

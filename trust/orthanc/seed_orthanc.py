@@ -27,6 +27,10 @@ unless ``--revision`` / ``HF_TRUST_DATA_REVISION`` says otherwise)::
     dicom/<project>.tar.gz                   →  <accession>/*.dcm, streamed once into a cache
     each matching <accession>/*.dcm          →  POST /instances on this trust's Orthanc
 
+At the pinned version both files are fetched at the commit ``trust/.data_manifest.json`` names and
+checked against its sha256 before anything reaches Orthanc (``--manifest`` / ``TRUST_DATA_MANIFEST``
+point elsewhere). Any other revision is fetched as it is, with a warning that nothing was checked.
+
 Idempotent by construction: Orthanc dedupes on SOPInstanceUID and answers ``AlreadyStored`` for a
 re-POST, so a re-run uploads nothing and changes nothing. Refuses to upload anything at all if any
 accession in this trust's OMOP slice has no directory in the archive — that mismatch is the exact
@@ -52,6 +56,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -69,6 +75,8 @@ DEFAULT_PROJECTS = ["cxr_project"]
 # The one pin for the whole trust dataset — a git tag on the HF dataset. The OMOP side reads the
 # same file, so the CSVs and the DICOM set are always the same version.
 DATA_VERSION_FILE = Path(__file__).resolve().parents[1] / ".data_version"
+# The tag's commit and each file's sha256, written by publish_trust_data.py beside the pin.
+MANIFEST_FILE = DATA_VERSION_FILE.with_name(".data_manifest.json")
 COMPLETE_MARKER = ".complete"
 # The published column that says which trust a study belongs to — the same one omop_db_tools
 # partitions by, which is what makes a trust's OMOP rows and its PACS studies agree.
@@ -92,6 +100,35 @@ def hf_url(revision: str, path: str, repo: str = HF_TRUST_DATA_REPO) -> str:
 def resolve_revision(explicit: str | None) -> str:
     """The revision to fetch at: ``--revision``, else ``HF_TRUST_DATA_REVISION``, else the pinned tag."""
     return explicit or os.environ.get("HF_TRUST_DATA_REVISION") or DATA_VERSION_FILE.read_text().strip()
+
+
+def pin(revision: str, manifest_path: Path) -> tuple[str, dict[str, str] | None]:
+    """The revision to fetch at and the sha256 each file must have; None when ``revision`` is not the pinned one."""
+    if not manifest_path.is_file():
+        raise SystemExit(f"❌ no dataset manifest at {manifest_path}: pass --manifest or set TRUST_DATA_MANIFEST")
+    manifest = json.loads(manifest_path.read_text())
+    if revision in (manifest["version"], manifest["commit"]):
+        return manifest["commit"], manifest["sha256"]
+    print(f"⚠️  revision {revision} is not the pinned version {manifest['version']}: its files are not checked")
+    return revision, None
+
+
+def check_sha256(path_in_repo: str, actual: str, expected: dict[str, str] | None) -> None:
+    """Refuse a file unless it is the one the manifest pins (no check when unpinned)."""
+    if expected is not None and expected.get(path_in_repo) != actual:
+        raise SystemExit(f"❌ {path_in_repo}: sha256 {actual} is not the pinned {expected.get(path_in_repo)}")
+
+
+class _HashingReader:
+    """Hashes what is read through it, so a streamed archive is checked without a second pass."""
+
+    def __init__(self, raw) -> None:
+        self.raw, self.sha256 = raw, hashlib.sha256()
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self.raw.read(size)
+        self.sha256.update(chunk)
+        return chunk
 
 
 def select_accessions(rows: list[dict[str, str]], trust_index: int) -> list[str]:
@@ -136,26 +173,45 @@ def missing_accessions(project_dir: Path, accessions: list[str]) -> list[str]:
     return [a for a in accessions if not (project_dir / a).is_dir()]
 
 
-def fetch_image_occurrence(revision: str, project: str, cache_dir: Path) -> list[dict[str, str]]:
-    """The published ``image_occurrence.csv`` for a project at ``revision``, cached beside the DICOMs."""
+def fetch_image_occurrence(
+    revision: str, project: str, cache_dir: Path, fetch_at: str | None = None, expected: dict[str, str] | None = None
+) -> list[dict[str, str]]:
+    """The published ``image_occurrence.csv`` for a project at ``revision``, cached beside the DICOMs.
+
+    Fetched at ``fetch_at`` (the pinned commit), and checked against ``expected`` on every read, the cached
+    copy too.
+    """
+    path_in_repo = f"omop-csv/{project}/image_occurrence.csv"
     cache = cache_dir / revision / project / "image_occurrence.csv"
     if not cache.is_file():
-        url = hf_url(revision, f"omop-csv/{project}/image_occurrence.csv")
-        response = requests.get(url, timeout=120)
+        response = requests.get(hf_url(fetch_at or revision, path_in_repo), timeout=120)
         response.raise_for_status()
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(response.content)
-    with cache.open(newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle))
+    content = cache.read_bytes()
+    try:
+        check_sha256(path_in_repo, hashlib.sha256(content).hexdigest(), expected)
+    except SystemExit:
+        cache.unlink()
+        raise
+    return list(csv.DictReader(content.decode("utf-8").splitlines()))
 
 
-def ensure_dicoms(revision: str, project: str, cache_dir: Path, attempts: int = 3) -> Path:
+def ensure_dicoms(
+    revision: str,
+    project: str,
+    cache_dir: Path,
+    attempts: int = 3,
+    fetch_at: str | None = None,
+    expected: dict[str, str] | None = None,
+) -> Path:
     """Stream ``dicom/<project>.tar.gz`` at ``revision`` into the cache once; return the project directory.
 
     The cache is keyed by revision (``<cache_dir>/<revision>/<project>/``), so a bump never reuses
     the previous version's instances. Extracts as it downloads (no 2× disk, no waiting for the whole
     archive), and marks completion with a file so a run interrupted mid-extract is redone rather
-    than trusted.
+    than trusted. With ``expected``, the archive's sha256 is taken as it streams and a mismatch removes
+    what was extracted; the marker records it, so a tree extracted from other bytes is fetched again.
 
     Retried, because this is a ~2 GB stream over the public internet and an ``IncompleteRead``
     part-way through is a real occurrence: only the Kubernetes hook has a Job ``backoffLimit``
@@ -163,9 +219,11 @@ def ensure_dicoms(revision: str, project: str, cache_dir: Path, attempts: int = 
     the whole bring-up and cost the operator the entire stream again.
     """
     project_dir = cache_dir / revision / project
-    if (project_dir / COMPLETE_MARKER).is_file():
+    path_in_repo = f"dicom/{project}.tar.gz"
+    marker = project_dir / COMPLETE_MARKER
+    if marker.is_file() and (expected is None or expected.get(path_in_repo, "") in marker.read_text()):
         return project_dir
-    url = hf_url(revision, f"dicom/{project}.tar.gz")
+    url = hf_url(fetch_at or revision, path_in_repo)
     print(f"📦 {project}: streaming {url} into {project_dir}", flush=True)
     for attempt in range(1, attempts + 1):
         # Whatever a cut-short attempt extracted goes, so the next one starts on an empty
@@ -175,15 +233,23 @@ def ensure_dicoms(revision: str, project: str, cache_dir: Path, attempts: int = 
         try:
             with requests.get(url, stream=True, timeout=300) as response:
                 response.raise_for_status()
-                with tarfile.open(fileobj=response.raw, mode="r|gz") as tar:
+                stream = _HashingReader(response.raw)
+                with tarfile.open(fileobj=stream, mode="r|gz") as tar:
                     tar.extractall(project_dir, filter="data")
+                while stream.read(1 << 20):  # the tail after the tar's end, which the archive's sha256 covers
+                    pass
         except (requests.RequestException, tarfile.TarError, EOFError, OSError) as error:
             if attempt == attempts:
                 raise
             print(f"   retry {attempt}/{attempts} after {type(error).__name__}: {error}", flush=True)
             time.sleep(attempt * 5)
             continue
-        (project_dir / COMPLETE_MARKER).write_text(f"{url}\n")
+        try:
+            check_sha256(path_in_repo, stream.sha256.hexdigest(), expected)
+        except SystemExit:
+            shutil.rmtree(project_dir, ignore_errors=True)
+            raise
+        marker.write_text(f"{url}\n{stream.sha256.hexdigest()}\n")
         return project_dir
     raise AssertionError("unreachable")
 
@@ -270,6 +336,8 @@ def seed_project(
     source: Path | None = None,
     tables_dir: Path | None = None,
     remove_only: bool = False,
+    fetch_at: str | None = None,
+    expected: dict[str, str] | None = None,
 ) -> Counter:
     """Seed one project. Published (``revision``) by default; with ``source`` + ``tables_dir`` a project whose
     DICOMs are NOT on the dataset is seeded from a local tree (any layout) and local canonical tables
@@ -281,7 +349,7 @@ def seed_project(
     if tables_dir is not None:
         rows = read_local_image_occurrence(tables_dir, project)
     else:
-        rows = fetch_image_occurrence(revision, project, cache_dir)
+        rows = fetch_image_occurrence(revision, project, cache_dir, fetch_at, expected)
     accessions = select_accessions(rows, trust_index)
     if remove_only:
         # Unseed: this trust's studies for the project, as the tables at this revision (or these local
@@ -295,7 +363,7 @@ def seed_project(
         missing = [a for a in accessions if a not in tree]
         where = f"the local tree {source}"
     else:
-        project_dir = ensure_dicoms(revision, project, cache_dir)
+        project_dir = ensure_dicoms(revision, project, cache_dir, fetch_at=fetch_at, expected=expected)
         missing = missing_accessions(project_dir, accessions)
         tree = {a: sorted((project_dir / a).glob("*.dcm")) for a in accessions if a not in missing}
         where = f"dicom/{project}.tar.gz @ {revision}"
@@ -331,6 +399,12 @@ def main(argv: list[str] | None = None) -> int:
         help=f"dataset revision to seed from: a data-version tag, main, or a sha. Default: $HF_TRUST_DATA_REVISION, "
         f"else the pinned tag in {DATA_VERSION_FILE}",
     )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=Path(os.environ.get("TRUST_DATA_MANIFEST") or MANIFEST_FILE),
+        help=f"the dataset manifest. Default: $TRUST_DATA_MANIFEST, else {MANIFEST_FILE}",
+    )
     parser.add_argument("--orthanc-url", default=None, help="default: http://127.0.0.1:$PACS_UI_PORT")
     parser.add_argument("--cache-dir", type=Path, default=Path(__file__).resolve().parent / "volumes" / "dicom")
     parser.add_argument("--clear-projects", action="store_true", help="delete these projects' studies first")
@@ -358,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(PAIRING_ERROR)
 
     revision = resolve_revision(args.revision)
+    fetch_at, expected = (revision, None) if args.tables_dir else pin(revision, args.manifest)
     kit_hint = "it comes from the trust's kit file; use `make -C trust seed-orthanc KIT=<CODE>` to supply it"
     orthanc_url = args.orthanc_url or f"http://127.0.0.1:{require_env('PACS_UI_PORT', kit_hint)}"
     session = requests.Session()
@@ -380,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
             source=args.source,
             tables_dir=args.tables_dir,
             remove_only=args.remove_only,
+            fetch_at=fetch_at,
+            expected=expected,
         )
     provenance = f"local tree {args.source}" if args.source else f"revision {revision}"
     print(f"\n✅ trust {args.trust_index} @ {orthanc_url}: {dict(total)} across {args.projects} ({provenance})")

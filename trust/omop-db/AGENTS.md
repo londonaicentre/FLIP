@@ -51,7 +51,9 @@ indexes intact, and the table is locked against readers until it commits:
 
 - **`trust/.data_version` is THE pin and must not move**: one value for the OMOP and Orthanc mock
   data together, a git tag on `aicentreflip/trust-data` (the dataset holds one copy of every artefact
-  at an unversioned path; consumers fetch `resolve/<tag>/<path>`). Its path is hardcoded in
+  at an unversioned path; consumers fetch `resolve/<tag>/<path>`). `trust/.data_manifest.json` beside it
+  holds the tag's commit and each file's sha256: a fetch at the pin resolves at that commit and refuses
+  other bytes. Its path is hardcoded in
   `deploy/aws/Makefile` (→ Ansible `-e trust_data_version=`), `trust/Makefile`, `trust/seed_trust.sh`, this
   Makefile, `seed_orthanc.py` and the spleen uploader; the Helm chart carries the same value as
   `trustData.version` (`TRUST_DATA_VERSION` in `generate_values.py`). Publish with

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -45,7 +46,7 @@ class FakeApi:
         self.created_tags: list[dict] = []
 
     def list_repo_refs(self, repo, repo_type):
-        return SimpleNamespace(tags=[SimpleNamespace(name=t) for t in self.tags])
+        return SimpleNamespace(tags=[SimpleNamespace(name=t, target_commit="c" * 40) for t in self.tags])
 
     def create_commit(self, repo, repo_type, operations, commit_message, commit_description):
         self.commits.append({"repo": repo, "operations": operations, "message": commit_message})
@@ -192,3 +193,38 @@ class TestPublish:
         assert api.commits == []
         assert api.created_tags == []
         assert "dicom/cxr_project.tar.gz" in capsys.readouterr().out
+
+
+class TestManifest:
+    """trust/.data_manifest.json: the commit and the sha256 of every file a trust fetches at it."""
+
+    def test_lfs_files_carry_their_sha256_and_the_rest_are_hashed(self, pub, tmp_path):
+        csv = tmp_path / "person.csv"
+        csv.write_bytes(b"person_id\n1\n")
+        tree = [
+            SimpleNamespace(path="README.md", size=1, lfs=None),
+            SimpleNamespace(path="omop-csv/cxr_project", tree_id="x"),  # a folder
+            SimpleNamespace(path="omop-csv/cxr_project/person.csv", size=1, lfs=None),
+            SimpleNamespace(path="dicom/cxr_project.tar.gz", size=1, lfs=SimpleNamespace(sha256="f" * 64)),
+            SimpleNamespace(path="trust1/trust1_pgdata.tar", size=1, lfs=SimpleNamespace(sha256="e" * 64)),
+        ]
+        api = SimpleNamespace(
+            list_repo_tree=lambda repo, revision, recursive, repo_type: tree,
+            hf_hub_download=lambda repo, path, revision, repo_type: str(csv),
+        )
+
+        manifest = pub.build_manifest(api, "org/data", "20261201", "c" * 40)
+
+        assert manifest == {
+            "version": "20261201",
+            "commit": "c" * 40,
+            "sha256": {
+                "dicom/cxr_project.tar.gz": "f" * 64,
+                "omop-csv/cxr_project/person.csv": hashlib.sha256(b"person_id\n1\n").hexdigest(),
+            },
+        }
+
+    def test_a_tag_that_does_not_exist_is_named(self, pub):
+        api = FakeApi(tags=["20261125"])
+        with pytest.raises(SystemExit, match="no tag 20261201"):
+            pub.write_manifest(api, "org/data", "20261201")

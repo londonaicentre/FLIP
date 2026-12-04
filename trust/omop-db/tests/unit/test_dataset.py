@@ -11,7 +11,9 @@
 #
 """Unit tests for canonical dataset building, fetching, and per-trust splitting."""
 
+import hashlib
 import io
+import json
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
@@ -22,6 +24,7 @@ import pytest
 
 from omop_db_tools.dataset import (
     CANONICAL_TABLES,
+    CHECKOUT_MANIFEST,
     SOURCE_TRUST_COLUMN,
     build_canonical,
     canonical_table_url,
@@ -382,3 +385,75 @@ class TestMain:
     def test_a_command_is_required(self):
         with pytest.raises(SystemExit):
             main([])
+
+
+class TestManifest:
+    """A fetch at the pinned version resolves at the manifest's commit and refuses bytes it does not pin."""
+
+    CSV = b"person_id,source_trust\n1,1\n"
+    COMMIT = "c" * 40
+
+    def _manifest(self, body: bytes = CSV, project: str = "spleen_project") -> dict:
+        digest = hashlib.sha256(body).hexdigest()
+        tables = [t for t in CANONICAL_TABLES if t != "observation"]
+        return {
+            "version": "20261125",
+            "commit": self.COMMIT,
+            "sha256": {f"omop-csv/{project}/{t}.csv": digest for t in tables},
+        }
+
+    def test_the_pinned_version_is_fetched_at_its_commit(self, tmp_path, monkeypatch):
+        seen: list[str] = []
+
+        def opener(url, timeout=0):
+            seen.append(url)
+            if "/observation.csv" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            return _fake_response(self.CSV)
+
+        monkeypatch.setattr(urllib.request, "urlopen", opener)
+        fetch_canonical("20261125", tmp_path, projects=["spleen_project"], manifest=self._manifest())
+
+        assert all(f"/resolve/{self.COMMIT}/" in url for url in seen)
+        assert (tmp_path / "spleen_project" / "person.csv").read_bytes() == self.CSV
+
+    def test_bytes_the_manifest_does_not_pin_are_refused_before_they_are_written(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=0: _fake_response(b"person_id\n666\n"))
+
+        with pytest.raises(RuntimeError, match="is not the pinned"):
+            fetch_canonical("20261125", tmp_path, projects=["spleen_project"], manifest=self._manifest())
+        assert not (tmp_path / "spleen_project" / "person.csv").exists()
+
+    def test_an_optional_table_the_manifest_pins_must_be_there(self, tmp_path, monkeypatch):
+        """A 404 skips an optional table only when the pinned version has none."""
+        monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen({"/person.csv": self.CSV}))
+
+        with pytest.raises(RuntimeError, match="HTTP 404"):
+            fetch_canonical("20261125", tmp_path, projects=["spleen_project"], manifest=self._manifest())
+
+    def test_another_revision_is_fetched_as_it_is_with_a_warning(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=0: _fake_response(b"anything\n"))
+
+        fetch_canonical("main", tmp_path, projects=["spleen_project"], manifest=self._manifest())
+
+        assert "not checked" in capsys.readouterr().out
+
+    def test_verify_checks_a_downloaded_file(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(json.dumps(self._manifest()))
+        monkeypatch.setenv("TRUST_DATA_MANIFEST", str(manifest))
+        good, bad = tmp_path / "good.csv", tmp_path / "bad.csv"
+        good.write_bytes(self.CSV)
+        bad.write_bytes(b"x")
+        args = ["verify", "--revision", "20261125", "--path-in-repo", "omop-csv/spleen_project/person.csv"]
+
+        main([*args, str(good)])
+        with pytest.raises(RuntimeError, match="is not the pinned"):
+            main([*args, str(bad)])
+
+    def test_the_checkout_manifest_pins_the_version_trusts_seed(self):
+        """A .data_version bump without its manifest (publish_trust_data.py writes both) fails here."""
+        manifest = json.loads(CHECKOUT_MANIFEST.read_text())
+        assert manifest["version"] == (CHECKOUT_MANIFEST.parent / ".data_version").read_text().strip()
+        assert len(manifest["commit"]) == 40
+        assert all(path.startswith(("omop-csv/", "omop-vocab/", "dicom/")) for path in manifest["sha256"])

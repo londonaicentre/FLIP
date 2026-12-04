@@ -268,7 +268,8 @@ VOCAB_CORE_BUNDLE = vocab_aicentre_core_20240916
 VOCAB_DICOM_BUNDLE = vocab_dicom_paulnagy_20260109
 # The trust dataset is ONE copy at unversioned paths on aicentreflip/trust-data; a data version
 # is a git tag there, pinned by trust/.data_version. Everything fetched from the dataset
-# resolves at that tag. HF_TRUST_DATA_REVISION overrides it (e.g. main, to build against content
+# resolves at that tag, and is checked against trust/.data_manifest.json (the tag's commit and
+# each file's sha256) before it is used. HF_TRUST_DATA_REVISION overrides it (e.g. main, to build against content
 # that is not tagged yet).
 DATA_VERSION = $(shell tr -d ' \n\r\t' < ../.data_version)
 HF_TRUST_DATA_REVISION ?= $(DATA_VERSION)
@@ -366,6 +367,11 @@ fetch-vocab-dicom:
 		if ! curl -fSL -o "data/$(VOCAB_DICOM_BUNDLE).zip.tmp" "$(HF_TRUST_DATA_BASE)/omop-vocab/$(VOCAB_DICOM_BUNDLE).zip"; then \
 			rm -f "data/$(VOCAB_DICOM_BUNDLE).zip.tmp"; \
 			echo "❌ download failed — no DICOM vocab bundle fetched"; \
+			exit 1; \
+		fi; \
+		if ! uv run python -m omop_db_tools.dataset verify --revision $(HF_TRUST_DATA_REVISION) \
+			--path-in-repo omop-vocab/$(VOCAB_DICOM_BUNDLE).zip "data/$(VOCAB_DICOM_BUNDLE).zip.tmp"; then \
+			rm -f "data/$(VOCAB_DICOM_BUNDLE).zip.tmp"; \
 			exit 1; \
 		fi; \
 		mv "data/$(VOCAB_DICOM_BUNDLE).zip.tmp" "data/$(VOCAB_DICOM_BUNDLE).zip"; \

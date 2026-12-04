@@ -255,6 +255,13 @@ and Orthanc together, because a tag describes the whole dataset state. Every con
 duplicated as a second directory or a suffixed filename. `HF_TRUST_DATA_REVISION` overrides the
 tag everywhere (`main` to work against files uploaded but not tagged yet; a sha to freeze one).
 
+A tag can be moved, so the seeders do not trust one: [`.data_manifest.json`](.data_manifest.json) beside
+the pin names the commit the tag was published at and the sha256 of every file a trust fetches. At the
+pinned version the OMOP tables, the DICOM vocabulary and the DICOM sets are fetched at that commit and
+refused if their bytes differ, before anything is loaded. Any other revision is fetched unchecked, with
+a warning. Publishing writes the manifest; commit it with the `.data_version` bump
+(`uv run publish_trust_data.py --version <tag> --manifest-only` writes it for a tag already published).
+
 Publishing a new version needs `hf auth login` with write access to the dataset. It is one commit
 that replaces exactly the artefacts that changed, plus one tag. An existing tag is never moved, so a published version means one set of bytes for good. The
 commit and the tag are separate calls to the Hub: if the second fails, the bytes sit on `main` with
@@ -264,7 +271,7 @@ nothing pinning them and no consumer resolving them — re-run the same command 
 uv run orthanc/publish_dicom.py --project … --revision main --out orthanc/dist/dicom/<project>.tar.gz
 make publish-trust-data VERSION=20261001 DRY_RUN=1 \
   OMOP_CSV=omop-db/data/canonical DICOM=orthanc/dist/dicom/<project>.tar.gz [CARD=…]
-make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001
+make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001 and commit .data_manifest.json
 make publish-trust-data VERSION=20261001 OMOP_CSV=… DELETE=dicom/spleen_project.tar.gz   # retire a re-hosted set
 ```
 

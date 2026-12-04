@@ -30,6 +30,9 @@ on:
       - "trust/orthanc/Makefile"
       - "trust/omop-db/Makefile"
       - "trust/publish_trust_data.py"
+      # The seeders check the manifest pins the version .data_version names.
+      - "trust/.data_version"
+      - "trust/.data_manifest.json"
       - "trust/seed_trust.sh"
       - "trust/tests/**"
       - "trust/Makefile"

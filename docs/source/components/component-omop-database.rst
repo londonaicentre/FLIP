@@ -422,6 +422,8 @@ The container starts with an empty schema. The Trust's slice of the mock project
 published per-project tables:
 
 - A data version is a git tag on the dataset, pinned in ``trust/.data_version`` (one pin for OMOP and Orthanc).
+- ``trust/.data_manifest.json`` records the commit that tag was published at and the sha256 of every file. The
+  pinned version is fetched at that commit, and a file whose bytes differ is refused before it is loaded.
 - The download is anonymous; no AWS credentials are needed.
 - Bringing a Trust up seeds an empty database automatically, and later starts reuse the seeded volume. A change
   to the pinned version does not reach a seeded Trust on its own: re-seed it with ``make -C trust seed`` and
