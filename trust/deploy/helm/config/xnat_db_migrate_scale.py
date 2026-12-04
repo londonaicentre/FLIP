@@ -33,6 +33,11 @@ replica count it had. Helm has to still be waiting when that happens: the pre-up
 the ``helm upgrade`` fails, and the site stays on the old release, serving. The agent derives its
 ``--timeout`` from this hook's own ceiling (``trust_upgrade_agent.py``), and the chart refuses an
 ``autoUpgrade.activeDeadlineSeconds`` that cannot cover it.
+
+Scaling xnat-web makes this hook the owner of its ``spec.replicas`` (``FIELD_MANAGER``), and Helm 4's
+server-side apply stops on a field another manager owns. So every run, a ``skip`` included, ends by
+releasing that claim, keeping the value: the apply that ends this upgrade, or the next upgrade after
+a failed dump, then sets the field. A run with nothing to release changes nothing.
 """
 
 from __future__ import annotations
@@ -51,10 +56,20 @@ import urllib.request
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 #: Poll interval for the two waits. Both are bounded by ``--timeout-seconds``.
 POLL_SECONDS = 2.0
+#: The field manager the scale writes as, so the hook can find its claim on ``spec.replicas`` and drop it.
+FIELD_MANAGER = "flip-xnat-db-migrate"
+#: Tries at releasing that claim. The entry is removed by its position in managedFields, which the
+#: Deployment controller's status writes can reorder between the read and the patch; the patch's
+#: ``test`` op then refuses it (HTTP 422) rather than remove another manager's entry, and it is re-read.
+RELEASE_ATTEMPTS = 3
 
 
 class ApiError(RuntimeError):
-    """The API server refused a call, or could not be reached."""
+    """The API server refused a call (``status`` its HTTP status), or could not be reached (``status`` None)."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class KubeApi:
@@ -67,7 +82,7 @@ class KubeApi:
         if self.base_url.startswith("https://"):
             self.context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
 
-    def request(self, method: str, path: str, body: dict | None = None, content_type: str | None = None) -> dict:
+    def request(self, method: str, path: str, body: dict | list | None = None, content_type: str | None = None) -> dict:
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(f"{self.base_url}{path}", data=data, method=method)
         request.add_header("Authorization", f"Bearer {self.token}")
@@ -79,7 +94,7 @@ class KubeApi:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as error:
             detail = error.read()[:400].decode(errors="replace")
-            raise ApiError(f"{method} {path} -> HTTP {error.code}: {detail}") from error
+            raise ApiError(f"{method} {path} -> HTTP {error.code}: {detail}", error.code) from error
         except (OSError, ValueError) as error:
             # OSError covers a refused connection and a truncated read; ValueError a body that is not
             # JSON (a proxy's error page, an empty 200). Either way the wait that made the call has to
@@ -95,10 +110,40 @@ class KubeApi:
     def scale(self, namespace: str, deployment: str, replicas: int) -> None:
         self.request(
             "PATCH",
-            f"/apis/apps/v1/namespaces/{namespace}/deployments/{deployment}",
+            f"/apis/apps/v1/namespaces/{namespace}/deployments/{deployment}?fieldManager={FIELD_MANAGER}",
             {"spec": {"replicas": replicas}},
             content_type="application/merge-patch+json",
         )
+
+    def release_replicas(self, namespace: str, deployment: str) -> int:
+        """Release this hook's claim on ``spec.replicas``, keeping the value; return how many entries went.
+
+        Kubernetes makes the manager of an update the owner of the fields it set. Helm 4 applies the
+        chart server-side and stops on a field another manager owns, and the Makefile deliberately does
+        not force it (that would also take the trust Secret's kit-patched keys), so without this the
+        apply that ends this upgrade, or the next upgrade after a failed dump, stops on xnat-web's
+        replicas. With the entry gone the field has no owner, and Helm's apply takes it.
+        """
+        path = f"/apis/apps/v1/namespaces/{namespace}/deployments/{deployment}"
+        for attempt in range(1, RELEASE_ATTEMPTS + 1):
+            entries = self.request("GET", path).get("metadata", {}).get("managedFields") or []
+            patch = []
+            for index in reversed(range(len(entries))):  # highest first, so each index is still valid when removed
+                if entries[index].get("manager") == FIELD_MANAGER:
+                    where = f"/metadata/managedFields/{index}"
+                    patch += [
+                        {"op": "test", "path": f"{where}/manager", "value": FIELD_MANAGER},
+                        {"op": "remove", "path": where},
+                    ]
+            if not patch:
+                return 0
+            try:
+                self.request("PATCH", path, patch, content_type="application/json-patch+json")
+                return len(patch) // 2
+            except ApiError as error:
+                if error.status != 422 or attempt == RELEASE_ATTEMPTS:
+                    raise
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def pod_names(self, namespace: str, selector: str) -> list[str]:
         query = urllib.parse.quote(selector, safe="=,!")
@@ -145,7 +190,10 @@ def _read_plan(plan_dir: str) -> str:
 
 def run(api: KubeApi, args: argparse.Namespace) -> int:
     if _read_plan(args.plan_dir) != "dump":
-        print("xnat-db migrate (stop-xnat-web): nothing to dump, xnat-web is left running.")
+        print("xnat-db migrate (stop-xnat-web): nothing to dump, xnat-web is left as it is.")
+        # A claim an earlier run could not release would stop every later upgrade, and each of them
+        # plans `skip` once the volume is on the new major: so release it here too.
+        _release(api, args)
         return 0
     deadline = time.monotonic() + args.timeout_seconds
     try:
@@ -177,6 +225,7 @@ def run(api: KubeApi, args: argparse.Namespace) -> int:
             # `replicas: 1` (templates/xnat-web.yaml) straight after the hook, onto the restored
             # database.
             print("xnat-db migrate (stop-xnat-web): dump taken; the upgrade brings xnat-web back.")
+            _release(api, args)
             return 0
         print(
             f"ERROR: the dump did not succeed ({outcome}); starting xnat-web again on the old server.", file=sys.stderr
@@ -189,6 +238,7 @@ def run(api: KubeApi, args: argparse.Namespace) -> int:
             # into place, and writes resume on the old cluster the moment it is up.
             _write(args.plan_dir, "abort")
             _restore(api, args, previous)
+            _release(api, args)
     return 1
 
 
@@ -206,6 +256,27 @@ def _restore(api: KubeApi, args: argparse.Namespace, replicas: int) -> None:
             f"{args.deployment} --replicas={replicas}",
             file=sys.stderr,
         )
+
+
+def _release(api: KubeApi, args: argparse.Namespace) -> None:
+    """Release the hook's claim on xnat-web's replicas. Best effort, loudly, like ``_restore``.
+
+    Any error is caught, not only ``ApiError``: on the success path this runs after a good dump, and an
+    error escaping it would fail the hook with xnat-web at 0 and no restore.
+    """
+    try:
+        removed = api.release_replicas(args.namespace, args.deployment)
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        print(
+            f"ERROR: could not release the claim of field manager {FIELD_MANAGER} on {args.deployment}'s "
+            f"spec.replicas: {type(error).__name__}: {error}. Helm's apply will stop on a conflict over that "
+            "field until its managedFields entry is removed (docs: troubleshooting/trust-node-kubernetes, "
+            "'Upgrade refused: conflict on xnat-web's replicas').",
+            file=sys.stderr,
+        )
+        return
+    if removed:
+        print(f"xnat-db migrate (stop-xnat-web): released the claim on {args.deployment}'s replicas.")
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

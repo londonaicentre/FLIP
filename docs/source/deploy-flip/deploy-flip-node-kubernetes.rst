@@ -538,8 +538,8 @@ shares, the same one as the VM node self-test, against the deployed release:
    * - xnat c-store
      - ``smoke-cstore`` exits 0; its inconclusive exit 2 fails the check.
    * - dcm2niix conversion
-     - The smallest Orthanc series, imported into a throwaway ``FLIPSELFTEST`` project, is converted by a dcm2niix
-       job: its container ends ``Complete`` and the scan holds a ``.nii``/``.nii.gz`` file within 10 minutes
+     - The smallest CR, CT, MR or PET series among the first 50 Orthanc lists, imported into a throwaway
+       ``FLIPSELFTEST`` project, is converted by a dcm2niix job: its container ends ``Complete`` and the scan holds a ``.nii``/``.nii.gz`` file within 10 minutes
        (``--conversion-timeout``).
    * - gpu driver
      - ``nvidia-smi`` answers on the machine the self-test runs on. It fails whenever ``nvidia-smi`` fails, notably
@@ -589,6 +589,8 @@ A check that needs sample data the release does not load passes as *skipped*, wi
 - With only ``trustData.seed.orthanc`` off (the chart default): ``orthanc seeded``, ``xnat c-store`` and
   ``dcm2niix conversion`` skip while Orthanc holds no study. If it holds studies anyway, loaded another way, the
   self-test sends one to XNAT and converts one series, as a cohort pull would.
+- ``dcm2niix conversion`` also skips when Orthanc holds no CR, CT, MR or PET series, for example only DX chest
+  X-rays: XNAT's Container Service does not convert those (X-ray projects read DICOM, with conversion off).
 
 - **No hub needed.** An unreachable hub or FL server is not a failure, unless you ask for the heartbeat row with
   ``HUB_CHECK=1`` on a release that is joined to a hub.
