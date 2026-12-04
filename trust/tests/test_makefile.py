@@ -527,6 +527,33 @@ class MonaiLabelArchive(unittest.TestCase):
         assert "--force-recreate" not in dry_run("up-trust")
 
 
+SITE_CA_KIT = KIT + "SITE_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n"
+
+
+class SiteCaBundle(unittest.TestCase):
+    """A kit that names a site CA bundle gets the overlay on every compose command (FLIP#2316)."""
+
+    VERBS = ("up-trust", "_upgrade-trust-apply", "up-fl-clients-kit", "down-trust", "check-node")
+
+    @staticmethod
+    def compose_commands(target: str, kit: str) -> list[str]:
+        return [line for line in dry_run(target, kit=kit).splitlines() if "docker compose --env-file" in line]
+
+    def test_every_verb_and_the_drift_render_carry_the_overlay(self):
+        """One left out would recreate trust-api without the bundle, or report the mount as drift."""
+        for verb in self.VERBS:
+            commands = self.compose_commands(verb, SITE_CA_KIT)
+            assert commands, f"{verb} runs no compose command"
+            for command in commands:
+                assert "-f deploy/compose/compose_trust.site-ca.yml" in command, (verb, command)
+                assert "SITE_CA_BUNDLE=" not in command, f"compose reads the path from the kit alone: {command}"
+
+    def test_a_kit_without_a_bundle_is_unchanged(self):
+        for kit in (KIT, KIT + "SITE_CA_BUNDLE=\n"):
+            for verb in self.VERBS:
+                assert "site-ca" not in "".join(self.compose_commands(verb, kit)), verb
+
+
 GOVERNED_KIT = KIT + "ACCESS_POLICY_FILE=./governance.SCR.toml\n"
 FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flower")
 # Also on the command line: CI runs this suite from `make ... FL_BACKEND=nvflare`, whose MAKEFLAGS
