@@ -31,17 +31,25 @@ def is_served():
         yield
 
 
-def _cached_study(tmp_path):
-    files = tmp_path / "project" / "ACC123" / "scans" / "1-T1" / "resources" / "NIFTI" / "files"
+@pytest.fixture
+def images_root(tmp_path):
+    """The images root the stream reads below: the study is opened by name from here, not by the folder path."""
+    with patch("imaging_api.services.download.BASE_IMAGES_DOWNLOAD_DIR", str(tmp_path)):
+        yield tmp_path
+
+
+def _cached_study(images_root):
+    study = images_root / "net1" / "decrypted-project-id" / "ACC123"
+    files = study / "scans" / "1-T1" / "resources" / "NIFTI" / "files"
     files.mkdir(parents=True)
     (files / "a.nii.gz").write_bytes(b"nifti")
     (files / "b.nii.gz").write_bytes(b"x" * 1000)
-    (tmp_path / "project" / "ACC123" / f"{SENTINEL_PREFIX}scan-NIFTI").write_text("{}")
-    return tmp_path / "project" / "ACC123"
+    (study / f"{SENTINEL_PREFIX}scan-NIFTI").write_text("{}")
+    return study
 
 
-def test_stream_images_returns_the_study_as_a_tar_without_sentinels(client, tmp_path):
-    study = _cached_study(tmp_path)
+def test_stream_images_returns_the_study_as_a_tar_without_sentinels(client, images_root):
+    study = _cached_study(images_root)
     with (
         patch("imaging_api.routers.download.decrypt", return_value="decrypted-project-id"),
         patch(

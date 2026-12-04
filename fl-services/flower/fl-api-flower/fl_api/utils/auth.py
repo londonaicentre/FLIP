@@ -56,7 +56,7 @@ def warn_if_fl_api_key_missing() -> None:
 
 
 def require_fl_api_key(api_key: str | None = Security(fl_api_key_header_scheme)) -> None:
-    """Authenticate a hub-internal caller (flip-api, the Flower key registration one-shot).
+    """Authenticate the hub-internal caller, flip-api.
 
     Args:
         api_key (str | None): The plaintext key from the request header.

@@ -84,14 +84,16 @@ services:
   # realm that already exists, which is why a volume would make realm-file edits
   # silently not apply (`make reset-keycloak` recreates the container).
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7.4
+    image: quay.io/keycloak/keycloak:26.8.2
     command: ["start-dev", "--import-realm"]
     ports:
       - "${HUB_BIND_ADDRESS:-127.0.0.1}:${KEYCLOAK_PORT:-8180}:8080"
     environment:
-      # Admin console login (http://localhost:${KEYCLOAK_PORT}/admin): dev-only.
+      # Admin console login (http://localhost:${KEYCLOAK_PORT}/admin): dev-only. The password
+      # and the admin client's secret below have no default: `make up` mints both into the env
+      # file (make generate-keycloak-secrets).
       - KC_BOOTSTRAP_ADMIN_USERNAME=${KEYCLOAK_ADMIN_USERNAME:-admin}
-      - KC_BOOTSTRAP_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set in the env file (make generate-keycloak-secrets)}
       - KC_HEALTH_ENABLED=true
       - KC_HTTP_ENABLED=true
       # Hostname v2, full-URL form: the ONE frontend URL, the one the browser
@@ -106,7 +108,7 @@ services:
       # Resolved inside the realm file (${...} placeholders): the seeded dev
       # users' password, the admin client's secret, and the UI origin.
       - ADMIN_USER_PASSWORD=${ADMIN_USER_PASSWORD:?ADMIN_USER_PASSWORD must be set in the env file}
-      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:-flip-dev-admin-secret}
+      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET must be set in the env file (make generate-keycloak-secrets)}
       - UI_PORT=${UI_PORT:?UI_PORT must be set in the env file}
     volumes:
       - ./keycloak/flip-realm.json:/opt/keycloak/data/import/flip-realm.json:ro
@@ -330,7 +332,7 @@ services:
       - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-}
       - KEYCLOAK_AUDIENCE=${KEYCLOAK_AUDIENCE:-}
       - KEYCLOAK_ADMIN_CLIENT_ID=${KEYCLOAK_ADMIN_CLIENT_ID:-}
-      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:-}
+      - KEYCLOAK_ADMIN_CLIENT_SECRET=${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET must be set in the env file (make generate-keycloak-secrets)}
       # Email dispatch: DevSettings pins the console backend (the would-be message
       # is logged, never sent), so neither EMAIL_BACKEND nor the AWS_SES_* addresses
       # are passed — SES is stag/prod only (FLIP#1081, FLIP#919).
@@ -372,6 +374,19 @@ services:
       - NLB_SUBDOMAIN=${NLB_SUBDOMAIN:-}
       - FL_SERVER_PORT=${FL_SERVER_PORT}
       - FL_EDGE_PORT=${FL_EDGE_PORT:-}
+      # The code-default settings the env example lists as commented lines. Left commented
+      # they arrive empty, which each field's validator turns back into its default
+      # (flip_api/config.py). Development only: compose.prod.yml and the ECS task definition
+      # read none of them from the env file.
+      - MAX_MODEL_FILE_BYTES=${MAX_MODEL_FILE_BYTES:-}
+      - MAX_RESULTS_FILE_BYTES=${MAX_RESULTS_FILE_BYTES:-}
+      - PRE_SIGNED_URL_EXPIRATION_SECONDS=${PRE_SIGNED_URL_EXPIRATION_SECONDS:-}
+      - ALLOWED_MODEL_FILE_EXTENSIONS=${ALLOWED_MODEL_FILE_EXTENSIONS:-}
+      - PICKLESCAN_FILE_SUFFIXES=${PICKLESCAN_FILE_SUFFIXES:-}
+      - PICKLESCAN_TIMEOUT_SECONDS=${PICKLESCAN_TIMEOUT_SECONDS:-}
+      - BANDIT_TIMEOUT_SECONDS=${BANDIT_TIMEOUT_SECONDS:-}
+      - SCHEDULER_MALWARE_SCAN_RECONCILE_RATE=${SCHEDULER_MALWARE_SCAN_RECONCILE_RATE:-}
+      - TRUST_KEY_ROTATION_GRACE_DAYS=${TRUST_KEY_ROTATION_GRACE_DAYS:-}
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -426,10 +441,12 @@ services:
     # is never deployed to stag/prod.
     volumes:
       - pgadmin_data:/var/lib/pgadmin
+    # The hub network only: a trust's services, databases included, are reachable from inside
+    # that trust and nowhere else, and a hub-side tool is no exception. Browse a trust's OMOP
+    # database from the host instead, on its loopback port (OMOP_DB_PORT in the kit file, e.g.
+    # `psql -h 127.0.0.1 -p 5434 -U <user> omop` or a desktop client).
     networks:
       - default
-      - trust-network-1
-      - trust-network-2
 
 volumes:
   pgadmin_data:
@@ -484,15 +501,16 @@ networks:
 
   # The FL data plane, one per FL net. Membership is exactly two services: the hub's
   # `fl-server-net-<N>` and every trust's `fl-client-net-<N>` — on flower, the hub side is
-  # `fl-fleet-proxy-net-<N>` answering to `fl-server-net-<N>`, with the SuperLink itself on
-  # `default` only, because its one port also serves Control and Runtime (FLIP#1517). It is the FL twin of
+  # `fl-fleet-proxy-net-<N>` answering to `fl-server-net-<N>`, with the SuperLink itself on its
+  # own internal `fl-control-net-<N>` (declared in compose.development.flower.yml), because its one
+  # port also serves Control and Runtime (FLIP#1517, #2162). It is the FL twin of
   # `central-hub-trust-apis-network` (flip-api ↔ trust-api) — one hub service meeting one
   # trust service, and nothing else crossing.
   #
-  # Everything else hub-side stays on `default`: `flip-api`, `fl-api-net-<N>` and flower's
-  # one-shot `register-supernode-keys-net-<N>` all reach the FL server there, on its control
-  # port (`8000` for flower, the admin port for nvflare) rather than the client-facing
-  # Fleet port. Keep it that way. Putting any of them back here would hand every trust's
+  # Everything else hub-side stays off it: `flip-api` on `default`, and `fl-api-net-<N>`, which
+  # reaches the FL server on its control port (`8000` on flower's `fl-control-net-<N>`, the
+  # admin port on nvflare's `default`) rather than the client-facing Fleet port. Keep it that
+  # way. Putting any of them on this network would hand every trust's
   # fl-client a route to a hub service it has no business reaching — wider than the documented
   # model (an fl-client holds no hub URL and no hub credential, only TRUST_INTERNAL_SERVICE_KEY)
   # and wider than production, where a trust reaches the hub VPC on the FL port alone.

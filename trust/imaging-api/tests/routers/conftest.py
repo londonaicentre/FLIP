@@ -10,6 +10,9 @@
 # limitations under the License.
 #
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,3 +35,21 @@ def override_auth_headers():
     app.dependency_overrides[authenticate_internal_service] = lambda: None
     yield
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def data_accounts():
+    """The XNAT data accounts (FLIP#2011) without an XNAT: the data routes get a session whose cookie names the
+    project it belongs to, so a test can tell which identity a route used, and the calls that set an account up or
+    disable it are recorded. tests/services/test_data_account.py covers the accounts themselves."""
+    with (
+        patch("imaging_api.routers.download.data_headers", side_effect=_data_session),
+        patch("imaging_api.routers.upload.data_headers", side_effect=_data_session),
+        patch("imaging_api.routers.projects.data_account.ensure_account") as ensure,
+        patch("imaging_api.routers.projects.data_account.disable_account") as disable,
+    ):
+        yield SimpleNamespace(ensure=ensure, disable=disable)
+
+
+def _data_session(central_hub_project_id: str) -> dict[str, str]:
+    return {"Cookie": f"JSESSIONID=data-{central_hub_project_id}"}

@@ -39,14 +39,22 @@ on:
       - ".github/workflows/test_helm_chart.yml"
       # The Makefile derives the kit env token from HUB through it.
       - "deploy/env_mode.mk"
+      # The Makefile defaults the kit path / VOCAB_DEST under the kit's FLIP_DATA_ROOT through it.
+      - "deploy/data_root.mk"
       # sync_k8s_kit.py reads the kit's TRUST_DATA_SEED through it.
       - "trust/deploy/scripts/trust_kit_lib.py"
-      # xnat-db-migrate-dump reads the PostgreSQL major from .env and pipes these scripts in
-      # (tests/test_makefile.py, FLIP#1812).
+      # The chart's self-test imports these, and its tests are where they are tested (FLIP#1449).
+      - "trust/deploy/scripts/node_checks.py"
+      - "trust/deploy/scripts/trust_checks.py"
+      # Compose's xnat-db-migrate-dump reads the PostgreSQL major from .env and pipes these scripts in
+      # (tests/test_makefile.py, FLIP#1812). On Helm the chart's own pre-upgrade hook replaces that step,
+      # so the scripts still decide what a Compose upgrade does and the chart no longer invokes them.
       - "trust/xnat/.env"
       - "trust/xnat/scripts/xnat_db_*.sh"
       # The fl-client-init script the chart's init container runs (tests/templates/test_fl_client_resources_render.py).
       - "fl-services/nvflare/fl-client/fl-client/init.sh"
+      # The upgrade agent, whose RBAC check tests/test_upgrade_agent_rbac.py runs on the chart's render.
+      - "scripts/trust_upgrade_agent.py"
   push:
     branches: [develop, main]
     paths:
@@ -63,11 +71,17 @@ on:
       - ".github/workflows/test_helm_chart.yml"
       # The Makefile derives the kit env token from HUB through it.
       - "deploy/env_mode.mk"
+      # The Makefile defaults the kit path / VOCAB_DEST under the kit's FLIP_DATA_ROOT through it.
+      - "deploy/data_root.mk"
       # sync_k8s_kit.py reads the kit's TRUST_DATA_SEED through it.
       - "trust/deploy/scripts/trust_kit_lib.py"
+      # The chart's self-test imports these, and its tests are where they are tested (FLIP#1449).
+      - "trust/deploy/scripts/node_checks.py"
+      - "trust/deploy/scripts/trust_checks.py"
       - "trust/xnat/.env"
       - "trust/xnat/scripts/xnat_db_*.sh"
       - "fl-services/nvflare/fl-client/fl-client/init.sh"
+      - "scripts/trust_upgrade_agent.py"
   workflow_dispatch:
 
 # A new push to a PR cancels that PR's in-flight run. Any other run is a group of its own, so a
@@ -717,6 +731,9 @@ jobs:
         uses: helm/kind-action@v1
         with:
           cluster_name: flip-helm-test
+          # Pinned: the egress proof below needs a network that enforces NetworkPolicy, which this
+          # kind's default one does (FLIP#2079). The proof fails if a later version stops.
+          version: v0.30.0
 
       - name: Create namespace and secrets
         run: |
@@ -752,9 +769,9 @@ jobs:
 
       # The trust-seed hook installs its loaders from FLIP at trustData.seed.sourceRef (a GitHub
       # source archive), so the install must point it at the commit under test — the chart
-      # default, `develop`, would seed with whatever loaders develop has, not this PR's. The hook
-      # fetches from londonaicentre/FLIP, where a commit made in a fork does not exist, so a fork
-      # PR and any run inside a fork fall back to develop (FLIP#1681).
+      # default, the ref of the :stag test images, would seed with develop's loaders, not this
+      # PR's. The hook fetches from londonaicentre/FLIP, where a commit made in a fork does not
+      # exist, so a fork PR and any run inside a fork fall back to develop (FLIP#1681).
       - name: Install chart
         env:
           SEED_REF: ${{ (github.repository != 'londonaicentre/FLIP' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork)) && 'develop' || (github.event.pull_request.head.sha || github.sha) }}
@@ -779,6 +796,20 @@ jobs:
         run: |
           kubectl get svc -n flip-trust
           kubectl get pods -n flip-trust
+
+      # The self-test's egress and drift checks, each run against a release it must pass and one it
+      # must not (FLIP#2079): the release as installed, a Deployment changed by hand (a field
+      # added, then its image), and the release confined to DNS-only egress.
+      - name: Prove the egress and drift checks
+        run: python3 trust/deploy/helm/ci/prove_node_checks.py --out build/node-checks
+
+      - name: Upload the check reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: node-check-reports
+          path: build/node-checks/
+          if-no-files-found: warn
 
       - name: Debug on failure
         if: failure()

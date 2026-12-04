@@ -39,6 +39,23 @@ locals {
   # Root of this deployment's Flower kits: also flip-api's FLOWER_KITS_S3_URI (locals.tf).
   flower_kits_base_s3  = "s3://${aws_s3_bucket.aicentre_bucket.id}/fl-flower-participant-kits/${var.flower_kit_date}"
   flower_creds_base_s3 = "${local.flower_kits_base_s3}/net-1"
+
+  # EFS volumes per backend, name → access-point key (efs.tf).
+  fl_kit_provision_task_volumes = {
+    nvflare = {
+      "efs-fl-api-local"       = "fl_api_local"
+      "efs-fl-api-startup"     = "fl_api_startup"
+      "efs-fl-server-local"    = "fl_server_local"
+      "efs-fl-server-startup"  = "fl_server_startup"
+      "efs-fl-server-transfer" = "fl_server_transfer"
+    }
+    flower = {
+      "efs-flower-certs" = "fl_server_certs"
+      "efs-flower-keys"  = "fl_server_keys"
+      "efs-flower-jobs"  = "fl_jobs"
+      "efs-flower-ca"    = "fl_server_ca"
+    }
+  }
 }
 
 resource "null_resource" "provision_efs_certs" {
@@ -149,16 +166,19 @@ resource "aws_ecs_task_definition" "efs_provision" {
         # Same wipe-first rationale as the NVFLARE branch below: `aws s3 sync`
         # skips size+mtime-equivalent files, which can leave rotated creds
         # stale. certificates/ carries ca.crt + server.pem/server.key for the
-        # SuperLink; keys/ the per-slot SuperNode public keys the
-        # register-supernode-keys one-shot (ecs_flower.tf) feeds to it. Only
-        # the *.pub files: a SuperNode's private key belongs to its trust.
-        # add_fl_kits_flower.sh runs this task with the keys/ sync below alone as
-        # its command (no wipe), to copy new keys beside the ones already there.
-        mkdir -p /mnt/flower-certs /mnt/flower-keys /mnt/flower-jobs
+        # SuperLink; keys/ the per-slot SuperNode public keys its supervisor
+        # registers (#2162). Only the *.pub files: a SuperNode's private key
+        # belongs to its trust. add_fl_kits_flower.sh runs this task with the
+        # keys/ sync below alone as its command (no wipe), to copy new keys
+        # beside the ones already there.
+        mkdir -p /mnt/flower-certs /mnt/flower-keys /mnt/flower-jobs /mnt/flower-ca
         find /mnt/flower-certs -mindepth 1 -delete 2>/dev/null || true
         find /mnt/flower-keys -mindepth 1 -delete 2>/dev/null || true
+        find /mnt/flower-ca -mindepth 1 -delete 2>/dev/null || true
         aws s3 sync "$S3_BASE/certificates/" /mnt/flower-certs/
         aws s3 sync "$S3_BASE/keys/" /mnt/flower-keys/ --exclude "*" --include "*.pub"
+        # The ServerApp's access point gets the CA certificate and nothing else (efs.tf).
+        cp /mnt/flower-certs/ca.crt /mnt/flower-ca/ca.crt
 
         echo "EFS provisioning complete."
         SCRIPT
@@ -230,6 +250,10 @@ resource "aws_ecs_task_definition" "efs_provision" {
             sourceVolume  = "efs-flower-jobs"
             containerPath = "/mnt/flower-jobs"
           },
+          {
+            sourceVolume  = "efs-flower-ca"
+            containerPath = "/mnt/flower-ca"
+          },
           ] : [
           {
             sourceVolume  = "efs-fl-api-local"
@@ -273,17 +297,7 @@ resource "aws_ecs_task_definition" "efs_provision" {
   # branch does not mount the certs/keys access points (its kit carries the
   # SSL files under local/site-1/ssl-*); the Flower branch syncs them.
   dynamic "volume" {
-    for_each = var.fl_backend == "flower" ? {
-      "efs-flower-certs" = "fl_server_certs"
-      "efs-flower-keys"  = "fl_server_keys"
-      "efs-flower-jobs"  = "fl_jobs"
-      } : {
-      "efs-fl-api-local"       = "fl_api_local"
-      "efs-fl-api-startup"     = "fl_api_startup"
-      "efs-fl-server-local"    = "fl_server_local"
-      "efs-fl-server-startup"  = "fl_server_startup"
-      "efs-fl-server-transfer" = "fl_server_transfer"
-    }
+    for_each = local.fl_kit_provision_task_volumes[var.fl_backend]
     content {
       name = volume.key
       efs_volume_configuration {

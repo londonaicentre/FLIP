@@ -130,6 +130,18 @@ Governance and people
   reported as if it were empty. The hub cannot lower a trust's setting.
 - ☐ **The trust understands what leaves.** Approving a project also approves the release of the trained model to the
   research team, and a trained model is derived data whose disclosiveness the trust should consider.
+- ☐ **The trust knows which FL framework the network runs**, NVIDIA FLARE or Flower; the FLIP team says which. Three
+  things differ on Flower and belong in the trust's assessment:
+
+  - the privacy filter on model updates is applied only if the researcher's code enables it, where on FLARE it is
+    always applied and a trust can enforce its own;
+  - a trust that declines a project still receives and runs that project's code, and its own services refuse the
+    code any data;
+  - the working copy of images the FL client keeps is deleted after each run on FLARE, but on Flower only by the
+    retention sweep, seven days after a study was last used (``IMAGE_CACHE_RETENTION_HOURS`` in the kit).
+
+  :doc:`../governance-and-compliance` has the detail under "Data residency and what actually moves" and "Retention
+  and deletion".
 - ☐ *Optional:* the trust wants its own privacy filter or access rules on top of the defaults. A per-trust governance
   document can tighten them; see "Trust governance document (per trust)" on :ref:`fl-update-privacy`.
 
@@ -230,7 +242,9 @@ Most sites need only the usual outbound 443 rule. These answers, which only the 
 yours needs more. Settle them before the node is built:
 
 - **How does the node reach the internet?** Directly, through a firewall with an allow-list, is the normal case and
-  needs one rule. A site whose only route is an explicit web proxy is not supported yet. A site with no internet
+  needs one rule. A site whose only route is an explicit web proxy can run a Flower trust on a Docker Compose host
+  through it (:ref:`onprem-forward-proxy`); the NVIDIA FLARE client does not use a proxy and needs a firewall
+  rule to the FL port instead, and a Kubernetes node behind a proxy has not been tested. A site with no internet
   route for this traffic needs a site-to-site VPN (:ref:`site-to-site-vpn`).
 - **Does the firewall classify traffic by application?** Palo Alto, Fortinet and Check Point devices do. A rule that
   allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection
@@ -310,7 +324,8 @@ How big the server must be depends on the kind of projects the trust wants to ta
 Whatever the tier:
 
 - ☐ **An Ubuntu 22.04 or newer server or virtual machine**, with an administrator account and internet access for
-  installation (:ref:`deploy-flip-node-on-prem`).
+  installation (:ref:`deploy-flip-node-on-prem`). Choose 24.04 for a new server: FLIP supports 22.04 until its first
+  release after May 2027.
 - ☐ **Disk for the imaging archive.** The node keeps a copy of each approved project's images, and keeps it after
   the project closes: deleting it is the trust's own decision, under its retention schedule ("Retention and
   deletion" on :doc:`../governance-and-compliance`). Size the disk to the largest cohort the trust expects to
@@ -328,6 +343,59 @@ Instead of a single server, a trust can use:
   (:doc:`deploy-flip-node-azure`) or AKS cluster (:doc:`deploy-flip-node-azure-aks`);
 - a Trusted Research Environment, where governance bars live access to the hospital systems. The node then runs
   inside the TRE against a project-specific extract that the TRE operator loads (:doc:`deploy-flip-node-in-tre`).
+
+.. _readiness-pilot:
+
+*********************************
+A pilot or test on synthetic data
+*********************************
+
+A site can join a FLIP network with synthetic data only, to evaluate the platform or to rehearse the installation
+before real data is involved. The node, the network rules and the install are the same; most of the preparation
+above falls away because no patient data is involved.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Still applies
+     - Why
+   * - A named trust operator and Trust Admin
+     - Someone installs the node, and someone approves each project in the FLIP web application.
+   * - :ref:`readiness-network`
+     - The node makes the same outbound connections whatever data it holds. This is usually the slowest item.
+   * - :ref:`readiness-hardware`
+     - Sized for the projects in the pilot. A pilot on health-record data alone needs no GPU.
+   * - The site's own change and security approval for a new server
+     - The site's process, not FLIP's. :doc:`../security` describes what the node runs and connects to.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Falls away
+     - Why
+   * - The DPIA, lawful basis and controller items in :ref:`readiness-governance`
+     - They concern patient data. Record that the pilot holds synthetic data only, and who confirmed it.
+   * - The national data opt-out
+     - No patient is in the data.
+   * - :ref:`readiness-imaging`
+     - The node brings a mock PACS. A pilot on health-record data alone uses no imaging at all: the node still
+       installs its imaging services (there is no node without them yet), and they stay idle.
+   * - The trust's own OMOP conversion
+     - The node's own database is loaded with the synthetic data instead:
+       :ref:`onboarding-load-data`.
+
+Two things to settle with the FLIP team before the install:
+
+- **Which hub the pilot joins.** A cohort query runs at every trust registered on a hub, so a node holding synthetic
+  data answers every project on that hub, with counts of synthetic patients. The FLIP team names a hub where that
+  is expected.
+- **Which data, and how it is split.** Sites in the same pilot must hold different patients, or a federated run
+  counts the same people several times.
+
+A pilot does not shorten the path for real data later: the items that fell away all return, and a node that has
+held synthetic data must be emptied first.
 
 **********
 Next steps

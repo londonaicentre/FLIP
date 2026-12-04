@@ -39,8 +39,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/trust", tags=["trusts_services"])
 
 
-# TODO [#114] This endpoint was not defined in the old repo, rather it was run as a step in a step function
-# 'approveProject' (Approves project and starts images creation on trusts).
 @router.post(
     "/projects/{project_id}/trusts/imaging",
     summary="Start imaging project creation",

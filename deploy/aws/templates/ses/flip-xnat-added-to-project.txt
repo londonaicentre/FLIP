@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FLIP - Federated Learning & Interoperability Platform
+FLIP - Federated Learning Interoperability Platform
 
 Hello,
 
@@ -25,4 +25,4 @@ You can log in with your existing XNAT credentials.
 This is an automated message. Please do not reply to this email. This message may contain confidential information. If you are not the intended recipient, please do not disclose, copy, or distribute it.
 
 The FLIP Team
-Federated Learning and Interoperability Platform
+Federated Learning Interoperability Platform

@@ -1,0 +1,16 @@
+{
+  "format_version": "1.0",
+  "permissions": {
+    "project_admin": {
+      "submit_job": "any",
+      "byoc": "any",
+      "view": "any",
+      "abort_job": "any",
+      "manage_job": "none",
+      "download_job": "none",
+      "clone_job": "none",
+      "operate": "none",
+      "shell_commands": "none"
+    }
+  }
+}

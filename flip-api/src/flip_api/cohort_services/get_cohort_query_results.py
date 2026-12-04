@@ -22,12 +22,12 @@ from flip_api.auth.dependencies import verify_token
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Queries, QueryStats
 from flip_api.domain.schemas.cohort import OmopCohortResultsResponse
+from flip_api.domain.schemas.private import COHORT_SERIES_NAMES
 from flip_api.utils.logger import logger
 
 router = APIRouter(prefix="/cohort", tags=["cohort_services"])
 
 
-# [#114] ✅
 @router.get(
     "/{query_id}",
     response_model=OmopCohortResultsResponse,
@@ -96,6 +96,9 @@ def get_cohort_query_results(
             )
 
         query_stats = OmopCohortResultsResponse.model_validate(json.loads(db_query_stats))
+        # Stats aggregated before the series list was fixed can hold series named after the
+        # query's own columns; those are not served.
+        query_stats.trusts_results = [r for r in query_stats.trusts_results if r.name in COHORT_SERIES_NAMES]
         logger.info("Results have been successfully obtained")
         return query_stats
 

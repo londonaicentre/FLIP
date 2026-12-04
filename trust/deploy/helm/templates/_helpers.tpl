@@ -32,6 +32,34 @@ Usage: {{ include "flip-trust.imageTag" (dict "global" .Values.global.image.tag 
 {{- end }}
 
 {{/*
+The sample-data partition the seed loads: trustData.seed.sourceTrust, else the FL slot (trustNumber)
+wrapped round the dataset's partitions, so slots 1 and 2 keep partitions 1 and 2 and slot 3 gets 1
+(FLIP#2234). The slot pool is larger than the dataset, and an unwrapped slot 3 failed the release.
+*/}}
+{{- define "flip-trust.seedSourceTrust" -}}
+{{- $n := max 1 (int .Values.trustData.seed.numTrusts) -}}
+{{- default (add1 (mod (sub (max 1 (int .Values.trustNumber)) 1) $n)) .Values.trustData.seed.sourceTrust -}}
+{{- end -}}
+
+{{/*
+The FLIP git ref the trust-seed hook fetches its tools from (FLIP#2118): trustData.seed.sourceRef
+when set, else the ref of the tag trust-api runs, so the tools are the ones that release shipped
+with its hook image and schema. A release tag (the shape of site_upgrade.py's _RELEASE_TAG /
+_SHA_TAG) names its own git tag, sha-<sha> its commit, and a branch-built tag its branch. Any other
+tag, a local :dev build for one, is not mapped, so the render fails rather than guess.
+*/}}
+{{- define "flip-trust.seedSourceRef" -}}
+{{- $tag := include "flip-trust.imageTag" (dict "global" .Values.global.image.tag "own" .Values.trustApi.image.tag) -}}
+{{- $branch := dict "prod" "main" "main" "main" "stag" "develop" "develop" "develop" -}}
+{{- if .Values.trustData.seed.sourceRef -}}{{ .Values.trustData.seed.sourceRef }}
+{{- else if regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+([-.][0-9A-Za-z.-]+)?$" $tag -}}{{ $tag }}
+{{- else if regexMatch "^sha-[0-9a-f]{7}$" $tag -}}{{ trimPrefix "sha-" $tag }}
+{{- else if hasKey $branch $tag -}}{{ get $branch $tag }}
+{{- else -}}{{ fail (printf "trustData.seed.sourceRef is required: the image tag %q names no FLIP git ref to fetch the seed tools from" $tag) }}
+{{- end -}}
+{{- end }}
+
+{{/*
 Expand the name of the chart.
 */}}
 {{- define "flip-trust.name" -}}
@@ -72,6 +100,16 @@ was created with, chart 0.1.0 and app 1.0, or every upgrade to a new release is 
 helm.sh/chart: flip-trust-0.1.0
 {{ include "flip-trust.selectorLabels" . }}
 app.kubernetes.io/version: "1.0"
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/*
+Labels for a Role or RoleBinding. No chart or app version: Kubernetes lets a Role be written only by someone
+holding every rule in it (a RoleBinding, its Role's rules), so a version label would make every upgrade rewrite
+them, and the upgrade agent, which holds few of those rules, could not upgrade at all (FLIP#2185).
+*/}}
+{{- define "flip-trust.rbacLabels" -}}
+{{ include "flip-trust.selectorLabels" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
@@ -268,6 +306,7 @@ DATA_ACCESS_API_URL: {{ .Values.trustApi.env.dataAccessApiUrl | default "http://
 IMAGING_API_URL: {{ .Values.trustApi.env.imagingApiUrl | default "http://imaging-api:8000" | quote }}
 POLL_INTERVAL_SECONDS: {{ .Values.trustApi.env.POLL_INTERVAL_SECONDS | quote }}
 TRUST_API_KEY_HEADER: {{ .Values.trustApi.env.TRUST_API_KEY_HEADER | quote }}
+EXPECTED_TRUST_ID: {{ .Values.trustApi.env.EXPECTED_TRUST_ID | default "" | quote }}
 TRUST_NAME: {{ .Values.trustName | quote }}
 ENV: {{ .Values.environment | quote }}
 LOG_LEVEL: {{ .Values.logLevel | quote }}
@@ -292,4 +331,35 @@ Deployment.
   value: {{ .Values.flClient.nvflare.sitePrivacy.percentile | quote }}
 - name: FL_SITE_PRIVACY_GAMMA
   value: {{ .Values.flClient.nvflare.sitePrivacy.gamma | quote }}
+{{- end }}
+
+{{/*
+The Flower fl-client's liveness and readiness command (#2162): succeeds while supernode-loop.sh has touched
+flClient.flower.heartbeatFile within flClient.flower.heartbeatMaxAgeSeconds; a missing file fails it.
+*/}}
+{{- define "flip-trust.flowerHeartbeatProbe" -}}
+- python
+- -I
+- -S
+- -c
+- "import os, sys, time; sys.exit(time.time() - os.stat(sys.argv[1]).st_mtime > float(sys.argv[2]))"
+- {{ .Values.flClient.flower.heartbeatFile | quote }}
+- {{ .Values.flClient.flower.heartbeatMaxAgeSeconds | quote }}
+{{- end }}
+
+{{/*
+A hash of the XNAT credentials in the trust Secret, on the pods that read them once, at start, so that
+they restart when one changes: xnat-init sets the service password from the Secret on every deploy
+(FLIP#1569), and imaging-api, MONAI Label and xnat-web (whose copy the status and self-test probes and a
+hand-run of configure-xnat.sh sign in with) must then hold the new one. A Secret applied outside the
+release (AUTO_UPGRADE) is not in the chart's values and the upgrade agent may not read it, so the
+deploy passes its hash as secrets.xnatCredentialsChecksum.
+*/}}
+{{- define "flip-trust.xnatCredentialsChecksum" -}}
+{{- if .Values.secrets.create -}}
+{{- $d := .Values.secrets.data -}}
+{{- list (index $d "xnat-admin-password") (index $d "xnat-service-user") (index $d "xnat-service-password") | toJson | sha256sum -}}
+{{- else -}}
+{{- .Values.secrets.xnatCredentialsChecksum -}}
+{{- end -}}
 {{- end }}

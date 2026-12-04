@@ -43,7 +43,7 @@ const router = createRouter({
 
 // The three navigation hooks below are defined as named, exported functions
 // (rather than inline lambdas) so they can be unit-tested directly — driving
-// them through real navigations is flaky in jsdom, where window.location and
+// them through real navigations is flaky in the test DOM, where window.location and
 // lazy-chunk imports aren't implemented.
 
 /** beforeEach: start the top-of-page progress bar, then run the auth guard. */

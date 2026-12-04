@@ -63,8 +63,7 @@ def _readiness_env(
     tmp_path: Path,
     behaviour: str = "",
     timeout: str = "5",
-    initial_password: str = "test-password",
-    rotated_password: str = "test-password",
+    admin_password: str = "test-password",
     jars: dict[str, str | None] | None = None,
     listed: list[str] | None = None,
     roster: bool = True,
@@ -75,8 +74,7 @@ def _readiness_env(
         tmp_path: Per-test directory for the stub, its logs and the fixture XNAT home.
         behaviour: Shell run per request, after the defaults are set, to override them.
         timeout: The wait's budget, in seconds.
-        initial_password: The kit's initial admin password.
-        rotated_password: The kit's configured admin password.
+        admin_password: The kit's admin password.
         jars: Fixture plugin jars in the XNAT home ({filename: declared id or None}).
         listed: The plugin ids GET /xapi/plugins lists; defaults to every id ``jars`` declares.
         roster: Set XNAT_PLUGIN_READINESS_ROSTER=1, as the Compose ``xnat-configure`` recipe does.
@@ -97,9 +95,8 @@ def _readiness_env(
         "PLUGINS_JSON": plugins_listing(declared_ids(jars) if listed is None else listed),
         "CURL_LOG": str(tmp_path / "curl-log"),
         "CURL_COUNTS": str(counts),
-        "XNAT_ADMIN_USER": "admin",
-        "XNAT_ADMIN_INITIAL_PASSWORD": initial_password,
-        "XNAT_ADMIN_PASSWORD": rotated_password,
+        "XNAT_ADMIN_USER": "flipAdmin",
+        "XNAT_ADMIN_PASSWORD": admin_password,
         "XNAT_PLUGIN_READINESS_TIMEOUT_SECONDS": timeout,
         "XNAT_PLUGIN_READINESS_POLL_SECONDS": "0",
         # The production backoff deliberately costs wall-clock time; zero it so the tests that
@@ -243,7 +240,7 @@ def test_readiness_probe_authenticates_against_both_routes(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     for route in ("plugins", "dqr"):
         (made,) = _requests(tmp_path, route)
-        assert "-u admin:test-password" in made, f"the {route} probe was not authenticated"
+        assert "-u flipAdmin:test-password" in made, f"the {route} probe was not authenticated"
 
 
 # ── Without the roster: the chart's xnat-init pod, and any other caller ───────────────────────────
@@ -329,103 +326,23 @@ def test_readiness_rejects_a_leading_zero_timeout(tmp_path: Path) -> None:
     assert "timeout='09'" in result.stderr, "the rejection should name the offending value"
 
 
-def test_readiness_reaches_the_rotated_password_on_the_first_rejection(tmp_path: Path) -> None:
-    """Re-running configuration against an already-rotated XNAT must succeed, and succeed cheaply.
-
-    Waiting out a full run of rejections first would spend AUTH_FAILURE_LIMIT wrong-password logins
-    and the whole backoff tolerance (~45s at the shipped defaults) on every retry — on the path this
-    script exists to keep idempotent.
-    """
-    result = _run_readiness(
-        _readiness_env(
-            tmp_path,
-            'case "$creds" in *:rotated) ;; *) status=401 ;; esac',
-            initial_password="initial",  # pragma: allowlist secret
-            rotated_password="rotated",  # pragma: allowlist secret
-        )
-    )
-
-    assert result.returncode == 0, result.stderr
-    probes = _requests(tmp_path, "plugins")
-    assert sum("admin:initial" in line for line in probes) == 1, "one rejection is enough evidence"
-    assert sum("admin:rotated" in line for line in probes) == 1
-
-
 def test_readiness_forgives_a_transient_rejection_during_boot(tmp_path: Path) -> None:
-    """A lone 401 amid 404s must not permanently switch away from a working credential.
-
-    XNAT can reject a valid credential for a beat while its auth providers wire up. Switching on
-    that blip would strand the run on the wrong password for the rest of the wait.
-    """
+    """A lone 401 amid 404s is XNAT wiring up its auth providers, not a wrong password."""
     behaviour = 'if [ "$route" = plugins ]; then case "$n" in 1|3) status=404 ;; 2) status=401 ;; esac; fi'
 
-    result = _run_readiness(
-        _readiness_env(
-            tmp_path,
-            behaviour,
-            initial_password="initial",  # pragma: allowlist secret
-            rotated_password="rotated",  # pragma: allowlist secret
-        )
-    )
+    result = _run_readiness(_readiness_env(tmp_path, behaviour))
 
     assert result.returncode == 0, result.stderr
-    probes = _requests(tmp_path, "plugins")
-    # The blip does spend one look at the other password — but the 404 it gets back is inconclusive
-    # (the route is not answering yet for either credential), so the run continues, and finishes,
-    # on the credential it started with.
-    assert sum("admin:rotated" in line for line in probes) == 1, "a single 401 must not switch"
-    assert "admin:initial" in probes[-1], "the successful probe must be the original credential"
 
 
-@pytest.mark.parametrize(
-    "behaviour",
-    [
-        pytest.param("status=404", id="route-not-answering"),
-        pytest.param(f"""if [ "$route" = plugins ]; then body='{PARTIAL_LISTING}'; fi""", id="plugins-missing"),
-    ],
-)
-def test_readiness_does_not_replay_a_dead_credential_while_plugins_load(tmp_path: Path, behaviour: str) -> None:
-    """Not ready yet means XNAT is still loading, so the *other* password must not be tried.
-
-    Probing both credentials on every poll sends one wrong-password login every few seconds, which
-    trips XNAT's 20-attempt account lockout long before the wait budget expires.
-    """
-    result = _run_readiness(
-        _readiness_env(
-            tmp_path,
-            behaviour,
-            timeout="0",
-            initial_password="initial",  # pragma: allowlist secret
-            rotated_password="rotated",  # pragma: allowlist secret
-        )
-    )
-
-    assert result.returncode != 0
-    assert not any("admin:rotated" in line for line in _requests(tmp_path))
-
-
-def test_readiness_stops_well_before_lockout_when_both_credentials_are_rejected(tmp_path: Path) -> None:
+def test_readiness_stops_well_before_lockout_when_the_credentials_are_rejected(tmp_path: Path) -> None:
     """Waiting cannot fix a wrong password, so fail fast instead of burning the whole budget."""
-    result = _run_readiness(
-        _readiness_env(
-            tmp_path,
-            "status=401",
-            timeout="900",
-            initial_password="initial",  # pragma: allowlist secret
-            rotated_password="rotated",  # pragma: allowlist secret
-        )
-    )
+    result = _run_readiness(_readiness_env(tmp_path, "status=401", timeout="900"))
 
     assert result.returncode != 0
-    assert "rejected every admin credential" in result.stderr
+    assert "rejected the admin credentials" in result.stderr
     probes = _requests(tmp_path)
-    assert len(probes) <= 6, f"{len(probes)} rejected logins risks XNAT's 20-attempt lockout"
-    # Pinned per credential, not just in total: the early look at the other password on the first
-    # rejection is charged to that password's own allowance, so it buys the fast path to a rotated
-    # XNAT without widening the budget this bound exists to keep.
-    for password in ("initial", "rotated"):
-        spent = sum(f"admin:{password}" in line for line in probes)
-        assert spent <= 3, f"{spent} rejected logins spent on the {password} password"
+    assert len(probes) <= 3, f"{len(probes)} rejected logins risks XNAT's 20-attempt lockout"
 
 
 def _dry_run_up_xnat(**overrides: str) -> subprocess.CompletedProcess[str]:
@@ -550,7 +467,7 @@ def _kit_tree(tmp_path: Path) -> Path:
     here aborts the parse and reads as a loop that never ran.
     """
     (tmp_path / "deploy").mkdir()
-    for fragment in ("env_mode.mk", "fl_backend.mk", "instance.mk", "portable.mk"):
+    for fragment in ("data_root.mk", "env_mode.mk", "fl_backend.mk", "instance.mk", "portable.mk"):
         shutil.copy(REPO_ROOT / "deploy" / fragment, tmp_path / "deploy" / fragment)
     trust_dir = tmp_path / "trust"
     (trust_dir / "xnat").mkdir(parents=True)
@@ -847,6 +764,35 @@ def test_xnat_network_guard_refuses_a_trust_on_a_different_instance(tmp_path: Pa
     assert result.returncode != 0, f"XNAT attached to a network the trust is not on\n{combined}"
     assert "XNAT would use b-deploy_trust-network-1" in combined, combined
     assert "b-trust1 is on: deploy_trust-network-1" in combined, combined
+
+
+def test_xnat_network_guard_reads_imaging_api_not_the_fl_client(tmp_path: Path) -> None:
+    """The fl-client is on its own network, on no trust network (FLIP-SR-102), so it is no evidence.
+
+    The guard used to read whichever container of the project `docker ps` listed first; with the
+    fl-client listed first it refused every bring-up of a correctly placed XNAT.
+    """
+    trust_dir = _kit_tree(tmp_path)
+    bin_dir = tmp_path / "docker-stub-bin"
+    bin_dir.mkdir()
+    _write_executable(
+        bin_dir / "docker",
+        "#!/bin/sh\n"
+        'case "$1 $*" in\n'
+        '  "ps "*"service=imaging-api"*) echo imagingapi0001 ;;\n'
+        '  "ps "*"compose.project="*) echo flclient00001; echo imagingapi0001 ;;\n'
+        "  \"inspect \"*flclient00001*) echo 'trust1_fl-clients ' ;;\n"
+        "  \"inspect \"*imagingapi0001*) echo 'deploy_trust-network-1 trust1_fl-clients ' ;;\n"
+        "esac\nexit 0\n",
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    env.pop("FLIP_INSTANCE", None)
+
+    result = _run_kit_target(REPO_ROOT / "trust" / "xnat" / "Makefile", "create-xnat-network", trust_dir / "xnat", env)
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, f"the fl-client's network was read as the trust's\n{combined}"
+    assert "XNAT would use" not in combined, combined
 
 
 def test_xnat_network_guard_ignores_another_instances_trust(tmp_path: Path) -> None:

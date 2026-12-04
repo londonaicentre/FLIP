@@ -130,11 +130,15 @@ What is backend-specific:
   node class (`refused_functions`). This one is an explicit list, not an allowlist: sqlglot has several
   hundred typed functions and no common base for these. `tests/db/test_backend.py` fails when a sqlglot
   upgrade types another `AI_*` function that the list lacks. The untyped ones (`AI_COMPLETE`,
-  `SNOWFLAKE.CORTEX.*`) are refused as unrecognised.
+  `SNOWFLAKE.CORTEX.*`) are refused as unrecognised. Since the validator's node list (rule 8 under
+  [Cohort query validation](#cohort-query-validation)) every typed function it does not name is refused
+  on both backends anyway; this list is kept so these keep their own refusal and their own test.
 - **Table clauses.** On both backends a table reference may carry only an allowlisted set of clauses
   (alias, joins, `TABLESAMPLE`, `ONLY`, `PIVOT`, `WITH ORDINALITY`). Snowflake time travel
   (`AT(...)` / `BEFORE(...)`) and `CHANGES(...)` are therefore refused: they read rows as they were before
-  a patient was withdrawn.
+  a patient was withdrawn. A `PIVOT` must list literal values; `IN (ANY ...)` and a sub-query are refused
+  on both backends. `PIVOT` is not PostgreSQL and `ONLY` is not Snowflake, so each is refused on the
+  backend whose generator cannot print it back (see "The emitted text is read back").
 - **Three-part names.** `otherdb.omop.person` is rejected on PostgreSQL, which has no cross-database
   references. On Snowflake `DB.SCHEMA.TABLE` is the ordinary form, so the rule is *pin the catalog too*:
   only `SNOWFLAKE_DATABASE` is admissible, and unqualified tables are pinned to it as well as to `omop`.
@@ -144,7 +148,8 @@ What is backend-specific:
   accepted, while `"omop"` and `"flip_trust_gstt"` name different objects and are refused.
 - **Error classification.** Missing-table / missing-column diagnostics come from the backend, not from an
   `isinstance` against psycopg2's error classes, so they do not degrade to an opaque 500 on a driver that
-  is not psycopg2.
+  is not psycopg2. What the caller is then told is the same on every backend: see
+  [Database errors](#database-errors).
 - **Result column names.** Snowflake upper-folds unquoted identifiers. Results are folded back before
   anything downstream — including the cache — sees the frame, so `flip.get_dataframe()` consumers, the
   tutorial transform chains and this service's own `df["accession_id"]` see the same names on both
@@ -284,15 +289,18 @@ from the [`flip` Python package](https://github.com/londonaicentre/FLIP/tree/dev
 `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` and adds the header to its HTTP request. Tutorials
 and user-uploaded `client_app.py` / `server_app.py` do not deal with the header directly.
 
-**Cohort-admin gate on the write routes (FLIP#857).** Because fl-client legitimately holds the
-trust-internal key, that key alone cannot separate "may read the approved cohort" from "may
-DEFINE it". The cohort router is therefore split: `authenticate_internal_service` gates the read
-routes (`/cohort`, `/cohort/dataframe`, `/cohort/accession-ids`), while the snapshot **write**
+**Cohort-admin gate on the write routes and on statistics (FLIP#857).** Because fl-client
+legitimately holds the trust-internal key, that key alone cannot separate "may read the approved
+cohort" from "may DEFINE it", nor from "may run a query of its own". The cohort router is therefore
+split: `authenticate_internal_service` gates the two row-level read routes (`/cohort/dataframe`,
+`/cohort/accession-ids`), while the statistics route (`POST /cohort`, which runs caller-supplied
+SQL before any approval and is called by trust-api alone) and the snapshot **write**
 routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) additionally require `authenticate_cohort_admin`
 — proof of possessing `AES_KEY_BASE64`, sent as the **SHA-256 of the key** (never the key itself)
 in `COHORT_ADMIN_KEY_HEADER` (default `X-Cohort-Admin-Key`) and constant-time compared. trust-api
-holds the AES key and sends the proof when it forwards an approval-time snapshot; fl-client has no
-AES key, so researcher FL code cannot rewrite or delete a project's frozen cohort. A caller with a
+holds the AES key and sends the proof when it forwards a cohort query or an approval-time snapshot;
+fl-client has no AES key, so researcher FL code cannot rewrite or delete a project's frozen cohort,
+or have the statistics route run SQL for it. A caller with a
 valid trust-internal key but no/invalid proof is refused **403**. No new secret is provisioned — the
 gate reuses the existing AES-key possession boundary, so kit files and `register_trust` are unchanged.
 
@@ -351,12 +359,74 @@ It performs a single parse-validate-emit pass and enforces:
    predicate — since the schema pin only reaches `exp.Table` nodes and those positions reach
    `pg_catalog` just the same. Without this the function shape skipped every rule here — including
    `query_to_xml(...)`, which executes a SQL string sqlglot never parses.
-6. Literal-integer `LIMIT`/`OFFSET` (defeats blind extraction that makes the row count a function
-   of a character value and reads it back through the cohort-size response).
+6. Literal-integer `LIMIT`/`OFFSET`/`FETCH FIRST` (defeats blind extraction that makes the row
+   count a function of a character value and reads it back through the cohort-size response).
+   Nothing but literal integers may sit inside one of these clauses.
+7. Every type the query names is an ordinary scalar on an allowlist (`_ALLOWED_DATA_TYPES`: boolean,
+   integer, numeric, float, character, date, time, timestamp, interval and UUID types). That covers
+   a `CAST` / `::` target, a typed literal and a column definition on a FROM-clause alias. A cast to
+   an object-identifier type (`regclass`, `regtype`, `regproc`, `oid`, ...) makes PostgreSQL look the
+   value up in its catalog, so those are refused, as are array, JSON, XML and user-defined types.
+8. **Only named nodes.** Every node of the parsed tree must be one the validator names
+   (`_ALLOWED_FUNCTION_NODES` and `_ALLOWED_SYNTAX_NODES`, by sqlglot class). This replaces "refuse a
+   function sqlglot does not recognise": sqlglot types several hundred functions, and some of its
+   typed nodes print a string argument as a function name, a keyword or a unit. So the list is of
+   what is allowed, and a function, operator or clause sqlglot learns to parse later is refused
+   until it is added. A function sqlglot does not model (`exp.Anonymous`) is still checked by name
+   against the backend's list, in every position including `FROM`. What the list leaves out:
+   - the nodes that print a string as a name or keyword (`ANONYMOUS_AGG_FUNC`, `COMBINED_AGG_FUNC`,
+     the parameterised aggregates, `SHA2`, the date add / diff / trunc family);
+   - session and catalog readers (`CURRENT_USER`, `VERSION()`, `CURRENT_SCHEMA` ...);
+   - escape (`E'...'`), national, hex, bit and dollar-quoted strings, which are not re-emitted as
+     they were read: only a plain `'...'` literal is accepted;
+   - bind placeholders (`:x`, `$1`, `?`), locking clauses (`FOR UPDATE`), JSON and array operators,
+     `OPERATOR(...)`, field selection (`(p).x`).
+9. **Checked positions only.** The schema pin and the table-function list are applied scope by
+   scope, and sqlglot's scopes do not cover the whole tree: the sub-query in a set operation's
+   `FETCH FIRST` / `ORDER BY`, and the first relation of a parenthesised, aliased join
+   (`FROM (a CROSS JOIN b) AS j`), belong to none. A table reference the walk did not reach is
+   refused. Write such a join without the alias, or as a sub-query. A column written with its
+   schema or database in front (`omop.person.person_id`) carries the same pin as a table.
+10. **Fixed words and plain quantities.** A keyword argument sqlglot prints as bare text (the field
+    of `EXTRACT` / `DATE_PART`, an interval unit, a sampling method) must be one of a fixed set of
+    words (`_ALLOWED_KEYWORD_ARGUMENTS`). An `INTERVAL` quantity must be plain (`'5 years'`,
+    `'01:30:00'`), because sqlglot prints it between quotes without escaping it. `TABLESAMPLE`
+    takes literal numbers. A `PIVOT`'s `IN` list is a list of literal values: `IN (ANY ...)` and a
+    sub-query would name the result's columns after row values.
 
-It then returns the query **re-emitted from the AST it just checked**. Callers pass that string to
-the engine, never the caller's original — so what reaches Postgres is generated from a validated
-tree. Underneath all of this the service connects as `data_analyst_reader`, a role with `SELECT`
+It then returns the query **re-emitted from the AST it just checked**, without comments. Callers
+pass that string to the engine, never the caller's original — so what reaches Postgres is
+generated from a validated tree.
+
+#### The emitted text is read back
+
+Every rule above judges a tree, and the engine is sent text. The two agree only if the generator
+printed each node as what it is, so the last step (`_check_emitted`) parses the emitted text again
+and refuses the query unless:
+
+- it is exactly one statement;
+- on PostgreSQL, where the text is emitted in the dialect it was parsed in, its tree **equals the
+  validated tree**. A string that left its quotes, or a clause the generator dropped, changes the
+  tree;
+- on Snowflake, where the emit is a translation and the trees legitimately differ, its **tokens**
+  are the tokens of the same tree emitted with every string and quoted identifier replaced by a
+  placeholder. A string that left its quotes adds tokens;
+- on PostgreSQL, **PostgreSQL's own parser** reads it as one `SELECT` whose relations are all
+  `omop`-qualified, or unqualified names of a CTE in the statement
+  (`PostgresOmopBackend.reject_statement`).
+
+That last check uses [pglast](https://github.com/lelit/pglast), which wraps libpg_query: the parser
+the server is built from, compiled as a library. It is there because sqlglot's reading of a text
+and the server's can differ (an `E'a\\'` re-emitted as `e'a\'` was one statement to sqlglot and
+swallowed the next literal's quote for PostgreSQL), and because psycopg2 sends a query with the
+simple protocol, in which the server runs every statement in the string. pglast 8 carries the
+PostgreSQL 18 grammar and omop-db runs PostgreSQL 17; statements are split the same way in both.
+It ships wheels for the image (`manylinux`, x86-64 and arm64) and for macOS, so it adds no build
+step. The same check runs again in `get_records`, just before a query string is executed. There is
+no equivalent for Snowflake: its grammar is not available as a library, and the connector runs one
+statement per call unless told otherwise.
+
+Underneath all of this the service connects as `data_analyst_reader`, a role with `SELECT`
 only and `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`/`CREATE` never granted, so DDL and DML are refused by
 Postgres itself. That is why `validate_query` does not keyword-filter for `DROP` and friends.
 
@@ -372,6 +442,48 @@ regardless of any schema grant. Do not weaken it on the assumption the role is s
 Emitting from `validate_query` rather than from a second helper is deliberate: it keeps one parse
 and one policy, so there is no second copy of the single-statement and SELECT-shape rules to drift
 out of step.
+
+### How a validated query is executed
+
+`get_records` is the one place SQL reaches the engine. On PostgreSQL:
+
+- **One statement.** psycopg2 sends a query with PostgreSQL's simple protocol, in which the server
+  runs every statement the string holds. Nothing in the driver stops that, so the text is checked
+  instead: `reject_statement` (PostgreSQL's own parser, see above) runs on every query string just
+  before it is executed, whoever built it, and refuses anything that is not exactly one `SELECT`.
+  The query is run with `pandas.read_sql_query`, which sends it and nothing else; `read_sql` would
+  first ask the catalog whether the string names a table.
+- **No parameter collection.** Cohort SQL is executed with SQLAlchemy's `no_parameters` option.
+  Given a collection, even an empty one, psycopg2 formats the text first, so a `%` in a literal was
+  an error and `%(x)s` a parameter. FLIP's own statistics SQL is a `TextClause` with real bind
+  parameters and is unaffected.
+- **Read-only sessions.** Every session is opened with `default_transaction_read_only=on` and
+  `standard_conforming_strings=on` (`_POSTGRES_SESSION_OPTIONS`). The first makes every transaction
+  `READ ONLY`, which also covers what a missing grant does not, such as the role altering itself.
+  The second fixes how the server reads a backslash in a plain literal to what the validator and
+  pglast assume.
+- **Nothing left behind.** The pool keeps up to five sessions and hands the next request whichever
+  is free. Each one is reset with `DISCARD ALL` as it is checked out (`_postgres_reset_session`):
+  settings back to the connection's defaults, temporary tables, prepared statements, cursors,
+  advisory locks and `LISTEN` registrations dropped. A session that cannot be reset is discarded.
+
+What this does not do: it does not stop a single `SELECT` from being slow (the role's
+`statement_timeout` and five-connection limit bound that), and a session can still turn
+`default_transaction_read_only` off for itself, which needs a `SET` or `set_config` the validator
+does not let through and, with the database-side changes below, the role cannot call. On Snowflake
+the connector runs one statement per call by default; sessions are not reset there.
+
+**Database side.** `trust/omop-db/files/create_readonly_users.sql` sets
+`default_transaction_read_only = on` for `data_analyst_reader`, revokes `TEMPORARY` on the database
+from `PUBLIC`, and revokes `EXECUTE` from `PUBLIC` on the built-in functions a reader has no use
+for (`query_to_xml` and its relatives, the large-object functions, `set_config`, `pg_sleep*`, the
+advisory-lock functions, `pg_notify`, `pg_cancel_backend`, `pg_terminate_backend`). It also revokes
+`CONNECT` and `TEMPORARY` from `PUBLIC` on every other database of the cluster (`postgres`,
+`template1`), so the role can log in to the OMOP database and no other. The Kubernetes
+chart applies the file at every omop-db start. A Compose site gets it at first install and on every
+`upgrade-trust`, or with `make -C trust omop-db-roles KIT=<CODE>`. A trust whose OMOP is a database
+of its own, not the `omop-db` image, should apply the same statements to the role it gives this
+service.
 
 ### The hub check is fast feedback, not security
 
@@ -463,15 +575,21 @@ approval applies to an already-frozen cohort. `/cohort/snapshot` freezes at the 
 ### Cohort charts
 
 `/cohort` returns its aggregates as **named series** (`{"name": ..., "results": [{"value", "count"}]}`).
-The hub collects whatever names the trusts send and the UI renders them with no fixed list on either
-side, so adding a chart is a trust-side change alone. A trust that omits one is skipped for it, which
-is how a single roster can mix imaging and tabular trusts.
+The series are a fixed list, each computed by this service's own SQL over `omop.person` or
+`omop.image_occurrence` for the ids the cohort returned. A trust that omits one is skipped for it,
+which is how a single roster can mix imaging and tabular trusts. The hub keeps the same list
+(`COHORT_SERIES_NAMES` in `flip_api/domain/schemas/private.py`) and drops any other series a trust
+sends, so adding a chart is a change on both sides.
 
 | Chart | Emitted when | Counted in |
 |---|---|---|
-| Counts / Nulls | always | rows, per column |
 | Age Distribution, Sex Distribution | the cohort projects `person_id` | distinct subjects |
 | Modality Distribution | the cohort projects `accession_id` | distinct studies |
+
+There is no series per column of the query's result, and no column name of the result appears in
+the response. A result column can be any expression under any alias, so a count per column is a
+count of whatever the query computed, labelled with text the query chose. The response carries the
+record count and the charts above, nothing else.
 
 Modality is counted in studies rather than people on purpose: it is a property of an imaging study,
 so one patient contributing a CT and an MR is one row in the age and sex charts and two here. The
@@ -484,11 +602,18 @@ otherwise dropped, so no sub-threshold count is ever published (a lone small buc
 
 ### What each route releases
 
-`/cohort` returns aggregate statistics and suppresses any count below `COHORT_QUERY_THRESHOLD`,
-including a genuine zero, so the response cannot reveal that at least one patient matched. A cohort
-whose subjects cannot be established is suppressed the same way, rather than raised, so the
-response shape never varies with the cause of a shortfall; the researcher currently sees that as a
-privacy refusal rather than a query-shape problem, which FLIP#1219 tracks.
+`/cohort` returns the cohort's record count and the fixed charts in [Cohort charts](#cohort-charts).
+A cohort covering fewer distinct subjects than `COHORT_QUERY_THRESHOLD`, including a genuine zero,
+is answered with `record_count=0`, no charts and `suppressed=true`, so the response cannot reveal
+that at least one patient matched. Above the floor the record count is exact, and each chart groups
+its own buckets below the floor into "Other". A cohort whose subjects cannot be established is
+suppressed the same way, rather than raised, so the response shape never varies with the cause of a
+shortfall; the researcher currently sees that as a privacy refusal rather than a query-shape
+problem, which FLIP#1219 tracks.
+
+The route runs the submitted query before any approval, so its outputs are what bounds it: the
+record count, the charts, and a fixed error category. The record count and the charts still depend
+on which rows and ids the query returns.
 
 `/cohort/dataframe` is the training-data path — user FL code reaches it through
 `flip.get_dataframe(...)` — so it necessarily returns row-level records; a model trains on rows.
@@ -524,8 +649,40 @@ already-approved projects.
 
 When `/cohort/accession-ids` refuses, imaging-api translates the 403 into a
 `CohortBelowThresholdError` rather than a generic transport failure, so the initial pull logs a
-clear reason and queues nothing, and the status path reports a readable message to the hub instead
-of a raw HTTP error.
+clear reason and queues nothing, and the status path answers trust-api with a readable message
+instead of a raw HTTP error. The hub receives that failure's status code, not its text (see
+[Database errors](#database-errors)).
+
+### Database errors
+
+No text the database reports leaves this service, in a response or in its log. A driver message
+can quote a row value (`invalid input syntax for type integer: "<value>"`), the response detail is
+relayed towards the hub, and the trust's logs are read more widely than its database.
+
+- A database error is answered with a fixed category: `query_failed` (500), or `internal_error`
+  (500) for a failure outside the driver.
+- A missing table or column is a 400. It names the table or column only when the query itself
+  references that name as a table (or column): such a name fails when the statement is analysed,
+  before any row is read. Any other name was produced while executing the query, and the answer is
+  the bare `The table does not exist.` / `The column does not exist.`
+- The log line carries the error class and, when the driver reports one, the SQLSTATE
+  (`Database error (InvalidTextRepresentation, SQLSTATE 22P02)`). The exception raised to the route
+  does not chain to the driver error, so a traceback logged further up cannot print its message,
+  statement or bound parameters.
+
+trust-api applies the same rule one hop on: an error from this service reaches the hub as its
+status code and one fixed detail, and the hub stores a category.
+
+**The validator's reason is the exception.** A refusal by `validate_query` (and by the same check
+at execution) is made from the submitted text alone, before any row is read, so its detail quotes
+only what the submitter wrote: `'x' is not an allowed function.` Such a response carries the header
+`X-FLIP-Refusal: invalid_query` (`_invalid_query` is the only place that sets it). trust-api
+recognises the refusal by that header, never by the wording, relays the detail for that kind only,
+and the hub stores it beside the category `invalid_query` and shows it to the project's members as
+`Invalid query: <reason>`. A database error is never marked, including the 400 that names a
+missing table, because that name came back from the database. The database server's own log is
+outside this rule: PostgreSQL records a failed statement and its error in the omop-db container's
+log, whatever this service does.
 
 ### Configuring the threshold
 
@@ -540,9 +697,8 @@ cohort of any size) and the statistics suppression on `/cohort` — and `1` woul
 patient. Settings are built at import, so a bad value stops the service starting instead of leaving it
 running below the floor.
 
-Note for anyone adding settings here: the service Makefile exports kit-file names with
-`sed 's/=.*//'`, which strips the value from *every* line including commented ones, so a
-commented-out entry reaches the process as an empty string. Any non-`str` setting therefore needs
+Note for anyone adding settings here: a kit-file entry with no value (`KEY=`) reaches the process
+as an empty string. Any non-`str` setting therefore needs
 an empty-string coercion validator (see `coerce_empty_cohort_query_threshold` in `config.py`), or
 the service fails at import.
 

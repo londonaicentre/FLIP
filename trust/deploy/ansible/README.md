@@ -56,13 +56,13 @@ Each local Trust host runs:
 
 **Host ports.** The on-prem kit file (`trust/.env.<CODE>.prod`) can set these host ports:
 
-| Kit variable | On-prem kit | Dev (`make up`, first trust) |
+| Kit variable | Kit template (`trust/.env.example`) | Dev (`make up`, first trust) |
 | --- | --- | --- |
-| `IMAGING_API_PORT` | `8005` | `8001` |
-| `DATA_ACCESS_API_PORT` | `8014` | `8010` |
-| `TRUST_API_PORT` | `8024` | `8020` |
+| `IMAGING_API_PORT` | `8001` | `8001` |
+| `DATA_ACCESS_API_PORT` | `8010` | `8010` |
+| `TRUST_API_PORT` | `8020` | `8020` |
 
-The shifted ports let a prod-pointed trust run on a developer laptop next to `make up`. The dev ports are bound by `trust/deploy/compose/compose_trust-1_override.yml`. On a dedicated host you can set the kit values back to `8001` / `8010` / `8020` if your tooling expects them.
+The template ships the dev ports, so a prod-pointed trust on a developer laptop next to `make up` needs other ports in its kit (for example `8005` / `8014` / `8024`). The dev ports are bound by `trust/deploy/compose/compose_trust-1_override.yml`. A dedicated host keeps `8001` / `8010` / `8020`.
 
 ## Prerequisites
 
@@ -186,7 +186,8 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
 >
 > - **Where it is:** the kit file's `XNAT_DATA_DIR` wins. Every scaffolded kit sets it:
 >   `trust/.env.example` (copied by `make new-trust`) has `XNAT_DATA_DIR=./xnat-data`, i.e.
->   `<checkout>/trust/xnat/xnat-data`. If the kit omits it, the default is per-slot:
+>   `<checkout>/trust/xnat/xnat-data`. If the kit omits it, the default is `<FLIP_DATA_ROOT>/xnat` when the
+>   kit sets `FLIP_DATA_ROOT` (FLIP#2113), else per-slot:
 >   `/opt/flip/xnat-trust$(TRUST_NUM)` under `HUB=stag|prod` (`TRUST_NUM` = the kit's
 >   `FL_KIT_SLOT_NUMBER`), `./xnat-data-trust<N>` in dev. This keeps two trusts on one host isolated.
 > - **What to chown:** the kit's `XNAT_DATA_DIR` itself, to `1001:1001`. The live tree under it is
@@ -220,7 +221,7 @@ Any machine with the correct credentials can act as a trust: the hub identifies 
 
 **Hub-side prerequisites** (before the trust can connect):
 
-1. The trust must be registered on the hub — run `make register-trusts`, or use the Add-Trust button on the Connection status page. Registration inserts the `trust` row and claims an FL kit slot; `make register-trusts` also sets its `api_key_hash`, while a trust added with the button has no keys until its kit is first downloaded from its card. No hub redeploy is needed.
+1. The trust must be registered on the hub — run `make register-trusts`, or use the Add-Trust button on the Connection status page. Registration inserts the `trust` row and claims an FL kit slot; `make register-trusts` also sets its `api_key_hash`, while a trust added with the button has no keys until its kit is first downloaded from **Trust settings** on **My Trust**. No hub redeploy is needed.
 
 `provision-local-trust` does not register the trust: it must already be registered.
 
@@ -244,7 +245,9 @@ images tree). Roles are found beside the play, so no `roles_path` configuration 
 **Data.** The playbook puts no data on the host. The OMOP and Orthanc stores start empty, and
 `make -C trust up-trust` seeds them from the canonical dataset at bring-up (`ensure-seeded`).
 The licensed core vocabulary is not seeded. On EC2 it is fetched from the hub's S3 bucket through an
-instance role. On-prem, load it yourself with `make -C trust/omop-db load-omop-vocab`.
+instance role. On-prem, load it yourself: `make -C trust/omop-db load-omop-vocab` fetches the AI Centre's copy, which FLIP
+cannot pass on, so a site outside the AI Centre loads its own Athena export ("Step 7 — Load the OMOP core vocabulary" in
+`docs/source/deploy-flip/onboarding-a-trust.rst`).
 
 **Direct usage** (without the Makefile):
 
@@ -276,18 +279,18 @@ Install it as shown in [Direct usage](#onpremyml) (from `deploy/aws/`, where `uv
 The host/network firewall must allow outbound to **two separate Central Hub hosts** (different load balancers — both must be allowlisted):
 
 - **`app.flip.aicentre.co.uk`** — the edge CloudFront (HTTPS API, port 443).
-- **`fl.app.flip.aicentre.co.uk`** — the edge NLB (FL traffic over TLS, default port 8002).
+- **`fl.app.flip.aicentre.co.uk`** — the edge NLB (FL traffic over TLS, on the kit's FL port: 443 on production (8002 stays open for trusts set up before FLIP#2051, or that set `FL_EDGE_PORT_OVERRIDE=8002`), 8003 on staging).
 
 ### Dynamic Public IP
 
-The hub keeps no per-trust allowlist, so a changed public IP (common with residential broadband) needs no hub-side change.
+The hub identifies a trust by its API key and FL kit credentials, not its address, so the hub API needs no change when the public IP changes (common with residential broadband). The hub's FL edge, however, admits only declared trust addresses on each port: give the FLIP team the new public address, or FL traffic times out.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
 | Trust not polling hub | Trust stack running? (`sudo docker ps` on trust host). Check trust-api logs for polling errors. |
-| `Connection timed out` (FL) or other outbound failures | Host/router firewall must allow outbound HTTPS (443) and the FL port (8002) to the two hosts in [Port Forwarding (NAT)](#port-forwarding-nat) |
+| `Connection timed out` (FL) or other outbound failures | Host/router firewall must allow outbound HTTPS (443) and the kit's FL port (443 on production, 8002 for a trust set up before FLIP#2051 or with `FL_EDGE_PORT_OVERRIDE=8002`, 8003 on staging) to the two hosts in [Port Forwarding (NAT)](#port-forwarding-nat) |
 | Ansible `Permission denied` | SSH key correct? User has sudo? `ANSIBLE_BECOME_PASS` set for local mode? |
 
 ## Related Documentation

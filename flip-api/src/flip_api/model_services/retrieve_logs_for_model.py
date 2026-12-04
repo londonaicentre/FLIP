@@ -28,7 +28,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/model", tags=["model_services"])
 
 
-# [#114] ✅
 @router.get("/{model_id}/logs", response_model=list[ILog], status_code=status.HTTP_200_OK)
 def retrieve_logs_for_model_endpoint(
     model_id: UUID = Path(..., title="Model ID"),

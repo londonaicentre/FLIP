@@ -34,6 +34,11 @@ the row-level routes filter to — therefore carry a second gate,
 and data-access-api hold that key (they encrypt/decrypt hub payloads with it);
 fl-client deliberately does not. The proof is the SHA-256 of the key, never the
 key itself (FLIP#857).
+
+The statistics route (``POST /cohort``) carries the same second gate. It runs
+SQL the caller supplies, before any approval, and only trust-api has reason to
+call it; without the gate, job code holding the trust-internal key could run a
+query of its own choosing there.
 """
 
 import hashlib
@@ -95,7 +100,7 @@ def authenticate_internal_service(api_key: str | None = Security(internal_key_he
 # Returned when a caller is trust-internal-authenticated but is not a cohort admin. Fixed and
 # generic — it must not reveal whether the proof was absent or merely wrong, nor confirm the
 # project exists.
-_NOT_COHORT_ADMIN_DETAIL = "Not authorised to define the cohort snapshot."
+_NOT_COHORT_ADMIN_DETAIL = "Not authorised for this cohort route."
 
 
 def cohort_admin_proof() -> str:
@@ -105,7 +110,7 @@ def cohort_admin_proof() -> str:
     project's approved cohort (trust-api, data-access-api) from those that only consume it
     (fl-client, which runs researcher code and holds no AES key). Sending the digest rather
     than the key keeps the encryption key off the wire and out of logs — a captured header is
-    a replayable token scoped to two routes, never the key itself.
+    a replayable token scoped to three routes, never the key itself.
 
     Returns:
         str: The hex SHA-256 digest of ``AES_KEY_BASE64``.
@@ -114,8 +119,9 @@ def cohort_admin_proof() -> str:
 
 
 def authenticate_cohort_admin(proof: str | None = Security(cohort_admin_header_scheme)) -> None:
-    """Authorise a cohort-defining write (snapshot create/delete) on top of trust-internal auth.
+    """Authorise a cohort-admin route on top of trust-internal auth.
 
+    Those are the cohort-defining writes (snapshot create/delete) and the statistics route.
     Layered under ``authenticate_internal_service`` on the write router, so it only runs for
     callers that already passed the trust-internal key check — hence 403 (authenticated, not
     authorised) rather than 401. fl-client passes the first gate and fails this one; trust-api

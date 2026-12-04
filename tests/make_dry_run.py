@@ -46,8 +46,7 @@ XNAT_DATA_DIR=/nonexistent/xnat
 FL_KIT_DIR=/nonexistent/fl-kit
 BASE_IMAGES_DOWNLOAD_DIR=/nonexistent/images
 NUM_AVAILABLE_GPUS=0
-XNAT_ADMIN_USER=admin
-XNAT_ADMIN_INITIAL_PASSWORD=x
+XNAT_ADMIN_USER=flipAdmin
 XNAT_ADMIN_PASSWORD=x
 XNAT_SERVICE_USER=svc
 XNAT_SERVICE_PASSWORD=x
@@ -115,6 +114,7 @@ def run_target(
         root = Path(tmp)
         for rel in (
             "Makefile",
+            "deploy/data_root.mk",
             "deploy/env_mode.mk",
             "deploy/fl_backend.mk",
             "deploy/instance.mk",

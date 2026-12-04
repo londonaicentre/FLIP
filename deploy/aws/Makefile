@@ -26,6 +26,10 @@ include ../env_mode.mk
 override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
+# Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
+# registering a trust or deploying an image does not need it (FLIP#2292). Goals from outside, or none, check it.
+override TF_INPUT_GOALS := plan apply plan-cert apply-cert destroy-cert refresh destroy print-tf-env full-deploy
+override TF_INPUT_RUN := $(if $(_GOALS_FROM_OUTSIDE),yes,$(if $(MAKECMDGOALS),$(filter $(TF_INPUT_GOALS),$(MAKECMDGOALS)),yes))
 MAIN_ENV_FILE=../../$(ENV_FILE_NAME)
 ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
@@ -122,8 +126,11 @@ export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # trust/xnat/Makefile.
 unset_or_placeholder = $(if $(1),$(if $(filter <%>,$(patsubst <%,<%>,$(1))),placeholder,),unset)
 
-export TF_VAR_flip_cognito_admin_email=aicentreflip@gmail.com
-export TF_VAR_flip_cognito_researcher_email=rafaelagd@gmail.com
+# The two users Terraform seeds in the Cognito pool, named by COGNITO_ADMIN_EMAIL / COGNITO_RESEARCHER_EMAIL in
+# the hub env file (COGNITO_RESEARCHER_EMAIL=none seeds no researcher). Required, with no default (FLIP#2292): a
+# default seeded someone else's mailbox into every hub that forgot them, as prevent_destroy users.
+export TF_VAR_flip_cognito_admin_email=$(COGNITO_ADMIN_EMAIL)
+export TF_VAR_flip_cognito_researcher_email=$(if $(filter none,$(COGNITO_RESEARCHER_EMAIL)),,$(COGNITO_RESEARCHER_EMAIL))
 export TF_VAR_POSTGRES_DB=${POSTGRES_DB}
 export TF_VAR_AES_KEY_BASE64=${AES_KEY_BASE64}
 export TF_VAR_FL_API_KEY=${FL_API_KEY}
@@ -157,6 +164,9 @@ $(if $(call unset_or_placeholder,$(FLIP_APP_BUNDLES_BUCKET_NAME)),$(error 🪶 F
 # AICENTRE_BUCKET_NAME is guarded on the same terms: `variable "AICENTRE_BUCKET_NAME"` has no
 # default, and it also names the bucket the FL participant-kit targets below read and write.
 $(if $(call unset_or_placeholder,$(AICENTRE_BUCKET_NAME)),$(error 🪶 AICENTRE_BUCKET_NAME must be set to a real bucket name in $(MAIN_ENV_FILE)),)
+# Required by the goals that run Terraform, and a <placeholder> copied from the docs would reach Cognito and fail
+# the first apply part-way.
+$(if $(TF_INPUT_RUN),$(foreach k,COGNITO_ADMIN_EMAIL COGNITO_RESEARCHER_EMAIL,$(if $(call unset_or_placeholder,$($(k))),$(error 🪶 $(k) must be set in $(MAIN_ENV_FILE) to the address of the Cognito pool's first $(if $(findstring ADMIN,$(k)),admin,researcher - or none for no researcher). On an existing hub use the address its pool already holds: those users are prevent_destroy))))
 # Fail fast with a useful message when this is missing — the variable is
 # `sensitive` with no default, so otherwise Terraform errors out mid-plan
 # with a generic "no value for required variable" that gives no hint about
@@ -238,8 +248,10 @@ export TF_VAR_FLIP_DEMO_BUCKET_NAME=${FLIP_DEMO_BUCKET_NAME}
 export TF_VAR_TRUST_API_KEY_HEADER=${TRUST_API_KEY_HEADER}
 export TF_VAR_FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
 export TF_VAR_ENFORCE_MFA=${ENFORCE_MFA}
+export TF_VAR_AUTO_UPGRADE_TARGET_RELEASE=${AUTO_UPGRADE_TARGET_RELEASE}
 ECS_CLUSTER ?= flip-cluster
-CENTRALHUB_ECS_SERVICES = flip-api fl-api-net-1 fl-server-net-1
+# Flower's ServerApp is a service of its own (#2162) that runs the SuperLink's image, so it moves with it.
+CENTRALHUB_ECS_SERVICES = flip-api fl-api-net-1 fl-server-net-1$(if $(filter flower,$(FL_BACKEND)), fl-serverapp-net-1)
 
 # Immutable Central Hub deploys (FLIP#751): CI publishes a `sha-<short7>` tag for every
 # image; deploy-centralhub resolves that tag from the tip of the env's branch and
@@ -366,13 +378,13 @@ apply-cert: ## Apply only the ACM certificate (step 1 of 2 for HTTPS)
 add-fl-kits: ## Mint N more claimable FL kit slots (both FL backends; HUB=stag|prod)
 	## Wraps scripts/add_fl_kits.sh. FLARE: restore/fingerprint-verify each net's CA workspace,
 	## mint the next Trust_<n> names, upload only the new kits (never sync --delete).
-	## Flower (FLIP#1942): mint the next SuperNode key pairs, register them with the running
-	## SuperLink through the two one-shot ECS tasks, upload the private keys last.
+	## Flower (FLIP#1942, #2162): mint the next SuperNode key pairs, copy the public keys to the
+	## hub and restart the fl-api, whose start-up reset registers them (refused during a run
+	## unless FORCE=1; the outcome is read from its log), upload the private keys last.
 	## flip-api's pool is every kit (FLARE, FLIP#1720) or key pair (Flower) complete on every
-	## net, so the slots are claimable at the next trust registration — no Terraform apply,
-	## no restart.
+	## net, so the slots are claimable at the next trust registration — no Terraform apply.
 	@[ -n "$(N)" ] || { echo "❌ N is required, e.g. make add-fl-kits N=2 HUB=prod"; exit 1; }
-	@$(_AWS_ENV) N=$(N) YES=$(YES) FL_BACKEND=$(FL_BACKEND) ENV_NAME=$(ENV_CLASS) ./scripts/add_fl_kits.sh
+	@$(_AWS_ENV) N=$(N) YES=$(YES) FORCE=$(FORCE) FL_BACKEND=$(FL_BACKEND) ENV_NAME=$(ENV_CLASS) ./scripts/add_fl_kits.sh
 
 .PHONY: destroy-cert
 destroy-cert: ## Destroy only the ACM certificate (use with caution - will break HTTPS)
@@ -430,9 +442,10 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	## check (LZA ECR pull-through cache, FLIP#749). The app container is selected BY NAME —
 	## never by index — matching the describe-tasks convention in TROUBLESHOOTING.md §1.8
 	## and staying robust to sidecar/ordering changes; only its image tag is swapped before
-	## registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy sidecar
-	## (FLIP#1517), whose allowlist must track the SuperLink's flwr: it moves to the same TAG
-	## through the same base_ref and GHCR check. Task-def tags are carried over only when non-empty
+	## registering the new revision — plus, on Flower's fl-server-net-1, the fleet-proxy and
+	## runtime-proxy sidecars (FLIP#1517, #2162), whose allowlists must track the SuperLink's flwr:
+	## they move to the same TAG through the same base_ref and GHCR check. On Flower the ServerApp
+	## service (fl-serverapp-net-1, the SuperLink's image) moves, and rolls back, with them. Task-def tags are carried over only when non-empty
 	## (register-task-definition rejects an empty tags array). Pass TAG=sha-<short7> to
 	## deploy a hotfix / feature-branch image (build it first via workflow_dispatch — see
 	## AGENTS.md); revert with `make rollback-centralhub`.
@@ -541,11 +554,14 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	  base_image=$$(base_ref "$$image" "$$service") || exit 1; \
 	  new_image="$${base_image%:*}:$$TAG"; \
 	  verify_image "$$service" "$$new_image"; \
-	  proxy=$$(printf '%s' "$$td_json" | jq -r '.taskDefinition.containerDefinitions[] | select(.name == "fleet-proxy").image'); \
-	  if [ -n "$$proxy" ]; then \
-	    proxy_base=$$(base_ref "$$proxy" "$$service fleet-proxy") || exit 1; \
-	    verify_image "$$service" "$${proxy_base%:*}:$$TAG"; \
-	  fi; \
+	  for sidecar in fleet-proxy runtime-proxy; do \
+	    proxy=$$(printf '%s' "$$td_json" | jq -r --arg name "$$sidecar" \
+	      '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
+	    if [ -n "$$proxy" ]; then \
+	      proxy_base=$$(base_ref "$$proxy" "$$service $$sidecar") || exit 1; \
+	      verify_image "$$service" "$${proxy_base%:*}:$$TAG"; \
+	    fi; \
+	  done; \
 	done; \
 	deployed=""; tmp_td=""; \
 	trap 'rm -f $$tmp_td' EXIT; \
@@ -571,19 +587,27 @@ deploy-centralhub: ## Deploy Central Hub ECS services at the env branch tip (new
 	  [ -n "$$image" ] || { echo "❌ $$service: no container named '$$service' in $$current_td"; exit 1; }; \
 	  new_image=$$(base_ref "$$image" "$$service") || { warn_mixed; exit 1; }; \
 	  new_image="$${new_image%:*}:$$TAG"; \
-	  proxy=$$(printf '%s' "$$td_json" | jq -r '.taskDefinition.containerDefinitions[] | select(.name == "fleet-proxy").image'); \
-	  new_proxy=""; \
-	  if [ -n "$$proxy" ]; then \
-	    new_proxy=$$(base_ref "$$proxy" "$$service fleet-proxy") || { warn_mixed; exit 1; }; \
-	    new_proxy="$${new_proxy%:*}:$$TAG"; \
-	  fi; \
+	  new_fleet_proxy=""; new_runtime_proxy=""; \
+	  for sidecar in fleet-proxy runtime-proxy; do \
+	    proxy=$$(printf '%s' "$$td_json" | jq -r --arg name "$$sidecar" \
+	      '.taskDefinition.containerDefinitions[] | select(.name == $$name).image'); \
+	    [ -n "$$proxy" ] || continue; \
+	    new_proxy=$$(base_ref "$$proxy" "$$service $$sidecar") || { warn_mixed; exit 1; }; \
+	    case "$$sidecar" in \
+	    fleet-proxy) new_fleet_proxy="$${new_proxy%:*}:$$TAG";; \
+	    runtime-proxy) new_runtime_proxy="$${new_proxy%:*}:$$TAG";; \
+	    esac; \
+	  done; \
 	  jq_prog='.taskDefinition.containerDefinitions |= map(if .name == $$name then .image = $$image'; \
-	  jq_prog="$$jq_prog elif .name == \"fleet-proxy\" then .image = \$$proxy_image else . end)"; \
+	  jq_prog="$$jq_prog elif .name == \"fleet-proxy\" then .image = \$$fleet_proxy_image"; \
+	  jq_prog="$$jq_prog elif .name == \"runtime-proxy\" then .image = \$$runtime_proxy_image else . end)"; \
 	  jq_prog="$$jq_prog | (.taskDefinition | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,"; \
 	  jq_prog="$$jq_prog .compatibilities, .registeredAt, .registeredBy, .deregisteredAt))"; \
 	  jq_prog="$$jq_prog + (if ((.tags // []) | length) > 0 then {tags: .tags} else {} end)"; \
 	  tmp_td=$$(mktemp); \
-	  printf '%s' "$$td_json" | jq --arg name "$$service" --arg image "$$new_image" --arg proxy_image "$$new_proxy" "$$jq_prog" > $$tmp_td; \
+	  printf '%s' "$$td_json" | jq --arg name "$$service" --arg image "$$new_image" \
+	    --arg fleet_proxy_image "$$new_fleet_proxy" --arg runtime_proxy_image "$$new_runtime_proxy" \
+	    "$$jq_prog" > $$tmp_td; \
 	  if ! new_td_arn=$$($(_AWS_ENV) aws ecs register-task-definition --cli-input-json file://$$tmp_td \
 	      --query 'taskDefinition.taskDefinitionArn' --output text); then \
 	    echo "❌ $$service: register-task-definition failed."; \
@@ -851,7 +875,7 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 help: ## Show this help message
 	@echo "FLIP AWS Deployment Commands:"
 	@echo ""
-	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?##"}; {printf "  \033[36m%-20s\033[0m %s\n", $$0, $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## *"}; {printf "  \033[36m%-28s\033[0m %s\n", $$1, $$2}'
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 
@@ -880,7 +904,7 @@ rotate-trust-keys: ## Reissue one trust's api + internal-service keys in place (
 	## containers come back on the new kit. Writes the fresh credentials back into
 	## trust/.env.<CODE>.<env>. Deliver it with `make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>` on
 	## EC2, or `package-onprem-trust-kit` for an on-prem site (copy the kit to trust/.env.<slot> first).
-	## NEVER that root's `deploy`: it is a first-install verb and re-seeds the site's data.
+	## NEVER that root's `deploy`: it is a first-install verb and resets XNAT.
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> required (e.g. KIT=KCL)"; exit 1; }
 	@KIT=$(KIT) ENV_CLASS=$(ENV_CLASS) MAIN_ENV_FILE=$(abspath $(MAIN_ENV_FILE)) ROTATE_KEYS=1 REVOKE_OLD=$(REVOKE_OLD) KIT_FILES="$(KIT_FILE)" bash scripts/register-trusts.sh
 

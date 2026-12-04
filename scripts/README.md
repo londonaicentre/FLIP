@@ -48,6 +48,10 @@ workflow; the other three are CI-only:
   understand the dependency cooldown (`exclude-newer = "3 days"`, which needs uv >= 0.10.0). An
   older uv silently discards the whole `[tool.uv]` table and resolves with no cooldown at all,
   rewriting `uv.lock` with no warning worth noticing.
+- **`check_encryption_sync.sh`** (CI: `encryption-sync.yml`) — verifies that the hub-trust payload
+  envelope, `utils/encryption.py`, and its `test_encryption.py` are the same file in flip-api,
+  trust-api, imaging-api and data-access-api apart from the package name. The reason they are
+  copies is the one below; where each service reads the key from is its `utils/aes_key_source.py`.
 - **`check_fl_api_validation_sync.sh`** (CI: `fl-api-validation-sync.yml`) — verifies that the
   code the FLARE and Flower fl-api services share stays in sync: `safe_join` and
   `validate_bundle_url` (the SSRF and path-traversal guards in front of the server-side bundle
@@ -102,49 +106,15 @@ compose files `test_container_identity.py` asserts against, so a compose-only ed
 
 ## Secret scanning
 
-This directory also contains scripts for detecting secrets and sensitive information in the FLIP
-monorepo.
-
-`utils.sh` holds shared shell helpers (colour-coded `log_info`, `log_success`, etc.). Only the two
-secret-scanning scripts (`scan-secrets.sh`, `setup-secret-scanning.sh`) source it. It is not run directly.
-
-### Quick Start
-
-#### Prerequisites
-
-This monorepo uses `uv` for Python package management. If you haven't installed it yet:
+Commits are scanned by the pre-commit hooks and every pull request by the `secret-scanning.yml` workflow. Install the
+hooks once per clone:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+pip install pre-commit
+pre-commit install
 ```
-
-#### Initial Setup
-
-Run the setup script once per clone. It installs the scanning tools and the pre-commit hooks:
-
-```bash
-./scripts/setup-secret-scanning.sh
-```
-
-This will:
-
-- Install `pre-commit`, `detect-secrets`, and `trufflehog`
-- Set up pre-commit hooks
-- Create a baseline for detect-secrets
-- Update .gitignore to exclude security reports
 
 ### Running Scans
-
-#### Full Monorepo Scan
-
-To scan the entire monorepo for secrets:
-
-```bash
-./scripts/scan-secrets.sh
-```
-
-Reports are written to `.security-reports/` (gitignored). They may contain the secrets found, so review them before
-sharing or attaching them to an issue.
 
 #### Pre-commit Checks
 
@@ -226,22 +196,11 @@ detect-secrets audit .secrets.baseline
 
 ### Troubleshooting
 
-#### uv, pre-commit or detect-secrets not found
+#### pre-commit or detect-secrets not found
 
-Install `uv` as in [Prerequisites](#prerequisites). Then make sure `~/.local/bin`, where uv puts itself and the
-tools it installs, is on your PATH:
-
-```bash
-# Add to your ~/.bashrc, ~/.zshrc, or ~/.config/fish/config.fish
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-If `pre-commit` or `detect-secrets` is still missing after fixing PATH, install them via Homebrew:
-
-```bash
-brew install pre-commit
-pip install detect-secrets  # Only if using pipx or virtual environment
-```
+`pip install pre-commit` puts the command in the active Python's scripts directory; if your shell cannot find it,
+install it with Homebrew (`brew install pre-commit`) instead. `detect-secrets` runs inside pre-commit's own environment,
+so it needs installing (`pip install detect-secrets`) only to run it by hand.
 
 #### TruffleHog Not Found
 
@@ -278,4 +237,4 @@ If pre-commit hooks fail due to missing tools:
 For issues or questions about secret scanning:
 
 - Check tool documentation: [TruffleHog](https://github.com/trufflesecurity/trufflehog), [detect-secrets](https://github.com/Yelp/detect-secrets)
-- Review [CONTRIBUTING.md](../CONTRIBUTING.md) for security guidelines
+- Review [`docs/developer/ci-checks.md`](../docs/developer/ci-checks.md#secret-scanning-detect-secrets) for the secret-scanning rules

@@ -19,13 +19,13 @@ APP_DIR := $(CURDIR)
 REPO_ROOT := $(abspath $(APP_DIR)/../../../..)
 FLIP_UTILS := $(REPO_ROOT)/flip-utils
 UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full
+FL_TUTORIALS := $(REPO_ROOT)/fl-tutorials
 
 # --- Load app-specific env ---
-# Comment lines must be dropped before building the export list: a leading `#` token would start a
-# make comment inside the `export` directive and silently un-export every variable listed after it.
+# Export only the names the file assigns: any other line's words would be exported as empty variables.
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed -e '/^[[:space:]]*\#/d' -e 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 # --- Local-run knobs ---
@@ -59,7 +59,7 @@ PROCESSED_CHECKPOINT := $(APP_DIR)/app_files/pretrained_weights.pt
 
 # Resolve a (possibly empty) path against this app folder: absolute paths are kept, relative paths are
 # taken relative to the app directory, and empty stays empty. This lets .env.app (or a `make VAR=...`
-# override) use app-relative paths such as RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar,
+# override) use app-relative paths such as RAW_CHECKPOINT=../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth,
 # regardless of the directory make is invoked from. `override` makes the resolution apply to
 # command-line values too.
 abspath_app = $(if $(strip $(1)),$(abspath $(if $(filter /%,$(strip $(1))),$(strip $(1)),$(APP_DIR)/$(strip $(1)))))
@@ -76,22 +76,15 @@ override DATA_ROOT        := $(call abspath_app,$(DATA_ROOT))
 .PHONY: run export sim round-metrics reproduce-overhead package-overhead-bundle download-raw-checkpoint prepare-checkpoint dataset-figure clean
 
 # --- Raw checkpoint download ---
+# The raw Ark+ checkpoint is listed with its full sha256 in fl-tutorials/datasets/weights/fetch_weights.py,
+# which downloads it once for all three Ark+ tutorials (to the default RAW_CHECKPOINT in .env.app, under
+# fl-tutorials/data/weights/) and refuses a file that does not match. prepare-checkpoint checks whatever
+# RAW_CHECKPOINT points at against the same digest before loading it.
+ARKPLUS_ARCH := arkplus_ark6_swinlarge768
+FETCH_WEIGHTS := $(FL_TUTORIALS)/datasets/weights/fetch_weights.py
+
 download-raw-checkpoint:
-	@if [ -z "$(RAW_CHECKPOINT)" ]; then \
-		echo "❌ RAW_CHECKPOINT is not set."; \
-		echo "   Set it in .env.app (an app-relative path is fine, e.g."; \
-		echo "   RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar)."; \
-		exit 1; \
-	fi
-	@echo "Downloading Ark+ foundation model checkpoint..."
-	@mkdir -p "$(dir $(RAW_CHECKPOINT))"
-	@# --fail makes curl exit non-zero on an HTTP error instead of saving the error page as the
-	@# checkpoint; downloading to a temp name and moving only on success means a failed/partial
-	@# download never leaves a file at RAW_CHECKPOINT for prepare-checkpoint's -f guard to treat
-	@# as valid forever.
-	@curl -fL -o "$(RAW_CHECKPOINT).tmp" "https://www.dropbox.com/scl/fo/joycn8m93nvlrc8yjme40/ABBtPc5oaalYZ7kzmERpjhU/Ark%2B_Nature/Ark6_swinLarge768_ep50.pth.tar?rlkey=p3lphqvtgmiphw1n0u039jpjn&dl=1"
-	@mv "$(RAW_CHECKPOINT).tmp" "$(RAW_CHECKPOINT)"
-	@echo "✅ Downloaded Ark+ foundation model checkpoint to $(RAW_CHECKPOINT)"
+	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
 
 # --- Checkpoint preprocessing ---
 # The finetuning app needs the foundation-model checkpoint as a clean backbone-only `.pt` at
@@ -105,7 +98,7 @@ prepare-checkpoint:
 		echo ""; \
 		echo "Point RAW_CHECKPOINT at the Ark+ foundation model checkpoint"; \
 		echo "(Ark6_swinLarge768_ep50.pth.tar). An app-relative path is fine, e.g."; \
-		echo "set RAW_CHECKPOINT=models/Ark6_swinLarge768_ep50.pth.tar in .env.app."; \
+		echo "set RAW_CHECKPOINT=../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth in .env.app."; \
 		echo ""; \
 		echo "Don't have the file? Fetch it with: make download-raw-checkpoint"; \
 		echo "Or request access: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
@@ -113,10 +106,13 @@ prepare-checkpoint:
 	elif [ ! -f "$(RAW_CHECKPOINT)" ]; then \
 		echo "❌ Raw Ark+ checkpoint not found at: $(RAW_CHECKPOINT)"; \
 		echo ""; \
-		echo "Fetch it automatically with: make download-raw-checkpoint"; \
+		echo "Fetch it automatically with: make download-raw-checkpoint, which stages it at"; \
+		echo "fl-tutorials/data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth (the default RAW_CHECKPOINT in .env.app),"; \
+		echo "then drop the RAW_CHECKPOINT override or point it there."; \
 		echo "Or request access to Ark6_swinLarge768_ep50.pth.tar: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
 		exit 1; \
 	else \
+		$(UV_RUN) python "$(FETCH_WEIGHTS)" $(ARKPLUS_ARCH) --check "$(RAW_CHECKPOINT)" || exit 1; \
 		echo "Processing raw checkpoint..."; \
 		uv run python "$(APP_DIR)/process_tools/preprocess_checkpoints.py" \
 			--entry "$(RAW_CHECKPOINT)" "$(PROCESSED_CHECKPOINT)" arkplus_pretrained; \

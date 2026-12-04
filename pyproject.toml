@@ -11,7 +11,7 @@
 #
 [project]
 name = "flip"
-version = "0.16.2"
+version = "0.17.0"
 description = ""
 readme = "README.md"
 authors = [
@@ -26,7 +26,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.coverage.report]
 exclude_lines = ["if __name__ == .__main__.:"]
-omit = ["*.venv/*", "*/tests/*", "*/__init__.py", "*/translation/*"]
+omit = ["*.venv/*", "*/tests/*", "*/__init__.py"]
 
 [tool.pytest.ini_options]
 python_files = ["test_*.py", "*_test.py"]
@@ -40,9 +40,6 @@ target-version = "py313"
 [tool.ruff.lint]
 preview = true
 select = ['I', 'F', 'E', 'W', 'PT', 'UP006', 'UP007', 'UP035', 'UP042', 'UP045']
-exclude = [
-    "src/flip_api/translation/*"
-]
 
 [tool.mypy]
 ignore_missing_imports = true

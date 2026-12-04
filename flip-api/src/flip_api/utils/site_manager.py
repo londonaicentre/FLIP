@@ -15,6 +15,10 @@ from sqlmodel import Session, col, select
 from flip_api.db.models.main_models import SiteConfig
 from flip_api.utils.logger import logger
 
+# Set while a deploy holds deployment mode (FLIP#2209, scripts/fl_quiesce.py). A person who changes the
+# mode takes it over, so update_site_details clears it.
+DEPLOYMENT_MODE_HELD_BY_DEPLOY = "DeploymentModeHeldByDeploy"
+
 
 def is_deployment_mode_enabled(db: Session) -> bool:
     """

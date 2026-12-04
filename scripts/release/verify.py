@@ -31,6 +31,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -115,14 +117,25 @@ def check_services(found: list[dict], instance: str) -> list[str]:
     return problems
 
 
-def check_health(api_port: str, tag: str) -> list[str]:
-    """The hub answers and names the release (a local build reports the pyproject version)."""
+def check_health(api_port: str, tag: str, wait: float = 120) -> list[str]:
+    """The hub answers and names the release (a local build reports the pyproject version).
+
+    It waits up to ``wait`` seconds for the hub to answer: the switch to Flower recreates flip-api just before this
+    check, and the first request can land while it is still starting.
+    """
     want = ".".join(map(str, parse_tag(tag)))
-    try:
-        with urllib.request.urlopen(f"http://localhost:{api_port}/api/health", timeout=10) as r:  # noqa: S310
-            body = json.loads(r.read())
-    except OSError as e:
-        return [f"hub /api/health on :{api_port} unreachable: {e}"]
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(f"http://localhost:{api_port}/api/health", timeout=10) as r:  # noqa: S310
+                body = json.loads(r.read())
+            break
+        except urllib.error.HTTPError as e:  # the hub answered: waiting longer changes nothing
+            return [f"hub /api/health on :{api_port} answered {e.code} {e.reason}"]
+        except OSError as e:
+            if time.monotonic() >= deadline:
+                return [f"hub /api/health on :{api_port} unreachable after {wait:.0f} s: {e}"]
+            time.sleep(2)
     if body.get("status") != "ok" or body.get("version") not in (want, tag):
         return [f"hub /api/health says {body.get('status')!r} version {body.get('version')!r}, want {want}"]
     return []

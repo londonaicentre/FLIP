@@ -26,7 +26,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/fl", tags=["fl_services"])
 
 
-# [#114] ✅
 @router.get("/{net_name}/status", response_model=INetStatus)
 def get_net_status(
     net_name: str,

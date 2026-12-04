@@ -11,14 +11,15 @@
 #
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
-		restart restart-fl restart-no-trust ci tests debug create-networks remove-networks recreate-networks \
-		check-aws-access generate-fl-api-key generate-xnat-credentials _check-compose-project-owner \
+		check-onprem-trust \
+		restart restart-fl restart-no-trust tests debug create-networks remove-networks recreate-networks \
+		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
-		deploy-trust-k8s undeploy-trust-k8s \
+		deploy-trust-k8s undeploy-trust-k8s help \
 		up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust \
 		demo-video demo-users seed-demo-projects reset-keycloak \
-		_release-tag release-prepare release-instance release-verify release-gates release-record release-main-check
+		_release-tag release-prepare release-instance release-verify release-preflight release-gates release-record release-main-check
 
 # What HUB means — ENV, __DCKR_SUFFIX and the env-file name — is derived once in
 # deploy/env_mode.mk, shared with every other Makefile that reads HUB. The kit-file
@@ -26,7 +27,7 @@
 # name the AWS Makefile and register-trusts.sh use; KIT= finds a kit under its
 # pre-FLIP#1479 name too (env_mode.mk's kit_file). The hub env-file check runs for every
 # goal but the on-prem trust verbs, which read only the trust's kit.
-READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust,$(MAKECMDGOALS)),yes)
+READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust check-onprem-trust deploy-trust-k8s undeploy-trust-k8s,$(MAKECMDGOALS)),yes)
 include deploy/env_mode.mk
 MAIN_ENV_FILE=$(ENV_FILE_NAME)
 
@@ -35,7 +36,7 @@ MAIN_ENV_FILE=$(ENV_FILE_NAME)
 # hardcoding .env.development. That is what lets a second hub run from ONE checkout:
 #     make up MAIN_ENV_FILE=.env.b.development
 export MAIN_ENV_FILE
-$(info Using MAIN_ENV_FILE: $(MAIN_ENV_FILE))
+$(if $(READS_HUB_ENV_FILE),$(info Using MAIN_ENV_FILE: $(MAIN_ENV_FILE)))
 
 # Replace environment variables by the values from the .env files.
 # The sed extracts ONLY real assignments (`^KEY=`): a plain `sed 's/=.*//'` also
@@ -73,8 +74,9 @@ export UID
 COMMON_COMPOSE_FILE := deploy/compose/compose.$(__DCKR_SUFFIX).yml
 FL_BACKEND_COMPOSE_FILE := deploy/compose/compose.$(__DCKR_SUFFIX).$(FL_BACKEND).yml
 
-# Resolve FL_PROVISIONED_DIR / FL_JOBS_DIR (from .env, or overridden at the CLI) to
-# absolute paths against the repo root — see abs_or_relative_to in deploy/fl_backend.mk.
+# Resolve FL_PROVISIONED_DIR / FL_JOBS_DIR (assigned in deploy/fl_backend.mk, which overrides
+# any .env value; only the command line outranks it) to absolute paths against the repo
+# root — see abs_or_relative_to in deploy/fl_backend.mk.
 MAKEFILE_DIR := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 override FL_PROVISIONED_DIR := $(call abs_or_relative_to,$(FL_PROVISIONED_DIR),$(MAKEFILE_DIR))
 override FL_JOBS_DIR := $(call abs_or_relative_to,$(FL_JOBS_DIR),$(MAKEFILE_DIR))
@@ -105,9 +107,13 @@ export COMPOSE_BAKE=true
 DOCKER_COMMAND=docker compose -p $(COMPOSE_PROJECT) --project-directory deploy -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE)
 # FL_API_KEY is exported at parse time, before `up`'s generator can rewrite it,
 # so `up`/`up-no-trust` re-read it from KEY_ENV_FILE when compose runs (FLIP#1501).
+# The dev Keycloak's two secrets ride along for the same reason.
 KEY_ENV_FILE = $(abspath $(or $(ENV_FILE),$(MAIN_ENV_FILE)))
 read_key_env = $$(sed -n 's/^$1=//p' '$(KEY_ENV_FILE)' | head -n 1 | tr -d '\r')
-FRESH_FL_API_KEY = FL_API_KEY="$(call read_key_env,FL_API_KEY)"
+FRESH_FL_API_KEY = FL_API_KEY="$(call read_key_env,FL_API_KEY)" \
+	$(if $(IS_DEPLOYED),,$(foreach name,KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET,$(name)="$(call read_key_env,$(name))"))
+# The Flower hub's two secrets are re-read the same way (generate-flower-hub-secrets).
+FRESH_FLOWER_HUB_SECRETS = $(foreach name,FLOWER_SUPEREXEC_SECRET FLOWER_SUPERVISOR_KEY,$(name)="$(call read_key_env,$(name))")
 DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMMAND) -f deploy/compose/compose.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the `up` targets.
@@ -135,10 +141,12 @@ UP_PULL_FLAGS=
 endif
 
 # Build the Docker images
-build:
+# generate-keycloak-secrets: compose refuses every command, build and down included, while a
+# `${VAR:?}` in the dev compose is unset, so a new or pre-existing checkout mints them first.
+build: generate-keycloak-secrets
 	@echo "🛠️ Building Docker images..."
 	@echo "UI_PORT = $(UI_PORT)"
-	${DOCKER_COMMAND} build --no-cache
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} build --no-cache
 	$(MAKE) -C trust build
 	$(MAKE) -C trust/xnat build
 	@echo "✅ Docker images built successfully!"
@@ -164,11 +172,11 @@ build-fl:
 # Run all services
 # Pull/build behaviour is governed by $(UP_PULL_FLAGS): pulls fresh FL images
 # when DOCKER_FL_REGISTRY is set, builds from source on BUILD=true, no-op otherwise.
-up: _check-compose-project-owner generate-fl-api-key create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
+up: _check-compose-project-owner generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting all services..."
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
-	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
 	@echo "🔑 Registering trusts and writing kit files..."
 	$(MAKE) register-trusts
 	@echo "🚢 Starting trust services (each trust brings up its own XNAT)..."
@@ -200,10 +208,10 @@ _ensure-fl-jobs-dir:
 		done; \
 	fi
 
-# Fail fast (FLARE) when the per-net startup kits are missing — delegated to
-# scripts/check-fl-provisioned.sh (see that script for the why/how). Net IDs
-# come from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir); the check is a no-op
-# for non-FLARE backends. In development it also checks that the FLARE FL API can read its
+# Fail fast when the selected backend's per-net credentials are missing (FLARE startup kits,
+# Flower TLS certs) — delegated to scripts/check-fl-provisioned.sh (see that script for the
+# why/how). Net IDs come from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir).
+# In development it also checks that the FLARE FL API can read its
 # admin key through the host group (FL_API_KEY_GID, FLIP#1384).
 _check-fl-provisioned:
 	@FL_BACKEND='$(FL_BACKEND)' NET_ENDPOINTS='$(NET_ENDPOINTS)' FL_PROVISIONED_DIR='$(FL_PROVISIONED_DIR)' \
@@ -237,10 +245,10 @@ _check-compose-project-owner:
 	fi
 
 # Minimal $(MAKE) up
-up-no-trust: _check-compose-project-owner generate-fl-api-key create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
+up-no-trust: _check-compose-project-owner generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
-	$(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
 
 up-trusts: create-networks
 	@echo "🔑 Registering trusts and writing kit files (hub must already be up)..."
@@ -254,7 +262,7 @@ up-trust-ec2: create-networks
 	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
 	@echo "✅ Trust services started successfully!"
 
-central-hub: _check-compose-project-owner create-networks-centralhub _ensure-object-store-dir
+central-hub: _check-compose-project-owner generate-keycloak-secrets create-networks-centralhub _ensure-object-store-dir
 	$(MAKE) -C flip-api up
 
 # On-prem operator flow — start a trust on the local host pointing at a
@@ -269,6 +277,7 @@ up-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
 	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS=--gate
 	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust KIT=$(KIT) HUB=$(or $(HUB),prod)
+	@$(MAKE) --no-print-directory check-onprem-trust KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 # Upgrade twin of up-onprem-trust (FLIP#1204): the same readiness-checklist gate, then
 # trust/Makefile's data-safe upgrade-trust — pull the target release, recreate what
@@ -282,8 +291,17 @@ up-onprem-trust:
 # ALLOW_CHECKOUT_DRIFT=1 overrides for a deliberate mismatch (testing a branch).
 upgrade-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
-	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS="--gate --upgrade"
+	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS="--gate"
 	$(MAKE) -C trust upgrade-trust KIT=$(KIT) HUB=$(or $(HUB),prod) TAG=$(TAG) FL_TAG=$(FL_TAG) FORCE=$(FORCE) YES=$(YES) ALLOW_CHECKOUT_DRIFT=$(ALLOW_CHECKOUT_DRIFT)
+	@$(MAKE) --no-print-directory check-onprem-trust KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
+
+# The checks of the running stack (FLIP#1449): onboard-onprem-trust checks the host before anything
+# starts, this checks the stack after. The two verbs above end with it, and its result never changes
+# theirs: the stack is up either way, and a service still starting is not a failed install.
+CHECK_LATER = ⚠️  The node check did not pass (its rows above say why). To run it again: make check-onprem-trust KIT=$(KIT)$(if $(HUB), HUB=$(HUB))
+check-onprem-trust:
+	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
+	@$(MAKE) --no-print-directory -C trust check-node KIT=$(KIT) HUB=$(or $(HUB),prod)
 
 # Symmetric down for the on-prem flow. Wraps trust/Makefile's down-trust
 # so an operator doesn't have to remember the -C trust path or HUB value.
@@ -295,7 +313,8 @@ down-onprem-trust:
 # IP + a row per precondition (kit file, swarm, Hub-shared block, Kit
 # credentials, FL_KIT_DIR and its contents) with ✅/❌ and a concrete fix
 # under each failing row. Exits 0 when all checks pass (the operator can
-# then run `make up-onprem-trust KIT=<CODE>`), 1 otherwise.
+# then run `make up-onprem-trust KIT=<CODE>`), 1 when a check failed or is
+# pending, 2 when a check could not run.
 #
 # Invoked automatically as a precheck by up-onprem-trust; can also be run
 # standalone (e.g. `make onboard-onprem-trust KIT=GSTT`).
@@ -313,17 +332,21 @@ down-onprem-trust:
 # the operator's behalf because Hub-shared values + FL kit S3 slice both
 # need prod AWS creds the operator doesn't have.
 onboard-onprem-trust:
-	@$(MAKE) -C trust onboard-onprem-trust KIT=$(or $(KIT),Trust_2) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
+	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
+	@$(MAKE) -C trust onboard-onprem-trust KIT=$(KIT) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
 
 # Stop all containers
-down: _check-compose-project-owner
+down: _check-compose-project-owner generate-keycloak-secrets
 	@echo "🛑 Stopping all services..."
 	$(MAKE) -C trust down
 
 	@# `down` leaves anonymous volumes behind, and these services' images declare their scratch
 	@# paths as volumes (FLIP#1795): remove those with their containers first.
-	${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
-	${DOCKER_COMMAND} down --remove-orphans
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --remove-orphans
+	@# A named instance gives its networks back: a host has room for about 30 bridge networks, and
+	@# every `up` target creates the ones it needs. The default stack keeps its own.
+	$(if $(FLIP_INSTANCE),@$(MAKE) --no-print-directory remove-networks)
 	@echo "🛌 All services stopped successfully!"
 
 # Pre-create the object store's bucket directories, host-owned, before RustFS starts
@@ -364,7 +387,6 @@ restart: down up
 # Restart only FL services (APIs, servers, and clients in trusts)
 # NOTE: Uses $(UP_PULL_FLAGS) — pulls fresh FL images only when DOCKER_FL_REGISTRY is set
 #       (same logic as `up`); an empty registry keeps locally built FL images.
-# NOTE: Client keys must be re-registered before starting clients (Flower only)
 # NOTE: flip-api is recreated first so its startup seeding re-applies FL_BACKEND onto the
 #       FLNets rows — the seeded backend is canonical, so this is how a framework switch
 #       (make restart-fl FL_BACKEND=...) takes effect. --no-deps leaves flip-db untouched.
@@ -374,12 +396,15 @@ restart: down up
 #       1000) then cannot mkdir inside it. The failure surfaces four layers away as a 500 on
 #       /upload_app and an opaque model ERROR, with the PermissionError only in the FL API's
 #       own log — so a tree that has never run `make up` fails every FL job until this runs.
-# NOTE: _ensure-object-store-dir likewise (FLIP#1402). On Flower, step 4's register-supernode-keys
-#       services depend on object-store, so compose recreates it from this tree; without
-#       ./object-store the bind mount is refused and make stops after step 1 has removed every
-#       FL client, leaving the stack with none. As a prerequisite it fails before anything stops.
+# NOTE: _ensure-object-store-dir likewise (FLIP#1402): the Flower ServerApps upload to the object
+#       store, and a missing ./object-store found after step 1 has removed every FL client leaves
+#       the stack with none. As a prerequisite it fails before anything stops.
+# NOTE: _check-fl-provisioned for the same reason: on a tree provisioned for the other backend
+#       alone, the servers would start on bind sources that are not there.
 # NOTE: On Flower the trusts dial `fl-server-net-<N>` on fl-net-<N>, which is the fleet proxy's
-#       alias there (FLIP#1517), so the proxies restart with the servers. Step 3's
+#       alias there (FLIP#1517), so the proxies restart with the servers, as do the ServerApp
+#       containers and their runtime proxies (#2162). The SuperLink's supervisor registers the
+#       SuperNode keys itself, so nothing registers them here. Step 3's
 #       --remove-orphans drops the other backend's leftovers, as `up` and `down` do: on a switch
 #       to NVFLARE a proxy still answering to that alias would take some of the NVFLARE
 #       clients' connections. Orphans are scoped to this compose project, whose files define
@@ -389,8 +414,9 @@ restart: down up
 #       container its predecessor's: the FLARE server's job store, or on a backend switch the
 #       other backend's /tmp. `rm -v` takes those anonymous volumes with the container.
 FL_SERVER_SERVICES := fl-server-net-1 fl-server-net-2 \
-	$(if $(filter flower,$(FL_BACKEND)),fl-fleet-proxy-net-1 fl-fleet-proxy-net-2)
-restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-store-dir
+	$(if $(filter flower,$(FL_BACKEND)),fl-fleet-proxy-net-1 fl-fleet-proxy-net-2 \
+		fl-runtime-proxy-net-1 fl-runtime-proxy-net-2 fl-serverapp-net-1 fl-serverapp-net-2)
+restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🔄 Restarting FL services ($(FL_BACKEND))..."
 	@echo "🔄 Step 1: Stopping and removing old FL clients..."
 	$(MAKE) -C trust down-fl-clients
@@ -400,22 +426,18 @@ restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-stor
 	@echo "🔄 Step 3: Restarting FL APIs and servers..."
 	${DOCKER_COMMAND} rm -fsv fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
 	${DOCKER_COMMAND} up -d --no-deps --remove-orphans $(UP_PULL_FLAGS) fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
-	@if [ "$(FL_BACKEND)" = "flower" ]; then \
-		echo "🔄 Step 4: Registering new client keys with FL servers (Flower only)..."; \
-		${DOCKER_COMMAND} rm -fsv register-supernode-keys-net-1 register-supernode-keys-net-2; \
-		${DOCKER_COMMAND} up $(UP_PULL_FLAGS) register-supernode-keys-net-1 register-supernode-keys-net-2; \
-	fi
-	@echo "🔄 Step 5: Starting new FL clients..."
+	@echo "🔄 Step 4: Starting new FL clients..."
 	$(MAKE) -C trust up-fl-clients
 	@echo "✅ FL services restarted successfully!"
 
-# Stop and start all services except the trust services related services
-restart-no-trust: _check-compose-project-owner
-	@echo "Debug mode: '${DEBUG}'"
-	@echo "Passing DEBUG=${DEBUG} to the downstream $(MAKE) commands..."
-	$(MAKE) -e DEBUG=$(DEBUG) -C flip-api restart
-ci:
-	act --env-file .env.development
+# Recreate flip-api alone. Not `make -C flip-api restart`: it names this project with the
+# common compose file only, so its --remove-orphans removes every FL overlay service, and it
+# takes flip-db down too. --no-recreate leaves running dependencies as they are and starts a
+# stopped one, waiting on its depends_on condition; a pulled dependency image is not applied.
+restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
+	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
+	${DOCKER_COMMAND} rm -fsv flip-api
+	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
 # Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
@@ -528,9 +550,7 @@ debug-off: _check-compose-project-owner
 	@case "$(SERVICE)" in \
 		data-access-api|imaging-api|trust-api) \
 			DEBUG=false $(MAKE) -C trust debug-$(SERVICE)-off ;; \
-		flip-api) \
-			DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
-		fl-api) \
+		flip-api|fl-api-net-1) \
 			DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
 		*) \
 			echo "❌ Unknown service: $(SERVICE)"; exit 1 ;; \
@@ -557,27 +577,35 @@ integration_test:
 	$(MAKE) -C flip-api integration_test
 	$(MAKE) -C trust integration_test
 
-# Release pipeline (FLIP#1608, CONTRIBUTING § Cutting a release). Each step is one script under
+# Release pipeline (FLIP#1608, docs/developer/releasing.md). Each step is one script under
 # scripts/release/; TAG=vX.Y.Z throughout, INSTANCE defaults to rel<XYZ>. PR=<n> pins the gates to the
 # release PR's head.
 #   release-prepare   bump versions, make lock, empty Release checks (DRY_RUN=1 previews)
-#   release-instance  isolated instance from this checkout, every image built at :INSTANCE (PORT_OFFSET, FORCE=1)
+#   release-instance  isolated instance from this checkout, every image built at :INSTANCE (PORT_OFFSET, FORCE=1,
+#                     DATA_ROOT: the trusts' data go under DATA_ROOT/INSTANCE, default .release-data/)
+#   release-preflight check the GPU host before the gates, in seconds (GATES, PORT_OFFSET, DATA_ROOT; FLIP#2301)
 #   release-verify    prove the instance runs this commit (images, working dir, /health, AES key)
-#   release-gates     unit, integration, tutorials, then the instance, smokes, teardown -> release-gates/<TAG>/*.json
+#   release-gates     preflight, unit, integration, tutorials, then the instance, smokes, teardown ->
+#                     release-gates/<TAG>/*.json (RESUME=1 skips the gates that passed at this commit)
 #   release-record    render Release checks from those results (APPLY=1 writes the notes template)
 #   release-main-check  read-only: is the develop -> main PR ready; the after-merge checklist (OWED=<file>)
 RELEASE_ARGS = --tag "$(TAG)" $(if $(INSTANCE),--instance "$(INSTANCE)") $(if $(PR),--pr "$(PR)")
+RELEASE_HOST_ARGS = $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(DATA_ROOT),--data-root "$(DATA_ROOT)")
 _release-tag:
 	@[ -n "$(TAG)" ] || { echo "❌ TAG=vX.Y.Z required"; exit 1; }
 release-prepare: _release-tag
 	@python3 scripts/release/prepare.py --tag "$(TAG)" $(if $(DRY_RUN),--dry-run)
 release-instance: _release-tag
-	@python3 scripts/release/instance.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(FORCE),--force)
+	@python3 scripts/release/instance.py $(RELEASE_ARGS) $(RELEASE_HOST_ARGS) $(if $(FORCE),--force)
 release-verify: _release-tag
 	@python3 scripts/release/verify.py $(RELEASE_ARGS)
+release-preflight: _release-tag
+	@python3 scripts/release/preflight.py --tag "$(TAG)" $(if $(INSTANCE),--instance "$(INSTANCE)") $(RELEASE_HOST_ARGS) \
+		$(if $(GATES),--gates "$(GATES)")
 release-gates: _release-tag
-	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(GATES),--gates "$(GATES)") \
-		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep)
+	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(RELEASE_HOST_ARGS) $(if $(GATES),--gates "$(GATES)") \
+		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep) $(if $(TUTORIAL_JOBS),--tutorial-jobs $(TUTORIAL_JOBS)) \
+		$(if $(RESUME),--resume)
 release-record: _release-tag
 	@python3 scripts/release/record.py --tag "$(TAG)" $(if $(PR),--pr "$(PR)") $(if $(APPLY),--apply)
 release-main-check: _release-tag
@@ -655,6 +683,20 @@ seed-demo-projects:
 # because the sub-make runs in flip-api/ (FLIP#1603).
 generate-fl-api-key:
 	$(MAKE) -C flip-api generate-fl-api-key ENV_FILE=$(KEY_ENV_FILE) $(if $(FORCE),FORCE=$(FORCE))
+
+# The two secrets the Flower SuperLink / SuperExec / supervisor share (FLOWER_SUPEREXEC_SECRET,
+# FLOWER_SUPERVISOR_KEY), into the same env file.
+generate-flower-hub-secrets:
+	$(MAKE) -C flip-api generate-flower-hub-secrets ENV_FILE=$(KEY_ENV_FILE) $(if $(FORCE),FORCE=$(FORCE))
+
+# The dev Keycloak's admin-console password and its flip-api-admin client secret, which the dev
+# compose has no default for. Into the same env file; a no-op for a deployed hub, which has no Keycloak.
+generate-keycloak-secrets:
+ifeq ($(IS_DEPLOYED),)
+	$(MAKE) -C flip-api generate-keycloak-secrets ENV_FILE=$(KEY_ENV_FILE) $(if $(FORCE),FORCE=$(FORCE))
+else
+	@:
+endif
 
 # Poll flip-api /api/health before registering. The entrypoint seeds the DB —
 # including the FL kit-slot pool that register_trust claims from — *before* the
@@ -781,10 +823,34 @@ sync-trust-kits:
 	@rc=0; for code in $(call kit_codes,trust/); do $(MAKE) sync-trust-kit KIT="$$code" || rc=1; done; exit $$rc
 
 # ---------------------------------------------------------------------------
+# The everyday verbs only; each tree's own Makefile and AGENTS.md hold the rest.
+help: ## Show the everyday commands
+	@echo "FLIP: everyday commands (run from the repo root)"
+	@echo ""
+	@echo "Development stack (hub + two example trusts on this machine):"
+	@echo "  make up [BUILD=true]            start everything (BUILD=true rebuilds from local source)"
+	@echo "  make down                       stop everything"
+	@echo "  make restart                    stop, then start"
+	@echo "  make unit_test                  unit tests of every service"
+	@echo "  make e2e_smoke                  one project end to end against the running stack"
+	@echo ""
+	@echo "A trust on this host with Docker Compose (KIT=<CODE>, the <CODE> in trust/.env.<CODE>.prod; HUB=stag for staging):"
+	@echo "  make -C trust install-kit FILE=<downloaded kit>   install a kit downloaded from the FLIP UI"
+	@echo "  make onboard-onprem-trust KIT=<CODE>              readiness checklist; starts nothing"
+	@echo "  make up-onprem-trust KIT=<CODE>                   FIRST install only: it starts XNAT empty"
+	@echo "  make check-onprem-trust KIT=<CODE>                check the running node"
+	@echo "  make upgrade-onprem-trust KIT=<CODE>              move to the hub's release, data kept"
+	@echo "  make down-onprem-trust KIT=<CODE>                 stop the node, data kept"
+	@echo ""
+	@echo "A trust on Kubernetes:"
+	@echo "  make deploy-trust-k8s KIT=<CODE> HUB=<env>        install or update the flip-trust chart"
+	@echo ""
+	@echo "More: make -C trust help | make -C trust/deploy/helm help | make -C deploy/aws help HUB=<env>"
+
 # Kubernetes Helm chart targets
 # ---------------------------------------------------------------------------
 deploy-trust-k8s: ## Deploy trust services to Kubernetes via Helm
-	$(MAKE) -C trust/deploy/helm deploy
+	$(MAKE) -C trust/deploy/helm deploy-trust-k8s
 
 undeploy-trust-k8s: ## Remove trust services from Kubernetes
 	$(MAKE) -C trust/deploy/helm undeploy

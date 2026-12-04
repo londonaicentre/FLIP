@@ -11,43 +11,22 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 
-# Description
-
-<!-- Provide a brief description of the changes in this PR -->
-
-## Linked Issues
-
-<!-- Link related issues using keywords like "Fixes #123" or "Closes #456" -->
-<!-- Acceptance criteria will be automatically imported from linked issues -->
+<!-- Add one release-notes label: bug, enhancement, documentation, ci, chore or dependencies. -->
 
 Fixes #
 
-## Checklist
+## Why
 
-- [ ] Follows the project's coding conventions and style guide
-- [ ] Updates documentation
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
-- [ ] Any dependent changes have been merged and published
+<!-- The problem, in a sentence or two. -->
 
-## Type of Change
+## What changes
 
-<!-- Mark the relevant option(s) with an "x" (e.g., [x]) -->
-- [ ] Non-breaking change (fix or new feature that would not break existing functionality).
-- [ ] Breaking change (fix or new feature that would cause existing functionality to change).
-- [ ] New tests added to cover the changes.
-- [ ] In-line docstrings updated.
-- [ ] Documentation updated, tested `make -C docs/ docs`.
+<!-- What this PR does, and anything it deliberately leaves alone. -->
 
-## Testing
+## How it was checked
 
-<!-- Describe the tests you ran to verify your changes -->
-<!-- Provide instructions so reviewers can reproduce the tests -->
-I did the following tests to verify my changes:
+<!-- The commands you ran and what they printed, e.g. `make -C flip-api unit_test`: 2820 passed. -->
 
-- [ ] Quick tests passed locally by running `make unit_test`.
-- [ ] Integration tests pass (if applicable) by running `make integration_test`.
+## Not checked or still owed
 
-## Additional Notes
-
-<!-- Add any additional notes, context, or screenshots here -->
+<!-- What you could not run, and any follow-up: a rollout step, a release note, an issue. "Nothing" if so. -->

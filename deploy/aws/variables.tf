@@ -127,7 +127,7 @@ variable "AES_KEY_BASE64" {
 }
 
 variable "FL_API_KEY" {
-  description = "Key flip-api presents to the FL API (fl-api-net-1), which requires it on every route but /health. Stored in Secrets Manager (FLIP_API secret, key fl_api_key) and consumed via the secrets block by the flip-api, fl-api and Flower key-registration task definitions. Dedicated to that hop."
+  description = "Key flip-api presents to the FL API (fl-api-net-1), which requires it on every route but /health. Stored in Secrets Manager (FLIP_API secret, key fl_api_key) and consumed via the secrets block by the flip-api and fl-api task definitions. Dedicated to that hop."
   type        = string
   sensitive   = true
 }
@@ -207,7 +207,7 @@ variable "fl_api_name" {
 }
 
 variable "fl_server_name" {
-  description = "FL server Docker image name (backend-specific: flare-fl-server or flower-fl-server)"
+  description = "FL server Docker image name (backend-specific: flare-fl-server or flower-superlink)"
   type        = string
   default     = "flare-fl-server"
 }
@@ -402,6 +402,27 @@ variable "FL_ADMIN_DIRECTORY" {
   default     = "/app/admin"
 }
 
+variable "AUTO_UPGRADE_TARGET_RELEASE" {
+  description = <<-EOT
+    The release trusts with automatic upgrades switched on are moved to (FLIP#1644), as a
+    stable `vX.Y.Z`. Leave unset to target the release the hub itself runs. Staging sets it,
+    since its hub runs `sha-` builds; production sets it only to hold a release back. Empty
+    is treated as unset and the variable is omitted from the flip-api task env. Staging may
+    also name a staging candidate, `vX.Y.Z-dev.N` (FLIP#2173); production may not.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition = (
+      var.AUTO_UPGRADE_TARGET_RELEASE == ""
+      || can(regex("^v[0-9]+\\.[0-9]+\\.[0-9]+$", var.AUTO_UPGRADE_TARGET_RELEASE))
+      || (var.environment == "stag" && can(regex("^v[0-9]+\\.[0-9]+\\.[0-9]+-dev\\.[0-9]+$", var.AUTO_UPGRADE_TARGET_RELEASE)))
+    )
+    error_message = "AUTO_UPGRADE_TARGET_RELEASE must be empty, a stable release tag (vX.Y.Z), or on staging a staging candidate (vX.Y.Z-dev.N)."
+  }
+}
+
 variable "ENFORCE_MFA" {
   description = <<-EOT
     Gate authenticated routes on TOTP enrolment. Leave unset for the secure
@@ -420,4 +441,3 @@ variable "ecs_exec_enabled" {
   type        = bool
   default     = false
 }
-

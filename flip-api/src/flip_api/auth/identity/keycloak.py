@@ -287,20 +287,33 @@ class KeycloakIdentityProvider(IdentityProvider):
             raise UserNotFoundError(f"User with email: {email} or ID: {user_id} is not registered.")
         return user
 
-    def _user_id_for(self, username: str) -> str:
+    def _matches_for(self, username: str) -> list[dict[str, Any]]:
         response = self._request("GET", "users", params={"username": username, "exact": "true"})
         if response.status_code != 200:
             raise IdentityProviderError("Failed to look up user")
-        matches = response.json()
+        matches: list[dict[str, Any]] = response.json()
+        return matches
+
+    def _user_id_for(self, username: str) -> str:
+        matches = self._matches_for(username)
         if not matches:
             raise UserNotFoundError(f"User {username} is not registered.")
         return str(matches[0]["id"])
 
-    def set_enabled(self, username: str, enabled: bool) -> None:
+    def _fetch_enabled(self, username: str) -> bool:
+        matches = self._matches_for(username)
+        return bool(matches) and matches[0].get("enabled") is True
+
+    def _set_enabled(self, username: str, enabled: bool) -> None:
         user_id = self._user_id_for(username)
         response = self._request("PUT", f"users/{user_id}", json={"enabled": enabled})
         if response.status_code >= 400:
             raise IdentityProviderError("Failed to update user")
+        if not enabled:
+            # So a session from before the disable does not work again on re-enable.
+            response = self._request("POST", f"users/{user_id}/logout")
+            if response.status_code >= 400:
+                raise IdentityProviderError("Failed to update user")
         logger.debug(f"User {username} {'enabled' if enabled else 'disabled'}")
 
     def create_user(self, email: str, *, suppress_invite: bool = False) -> UUID:

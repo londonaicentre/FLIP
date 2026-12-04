@@ -66,6 +66,9 @@ def test_a_valid_argument_reaches_the_node(tmp_path, target, variables, sent):
         ("logs", {"LINES": "80 && touch PWNED"}, "LINES"),
         ("report", {"FL_BACKEND": "both"}, "FL_BACKEND"),
         ("selftest-kit", {"FL_BACKEND": "nvflare; touch PWNED"}, "FL_BACKEND"),
+        # FILE exists, so the refusal is the argument check's and nothing is decrypted or uploaded (FLIP#2300).
+        ("kit-upload-ui", {"FILE": __file__, "KIT": "AZ1; touch PWNED", "HUB": "stag"}, "KIT"),
+        ("kit-upload-ui", {"FILE": __file__, "KIT": "AZ1", "HUB": "stag'; touch PWNED; '"}, "HUB"),
     ],
 )
 def test_an_unsafe_argument_never_reaches_the_node(tmp_path, target, variables, bad):

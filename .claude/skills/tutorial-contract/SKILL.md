@@ -229,7 +229,7 @@ template, required files present, template files byte-identical), `test_flower_m
   NVFLARE only (`image_generation/brain_mri_ldm_*`). A flow diagram only where the loop cannot be
   said in two sentences, in plain words (`references/readme-shape.md`). `fed_opt` has a template and
   no tutorial yet.
-- **Weights and checkpoints** follow the root `AGENTS.md` security rule: no run-time download in
+- **Weights and checkpoints** follow the security rule in `fl-tutorials/AGENTS.md`: no run-time download in
   app code, every `torch.load` with `weights_only=True`, uploads `.safetensors` preferred
   (`test_offline_apps.py` is the guard).
 
@@ -245,7 +245,7 @@ make -C fl-tutorials run-tutorial TUTORIAL=<name> FL_BACKEND=flower  # Flower si
 
 The simulator is the only thing that proves the tutorial trains; report honestly which of the
 three ran, and check the host (`nvidia-smi`, `ls fl-tutorials/data`) before saying a GPU or a
-dataset is missing (the pre-release checklist in `CONTRIBUTING.md` runs `run-all-tutorials` on both
+dataset is missing (the pre-release checklist in `docs/developer/releasing.md` runs `run-all-tutorials` on both
 backends). Then the README (`references/readme-shape.md`) and the registrations
 (`references/registration-checklist.md`).
 

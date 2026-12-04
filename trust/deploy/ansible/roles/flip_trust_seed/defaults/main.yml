@@ -20,16 +20,21 @@ seed_trust_num: "{{ trust_num | default('1') }}"
 # extra-var of the same name shadows it, and these four are passed by the EC2 root's
 # `make seed` only when the operator sets them — unset, the first use would recurse
 # ("Recursive loop detected in template").
-seed_source_trust: "{{ source_trust | default(seed_trust_num) }}"
 seed_num_trusts: "{{ num_trusts | default('2') }}"
+# The FL slot wrapped round the dataset's partitions: slots 1 and 2 keep partitions 1 and 2,
+# slot 3 gets 1 (FLIP#2234). An empty or non-numeric slot counts as slot 1, as in the Helm chart.
+seed_source_trust: "{{ source_trust | default(([seed_trust_num | int, 1] | max - 1) % (seed_num_trusts | int) + 1) }}"
+# The slot, for seed_trust.sh's shared-partition line; empty when the operator named the partition.
+seed_fl_slot: "{{ '' if source_trust is defined else seed_trust_num }}"
 seed_project_list: "{{ seed_projects | default('cxr_project', true) }}"
 seed_orthanc_enabled: "{{ seed_orthanc | default(true) }}"
 # Recovery only — see the seed task below.
 seed_force_dicom_vocab: "{{ force_dicom_vocab | default(false) }}"
+seed_reseed_enabled: "{{ seed_reseed | default(false) }}"
 hf_trust_data_repo: "{{ trust_data_hf_repo | default('aicentreflip/trust-data') }}"
 hf_trust_data_revision: "{{ trust_data_hf_revision | default(trust_data_version) }}"
 omop_db_image: "ghcr.io/londonaicentre/omop-db:{{ omop_db_tag | default('stag', true) }}"
-orthanc_image: "ghcr.io/londonaicentre/orthanc:{{ omop_db_tag | default('stag', true) }}"
+orthanc_image: "ghcr.io/londonaicentre/orthanc:{{ orthanc_tag | default(omop_db_tag, true) | default('stag', true) }}"
 # uv's image, pinned by digest — the same one the Helm chart's trust-seed hook runs in.
 uv_image: "ghcr.io/londonaicentre/mirror/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca"
 seed_omop_port: "15499"

@@ -17,7 +17,7 @@
 # read-only to the running client. Run as the client's user by the fl-client-init Compose service and
 # the chart's fl-client-init init container:
 #
-#   /app/fl-client-init.sh <kit dir>     # the dir holding the kit's local/ and startup/
+#   /opt/flip/fl-client-init.sh <kit dir>     # the dir holding the kit's local/ and startup/
 #
 # Reads NUM_AVAILABLE_GPUS, MEMORY_PER_GPU_IN_GIB, LOG_LEVEL, FL_SITE_PRIVACY_*, ACCESS_POLICY_FILE and
 # FL_EDGE_PORT, as the client would. Any failure, an invalid site privacy configuration included, fails the step, and the
@@ -36,49 +36,15 @@ if [ ! -w "$kit/local" ]; then
     echo "[fl-client-init] cannot write $kit/local: it must be owned by uid $(id -u), the client's user" >&2
     exit 1
 fi
-# Drop the previous render first, so a failure below leaves this kit without one and its client
-# refuses to start rather than run on a stale resources.json.
-rm -f "$kit/local/resources.json" "$kit/local/log_config.json"
-
-# Whether the GPU values were given, before the defaults below: the .default fallback cannot apply them.
-gpu_env="${NUM_AVAILABLE_GPUS:-}${MEMORY_PER_GPU_IN_GIB:-}"
-export NUM_AVAILABLE_GPUS="${NUM_AVAILABLE_GPUS:-1}"
-export MEMORY_PER_GPU_IN_GIB="${MEMORY_PER_GPU_IN_GIB:-16}"
-export LOG_LEVEL="${LOG_LEVEL:-INFO}"
-
 # Provisioning ships these executable; set the bit for a kit copied without it.
 chmod u+x "$kit/startup/start.sh" "$kit/startup/sub_start.sh" "$kit/startup/stop_fl.sh" 2>/dev/null || true
 
-# Fill the kit's <name>.template.json, or fall back to <name>.json.default for a kit from before the
-# templates. Written beside the target and renamed.
-# resources.template.json tells NVFLARE's scheduler the GPUs this client has: provisioning leaves the count
-# and memory as ${NUM_AVAILABLE_GPUS} and ${MEMORY_PER_GPU_IN_GIB} (provision/scripts/restructure-lib.sh),
-# while resources.json.default holds what provisioning wrote, not this deployment's count (FLIP#1509).
-render() {
-    local name="$1" vars="$2" out="$kit/local/$1.json"
-    if [ -f "$kit/local/$name.template.json" ]; then
-        envsubst "$vars" < "$kit/local/$name.template.json" > "$out.tmp"
-        echo "[fl-client-init] $kit: $name.json rendered from $name.template.json ($3)"
-    else
-        cp "$kit/local/$name.json.default" "$out.tmp"
-        echo "[fl-client-init] $kit: $name.json copied from $name.json.default (the kit has no $name.template.json)"
-    fi
-    mv -f "$out.tmp" "$out"
-}
-# shellcheck disable=SC2016 # envsubst's list of the only variables to substitute
-render resources '${NUM_AVAILABLE_GPUS} ${MEMORY_PER_GPU_IN_GIB}' \
-    "NUM_AVAILABLE_GPUS=$NUM_AVAILABLE_GPUS, MEMORY_PER_GPU_IN_GIB=$MEMORY_PER_GPU_IN_GIB"
-if [ -n "$gpu_env" ] && [ ! -f "$kit/local/resources.template.json" ]; then
-    echo "[fl-client-init] WARNING: NUM_AVAILABLE_GPUS / MEMORY_PER_GPU_IN_GIB are NOT applied: the client" \
-        "advertises the GPUs provisioning wrote. Re-package the kit to get resources.template.json." >&2
-fi
-# shellcheck disable=SC2016
-render log_config '${LOG_LEVEL}' "LOG_LEVEL=$LOG_LEVEL"
+# The kit's per-deployment files, from the kit's own defaults: local/resources.json (the GPUs NVFLARE's
+# scheduler is told this client has, FLIP#1509), local/log_config.json and the FL server port in
+# startup/fed_client.json (FLIP#2051). It drops the previous render first, so a failure leaves this kit
+# without one and its client refuses to start.
+python -m flip.nvflare.site_config "$kit"
 
 # Site privacy policy (FLIP#851, FLIP#1259): render local/privacy.json from FL_SITE_PRIVACY_* or the
 # governance document's [fl_privacy.nvflare] section, or remove a stale render when neither is set.
 python -m flip.nvflare.site_policy "$kit/local/privacy.json"
-
-# The FL server port the trust dials (FLIP#2051): NVFLARE reads it only from startup/fed_client.json,
-# so set it there from FL_EDGE_PORT. Unset leaves the kit's own port.
-python -m flip.nvflare.server_port "$kit/startup/fed_client.json"

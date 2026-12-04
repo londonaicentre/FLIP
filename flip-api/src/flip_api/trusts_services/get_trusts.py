@@ -83,7 +83,7 @@ def _as_service_entries(raw: dict | None, trust_name: str) -> dict[str, ServiceH
         return None
 
 
-# [#114][#609] Single trust-list endpoint — authenticated, NOT admin-gated.
+# [#609] Single trust-list endpoint — authenticated, NOT admin-gated.
 @router.get("", response_model=list[ITrustStatus], status_code=status.HTTP_200_OK)
 def get_trusts(
     db: Session = Depends(get_session),
@@ -94,9 +94,10 @@ def get_trusts(
     The single list-of-trusts endpoint: it powers the trust pickers (project
     staging, cohort query, charts) and the Connection Status page (trust table +
     topology). Readable by any authenticated user (Researcher, Viewer, Admin) —
-    the fields are benign trust metadata (name, code, region, heartbeat, project
-    count) with no secrets, so this is deliberately not admin-gated. Creating a
-    trust (``POST /admin/trusts``) stays admin-only.
+    the fields are benign trust metadata (name, code, region, heartbeat) with no
+    secrets, so this is deliberately not admin-gated. Creating a trust
+    (``POST /admin/trusts``) stays admin-only. The per-trust project count spans
+    every project, so only a caller who can manage projects gets it.
 
     Issue #901 added ``services``/``services_updated_at`` (per-service status,
     version and probe latency) to that set, and the Connection Status page is
@@ -110,9 +111,10 @@ def get_trusts(
         user_id (UUID): ID of the authenticated user making the request.
 
     Returns:
-        list[ITrustStatus]: Every trust with name, code, region, last_heartbeat,
-        project_count (count of rows in ``project_trust_intersect``) and, for a hub
-        admin only, its queued and in-progress FL job counts.
+        list[ITrustStatus]: Every trust with name, code, region, last_heartbeat; for a
+        caller with ``CAN_MANAGE_PROJECTS`` its project_count (count of rows in
+        ``project_trust_intersect``), and for a hub admin its queued and in-progress
+        FL job counts. Each is None for any other caller.
 
     Raises:
         HTTPException: 500 on database error.
@@ -120,13 +122,16 @@ def get_trusts(
     try:
         trusts = db.exec(select(Trust)).all()
 
-        # One round-trip to compute per-trust project counts.
-        count_rows = db.exec(
-            select(ProjectTrustIntersect.trust_id, func.count(col(ProjectTrustIntersect.id))).group_by(
-                col(ProjectTrustIntersect.trust_id)
-            )
-        ).all()
-        counts: dict[UUID, int] = {row[0]: row[1] for row in count_rows if row[0] is not None}
+        # One round-trip for each trust's project count, for callers who can manage projects only: the count
+        # spans every project, so anyone else would learn of projects staged on a trust that they cannot see.
+        counts: dict[UUID, int] | None = None
+        if has_permissions(user_id, [PermissionRef.CAN_MANAGE_PROJECTS], db):
+            count_rows = db.exec(
+                select(ProjectTrustIntersect.trust_id, func.count(col(ProjectTrustIntersect.id))).group_by(
+                    col(ProjectTrustIntersect.trust_id)
+                )
+            ).all()
+            counts = {row[0]: row[1] for row in count_rows if row[0] is not None}
 
         # And one for each trust's queued and in-progress FL jobs (FLIP#1739), for hub admins only: the
         # counts span every project, and other callers must not learn of jobs on projects they cannot see.
@@ -147,7 +152,7 @@ def get_trusts(
                 code=t.code,
                 region=t.region,
                 last_heartbeat=_as_utc_iso(t.last_heartbeat),
-                project_count=counts.get(t.id, 0),
+                project_count=counts.get(t.id, 0) if counts is not None else None,
                 jobs_queued=jobs.get((t.id, JobStatus.QUEUED), 0) if jobs is not None else None,
                 jobs_in_progress=jobs.get((t.id, JobStatus.IN_PROGRESS), 0) if jobs is not None else None,
                 services=_as_service_entries(t.services_health, t.name),

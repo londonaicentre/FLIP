@@ -50,7 +50,7 @@ vi.mock("@/utils/snackbar", () => ({
 }));
 
 // QR rendering is a canvas side-effect; stub it so we can verify the URI
-// passed in without running anything in jsdom.
+// passed in without running anything in the test DOM.
 const mockToDataURL = vi.fn().mockResolvedValue("data:image/png;base64,STUB");
 vi.mock("qrcode", () => ({ default: { toDataURL: (...args: unknown[]) => mockToDataURL(...args) } }));
 
@@ -65,7 +65,7 @@ interface AuthStoreState {
 
 // Mount with stubbed Pinia — every action on the auth store becomes a
 // vi.fn() automatically, so the Amplify-coupled real implementations
-// never run in jsdom and we get clean spies to assert against.
+// never run in the test DOM and we get clean spies to assert against.
 function mountMfaSetup(authState: Partial<AuthStoreState>): VueWrapper {
     return mount(MfaSetup, {
         global: {

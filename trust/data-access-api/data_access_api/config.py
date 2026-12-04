@@ -79,9 +79,8 @@ class Settings(BaseSettings):
     def coerce_empty_cohort_query_threshold(cls, v: object) -> object:
         """Treat an empty-string threshold as the default.
 
-        The service Makefile exports kit-file names with ``sed 's/=.*//'``, which strips the
-        value from every line — including commented ones — so an entry the operator has
-        commented out arrives as ``COHORT_QUERY_THRESHOLD=""``. pydantic treats a present but
+        A kit line the operator has left without a value arrives as
+        ``COHORT_QUERY_THRESHOLD=""``. pydantic treats a present but
         empty env var as a real override and rejects it against ``int``, which would fail at
         import and take the whole service (and its test collection) down. Same shape as
         ``coerce_empty_env``.
@@ -132,9 +131,8 @@ class Settings(BaseSettings):
     def coerce_empty_omop_backend(cls, v: object) -> object:
         """Treat an empty-string backend as the shipped Postgres default.
 
-        Same kit-file gotcha as ``COHORT_QUERY_THRESHOLD``: the service Makefile exports kit
-        names with ``sed 's/=.*//'``, so a commented-out ``#OMOP_BACKEND=snowflake`` arrives as
-        an empty string and would otherwise fail the Literal at import.
+        Same kit-file gotcha as ``COHORT_QUERY_THRESHOLD``: an ``OMOP_BACKEND=`` line with no
+        value arrives as an empty string and would otherwise fail the Literal at import.
         """
         if v is None or v == "":
             return OMOP_BACKEND_POSTGRES

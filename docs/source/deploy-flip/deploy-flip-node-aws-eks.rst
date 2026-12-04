@@ -63,7 +63,8 @@ Network and security
   routes, and the root creates no network. The hub admits a trust by its API key and the credentials
   in its FL kit, never by IP, so no fixed address is needed.
 - **The API endpoint admits the operator only.** The public endpoint takes the address ``make plan``
-  looks up (``OPERATOR_IP=`` overrides it) and refuses ``0.0.0.0/0``; the nodes reach the API server
+  looks up (``OPERATOR_IP=`` overrides it), as a ``/32``; the root refuses any range wider than a
+  ``/24``, IPv6 and non-canonical ranges such as ``10.0.0.1/8``; the nodes reach the API server
   through the private endpoint. After your IP changes, plan and apply again.
 - **Nodes in one availability zone.** EKS needs its control-plane interfaces in two zones, so a second
   private subnet holds them, but the node group stays in the first: the chart's volumes are
@@ -160,6 +161,9 @@ Join the hub
    make selftest KIT=$KIT HUB=$HUB
    make status   KIT=$KIT HUB=$HUB
 
+With a kit downloaded from the FLIP UI instead (:ref:`onboarding-kit-from-ui`), pass ``FILE=<downloaded file>`` in
+place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked under ``build/kits/``.
+
 ``join``:
 
 #. unpacks the tarball under ``build/kits/``;
@@ -217,8 +221,9 @@ Tips
      region = eu-west-2
 
   then ``AWS_PROFILE=flip-eks make plan …``.
-- **A trust on slot 3 or above.** The mock dataset has only two seed partitions, so point the trust at an
-  existing one: write an overlay that sets ``trustData.seed.sourceTrust: "1"`` and append its path to
-  ``EKS_VALUES`` before running ``join``.
+- **A trust on slot 3 or above.** The mock dataset has only two seed partitions, so the trust shares one: the
+  seed takes the slot wrapped round them (slot 3 gets partition 1, slot 4 partition 2). To pick one, write an
+  overlay that sets ``trustData.seed.sourceTrust: "1"`` and append its path to ``EKS_VALUES`` before running
+  ``join``.
 - **An AWS Free plan account** launches only Free-Tier-eligible instance types. ``m7i-flex.large``, the
   default, is the largest of them; two hold the trust stack with ``values-small-node.yaml``.

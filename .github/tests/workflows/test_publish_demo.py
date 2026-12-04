@@ -57,10 +57,10 @@ class PublishDemo(unittest.TestCase):
     def test_an_environment_without_the_role_skips_rather_than_fails(self) -> None:
         build = job("publish_demo.yml", "build")
         steps = re.findall(r"^      - name: (.+)$", build, re.MULTILINE)
-        assert steps[0] == "Check for the demo-publish role"
+        assert steps[:2] == ["Check the branch tip", "Check for the demo-publish role"]
         guard = r"^      - name: .+\n        if: steps\.role\.outputs\.set == 'true'$"
         guarded = re.findall(guard, build, re.MULTILINE)
-        assert len(guarded) == len(steps) - 1, "every build step after the role check must be skipped without it"
+        assert len(guarded) == len(steps) - 2, "every build step after the role check must be skipped without it"
         assert "if: needs.build.outputs.configured == 'true'" in job("publish_demo.yml", "publish")
 
     def test_the_role_needs_its_bucket_and_an_https_host(self) -> None:
@@ -109,12 +109,16 @@ class PublishDemo(unittest.TestCase):
 
 class ApplyPublishesTheDemo(unittest.TestCase):
     def test_the_demo_follows_a_successful_apply_into_its_environment(self) -> None:
-        """The same gate as the UI's ui job, and the apply's environment."""
+        """The ui job's gate on the apply, and the apply's environment. The demo signs nobody in,
+        so the ui job's Cognito check does not hold it."""
         demo, ui = job("terraform_apply.yml", "demo"), job("terraform_apply.yml", "ui")
         assert "uses: ./.github/workflows/publish_demo.yml" in demo
-        for line in ("needs: apply", "if: always() && needs.apply.result == 'success'"):
+        for line in (
+            "needs: apply\n",
+            "if: always() && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true'\n",
+        ):
             assert line in demo, line
-            assert line in ui, line
+        assert "if: always() && needs.apply.result == 'success' &&" in ui
         assert permissions(demo) == {"contents": "read", "id-token": "write"}
         environment = re.search(r"^      environment: (.+)$", ui, re.MULTILINE)
         assert environment, "ui passes no environment"

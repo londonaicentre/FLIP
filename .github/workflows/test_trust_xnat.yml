@@ -30,6 +30,12 @@ on:
       - "trust/deploy/compose/compose_trust.development.yml"
       - "trust/deploy/compose/compose_trust.prod.yml"
       - "trust/deploy/helm/templates/xnat-init-job.yaml"
+      # The pre-upgrade xnat-db dump hook (FLIP#2071): test_xnat_db_migrate_hook.py runs these scripts for
+      # real against two released xnat-db images, and a PR that changes only them must not skip it. Like the
+      # xnat-init template above, they are not an input of the images (a green run rebuilds all five), they
+      # are an input of this suite.
+      - "trust/deploy/helm/config/xnat-db-migrate-*.sh"
+      - "trust/deploy/helm/config/xnat_db_migrate_scale.py"
       - "trust/Makefile"
       - "Makefile"
       - "flip-api/Makefile"
@@ -37,6 +43,7 @@ on:
       - "deploy/fl_backend.mk"
       - "deploy/instance.mk"
       - "deploy/portable.mk"
+      - "deploy/data_root.mk"
       - "trust/imaging-api/imaging_api/config.py"
       - "trust/imaging-api/imaging_api/services/projects.py"
       - "flip-api/src/flip_api/scripts/generate_xnat_credentials.py"
@@ -53,6 +60,12 @@ on:
       - "trust/deploy/compose/compose_trust.development.yml"
       - "trust/deploy/compose/compose_trust.prod.yml"
       - "trust/deploy/helm/templates/xnat-init-job.yaml"
+      # The pre-upgrade xnat-db dump hook (FLIP#2071): test_xnat_db_migrate_hook.py runs these scripts for
+      # real against two released xnat-db images, and a PR that changes only them must not skip it. Like the
+      # xnat-init template above, they are not an input of the images (a green run rebuilds all five), they
+      # are an input of this suite.
+      - "trust/deploy/helm/config/xnat-db-migrate-*.sh"
+      - "trust/deploy/helm/config/xnat_db_migrate_scale.py"
       - "trust/Makefile"
       - "Makefile"
       - "flip-api/Makefile"
@@ -60,6 +73,7 @@ on:
       - "deploy/fl_backend.mk"
       - "deploy/instance.mk"
       - "deploy/portable.mk"
+      - "deploy/data_root.mk"
       - "trust/imaging-api/imaging_api/config.py"
       - "trust/imaging-api/imaging_api/services/projects.py"
       - "flip-api/src/flip_api/scripts/generate_xnat_credentials.py"

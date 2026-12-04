@@ -89,9 +89,9 @@ Neither is copied to the Central Hub.
 **What leaves a trust** is limited to:
 
 - aggregate cohort statistics, suppressed whole when the cohort has fewer patients than
-  a minimum group size. Above it, the age, sex and modality breakdowns group small
-  categories, but per-column counts of present and missing values have no small-number
-  floor;
+  a minimum group size. Above it, the trust releases the record count and the age, sex
+  and modality breakdowns, which group small categories. No figure is released per
+  column of the query's result;
 - model updates produced during federated training. On FLARE these always pass through
   a privacy filter before transmission; on Flower, only if the researcher's code enables
   one;
@@ -279,8 +279,9 @@ considered position, not an omission:
 
 **Working copies at FL clients.** During training each FL client holds a working copy of
 its own net's converted imaging. On the FLARE backend the application cleans this up
-after the run. On the Flower backend there is no bounded retention for this cache yet;
-it is open, tracked work (FLIP#1050).
+after the run. On both backends imaging-api deletes a cached study seven days after it
+was last used, and the trust can change the period with ``IMAGE_CACHE_RETENTION_HOURS``
+in its kit (``0`` keeps every study). On Flower that sweep is the only deletion.
 
 **Hub-side artefacts persist until removed.** Uploaded model files, the bundled
 applications sent to trusts, and training outputs (including the trained model) live in
@@ -578,8 +579,9 @@ Objective A — Managing risk
      - —
    * - **A4.b** Secure software development and support
      - Hub
-     - A secure development lifecycle for the platform itself: peer-reviewed changes with
-       automated acceptance checks, contributor sign-off, a protected mainline, secret
+     - A secure development lifecycle for the platform itself: peer-reviewed changes checked
+       against their issue's acceptance criteria, automated tests and checks in CI,
+       contributor sign-off, a protected mainline, secret
        scanning on every change, and security rules enforced by tooling rather than
        convention.
      - —

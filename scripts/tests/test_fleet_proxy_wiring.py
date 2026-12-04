@@ -19,8 +19,9 @@ the trust port itself) hands every trust those APIs, and nothing but a manual en
 notice. Each check below pins one shape's wiring:
 
 - hub dev (``deploy/compose/compose.development.flower.yml``): on ``fl-net-<N>`` the only hub service is
-  ``fl-fleet-proxy-net-<N>``, answering to ``fl-server-net-<N>``; the SuperLink is on ``default``
-  alone, where the proxy reaches it by an alias of its own.
+  ``fl-fleet-proxy-net-<N>``, answering to ``fl-server-net-<N>``; the SuperLink is on ``fl-control-net-<N>``
+  alone, where the proxy reaches it by an alias of its own (#2162; ``tests/test_flower_hub_isolation.py``
+  pins the rest of that network's membership).
 - production harness (``deploy/compose/compose.prod.flower.yml``): only the proxy publishes
   ``FL_SERVER_PORT``.
 - standalone secure stack (``fl-services/flower/compose.secure.yml``): the SuperNodes are on
@@ -108,11 +109,12 @@ def check_hub_dev(failures: list[str]) -> None:
             failures.append(f"{HUB_DEV.name}: fl-net-{n} must hold the fleet proxy alone, has {on_trust_net}")
         if f"fl-server-net-{n}" not in networks(proxy).get(f"fl-net-{n}", set()):
             failures.append(f"{proxy.where}: must answer to fl-server-net-{n} on fl-net-{n} (the kits' SAN)")
-        if set(networks(server)) != {"default"}:
-            failures.append(f"{server.where}: must be on `default` alone, is on {sorted(networks(server))}")
+        control = f"fl-control-net-{n}"
+        if set(networks(server)) != {control}:
+            failures.append(f"{server.where}: must be on `{control}` alone, is on {sorted(networks(server))}")
         upstream_alias = f"fl-superlink-net-{n}"
-        if upstream_alias not in networks(server).get("default", set()):
-            failures.append(f"{server.where}: needs the {upstream_alias} alias on `default` (the proxy's upstream)")
+        if upstream_alias not in networks(server).get(control, set()):
+            failures.append(f"{server.where}: needs the {upstream_alias} alias on `{control}` (the proxy's upstream)")
         if env(proxy).get("FLEET_PROXY_UPSTREAM") != f"{upstream_alias}:8000":
             failures.append(f"{proxy.where}: FLEET_PROXY_UPSTREAM must be {upstream_alias}:8000")
 

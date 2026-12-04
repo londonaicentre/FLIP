@@ -154,11 +154,13 @@ the derived name.
 
 .. note::
 
-   These are **your own** XNAT login, not a deployment secret. Use a personal account where you have one, so uploads
-   are audited under your name. The ``XNAT_SERVICE_USER`` account belongs to FLIP's imaging service.
+   These are **your own** XNAT login, not a deployment secret, so uploads are audited under your name. FLIP creates
+   an XNAT account for each member of an approved project (see :doc:`../components/component-xnat`). The kit's
+   ``XNAT_ADMIN_USER`` and ``XNAT_SERVICE_USER`` accounts belong to FLIP itself: one configures XNAT, the other is
+   the imaging service's. Do not use either.
 
-   - **Trust administrators** reading values from the Trust's kit file (``trust/.env.<CODE>.<env>``): ``XNAT_URL``
-     maps to ``XNAT_HOST``, ``XNAT_ADMIN_USER`` to ``XNAT_USER`` and ``XNAT_ADMIN_PASSWORD`` to ``XNAT_PASS``.
+   - **Trust administrators** take ``XNAT_HOST`` from the kit file's ``XNAT_URL`` (``trust/.env.<CODE>.<env>``), and
+     sign in with their personal XNAT account.
    - **XNAT Container Service jobs** already have these variables set, so the command runs unchanged as a container
      job.
 

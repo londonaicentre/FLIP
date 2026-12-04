@@ -26,12 +26,13 @@ Two rules apply throughout:
   to the release the hub reports, and stops if the hub cannot say. It tells you when a newer release exists, but
   offers it only once the hub runs it.
 - **The site operator triggers the upgrade.** Nothing on the hub pushes an upgrade. The release notes' *Site upgrade*
-  section is the prompt; you run the command on your own host when you are ready.
+  section is the prompt; you run the command on your own host when you are ready. A Kubernetes Trust whose Trust Admin has
+  switched on automatic upgrades runs it for the operator instead: see :ref:`admin-trust-auto-upgrade`.
 
 .. warning::
 
    **Never use the first-install commands to move a live site.** ``make up-onprem-trust``, ``make -C trust
-   up-trust``, ``restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` re-seed the mock data and **wipe
+   up-trust``, ``restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` **wipe
    the XNAT archive**. Use only the upgrade commands below.
 
 .. list-table:: Upgrade command per deployment shape
@@ -97,8 +98,9 @@ If you were sent a refreshed kit, open the new ``.env.<CODE>.prod`` and copy **o
 profile (ports, data directories, ``FL_KIT_DIR``) and your Trust-local credentials. Do not copy the whole file over
 yours.
 
-On a Docker Compose host you can fetch the refreshed kit yourself. The trust's card in the FLIP UI shows *Kit update
-available*; its Trust Admin clicks **Download kit**, and on the trust host, with no FL job running:
+You can also fetch the refreshed kit yourself. **Trust settings** on the trust's My Trust page
+shows *Update available* (and a dot on the gear that opens it); its Trust Admin clicks **Download kit**, and on the
+trust host, with no FL job running:
 
 .. code-block:: shell
 
@@ -108,6 +110,11 @@ available*; its Trust Admin clicks **Download kit**, and on the trust host, with
 ``install-kit`` asks for the file's passphrase, then replaces the Hub-shared block and the FL files and keeps the rest
 of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the image tags move only with the upgrade
 command in step 4, which also recreates the containers on the new values.
+
+On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
+KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
+``make -C trust/deploy/helm restart-fl-clients KUBE_CONTEXT=<kube-context>`` so the FL client reads the new FL files;
+step 4's upgrade applies the rest.
 
 .. important::
 
@@ -165,6 +172,7 @@ playbook; see :ref:`onprem-operator-access`):
 
    make upgrade-onprem-trust KIT=<CODE>                # e.g. KIT=GSTT; targets the hub's release
    make upgrade-onprem-trust KIT=<CODE> TAG=vX.Y.Z     # or pin the release explicitly
+   make check-onprem-trust KIT=<CODE>                  # the upgrade ends with this check; re-run it at any time
 
 .. list-table:: Options
    :header-rows: 1
@@ -210,6 +218,10 @@ playbook; see :ref:`onprem-operator-access`):
    upgrade from one of them are lost.
 #. **Pull and recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on
    their bind mounts.
+#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
+   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
+   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
+   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>``.
 #. **Upgrade XNAT in place**:
 
    - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
@@ -221,8 +233,21 @@ playbook; see :ref:`onprem-operator-access`):
    - redeploy the XNAT stack on the new image (XNAT migrates its own schema on boot);
    - re-apply XNAT's configuration: DICOM receiver, DQR lockdown, PACS registration, PACS availability schedule (from
      the kit, see step 2), Container Service backend and the dcm2niix command.
+#. **Check the node** (``make check-onprem-trust``). On a site with the sample data loaded it sends one sample study
+   to XNAT, so every upgrade leaves one more session in XNAT's prearchive; a site with ``TRUST_DATA_SEED=false``
+   sends nothing.
 
 The upgrade never re-seeds data and never resets XNAT.
+
+.. note::
+
+   **XNAT data accounts (FLIP#2011).** From the release that carries them, downloads and uploads for the FL client no
+   longer run as XNAT's site administrator. Each FLIP project has an XNAT account of its own
+   (``flip_data_<project id>``) that can read and upload within that project and nothing else. imaging-api creates
+   these accounts itself when it starts after the upgrade, on every kind of trust, so there is nothing to add to the
+   kit and no step to run. To check, read imaging-api's ``/health`` on the trust: ``xnat_data_account`` reads
+   ``ready`` once every project has its account. ``unavailable`` means XNAT refused a step; imaging-api tries again
+   every minute and its log names the step, and the hub shows imaging-api as *degraded* meanwhile.
 
 .. note::
 
@@ -256,10 +281,11 @@ The upgrade never re-seeds data and never resets XNAT.
    needs imaging-api from the same release or later (see the Kubernetes note on ``xnat.image.pin`` below).
 
    Never hold the NVFLARE FL client behind the compose files or chart either. From FLIP#1570 on they mount the
-   client's kit read-only and render it in a one-shot ``fl-client-init`` step that runs ``/app/fl-client-init.sh``
-   from the fl-client image, so ``FL_TAG`` (or ``flClient.image.pin``) must name an fl-client image from that change
-   or later. An older one stops the FL client: ``fl-client-init`` finds no script, and an older client entrypoint
-   cannot write its read-only kit.
+   client's kit read-only and render it in a one-shot ``fl-client-init`` step that runs the fl-client image's init
+   script, and from FLIP#2140 on they call it and the entrypoint at ``/opt/flip/``. So ``FL_TAG`` (or
+   ``flClient.image.pin``) must name an fl-client image from the same release as the compose files or chart, or later.
+   An older one stops the FL client: ``fl-client-init`` finds no script, and an older client entrypoint cannot write
+   its read-only kit.
 
 .. list-table:: Exit codes
    :header-rows: 1
@@ -347,19 +373,25 @@ populated data, and the API deployments roll onto the new images.
 ``KUBE_CONTEXT`` defaults to kubectl's current context; name it on a workstation with several clusters.
 
 **PostgreSQL major upgrades** (for example 12 to 16 with FLIP#1812). When a release moves ``xnat-db`` to a newer
-PostgreSQL major, the command:
+PostgreSQL major, the chart's own pre-upgrade hook:
 
 #. scales ``xnat-web`` to zero and dumps the ``xnat`` database onto the ``xnat-db`` volume;
-#. runs ``helm upgrade``, which starts the new ``xnat-db``. It restores the dump into a fresh cluster before XNAT can
-   connect, and ``xnat-web`` comes back.
+#. lets ``helm upgrade`` start the new ``xnat-db``. It restores the dump into a fresh cluster before XNAT can
+   connect, and ``xnat-web`` comes back with the upgrade.
 
 The old cluster stays on the volume for a rollback until
 ``make -C trust/deploy/helm xnat-db-remove-old-cluster [YES=1]`` removes it.
 
-Always use ``upgrade-trust-k8s``, including to resume an upgrade that failed or was interrupted. A plain ``helm
-upgrade`` takes no dump, so the new ``xnat-db`` refuses to start beside the old cluster. It also refuses after a
-rollback, when the old cluster has run again since the dump was taken; run ``upgrade-trust-k8s`` again to take a new
-dump.
+Because the dump is a chart hook, every Helm path takes it — ``upgrade-trust-k8s``, a plain ``helm upgrade`` of the
+published chart, and automatic upgrades (:ref:`admin-trust-auto-upgrade`). If it fails, ``xnat-web`` is started again
+on the old server and the upgrade stops, leaving the site on the release it was on. After a rollback the old cluster
+has run again since the dump was taken, so ``xnat-db`` refuses that dump; the next upgrade dumps it again and moves
+the newer, now stale, cluster aside.
+
+Helm must be told to wait longer than the hook can take, or it gives up on a dump that is still running and leaves
+``xnat-web`` at zero behind a failed upgrade. ``make`` targets are covered: ``HELM_TIMEOUT`` defaults to 45m and
+``preflight`` refuses a value below the hook's ceiling. A plain ``helm upgrade`` needs ``--timeout`` of 40m or more
+(with the default ``xnat.db.migrateDump.timeoutSeconds: 1800``).
 
 If ``xnat-db`` has refused to start:
 
@@ -430,8 +462,9 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
 
    make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
 
-It takes the same options as the on-premises upgrade and never re-seeds data. ``make deploy`` remains the
-first-install command: it re-seeds OMOP and Orthanc and resets the XNAT archive.
+It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
+on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
+first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive.
 
 .. _upgrade-rolling-back:
 
@@ -510,8 +543,8 @@ until it is re-keyed. On the admin workstation:
 Then mark *Refreshed kit needed: yes* in the release's Site upgrade section, with the keys that changed, so operators
 replace the block before upgrading.
 
-A site on a Docker Compose host needs none of these three steps. Once the hub runs the new values, the site's Trust
-Admin downloads an update kit from the trust's card and the operator installs it with ``make -C trust install-kit``
+A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new values, the site's Trust
+Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``install-kit``
 (step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own settings, not from
 your env file.
 
@@ -528,7 +561,7 @@ Upgrading the hub
 
 .. seealso::
 
-   :gh:`deploy/aws/README.md` and *Cutting a release* in :gh:`CONTRIBUTING.md` for the full hub procedure.
+   :gh:`deploy/aws/README.md` and *Cutting a release* in :gh:`docs/developer/releasing.md` for the full hub procedure.
 
 Approved cohorts after an upgrade
 =================================
@@ -562,7 +595,7 @@ What can go wrong
 
 ``this kit's AES key differs from the hub's``
    Your Hub-shared block is stale. Ask the admin for a refreshed kit (see `Refreshing site kits`_) and replace the
-   block, or download an update kit from the trust's card and install it (step 2). Once the kit carries the hub's key, the row becomes a warning that trust-api still runs the old key, and the
+   block, or download an update kit from Trust settings on My Trust and install it (step 2). Once the kit carries the hub's key, the row becomes a warning that trust-api still runs the old key, and the
    upgrade recreates it.
 
 ``Could not ask the registry whether … is published``

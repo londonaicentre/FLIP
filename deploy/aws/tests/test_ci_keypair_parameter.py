@@ -82,7 +82,11 @@ def test_name_is_the_one_the_workflows_read() -> None:
     """The workflows read a literal path, so the declared name has to resolve to it."""
     assert _argument(_parameter(), "name") == '"${local.ssm_prefix}/ci/host_aws_public_key"'
     for workflow in ("terraform_plan.yml", "terraform_apply.yml", "terraform_drift.yml"):
-        assert "--name /flip/ci/host_aws_public_key" in (WORKFLOWS_DIR / workflow).read_text(), (
+        path = WORKFLOWS_DIR / workflow
+        if workflow == "terraform_apply.yml":
+            assert "./.github/actions/prepare-terraform" in path.read_text()
+            path = WORKFLOWS_DIR.parent / "actions/prepare-terraform/action.yml"
+        assert "--name /flip/ci/host_aws_public_key" in path.read_text(), (
             f"{workflow} no longer reads /flip/ci/host_aws_public_key"
         )
 

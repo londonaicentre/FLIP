@@ -192,8 +192,6 @@ def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> 
     return True
 
 
-# TODO [#114] This endpoint was not defined in the old repo. The old repo defined a step function that ran the
-# following steps: (1) getProject, (2) save_cohort_query, (3) submit_cohort_query
 @router.post("/submit", response_model=SubmitCohortQueryOutput)
 def submit_cohort_query(
     request: Request,

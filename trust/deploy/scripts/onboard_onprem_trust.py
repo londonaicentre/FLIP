@@ -15,7 +15,7 @@
 """On-prem trust readiness checklist.
 
 Diagnoses what's still missing in the operator's setup before `make
-up-onprem-trust KIT=<CODE>` will succeed: docker swarm state,
+up-onprem-trust KIT=<CODE>` will succeed: the host's OS release, docker swarm state,
 kit file presence, Hub-shared block, the hub API / FL endpoint / image
 registries reachable from this host, Kit credentials, FL_KIT_DIR + its
 on-disk contents, OMOP / Orthanc data dirs.
@@ -23,18 +23,21 @@ on-disk contents, OMOP / Orthanc data dirs.
 Each check renders ✅ (pass), ❌ (fail with concrete fix hint), or ⏳
 (pending — depends on something earlier that hasn't been satisfied yet,
 typically the kit file). Runs every check even when the kit file is
-absent so a first-time operator can run `make onboard-onprem-trust`
-straight after cloning the repo and see what they need to ask the FLIP
-admin for.
+absent so a first-time operator can run `make onboard-onprem-trust KIT=<CODE>`
+straight after cloning the repo, with the code the FLIP admin will register the
+trust under, and see what they need to ask the FLIP admin for. The root Makefile
+requires KIT; run directly, the script still defaults to Trust_2.
 
-Exits 0 when every check passes, 1 otherwise. The root Makefile's
+Exits 0 when ready (warnings allowed), 1 when a check failed or is pending, 2 when
+the checklist itself could not run. The root Makefile's
 `up-onprem-trust` target wraps this script as a precheck so an operator
 gets diagnostics instead of a cryptic compose / pydantic failure deeper
 in the stack.
 
 Usage:
     uv run trust/deploy/scripts/onboard_onprem_trust.py [KIT] [--kit-file PATH]
-    # KIT defaults to Trust_2; without --kit-file, reads trust/.env.<KIT>.
+    # KIT defaults to Trust_2 here (`make onboard-onprem-trust` requires it); without --kit-file,
+    # reads trust/.env.<KIT>.
     # Make passes its resolved kit path, including the selected environment suffix.
 """
 
@@ -46,6 +49,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import platform
 import shlex
 import socket
 import subprocess
@@ -54,14 +58,17 @@ import tempfile
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from enum import Enum
+from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import site_upgrade  # noqa: E402 — resolves a CI-deployed hub's sha build to this checkout's release
+import trust_checks  # noqa: E402 — the result type and report every trust check shares
+import trust_endpoints  # noqa: E402 — the one list of what a trust node connects out to
 import trust_kit_lib  # noqa: E402 — the one Python reader of TRUST_DATA_SEED
+from trust_checks import Check, Status  # noqa: E402
 
 WIDTH = 71
 
@@ -115,29 +122,7 @@ RED = "\033[31m" if _TTY else ""
 YELLOW = "\033[33m" if _TTY else ""
 
 
-class Status(Enum):
-    PASS = ("✅", GREEN)
-    FAIL = ("❌", RED)
-    PENDING = ("⏳", YELLOW)
-    WARN = ("⚠️ ", YELLOW)  # trailing space — ⚠️ renders narrow on some terminals
-
-    @property
-    def glyph(self) -> str:
-        return self.value[0]
-
-    @property
-    def colour(self) -> str:
-        return self.value[1]
-
-
-@dataclass
-class Check:
-    """One row of the checklist."""
-
-    label: str
-    status: Status
-    detail: str = ""
-    hints: list[str] = field(default_factory=list)
+COLOUR = {Status.PASS: GREEN, Status.FAIL: RED, Status.PENDING: YELLOW, Status.WARN: YELLOW}
 
 
 def rule(char: str = "═") -> None:
@@ -152,8 +137,10 @@ def heading(text: str) -> None:
 
 def render_check(c: Check, label_width: int) -> None:
     """Render one check row + any indented hints."""
-    label = f"{c.label}:".ljust(label_width)
-    print(f"  {c.status.colour}{c.status.glyph}{RESET} {label} {c.detail}")
+    label = f"{c.name}:".ljust(label_width)
+    # ⚠️ renders narrow on some terminals, so it takes a trailing space.
+    glyph = c.status.glyph + (" " if c.status is Status.WARN else "")
+    print(f"  {COLOUR.get(c.status, '')}{glyph}{RESET} {label} {c.detail}")
     for hint in c.hints:
         print(f"       {DIM}→ {hint}{RESET}")
 
@@ -184,15 +171,6 @@ def read_kit_vars(kit_file: Path) -> dict[str, str]:
 def is_filled(value: str | None) -> bool:
     """A value is "filled" iff it's non-empty and not a `<run-make-…>` placeholder."""
     return bool(value) and "<run-make-" not in value
-
-
-def is_deployed_kit(kit_path: str) -> bool:
-    """Whether a kit path names a deployed site (``.stag`` / ``.prod``) rather than a dev kit.
-
-    A deployed kit publishes real services and holds real credentials, so some checks escalate
-    from WARN to FAIL for it.
-    """
-    return kit_path.rsplit(".", 1)[-1] in ("stag", "prod")
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -251,6 +229,36 @@ def detect_host_gpu_count() -> int | None:
 # ─────────────────────────────────────────────────────────────────────
 # Individual checks (each returns a Check)
 # ─────────────────────────────────────────────────────────────────────
+
+
+def check_host_os() -> Check:
+    """Name the host's OS release, and warn on one FLIP is dropping or has never tested (FLIP#2201).
+
+    Ubuntu 22.04 is why the host scripts other than this checklist still run on Python 3.10, its python3.
+    """
+    label = "Host OS"
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        return Check(label, Status.WARN, "no /etc/os-release: FLIP is documented on Ubuntu 22.04 or newer")
+    name = release.get("PRETTY_NAME") or release.get("NAME") or "unknown"
+    try:
+        version = tuple(int(part) for part in release.get("VERSION_ID", "").split("."))
+    except ValueError:
+        version = ()
+    if release.get("ID") != "ubuntu" or not version:
+        return Check(label, Status.WARN, f"{name}: FLIP is documented and tested on Ubuntu 22.04 or newer only")
+    if version >= (24, 4):
+        return Check(label, Status.PASS, name)
+    move = ["Plan the host's move to Ubuntu 24.04 or newer."]
+    if version >= (22, 4):
+        return Check(
+            label,
+            Status.WARN,
+            f"{name}: supported until the first FLIP release after May 2027, when Canonical's standard support ends",
+            hints=move,
+        )
+    return Check(label, Status.WARN, f"{name} is older than FLIP supports (Ubuntu 22.04 or newer)", hints=move)
 
 
 def check_swarm() -> Check:
@@ -358,10 +366,6 @@ def fetch_local_trust_health(port: str, timeout: float = 3.0) -> dict:
 PROBE_TIMEOUT_SECONDS = 4.0
 # Both hosts of the one registry a trust pulls from (FLIP#1721): ghcr.io alone passes while every
 # pull fails on the layer host.
-REGISTRY_HOSTS: tuple[str, ...] = (
-    "ghcr.io",
-    "pkg-containers.githubusercontent.com",
-)
 EGRESS_DOC = "the egress list on docs → Deploy a trust node → Network requirements"
 EGRESS_IP_URL = "https://checkip.amazonaws.com"
 
@@ -494,11 +498,12 @@ def check_fl_endpoint_reachable(kit_vars: dict[str, str], kit_present: bool) -> 
 def check_registries_reachable() -> Check:
     """WARN, never FAIL: an offline image mirror is a supported shape (FLIP#1721)."""
     label = "Image registries reachable"
-    with ThreadPoolExecutor(max_workers=len(REGISTRY_HOSTS)) as pool:
-        failures = dict(zip(REGISTRY_HOSTS, pool.map(lambda host: probe_tcp(host, 443), REGISTRY_HOSTS)))
+    registry = trust_endpoints.endpoint("image-registry")
+    with ThreadPoolExecutor(max_workers=len(registry.hosts)) as pool:
+        failures = dict(zip(registry.hosts, pool.map(lambda host: probe_tcp(host, registry.port), registry.hosts)))
     unreachable = {host: why for host, why in failures.items() if why is not None}
     if not unreachable:
-        return Check(label, Status.PASS, f"tcp 443 to {len(REGISTRY_HOSTS)} registry hosts connects")
+        return Check(label, Status.PASS, f"tcp {registry.port} to {len(registry.hosts)} registry hosts connects")
     return Check(
         label,
         Status.WARN,
@@ -822,8 +827,8 @@ def check_fl_kit_contents(kit_vars: dict[str, str], kit_present: bool) -> Check:
 def check_gpu_capacity(kit_vars: dict[str, str], kit_present: bool, kit: str, kit_path: str | None = None) -> Check:
     """Warn when the kit claims more GPUs than the host actually exposes.
 
-    The fl-client container expands resources.json from a template using
-    NUM_AVAILABLE_GPUS at start-up. If the kit says e.g. 1 but the host has 0
+    The fl-client's init step writes NUM_AVAILABLE_GPUS into resources.json
+    at start-up. If the kit says e.g. 1 but the host has 0
     (Mac without GPU passthrough, CPU-only Linux box, etc.), nvflare crashes
     with `ValueError: num_of_gpus specified (N) exceeds available GPUs: 0.`
     before it ever dials the FL server — and the failure is opaque in the
@@ -1039,7 +1044,7 @@ def check_unrotated_passwords(
 
     `make new-trust` mints these, but a kit scaffolded from an older template, or edited by
     hand, can still carry trust/.env.example's mock-stack values. On a development kit that
-    is a WARN (the defaults are usable for testing); on a `.stag` / `.prod` kit it is a FAIL,
+    is a WARN (the defaults are usable for testing); on a deployed kit (any non-empty HUB) it is a FAIL,
     since the stack publishes Orthanc, Grafana and the OMOP database on the host.
     """
     kit_path = kit_path or f"trust/.env.{kit}"
@@ -1057,7 +1062,8 @@ def check_unrotated_passwords(
     ]
     if not unchanged:
         return Check("Trust-local passwords", Status.PASS, "all rotated from template defaults")
-    deployed = is_deployed_kit(kit_path)
+    hub = os.environ.get("HUB", "prod")
+    deployed = hub != ""
     return Check(
         "Trust-local passwords",
         Status.FAIL if deployed else Status.WARN,
@@ -1066,49 +1072,96 @@ def check_unrotated_passwords(
             f"Unchanged or empty: {', '.join(unchanged)}",
             f"Edit {kit_path} → Trust-local credentials section and replace each with a",
             "  random secret (`make new-trust` mints them for a fresh kit).",
+            f"Judged by HUB={hub}; run with HUB= for a development kit.",
         ],
     )
 
 
 def check_log_level(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
-    """Refuse a deployed kit left at ``TRUST_LOG_LEVEL=DEBUG`` (FLIP-SR-050).
+    """Warn about a kit left at ``TRUST_LOG_LEVEL=DEBUG`` (FLIP-SR-050).
 
-    At DEBUG the trust APIs log request headers and bodies into Loki, which runs with auth
-    disabled, shares the trust network with the FL client, and keeps 30 days of history — so the
-    trust's hub API key, internal key and cohort-admin proof land where researcher FL code can read
-    them. On a `.stag` / `.prod` kit that is a FAIL; on a development kit it is a WARN (mock data,
-    throwaway credentials).
+    Images before v0.16.0 logged every outbound request's headers and body at DEBUG, which put the
+    trust's hub API key, internal key and cohort-admin proof into Loki (no auth, 30 days of
+    history). Since v0.16.0 the trust APIs log names only, and DEBUG reaches their own loggers and
+    no library's, so it is safe to turn on for an investigation. It is still a WARN: debug lines
+    are verbose, Loki keeps them for 30 days, and a site that ran an older image at DEBUG has keys
+    to rotate.
     """
     label = "Trust log level"
     if not kit_present:
         return Check(label, Status.PENDING, "pending — needs kit file")
     level = (kit_vars.get("TRUST_LOG_LEVEL") or "").strip().upper()
-    # Named, not "anything but DEBUG": NOTSET and a numeric level below 20 log everything too.
     if level in ("INFO", "WARNING", "ERROR", "CRITICAL"):
         return Check(label, Status.PASS, f"TRUST_LOG_LEVEL={level}")
     if not level:
         # Unset falls back to each service's own default; name it rather than assume.
         return Check(label, Status.WARN, "TRUST_LOG_LEVEL unset — set it to INFO explicitly")
-    deployed = is_deployed_kit(kit_path)
+    if level != "DEBUG":
+        return Check(
+            label,
+            Status.WARN,
+            f"TRUST_LOG_LEVEL={level} is not DEBUG, INFO, WARNING, ERROR or CRITICAL — the trust APIs log at INFO",
+            hints=[f"Edit {kit_path} → set TRUST_LOG_LEVEL=INFO."],
+        )
     return Check(
         label,
-        Status.FAIL if deployed else Status.WARN,
-        f"TRUST_LOG_LEVEL={level} logs trust credentials into Loki (FLIP-SR-050)"
-        if level == "DEBUG"
-        else f"TRUST_LOG_LEVEL={level} is not INFO, WARNING, ERROR or CRITICAL, and may log as DEBUG does",
+        Status.WARN,
+        "TRUST_LOG_LEVEL=DEBUG — fine for an investigation, set it back to INFO afterwards",
         hints=[
             f"Edit {kit_path} → set TRUST_LOG_LEVEL=INFO, then recreate the trust APIs.",
-            "A site that already ran at DEBUG should rotate both trust keys.",
+            "Images before v0.16.0 logged trust credentials at DEBUG (FLIP-SR-050): a site that ran",
+            "  one at DEBUG should rotate both trust keys (`make rotate-trust-keys KIT=<CODE>`).",
         ],
     )
 
 
-def sample_data_off(kit_vars: dict[str, str]) -> bool:
-    """TRUST_DATA_SEED=false, as trust/Makefile reads it; a refused value is not "off" (check_sample_data fails)."""
-    try:
-        return not trust_kit_lib.trust_data_seed(kit_vars)
-    except ValueError:
-        return False
+def check_dicom_senders(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
+    """Who may C-STORE into XNAT's receiver (PACS_STORE_SENDERS, FLIP#1143).
+
+    A real PACS publishes the receiver on the host (FLIP#1142), and DICOM has no authentication, so the
+    whitelist is the only in-FLIP bound on who stores into the archive. Unset is a WARN, never a FAIL: it is
+    opt-in, because a wrong list rejects the PACS's own C-STORE. On the mocked PACS a set list is the
+    mistake: it refuses Orthanc's C-STORE.
+    """
+    label = "DICOM sender whitelist"
+    if not kit_present:
+        return Check(label, Status.PENDING, "pending — needs kit file")
+    if "PACS_HOST" in kit_vars and not kit_vars["PACS_HOST"].strip():
+        return Check(label, Status.FAIL, "PACS_HOST is empty", [f"In {kit_path}: name the PACS, or remove the line."])
+    pacs = (kit_vars.get("PACS_HOST") or "orthanc").strip()
+    entries = [e.strip() for e in (kit_vars.get("PACS_STORE_SENDERS") or "").split(",") if e.strip()]
+    hub = os.environ.get("HUB", "prod")
+    apply = f"Then `make -C trust/xnat upgrade-xnat KIT=<CODE> HUB={hub}` and check a retrieval."
+    if pacs == "orthanc":
+        if entries:
+            return Check(
+                label,
+                Status.WARN,
+                "PACS_STORE_SENDERS is set on the mocked PACS: XNAT refuses Orthanc's C-STORE, so every imaging"
+                " retrieval times out",
+                [f"In {kit_path}: remove PACS_STORE_SENDERS. {apply}"],
+            )
+        return Check(label, Status.PASS, "mocked PACS: the receiver is not published on the host")
+    hints = [
+        f"In {kit_path}: PACS_STORE_SENDERS=<AE>@<IP>, the AE title the PACS stores from at its sending address."
+        f" {apply}",
+        f"Restrict XNAT_PORT ({kit_vars.get('XNAT_PORT') or '8104'}) to the PACS upstream of the host as well.",
+    ]
+    if not entries:
+        return Check(label, Status.WARN, f"off: any host that reaches the receiver can store into XNAT ({pacs})", hints)
+
+    def is_address(text: str) -> bool:
+        try:
+            return ipaddress.ip_network(text, strict=False).prefixlen > 0  # /0 is every address
+        except ValueError:
+            return False
+
+    # An entry restricts by address when it is an address, or AE@address. Anything else is an AE title alone,
+    # which the sender chooses, or a form XNAT does not take (AE@hostname, AE@).
+    weak = [e for e in entries if not (is_address(e) or ("@" in e and is_address(e.split("@", 1)[1])))]
+    if weak:
+        return Check(label, Status.WARN, f"{', '.join(weak)}: does not restrict by address — use AE@IP", hints)
+    return Check(label, Status.PASS, f"on: {', '.join(entries)}")
 
 
 def check_sample_data(kit_vars: dict[str, str], kit_present: bool, kit_path: str) -> Check:
@@ -1137,7 +1190,7 @@ def check_data_dir(
     repo_root: Path,
     image_uid: int | None = None,
 ) -> Check:
-    """Validate a per-trust data dir (OMOP, Orthanc) — set; exists and non-empty if real data.
+    """Validate a per-trust data dir (OMOP, Orthanc) — set (or under FLIP_DATA_ROOT); exists and non-empty if real data.
 
     `image_uid` is the uid the dir's container runs as when the kit sets no FLIP_UID, where
     the image fixes one (deploy/portable.mk).
@@ -1151,9 +1204,20 @@ def check_data_dir(
     """
     if not kit_present:
         return Check(label, Status.PENDING, "pending — needs kit file")
-    raw = kit_vars.get(var_name, "")
+    raw = kit_vars.get(var_name, "") or (data_dir_default(var_name, kit_vars) if data_root(kit_vars) else "")
     if not raw:
-        return Check(label, Status.FAIL, f"{var_name} unset in kit file")
+        # Still required: the deployed fallback is one directory for every trust on the host.
+        shared = PRE_ROOT_DEFAULTS[var_name]
+        return Check(
+            label,
+            Status.FAIL,
+            f"{var_name} unset in kit file (set it, or FLIP_DATA_ROOT)",
+            hints=[
+                f"Set {var_name} to an absolute path of this trust's own (trust/.env.example carries the line).",
+                f"On a deployed trust, unset mounts {shared}, shared by every trust on this host;"
+                f" a site already using it keeps its data with {var_name}={shared}.",
+            ],
+        )
     # Resolve relative paths from trust/. Strip a leading "./" for a clean display.
     if raw.startswith("/"):
         resolved = Path(raw)
@@ -1169,7 +1233,18 @@ def check_data_dir(
             if seeded
             else "Sample data is off (TRUST_DATA_SEED=false): `make -C trust up-trust` loads nothing into it."
         )
-    if not resolved.is_dir():
+    try:
+        is_dir = resolved.is_dir()
+    except PermissionError:  # before Python 3.14; from 3.14 on it answers False
+        is_dir = False
+    if not is_dir and (closed := _untraversable(resolved)) != resolved:
+        return Check(
+            label,
+            Status.FAIL,
+            f"{resolved}: {closed} is not traversable by this user",
+            hints=["Run the checklist as the user that runs the bring-up, or let that user enter the directory."],
+        )
+    if not is_dir:
         return Check(
             label,
             Status.WARN,
@@ -1219,8 +1294,8 @@ def check_data_dir(
 # Every host-side bind-mount source a kit sets, with the deployed default the Makefiles use when it
 # is unset (trust/Makefile IMAGES_BASE and COHORT_SNAPSHOT_DIR_HOST, trust/xnat/Makefile
 # XNAT_DATA_DIR). The OMOP and Orthanc dirs have no deployed default: `check_data_dir` fails them
-# unset. On an on-prem host every one is a plain mkdir as the invoking user; only over a remote
-# DOCKER_CONTEXT is the membership store prepared by a container.
+# unset, unless the kit sets FLIP_DATA_ROOT. On an on-prem host every one is a plain mkdir as the
+# invoking user; only over a remote DOCKER_CONTEXT is the membership store prepared by a container.
 DATA_DIR_DEFAULTS: dict[str, str | None] = {
     "OMOP_DATA_DIR": None,
     "ORTHANC_STORAGE_DIR": None,
@@ -1229,10 +1304,52 @@ DATA_DIR_DEFAULTS: dict[str, str | None] = {
     "XNAT_DATA_DIR": "/opt/flip/xnat-trust{slot}",
 }
 DATA_DIR_VARS: tuple[str, ...] = tuple(DATA_DIR_DEFAULTS)
-# The seeders write their markers beside these two dirs (trust/Makefile OMOP_SEED_MARKER /
-# ORTHANC_SEED_MARKER), as the invoking user, so that parent must be writable even when the dirs
-# themselves belong to a container uid.
-SEED_MARKER_DIR_VARS = ("OMOP_DATA_DIR", "ORTHANC_STORAGE_DIR")
+# Each store's folder under the kit's FLIP_DATA_ROOT, which replaces every default above (FLIP#2113,
+# deploy/data_root.mk).
+DATA_ROOT_FOLDERS: dict[str, str] = {
+    "OMOP_DATA_DIR": "omop",
+    "ORTHANC_STORAGE_DIR": "orthanc",
+    "BASE_IMAGES_DOWNLOAD_DIR": "images",
+    "COHORT_SNAPSHOT_STORAGE_DIR": "cohort-snapshots",
+    "XNAT_DATA_DIR": "xnat",
+}
+
+
+# Where each store lived before its kit had a FLIP_DATA_ROOT: the defaults above, and for OMOP and Orthanc
+# what compose_trust.prod.yml mounts when they are unset.
+PRE_ROOT_DEFAULTS: dict[str, str] = {
+    **DATA_DIR_DEFAULTS,  # type: ignore[dict-item]
+    "OMOP_DATA_DIR": "/opt/flip/omop/db_data",
+    "ORTHANC_STORAGE_DIR": "/opt/flip/orthanc/orthanc-storage",
+}
+
+
+def _raw_data_root(kit_vars: dict[str, str]) -> str:
+    """FLIP_DATA_ROOT as make reads an included kit: an inline comment dropped."""
+    return kit_vars.get("FLIP_DATA_ROOT", "").split("#", 1)[0].strip()
+
+
+def data_root(kit_vars: dict[str, str]) -> str:
+    """The kit's FLIP_DATA_ROOT without a trailing slash; empty when unset."""
+    return _raw_data_root(kit_vars).rstrip("/")
+
+
+def data_root_error(kit_vars: dict[str, str]) -> str:
+    """Why deploy/data_root.mk refuses the kit's FLIP_DATA_ROOT, or empty."""
+    raw = _raw_data_root(kit_vars)
+    if not raw:
+        return ""
+    if not raw.rstrip("/"):
+        return "is / itself"
+    if len(raw.split()) > 1:
+        return f"has spaces ({raw})"
+    return "" if raw.startswith("/") else f"is relative ({raw})"
+
+
+def data_dir_default(var: str, kit_vars: dict[str, str]) -> str | None:
+    """Where a store lives when the kit does not name it: under FLIP_DATA_ROOT, else the Makefiles' default."""
+    root = data_root(kit_vars)
+    return f"{root}/{DATA_ROOT_FOLDERS[var]}" if root else DATA_DIR_DEFAULTS[var]
 
 
 def invoking_ids() -> tuple[int, int]:
@@ -1250,26 +1367,57 @@ def prepare_host_dirs_command(kit: str) -> str:
     return f"{command} {quote_make_assignment('HUB', hub)}" if hub else command
 
 
-def check_data_dir_paths(
-    kit_vars: dict[str, str], kit_present: bool, kit_path: str, kit: str = "<CODE>", upgrade: bool = False
-) -> Check:
+def _untraversable(path: Path) -> Path:
+    """The first directory on the way to ``path`` this user cannot enter (``path`` itself when none is)."""
+    return next((p for p in reversed(path.parents) if p.is_dir() and not os.access(p, os.X_OK)), path)
+
+
+def _in_use(path: Path) -> bool:
+    """Whether ``path`` holds something; unreadable counts, as a container owns a store it runs on."""
+    try:
+        return any(path.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except PermissionError:
+        return True
+
+
+def _exists_or_raise(path: Path) -> bool:
+    """Whether ``path`` exists, raising on a parent this user cannot traverse (EACCES).
+
+    Not Path.exists: it re-raises EACCES before Python 3.14 and answers False from 3.14 on.
+    """
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def check_data_dir_paths(kit_vars: dict[str, str], kit_present: bool, kit_path: str, kit: str = "<CODE>") -> Check:
     """Every data dir is absolute, and the bring-up can create it as this user (FLIP#1723).
 
     The kit template carries the development paths, which are relative: on a deployed trust they
-    resolve inside this checkout, on whatever disk it sits on. An unset one falls back to its
-    /opt/flip default, which a non-root operator usually cannot create — a site installed before
-    the membership store (FLIP#857) has no COHORT_SNAPSHOT_STORAGE_DIR, so its upgrade meets this.
-
-    An upgrade never seeds, so it writes no seed marker beside the OMOP and Orthanc dirs: a site
-    that root installed is not refused for that folder (FLIP#1985).
+    resolve inside this checkout, on whatever disk it sits on. An unset one falls back to its folder
+    under FLIP_DATA_ROOT, else its /opt/flip default, which a non-root operator usually cannot create:
+    a site installed before the membership store (FLIP#857) has no COHORT_SNAPSHOT_STORAGE_DIR, so its
+    upgrade meets this.
     """
     label = "Data dir paths"
     if not kit_present:
         return Check(label, Status.PENDING, "pending — needs kit file")
     slot = kit_vars.get("FL_KIT_SLOT_NUMBER", "").strip() or "<N>"
+    if problem := data_root_error(kit_vars):
+        return Check(
+            label,
+            Status.FAIL,
+            f"FLIP_DATA_ROOT {problem}: make refuses it",
+            hints=[f"Set FLIP_DATA_ROOT in {kit_path} to an absolute path on the data disk."],
+        )
     relative: list[str] = []
     blocked: dict[str, str] = {}
-    for var, default in DATA_DIR_DEFAULTS.items():
+    for var in DATA_DIR_DEFAULTS:
+        default = data_dir_default(var, kit_vars)
         raw = kit_vars.get(var, "").strip()
         if raw and not raw.startswith("/"):
             relative.append(var)
@@ -1279,20 +1427,12 @@ def check_data_dir_paths(
         path = Path(raw or default.format(slot=slot))  # type: ignore[union-attr]
         unset = "" if raw else f"unset, so {path}; "
         try:
-            nearest = next(p for p in (path, *path.parents) if p.exists())
-        except OSError as error:  # Path.exists re-raises EACCES: a parent this user cannot traverse
-            blocked[var] = f"{unset}{error.filename} is not traversable: {error.strerror}"
+            nearest = next(p for p in (path, *path.parents) if _exists_or_raise(p))
+        except OSError as error:  # a parent this user cannot traverse
+            blocked[var] = f"{unset}{_untraversable(path)} is not traversable: {error.strerror}"
             continue
         if nearest != path and not os.access(nearest, os.W_OK):
             blocked[var] = f"{unset}{nearest} is not writable"
-        elif (
-            var in SEED_MARKER_DIR_VARS
-            and not upgrade
-            and not sample_data_off(kit_vars)
-            and path.parent.exists()
-            and not os.access(path.parent, os.W_OK)
-        ):
-            blocked[var] = f"{path.parent} is not writable, and the seed marker is written there"
     if kit_vars.get("FLIP_UID", "").strip() == str(invoking_ids()[0]):
         create = "create them yourself with mkdir -p: the containers run as you (FLIP_UID)."
     else:
@@ -1322,6 +1462,53 @@ def check_data_dir_paths(
             ],
         )
     return Check(label, Status.PASS, "absolute")
+
+
+def check_data_root(kit_vars: dict[str, str], kit_present: bool, kit_file: Path, kit_path: str) -> Check:
+    """FLIP_DATA_ROOT moves no data and is one trust's (FLIP#2113).
+
+    FAIL when it would start a store that holds data at its old default on an empty folder under the root
+    (a root added to a running site), or when another kit beside this one names the same root.
+    """
+    label = "Data root"
+    if not kit_present:
+        return Check(label, Status.PENDING, "pending — needs kit file")
+    root = data_root(kit_vars)
+    if not root:
+        return Check(label, Status.PASS, "unset: each store keeps its own default")
+    if data_root_error(kit_vars):
+        return Check(label, Status.FAIL, "malformed: see Data dir paths")
+    shared = sorted(
+        other.name
+        for other in kit_file.parent.glob(".env.*")
+        if other != kit_file and not other.name.endswith(".example") and data_root(read_kit_vars(other)) == root
+    )
+    if shared:
+        return Check(
+            label,
+            Status.FAIL,
+            f"{root} is also the root of {', '.join(shared)}: the trusts would share their databases and archives",
+            hints=[f"Give {kit_path} its own FLIP_DATA_ROOT, e.g. /opt/flip/<CODE>-<hub>."],
+        )
+    slot = kit_vars.get("FL_KIT_SLOT_NUMBER", "").strip() or "<N>"
+    moved = [
+        f"{var} ({old} → {Path(root) / folder})"
+        for var, folder in DATA_ROOT_FOLDERS.items()
+        if not kit_vars.get(var, "").strip()
+        and _in_use(old := Path(PRE_ROOT_DEFAULTS[var].format(slot=slot)))
+        and not _in_use(Path(root) / folder)
+    ]
+    if moved:
+        return Check(
+            label,
+            Status.FAIL,
+            "would start on empty folders, leaving data behind: " + "; ".join(moved),
+            hints=[
+                f"FLIP_DATA_ROOT moves no data. Set each of these in {kit_path} to where it is now,",
+                "or move the data under the root with the stack stopped, never as part of an upgrade.",
+            ],
+        )
+    return Check(label, Status.PASS, root)
 
 
 IMAGE_USERS = (
@@ -1375,37 +1562,121 @@ def kit_file_label(kit_file: Path, repo_root: Path) -> str:
         return str(kit_file)
 
 
-def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None, upgrade: bool = False) -> list[Check]:
+# What a READY checklist does not show (FLIP#2075). The first line heads every report; the rest are keyed
+# by row name and written only when that row ran.
+STARTS_NOTHING = "The checklist starts nothing: whether the stack comes up and works is not shown here."
+_FROM_THIS_HOST = (
+    "Outbound reachability was asked from this host, as the user who ran the checklist, at the time of the run. "
+    "The containers' own route, with their proxy settings, was not tried, and an endpoint that answers does not "
+    "show that anything else is blocked."
+)
+_KIT_FILES_ONLY = (
+    "The FL kit was checked for its folders and files, and that the FL client can read them. Its certificates "
+    "were not read, so one that has expired or was issued for another hub is not seen."
+)
+_DATA_DIRS = (
+    "The data directories were checked for where they are, who owns them and whether they are empty. What they "
+    "hold, and the free space under them, were not."
+)
+LIMITS: dict[str, tuple[str, ...]] = {
+    "Hub API reachable": (_FROM_THIS_HOST,),
+    "FL endpoint reachable": (
+        _FROM_THIS_HOST,
+        "The FL endpoint was asked for a TCP connection only: a proxy that re-signs TLS breaks the FL client and "
+        "is not seen here.",
+    ),
+    "Image registries reachable": (
+        _FROM_THIS_HOST,
+        "The registry hosts were asked for a TCP connection only: no image was pulled and no login was tried.",
+    ),
+    "Kit credentials (5 keys)": (
+        "The kit's credentials are filled in. Whether the hub accepts them is not shown until the trust's first "
+        "heartbeat.",
+    ),
+    "FL kit contents (nvflare)": (_KIT_FILES_ONLY,),
+    "FL kit contents (flower)": (_KIT_FILES_ONLY,),
+    "Trust-local passwords": (
+        "Trust-local passwords were compared with the template's defaults only. Their strength was not judged.",
+    ),
+    "DICOM sender whitelist": (
+        "The DICOM sender list was read from the kit file. The running receiver was not asked what it accepts.",
+    ),
+    "OMOP data dir": (_DATA_DIRS,),
+    "Orthanc storage dir": (_DATA_DIRS,),
+}
+
+
+def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[Check]:
     kit_file = kit_file or repo_root / "trust" / f".env.{kit}"
     kit_path = kit_file_label(kit_file, repo_root)
     kit_vars = read_kit_vars(kit_file)
     kit_present = kit_file.is_file()
     fl_kit_dir = kit_vars.get("FL_KIT_DIR", "")
 
-    return [
-        check_swarm(),
-        check_kit_file(kit, kit_file, kit_path),
-        check_hub_shared(kit_vars, kit_present),
-        check_hub_shared_current(kit_vars, kit_present),
-        check_hub_reachable(kit_vars, kit_present),
-        check_fl_endpoint_reachable(kit_vars, kit_present),
-        check_registries_reachable(),
-        check_kit_credentials(kit_vars, kit_present, kit, kit_path),
-        check_expected_trust_id_self_check(kit_vars, kit_present, kit, kit_path),
-        check_fl_kit_dir_set(kit_vars, kit_present, kit, kit_path),
-        check_fl_kit_dir_exists(fl_kit_dir, kit_present),
-        check_fl_kit_contents(kit_vars, kit_present),
-        check_gpu_capacity(kit_vars, kit_present, kit, kit_path),
-        check_site_privacy_policy(kit_vars, kit_present, kit, repo_root, kit_path),
-        check_governance_document(kit_vars, kit_present, kit, repo_root, kit_file),
-        check_unrotated_passwords(kit_vars, kit_present, repo_root, kit, kit_path),
-        check_log_level(kit_vars, kit_present, kit_path),
-        check_sample_data(kit_vars, kit_present, kit_path),
-        check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
-        check_data_dir("Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit_vars, kit_present, repo_root, image_uid=999),
-        check_data_dir_paths(kit_vars, kit_present, kit_path, kit, upgrade),
-        check_container_uid(kit_vars, kit_present, kit_path, kit),
+    rows = [
+        partial(check_host_os),
+        partial(check_swarm),
+        partial(check_kit_file, kit, kit_file, kit_path),
+        partial(check_hub_shared, kit_vars, kit_present),
+        partial(check_hub_shared_current, kit_vars, kit_present),
+        partial(check_hub_reachable, kit_vars, kit_present),
+        partial(check_fl_endpoint_reachable, kit_vars, kit_present),
+        partial(check_registries_reachable),
+        partial(check_kit_credentials, kit_vars, kit_present, kit, kit_path),
+        partial(check_expected_trust_id_self_check, kit_vars, kit_present, kit, kit_path),
+        partial(check_fl_kit_dir_set, kit_vars, kit_present, kit, kit_path),
+        partial(check_fl_kit_dir_exists, fl_kit_dir, kit_present),
+        partial(check_fl_kit_contents, kit_vars, kit_present),
+        partial(check_gpu_capacity, kit_vars, kit_present, kit, kit_path),
+        partial(check_site_privacy_policy, kit_vars, kit_present, kit, repo_root, kit_path),
+        partial(check_governance_document, kit_vars, kit_present, kit, repo_root, kit_file),
+        partial(check_unrotated_passwords, kit_vars, kit_present, repo_root, kit, kit_path),
+        partial(check_log_level, kit_vars, kit_present, kit_path),
+        partial(check_dicom_senders, kit_vars, kit_present, kit_path),
+        partial(check_sample_data, kit_vars, kit_present, kit_path),
+        partial(check_data_dir, "OMOP data dir", "OMOP_DATA_DIR", kit_vars, kit_present, repo_root),
+        partial(
+            check_data_dir,
+            "Orthanc storage dir",
+            "ORTHANC_STORAGE_DIR",
+            kit_vars,
+            kit_present,
+            repo_root,
+            image_uid=999,
+        ),
+        partial(check_data_dir_paths, kit_vars, kit_present, kit_path, kit),
+        partial(check_data_root, kit_vars, kit_present, kit_file, kit_path),
+        partial(check_container_uid, kit_vars, kit_present, kit_path, kit),
     ]
+    checks: list[Check] = []
+    for row in rows:
+        try:
+            checks.append(row())
+        except Exception as error:  # noqa: BLE001 — one row that raises is that row's ERROR; the rest still report
+            checks.append(trust_checks.could_not_run(row.func.__name__.removeprefix("check_").replace("_", " "), error))
+    return checks
+
+
+def write_report(checks: list[Check], out: Path, kit: str, started: datetime) -> None:
+    """The checklist as a report file. A folder that cannot be written is a note, never a failed checklist."""
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        path = trust_checks.write_report(
+            checks,
+            out,
+            stem=f"checklist-{kit}-{started:%Y%m%dT%H%M%SZ}",
+            latest=f"latest-checklist-{kit}",
+            title=f"Onboarding checklist: {kit}",
+            started=started.strftime(form),
+            finished=datetime.now(timezone.utc).strftime(form),
+            not_covered=[STARTS_NOTHING, *trust_checks.not_covered(checks, LIMITS)],
+            shape="compose",
+            kit=kit,
+        )
+    except OSError as error:
+        print(f"\n  Report not written to {out}: {error}")
+        return
+    print(f"\n  Report: {path}")
 
 
 def main() -> None:
@@ -1417,7 +1688,7 @@ def main() -> None:
         "kit",
         nargs="?",
         default=None,
-        help="Slot name (e.g. Trust_2). Defaults to Trust_2 — the conventional on-prem slot.",
+        help="Kit code, the <CODE> in trust/.env.<CODE>.<hub> (e.g. GSTT). Defaults to Trust_2 when run directly.",
     )
     parser.add_argument(
         "--kit-file",
@@ -1430,11 +1701,7 @@ def main() -> None:
         help="Running as the gate of a make verb (up-onprem-trust, upgrade-onprem-trust): on READY, "
         "let it continue rather than suggest a command.",
     )
-    parser.add_argument(
-        "--upgrade",
-        action="store_true",
-        help="Judge the kit for an upgrade of a running site (upgrade-onprem-trust), which never seeds.",
-    )
+    parser.add_argument("--out", type=Path, help="Also write the checklist as a JSON and markdown report here.")
     args = parser.parse_args()
 
     # The governance and site-privacy checks run stdlib tomllib under this interpreter.
@@ -1459,10 +1726,16 @@ def main() -> None:
     print(f"  {BOLD}Checks:{RESET}")
     print()
 
-    checks = run_checks(kit, repo_root, kit_file, args.upgrade)
-    label_width = max(len(c.label) + 1 for c in checks)  # +1 for the trailing ":"
+    started = datetime.now(timezone.utc)
+    try:
+        checks = run_checks(kit, repo_root, kit_file)
+    except Exception as error:  # noqa: BLE001 — a checklist that broke says nothing about the host
+        checks = [trust_checks.could_not_run("Checklist", error)]
+    label_width = max(len(c.name) + 1 for c in checks)  # +1 for the trailing ":"
     for c in checks:
         render_check(c, label_width)
+    if args.out:
+        write_report(checks, args.out, kit, started)
 
     n_pass = sum(1 for c in checks if c.status == Status.PASS)
     n_fail = sum(1 for c in checks if c.status == Status.FAIL)
@@ -1470,7 +1743,7 @@ def main() -> None:
     n_warn = sum(1 for c in checks if c.status == Status.WARN)
     # Warnings are advisory — they don't block readiness, but they DO count
     # toward the summary so the operator can see them in the headline.
-    is_ready = n_fail == 0 and n_pending == 0
+    is_ready = trust_checks.exit_code(checks) == 0
 
     print()
     if is_ready:
@@ -1511,10 +1784,16 @@ def main() -> None:
     parts = [f"{n_pass} pass", f"{n_fail} fail", f"{n_pending} pending"]
     if n_warn:
         parts.append(f"{n_warn} warn")
+    n_error = sum(1 for c in checks if c.status == Status.ERROR)
+    if n_error:
+        parts.append(f"{n_error} could not run")
     heading(f"Status: NOT READY  ({', '.join(parts)})")
-    print(f"  Fix the {RED}❌{RESET} items and resolve the {YELLOW}⏳{RESET} pending steps above.")
+    if n_error:
+        print(f"  The checklist itself broke ({Status.ERROR.glyph} above): that says nothing about this host yet.")
+    if n_fail or n_pending:
+        print(f"  Fix the {RED}❌{RESET} items and resolve the {YELLOW}⏳{RESET} pending steps above.")
     print()
-    sys.exit(1)
+    sys.exit(trust_checks.exit_code(checks))
 
 
 if __name__ == "__main__":

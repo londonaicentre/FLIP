@@ -180,7 +180,9 @@ resource "aws_iam_role_policy" "plan_deny_data_reads" {
 # This is not the widening it looks like. To plan at all the role must read the
 # state object, and state already stores this secret's value in clear — the same
 # AES_KEY_BASE64 and FL API key. The containment is unchanged: the
-# role still cannot write anything, here or to state.
+# role still cannot write anything, here or to state. A Flower estate's
+# module.flower_hub_secret (#2162) is refreshed the same way, and its two values
+# are random_password results that state holds too.
 data "aws_iam_policy_document" "plan_read_flip_api_secret" {
   # checkov:skip=CKV_AWS_356:the kms:Decrypt statement below cannot name the key without making this bootstrap depend on the FLIP root — see its comment; the kms:ViaService condition plus the scoped GetSecretValue above is the actual boundary
   statement {
@@ -194,6 +196,7 @@ data "aws_iam_policy_document" "plan_read_flip_api_secret" {
     # name on its own cannot be matched exactly.
     resources = [
       "arn:${data.aws_partition.current.partition}:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:${var.flip_api_secret_name}-*",
+      "arn:${data.aws_partition.current.partition}:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:${var.flower_hub_secret_name}-*",
     ]
   }
 
@@ -210,7 +213,7 @@ data "aws_iam_policy_document" "plan_read_flip_api_secret" {
   #
   # The effective boundary is the intersection with the statement above: this
   # role can only decrypt through Secrets Manager in this region, and the only
-  # secret it may read is FLIP_API.
+  # secrets it may read are FLIP_API and, on a Flower estate, flower-hub.
   statement {
     sid       = "DecryptFlipApiSecret"
     effect    = "Allow"

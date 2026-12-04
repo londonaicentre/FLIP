@@ -85,7 +85,8 @@ The kit file carries the settings for both keys, and the other values the Trust 
 
 A Trust must be **registered on the hub** before it can connect, by step 2 of :doc:`/deploy-flip/onboarding-a-trust`
 or through the Add-Trust admin flow. Command-line registration writes the API key and internal service key into the
-kit file. A Trust added in the UI has no keys until its kit is first downloaded from its card; ``make -C trust
+kit file. A Trust added in the UI has no keys until its kit is first downloaded from
+**Trust settings** on **My Trust**; ``make -C trust
 install-kit`` then writes them into the kit file on the trust host (:ref:`onboarding-kit-from-ui`). No
 hub redeploy is needed: the hub reads its Trust list live on every request.
 
@@ -261,7 +262,9 @@ The ``data-access-api`` runs the project's cohort query against the Trust's OMOP
    * - Endpoint
      - Returns
    * - ``POST /cohort``
-     - Aggregate statistics the researcher sees while refining the query.
+     - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
+       modality breakdowns. Only ``trust-api`` may call it: it needs the same second proof as the routes that
+       record a frozen cohort, which the FL client does not hold.
    * - ``POST /cohort/dataframe``
      - The row-level table an FL client trains on (``flip.get_dataframe``).
    * - ``POST /cohort/accession-ids``
