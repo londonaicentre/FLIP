@@ -511,6 +511,7 @@ class FakeXnat:
         ]
         self.series = ("series-a", 1)
         self.import_answer = (200, "")
+        self.experiments_status = 200
         self.calls = []
         self.__dict__.update(overrides)
 
@@ -519,6 +520,8 @@ class FakeXnat:
         if (method, path) == ("GET", "/xapi/projects/FLIPSELFTEST/containers"):
             return 200, json.dumps(self._next(self.container_answers))
         if (method, path) == ("GET", "/data/experiments?project=FLIPSELFTEST&format=json"):
+            if self.experiments_status != 200:
+                return self.experiments_status, "Internal Server Error"
             return 200, json.dumps({"ResultSet": {"Result": self._next(self.experiment_answers)}})
         if (method, path) not in self.routes:
             raise AssertionError(f"unexpected XNAT call: {method} {path}")
@@ -529,6 +532,8 @@ class FakeXnat:
         return answers.pop(0) if len(answers) > 1 else answers[0]
 
     def smallest_series(self, orthanc_creds):
+        if isinstance(self.series, Exception):
+            raise self.series
         return self.series
 
     def import_series(self, orthanc_creds, series_id, project):
@@ -550,6 +555,39 @@ class Clock:
 def _convert(xnat, timeout=600, creds="flip:s3cret"):
     clock = Clock()
     return node_checks.check_conversion(xnat, creds, timeout, poll=10, sleep=clock.sleep, clock=clock)
+
+
+def test_an_orthanc_with_no_convertible_series_skips_the_row_and_creates_nothing():
+    """A PACS mirror of DX chest X-rays only: XNAT converts none of it, which is not this node's fault."""
+    xnat = FakeXnat(series=None)
+
+    check = _convert(xnat)
+
+    assert check.status is node_checks.trust_checks.Status.SKIPPED, check
+    assert "CR, CT, MR, PT" in check.detail
+    assert not any(c[0] in ("POST", "DELETE", "IMPORT") for c in xnat.calls)
+
+
+def test_an_orthanc_that_does_not_answer_fails_saying_so_not_that_modalities_are_missing():
+    xnat = FakeXnat(series=node_checks.OrthancQueryError("curl: (22) The requested URL returned error: 401"))
+
+    check = _convert(xnat)
+
+    assert not check.ok
+    assert "could not ask Orthanc" in check.detail
+    assert "401" in check.detail
+    assert not any(c[0] in ("POST", "DELETE", "IMPORT") for c in xnat.calls)
+
+
+def test_a_session_listing_xnat_refuses_fails_with_its_status_not_as_an_empty_archive():
+    xnat = FakeXnat(experiments_status=500)
+
+    check = _convert(xnat)
+
+    assert not check.ok
+    assert "HTTP 500" in check.detail
+    assert "archived no session" not in check.detail
+    assert xnat.calls[-1][0] == "DELETE"
 
 
 def test_a_series_converted_to_nifti_passes_and_the_project_is_deleted():
@@ -793,11 +831,9 @@ def test_an_unreadable_project_listing_creates_and_deletes_nothing():
     assert not [c for c in xnat.calls if c[0] in ("POST", "DELETE")]
 
 
-def test_no_orthanc_credential_or_no_series_fails_before_anything_is_created():
-    assert not _convert(FakeXnat(), creds=None).ok
-    xnat = FakeXnat(series=None)
-    check = _convert(xnat)
-    assert not check.ok
+def test_no_orthanc_credential_fails_before_anything_is_created():
+    xnat = FakeXnat()
+    assert not _convert(xnat, creds=None).ok
     assert not [c for c in xnat.calls if c[0] in ("POST", "DELETE")]
 
 
@@ -883,9 +919,20 @@ def test_the_series_is_chosen_among_the_modalities_xnat_can_convert(tmp_path):
     """A DX chest X-ray archives, but XNAT's Container Service cannot resolve its scan, so it is never offered."""
     cluster = ShellCluster(tmp_path, find_answer="[]")
 
-    node_checks.XnatPod(cluster, "xnat-web-0").smallest_series("flip:s3cret")
+    assert node_checks.XnatPod(cluster, "xnat-web-0").smallest_series("flip:s3cret") is None
 
-    assert '"Modality": "CR\\\\CT\\\\MR\\\\PT"' in cluster.args()
+    args = cluster.args()
+    query, _ = json.JSONDecoder().raw_decode(args, args.index('{"Level"'))
+    assert query["Query"]["Modality"].split("\\") == ["CR", "CT", "MR", "PT"]
+    assert query["Limit"] == node_checks.SERIES_SAMPLE
+
+
+def test_an_orthanc_query_that_fails_raises_instead_of_reading_as_no_series(tmp_path):
+    cluster = ShellCluster(tmp_path)
+    cluster.env["PATH"] = "/nonexistent"
+
+    with pytest.raises(node_checks.OrthancQueryError):
+        node_checks.XnatPod(cluster, "xnat-web-0").smallest_series("flip:s3cret")
 
 
 def test_the_import_posts_the_series_zip_into_the_project(tmp_path):

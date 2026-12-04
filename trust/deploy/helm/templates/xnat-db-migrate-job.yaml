@@ -109,9 +109,9 @@ metadata:
     "helm.sh/hook-weight": "-10"
     "helm.sh/hook-delete-policy": before-hook-creation
 rules:
-  # One Deployment, by name, read and scaled. No `create`, no `delete`, nothing else in the
-  # namespace, and no `secrets`: the two passwords arrive as env from the Secret the kubelet
-  # mounts without consulting this account.
+  # One Deployment, by name: read, scaled, and its claim on spec.replicas released. No `create`,
+  # no `delete`, nothing else in the namespace, and no `secrets`: the two passwords arrive as env
+  # from the Secret the kubelet mounts without consulting this account.
   - apiGroups: ["apps"]
     resources: ["deployments"]
     resourceNames: ["{{ $fullname }}-xnat-web"]
