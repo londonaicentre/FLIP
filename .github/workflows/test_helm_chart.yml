@@ -30,6 +30,8 @@ on:
       - "trust/seed_trust.sh"
       # The pin trustData.version must match (tests/test_trust_data_pin.py).
       - "trust/.data_version"
+      # The trust-seed hook fetches it at that ref and checks the sample data against it.
+      - "trust/.data_manifest.json"
       # Read by tests/test_plugin_roster_and_timeout.py.
       - "trust/xnat/artifacts.manifest"
       # The seed tools that same hook installs from that ref and runs (TOOLS_SPEC's
@@ -66,6 +68,7 @@ on:
       - "trust/seed_trust.sh"
       # The pin trustData.version must match (tests/test_trust_data_pin.py).
       - "trust/.data_version"
+      - "trust/.data_manifest.json"
       - "trust/xnat/artifacts.manifest"
       - "trust/omop-db/**"
       - ".gitignore"
