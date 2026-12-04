@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
+import gpu_driver
 import trust_checks
 from trust_checks import Check, failed, passed, skipped, verdict
 
@@ -56,6 +57,7 @@ ROWS = (
     "orthanc requires auth",
     "xnat c-store",
     "dcm2niix conversion",
+    "gpu driver",
     "fl client running",
     "hub heartbeat",
     "declared endpoints reachable",
@@ -88,6 +90,10 @@ LIMITS = {
     "undeclared destinations blocked": (
         f"Outbound access was sampled, not proven: {' and '.join(UNDECLARED)} on port 443, from trust-api and the FL "
         "client. Other hosts, ports and containers were not tried.",
+    ),
+    "gpu driver": (
+        "The NVIDIA driver was asked on the host this check ran on: on a cluster, that is a node only when the check "
+        "runs on one.",
     ),
     "fl client isolated": (
         "Isolation was tried from the FL client's container to the ports its row names, at the time of the run. "
@@ -776,6 +782,16 @@ def _convert(
     return passed(name, f"a {instances}-instance series converted to {nifti[0]} in {elapsed}s")
 
 
+def check_gpu_driver(ask: Callable[[], tuple[bool | None, str]] = gpu_driver.nvml) -> Check:
+    """The host can start a GPU container: a driver update without a reboot stops every new one (FLIP#2309)."""
+    ok, detail = ask()
+    if ok is None:
+        return skipped("gpu driver", detail)
+    if ok:
+        return passed("gpu driver", f"NVIDIA {detail} answers")
+    return failed("gpu driver", gpu_driver.explain(detail))
+
+
 def check_fl_client(node: Node, settle_seconds: int, sleep: Callable[[float], None] = time.sleep) -> Check:
     """The FL client stays up. One look proves nothing (a crash-looping pod is briefly Running),
     so sample twice a settle period apart: running both times, no restart in between."""
@@ -810,6 +826,7 @@ def run_checks(
     find_drift: Callable[[], Check] | None = None,
     conversion_timeout: int = 600,
     fl_settle_seconds: int = 45,
+    gpu: Callable[[], Check] = check_gpu_driver,
 ) -> list[Check]:
     """Every row of :data:`ROWS`, in order, printing each as it lands.
 
@@ -867,6 +884,7 @@ def run_checks(
 
         attempt("dcm2niix conversion", conversion)
     if fl_enabled:
+        attempt("gpu driver", gpu)
         attempt("fl client running", lambda: check_fl_client(node, fl_settle_seconds))
     if no_hub:
         skip("hub heartbeat", no_hub)

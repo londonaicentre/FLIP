@@ -186,6 +186,18 @@ def docker_free_gb() -> float:
         return float("inf")  # not readable as this user: nothing to judge by
 
 
+def gpu_driver_error() -> str:
+    """Why nvidia-smi cannot answer on a host that has it ("" when it answers or is absent): a driver update without a
+    reboot starts no GPU container, so no tutorial or FL client would run (FLIP#2309)."""
+    try:
+        done = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        return ""
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"nvidia-smi did not run: {e}"
+    return "" if done.returncode == 0 else " ".join(f"{done.stdout} {done.stderr}".split())
+
+
 def gpu_processes() -> list[str]:
     """Processes holding the GPU now (another tenant's, on a shared host)."""
     try:
@@ -226,6 +238,9 @@ def run(selected: list[str], instance: str, offset: int, data_root: Path) -> tup
         failures += missing
         warnings += absent
     if wanted & (TUTORIAL_GATES | {"instance"}):
+        broken = gpu_driver_error()
+        if broken:
+            failures.append(f"the GPU cannot be used: {broken} (after a driver update, reboot the host)")
         held = gpu_processes()
         if held:
             warnings.append(f"{len(held)} process(es) already on the GPU: {'; '.join(held[:3])}")
