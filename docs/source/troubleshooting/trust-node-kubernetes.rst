@@ -337,6 +337,38 @@ leaves those keys alone:
 
 Helm 3 never raises this conflict.
 
+.. _ts-k8s-xnat-web-replicas-conflict:
+
+Upgrade refused: ``conflict with "Python-urllib"`` on xnat-web's replicas
+==========================================================================
+
+.. code-block:: text
+
+   Error: UPGRADE FAILED: conflict occurred while applying object
+   flip-trust/trust-release-flip-trust-xnat-web apps/v1, Kind=Deployment:
+   Apply failed with 1 conflict: conflict with "Python-urllib" using apps/v1: .spec.replicas
+
+XNAT is down: xnat-web is at 0 replicas, while xnat-db restores the dump on PostgreSQL 16.
+
+**Cause.** An upgrade to v0.17.0 from a release on PostgreSQL 12 runs a hook first. The hook stops xnat-web to
+dump the database, and that write leaves it as the owner of xnat-web's ``spec.replicas``. Helm 4 then refuses to
+set the field. Releases after v0.17.0 hand the field back themselves.
+
+**Fix.** Let xnat-db finish its restore (``kubectl -n flip-trust get pod <release>-xnat-db-0`` shows ``1/1``),
+then remove that one ``managedFields`` entry and deploy again at the same tag:
+
+.. code-block:: shell
+
+   D=trust-release-flip-trust-xnat-web
+   i=$(kubectl -n flip-trust get deploy $D --show-managed-fields -o json \
+     | python3 -c 'import json,sys; m=json.load(sys.stdin)["metadata"]["managedFields"]; print(next(n for n,e in enumerate(m) if e["manager"]=="Python-urllib"))')
+   kubectl -n flip-trust patch deploy $D --type=json -p "[{\"op\":\"test\",\"path\":\"/metadata/managedFields/$i/manager\",\"value\":\"Python-urllib\"},{\"op\":\"remove\",\"path\":\"/metadata/managedFields/$i\"}]"
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=<tag> FORCE=1
+   make -C trust/deploy/helm xnat-init KIT=<CODE> HUB=<env>
+
+The ``test`` operation makes the patch refuse to remove anything but that entry. Do not use
+``--force-conflicts``, for the reason in :ref:`ts-k8s-secret-conflict`.
+
 .. _ts-k8s-recreate-forbidden:
 
 Upgrade refused: ``rollingUpdate: Forbidden`` on a ``Recreate`` Deployment

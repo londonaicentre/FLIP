@@ -28,6 +28,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -65,6 +66,8 @@ class _FakeApiServer:
         self.garbage_pods = garbage_pods
         self.scales: list[int] = []
         self.pod_calls = 0
+        # The Deployment's managedFields, by manager: Helm applied it, and each update adds its manager.
+        self.managers: list[str] = ["helm"]
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -94,7 +97,8 @@ class _FakeApiServer:
                     outer.pod_calls += 1
                     self._send(200, {"items": [{"metadata": {"name": name}} for name in answer]})
                 else:
-                    self._send(200, {"spec": {"replicas": outer.replicas}})
+                    managed = [{"manager": name, "operation": "Update"} for name in outer.managers]
+                    self._send(200, {"metadata": {"managedFields": managed}, "spec": {"replicas": outer.replicas}})
 
             def do_PATCH(self):  # noqa: N802
                 length = int(self.headers.get("Content-Length", 0))
@@ -102,6 +106,18 @@ class _FakeApiServer:
                 if outer.refuse:
                     self._send(403, {"message": "deployments is forbidden"})
                     return
+                if self.headers["Content-Type"] == "application/json-patch+json":
+                    # Only managedFields entries are removed, each guarded by a test of its manager.
+                    for test, remove in zip(body[::2], body[1::2], strict=True):
+                        index = int(remove["path"].rsplit("/", 1)[1])
+                        assert test["path"] == f"/metadata/managedFields/{index}/manager"
+                        assert outer.managers[index] == test["value"]
+                        del outer.managers[index]
+                    self._send(200, {})
+                    return
+                manager = parse_qs(urlparse(self.path).query).get("fieldManager", ["Python-urllib"])[0]
+                if manager not in outer.managers:
+                    outer.managers.append(manager)
                 outer.scales.append(body["spec"]["replicas"])
                 self._send(200, {})
 
@@ -182,6 +198,7 @@ def test_xnat_web_is_stopped_before_the_dump_and_left_down_on_success(plan_dir: 
         assert server.scales == [0]
         assert (plan_dir / "go").exists()
         assert server.pod_calls >= 3, "the wait must keep polling while a terminating pod is listed"
+        assert server.managers == ["helm"], "the upgrade's server-side apply must find spec.replicas unclaimed"
 
 
 def test_a_failed_dump_puts_xnat_web_back_before_the_job_fails(plan_dir: Path):
@@ -189,6 +206,7 @@ def test_a_failed_dump_puts_xnat_web_back_before_the_job_fails(plan_dir: Path):
         _answer(plan_dir, "failed")
         assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
         assert server.scales == [0, 2], "xnat-web must come back at the replica count it had"
+        assert server.managers == ["helm"], "the next upgrade's apply must not stop on the restore's claim"
 
 
 def test_a_dump_that_never_reports_times_out_and_restores(plan_dir: Path):
@@ -264,3 +282,18 @@ def test_an_absent_replica_count_reads_as_one(plan_dir: Path):
         _answer(plan_dir, "failed")
         assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
         assert server.scales == [0, 1]
+
+
+def test_a_replicas_claim_that_cannot_be_dropped_is_reported_and_the_dump_still_counts(plan_dir: Path, capsys):
+    """Releasing the field is after the dump: failing it must not undo a good dump, only say what is left."""
+    with _FakeApiServer(pods=[[]]) as server:
+        _answer(plan_dir, "ok")
+        api = _api(server.url)
+
+        def refuse(namespace: str, deployment: str) -> None:
+            raise scale.ApiError("PATCH -> HTTP 403")
+
+        api.release_replicas = refuse
+        assert scale.run(api, _args(plan_dir, server.url)) == 0
+        assert server.scales == [0]
+    assert scale.FIELD_MANAGER in capsys.readouterr().err
