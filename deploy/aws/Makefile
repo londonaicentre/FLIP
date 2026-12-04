@@ -511,84 +511,13 @@ FL_KIT_SLOT_NUMBER = $(shell sed -n 's/^FL_KIT_SLOT_NUMBER=//p' $(KIT_FILE) 2>/d
 
 
 .PHONY: provision-local-trust
-# Run this ON the trust host. Configures the machine via Ansible (local connection) and
-# downloads the FL participant kit from S3. Requires ANSIBLE_BECOME_PASS in the environment.
-# The S3 kit download needs AWS credentials (fine for FLIP-team testing); for real on-prem
-# trusts the participant kit is delivered to the operator out-of-band.
+# Run ON the trust host, with ANSIBLE_BECOME_PASS set: Ansible over a local connection, then the FL kit
+# from S3. The steps and their reasons: scripts/provision-local-trust.sh.
 provision-local-trust: ## Provision the on-prem (local) trust host: install Docker + deps, stage the FL kit
-	@echo "🔧 Provisioning the on-premises Trust host (this machine)..."
-	@uv sync
-	@uv run ansible-galaxy install -r $(ONPREM_ANSIBLE_DIR)/requirements.yml
-	@if [ -z "$$ANSIBLE_BECOME_PASS" ]; then \
-		echo ""; \
-		echo "❌  ANSIBLE_BECOME_PASS is not set. Run this in your fish terminal first:"; \
-		echo ""; \
-		echo "     set -x ANSIBLE_BECOME_PASS (read -s -P 'Sudo password: ')"; \
-		echo ""; \
-		echo "   Then re-run this make target."; \
-		echo ""; \
-		exit 1; \
-	fi
-	@echo "🔐 Authenticating sudo and creating temporary NOPASSWD entry..."
-	@CURR_USER=$$(id -un); \
-		echo "$$ANSIBLE_BECOME_PASS" | sudo -S sh -c \
-			"echo '$$CURR_USER ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/flip-ansible-local && chmod 440 /etc/sudoers.d/flip-ansible-local" \
-			2>/dev/null || { echo "❌  sudo authentication failed — check your password."; exit 1; }; \
-		echo "✅ Authenticated. Running Ansible playbook..."; \
-		trap 'sudo -n rm -f /etc/sudoers.d/flip-ansible-local' EXIT INT TERM; \
-		ANSIBLE_BECOME_PASS= uv run ansible-playbook \
-			-i "localhost," \
-			-e ansible_connection=local \
-			-e ansible_python_interpreter=/usr/bin/python3 \
-			-e fl_backend=$(FL_BACKEND) \
-			$(ONPREM_ANSIBLE_DIR)/onprem.yml; \
-		PLAY_RC=$$?; \
-		exit $$PLAY_RC
-	@echo "📦 Downloading the FL participant kit for the on-prem trust from S3..."
-ifeq ($(FL_BACKEND),nvflare)
-	@[ -n "$(FL_KIT_SLOT)" ] || (echo ""; echo "❌  FL_KIT_SLOT not found — is $(KIT_FILE_LABEL) present with FL_KIT_SLOT set?"; echo ""; exit 1)
-	@umask 077 && TRUST_KIT_DIR=/tmp/$(FL_KIT_SLOT)_kit && \
-	  rm -rf $$TRUST_KIT_DIR && mkdir -p $$TRUST_KIT_DIR && \
-	  $(_AWS_ENV) aws s3 sync \
-	    s3://$(AICENTRE_BUCKET_NAME)/fl-flare-participant-kits/$(FL_KIT_DATE)/net-1/services/$(FL_KIT_SLOT)/ \
-	    $$TRUST_KIT_DIR && \
-	  echo "" && \
-	  echo "  # Deploy the $(FL_KIT_SLOT) FLARE participant kit (staged at $$TRUST_KIT_DIR):" && \
-	  echo "  # \$$FL_KIT_DIR is the kit root from $(KIT_FILE_LABEL) (default /opt/flip/fl-kit):" && \
-	  echo "  sudo mkdir -p /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/startup /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/local /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/transfer" && \
-	  echo "  sudo rsync -av --delete $$TRUST_KIT_DIR/startup/ /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/startup/" && \
-	  echo "  sudo rsync -av --delete $$TRUST_KIT_DIR/local/ /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)/local/" && \
-	  echo "  # fl-client now runs as a non-root uid (GHSA-8465) — hand the rsync'd kit back to" && \
-	  echo "  # this shell's own user so the container can read/write it:" && \
-	  echo "  sudo chown -R \$$(id -u):\$$(id -g) /opt/flip/fl-kit/net-1/services/$(FL_KIT_SLOT)" && \
-	  echo "✅ $(FL_KIT_SLOT) FLARE kit staged"
-else
-	@[ -n "$(FL_KIT_SLOT_NUMBER)" ] || (echo ""; echo "❌  FL_KIT_SLOT_NUMBER not found — is $(KIT_FILE_LABEL) present with FL_KIT_SLOT_NUMBER set?"; echo ""; exit 1)
-	@# The trust's own two files, in a directory of its own that only this user can read: the
-	@# prefix also holds the SuperLink's TLS key and every other slot's credential.
-	@umask 077 && TRUST_KIT_DIR=$$(mktemp -d "$${TMPDIR:-/tmp}/$(KIT)_kit.XXXXXX") && \
-	  $(_AWS_ENV) aws s3 sync \
-	    s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FL_KIT_DATE)/net-1/ \
-	    $$TRUST_KIT_DIR/net-1/ \
-	    --exclude "*" --include "certificates/ca.crt" --include "keys/supernode_credentials_$(FL_KIT_SLOT_NUMBER)" && \
-	  [ -s $$TRUST_KIT_DIR/net-1/certificates/ca.crt ] && \
-	  [ -s $$TRUST_KIT_DIR/net-1/keys/supernode_credentials_$(FL_KIT_SLOT_NUMBER) ] || \
-	  { echo "❌  No Flower kit for slot $(FL_KIT_SLOT_NUMBER) under fl-flower-participant-kits/$(FL_KIT_DATE)/net-1/ — check FLOWER_KIT_DATE."; exit 1; }; \
-	  echo "" && \
-	  echo "  # Deploy the Flower participant kit (staged at $$TRUST_KIT_DIR):" && \
-	  echo "  # \$$FL_KIT_DIR is the kit root from $(KIT_FILE_LABEL) (default /opt/flip/fl-kit);" && \
-	  echo "  # the compose mounts \$$FL_KIT_DIR/net-1/{certificates,keys}:" && \
-	  echo "  sudo mkdir -p /opt/flip/fl-kit/net-1" && \
-	  echo "  sudo rsync -av --delete $$TRUST_KIT_DIR/net-1/ /opt/flip/fl-kit/net-1/" && \
-	  echo "✅ Flower kit staged"
-endif
-	@echo ""
-	@echo "✅ On-premises Trust host provisioned!"
-	@echo ""
-	@echo "⚠️  REMAINING MANUAL STEPS:"
-	@echo "   1. Deploy the staged FL kit into /opt/flip (run the commands printed above)."
-	@echo "   2. Start the trust stack (sudo: this playbook leaves the login user without docker access):"
-	@echo "      cd ../.. && sudo -E make -C trust up-trust KIT=$(KIT) HUB=$(HUB)"
+	@AWS_PROFILE=$(AWS_PROFILE) ONPREM_ANSIBLE_DIR=$(ONPREM_ANSIBLE_DIR) FL_BACKEND=$(FL_BACKEND) \
+	  FL_KIT_SLOT=$(FL_KIT_SLOT) FL_KIT_SLOT_NUMBER=$(FL_KIT_SLOT_NUMBER) KIT_FILE_LABEL=$(KIT_FILE_LABEL) \
+	  AICENTRE_BUCKET_NAME=$(AICENTRE_BUCKET_NAME) FL_KIT_DATE=$(FL_KIT_DATE) KIT=$(KIT) HUB=$(HUB) \
+	  ./scripts/provision-local-trust.sh
 
 .PHONY: status
 status: ## Check deployment status
