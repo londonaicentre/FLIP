@@ -72,7 +72,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 ### Running Services
 
 ```bash
-make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`)
+make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`, `make -C fl-tutorials help`)
 make help-dev              # Every other root command, for platform developers
 make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
@@ -88,7 +88,7 @@ make ui-off                # Stop the UI container (no-op message when HUB is se
 make up-pgadmin            # Start pgadmin only
 make reset-keycloak        # Recreate the dev identity provider from deploy/keycloak/flip-realm.json (after editing it)
 make generate-flower-hub-secrets  # Mint FLOWER_SUPEREXEC_SECRET + FLOWER_SUPERVISOR_KEY into the env file (run by `make up`; FORCE=1 rotates)
-make clean                 # Remove all stopped containers, networks, and images
+make clean                 # Remove the stack and its built images, then prune the whole host (asks first; YES=1 skips)
 make clean-object-store    # Empty the dev object store (stop RustFS, remove ./object-store/)
 make recreate-networks     # Remove + recreate all networks (bridge, except the two trust networks: overlay, for the XNAT swarm stack)
 make central-hub           # Start flip-api + database (no UI)

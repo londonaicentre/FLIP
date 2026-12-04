@@ -89,10 +89,12 @@ holoscan run my_flip_map-x64-workstation-dgpu-linux-amd64:latest -i <dicom-dir> 
 
 **Which model file to pass to `--models`:**
 
-- `model.ts` (TorchScript) works for both templates.
-- A directory bundle (`flip.export --form directory`) needs no `torch.jit`, but only `classification/`
-  can consume one in a packaged MAP. The SDK's `ModelFactory` does not recognise a directory bundle and
-  still hands `MonaiBundleInferenceOperator` a placeholder with no predictor, so `segmentation/` fails
+- `model.ts` (TorchScript) works for both templates. A TorchScript file is a program: loading it runs the code it
+  carries, so package only one you exported yourself from weights you trust.
+- A directory bundle (`flip.export --form directory`) needs no `torch.jit` and loads its weights with
+  `weights_only=True`, though it still runs the code in its `scripts/` and configs, so trust its source too. Only
+  `classification/` can consume one in a packaged MAP. The SDK's `ModelFactory` does not recognise a directory
+  bundle and still hands `MonaiBundleInferenceOperator` a placeholder with no predictor, so `segmentation/` fails
   inside inference.
 
 Verified on an RTX 5090. The packaging guide has the detail, and FLIP#1019 the background.

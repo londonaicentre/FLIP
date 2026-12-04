@@ -37,6 +37,7 @@ with the `full` ML extra (needs a GPU; per-tutorial `make export` builds the ful
 GPU). From the repo root:
 
 ```bash
+make -C fl-tutorials help                                # researcher verbs; help-data: the trust-data publishing steps
 make -C fl-tutorials list-tutorials
 make -C fl-tutorials download-xray-data                  # xray dataset (HF); spleen: download-spleen-data
 make -C fl-tutorials download-arkplus-finetuning-data    # Ark+ TRAIN splits (HF, ~6.3 GB): arkplus_fine_tuning
@@ -88,7 +89,10 @@ run the stack on them with `make up DOCKER_FL_REGISTRY= DOCKER_FL_TAG=dev`.
 The tutorials' mock OMOP data is generated in-tree, per dataset, under `fl-tutorials/datasets/`
 (FLIP#1092). Each project is reproducible without root from a pinned published metadata table and
 verified against the published export by one shared gate
-(`datasets/utils/verify_omop_tables.py --project <name>`):
+(`datasets/utils/verify_omop_tables.py --project <name>`). `make -C fl-tutorials help-data` lists every
+step below. Every target `fl-tutorials/Makefile` forwards is listed by `help` or `help-data`, and each
+tutorial Makefile's `##`-described targets by its own `make help`; `tests/test_fl_tutorials_make_targets.py`
+fails on one that is not (FLIP#2319):
 
 ```bash
 make -C fl-tutorials reproduce-spleen-omop          # fetch -> build -> verify, chained
