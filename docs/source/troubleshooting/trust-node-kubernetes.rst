@@ -377,6 +377,66 @@ The ``test`` operation makes the patch refuse to remove anything but that entry.
 (that only allows a downgrade), and it ends with ``xnat-init``. Do not use ``--force-conflicts``, for the reason in
 :ref:`ts-k8s-secret-conflict`.
 
+.. _ts-k8s-stored-defaults:
+
+A release upgraded by hand keeps old chart defaults
+===================================================
+
+``helm get values trust-release -n flip-trust`` prints hundreds of lines, and after an upgrade the trust still runs
+settings the new chart has changed: images from another registry or without a digest, or a refused render such as
+``xnat.web.adminUser: admin``.
+
+**Cause.** The release was deployed with a full copy of the chart's ``values.yaml``, or upgraded with
+``--reuse-values``. Helm then stores every default of that day as if the site had set it, and each later upgrade
+keeps it. ``make`` deploys have stored only the site's own values since FLIP#2212; a release driven with plain
+``helm upgrade`` is not covered by that fix.
+
+**Fix.** Upgrade once from a file that holds only what the site set:
+
+#. Save the stored values, and fetch the defaults of the chart version the release runs now (not the target's):
+
+   .. code-block:: shell
+
+      umask 077
+      helm get values trust-release -n flip-trust -o yaml > stored.yaml
+      curl -sSfL https://raw.githubusercontent.com/londonaicentre/FLIP/<running tag>/trust/deploy/helm/values.yaml -o defaults.yaml
+
+#. Keep the leaves that differ from those defaults. A key the stored values lack is a default added later, not a
+   site setting, so it is left out:
+
+   .. code-block:: python
+
+      import sys, yaml
+      stored, defaults = (yaml.safe_load(open(f)) for f in sys.argv[1:3])
+      site = {}
+      def walk(x, y, path):
+          if isinstance(x, dict) and isinstance(y, dict):
+              for k in sorted(set(x) | set(y)):
+                  walk(x.get(k), y.get(k), path + [k])
+          elif x != y and x is not None:
+              d = site
+              for k in path[:-1]:
+                  d = d.setdefault(k, {})
+              d[path[-1]] = x
+      walk(stored, defaults, [])
+      yaml.safe_dump(site, open(sys.argv[3], "w"), default_flow_style=False)
+
+#. Read the result and remove what is not a site choice: ``global.image.tag`` (the published chart carries its
+   release's tag), and image repositories or digests that only differ because the stored copy is older than the
+   defaults it was compared with. What remains is short: the PACS, network policy rules, host aliases, node
+   affinities, the names of existing Secrets, switches such as the seed and the vocabulary load.
+#. Render and dry-run against the cluster, then upgrade with that file alone, without ``--reuse-values``:
+
+   .. code-block:: shell
+
+      CHART=oci://ghcr.io/londonaicentre/charts/flip-trust
+      helm upgrade trust-release $CHART --version <X.Y.Z> -n flip-trust -f site.yaml --dry-run=server > /dev/null
+      helm upgrade trust-release $CHART --version <X.Y.Z> -n flip-trust -f site.yaml --timeout 45m
+
+The stored values can hold addresses and, on an old release, passwords: keep both files private and off the hub's
+repository. This route reads no kit, so the trust's Secret must already exist and be named in the file
+(``secrets.existingName``); the chart's hooks (the xnat-db dump, ``xnat-init``) run as on any Helm upgrade.
+
 .. _ts-k8s-recreate-forbidden:
 
 Upgrade refused: ``rollingUpdate: Forbidden`` on a ``Recreate`` Deployment
