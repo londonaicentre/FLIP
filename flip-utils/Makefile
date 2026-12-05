@@ -18,15 +18,22 @@ format_check_command = uv run ruff format --check .
 mypy_command = uv run mypy . --ignore-missing-imports
 test_coverage_command = uv run pytest -s -vv --cov=flip/ --cov-report=term-missing tests/
 
-lint:
+lint: ## Ruff check
 	$(lint_command)
-format:
+format: ## Ruff format, in place
 	uv run ruff format .
-format-check:
+format-check: ## Ruff format --check
 	$(format_check_command)
-mypy:
+mypy: ## Mypy
 	$(mypy_command)
-unit-test:
+unit-test: ## Ruff, format check, mypy, then pytest with coverage (CI's unit-tests.yml)
 	$(lint_command) && $(format_check_command) && $(mypy_command) && $(test_coverage_command)
 
 .PHONY: lint format format-check mypy unit-test
+
+# unit_test, as every other tree spells it.
+unit_test: unit-test ## make unit-test
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

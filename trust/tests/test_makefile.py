@@ -19,6 +19,7 @@ fails here rather than on a live site.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -32,6 +33,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
 from make_dry_run import KIT, assert_data_safe, dry_run, kit_with, main, run_target  # noqa: E402
+
+# What reload-governance runs once make has resolved the services (FLIP#2324).
+RELOAD_SCRIPT = Path(__file__).resolve().parents[1] / "deploy" / "scripts" / "reload_governance.sh"
 
 # The scratch kit as a site that never set the two data dirs.
 DATA_DIRS_UNSET = kit_with("ORTHANC_STORAGE_DIR=/nonexistent/orthanc\nOMOP_DATA_DIR=/nonexistent/omop\n", "")
@@ -318,6 +322,87 @@ class SampleDataOff(unittest.TestCase):
         assert "GUARD-PASSED" in result.stdout, result.stdout
 
 
+def stub_docker(tmp: str) -> dict[str, str]:
+    """A PATH whose ``docker`` prints each call (``CALLED docker …``) except ``ps`` (no containers)."""
+    docker = Path(tmp).resolve() / "docker"
+    docker.write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+    docker.chmod(0o755)
+    return {"PATH": f"{docker.parent}:{os.environ['PATH']}"}
+
+
+class UnseedHasNoOmopDryRun(unittest.TestCase):
+    """`unseed DRY_RUN=1` counts the PACS half and skips the OMOP half, which has no dry run and would delete."""
+
+    def test_unseed_omop_refuses_a_dry_run_before_the_loader_runs(self):
+        for value in ("1", "true"):
+            with self.subTest(value=value):
+                result = run_target("unseed-omop", f"DRY_RUN={value}", "PROJECTS=spleen_project")
+                assert result.returncode != 0, result.stdout
+                assert "unseed-omop has no dry run" in result.stdout, result.stdout + result.stderr
+                assert "unseed-omop TRUST_INDEX" not in result.stdout, result.stdout
+
+    def test_a_dry_unseed_counts_the_pacs_half_and_skips_the_omop_half(self):
+        # orthanc's Makefile reads only DRY_RUN=1: DRY_RUN=true used to reach it as a real delete.
+        for value in ("1", "true"):
+            with self.subTest(value=value):
+                result = run_target("unseed", f"DRY_RUN={value}", "PROJECTS=spleen_project", dry=True)
+                assert result.returncode == 0, result.stdout + result.stderr
+                pacs = result.stdout.split("unseed-orthanc TRUST_INDEX", 1)[1].split("\n\n", 1)[0]
+                assert "DRY_RUN=1" in pacs, pacs
+                assert "unseed-omop skipped" in result.stdout, result.stdout
+                assert "unseed-omop TRUST_INDEX" not in result.stdout, result.stdout
+
+    def test_without_dry_run_it_still_removes(self):
+        out = dry_run("unseed-omop", "PROJECTS=spleen_project")
+        assert "unseed-omop TRUST_INDEX" in out, out
+
+
+class MissingKitNamesTheHub(unittest.TestCase):
+    """A command without HUB reads the development kit; a site's prod or stag kit beside it is named (FLIP#2320)."""
+
+    def test_a_site_kit_beside_the_missing_development_kit_is_named(self):
+        result = run_target("up-trust", "HUB=", hub="prod")
+        assert result.returncode != 0, result.stdout
+        assert "Kit file trust/.env.SCR.development not found" in result.stdout, result.stdout + result.stderr
+        assert "For the kit at trust/.env.SCR.prod add HUB=prod." in result.stdout, result.stdout
+        assert "Copy trust/.env.SCR.development.example" not in result.stdout, result.stdout
+
+    def test_a_site_kit_under_an_older_name_is_named_too(self):
+        result = run_target("up-trust", "HUB=", hub="production")
+        assert result.returncode != 0, result.stdout
+        assert "For the kit at trust/.env.SCR.production add HUB=prod." in result.stdout, result.stdout
+        assert result.stdout.count("Without HUB this reads the development kit.") == 1, result.stdout
+
+    def test_with_no_site_kit_the_development_advice_is_unchanged(self):
+        result = run_target("up-trust", "KIT=NOSUCH", "HUB=", hub="prod")
+        assert result.returncode != 0, result.stdout
+        assert "Copy trust/.env.NOSUCH.development.example" in result.stdout, result.stdout + result.stderr
+        assert "add HUB=" not in result.stdout, result.stdout
+
+
+class XnatCleanAsks(unittest.TestCase):
+    """`make -C trust/xnat clean` prunes the whole host, so it asks before it stops anything (FLIP#2320)."""
+
+    def test_anything_but_yes_stops_before_any_stack_is_touched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for answer in ("", "no\n", "y\n"):
+                with self.subTest(answer=answer):
+                    result = run_target("clean", subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
+                    assert result.returncode != 0, result.stdout
+                    assert "Nothing removed." in result.stdout, result.stdout + result.stderr
+                    assert "CALLED " not in result.stdout, result.stdout
+
+    def test_yes_or_yes_1_stops_every_stack_then_prunes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra, answer in (((), "yes\n"), (("YES=1",), ""), (("YES=true",), "")):
+                with self.subTest(extra=extra):
+                    result = run_target("clean", *extra, subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
+                    assert result.returncode == 0, result.stdout + result.stderr
+                    calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+                    assert calls[0].startswith("CALLED docker stack rm "), calls
+                    assert calls[-1] == "CALLED docker system prune -f", calls
+
+
 class ObservabilityConfigDir(unittest.TestCase):
     """Where the deployed compose mounts its logging config from (FLIP#2246)."""
 
@@ -561,6 +646,50 @@ FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flo
 ON_FLOWER = "FL_BACKEND=flower"
 
 
+def _reload(
+    probe_output: str, policy: bool = True, logged: str = "", up_debug: str = ""
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run reload_governance.sh on NVFLARE against a stub docker; return the result and the calls it made.
+
+    The stub prints ``probe_output`` for every ``compose run`` probe and a ``[governance]`` line naming
+    ``logged`` (by default the document's own hash) for ``compose logs``.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        doc = Path(tmp) / "governance.toml"
+        doc.write_text("[fl_privacy]\n")
+        want = hashlib.sha256(doc.read_bytes()).hexdigest()[:12]
+        calls = Path(tmp) / "calls"
+        stub = Path(tmp) / "docker"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'echo "DEBUG=$DEBUG $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
+            'case "$*" in *" run "*) echo "$PROBE";; *" logs "*) echo "[governance] $LOGGED";; esac\n'
+        )
+        stub.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{tmp}:{os.environ['PATH']}",
+            "CALLS": str(calls),
+            "PROBE": probe_output,
+            "LOGGED": logged or f"policy sha256={want}",
+            "SERVICES": "data-access-api fl-governance-init",
+            "COMPOSE": "docker compose -p trust9",
+            "COMPOSE_UP": "docker compose -p trust9",
+            "UP_DEBUG": up_debug,
+            "TRUST_PROJECT": "trust9",
+            "POLICY_DOC": str(doc) if policy else "",
+            "GOVERNANCE_INIT": "fl-governance-init",
+            "FL_CLIENT_INIT": "fl-client-init",
+            "FL_CLIENT_INIT_PROBE": "test -x /opt/flip/fl-client-init.sh",
+            "API_IMAGE_TAG": "v1",
+            "FL_IMAGE_TAG": "v1",
+        }
+        result = subprocess.run(
+            ["bash", str(RELOAD_SCRIPT)], env=env, capture_output=True, text=True, timeout=60, check=False
+        )
+        return result, calls.read_text() if calls.exists() else ""
+
+
 class Governance(unittest.TestCase):
     """check-governance / reload-governance and the remote-daemon refusal (FLIP#1259)."""
 
@@ -586,10 +715,12 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_on_nvflare_re_extracts_for_the_clients(self):
         out = dry_run("reload-governance", kit=GOVERNED_KIT)
+        script = RELOAD_SCRIPT.read_text()
         assert "fl-governance-init fl-client-init $clients" in out, out
-        assert "--force-recreate --pull never" in out, out
-        assert "[governance]" in out, out  # waits for the startup line
-        assert_data_safe(out, "reload-governance")
+        assert "bash deploy/scripts/reload_governance.sh" in out, out
+        assert "--force-recreate --pull never" in script
+        assert "[governance]" in script  # waits for the startup line
+        assert_data_safe(out + script, "reload-governance")
 
     def test_reload_governance_on_flower_leaves_the_clients_alone(self):
         """Nothing on Flower reads the document, so recreating its clients only killed their jobs."""
@@ -601,7 +732,7 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_neither_pulls_nor_prepares_data_dirs(self):
         """A policy edit must not swap the image (dev pull_policy: always) or touch data dirs."""
-        out = dry_run("reload-governance", kit=GOVERNED_KIT)
+        out = dry_run("reload-governance", kit=GOVERNED_KIT) + RELOAD_SCRIPT.read_text()
         assert 'mkdir -p "$base/net-1"' not in out, out
         assert " pull" not in out.replace("--pull never", ""), out
 
@@ -655,19 +786,39 @@ class Governance(unittest.TestCase):
         assert 'FL_SITE_PRIVACY_PERCENTIL="5"' in out, out
 
     def test_reload_governance_refuses_an_fl_image_that_cannot_extract_before_recreating(self):
-        out = dry_run("reload-governance", kit=GOVERNED_KIT)
-        preflight = out.index("site_policy --help")
-        recreate = out.index("--force-recreate")
-        assert preflight < recreate, out
+        script = RELOAD_SCRIPT.read_text()
+        preflight = script.index("site_policy --help")
+        recreate = script.index("--force-recreate")
+        assert preflight < recreate, script
+        result, calls = _reload(probe_output="")
+        assert result.returncode == 1, result.stdout
+        assert "cannot extract it" in result.stdout, result.stdout
+        assert " up " not in calls, calls
 
     def test_reload_governance_refuses_an_fl_image_without_the_init_step_before_recreating(self):
         """An FL client held back to an image from before FLIP#1570 would not start under these composes."""
         for kit in (KIT, GOVERNED_KIT):
             out = dry_run("reload-governance", kit=kit)
-            preflight = out.index("test -x /opt/flip/fl-client-init.sh")
-            assert "grep -q -- --assert-rendered" in out, out
-            assert preflight < out.index("--force-recreate"), out
+            assert "FL_CLIENT_INIT_PROBE='test -x /opt/flip/fl-client-init.sh" in out, out
+        script = RELOAD_SCRIPT.read_text()
+        assert script.index("grep -q -- --assert-rendered") < script.index("--force-recreate"), script
         assert "test -x" not in dry_run("reload-governance", ON_FLOWER, kit=FLOWER_GOVERNED_KIT)
+        result, calls = _reload(probe_output="--extract", policy=False)
+        assert result.returncode == 1, result.stdout
+        assert "predates the read-only client kit" in result.stdout, result.stdout
+        assert " up " not in calls, calls
+
+    def test_reload_governance_recreates_then_checks_the_document_it_validated(self):
+        """With both probes passing it recreates without pulling and reads back the document's hash."""
+        result, calls = _reload(probe_output="--extract --assert-rendered", up_debug="true")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "up -d --no-deps --force-recreate --pull never data-access-api fl-governance-init" in calls, calls
+        assert "DEBUG=true up " in calls, calls  # DEBUG reaches the recreate, and only there
+        assert "DEBUG=true run " not in calls, calls
+        assert "✅ data-access-api enforces the document you validated" in result.stdout, result.stdout
+        mismatch, _ = _reload(probe_output="--extract --assert-rendered", logged="policy sha256=000000000000")
+        assert mismatch.returncode == 1, mismatch.stdout
+        assert "reports a different document" in mismatch.stdout, mismatch.stdout
 
     def test_a_remote_daemon_without_a_document_is_not_refused(self):
         out = run_target("upgrade-trust", "YES=1", dry=True, env={"DOCKER_HOST": "ssh://flip-trust"})

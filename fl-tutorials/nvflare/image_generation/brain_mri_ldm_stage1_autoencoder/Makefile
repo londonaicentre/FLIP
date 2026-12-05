@@ -56,9 +56,9 @@ HUB_CHECKPOINT := medicalnet_resnet50_23datasets-ff48a622.pth
 SHARED_CHECKPOINT := $(FL_TUTORIALS)/data/weights/$(HUB_CHECKPOINT)
 PERCEPTUAL_CHECKPOINT := medicalnet_perceptual.pt
 
-.PHONY: run export sim clean weights
+.PHONY: run export sim clean weights help
 
-weights: app_files/$(PERCEPTUAL_CHECKPOINT)
+weights: app_files/$(PERCEPTUAL_CHECKPOINT) ## Convert the MedicalNet backbone into app_files/; downloads it if missing
 
 app_files/$(PERCEPTUAL_CHECKPOINT): | $(SHARED_CHECKPOINT)
 	$(UV_RUN) python process_tools/convert_medicalnet.py --src "$(SHARED_CHECKPOINT)" --dst "$@"
@@ -69,14 +69,14 @@ $(SHARED_CHECKPOINT):
 # --- Tutorial-harness entrypoint ---
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app
 # and invokes `make run`, which delegates to `sim` (the recipe/simulator path via job.py).
-run: sim
+run: sim ## Run the tutorial in the simulator: what make -C fl-tutorials run-tutorial runs
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_fedavg/ including meta.json,
 # app/config/, and app/custom/ (bundled flip/ package + staged app_files/).
 # FLIP-specific values (project_id, query) are injected via environment variables. Both bundling
 # paths (this and sim) need the shipped backbone in app_files/ first — hence `weights`.
-export: weights
+export: weights ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -89,7 +89,7 @@ export: weights
 # FLIP-specific values are read from FLIP_PROJECT_ID and FLIP_QUERY env vars.
 # DEV_IMAGES_DIR/DEV_DATAFRAME are resolved to absolute paths so the simulator's client workers
 # (which run from the workspace dir, not here) find the LOCAL_DEV dataset.
-sim: weights
+sim: weights ## Run the job in the FLARE simulator (needs a GPU and the tutorial's dataset)
 	@echo "Running tutorial with: n_clients=$(N_CLIENTS), num_rounds=$(NUM_ROUNDS)"
 	DEV_IMAGES_DIR="$(abspath $(DEV_IMAGES_DIR))" \
 	DEV_DATAFRAME="$(abspath $(DEV_DATAFRAME))" \
@@ -98,5 +98,8 @@ sim: weights
 		--n_clients $(N_CLIENTS) \
 		--num_rounds $(NUM_ROUNDS)
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

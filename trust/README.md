@@ -255,6 +255,16 @@ and Orthanc together, because a tag describes the whole dataset state. Every con
 duplicated as a second directory or a suffixed filename. `HF_TRUST_DATA_REVISION` overrides the
 tag everywhere (`main` to work against files uploaded but not tagged yet; a sha to freeze one).
 
+A tag can be moved, so the seeders do not trust one: [`.data_manifest.json`](.data_manifest.json) beside
+the pin names the commit the tag was published at and the sha256 of every file under `omop-csv/`,
+`omop-vocab/` and `dicom/`. At the pinned version the OMOP tables and the DICOM sets are fetched at that
+commit and the DICOM vocabulary at the tag, and each is refused if its bytes differ, before it is loaded.
+Any other revision is refused unless `TRUST_DATA_UNPINNED=1` says to fetch it unchecked, which the
+omop-db and Orthanc Makefiles set when `HF_TRUST_DATA_REVISION` is overridden. (The spleen label
+uploader, a developer tool, still reads at the tag unchecked.) Publishing writes the manifest; commit it
+with the `.data_version` bump (`uv run publish_trust_data.py --version <tag> --manifest-only` writes it
+for a tag already published).
+
 Publishing a new version needs `hf auth login` with write access to the dataset. It is one commit
 that replaces exactly the artefacts that changed, plus one tag. An existing tag is never moved, so a published version means one set of bytes for good. The
 commit and the tag are separate calls to the Hub: if the second fails, the bytes sit on `main` with
@@ -264,7 +274,7 @@ nothing pinning them and no consumer resolving them — re-run the same command 
 uv run orthanc/publish_dicom.py --project … --revision main --out orthanc/dist/dicom/<project>.tar.gz
 make publish-trust-data VERSION=20261001 DRY_RUN=1 \
   OMOP_CSV=omop-db/data/canonical DICOM=orthanc/dist/dicom/<project>.tar.gz [CARD=…]
-make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001
+make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001 and commit .data_manifest.json
 make publish-trust-data VERSION=20261001 OMOP_CSV=… DELETE=dicom/spleen_project.tar.gz   # retire a re-hosted set
 ```
 
@@ -371,6 +381,9 @@ delete by the *new* ids and leave the old rows beside them:
 make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911   # the cut the trust holds
 make -C fl-tutorials seed-spleen KIT=GSTT                                              # the new cut, from the local tree
 ```
+
+`unseed` asks nothing. `DRY_RUN=1` counts what the PACS half would remove and then stops, because the OMOP half has
+no dry run; `make -C trust unseed-omop` without `DRY_RUN` removes the rows.
 
 `seed-omop CLEAN=all` is the blunt alternative (every project's rows go first); `populate` on the
 build stack is the same loader with that mode.

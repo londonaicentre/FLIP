@@ -438,7 +438,10 @@ All three run from the repo root. Things to know:
 - **The hub database lives inside its container.** ``flip-db`` has no named volume, so removing the container
   (``make down`` does) loses it; the next ``make up`` starts an empty hub database and registers the trusts again.
 - **Every** ``make up`` **resets XNAT.** It deletes each trust's XNAT data directory and starts it empty.
-- ``make clean`` also removes locally built images and runs ``docker system prune -f``, which leaves volumes alone.
+- ``make clean`` also removes locally built images and runs ``docker system prune -f``, which removes every stopped
+  container, unused network and dangling image on the host, FLIP's or not, and leaves volumes alone. It asks you to
+  type ``yes`` first; ``YES=1`` skips the question. ``make -C trust/xnat clean`` stops every XNAT stack, then prunes
+  the host the same way; it removes no built image.
 - **Keycloak** keeps nothing: it re-imports ``deploy/keycloak/flip-realm.json`` at every start.
 
 .. seealso::

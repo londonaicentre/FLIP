@@ -149,6 +149,7 @@ resolves the kit file through `deploy/env_mode.mk`'s `kit_file` and passes it to
 ## Commands (from `trust/`)
 
 ```bash
+make help                      # A site operator's verbs: install, run, data, XNAT upgrade, governance (FLIP#2320)
 make up                        # Start the shipped dev trust stacks (GSTT + KCH)
 make down                      # Stop all trusts
 make up-trust KIT=GSTT         # Start one trust stack (also brings up its XNAT)
@@ -173,6 +174,7 @@ make seed-omop KIT=GSTT PROJECTS=brain_mri_project CANONICAL_DIR=/abs/canonical 
 make seed-orthanc KIT=GSTT PROJECTS=brain_mri_project DICOM_SOURCE=/abs/dicom TABLES_DIR=/abs/canonical  # a regenerated DICOM tree (spleen, brain_mri: never published)
                                # …both wrapped by `make -C fl-tutorials seed-spleen|seed-brain-mri KIT=<CODE>`
 make unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911  # take a project OUT (rows by its person ids, studies by its accessions, as those tables name them) — the move off a re-cut project; other projects untouched
+make unseed KIT=GSTT PROJECTS=… DRY_RUN=1  # counts the PACS half, then stops: the OMOP half has no dry run
 make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot wrapped round the two partitions (slot 3 gets 1), which is a convention, not an invariant (see README "Which partition a trust is seeded with")
 make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on aicentreflip/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc). DELETE= retires a file from main (earlier tags keep it)
 make test-trust-data-tools  # publisher + Makefile pytest (tests/, ensure-seeded among them) + ruff, and shellcheck over seed_trust.sh
@@ -398,7 +400,9 @@ spleen uploader, Ansible, the Helm chart) fetches `resolve/<tag>/<path>`, so old
 reachable at their tags forever and are never duplicated. `HF_TRUST_DATA_REVISION` overrides the
 tag (`main` to work against content that is not tagged yet). Publishing a version is
 `make -C trust publish-trust-data VERSION=<tag> …` — one commit on the dataset plus one tag —
-then a bump of `trust/.data_version`, then a re-seed of the trusts that hold sample data: nothing
+then a bump of `trust/.data_version` with the `trust/.data_manifest.json` it writes (the tag's commit and
+every fetched file's sha256, which the seeders fetch at and check; `make -C trust/orthanc test` fails a bump
+without it), then a re-seed of the trusts that hold sample data: nothing
 re-seeds them on its own. The dev trusts get `make -C trust seed-trusts PROJECTS="…" CLEAR=1` once the
 bump merges; the staging pool and the production sample-data sites follow at the release, whose
 `make release-main-check` checklist names the step whenever the pin moved (Kubernetes:

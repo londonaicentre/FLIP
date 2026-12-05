@@ -111,13 +111,13 @@ class UpgradeOnpremTrust(unittest.TestCase):
         assert ".env.SCR.prod" in gate, gate
         assert "_upgrade-trust-apply" in out, out
         # XNAT's port guard runs before the plan rewrites the kit's tag: nothing changes on a refusal.
-        assert out.index("must differ") < out.index("site_upgrade.py plan"), out
+        assert out.index("bash scripts/xnat_check_ports.sh") < out.index("site_upgrade.py plan"), out
         assert_data_safe(out, "upgrade-onprem-trust")
 
     def test_a_relative_kit_file_reaches_the_xnat_sub_make_as_a_full_path(self):
         """A command-line KIT_FILE is passed on as typed, and trust/xnat would look for it in its own directory."""
         out = dry_run("upgrade-trust", "KIT_FILE=.env.SCR.prod", "YES=1")
-        assert '[ "8198" = "8199" ]' in out, f"the port guard did not read the kit's ports:\n{out}"
+        assert "XNAT_PORT='8198' XNAT_WEB_PORT='8199'" in out, f"the port guard did not read the kit's ports:\n{out}"
         for line in out.splitlines():
             if "-C xnat " in line and "KIT=SCR" in line:
                 assert "KIT_FILE='/" in line, line
@@ -367,6 +367,109 @@ class DebugOffTakesWhatDebugTakes(unittest.TestCase):
                     assert call.startswith(f"docker DEBUG={debug} compose "), call
                     assert f" -f deploy/compose/compose.development.{backend}.yml " in call, call
                     assert call.endswith(" up --remove-orphans -d fl-api-net-1"), call
+
+
+class CleanAsks(unittest.TestCase):
+    """`make clean` ends in `docker system prune -f`, which prunes the whole host, so it asks first (FLIP#2320)."""
+
+    def run_clean(self, *extra: str, answer: str) -> tuple[int, str, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp).resolve() / "docker"
+            docker.write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+            docker.chmod(0o755)
+            result = run_target(
+                "clean", *extra, subdir=".", hub="", stdin=answer, env={"PATH": f"{docker.parent}:{os.environ['PATH']}"}
+            )
+            calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+            return result.returncode, result.stdout + result.stderr, calls
+
+    def test_anything_but_yes_removes_nothing(self):
+        for answer in ("", "no\n", "Y\n"):
+            with self.subTest(answer=answer):
+                code, out, calls = self.run_clean(answer=answer)
+                assert code != 0, out
+                assert "Nothing removed." in out, out
+                assert calls == [], calls
+
+    def test_yes_or_yes_1_removes_the_stack_then_prunes(self):
+        for extra, answer in (((), "yes\n"), (("YES=1",), "")):
+            with self.subTest(extra=extra):
+                code, out, calls = self.run_clean(*extra, answer=answer)
+                assert code == 0, out
+                assert calls[0].startswith("CALLED docker compose -p deploy "), calls
+                assert calls[0].endswith(" down --rmi local"), calls
+                assert calls[-1] == "CALLED docker system prune -f", calls
+
+
+class EveryRootVerbIsInAHelp(unittest.TestCase):
+    """A root target is listed by `make help` or `make help-dev` (FLIP#2322); `_`-prefixed ones are internal."""
+
+    def test_every_root_target_is_listed(self):
+        makefile = (REPO / "Makefile").read_text()
+        targets = dict.fromkeys(re.findall(r"^([a-zA-Z0-9][a-zA-Z0-9_-]*)\s*:(?!=)", makefile, re.MULTILINE))
+        env = {k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "HUB", "FLIP_INSTANCE", "FORCE"}}
+        listed = subprocess.run(
+            ["make", "-s", "-C", str(REPO), "help", "help-dev"], capture_output=True, text=True, check=True, env=env
+        ).stdout
+        # A verb is printed after `make `, after ` | ` in a row of alternatives, or as `(<verb>: ...)`; a word in a
+        # description is not a listing.
+        verbs = set(re.findall(r"(?:(?<![\w-])make |\| |\()([a-zA-Z0-9][\w-]*)", listed))
+        missing = [t for t in targets if t not in verbs and t != "help"]
+        assert not missing, f"in neither make help nor make help-dev: {missing}"
+
+
+SERVICE_MAKEFILES = (
+    "fl-services/flower",
+    "fl-services/flower/fl-api-flower",
+    "fl-services/nvflare",
+    "fl-services/nvflare/fl-api-base",
+    "flip-api",
+    "flip-ui",
+    "flip-utils",
+    "trust/data-access-api",
+    "trust/imaging-api",
+    "trust/omop-db",
+    "trust/orthanc",
+    "trust/trust-api",
+)
+
+
+class ServiceMakefilesDescribeTheirTargets(unittest.TestCase):
+    """Each service Makefile's `make help` lists its `## `-described targets (FLIP#2323)."""
+
+    def test_help_lists_every_described_target(self):
+        env = {**os.environ, "MAIN_ENV_FILE": ".env.help-probe"}
+        env.pop("HUB", None)
+        for directory in SERVICE_MAKEFILES:
+            with self.subTest(directory=directory):
+                makefile = (REPO / directory / "Makefile").read_text()
+                described = set(re.findall(r"^([a-zA-Z0-9_-]+):.*## ", makefile, re.MULTILINE))
+                out = subprocess.run(
+                    ["make", "-s", "-C", str(REPO / directory), "help"], capture_output=True, text=True, env=env
+                )
+                assert out.returncode == 0, out.stdout + out.stderr
+                listed = set(re.findall(r"^  make (\S+) ", out.stdout, re.MULTILINE))
+                assert listed == described, (directory, described ^ listed)
+
+    def test_the_deprecated_tls_shortcut_runs_provision(self):
+        env = {**os.environ, "MAIN_ENV_FILE": ".env.help-probe"}
+        env.pop("HUB", None)
+        out = subprocess.run(
+            ["make", "-n", "-C", str(REPO / "fl-services/flower"), "generate-tls-certificates-net-1"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "is now: make provision NET_NUMBER=1" in out.stdout, out.stdout
+        assert "generate-tls-certificates.sh net-1" in out.stdout, out.stdout
+
+    def test_flip_utils_answers_to_unit_test(self):
+        out = subprocess.run(
+            ["make", "-n", "-C", str(REPO / "flip-utils"), "unit_test"], capture_output=True, text=True
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "pytest" in out.stdout, out.stdout
 
 
 class HubScratchVolumes(unittest.TestCase):

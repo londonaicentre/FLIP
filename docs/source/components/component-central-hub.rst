@@ -270,8 +270,9 @@ A researcher's upload **never passes through the hub**:
 2. The browser uploads straight to a staging area in object storage.
 3. The hub scans the file, which shows as ``SCANNING`` meanwhile:
 
-   - Pickle-based files get a structural scan. A dangerous file is deleted and marked ``INFECTED``. A scan that
-     errors or times out fails closed as ``ERROR``.
+   - Pickle-based files get a structural scan. A dangerous file is deleted and marked ``INFECTED``, and so is a
+     TorchScript archive, whose program runs when it loads. A scan that errors or times out fails closed as
+     ``ERROR``.
    - Python files get an advisory Bandit scan. Its findings are shown but never block the file.
 
 4. Clean files move to the scanned area.

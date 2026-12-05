@@ -82,8 +82,7 @@ infrastructure a trust Terraform root created or on infrastructure the site alre
 
 `deploy/aws/Makefile` still drives `trust/deploy/ansible/onprem.yml` (`provision-local-trust`): the play needs
 nothing from AWS, but its driver parses the hub env file, the one known exception to "the hub's tree holds only
-the hub". `deploy/providers/AWS/GNUmakefile` forwards `make -C deploy/providers/AWS <goals>` to `deploy/aws` for
-one release after the move (#1438), then goes.
+the hub".
 
 ## Supported PostgreSQL Versions
 
@@ -175,7 +174,7 @@ section. The ECS FL task definitions serve **both
 FL backends** ([FLIP#566](https://github.com/londonaicentre/FLIP/issues/566)): `FL_BACKEND` in the env file
 switches the same task families between FLARE and Flower (SuperLink ports/command/creds — Flower
 additionally needs `FLOWER_KIT_DATE` and provisioned creds uploaded via
-`make -C fl-services/flower provision upload-creds-to-s3 DRYRUN=` (a dry run without `DRYRUN=`), with
+`make -C fl-services/flower provision upload-creds-to-s3 DRY_RUN=0` (a dry run without `DRY_RUN=0`), with
 `FLOWER_EXTRA_SERVER_SANS` covering the Cloud Map + public FL hostnames). On Flower the SuperLink runs under
 a supervisor (`fl-server-net-1`), each run's ServerApp is its own service (`fl-serverapp-net-1`, whose task role is
 `ecs-fl-serverapp-task-role`), and a `flower-hub` Secrets Manager secret holds `FLOWER_SUPEREXEC_SECRET` and

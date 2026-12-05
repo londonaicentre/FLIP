@@ -142,3 +142,10 @@ a re-run.
   (FLIP#1390, FLIP#1406).
 - **`selftest_kit.py`** — called by `selftest_node.sh` to write a hubless kit file for the
   self-test: a hub URL under `.invalid`, fresh random keys, slot `Trust_1`.
+
+## Governance
+
+- **`reload_governance.sh`** (`make -C trust reload-governance KIT=<CODE>`) — re-applies the
+  governance document (FLIP#1259): refuses FL client images too old for it, recreates the services
+  that read it without pulling, and checks that data-access-api reports the hash of the document
+  that was validated. The target validates the document and resolves the services first.

@@ -447,6 +447,10 @@ define require_trust_data_seed
 	esac
 endef
 
+# A dry run for any DRY_RUN but 0, false or no; the (un)seed verbs hand it down as DRY_RUN=1, the one value
+# every sub-make reads.
+IS_DRY_RUN := $(filter-out 0 false no,$(DRY_RUN))
+
 # Guard: the explicit (un)seed verbs refuse a trust whose kit turns the sample data off, unless FORCE_SEED=1:
 # its own name, as a plain FORCE=1 given to an outer make (upgrade-onprem-trust, release-instance) reaches every
 # sub-make. A DRY_RUN=1 of the ones that honour it (seed-orthanc, unseed-orthanc, remove-stray-studies) writes
@@ -458,7 +462,7 @@ define refuse_seed_when_off
 	@[ -f "$(KIT_FILE)" ] || { echo "❌ Kit file $(KIT_FILE_LABEL) not found: $@ reads TRUST_DATA_SEED from it."; exit 1; }
 	$(require_trust_data_seed)
 	@if [ "$(TRUST_DATA_SEED_EFFECTIVE)" = false ] && [ "$(FORCE_SEED)" != 1 ] && \
-	    [ "$(if $(filter seed-orthanc unseed-orthanc remove-stray-studies,$@),$(DRY_RUN))" != 1 ]; then \
+	    [ -z "$(if $(filter seed-orthanc unseed-orthanc remove-stray-studies,$@),$(IS_DRY_RUN))" ]; then \
 	    echo "❌ $(KIT) has TRUST_DATA_SEED=false: its OMOP and PACS hold its own data, which $@ would change. FORCE_SEED=1 runs it anyway."; \
 	    exit 1; \
 	fi
@@ -470,6 +474,9 @@ endef
 # in the kit file. Without this, an unfilled value like FL_KIT_SLOT=<run-make-register-trusts>
 # would flow into the docker compose command line as TRUST_NAME=<…> and the shell
 # would parse `<` as a stdin redirect (cryptic "No such file or directory" crash).
+# hub:name of every kit name HUB=prod or HUB=stag reads (env_mode.mk's kit_names), for the hint below.
+SITE_KIT_NAMES = $(foreach n,prod production lza-prod,prod:.env.$(KIT).$(n)) prod:.env.$(KIT) \
+	$(foreach n,stag lza-stag,stag:.env.$(KIT).$(n))
 define require_kit_file
 	@if [ -z "$(KIT)" ]; then \
 	    echo "❌ KIT is required. Usage: make $(or $(firstword $(MAKECMDGOALS)),$@) KIT=<CODE>  (the <CODE> in trust/.env.<CODE>.<env>, e.g. KIT=GSTT)"; exit 1; \
@@ -480,8 +487,15 @@ define require_kit_file
 	      echo "   A kit downloaded from the FLIP UI: make -C trust install-kit FILE=<downloaded kit> HUB=$(HUB)"; \
 	      echo "   A kit sent to you as a file: copy it to $(KIT_FILE_LABEL)."; \
 	    ,\
-	      echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
-	      echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
+	      site=; $(if $(filter command line,$(origin KIT_FILE)),,for pair in $(SITE_KIT_NAMES); do \
+	        [ -f "$${pair#*:}" ] || continue; \
+	        [ -n "$$site" ] || echo "   Without HUB this reads the development kit."; site=1; \
+	        echo "   For the kit at trust/$${pair#*:} add HUB=$${pair%%:*}."; \
+	      done;) \
+	      if [ -z "$$site" ]; then \
+	        echo "   Copy $(KIT_FILE_LABEL).example to $(KIT_FILE_LABEL), then run"; \
+	        echo "   'make register-trusts' (from the repo root) to fill in the credentials."; \
+	      fi; \
 	    ) \
 	    exit 1; \
 	fi; \
@@ -512,12 +526,26 @@ help: ## Show a trust operator's commands
 	@echo "  make down-onprem-trust KIT=                                  stop the node, data kept"
 	@echo ""
 	@echo "Data (make -C trust <verb> KIT= HUB=):"
-	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                               load the published sample data"
+	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
 	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
+	@echo "                                                               (DRY_RUN=1: counts the PACS half, skips OMOP)"
+	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"
+	@echo "                                                               (DRY_RUN=1 only counts)"
+	@echo "  reconvert-nifti [PROJECT=<id>] [LAUNCH=1]                    list scans with DICOM but no NIfTI;"
+	@echo "                                                               LAUNCH=1 converts them"
+	@echo ""
+	@echo "XNAT (make -C trust/xnat <verb> KIT= HUB=; upgrade-onprem-trust runs the upgrade steps itself):"
+	@echo "  xnat-backup                                                  dump the XNAT database to its data directory"
+	@echo "  upgrade-xnat                                                 redeploy XNAT at the kit's release, data kept"
+	@echo "  xnat-db-remove-old-cluster [YES=1]                           list the database an upgrade kept for a"
+	@echo "                                                               rollback; YES=1 DELETES it"
 	@echo ""
 	@echo "Governance and keys (make -C trust <verb> KIT= HUB=):"
 	@echo "  check-governance | reload-governance                         validate, then apply, the trust's governance document"
 	@echo "  rotate-internal-service-key                                  new trust-internal service key"
+	@echo ""
+	@echo "Not for a running site: up-trust and restart-trust are first-install verbs that start XNAT empty."
 
 # require_kit_file as a prerequisite, for a verb whose other prerequisites create things: a wrong KIT stops here.
 require-kit-file:
@@ -828,7 +856,7 @@ endef
 # and compares its digest with the document's: an image that predates governance support
 # prints no such line, and a mismatch means the service is not reading this file — either is
 # a failure, not a ✅. On FLARE this interrupts any job the fl-clients are running: apply
-# between runs.
+# between runs. The image probes, the recreate and the wait: deploy/scripts/reload_governance.sh.
 reload-governance: check-governance
 	$(require_kit_file)
 	$(check_slot_not_taken)
@@ -839,51 +867,14 @@ reload-governance: check-governance
 	    $(resolve_fl_clients); \
 	    services="$$services $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients"; \
 	  fi; \
-	  if [ -n "$(GOVERNANCE_INIT)" ] && [ -n "$(strip $(ACCESS_POLICY_FILE))" ] \
-	      && grep -q fl_privacy "$(abspath $(ACCESS_POLICY_FILE))" \
-	      && ! $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) run --rm --no-deps -T --entrypoint python \
-	          $(GOVERNANCE_INIT) -m flip.nvflare.site_policy --help 2>/dev/null | grep -q -- --extract; then \
-	    echo "❌ The document carries an [fl_privacy] section, but the fl-client image (DOCKER_FL_TAG=$(DOCKER_FL_TAG))"; \
-	    echo "   predates governance support and cannot extract it — the clients would not start. Nothing was"; \
-	    echo "   recreated. Move the FL client to a release that has it, or state the filter in FL_SITE_PRIVACY_*."; \
-	    exit 1; \
-	  fi; \
-	  if [ -n "$(FL_CLIENT_INIT)" ] \
-	      && ! $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) run --rm --no-deps -T --entrypoint /bin/sh \
-	          $(FL_CLIENT_INIT) -c '$(FL_CLIENT_INIT_PROBE)' 2>/dev/null | grep -q -- --assert-rendered; then \
-	    echo "❌ The fl-client image (DOCKER_FL_TAG=$(DOCKER_FL_TAG)) predates the read-only client kit (FLIP#1570)"; \
-	    echo "   and these compose files: the clients would not start. Nothing was recreated. Move the FL client"; \
-	    echo "   to an image from the same release as this checkout."; \
-	    exit 1; \
-	  fi; \
-	  echo "   recreating: $$services"; \
-	  $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
-	    up -d --no-deps --force-recreate --pull never $$services
-	@echo "⏳ Waiting for data-access-api to report the policy it loaded..."
-	@doc="$(if $(strip $(ACCESS_POLICY_FILE)),$(abspath $(ACCESS_POLICY_FILE)))"; \
-	  want=""; \
-	  if [ -n "$$doc" ]; then want=$$( (sha256sum "$$doc" 2>/dev/null || shasum -a 256 "$$doc") | cut -c1-12); fi; \
-	  line=""; \
-	  for _ in $$(seq 1 30); do \
-	    line=$$($(TRUST_VARS) ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) logs --no-log-prefix data-access-api 2>/dev/null \
-	      | grep -o '\[governance\][^"]*' | tail -1); \
-	    [ -n "$$line" ] && break; \
-	    sleep 2; \
-	  done; \
-	  if [ -z "$$line" ]; then \
-	    echo "❌ data-access-api logged no [governance] line within 60 s. Either it failed to start, or its image"; \
-	    echo "   (DOCKER_TAG=$(DOCKER_TAG)) predates governance support and is ignoring the document. Look at:"; \
-	    echo "     docker compose -p $(TRUST_PROJECT) logs data-access-api"; \
-	    exit 1; \
-	  fi; \
-	  echo "   $$line"; \
-	  if [ -z "$$want" ]; then \
-	    case "$$line" in *"no policy configured"*) echo "✅ No governance document: data-access-api runs on the platform defaults.";; \
-	      *) echo "❌ ACCESS_POLICY_FILE is unset, but data-access-api still reports a policy."; exit 1;; esac; \
-	  else \
-	    case "$$line" in *"sha256=$$want"*) echo "✅ data-access-api enforces the document you validated (sha256 $$want…)$(if $(GOVERNANCE_INIT),; the fl-clients re-read its [fl_privacy.nvflare] section (their logs name it as '[site-privacy] …').)";; \
-	      *) echo "❌ data-access-api reports a different document than $$doc (sha256 $$want…)."; exit 1;; esac; \
-	  fi
+	  $(TRUST_VARS) SERVICES="$$services" UP_DEBUG="${DEBUG}" \
+	  COMPOSE="${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT)" \
+	  COMPOSE_UP="${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT)" \
+	  TRUST_PROJECT=$(TRUST_PROJECT) \
+	  POLICY_DOC='$(subst ','"'"',$(if $(strip $(ACCESS_POLICY_FILE)),$(abspath $(ACCESS_POLICY_FILE))))' \
+	  GOVERNANCE_INIT=$(GOVERNANCE_INIT) FL_CLIENT_INIT=$(FL_CLIENT_INIT) \
+	  FL_CLIENT_INIT_PROBE='$(FL_CLIENT_INIT_PROBE)' API_IMAGE_TAG=$(DOCKER_TAG) FL_IMAGE_TAG=$(DOCKER_FL_TAG) \
+	  bash deploy/scripts/reload_governance.sh
 
 # Convert the archived scans that have DICOM but no NIfTI (a trigger fires on new scans only), through
 # Container Service's bulk launch. Report only without LAUNCH=1. PROJECT, not PROJECTS (the datasets to
@@ -1304,7 +1295,7 @@ seed-orthanc:
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
 	  $(if $(DICOM_SOURCE),DICOM_SOURCE=$(DICOM_SOURCE)) $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) \
-	  $(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+	  $(if $(CLEAR),CLEAR=$(CLEAR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
 # Both halves for one trust, then for the shipped dev roster — unconditionally, unlike
 # ensure-seeded (use these to add projects to a running trust, or to re-seed one after a
@@ -1324,8 +1315,13 @@ seed-trusts:
 # FLIP#1221 cut), leaving every other project in place:
 #   make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911
 #   make -C fl-tutorials seed-spleen KIT=GSTT
+# The OMOP half has no dry run (import_tables --remove-only deletes), so DRY_RUN is refused here
+# rather than ignored. `unseed DRY_RUN=1` counts the PACS half in unseed-orthanc and skips this one.
 unseed-omop:
 	$(refuse_seed_when_off)
+	@[ -z "$(IS_DRY_RUN)" ] || { echo "❌ unseed-omop has no dry run: it deletes the rows."; \
+	  echo "   unseed-orthanc DRY_RUN=1 counts the PACS half;"; \
+	  echo "   run unseed-omop without DRY_RUN to remove the rows."; exit 1; }
 	$(note_shared_partition)
 	$(OMOP_DB_CMD) unseed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
@@ -1340,9 +1336,15 @@ unseed-orthanc:
 	  PACS_UI_PORT=$(PACS_UI_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
-	  $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+	  $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
-unseed: unseed-orthanc unseed-omop
+# The OMOP half runs after the PACS half, never beside it under make -j, and not at all on a dry run.
+unseed: unseed-orthanc
+ifneq ($(IS_DRY_RUN),)
+	@echo "ℹ️  DRY_RUN: unseed-omop skipped (it has no dry run: it deletes the rows)"
+else
+	@$(MAKE) --no-print-directory unseed-omop
+endif
 
 # Before seeding arkplus_project on a trust the pre-FLIP#2084 loader filled (AICP, BDMS): remove
 # those rows, which carry other person ids, or every Ark+ study is in OMOP twice. PACS needs
@@ -1355,7 +1357,7 @@ remove-stray-studies:
 	  OMOP_DB_PORT=$(OMOP_DB_PORT) \
 	  OMOP_POSTGRES_USER=$(OMOP_POSTGRES_USER) OMOP_POSTGRES_PASSWORD='$(OMOP_POSTGRES_PASSWORD)' \
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \
-	  $(if $(CANONICAL_DIR),CANONICAL_DIR=$(CANONICAL_DIR)) $(if $(DRY_RUN),DRY_RUN=$(DRY_RUN))
+	  $(if $(CANONICAL_DIR),CANONICAL_DIR=$(CANONICAL_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
 # Publish a new data version to aicentreflip/trust-data (FLIP#1100): ONE commit on
 # main that replaces exactly the artefacts passed, then ONE tag = VERSION. The

@@ -107,7 +107,8 @@ describes the ``flip`` package your app uses to read the cohort and images.
       make -C fl-tutorials run-tutorial TUTORIAL=xray_classification                    # NVIDIA FLARE
       make -C fl-tutorials run-tutorial TUTORIAL=xray_classification FL_BACKEND=flower  # Flower
 
-   See the :gh:`tutorials README <fl-tutorials/README.md>` for requirements.
+   ``make -C fl-tutorials help`` lists every tutorial command and the dataset each tutorial needs. See the
+   :gh:`tutorials README <fl-tutorials/README.md>` for requirements.
 
 If your own model needs labels that are not in OMOP, such as segmentation masks, upload them into each Trust's XNAT
 now: see :ref:`data-enrichment`.
