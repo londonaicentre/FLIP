@@ -124,7 +124,8 @@ Imports
 
    from flip import FLIP
    from flip.constants.flip_constants import ModelStatus
-   from flwr.app import ArrayRecord, Context
+   from flip.flower.model_state import exchange_arrays
+   from flwr.app import Context
    from flwr.serverapp import Grid, ServerApp
    from flwr.serverapp.strategy import FedAvg
 
@@ -175,7 +176,7 @@ Wrap your training entry point with four ``update_status`` calls. They drive the
    model = get_model()
    flip.update_status(model_id, ModelStatus.PREPARED)           # after initial weights are built
 
-   arrays = ArrayRecord(model.state_dict())
+   arrays = exchange_arrays(model)   # floating-point state; integer buffers stay on each site
    strategy = FedAvg(fraction_train=1.0, fraction_evaluate=0.0)
 
    flip.update_status(model_id, ModelStatus.RUNNING)            # the rounds start here
@@ -204,7 +205,8 @@ also has the best-model bookkeeping, the results-file layout and the ``min_clien
 
    from flip import FLIP
    from flip.constants.flip_constants import ModelStatus
-   from flwr.app import ArrayRecord, Context
+   from flip.flower.model_state import exchange_arrays
+   from flwr.app import Context
    from flwr.serverapp import Grid, ServerApp
    from flwr.serverapp.strategy import FedAvg
 
@@ -224,7 +226,7 @@ also has the best-model bookkeeping, the results-file layout and the ``min_clien
        model = get_model()
        flip.update_status(flip_model_id, ModelStatus.PREPARED)
 
-       arrays = ArrayRecord(model.state_dict())
+       arrays = exchange_arrays(model)
        strategy = FedAvg(fraction_train=1.0, fraction_evaluate=0.0)
 
        flip.update_status(flip_model_id, ModelStatus.RUNNING)
@@ -422,8 +424,19 @@ On each SuperNode, the mod clips the local update to ``dp-clipping-norm`` and ad
 ``config.toml``. The template's ``dp-clipping-norm = 1.0`` is a placeholder: set it near the pre-clip norm the mod
 logs each round, or clipping shrinks every update and the run learns next to nothing.
 
-Integer buffers, such as BatchNorm's ``num_batches_tracked`` counters, pass through untouched. See *Privacy filters
-on shared model updates* on :ref:`fl-update-privacy` for how it works and its caveats.
+The update must be floating point: send and load the model with ``flip.flower.model_state``, which keeps integer
+buffers such as BatchNorm's ``num_batches_tracked`` on the site, or the mod refuses the update:
+
+.. code-block:: python
+
+   from flip.flower.model_state import exchange_arrays, load_exchange_arrays
+
+   model = get_model()
+   load_exchange_arrays(model, msg.content["arrays"])   # not model.load_state_dict(...)
+   ...
+   content = RecordDict({"arrays": exchange_arrays(model), ...})
+
+See *Privacy filters on shared model updates* on :ref:`fl-update-privacy` for how it works and its caveats.
 
 .. warning::
 
@@ -445,7 +458,8 @@ They populate the graphs on the model page (see :ref:`training-metrics`).
 .. code-block:: python
 
    from flip.flower.identity import client_identity
-   from flwr.app import ArrayRecord, ConfigRecord, Message, MetricRecord, RecordDict
+   from flip.flower.model_state import exchange_arrays
+   from flwr.app import ConfigRecord, Message, MetricRecord, RecordDict
 
    client_name = client_identity(context)  # SUPERNODE_NAME on a SuperNode; partition-id under the simulator
 
@@ -473,7 +487,7 @@ They populate the graphs on the model page (see :ref:`training-metrics`).
        **per_epoch_metrics,
    }
    content = RecordDict({
-       "arrays": ArrayRecord(model.state_dict()),
+       "arrays": exchange_arrays(model),
        "metrics": MetricRecord(metrics),
        "config": ConfigRecord({"site": client_name}),
    })
