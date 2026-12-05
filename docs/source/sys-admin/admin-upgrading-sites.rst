@@ -386,7 +386,8 @@ Because the dump is a chart hook, every Helm path takes it — ``upgrade-trust-k
 published chart, and automatic upgrades (:ref:`admin-trust-auto-upgrade`). If it fails, ``xnat-web`` is started again
 on the old server and the upgrade stops, leaving the site on the release it was on. After a rollback the old cluster
 has run again since the dump was taken, so ``xnat-db`` refuses that dump; the next upgrade dumps it again and moves
-the newer, now stale, cluster aside.
+the newer, now stale, cluster aside. Under Helm 4, an upgrade to v0.17.0 can then stop on a conflict over
+``xnat-web``'s replicas: :ref:`ts-k8s-xnat-web-replicas-conflict`.
 
 Helm must be told to wait longer than the hook can take, or it gives up on a dump that is still running and leaves
 ``xnat-web`` at zero behind a failed upgrade. ``make`` targets are covered: ``HELM_TIMEOUT`` defaults to 45m and

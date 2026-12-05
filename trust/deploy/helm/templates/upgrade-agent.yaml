@@ -154,6 +154,11 @@ spec:
             {{- include "flip-trust.selectorLabels" . | nindent 12 }}
             app.kubernetes.io/component: upgrade-agent
         spec:
+          # The agent calls the hub under trust-api's URL, so it resolves the hub as trust-api does.
+          {{- with .Values.trustApi.hostAliases }}
+          hostAliases:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           serviceAccountName: {{ $fullname }}-upgrade-agent
           restartPolicy: Never
           # On the Job deadline the pod gets SIGTERM; the agent turns it into a FAILED report, which needs
