@@ -31,9 +31,9 @@ Site-to-site VPN
 ================
 
 Most trusts do not need one: the FL client reaches the hub's FL endpoint over the internet on 443, which avoids the
-firewalls that reset TLS on other ports. Use a VPN if site policy forbids internet egress for FL traffic. The FL
-client → FL server leg then runs over an IPsec tunnel between the trust's network and the hub's networking account.
-trust-api keeps polling the hub over the internet on 443. The tunnel is set up on request, not by default.
+firewalls that reset TLS on other ports. Use a VPN if site policy forbids internet egress for the trust's traffic to
+the hub. Both legs then run over an IPsec tunnel between the trust's network and the hub's networking account: the FL
+client → FL server leg, and trust-api's polling of the hub's API. The tunnel is set up on request, not by default.
 
 Agree these points in one meeting before you start. Each one discovered later costs weeks:
 
@@ -48,6 +48,14 @@ When the tunnel is up, the FL client must dial the tunnel's address instead of t
 this, because the name in the kit resolves to the public edge. The tunnel's edge listens on 8002 only, so also set
 ``FL_EDGE_PORT_OVERRIDE=8002`` in the trust's kit file. Hub tooling never overwrites that key, so the trust keeps
 dialling 8002 while new kits default to 443.
+
+trust-api needs a hosts entry too, for the host of ``CENTRAL_HUB_API_URL``, pointing at the same tunnel address on
+443. Leave the URL unchanged: the tunnel's edge passes TLS through to the hub, which presents the certificate for its
+usual name. On Kubernetes set ``trustApi.hostAliases`` beside ``flClient.hostAliases`` (the upgrade agent takes the
+same entries); on Compose add ``extra_hosts`` to trust-api. Until both entries are set the trust has two routes to the
+hub, and it shows online while FL is down whenever the tunnel drops. On this route the trust's API calls do not pass
+the hub's public edge, so its web application firewall does not see them; the hub's own authentication still applies.
+Image and chart pulls from GHCR stay on the internet.
 
 Allow time: the first such tunnel took three months from first configuration to working traffic.
 
