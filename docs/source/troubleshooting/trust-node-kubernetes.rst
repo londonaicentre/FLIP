@@ -391,7 +391,9 @@ settings the new chart has changed: images from another registry or without a di
 keeps it. ``make`` deploys have stored only the site's own values since FLIP#2212; a release driven with plain
 ``helm upgrade`` is not covered by that fix.
 
-**Fix.** Upgrade once from a file that holds only what the site set:
+**Fix.** The supported route is ``make -C trust/deploy/helm upgrade-trust-k8s`` with the trust's kit file, which stores
+only the site's values, syncs the Secret and runs the preflight. A release that has no kit yet is recovered once, by
+hand, from a file that holds only what the site set, and then moved onto that route:
 
 #. Save the stored values, and fetch the defaults of the chart version the release runs now (not the target's):
 
@@ -432,6 +434,10 @@ keeps it. ``make`` deploys have stored only the site's own values since FLIP#221
       CHART=oci://ghcr.io/londonaicentre/charts/flip-trust
       helm upgrade trust-release $CHART --version <X.Y.Z> -n flip-trust -f site.yaml --dry-run=server > /dev/null
       helm upgrade trust-release $CHART --version <X.Y.Z> -n flip-trust -f site.yaml --timeout 45m
+
+#. Afterwards, give the trust a kit file and make the recovered file its platform overlay (``K8S_PLATFORM_VALUES``
+   in the kit), so the next upgrade is ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env>`` and not
+   a hand-written ``helm upgrade``.
 
 The stored values can hold addresses and, on an old release, passwords: keep both files private and off the hub's
 repository. This route reads no kit, so the trust's Secret must already exist and be named in the file

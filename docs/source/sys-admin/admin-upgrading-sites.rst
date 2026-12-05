@@ -381,7 +381,7 @@ populated data, and the API deployments roll onto the new images.
 ``KUBE_CONTEXT`` defaults to kubectl's current context; name it on a workstation with several clusters.
 
 A release that has only ever been moved with a plain ``helm upgrade`` and its own values file may hold a copy of old
-chart defaults: :ref:`ts-k8s-stored-defaults`.
+chart defaults. Recover it once and move it onto the command above: :ref:`ts-k8s-stored-defaults`.
 
 **PostgreSQL major upgrades** (for example 12 to 16 with FLIP#1812). When a release moves ``xnat-db`` to a newer
 PostgreSQL major, the chart's own pre-upgrade hook:
