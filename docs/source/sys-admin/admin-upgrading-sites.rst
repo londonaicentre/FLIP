@@ -380,8 +380,13 @@ populated data, and the API deployments roll onto the new images.
 
 ``KUBE_CONTEXT`` defaults to kubectl's current context; name it on a workstation with several clusters.
 
-A release that has only ever been moved with a plain ``helm upgrade`` and its own values file may hold a copy of old
-chart defaults. Recover it once and move it onto the command above: :ref:`ts-k8s-stored-defaults`.
+.. important::
+
+   Always upgrade with this command, never with a hand-written ``helm upgrade``. It applies only the values the kit
+   and its platform overlay (``K8S_PLATFORM_VALUES``) set, checks the cluster first, and keeps the Secret in step with
+   the kit. A plain ``helm upgrade -f`` of a file exported with ``helm get values --all`` stores every chart default of
+   that day as if the site had set it, and later releases then keep the old defaults (old image sources, a removed
+   setting) without any error at the time.
 
 **PostgreSQL major upgrades** (for example 12 to 16 with FLIP#1812). When a release moves ``xnat-db`` to a newer
 PostgreSQL major, the chart's own pre-upgrade hook:
