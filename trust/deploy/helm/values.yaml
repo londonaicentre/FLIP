@@ -270,6 +270,14 @@ trustApi:
                   values:
                     - trust-api
             topologyKey: kubernetes.io/hostname
+  # Static /etc/hosts entries for trust-api and the upgrade agent, the two pods that call the hub's
+  # API. Empty by default: DNS resolves the hub's name. A trust on a site-to-site VPN points the host
+  # of CENTRAL_HUB_API_URL at the tunnel's address here, so its API calls use the tunnel as FL does
+  # (flClient.hostAliases). The URL stays as it is: the certificate must still match the hub's name.
+  hostAliases: []
+  #   - ip: "203.0.113.10"
+  #     hostnames:
+  #       - "hub.example.org"
   env:
     CENTRAL_HUB_API_URL: ""
     # HTTP header the hub reads the per-trust API key from. Must match the hub's
