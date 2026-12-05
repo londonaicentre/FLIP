@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from flip_api.domain.interfaces.model import IModelResponse
@@ -57,48 +58,38 @@ def override_dependencies():
     app.dependency_overrides = {}
 
 
-@patch("flip_api.step_functions_services.retrieve_model_step_function.update_model_status")
-@patch("flip_api.step_functions_services.retrieve_model_step_function.retrieve_model")
-def test_retrieve_model_success(
-    mock_retrieve_model,
-    mock_update_status,
-    model_id,
-    mock_model_response,
-):
-    mock_update_status.return_value = True
+RETRIEVE_MODEL = "flip_api.step_functions_services.retrieve_model_step_function.retrieve_model"
+
+
+@patch(RETRIEVE_MODEL)
+def test_retrieve_model_success(mock_retrieve_model, model_id, mock_model_response, override_dependencies):
+    mock_session, user_id = override_dependencies
     mock_retrieve_model.return_value = mock_model_response
 
     response = client.post(f"/api/step/model/{model_id}")
 
     assert response.status_code == 200
     assert response.json() == mock_model_response
-    mock_update_status.assert_called_once()
-    mock_retrieve_model.assert_called_once()
+    mock_retrieve_model.assert_called_once_with(model_id=model_id, db=mock_session, user_id=user_id)
 
 
-@patch("flip_api.step_functions_services.retrieve_model_step_function.update_model_status")
-@patch("flip_api.step_functions_services.retrieve_model_step_function.retrieve_model")
-def test_update_model_status_fails(
-    mock_retrieve_model,
-    mock_update_status,
-    model_id,
-):
-    mock_update_status.return_value = False
+@pytest.mark.parametrize("status_code", [403, 404])
+@patch(RETRIEVE_MODEL)
+def test_refusal_writes_nothing(mock_retrieve_model, status_code, model_id, override_dependencies):
+    """A refused or unknown model reaches retrieve_model's access check with nothing written first (#2289)."""
+    mock_session, _ = override_dependencies
+    mock_retrieve_model.side_effect = HTTPException(status_code=status_code, detail="refused")
 
     response = client.post(f"/api/step/model/{model_id}")
 
-    assert response.status_code == 500
-    assert response.json()["detail"] == "Failed to update model status"
+    assert response.status_code == status_code
+    assert response.json()["detail"] == "refused"
+    mock_session.commit.assert_not_called()
+    mock_session.add.assert_not_called()
 
 
-@patch("flip_api.step_functions_services.retrieve_model_step_function.update_model_status")
-@patch("flip_api.step_functions_services.retrieve_model_step_function.retrieve_model")
-def test_retrieve_model_raises_exception(
-    mock_retrieve_model,
-    mock_update_status,
-    model_id,
-):
-    mock_update_status.return_value = True
+@patch(RETRIEVE_MODEL)
+def test_retrieve_model_raises_exception(mock_retrieve_model, model_id):
     mock_retrieve_model.side_effect = Exception("Database connection error")
 
     response = client.post(f"/api/step/model/{model_id}")
