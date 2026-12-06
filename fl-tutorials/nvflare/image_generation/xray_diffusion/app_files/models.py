@@ -28,7 +28,7 @@ from monai.networks.nets import DiffusionModelUNet
 from torch import nn
 
 
-def load_net_config():
+def load_net_config() -> dict:
     """Read the ``net_config`` block from the ``config.json`` next to this file."""
     config_path = Path(__file__).parent / "config.json"
     with open(config_path, "r") as f:

@@ -67,15 +67,13 @@ class FLIP_Session(Session):
         parameter is named ``command`` to match the base exactly: forwarding does not repair a
         renamed positional, so ``_do_command(command=...)`` would still be a ``TypeError``.
 
-        Accepting only ``cmd`` used to break every caller that passes those keywords. FLARE 2.8.0
-        has **eight** such sites — ``_shell_command_on_target``, ``_collect_info``,
+        Accepting only ``cmd`` breaks every caller that passes those keywords. FLARE 2.8.0 has
+        **eight** such sites — ``_shell_command_on_target``, ``_collect_info``,
         ``report_resources``, ``report_version``, ``get_job_logs``, ``configure_job_log``,
-        ``configure_site_log`` and ``do_app_command`` — of which four are reachable from this
-        service's routes: ``show_errors``, ``show_stats`` and ``reset_errors`` (via
-        ``_collect_info``) plus ``get_working_directory`` (via ``_shell_command_on_target``). Every
-        other caller passes the command positionally with defaults, which the narrowed signature
-        happened to satisfy, so the fault stayed hidden until someone called one of those four
-        (FLIP#1032).
+        ``configure_site_log`` and ``do_app_command``. None is reachable from this service's
+        routes, and every other caller passes the command positionally with defaults, which a
+        narrowed signature happens to satisfy, so the fault would stay hidden until a new route
+        called one of those eight (FLIP#1032).
 
         Args:
             command (str): The command to be executed.
@@ -163,8 +161,8 @@ class FLIP_Session(Session):
 
         **This shadows a base method FLARE calls internally**, and returns a different type
         (``SystemInfoModel`` rather than FLARE's ``SystemInfo``). Keeping the base's name is a
-        deliberate trade — the FL API's ``/get_system_info`` route serialises the result directly —
-        but it means FLARE's own callers get this object instead of theirs. They are
+        deliberate trade — ``check_server_status`` and ``check_client_status`` read FLIP's models
+        from it — but it means FLARE's own callers get this object instead of theirs. They are
         ``_client_last_connect_times``, ``_wait_for_clients_shutdown``, ``_wait_for_clients_restart``,
         ``restart`` and ``get_connected_client_list``, and between them they read exactly four
         attributes:

@@ -67,6 +67,7 @@ import tarfile
 import time
 from collections import Counter
 from pathlib import Path
+from typing import IO
 
 import pydicom
 import requests
@@ -138,7 +139,7 @@ def check_sha256(path_in_repo: str, actual: str, expected: dict[str, str] | None
 class _HashingReader:
     """Hashes what is read through it, so a streamed archive is checked without a second pass."""
 
-    def __init__(self, raw) -> None:
+    def __init__(self, raw: IO[bytes]) -> None:
         self.raw, self.sha256 = raw, hashlib.sha256()
 
     def read(self, size: int = -1) -> bytes:

@@ -117,7 +117,8 @@ than serve a half-ready hub:
 Background scheduler
 ********************
 
-``flip-api`` runs these jobs on a fixed interval. Each interval is a setting, in minutes.
+``flip-api`` runs these jobs in the background. Each interval is a setting, in minutes; the access-request
+summary runs once a day at a fixed time.
 
 .. list-table::
    :header-rows: 1
@@ -146,6 +147,14 @@ Background scheduler
    * - Malware-scan reconcile
      - 1
      - Re-checks uploads left ``SCANNING`` by a restart mid-scan.
+   * - Staged Trust-key expiry
+     - 15
+     - Clears a Trust's staged keys once their deadline has passed. An expired staged key stops authenticating at
+       its deadline whether or not this has run.
+   * - Access-request summary
+     - Daily, 08:00 UTC
+     - Emails the administrator one summary of the new access requests, with only their count. No email goes out
+       on a day without any.
 
 A Trust's online/offline status is not a scheduled job. The hub works it out on each request from the Trust's
 last heartbeat, with a 30-second timeout.
@@ -239,7 +248,7 @@ through the same provider.
 Authorisation is **role-based**. A user's roles are tied to their identity-provider account, and per-resource
 checks decide who may see or change a project, model or cohort query. The role matrix is on :ref:`rbac-roles`.
 
-Four other keys each secure one connection:
+Three other keys each secure one connection:
 
 .. list-table::
    :header-rows: 1
@@ -284,7 +293,8 @@ a Trust**.
 Email
 *****
 
-FLIP's own emails (access-request notifications, XNAT credentials) are sent according to ``EMAIL_BACKEND``:
+FLIP's own emails (the access-request summary, XNAT credentials, Trust upgrade notices) are sent according
+to ``EMAIL_BACKEND``:
 
 - ``ses`` in staging and production;
 - ``console`` in development (the only value accepted there). Messages are written to the log with secrets

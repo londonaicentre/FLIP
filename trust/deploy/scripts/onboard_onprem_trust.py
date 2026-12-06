@@ -1701,7 +1701,7 @@ def main() -> None:
         help="Running as the gate of a make verb (up-onprem-trust, upgrade-onprem-trust): on READY, "
         "let it continue rather than suggest a command.",
     )
-    parser.add_argument("--out", type=Path, help="Also write the checklist as a JSON and markdown report here.")
+    parser.add_argument("--out", type=Path, help="Also write the checklist as a JSON, markdown and HTML report here.")
     args = parser.parse_args()
 
     # The governance and site-privacy checks run stdlib tomllib under this interpreter.
