@@ -32,6 +32,7 @@ interface IResultsShape {
     trustRecordCounts?: Record<string, number>;
     trustErrors?: Record<string, string>;
     trustSuppressed?: string[];
+    trustFailed?: string[];
 }
 
 /**
@@ -75,9 +76,13 @@ export function useCohortResults() {
     // responded successfully, so the exact count (which may be zero) is hidden. See #519.
     const perTrustSuppressed = computed<Set<string>>(() => new Set(shape.value?.trustSuppressed ?? []));
 
+    // Trust ids whose task failed without a result: the trust could not run the query at all (#1699).
+    const perTrustFailed = computed<Set<string>>(() => new Set(shape.value?.trustFailed ?? []));
+
     return {
         perTrustCounts,
         perTrustErrors,
-        perTrustSuppressed
+        perTrustSuppressed,
+        perTrustFailed
     };
 }

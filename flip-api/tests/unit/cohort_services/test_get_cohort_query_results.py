@@ -11,13 +11,18 @@
 #
 
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 
 # Assuming the models are imported like this
 from flip_api.cohort_services.get_cohort_query_results import get_cohort_query_results
+from flip_api.db.models.main_models import TrustTask
+from flip_api.domain.schemas.status import TaskStatus, TaskType
+from flip_api.private_services.stale_task_recovery import recover_stale_tasks
 
 # Constants for testing
 TEST_QUERY_ID = "query-123"
@@ -57,11 +62,19 @@ MOCK_STATS = {
 }
 
 
-def _configure_db_mock(mock_db: MagicMock, *, query_exists: bool, stats_json: str | None) -> None:
-    """Wire up two sequential db.exec().first() results: Queries lookup then QueryStats lookup."""
+def _configure_db_mock(
+    mock_db: MagicMock,
+    *,
+    query_exists: bool,
+    stats_json: str | None,
+    task_rows: list[tuple[str, TaskStatus]] | None = None,
+) -> None:
+    """Wire up the sequential db.exec() results: Queries lookup, QueryStats lookup, then the
+    query's ``(trust_id, status)`` cohort tasks, oldest first."""
     exec_results = [
         MagicMock(first=MagicMock(return_value=TEST_QUERY_ID if query_exists else None)),
         MagicMock(first=MagicMock(return_value=stats_json)),
+        MagicMock(all=MagicMock(return_value=task_rows or [])),
     ]
     mock_db.exec.side_effect = exec_results
 
@@ -204,3 +217,133 @@ def test_get_cohort_results_omits_trust_record_counts_backcompat(mock_access):
     result = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
 
     assert result.trust_record_counts == {}
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_in_flight_tasks_stay_pending(mock_access):
+    """No stats and no failed task: every trust is still queued or running, so the answer stays 202."""
+    from fastapi.responses import JSONResponse
+
+    mock_db = MagicMock()
+    _configure_db_mock(
+        mock_db,
+        query_exists=True,
+        stats_json=None,
+        task_rows=[("trust-1", TaskStatus.IN_PROGRESS), ("trust-2", TaskStatus.PENDING)],
+    )
+
+    response = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 202
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_failed_task_marks_its_trust_failed(mock_access):
+    """A trust whose cohort task FAILED without posting a result is listed as failed beside the others' results."""
+    stats = {**MOCK_STATS, "trust_record_counts": {"trust-1": 100}}
+    mock_db = MagicMock()
+    _configure_db_mock(
+        mock_db,
+        query_exists=True,
+        stats_json=json.dumps(stats),
+        task_rows=[("trust-1", TaskStatus.COMPLETED), ("trust-2", TaskStatus.FAILED)],
+    )
+
+    result = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert result.trust_record_counts == {"trust-1": 100}
+    assert result.trust_failed == ["trust-2"]
+    assert result.model_dump(by_alias=True)["trustFailed"] == ["trust-2"]
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_complete_when_every_trust_failed(mock_access):
+    """No trust answered and every task failed: the query is complete (200), not pending, with no records."""
+    mock_db = MagicMock()
+    _configure_db_mock(
+        mock_db,
+        query_exists=True,
+        stats_json=None,
+        task_rows=[("trust-1", TaskStatus.FAILED), ("trust-2", TaskStatus.FAILED)],
+    )
+
+    result = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert result.record_count == 0
+    assert result.trusts_results == []
+    assert result.trust_failed == ["trust-1", "trust-2"]
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_complete_when_every_trust_answered_or_failed(mock_access):
+    """One trust answered, one reported an error result, one failed: complete, each trust in exactly one state."""
+    stats = {
+        **MOCK_STATS,
+        "trust_record_counts": {"trust-1": 100},
+        "trust_errors": {"trust-2": "query_failed"},
+    }
+    mock_db = MagicMock()
+    _configure_db_mock(
+        mock_db,
+        query_exists=True,
+        stats_json=json.dumps(stats),
+        # trust-2 posted an error result and then failed its task: the posted error is its answer.
+        task_rows=[
+            ("trust-1", TaskStatus.COMPLETED),
+            ("trust-2", TaskStatus.FAILED),
+            ("trust-3", TaskStatus.FAILED),
+        ],
+    )
+
+    result = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert result.trust_errors == {"trust-2": "query_failed"}
+    assert result.trust_failed == ["trust-3"]
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_only_the_latest_task_per_trust_counts(mock_access):
+    """A re-dispatched trust is judged by its newest task: an older FAILED one does not mark it failed."""
+    from fastapi.responses import JSONResponse
+
+    mock_db = MagicMock()
+    _configure_db_mock(
+        mock_db,
+        query_exists=True,
+        stats_json=None,
+        task_rows=[("trust-1", TaskStatus.FAILED), ("trust-1", TaskStatus.PENDING)],
+    )
+
+    response = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 202
+
+
+@patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True)
+def test_get_cohort_results_stale_recovered_task_marks_its_trust_failed(mock_access):
+    """A task stale-task recovery gives up on is FAILED with no result posted, so its trust shows failed."""
+    task = TrustTask(
+        trust_id=uuid4(),
+        task_type=TaskType.COHORT_QUERY,
+        query_id=uuid4(),
+        payload="{}",
+        status=TaskStatus.IN_PROGRESS,
+        retry_count=3,
+        updated_at=datetime.now(timezone.utc) - timedelta(hours=1),
+    )
+    recovery_db = MagicMock()
+    recovery_db.exec.return_value.all.return_value = [task]
+    with patch("flip_api.private_services.stale_task_recovery.get_settings") as settings:
+        settings.return_value.TASK_STALE_TIMEOUT_MINUTES = 30
+        settings.return_value.TASK_MAX_RETRIES = 3
+        recover_stale_tasks(recovery_db)
+    assert task.status == TaskStatus.FAILED
+
+    mock_db = MagicMock()
+    _configure_db_mock(mock_db, query_exists=True, stats_json=None, task_rows=[(task.trust_id, task.status)])
+
+    result = get_cohort_query_results(query_id=TEST_QUERY_ID, db=mock_db, user_id=TEST_USER_ID)
+
+    assert result.trust_failed == [str(task.trust_id)]
