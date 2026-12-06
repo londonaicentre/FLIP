@@ -32,6 +32,7 @@ import pydicom
 import torch
 from flip import FLIP
 from flip.constants import FlipConstants, ResourceType
+from flip.studies import StudyFetcher
 from monai.config import KeysCollection
 from monai.transforms.transform import MapTransform
 
@@ -356,7 +357,7 @@ def _find_accession_column(df: pd.DataFrame) -> str:
 
 def _dicoms_for_accession(
     accession_id: str,
-    project_id: str = "",
+    fetcher: StudyFetcher | None = None,
     images_dir: str | None = None,
 ) -> list[Path]:
     if _is_local_dev():
@@ -374,16 +375,23 @@ def _dicoms_for_accession(
             return sorted(set(candidates))
         return []
 
-    # Real FLIP client path (LOCAL_DEV=false): fetch DICOMs from the trust imaging-api.
-    if project_id:
-        flip = FLIP()
-        # ResourceType.ALL: XNAT labels Secondary Capture DICOM resources "secondary", not "DICOM" —
-        # the synthetic chest radiographs are SC, so a DICOM-labelled fetch 404s on every study.
-        # ALL downloads every resource on the scan; the rglob("*.dcm") below picks out the DICOMs.
-        folder = flip.get_by_accession_number(project_id, accession_id, resource_type=[ResourceType.ALL])
-        return sorted(Path(folder).rglob("*.dcm"))
+    # Real FLIP client path (LOCAL_DEV=false): fetch DICOMs from the trust imaging-api; a study it has no
+    # images for comes back as None and is counted by the fetcher (FLIP#677).
+    if fetcher is not None:
+        folder = fetcher.fetch(accession_id)
+        return sorted(folder.rglob("*.dcm")) if folder is not None else []
 
     return []
+
+
+def study_fetcher(project_id: str, config: dict) -> StudyFetcher:
+    """The fetcher for this site's studies.
+
+    ``ResourceType.ALL``: XNAT labels Secondary Capture DICOM resources "secondary", not "DICOM" — the
+    synthetic chest radiographs are SC, so a DICOM-labelled fetch 404s on every study. ALL downloads every
+    resource on the scan; ``_dicoms_for_accession`` picks out the DICOMs.
+    """
+    return StudyFetcher(FLIP(), project_id, [ResourceType.ALL], config.get("MIN_FETCHED_FRACTION"))
 
 
 def build_eval_datalist(
@@ -392,6 +400,7 @@ def build_eval_datalist(
     project_id: str | None = None,
     query: str | None = None,
     logger: logging.Logger | None = None,
+    fetcher: StudyFetcher | None = None,
 ) -> list[dict]:
     """Load ALL samples for evaluation (no train/val/test split)."""
     cfg = config or load_config()
@@ -400,6 +409,8 @@ def build_eval_datalist(
     normal_key = cfg.get("LESIONS", {}).get("-1", "Lungs in normal arrangement")
     value_to_numerical = cfg.get("value_to_numerical", {"1": "Yes", "0": "No"})
     project_id = project_id if project_id is not None else os.environ.get("PROJECT_ID", "")
+    if fetcher is None and project_id:
+        fetcher = study_fetcher(project_id, cfg)
     query = query if query is not None else os.environ.get("QUERY", "")
     df = _load_dataframe(site_cfg, project_id=project_id, query=query, config=cfg, logger=logger)
     accession_col = _find_accession_column(df)
@@ -414,21 +425,10 @@ def build_eval_datalist(
 
     datalist = []
     seen_paths = set()
-    skipped_accessions = 0
     for _, row in df.iterrows():
         accession_id = str(row[accession_col])
         labels = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_label=normal_key)
-        try:
-            dicom_paths = _dicoms_for_accession(accession_id, project_id=project_id, images_dir=site_cfg.images_dir)
-        except Exception as exc:
-            # A single accession failing to fetch (e.g. a study whose DICOM resource never made it
-            # into the trust imaging backend during the image pull) must not abort the whole
-            # cross-site evaluation — mirror the trainer's skip-and-carry-on (FLIP#677). The run
-            # evaluates on the accessions that ARE retrievable.
-            skipped_accessions += 1
-            if logger is not None:
-                logger.warning("Skipping accession %s: failed to fetch DICOMs (%s)", accession_id, exc)
-            continue
+        dicom_paths = _dicoms_for_accession(accession_id, fetcher=fetcher, images_dir=site_cfg.images_dir)
         for img in dicom_paths:
             if img in seen_paths:
                 continue
@@ -441,12 +441,8 @@ def build_eval_datalist(
             datalist.append(item)
             seen_paths.add(img)
 
-    if skipped_accessions and logger is not None:
-        logger.warning(
-            "Skipped %d accession(s) whose DICOMs could not be fetched; evaluating the remaining %d sample(s).",
-            skipped_accessions,
-            len(datalist),
-        )
+    if fetcher is not None:
+        fetcher.check()
 
     if not datalist:
         raise RuntimeError(
