@@ -986,24 +986,27 @@ The console has no address outside the cluster: its Service is `ClusterIP` and i
 [Security Model](#security-model)). An operator who needs it for a check opens it through a port-forward, which
 lasts only while the command runs and changes nothing in the cluster.
 
-On the host that has the kubeconfig:
+On the host that has the kubeconfig, forward a local port to XNAT's own Service:
 
 ```bash
-kubectl -n <ns> port-forward svc/xnat-nginx 18080:80
-# without the proxy (xnat.nginx off): svc/xnat-web 18080:8080
+kubectl -n <ns> port-forward svc/xnat-web 18081:8080
 ```
 
-The browser has to reach that on port 80. XNAT's redirects drop a non-default port: a request to
-`http://127.0.0.1:18080/` is redirected to `http://127.0.0.1/app/template/Login.vm`. So map it to local port 80
-on the machine the browser runs on, with an SSH local forward to the host above:
+and open `http://localhost:18081/` in a browser on that host.
+
+If the browser runs on another machine, such as a workstation that reaches the cluster only through an admin
+host, add an SSH local forward from it, with the same port number at both ends:
 
 ```bash
-ssh -L 80:127.0.0.1:18080 <user>@<admin-host>
+ssh -L 18081:127.0.0.1:18081 <user>@<admin-host>
 ```
 
-and open `http://localhost/`. A graphical SSH client's "local port forwarding" takes the same four values (local
-port 80, destination `127.0.0.1:18080`, the admin host, your user). This also covers a workstation that reaches
-the cluster only through an admin host.
+and open `http://localhost:18081/` there. A graphical SSH client's "local port forwarding" takes the same four
+values (local port 18081, destination `127.0.0.1:18081`, the admin host, your user).
+
+Forward `svc/xnat-web`, not the `svc/xnat-nginx` proxy. Through the proxy XNAT's redirects lose the port
+(`http://127.0.0.1:18080/` redirects to `http://127.0.0.1/app/template/Login.vm`), so the browser would have to
+use port 80, which a workstation often cannot bind.
 
 Sign in with a personal XNAT account, not `flipAdmin`.
 
