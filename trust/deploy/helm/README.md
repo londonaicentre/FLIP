@@ -980,6 +980,39 @@ the same way by its next deploy.
   XNAT credentials changes. With `AUTO_UPGRADE` the Secret is outside the release, and the deploy passes
   the hash as `secrets.xnatCredentialsChecksum`.
 
+### Opening the XNAT web console
+
+The console has no address outside the cluster: its Service is `ClusterIP` and ingress is default-deny (see
+[Security Model](#security-model)). An operator who needs it for a check opens it through a port-forward, which
+lasts only while the command runs and changes nothing in the cluster.
+
+On the host that has the kubeconfig, forward a local port to XNAT's own Service:
+
+```bash
+kubectl -n <ns> port-forward svc/xnat-web 18081:8080
+```
+
+and open `http://localhost:18081/` in a browser on that host.
+
+If the browser runs on another machine, such as a workstation that reaches the cluster only through an admin
+host, add an SSH local forward from it, with the same port number at both ends:
+
+```bash
+ssh -L 18081:127.0.0.1:18081 <user>@<admin-host>
+```
+
+and open `http://localhost:18081/` there. A graphical SSH client's "local port forwarding" takes the same four
+values (local port 18081, destination `127.0.0.1:18081`, the admin host, your user).
+
+Forward `svc/xnat-web`, not the `svc/xnat-nginx` proxy. Through the proxy XNAT's redirects lose the port
+(`http://127.0.0.1:18080/` redirects to `http://127.0.0.1/app/template/Login.vm`), so the browser would have to
+use port 80, which a workstation often cannot bind.
+
+Sign in with a personal XNAT account, not `flipAdmin`.
+
+This is for an operator's occasional check. Giving clinical users the console is a different change: a deliberate
+exposure with TLS, an allowed source range and an account process, agreed with the site.
+
 ### xnat-db roles and credential rotation
 
 xnat-db runs two Postgres roles, mirroring the swarm deployment: the `postgres`
