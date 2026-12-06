@@ -25,11 +25,14 @@ import importlib
 import json
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
+from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from monai.data import DataLoader, list_data_collate
 from tutorial_apps import TUTORIALS_ROOT, app_package
 
@@ -592,6 +595,9 @@ class _FakeCohort:
     def __init__(self, studies: list[dict]) -> None:
         self.studies = studies
         self.dataframe = pd.DataFrame({"accession_id": [s["accession_id"] for s in studies]})
+        # Every study fetched but one, which imaging-api had no images for.
+        self.fetcher = StudyFetcher(MagicMock(), "proj", ResourceType.NIFTI)
+        self.fetcher.fetched, self.fetcher.skipped = len(studies), ["gone"]
 
     def get_case_list(self, modality, val_split, test_split, is_test=False):
         train, val, test = self.studies[:3], self.studies[3:4], self.studies[4:]
@@ -641,6 +647,7 @@ def test_client_train_runs_a_round_and_returns_updated_weights(client_run) -> No
         assert np.isfinite(metrics[key]), key
     assert metrics["train_loss_nan_count"] == 0
     assert "train_loss@epoch.x_1" in metrics
+    assert (metrics["STUDIES_FETCHED"], metrics["STUDIES_SKIPPED"], metrics["TRAINING_SAMPLES"]) == (5, 1, 3)
     assert reply.content["config"]["site"] == "site-1"
 
 

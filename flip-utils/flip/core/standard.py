@@ -406,10 +406,10 @@ class FLIPStandardProd(FLIPBase):
                 streamed.append(resource)
                 continue
             if not response.ok:
-                raise HTTPError(
-                    f"imaging-api could not lay out {accession_id}: {response.status_code} {response.text[:200]}",
-                    response=response,
-                )
+                # The study and imaging-api's reason stay in the trust's log: Flower forwards a client's exception
+                # text to the hub.
+                self.logger.error(f"imaging-api could not lay out {accession_id}: {response.text[:200]}")
+                raise HTTPError(f"imaging-api could not lay out a study: {response.status_code}", response=response)
             for file in response.json()["files"]:
                 link = _under(_study_dir(), file["path"])
                 target = _under(Path(XNAT_ARCHIVE_DIR), file["archive"])

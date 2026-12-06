@@ -13,6 +13,7 @@
 
 """Spleen Segmentation: Data loading and transform functions (training-only)."""
 
+import json
 from logging import INFO
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import nibabel as nib
 import numpy as np
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from flwr.common import log
 from tqdm import tqdm
 
@@ -34,6 +36,10 @@ class FLIP_BASE:
 
         # --- Core FLIP object ---
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
 
     def get_image_and_label_list(self, _val_split: float, _test_split: float, is_test: bool = False):
         """
@@ -55,20 +61,12 @@ class FLIP_BASE:
         """
 
         datalist = []
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.NIFTI], self.min_fetched_fraction)
         images_found = 0
         # loop over each accession id in the train set
         for accession_id in tqdm(self.dataframe["accession_id"], desc="Preparing dataset", unit="accession"):
-            try:
-                accession_folder_path = self.flip.get_by_accession_number(
-                    self.project_id,
-                    accession_id,
-                    resource_type=[
-                        ResourceType.NIFTI,
-                        # ResourceType.SEGMENTATION,
-                    ],
-                )
-            except Exception as err:
-                log(INFO, "⚠️ Could not fetch images for accession_id=%s: %s", accession_id, err)
+            accession_folder_path = self.fetcher.fetch(accession_id)
+            if accession_folder_path is None:
                 continue
 
             log(INFO, str(accession_folder_path))
@@ -110,6 +108,7 @@ class FLIP_BASE:
 
                 datalist.append({"image": str(img), "label": seg})
 
+        self.fetcher.check()
         log(INFO, "Dataset ready: %d image/label pairs", len(datalist))
 
         # Fail here rather than letting an empty dataset surface downstream as torch's opaque

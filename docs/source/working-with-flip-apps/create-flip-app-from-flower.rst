@@ -354,25 +354,22 @@ Then inside the ``ClientApp``:
 ClientApp: fetching images by accession
 *******************************************
 
-Iterate the DataFrame's ``accession_id`` column and call ``flip.get_by_accession_number`` for each study. The call
-returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` files. If you requested
-``ResourceType.SEGMENTATION``, or labels were uploaded during data enrichment, it also contains ``label_*.nii.gz``.
+Iterate the DataFrame's ``accession_id`` column and fetch each study through ``flip.studies.StudyFetcher``, which
+calls ``flip.get_by_accession_number`` for you. ``fetch`` returns a ``pathlib.Path`` to a local directory
+containing ``input_*.nii.gz`` files. If you requested ``ResourceType.SEGMENTATION``, or labels were uploaded during
+data enrichment, it also contains ``label_*.nii.gz``.
 
 .. code-block:: python
 
    from pathlib import Path
 
    from flip.constants import ResourceType
+   from flip.studies import StudyFetcher
 
+   fetcher = StudyFetcher(flip_client, project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
    for accession_id in df["accession_id"]:
-       try:
-           accession_folder_path = flip_client.get_by_accession_number(
-               project_id,
-               accession_id,
-               resource_type=[ResourceType.NIFTI],
-           )
-       except Exception as err:
-           print(f"Could not get image data for {accession_id}: {err}")
+       accession_folder_path = fetcher.fetch(accession_id)
+       if accession_folder_path is None:  # imaging-api has no images for this study
            continue
 
        for img in accession_folder_path.rglob("input_*.nii.gz"):
@@ -380,12 +377,20 @@ returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` fi
            if not Path(seg).exists():
                continue
            datalist.append({"image": str(img), "label": seg})
+   fetcher.check()
 
 .. warning::
 
-   **Skip a failing accession; fail on an empty datalist.** Wrap ``get_by_accession_number`` in ``try / except``
-   and ``continue`` on failure: a Trust may lack a resource type for one accession (for example, imaging but no
-   segmentation), and one bad study should not abort the round.
+   **Skip a study the Trust has no images for; fail on too few.** ``fetch`` returns ``None`` when imaging-api
+   answers 404 for a study, for example one whose imaging resource is empty, so one bad study does not abort the
+   round. Any other error (a 5xx, a timeout, a wrong key) is about the Trust rather than the study, and is raised.
+   ``check()`` stops the round when less than ``MIN_FETCHED_FRACTION`` of the cohort's studies (default 0.5, read
+   from ``app/config.json`` in the tutorials) could be fetched: that usually means the image pull has not finished.
+   Its message carries counts only, never an accession id, since the hub shows a client's exception text.
+
+   Add ``fetcher.metrics(training_samples=len(train_datalist))`` to the training reply's ``MetricRecord``: the
+   model page then plots, per Trust, how many studies were fetched and skipped and how many samples the round
+   trained on.
 
    If the loop ends with **no** samples, raise an error that names the likely cause — usually a skipped
    data-enrichment (label upload) step. Otherwise the DataLoader fails with a ``num_samples=0`` error that looks like
