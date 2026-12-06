@@ -163,9 +163,10 @@ There is no PACS id to configure:
 - **Import:** DQR does not default the same way, so each import reads that PACS's id from `GET /xapi/pacs?queryable=true` (one call per import, never cached). It fails, naming what XNAT reported, when no PACS or more than one is flagged.
 - **Import run:** checks that PACS once before its C-FINDs. Without it, the run logs that message and stops, rather than every query failing 404 and the run ending "No studies found to import".
 - **`GET /imaging/ping_pacs`** without an id pings the same PACS, resolved the same way on every call. Its
-  `registered` field lists every queryable PACS XNAT holds (`pacsId`, `aeTitle`, `default`, `successful`), each
-  pinged on that call; the other fields are the default PACS's. A trust with more than one PACS declares the others
-  in `PACS_ADDITIONAL` (FLIP#2015); nothing is retrieved from them.
+  `registered` field lists every queryable PACS XNAT holds (`pacsId`, `aeTitle`, `default`) without pinging them;
+  the other fields are the default PACS's. XNAT's echo of a PACS it cannot reach takes minutes, so a caller pings
+  each of the others by id, `GET /imaging/ping_pacs/{id}`. A trust with more than one PACS declares the others in
+  `PACS_ADDITIONAL` (FLIP#2015); nothing is retrieved from them.
 
 To fix a missing PACS: re-run XNAT's configure step to restore a missing flag. A PACS disabled in DQR's admin page has to be re-enabled there.
 

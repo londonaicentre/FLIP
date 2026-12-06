@@ -32,7 +32,9 @@ The trust-api acts as the local orchestrator at each Trust:
    - imaging-api and data-access-api: their `/health` endpoints
    - XNAT: its anonymous `buildInfo` endpoint
    - PACS connector: indirectly, through imaging-api's `ping_pacs` DIMSE echo. `dicom` is the default PACS; a
-     PACS registered beside it (`PACS_ADDITIONAL`) is reported as `dicom-<XNAT id>`
+     PACS registered beside it (`PACS_ADDITIONAL`) is pinged by id after it, all of them at once, and reported as
+     `dicom-<XNAT id>`: `down` when its echo fails or does not answer within the probe timeout. It never changes
+     the `dicom` entry
    - OMOP database: a raw TCP connect
 
    Each PACS echo opens an association to the hospital PACS, so it runs at most every five minutes. The cycles in between report its last result, so a PACS outage can show up to five minutes late.

@@ -491,7 +491,8 @@ On Compose, the same list as JSON on one line of the kit file, applied with
    - Only the default PACS stores into XNAT, so the rules in `Exposing the DICOM receiver`_ and
      `Restricting who may send`_ follow the default PACS. Review both when the default changes.
    - The hub's Connection Status page shows the default PACS. The trust also reports each other registered PACS in
-     its health snapshot, as ``dicom-<XNAT id>``.
+     its health snapshot, as ``dicom-<XNAT id>``, pinged separately: one that does not answer is reported down and
+     does not change the default PACS's status.
 
 Verification
 ============

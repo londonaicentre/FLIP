@@ -275,7 +275,8 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
   `{"name", "aeTitle", "host", "qrPort"}` plus optional `label`, `supportsExtendedNegotiations` and `availability`
   (Helm: `pacs.additional`, rendered to the same JSON by `xnat-init-job.yaml`). `PACS_*` stay the default PACS and
   every retrieval uses it; an additional one is registered, scheduled and pinged (imaging-api's id-less `ping_pacs`
-  lists each under `registered`, trust-api reports it to the hub as `dicom-<XNAT id>`), never retrieved from. Changing
+  lists each under `registered` without pinging it, trust-api pings it by id and reports it to the hub as
+  `dicom-<XNAT id>`, so a PACS that does not answer never delays `dicom`), never retrieved from. Changing
   source means exchanging the two sets of values: registrations match by AE title + host + port (then by an AE title
   no other declared PACS shares), so both keep their ids. An entry may not set `default`; undeclared registrations
   are removed, and the mock-default refusal applies only while the list is empty. Per-project choice is FLIP#2343.

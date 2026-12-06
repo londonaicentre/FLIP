@@ -949,9 +949,9 @@ availability_schedule() {
   printf '%s' "$schedule"
 }
 
-converge_availability() {  # converge_availability <AE title>
+converge_availability() {  # converge_availability <AE title> <host:port>
   local avail_current avail_plan avail_wrote avail_op avail_day avail_id avail_detail avail_payload avail_residue
-  echo "Converging the availability schedule of PACS '$1' onto the kit (days ${avail_days}," \
+  echo "Converging the availability schedule of PACS '$1' at $2 onto the kit (days ${avail_days}," \
     "${avail_start}-${avail_end/#00:00/24:00}, ${avail_threads} thread(s), ${avail_util}%)..."
   # Two assignments rather than a nested $(...): set -e does not see a failure inside an argument.
   avail_current=$(availability_schedule)
@@ -1024,7 +1024,7 @@ while IFS=$'\t' read -r pacs_op PACS_ID pacs_index pacs_ae pacs_place pacs_drift
     '.[$i] | [(.days | join(",")), .start, .end, .threads, .utilizationPercent] | @tsv' <<< "$pacs_declared")
   IFS=$'\t' read -r avail_days avail_start avail_end avail_threads avail_util <<< "$avail_window"
   avail_days_json=$(jq -c --argjson i "$pacs_index" '.[$i].days' <<< "$pacs_declared")
-  converge_availability "$pacs_ae"
+  converge_availability "$pacs_ae" "$pacs_place"
 done <<< "$pacs_todo"
 
 # Configure FLIP site branding on the login page: a trust-named welcome description and the FLIP

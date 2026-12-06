@@ -11,11 +11,13 @@
 #
 
 import asyncio
+import itertools
 import re
 import tomllib
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 import trust_api.services.health_collector as health_collector
@@ -998,23 +1000,47 @@ async def test_probe_omop_is_unknown_when_the_body_cannot_be_read(monkeypatch):
 
 # ---- more than one PACS registered (FLIP#2015) ----
 
+# imaging-api's id-less ping: the default PACS's status, and every queryable PACS listed, not pinged.
 _TWO_MORE_PACS = {
     "successful": True,
     "registered": [
-        {"pacsId": 7, "aeTitle": "ORTHANC", "default": False, "successful": True},
-        {"pacsId": 9, "aeTitle": "HOSPITAL_PACS", "default": True, "successful": True},
-        {"pacsId": 11, "aeTitle": "ARCHIVE", "default": False, "successful": False},
+        {"pacsId": 7, "aeTitle": "ORTHANC", "default": False},
+        {"pacsId": 9, "aeTitle": "HOSPITAL_PACS", "default": True},
+        {"pacsId": 11, "aeTitle": "ARCHIVE", "default": False},
     ],
 }
 
 
-@pytest.mark.asyncio
-async def test_probe_dicom_reports_the_pacs_registered_beside_the_default():
-    mock_client = AsyncMock()
-    mock_client.get.return_value = _response(200, _TWO_MORE_PACS)
+def _clock(*readings):
+    """time.monotonic readings, the last repeated: patching it reaches the event loop too, which reads it."""
+    return itertools.chain(readings, itertools.repeat(readings[-1]))
 
-    with patch("trust_api.services.health_collector.time.monotonic", side_effect=[10.0, 10.25]):
-        result = await _probe_dicom(mock_client)
+
+def _pacs_client(default_body=_TWO_MORE_PACS, **by_id):
+    """A client whose id-less ping answers ``default_body`` and whose ping of PACS <id> answers ``by_id["p<id>"]``:
+    a dict is the JSON body, an exception is raised, and a missing id answers successful."""
+    seen = []
+
+    async def get(url, **kwargs):
+        seen.append(url)
+        if url.endswith("/imaging/ping_pacs"):
+            return _response(200, default_body)
+        outcome = by_id.get(f"p{url.rsplit('/', 1)[1]}", {"successful": True})
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome if isinstance(outcome, MagicMock) else _response(200, outcome)
+
+    client = AsyncMock()
+    client.get.side_effect = get
+    return client, seen
+
+
+@pytest.mark.asyncio
+async def test_probe_dicom_pings_each_pacs_beside_the_default_by_id():
+    client, seen = _pacs_client(p7={"successful": True}, p11={"successful": False})
+
+    with patch("trust_api.services.health_collector.time.monotonic", side_effect=_clock(10.0, 10.25)):
+        result = await _probe_dicom(client)
 
     assert result == {
         "status": "healthy",
@@ -1022,14 +1048,70 @@ async def test_probe_dicom_reports_the_pacs_registered_beside_the_default():
         "response_ms": 250,
         "others": {"dicom-7": _pacs_entry("healthy"), "dicom-11": _pacs_entry("down")},
     }
+    assert sorted(url.rsplit("/imaging/", 1)[1] for url in seen) == ["ping_pacs", "ping_pacs/11", "ping_pacs/7"]
+
+
+@pytest.mark.asyncio
+async def test_a_pacs_beside_the_default_that_does_not_answer_is_down_and_leaves_the_default_alone():
+    """XNAT's echo of a PACS it cannot reach outlasts the probe by minutes (FLIP#2015, measured ~135 s).
+
+    It costs that PACS's own entry: the default PACS keeps its status and the latency of its own ping."""
+    client, _ = _pacs_client(p7=httpx.ReadTimeout("timed out"))
+
+    with patch("trust_api.services.health_collector.time.monotonic", side_effect=_clock(10.0, 10.25)):
+        result = await _probe_dicom(client)
+
+    assert result == {
+        "status": "healthy",
+        "version": None,
+        "response_ms": 250,
+        "others": {"dicom-7": _pacs_entry("down"), "dicom-11": _pacs_entry("healthy")},
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome",
+    [httpx.ConnectError("refused"), _response(500), _response(json_error=True), ["not", "an", "object"]],
+    ids=["imaging-api unreachable", "HTTP error", "unparseable body", "not an object"],
+)
+async def test_a_pacs_beside_the_default_whose_ping_proves_nothing_is_unknown(outcome):
+    client, _ = _pacs_client(p7=outcome)
+
+    result = await _probe_dicom(client)
+
+    assert result["status"] == "healthy"
+    assert result["others"] == {"dicom-7": _pacs_entry("unknown"), "dicom-11": _pacs_entry("healthy")}
+
+
+@pytest.mark.asyncio
+async def test_the_pacs_beside_the_default_are_pinged_concurrently():
+    """Each other PACS can take the whole probe timeout, so one after another they would outlast the cycle."""
+    both_started = asyncio.Event()
+    started = []
+
+    async def get(url, **kwargs):
+        if url.endswith("/imaging/ping_pacs"):
+            return _response(200, _TWO_MORE_PACS)
+        started.append(url)
+        if len(started) == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), 1)
+        return _response(200, {"successful": True})
+
+    client = AsyncMock()
+    client.get.side_effect = get
+
+    result = await _probe_dicom(client)
+
+    assert result["others"] == {"dicom-7": _pacs_entry("healthy"), "dicom-11": _pacs_entry("healthy")}
 
 
 @pytest.mark.asyncio
 async def test_probe_dicom_reports_the_other_pacs_when_the_default_is_down():
-    mock_client = AsyncMock()
-    mock_client.get.return_value = _response(200, {**_TWO_MORE_PACS, "successful": False})
+    client, _ = _pacs_client({**_TWO_MORE_PACS, "successful": False})
 
-    result = await _probe_dicom(mock_client)
+    result = await _probe_dicom(client)
 
     assert result["status"] == "down"
     assert set(result["others"]) == {"dicom-7", "dicom-11"}
@@ -1041,28 +1123,30 @@ async def test_probe_dicom_reports_the_other_pacs_when_the_default_is_down():
     [
         None,
         "two",
-        [{"pacsId": 9, "default": True, "successful": True}],
-        [{"pacsId": True, "default": False, "successful": True}, {"pacsId": "8", "default": False}, "x"],
+        [{"pacsId": 9, "default": True}],
+        [{"pacsId": True, "default": False}, {"pacsId": "8", "default": False}, {"pacsId": 8}, "x"],
     ],
     ids=["an older imaging-api", "not a list", "the default alone", "items with no usable id"],
 )
 async def test_probe_dicom_with_no_other_pacs_reports_the_entry_alone(registered):
-    mock_client = AsyncMock()
-    mock_client.get.return_value = _response(200, {"successful": True, "registered": registered})
+    client, seen = _pacs_client({"successful": True, "registered": registered})
 
-    with patch("trust_api.services.health_collector.time.monotonic", side_effect=[10.0, 10.25]):
-        result = await _probe_dicom(mock_client)
+    with patch("trust_api.services.health_collector.time.monotonic", side_effect=_clock(10.0, 10.25)):
+        result = await _probe_dicom(client)
 
     assert result == _pacs_entry("healthy", 250)
+    assert len(seen) == 1, "no PACS pinged beside the default"
 
 
 @pytest.mark.asyncio
 async def test_collect_once_reports_each_other_pacs_as_a_roster_entry_the_hub_accepts():
     """``dicom`` stays the default PACS, shaped as before; the others are entries of their own."""
+    pacs_client, _ = _pacs_client(p11={"successful": False})
 
     async def fake_get(url, **kwargs):
-        body = _TWO_MORE_PACS if url.endswith("/imaging/ping_pacs") else {"status": "ok"}
-        return _response(200, body)
+        if "/imaging/ping_pacs" in url:
+            return await pacs_client.get(url, **kwargs)
+        return _response(200, {"status": "ok"})
 
     mock_client = AsyncMock()
     mock_client.get.side_effect = fake_get
@@ -1084,9 +1168,12 @@ async def test_collect_once_reports_each_other_pacs_as_a_roster_entry_the_hub_ac
         assert all(re.fullmatch(r"[a-z0-9-]{1,32}", key) for key in services)
 
 
-def test_the_other_pacs_reported_fit_the_hubs_snapshot():
-    registered = [{"pacsId": n, "default": False, "successful": True} for n in range(40)]
+@pytest.mark.asyncio
+async def test_the_other_pacs_reported_fit_the_hubs_snapshot():
+    registered = [{"pacsId": n, "default": False} for n in range(40)] + [{"pacsId": 3, "default": False}]
+    client, seen = _pacs_client({"successful": True, "registered": registered})
 
-    others = health_collector._other_pacs({"registered": registered})
+    result = await _probe_dicom(client)
 
-    assert list(others) == [f"dicom-{n}" for n in range(8)]
+    assert list(result["others"]) == [f"dicom-{n}" for n in range(8)]
+    assert len(seen) == 1 + 8, "only the PACS reported are pinged"

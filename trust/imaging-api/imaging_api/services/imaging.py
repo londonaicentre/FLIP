@@ -20,7 +20,7 @@ from imaging_api.routers.schemas import (
     ImportStudyRequest,
     ImportStudyResponse,
     PacsStatus,
-    RegisteredPacsStatus,
+    RegisteredPacs,
     Study,
     StudyQuery,
 )
@@ -152,14 +152,15 @@ def ping_registered_pacs(headers: dict[str, str]) -> PacsStatus:
     the id XNAT assigned. Resolving per call means a PACS re-registered under a new id while
     imaging-api stays up is pinged at its new id on the next probe — there is no stale id to drop.
 
-    The status is the default PACS's. ``registered`` lists every queryable PACS XNAT holds, each pinged
-    on this call; one that is not the default and cannot be pinged is listed as unsuccessful (FLIP#2015).
+    The status is the default PACS's. ``registered`` lists every queryable PACS XNAT holds, and only the default is
+    pinged: XNAT's echo of a PACS it cannot reach takes minutes, which would hold this answer back past the caller's
+    timeout. A caller pings each of the others by id (FLIP#2015).
 
     Args:
         headers (dict[str, str]): XNAT authentication headers.
 
     Returns:
-        PacsStatus: Status of the default PACS, with every registered PACS under ``registered``.
+        PacsStatus: Status of the default PACS, with every registered PACS listed under ``registered``.
 
     Raises:
         imaging_api.utils.exceptions.NotFoundError: If XNAT has no default query/retrieve PACS, or no
@@ -167,27 +168,19 @@ def ping_registered_pacs(headers: dict[str, str]) -> PacsStatus:
         Exception: If the PACS cannot be resolved (see ``resolve_default_pacs_id``) or the ping fails.
     """
     registrations = _list_queryable_pacs(headers)
-    default_id = _default_pacs_id(registrations)
-    status = ping_pacs(default_id, headers)
+    status = ping_pacs(_default_pacs_id(registrations), headers)
     status.registered = []
     for registration in registrations:
-        default = registration.get("defaultQueryRetrievePacs") is True
-        if default:
-            pacs_id, successful = default_id, status.successful
-        else:
-            try:
-                pacs_id = int(registration["id"])
-            except (KeyError, TypeError, ValueError):
-                logger.warning(f"XNAT lists a PACS with no usable id: {_describe_pacs(registration)}")
-                continue
-            try:
-                successful = ping_pacs(pacs_id, headers).successful
-            except Exception as e:
-                logger.warning(f"Could not ping PACS {_describe_pacs(registration)}: {e}")
-                successful = False
+        try:
+            pacs_id = int(registration["id"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning(f"XNAT lists a PACS with no usable id: {_describe_pacs(registration)}")
+            continue
         status.registered.append(
-            RegisteredPacsStatus(
-                pacsId=pacs_id, aeTitle=registration.get("aeTitle"), default=default, successful=successful
+            RegisteredPacs(
+                pacsId=pacs_id,
+                aeTitle=registration.get("aeTitle"),
+                default=registration.get("defaultQueryRetrievePacs") is True,
             )
         )
     return status
