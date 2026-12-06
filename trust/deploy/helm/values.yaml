@@ -1217,6 +1217,27 @@ pacs:
   dqr:
     maxRequestAttempts: 100
     retryWaitSeconds: 300
+  # More PACS registered in XNAT beside the one above (FLIP#2015). The values above describe the
+  # default PACS, the one every retrieval uses; each entry here is registered, kept up to date and
+  # pinged for the trust's health, and is not retrieved from. Use it for a trust with two image
+  # sources, e.g. the hospital PACS beside an Orthanc that receives a vendor's anonymised export:
+  # to change source, exchange an entry's values with the ones above, and XNAT keeps both
+  # registrations. A registration that is neither the default nor listed here is removed.
+  # name, aeTitle, host and qrPort are required; a PACS is one AE title at one host and port.
+  #   additional:
+  #     - name: hospital
+  #       aeTitle: HOSPITAL_PACS
+  #       host: pacs.example.org
+  #       qrPort: 104
+  #       label: Hospital PACS              # the name when left out
+  #       supportsExtendedNegotiations: true
+  #       availability:                     # all week, all day, 1 thread, 100% when left out
+  #         days: MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY
+  #         start: "19:00"
+  #         end: "24:00"
+  #         threads: 1
+  #         utilizationPercent: 100
+  additional: []
 
 networkPolicies:
   enabled: true

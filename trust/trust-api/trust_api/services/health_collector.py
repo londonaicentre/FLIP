@@ -21,7 +21,8 @@ contract with the hub (``healthy | degraded | down | unknown``):
   instead.
 - ``dicom`` is the PACS connector, probed transitively via imaging-api's ``ping_pacs``
   (imaging-api → XNAT → DIMSE echo). A transport/HTTP failure there proves nothing about
-  the PACS itself, so it maps to ``unknown`` rather than ``down``.
+  the PACS itself, so it maps to ``unknown`` rather than ``down``. It is the default PACS; a PACS
+  registered beside it is reported as ``dicom-<XNAT id>``, from the same call (FLIP#2015).
 - ``omop`` is a raw TCP connect on the Postgres backend — trust-api deliberately carries no
   database driver. On the Snowflake backend (FLIP#13) there is no TCP port to connect to, so
   the probe asks data-access-api's ``/health/omop`` instead: the service that actually holds
@@ -81,6 +82,9 @@ _CYCLE_TIMEOUT_SECONDS = _PROBE_TIMEOUT_SECONDS * 3
 # no reported version can 422 the whole snapshot. Latencies need no such clamp: the
 # cycle deadline above bounds every measurement far below the hub's ceiling.
 _MAX_VERSION_CHARS = 64
+
+# The hub accepts 16 roster entries in a snapshot, so the PACS reported beside the default are capped.
+_MAX_OTHER_PACS = 8
 
 _ServiceStatus = Literal["healthy", "degraded", "down", "unknown"]
 
@@ -276,8 +280,9 @@ async def _probe_dicom(client: httpx.AsyncClient) -> dict:
         client (httpx.AsyncClient): HTTP client for making requests.
 
     Returns:
-        dict: Wire-shaped entry. ``unknown`` when the prober chain (imaging-api → XNAT)
-        itself fails, ``down`` only when XNAT reports the DIMSE echo failed.
+        dict: Wire-shaped entry for the default PACS. ``unknown`` when the prober chain
+        (imaging-api → XNAT) itself fails, ``down`` only when XNAT reports the DIMSE echo failed.
+        With more PACS registered, their entries are under ``others`` (see ``_other_pacs``).
     """
     # No id in the path: imaging-api resolves the registered PACS from XNAT. Pinning one here
     # made trust-api a second source of truth for an id XNAT assigns at registration — a
@@ -303,13 +308,35 @@ async def _probe_dicom(client: httpx.AsyncClient) -> dict:
     if not isinstance(body, dict):
         logger.warning(f"Health probe {url} returned {type(body).__name__}, expected a JSON object")
         return _entry("unknown")
+    others = _other_pacs(body)
     if not body.get("successful"):
-        return _entry("down")
+        entry = _entry("down")
+    else:
+        # The response's pingTime is an epoch timestamp of the DIMSE echo, NOT a
+        # duration (verified against live XNAT DQR) — report our own measured
+        # round-trip of the whole imaging-api → XNAT → PACS echo chain instead.
+        entry = _entry(_status_from_latency(elapsed_ms), None, elapsed_ms)
+    return {**entry, "others": others} if others else entry
 
-    # The response's pingTime is an epoch timestamp of the DIMSE echo, NOT a
-    # duration (verified against live XNAT DQR) — report our own measured
-    # round-trip of the whole imaging-api → XNAT → PACS echo chain instead.
-    return _entry(_status_from_latency(elapsed_ms), None, elapsed_ms)
+
+def _other_pacs(body: dict) -> dict[str, dict]:
+    """Roster entries for the PACS imaging-api's ping lists beside the default (FLIP#2015).
+
+    Args:
+        body (dict): The ``ping_pacs`` response.
+
+    Returns:
+        dict[str, dict]: A wire-shaped entry per PACS that is not the default, keyed ``dicom-<XNAT id>``:
+        ``healthy`` when its echo succeeded, ``down`` otherwise. Empty for a trust with one PACS, and for
+        an imaging-api that does not list them.
+    """
+    registered = body.get("registered")
+    others: dict[str, dict] = {}
+    for pacs in registered if isinstance(registered, list) else []:
+        # type() rather than isinstance: a bool is an int, and "dicom-True" is not a key the hub accepts.
+        if isinstance(pacs, dict) and pacs.get("default") is False and type(pacs.get("pacsId")) is int:
+            others[f"dicom-{pacs['pacsId']}"] = _entry("healthy" if pacs.get("successful") is True else "down")
+    return dict(list(others.items())[:_MAX_OTHER_PACS])
 
 
 class _ThrottledProbe:
@@ -407,6 +434,10 @@ async def collect_once(client: httpx.AsyncClient) -> dict:
     results = await asyncio.gather(*probes.values(), return_exceptions=True)
     services = {"trust-api": _entry("healthy", build_identity())}
     services |= {name: _entry_or_unknown(result, name) for name, result in zip(probes, results, strict=True)}
+    # "dicom" stays the default PACS; each PACS registered beside it is a roster entry of its own.
+    dicom = services["dicom"]
+    services["dicom"] = {key: value for key, value in dicom.items() if key != "others"}
+    services |= dicom.get("others", {})
     if FL_CLIENT_IMAGE_TAG:
         # An identity, not a probe: the fl-client has no health endpoint (its liveness is the
         # FL server's business), but which build it runs is what a release audit needs (FLIP#1204).

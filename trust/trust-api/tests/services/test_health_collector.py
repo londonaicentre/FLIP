@@ -11,6 +11,7 @@
 #
 
 import asyncio
+import re
 import tomllib
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -993,3 +994,99 @@ async def test_probe_omop_is_unknown_when_the_body_cannot_be_read(monkeypatch):
     client.get.return_value = _response(json_error=True)
 
     assert (await _probe_omop(client))["status"] == "unknown"
+
+
+# ---- more than one PACS registered (FLIP#2015) ----
+
+_TWO_MORE_PACS = {
+    "successful": True,
+    "registered": [
+        {"pacsId": 7, "aeTitle": "ORTHANC", "default": False, "successful": True},
+        {"pacsId": 9, "aeTitle": "HOSPITAL_PACS", "default": True, "successful": True},
+        {"pacsId": 11, "aeTitle": "ARCHIVE", "default": False, "successful": False},
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_probe_dicom_reports_the_pacs_registered_beside_the_default():
+    mock_client = AsyncMock()
+    mock_client.get.return_value = _response(200, _TWO_MORE_PACS)
+
+    with patch("trust_api.services.health_collector.time.monotonic", side_effect=[10.0, 10.25]):
+        result = await _probe_dicom(mock_client)
+
+    assert result == {
+        "status": "healthy",
+        "version": None,
+        "response_ms": 250,
+        "others": {"dicom-7": _pacs_entry("healthy"), "dicom-11": _pacs_entry("down")},
+    }
+
+
+@pytest.mark.asyncio
+async def test_probe_dicom_reports_the_other_pacs_when_the_default_is_down():
+    mock_client = AsyncMock()
+    mock_client.get.return_value = _response(200, {**_TWO_MORE_PACS, "successful": False})
+
+    result = await _probe_dicom(mock_client)
+
+    assert result["status"] == "down"
+    assert set(result["others"]) == {"dicom-7", "dicom-11"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "registered",
+    [
+        None,
+        "two",
+        [{"pacsId": 9, "default": True, "successful": True}],
+        [{"pacsId": True, "default": False, "successful": True}, {"pacsId": "8", "default": False}, "x"],
+    ],
+    ids=["an older imaging-api", "not a list", "the default alone", "items with no usable id"],
+)
+async def test_probe_dicom_with_no_other_pacs_reports_the_entry_alone(registered):
+    mock_client = AsyncMock()
+    mock_client.get.return_value = _response(200, {"successful": True, "registered": registered})
+
+    with patch("trust_api.services.health_collector.time.monotonic", side_effect=[10.0, 10.25]):
+        result = await _probe_dicom(mock_client)
+
+    assert result == _pacs_entry("healthy", 250)
+
+
+@pytest.mark.asyncio
+async def test_collect_once_reports_each_other_pacs_as_a_roster_entry_the_hub_accepts():
+    """``dicom`` stays the default PACS, shaped as before; the others are entries of their own."""
+
+    async def fake_get(url, **kwargs):
+        body = _TWO_MORE_PACS if url.endswith("/imaging/ping_pacs") else {"status": "ok"}
+        return _response(200, body)
+
+    mock_client = AsyncMock()
+    mock_client.get.side_effect = fake_get
+
+    with patch(
+        "trust_api.services.health_collector.asyncio.open_connection",
+        side_effect=ConnectionRefusedError("refused"),
+    ):
+        first = await collect_once(mock_client)
+        # The next cycle reports the throttled ping's last result, the other PACS included.
+        second = await collect_once(mock_client)
+
+    for services in (first["services"], second["services"]):
+        assert set(services) == ROSTER | {"dicom-7", "dicom-11"}
+        assert set(services["dicom"]) == {"status", "version", "response_ms"}
+        assert services["dicom-7"] == _pacs_entry("healthy")
+        assert services["dicom-11"] == _pacs_entry("down")
+        # flip-api's _ServiceKey, and its cap of 16 entries.
+        assert all(re.fullmatch(r"[a-z0-9-]{1,32}", key) for key in services)
+
+
+def test_the_other_pacs_reported_fit_the_hubs_snapshot():
+    registered = [{"pacsId": n, "default": False, "successful": True} for n in range(40)]
+
+    others = health_collector._other_pacs({"registered": registered})
+
+    assert list(others) == [f"dicom-{n}" for n in range(8)]
