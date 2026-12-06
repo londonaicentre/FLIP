@@ -31,7 +31,7 @@ class FLIP_BASE:
         # --- Core FLIP object ---
         self.flip = FLIP()
 
-    def get_test_data_list(self):
+    def get_test_data_list(self) -> list[dict[str, str]]:
         """Return a list of {"image": path, "label": path} dicts for every matched pair in the cohort.
 
         This is an evaluation-only tutorial, so every sample in the client's

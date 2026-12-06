@@ -75,6 +75,16 @@ workflow; the other three are CI-only:
   gate on it. A PR into `main` always runs everything. `scripts/tests/test_pr_paths_changed.py`
   pins the gate against drift.
 
+## Trust images and the upgrade agent
+
+- **`mirror_images.sh`** (`make mirror-images`, `CHECK=1` for `--check`; CI: `mirror_images.yml`) — copies the
+  third-party images a trust node runs, listed with digests in `trust/deploy/mirror-images.manifest`, into
+  `ghcr.io/londonaicentre/mirror/` by digest (FLIP#1721). `--check` pushes nothing and fails when upstream no longer
+  serves a digest or a mirror is missing or differs.
+- **`trust_upgrade_agent.py`** (the image `docker_build_trust_upgrade_agent.yml` builds) — one tick of a Kubernetes
+  trust's automatic upgrade, run as a CronJob by the flip-trust chart (`autoUpgrade.enabled`); its docstring has the
+  rules and exit codes.
+
 ## fl_round_metrics/
 
 Tooling for extracting and comparing per-round FL timings (not model metrics) from either a live
