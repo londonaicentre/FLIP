@@ -1991,7 +1991,8 @@ Changes to template files are automatically picked up on next `terraform apply` 
 | `{{trust_name}}` | Trust name | xnat-invite, xnat-added-to-project, trust-upgrade-started, trust-upgrade-finished |
 | `{{trust_code}}` | Trust code | trust-upgrade-started, trust-upgrade-finished |
 | `{{release}}` | The release the trust is upgrading to | trust-upgrade-started, trust-upgrade-finished |
-| `{{state}}` | How the upgrade ended | trust-upgrade-finished |
+| `{{state}}` | How the upgrade ended (`SUCCEEDED` or `FAILED`) | trust-upgrade-finished |
+| `{{succeeded}}` | Boolean, true when `state` is `SUCCEEDED`; picks the template's `{{#if succeeded}}` branch | trust-upgrade-finished |
 | `{{detail}}` | The upgrade's failure detail, when there is one | trust-upgrade-finished |
 | `{{project_name}}` | XNAT project name | xnat-invite, xnat-added-to-project |
 | `{{project_id}}` | XNAT project ID | xnat-invite, xnat-added-to-project |

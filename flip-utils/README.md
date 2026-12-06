@@ -110,8 +110,9 @@ flip/
 │   │                  # renders `local/privacy.json` from FL_SITE_PRIVACY_* env vars in the fl-client's init step
 │   ├── server_site_config.py # Server-side entrypoint (`python -m flip.nvflare.server_site_config`):
 │   │                  # registers FLIP's server site components in `local/flip__p_resources.json`
-│   ├── site_config.py # Both kits' entrypoint (`python -m flip.nvflare.site_config`): writes the
-│   │                  # per-deployment values (log level, GPUs, server port) over the kit's `*.json.default`
+│   ├── site_config.py # Both kits' entrypoint (`python -m flip.nvflare.site_config`): renders each
+│   │                  # `local/<name>.json.default` (kept) to `local/<name>.json` with this deployment's
+│   │                  # log level and GPUs, and sets the server port in `startup/fed_client.json`
 │   └── metrics.py     # Metrics collection and reporting
 └── flower/       # Flower helpers (mix of server-side and client-side modules)
     ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site-identity fallback

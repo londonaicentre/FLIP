@@ -96,8 +96,9 @@ The ``flip`` package is organized into logical modules:
    - ``server_site_config.py`` — Registers FLIP's server site components at fl-server start
      (``python -m flip.nvflare.server_site_config``), among them ``JobSchedulingReporter``, which
      relays FLARE's scheduling verdict to the hub
-   - ``site_config.py`` — Writes a kit's per-deployment values (log level, GPUs, server port) over its
-     ``*.json.default`` files at fl-client and fl-server start (``python -m flip.nvflare.site_config``)
+   - ``site_config.py`` — Renders each kit's ``local/<name>.json.default`` (kept as it is) to
+     ``local/<name>.json`` with this deployment's log level and GPUs, and sets the server port in
+     ``startup/fed_client.json``, at fl-client and fl-server start (``python -m flip.nvflare.site_config``)
 
 ``flip.flower``
    Flower-specific helpers:
