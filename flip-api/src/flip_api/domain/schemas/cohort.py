@@ -97,6 +97,9 @@ class OmopCohortResultsResponse(BaseModel):
     # and "still running" — see AggregatedCohortStats for the threat model.
     trust_record_counts: dict[str, int] = Field(default_factory=dict, alias="trustRecordCounts")
     trust_errors: dict[str, str] = Field(default_factory=dict, alias="trustErrors")
+    # trust_ids whose cohort task FAILED without the trust posting a result (it could not run the
+    # query at all). Derived from task state when served, never stored in QueryStats. Issue #1699.
+    trust_failed: list[str] = Field(default_factory=list, alias="trustFailed")
     # trust_ids that privacy-suppressed their count (below threshold). The UI shows
     # a "suppressed" chip instead of a literal 0 for these trusts. See issue #519.
     trust_suppressed: list[str] = Field(default_factory=list, alias="trustSuppressed")
