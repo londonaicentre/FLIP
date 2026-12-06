@@ -113,6 +113,12 @@ the compose stack — both of which otherwise hand every client the same `DEV_DA
 only under `LOCAL_DEV`: deployed, each trust's data-access-api already serves that trust its own
 cohort. See that function's docstring for how the buckets are chosen.
 
+**Each case keeps its split.** `flip.flower.identity.assign_splits` gives every accession its
+train, validation or test split from the cohort and a fixed seed, before any image is fetched, and
+the loader is rebuilt on every round and again for evaluation. An accession that cannot be fetched
+is dropped from its own split and logged with a count per split, so it never moves another case:
+a test case is never trained on because some other study timed out.
+
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run
 ends, but uv's cache keeps the downloaded wheels, so later runs start faster.

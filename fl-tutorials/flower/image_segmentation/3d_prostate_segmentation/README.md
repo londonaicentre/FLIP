@@ -92,6 +92,12 @@ Keep `NUM_CASES` at 10 or more: each simulated site gets roughly half the studie
 validation and test splits must each land at least one study per site. Results (final and best
 global model, `cross_val_results.json`) go under `fl-services/flower/runs/<model-id>/training_outputs/`.
 
+**Each case keeps its split.** `flip.flower.identity.assign_splits` gives every accession its
+train, validation or test split from the cohort and a fixed seed, before any image is fetched, and
+the loader is rebuilt on every round and again for evaluation. An accession that cannot be fetched
+is dropped from its own split and logged with a count per split, so it never moves another case:
+a test case is never trained on because some other study timed out.
+
 ### On the platform
 
 The cohort is `prostate_project`, published on `aicentreflip/trust-data` and seeded into the dev

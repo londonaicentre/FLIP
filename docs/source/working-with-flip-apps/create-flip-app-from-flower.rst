@@ -686,6 +686,11 @@ Under the simulator every ``ClientApp`` sees the same cohort, so the tutorials c
 ``flip.flower.identity``) to take their own slice. On the platform this does nothing, because each Trust already
 serves only its own rows.
 
+A ``ClientApp`` builds its data again on every round and once more to evaluate, so the image tutorials assign each
+accession its train, validation or test split with ``assign_splits`` (same module) before fetching anything. The
+split then depends only on the cohort: an accession that fails to fetch in one round is dropped from its own split
+and moves no other case, so a test case is never trained on.
+
 **Full-fidelity checks: the end-to-end smoke test, or the Flower containers.** The simulator cannot exercise the FL
 images, the FL API submit path or SuperNode registration. The end-to-end smoke tests cover those, against the
 running dev stack, as for FLARE:
