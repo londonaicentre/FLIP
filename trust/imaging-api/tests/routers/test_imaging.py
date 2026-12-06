@@ -14,7 +14,15 @@ from unittest.mock import patch
 
 import pytest
 
-from imaging_api.routers.schemas import ImportStudy, ImportStudyRequest, ImportStudyResponse, PacsStatus, Patient, Study
+from imaging_api.routers.schemas import (
+    ImportStudy,
+    ImportStudyRequest,
+    ImportStudyResponse,
+    PacsStatus,
+    Patient,
+    RegisteredPacsStatus,
+    Study,
+)
 from imaging_api.utils.exceptions import NotFoundError
 
 
@@ -202,3 +210,22 @@ def test_unexpected_service_error_is_a_500_with_the_message(client, service, met
 
     assert response.status_code == 500
     assert response.json()["detail"] == "XNAT unreachable"
+
+
+def test_ping_pacs_without_id_lists_every_registered_pacs(client):
+    """The default PACS's fields stay where callers read them; the list is beside them (FLIP#2015)."""
+    status = _pacs_status(9)
+    status.registered = [
+        RegisteredPacsStatus(pacsId=7, aeTitle="ORTHANC", default=False, successful=False),
+        RegisteredPacsStatus(pacsId=9, aeTitle="HOSPITAL_PACS", default=True, successful=True),
+    ]
+    with patch("imaging_api.routers.imaging.ping_registered_pacs", return_value=status):
+        response = client.get("/imaging/ping_pacs")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert (data["pacsId"], data["successful"]) == (9, True)
+    assert data["registered"] == [
+        {"pacsId": 7, "aeTitle": "ORTHANC", "default": False, "successful": False},
+        {"pacsId": 9, "aeTitle": "HOSPITAL_PACS", "default": True, "successful": True},
+    ]

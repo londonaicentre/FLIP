@@ -31,7 +31,8 @@ The trust-api acts as the local orchestrator at each Trust:
 3. **Service health** — a background collector probes the trust stack every `HEALTH_COLLECT_INTERVAL_SECONDS` and attaches the snapshot to the heartbeat. The hub shows it in the per-container drawer of the Connection Status page. What is probed:
    - imaging-api and data-access-api: their `/health` endpoints
    - XNAT: its anonymous `buildInfo` endpoint
-   - PACS connector: indirectly, through imaging-api's `ping_pacs` DIMSE echo
+   - PACS connector: indirectly, through imaging-api's `ping_pacs` DIMSE echo. `dicom` is the default PACS; a
+     PACS registered beside it (`PACS_ADDITIONAL`) is reported as `dicom-<XNAT id>`
    - OMOP database: a raw TCP connect
 
    Each PACS echo opens an association to the hospital PACS, so it runs at most every five minutes. The cycles in between report its last result, so a PACS outage can show up to five minutes late.
