@@ -256,7 +256,8 @@ form in `trust/deploy/helm/README.md`, "Local clusters (kind)"), then restart bo
 EHR query was ever submitted before the load (results are cached by query text). Imaging projects
 get fast feedback instead: submitting a cohort whose explicit SELECT list
 has no `accession_id` column is a 400 at submission (hub pre-check, not a security control — `SELECT *` passes
-through to the trust's authoritative check).
+through to the trust's authoritative check). Every project gets the same for an explicit SELECT list naming neither
+`person_id` nor `accession_id` (`projection_lacks_subject_column`, FLIP#1219), which the trusts refuse anyway.
 
 **Testing a change on BOTH FL backends in one sitting (the backend switch).** The pulled DICOM lives in
 each trust's Orthanc/XNAT, which `make restart-fl` leaves untouched — so you can pull once on the first
