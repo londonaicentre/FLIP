@@ -24,6 +24,8 @@ uploaded name in lock-step with whatever DICOM-to-NIfTI conversion produced, ins
 
 import csv
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,9 @@ DEFAULT_RESOURCE = "NIFTI"
 
 DEFAULT_RENAME = ("input_", "label_")
 """Default (source prefix, target prefix) used to derive a label's name from its image's name."""
+
+DEFAULT_IMAGE_PREFIX = "input_"
+"""Filename prefix of a converted image, as XNAT's DICOM-to-NIfTI conversion names it."""
 
 
 @dataclass(frozen=True)
@@ -543,3 +548,115 @@ def run_enrichment(
             logger.error(f"{client.server}: {err}")
 
     return report
+
+
+@dataclass
+class ConversionProgress:
+    """How far one XNAT server's DICOM-to-NIfTI conversion of a project has got.
+
+    Attributes:
+        server (str): Base URL of the XNAT server.
+        project_id (str | None): The XNAT project id, or ``None`` when this server holds no such project.
+        scans_total (int): Scans in the project at the last poll.
+        scans_converted (int): How many of them hold a converted image.
+        error (str | None): Why the last poll of this server failed, if it did.
+    """
+
+    server: str
+    project_id: str | None = None
+    scans_total: int = 0
+    scans_converted: int = 0
+    error: str | None = None
+
+    @property
+    def converted(self) -> bool:
+        """bool: True when the project is here, has scans, and every one of them holds a converted image."""
+        return self.error is None and self.scans_total > 0 and self.scans_converted == self.scans_total
+
+    @property
+    def absent(self) -> bool:
+        """bool: True when this server answered and holds no such project (another Trust's, on a roster)."""
+        return self.error is None and self.project_id is None
+
+    def render(self) -> str:
+        """Render this server's state as one line.
+
+        Returns:
+            str: The line, naming the server and what is still missing.
+        """
+        if self.error is not None:
+            return f"{self.server}: {self.error}"
+        if self.project_id is None:
+            return f"{self.server}: no XNAT project for this FLIP project"
+        return f"{self.server}: {self.scans_converted}/{self.scans_total} scan(s) converted in {self.project_id}"
+
+
+def _poll_conversion(
+    client: XnatClient, flip_project_id: str, resource: str, prefix: str, done: set[tuple[str, str]]
+) -> ConversionProgress:
+    """Read one server's conversion state. ``done`` remembers converted scans, so each is asked about once."""
+    progress = ConversionProgress(server=client.server)
+    try:
+        progress.project_id = client.resolve_project_by_flip_project_id(flip_project_id)
+        scans = client.list_scans(progress.project_id)
+        for scan in scans:
+            key = (scan.experiment_id, scan.scan_id)
+            if key not in done and any(name.startswith(prefix) for name in client.list_resource_files(scan, resource)):
+                done.add(key)
+        progress.scans_total = len(scans)
+        progress.scans_converted = sum((scan.experiment_id, scan.scan_id) in done for scan in scans)
+    except XnatProjectNotFound:
+        progress.project_id = None
+    except XnatError as err:
+        progress.error = str(err)
+    return progress
+
+
+def wait_for_conversion(
+    clients: list[XnatClient],
+    flip_project_id: str,
+    resource: str = DEFAULT_RESOURCE,
+    prefix: str = DEFAULT_IMAGE_PREFIX,
+    timeout_s: float = 1800,
+    poll_s: float = 15,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[bool, list[ConversionProgress]]:
+    """Block until every scan of a FLIP project holds its converted image, on every given XNAT server.
+
+    XNAT converts DICOM to NIfTI after the image pull has counted a study as imported, so a job started
+    straight after the pull finds only the studies converted so far. This is the wait in between.
+
+    A server that holds no such project is another Trust's on a roster and is left out, as long as one
+    server does hold it. A failed poll is retried until the timeout: XNAT answers slowly while it converts.
+
+    Args:
+        clients (list[XnatClient]): One authenticated client per XNAT server.
+        flip_project_id (str): FLIP Central Hub project id, resolved per server via ``secondary_ID``.
+        resource (str): Resource the converted images are in.
+        prefix (str): Filename prefix of a converted image.
+        timeout_s (float): Longest wait in seconds.
+        poll_s (float): Seconds between polls.
+        sleep (Callable[[float], None]): Sleep function, replaceable in tests.
+        clock (Callable[[], float]): Monotonic clock, replaceable in tests.
+
+    Returns:
+        tuple[bool, list[ConversionProgress]]: Whether everything converted in time, and each server's
+        state at the last poll, in the order given.
+    """
+    done: list[set[tuple[str, str]]] = [set() for _ in clients]
+    deadline = clock() + timeout_s
+    last = ""
+    while True:
+        states = [
+            _poll_conversion(client, flip_project_id, resource, prefix, seen) for client, seen in zip(clients, done)
+        ]
+        summary = "; ".join(state.render() for state in states)
+        if summary != last:
+            logger.info(summary)
+            last = summary
+        if all(state.converted or state.absent for state in states) and any(state.converted for state in states):
+            return True, states
+        if clock() >= deadline:
+            return False, states
+        sleep(poll_s)

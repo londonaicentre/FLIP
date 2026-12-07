@@ -240,12 +240,21 @@ e2e_smoke_spleen_evaluation: QUERY_FILE := $(SPLEEN_QUERY_FILE)
 e2e_smoke_spleen_evaluation: ENRICHMENT_ARGS := $(SPLEEN_ENRICHMENT_ARGS)
 e2e_smoke_spleen_evaluation: e2e_smoke ## The smoke on the spleen evaluation tutorial
 
-# TotalSegmentator inference on the spleen cohort's CTs: the same cohort query, no labels and so no
-# data-enrichment step, and no checkpoint to stage (the model is in the FLARE client image). FLARE
-# only: there is no Flower `inference` template.
+# TotalSegmentator inference on the spleen cohort's CTs: the same cohort query, no labels to upload,
+# and no checkpoint to stage (the model is in the FLARE client image). FLARE only: there is no Flower
+# `inference` template.
+#
+# The enrichment hook holds the wait for XNAT's DICOM-to-NIfTI conversion instead. The image pull
+# counts a study before XNAT has converted it, and the app skips a study with no NIfTI, so without the
+# wait the job passes on whatever part of the cohort was converted when it started (4 of 41 studies in
+# one run, FLIP#1945). The spleen smokes need no such wait: their label upload fails on an unconverted
+# scan. Same roster and credentials as theirs (SPLEEN_XNAT_URLS, XNAT_USER / XNAT_PASS).
 TOTALSEG_INFERENCE_NVFLARE_DIR := ../fl-tutorials/nvflare/image_inference/totalsegmentator_inference
+TOTALSEG_CONVERSION_TIMEOUT ?= 1800
+TOTALSEG_CONVERSION_WAIT_CMD := uv run --no-project --with $(abspath ../flip-utils) python -m flip.xnat wait-converted --flip-project-id $$FLIP_PROJECT_ID --timeout $(TOTALSEG_CONVERSION_TIMEOUT) $(foreach url,$(SPLEEN_XNAT_URLS),--xnat-url $(url))
 e2e_smoke_totalsegmentator_inference: MODEL_FILES_DIR := $(TOTALSEG_INFERENCE_NVFLARE_DIR)/app_files
 e2e_smoke_totalsegmentator_inference: QUERY_FILE := $(SPLEEN_NVFLARE_DIR)/query.sql
+e2e_smoke_totalsegmentator_inference: ENRICHMENT_ARGS := --data-enrichment-cwd . --data-enrichment-cmd '$(TOTALSEG_CONVERSION_WAIT_CMD)'
 e2e_smoke_totalsegmentator_inference: e2e_smoke
 
 # EHR risk-prediction (tabular-only) variant of e2e_smoke: the tutorial matching FL_BACKEND,

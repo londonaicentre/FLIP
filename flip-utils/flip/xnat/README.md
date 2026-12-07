@@ -40,6 +40,7 @@ images that vendor `flip`. Endpoint shapes mirror what the Trust `imaging-api` a
 | `EnrichmentReport` | dataclass | Aggregate outcome across every server visited — `.summaries`, `.requested`, `.resolved`, `.resolved_any`, `.scans_total`, `.fully_covered`, `.exit_code(...)`, `.render()`. |
 | `read_manifest(path)` | function | Parse a manifest CSV (`accession_id`, `file_path`, optional `target_filename`) into `list[EnrichmentItem]`. |
 | `upload_enrichment_files(client, project_id, items, ...)` | function | Upload every item into the one XNAT project behind `client`, returning an `EnrichmentSummary`. |
+| `wait_for_conversion(clients, flip_project_id, ...)` | function | Block until every scan of the project holds its converted image on every server; returns `(converted, list[ConversionProgress])`. |
 | `run_enrichment(clients, items, flip_project_id=..., ...)` | function | Upload the same manifest into **every** given XNAT server (one FLIP project id, resolved per server), returning an `EnrichmentReport`. |
 
 **The naming contract.** FL apps pair an image with its label by filename — the spleen apps do
@@ -89,6 +90,29 @@ flip-xnat upload --manifest manifest.csv --flip-project-id <uuid> [options]
 Exit code and rendered summary come from `EnrichmentReport.exit_code()` / `.render()` — see their
 docstrings in [`enrichment.py`](enrichment.py) for the exact rules (a roster member simply not
 holding the project is never fatal on its own; every server failing, or any real failure, always is).
+
+### `flip-xnat wait-converted`
+
+```bash
+flip-xnat wait-converted --flip-project-id <uuid> --xnat-url <url> [--xnat-url <url> ...] [options]
+```
+
+Waits until every scan of the project holds a converted `input_*` image in its `NIFTI` resource, on every XNAT
+given. XNAT converts DICOM to NIfTI after the image pull has counted a study, so a job or an upload started
+straight after the pull finds only part of the cohort. Exit 0 when everything is converted, 1 on a timeout, with
+one line per XNAT saying how many scans are converted.
+
+| Flag | Purpose |
+| ---- | ------- |
+| `--xnat-url` | XNAT base URL, repeatable, one per Trust. Credentials from `XNAT_USER` / `XNAT_PASS`. |
+| `--credentials-file` | A `{"server", "user", "password"}` JSON file, repeatable. With neither flag, `XNAT_HOST` / `XNAT_USER` / `XNAT_PASS`. |
+| `--resource` | Resource to look in (default `NIFTI`). |
+| `--timeout` | Longest wait in seconds (default 1800). |
+| `--poll` | Seconds between polls (default 15). |
+
+A Trust that holds no such project is left out, as long as one does. A failed request is retried until the
+timeout. From Python: `wait_for_conversion(clients, flip_project_id, ...)`, which returns whether it finished and
+a `ConversionProgress` per server.
 
 ## Auth / environment variables
 

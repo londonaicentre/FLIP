@@ -144,15 +144,20 @@ In the simulator the masks go to `DEV_MASKS_DIR`, and the two simulated sites ea
 
 ## Output metrics
 
-Each trust returns four counts, collected into `evaluation_results.json` and shown on the model page per trust:
+Each trust returns five counts, collected into `evaluation_results.json` and shown on the model page per trust:
 
 - `studies_predicted`: scans for which a mask was predicted
 - `studies_failed`: scans the model could not process
+- `studies_skipped`: studies in the cohort with no converted image at the trust, which the model never saw
 - `masks_saved`: masks that were stored
 - `masks_empty`: scans holding none of the structures asked for, so nothing was stored
 
 A scan that fails is counted and logged at the trust, and the other scans still run. No per-scan information is
 returned.
+
+A study is skipped when the trust's XNAT holds no NIfTI for it, most often because the job started before the
+DICOM-to-NIfTI conversion finished. Check that `studies_skipped` is 0 before reading the other counts as the whole
+cohort.
 
 ## Expected performance
 
@@ -161,7 +166,7 @@ There is no curve: the job is one pass with no training. A normal simulator run 
 
 | | Reference run |
 |---|---|
-| Result | `FINISHED:COMPLETED`, each site `studies_predicted: 2`, `studies_failed: 0`, `masks_saved: 2`, `masks_empty: 0` |
+| Result | `FINISHED:COMPLETED`, each site `studies_predicted: 2`, `studies_failed: 0`, `studies_skipped: 0`, `masks_saved: 2`, `masks_empty: 0` |
 | Time | 2 minutes 20 seconds in all; 28 to 72 s per scan with the two sites sharing one GPU |
 | Structures found | all 11 in one scan, 7 in one and 5 in two: these abdominal CTs mostly stop above the gluteal muscles |
 | Hardware | one 24 GB NVIDIA TITAN RTX |
@@ -171,6 +176,8 @@ What a failed run looks like:
 - **`No module named 'totalsegmentator'` at a trust**: the trust's FL client image is older than this job type.
 - **A download error from `github.com` at a trust, or a read-only file system error**: the app asked for weights the
   image does not hold. Check that `task` is `total` and that `fast` is not set.
+- **`studies_skipped` is above 0**: those studies had no converted image when the job ran. Wait for the conversion at
+  the trust and run the job again; the trust's log names each one.
 - **`masks_saved` is 0 with `studies_predicted` above 0**: the masks of an earlier run are still in the resource,
   unless `masks_empty` accounts for them.
 

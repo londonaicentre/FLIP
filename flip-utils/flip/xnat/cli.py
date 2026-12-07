@@ -10,18 +10,25 @@
 # limitations under the License.
 #
 
-"""Command-line entry point for the FLIP data enrichment upload.
+"""Command-line entry point for the FLIP data enrichment upload and the wait for the conversion before it.
 
 Installed as ``flip-xnat``; also runnable as ``python -m flip.xnat``.
 """
 
 import argparse
 import logging
+import os
 import sys
 
 from flip.exceptions import XnatError
 from flip.xnat.client import XnatClient
-from flip.xnat.enrichment import DEFAULT_RENAME, DEFAULT_RESOURCE, read_manifest, run_enrichment
+from flip.xnat.enrichment import (
+    DEFAULT_RENAME,
+    DEFAULT_RESOURCE,
+    read_manifest,
+    run_enrichment,
+    wait_for_conversion,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -84,7 +91,85 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Also fail unless every scan in the visited project(s) now carries its enrichment file.",
     )
 
+    wait = subparsers.add_parser(
+        "wait-converted",
+        help="Wait until every scan of a FLIP project holds its converted NIfTI, on every XNAT given.",
+    )
+    wait.add_argument(
+        "--flip-project-id",
+        required=True,
+        help="FLIP Central Hub project id; the XNAT project is resolved by matching secondary_ID.",
+    )
+    wait.add_argument(
+        "--xnat-url",
+        action="append",
+        dest="xnat_urls",
+        metavar="URL",
+        help="XNAT base URL, repeatable, one per Trust. Credentials come from XNAT_USER / XNAT_PASS.",
+    )
+    wait.add_argument(
+        "--credentials-file",
+        action="append",
+        dest="credentials_files",
+        metavar="PATH",
+        help='JSON file of {"server": ..., "user": ..., "password": ...}, repeatable. With neither this nor '
+        "--xnat-url, the XNAT_HOST / XNAT_USER / XNAT_PASS environment variables are used.",
+    )
+    wait.add_argument("--resource", default=DEFAULT_RESOURCE, help=f"XNAT resource (default: {DEFAULT_RESOURCE}).")
+    wait.add_argument("--timeout", type=float, default=1800, help="Longest wait in seconds (default: 1800).")
+    wait.add_argument("--poll", type=float, default=15, help="Seconds between polls (default: 15).")
+
     return parser
+
+
+def _wait_clients(args: argparse.Namespace) -> list[XnatClient]:
+    """Build one client per XNAT the wait was pointed at.
+
+    Args:
+        args (argparse.Namespace): Parsed ``wait-converted`` arguments.
+
+    Returns:
+        list[XnatClient]: The clients, URLs first, then credentials files.
+
+    Raises:
+        XnatError: If ``--xnat-url`` is used without XNAT_USER and XNAT_PASS in the environment.
+    """
+    clients: list[XnatClient] = []
+    if args.xnat_urls:
+        user, password = os.environ.get("XNAT_USER"), os.environ.get("XNAT_PASS")
+        if not user or not password:
+            raise XnatError("--xnat-url needs XNAT_USER and XNAT_PASS in the environment")
+        clients += [XnatClient(server=url, user=user, password=password) for url in args.xnat_urls]
+    clients += [XnatClient.from_config_file(path) for path in args.credentials_files or []]
+    return clients or [XnatClient.from_env()]
+
+
+def _wait_converted(args: argparse.Namespace) -> int:
+    """Run ``wait-converted``.
+
+    Args:
+        args (argparse.Namespace): Parsed arguments.
+
+    Returns:
+        int: 0 when every scan converted in time, 1 otherwise.
+    """
+    try:
+        converted, states = wait_for_conversion(
+            _wait_clients(args),
+            args.flip_project_id,
+            resource=args.resource,
+            timeout_s=args.timeout,
+            poll_s=args.poll,
+        )
+    except XnatError as err:
+        print(f"❌ {err}", file=sys.stderr)
+        return 1
+    for state in states:
+        print(state.render())
+    if not converted:
+        print(f"❌ DICOM-to-NIfTI conversion did not finish within {args.timeout:g} s", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -98,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
     """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = _build_parser().parse_args(argv)
+
+    if args.command == "wait-converted":
+        return _wait_converted(args)
 
     source_prefix, separator, target_prefix = args.rename.partition(":")
     if not separator or not source_prefix or not target_prefix:

@@ -180,8 +180,12 @@ upload the tutorial matching `FL_BACKEND` (FLARE's `app_files/` by default, Flow
 shared `fl-tutorials/datasets/spleen/` tree either way.)
 
 `make -C flip-api e2e_smoke_totalsegmentator_inference` runs the `inference` job type on the same spleen
-cohort: no labels, so no enrichment step, and no checkpoint, because TotalSegmentator and its weights are
-in the FLARE client image (FLIP#1945). FLARE only. Each mask is stored on its scan in the trust's XNAT as
+cohort: no labels to upload and no checkpoint, because TotalSegmentator and its weights are
+in the FLARE client image (FLIP#1945). FLARE only. Its enrichment hook waits for XNAT's DICOM-to-NIfTI conversion
+(`flip-xnat wait-converted`, up to `TOTALSEG_CONVERSION_TIMEOUT` seconds, default 1800) and fails the smoke if a scan
+is still unconverted: the pull counts a study before it is converted, and the app skips a study with no NIfTI, so
+without the wait the job passes on part of the cohort. It needs `XNAT_USER`/`XNAT_PASS` and uses `SPLEEN_XNAT_URLS`,
+as the spleen smokes do. The result's `studies_skipped` must be 0. Each mask is stored on its scan in the trust's XNAT as
 `pred_*.nii.gz` with a `labels.json` in the `NIFTI_SEG` resource (`flip.add_mask`), which refuses a second file of the same name, so a re-run on
 the same project reports `masks_saved` as 0.
 

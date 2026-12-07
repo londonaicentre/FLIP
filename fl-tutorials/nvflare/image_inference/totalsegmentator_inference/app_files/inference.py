@@ -56,19 +56,32 @@ def load_query() -> str:
         return ""
 
 
-def find_images(flip: FLIP, dataframe, project_id: str) -> list[dict]:
-    """Every converted image in the cohort, as ``{accession_id, image}``."""
+def find_images(flip: FLIP, dataframe, project_id: str) -> tuple[list[dict], int]:
+    """Every converted image in the cohort, as ``{accession_id, image}``, and how many studies have none.
+
+    A study is skipped when its images cannot be fetched or hold no converted NIfTI (the trust's XNAT has
+    not converted it yet, say). It is counted and logged, not raised: the other studies still run.
+    """
     images: list[dict] = []
+    skipped = 0
     for accession_id in dataframe["accession_id"].astype(str):
         try:
             folder = flip.get_by_accession_number(project_id, accession_id, resource_type=[ResourceType.NIFTI])
+            found = sorted(folder.rglob("input_*.nii.gz"))
         except Exception as err:
-            logger.info("Could not fetch images for accession_id=%s: %s", accession_id, err)
+            skipped += 1
+            logger.warning("Skipping accession_id=%s: its images could not be fetched: %s", accession_id, err)
             continue
-        images += [{"accession_id": accession_id, "image": path} for path in sorted(folder.rglob("input_*.nii.gz"))]
+        if not found:
+            skipped += 1
+            logger.warning("Skipping accession_id=%s: it has no input_*.nii.gz", accession_id)
+            continue
+        images += [{"accession_id": accession_id, "image": path} for path in found]
     if not images:
         raise RuntimeError(f"No input_*.nii.gz found across {len(dataframe)} accessions.")
-    return images
+    if skipped:
+        logger.warning("%d of %d studies have no converted image and are skipped", skipped, len(dataframe))
+    return images, skipped
 
 
 def site_share(images: list[dict]) -> list[dict]:
@@ -167,8 +180,12 @@ def save_mask(flip: FLIP, project_id: str, item: dict, mask: nib.Nifti1Image, ta
         return False
 
 
-def infer(flip: FLIP, project_id: str, images: list[dict], config: dict) -> dict[str, float]:
-    """Predict and store a mask for every image. Returns the counts sent to the hub."""
+def infer(flip: FLIP, project_id: str, images: list[dict], config: dict, skipped: int = 0) -> dict[str, float]:
+    """Predict and store a mask for every image. Returns the counts sent to the hub.
+
+    ``skipped`` is the number of studies find_images left out, reported as ``studies_skipped`` so that a run
+    over part of the cohort shows in the result.
+    """
     options = config.get("totalsegmentator", {})
     predicted = failed = saved = empty = 0
     for index, item in enumerate(images, start=1):
@@ -193,6 +210,7 @@ def infer(flip: FLIP, project_id: str, images: list[dict], config: dict) -> dict
     return {
         "studies_predicted": float(predicted),
         "studies_failed": float(failed),
+        "studies_skipped": float(skipped),
         "masks_saved": float(saved),
         "masks_empty": float(empty),
     }
@@ -208,7 +226,7 @@ def main() -> None:
     dataframe = flip.get_dataframe(args.project_id, load_query())
     if "accession_id" not in dataframe.columns:
         raise ValueError("The dataframe must contain an 'accession_id' column.")
-    images = find_images(flip, dataframe, args.project_id)
+    images, skipped = find_images(flip, dataframe, args.project_id)
 
     flare.init()
     images = site_share(images)
@@ -219,7 +237,7 @@ def main() -> None:
             break
         # The recipe reuses the evaluation flow's task, so the inference task arrives as an evaluate task.
         if flare.is_evaluate():
-            flare.send(flare.FLModel(metrics=infer(flip, args.project_id, images, config)))
+            flare.send(flare.FLModel(metrics=infer(flip, args.project_id, images, config, skipped)))
         else:
             logger.warning("Received a task that is not the inference task; ignoring.")
 
