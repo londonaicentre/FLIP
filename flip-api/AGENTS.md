@@ -185,7 +185,8 @@ in the FLARE client image (FLIP#1945). FLARE only. Its enrichment hook waits for
 (`flip-xnat wait-converted`, up to `TOTALSEG_CONVERSION_TIMEOUT` seconds, default 1800) and fails the smoke if a scan
 is still unconverted: the pull counts a study before it is converted, and the app skips a study with no NIfTI, so
 without the wait the job passes on part of the cohort. It needs `XNAT_USER`/`XNAT_PASS` and uses `SPLEEN_XNAT_URLS`,
-as the spleen smokes do. The result's `studies_skipped` must be 0. Each mask is stored on its scan in the trust's XNAT as
+as the spleen smokes do; the account must be able to read the project (the kit's `XNAT_SERVICE_USER`: `XNAT_ADMIN_USER`
+sees no project, and the wait then times out saying so). The result's `studies_skipped` must be 0. Each mask is stored on its scan in the trust's XNAT as
 `pred_*.nii.gz` with a `labels.json` in the `NIFTI_SEG` resource (`flip.add_mask`), which refuses a second file of the same name, so a re-run on
 the same project reports `masks_saved` as 0.
 

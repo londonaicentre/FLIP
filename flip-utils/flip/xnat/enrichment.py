@@ -587,7 +587,7 @@ class ConversionProgress:
         if self.error is not None:
             return f"{self.server}: {self.error}"
         if self.project_id is None:
-            return f"{self.server}: no XNAT project for this FLIP project"
+            return f"{self.server}: no XNAT project for this FLIP project that this account can see"
         return f"{self.server}: {self.scans_converted}/{self.scans_total} scan(s) converted in {self.project_id}"
 
 

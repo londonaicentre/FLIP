@@ -168,6 +168,14 @@ def _wait_converted(args: argparse.Namespace) -> int:
         print(state.render())
     if not converted:
         print(f"❌ DICOM-to-NIfTI conversion did not finish within {args.timeout:g} s", file=sys.stderr)
+        if all(state.absent for state in states):
+            # XNAT lists only the projects the account may read, so a login that is not a member of the
+            # project looks exactly like a Trust that never pulled it.
+            print(
+                "   No XNAT showed the project. Either the image pull has not created it, or the XNAT account "
+                "cannot read it: use one that can (on the dev kits, XNAT_SERVICE_USER, not XNAT_ADMIN_USER).",
+                file=sys.stderr,
+            )
         return 1
     return 0
 

@@ -211,6 +211,37 @@ class TestWaitConvertedCommand:
         assert "http://b: 0/2 scan(s) converted" in captured.out
         assert "did not finish within 30 s" in captured.err
 
+    def test_no_visible_project_anywhere_points_at_the_account(self, monkeypatch, capsys):
+        """XNAT lists only the projects an account may read, so the wrong login looks like no project."""
+        original = XnatClient.__init__
+
+        def init(self, server, user, password, **kwargs):
+            original(self, server, user, password, **kwargs)
+            self._session = FakeSession(resolvable_project_routes([], flip_project_id=None))
+
+        monkeypatch.setattr(XnatClient, "__init__", init)
+        monkeypatch.setenv("XNAT_USER", "u")
+        monkeypatch.setenv("XNAT_PASS", "p")
+
+        code = cli.main(
+            [
+                "wait-converted",
+                "--flip-project-id",
+                "flip-uuid",
+                "--xnat-url",
+                "http://a",
+                "--timeout",
+                "20",
+                "--poll",
+                "10",
+            ]
+        )
+
+        captured = capsys.readouterr()
+        assert code == 1
+        assert "that this account can see" in captured.out
+        assert "XNAT account" in captured.err
+
     def test_a_url_without_credentials_in_the_environment_exits_one(self, monkeypatch, capsys):
         monkeypatch.delenv("XNAT_USER", raising=False)
         monkeypatch.delenv("XNAT_PASS", raising=False)

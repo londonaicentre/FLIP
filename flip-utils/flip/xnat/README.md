@@ -110,7 +110,8 @@ one line per XNAT saying how many scans are converted.
 | `--timeout` | Longest wait in seconds (default 1800). |
 | `--poll` | Seconds between polls (default 15). |
 
-A Trust that holds no such project is left out, as long as one does. A failed request is retried until the
+A Trust that holds no such project is left out, as long as one does. XNAT lists only the projects an account may
+read, so use a login that can read the project: one that cannot looks like a Trust without it. A failed request is retried until the
 timeout. From Python: `wait_for_conversion(clients, flip_project_id, ...)`, which returns whether it finished and
 a `ConversionProgress` per server.
 
