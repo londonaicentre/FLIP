@@ -11,7 +11,7 @@
 """One result type and one report for every check of a trust node (FLIP#2075, stdlib only).
 
 The onboarding checklist and the self-tests each say what they found with a :class:`Check`, and
-each writes the same JSON and markdown report with :func:`write_report`. What differs between
+each writes the same JSON, markdown and HTML report with :func:`write_report`. What differs between
 them is only how they reach the node.
 """
 

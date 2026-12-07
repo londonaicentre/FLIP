@@ -5,7 +5,7 @@
 | File | Topic |
 |------|-------|
 | `source/overview.rst` | Project overview, architecture, motivation |
-| `source/components.rst` | Toctree of the component pages (Overview, Central Hub, FL nets, Trust APIs, OMOP, XNAT, PACS, Logging Stack) |
+| `source/components.rst` | Toctree of the component pages (Overview, Central Hub, FL nets, FL jobs, FL privacy, Trust APIs, OMOP, XNAT, PACS, Logging Stack) |
 | `source/sys-admin.rst` | System administration, deployment, auth configuration |
 | `source/user-guides.rst` | User-facing workflows and guides |
 | `source/api-reference.rst` | Auto-generated Python reference for `flip-utils` only (sphinx-autoapi; the hub and trust services are applications, not libraries); the REST endpoint table lives in `source/components/component-central-hub.rst` |

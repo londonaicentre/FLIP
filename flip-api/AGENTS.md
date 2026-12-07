@@ -30,20 +30,20 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 | `fl_services/` | FL training initiation, status, stop, per-net/quiesce status, job scheduling |
 | `trusts_services/` | Trust registration, health checks, imaging creation, kit download (`trust_kit.py`: `GET`/`POST /trust/{trust_id}/kit`, `POST /trust/{trust_id}/kit/rotate`, FLIP#1852) |
 | `cohort_services/` | Cohort query submission, results retrieval |
-| `step_functions_services/` | Step function orchestration (register user, approve, cohort) |
+| `step_functions_services/` | Step function orchestration (register user, approve, cohort, retrieve model) |
 | `file_services/` | S3 model-file upload/download, plus the scan-and-promote pipeline (`services/malware_scan_service.py`) that gates the `uploaded/` → `scanned/` quarantine boundary (#52) |
-| `private_services/` | Trust-to-hub internal endpoints (tasks, cohort results) |
+| `private_services/` | Trust-to-hub internal endpoints (tasks, cohort results) and the FL server's callbacks (logs, metrics, status, results upload) |
 | `site_services/` | Site configuration, details |
 | `role_services/` | Role CRUD |
-| `scheduler/` | APScheduler background jobs (FL scheduling, trust polling, malware-scan reconcile sweep) |
-| `utils/` | Cross-cutting helpers: `s3_client.py` (presigned POST/GET, `MAX_PRESIGNED_URL_TTL_SECONDS` clamp), `email_sender.py::send_templated_email` (SES/console dispatch, secret redaction), `encryption.py` (AES via `AES_KEY_BASE64`), `user_roles.py` (role/permission lookups + validation) |
+| `scheduler/` | APScheduler background jobs (FL job pickup and watchdog, fl-api keep-alive, imaging re-import, stale-task recovery, malware-scan reconcile sweep, staged trust-key expiry, daily access-request summary) |
+| `utils/` | Cross-cutting helpers: `s3_client.py` (presigned POST/GET, `MAX_PRESIGNED_URL_TTL_SECONDS` clamp), `email_sender.py::send_templated_email` (SES/console dispatch, secret redaction), `encryption.py` (the AES-256-GCM envelope, the same file in the trust APIs; `scripts/check_encryption_sync.sh` checks it) and `aes_key_source.py` (where the key comes from: Secrets Manager in production, else `AES_KEY_BASE64`), `user_roles.py` (role/permission lookups + validation) |
 
 ## Commands (from `flip-api/`)
 
 ```bash
 make test          # ruff + mypy + pytest (unit + integration)
 make unit_test     # ruff + mypy + pytest unit + step function tests
-make integration_test  # Integration tests only
+make integration_test  # ruff + mypy + the integration tests (a throwaway Postgres via Testcontainers)
 make local_test    # Tests without Docker (same suite as unit_test)
 make lint          # ruff check --fix (in Docker)
 make mypy          # mypy type check (in Docker)
