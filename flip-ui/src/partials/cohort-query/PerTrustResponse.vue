@@ -39,7 +39,7 @@
                 <div class="flex items-center gap-2">
                     <span
                         class="inline-block w-2 h-2 rounded-full"
-                        :class="row.errored
+                        :class="row.errored || row.failed
                             ? 'bg-red-600'
                             : row.cancelled
                                 ? 'bg-gray-300 dark:bg-dark-raised'
@@ -64,6 +64,9 @@
                     >
                         {{ row.error }}
                     </div>
+                    <div v-else-if="row.failed" class="text-note truncate text-red-600 dark:text-red-400">
+                        This trust could not run the query
+                    </div>
                 </div>
                 <div class="text-right">
                     <span
@@ -73,6 +76,14 @@
                     >
                         <span class="inline-block w-1.5 h-1.5 bg-white rounded-full" />
                         error
+                    </span>
+                    <span
+                        v-else-if="row.failed"
+                        class="inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold text-white rounded-full bg-red-600"
+                        title="This trust could not run the query"
+                    >
+                        <span class="inline-block w-1.5 h-1.5 bg-white rounded-full" />
+                        failed
                     </span>
                     <span
                         v-else-if="row.cancelled"
@@ -142,7 +153,7 @@ const trustStore = useTrustStore();
 const SUPPRESSED_TITLE = "The matching cohort is below the privacy threshold, so the trust suppressed the exact count "
     + "(which may be zero). A query whose results have neither a person_id nor an accession_id column cannot be "
     + "counted, and is suppressed the same way.";
-const { perTrustCounts, perTrustErrors, perTrustSuppressed } = useCohortResults();
+const { perTrustCounts, perTrustErrors, perTrustSuppressed, perTrustFailed } = useCohortResults();
 
 interface IRow {
     id: string;
@@ -154,6 +165,7 @@ interface IRow {
     running: boolean;
     errored: boolean;
     error: string | null;
+    failed: boolean;
     suppressed: boolean;
 }
 
@@ -162,6 +174,7 @@ const rows = computed<IRow[]>(() => {
     const counts = perTrustCounts.value;
     const errors = perTrustErrors.value;
     const suppressed = perTrustSuppressed.value;
+    const failedSet = perTrustFailed.value;
 
     // Three cases:
     // 1. Mid-submit: fan-out targets the live trust list — render every
@@ -195,16 +208,18 @@ const rows = computed<IRow[]>(() => {
         .map((t) => {
             const errored = !props.submitting && (t.id in errors || erroredSet.has(t.id));
             const responded = !props.submitting && t.id in counts;
-            // Precedence: errored > responded > cancelled > queued > running.
+            // Precedence: errored > responded > failed > cancelled > queued > running.
             // Mid-submit we treat every trust as "queued" — the hub is about
             // to queue the TrustTask, so showing the pink "running" pulse
             // before the task even exists would be misleading. Once results
             // start landing this naturally transitions to running/responded.
-            const cancelled = !props.submitting && !responded && !errored && cancelledSet.has(t.id);
-            const pending = !errored && !responded && !cancelled && (
+            // Failed: the trust's task failed without it posting a result (#1699).
+            const failed = !props.submitting && !responded && !errored && failedSet.has(t.id);
+            const cancelled = !props.submitting && !responded && !errored && !failed && cancelledSet.has(t.id);
+            const pending = !errored && !responded && !failed && !cancelled && (
                 props.submitting || pendingSet.has(t.id)
             );
-            const running = !errored && !responded && !cancelled && !pending;
+            const running = !errored && !responded && !failed && !cancelled && !pending;
 
             return {
                 id: t.id,
@@ -216,6 +231,7 @@ const rows = computed<IRow[]>(() => {
                 running,
                 errored,
                 error: errored ? (errors[t.id] || null) : null,
+                failed,
                 // Only meaningful once the trust has responded (not errored/in-flight).
                 suppressed: responded && suppressed.has(t.id)
             };
@@ -223,7 +239,7 @@ const rows = computed<IRow[]>(() => {
         .sort((a, b) => a.code.localeCompare(b.code));
 });
 
-// "Returned" = the trust has a result (success or error) or was skipped.
+// "Returned" = the trust has a result (success or error), failed, or was skipped.
 // Pending + running are in-flight states.
 const anyRunning = computed(() => rows.value.some(r => r.pending || r.running));
 const completedCount = computed(() =>

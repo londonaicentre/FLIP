@@ -165,7 +165,8 @@ Create a cohort query
        WHERE year_of_birth < 1980
 
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
-4. View the results from each Trust as they come back.
+4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
+   ask your FLIP administrator to check that Trust, then run the query again.
 
 .. figure:: ../assets/generated/gifs/flip/cohort-query.gif
    :width: 600

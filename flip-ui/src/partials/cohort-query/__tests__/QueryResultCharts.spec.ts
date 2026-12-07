@@ -181,6 +181,36 @@ describe("QueryResultCharts", () => {
         expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(false);
     });
 
+    test("says no trust could run the query when every trust failed (#1699)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustFailed: ["t1", "t2"]
+            }
+        });
+        await flushPromises();
+
+        const message = wrapper.find("[data-test='no-results-message']");
+        expect(message.find("[data-test='trusts-failed-message']").exists()).toBe(true);
+        expect(message.text()).toContain("no trust could run the query");
+        expect(message.text()).not.toContain("did not return enough records");
+    });
+
+    test("keeps the record-count message when a trust answered beside a failed one (#1699)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustRecordCounts: { t1: 0 },
+                trustFailed: ["t2"]
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='no-results-message']").text()).toContain("did not return enough records");
+    });
+
     test("does not blame the record count when results with records carry no series", async () => {
         // Results stored before the charts were limited to the age, sex and modality
         // distributions can come back with records and nothing to plot.

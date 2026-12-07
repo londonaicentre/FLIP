@@ -309,6 +309,31 @@ describe("PerTrustResponse", () => {
         expect(t3.text()).toContain("running");
     });
 
+    it("shows a 'failed' chip for a trust whose task failed without posting a result", async () => {
+        // trust-1 answered, trust-2's task failed (e.g. it could not decrypt the request), trust-3 still running.
+        const data = {
+            recordCount: 5,
+            trustsResults: [],
+            trustRecordCounts: { "trust-1": 5 },
+            trustErrors: {},
+            trustFailed: ["trust-2"]
+        };
+        const wrapper = mountPerTrustResponse({ data });
+        await nextTick();
+        await flushPromises();
+
+        const t2 = rowFor(wrapper, "T2")!;
+        expect(t2.text()).toContain("failed");
+        expect(t2.text()).toContain("This trust could not run the query");
+        expect(t2.text()).not.toContain("running");
+        expect(t2.html()).toContain("bg-red-600");
+
+        expect(rowFor(wrapper, "T1")!.text()).toContain("5");
+        expect(rowFor(wrapper, "T3")!.text()).toContain("running");
+        // A failed trust has returned: only trust-3 is still in flight.
+        expect(wrapper.text()).toContain("2 / 3 returned");
+    });
+
     it("hides trusts that joined after the cohort query ran (not in queriedTrustIds)", async () => {
         // trust-1 + trust-2 participated in the original query; trust-3 joined
         // the platform afterwards. Once the query has finished (submitting=false)

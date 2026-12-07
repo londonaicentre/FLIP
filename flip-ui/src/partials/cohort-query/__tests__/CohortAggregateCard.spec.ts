@@ -248,4 +248,33 @@ describe("CohortAggregateCard", () => {
         expect(wrapper.text()).toContain("2 trusts complete");
         expect(wrapper.text()).toContain("1 running");
     });
+
+    it("counts a trust whose task failed as failed, not running (#1699)", async () => {
+        const wrapper = await mountSettled({
+            data: {
+                recordCount: 7,
+                trustsResults: [],
+                trustRecordCounts: { "trust-1": 7 },
+                trustFailed: ["trust-2"]
+            }
+        });
+
+        expect(wrapper.text()).toContain("1 trusts complete");
+        expect(wrapper.text()).toContain("1 failed");
+        expect(wrapper.text()).toContain("1 running");
+    });
+
+    it("drops the '(live)' marker once every trust has answered or failed (#1699)", async () => {
+        const wrapper = await mountSettled({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustFailed: ["trust-1", "trust-2", "trust-3"]
+            }
+        });
+
+        expect(wrapper.text()).toContain("3 failed");
+        expect(wrapper.text()).not.toContain("(live)");
+        expect(wrapper.text()).not.toContain("running");
+    });
 });
