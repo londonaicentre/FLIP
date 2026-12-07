@@ -992,7 +992,8 @@ On the host that has the kubeconfig, forward a local port to XNAT's own Service:
 kubectl -n <ns> port-forward svc/xnat-web 18081:8080
 ```
 
-and open `http://localhost:18081/` in a browser on that host.
+and open `http://localhost:18081/` in a browser on that host. `8080` is the Service's port, `xnat.web.service.port`;
+use that value if the release changes it.
 
 If the browser runs on another machine, such as a workstation that reaches the cluster only through an admin
 host, add an SSH local forward from it, with the same port number at both ends:
