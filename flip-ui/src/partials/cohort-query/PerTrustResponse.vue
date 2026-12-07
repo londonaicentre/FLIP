@@ -101,7 +101,7 @@
                     <span
                         v-else-if="row.suppressed"
                         class="inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300 rounded-full bg-amber-100 dark:bg-amber-900/40"
-                        title="The matching cohort is below the privacy threshold, so the trust suppressed the exact count (which may be zero)"
+                        :title="SUPPRESSED_TITLE"
                     >
                         <span class="inline-block w-1.5 h-1.5 bg-amber-500 rounded-full" />
                         suppressed
@@ -136,7 +136,12 @@ const projectStore = useProjectStore();
 const trustStore = useTrustStore();
 
 // Suppressed trusts render a "suppressed" chip instead of a literal 0 that would read as
-// "no data available" (#519).
+// "no data available" (#519). A trust also suppresses a cohort it cannot count per patient, so the
+// tooltip names that cause too (FLIP#1219); a query whose SELECT list plainly lacks both columns is
+// refused instead, and shows as an error with the trust's reason.
+const SUPPRESSED_TITLE = "The matching cohort is below the privacy threshold, so the trust suppressed the exact count "
+    + "(which may be zero). A query whose results have neither a person_id nor an accession_id column cannot be "
+    + "counted, and is suppressed the same way.";
 const { perTrustCounts, perTrustErrors, perTrustSuppressed } = useCohortResults();
 
 interface IRow {

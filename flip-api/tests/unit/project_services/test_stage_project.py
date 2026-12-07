@@ -230,6 +230,10 @@ def test_stage_project_rejects_empty_cohort_trust(client, test_project_id):
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert str(_TRUST_B) in response.json()["detail"]
     assert "no cohort records" in response.json()["detail"].lower()
+    # The same words whatever the cause: a query that selects neither subject column is
+    # suppressed too, so the message names that as well as the threshold (FLIP#1219).
+    assert "person_id" in response.json()["detail"]
+    assert "accession_id" in response.json()["detail"]
     mock_stage.assert_not_called()
 
 

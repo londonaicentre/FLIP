@@ -22,8 +22,9 @@ Can patient data leave the Trust?
 Why does a Trust show no count for my cohort?
    Each Trust suppresses results below its own disclosure threshold (``COHORT_QUERY_THRESHOLD``, default 10). A
    genuine zero looks the same as a small suppressed count, on purpose, so a response cannot reveal that a handful
-   of patients matched. The hub cannot lower a Trust's threshold. See :ref:`security` and
-   :doc:`components/component-trust-apis`.
+   of patients matched. The hub cannot lower a Trust's threshold. A query whose results have neither a
+   ``person_id`` nor an ``accession_id`` column cannot be counted and is suppressed too, so select one of them.
+   See :ref:`security` and :doc:`components/component-trust-apis`.
 
 Which FL framework should I write my app for?
    The one your deployment runs: each FL net runs one framework, and an app written for the other will not run there.
