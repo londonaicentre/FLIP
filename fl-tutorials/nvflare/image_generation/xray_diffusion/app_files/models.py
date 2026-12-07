@@ -23,12 +23,13 @@ operates on an 8-channel latent.
 
 import json
 from pathlib import Path
+from typing import Any
 
 from monai.networks.nets import DiffusionModelUNet
 from torch import nn
 
 
-def load_net_config() -> dict:
+def load_net_config() -> dict[str, Any]:
     """Read the ``net_config`` block from the ``config.json`` next to this file."""
     config_path = Path(__file__).parent / "config.json"
     with open(config_path, "r") as f:
