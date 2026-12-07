@@ -6,17 +6,18 @@
   "totalsegmentator": {
     "task": "total",
     "roi_subset": [
+      "spleen",
+      "kidney_right",
+      "kidney_left",
       "liver",
-      "gluteus_maximus_left",
-      "gluteus_maximus_right",
-      "gluteus_medius_left",
-      "gluteus_medius_right",
-      "gluteus_minimus_left",
-      "gluteus_minimus_right",
+      "lung_upper_lobe_left",
+      "lung_lower_lobe_left",
+      "lung_upper_lobe_right",
+      "lung_middle_lobe_right",
+      "lung_lower_lobe_right",
       "iliopsoas_left",
       "iliopsoas_right",
-      "autochthon_left",
-      "autochthon_right"
+      "vertebrae_L3"
     ],
     "fastest": false,
     "device": "gpu"

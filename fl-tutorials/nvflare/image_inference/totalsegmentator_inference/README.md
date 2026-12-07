@@ -38,7 +38,7 @@ with four counts.
 *One coronal slice of a CT from the local dataset, and the mask a simulator run stored for it: the back muscles
 (autochthon) above and the gluteal muscles below, left and right. Each colour is one structure.*
 
-The `total` task outlines 117 structures: organs, bones, muscles and vessels. The tutorial asks for 11 of them
+The `total` task outlines 117 structures: organs, bones, muscles and vessels. The tutorial asks for 12 of them
 (`roi_subset` in `app_files/config.json`). A mask holds one value per structure, in
 TotalSegmentator's own numbering (`totalsegmentator.map_to_binary.class_map["total"]`), on the voxel grid of the image
 it was predicted from.
@@ -104,7 +104,7 @@ The options in `app_files/config.json`:
 | Key | Meaning |
 |---|---|
 | `totalsegmentator.task` | `total`, the only task whose weights are in the image |
-| `totalsegmentator.roi_subset` | a list of structure names to predict, or `null` for all 117. The tutorial predicts FLIP-SIDE's: the liver, the gluteal muscles, iliopsoas and autochthon, both sides |
+| `totalsegmentator.roi_subset` | a list of structure names to predict, or `null` for all 117. The tutorial predicts 12 that a clinician asked for: the spleen, both kidneys, the liver, the five lung lobes, iliopsoas on both sides and the L3 vertebra. They need three of the task's five models (organs, vertebrae, muscles) |
 | `totalsegmentator.fastest` | `true` for the 6 mm model: quicker and coarser |
 | `totalsegmentator.device` | `gpu` or `cpu` |
 
