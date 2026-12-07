@@ -13,12 +13,14 @@
 
 """Spleen Segmentation: Data loading and transform functions (evaluation-only)."""
 
+import json
 from logging import INFO
 from pathlib import Path
 
 import nibabel as nib
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from flwr.common import log
 
 
@@ -30,6 +32,10 @@ class FLIP_BASE:
 
         # --- Core FLIP object ---
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
 
     def get_test_data_list(self) -> list[dict[str, str]]:
         """Return a list of {"image": path, "label": path} dicts for every matched pair in the cohort.
@@ -45,20 +51,12 @@ class FLIP_BASE:
         """
         datalist: list[dict[str, str]] = []
 
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.NIFTI], self.min_fetched_fraction)
         images_found = 0
         # loop over each accession id in the train set
         for accession_id in self.dataframe["accession_id"]:
-            try:
-                accession_folder_path = self.flip.get_by_accession_number(
-                    self.project_id,
-                    accession_id,
-                    resource_type=[
-                        ResourceType.NIFTI,
-                        # ResourceType.SEGMENTATION,
-                    ],
-                )
-            except Exception as err:
-                log(INFO, f"Could not get image data folder path for {accession_id}: {err}")
+            accession_folder_path = self.fetcher.fetch(accession_id)
+            if accession_folder_path is None:
                 continue
 
             # get all images in the accession folder that match the pattern "input_*.nii.gz"
@@ -95,6 +93,7 @@ class FLIP_BASE:
 
                 datalist.append({"image": str(img), "label": seg})
 
+        self.fetcher.check()
         log(INFO, f"Found {len(datalist)} files in total — evaluating all of them.")
 
         # Fail here rather than letting an empty dataset surface downstream as torch's opaque

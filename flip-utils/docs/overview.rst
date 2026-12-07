@@ -83,6 +83,17 @@ The ``flip`` package is organized into logical modules:
      backward or metric accumulation. ``log`` accepts a warning callback such as
      ``logger.warning``; ``context`` names the phase and batch position.
 
+``flip.studies``
+   Fetching a cohort's studies in an app's datalist build:
+
+   - ``StudyFetcher(flip, project_id, resource_type, min_fetched_fraction=None)`` — ``fetch(accession_id)``
+     returns the study's folder, or ``None`` when imaging-api answers 404 for it (skipped and counted); any
+     other error is raised. A study named on several cohort rows is fetched and counted once, and a row with
+     no accession id is passed over. ``check()`` raises ``TooFewStudiesError`` when less than ``min_fetched_fraction``
+     (default ``DEFAULT_MIN_FETCHED_FRACTION``, 0.5) of the studies were fetched. ``metrics(training_samples)``
+     gives ``STUDIES_FETCHED``, ``STUDIES_SKIPPED`` and ``TRAINING_SAMPLES`` to report as the site's metrics
+     (``TRAINING_SAMPLES`` alone when no study was asked for, as with a local folder in the simulator).
+
 ``flip.nvflare``
    FLARE-specific components:
 

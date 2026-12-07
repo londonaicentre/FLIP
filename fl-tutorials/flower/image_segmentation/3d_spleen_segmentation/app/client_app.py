@@ -182,6 +182,8 @@ def train(msg: Message, context: Context) -> Message:
         "num-examples": len(train_loader.dataset),
         "num-iterations": len(train_loader) * local_epochs,
         **per_epoch_metrics,
+        # How much of this site's cohort the round trained on, plotted per site on the hub.
+        **flip_utils.fetcher.metrics(training_samples=len(train_datalist)),
     }
     metric_record = MetricRecord(metrics)
     content = RecordDict({"arrays": model_record, "metrics": metric_record, "config": site_config})
