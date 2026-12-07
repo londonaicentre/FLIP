@@ -35,8 +35,9 @@ with four counts.
 
 ![A CT slice, and the same slice with TotalSegmentator's mask over it](docs/ct_and_mask.png)
 
-*One coronal slice of a CT from the local dataset, and the mask a simulator run stored for it: the back muscles
-(autochthon) above and the gluteal muscles below, left and right. Each colour is one structure.*
+*One coronal slice of a CT from the local dataset, and the mask a simulator run stored for it: the liver, the spleen
+and both kidneys, the L3 vertebra between them, the iliopsoas muscles running down into the pelvis, and the bases of
+the lungs at the top. Each colour is one structure.*
 
 The `total` task outlines 117 structures: organs, bones, muscles and vessels. The tutorial asks for 12 of them
 (`roi_subset` in `app_files/config.json`). A mask holds one value per structure, in
@@ -167,8 +168,8 @@ There is no curve: the job is one pass with no training. A normal simulator run 
 | | Reference run |
 |---|---|
 | Result | `FINISHED:COMPLETED`, each site `studies_predicted: 2`, `studies_failed: 0`, `studies_skipped: 0`, `masks_saved: 2`, `masks_empty: 0` |
-| Time | 2 minutes 20 seconds in all; 28 to 72 s per scan with the two sites sharing one GPU |
-| Structures found | all 11 in one scan, 7 in one and 5 in two: these abdominal CTs mostly stop above the gluteal muscles |
+| Time | 1 minute 55 seconds in all; 30 to 53 s per scan with the two sites sharing one GPU |
+| Structures found | all 12 in two scans and 11 in the other two, which have no `lung_upper_lobe_right` |
 | Hardware | one 24 GB NVIDIA TITAN RTX |
 
 What a failed run looks like:
