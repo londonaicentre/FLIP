@@ -20,7 +20,9 @@ from fastapi import HTTPException, Request
 from flip_api.cohort_services.submit_cohort_query import (
     MAX_QUERY_LENGTH,
     MISSING_ACCESSION_ID_DETAIL,
+    MISSING_SUBJECT_COLUMN_DETAIL,
     projection_lacks_accession_id,
+    projection_lacks_subject_column,
     submit_cohort_query,
     validate_query,
 )
@@ -433,6 +435,46 @@ def test_submit_accepts_a_query_without_accession_id_when_the_project_has_no_ima
 
     assert response.trust[0].statusCode == 202
     assert mock_db.add.called
+
+
+@pytest.mark.parametrize(
+    ("sql", "lacks"),
+    [
+        ("SELECT value_as_number FROM omop.observation", True),
+        ("SELECT gender_concept_id, year_of_birth AS yob FROM omop.person", True),
+        ('SELECT person_id AS "PERSON_ID" FROM omop.person', True),
+        ("SELECT year_of_birth FROM omop.person UNION SELECT person_id FROM omop.person", True),
+        ("SELECT person_id FROM omop.person", False),
+        ("SELECT accession_id FROM omop.image_occurrence", False),
+        ("SELECT PERSON_ID, year_of_birth FROM omop.person", False),
+        ("SELECT person_source_value AS person_id FROM omop.person", False),
+        # Unknowable here, so the trust decides: a star, or a name Postgres chooses itself.
+        ("SELECT * FROM omop.observation", False),
+        ("SELECT person_id::text FROM omop.person", False),
+        ("SELECT lower(person_source_value) FROM omop.person", False),
+    ],
+)
+def test_projection_lacks_subject_column(sql, lacks):
+    assert projection_lacks_subject_column(validate_query(sql)) is lacks
+
+
+@pytest.mark.parametrize("has_imaging", [False, True], ids=["tabular", "imaging"])
+def test_submit_rejects_a_query_with_no_subject_column(
+    mock_request, sample_query, mock_encrypt, mock_can_modify, mock_project_row, has_imaging
+):
+    """Fast feedback: no trust can count a cohort without person_id or accession_id (FLIP#1219).
+
+    An imaging project gets the accession_id message, which also names the fix.
+    """
+    mock_project_row.return_value = SimpleNamespace(has_imaging=has_imaging)
+    mock_db = _db(row=_persisted_row("SELECT value_as_number FROM omop.observation"), trusts=[MagicMock()])
+
+    with pytest.raises(HTTPException) as excinfo:
+        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+
+    assert excinfo.value.status_code == 400
+    assert excinfo.value.detail == (MISSING_ACCESSION_ID_DETAIL if has_imaging else MISSING_SUBJECT_COLUMN_DETAIL)
+    assert not mock_db.add.called
 
 
 def test_submit_refuses_when_the_project_row_is_gone(

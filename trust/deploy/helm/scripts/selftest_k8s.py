@@ -431,7 +431,7 @@ def run_smoke(namespace: str, release: str, context: str | None) -> tuple[int, s
 def write_report(
     checks: list[Check], out: Path, backend: str, started: str, finished: str, stamp: str, **identity: object
 ) -> None:
-    """Write the JSON and markdown report, in the shape every trust check shares."""
+    """Write the JSON, markdown and HTML report, in the shape every trust check shares."""
     path = trust_checks.write_report(
         checks,
         out,

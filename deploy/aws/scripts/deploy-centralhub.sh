@@ -13,7 +13,7 @@
 # make deploy-centralhub's body (FLIP#2324); the target passes every value below as an environment variable.
 #
 # Immutable deploy (FLIP#751). The tag is resolved here (not by a Make-level
-# shell function) so the git fetch only runs when this target does; `cut -c1-7` pins the
+# shell function) so the git fetch only runs when this script does; `cut -c1-7` pins the
 # abbreviation to exactly 7 chars to match CI's sha-tag truncation — `git rev-parse --short=7`
 # can grow beyond 7 when abbreviations become ambiguous, and the GHCR guard below
 # catches any residual mismatch loudly. Two phases: EVERY service's target image is

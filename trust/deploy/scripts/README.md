@@ -65,6 +65,11 @@ a re-run.
   `FLIP_DATA_ROOT=/opt/flip/<CODE>-<hub>` with its per-store lines commented out, so every store lands under
   that one directory (FLIP#2113); an existing kit file keeps its store lines (the root moves no data). An update kit leaves the
   trust's keys alone; on an installed trust `DOCKER_TAG` / `DOCKER_FL_TAG` are left to the upgrade.
+- **`rotate_internal_service_key.py`** (`make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>`) —
+  writes a fresh `TRUST_INTERNAL_SERVICE_KEY` into a Docker Compose trust's kit file (FLIP#1714), keeping every
+  other line and the `0600` mode; it refuses a kit with no live key line. The hub neither stores nor checks this
+  key, so no hub call is needed. A Helm, AKS or Snowflake site rotates with the hub's `make rotate-trust-keys`
+  instead, since its kit is a copy of the hub operator's.
 - **`onboard_onprem_trust.py`** (`make onboard-onprem-trust KIT=<CODE>`) — a readiness checklist
   for an on-prem trust host, run as a precheck by `up-onprem-trust`. It also writes the checklist
   as a report under `CHECKS_OUT` (default `build/checks/` at the repo root), which closes with what a
@@ -138,7 +143,7 @@ a re-run.
   `trust/deploy/helm/scripts/selftest_k8s.py`.
 - **`selftest_node.sh`** (`make -C trust selftest-node FL_BACKEND=<backend>`) — the trust-node
   self-test. It runs on the node itself, needs no hub ("hubless"): it brings a throwaway stack up
-  on a generated kit, runs `check_node.py` against it, and tears it down. JSON + markdown report
+  on a generated kit, runs `check_node.py` against it, and tears it down. JSON, markdown and HTML report
   (FLIP#1390, FLIP#1406).
 - **`selftest_kit.py`** — called by `selftest_node.sh` to write a hubless kit file for the
   self-test: a hub URL under `.invalid`, fresh random keys, slot `Trust_1`.

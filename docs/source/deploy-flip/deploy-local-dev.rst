@@ -328,7 +328,7 @@ under ten thousand before.
 
 Without the vocabulary, a cohort query of your own that joins ``omop.concept`` with an
 inner ``JOIN`` returns zero rows, and the project later fails staging with
-``returned no cohort records (zero or privacy-suppressed)`` — which looks like a
+``returned no cohort records`` — which looks like a
 privacy-threshold problem but is the missing vocabulary.
 
 **************************

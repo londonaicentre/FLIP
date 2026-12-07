@@ -74,7 +74,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 ```bash
 make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`, `make -C fl-tutorials help`)
 make help-dev              # Every other root command, for platform developers
-make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*)
+make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*; not trust/xnat)
 make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
 make up-no-trust           # Start central hub only
@@ -82,7 +82,7 @@ make up-trusts             # Start trust services only
 make down                  # Stop all services
 make restart               # Stop and restart all
 make restart-no-trust      # Recreate the flip-api container only (flip-db, FL services and trusts stay up; honours DEBUG; starts a stopped flip-db, keycloak or object-store)
-make build                 # Build all Docker images (standalone, --no-cache; does not start)
+make build                 # Build the hub and trust images (--no-cache; does not start); the FL images: `make build-fl`
 make lock                  # Regenerate every uv.lock from its pyproject.toml
 make ui                    # Start UI only
 make ui-off                # Stop the UI container (no-op message when HUB is set — flip-ui runs from S3+CloudFront)

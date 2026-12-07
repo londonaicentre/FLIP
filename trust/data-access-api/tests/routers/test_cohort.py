@@ -24,7 +24,7 @@ from data_access_api.config import get_settings
 from data_access_api.main import app
 from data_access_api.routers.cohort import _NO_SNAPSHOT_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
-from data_access_api.services.cohort import INVALID_QUERY, REFUSAL_HEADER
+from data_access_api.services.cohort import INVALID_QUERY, REFUSAL_HEADER, UNCOUNTABLE_SUBJECTS_DETAIL
 from tests.conftest import AUTH_HEADERS, WRITE_AUTH_HEADERS
 
 client = TestClient(app)
@@ -441,6 +441,71 @@ def test_other_refusals_of_the_route_are_not_marked():
 
     assert [r.status_code for r in (unauthenticated, without_proof, malformed)] == [401, 403, 422]
     assert all(REFUSAL_HEADER not in r.headers for r in (unauthenticated, without_proof, malformed))
+
+
+# A cohort query that cannot be counted per subject says so (FLIP#1219). The reason is decided from
+# the query text before anything runs, so it cannot depend on, or reveal, what the query matches.
+
+
+@pytest.mark.parametrize("rows", [0, 10_000], ids=["matches-nothing", "matches-many"])
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_query_with_no_subject_column_is_refused_for_its_shape_whatever_it_matches(mock_get_records, rows):
+    mock_get_records.return_value = pd.DataFrame({"value_as_number": range(rows)})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT value_as_number FROM omop.observation"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert response.headers[REFUSAL_HEADER] == INVALID_QUERY
+    assert response.json() == {"detail": UNCOUNTABLE_SUBJECTS_DETAIL}
+    mock_get_records.assert_not_called()
+
+
+@pytest.mark.parametrize("rows", [0, 10_000], ids=["matches-nothing", "matches-many"])
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_star_query_with_no_subject_column_is_still_suppressed_whatever_it_matches(mock_get_records, rows):
+    """The text cannot show a star query's columns, so the suppression backstop answers it, as before."""
+    mock_get_records.return_value = pd.DataFrame({"value_as_number": range(rows)})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT * FROM omop.observation"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["record_count"], body["data"], body["suppressed"]) == (0, [], True)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [pd.DataFrame({"person_id": []}), pd.DataFrame({"person_id": range(9)})],
+    ids=["zero", "below-threshold"],
+)
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_below_threshold_cohort_with_a_subject_column_is_reported_as_before(
+    mock_get_records, mock_get_settings, frame
+):
+    """Zero and below-threshold answer identically, and the response carries nothing new."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
+    mock_get_records.return_value = frame
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert REFUSAL_HEADER not in response.headers
+    body = response.json()
+    assert body.pop("created")
+    assert body == {"query_id": "1", "trust_id": "mock_trust", "record_count": 0, "data": [], "suppressed": True}
 
 
 @patch("data_access_api.routers.cohort.get_records")

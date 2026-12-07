@@ -31,7 +31,10 @@ from data_access_api.services.cohort import (
     _ALLOWED_NODES,
     _ALLOWED_SYNTAX_NODES,
     ALLOWED_SCHEMA,
+    INVALID_QUERY,
     MAX_QUERY_LENGTH,
+    REFUSAL_HEADER,
+    UNCOUNTABLE_SUBJECTS_DETAIL,
     _check_emitted,
     count_distinct_subjects,
     get_age_distribution,
@@ -41,6 +44,7 @@ from data_access_api.services.cohort import (
     get_statistics,
     keep_imaging_accessions,
     make_other_category,
+    require_subject_column,
     validate_query,
     verify_cardinality,
 )
@@ -2384,3 +2388,58 @@ def test_keep_imaging_accessions_releases_nothing_on_an_unexpected_shape(mock_re
 def test_keep_imaging_accessions_skips_the_lookup_for_an_empty_cohort(mock_read_sql):
     assert keep_imaging_accessions(pd.DataFrame({"accession_id": []})).empty
     mock_read_sql.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# A query whose SELECT list names no subject column is refused for its shape (FLIP#1219)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT value_as_number FROM omop.observation",
+        "SELECT gender_concept_id, year_of_birth AS yob FROM omop.person",
+        # Postgres keeps a quoted alias as written, so the trust's person_id column is not there.
+        'SELECT person_id AS "PERSON_ID" FROM omop.person',
+        "WITH c AS (SELECT person_id FROM omop.person) SELECT 1 AS n FROM c",
+        # A set operation takes its output names from its left-most SELECT.
+        "SELECT year_of_birth FROM omop.person UNION SELECT person_id FROM omop.person",
+    ],
+)
+def test_require_subject_column_refuses_an_explicit_projection_without_one(query):
+    validate_query(query)
+
+    with pytest.raises(HTTPException) as exc_info:
+        require_subject_column(query)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == UNCOUNTABLE_SUBJECTS_DETAIL
+    # Marked as the validator's refusal, so trust-api relays the reason to the hub.
+    assert exc_info.value.headers == {REFUSAL_HEADER: INVALID_QUERY}
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT person_id FROM omop.person",
+        "SELECT accession_id FROM omop.image_occurrence",
+        "SELECT p.person_id, year_of_birth FROM omop.person p",
+        "SELECT person_source_value AS person_id FROM omop.person",
+        # Unquoted identifiers fold to lower case.
+        "SELECT PERSON_ID FROM omop.person",
+        "SELECT person_id FROM omop.person UNION SELECT year_of_birth FROM omop.person",
+        # Not provable from the text: a star, or a name Postgres derives itself. The suppression in
+        # get_statistics stays the backstop for these.
+        "SELECT * FROM omop.observation",
+        "SELECT o.* FROM omop.observation o",
+        "SELECT COUNT(*) FROM omop.person",
+        "SELECT person_id::text FROM omop.person",
+        "SELECT (SELECT person_id FROM omop.person LIMIT 1)",
+        "SELECT 1",
+    ],
+)
+def test_require_subject_column_passes_what_it_cannot_prove_uncountable(query):
+    validate_query(query)
+
+    require_subject_column(query)

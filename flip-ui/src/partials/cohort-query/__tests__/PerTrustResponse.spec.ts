@@ -181,6 +181,31 @@ describe("PerTrustResponse", () => {
 
         expect(t2.text()).toContain("suppressed");
         expect(t2.text()).not.toContain("running");
+        // The tooltip names both causes a trust suppresses for (FLIP#1219).
+        const chipTitle = t2.find("[title*='privacy threshold']").attributes("title");
+        expect(chipTitle).toContain("person_id");
+        expect(chipTitle).toContain("accession_id");
+    });
+
+    it("shows the trust's reason, not a suppressed chip, for a query with no subject column", async () => {
+        // The trust refuses such a query for its shape (FLIP#1219), and the hub keeps the reason.
+        const reason = "Invalid query: Cohort query must expose the subjects it covers so the disclosure "
+            + "threshold can be applied per subject: add a person_id column to the SELECT list, or an "
+            + "accession_id column for an imaging cohort.";
+        const data = {
+            recordCount: 0,
+            trustsResults: [],
+            trustRecordCounts: {},
+            trustErrors: { "trust-1": reason }
+        };
+        const wrapper = mountPerTrustResponse({ data });
+        await nextTick();
+        await flushPromises();
+
+        const t1 = rowFor(wrapper, "T1")!;
+        expect(t1.text()).toContain("add a person_id column");
+        expect(t1.text()).not.toContain("suppressed");
+        expect(t1.find("[title^='Invalid query']").exists()).toBe(true);
     });
 
     it("falls back to per-field aggregation when trustRecordCounts is absent (back-compat)", async () => {

@@ -89,8 +89,9 @@ make -C trust seed-trusts PROJECTS="cxr_project"                         # both 
 ```
 
 What it does: fetches the canonical CSVs at the pinned data version
-(`omop-csv/<project>/` at the tag in `trust/.data_version`; `HF_TRUST_DATA_REVISION`
-overrides), selects this trust's rows by their
+(`omop-csv/<project>/` at the commit `trust/.data_manifest.json` names for the tag in
+`trust/.data_version`, each file checked against the manifest's sha256; `HF_TRUST_DATA_REVISION`
+overrides, unchecked), selects this trust's rows by their
 `source_trust` column, deletes the listed projects' existing rows (by their own
 `person_id`s — Synthea EHR rows and other projects are untouched) and loads the
 slice, one transaction per project. It works on the fresh, unconstrained database a
