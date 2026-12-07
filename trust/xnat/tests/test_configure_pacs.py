@@ -184,6 +184,22 @@ case "$url" in
   *"/xapi/siteConfig/initialized")
     body="${INITIALIZED_BODY:-true}"
     ;;
+  *"/xapi/siteConfig/uiAllowNonAdminProjectCreation"|*"/xapi/siteConfig/securityAllowNonPrivateProjects")
+    body="${PROJECT_SETTING_BODY:-false}"
+    ;;
+  *"/xapi/siteConfig/securityNewUserRegistrationDisabled")
+    body="${REGISTRATION_DISABLED_BODY:-true}"
+    ;;
+  *"/xapi/siteConfig/restrictUserListAccessToAdmins")
+    body="${USER_LIST_RESTRICTED_BODY:-true}"
+    ;;
+  *"/data/projects?format=json")
+    body='{"ResultSet":{"Result":[]}}'
+    [ -n "${PROJECTS_BODY:-}" ] && body="$PROJECTS_BODY"
+    ;;
+  *"/data/projects/"*"/accessibility")
+    case "$url" in *"/PRIVATE1/"*) body=private ;; *) body=protected ;; esac
+    ;;
   *"/xapi/pacs/"*"/availability/"*)
     pid=$(pacs_of_url)
     id="${url##*/}"
@@ -1280,6 +1296,49 @@ def test_dqr_stays_restricted_to_authorised_accounts(tmp_path):
     code, payloads, output = run_configure(tmp_path)
     assert code == 0, output
     assert payload_for(payloads, "/xapi/dqr/settings")["allowAllUsersToUseDqr"] is False
+
+
+def test_only_administrators_create_projects_and_projects_are_private(tmp_path):
+    """A project another account made could stand in for a hub project's, and a protected one lists its hub id."""
+    projects = json.dumps({"ResultSet": {"Result": [{"ID": "PROTECTED1"}, {"ID": "PRIVATE1"}]}})
+    code, payloads, output = run_configure(tmp_path, {"PROJECTS_BODY": projects})
+    assert code == 0, output
+    settings = [p for p in site_config_payloads(payloads) if "uiAllowNonAdminProjectCreation" in p]
+    assert settings == [
+        {
+            "uiAllowNonAdminProjectCreation": False,
+            "securityAllowNonPrivateProjects": False,
+            "securityNewUserRegistrationDisabled": True,
+            "restrictUserListAccessToAdmins": True,
+        }
+    ]
+
+    made = requests_made(payloads)
+    made_private = [url for method, url in made if method == "PUT" and url.endswith("/accessibility/private")]
+    assert made_private == ["http://xnat-web:8080/data/projects/PROTECTED1/accessibility/private"]
+    # XNAT refuses an accessibility change once non-private projects are off.
+    settings_post = [i for i, (m, u) in enumerate(made) if m == "POST" and u.endswith("/xapi/siteConfig")]
+    assert made.index(("PUT", made_private[0])) < settings_post[-1]
+
+
+def test_a_project_setting_xnat_did_not_take_fails_the_run(tmp_path):
+    code, _, output = run_configure(tmp_path, {"PROJECT_SETTING_BODY": "true"})
+    assert code != 0
+    assert "uiAllowNonAdminProjectCreation=true" in output
+
+
+@pytest.mark.parametrize(
+    ("body", "setting"),
+    [
+        ("REGISTRATION_DISABLED_BODY", "securityNewUserRegistrationDisabled"),
+        ("USER_LIST_RESTRICTED_BODY", "restrictUserListAccessToAdmins"),
+    ],
+)
+def test_a_user_setting_xnat_did_not_take_fails_the_run(tmp_path, body, setting):
+    """Self-registration or a user list open to every account must not pass unnoticed."""
+    code, _, output = run_configure(tmp_path, {body: "false"})
+    assert code != 0
+    assert f"{setting}=false after it was set to true" in output
 
 
 def test_guest_account_is_disabled(tmp_path):

@@ -129,12 +129,13 @@ NOT_APPLICABLE = {
             "PACS_HOST PACS_AETITLE PACS_QR_PORT PACS_LABEL PACS_SUPPORTS_EXTENDED_NEGOTIATIONS PACS_STORE_SENDERS "
             "PACS_AVAILABILITY_DAYS PACS_AVAILABILITY_START PACS_AVAILABILITY_END PACS_THREADS "
             "PACS_UTILIZATION_PERCENT DQR_MAX_PACS_REQUEST_ATTEMPTS DQR_RETRY_WAIT_SECONDS POLL_INTERVAL_SECONDS "
-            "TRUST_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
+            "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
         ),
         "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
         "Compose only for now: the converter pod's route to XNAT on Kubernetes is unchecked (#1945)": "NIFTI_TO_SEG",
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",
+        "not wired (#2316, Compose only so far)": "SITE_CA_BUNDLE",
         "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
     },
     "snowflake": {
@@ -159,9 +160,10 @@ NOT_APPLICABLE = {
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",
         "MONAI Label is not deployed on SPCS": MONAI_LABEL,
         "Compose only for now: nifti_to_seg is not registered on SPCS (#1945)": "NIFTI_TO_SEG",
+        "host file; SPCS egress passes no site proxy": "SITE_CA_BUNDLE",
         "Helm only": "K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
         "kit uploaded by make sync-kit, not fetched by date": "FLOWER_KIT_DATE FLARE_KIT_DATE",
-        "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA",
+        "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA FL_LOG_LEVEL",
         "not wired (#2047, seed-orthanc never reads it)": "TRUST_DATA_SEED",
         "not wired (#2047, no finding ID)": (
             "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS"

@@ -11,14 +11,15 @@
 #
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
-		restart restart-fl restart-no-trust ci tests debug create-networks remove-networks recreate-networks \
+		check-onprem-trust \
+		restart restart-fl restart-no-trust tests debug create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
-		deploy-trust-k8s undeploy-trust-k8s \
+		deploy-trust-k8s undeploy-trust-k8s help \
 		up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust \
 		demo-video demo-users seed-demo-projects reset-keycloak \
-		_release-tag release-prepare release-instance release-verify release-gates release-record release-main-check
+		_release-tag release-prepare release-instance release-verify release-preflight release-gates release-record release-main-check
 
 # What HUB means — ENV, __DCKR_SUFFIX and the env-file name — is derived once in
 # deploy/env_mode.mk, shared with every other Makefile that reads HUB. The kit-file
@@ -26,7 +27,7 @@
 # name the AWS Makefile and register-trusts.sh use; KIT= finds a kit under its
 # pre-FLIP#1479 name too (env_mode.mk's kit_file). The hub env-file check runs for every
 # goal but the on-prem trust verbs, which read only the trust's kit.
-READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust,$(MAKECMDGOALS)),yes)
+READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help help-dev up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust check-onprem-trust deploy-trust-k8s undeploy-trust-k8s,$(MAKECMDGOALS)),yes)
 include deploy/env_mode.mk
 MAIN_ENV_FILE=$(ENV_FILE_NAME)
 
@@ -35,7 +36,7 @@ MAIN_ENV_FILE=$(ENV_FILE_NAME)
 # hardcoding .env.development. That is what lets a second hub run from ONE checkout:
 #     make up MAIN_ENV_FILE=.env.b.development
 export MAIN_ENV_FILE
-$(info Using MAIN_ENV_FILE: $(MAIN_ENV_FILE))
+$(if $(READS_HUB_ENV_FILE),$(info Using MAIN_ENV_FILE: $(MAIN_ENV_FILE)))
 
 # Replace environment variables by the values from the .env files.
 # The sed extracts ONLY real assignments (`^KEY=`): a plain `sed 's/=.*//'` also
@@ -276,6 +277,7 @@ up-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
 	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS=--gate
 	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust KIT=$(KIT) HUB=$(or $(HUB),prod)
+	@$(MAKE) --no-print-directory check-onprem-trust KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 # Upgrade twin of up-onprem-trust (FLIP#1204): the same readiness-checklist gate, then
 # trust/Makefile's data-safe upgrade-trust — pull the target release, recreate what
@@ -291,6 +293,15 @@ upgrade-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
 	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS="--gate"
 	$(MAKE) -C trust upgrade-trust KIT=$(KIT) HUB=$(or $(HUB),prod) TAG=$(TAG) FL_TAG=$(FL_TAG) FORCE=$(FORCE) YES=$(YES) ALLOW_CHECKOUT_DRIFT=$(ALLOW_CHECKOUT_DRIFT)
+	@$(MAKE) --no-print-directory check-onprem-trust KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
+
+# The checks of the running stack (FLIP#1449): onboard-onprem-trust checks the host before anything
+# starts, this checks the stack after. The two verbs above end with it, and its result never changes
+# theirs: the stack is up either way, and a service still starting is not a failed install.
+CHECK_LATER = ⚠️  The node check did not pass (its rows above say why). To run it again: make check-onprem-trust KIT=$(KIT)$(if $(HUB), HUB=$(HUB))
+check-onprem-trust:
+	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
+	@$(MAKE) --no-print-directory -C trust check-node KIT=$(KIT) HUB=$(or $(HUB),prod)
 
 # Symmetric down for the on-prem flow. Wraps trust/Makefile's down-trust
 # so an operator doesn't have to remember the -C trust path or HUB value.
@@ -302,7 +313,8 @@ down-onprem-trust:
 # IP + a row per precondition (kit file, swarm, Hub-shared block, Kit
 # credentials, FL_KIT_DIR and its contents) with ✅/❌ and a concrete fix
 # under each failing row. Exits 0 when all checks pass (the operator can
-# then run `make up-onprem-trust KIT=<CODE>`), 1 otherwise.
+# then run `make up-onprem-trust KIT=<CODE>`), 1 when a check failed or is
+# pending, 2 when a check could not run.
 #
 # Invoked automatically as a precheck by up-onprem-trust; can also be run
 # standalone (e.g. `make onboard-onprem-trust KIT=GSTT`).
@@ -312,7 +324,7 @@ down-onprem-trust:
 #     the trust on the prod hub (Add-Trust modal mints the 5 Kit credentials,
 #     admin pastes into trust/.env.<KIT>.prod), running `make sync-trust-kit`
 #     to populate the Hub-shared block in it, running
-#     `make package-onprem-trust-kit` to tarball the populated env file
+#     `make -C deploy/aws package-onprem-trust-kit` to tarball the populated env file
 #     plus the operator's slice of the FL participant kit S3 bucket.
 #   - Operator owns: extracting the tarball, copying the .env.<KIT>.prod in,
 #     setting FL_KIT_DIR + Host-local profile, running `make up-onprem-trust`.
@@ -320,7 +332,8 @@ down-onprem-trust:
 # the operator's behalf because Hub-shared values + FL kit S3 slice both
 # need prod AWS creds the operator doesn't have.
 onboard-onprem-trust:
-	@$(MAKE) -C trust onboard-onprem-trust KIT=$(or $(KIT),Trust_2) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
+	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
+	@$(MAKE) -C trust onboard-onprem-trust KIT=$(KIT) HUB=$(or $(HUB),prod) ONBOARD_ARGS="$(ONBOARD_ARGS)"
 
 # Stop all containers
 down: _check-compose-project-owner generate-keycloak-secrets
@@ -331,6 +344,9 @@ down: _check-compose-project-owner generate-keycloak-secrets
 	@# paths as volumes (FLIP#1795): remove those with their containers first.
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} rm -fsv flip-api fl-api-net-1 fl-api-net-2 $(FL_SERVER_SERVICES)
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --remove-orphans
+	@# A named instance gives its networks back: a host has room for about 30 bridge networks, and
+	@# every `up` target creates the ones it needs. The default stack keeps its own.
+	$(if $(FLIP_INSTANCE),@$(MAKE) --no-print-directory remove-networks)
 	@echo "🛌 All services stopped successfully!"
 
 # Pre-create the object store's bucket directories, host-owned, before RustFS starts
@@ -360,8 +376,15 @@ clean-object-store: _check-compose-project-owner
 	${DOCKER_COMMAND} rm -sf object-store
 	rm -rf "$(OBJECT_STORE_DIR)"
 
-# Clean Docker resources
+# Clean Docker resources: this stack's containers and locally built images, then `docker system prune -f`,
+# which removes every stopped container, unused network and dangling image on the HOST, FLIP's or not
+# (volumes are left alone). Asks first; YES=1 skips the question.
 clean: _check-compose-project-owner
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
+		echo "This removes the FLIP stack and its built images, then runs 'docker system prune -f',"; \
+		echo "which prunes the WHOLE host: every stopped container, unused network and dangling image."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
 	${DOCKER_COMMAND} down --rmi local && \
 	docker system prune -f
 
@@ -422,8 +445,6 @@ restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
 	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
 	${DOCKER_COMMAND} rm -fsv flip-api
 	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
-ci:
-	act --env-file .env.development
 # Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
@@ -563,27 +584,35 @@ integration_test:
 	$(MAKE) -C flip-api integration_test
 	$(MAKE) -C trust integration_test
 
-# Release pipeline (FLIP#1608, CONTRIBUTING § Cutting a release). Each step is one script under
+# Release pipeline (FLIP#1608, docs/developer/releasing.md). Each step is one script under
 # scripts/release/; TAG=vX.Y.Z throughout, INSTANCE defaults to rel<XYZ>. PR=<n> pins the gates to the
 # release PR's head.
 #   release-prepare   bump versions, make lock, empty Release checks (DRY_RUN=1 previews)
-#   release-instance  isolated instance from this checkout, every image built at :INSTANCE (PORT_OFFSET, FORCE=1)
+#   release-instance  isolated instance from this checkout, every image built at :INSTANCE (PORT_OFFSET, FORCE=1,
+#                     DATA_ROOT: the trusts' data go under DATA_ROOT/INSTANCE, default .release-data/)
+#   release-preflight check the GPU host before the gates, in seconds (GATES, PORT_OFFSET, DATA_ROOT; FLIP#2301)
 #   release-verify    prove the instance runs this commit (images, working dir, /health, AES key)
-#   release-gates     unit, integration, tutorials, then the instance, smokes, teardown -> release-gates/<TAG>/*.json
+#   release-gates     preflight, unit, integration, tutorials, then the instance, smokes, teardown ->
+#                     release-gates/<TAG>/*.json (RESUME=1 skips the gates that passed at this commit)
 #   release-record    render Release checks from those results (APPLY=1 writes the notes template)
 #   release-main-check  read-only: is the develop -> main PR ready; the after-merge checklist (OWED=<file>)
 RELEASE_ARGS = --tag "$(TAG)" $(if $(INSTANCE),--instance "$(INSTANCE)") $(if $(PR),--pr "$(PR)")
+RELEASE_HOST_ARGS = $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(DATA_ROOT),--data-root "$(DATA_ROOT)")
 _release-tag:
 	@[ -n "$(TAG)" ] || { echo "❌ TAG=vX.Y.Z required"; exit 1; }
 release-prepare: _release-tag
 	@python3 scripts/release/prepare.py --tag "$(TAG)" $(if $(DRY_RUN),--dry-run)
 release-instance: _release-tag
-	@python3 scripts/release/instance.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(FORCE),--force)
+	@python3 scripts/release/instance.py $(RELEASE_ARGS) $(RELEASE_HOST_ARGS) $(if $(FORCE),--force)
 release-verify: _release-tag
 	@python3 scripts/release/verify.py $(RELEASE_ARGS)
+release-preflight: _release-tag
+	@python3 scripts/release/preflight.py --tag "$(TAG)" $(if $(INSTANCE),--instance "$(INSTANCE)") $(RELEASE_HOST_ARGS) \
+		$(if $(GATES),--gates "$(GATES)")
 release-gates: _release-tag
-	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(if $(PORT_OFFSET),--port-offset $(PORT_OFFSET)) $(if $(GATES),--gates "$(GATES)") \
-		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep)
+	@python3 scripts/release/gates.py $(RELEASE_ARGS) $(RELEASE_HOST_ARGS) $(if $(GATES),--gates "$(GATES)") \
+		$(if $(CONTINUE),--continue-on-failure) $(if $(KEEP),--keep) $(if $(TUTORIAL_JOBS),--tutorial-jobs $(TUTORIAL_JOBS)) \
+		$(if $(RESUME),--resume)
 release-record: _release-tag
 	@python3 scripts/release/record.py --tag "$(TAG)" $(if $(PR),--pr "$(PR)") $(if $(APPLY),--apply)
 release-main-check: _release-tag
@@ -801,10 +830,94 @@ sync-trust-kits:
 	@rc=0; for code in $(call kit_codes,trust/); do $(MAKE) sync-trust-kit KIT="$$code" || rc=1; done; exit $$rc
 
 # ---------------------------------------------------------------------------
+# The everyday verbs only; each tree's own Makefile and AGENTS.md hold the rest.
+.PHONY: help help-dev
+help: ## Show the everyday commands
+	@echo "FLIP: everyday commands (run from the repo root)"
+	@echo ""
+	@echo "Development stack (hub + two example trusts on this machine):"
+	@echo "  make up [BUILD=true]            start everything (BUILD=true rebuilds from local source)"
+	@echo "  make down                       stop everything"
+	@echo "  make restart                    stop, then start"
+	@echo "  make unit_test                  unit tests of the hub and trust services"
+	@echo "  make e2e_smoke                  one project end to end against the running stack"
+	@echo ""
+	@echo "A trust on this host with Docker Compose (KIT=<CODE>, the <CODE> in trust/.env.<CODE>.prod; HUB=stag for staging):"
+	@echo "  make -C trust install-kit FILE=<downloaded kit>   install a kit downloaded from the FLIP UI"
+	@echo "  make onboard-onprem-trust KIT=<CODE>              readiness checklist; starts nothing"
+	@echo "  make up-onprem-trust KIT=<CODE>                   FIRST install only: it starts XNAT empty"
+	@echo "  make check-onprem-trust KIT=<CODE>                check the running node"
+	@echo "  make upgrade-onprem-trust KIT=<CODE>              move to the hub's release, data kept"
+	@echo "  make down-onprem-trust KIT=<CODE>                 stop the node, data kept"
+	@echo ""
+	@echo "A trust on Kubernetes:"
+	@echo "  make deploy-trust-k8s KIT=<CODE> HUB=<env>        install or update the flip-trust chart"
+	@echo ""
+	@echo "Tutorials and their datasets, in the simulator (no stack needed):"
+	@echo "  make -C fl-tutorials help                         list, download data for, and run the tutorials"
+	@echo ""
+	@echo "More: make help-dev (developers) | make -C trust help | make -C trust/deploy/helm help"
+	@echo "      make -C deploy/aws help HUB=<env>"
+
+# Every other root verb, for a platform developer: tests/test_makefile.py fails on a root target in neither help.
+help-dev: ## Show every other root command, for platform developers
+	@echo "FLIP: the developer's root commands (make help has the everyday ones)"
+	@echo ""
+	@echo "Development stack:"
+	@echo "  make up-no-trust | up-trusts               start the hub only | the trusts only (hub already up)"
+	@echo "  make central-hub                           flip-api and its database, no UI"
+	@echo "  make restart-no-trust                      recreate flip-api alone; honours DEBUG"
+	@echo "  make restart-fl                            recreate the FL clients, flip-api, FL APIs and servers"
+	@echo "  make ui | ui-off                           start | stop the UI container"
+	@echo "  make up-pgadmin                            start pgAdmin"
+	@echo "  make reset-keycloak                        recreate the dev identity provider from flip-realm.json"
+	@echo "  make debug | debug-off SERVICE=<name>      restart a service in debug mode (port 5678) | out of it"
+	@echo "  make debug-all | debug-off-all             the same for every API service"
+	@echo "  make build | build-fl                      build hub and trust images (--no-cache) | the FL images at :dev"
+	@echo "  make create-networks | remove-networks | recreate-networks"
+	@echo "                                             the Docker networks (create-networks-centralhub: the hub's)"
+	@echo "  make print-docker-tag                      print the resolved DOCKER_TAG"
+	@echo "  make clean-object-store                    empty the dev object store (./object-store/)"
+	@echo "  make clean                                 remove the stack and its built images, then"
+	@echo "                                             docker system prune -f, which prunes the WHOLE host"
+	@echo "  make up-trust-ec2 KIT=<CODE> HUB=<env>     start one trust on an EC2 host"
+	@echo ""
+	@echo "Trusts and secrets on the local hub (KIT=<CODE>):"
+	@echo "  make register-trusts | register-trust KIT= every dev trust (run by make up) | one, from its kit file"
+	@echo "  make rotate-trust-keys KIT=                reissue one trust's api and internal-service keys"
+	@echo "  make new-trust TRUST_CODE= TRUST_NAME= HUB= scaffold a new trust kit"
+	@echo "  make sync-trust-kit KIT= | sync-trust-kits refresh the hub-shared block of one kit | every kit"
+	@echo "  make generate-xnat-credentials KIT=        mint the XNAT stack passwords into a kit (FORCE=1 rotates)"
+	@echo "  make generate-fl-api-key | generate-flower-hub-secrets | generate-keycloak-secrets"
+	@echo "                                             mint the hub's secrets into the env file (run by make up;"
+	@echo "                                             FORCE=1 rotates)"
+	@echo "  make undeploy-trust-k8s                    remove the trust Helm release (helm uninstall)"
+	@echo ""
+	@echo "Tests and checks:"
+	@echo "  make integration_test                      flip-api and trust integration tests"
+	@echo "  make tests                                 flip-ui unit + e2e tests, then the flip-api suite"
+	@echo "  make e2e_smoke_ehr | e2e_smoke_causal      the smoke on the EHR | causal-discovery tutorial"
+	@echo "  make checkov-lint | tflint-lint            static lints of deploy/aws (credential-free)"
+	@echo "  make lock                                  regenerate every uv.lock from its pyproject.toml"
+	@echo "  make check-aws-access                      the AWS CLI is installed and credentials resolve"
+	@echo ""
+	@echo "Demo (docs/developer and flip-api/AGENTS.md):"
+	@echo "  make demo-video | demo-users               record the demo video | provision its Cognito users"
+	@echo "  make seed-demo-projects                    a catalogue of projects in honest lifecycle states"
+	@echo "  make capture-demo-project EXTRA_ARGS=\"--project-id <uuid> --slug <name>\"   public-demo fixtures"
+	@echo ""
+	@echo "Release (TAG=vX.Y.Z; docs/developer/releasing.md):"
+	@echo "  make release-prepare | release-instance | release-preflight | release-verify | release-gates"
+	@echo "  make release-record | release-main-check"
+	@echo ""
+	@echo "Images and diagrams:"
+	@echo "  make mirror-images                         copy a trust's third-party images into the GHCR mirror"
+	@echo "  make aws-diagram                           re-render the Central Hub AWS diagrams"
+
 # Kubernetes Helm chart targets
 # ---------------------------------------------------------------------------
 deploy-trust-k8s: ## Deploy trust services to Kubernetes via Helm
-	$(MAKE) -C trust/deploy/helm deploy
+	$(MAKE) -C trust/deploy/helm deploy-trust-k8s
 
 undeploy-trust-k8s: ## Remove trust services from Kubernetes
 	$(MAKE) -C trust/deploy/helm undeploy

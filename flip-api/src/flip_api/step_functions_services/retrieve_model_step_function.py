@@ -19,7 +19,6 @@ from flip_api.auth.dependencies import verify_token
 from flip_api.db.database import get_session
 from flip_api.domain.interfaces.model import IModelResponse
 from flip_api.model_services.retrieve_model import retrieve_model
-from flip_api.model_services.services.model_service import update_model_status
 from flip_api.utils.logger import logger
 
 router = APIRouter(prefix="/step", tags=["step_functions_services"])
@@ -33,9 +32,10 @@ def retrieve_model_step_function_endpoint(
     user_id: UUID = Depends(verify_token),
 ) -> IModelResponse:
     """
-    Retrieve model by ID, checking and updating its status first
+    Retrieve model by ID.
 
-    This mimics the AWS Step Functions workflow defined in retrieveModel.yml
+    Read-only: ``retrieve_model`` checks access before it reads anything, so a caller without access gets the same
+    403 whether or not the model exists, and a caller with access gets a 404 for an unknown id.
 
     Args:
         model_id (UUID): The ID of the model to retrieve.
@@ -47,35 +47,13 @@ def retrieve_model_step_function_endpoint(
         IModelResponse: The response containing the model details.
 
     Raises:
-        HTTPException: If an error occurs during any step of the process.
+        HTTPException: 403 without access, 404 for an unknown model, 500 on an unexpected error.
     """
     try:
-        # Step 1: Retrieve Model Status
-        logger.info(f"Retrieving status for model: {model_id}")
-
-        # TODO: Implement actual logic to retrieve model status from logs
-        # model_status = retrieve_model_status_from_logs(model_id=model_id, db=db, user_id=user_id)
-
-        # logger.info(f"Found status {model_status} for model {model_id} in logs")
-
-        # Step 2: Update Model Status
-        if not update_model_status(model_id=model_id, status=None, session=db):
-            error_message = "Failed to update model status"
-            logger.error(error_message)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=error_message,
-            )
-
-        # Step 3: Retrieve Model
         logger.info(f"Retrieving model: {model_id}")
-
-        model_response = retrieve_model(model_id=model_id, db=db, user_id=user_id)
-
-        return model_response
+        return retrieve_model(model_id=model_id, db=db, user_id=user_id)
 
     except HTTPException:
-        # Re-raise HTTP exceptions
         raise
     except Exception as e:
         logger.exception("Unhandled error in retrieve_model_endpoint")

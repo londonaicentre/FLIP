@@ -152,13 +152,6 @@ else
     fi
 fi
 
-if ! command -v kubeconform >/dev/null 2>&1; then
-    warn "kubeconform not installed — 'make validate' schema checks will be skipped"
-    hint "macOS:  brew install kubeconform"
-    hint "Linux:  go install github.com/yannh/kubeconform/cmd/kubeconform@latest"
-    hint "Repo:   https://github.com/yannh/kubeconform"
-fi
-
 # ════════════════════════════════════════════════════════════════════════════════
 section "2. Kubernetes cluster"
 # ════════════════════════════════════════════════════════════════════════════════
@@ -269,15 +262,40 @@ else
     hint "This file is bundled with the chart and must not be deleted"
 fi
 
+# Without the file the chart creates no Secret and its pods read one named by secrets.existingName:
+# on a cluster that holds none, every pod waits in CreateContainerConfigError for the whole
+# HELM_TIMEOUT and the release is left pending-install (FLIP#2254). A cluster that cannot be asked
+# keeps the warning. TRUST_SECRET_REF is the Secret this deploy's pods read and CHART_OWN_SECRET the
+# one the chart names when it creates its own, both from the Makefile's render of these values.
+SECRETS_HINT=(
+    "Generate it before deploying (never hand-write it — it is gitignored):"
+    "  python3 ${CHART_DIR}/scripts/generate_values.py \\"
+    "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} --output-dir ${CHART_DIR}"
+    "Then hand-fill any slot it reports unfilled"
+)
 if [ -f "${CHART_DIR}/values-secrets.yaml" ]; then
     pass "values-secrets.yaml  (will be merged into deploy)"
+elif [ "$CLUSTER_OK" != "true" ]; then
+    warn "values-secrets.yaml not found — the release needs it unless the cluster already holds the trust Secret"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
+elif [ -z "${TRUST_SECRET_REF:-}" ]; then
+    warn "values-secrets.yaml not found — could not tell from the render which Secret the pods read"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
+elif [ "$TRUST_SECRET_REF" = "${CHART_OWN_SECRET:-}" ]; then
+    pass "values-secrets.yaml not found — the chart creates the trust Secret from your other values"
+elif [ "$(kctl get secret "${CHART_OWN_SECRET:-none}" --namespace "$NAMESPACE" \
+        -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null)" = "$RELEASE_NAME" ]; then
+    # Installed with the file: the release owns its Secret, and an upgrade that no longer renders it deletes it.
+    fail "values-secrets.yaml not found, but this release created '${CHART_OWN_SECRET}' from it — deploying without it deletes that Secret"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
+elif secret_err="$(kctl get secret "$TRUST_SECRET_REF" --namespace "$NAMESPACE" -o name 2>&1 >/dev/null)"; then
+    pass "values-secrets.yaml not found — the pods read Secret '${TRUST_SECRET_REF}', already in '${NAMESPACE}'"
+elif printf '%s' "$secret_err" | grep -qi forbidden; then
+    warn "values-secrets.yaml not found, and this account cannot read Secrets in '${NAMESPACE}' to check for '${TRUST_SECRET_REF}'"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
 else
-    warn "values-secrets.yaml not found — XNAT/OMOP/S3 secrets will use chart defaults"
-    hint "Patch secrets after the first deploy: make patch-kit-secrets KIT=<KIT> HUB=${HUB:-(env)}"
-    hint "Or generate it before deploying (never hand-write it — it is gitignored):"
-    hint "  python3 ${CHART_DIR}/scripts/generate_values.py \\"
-    hint "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} --output-dir ${CHART_DIR}"
-    hint "Then hand-fill any slot it reports unfilled"
+    fail "values-secrets.yaml not found, and '${NAMESPACE}' holds no Secret '${TRUST_SECRET_REF}' — every pod would wait on it"
+    for line in "${SECRETS_HINT[@]}"; do hint "$line"; done
 fi
 
 if [ -n "$OVERRIDES_FILE" ]; then

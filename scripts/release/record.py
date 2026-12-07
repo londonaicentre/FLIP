@@ -14,16 +14,17 @@
 
 ``make release-record TAG=v0.13.0 [PR=<n>] [APPLY=1]``
 
-The section lives in ``.github/RELEASE_NOTES_TEMPLATE.md`` and is published with the release (CONTRIBUTING
-§ Pre-release checklist). A box is ticked only by a passing result; anything failed or not run stays ``[ ]``
-and says so. Refuses results from another commit: the gates must have run at the PR head, or at a commit that
-differs from it only in the template itself (the commit that records them). Prints the section; ``APPLY=1``
-writes it into the template, leaving the commit to you.
+The section lives in ``.github/RELEASE_NOTES_TEMPLATE.md`` and is published with the release
+(docs/developer/releasing.md, Pre-release checklist). A box is ticked only by a passing result; anything
+failed or not run stays ``[ ]`` and says so. Refuses results from another commit: the gates must have run at
+the PR head, or at a commit that differs from it only in the template itself (the commit that records them).
+Prints the section; ``APPLY=1`` writes it into the template, leaving the commit to you.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from datetime import datetime
@@ -36,7 +37,7 @@ HEADING = "## :white_check_mark: Release checks"
 COMMENT = (
     "<!-- The gates that cannot run in CI: no GitHub-hosted runner has a GPU, and both the suite and the smoke "
     "test need real hardware and a full stack. Written by `make release-record` from `make release-gates` "
-    "results — see *Pre-release checklist* in CONTRIBUTING.md. -->"
+    "results — see *Pre-release checklist* in docs/developer/releasing.md. -->"
 )
 
 
@@ -72,6 +73,40 @@ def _tutorials(label: str, result: dict | None) -> str:
         f"{label}: {m.get('passed', '?')} of {m.get('total', '?')} tutorials passed in "
         f"{_duration(result.get('seconds'))} — {runs}; skipped (access-controlled data absent): {', '.join(skipped)}."
     )
+
+
+def _environment(results: dict[str, dict]) -> list[str]:
+    """What the gates ran with: one line per distinct environment (a resumed run may differ), then the data."""
+    groups: dict[str, list[str]] = {}
+    for name, r in results.items():
+        if r.get("environment"):
+            groups.setdefault(json.dumps(r["environment"], sort_keys=True), []).append(name)
+    lines = []
+    for key, names in groups.items():
+        e = json.loads(key)
+        tools = ", ".join(
+            f"{label} {e[k]}"
+            for k, label in (
+                ("docker", "Docker"),
+                ("compose", "Compose"),
+                ("nvidia_driver", "NVIDIA driver"),
+                ("uv", "uv"),
+                ("python", "Python"),
+            )
+            if e.get(k)
+        )
+        who = (
+            "the operator (`FLIP_UID`)" if e.get("trusts_run_as", "").startswith("operator") else "their images' users"
+        )
+        scope = f" ({', '.join(names)})" if len(groups) > 1 else ""
+        lines.append(f"Environment{scope}: {tools}; the instance's trusts ran as {who}.")
+    datasets = next((r["datasets"] for n, r in results.items() if n.startswith("tutorials-") and r.get("datasets")), {})
+    if datasets:
+        prints = ", ".join(
+            f"{name} `{fp}`" if fp not in ("present", "absent") else f"{name} {fp}" for name, fp in datasets.items()
+        )
+        lines.append(f"Tutorial data (fingerprint of each dataset's file names and sizes): {prints}.")
+    return lines + [""] if lines else []
 
 
 def render(results: dict[str, dict]) -> str:
@@ -125,6 +160,7 @@ def render(results: dict[str, dict]) -> str:
             r = results.get(name)
             suites.append(f"`{cmd}` {'passed' if r and r.get('status') == 'passed' else _state(r)}")
         lines += [f"At the same commit: {', '.join(suites)}.", ""]
+        lines += _environment(results)
     return "\n".join(lines)
 
 

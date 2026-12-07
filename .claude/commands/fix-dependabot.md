@@ -24,7 +24,7 @@ Target: **$ARGUMENTS** (default: every open alert on `londonaicentre/FLIP`).
   out of the version-bump PR and merges before the release gates run, so they test it.
 - `--dry-run` → stop after the triage table (step 2).
 
-**All the alerts go in one PR**, never one PR per package or ecosystem. Read CONTRIBUTING.md *Dependency cooldown*
+**All the alerts go in one PR**, never one PR per package or ecosystem. Read `docs/developer/dependencies.md` *Dependency cooldown*
 and *Security floors* first: they are the rules this command applies. Past examples: #1697 + #1703 (lock bumps, then
 the floors the review asked for), #1674 + #1670 (53 alerts, then floors), #1388 (npm relock), #1038 (ghosts and
 blocked alerts), #1555 (an alert cleared by removing an unused dependency).
@@ -108,12 +108,13 @@ passing.
 - Commit with `git commit -s` (signed off, no co-author). Push. Open the PR against `develop` with the
   `dependencies` and `security` labels. A release's fixes PR also takes `ignore-for-release`.
 - Title: `chore(deps): upgrade dependencies with open Dependabot alerts`, or `v<X.Y.Z> dependency fixes`.
-- Body: fill in `.github/pull_request_template.md`:
-  - **Description**: a table of Package | Lockfile | Version (old → new) | Severity | Alert, where Alert links
+- Body: the sections of `.github/pull_request_template.md`:
+  - No `Fixes #` line: Dependabot alerts close on their own once `develop` is re-scanned after merge. Say so under
+    **Why**.
+  - **What changes**: a table of Package | Lockfile | Version (old → new) | Severity | Alert, where Alert links
     `https://github.com/londonaicentre/FLIP/security/dependabot/<n>` and gives the GHSA. Add a floors table
     (where | floor | advisories), then any skipped alerts with their bucket and reason.
-  - **Linked Issues**: "None: Dependabot alerts close on their own once `develop` is re-scanned after merge."
-  - **Testing**: each command you ran, with its pass count.
+  - **How it was checked**: each command you ran, with its pass count.
 - Watch CI until it is green. Then report the PR link, what got fixed, what was skipped and why, and the
   ghost-alert dismissals awaiting the user's go-ahead
   (`gh api -X PATCH repos/londonaicentre/FLIP/dependabot/alerts/<n> -f state=dismissed -f dismissed_reason=not_used -f dismissed_comment="…"`).

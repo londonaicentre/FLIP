@@ -25,7 +25,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/files", tags=["file_services"])
 
 
-# TODO [#114] This endpoint was not defined in the old repo.
 @router.get("/model/{model_id}/get/files", response_model=list[dict[str, Any]])
 def get_model_files_list(
     model_id: UUID,

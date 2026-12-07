@@ -98,7 +98,7 @@ If you were sent a refreshed kit, open the new ``.env.<CODE>.prod`` and copy **o
 profile (ports, data directories, ``FL_KIT_DIR``) and your Trust-local credentials. Do not copy the whole file over
 yours.
 
-On a Docker Compose host you can fetch the refreshed kit yourself. **Trust settings** on the trust's My Trust page
+You can also fetch the refreshed kit yourself. **Trust settings** on the trust's My Trust page
 shows *Update available* (and a dot on the gear that opens it); its Trust Admin clicks **Download kit**, and on the
 trust host, with no FL job running:
 
@@ -110,6 +110,11 @@ trust host, with no FL job running:
 ``install-kit`` asks for the file's passphrase, then replaces the Hub-shared block and the FL files and keeps the rest
 of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the image tags move only with the upgrade
 command in step 4, which also recreates the containers on the new values.
+
+On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
+KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
+``make -C trust/deploy/helm restart-fl-clients KUBE_CONTEXT=<kube-context>`` so the FL client reads the new FL files;
+step 4's upgrade applies the rest.
 
 .. important::
 
@@ -167,6 +172,7 @@ playbook; see :ref:`onprem-operator-access`):
 
    make upgrade-onprem-trust KIT=<CODE>                # e.g. KIT=GSTT; targets the hub's release
    make upgrade-onprem-trust KIT=<CODE> TAG=vX.Y.Z     # or pin the release explicitly
+   make check-onprem-trust KIT=<CODE>                  # the upgrade ends with this check; re-run it at any time
 
 .. list-table:: Options
    :header-rows: 1
@@ -191,12 +197,20 @@ playbook; see :ref:`onprem-operator-access`):
        checkout's compose files (see the note below).
    * - ``ALLOW_CHECKOUT_DRIFT=1``
      - Skip the checkout-at-tag check. Only for testing a branch that is not a release.
+   * - ``SKIP_GPU_CHECK=1``
+     - Upgrade even though this host's ``nvidia-smi`` fails (see *Check the GPU driver* below). The new FL client will
+       likely not start: reboot instead when you can.
 
 **What the upgrade does**, in order. Every check runs before anything changes; if one fails, nothing was changed.
 
 #. **Readiness checklist**, the same gate as the first install. Its *Hub-shared block current* row compares your
    kit's encryption key with the hub's and warns when the kit pins a release behind the hub. A just-refreshed kit
    passes with a warning that trust-api still runs the old key; the upgrade recreates it.
+#. **Check the GPU driver**, for a kit with ``NUM_AVAILABLE_GPUS`` above 0 on the host Docker runs on (a local
+   socket or loopback address): ``nvidia-smi`` must answer. After an NVIDIA update without a reboot it fails with
+   ``Driver/library version mismatch``, and no new GPU container can start, so the upgrade stops and names the reboot
+   to do. ``SKIP_GPU_CHECK=1`` skips the check. An EC2 node upgraded from its Terraform root is not checked: reboot it
+   after an NVIDIA update.
 #. **Pick the target**: ``TAG=``, else the hub's reported version, and print ``site <current> → target <release>``.
    A hub deployed by CI reports a ``sha-`` build; from a checkout at that commit's release tag, the release tag is
    targeted instead (same code).
@@ -212,6 +226,10 @@ playbook; see :ref:`onprem-operator-access`):
    upgrade from one of them are lost.
 #. **Pull and recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on
    their bind mounts.
+#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
+   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
+   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
+   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>``.
 #. **Upgrade XNAT in place**:
 
    - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
@@ -223,8 +241,21 @@ playbook; see :ref:`onprem-operator-access`):
    - redeploy the XNAT stack on the new image (XNAT migrates its own schema on boot);
    - re-apply XNAT's configuration: DICOM receiver, DQR lockdown, PACS registration, PACS availability schedule (from
      the kit, see step 2), Container Service backend and the dcm2niix command.
+#. **Check the node** (``make check-onprem-trust``). On a site with the sample data loaded it sends one sample study
+   to XNAT, so every upgrade leaves one more session in XNAT's prearchive; a site with ``TRUST_DATA_SEED=false``
+   sends nothing.
 
 The upgrade never re-seeds data and never resets XNAT.
+
+.. note::
+
+   **XNAT data accounts (FLIP#2011).** From the release that carries them, downloads and uploads for the FL client no
+   longer run as XNAT's site administrator. Each FLIP project has an XNAT account of its own
+   (``flip_data_<project id>``) that can read and upload within that project and nothing else. imaging-api creates
+   these accounts itself when it starts after the upgrade, on every kind of trust, so there is nothing to add to the
+   kit and no step to run. To check, read imaging-api's ``/health`` on the trust: ``xnat_data_account`` reads
+   ``ready`` once every project has its account. ``unavailable`` means XNAT refused a step; imaging-api tries again
+   every minute and its log names the step, and the hub shows imaging-api as *degraded* meanwhile.
 
 .. note::
 
@@ -363,7 +394,8 @@ Because the dump is a chart hook, every Helm path takes it — ``upgrade-trust-k
 published chart, and automatic upgrades (:ref:`admin-trust-auto-upgrade`). If it fails, ``xnat-web`` is started again
 on the old server and the upgrade stops, leaving the site on the release it was on. After a rollback the old cluster
 has run again since the dump was taken, so ``xnat-db`` refuses that dump; the next upgrade dumps it again and moves
-the newer, now stale, cluster aside.
+the newer, now stale, cluster aside. Under Helm 4, an upgrade to v0.17.0 can then stop on a conflict over
+``xnat-web``'s replicas: :ref:`ts-k8s-xnat-web-replicas-conflict`.
 
 Helm must be told to wait longer than the hook can take, or it gives up on a dump that is still running and leaves
 ``xnat-web`` at zero behind a failed upgrade. ``make`` targets are covered: ``HELM_TIMEOUT`` defaults to 45m and
@@ -439,7 +471,8 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
 
    make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
 
-It takes the same options as the on-premises upgrade and never re-seeds data. ``make deploy`` remains the
+It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
+on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
 first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive.
 
 .. _upgrade-rolling-back:
@@ -519,8 +552,8 @@ until it is re-keyed. On the admin workstation:
 Then mark *Refreshed kit needed: yes* in the release's Site upgrade section, with the keys that changed, so operators
 replace the block before upgrading.
 
-A site on a Docker Compose host needs none of these three steps. Once the hub runs the new values, the site's Trust
-Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``make -C trust install-kit``
+A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new values, the site's Trust
+Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``install-kit``
 (step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own settings, not from
 your env file.
 
@@ -537,7 +570,7 @@ Upgrading the hub
 
 .. seealso::
 
-   :gh:`deploy/aws/README.md` and *Cutting a release* in :gh:`CONTRIBUTING.md` for the full hub procedure.
+   :gh:`deploy/aws/README.md` and *Cutting a release* in :gh:`docs/developer/releasing.md` for the full hub procedure.
 
 Approved cohorts after an upgrade
 =================================

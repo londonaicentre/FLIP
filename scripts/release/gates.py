@@ -12,18 +12,31 @@
 #
 """Run a release's pre-release gates in order and record each as JSON (FLIP#1608).
 
-``make release-gates TAG=v0.13.0 [INSTANCE=rel0130] [PR=<n>] [GATES=a,b] [CONTINUE=1] [KEEP=1]``
+``make release-gates TAG=v0.13.0 [INSTANCE=rel0130] [PR=<n>] [GATES=a,b] [CONTINUE=1] [KEEP=1] [TUTORIAL_JOBS=2]
+[RESUME=1] [DATA_ROOT=<dir>]``
+
+First the preflight (``preflight.py``, also ``make release-preflight``) checks the host for what the selected gates
+need, and the run stops there if it fails.
 
 Gates, in this order, quickest feedback first: ``make unit_test`` and ``make integration_test`` (each suite starts
 its own throwaway containers, so neither needs the instance), then both tutorial suites, all on a quiet host (no stack
 up yet: beside a full stack, other tenants' load pushed flip-ui's first tests past their timeout); the instance
 (``release-instance``); the FLARE smoke (after ``release-verify``); the switch to Flower (``restart-fl``, then verify
 again); the Flower smoke, reusing the FLARE smoke's project so the images are pulled once; and teardown, which runs
-even after a failure unless ``KEEP=1``.
+even after a failure unless ``KEEP=1``, and removes the instance's data (``<DATA_ROOT>/<INSTANCE>``).
 
-Each gate writes ``release-gates/<TAG>/<gate>.json`` (commit, host, GPU, times, exit code, log path, metrics)
-beside its log. A failed gate stops the run — later gates are recorded as not run — unless ``CONTINUE=1``; a
-failed gate that ran against the stack also saves every instance container's log, before anything recreates them.
+Two things overlap to save time (FLIP#2298). The FLARE tutorials run ``TUTORIAL_JOBS`` at a time (``tutorials.py``);
+Flower's run one at a time. And when the tutorials start, the instance's FL images and XNAT plugins start building
+beside them (``instance.py --build-only``, logged to ``head-start.log``), so the instance gate finds them cached.
+That build fails nothing: the instance gate builds again and reports what went wrong.
+
+Each gate writes ``release-gates/<TAG>/<gate>.json`` (commit, host, GPU, the host's tool versions, whether the
+trusts ran as the operator, a fingerprint of each tutorial dataset, times, exit code, log path, metrics) beside its
+log. ``RESUME=1`` skips a gate that already passed at this commit (FLIP#2301); a stack gate that has to run again
+takes every stack gate after it along, and the instance too when a teardown has passed since.
+
+A failed gate stops the run — later gates are recorded as not run — unless ``CONTINUE=1``; a failed gate that ran
+against the stack also saves every instance container's log, before anything recreates them.
 ``make release-record`` turns the JSON into the release notes' *Release checks* section.
 
 Run it from a dedicated release worktree. The instance writes ``trust/.env.<KIT>.development``, the kit names a
@@ -37,6 +50,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -51,6 +65,7 @@ from typing import TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import instance as instance_mod  # noqa: E402
+import preflight as preflight_mod  # noqa: E402
 import verify as verify_mod  # noqa: E402
 from release_lib import (  # noqa: E402
     REPO,
@@ -180,8 +195,12 @@ def tutorial_metrics(lines: list[tuple[float, str]]) -> dict:
             runs[-1]["dp_reports"] = runs[-1].get("dp_reports", 0) + 1
         elif DP_OVER_CLIPPED in line:
             runs[-1]["dp_over_clipped"] = runs[-1].get("dp_over_clipped", 0) + 1
+        elif took := re.search(r"⏱\S* tutorial \S+ took (\d+) s", line):
+            # tutorials.py prints each block when the tutorial ends, so the time between start lines is not its own.
+            runs[-1]["seconds"] = int(took[1])
     if runs and "_t" in runs[-1]:
-        runs[-1]["seconds"] = round(lines[-1][0] - runs[-1].pop("_t"))
+        t0 = runs[-1].pop("_t")
+        runs[-1].setdefault("seconds", round(lines[-1][0] - t0))
     skipped = sum(bool(r.get("skipped")) for r in runs)
     return {"tutorials": runs, "passed": sum(r["passed"] for r in runs), "skipped": skipped, "total": len(runs)}
 
@@ -309,9 +328,42 @@ def skip_gate(name: str, out_dir: Path, base: dict) -> dict:
     return result
 
 
-def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_offset: int = 10000) -> dict[str, Gate]:
+def remove_data(root: Path) -> list[str]:
+    """Remove the instance's data folder. Files the stores' own users wrote need root, so sudo removes those."""
+    if not root.exists():
+        return []
+    if instance_mod.own_ids():  # no passwordless sudo: the trusts ran as the operator, so every file is ours
+        shutil.rmtree(root)
+    else:
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(root)], check=True)
+    return [f"{root} remains"] if root.exists() else []
+
+
+def tutorial_times(tag: str, repo: Path = REPO) -> Path | None:
+    """The FLARE tutorial result to order this run by: this release's, else the latest earlier release's."""
+    own = gates_dir(tag, repo) / "tutorials-nvflare.json"
+    if own.exists():
+        return own
+    earlier = sorted((repo / "release-gates").glob("*/tutorials-nvflare.json"), key=lambda p: p.stat().st_mtime)
+    return earlier[-1] if earlier else None
+
+
+def build_gates(
+    tag: str,
+    instance: str,
+    project_id: Callable[[], str],
+    port_offset: int = 10000,
+    tutorial_jobs: int = 2,
+    data_root: Path | None = None,
+) -> dict[str, Gate]:
     """The gates, each through the repo's own make targets and with the instance's settings."""
     args = instance_make_args(instance)
+    release = Path(__file__).resolve().parent
+    flare_tutorials = [sys.executable, str(release / "tutorials.py"), "--jobs", str(tutorial_jobs)]
+    flare_tutorials += ["--log-dir", str(gates_dir(tag) / "tutorials-nvflare")]
+    times = tutorial_times(tag)
+    flare_tutorials += ["--times", str(times)] if times else []
+    root = data_root or instance_mod.data_root(instance)
 
     def verified() -> list[str]:
         return verify_mod.verify(tag, instance)
@@ -336,7 +388,7 @@ def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_off
         return ["make", "e2e_smoke", "FL_BACKEND=flower", *([f"EXTRA_ARGS=--project-id {pid}"] if pid else []), *args]
 
     gates = [
-        Gate("tutorials-nvflare", [["make", "-C", "fl-tutorials", "run-all-tutorials"]], tutorial_metrics),
+        Gate("tutorials-nvflare", [flare_tutorials], tutorial_metrics),
         Gate(
             "tutorials-flower",
             [["make", "-C", "fl-tutorials", "run-all-tutorials", "FL_BACKEND=flower"]],
@@ -349,8 +401,9 @@ def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_off
         Gate(
             "instance",
             [
-                [sys.executable, str(REPO / "scripts" / "release" / "instance.py"), "--tag", tag]
+                [sys.executable, str(release / "instance.py"), "--tag", tag]
                 + ["--instance", instance, "--port-offset", str(port_offset), "--force"]
+                + ["--data-root", str(root.parent)]
             ],
         ),
         Gate("smoke-nvflare", [Check(verified), ["make", "e2e_smoke", "FL_BACKEND=nvflare", *args]], smoke_metrics),
@@ -364,10 +417,57 @@ def build_gates(tag: str, instance: str, project_id: Callable[[], str], port_off
                 ["make", "down", "FL_BACKEND=nvflare", *args],
                 ["make", "remove-networks", f"FLIP_INSTANCE={instance}"],
                 Check(nothing_left),
+                Check(lambda: remove_data(root)),
             ],
         ),
     ]
     return {g.name: g for g in gates}
+
+
+def resume_plan(selected: list[str], earlier: dict[str, dict], sha: str) -> list[str]:
+    """The selected gates that still have to run, given earlier results (``RESUME=1``).
+
+    A gate that passed at ``sha`` is skipped. The stack gates depend on the stack's state, so the first one that
+    has to run takes every stack gate after it along, and the instance too when a teardown passed at ``sha`` (the
+    stack is gone). Teardown runs whenever a stack gate does.
+    """
+
+    def passed(name: str) -> bool:
+        r = earlier.get(name, {})
+        return r.get("status") == "passed" and r.get("sha") == sha
+
+    stack = [g for g in ORDER if g in STACK_GATES]
+    todo = {g for g in selected if not passed(g)}
+    rerun = [g for g in stack if g in todo]
+    if rerun:
+        later = stack[stack.index(rerun[0]) :]
+        todo |= {g for g in later if g in selected}
+        if passed("teardown") and "instance" in selected:
+            todo.add("instance")
+        if "teardown" in selected:
+            todo.add("teardown")
+    return [g for g in selected if g in todo]
+
+
+def host_environment() -> dict[str, str]:
+    """What the gates ran with, beyond the commit: the host's tools, and whom the trusts ran as."""
+
+    def first_line(*cmd: str) -> str:
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            return ""
+        return out.strip().splitlines()[0] if out.strip() else ""
+
+    ids = instance_mod.own_ids()
+    return {
+        "docker": first_line("docker", "version", "-f", "{{.Server.Version}}"),
+        "compose": first_line("docker", "compose", "version", "--short"),
+        "nvidia_driver": first_line("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"),
+        "uv": first_line("uv", "--version").removeprefix("uv ").split(" ")[0],
+        "python": sys.version.split()[0],
+        "trusts_run_as": "operator (FLIP_UID)" if ids else "image users",
+    }
 
 
 def run(
@@ -378,10 +478,16 @@ def run(
     env: dict[str, str] | Callable[[], dict[str, str]],
     keep_going: bool,
     instance: str = "",
+    head_start: Callable[[], subprocess.Popen] | None = None,
 ) -> dict[str, dict]:
-    """Run the selected gates in order; after a failure the rest are not run (bar teardown) unless ``keep_going``."""
+    """Run the selected gates in order; after a failure the rest are not run (bar teardown) unless ``keep_going``.
+
+    ``head_start`` starts the instance's image builds; it is called when the first tutorial gate starts, if the
+    instance gate is selected, and the instance gate waits for it.
+    """
     results: dict[str, dict] = {}
     failed = False
+    building: subprocess.Popen | None = None
     try:
         for name in selected:
             if name == "teardown":
@@ -389,6 +495,16 @@ def run(
             if failed and not keep_going:
                 results[name] = skip_gate(name, out_dir, base)
                 continue
+            if head_start and building is None and name.startswith("tutorials-") and "instance" in selected:
+                building = head_start()
+            if name == "instance" and building is not None:
+                code = building.wait()
+                print(
+                    "🏗  the instance's images were built during the tutorials"
+                    if code == 0
+                    else f"⚠️  the head-start build failed ({code}, {out_dir / 'head-start.log'}); the instance builds",
+                    flush=True,
+                )
             results[name] = run_gate(gates[name], out_dir, base, env() if callable(env) else env)
             if results[name]["status"] == "failed":
                 failed = True
@@ -396,6 +512,16 @@ def run(
                     saved = collect_logs(instance, out_dir / "container-logs" / name)
                     print(f"🗂  saved {len(saved)} container log(s) → {out_dir / 'container-logs' / name}", flush=True)
     finally:
+        if building is not None and building.poll() is None:
+            # Its own session (see main), so this stops the make and docker build under it, not only Python.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(building.pid, signal.SIGTERM)
+            try:
+                building.wait(timeout=60)
+            except subprocess.TimeoutExpired:  # a build that ignores SIGTERM must not keep teardown from running
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(building.pid, signal.SIGKILL)
+                building.wait()
         if "teardown" in selected:
             results["teardown"] = run_gate(gates["teardown"], out_dir, base, env() if callable(env) else env)
     return results
@@ -421,7 +547,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gates", default="", help=f"comma-separated subset of: {', '.join(ORDER)}")
     parser.add_argument("--continue-on-failure", action="store_true")
     parser.add_argument("--keep", action="store_true", help="leave the instance up (skip teardown)")
+    parser.add_argument("--tutorial-jobs", type=int, default=2, help="FLARE tutorials run at a time")
+    parser.add_argument("--resume", action="store_true", help="skip the gates that passed at this commit")
+    parser.add_argument("--data-root", type=Path, help="the folder the instance's data goes under")
     a = parser.parse_args(argv)
+    if a.tutorial_jobs < 1:
+        parser.error("--tutorial-jobs must be 1 or more")
     try:
         instance = a.instance or default_instance(a.tag)
         assert_clean()
@@ -431,6 +562,12 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             raise ReleaseError(f"unknown gate(s) {', '.join(unknown)}; choose from {', '.join(ORDER)}")
         selected = [g for g in ORDER if g in wanted and not (a.keep and g == "teardown")]
+        if a.resume:
+            todo = resume_plan(selected, load_results(a.tag), sha)
+            for name in selected:
+                if name not in todo:
+                    print(f"⏩ {name} already passed at {sha[:9]}", flush=True)
+            selected = todo
         # The instance gate rewrites every dev kit; one it did not write belongs to a developer's own trusts.
         foreign = instance_mod.foreign_kits(instance)
         if foreign:
@@ -443,9 +580,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {e}", file=sys.stderr)
         return 1
 
+    if not selected:
+        print("✅ every selected gate already passed at this commit")
+        return 0
+    root = instance_mod.data_root(instance, a.data_root)
+    print("🔎 preflight", flush=True)
+    if preflight_mod.report(*preflight_mod.run(selected, instance, a.port_offset, root)):
+        return 1
+
     out_dir = gates_dir(a.tag)
     out_dir.mkdir(parents=True, exist_ok=True)
-    base = {"tag": a.tag, "instance": instance, "sha": sha, "host": socket.gethostname(), "gpu": _gpu()}
+    base = {
+        "tag": a.tag,
+        "instance": instance,
+        "sha": sha,
+        "host": socket.gethostname(),
+        "gpu": _gpu(),
+        "environment": host_environment(),
+    }
+    if set(selected) & preflight_mod.TUTORIAL_GATES:
+        base["datasets"] = preflight_mod.dataset_fingerprints()
 
     def project_id() -> str:
         return load_results(a.tag).get("smoke-nvflare", {}).get("metrics", {}).get("project_id", "")
@@ -454,10 +608,26 @@ def main(argv: list[str] | None = None) -> int:
     # if this is the first run; the instance gate rewrites it with fresh secrets before anything starts. Any kit
     # already there is this instance's (checked above), so forcing replaces nothing of anyone else's.
     if not (REPO / env_file_name(instance)).exists():
-        instance_mod.write_files(instance, a.port_offset, force=True)
+        instance_mod.write_files(instance, a.port_offset, force=True, base=a.data_root)
 
-    gates = build_gates(a.tag, instance, project_id, a.port_offset)
-    results = run(gates, selected, out_dir, base, lambda: instance_env(instance), a.continue_on_failure, instance)
+    def head_start() -> subprocess.Popen:
+        print(f"🏗  building the instance's images while the tutorials run → {out_dir / 'head-start.log'}", flush=True)
+        cmd = [sys.executable, str(Path(__file__).resolve().parent / "instance.py"), "--tag", a.tag]
+        with (out_dir / "head-start.log").open("w") as log:
+            return subprocess.Popen(
+                [*cmd, "--instance", instance, "--build-only"],
+                cwd=REPO,
+                env=instance_env(instance),
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+    gates = build_gates(a.tag, instance, project_id, a.port_offset, a.tutorial_jobs, root)
+    results = run(
+        gates, selected, out_dir, base, lambda: instance_env(instance), a.continue_on_failure, instance, head_start
+    )
     failed = [n for n, r in results.items() if r["status"] == "failed"]
     print(f"{'❌ failed: ' + ', '.join(failed) if failed else '✅ all selected gates passed'} — results in {out_dir}")
     return 1 if failed else 0

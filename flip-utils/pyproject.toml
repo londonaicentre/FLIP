@@ -79,10 +79,10 @@ nvflare = [
     # excludes 36.0.0).
     "kubernetes>=33.1.0,<36",
 ]
-# Floor matches flwr/base:1.43.0 and fl-api-flower; the Flower fl-base keeps flwr/base's flwr, which the
+# Floor matches flwr/base:1.45.0 and fl-api-flower; the Flower fl-base keeps flwr/base's flwr, which the
 # locked version must equal.
 flower = [
-    "flwr>=1.43.0",
+    "flwr>=1.45.0",
 ]
 # TotalSegmentator, with the nnU-Net and SimpleITK it runs on, and matplotlib (FLIP#1945). Installed on
 # top of `full` by the FLARE client image only: the server never predicts, so fl-base does not carry it.

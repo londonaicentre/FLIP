@@ -95,7 +95,7 @@ category dir — a package named `nvflare` shadows the real one.
 | `.env.app` | The discovery marker and local-run env: `JOB_TYPE=…`, data paths relative to the tutorial (`../../../data/<dataset>/…`; `DEV_DATAFRAME` / `DEV_IMAGES_DIR`, or `SITE{N}_…` per site), `FLIP_PROJECT_ID=` and `FLIP_QUERY=` left empty, a commented `# NUM_ROUNDS=` / `# N_CLIENTS=` block. No licence header. |
 | `job.py` | Builds the FLIP recipe, stages `app_files/`, runs `SimEnv` or exports. Copy from `ehr_risk_prediction/job.py`; change the docstring, `--num_rounds` / `--workspace` defaults (`/tmp/nvflare/<short>`), and the recipe class. Do **not** declare `--export` / `--export-dir` — `Recipe.execute` strips them. |
 | `app_files/` | Everything the user uploads, flat (no package, no relative imports); the platform bundles exactly these into `app/custom/`. Required per job type: `fl-apps/nvflare/<job_type>/required_files.json` (flip-api refuses an upload missing one). |
-| `Makefile` | `run` (= `sim`), `sim`, `export`, `clean`. The `.env.app` export line and `$(abspath …)` on every data path are load-bearing: simulator workers run from the workspace dir. |
+| `Makefile` | `run` (= `sim`), `sim`, `export`, `clean`, `help`; every target a user types carries a `## ` description, which `make help` lists (tested). The `.env.app` export line and `$(abspath …)` on every data path are load-bearing: simulator workers run from the workspace dir. |
 | `query.sql` | Not uploaded; saved on the project. `--` Apache header. Single `SELECT` over `omop.*`, deterministic `ORDER BY`, literal `LIMIT`; `person_id` (the disclosure floor counts subjects) and `accession_id` for imaging. Byte-identical to the Flower twin's and pinned in `scripts/check_tutorial_sync.sh`. |
 | `.gitignore` | `fl_job/` (the export output). |
 | `docs/` | The README figure + its generator (`references/readme-shape.md`). |
@@ -240,7 +240,7 @@ template, required files present, template files byte-identical), `test_flower_m
   NVFLARE only (`image_generation/brain_mri_ldm_*`). A flow diagram only where the loop cannot be
   said in two sentences, in plain words (`references/readme-shape.md`). `fed_opt` has a template and
   no tutorial yet.
-- **Weights and checkpoints** follow the root `AGENTS.md` security rule: no run-time download in
+- **Weights and checkpoints** follow the security rule in `fl-tutorials/AGENTS.md`: no run-time download in
   app code, every `torch.load` with `weights_only=True`, uploads `.safetensors` preferred
   (`test_offline_apps.py` is the guard).
 
@@ -256,7 +256,7 @@ make -C fl-tutorials run-tutorial TUTORIAL=<name> FL_BACKEND=flower  # Flower si
 
 The simulator is the only thing that proves the tutorial trains; report honestly which of the
 three ran, and check the host (`nvidia-smi`, `ls fl-tutorials/data`) before saying a GPU or a
-dataset is missing (the pre-release checklist in `CONTRIBUTING.md` runs `run-all-tutorials` on both
+dataset is missing (the pre-release checklist in `docs/developer/releasing.md` runs `run-all-tutorials` on both
 backends). Then the README (`references/readme-shape.md`) and the registrations
 (`references/registration-checklist.md`).
 

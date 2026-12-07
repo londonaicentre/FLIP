@@ -16,12 +16,12 @@ Onboard a trust
 ################
 
 This is the runbook for adding a trust to a running FLIP network, on any platform. Steps 1 to 4 are the FLIP
-admin's; steps 5 to 7 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
+admin's; steps 5 to 8 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
 the platform's own page.
 
-A site on a Docker Compose host gets its kit from the FLIP UI instead: `Docker Compose host — download the kit from
-the FLIP UI`_ replaces steps 1 to 4 there. Steps 1 to 4 are the command-line route, for Kubernetes, the AWS and Azure
-nodes, and any node the hub team runs itself.
+A site can get its kit from the FLIP UI instead: `Download the kit from the FLIP UI`_ replaces steps 1 to 4 on
+every platform, and the site then needs nothing from the hub's AWS account. Steps 1 to 4 are the command-line route,
+for a node the hub team runs itself.
 
 Before you start, the trust should have worked through :doc:`trust-readiness-checklist`, and you should check the
 requirements on :doc:`deploy-trust-node`.
@@ -50,9 +50,9 @@ The commands target the production hub (``HUB=prod``, kit file ``trust/.env.<COD
 
 .. _onboarding-kit-from-ui:
 
-***********************************************************
-Docker Compose host — download the kit from the FLIP UI
-***********************************************************
+*********************************
+Download the kit from the FLIP UI
+*********************************
 
 *Who: FLIP admin, then the trust's Trust Admin*
 
@@ -65,20 +65,56 @@ Docker Compose host — download the kit from the FLIP UI
    click **Download kit**. (A FLIP admin who has just added the trust lands there already.) The browser saves
    ``flip-trust-kit-<CODE>-<date>.tar.gz.enc`` and a dialog shows its passphrase once. Save the passphrase: the hub
    keeps neither it nor the file.
-#. *Trust Admin or trust operator:* copy the file to the trust host. In a checkout of that release
-   (step 1 of :doc:`deploy-flip-node-on-prem`), run:
+#. *Trust Admin or trust operator:* install the file from a checkout of that release, with the command for your
+   platform:
 
-   .. code-block:: shell
+   .. list-table::
+      :header-rows: 1
+      :widths: 24 76
 
-      make -C trust install-kit FILE=<path to the downloaded file>
+      * - Platform
+        - Command
+      * - Docker Compose host
+        - On the trust host (step 1 of :doc:`deploy-flip-node-on-prem`):
 
-   It asks for the passphrase, creates ``trust/.env.<CODE>.prod`` with the trust's keys and the hub-shared settings,
-   generates the trust-local and XNAT passwords on the host, and puts the FL files under the kit's ``FL_KIT_DIR``
-   (``/opt/flip/fl-kit`` unless you change it). It needs ``openssl`` and ``uv``. A relative ``FILE`` is read from
-   ``trust/``. Add ``HUB=stag`` for the staging hub and ``DELETE=1`` to delete the download once it is installed.
-#. *Trust operator:* send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-   (:ref:`deploy-trust-node-network`). Then continue at step 3 of :doc:`deploy-flip-node-on-prem`; ``FL_KIT_DIR`` is
-   already set.
+          ``make -C trust install-kit FILE=<file>``
+      * - Kubernetes cluster
+        - On the machine you run ``kubectl`` from:
+
+          ``make -C trust/deploy/helm install-kit FILE=<file> KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>``
+
+          It puts the FL files on the node, as ``stage-kit`` does. Add ``KIT_SOURCE=secret`` on a cluster that
+          takes the kit from a Secret.
+      * - AKS, EKS
+        - From the cluster's Terraform root, in place of ``TARBALL=``:
+
+          ``make join FILE=<file> KIT=<CODE> HUB=prod``
+      * - AWS EC2
+        - From ``trust/deploy/terraform/aws/ec2``, before ``plan``:
+
+          ``make install-kit FILE=<file> KIT=<CODE> HUB=prod``
+
+          and, once the node is provisioned, in place of ``stage-kit KIT_SRC=``:
+
+          ``make stage-kit FILE=<file> KIT=<CODE> HUB=prod``
+
+          Each asks for the passphrase. Plan the node with no ``KIT_BUCKET``.
+      * - Azure VM
+        - From ``trust/deploy/terraform/azure/vm``, in place of ``kit-upload``:
+
+          ``make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<file> KIT=<CODE> HUB=prod``
+
+          It decrypts the file on your machine and puts it in the node's kit drop; ``join`` then installs it.
+
+   Each asks for the passphrase and creates ``trust/.env.<CODE>.prod`` with the trust's keys and the hub-shared
+   settings and newly generated trust-local and XNAT passwords. On a Docker Compose host the FL files go under the
+   kit's ``FL_KIT_DIR`` (``/opt/flip/fl-kit`` unless you change it). They need ``openssl`` and ``uv``. A relative
+   ``FILE`` is read from ``trust/`` on a Docker Compose host. Use ``HUB=stag`` for the staging hub, and add
+   ``DELETE=1`` to delete the download once it is installed.
+#. *Trust operator:* send the node's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+   (:ref:`deploy-trust-node-network`). Then continue on your platform's page: step 3 of
+   :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or :doc:`deploy-flip-node-kubernetes` from the
+   secrets file onwards, skipping its *Stage the FL participant kit* step.
 
 .. important::
 
@@ -173,8 +209,10 @@ checks out that release before installing.
        any placeholder is still unfilled. It fetches the FL kit share from S3 and writes the
        tarball under ``deploy/aws/build/trust-kits/``. It does not modify the kit file.
    * - Kubernetes
-     - The kit file ``trust/.env.<CODE>.prod`` and this trust's share of the FL participant kit. The operator
-       stages the FL kit onto the node with ``stage-kit``.
+     - The same tarball, made with the same command. The operator copies the kit file out of it into ``trust/``
+       and stages its ``fl-kit/net-1/services/<slot>`` folder (FLARE) or ``fl-kit/net-1`` folder (Flower) onto the
+       node with ``stage-kit``. The next steps the packager prints are for a Compose host: on Kubernetes follow
+       :doc:`deploy-flip-node-kubernetes` instead.
 
 .. warning::
 
@@ -187,7 +225,9 @@ Step 5 — Install on your platform
 
 *Who: trust operator*
 
-Follow your platform's page, then come back here for step 6:
+First send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Then
+follow your platform's page, and come back here for step 6:
 
 - **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
 - **Existing Kubernetes cluster**: :doc:`deploy-flip-node-kubernetes`
@@ -258,7 +298,8 @@ allow that redistribution.
         OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' \
         ./files/load_core_vocab.sh <export dir> files/OMOPCDM_postgresql_5.4_constraints.sql
 
-   The full roster takes about 25 minutes. Re-running is safe: tables that already hold the vocabulary are skipped.
+   The full roster takes up to about 25 minutes, depending on the database's disk: a few minutes on a fast local
+   disk. Re-running is safe: tables that already hold the vocabulary are skipped.
    On Kubernetes, run it over a ``kubectl port-forward`` to the ``omop-db`` service, or stage the same folder onto
    the node and let the chart load it; see "Load the OMOP core vocabulary" on :doc:`deploy-flip-node-kubernetes`.
 
@@ -297,6 +338,135 @@ allow that redistribution.
    .. code-block:: shell
 
       mkdir -p trust/omop-db/data && cp vocab_dicom_paulnagy_20260109.zip trust/omop-db/data/
+
+.. _onboarding-load-data:
+
+*********************************
+Step 8 — Load the trust's data
+*********************************
+
+*Who: trust operator with the trust's data team, after the vocabulary*
+
+A node installed with FLIP's sample data (the default) already answers cohort queries, on synthetic patients. A
+trust that will hold its own data sets ``TRUST_DATA_SEED=false`` in the kit before the first start, and loads its
+own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
+
+What the node's database expects
+================================
+
+- **OMOP CDM 5.4**, in the ``omop`` schema. The node creates every table, empty, at its first start. An extract
+  made for CDM 5.3 does not load as it is: ``visit_occurrence``, for one, has other column names in 5.4
+  (``admitted_from_concept_id``, ``discharged_to_concept_id``).
+- **The core vocabulary loaded first** (Step 7). That load also applies the foreign keys, so from then on a row
+  whose concept id is not in the vocabulary, or whose person is not in ``person``, is refused. Load the tables in
+  this order: ``location``, ``care_site``, ``provider``, ``person``, ``observation_period``, ``visit_occurrence``,
+  ``visit_detail``, then the clinical tables (``condition_occurrence``, ``drug_exposure``,
+  ``procedure_occurrence``, ``measurement``, ``observation``, ``death``, ...).
+- **Imaging projects** also need ``image_occurrence``, the table that ties a person to a study in the PACS by its
+  ``accession_id``. It is the OHDSI medical-imaging extension, and the node creates it with the rest. A project on
+  health-record data alone needs none of it.
+- **Every cohort query must return** ``person_id`` **or** ``accession_id``\ **.** The node counts distinct patients before
+  it answers, and gives no answer below the trust's threshold (``COHORT_QUERY_THRESHOLD`` in the kit, 10 unless
+  changed).
+
+Connect to the database
+=======================
+
+The database user and password are ``OMOP_POSTGRES_USER`` and ``OMOP_POSTGRES_PASSWORD`` in the kit file, and the
+database is ``OMOP_POSTGRES_DB``. You need ``psql`` on the host.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Platform
+     - How to reach it
+   * - Docker Compose host
+     - ``127.0.0.1``, port ``OMOP_DB_PORT`` from the kit file. The port is published on the host itself only.
+   * - Kubernetes
+     - The database has no port on the host. Forward one for the length of the load, from the machine you run
+       ``kubectl`` on, and use ``127.0.0.1`` port ``5999``:
+
+       .. code-block:: shell
+
+          kubectl -n flip-trust port-forward svc/omop-db 5999:5432 &
+
+Load the tables
+===============
+
+Any tool that writes to PostgreSQL works, including the trust's own ETL pointed at this database. For an extract
+that is a folder of CSV files, one per table, each with a header row of column names, load each table with
+``psql``'s ``\copy``, all in one transaction so that a failure leaves the database as it was:
+
+.. code-block:: shell
+
+   export PGPASSWORD='<OMOP_POSTGRES_PASSWORD>'
+   psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p <port> -U <OMOP_POSTGRES_USER> -d <OMOP_POSTGRES_DB> <<'SQL'
+   BEGIN;
+   \copy omop.person (person_id, gender_concept_id, year_of_birth, ...) FROM 'person.csv' WITH (FORMAT csv, HEADER true)
+   \copy omop.visit_occurrence (visit_occurrence_id, person_id, ...) FROM 'visit_occurrence.csv' WITH (FORMAT csv, HEADER true)
+   COMMIT;
+   SQL
+
+Name the columns as the file has them, in the file's order. The load runs on the host: the file is read where
+``psql`` runs, and no file is copied into the node.
+
+Three faults stop most first loads. Each one fails the whole transaction and names the table and the row:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Error
+     - Cause
+   * - ``column "admitting_source_concept_id" of relation "visit_occurrence" does not exist``
+     - The extract is CDM 5.3. Rename the columns to their 5.4 names.
+   * - ``violates foreign key constraint ... Key (visit_detail_id)=(0) is not present``
+     - The extract writes ``0`` where it has no value. An optional key with no value must be empty (NULL).
+   * - ``duplicate key value violates unique constraint "measurement_pkey"``
+     - The extract repeats an id, or the table already holds those rows from an earlier load.
+
+Check it
+========
+
+#. **Count the rows** and compare with the extract:
+
+   .. code-block:: shell
+
+      psql -h 127.0.0.1 -p <port> -U <OMOP_POSTGRES_USER> -d <OMOP_POSTGRES_DB> -c \
+        "select 'person', count(*) from omop.person union all select 'visit_occurrence', count(*) from omop.visit_occurrence"
+
+#. **Restart data-access-api** (the commands are in Step 7). It keeps the answers to earlier cohort queries, and an
+   answer given before the load would be given again.
+
+#. **Run a cohort query** from a project in the FLIP web application, or ask the FLIP team to. The count it shows
+   for the trust should match what the same query returns in ``psql``.
+
+A pilot on synthetic data
+=========================
+
+A site in a pilot (:ref:`readiness-pilot`) loads the synthetic data it was given the same way. For a first check
+with no data of its own, the public 1,000-patient Synthea dataset loads with one command, each trust taking a
+different share of the patients. ``NUM_TRUSTS`` is the number of trusts sharing the dataset and ``TRUST_INDEX`` a
+number from 1 to ``NUM_TRUSTS``, different at each trust. Without them the loader splits the dataset in two and
+takes the trust's FL slot wrapped round the halves, so the trusts on slots 1 and 3 would load the same people and a
+run across them would count every patient twice. On a Docker Compose host:
+
+.. code-block:: shell
+
+   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod TRUST_INDEX=<i> NUM_TRUSTS=<n>
+
+It refuses a trust whose kit sets ``TRUST_DATA_SEED=false`` (Step 8), since it would add patients to the trust's own
+data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward above:
+
+.. code-block:: shell
+
+   make -C trust/omop-db load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n> \
+     OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
+     OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
+
+It loads ``person``, ``condition_occurrence`` and ``visit_occurrence``, needs ``uv`` and access to PyPI and to
+``synthea-omop.s3.amazonaws.com``, and is safe to run again. Restart data-access-api afterwards.
 
 The trust is now onboarded. The sections below are for later.
 
@@ -338,7 +508,7 @@ Later — rotate hub-shared settings
 When the admin changes a hub-shared value (the encryption key, image tags or FL backend), the credentials do not need
 to be re-issued.
 
-**Docker Compose host, from the FLIP UI.** On **My Trust**, the gear at the top right carries a dot and **Trust
+**From the FLIP UI.** On **My Trust**, the gear at the top right carries a dot and **Trust
 settings** shows *Update available* when a hub-shared setting or the date of the FL kits has changed since the kit was
 last downloaded from the UI. A trust whose kit was never downloaded there shows no such label.
 
@@ -354,6 +524,16 @@ last downloaded from the UI. A trust whose kit was never downloaded there shows 
 
    ``install-kit`` replaces the hub-shared settings and the FL files and keeps everything the site set. It also keeps
    the image tags (``DOCKER_TAG``, ``DOCKER_FL_TAG``): those move only with ``upgrade-onprem-trust``.
+
+   On a Kubernetes cluster the same steps are:
+
+   .. code-block:: shell
+
+      make -C trust/deploy/helm install-kit FILE=<path to the downloaded file> KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>
+      make -C trust/deploy/helm restart-fl-clients KUBE_CONTEXT=<kube-context>   # so the FL client reads the new FL files
+      make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=prod TAG=<the release the trust runs> KUBE_CONTEXT=<kube-context>
+
+   Add ``KIT_SOURCE=secret`` to the first where the kit is in a Secret (AKS, EKS).
 
 **Command-line route.**
 
@@ -397,8 +577,8 @@ On a host whose kit file is lost as well, ``install-kit`` writes a new one with 
 databases already on the host keep the passwords they were created with, so copy those into the new kit file before
 starting anything.
 
-A trust registered from the command line gets update kits and new keys from its card in the same way; its card
-shows *Kit update available* only after a first download from the UI. For a node the
+A trust registered from the command line gets update kits and new keys from **Trust settings** in the same way;
+it shows *Update available* only after a first download from the UI. For a node the
 UI route does not cover (Kubernetes, AWS EC2, Azure), the FLIP admin rotates from the command line instead:
 :ref:`deploy-central-hub-rotate-trust-keys`.
 

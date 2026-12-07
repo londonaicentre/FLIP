@@ -12,7 +12,7 @@
 
 .PHONY: build up down up-xnat down-xnat upgrade-xnat xnat-backup xnat-backup-writable xnat-shell xnat-stack-down clean \
 	xnat-db-migrate-dump xnat-db-drop-unused-dump xnat-db-remove-old-cluster \
-	xnat-war-download xnat-plugins-download xnat-plugins-check xnat-reset xnat-configure \
+	xnat-war-download xnat-plugins-download xnat-plugins-check xnat-reset xnat-first-install-guard xnat-configure \
 	xnat-configure-export-mask xnat-configure-nifti-to-seg xnat-prepare-dirs xnat-web-dirs xnat-check-ports \
 	create-xnat-network test unit_test local_test
 
@@ -300,7 +300,7 @@ endif
 # Guard: a KIT-selected target needs KIT set.
 define require_kit
 	@if [ -z "$(KIT)" ]; then \
-	    echo "❌ KIT is required. Usage: make $@ KIT=<name>  (e.g. KIT=Trust_1)"; exit 1; \
+	    echo "❌ KIT is required. Usage: make $@ KIT=<CODE>  (the <CODE> in trust/.env.<CODE>.<env>, e.g. KIT=GSTT)"; exit 1; \
 	fi
 endef
 
@@ -409,7 +409,7 @@ up:
 # a working XNAT. The check never downloads: a cold or stale cache fails here, naming the prep step
 # (`make -C trust prepare-artifacts`), and leaves the running stack untouched. Skipped outside
 # development, where plugins come baked into the image (see XNAT_PLUGINS_FROM_HOST above).
-up-xnat: create-xnat-network
+up-xnat: xnat-first-install-guard create-xnat-network
 	$(require_kit)
 	$(require_xnat_passwords)
 ifeq ($(BUILD),true)
@@ -511,51 +511,13 @@ endef
 # starts. Checked before
 # the first install wipes anything and before an upgrade changes anything (trust/Makefile upgrade-trust).
 # The ports come from the kit, and `-include` skips one it cannot find: without this refusal both
-# fall back to 8104 and the message below would blame ports that are fine.
+# fall back to 8104 and the message would blame ports that are fine. For a real PACS it also checks
+# that nothing else holds XNAT_PORT on the node (FLIP#1143). The checks: scripts/xnat_check_ports.sh.
 xnat-check-ports:
 	$(require_kit)
-	@[ -f "$(KIT_FILE)" ] || { \
-		echo "ERROR: kit file $(KIT_FILE) not found from $$(pwd): XNAT_PORT and XNAT_WEB_PORT are read from it."; exit 1; }
-	@if ! echo "$(XNAT_PORT_EFFECTIVE)" | grep -qE '^[0-9]+$$'; then \
-		echo "ERROR: XNAT_PORT must be numeric for KIT=$(KIT), got '$(XNAT_PORT_EFFECTIVE)'"; exit 1; \
-	fi
-	@if ! echo "$(XNAT_WEB_PORT_EFFECTIVE)" | grep -qE '^[0-9]+$$'; then \
-		echo "ERROR: XNAT_WEB_PORT must be numeric for KIT=$(KIT), got '$(XNAT_WEB_PORT_EFFECTIVE)'"; exit 1; \
-	fi
-	@if [ "$(XNAT_PORT_EFFECTIVE)" = "$(XNAT_WEB_PORT_EFFECTIVE)" ]; then \
-		echo "ERROR: the web UI and, for a real PACS, the DICOM receiver are published on the host, so"; \
-		echo "       XNAT_WEB_PORT ($(XNAT_WEB_PORT_EFFECTIVE)) and XNAT_PORT ($(XNAT_PORT_EFFECTIVE)) must differ."; \
-		echo "       They were one variable until FLIP#993, when XNAT_PORT was the web UI's port: set both in"; \
-		echo "       the kit file ($(KIT_FILE)), e.g. XNAT_PORT=8104 (DICOM) and XNAT_WEB_PORT=8105 (web UI)."; \
-		echo "       Nothing was changed."; \
-		exit 1; \
-	fi
-ifneq ($(REAL_PACS),)
-	@# A real PACS's receiver is published in host mode (FLIP#1143): bound on the node, so a port another
-	@# process holds fails the xnat-web task to bind and Swarm retries it forever while the deploy waits.
-	@# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
-	@ours="$$(docker service inspect $(XNAT_STACK)_xnat-web --format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"; \
-	case "$$ours " in *" $(XNAT_PORT_EFFECTIVE) "*) exit 0;; esac; \
-	probe='command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)" && echo PROBED'; \
-	ctx="$$(docker context show 2>/dev/null)"; \
-	case "$$(docker context inspect "$$ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
-		ssh://*) held="$$(ssh -o BatchMode=yes "$$ctx" "$$probe" 2>/dev/null)";; \
-		*) held="$$(sh -c "$$probe" 2>/dev/null)";; \
-	esac; \
-	case "$$held" in \
-		NO_SS) why="ss is not installed on the node";; *PROBED) why="";; *) why="the probe did not run on the node";; \
-	esac; \
-	held="$$(printf '%s\n' "$$held" | grep -v '^PROBED$$')"; \
-	if [ -n "$$why" ]; then \
-		echo "⚠️  $$why: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free. If something holds it, xnat-web cannot bind it."; \
-	elif [ -n "$$held" ]; then \
-		echo "ERROR: XNAT_PORT $(XNAT_PORT_EFFECTIVE) is already in use on the node:"; \
-		printf '%s\n' "$$held" | sed 's/^/       /'; \
-		echo "       A real PACS's DICOM receiver is published in host mode and needs the port to itself."; \
-		echo "       Free it, or give the kit ($(KIT_FILE)) another XNAT_PORT and tell the PACS team. Nothing was changed."; \
-		exit 1; \
-	fi
-endif
+	@KIT='$(subst ','"'"',$(KIT))' KIT_FILE='$(subst ','"'"',$(KIT_FILE))' XNAT_STACK='$(XNAT_STACK)' \
+	  XNAT_PORT='$(subst ','"'"',$(XNAT_PORT_EFFECTIVE))' XNAT_WEB_PORT='$(subst ','"'"',$(XNAT_WEB_PORT_EFFECTIVE))' \
+	  REAL_PACS='$(subst ','"'"',$(REAL_PACS))' bash scripts/xnat_check_ports.sh
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
 # Move a LIVE XNAT to the kit's XNAT_TAG with its data in place: back up the database,
@@ -738,8 +700,15 @@ xnat-stack-down:
 	done
 	@echo "✅ $(STACK) fully removed."
 
-# Stop and clean up images
-clean: down
+# Stop every kit's XNAT stack, then `docker system prune -f`, which removes every stopped container,
+# unused network and dangling image on the HOST, FLIP's or not (volumes are left alone). Asks first, before
+# anything stops; YES=1 skips the question.
+clean:
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
+		echo "This stops every XNAT stack, then runs 'docker system prune -f' on the WHOLE host."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
+	$(MAKE) down
 	docker system prune -f
 
 # The third-party artifact caches (FLIP#1292). scripts/xnat_artifacts.sh reads artifacts.manifest:
@@ -757,6 +726,34 @@ xnat-plugins-download:
 
 xnat-plugins-check:
 	@./scripts/xnat_artifacts.sh check plugin xnat/plugins
+
+# Refuses, before anything is stopped, to run a first-install verb over an XNAT that holds data (FLIP#2286).
+# up-xnat, and so up-trust and restart-trust, delete the archive and the database below; on a deployed trust that
+# was one mistyped verb away. Development (HUB unset) resets as before. RESET_XNAT=1 is the deliberate wipe, and
+# what automation that re-installs a node passes. Like xnat-reset it fails closed: an unresolvable Docker context,
+# an ssh or sudo that fails, or a directory find cannot read counts as data. `find -H` follows an XNAT_DATA_DIR
+# that is itself a symlink to the real volume.
+xnat-first-install-guard:
+	$(require_kit)
+	@[ -n "$(IS_DEPLOYED)" ] && [ "$(RESET_XNAT)" != 1 ] || exit 0; \
+	held=""; \
+	if ! xnat_ctx="$$(docker context show)" || \
+		! xnat_endpoint="$$(docker context inspect "$$xnat_ctx" --format '{{.Endpoints.docker.Host}}')"; then \
+		held="(could not be checked: the Docker context did not resolve)"; \
+	else case "$$xnat_endpoint" in \
+		ssh://*) held=$$(ssh "$$xnat_ctx" "sudo test ! -e $(XNAT_DATA_DIR) || sudo find -H $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print -quit") \
+			|| held="(could not be checked over ssh on '$$xnat_ctx')";; \
+		*) held=$$([ ! -e $(XNAT_DATA_DIR) ] || find -H $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print 2>&1 | head -n 1);; \
+	esac; fi; \
+	[ -z "$$held" ] || { \
+		case "$$held" in \
+			"(could not"*) echo "❌ $(XNAT_DATA_DIR) $$held, and this first-install command deletes XNAT's archive and database.";; \
+			*) echo "❌ $(XNAT_DATA_DIR) holds XNAT data, and this is a first-install command: it deletes XNAT's archive and database.";; \
+		esac; \
+		echo "   Nothing has been stopped or deleted."; \
+		echo "   To move this trust to a release, or apply a changed kit:  make -C trust upgrade-trust KIT=$(KIT) HUB=$(HUB)"; \
+		echo "   To start XNAT again from empty, losing what it holds:      add RESET_XNAT=1"; \
+		exit 1; }
 
 # Creates the data-volume directory structure for one trust's XNAT stack and
 # wipes any previous data where it may (the branches below). Docker Swarm requires host directories to exist

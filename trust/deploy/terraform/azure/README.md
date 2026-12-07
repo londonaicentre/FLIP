@@ -144,6 +144,10 @@ make join       AZ_SUBSCRIPTION="$SUB" NAME=<that file name> KIT=<kit name> HUB=
 make logs       AZ_SUBSCRIPTION="$SUB" UNIT=flip-join-<kit name>
 ```
 
+A kit downloaded from the FLIP UI goes in with `make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<download>
+KIT=<CODE> HUB=<env>` in place of `kit-upload` (it decrypts the file here and uploads the tarball
+`flip-trust-kit-<CODE>.tar.gz`), and on AKS with `make join FILE=<download> …` in place of `TARBALL=`.
+
 `join` fetches the kit with the node's identity, installs its kit file owner-only with the
 node's own settings appended, stages the FL kit for the client that reads it and runs
 `up-onprem-trust`, whose checklist gates the start. The node's FL client dials the hub's FL

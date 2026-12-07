@@ -13,7 +13,7 @@
 
 import { describe, expect, test } from "vitest";
 
-import { emailValidation, passwordValidation } from "../validation";
+import { emailValidation, passwordValidation, signInPasswordValidation } from "../validation";
 
 describe("passwordValidation", () => {
     // "" pins the custom required message (yup's default would regress the forms'
@@ -32,6 +32,19 @@ describe("passwordValidation", () => {
         await expect(
             passwordValidation.validate("Password1!")
         ).resolves.toBe("Password1!");
+    });
+});
+
+describe("signInPasswordValidation", () => {
+    test("rejects an empty password", async () => {
+        await expect(signInPasswordValidation.validate("")).rejects.toThrow("A password is required");
+    });
+
+    // The identity provider decides whether a password is right. A strength
+    // check here locks out a user whose password the provider accepts.
+    test.each(["password", "Aa1!", "Password123"])("accepts %j, which the new-password rules reject", async (input) => {
+        await expect(passwordValidation.validate(input)).rejects.toThrow();
+        await expect(signInPasswordValidation.validate(input)).resolves.toBe(input);
     });
 });
 

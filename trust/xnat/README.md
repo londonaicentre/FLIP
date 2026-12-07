@@ -111,7 +111,9 @@ XNAT is deployed using Docker Swarm (both locally and on EC2). This is because S
   the tree. Any other non-root operator on a deployed host deletes nothing: the reset accepts the
   empty tree `make -C trust prepare-host-dirs` made and refuses one that holds files, naming the
   root `rm -rf` (FLIP#1723). In development any other developer, or a root-created directory, gets
-  the `sudo` prompt. Never use it to move a live site to a release. `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
+  the `sudo` prompt. Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
+  files, `up-xnat` first runs `xnat-first-install-guard`, which refuses before anything is stopped unless
+  `RESET_XNAT=1` (FLIP#2286). `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
   by `make -C trust upgrade-trust`) keeps the data dir. In order, it:
 
   1. takes a `pg_dumpall` of `xnat-db` into `$XNAT_DATA_DIR/backups/`;

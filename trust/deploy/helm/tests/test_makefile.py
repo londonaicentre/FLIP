@@ -363,3 +363,43 @@ def test_migrate_release_driver_with_no_release_fails(tmp_path):
     out, _ = _migrate_release(tmp_path, None, "CONFIRM=1")
     assert out.returncode != 0
     assert "no release named trust-release" in out.stderr
+
+
+def _chart_make(*args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["make", "-C", str(CHART_DIR), *args], capture_output=True, text=True, input=stdin, timeout=60
+    )
+
+
+def test_the_repo_root_verb_runs_the_same_recipe():
+    """It called the plain `deploy`, which drops KIT: no per-trust override and no key patch."""
+    out = subprocess.run(
+        ["make", "-n", "-C", str(CHART_DIR.parents[2]), "deploy-trust-k8s", "KIT=ABC", "HUB=stag"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    assert out.index("--no-apply-secret") < out.index("helm upgrade --install"), out
+
+
+def test_help_names_each_target():
+    """Every line named the file, not the target: grep prefixes its matches when given two makefiles."""
+    out = _chart_make("help").stdout
+    assert "deploy-trust-k8s" in out
+    assert "stage-kit" in out
+    assert "Makefile" not in out, out
+
+
+def test_undeploy_asks_before_it_removes_the_release():
+    """It was a bare `helm uninstall` on whatever context was current."""
+    refused = _chart_make("undeploy", "HELM=echo helm", stdin="no\n")
+    assert refused.returncode != 0
+    assert "Nothing removed." in refused.stdout
+    assert "helm uninstall" not in refused.stdout
+    for agreed in (
+        _chart_make("undeploy", "HELM=echo helm", stdin="yes\n"),
+        _chart_make("undeploy", "HELM=echo helm", "YES=1"),
+    ):
+        assert agreed.returncode == 0, agreed.stdout + agreed.stderr
+        assert "helm uninstall trust-release --namespace flip-trust" in agreed.stdout

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from logging import INFO, WARNING
@@ -18,10 +19,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import requests
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from flwr.common import log
 from monai.data import Dataset
 from monai.transforms import Compose
@@ -114,6 +115,10 @@ class FLIP_BASE:
         self.query: str = ""
         self.dataframe = None
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
 
     def fetch_dataframe(self) -> None:
         """Populate `self.dataframe` from the FLIP cohort query (reads project_id/query)."""
@@ -144,24 +149,17 @@ class FLIP_BASE:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call fetch_dataframe() first.")
 
         datalist = []
-        # We only skip a study when the problem is with that study: imaging-api returns 404 for it,
-        # it has no input NIfTI, or its masks are missing. Any other error (wrong trust key, a 5xx,
-        # a timeout, a full disk) is raised as is, so the user sees the real cause.
-        skipped: dict[str, list[str]] = {"not_found": [], "no_image": [], "no_labels": []}
+        # We only skip a study when the problem is with that study: imaging-api returns 404 for it
+        # (StudyFetcher), it has no input NIfTI, or its masks are missing. Any other error (wrong trust
+        # key, a 5xx, a timeout, a full disk) is raised as is, so the user sees the real cause.
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.NIFTI], self.min_fetched_fraction)
+        skipped: dict[str, list[str]] = {"not_found": self.fetcher.skipped, "no_image": [], "no_labels": []}
         first_skip: Exception | None = None
         accession_ids = self.dataframe["accession_id"].unique()
         # One row per modality per study (see query.sql); pull each study's files once.
         for accession_id in accession_ids:
-            try:
-                accession_folder = self.flip.get_by_accession_number(
-                    self.project_id, accession_id, resource_type=[ResourceType.NIFTI]
-                )
-            except requests.HTTPError as err:
-                if err.response is None or err.response.status_code != 404:
-                    raise
-                log(WARNING, f"Skipping accession_id={accession_id}: imaging-api has no such study (404): {err}")
-                skipped["not_found"].append(accession_id)
-                first_skip = first_skip or err
+            accession_folder = self.fetcher.fetch(accession_id)
+            if accession_folder is None:
                 continue
 
             try:
@@ -189,6 +187,7 @@ class FLIP_BASE:
                 }
             )
 
+        self.fetcher.check()
         counts = ", ".join(f"{len(ids)} {reason}" for reason, ids in skipped.items() if ids) or "none"
         log(INFO, f"Dataset ready: {len(datalist)} of {len(accession_ids)} case(s); skipped: {counts}")
         if not datalist:

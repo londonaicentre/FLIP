@@ -22,11 +22,16 @@
 #   TOOLS_SPEC   a uv requirement for omop-db-tools; default: the FLIP source archive at FLIP_REF
 #                (a tarball, since the slim image has no git); EC2 passes a local checkout path.
 #   SEEDER       the seed_orthanc.py to run; default: the raw file at FLIP_REF; EC2 a local copy.
+#   TRUST_DATA_MANIFEST  trust/.data_manifest.json, the pinned version's commit and the sha256 of
+#                every file in it; default: the raw file at FLIP_REF; EC2 a local copy. The loaders
+#                refuse a file whose bytes differ, and a TRUST_DATA_VERSION the manifest does not pin.
 # Everything else is plain environment:
 #   OMOP_DB_HOST OMOP_DB_PORT OMOP_POSTGRES_USER OMOP_POSTGRES_PASSWORD OMOP_POSTGRES_DB
 #   ORTHANC_URL and either ORTHANC_USERNAME + ORTHANC_PASSWORD or ORTHANC_REGISTERED_USERS (the
 #   JSON user map Orthanc itself reads; its first entry is used)
 #   TRUST_DATA_VERSION (the dataset tag) HF_TRUST_DATA_REPO PROJECTS SOURCE_TRUST NUM_TRUSTS
+#   FL_SLOT (optional: the trust's FL slot number, set only when SOURCE_TRUST is the default for it;
+#   past NUM_TRUSTS, a line says the partition is shared)
 #   SEED_OMOP / SEED_ORTHANC ("true" to run that half) VOCAB_DICOM_BUNDLE WORK_DIR (scratch)
 #   FORCE_DICOM_VOCAB ("1" to reload the DICOM vocabulary over one that reports itself present;
 #   on a database that holds data, that reload is all it does)
@@ -105,13 +110,28 @@ PY
 # FORCE_DICOM_VOCAB=1 is the way back, the same escape `make -C trust/omop-db load-dicom-vocab` has;
 # it reloads, duplicating concept_relationship rows (no unique key there), the lesser of the two states.
 dicom_vocab() {
-  local vocab="${WORK_DIR}/${VOCAB_DICOM_BUNDLE}" mode=--skip-if-loaded
-  [ -f "${vocab}.zip" ] || [ -d "${vocab}" ] || fetch "https://huggingface.co/datasets/${HF_TRUST_DATA_REPO}/resolve/${TRUST_DATA_VERSION}/omop-vocab/${VOCAB_DICOM_BUNDLE}.zip" "${vocab}.zip"
+  local vocab="${WORK_DIR}/${VOCAB_DICOM_BUNDLE}" mode=--skip-if-loaded path="omop-vocab/${VOCAB_DICOM_BUNDLE}.zip"
+  # A zip, fetched now or left by an earlier run, is checked before it is loaded.
+  if [ ! -d "${vocab}" ]; then
+    [ -f "${vocab}.zip" ] || fetch "https://huggingface.co/datasets/${HF_TRUST_DATA_REPO}/resolve/${TRUST_DATA_VERSION}/${path}" "${vocab}.zip"
+    tools python -m omop_db_tools.dataset verify --revision "${TRUST_DATA_VERSION}" --path-in-repo "${path}" "${vocab}.zip" ||
+      { rm -f "${vocab}.zip"; exit 1; }
+  fi
   [ "${FORCE_DICOM_VOCAB:-}" = "1" ] && mode=--force
   tools python -m omop_db_tools.load_dicom_vocab --vocab-dir "${vocab}" "${mode}"
 }
 
+if [ -z "${TRUST_DATA_MANIFEST:-}" ]; then
+  TRUST_DATA_MANIFEST="${WORK_DIR}/data_manifest.json"
+  fetch "https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF:?the FLIP git ref to fetch the dataset manifest at, or set TRUST_DATA_MANIFEST}/trust/.data_manifest.json" "${TRUST_DATA_MANIFEST}"
+fi
+export TRUST_DATA_MANIFEST
+
 echo "seed_trust: source_trust ${SOURCE_TRUST} of ${NUM_TRUSTS}; projects [${PROJECTS}]; data version ${TRUST_DATA_VERSION}; tools ${TOOLS_SPEC}"
+# The default partition is the slot wrapped round the dataset's (FLIP#2234); say so, as nothing else does.
+if [ "${FL_SLOT:-0}" -gt "${NUM_TRUSTS}" ] 2>/dev/null; then
+  echo "seed_trust: FL slot ${FL_SLOT} is past the sample data's ${NUM_TRUSTS} partitions: seeding partition ${SOURCE_TRUST} by default, which another trust may hold too. SOURCE_TRUST (Helm: trustData.seed.sourceTrust) picks one."
+fi
 
 RESEED="${RESEED:-false}"
 

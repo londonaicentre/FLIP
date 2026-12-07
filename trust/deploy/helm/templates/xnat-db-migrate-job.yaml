@@ -41,7 +41,9 @@ Kubernetes API. They run side by side and hand over through the emptyDir:
 So the site is only ever down while the dump is being taken: any failure fails this Job, which
 fails the pre-upgrade hook and with it the `helm upgrade`, leaving the trust on the old release
 with xnat-web back up. On success xnat-web stays at 0 and the upgrade itself brings it back,
-because templates/xnat-web.yaml renders an explicit `replicas: 1`.
+because templates/xnat-web.yaml renders an explicit `replicas: 1`. Either way the scaler then drops
+its claim on xnat-web's `spec.replicas` (its managedFields entry), keeping the value: Helm 4 applies
+server-side and would otherwise stop on that field, on this upgrade or the next.
 
 The pod needs the xnat-db PVC, which is ReadWriteOnce, so it is pinned to the node the xnat-db pod
 is on. The ServiceAccount, Role, RoleBinding, ConfigMap and NetworkPolicy below are hooks of the
@@ -107,9 +109,9 @@ metadata:
     "helm.sh/hook-weight": "-10"
     "helm.sh/hook-delete-policy": before-hook-creation
 rules:
-  # One Deployment, by name, read and scaled. No `create`, no `delete`, nothing else in the
-  # namespace, and no `secrets`: the two passwords arrive as env from the Secret the kubelet
-  # mounts without consulting this account.
+  # One Deployment, by name: read, scaled, and its claim on spec.replicas released. No `create`,
+  # no `delete`, nothing else in the namespace, and no `secrets`: the two passwords arrive as env
+  # from the Secret the kubelet mounts without consulting this account.
   - apiGroups: ["apps"]
     resources: ["deployments"]
     resourceNames: ["{{ $fullname }}-xnat-web"]

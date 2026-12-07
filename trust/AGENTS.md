@@ -132,6 +132,7 @@ pins both the defaults and those lines).
 | `deploy/compose/compose_trust.{env}.{flower\|nvflare}.yml` | FL backend variants |
 | `deploy/compose/compose_trust.{env}.gpu.yml` | GPU passthrough overlay — added by `up-trust` / `up-fl-clients-kit` via `GPU_OVERRIDE` only when the kit's `NUM_AVAILABLE_GPUS > 0`; reserves host NVIDIA GPU(s) for the fl-client. `up-trust-ec2` never applies it (the EC2 t3.xlarge is GPU-less, so the fl-client is CPU-only there regardless of the kit) |
 | `deploy/compose/compose_trust.{env}.monailabel.yml` | Optional MONAI Label server (AI-assisted annotation in the XNAT OHIF viewer) — added by `up-trust` / `build` via `MONAILABEL_OVERRIDE` only when the kit (or CLI) sets `MONAI_LABEL=true`. Requires `NUM_AVAILABLE_GPUS > 0`; `up-trust` refuses otherwise. Dev builds from `trust/monailabel/`; production pulls `ghcr.io/londonaicentre/monailabel:${DOCKER_TAG}` (published by `docker_build_monailabel.yml`) (the OHIF viewer plugin it registers through ships by default in every mode). Bind-mounts the trust's XNAT archive read-only at the path `MONAI_LABEL_XNAT_ARCHIVE_DIR` resolves to — anchored at `xnat/` because the kit's `XNAT_DATA_DIR` is written relative to `trust/xnat/`. Published on `MONAI_LABEL_BIND_HOST` (default `127.0.0.1`) — the API is unauthenticated and holds the XNAT service account, so it is loopback-only until an operator fronts it through the XNAT nginx or firewalls an interface. `MONAI_LABEL=true` **also** gates `configure-export-mask.sh` in `xnat/Makefile`'s `xnat-configure` (the DICOM-SEG → NIfTI converter command + its site-wide subscription); enabling MONAI Label on an already-running trust needs a `make -C trust/xnat xnat-configure KIT=<CODE>` re-run. `up-trust-ec2` refuses `MONAI_LABEL=true` outright (no GPU on the t3.xlarge). See [README.md](README.md#monai-label-optional) |
+| `deploy/compose/compose_trust.site-ca.yml` | Site CA overlay: the kit's `SITE_CA_BUNDLE` (the host's CA bundle, for a proxy that re-signs HTTPS) mounted read-only into trust-api, the one container that calls the hub. Added by `SITE_CA_OVERRIDE` inside `DOCKER_COMPOSE_CMD`, so every verb and `check-node`'s drift render carry it. Compose only (FLIP#2316) |
 | `deploy/compose/compose_trust-1_override.yml` | Dev trust-1 host-port bindings |
 | `.env.<CODE>.<env>` | Per-trust kit file, e.g. `.env.GSTT.development`, `.env.<CODE>.prod` (TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, FL_KIT_SLOT, FL_KIT_SLOT_NUMBER, EXPECTED_TRUST_ID, host-local ports/dirs, **FL_KIT_DIR** — root of the FL participant kit, default `/opt/flip/fl-kit` matching the Ansible-staged EC2 path; **FLIP_DATA_ROOT** — one absolute directory per trust (`deploy/data_root.mk`, FLIP#2113) under which each store the kit leaves unset defaults: `omop`, `orthanc`, `xnat`, `images`, `cohort-snapshots` on Compose, `omop-vocab` on Helm; on Helm `fl-kit` under the root wins even over a set `FL_KIT_DIR` (both read only with `KIT=`); it moves no data, the checklist's *Data root* row fails a store it would leave behind or a root two kits share, and the EC2 root refuses it); gitignored. Templates: per-trust dev examples `.env.GSTT.development.example` / `.env.KCH.development.example`; the generic scaffold base `.env.example`, consumed by `make new-trust`. Same kit-file schema everywhere — `make -C trust up-trust KIT=<CODE> HUB=<env>` is the only dispatch |
 
@@ -148,13 +149,14 @@ resolves the kit file through `deploy/env_mode.mk`'s `kit_file` and passes it to
 ## Commands (from `trust/`)
 
 ```bash
+make help                      # A site operator's verbs: install, run, data, XNAT upgrade, governance (FLIP#2320)
 make up                        # Start the shipped dev trust stacks (GSTT + KCH)
 make down                      # Stop all trusts
 make up-trust KIT=GSTT         # Start one trust stack (also brings up its XNAT)
 make down-trust KIT=GSTT       # Stop one trust stack
 make onboard-onprem-trust KIT=<CODE> HUB=<env>  # Read-only readiness check using this Makefile's resolved KIT_FILE; root on-prem wrappers default HUB=prod
-make install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]  # Install a kit downloaded from the FLIP UI: creates or updates trust/.env.<CODE>.<hub> (CODE from the kit, checked against KIT when given; HUB defaults to prod) and stages the FL files in its FL_KIT_DIR; prompts for the passphrase
-make restart-trust KIT=GSTT    # Restart one trust stack (down + up-trust — first-install semantics, resets XNAT)
+make install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]  # Install a kit downloaded from the FLIP UI: creates or updates trust/.env.<CODE>.<hub> (CODE from the kit, checked against KIT when given; HUB defaults to prod) and stages the FL files in its FL_KIT_DIR; prompts for the passphrase. FL_KIT_OUT=<dir> writes the FL files there instead, for a platform that stages them itself (FLIP#2300)
+make restart-trust KIT=GSTT    # Restart one trust stack (down + up-trust — first-install semantics, resets XNAT; on a deployed trust whose XNAT holds data it refuses unless RESET_XNAT=1, FLIP#2286)
 make upgrade-trust KIT=<CODE> HUB=<env> [TAG=vX.Y.Z] [FORCE=1] [YES=1]  # Move a LIVE trust to a release, data intact (FLIP#1204): resolver pins the kit, pull, recreate what changed, upgrade-xnat in place. Never up-trust/restart-trust for this
 make up-trust-ec2 KIT=GSTT     # Start one trust stack on a cloud EC2 host
 make up-trust KIT=<CODE> HUB=prod  # Start a trust pointing at a remote hub (needs Docker socket access; playbook-provisioned hosts: prefix sudo -E)
@@ -172,12 +174,46 @@ make seed-omop KIT=GSTT PROJECTS=brain_mri_project CANONICAL_DIR=/abs/canonical 
 make seed-orthanc KIT=GSTT PROJECTS=brain_mri_project DICOM_SOURCE=/abs/dicom TABLES_DIR=/abs/canonical  # a regenerated DICOM tree (spleen, brain_mri: never published)
                                # …both wrapped by `make -C fl-tutorials seed-spleen|seed-brain-mri KIT=<CODE>`
 make unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911  # take a project OUT (rows by its person ids, studies by its accessions, as those tables name them) — the move off a re-cut project; other projects untouched
-make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot, which is a convention, not an invariant (see README "Which partition a trust is seeded with")
-make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on aicentreflip/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc). DELETE= retires a file from main (earlier tags keep it)
+make unseed KIT=GSTT PROJECTS=… DRY_RUN=1  # counts the PACS half and skips the OMOP half, which has no dry run
+make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot wrapped round the two partitions (slot 3 gets 1), which is a convention, not an invariant (see README "Which partition a trust is seeded with")
+make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on aicentreflip/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc) and commit the trust/.data_manifest.json it writes. DELETE= retires a file from main (earlier tags keep it)
 make test-trust-data-tools  # publisher + Makefile pytest (tests/, ensure-seeded among them) + ruff, and shellcheck over seed_trust.sh
 make check-governance KIT=GSTT   # Validate the trust's governance document — both halves, on the host's Python (no project sync), starts nothing
+make omop-db-roles KIT=GSTT      # Re-apply the OMOP read-only role's grants in the RUNNING omop-db from the script its image ships; upgrade-trust runs it after the recreate (the postgres entrypoint only runs it at first initdb)
 make reload-governance KIT=GSTT  # Re-apply an edited governance document to a LIVE trust: recreates data-access-api (+ on FLARE fl-governance-init, fl-client-init and the fl-clients), then checks the service logs the document's digest; touches no data
 make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_ATTEMPTS=<n>] [RELAUNCH_UNFINISHED=1]  # Convert archived scans with DICOM and no NIfTI by Container Service bulk launch, in imaging-api's container; report only without LAUNCH (deploy/helm/TROUBLESHOOTING.md §2.3e)
+```
+
+## Trust registration and key setup
+
+```bash
+make new-trust TRUST_CODE=<CODE> TRUST_NAME="..."  # Scaffold trust/.env.<CODE>.<env>
+make register-trusts                  # Register the shipped dev roster (trust/.env.*.development.example)
+make register-trust KIT=<CODE>        # Register one trust + fill its kit (creds + hub-shared block)
+make rotate-trust-keys KIT=<CODE>     # Reissue one trust's api + internal-service keys; staged (old key works until first use of the new one), REVOKE_OLD=1 cuts it off at once
+make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>  # Compose site only: rotate TRUST_INTERNAL_SERVICE_KEY alone (the hub never checks it)
+make sync-trust-kit KIT=<CODE> HUB=<env>   # Rotation only: refresh hub-shared values in trust/.env.<CODE>.<env>
+make sync-trust-kits                  # Refresh every locally-present kit file
+```
+
+Per-trust lifecycle, run from `trust/` (KIT handling differs per target: `down-fl-clients` loops over every registered kit; `down-fl-clients-kit` and `down-trust-ec2` require `KIT=<CODE>`; the `debug-*` targets default to the first dev kit when KIT is omitted):
+
+```bash
+make -C trust prepare-artifacts        # Download the dev XNAT plugins from upstream, checksum-pinned in trust/xnat/artifacts.manifest (no AWS; ARTIFACTS_DIR=<dir> offline). `make up` only checks the cache (#1292)
+make -C trust install-kit FILE=<downloaded kit> [HUB=stag] [KIT=<CODE>] [DELETE=1]  # Install a kit downloaded from the FLIP UI on a Compose trust host (FLIP#1852): prompts for the passphrase, creates or updates trust/.env.<CODE>.<hub> (HUB defaults to prod), stages the FL files in its FL_KIT_DIR. An update kit never touches the trust's keys, site-local lines or DOCKER_TAG/DOCKER_FL_TAG
+make -C trust/deploy/helm install-kit FILE=<downloaded kit> KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> [KIT_SOURCE=secret]  # The same on a Kubernetes trust (FLIP#2300): the kit file, then the FL files onto the node (stage-kit) or into the kit Secret (kit-secret); on a running trust follow it with `restart-fl-clients`, since a running client's mounts of a re-staged kit are empty. AKS/EKS: `make join FILE=…` in the cluster's root; Azure VM: `make kit-upload-ui FILE=…`, then `join`; EC2 root: `make install-kit FILE=…` before `plan` (kit file with no store path and no FLIP_DATA_ROOT, so compose's defaults apply), then `make stage-kit FILE=…`
+make -C trust prepare-host-dirs KIT=<CODE> HUB=prod  # As ROOT, once, by whoever prepares an on-prem host: every bind-mount source with its container uid, and the unpacked FL kit to its client's uid, owner-only (#1964), deletes nothing; bring-up only checks ownership (#1723). A kit whose FLIP_UID/FLIP_GID are the operator's ids needs neither: its containers run as them (#1731)
+make -C trust down-fl-clients          # Stop + remove FL client containers for every registered kit, rest of the stack stays up
+make -C trust down-fl-clients-kit KIT=<CODE>  # Same, one kit
+make -C trust down-trust-ec2 KIT=<CODE>       # Stop trust services + XNAT on an EC2-hosted trust
+make -C trust debug-<SVC>          # Debug mode for one trust-internal service directly (SVC one of data-access-api, imaging-api, trust-api — what root `make debug` forwards to)
+make -C trust debug-<SVC>-off      # Stop it
+make -C trust check-governance KIT=<CODE>   # Validate the trust's governance document (FLIP#1259) — both halves, host Python, starts nothing
+make -C trust omop-db-roles KIT=<CODE>      # Re-apply the OMOP read-only role's grants in a RUNNING omop-db from the script its image ships (upgrade-trust runs it; the chart's postStart hook is the Kubernetes equivalent)
+make -C trust reload-governance KIT=<CODE>  # Apply an edited document to a LIVE trust: data-access-api (+ FLARE clients), checks the logged digest
+make -C trust reconvert-nifti KIT=<CODE> [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_ATTEMPTS=<n>] [RELAUNCH_UNFINISHED=1]  # Convert archived scans with DICOM and no NIfTI by Container Service bulk launch; report only without LAUNCH (trust/deploy/helm/TROUBLESHOOTING.md §2.3e)
+make -C trust/deploy/helm sync-project-studies [PROJECTS="<id> ..."] [FL_NET=net-1]  # Not needed since v0.16: NVFLARE job pods build each project's study entry at launch; writes only the operator's study file (FLIP#1678)
+make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts: one agent tick now, from the trust's own CronJob; DRY_RUN=1 prints the decision only (FLIP#2173)
 ```
 
 ## Environment
@@ -191,8 +227,25 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
 - Trust governance document (FLIP#1259): one optional TOML file per trust (`trust/governance.<CODE>.toml`, gitignored; worked example `trust/governance.example.toml`), named by `ACCESS_POLICY_FILE` in the kit as a **host** path relative to `trust/` (the bind-mount source; there is no inline form). `[disclosure]`/`[access]` are data-access-api's: `min_cohort_size` may raise `COHORT_QUERY_THRESHOLD`, never lower it; rules are decided order-independently (any matching deny denies, else the strictest matching permit, else — for an action the document mentions — deny); project ids must be UUIDs and `effect` is required. `cohort.dataframe` is the FL client's own training fetch, so denying it stops FL for that project. `[fl_privacy.nvflare]` is the FLARE site policy above as an **alternative** to `FL_SITE_PRIVACY_*` — both set is a FATAL; `[fl_privacy.flower]` is refused (nothing enforces it, FLIP#852) and `check-governance` fails a site privacy section on a Flower trust. The fl-client never mounts the document: the one-shot `fl-governance-init` service (Compose; `governance-extract` init container on Helm) runs `site_policy --extract` into the client's kit `local/` dir, and every `--no-deps` start of the clients must name it and then `fl-client-init`, which renders `privacy.json` from that extract (the client only checks the render, so without it the client refuses to start). data-access-api logs one `[governance] … sha256=…` line at startup, which `reload-governance` checks. Validate and apply to a live trust with `make -C trust check-governance` then `make -C trust reload-governance` — **never** `up-trust`/`restart-trust`, which are first-install verbs that wipe XNAT and seed any empty data store. Remotely driven trusts (DOCKER_HOST / DOCKER_CONTEXT at ssh:// or tcp://, i.e. EC2) refuse a document. On Kubernetes `sync-kit` validates and embeds it as `governance.document` (`trust/deploy/helm/README.md`).
 - The two shipped dev trusts (GSTT, KCH) have separate ports, networks, and data dirs. Their FL kit *slots* are still named `Trust_1` / `Trust_2` — those are the pre-provisioned FL participant-kit identities (cert CN for FLARE, supernode number for Flower), assigned to a trust by the hub at registration. A trust (GSTT) claims a slot (Trust_1); they are different things.
 
+### Keys and the trust roster
+
+- `AES_KEY_BASE64` — the platform-wide key for the hub↔trust payload envelope: AES-256-GCM (base64 of `{"v":1,"kid":"shared","iv","ct"}`; version, kid and a caller-supplied *context* — `task:<task_type>`, `project_id`, `xnat_setup_path` — bound into the tag, so every `encrypt`/`decrypt` call site passes the same `context=` and a payload sealed for one purpose does not open for another). A site older than v0.7.0 still speaks the incompatible AES-CBC format and upgrades together with its hub, by the procedure in `docs/source/deploy-flip/deploy-central-hub.rst`. Must be byte-identical on the hub and every trust container that decrypts (trust-api, imaging-api, data-access-api) and decode to exactly 32 bytes — every `get_aes_key()` refuses a 16- or 24-byte key rather than silently running AES-128/192; a mismatch fails closed as `Invalid payload: failed authentication` on every task (imaging-api / data-access-api answer the FL client with a 400). The envelope is one `utils/encryption.py`, copied to each of the four services and held identical by `scripts/check_encryption_sync.sh`; only `utils/aes_key_source.py` (where the key is read from) differs per service. On stag/prod the hub's copy is what the CI Terraform apply wrote into Secrets Manager from the GitHub environment — reconcile the operator env file from deployed state (`deploy/aws/scripts/reconcile_ci_env.py`), never the other way round. Per-trust keys are the FLIP#845 follow-up.
+- A remote trust operator only needs their kit file (`trust/.env.<KIT>`) — no hub `.env.<env>` needed on trust hosts.
+  See `trust/README.md` for the standalone-operator quick-start.
+- `TRUST_API_KEY` — single per-trust plaintext API key, lives only in that trust's kit file (`trust/.env.<CODE>.<env>`), never on the hub. Minted by `register_trust` on the command-line route, or by the first kit download from the UI (`POST /trust/{trust_id}/kit`, FLIP#1852) for a trust added with Add Trust, which has no keys (`api_key_hash` NULL) until then
+- `TRUST_INTERNAL_SERVICE_KEY_HEADER` — HTTP header name for trust-internal service auth, sent by every caller (trust-api, imaging-api, fl-client) on every call to imaging-api or data-access-api. Default `X-Trust-Internal-Service-Key`.
+- `TRUST_INTERNAL_SERVICE_KEY` — per-trust plaintext key carried in the trust's kit file (`trust/.env.<CODE>.<env>`), minted with `TRUST_API_KEY` (by `register_trust`, or by the first kit download from the UI). Read by every trust-internal container; used by trust-api / imaging-api / data-access-api / fl-client to authenticate one another inside the trust. Each trust uses a distinct key — see the **Trust-internal Service Authentication** section below for the threat model. Per-trust scope: the hub mints it and returns it once, and never stores it.
+- Trusts are NOT enumerated in the hub env file. The kit files (`trust/.env.<CODE>.<env>`) ARE the roster: `make new-trust TRUST_CODE=<CODE> TRUST_NAME="..."` scaffolds one, `make register-trust KIT=<CODE>` registers it. A site on a Compose host can instead take its kit from the UI (FLIP#1852): Add Trust, then its Trust Admin (`CAN_MANAGE_TRUST_KIT`) or a hub admin downloads it from the trust card and the host runs `make -C trust install-kit`; the hub stores no kit, passphrase or plaintext key. Every other node type installs the same download (FLIP#2300, commands above), so a site needs nothing from the hub's AWS account.
+
 ## XNAT and PACS Environment Variables
 
+- XNAT data accounts (FLIP#2011) — not env vars: imaging-api's download and upload routes sign their XNAT requests as
+  `flip_data_<hub project id>`, an account with no site role that is a Member of that one project, never as
+  `XNAT_SERVICE_USER` (a site administrator, which serves provisioning). imaging-api creates and converges the accounts
+  itself (project creation, and every FLIP project at each start) and derives each password from
+  `XNAT_SERVICE_PASSWORD`, so the kit, the deploy targets and the upgrade verbs carry nothing for them. A new data
+  route takes its headers from `data_account.data_headers(<hub project id>)`, never from `get_xnat_auth_headers`. See
+  `imaging-api/README.md` ("Two XNAT identities").
 - `XNAT_PORT` / `XNAT_WEB_PORT` / `XNAT_AETITLE` — XNAT's DICOM SCP receiver port, its host-published
   web-UI port, and its AE title. `XNAT_PORT` was historically one variable doing both jobs, which is
   why host 8104 served Tomcat while the DICOM receiver's 8104 was an unpublished container port
@@ -253,20 +306,37 @@ make reconvert-nifti KIT=GSTT [PROJECT="<id> ..."] [LAUNCH=1] [WAIT=<min>] [MAX_
 
 **Generating keys.** The key is minted by `register_trust` (`make register-trusts`), which writes `TRUST_INTERNAL_SERVICE_KEY` into the trust's kit file; for a trust added in the UI it is minted by the first kit download and written by `make install-kit` (FLIP#1852). `make rotate-trust-keys KIT=<CODE>` (repo root) reissues it with the trust's API key; the API key is staged, so the hub accepts the old and the new key until the trust first uses the new one (FLIP#1714), and `REVOKE_OLD=1` cuts the old one off at once. **Issue new keys** on the trust card rotates both and cuts the old API key off at once. The hub never checks the internal key, so a Compose site can also rotate it alone with `make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>`; every trust container must then be recreated together from the kit.
 
-**Cohort-admin gate (write routes, FLIP#857).** The trust-internal key does not distinguish callers, and fl-client legitimately holds it (it reads the frozen cohort via `flip.get_dataframe` and pulls imaging). That is safe for the read routes, but data-access-api's cohort-**defining** writes — `POST /cohort/snapshot` (freeze the approved membership everyone then trains on; a membership already frozen is never replaced) and `POST /cohort/snapshot/delete` — must not be reachable by researcher training code. They therefore carry a **second** router-level gate on top of the trust-internal key: `authenticate_cohort_admin`, proof of possessing `AES_KEY_BASE64`. trust-api (the caller) and data-access-api (the checker) hold that key, as does imaging-api, which never calls these routes; fl-client deliberately does not (it is not in fl-client's compose env). The proof is the **SHA-256 of the key**, not the key itself, so it never travels the wire or lands in a log; receivers compare it with `hmac.compare_digest`. A caller with a valid trust-internal key but no proof gets **403** (authenticated, not authorised); the dependency order (trust-internal first) means a caller with neither still gets 401 first. No new secret is minted or distributed — the gate reuses the existing AES-key possession boundary, so kit files, `register_trust`, and compose are unchanged. Header name: `COHORT_ADMIN_KEY_HEADER` (default `X-Cohort-Admin-Key`), configured on both trust-api and data-access-api.
+**Cohort-admin gate (write routes and statistics, FLIP#857).** The trust-internal key does not distinguish callers, and fl-client legitimately holds it (it reads the frozen cohort via `flip.get_dataframe` and pulls imaging). That is safe for the read routes, but data-access-api's cohort-**defining** writes — `POST /cohort/snapshot` (freeze the approved membership everyone then trains on; a membership already frozen is never replaced) and `POST /cohort/snapshot/delete` — must not be reachable by researcher training code. They therefore carry a **second** router-level gate on top of the trust-internal key: `authenticate_cohort_admin`, proof of possessing `AES_KEY_BASE64`. trust-api (the caller) and data-access-api (the checker) hold that key, as does imaging-api, which never calls these routes; fl-client deliberately does not (it is not in fl-client's compose env). The proof is the **SHA-256 of the key**, not the key itself, so it never travels the wire or lands in a log; receivers compare it with `hmac.compare_digest`. A caller with a valid trust-internal key but no proof gets **403** (authenticated, not authorised); the dependency order (trust-internal first) means a caller with neither still gets 401 first. No new secret is minted or distributed — the gate reuses the existing AES-key possession boundary, so kit files, `register_trust`, and compose are unchanged. Header name: `COHORT_ADMIN_KEY_HEADER` (default `X-Cohort-Admin-Key`), configured on both trust-api and data-access-api. The statistics route, `POST /cohort`, carries the same gate as a dependency of its own: it runs SQL the caller supplies, on live OMOP, before any approval, and only trust-api calls it (relaying a hub `cohort_query` task). Job code in the fl-client has no use for it — `flip-utils` calls `/cohort/dataframe` only and imaging-api `/cohort/accession-ids` — and with the trust-internal key alone it is answered 403 before its query is parsed. Anything new that calls `POST /cohort` must hold the AES key and send the proof; the fl-client must never be given it.
 
 **Per-service code.** The auth check lives in each receiving service's `utils/internal_auth.py`:
 
 - `trust/imaging-api/imaging_api/utils/internal_auth.py` — applied at the router level on every imaging-api router except `/health`.
-- `trust/data-access-api/data_access_api/utils/internal_auth.py` — `authenticate_internal_service` gates the read router (`/cohort` statistics, `/cohort/dataframe`, `/cohort/accession-ids`); the write router (`/cohort/snapshot`, `/cohort/snapshot/delete`) additionally requires `authenticate_cohort_admin` (the AES-possession proof above).
+- `trust/data-access-api/data_access_api/utils/internal_auth.py` — `authenticate_internal_service` gates the read router (`/cohort/dataframe`, `/cohort/accession-ids`, and `/cohort` statistics); statistics and the write router (`/cohort/snapshot`, `/cohort/snapshot/delete`) additionally require `authenticate_cohort_admin` (the AES-possession proof above).
 
 The senders construct the header inline at call sites:
 
-- `trust-api/trust_api/services/task_handlers.py::trust_internal_headers()` — used on outbound imaging-api and data-access-api calls; `cohort_admin_headers()` in the same module layers the cohort-admin proof on top for the snapshot write.
+- `trust-api/trust_api/services/task_handlers.py::trust_internal_headers()` — used on outbound imaging-api and data-access-api calls; `cohort_admin_headers()` in the same module layers the cohort-admin proof on top for the statistics call and the snapshot write.
 - `imaging-api/imaging_api/services_external/data_access.py` — used on the outbound `/cohort/accession-ids` call.
 - The `flip` Python package — lives at [`flip-utils/flip/`](../flip-utils/flip/) in this mono-repo, consumed by both the FLARE and Flower fl-client / fl-server images built from `fl-services/`. Wraps every fl-client call to imaging-api (`flip.get_by_accession_number`, etc.) and data-access-api (`flip.get_dataframe`). The package reads `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` and forwards it on every request. **User-uploaded training code (`client_app.py`, `server_app.py`, anything under `fl-tutorials/`) does not deal with the header directly** — it calls `flip.*` and the package handles transport-level auth.
 
+## FL client isolation
+
+- **The fl-client is on its own network, not the trust network** (FLIP-SR-102): on Compose, `<trust project>_fl-clients`, which only imaging-api and data-access-api join beside the trust network (`scripts/tests/test_fl_client_network.py`); in development it also joins its hub `fl-net-<N>`. On Helm, pods that run training code (the fl-client and NVFLARE job pods) carry `flip/fl-workload: "true"`, the intra-namespace ingress rule excludes them, one rule gives them imaging-api and data-access-api, and with job pods a job pod reaches only its own net's parent on the `fl-parent` port (`tests/templates/test_fl_workload_network_render.py` evaluates the rendered policies); NetworkPolicy needs an enforcing CNI. Training code runs in the fl-client, and on the trust network it reached Orthanc's DICOM port, where calling itself `FLIP_XNAT` read the whole PACS mirror, and XNAT's receiver. A new trust service the fl-client must call joins `fl-clients` and is added to that test; anything else stays off it.
+- Each fl-client mounts only its own net's slice of the images tree (`<BASE_IMAGES_DOWNLOAD_DIR>/net-N`, at the unchanged container path `/app/data/images/net-N`) so training code cannot read another net's cached studies; imaging-api keeps the whole-tree mount. The slice is what bounds what a client can read of the imaging-api download cache: cached studies now survive across rounds (and, on Flower, across jobs — it has no `CleanupImages`), so a whole-tree mount would hand every client a durable copy of every other net's cohort rather than a within-job one. The `net-N` mount sources must be pre-created writable by imaging-api's uid and the client (which also writes: `flip.add_resource` staging, FLARE `CleanupImages`): trust `Makefile` `$(ensure_net_dirs)` (ownership-aware: a root bring-up sets the owner, a non-root one checks what `prepare-host-dirs` or the kit's `FLIP_UID` arranged), the `flip_trust_dirs` role (`aws-ec2.yml`, the on-prem `onprem.yml`, `azure.yml`), K8s `images-init`. A Docker/kubelet/sudo-created root-owned mount source breaks those writes (downloads 500 → `num_samples=0`). Ownership is **backend-aware**: FLARE's client shares imaging-api's uid so owner write suffices (`0755`), but Flower's is built on upstream `flwr/base` and runs as `app` (uid/gid 49999), so its `net-N` dirs are group-writable — group `49999` + `0775` on the prod/on-prem/K8s paths, the host GID + `0775` in dev (where the compose already `group_add`s it); with the kit's `FLIP_UID` set, both backends get `FLIP_UID:FLIP_GID` + `0755`, since the client then runs as imaging-api's user (FLIP#1731). All four pre-creation paths fail loudly rather than warn when they cannot apply this.
+
 ## Trust data: seeding and versioning
+
+```bash
+make -C trust seed-trusts PROJECTS="cxr_project"   # Seed the RUNNING dev trusts with a published DICOM set (#1100)
+make -C trust seed KIT=GSTT PROJECTS="…"   # one trust; seed-omop / seed-orthanc for one half
+make -C trust remove-stray-studies KIT=BDMS PROJECTS=arkplus_project DRY_RUN=1  # before seeding Ark+ on a trust the pre-#2084 loader filled (AICP, BDMS)
+```
+
+**Trust data has one path — seeding (FLIP#1101/#1187).** `make up` starts each trust's omop-db and
+Orthanc on empty volumes and then seeds them from the published canonical tables at the version
+pinned in `trust/.data_version` — the one pin for OMOP and Orthanc together, a data version being a
+git tag on `aicentreflip/trust-data`. Only an empty store is seeded, so a pin bump is an explicit
+re-seed (the release checklist names it).
 
 **Trust data has one path: seeding (FLIP#1101/#1187).** `make up` starts each trust's omop-db and
 Orthanc on empty, pre-created volumes and then runs `make -C trust ensure-seeded`, which loads
@@ -290,7 +360,8 @@ omop-db image's init scripts need `DATA_ACCESS_POSTGRES_PASSWORD` in the contain
 passes it) to create the read-only role on that first start. Adding a dataset means publishing its
 `omop-csv/<project>/` tables and `dicom/<project>.tar.gz` (`trust/orthanc/publish_dicom.py` verifies
 both agree before packaging). `prostate_project` (PI-CAI fold 0, 300 bpMRI studies, one center per
-`source_trust` — ZGT → 1, PCNN → 2, RUMC → 3 waiting for a third trust — in
+`source_trust` — ZGT → 1, PCNN → 2, RUMC → 3, which a third trust takes only with
+`SOURCE_TRUST=3 NUM_TRUSTS=3`, since the default wraps slot 3 round two partitions to ZGT — in
 `fl-tutorials/datasets/prostate/`) publishes both halves but is not in the default `PROJECTS`: seed it
 with `make -C trust seed-trusts PROJECTS=prostate_project`. `arkplus_project` (FLIP#2084, the Ark+
 tutorials' synthetic chest X-rays, `fl-tutorials/datasets/arkplus/`) is opt-in the same way, its
@@ -329,9 +400,18 @@ spleen uploader, Ansible, the Helm chart) fetches `resolve/<tag>/<path>`, so old
 reachable at their tags forever and are never duplicated. `HF_TRUST_DATA_REVISION` overrides the
 tag (`main` to work against content that is not tagged yet). Publishing a version is
 `make -C trust publish-trust-data VERSION=<tag> …` — one commit on the dataset plus one tag —
-then a bump of `trust/.data_version`, then a re-seed of the trusts that hold sample data: nothing
+then a bump of `trust/.data_version` with the `trust/.data_manifest.json` it writes (the tag's commit and
+every fetched file's sha256, which the seeders fetch at and check; `make -C trust/orthanc test` fails a bump
+without it), then a re-seed of the trusts that hold sample data: nothing
 re-seeds them on its own. The dev trusts get `make -C trust seed-trusts PROJECTS="…" CLEAR=1` once the
 bump merges; the staging pool and the production sample-data sites follow at the release, whose
 `make release-main-check` checklist names the step whenever the pin moved (Kubernetes:
 `make -C trust/deploy/helm reseed`, its hook filling only empty stores; EC2: `make seed RESEED=1`). Never add a versioned
 filename or directory to the dataset.
+
+## MONAI Label demo recorder
+
+`make -C trust/monailabel-demo demo-video KIT=<CODE> XNAT_EXPERIMENT=<session>` records the MONAI Label
+walkthrough on a live trust (Playwright on the trust host: spleen CT segmented in the XNAT OHIF viewer,
+exported, converted by `export_mask`); it fails unless the NIfTI appears. See
+[`trust/monailabel-demo/README.md`](monailabel-demo/README.md).

@@ -129,6 +129,9 @@ No FLIP command on this page runs ``sudo`` itself. The account that runs them ne
   The checklist's *Data dir paths* row warns on a relative path and fails on one that does not exist yet and that
   you cannot create, or whose parent you cannot even enter.
 - **Read access to the checkout and the FL kit** (``FL_KIT_DIR``).
+- **The logging config** (Loki, Alloy, Grafana) is mounted from the checkout's ``trust/observability`` folder, so
+  keep the checkout where it is while the stack runs. A host the playbook provisioned mounts the copy it made under
+  ``/opt/flip/config/observability`` instead, and ``OBSERVABILITY_CONFIG_DIR`` in the kit names any other folder.
 - **Python 3.11 or later** for the readiness checklist and ``make -C trust check-governance``. ``uv`` installs one when
   it can download it; otherwise the host must provide a ``python3.11`` or newer. The checklist refuses an older
   interpreter up front.
@@ -151,7 +154,7 @@ Rootless Docker is untested and not supported: its container uids map to subordi
 Behind a forward proxy
 **********************
 
-Where all outbound traffic goes through a proxy, as in most trusted research environments, three settings matter:
+Where all outbound traffic goes through a proxy, as in most trusted research environments, four settings matter:
 
 - **Image pulls** use the Docker daemon's own proxy setting (a systemd drop-in). The host owner sets it.
 - **Containers** get no proxy unless you give them one. Without it, trust-api cannot reach the hub and a Flower
@@ -175,6 +178,14 @@ Where all outbound traffic goes through a proxy, as in most trusted research env
   environment until they are recreated. The proxy must also allow the FL server's port (the kit's
   ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``) where it is not 443. The NVIDIA FLARE
   client does not use the proxy, so a FLARE trust needs a firewall rule to that port instead.
+- **A proxy that inspects HTTPS** re-signs every response with a certificate from your organisation's own CA.
+  The host already trusts that CA. A container does not, so trust-api's calls to the hub fail with
+  ``CERTIFICATE_VERIFY_FAILED``. Set ``SITE_CA_BUNDLE`` in the kit to the absolute path of the host's CA bundle:
+  ``/etc/ssl/certs/ca-certificates.crt`` on Debian and Ubuntu, ``/etc/pki/tls/certs/ca-bundle.crt`` on RHEL.
+  trust-api, the one container that calls the hub, gets that file read-only and verifies the hub against it. You
+  create no certificate. On a running trust, ``make upgrade-onprem-trust KIT=<CODE>`` recreates trust-api with
+  the bundle. The FL connection is not covered and must stay exempt from inspection
+  (:ref:`deploy-trust-node-network`).
 - **Your shell** may export ``http_proxy`` too. Then ``curl http://127.0.0.1:<port>`` goes to the proxy, and a
   published port seems not to answer. Use ``curl --noproxy '*' …``, or export ``NO_PROXY=localhost,127.0.0.1``
   (and ``no_proxy``). The readiness checklist's loopback probe of trust-api bypasses the proxy; its hub and
@@ -190,7 +201,7 @@ Provision the host with Ansible
 .. code-block:: shell
 
    read -rsp 'Sudo password: ' ANSIBLE_BECOME_PASS && export ANSIBLE_BECOME_PASS
-   make -C deploy/aws provision-local-trust
+   make -C deploy/aws provision-local-trust KIT=<CODE> HUB=<hub>
 
 It installs Docker and the base packages, creates the directories under ``/opt/flip``, pre-creates the FL kit tree
 under ``/opt/flip/fl-kit`` and copies the logging stack's config into place.
@@ -209,17 +220,46 @@ Step 1 — Check out the release
 *Who: trust operator, on the trust host*
 
 Check out the release the hub runs; the admin tells you the version. Never use a branch tip: the compose files and
-Makefiles that run the images come from this checkout.
+Makefiles that run the images come from this checkout. On a host with no checkout yet, clone the repository first
+(the host needs ``github.com`` for this):
+
+.. code-block:: shell
+
+   git clone https://github.com/londonaicentre/FLIP.git && cd FLIP
+
+Then, in the checkout:
 
 .. code-block:: shell
 
    git fetch --tags origin && git checkout v<X.Y.Z>
 
-***********************
-Step 2 — Unpack the kit
-***********************
+``make help`` from the repo root lists the commands this page uses.
+
+******************************
+Step 2 — Put the kit in place
+******************************
 
 *Who: trust operator, from the repo root*
+
+The kit reaches a Docker Compose host in one of two ways. Use the one your site was given.
+
+A kit downloaded from the FLIP UI
+=================================
+
+This is the usual route. The site's Trust Admin downloads ``flip-trust-kit-<CODE>-<date>.tar.gz.enc`` from
+**My Trust** and saves its passphrase (:ref:`onboarding-kit-from-ui`). Copy the file to the host and run:
+
+.. code-block:: shell
+
+   make -C trust install-kit FILE=<path to the downloaded file>
+
+It asks for the passphrase, writes the kit file ``trust/.env.<CODE>.prod``, generates the trust-local passwords on
+the host and puts the FL files under the kit's ``FL_KIT_DIR`` with the right owner. Nothing is unpacked by hand. Add
+``HUB=stag`` for the staging hub. It needs ``openssl`` and ``uv``, and a relative ``FILE`` is read from ``trust/``,
+not the repo root, so give an absolute path. The whole route is in :ref:`onboarding-kit-from-ui`.
+
+A tarball from the FLIP admin
+=============================
 
 .. code-block:: shell
 
@@ -250,9 +290,6 @@ in Step 4: it gives the kit to the same uid. Run the readiness checklist with ``
 inside the kit, or it reports the kit as not checked. A kit unpacked from an older tarball has world-readable files:
 run ``chmod -R go-rwx`` on its ``fl-kit/`` folder too (``prepare-host-dirs`` does that as well).
 
-A kit downloaded from the FLIP UI is not unpacked by hand. ``make -C trust install-kit FILE=<path>`` writes the kit
-file and the FL files for you (:ref:`onboarding-kit-from-ui`).
-
 ***********************************
 Step 3 — Edit the kit for your host
 ***********************************
@@ -281,8 +318,14 @@ the admin manages them.
        ``127.0.0.1``), so reach Grafana, Orthanc or the database over an SSH tunnel. Change any that clash
        with something already there.
      - If needed
-   * - Storage and bind-mount directories
-     - Point them at your host's disk layout.
+   * - ``FLIP_DATA_ROOT``
+     - One absolute directory, this trust's alone, for all five data stores (:ref:`onprem-operator-access`). In a
+       kit that came as a tarball, also comment out ``ORTHANC_STORAGE_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and
+       ``XNAT_DATA_DIR``: they carry development paths inside the checkout, and a store's own line wins over the
+       root. ``install-kit`` has already done both.
+     - Yes
+   * - Other storage and bind-mount directories
+     - Only to place one store somewhere else than under the root.
      - If needed
    * - ``FLIP_UID`` and ``FLIP_GID``
      - Your own ids (``id -u``, ``id -g``) to run the containers as you, so the directories you create need no root
@@ -301,8 +344,16 @@ the admin manages them.
        see :ref:`onprem-core-vocabulary`.
      - Real trusts
    * - ``NUM_AVAILABLE_GPUS``
-     - Number of GPUs for FL jobs; ``0`` on a CPU-only host.
-     - If needed
+     - Number of GPUs for FL jobs. The kit ships ``1``: set ``0`` on a host with no NVIDIA GPU, or the first
+       start fails with ``could not select device driver``.
+     - CPU-only hosts
+   * - ``SITE_CA_BUNDLE``
+     - The host's CA bundle, where a proxy re-signs HTTPS with your organisation's own CA
+       (:ref:`onprem-forward-proxy`).
+     - Inspecting proxy
+   * - ``FL_LOG_LEVEL``
+     - Log level of the FL client itself (FLARE only); ``INFO`` when unset.
+     - Optional
    * - ``FL_SITE_PRIVACY_POLICY`` and its parameters
      - Your site's own privacy filter on FL updates (FLARE only). See :ref:`onprem-site-privacy-policy`.
      - Optional
@@ -334,7 +385,45 @@ and credentials being filled in, the hub API and the FL endpoint reachable from 
 as a warning), trust-local passwords, ``FL_KIT_DIR`` and the FL kit contents, and GPU capacity. Fix every ❌ row;
 ``up-onprem-trust`` runs the same checks and will not start until they pass.
 
-Then continue at step 6 of :doc:`onboarding-a-trust`.
+.. _onprem-node-check:
+
+Once the stack is up, ``up-onprem-trust`` checks it and writes a report. The check never changes the outcome of the
+install: a service that is still starting shows as a ❌ row, and you run the check again when it has settled:
+
+.. code-block:: shell
+
+   make check-onprem-trust KIT=<CODE>
+
+It checks, in this order:
+
+- **The stack works.** Every service is running, the FL client sees its kit, the three APIs answer, OMOP and Orthanc
+  hold data, Orthanc refuses a request without credentials, a study sent from Orthanc reaches XNAT and is converted,
+  and the FL client stays up.
+- **The node has joined its hub.** trust-api's heartbeat has reached the hub, and the hub API and the FL server
+  answer from the containers that use them.
+- **What the network lets out.** It tries two hosts no trust needs (``example.com``, ``www.wikipedia.org``) from
+  inside the stack. One that answers is a ⚠️ row naming it, for your network and governance teams, and never fails
+  the check. It is a sample of two hosts, not a proof.
+- **The FL client is kept apart.** The FL client runs the researcher's code. From its container, the check connects
+  to imaging-api and must reach none of Orthanc, XNAT and the OMOP database. One that answers fails the check.
+- **Nothing has drifted.** It compares the running containers with what the compose files and your kit describe
+  now, and names any service that differs: run it from the checkout the stack was started from. XNAT's own stack is
+  not part of that comparison, nor is a change made to a running container without recreating it
+  (``docker network connect``, ``docker update``).
+
+It starts no service. With the sample data loaded it sends one sample study from Orthanc to XNAT, where it stays in
+the prearchive, and converts one in a throwaway XNAT project that it deletes. On a kit with
+``TRUST_DATA_SEED=false`` the node holds your own data: no study is sent, and the rows that need sample data are
+skipped, saying why.
+
+Both the checklist and this check write a report under ``build/checks/`` in the checkout, as JSON, markdown and one
+HTML page that opens and prints with no internet access. A report is headed by what it checked (the kit, the FLIP
+release and images the node runs, the hub, and the version of the checks) and closes with a **Not covered** list:
+what a pass of its rows does not show. Keep the report as the record of the install.
+
+The install has worked when trust-api's log shows its polls answered ``200 OK``
+(``docker logs -f trust<N>-trust-api-1``, where ``<N>`` is the kit's ``FL_KIT_SLOT_NUMBER``) and, within about 30 seconds, the hub's **Connection Status** page shows
+the trust online. Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 .. tip::
 
@@ -342,7 +431,9 @@ Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 .. warning::
 
-   ``up-onprem-trust`` is the first-install command and resets XNAT. To change a running trust, use the rotate and
+   ``up-onprem-trust`` is the first-install command and resets XNAT. On a trust whose XNAT already holds data it
+   stops before touching anything and names the upgrade command; ``RESET_XNAT=1`` is the deliberate wipe, for
+   example to repeat a first install that failed part-way. To change a running trust, use the rotate and
    upgrade sections of :doc:`onboarding-a-trust`.
 
 ***************
@@ -359,6 +450,10 @@ Every trust container is named ``trust<N>-<service>-1``, where ``<N>`` is ``FL_K
      - Check
    * - Trust not polling the hub
      - Is the stack running (``docker ps``)? Look for polling errors in ``docker logs trust<N>-trust-api-1``.
+   * - ``CERTIFICATE_VERIFY_FAILED`` in the trust-api log
+     - A proxy is re-signing the hub's HTTPS with a CA the container does not trust. Set ``SITE_CA_BUNDLE``
+       (:ref:`onprem-forward-proxy`). If it still fails and the message names a missing key identifier, the
+       proxy's certificates do not pass Python 3.13's strict X.509 checks: that is for the proxy's owner to fix.
    * - ``Connection timed out`` (FL)
      - Is a host or network firewall blocking outbound traffic on the FL port (the kit's ``FL_EDGE_PORT_OVERRIDE``,
        else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``; 443 for production, 8003 for staging)? Has the FLIP team

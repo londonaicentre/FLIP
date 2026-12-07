@@ -30,6 +30,8 @@ on:
       - "trust/seed_trust.sh"
       # The pin trustData.version must match (tests/test_trust_data_pin.py).
       - "trust/.data_version"
+      # The trust-seed hook fetches it at that ref and checks the sample data against it.
+      - "trust/.data_manifest.json"
       # Read by tests/test_plugin_roster_and_timeout.py.
       - "trust/xnat/artifacts.manifest"
       # The seed tools that same hook installs from that ref and runs (TOOLS_SPEC's
@@ -43,6 +45,10 @@ on:
       - "deploy/data_root.mk"
       # sync_k8s_kit.py reads the kit's TRUST_DATA_SEED through it.
       - "trust/deploy/scripts/trust_kit_lib.py"
+      # The chart's self-test imports these, and its tests are where they are tested (FLIP#1449).
+      - "trust/deploy/scripts/gpu_driver.py"
+      - "trust/deploy/scripts/node_checks.py"
+      - "trust/deploy/scripts/trust_checks.py"
       # Compose's xnat-db-migrate-dump reads the PostgreSQL major from .env and pipes these scripts in
       # (tests/test_makefile.py, FLIP#1812). On Helm the chart's own pre-upgrade hook replaces that step,
       # so the scripts still decide what a Compose upgrade does and the chart no longer invokes them.
@@ -62,6 +68,7 @@ on:
       - "trust/seed_trust.sh"
       # The pin trustData.version must match (tests/test_trust_data_pin.py).
       - "trust/.data_version"
+      - "trust/.data_manifest.json"
       - "trust/xnat/artifacts.manifest"
       - "trust/omop-db/**"
       - ".gitignore"
@@ -72,6 +79,10 @@ on:
       - "deploy/data_root.mk"
       # sync_k8s_kit.py reads the kit's TRUST_DATA_SEED through it.
       - "trust/deploy/scripts/trust_kit_lib.py"
+      # The chart's self-test imports these, and its tests are where they are tested (FLIP#1449).
+      - "trust/deploy/scripts/gpu_driver.py"
+      - "trust/deploy/scripts/node_checks.py"
+      - "trust/deploy/scripts/trust_checks.py"
       - "trust/xnat/.env"
       - "trust/xnat/scripts/xnat_db_*.sh"
       - "fl-services/nvflare/fl-client/fl-client/init.sh"
@@ -725,6 +736,9 @@ jobs:
         uses: helm/kind-action@v1
         with:
           cluster_name: flip-helm-test
+          # Pinned: the egress proof below needs a network that enforces NetworkPolicy, which this
+          # kind's default one does (FLIP#2079). The proof fails if a later version stops.
+          version: v0.30.0
 
       - name: Create namespace and secrets
         run: |
@@ -787,6 +801,20 @@ jobs:
         run: |
           kubectl get svc -n flip-trust
           kubectl get pods -n flip-trust
+
+      # The self-test's egress and drift checks, each run against a release it must pass and one it
+      # must not (FLIP#2079): the release as installed, a Deployment changed by hand (a field
+      # added, then its image), and the release confined to DNS-only egress.
+      - name: Prove the egress and drift checks
+        run: python3 trust/deploy/helm/ci/prove_node_checks.py --out build/node-checks
+
+      - name: Upload the check reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: node-check-reports
+          path: build/node-checks/
+          if-no-files-found: warn
 
       - name: Debug on failure
         if: failure()

@@ -5,7 +5,7 @@
 | File | Topic |
 |------|-------|
 | `source/overview.rst` | Project overview, architecture, motivation |
-| `source/components.rst` | Toctree of the component pages (Overview, Central Hub, FL nets, Trust APIs, OMOP, XNAT, PACS, Logging Stack) |
+| `source/components.rst` | Toctree of the component pages (Overview, Central Hub, FL nets, FL jobs, FL privacy, Trust APIs, OMOP, XNAT, PACS, Logging Stack) |
 | `source/sys-admin.rst` | System administration, deployment, auth configuration |
 | `source/user-guides.rst` | User-facing workflows and guides |
 | `source/api-reference.rst` | Auto-generated Python reference for `flip-utils` only (sphinx-autoapi; the hub and trust services are applications, not libraries); the REST endpoint table lives in `source/components/component-central-hub.rst` |
@@ -30,6 +30,13 @@
 | `source/deploy-flip/` | Deployment guides: `deploy-central-hub` (shared hub operations) with child `deploy-central-hub-aws-lza` (the architecture and the generated diagrams; the old `deploy-central-hub-aws` URL redirects there); `deploy-trust-node` (landing) with `trust-readiness-checklist` (the prerequisites for a trust's IG, data, PACS and IT leads: plain language, by owner, in order), `onboarding-a-trust` (the shared runbook) and the per-platform pages `deploy-flip-node-on-prem` (Docker Compose), `deploy-flip-node-kubernetes` (Helm on an existing cluster), `deploy-flip-node-aws-ec2` (AWS EC2), `deploy-flip-node-aws-eks` (Amazon EKS), `deploy-flip-node-azure` (Azure VM), `deploy-flip-node-azure-aks` (Azure AKS), `deploy-flip-node-in-tre`, `deploy-flip-node-snowflake` (Snowflake SPCS); `deploy-local-dev` (the one-host `make up` walkthrough) |
 | `source/working-with-flip-apps/` | `choosing-an-fl-framework`, `flip-utils-package` (the flip-utils SDK), the paired FLARE / Flower app-authoring pages, `wrap-model-for-deployment` (MAP tutorial) and `map-toolchain-reference` |
 | `source/troubleshooting/` | Symptom-first troubleshooting: FL training/projects, Central Hub on AWS, trust on Compose, trust on Kubernetes (index: `source/troubleshooting.rst`) |
+
+## Contributor guides (not built by Sphinx)
+
+`docs/developer/` holds the contributor runbooks that `CONTRIBUTING.md` links to, in Markdown, outside `source/` so the
+ReadTheDocs build never sees them: `dev-environment.md`, `dependencies.md`, `ci-checks.md`, `testing.md` and
+`releasing.md` (the release procedure that `scripts/release/` and the release skill follow). Building these docs, and
+the user-guide GIFs, is in `docs/README.md`.
 
 ## Paired pages
 

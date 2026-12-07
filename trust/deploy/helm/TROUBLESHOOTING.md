@@ -238,7 +238,9 @@ DNS:fl-server-net-1, DNS:fl.stag.flip.aicentre.co.uk
 
 The client connects by the hub's public FL name from its kit, so the server must
 present a cert that carries that name. The chart sets no `hostAliases` by default;
-`flClient.hostAliases` is there for a site whose DNS cannot resolve the FL name.
+`flClient.hostAliases` is there for a site whose DNS cannot resolve the FL name, or one
+on a site-to-site VPN. `trustApi.hostAliases` does the same for the hub's API name, on
+trust-api and the upgrade agent.
 
 ### 7.4 Signature PSS Padding Mismatch
 

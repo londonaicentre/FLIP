@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from flip_api.auth.access_manager import authenticate_trust
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Trust
+from flip_api.domain.schemas.cohort import OmopCohortResultsResponse
 from flip_api.domain.schemas.private import (
     AggregatedCohortStats,
     AggregatedFieldResult,
@@ -188,6 +189,143 @@ class TestSaveIndividualResult:
         mock_db_session.commit.assert_not_called()
         mock_db_session.rollback.assert_called_once()
 
+    def test_save_keeps_only_the_fixed_series(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        """A series named after a column of the query's result is not stored, whatever the trust sent."""
+        marker = "QRYMARK7"
+        sample_cohort_dict["data"] = [
+            {"name": "Counts", "results": [{"value": f"{marker}\nalias", "count": 1}]},
+            {"name": "Nulls", "results": [{"value": f"{marker}\nalias", "count": 9}]},
+            {"name": "Sex Distribution", "results": [{"value": "F", "count": 10}]},
+        ]
+        mock_db_session.exec.return_value.first.return_value = None
+
+        _save_individual_result(mock_db_session, OmopCohortResults(**sample_cohort_dict))
+
+        stored = mock_db_session.add.call_args[0][0].data
+        assert marker not in stored
+        assert json.loads(stored)["data"] == [{"name": "Sex Distribution", "results": [{"value": "F", "count": 10}]}]
+
+    @pytest.mark.parametrize(
+        ("reported", "stored"),
+        [
+            ("400: The table 'ROWMARK7' does not exist.", "internal_error"),
+            ('psycopg2.errors.UndefinedTable: relation "ROWMARK7" does not exist', "internal_error"),
+            ("500: query_failed", "query_failed"),
+            (None, None),
+        ],
+        ids=["wrapped-detail", "driver-text", "known-category", "no-error"],
+    )
+    def test_save_stores_an_error_as_its_category(
+        self, mock_db_session: MagicMock, sample_cohort_dict: dict, reported, stored
+    ):
+        """The error text a trust reports is not kept: the stored row holds the category alone."""
+        mock_db_session.exec.return_value.first.return_value = None
+        payload = OmopCohortResults(**{**sample_cohort_dict, "record_count": 0, "data": [], "error": reported})
+
+        _save_individual_result(mock_db_session, payload)
+
+        row = mock_db_session.add.call_args[0][0].data
+        assert "ROWMARK7" not in row
+        assert json.loads(row)["error"] == stored
+
+
+class TestInvalidQueryReason:
+    """The validator's reason for refusing a query is the one error text the hub keeps and shows."""
+
+    REASON = "'pg_sleep' is not an allowed function."
+
+    def _saved(self, mock_db_session: MagicMock, sample_cohort_dict: dict, **fields) -> dict:
+        mock_db_session.exec.return_value.first.return_value = None
+        payload = OmopCohortResults(**{**sample_cohort_dict, "record_count": 0, "data": [], **fields})
+        _save_individual_result(mock_db_session, payload)
+        return json.loads(mock_db_session.add.call_args[0][0].data)
+
+    def test_the_reason_is_stored_beside_the_category(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        stored = self._saved(mock_db_session, sample_cohort_dict, error="invalid_query", error_detail=self.REASON)
+
+        assert stored["error"] == "invalid_query"
+        assert stored["error_detail"] == self.REASON
+
+    @pytest.mark.parametrize(
+        "error",
+        ["query_failed", "500: query_failed", "internal_error", "400: The table 'ROWMARK7' does not exist.", "boom"],
+    )
+    def test_no_other_category_keeps_words(self, mock_db_session: MagicMock, sample_cohort_dict: dict, error):
+        """Whatever a trust sends as ``error_detail``, it is kept for an invalid query alone."""
+        stored = self._saved(
+            mock_db_session, sample_cohort_dict, error=error, error_detail="relation ROWMARK7 does not exist"
+        )
+
+        assert stored["error_detail"] is None
+        assert "ROWMARK7" not in json.dumps(stored)
+
+    def test_the_stored_reason_is_bounded_and_printable(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        stored = self._saved(
+            mock_db_session, sample_cohort_dict, error="invalid_query", error_detail="bad\x1b[4m\n" + "x" * 5000
+        )
+
+        assert len(stored["error_detail"]) == 500
+        assert stored["error_detail"].isprintable()
+
+    def test_the_reason_reaches_the_submitter_through_the_results_route(self, mock_db_session: MagicMock):
+        """Aggregated into the stats the hub stores, and served by ``GET /cohort/{query_id}``."""
+        from flip_api.cohort_services.get_cohort_query_results import get_cohort_query_results
+
+        refused, failed, answered = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        rows = [
+            (
+                "Trust A",
+                refused,
+                TrustSpecificData(
+                    record_count=0, data=[], error="invalid_query", error_detail=self.REASON
+                ).model_dump_json(),
+            ),
+            (
+                "Trust B",
+                failed,
+                # A database failure: a category, and no words even if a trust sent some.
+                TrustSpecificData(
+                    record_count=0, data=[], error="500: query_failed", error_detail="relation ROWMARK7 does not exist"
+                ).model_dump_json(),
+            ),
+            ("Trust C", answered, TrustSpecificData(record_count=12, data=[]).model_dump_json()),
+        ]
+        stats_row = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = rows
+        mock_db_session.exec.return_value.first.return_value = stats_row
+
+        _aggregate_and_save_results(mock_db_session, uuid.uuid4())
+
+        assert "ROWMARK7" not in stats_row.stats
+        read_db = MagicMock()
+        read_db.exec.side_effect = [
+            MagicMock(first=MagicMock(return_value="query-id")),
+            MagicMock(first=MagicMock(return_value=stats_row.stats)),
+            MagicMock(all=MagicMock(return_value=[])),
+        ]
+        with patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True):
+            response = get_cohort_query_results(query_id=uuid.uuid4(), db=read_db, user_id=uuid.uuid4())
+
+        assert isinstance(response, OmopCohortResultsResponse)
+        assert response.trust_errors == {
+            str(refused): f"Invalid query: {self.REASON}",
+            str(failed): "query_failed",
+        }
+        assert response.trust_record_counts == {str(answered): 12}
+        assert response.record_count == 12
+
+    def test_an_invalid_query_without_a_reason_is_shown_as_its_category(self, mock_db_session: MagicMock):
+        trust_id = uuid.uuid4()
+        stats_row = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [
+            ("T", trust_id, TrustSpecificData(record_count=0, data=[], error="invalid_query").model_dump_json())
+        ]
+        mock_db_session.exec.return_value.first.return_value = stats_row
+
+        _aggregate_and_save_results(mock_db_session, uuid.uuid4())
+
+        assert json.loads(stats_row.stats)["trust_errors"] == {str(trust_id): "invalid_query"}
+
 
 class TestAggregateAndSaveResults:
     @pytest.fixture
@@ -197,10 +335,10 @@ class TestAggregateAndSaveResults:
     @pytest.fixture
     def mock_aggregation_select_success(self, mock_db_session: MagicMock):
         trust_a_data_str = TrustSpecificData(
-            record_count=2, data=[OmopData(name="age", results=[Results(value="<50", count=2)])]
+            record_count=2, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=2)])]
         ).model_dump_json()
         trust_b_data_str = TrustSpecificData(
-            record_count=3, data=[OmopData(name="age", results=[Results(value="<50", count=3)])]
+            record_count=3, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=3)])]
         ).model_dump_json()
 
         mock_select_result = [
@@ -278,10 +416,10 @@ class TestAggregateAndSaveResults:
         trust_c_id = uuid.uuid4()
 
         trust_a_data = TrustSpecificData(
-            record_count=7, data=[OmopData(name="age", results=[Results(value="<50", count=7)])]
+            record_count=7, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=7)])]
         ).model_dump_json()
         trust_b_data = TrustSpecificData(
-            record_count=4, data=[OmopData(name="age", results=[Results(value="<50", count=4)])]
+            record_count=4, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=4)])]
         ).model_dump_json()
         trust_c_data = TrustSpecificData(record_count=0, data=[]).model_dump_json()
 
@@ -305,6 +443,31 @@ class TestAggregateAndSaveResults:
             str(trust_c_id): 0,
         }
 
+    def test_aggregate_leaves_out_series_a_stored_row_still_holds(
+        self, mock_db_session: MagicMock, query_id_for_agg: UUID
+    ):
+        """A result stored before the series were fixed still aggregates, without its other series."""
+        marker = "QRYMARK7"
+        trust_id = uuid.uuid4()
+        trust_data = TrustSpecificData(
+            record_count=30,
+            data=[
+                OmopData(name="Counts", results=[Results(value=f"{marker}\nalias", count=1)]),
+                OmopData(name="Nulls", results=[Results(value=f"{marker}\nalias", count=29)]),
+                OmopData(name="Modality Distribution", results=[Results(value="Computed tomography", count=30)]),
+            ],
+        ).model_dump_json()
+        existing_stats_mock = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [("Trust A", trust_id, trust_data)]
+        mock_db_session.exec.return_value.first.return_value = existing_stats_mock
+
+        _aggregate_and_save_results(mock_db_session, query_id_for_agg)
+
+        assert marker not in existing_stats_mock.stats
+        saved = json.loads(existing_stats_mock.stats)
+        assert saved["record_count"] == 30
+        assert [series["name"] for series in saved["trusts_results"]] == ["Modality Distribution"]
+
     def test_aggregate_flags_suppressed_trusts(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
         """A privacy-suppressed trust still counts as "responded" (count 0 in
         trust_record_counts) but is also listed in ``trust_suppressed`` so the UI
@@ -313,7 +476,7 @@ class TestAggregateAndSaveResults:
         trust_b_id = uuid.uuid4()
 
         trust_a_data = TrustSpecificData(
-            record_count=7, data=[OmopData(name="age", results=[Results(value="<50", count=7)])]
+            record_count=7, data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=7)])]
         ).model_dump_json()
         # Below-threshold trust: count suppressed to 0, suppressed=True.
         trust_b_data = TrustSpecificData(record_count=0, data=[], suppressed=True).model_dump_json()
@@ -343,7 +506,7 @@ class TestAggregateAndSaveResults:
 
         trust_a_data = TrustSpecificData(
             record_count=5,
-            data=[OmopData(name="age", results=[Results(value="<50", count=5)])],
+            data=[OmopData(name="Age Distribution", results=[Results(value="40-49", count=5)])],
         ).model_dump_json()
         # Raw trust-side error text — must be redacted to a safe category
         # (S-8) before the UI sees it.

@@ -13,13 +13,13 @@
 
 [project]
 name = "flip-fl-api-flower"
-version = "0.16.2"
+version = "0.17.1"
 description = "FL API for Flower deployment runtime."
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "boto3>=1.40.0",  # fl-api replaces the ServerApp ECS task around each run (#2162)
     "fastapi>=0.115.11",
-    "flwr>=1.43.0",
+    "flwr>=1.45.0",
     "pydantic>=2.11.0",
     "pydantic-settings>=2.11.0",
     "tomlkit>=0.14.0",

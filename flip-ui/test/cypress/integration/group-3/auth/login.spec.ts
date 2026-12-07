@@ -28,16 +28,6 @@ describe("the login page", () => {
         cy.getBySel("login-btn").click();
         cy.contains("Please enter a valid email address").should("be.visible");
 
-        cy.log("Shows error with too-short password");
-        cy.getBySel("username").clear().type("HasResearcherRole@gmail.com");
-        // "Aa1!" passes special/upper/lower/digit so the only failing yup
-        // validator left is min(8). Using e.g. "Pass" instead would trip
-        // the missing-digit matcher first and yup (abortEarly: true)
-        // would surface that message instead.
-        cy.getBySel("password").clear().type("Aa1!");
-        cy.getBySel("login-btn").click();
-        cy.contains("Your password must be at least 8 characters").should("be.visible");
-
         cy.intercept(
             "POST",
             "https://cognito-idp.eu-west-2.amazonaws.com/", { statusCode: 500 }

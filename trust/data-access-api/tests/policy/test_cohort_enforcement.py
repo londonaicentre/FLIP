@@ -222,7 +222,7 @@ def test_statistics_policy_denial_is_suppressed_not_errored(mock_get_records, mo
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=AUTH_HEADERS,
+        headers=WRITE_AUTH_HEADERS,
     )
 
     assert response.status_code == 200
@@ -264,7 +264,7 @@ def test_statistics_does_not_open_the_envelope_when_no_rule_scopes_projects(
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=AUTH_HEADERS,
+        headers=WRITE_AUTH_HEADERS,
     )
 
     assert response.status_code == 200
@@ -300,7 +300,7 @@ def test_statistics_opens_the_envelope_when_a_rule_scopes_projects(
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=AUTH_HEADERS,
+        headers=WRITE_AUTH_HEADERS,
     )
 
     # P_ALLOWED is not in the allowlist, so the request falls to the default deny.
@@ -344,7 +344,7 @@ def test_statistics_denial_logs_the_project_it_blocked(
                 "query": "SELECT 1",
                 "trust_id": "t1",
             },
-            headers=AUTH_HEADERS,
+            headers=WRITE_AUTH_HEADERS,
         )
 
     assert response.status_code == 200
@@ -392,7 +392,34 @@ def test_an_invalid_query_is_refused_as_invalid_whether_or_not_a_rule_denies(
     for policy in (None, _policy(_DENY_ALL.format(action=action))):
         mock_get_policy.return_value = policy
         with patch("data_access_api.routers.cohort.validate_query", side_effect=invalid):
-            responses.append(client.post(path, json=payload, headers=AUTH_HEADERS))
+            responses.append(client.post(path, json=payload, headers=WRITE_AUTH_HEADERS))
+
+    assert [r.status_code for r in responses] == [400, 400]
+    assert responses[0].json() == responses[1].json()
+    mock_get_records.assert_not_called()
+
+
+@patch("data_access_api.routers.cohort.decrypt", return_value=P_DENIED)
+@patch("data_access_api.routers.cohort.get_policy")
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_query_with_no_subject_column_is_refused_the_same_whether_or_not_a_rule_denies(
+    mock_get_records, mock_get_settings, mock_get_policy, mock_decrypt
+):
+    """Judged from the text before the policy, so the refusal cannot tell the caller a rule exists."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
+    payload = {
+        "encrypted_project_id": "sealed",
+        "query_id": "q1",
+        "query_name": "q",
+        "query": "SELECT value_as_number FROM omop.observation",
+        "trust_id": "t1",
+    }
+
+    responses = []
+    for policy in (None, _policy(_DENY_ALL.format(action="cohort.statistics"))):
+        mock_get_policy.return_value = policy
+        responses.append(client.post("/cohort", json=payload, headers=WRITE_AUTH_HEADERS))
 
     assert [r.status_code for r in responses] == [400, 400]
     assert responses[0].json() == responses[1].json()
@@ -422,7 +449,7 @@ def test_statistics_applies_the_policy_threshold(
     response = client.post(
         "/cohort",
         json={"encrypted_project_id": "sealed", "query_id": "q1", "query_name": "q", "query": "x", "trust_id": "t1"},
-        headers=AUTH_HEADERS,
+        headers=WRITE_AUTH_HEADERS,
     )
 
     assert response.status_code == 200
@@ -495,7 +522,7 @@ def test_statistics_refuses_an_envelope_it_cannot_open_when_a_rule_needs_the_pro
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=AUTH_HEADERS,
+        headers=WRITE_AUTH_HEADERS,
     )
 
     assert response.status_code == 400

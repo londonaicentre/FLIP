@@ -113,7 +113,7 @@ function rawFiles(): Record<string, Json> {
         "cohort.json": {
             recordCount: 1600,
             trustsResults: [{
-                name: "Counts",
+                name: "Modality Distribution",
                 results: [
                     {
                         trustId: PROD_A.id,

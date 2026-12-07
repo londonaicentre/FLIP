@@ -39,7 +39,26 @@
             <div v-else data-test="no-results-message">
                 <div class="py-4">
                     <div>
-                        <p class="mt-2 text-lg text-gray-500 dark:text-gray-300">
+                        <!-- Records but no series: results stored before the charts were
+                        limited to the age, sex and modality distributions. -->
+                        <p
+                            v-if="results.recordCount > 0"
+                            data-test="no-charts-message"
+                            class="mt-2 text-lg text-gray-500 dark:text-gray-300"
+                        >
+                            No charts are available for these results.
+                        </p>
+                        <!-- No trust answered and at least one failed: the query was never counted,
+                        so the record count is not the reason (#1699). -->
+                        <p
+                            v-else-if="noTrustAnswered && results.trustFailed?.length"
+                            data-test="trusts-failed-message"
+                            class="mt-2 text-lg text-gray-500 dark:text-gray-300"
+                        >
+                            No results can be shown as no trust could run the query. Ask your FLIP
+                            administrator to check the trusts, then run the query again.
+                        </p>
+                        <p v-else class="mt-2 text-lg text-gray-500 dark:text-gray-300">
                             No results can be shown as your query did not return enough records.
                             Please expand your search.
                         </p>
@@ -53,7 +72,7 @@
 <script lang="ts" setup>
 import { whenever } from "@vueuse/core";
 import useSWRV from "swrv";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import AiChart from "@/components/AiChart/AiCohortChart.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
@@ -69,6 +88,11 @@ withDefaults(defineProps<IProps>(), { submitting: false });
 const projectStore = useProjectStore();
 
 const results = ref();
+
+// True when no trust posted a count or an error for the query.
+const noTrustAnswered = computed(() =>
+    !Object.keys(results.value?.trustRecordCounts ?? {}).length
+    && !Object.keys(results.value?.trustErrors ?? {}).length);
 
 const { data } = useSWRV(
     () =>

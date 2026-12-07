@@ -40,6 +40,12 @@ case "$1 $2" in
   "cluster-info "*) echo 'services is forbidden' >&2; exit 1 ;;
   "get namespace") [ -n "$NAMESPACE_EXISTS" ] || exit 1 ;;
   "get storageclass") echo 'storageclasses is forbidden' >&2; exit 1 ;;
+  "get secret")
+    case "$*" in
+      *jsonpath*) [ "$3" = "$OWNED_SECRET" ] && echo "$RELEASE_NAME" ;;
+      *) [ -n "$SECRET_FORBIDDEN" ] && { echo 'secrets "x" is forbidden' >&2; exit 1; }
+         case " $SECRETS_PRESENT " in *" $3 "*) ;; *) exit 1 ;; esac ;;
+    esac ;;
   "auth can-i") case " $DENY " in *" $4 "*) echo no; exit 1 ;; *) echo yes ;; esac ;;
 esac
 exit 0
@@ -64,6 +70,10 @@ def _preflight(tmp_path: Path, **env: str) -> tuple[str, str]:
             "NAMESPACE": "flip-site",
             "NAMESPACE_EXISTS": "1",
             "DENY": "namespaces storageclasses",
+            "RELEASE_NAME": "trust-release",
+            "TRUST_SECRET_REF": "flip-trust-secrets",  # pragma: allowlist secret (a Secret's name)
+            "CHART_OWN_SECRET": "trust-release-flip-trust-secrets",  # pragma: allowlist secret (a Secret's name)
+            "SECRETS_PRESENT": "flip-trust-secrets",  # pragma: allowlist secret (Secret names)
             **env,
         },
     )
@@ -117,6 +127,42 @@ def test_storage_classes_the_account_cannot_list_are_not_reported_as_missing(tmp
     assert "No default StorageClass found" not in out
 
 
+@pytest.mark.skipif((CHART_DIR / "values-secrets.yaml").exists(), reason="this checkout holds a values-secrets.yaml")
+def test_a_first_install_without_the_secrets_file_is_refused(tmp_path):
+    """It only warned: every pod then waited on a Secret nothing creates, and the release stayed pending-install."""
+    out, _ = _preflight(tmp_path, SECRETS_PRESENT="")
+    assert "holds no Secret 'flip-trust-secrets'" in out
+    assert "generate_values.py" in out
+    assert "chart defaults" not in out
+    assert "Secret 'flip-trust-secrets', already in 'flip-site'" in _preflight(tmp_path)[0], (
+        "one made outside it is enough"
+    )
+
+
+@pytest.mark.skipif((CHART_DIR / "values-secrets.yaml").exists(), reason="this checkout holds a values-secrets.yaml")
+def test_a_secret_the_pods_do_not_read_is_not_enough(tmp_path):
+    """patch-kit-secrets leaves the release-named Secret behind; without the file the pods read existingName."""
+    out, _ = _preflight(tmp_path, SECRETS_PRESENT="trust-release-flip-trust-secrets")
+    assert "holds no Secret 'flip-trust-secrets'" in out
+
+
+@pytest.mark.skipif((CHART_DIR / "values-secrets.yaml").exists(), reason="this checkout holds a values-secrets.yaml")
+def test_an_upgrade_that_would_delete_the_releases_own_secret_is_refused(tmp_path):
+    out, _ = _preflight(tmp_path, OWNED_SECRET="trust-release-flip-trust-secrets")
+    assert "this release created 'trust-release-flip-trust-secrets' from it" in out
+
+
+@pytest.mark.skipif((CHART_DIR / "values-secrets.yaml").exists(), reason="this checkout holds a values-secrets.yaml")
+def test_secrets_from_other_values_or_an_unreadable_namespace_are_not_refused(tmp_path):
+    created = _preflight(tmp_path, SECRETS_PRESENT="", TRUST_SECRET_REF="trust-release-flip-trust-secrets")[0]
+    assert "the chart creates the trust Secret from your other values" in created
+    custom = _preflight(tmp_path, SECRETS_PRESENT="site-vault", TRUST_SECRET_REF="site-vault")[0]
+    assert "Secret 'site-vault', already in 'flip-site'" in custom
+    forbidden = _preflight(tmp_path, SECRET_FORBIDDEN="1")[0]
+    assert "cannot read Secrets in 'flip-site'" in forbidden
+    assert "holds no Secret" not in forbidden
+
+
 @pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
 class TestMakefile:
     def _dry_run(self, target: str) -> str:
@@ -131,6 +177,8 @@ class TestMakefile:
     def test_the_preflight_is_told_the_kinds_this_deploy_renders(self):
         recipe = self._dry_run("preflight")
         assert 'CHART_KINDS="$(helm template' in recipe
+        assert "TRUST_SECRET_REF=" in recipe
+        assert "CHART_OWN_SECRET=" in recipe
         assert "sed -n 's/^kind: //p'" in recipe
 
     def test_a_deploy_never_patches_a_namespace_that_exists(self):

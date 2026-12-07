@@ -23,7 +23,8 @@ All outputs land under the shared, gitignored `fl-tutorials/data/` root, so one
 download serves both backends' harnesses (the FLARE simulator via each tutorial's
 `.env.app`, Flower's via `flower/sim-tutorial.sh`).
 
-Invoke the targets through the fl-tutorials root Makefile (which forwards here):
+Invoke the targets through the fl-tutorials root Makefile (which forwards here). `make -C fl-tutorials help` lists the
+downloads with the tutorials they serve; `make -C fl-tutorials help-data` lists the publishing steps below:
 
 ```bash
 # x-ray
