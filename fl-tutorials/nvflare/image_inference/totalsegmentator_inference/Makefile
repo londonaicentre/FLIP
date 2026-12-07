@@ -24,13 +24,13 @@ include ./.env.app
 export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
-.PHONY: run export sim download-weights overlay-figure clean
+.PHONY: run export sim download-weights overlay-figure clean help
 
 # --- Weights download ---
 # TotalSegmentator's weights are not uploaded with the app and are never fetched at run time: at a trust they are in
 # the FL client image, and here they are staged once, host-side, into the gitignored data root. config.json is
 # written first so TotalSegmentator keeps it: its own would turn usage statistics on.
-download-weights:
+download-weights: ## Download TotalSegmentator's `total` weights into the local data root (first run only)
 	@set -e; \
 	dst="$(abspath $(TOTALSEG_HOME_DIR))"; \
 	mkdir -p "$$dst"; \
@@ -43,12 +43,12 @@ download-weights:
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app and
 # invokes `make run`, which delegates to `sim` (the recipe/simulator path via job.py) after
 # ensuring the weights are present.
-run: download-weights sim
+run: download-weights sim ## Download the weights, then run in the simulator (what run-tutorial runs)
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_inference/ including meta.json, app/config/, and
 # app/custom/ (bundled flip/ package + staged app_files/). No weights are needed: the job carries none.
-export:
+export: ## Write the FLARE job to ./fl_job without running it (no GPU or weights needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -61,7 +61,7 @@ export:
 # DEV_IMAGES_DIR/DEV_DATAFRAME are resolved to absolute paths so the simulator's client workers
 # (which run from the workspace dir, not here) find the LOCAL_DEV dataset. The same goes for the weights
 # and for DEV_MASKS_DIR, where a local run keeps its masks (at a trust they go to XNAT).
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU, the dataset and the weights)
 	DEV_IMAGES_DIR="$(abspath $(DEV_IMAGES_DIR))" \
 	DEV_DATAFRAME="$(abspath $(DEV_DATAFRAME))" \
 	TOTALSEG_HOME_DIR="$(abspath $(TOTALSEG_HOME_DIR))" \
@@ -70,9 +70,12 @@ sim:
 		--n_clients 2
 
 # --- README figure (after a simulator run) ---
-overlay-figure:
+overlay-figure: ## Redraw the README figure from a simulator run's masks
 	$(UV_RUN) --with matplotlib python docs/make_overlay_figure.py \
 		--images-dir "$(abspath $(DEV_IMAGES_DIR))" --masks-dir "$(abspath $(DEV_MASKS_DIR))"
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'
