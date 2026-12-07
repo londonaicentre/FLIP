@@ -25,6 +25,7 @@ reports the way it reports its losses: ``SummaryWriter.add_scalar`` on NVFLARE, 
 import logging
 from pathlib import Path
 
+import pandas as pd
 import requests
 
 from flip.constants.flip_constants import ResourceType
@@ -80,19 +81,33 @@ class StudyFetcher:
         self._resource_type = resource_type
         self.fetched = 0
         self.skipped: list[str] = []
+        self.rows_without_accession = 0
+        # Each accession id's answer. A cohort can name a study on several rows: it is fetched and counted once.
+        self._folders: dict[str, Path | None] = {}
 
     def fetch(self, accession_id: str) -> Path | None:
         """Fetch one study's images.
 
-        Args:
-            accession_id (str): The study's accession id.
+        A study the cohort names on several rows is fetched once: later calls return the first answer and
+                count nothing. A row with no accession id (None or NaN, as a LEFT JOIN onto the imaging table gives a
+                patient with no study) names no study, so it is passed over and is in neither count.
 
-        Returns:
-            Path | None: The study's folder, or None when imaging-api has no images for it (404).
+                Args:
+                    accession_id (str): The study's accession id.
 
-        Raises:
-            requests.RequestException: Any failure other than a 404 from imaging-api.
+                Returns:
+                    Path | None: The study's folder, or None when the row has no accession id or imaging-api has no
+                    images for the study (404).
+
+                Raises:
+                    requests.RequestException: Any failure other than a 404 from imaging-api.
+                    TypeError: If ``accession_id`` is neither a string nor null.
         """
+        if not isinstance(accession_id, str) and pd.isna(accession_id):
+            self.rows_without_accession += 1
+            return None
+        if accession_id in self._folders:
+            return self._folders[accession_id]
         try:
             folder = self._flip.get_by_accession_number(
                 self._project_id, accession_id, resource_type=self._resource_type
@@ -102,9 +117,11 @@ class StudyFetcher:
                 raise
             logger.warning("Skipping accession_id=%s: imaging-api has no images for it (404)", accession_id)
             self.skipped.append(accession_id)
+            self._folders[accession_id] = None
             return None
         self.fetched += 1
-        return Path(folder)
+        self._folders[accession_id] = Path(folder)
+        return self._folders[accession_id]
 
     def check(self) -> None:
         """Log what was skipped, and stop the run when too few studies were fetched.
@@ -115,6 +132,8 @@ class StudyFetcher:
             TooFewStudiesError: If no study, or less than ``min_fetched_fraction`` of them, was fetched.
         """
         requested = self.fetched + len(self.skipped)
+        if self.rows_without_accession:
+            logger.warning("Passed over %d cohort rows that have no accession id", self.rows_without_accession)
         if self.skipped:
             logger.warning(
                 "Skipped %d of %d studies that imaging-api has no images for: %s",
@@ -133,14 +152,19 @@ class StudyFetcher:
     def metrics(self, training_samples: int) -> dict[str, int]:
         """The counts to report to the Central Hub as this site's metrics.
 
-        Args:
-            training_samples (int): The items the training loader iterates, after the app's own checks.
+        The study counts are of distinct studies. They are left out when no study was asked for through this
+                fetcher, as when an app reads its images from a local folder in the simulator: a zero there would say
+                the site fetched nothing.
 
-        Returns:
-            dict[str, int]: ``STUDIES_FETCHED``, ``STUDIES_SKIPPED`` and ``TRAINING_SAMPLES``.
+                Args:
+                    training_samples (int): The items the training loader iterates, after the app's own checks.
+
+                Returns:
+                    dict[str, int]: ``TRAINING_SAMPLES``, and ``STUDIES_FETCHED`` and ``STUDIES_SKIPPED`` when any study
+                    was asked for.
         """
-        return {
-            "STUDIES_FETCHED": self.fetched,
-            "STUDIES_SKIPPED": len(self.skipped),
-            "TRAINING_SAMPLES": training_samples,
-        }
+        metrics = {"TRAINING_SAMPLES": training_samples}
+        if self.fetched or self.skipped:
+            metrics["STUDIES_FETCHED"] = self.fetched
+            metrics["STUDIES_SKIPPED"] = len(self.skipped)
+        return metrics

@@ -14,6 +14,7 @@
 from pathlib import Path
 from unittest.mock import Mock
 
+import pandas as pd
 import pytest
 import requests
 
@@ -65,6 +66,40 @@ def test_metrics_carry_counts_only(tmp_path: Path) -> None:
         "STUDIES_SKIPPED": 1,
         "TRAINING_SAMPLES": 7,
     }
+
+
+def test_metrics_leave_out_study_counts_when_no_study_was_asked_for() -> None:
+    # An app that reads a local folder in the simulator never calls fetch: a zero would say nothing was fetched.
+    fetcher = StudyFetcher(_flip({}), "project", ResourceType.DICOM)
+
+    assert fetcher.metrics(training_samples=7) == {"TRAINING_SAMPLES": 7}
+
+
+def test_a_study_named_on_several_rows_is_fetched_and_counted_once(tmp_path: Path) -> None:
+    flip = _flip({"ACC1": tmp_path, "ACC2": _http_error(404)})
+    fetcher = StudyFetcher(flip, "project", ResourceType.NIFTI)
+
+    folders = [fetcher.fetch(accession) for accession in ("ACC1", "ACC2", "ACC1", "ACC2")]
+
+    assert folders == [tmp_path, None, tmp_path, None]
+    assert fetcher.fetched == 1
+    assert fetcher.skipped == ["ACC2"]
+    assert flip.get_by_accession_number.call_count == 2
+
+
+@pytest.mark.parametrize("missing", [None, float("nan"), pd.NA], ids=["none", "nan", "pd-na"])
+def test_a_row_with_no_accession_id_is_passed_over_and_not_counted(tmp_path: Path, missing: object) -> None:
+    flip = _flip({"ACC1": tmp_path})
+    fetcher = StudyFetcher(flip, "project", ResourceType.NIFTI)
+
+    assert fetcher.fetch(missing) is None  # type: ignore[arg-type]
+    assert fetcher.fetch("ACC1") == tmp_path
+
+    assert fetcher.rows_without_accession == 1
+    assert fetcher.fetched == 1
+    assert fetcher.skipped == []
+    fetcher.check()  # the row is no study, so it does not count against the floor
+    flip.get_by_accession_number.assert_called_once()
 
 
 def test_too_few_studies_stops_the_run_with_counts_and_no_ids(tmp_path: Path) -> None:
