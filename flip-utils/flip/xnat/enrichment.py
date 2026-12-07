@@ -42,6 +42,8 @@ DEFAULT_RENAME = ("input_", "label_")
 """Default (source prefix, target prefix) used to derive a label's name from its image's name."""
 
 DEFAULT_IMAGE_PREFIX = "input_"
+# How often the conversion wait repeats an unchanged count, in seconds.
+STILL_WAITING_EVERY_S = 60
 """Filename prefix of a converted image, as XNAT's DICOM-to-NIfTI conversion names it."""
 
 
@@ -646,15 +648,21 @@ def wait_for_conversion(
     """
     done: list[set[tuple[str, str]]] = [set() for _ in clients]
     deadline = clock() + timeout_s
-    last = ""
+    last, last_logged = "", clock()
     while True:
         states = [
             _poll_conversion(client, flip_project_id, resource, prefix, seen) for client, seen in zip(clients, done)
         ]
         summary = "; ".join(state.render() for state in states)
+        now = clock()
         if summary != last:
             logger.info(summary)
-            last = summary
+            last, last_logged = summary, now
+        elif now - last_logged >= STILL_WAITING_EVERY_S:
+            # An unchanged count is otherwise silent, and a conversion that has stalled looks like a hang.
+            waited = now - (deadline - timeout_s)
+            logger.info(f"Still waiting after {waited:.0f} s of {timeout_s:g} s: {summary}")
+            last_logged = now
         if all(state.converted or state.absent for state in states) and any(state.converted for state in states):
             return True, states
         if clock() >= deadline:

@@ -100,7 +100,8 @@ flip-xnat wait-converted --flip-project-id <uuid> --xnat-url <url> [--xnat-url <
 Waits until every scan of the project holds a converted `input_*` image in its `NIFTI` resource, on every XNAT
 given. XNAT converts DICOM to NIfTI after the image pull has counted a study, so a job or an upload started
 straight after the pull finds only part of the cohort. Exit 0 when everything is converted, 1 on a timeout, with
-one line per XNAT saying how many scans are converted.
+one line per XNAT saying how many scans are converted. While it waits it prints the counts when they change, and once a
+minute when they do not.
 
 | Flag | Purpose |
 | ---- | ------- |

@@ -81,6 +81,22 @@ class TestWaitForConversion:
         assert clock.sleeps == 3
         assert states[0].scans_converted == 2
 
+    def test_an_unchanged_count_is_repeated_once_a_minute(self, caplog):
+        """The count is logged when it changes, so a stalled conversion would otherwise print nothing."""
+        clock = Clock()
+
+        with caplog.at_level("INFO"):
+            wait_for_conversion(
+                [_client("a", [])], "flip-uuid", timeout_s=150, poll_s=10, sleep=clock.sleep, clock=clock
+            )
+
+        still_waiting = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Still waiting")]
+        assert [m.split(":")[0] for m in still_waiting] == [
+            "Still waiting after 60 s of 150 s",
+            "Still waiting after 120 s of 150 s",
+        ]
+        assert "0/2 scan(s) converted" in still_waiting[0]
+
     def test_a_resource_holding_only_other_files_is_not_converted(self):
         clock = Clock()
 
