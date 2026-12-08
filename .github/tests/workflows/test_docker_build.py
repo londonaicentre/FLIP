@@ -110,6 +110,73 @@ class FlipReleaseBuildArg(unittest.TestCase):
                 assert "ENV FLIP_RELEASE=${FLIP_RELEASE}" in text, dockerfile
 
 
+# The composes development pulls with the API images each one names.
+DEV_COMPOSES = {
+    "deploy/compose/compose.development.yml": ("flip-api",),
+    "trust/deploy/compose/compose_trust.development.yml": ("imaging-api", "data-access-api", "trust-api"),
+}
+# Everything that deploys an API image: the prod composes, the chart, the hub's ECS task, the Snowflake specs.
+DEPLOYED = (
+    "deploy/compose/compose.prod.yml",
+    "trust/deploy/compose/compose_trust.prod.yml",
+    "trust/deploy/helm/values.yaml",
+    "deploy/aws/ecs_tasks.tf",
+    "trust/deploy/snowflake/spec_templates.py",
+)
+
+
+class DevelopmentImages(unittest.TestCase):
+    """Each API image is published twice (FLIP#2276): `<image>`, the Dockerfile's production target, which
+    every deployment runs and which holds no dev-group package, and `<image>-dev`, the development target,
+    which the dev composes pull because `make test` and `make debug` run inside it."""
+
+    def test_the_workflows_publish_production_as_the_image_and_development_as_its_dev_image(self) -> None:
+        for name in API_WORKFLOWS:
+            text = code_text(WORKFLOWS / name)
+            image = re.search(r"^      IMAGE_NAME: (\S+)$", text, re.M)
+            assert image, name
+            with self.subTest(workflow=name):
+                assert f"      DEV_IMAGE_NAME: {image[1]}-dev\n" in text, name
+                assert 'echo "dev_tags=${DEV_TAGS}" >> $GITHUB_OUTPUT' in text, name
+                production = step_block(text, "Build Docker image")
+                assert "DOCKER_TAGS: ${{ steps.tags.outputs.tags }}" in production, name
+                assert "docker build --target production " in production, name
+                development = step_block(text, "Build and push the development image")
+                assert "DOCKER_TAGS: ${{ steps.tags.outputs.dev_tags }}" in development, name
+                assert "docker build --target development " in development, name
+                assert "FLIP_RELEASE: ${{ steps.tags.outputs.release }}" in development, name
+                # The production push first: the hub's Terraform apply waits for flip-api's sha tag.
+                assert text.index("- name: Push Docker image") < text.index(
+                    "- name: Build and push the development image"
+                ), name
+
+    def test_only_the_development_stage_adds_the_dev_group(self) -> None:
+        for dockerfile in API_WORKFLOWS.values():
+            text = code_text(GITHUB_DIR.parent / dockerfile)
+            with self.subTest(dockerfile=dockerfile):
+                stages = re.findall(r"^FROM \S+ AS (\w+)$", text, re.M)
+                # Production last, so a build without --target still produces it.
+                assert stages == ["base", "development", "production"], stages
+                base, development, production = re.split(r"^FROM \S+ AS \w+$", text, flags=re.M)[1:]
+                assert "RUN uv sync --locked --no-dev\n" in base, dockerfile
+                assert "RUN uv sync --locked\n" in development, dockerfile
+                assert "uv sync" not in production, dockerfile
+                # Otherwise `uv run` at start would sync the dev group into the production image.
+                assert re.search(r"^ENV .*\bUV_NO_SYNC=1\b", base, re.M), dockerfile
+
+    def test_development_pulls_the_dev_images_and_nothing_deployed_does(self) -> None:
+        repo = GITHUB_DIR.parent
+        for path, images in DEV_COMPOSES.items():
+            text = code_text(repo / path)
+            for image in images:
+                with self.subTest(compose=path, image=image):
+                    assert re.search(rf"^    image: \S*[/}}]{image}-dev:\$\{{DOCKER_TAG\}}$", text, re.M), image
+        for path in DEPLOYED:
+            text = code_text(repo / path)
+            with self.subTest(deployed=path):
+                assert not re.search(r"\b(flip|trust|imaging|data-access)-api-dev\b", text), path
+
+
 class XnatBuildTriggers(unittest.TestCase):
     """The XNAT images publish only after "Trust - XNAT CI" passes (FLIP#880), so its push filter is
     their path filter: an input it misses would never be rebuilt."""

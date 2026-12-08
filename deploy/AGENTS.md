@@ -54,6 +54,17 @@ tag on every deploy and would replace a local `:stag` build with the registry's.
 daemon-wide, so a second stack on the host (a release check) passes its own: `XNAT_TAG=<tag>` on
 the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
 
+- **The four APIs come as their `-dev` images** (FLIP#2276). Each API Dockerfile has two
+  targets: `production`, which every deployment runs (ECS, the prod composes, the Helm chart,
+  Snowflake) and which holds no dev-group package, and `development`, the same image plus the
+  dev dependency group (pytest, mypy, ruff, debugpy), which `make test` (ruff runs in the
+  container) and `make debug` need. CI publishes them as `<service>` and `<service>-dev` with the
+  same tags, and the dev composes pull `flip-api-dev`, `trust-api-dev`, `imaging-api-dev` and
+  `data-access-api-dev`; `BUILD=true` builds the `development` target under those names. A tag
+  published before FLIP#2276 (v0.17.x and older) has no `-dev` image: run it from its own
+  checkout, whose composes pull the image that still held the dev group, or with `BUILD=true`.
+  The `-dev` packages are public like the rest; GHCR creates a new package private, so a
+  recreated one needs an org admin to flip its visibility, as `trust/xnat/README.md` describes.
 - **Prerequisite:** be logged into GHCR (`docker login ghcr.io`) and have the
   `${DOCKER_TAG}` tag published (dev defaults to `:stag`, the `develop` build).
   A failed pull fails the bring-up; it does not fall back to a build.

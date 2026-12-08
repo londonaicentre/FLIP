@@ -109,6 +109,14 @@ hub ECS deploys pin — see
 [`deploy/aws/AGENTS.md`](../deploy/aws/AGENTS.md#image-tags-deploys-and-the-fl-quiesce)
 for deploys, rollback and the FL quiesce reminder.
 
+The four API workflows (`flip_api`, `trust_trust_api`, `trust_imaging_api`, `trust_data_access_api`) publish **two
+images** from one Dockerfile (FLIP#2276): its `production` target as `<service>`, which every deployment runs and
+which holds no dev-group package, and its `development` target as `<service>-dev`, the same image plus the dev
+dependency group, which only the dev composes pull
+([`deploy/AGENTS.md`](../deploy/AGENTS.md#dev-image-sourcing-pull-by-default)). Both get the same tags, release tags
+included, and the production image is pushed first, so the `-dev` build never delays the image an apply waits for.
+`.github/tests/workflows/test_docker_build.py` holds the stages, the targets and which files name which image.
+
 A run of an image workflow on a `v*.*.*` tag ref builds **every** image at that commit and pushes
 `:v<X.Y.Z>` (FLIP#1204) — release identity for the sites — and **only** that tag: the `sha-` tags belong to
 the branch build of the same commit and stay immutable (a second push would swap the image under a

@@ -206,7 +206,8 @@ In development (`HUB` unset), `make up` **pulls** the repo-built service images
 instead of building them — each carries `image:` + `pull_policy: always` in the dev
 compose, and your local `src/` is bind-mounted on top, so editing a `.py` still
 hot-reloads against the pulled image. Startup is fast and matches the published
-`:stag` artifact's environment.
+`:stag` artifact's environment. The four APIs come as their `-dev` images (`flip-api-dev`, …): the
+image that deploys, plus the dev dependency group that `make test` and `make debug` run inside.
 
 ```bash
 make up                # pull GHCR images (default; requires `docker login ghcr.io`)

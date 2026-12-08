@@ -56,7 +56,8 @@ make -C trust up-trust KIT=<CODE> HUB=prod   # against a remote hub
 | `compose_trust.development.debug.override.yml` | debugpy ports + `DEBUG` env on the three APIs | `make -C trust debug-trust-api` / `debug-imaging-api` / `debug-data-access-api`. **Dev only**: there is no `prod` variant and the filename is hardcoded rather than `<env>`-interpolated, so these targets do not work when `HUB` is set |
 | `compose.test.yml` | Integration-test stack (`omop-db-test` + `data-access-api-test`) | Testcontainers from pytest, and CI (`test_trust_{trust_api,data_access_api}.yml`). Not part of any `make up` path |
 
-Dev pulls repo-built images from GHCR by default (`pull_policy: always`); `BUILD=true` rebuilds from the
+Dev pulls repo-built images from GHCR by default (`pull_policy: always`), the three APIs as their `-dev`
+images, which add the dev dependency group to the image a site runs; `BUILD=true` rebuilds from the
 `build:` blocks instead. Production is images-only, with no source bind-mounts.
 
 ## Location and relative paths

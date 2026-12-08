@@ -207,9 +207,12 @@ services:
     # Pull the pre-built GHCR image by default (pull_policy: always); the local
     # src/ bind-mount below overlays it so live reload still runs your working
     # copy. `make up BUILD=true` rebuilds from the build: block instead.
+    # flip-api-dev is the Dockerfile's development target, the image ECS runs plus
+    # the dev group that `make test` and `make debug` need; CI publishes it with the
+    # same tags as flip-api.
     # flip-ui is intentionally NOT given an image/pull_policy — it has no GHCR
     # image (its workflow is a CI smoke test; prod serves it from S3/CloudFront).
-    image: ${DOCKER_REGISTRY}flip-api:${DOCKER_TAG}
+    image: ${DOCKER_REGISTRY}flip-api-dev:${DOCKER_TAG}
     pull_policy: always
     # Run the image as the HOST uid so it can write the host-owned bind mounts
     # (src/). Paired with the HOME/UV_* env below so it never writes the

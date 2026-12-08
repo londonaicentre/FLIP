@@ -97,7 +97,10 @@ services:
   imaging-api:
     # Pull from GHCR by default; local imaging_api/ bind-mount overlays it for
     # live reload. `make up BUILD=true` rebuilds from the build: block instead.
-    image: ghcr.io/londonaicentre/imaging-api:${DOCKER_TAG}
+    # The -dev images of the three APIs are their Dockerfiles' development target:
+    # the image a site runs plus the dev group that `make test` and `make debug`
+    # need, published with the same tags.
+    image: ghcr.io/londonaicentre/imaging-api-dev:${DOCKER_TAG}
     # The two APIs the FL client calls, so the only trust services on its network (FLIP-SR-102).
     networks:
       - default
@@ -167,7 +170,7 @@ services:
   data-access-api:
     # Pull from GHCR by default; local data_access_api/ bind-mount overlays it for
     # live reload. `make up BUILD=true` rebuilds from the build: block instead.
-    image: ghcr.io/londonaicentre/data-access-api:${DOCKER_TAG}
+    image: ghcr.io/londonaicentre/data-access-api-dev:${DOCKER_TAG}
     networks:  # the FL client's network too: see imaging-api
       - default
       - fl-clients
@@ -242,7 +245,7 @@ services:
   trust-api:
     # Pull from GHCR by default; local trust_api/ bind-mount overlays it for live
     # reload. `make up BUILD=true` rebuilds from the build: block instead.
-    image: ghcr.io/londonaicentre/trust-api:${DOCKER_TAG}
+    image: ghcr.io/londonaicentre/trust-api-dev:${DOCKER_TAG}
     pull_policy: always
     # Dev-on-pull: run the uid-1000 GHCR image as the HOST uid (see imaging-api
     # note); paired with the HOME/UV_*/PYTHONPATH env below. No effect under BUILD=true.

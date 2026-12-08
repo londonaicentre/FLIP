@@ -62,6 +62,9 @@ jobs:
     env:
       REGISTRY: ghcr.io
       IMAGE_NAME: londonaicentre/flip-api
+      # The Dockerfile's development target: the image above plus the dev dependency group,
+      # which development pulls (deploy/AGENTS.md, "Dev image sourcing"). Nothing deploys it.
+      DEV_IMAGE_NAME: londonaicentre/flip-api-dev
       # Empty since FLIP#1171: flip-api/Dockerfile fixes the image identity at
       # flip/1000/1000, so CI and a local BUILD=true image are identical. Passing
       # UID/GID/UNAME here as well would be a second source of truth that can drift
@@ -155,6 +158,13 @@ jobs:
           echo "tags=${TAGS}" >> $GITHUB_OUTPUT
           echo "Generated tags: ${TAGS}"
 
+          # The development image gets the same tags, so a DOCKER_TAG names one commit in both.
+          FROM="${REGISTRY}/${IMAGE_NAME}:"
+          TO="${REGISTRY}/${DEV_IMAGE_NAME}:"
+          DEV_TAGS="${TAGS//"$FROM"/$TO}"
+          echo "dev_tags=${DEV_TAGS}" >> $GITHUB_OUTPUT
+          echo "Development image tags: ${DEV_TAGS}"
+
       - name: Log in to GitHub Container Registry
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -179,13 +189,32 @@ jobs:
           # into the image (FLIP#724). The working directory is ./flip-api, so ../fl-apps resolves
           # to the repo-root fl-apps/.
           # shellcheck disable=SC2086
-          docker build --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
+          docker build --target production --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
 
       - name: Push Docker image
         env:
           DOCKER_TAGS: ${{ steps.tags.outputs.tags }}
         run: |
           IFS=',' read -ra TAG_ARRAY <<< "$DOCKER_TAGS"
+          for tag in "${TAG_ARRAY[@]}"; do
+            docker push "$tag"
+          done
+
+      # After the production push, so the image deployments wait for is never held back by
+      # this one. Same context and build args: the stages the two share come from the cache.
+      - name: Build and push the development image
+        env:
+          DOCKER_TAGS: ${{ steps.tags.outputs.dev_tags }}
+          FLIP_RELEASE: ${{ steps.tags.outputs.release }}
+          DOCKER_BUILDKIT: "1"
+        run: |
+          IFS=',' read -ra TAG_ARRAY <<< "$DOCKER_TAGS"
+          TAG_FLAGS=()
+          for tag in "${TAG_ARRAY[@]}"; do
+            TAG_FLAGS+=("-t" "$tag")
+          done
+          # shellcheck disable=SC2086
+          docker build --target development --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
           for tag in "${TAG_ARRAY[@]}"; do
             docker push "$tag"
           done
