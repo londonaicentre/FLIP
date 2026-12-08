@@ -105,6 +105,10 @@ Neither moves another case, so a test or validation case is never trained on. On
 split is also written to `<images dir>/<net>/splits/run-<run id>.json` (a hash of each accession
 id, no id as such), so it survives a SuperNode restart mid-run; the simulator keeps it in memory.
 
+A run keeps one split. An app that calls `cohort_splits` for two cohorts, or for one cohort with two
+sets of fractions, has neither kept: each call replaces the other's, and the split is made again
+every time.
+
 ### On the platform
 
 The cohort is `prostate_project`, published on `aicentreflip/trust-data` and seeded into the dev

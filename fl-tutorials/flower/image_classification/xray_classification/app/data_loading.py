@@ -158,6 +158,8 @@ class FLIP_BASE:
         datalists: dict[str, list[dict]] = {name: [] for name in SPLIT_NAMES}
         usable: set[str] = set()
         self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.DICOM], self.min_fetched_fraction)
+        # Row by row, not study by study: each row carries its own labels. A study on several rows is
+        # loaded once per row, so its images repeat in its split (the README says so).
         for _, row in self.dataframe.iterrows():
             accession_id = row["accession_id"]
             pathology_dict = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_key)

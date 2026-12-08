@@ -701,7 +701,8 @@ train, validation and test split from ``cohort_splits`` (same module) before fet
 and keeps the first call's split for the run: in ``context.state``, and on a trust also in a file
 under the net's images folder, so a SuperNode restart does not change it. A study that cannot be fetched in one round, or a
 patient who leaves the cohort between two rounds, is dropped from its own split and moves no other case, so a test
-or validation case is never trained on.
+or validation case is never trained on. A run keeps one split: an app that calls ``cohort_splits`` for two cohorts,
+or for one cohort with two sets of fractions, has neither kept.
 
 **Full-fidelity checks: the end-to-end smoke test, or the Flower containers.** The simulator cannot exercise the FL
 images, the FL API submit path or SuperNode registration. The end-to-end smoke tests cover those, against the
