@@ -64,8 +64,9 @@ for the mechanism and the shipped tutorials for worked examples:
 **Tune the clipping norm.** The template's `dp-clipping-norm = 1.0` is a placeholder. Set it near the
 pre-clip norm the mod logs for your model (FLIP#1754).
 
-**Send floating-point state only.** The mod refuses an update that carries an integer array, such as
-BatchNorm's `num_batches_tracked`. Build the reply with `flip.flower.model_state.exchange_arrays(model)` and
+**Send floating-point state only.** Integer arrays such as BatchNorm's `num_batches_tracked` must not
+leave the site. The mod drops them from a reply built from the full `state_dict`, and refuses one the
+global model carries too. Build the reply with `flip.flower.model_state.exchange_arrays(model)` and
 load the received arrays with `load_exchange_arrays(model, ...)`, as the template's `server_app.py` does, so
 integer buffers stay on the site.
 
