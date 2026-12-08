@@ -17,7 +17,7 @@ XNAT converts DICOM to NIfTI after the image pull has counted a study as importe
 straight after the pull finds only the studies converted so far. A smoke whose app reads NIfTI and has
 no label upload to fail on an unconverted scan runs this as its data-enrichment step::
 
-    uv run python -m tests.xnat_nifti_wait --flip-project-id <uuid> --xnat-url <url> [--xnat-url <url>]
+    uv run python -m tests.xnat_nifti_wait --flip-project-id <uuid> --timeout 1800 --xnat-url <url>
 
 Credentials come from ``XNAT_USER`` / ``XNAT_PASS``. The account must be able to read the project: XNAT
 lists only the projects an account may read, so one that cannot looks like a trust that never pulled it.
@@ -143,7 +143,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--xnat-url", action="append", dest="xnat_urls", required=True, help="Trust XNAT base URL; repeatable"
     )
-    parser.add_argument("--timeout", type=float, default=1800, help="Longest wait in seconds (default: %(default)s)")
+    parser.add_argument("--timeout", type=float, required=True, help="Longest wait in seconds")
 
     return parser.parse_args(argv)
 

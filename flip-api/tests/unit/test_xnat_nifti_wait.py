@@ -134,4 +134,4 @@ def test_main_needs_the_xnat_credentials(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.delenv("XNAT_USER", raising=False)
     monkeypatch.delenv("XNAT_PASS", raising=False)
 
-    assert xnat_nifti_wait.main(["--flip-project-id", FLIP_PROJECT, "--xnat-url", GSTT]) == 1
+    assert xnat_nifti_wait.main(["--flip-project-id", FLIP_PROJECT, "--timeout", "1", "--xnat-url", GSTT]) == 1
