@@ -120,7 +120,7 @@
 <script setup lang="ts">
 import { Dialog, DialogPanel, DialogTitle, TransitionChild, TransitionRoot } from "@headlessui/vue";
 import { Form } from "vee-validate";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 import AiButton from "@/components/AiButton/AiButton.vue";
@@ -149,6 +149,10 @@ const schema = modelSchema;
 const formSubmitting = ref(false);
 const route = useRoute();
 const derivedFromModelId = ref<string | null>(null);
+// The modal stays mounted between openings, so the choice is cleared on every close.
+watch(() => props.open, (open) => {
+    if (!open) derivedFromModelId.value = null;
+});
 // Prop first, route second: the Models page opens this with a project from its ?project=
 // query, where there is no :projectId route param to read.
 const targetProjectId = computed(() => props.projectId ?? route.params["projectId"]?.toString());

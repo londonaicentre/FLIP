@@ -121,6 +121,32 @@ describe("Create Model Modal", () => {
         });
     });
 
+    it("forgets the chosen model when the dialog closes, so the next model starts with none", async () => {
+        mockGetModels.mockResolvedValue({
+            data: [{
+                id: "fingerprint-model",
+                name: "Fingerprint"
+            }]
+        });
+        const component = mountModal({
+            open: true,
+            projectId: "prop-project-id"
+        });
+        await flushPromises();
+        await component.find("[data-test=derived-from-select]").setValue("fingerprint-model");
+
+        await component.setProps({ open: false });
+        await component.setProps({ open: true });
+        await component.find("form").trigger("submit");
+        await flushPromises();
+
+        expect(mockCreateModel).toHaveBeenCalledWith("/model", {
+            name: "Test model",
+            description: "A model description",
+            projectId: "prop-project-id"
+        });
+    });
+
     it("creates the model against the projectId prop, preferring it over the route param", async () => {
         mockRoute.params = { projectId: "route-project-id" };
         const component = mountModal({
