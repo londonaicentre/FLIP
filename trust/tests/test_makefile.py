@@ -399,7 +399,7 @@ class XnatCleanAsks(unittest.TestCase):
                     result = run_target("clean", *extra, subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
                     assert result.returncode == 0, result.stdout + result.stderr
                     calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
-                    assert calls[0].startswith("CALLED docker stack rm "), calls
+                    assert calls[0].startswith("CALLED docker compose -p "), calls
                     assert calls[-1] == "CALLED docker system prune -f", calls
 
 

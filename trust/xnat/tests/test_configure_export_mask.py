@@ -76,7 +76,7 @@ def _run(tmp_path: Path, subscriptions: list[dict]) -> subprocess.CompletedProce
         "STUB_SUBSCRIPTIONS": str(state),
         "XNAT_ADMIN_USER": "admin",
         "XNAT_ADMIN_PASSWORD": "test-password",  # pragma: allowlist secret
-        "TRUST_NETWORK_NAME": "deploy_trust-network-1",
+        "XNAT_JOB_NETWORK": "host",
     }
     return subprocess.run(["bash", str(SCRIPT)], cwd=CONFIG_DIR, env=env, capture_output=True, text=True, timeout=60)
 

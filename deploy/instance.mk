@@ -45,3 +45,27 @@ COMPOSE_PROJECT := $(INSTANCE_PREFIX)deploy
 define ensure_bridge_network
 	@{ docker network inspect $(1) >/dev/null 2>&1 || docker network create --driver bridge $(1) >/dev/null || docker network inspect $(1) >/dev/null 2>&1 || { echo "❌ Could not create Docker network $(1) — see the daemon error above."; echo "   \"all predefined address pools have been fully subnetted\" means this host has no room for another network:"; echo "   list them (docker network ls) and remove those of stacks that are gone (make remove-networks FLIP_INSTANCE=<name>)."; exit 1; }; }
 endef
+
+# Idempotent create for one trust's own network ($(1)), a bridge (FLIP#2356). Docker restarts the
+# containers of a bridge network as soon as it starts; those of a swarm overlay, which this was
+# while XNAT ran as a swarm stack, wait for the swarm, and one also attached to another network was
+# not restarted at all. $(2) is the kit's TRUST_NETWORK_SUBNET, for a site whose firewall passes
+# only a range it names; empty lets Docker pick one. An overlay from an older release is refused
+# rather than replaced, since its containers must go first (upgrade-trust's trust-network-to-bridge).
+define ensure_trust_network
+	@net='$(strip $(1))'; want='$(strip $(2))'; \
+	case "$$(docker network inspect -f '{{.Driver}}' "$$net" 2>/dev/null)" in \
+	  bridge) have="$$(docker network inspect -f '{{range .IPAM.Config}} {{.Subnet}}{{end}}' "$$net") "; \
+	    case "$$want:$$have" in :*|*" $$want "*) ;; *) \
+	      echo "❌ $$net is on$$have but the kit's TRUST_NETWORK_SUBNET is $$want. Stop the trust, remove the"; \
+	      echo "   network (docker network rm $$net) and start the trust again to recreate it on $$want."; exit 1 ;; \
+	    esac ;; \
+	  overlay) echo "❌ $$net is a swarm overlay network, from before FLIP#2356: the trust now runs on a bridge."; \
+	    echo "   A deployed trust moves to it on its next upgrade: make -C trust upgrade-trust KIT=<CODE> HUB=<env>."; \
+	    echo "   In development: make down, make recreate-networks, then make up."; exit 1 ;; \
+	  "") docker network create --driver bridge $${want:+--subnet "$$want"} "$$net" >/dev/null \
+	    || docker network inspect "$$net" >/dev/null 2>&1 \
+	    || { echo "❌ Could not create Docker network $$net — see the daemon error above."; exit 1; } ;; \
+	  *) echo "❌ $$net is not a bridge network; the trust needs one. Remove it (docker network rm $$net) and retry."; exit 1 ;; \
+	esac
+endef

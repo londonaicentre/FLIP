@@ -12,7 +12,7 @@
 
 .PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
-	create-networks remove-networks recreate-networks tests \
+	create-networks remove-networks recreate-networks trust-network-to-bridge tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
 	reconvert-nifti install-kit rotate-internal-service-key require-kit-file help
@@ -249,7 +249,7 @@ endif
 # The kit file is authoritative: operators customise ports/paths there, not via make overrides.
 
 # Numeric suffix of the ASSIGNED FL kit slot (Trust_1 -> 1), read from the
-# included kit file — drives both the per-trust overlay network
+# included kit file — drives both the per-trust network
 # (deploy_trust-network-<N>) and the compose project name (trust<N>), preserving
 # the existing scheme. Decoupled from the kit FILENAME (now the trust CODE) so
 # the slot the hub assigned governs the runtime topology, not the handle.
@@ -259,6 +259,10 @@ TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
 # the default stack's compose projects (`trust1`, `trust2`) — adopting or clobbering another
 # hub's trust rather than standing up their own. Unset FLIP_INSTANCE leaves `trust<N>`.
 TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
+# The trust's own bridge network, which its XNAT joins too, and that XNAT's Compose project
+# (trust/xnat/Makefile derives both the same way).
+TRUST_NETWORK := $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)
+XNAT_PROJECT := $(INSTANCE_PREFIX)xnat$(TRUST_NUM)
 # The approved-cohort membership store (FLIP#857): ONE resolved host path, handed to compose in
 # TRUST_VARS so the directory $(ensure_snapshot_dir) prepares is the one compose mounts. The
 # deployed default is absolute, like the OMOP and Orthanc dirs, so it names the same place on a
@@ -359,7 +363,7 @@ TRUST_DATA_DIR_VARS = $(if $(FLIP_DATA_ROOT),\
 	$(if $(KIT),$(if $(ORTHANC_STORAGE_DIR),,ORTHANC_STORAGE_DIR="$(ORTHANC_STORAGE_ABS)")))
 
 TRUST_VARS = \
-	TRUST_NETWORK_NAME=$(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM) \
+	TRUST_NETWORK_NAME=$(TRUST_NETWORK) \
 	TRUST_NUMBER=$(TRUST_NUM) \
 	COHORT_SNAPSHOT_STORAGE_DIR="$(COHORT_SNAPSHOT_DIR_HOST)" \
 	$(TRUST_DATA_DIR_VARS) \
@@ -652,7 +656,7 @@ check-node:
 	$(require_kit_file)
 	@$(DECLARED_HASHES) \
 	| python3 deploy/scripts/check_node.py --site --project $(TRUST_PROJECT) \
-	  --xnat-stack $(INSTANCE_PREFIX)xnat$(TRUST_NUM) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
+	  --xnat-stack $(XNAT_PROJECT) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
 	  --kit-file '$(subst ','"'"',$(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),$(CURDIR)/$(KIT_FILE)))' \
 	  --out '$(subst ','"'"',$(CHECKS_OUT))' --declared-hashes /dev/stdin
 
@@ -986,6 +990,9 @@ _upgrade-trust-apply:
 	# A site upgrading from before the membership store (FLIP#857) has no directory for it yet.
 	$(ensure_snapshot_dir)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) pull
+	# Back XNAT up while it runs, before anything below can stop it.
+	$(MAKE) --no-print-directory -C xnat xnat-upgrade-prepare KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(MAKE) --no-print-directory trust-network-to-bridge KIT=$(KIT) HUB=$(HUB)
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
 	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
 	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
@@ -993,9 +1000,30 @@ _upgrade-trust-apply:
 	@$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
 	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)"
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
-	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) XNAT_PREPARED=1 $(XNAT_KIT_FILE_ARG)
 	@echo "⬆️  $(KIT): kit pinned to $(DOCKER_TAG), images pulled, containers recreated and XNAT upgraded. The trust containers were not checked."
 	@echo "   Verify: every container is up (docker compose -p $(TRUST_PROJECT) ps) and trust-api /health reports the new version and hub_key_match=true."
+
+# A trust installed before FLIP#2356 runs on a swarm overlay network, which its XNAT needed as a swarm
+# stack. After a Docker restart (a reboot, a containerd update) Docker restarts an overlay's containers
+# only once the swarm is up, and one also attached to another network not at all, so a trust could
+# stay offline after a routine reboot. Run by _upgrade-trust-apply after xnat-upgrade-prepare has
+# backed XNAT up: it removes the XNAT swarm stack and the trust's containers, which come back on the
+# bridge with the rest of the upgrade, and replaces the overlay. A no-op on a bridge network.
+trust-network-to-bridge:
+	$(require_kit)
+	@[ "$$(docker network inspect -f '{{.Driver}}' $(TRUST_NETWORK) 2>/dev/null)" = overlay ] || exit 0; \
+	echo "🔀 Moving $(KIT) from the swarm overlay $(TRUST_NETWORK) to a bridge network (FLIP#2356)..."; \
+	$(MAKE) --no-print-directory -C xnat xnat-stack-down STACK=$(XNAT_PROJECT) && \
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down && \
+	left="$$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' $(TRUST_NETWORK) | tr ' ' '\n' | grep -v -- '-endpoint$$' | tr '\n' ' ')"; \
+	if [ -n "$${left% }" ]; then \
+	  echo "❌ Containers outside the trust are still on $(TRUST_NETWORK): $$left"; \
+	  echo "   Disconnect them (docker network disconnect $(TRUST_NETWORK) <name>), then run upgrade-trust again."; \
+	  echo "   The trust and its XNAT are stopped; their data is untouched."; exit 1; \
+	fi; \
+	docker network rm $(TRUST_NETWORK) >/dev/null
+	$(call ensure_trust_network,$(TRUST_NETWORK),$(TRUST_NETWORK_SUBNET))
 
 # EC2 variant — no host-port override, --pull always. Networks and the trust's
 # data are provisioned on the instance by trust/deploy/ansible/aws-ec2.yml, so the
@@ -1399,29 +1427,30 @@ create-networks-core:
 	$(call ensure_bridge_network,$(INSTANCE_PREFIX)deploy_fl-net-1)
 	$(call ensure_bridge_network,$(INSTANCE_PREFIX)deploy_fl-net-2)
 
-# Overlay, not bridge: XNAT attaches from a swarm stack, so these cannot use the
-# ensure_bridge_network macro. Prefixed like every other per-instance network — a trust
-# number alone does not isolate them, since a second hub hands out slot 1 again.
+# The dev trusts' networks: bridges, shared by each trust's services and its XNAT (FLIP#2356).
+# Prefixed like every other per-instance network — a trust number alone does not isolate them,
+# since a second hub hands out slot 1 again. The loaded kit's TRUST_NETWORK_SUBNET applies to its
+# own slot's network only.
 create-networks-trust-1:
-	@{ docker network inspect $(INSTANCE_PREFIX)deploy_trust-network-1 >/dev/null 2>&1 || docker network create --driver overlay --attachable $(INSTANCE_PREFIX)deploy_trust-network-1; }
+	$(call ensure_trust_network,$(INSTANCE_PREFIX)deploy_trust-network-1,$(if $(filter 1,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
 
 create-networks-trust-2:
-	@{ docker network inspect $(INSTANCE_PREFIX)deploy_trust-network-2 >/dev/null 2>&1 || docker network create --driver overlay --attachable $(INSTANCE_PREFIX)deploy_trust-network-2; }
+	$(call ensure_trust_network,$(INSTANCE_PREFIX)deploy_trust-network-2,$(if $(filter 2,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
 
 create-networks: create-networks-core create-networks-trust-1 create-networks-trust-2
 
-# The loaded kit's own overlay network, whatever slot the hub assigned. create-networks makes
+# The loaded kit's own network, whatever slot the hub assigned. create-networks makes
 # only the two dev trusts' (1 and 2); a trust on Trust_3 or above (an on-prem or Azure node,
 # FLIP#1390) otherwise created every container and then failed "network
 # deploy_trust-network-3 not found".
 create-trust-network:
 	@[ -n "$(TRUST_NUM)" ] || { echo "❌ KIT=<CODE> with FL_KIT_SLOT_NUMBER set is required"; exit 1; }
-	@{ docker network inspect $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM) >/dev/null 2>&1 || docker network create --driver overlay --attachable $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM); }
+	$(call ensure_trust_network,$(TRUST_NETWORK),$(TRUST_NETWORK_SUBNET))
 
 # Every network here carries the instance prefix, so an instance owns all of them and
 # removing them is unconditional. (Before the trust networks were prefixed they were
 # shared across instances, and this target had to refuse to delete them — that guard
-# would now leak one overlay network per instance instead of protecting anything.)
+# would now leak one network per instance instead of protecting anything.)
 remove-networks:
 	@echo "🗑️  Removing all trust networks..."
 	@docker network rm $(INSTANCE_PREFIX)deploy_central-hub-trust-apis-network $(INSTANCE_PREFIX)deploy_fl-net-1 $(INSTANCE_PREFIX)deploy_fl-net-2 2>/dev/null || true
@@ -1430,7 +1459,7 @@ remove-networks:
 
 # With a KIT on slot 3 or above, its own network comes back too (create-trust-network).
 recreate-networks: remove-networks create-networks $(if $(filter-out 1 2,$(TRUST_NUM)),create-trust-network)
-	@echo "✅ All trust networks recreated with swarm support!"
+	@echo "✅ All trust networks recreated!"
 
 # First registered dev trust — the default KIT for the debug targets when none
 # is given (pass KIT=<CODE> to debug a specific trust).
