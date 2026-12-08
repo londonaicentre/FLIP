@@ -194,6 +194,9 @@ KIT_TRUST_DATA_SEED := $(if $(KIT),$(call kit_trust_data_seed,$(KIT_FILE)),true)
 ifeq ($(KIT_TRUST_DATA_SEED),false)
 	VALUES_OPTS := $(VALUES_OPTS) --set trustData.seed.enabled=false
 endif
+# Where the kit says this trust's OMOP lives. For `snowflake`, every deploy that names the kit installs the service
+# user's private key first (snowflake-key-secret): data-access-api mounts it and cannot start without it.
+KIT_OMOP_BACKEND := $(if $(KIT),$(strip $(shell sed -n 's/^OMOP_BACKEND=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
 
 # Where the FL participant kit lives ON THE NODE, read from the kit file alone (FLIP#2042): fl-kit/ under
 # its FLIP_DATA_ROOT (FLIP#2113), else its FL_KIT_DIR. `make sync-kit` renders the same path as
@@ -250,12 +253,12 @@ ifneq ($(strip $(TAG)),)
 	VALUES_OPTS := $(VALUES_OPTS) --set global.image.tag=$(TAG)
 endif
 
-.PHONY: install-kit restart-fl-clients sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
+.PHONY: install-kit restart-fl-clients sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret snowflake-key-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 # help prints every `## ` description, grouped by what the operator is doing; an alias is named on its
 # target's line (HELP_ALIASES). tests/test_help.py fails on a described target that is in no group.
 HELP_INSTALL := preflight deploy-trust-k8s deploy deploy-release xnat-init
-HELP_KIT_AND_DATA := install-kit stage-kit kit-secret sync-kit sync-kit-override patch-kit-secrets restart-fl-clients \
+HELP_KIT_AND_DATA := install-kit stage-kit kit-secret snowflake-key-secret sync-kit sync-kit-override patch-kit-secrets restart-fl-clients \
 	download-vocab stage-vocab reseed sync-project-studies
 HELP_CHECK := status selftest smoke-cstore failing-hooks list
 HELP_UPGRADE := upgrade-trust-k8s xnat-db-remove-old-cluster
@@ -343,6 +346,16 @@ kit-secret: ## Put this trust's FL kit in a Secret for flClient.kit.source=secre
 	$(ENSURE_NAMESPACE)
 	python3 $(CHART_DIR)/scripts/kit_secret.py --kit-src $(KIT_SRC) \
 		--name $(RELEASE_NAME)-flip-trust-fl-kit --namespace $(NAMESPACE) | $(KUBECTL) apply -f -
+
+# For a trust whose OMOP is in Snowflake: the service user's private key, read from the kit's
+# SNOWFLAKE_PRIVATE_KEY_FILE into a Secret of its own, so it is in no values file and no release record.
+# deploy-release runs it for such a kit. After replacing the key, run it and restart data-access-api
+# ($(KUBECTL) -n $(NAMESPACE) rollout restart deploy/$(RELEASE_NAME)-flip-trust-data-access-api).
+snowflake-key-secret: ## Put the Snowflake service user's private key in a Secret (a kit with OMOP_BACKEND=snowflake)
+	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> is required: the key is the one its SNOWFLAKE_PRIVATE_KEY_FILE names"; exit 1; }
+	$(ENSURE_NAMESPACE)
+	python3 $(CHART_DIR)/scripts/snowflake_key_secret.py --kit-file $(KIT_FILE) \
+		--name $(RELEASE_NAME)-flip-trust-snowflake-key --namespace $(NAMESPACE) | $(KUBECTL) apply -f -
 
 # A kit downloaded from the FLIP UI (FLIP#2300), in one step: `make -C trust install-kit` creates or
 # updates the kit file and writes the FL files to a private folder here, stage-kit (or, with
@@ -452,6 +465,7 @@ stage-vocab: ## Place the unpacked OMOP core vocabulary onto the node (omopDb.vo
 deploy-release: preflight ## Apply the chart and wait for the core workloads to roll out (no xnat-init)
 	$(ENSURE_NAMESPACE)
 	$(if $(AUTO_UPGRADE_ON),@$(SUBMAKE) --no-print-directory apply-trust-secret)
+	$(if $(filter snowflake,$(KIT_OMOP_BACKEND)),@$(SUBMAKE) --no-print-directory snowflake-key-secret)
 	$(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) | \
 		NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) KUBECTL="$(KUBECTL)" $(CHART_DIR)/scripts/migrate-strategy.sh
 	@$(CHECK_KIT_PATH)

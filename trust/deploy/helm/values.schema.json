@@ -228,6 +228,29 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "cohortQueryThreshold": { "type": "integer", "minimum": 10 },
+        "omop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "backend": {
+              "enum": ["postgres", "snowflake"],
+              "description": "Where the trust's OMOP lives: the omop-db pod (or omopDb.external), or the trust's own Snowflake account"
+            },
+            "snowflake": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "account": { "type": "string" },
+                "warehouse": { "type": "string" },
+                "database": { "type": "string" },
+                "schema": { "type": "string" },
+                "role": { "type": "string" },
+                "user": { "type": "string" },
+                "keySecretName": { "type": "string" }
+              }
+            }
+          }
+        },
         "replicas": { "type": "integer", "minimum": 1 },
         "resources": {
           "type": "object",

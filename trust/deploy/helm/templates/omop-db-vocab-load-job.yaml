@@ -37,7 +37,7 @@
 {{- fail (printf "omopDb.vocabLoad.%s was removed (FLIP#923): the chart no longer fetches the vocabulary from S3. Unpack the bundle into a folder (make -C trust/deploy/helm download-vocab with S3 access, or an OHDSI Athena export), stage it with make -C trust/deploy/helm stage-vocab VOCAB_DIR=<folder> KUBE_CONTEXT=<ctx>, set omopDb.vocabLoad.hostPath to where it was staged, and drop %s from your values (re-run sync-kit for a generated override)." $key $key) }}
 {{- end }}
 {{- end }}
-{{- if and .Values.omopDb.enabled $vocab.enabled $vocab.hostPath }}
+{{- if and (include "flip-trust.omopDbPod" .) $vocab.enabled $vocab.hostPath }}
 ---
 apiVersion: batch/v1
 kind: Job

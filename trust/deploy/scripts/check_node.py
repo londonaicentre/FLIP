@@ -392,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     site_data = args.site and not seeded
     no_data = "" if seeded else "TRUST_DATA_SEED=false, so the node holds no sample data"
+    snowflake_omop = kit.get("OMOP_BACKEND", "").strip().strip("\"'") == "snowflake"
+    no_omop = "OMOP_BACKEND=snowflake: OMOP is in the site's Snowflake, so the node has no omop-db"
     node = DockerNode(args.project, args.xnat_stack)
     declared = read_declared(args.declared_hashes)
     started = datetime.now(timezone.utc)
@@ -402,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
         fl_enabled=True,
         ready=lambda: check_ready(node),
         smoke=lambda: cstore(node),
-        no_omop=no_data,
+        no_omop=no_omop if snowflake_omop else no_data,
         no_orthanc=no_data,
         no_study=no_kit
         or ("TRUST_DATA_SEED=false: the node holds the site's own data, so no study is sent" if site_data else ""),

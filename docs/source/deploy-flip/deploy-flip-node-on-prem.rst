@@ -351,6 +351,10 @@ the admin manages them.
      - The host's CA bundle, where a proxy re-signs HTTPS with your organisation's own CA
        (:ref:`onprem-forward-proxy`).
      - Inspecting proxy
+   * - ``OMOP_BACKEND``
+     - ``snowflake`` where your OMOP is in your own Snowflake account: cohort queries then run there and the node
+       runs no OMOP database. It needs the ``SNOWFLAKE_*`` lines beside it (:ref:`omop-snowflake-node`).
+     - OMOP in Snowflake
    * - ``FL_LOG_LEVEL``
      - Log level of the FL client itself (FLARE only); ``INFO`` when unset.
      - Optional

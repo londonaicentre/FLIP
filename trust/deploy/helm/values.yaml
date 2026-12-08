@@ -410,6 +410,27 @@ dataAccessApi:
     OMOP_DB_SERVICE_NAME: "omop-db"
     OMOP_POSTGRES_DB: "trustomopdb"
     DATA_ACCESS_POSTGRES_USER: "data_analyst_reader"
+  # Where this trust's OMOP lives. `postgres`: the omop-db pod below, or omopDb.external.
+  # `snowflake`: the trust's own Snowflake account, read as a key-pair service user. The release
+  # then runs no omop-db, no vocabulary load and no OMOP seed, and trust-api asks
+  # data-access-api whether OMOP is up. sync-kit writes this block from the kit's OMOP_BACKEND
+  # and SNOWFLAKE_* lines. The read-only role is the site's to create first
+  # (trust/data-access-api/sql/snowflake_readonly_grants.sql).
+  omop:
+    backend: postgres
+    snowflake:
+      account: ""
+      warehouse: ""
+      database: ""
+      schema: "OMOP"
+      role: ""
+      user: ""
+      # The Secret in the release namespace holding the user's PEM private key under `private-key`,
+      # and `passphrase` when the key is encrypted. A Secret of its own, so the key is in no values
+      # file and no release record. Empty means <release>-flip-trust-snowflake-key, which
+      # `make snowflake-key-secret KIT=<CODE>` writes from the kit's SNOWFLAKE_PRIVATE_KEY_FILE
+      # (every deploy of such a kit runs it).
+      keySecretName: ""
   # Approved-cohort membership store (FLIP#857): one small JSON record per approved project
   # (the query of record + the approved person/accession ids, no clinical values). Back the
   # PV up — losing it refuses every approved project until the hub re-queues its snapshot

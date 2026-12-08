@@ -29,9 +29,11 @@ metadata:
     {{- include "flip-trust.labels" . | nindent 4 }}
     app.kubernetes.io/component: data-access-api
 data:
+  {{- if ne (include "flip-trust.omopBackend" .) "snowflake" }}
   OMOP_DB_SERVICE_NAME: {{ if .Values.omopDb.enabled }}omop-db{{ else }}{{ .Values.omopDb.external.host }}{{ end }}
   OMOP_POSTGRES_DB: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
   DATA_ACCESS_POSTGRES_USER: {{ .Values.dataAccessApi.env.DATA_ACCESS_POSTGRES_USER | quote }}
+  {{- end }}
   ENV: {{ .Values.environment | quote }}
   LOG_LEVEL: {{ .Values.logLevel | quote }}
   {{- if .Values.dataAccessApi.snapshots.enabled }}
@@ -107,11 +109,39 @@ spec:
             - configMapRef:
                 name: {{ include "flip-trust.fullname" . }}-data-access-api
           env:
+            {{- if eq (include "flip-trust.omopBackend" .) "snowflake" }}
+            {{- $sf := .Values.dataAccessApi.omop.snowflake }}
+            # OMOP in the trust's own Snowflake account, as a key-pair service user. In the pod
+            # template rather than the ConfigMap so a changed value rolls the pod.
+            - name: OMOP_BACKEND
+              value: "snowflake"
+            - name: SNOWFLAKE_ACCOUNT
+              value: {{ required "dataAccessApi.omop.snowflake.account is required when dataAccessApi.omop.backend is snowflake" $sf.account | quote }}
+            - name: SNOWFLAKE_WAREHOUSE
+              value: {{ required "dataAccessApi.omop.snowflake.warehouse is required when dataAccessApi.omop.backend is snowflake" $sf.warehouse | quote }}
+            - name: SNOWFLAKE_DATABASE
+              value: {{ required "dataAccessApi.omop.snowflake.database is required when dataAccessApi.omop.backend is snowflake" $sf.database | quote }}
+            - name: SNOWFLAKE_SCHEMA
+              value: {{ $sf.schema | default "OMOP" | quote }}
+            - name: SNOWFLAKE_ROLE
+              value: {{ required "dataAccessApi.omop.snowflake.role is required when dataAccessApi.omop.backend is snowflake" $sf.role | quote }}
+            - name: SNOWFLAKE_USER
+              value: {{ required "dataAccessApi.omop.snowflake.user is required when dataAccessApi.omop.backend is snowflake" $sf.user | quote }}
+            - name: SNOWFLAKE_PRIVATE_KEY_FILE
+              value: /run/secrets/snowflake/private-key
+            - name: SNOWFLAKE_PRIVATE_KEY_PASSPHRASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flip-trust.snowflakeKeySecret" . }}
+                  key: passphrase
+                  optional: true
+            {{- else }}
             - name: DATA_ACCESS_POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
                   key: data-access-postgres-password
+            {{- end }}
             - name: AES_KEY_BASE64
               valueFrom:
                 secretKeyRef:
@@ -140,8 +170,14 @@ spec:
             - name: ACCESS_POLICY_FILE
               value: /app/governance.toml
             {{- end }}
-          {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document }}
+          {{- $snowflake := eq (include "flip-trust.omopBackend" .) "snowflake" }}
+          {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document $snowflake }}
           volumeMounts:
+            {{- if $snowflake }}
+            - name: snowflake-key
+              mountPath: /run/secrets/snowflake
+              readOnly: true
+            {{- end }}
             {{- if .Values.dataAccessApi.snapshots.enabled }}
             - name: cohort-snapshots
               mountPath: /snapshots
@@ -172,8 +208,18 @@ spec:
             initialDelaySeconds: {{ .Values.dataAccessApi.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ .Values.dataAccessApi.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.dataAccessApi.probes.readiness.timeoutSeconds }}
-      {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document }}
+      {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document $snowflake }}
       volumes:
+        {{- if $snowflake }}
+        # Only the key: the passphrase, when there is one, reaches the service as an environment
+        # variable above and is not a file beside the key it opens.
+        - name: snowflake-key
+          secret:
+            secretName: {{ include "flip-trust.snowflakeKeySecret" . }}
+            items:
+              - key: private-key
+                path: private-key
+        {{- end }}
         {{- if .Values.dataAccessApi.snapshots.enabled }}
         - name: cohort-snapshots
           persistentVolumeClaim:

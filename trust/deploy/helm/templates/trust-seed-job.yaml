@@ -32,7 +32,7 @@ extra image. The Job therefore
 needs egress to github.com, codeload.github.com (the archive redirects there), raw.githubusercontent.com,
 huggingface.co with *.hf.co, and PyPI, in addition to the two in-cluster services.
 */}}
-{{- if and .Values.trustData.seed.enabled (or (and .Values.omopDb.enabled .Values.trustData.seed.omop) (and .Values.orthanc.enabled .Values.trustData.seed.orthanc)) }}
+{{- if and .Values.trustData.seed.enabled (or (and (include "flip-trust.omopDbPod" .) .Values.trustData.seed.omop) (and .Values.orthanc.enabled .Values.trustData.seed.orthanc)) }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -110,7 +110,7 @@ spec:
             - name: WORK_DIR
               value: /work
             - name: SEED_OMOP
-              value: {{ and .Values.omopDb.enabled .Values.trustData.seed.omop | quote }}
+              value: {{ if and (include "flip-trust.omopDbPod" .) .Values.trustData.seed.omop }}"true"{{ else }}"false"{{ end }}
             - name: SEED_ORTHANC
               value: {{ and .Values.orthanc.enabled .Values.trustData.seed.orthanc | quote }}
             - name: ORTHANC_URL

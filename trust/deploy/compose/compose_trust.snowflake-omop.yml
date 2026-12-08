@@ -1,0 +1,52 @@
+# Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Snowflake OMOP overlay, for a site whose OMOP is in its own Snowflake account. Applied by
+# trust/Makefile only when the kit sets OMOP_BACKEND=snowflake (see OMOP_OVERRIDE), in development
+# and production alike. Cohort queries then run in the site's account as a key-pair service user
+# with a read-only role (trust/data-access-api/sql/snowflake_readonly_grants.sql, which the site's
+# admin runs first), and nothing is copied onto the node.
+#
+# A kit line the service cannot start without is required here, so a half-filled kit is refused
+# before any container is touched.
+
+services:
+
+  # This trust runs no omop-db: the profile is never switched on. The data directory of one that
+  # ran before the switch is left as it is.
+  omop-db:
+    profiles: ["postgres-omop"]
+
+  data-access-api:
+    environment:
+      OMOP_BACKEND: snowflake
+      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:?OMOP_BACKEND=snowflake needs SNOWFLAKE_ACCOUNT in the kit}
+      SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_WAREHOUSE in the kit}
+      SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_DATABASE in the kit}
+      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-OMOP}
+      SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_ROLE in the kit}
+      SNOWFLAKE_USER: ${SNOWFLAKE_USER:?OMOP_BACKEND=snowflake needs SNOWFLAKE_USER in the kit}
+      # The kit names the key's path on the trust host; the service reads the mount below.
+      SNOWFLAKE_PRIVATE_KEY_FILE: /run/secrets/snowflake_key.pem
+      SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${SNOWFLAKE_PRIVATE_KEY_PASSPHRASE:-}
+    volumes:
+      # Long form, so a missing key fails the start (see compose_trust.site-ca.yml). The file must
+      # be readable by the uid the service runs as: FLIP_UID, else 1000.
+      - type: bind
+        source: ${SNOWFLAKE_PRIVATE_KEY_FILE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_PRIVATE_KEY_FILE in the kit}
+        target: /run/secrets/snowflake_key.pem
+        read_only: true
+
+  trust-api:
+    environment:
+      # OMOP is not a port on the trust network here: the health probe asks data-access-api.
+      OMOP_BACKEND: snowflake
