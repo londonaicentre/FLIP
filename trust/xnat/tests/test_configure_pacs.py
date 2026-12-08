@@ -140,14 +140,23 @@ def copied: stored | {dayOfWeek, availabilityStart, availabilityEnd, threads, ut
 '
 pacs_of_url() { local p="${url#*/xapi/pacs/}"; printf '%s' "${p%%/*}"; }
 
-# DQR 3.1.0's save of a PACS registration (HibernatePacsService.create and update): the table holds
-# one PACS per label (a unique constraint), so a clash rolls the save back, storing nothing, and
-# answers 500; and a PACS saved as a default takes that flag from every other one
-# (clearDefaultPacsFlagsOnOtherEntitiesIfThisEntityIsTheNewDefault).
+# DQR 3.1.0's save of a PACS registration (HibernatePacsService.create and update): a label is at
+# most 100 characters (Pacs.label is @Size(max = 100)), and the table holds one PACS per label and
+# one per AE title, host and port (unique constraints), so a save that breaks either is rolled back,
+# storing nothing, and answers 500; and a PACS saved as a default takes that flag from every other
+# one (clearDefaultPacsFlagsOnOtherEntitiesIfThisEntityIsTheNewDefault).
 pacs_save() {  # pacs_save <id>
-  if jq -e --argjson id "$1" --argjson e "$data" 'any(.[]; .id != $id and .label == $e.label)' \
-      "$PACS_STATE" >/dev/null; then
-    status=500; body='{"error":"duplicate key value violates unique constraint on xhbm_pacs (label)"}'; return
+  local problem
+  problem=$(jq -r --argjson id "$1" --argjson e "$data" '
+    def identity: [.aeTitle, .host, .queryRetrievePort];
+    if ($e.label | length) > 100 then "label: size must be between 0 and 100"
+    else first(.[] | select(.id != $id)
+      | if .label == $e.label then "duplicate key value violates unique constraint (label)"
+        elif identity == ($e | identity) then "duplicate key value violates unique constraint (aeTitle, host, port)"
+        else empty end)
+    end' "$PACS_STATE")
+  if [ -n "$problem" ]; then
+    status=500; body="{\"error\":\"$problem\"}"; return
   fi
   edit "$PACS_STATE" --argjson id "$1" --argjson e "$data" '
     reduce ("defaultQueryRetrievePacs", "defaultStoragePacs") as $flag (.;
@@ -275,7 +284,9 @@ case "$url" in
     fi
     ;;
   *"/xapi/pacs")
-    if [ "$method" = "POST" ] && [ -z "$SWALLOW_PACS_POST" ]; then
+    if [ "$method" = "POST" ] && [ -n "${FAIL_PACS_POST:-}" ]; then
+      status=500; body='{"error":"stub failure"}'  # a creation that DQR rolled back: nothing is stored
+    elif [ "$method" = "POST" ] && [ -z "$SWALLOW_PACS_POST" ]; then
       # XNAT assigns the id, above every one it holds. Ours start at 7 so nothing can pass by assuming 1.
       pacs_save "$(jq '[.[].id, 6] | max + 1' "$PACS_STATE")"
     fi
@@ -815,8 +826,8 @@ def test_a_default_flag_taken_by_a_foreign_pacs_comes_back_to_ours(tmp_path):
     )
     assert code == 0, output
     assert pacs_writes(payloads) == [
-        ("DELETE", "http://xnat-web:8080/xapi/pacs/8"),
         ("PUT", "http://xnat-web:8080/xapi/pacs/7"),
+        ("DELETE", "http://xnat-web:8080/xapi/pacs/8"),
     ]
     remaining = json.loads((tmp_path / "pacs.json").read_text())
     assert [(p["id"], p["aeTitle"], p["defaultQueryRetrievePacs"]) for p in remaining] == [(7, "SECTRA_QR", True)]
@@ -2163,6 +2174,108 @@ def test_a_switch_that_fails_part_way_leaves_xnat_a_default(tmp_path):
     assert [p[0] for p in pacs_after(tmp_path) if p[4]] == [8]
 
 
+def test_a_replaced_default_is_removed_only_after_the_new_one_takes_the_flag(tmp_path):
+    """A new default PACS and nothing else declared: the old registration goes, last.
+
+    It holds the label the new one takes, so it is relabelled first, keeping its flag; the new default
+    takes the flag as DQR saves it, and only then is the old one deleted. A second run has nothing to do.
+    """
+    code, payloads, output = run_configure(
+        tmp_path / "first", HOSPITAL_AS_DEFAULT, pacs_state=json.dumps([MOCK_ORTHANC])
+    )
+    assert code == 0, output
+
+    assert pacs_writes(payloads) == [("PUT", f"{PACS_URL}/7"), ("POST", PACS_URL), ("DELETE", f"{PACS_URL}/7")]
+    assert pacs_bodies(payloads) == [
+        ("PUT", f"{PACS_URL}/7", "Test PACS instance (id 7)", True),
+        ("POST", PACS_URL, "Test PACS instance", True),
+    ]
+    assert pacs_after(tmp_path / "first") == [(8, "HOSPITAL_PACS", "pacs.example.org", 104, True)]
+
+    state = (tmp_path / "first" / "pacs.json").read_text()
+    code, payloads, output = run_configure(tmp_path / "second", HOSPITAL_AS_DEFAULT, pacs_state=state)
+    assert code == 0, output
+    assert pacs_writes(payloads) == []
+
+
+def test_a_new_default_that_xnat_refuses_leaves_the_old_one_the_default(tmp_path):
+    """The old default is removed only once the new one is saved: if DQR refuses it, retrieval carries on."""
+    code, payloads, output = run_configure(
+        tmp_path / "failed", {**HOSPITAL_AS_DEFAULT, "FAIL_PACS_POST": "1"}, pacs_state=json.dumps([MOCK_ORTHANC])
+    )
+    assert code != 0, output
+    assert ("DELETE", f"{PACS_URL}/7") not in pacs_writes(payloads)
+    assert labels_after(tmp_path / "failed") == [(7, "Test PACS instance (id 7)", True)]
+    assert pacs_after(tmp_path / "failed") == [(7, "ORTHANC", "orthanc", 4242, True)]
+
+    # The next run finishes the change from there.
+    state = (tmp_path / "failed" / "pacs.json").read_text()
+    code, payloads, output = run_configure(tmp_path / "next", HOSPITAL_AS_DEFAULT, pacs_state=state)
+    assert code == 0, output
+    assert pacs_writes(payloads) == [("POST", PACS_URL), ("DELETE", f"{PACS_URL}/7")]
+    assert labels_after(tmp_path / "next") == [(8, "Test PACS instance", True)]
+
+
+def test_a_relabel_changes_nothing_but_the_label(tmp_path):
+    """The relabel writes the registration back as XNAT lists it, under its temporary label.
+
+    Here the old default belongs to an entry by its AE title alone, and the entry moves it to a new host.
+    Until its own update it stays where it is, so a failure in between leaves XNAT retrieving from the
+    address it had, not from the entry's new one.
+    """
+    seeded = registered(7, "HOSPITAL_PACS", "pacs-old.example.org", 104, True, label="Hospital PACS")
+    env = {
+        "PACS_AETITLE": "NEW_PACS",
+        "PACS_HOST": "new-pacs.example.org",
+        "PACS_QR_PORT": "104",
+        "PACS_LABEL": "Hospital PACS",
+        **additional({**HOSPITAL, "host": "pacs-new.example.org"}),
+        "FAIL_PACS_POST": "1",
+    }
+    code, payloads, output = run_configure(tmp_path, env, pacs_state=json.dumps([seeded]))
+    assert code != 0, output
+
+    assert "labelling it 'Hospital PACS (id 7)'" in output
+    relabel = payload_for(payloads, "/xapi/pacs/7")
+    listed = {key: value for key, value in seeded.items() if key != "id"}
+    assert {key: value for key, value in relabel.items() if value is not None} == {
+        **listed,
+        "label": "Hospital PACS (id 7)",
+    }
+    assert pacs_after(tmp_path) == [(7, "HOSPITAL_PACS", "pacs-old.example.org", 104, True)]
+
+
+def test_a_temporary_label_is_cut_to_fit_100_characters(tmp_path):
+    """DQR keeps at most 100 characters in a label, so a long one is shortened before its "(id N)"."""
+    long_label = "L" * 95
+    code, payloads, output = run_configure(
+        tmp_path,
+        {**HOSPITAL_AS_DEFAULT, "PACS_LABEL": long_label, **additional(ORTHANC_ENTRY)},
+        pacs_state=json.dumps([registered(7, "ORTHANC", "orthanc", 4242, True, label=long_label)]),
+    )
+    assert code == 0, output
+
+    temporary = "L" * 93 + " (id 7)"
+    assert len(temporary) == 100
+    assert pacs_bodies(payloads)[0] == ("PUT", f"{PACS_URL}/7", temporary, True)
+    assert labels_after(tmp_path) == [(7, "orthanc", False), (8, long_label, True)]
+
+
+def test_a_default_label_over_100_characters_is_refused_before_xnat_is_touched(tmp_path):
+    code, payloads, output = run_configure(tmp_path, {"PACS_LABEL": "L" * 101}, pacs_state=MOCK_PACS_REGISTRATION)
+    assert code != 0, output
+    assert "PACS_LABEL (pacs.label in the Helm chart) must be at most 100 characters" in output
+    assert requests_made(payloads) == []
+
+
+@pytest.mark.parametrize("label", ["L" * 100, "é" * 100], ids=["ascii", "two-bytes-a-character"])
+def test_a_default_label_of_100_characters_is_accepted(tmp_path, label):
+    """The limit counts characters, not bytes, whatever the locale the script runs in."""
+    code, payloads, output = run_configure(tmp_path, {"PACS_LABEL": label, "LC_ALL": "C"})
+    assert code == 0, output
+    assert labels_after(tmp_path) == [(7, label, True)]
+
+
 def test_a_label_left_in_place_moves_with_the_default(tmp_path):
     """The switch with only the AE titles, hosts and ports exchanged: each label moves to the other registration.
 
@@ -2243,10 +2356,11 @@ def test_a_label_declared_twice_is_refused_before_xnat_is_touched(tmp_path):
 
 
 def test_the_stub_saves_a_pacs_as_dqr_does(tmp_path):
-    """The two DQR 3.1.0 rules the order of the PACS writes rests on (read from its jar), held by the stub.
+    """The DQR 3.1.0 rules the order of the PACS writes rests on (read from its jar), held by the stub.
 
-    xhbm_pacs has a unique constraint on the label, and a save that breaks it stores nothing; a PACS
-    saved as the default takes the flag from the others.
+    xhbm_pacs has a unique constraint on the label and one on the AE title, host and port, and Pacs.label
+    is at most 100 characters: a save that breaks one of them stores nothing. A PACS saved as the default
+    takes the flag from the others.
     """
     stub = tmp_path / "curl"
     stub.write_text(STUB_CURL)
@@ -2263,7 +2377,11 @@ def test_the_stub_saves_a_pacs_as_dqr_does(tmp_path):
         return reply.stdout.rsplit("\n", 1)[1]
 
     assert put({"label": "Test PACS instance", "defaultQueryRetrievePacs": True}) == "500"
-    assert labels_after(tmp_path) == [(7, "Test PACS instance", True), (8, "hospital", False)]
+    assert put({"aeTitle": "ORTHANC", "host": "orthanc", "queryRetrievePort": 4242}) == "500"
+    assert put({"label": "L" * 101}) == "500"
+    assert json.loads(state.read_text()) == [MOCK_ORTHANC, HOSPITAL_REGISTERED]
+    assert put({"aeTitle": "ORTHANC", "label": "L" * 100}) == "200", "an AE title alone may repeat"
+    assert put({"aeTitle": "HOSPITAL_PACS", "label": "hospital"}) == "200"
     assert put({"defaultQueryRetrievePacs": True}) == "200"
     assert labels_after(tmp_path) == [(7, "Test PACS instance", False), (8, "hospital", True)]
 
@@ -2317,6 +2435,7 @@ def test_an_empty_list_is_a_single_pacs_configuration(tmp_path):
         ([{**HOSPITAL, "default": True}], "there is exactly one default PACS"),
         ([HOSPITAL, {**HOSPITAL, "host": "pacs-2.example.org"}], "the name hospital is declared 2 times"),
         ([HOSPITAL, {**HOSPITAL, "name": "again"}], "HOSPITAL_PACS at pacs.example.org:104 is declared 2 times"),
+        ([{**HOSPITAL, "label": "L" * 101}], "has a label longer than 100 characters"),
         ([{**HOSPITAL, "label": "Test PACS instance"}], "the label Test PACS instance is declared 2 times"),
         (
             [HOSPITAL, {**ORTHANC_ENTRY, "host": "vendor-orthanc", "label": "hospital"}],
@@ -2342,6 +2461,7 @@ def test_an_empty_list_is_a_single_pacs_configuration(tmp_path):
         "two-defaults",
         "duplicate-name",
         "duplicate-pacs",
+        "label-over-100-characters",
         "the-default-label-again",
         "a-label-another-entry-takes-from-its-name",
         "the-default-again",

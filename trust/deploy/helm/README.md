@@ -575,10 +575,11 @@ On every `helm upgrade` the `xnat-init` job creates or updates each listed PACS 
 availability schedule, flags only the default one as DQR's default, and removes a registration that is neither.
 Nothing is retrieved from an additional PACS; trust-api pings it and reports it in the trust's health snapshot as
 `dicom-<XNAT id>`. To change the trust's source, exchange an entry's values with the `pacs.*` ones: both
-registrations keep their XNAT ids, and the default flag moves, with any label left in place. An entry cannot set
-`default`, and a repeated name, label, or AE title with host and port fails the job before XNAT is changed. XNAT
-keeps one PACS per label, so labels must also differ from `pacs.label`; an entry without one is labelled with its
-name.
+registrations keep their XNAT ids and the default flag moves. A label left in place moves to the other registration:
+`pacs.label` labels whichever registration is the default, and an entry's label the one the entry describes. An entry
+cannot set `default`, and a repeated name, label, or AE title with host and port, or a label over 100 characters,
+fails the job before XNAT is changed. XNAT keeps one PACS per label, so labels must also differ from `pacs.label`; an
+entry without one is labelled with its name.
 
 Each additional PACS outside the cluster needs its query/retrieve port in
 `networkPolicies.allowedEgressCIDRsWithPorts`. The render-time checks (egress rule, DICOM Service, ingress CIDR)

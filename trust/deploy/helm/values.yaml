@@ -1224,7 +1224,8 @@ pacs:
   # to change source, exchange an entry's values with the ones above, and XNAT keeps both
   # registrations. A registration that is neither the default nor listed here is removed.
   # name, aeTitle, host and qrPort are required; a PACS is one AE title at one host and port. XNAT
-  # keeps one PACS per label: labels must differ from each other and from pacs.label above.
+  # keeps one PACS per label: labels (100 characters at most) must differ from each other and from
+  # pacs.label above.
   #   additional:
   #     - name: hospital
   #       aeTitle: HOSPITAL_PACS

@@ -179,6 +179,14 @@ if ! jq -en --arg ae "${XNAT_AETITLE}" \
   exit 1
 fi
 
+# DQR keeps a PACS label in at most 100 characters (Pacs.label is @Size(max = 100)) and fails a save
+# that breaks the limit, part-way through the writes below. jq counts code points whatever the locale.
+if ! jq -en --arg label "${PACS_LABEL}" '$label | length <= 100' >/dev/null; then
+  echo "ERROR: PACS_LABEL (pacs.label in the Helm chart) must be at most 100 characters, XNAT's limit for a" \
+    "PACS label, got '${PACS_LABEL}'" >&2
+  exit 1
+fi
+
 # PACS_ADDITIONAL, held to the rules the default PACS's values are held to above, before XNAT is
 # touched. A PACS is one AE title at one host and port, so two entries may share an AE title. They
 # may not share a label, the default's PACS_LABEL included: DQR keeps one registration per label (a
@@ -216,6 +224,8 @@ pacs_problem=$(jq -rn --argjson additional "$pacs_additional" --arg label "${PAC
       | "needs \($key), a non-empty string" ),
     ( select(.qrPort | whole(1; 65535) | not) | "needs qrPort, a whole number from 1 to 65535" ),
     ( select(has("label") and (.label | type != "string" or . == "")) | "has a label that is not a non-empty string" ),
+    ( select(.label | type == "string" and length > 100)
+      | "has a label longer than 100 characters, the most XNAT keeps in a PACS label" ),
     ( select(has("supportsExtendedNegotiations") and (.supportsExtendedNegotiations | type != "boolean"))
       | "needs supportsExtendedNegotiations to be true or false" ),
     ( select(has("default") and .default != false)
@@ -763,6 +773,7 @@ pacs_declared=$(jq -cn \
       threads: ($window.threads // 1), utilizationPercent: ($window.utilizationPercent // 100)}]' \
   --args "${avail_day_list[@]}")
 
+# shellcheck disable=SC2016 # jq's variables, not the shell's
 pacs_jq_defs='
 def identity: [.aeTitle, .host, .queryRetrievePort];
 def payload: {
@@ -777,35 +788,41 @@ def payload: {
   storable: true,
   supportsExtendedNegotiations
 };
-def temporary_label: "\(.label) (id \(.id))";
+# "<label> (id <id>)", the label cut short when the whole would pass the 100 characters DQR keeps.
+def temporary_label: " (id \(.id))" as $suffix | .label[:100 - ($suffix | length)] + $suffix;
 '
 
 pacs_payload() {  # pacs_payload <index into pacs_declared>
   jq -c --argjson i "$1" "$pacs_jq_defs"'.[$i] | payload' <<< "$pacs_declared"
 }
 
-# A relabel's body: the registration's declared values under its temporary label, and the default
-# flag it holds now, so that XNAT still has a default PACS if the run stops before writing the new one.
-pacs_relabel_payload() {  # pacs_relabel_payload <index into pacs_declared> <registration id>
-  jq -cn --argjson declared "$pacs_declared" --argjson existing "$existing_pacs" \
-    --argjson i "$1" --argjson id "$2" "$pacs_jq_defs"'
-    first($existing[] | select(.id == $id)) as $entry
-    | $declared[$i] + {label: ($entry | temporary_label), default: ($entry.defaultQueryRetrievePacs == true)}
-    | payload'
+# A relabel's body: the registration's fields as XNAT lists them, under its temporary label. Its
+# address and default flag stay as they are, so a run that stops after a relabel leaves retrieval as
+# it was. DQR's PUT sets only the fields a body carries (Pacs.copySettings skips nulls).
+pacs_relabel_payload() {  # pacs_relabel_payload <registration id>
+  jq -c --argjson id "$1" "$pacs_jq_defs"'
+    first(.[] | select(.id == $id))
+    | {aeTitle, defaultQueryRetrievePacs, defaultStoragePacs, host, ormStrategySpringBeanId, queryRetrievePort,
+       queryable, storable, supportsExtendedNegotiations, label: temporary_label}' <<< "$existing_pacs"
 }
 
 # What to do to each registration, as tab-separated lines: action, registration id ("-" for a
-# creation, since `read` collapses an empty field), index into pacs_declared ("-" for a removal), AE
-# title, host:port and the drifted fields (a relabel's temporary label). Removals come first, then
-# relabels, then the default PACS, then the others. DQR takes the default flags from every other
-# registration itself when it saves a new default, so writing the default first means a run that
-# stops part-way never leaves XNAT without one: every query imaging-api makes relies on it.
+# creation, since `read` collapses an empty field), index into pacs_declared ("-" for a relabel or a
+# removal), AE title, host:port and the drifted fields (a relabel's temporary label). Relabels come
+# first, then the default PACS, then the others, and removals last. DQR takes the default flags from
+# every other registration itself when it saves a new default, and a relabel leaves the flag where it
+# is, so nothing takes the default away before the new one holds it: a run that stops part-way
+# leaves XNAT the default PACS it had or the new one. Every query imaging-api makes relies on it.
 #
-# DQR also keeps one registration per label (FLIP#2368), and the validation above refuses a label
-# declared twice. A label can still move from one registration to another that both stay, as
-# when the default is changed by exchanging AE titles, hosts and ports but not labels. A registration
-# holding the label of a PACS written before it is first relabelled "<label> (id <id>)", and takes
-# its own label in its own update.
+# DQR also keeps one registration per label and one per AE title, host and port (unique constraints,
+# FLIP#2368), and the validation above refuses either declared twice. A declared AE title, host and
+# port belongs to the registration that already holds it (the match below), so no write takes one
+# from another registration, and a registration that is removed holds none. A label can move, though:
+# to the other registration when the default is changed by exchanging AE titles, hosts and ports but
+# not labels, or from a registration being removed to a declared PACS. Each registration's turn is its
+# declared PACS's place in the list, or after them all when it is removed. One holding the label of a
+# PACS written before its turn is first relabelled with its temporary label, and in its turn takes its
+# own label or is removed.
 #
 # Drift is judged over every kit-managed field, not just host+port: label and
 # supportsExtendedNegotiations come from the kit too, and the k8s init job re-runs this script on
@@ -824,12 +841,10 @@ pacs_plan() {  # pacs_plan <listing JSON from GET /xapi/pacs>
                first($existing[] | select(.aeTitle == $ae and (.id as $id | any($exact[]; . == $id) | not)) | .id)
                // null
              else null end ] as $ids
-    | ( $existing[] | select(.id as $id | any($ids[]; . == $id) | not)
-        | ["remove", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", ""] ),
-      ( range(1; $declared | length) as $i | $declared[$i] as $d
-        | first($existing[] | select(.id == $ids[$i])) as $entry
-        | select(any($declared[:$i][]; .label == $entry.label))
-        | ["relabel", $entry.id, $i, $d.aeTitle, "\($d.host):\($d.queryRetrievePort)", ($entry | temporary_label)] ),
+    | ( $existing[] | . as $entry
+        | (first(range(0; $ids | length) | select($ids[.] == $entry.id)) // ($ids | length)) as $turn
+        | select(any($declared[:$turn][]; .label == $entry.label))
+        | ["relabel", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", temporary_label] ),
       ( range(0; $declared | length) as $i | $declared[$i] as $d
         | ["\($d.host):\($d.queryRetrievePort)"] as $place
         | if $ids[$i] == null then ["create", "-", $i, $d.aeTitle] + $place + [""]
@@ -839,7 +854,9 @@ pacs_plan() {  # pacs_plan <listing JSON from GET /xapi/pacs>
                  "defaultQueryRetrievePacs", "queryable") | select($entry[.] != $want[.]) ] as $drift
             | [(if $drift == [] then "unchanged" else "update" end), $entry.id, $i, $d.aeTitle] + $place
               + [$drift | join(", ")]
-          end )
+          end ),
+      ( $existing[] | select(.id as $id | any($ids[]; . == $id) | not)
+        | ["remove", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", ""] )
     | @tsv'
 }
 
@@ -874,9 +891,9 @@ while IFS=$'\t' read -r pacs_op pacs_id pacs_index pacs_ae pacs_place pacs_drift
         -X DELETE "$XNAT_URL/xapi/pacs/${pacs_id}" >/dev/null
       ;;
     relabel)
-      echo "PACS '${pacs_ae}' (id ${pacs_id}) holds a label that a PACS written before it takes: labelling it" \
-        "'${pacs_drift}' until its own update below..."
-      pacs_body=$(pacs_relabel_payload "$pacs_index" "$pacs_id")
+      echo "PACS ${pacs_ae} at ${pacs_place} (id ${pacs_id}) holds a label that a PACS written before it takes:" \
+        "labelling it '${pacs_drift}' until its own update or removal below..."
+      pacs_body=$(pacs_relabel_payload "$pacs_id")
       xnat_curl -X PUT "$XNAT_URL/xapi/pacs/${pacs_id}" \
         -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
         -H "Content-Type: application/json" \

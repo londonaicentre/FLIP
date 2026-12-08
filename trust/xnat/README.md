@@ -353,7 +353,7 @@ rather than silently falling back.
 | `PACS_HOST` | `orthanc` | Upstream PACS hostname — the compose/k8s service name, or a real PACS host. |
 | `PACS_AETITLE` | `ORTHANC` | The PACS's AE title. |
 | `PACS_QR_PORT` | `4242` | The PACS query/retrieve port XNAT dials. Must be reachable **from the XNAT container** — not a host-published port. |
-| `PACS_LABEL` | `Test PACS instance` | Display label for the registration in the DQR UI. |
+| `PACS_LABEL` | `Test PACS instance` | Display label for the registration in the DQR UI, at most 100 characters (XNAT's limit). |
 | `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS` | `true` | Whether the PACS supports relational queries / extended negotiation. A capability of the PACS, not a preference — one that does not support it rejects the association outright. Validated as literally `true` or `false` before it reaches `jq`. |
 | `PACS_STORE_SENDERS` | empty (off) | Who may C-STORE into the receiver: comma-separated `AE@IP`, IP/CIDR or AE-title entries, applied as XNAT's sender whitelist. Use `AE@IP`, with the AE title and address the PACS **stores** from; a wrong list rejects the PACS's own C-STORE and retrievals time out. A real PACS's receiver is published straight from the host, so XNAT sees the sender's real address. |
 | `PACS_ADDITIONAL` | empty (none) | More PACS registered beside the one above, as a JSON list: see below. |
@@ -412,15 +412,17 @@ PACS_ADDITIONAL=[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.examp
 
 Nothing is retrieved from an additional PACS: it is registered, scheduled and pinged. To change the
 trust's source, exchange an entry's values with the `PACS_*` ones; both registrations keep their XNAT
-ids, and the default flag moves, with any label left in place. A registration belongs to the declared
-PACS with its AE title, host and port, or failing that to the one with its AE title when no other
-declared PACS shares that title, so a changed host or port updates the same registration. The list is
-validated before XNAT is contacted: an entry that sets `default`, an unknown key, and a name, a label
-or an AE title with host and port declared twice are refused. Labels include `PACS_LABEL` and the name
-of an entry without one: XNAT's DQR keeps one PACS per label. The default PACS is written first, and
-DQR takes the flag from the old one as it saves the new, so a run that fails part-way never leaves
-XNAT without a default. Like `PACS_STORE_SENDERS`, a change reaches the script through xnat-web's
-environment, so apply it with `make -C trust/xnat upgrade-xnat`.
+ids and the default flag moves. A label left in place moves to the other registration: `PACS_LABEL`
+labels whichever registration is the default, and an entry's label the one the entry describes. A
+registration belongs to the declared PACS with its AE title, host and port, or failing that to the one
+with its AE title when no other declared PACS shares that title, so a changed host or port updates the
+same registration. The list is validated before XNAT is contacted: an entry that sets `default`, an
+unknown key, a label over 100 characters, and a name, a label or an AE title with host and port
+declared twice are refused. Labels include `PACS_LABEL` and the name of an entry without one: XNAT's
+DQR keeps one PACS per label. The default PACS is written first, DQR taking the flag from the old one
+as it saves the new, and undeclared registrations are removed last, so a run that fails part-way leaves
+XNAT the default PACS it had or the new one. Like `PACS_STORE_SENDERS`, a change reaches the script
+through xnat-web's environment, so apply it with `make -C trust/xnat upgrade-xnat`.
 
 **The availability schedule is set from the kit.** Each configure run (`xnat-configure`,
 `upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for each

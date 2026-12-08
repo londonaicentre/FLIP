@@ -279,11 +279,13 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
   lists each under `registered` without pinging it, trust-api pings it by id and reports it to the hub as
   `dicom-<XNAT id>`, so a PACS that does not answer never delays `dicom`), never retrieved from. Changing
   source means exchanging the two sets of values: registrations match by AE title + host + port (then by an AE title
-  no other declared PACS shares), so both keep their ids. An entry may not set `default`, and no two labels may match
-  (`PACS_LABEL`, then each entry's label or name): DQR has a unique constraint on the label. The default is written
-  first (DQR clears the old one's flag as it saves it), and a label moving between two kept registrations goes through
-  a temporary `<label> (id N)`. Undeclared registrations are removed, and the mock-default refusal applies only while
-  the list is empty. Per-project choice is FLIP#2343.
+  no other declared PACS shares), so both keep their ids. An entry may not set `default`, no two labels may match
+  (`PACS_LABEL`, then each entry's label or name) and none may pass 100 characters: DQR has unique constraints on the
+  label and on AE title + host + port, and `@Size(max = 100)` on the label. The default is written first (DQR clears
+  the old one's flag as it saves it) and undeclared registrations are removed last, so a failed run leaves the old
+  default or the new one. A registration holding a label that a PACS written before its turn takes (any declared label,
+  for one being removed) is first PUT back as listed under a temporary `<label> (id N)`, cut to 100 characters. The
+  mock-default refusal applies only while the list is empty. Per-project choice is FLIP#2343.
   Reaches the script as `PACS_STORE_SENDERS` does (`upgrade-xnat` on Compose).
 - `PACS_STORE_SENDERS` — who may C-STORE into XNAT's receiver (FLIP#1143): comma-separated XNAT whitelist
   entries, `AE@IP` (the one that restricts), IP/CIDR, or an AE title alone (the sender chooses it). Empty,
