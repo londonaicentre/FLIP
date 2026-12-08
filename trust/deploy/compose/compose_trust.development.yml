@@ -97,10 +97,7 @@ services:
   imaging-api:
     # Pull from GHCR by default; local imaging_api/ bind-mount overlays it for
     # live reload. `make up BUILD=true` rebuilds from the build: block instead.
-    # The -dev images of the three APIs are their Dockerfiles' development target:
-    # the image a site runs plus the dev group that `make test` and `make debug`
-    # need, published with the same tags.
-    image: ghcr.io/londonaicentre/imaging-api-dev:${DOCKER_TAG}
+    image: ghcr.io/londonaicentre/imaging-api:${DOCKER_TAG}
     # The two APIs the FL client calls, so the only trust services on its network (FLIP-SR-102).
     networks:
       - default
@@ -118,7 +115,6 @@ services:
         UNAME: ${UNAME}
       context: ./imaging-api
       dockerfile: Dockerfile
-      target: development
     # No ports here: trust 1 instance declares its own host port in its override file (compose_trust-1_override.yml) for 
     # debugging purposes
     security_opt:
@@ -144,8 +140,6 @@ services:
       XNAT_SERVICE_USER: ${XNAT_SERVICE_USER}
       XNAT_SERVICE_PASSWORD: ${XNAT_SERVICE_PASSWORD}
       AES_KEY_BASE64: ${AES_KEY_BASE64}
-      DEBUG_PORT: ${IMAGING_DEBUG_PORT}
-      DEBUG: ${DEBUG}
       ENV: development
       BASE_IMAGES_DOWNLOAD_DIR: /app/data/images
       COHORT_RECONCILE_MINUTES: ${COHORT_RECONCILE_MINUTES:-15}
@@ -170,7 +164,7 @@ services:
   data-access-api:
     # Pull from GHCR by default; local data_access_api/ bind-mount overlays it for
     # live reload. `make up BUILD=true` rebuilds from the build: block instead.
-    image: ghcr.io/londonaicentre/data-access-api-dev:${DOCKER_TAG}
+    image: ghcr.io/londonaicentre/data-access-api:${DOCKER_TAG}
     networks:  # the FL client's network too: see imaging-api
       - default
       - fl-clients
@@ -185,7 +179,6 @@ services:
         UNAME: ${UNAME}
       context: ./data-access-api
       dockerfile: Dockerfile
-      target: development
     # No ports here: trust 1 instance declares its own host port in its override file (compose_trust-1_override.yml) for 
     # debugging purposes
     security_opt:
@@ -201,8 +194,6 @@ services:
       DATA_ACCESS_POSTGRES_PASSWORD: ${DATA_ACCESS_POSTGRES_PASSWORD}
       OMOP_POSTGRES_DB: ${OMOP_POSTGRES_DB}
       AES_KEY_BASE64: ${AES_KEY_BASE64}
-      DEBUG_PORT: ${DATA_ACCESS_DEBUG_PORT}
-      DEBUG: ${DEBUG}
       ENV: development
       LOG_LEVEL: ${TRUST_LOG_LEVEL}
       TRUST_INTERNAL_SERVICE_KEY: ${TRUST_INTERNAL_SERVICE_KEY}
@@ -245,7 +236,7 @@ services:
   trust-api:
     # Pull from GHCR by default; local trust_api/ bind-mount overlays it for live
     # reload. `make up BUILD=true` rebuilds from the build: block instead.
-    image: ghcr.io/londonaicentre/trust-api-dev:${DOCKER_TAG}
+    image: ghcr.io/londonaicentre/trust-api:${DOCKER_TAG}
     pull_policy: always
     # Dev-on-pull: run the uid-1000 GHCR image as the HOST uid (see imaging-api
     # note); paired with the HOME/UV_*/PYTHONPATH env below. No effect under BUILD=true.
@@ -257,7 +248,6 @@ services:
         UNAME: ${UNAME}
       context: ./trust-api
       dockerfile: Dockerfile
-      target: development
     # No ports here: trust 1 instance declares its own host port in its override file (compose_trust-1_override.yml) for 
     # debugging purposes
     security_opt:
@@ -275,8 +265,6 @@ services:
       CENTRAL_HUB_API_URL: http://flip-api:8000/api
       # DATA_ACCESS_API_URL, IMAGING_API_URL and TRUST_INTERNAL_SERVICE_KEY_HEADER
       # default in trust_api/config.py — not injected (see imaging-api note above).
-      DEBUG_PORT: ${TRUST_DEBUG_PORT}
-      DEBUG: ${DEBUG}
       TRUST_API_KEY_HEADER: ${TRUST_API_KEY_HEADER}
       TRUST_API_KEY: ${TRUST_API_KEY}
       # The kit's wrong-host self-check: trust-api exits when the hub resolves this

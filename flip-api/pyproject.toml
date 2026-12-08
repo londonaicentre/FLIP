@@ -57,8 +57,6 @@ build-backend = "setuptools.build_meta"
 [dependency-groups]
 dev = [
     "coverage>=7.7.1",
-    # The debugger entrypoint.sh starts under DEBUG=true (`make debug SERVICE=flip-api`).
-    "debugpy>=1.8.15",
     "factory-boy>=3.3.3",
     "ipython>=9.0.2",
     "mypy>=1.15.0",

@@ -109,28 +109,6 @@ hub ECS deploys pin — see
 [`deploy/aws/AGENTS.md`](../deploy/aws/AGENTS.md#image-tags-deploys-and-the-fl-quiesce)
 for deploys, rollback and the FL quiesce reminder.
 
-The four API workflows (`flip_api`, `trust_trust_api`, `trust_imaging_api`, `trust_data_access_api`) publish **two
-images** from one Dockerfile (FLIP#2276): its `production` target as `<service>`, which every deployment runs and
-which holds no dev-group package, and its `development` target as `<service>-dev`, the same image plus the dev
-dependency group, which only the dev composes pull
-([`deploy/AGENTS.md`](../deploy/AGENTS.md#dev-image-sourcing-pull-by-default)). Both get the same tags, release tags
-included. The `-dev` image has a job of its own, `build-and-push-dev`, which needs the production job and takes its
-tags and its inline layer cache, so it never delays the image an apply waits for, and recovering it never touches that
-image:
-
-- **A failed `-dev` job is recovered with "Re-run failed jobs"** on the build run, which reruns that job alone. Do not
-  dispatch the workflow, since a dispatch never tags `:stag`, and do not re-run the test suite: its new run builds the
-  production image again and pushes it under the same `sha-<short7>` tag.
-- **On a release or candidate tag it may fail without failing the run.** `wait-for-release-builds.sh` and
-  `staging_candidate.yml` wait for the run's conclusion, and nothing deploys the `-dev` image. On a branch the run
-  goes red.
-- **Its last step checks that the package is anonymously pullable.** GHCR creates a new package private and
-  `GITHUB_TOKEN` cannot change that, so the first build of each `-dev` package stays red until an org admin makes it
-  public (the steps are in `trust/xnat/README.md`); then re-run the failed job.
-
-`.github/tests/workflows/test_docker_build.py` holds the stages, the targets, the two jobs and which files name which
-image.
-
 A run of an image workflow on a `v*.*.*` tag ref builds **every** image at that commit and pushes
 `:v<X.Y.Z>` (FLIP#1204) — release identity for the sites — and **only** that tag: the `sha-` tags belong to
 the branch build of the same commit and stay immutable (a second push would swap the image under a

@@ -78,7 +78,6 @@ services:
       - USER=flip
       - LOGNAME=flip
       - FL_ADMIN_DIRECTORY=/app/admin
-      - DEBUG=${DEBUG}
       - LOG_LEVEL=${LOG_LEVEL}
       - FL_API_KEY=${FL_API_KEY}
       # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
@@ -88,7 +87,6 @@ services:
       # empty-allow-list warning at startup. Every hub deployment sets it — see deploy/compose/compose.*.yml.
     ports:
       - "${FL_API_PORT}:8000"
-      - "127.0.0.1:${FL_API_DEBUG_PORT:-5679}:5679"
     volumes:
       # Provisioned secrets from provision/workspace-dev/ (gitignored)
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/flip-fl-api-net-${NET_NUMBER}/local:/app/admin/local

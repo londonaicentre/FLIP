@@ -153,7 +153,7 @@ services:
   # S3_PUBLIC_ENDPOINT_URL), while the fl-api fetches bundles at object-store:9000 over the
   # docker network. Both ports bind to loopback: the keys are the repo's dev placeholders
   # and the store's root user, and docker's iptables rules sit ahead of most host firewalls
-  # — a remote dev box is reached through an SSH tunnel, like the debug ports. The console
+  # — a remote dev box is reached through an SSH tunnel. The console
   # on 9001 (sign in with the two keys) browses objects. `make clean-object-store` empties
   # the directory; `make down` keeps it.
   # Not 1.0.0: it answered HTTP 500 to most presigned-POST uploads, which is how every model
@@ -207,12 +207,9 @@ services:
     # Pull the pre-built GHCR image by default (pull_policy: always); the local
     # src/ bind-mount below overlays it so live reload still runs your working
     # copy. `make up BUILD=true` rebuilds from the build: block instead.
-    # flip-api-dev is the Dockerfile's development target, the image ECS runs plus
-    # the dev group that `make test` and `make debug` need; CI publishes it with the
-    # same tags as flip-api.
     # flip-ui is intentionally NOT given an image/pull_policy — it has no GHCR
     # image (its workflow is a CI smoke test; prod serves it from S3/CloudFront).
-    image: ${DOCKER_REGISTRY}flip-api-dev:${DOCKER_TAG}
+    image: ${DOCKER_REGISTRY}flip-api:${DOCKER_TAG}
     pull_policy: always
     # Run the image as the HOST uid so it can write the host-owned bind mounts
     # (src/). Paired with the HOME/UV_* env below so it never writes the
@@ -230,15 +227,8 @@ services:
       additional_contexts:
         fl_apps: ../fl-apps
       dockerfile: Dockerfile
-      target: development
     ports:
       - "${HUB_BIND_ADDRESS:-127.0.0.1}:${API_PORT}:8000"
-      # Bound to loopback: an open debugpy port is arbitrary code execution for
-      # anyone who can reach it, and docker's iptables rules sit ahead of most host
-      # firewalls. This was the intent behind the network driver_opts added with the
-      # debugger in nhsflame#311, which never applied because the networks are
-      # external — compose ignores driver options there (FLIP#959).
-      - 127.0.0.1:${API_DEBUG_PORT:-5678}:5678
     depends_on:
       flip-db:
         condition: service_started
@@ -306,7 +296,6 @@ services:
       # (override via LOG_LEVEL in .env.development) so debug-level
       # diagnostics are still visible during development.
       - LOG_LEVEL=${LOG_LEVEL:-DEBUG}
-      - DEBUG=${DEBUG}
       # SigV4 needs a region even against RustFS, which accepts any; `:?` fails at `up`
       # rather than at the first presign (botocore InvalidRegionError → 500).
       - AWS_REGION=${AWS_REGION:?AWS_REGION must be set in the env file}

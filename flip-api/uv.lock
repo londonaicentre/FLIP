@@ -597,7 +597,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "coverage" },
-    { name = "debugpy" },
     { name = "factory-boy" },
     { name = "ipykernel" },
     { name = "ipython" },
@@ -646,7 +645,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage", specifier = ">=7.7.1" },
-    { name = "debugpy", specifier = ">=1.8.15" },
     { name = "factory-boy", specifier = ">=3.3.3" },
     { name = "ipykernel", specifier = ">=6.29.5" },
     { name = "ipython", specifier = ">=9.0.2" },

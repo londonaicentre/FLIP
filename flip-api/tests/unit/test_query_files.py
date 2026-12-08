@@ -67,7 +67,7 @@ def test_every_shipped_query_file_has_its_header_on_disk_and_none_in_the_cohort_
 
 
 @pytest.mark.parametrize(
-    "module", ["e2e_smoke.py", "demo_video.py", "seed_demo_projects.py", "debug_prelaunch_task.py"]
+    "module", ["e2e_smoke.py", "demo_video.py", "seed_demo_projects.py", "create_testing_projects.py"]
 )
 def test_scripts_that_submit_a_query_file_read_it_through_read_query_file(module: str) -> None:
     source = (REPO / "flip-api/tests" / module).read_text()

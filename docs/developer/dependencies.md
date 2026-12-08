@@ -79,8 +79,8 @@ that `uv lock` fails instead. When you fix an alert:
   a transitive npm fix goes in `overrides`.
 - **Leave dev and docs tooling lock-only** (`docs/`, `deploy/aws/`, dev-only groups) unless the first rule
   applies. None of it ships: the four API images (`flip-api`, `trust-api`, `imaging-api`, `data-access-api`) are
-  built without their dev groups, which reach only the `-dev` images development pulls (FLIP#2276). The FLARE
-  `fl-api` image is the one exception: it still installs its dev group.
+  built without their dev groups (FLIP#2276). The FLARE `fl-api` image is the one exception: it still installs its
+  dev group.
 
 `constraint-dependencies` is read only by uv. Every service and FL image installs from its uv lockfile (the Flower
 `fl-base` through `uv export`), so a floor reaches those images through the lock. `trust/monailabel` is not a uv

@@ -44,12 +44,6 @@ def step_block(text: str, name: str) -> str:
     return text[text.index(f"- name: {name}") :].split("- name:", 2)[1]
 
 
-def jobs(text: str) -> dict[str, str]:
-    """The workflow's jobs by id, each the text under its ``  <id>:`` key."""
-    parts = re.split(r"^  ([A-Za-z_][\w-]*):\n", text.split("\njobs:\n", 1)[1], flags=re.M)
-    return dict(zip(parts[1::2], parts[2::2]))
-
-
 def push_block(text: str) -> str:
     """The body of the workflow's ``push:`` trigger."""
     block = re.search(r"^  push:\n((?:    .*\n)+)", text, re.M)

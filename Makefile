@@ -12,7 +12,7 @@
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
 		check-onprem-trust \
-		restart restart-fl restart-no-trust tests debug create-networks remove-networks recreate-networks \
+		restart restart-fl restart-no-trust tests create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
@@ -114,7 +114,6 @@ FRESH_FL_API_KEY = FL_API_KEY="$(call read_key_env,FL_API_KEY)" \
 	$(if $(IS_DEPLOYED),,$(foreach name,KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET,$(name)="$(call read_key_env,$(name))"))
 # The Flower hub's two secrets are re-read the same way (generate-flower-hub-secrets).
 FRESH_FLOWER_HUB_SECRETS = $(foreach name,FLOWER_SUPEREXEC_SECRET FLOWER_SUPERVISOR_KEY,$(name)="$(call read_key_env,$(name))")
-DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMMAND) -f deploy/compose/compose.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the `up` targets.
 #
@@ -254,12 +253,12 @@ up-trusts: create-networks
 	@echo "🔑 Registering trusts and writing kit files (hub must already be up)..."
 	$(MAKE) register-trusts
 	@echo "🚢 Starting Trust services (each trust brings up its own XNAT)..."
-	$(MAKE) DEBUG=$(DEBUG) -C trust up
+	$(MAKE) -C trust up
 	@echo "✅ Trust services started successfully!"
 
 up-trust-ec2: create-networks
 	@echo "🚢 Starting Trust services..."
-	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
+	$(MAKE) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
 	@echo "✅ Trust services started successfully!"
 
 central-hub: _check-compose-project-owner generate-keycloak-secrets create-networks-centralhub _ensure-object-store-dir
@@ -276,7 +275,7 @@ central-hub: _check-compose-project-owner generate-keycloak-secrets create-netwo
 up-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
 	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS=--gate
-	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust KIT=$(KIT) HUB=$(or $(HUB),prod)
+	$(MAKE) -C trust up-trust KIT=$(KIT) HUB=$(or $(HUB),prod)
 	@$(MAKE) --no-print-directory check-onprem-trust KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 # Upgrade twin of up-onprem-trust (FLIP#1204): the same readiness-checklist gate, then
@@ -442,9 +441,9 @@ restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-stor
 # takes flip-db down too. --no-recreate leaves running dependencies as they are and starts a
 # stopped one, waiting on its depends_on condition; a pulled dependency image is not applied.
 restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
-	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
+	@echo "🔄 Recreating flip-api..."
 	${DOCKER_COMMAND} rm -fsv flip-api
-	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
+	${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
 # Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
@@ -499,16 +498,6 @@ tests:
 	$(MAKE) -C flip-ui e2e_test
 	$(MAKE) -C flip-api test
 
-debug-all: _check-compose-project-owner
-	@echo "🚨 Starting debug mode by overriding the DEBUG environment variable..."
-	DEBUG=true $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d
-	$(MAKE) -C trust debug
-debug-off-all: _check-compose-project-owner
-	@echo "🚨 Stopping debug mode by removing the DEBUG environment variable override..."
-	$(MAKE) -C flip-api delete_testing_projects
-	DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d
-	$(MAKE) -C trust debug-off
-
 # Hub-shared network names all follow `$(INSTANCE_PREFIX)deploy_<name>`, where `deploy_` names
 # the hub compose project that owns them — the same string compose would generate itself if it
 # still created them, rather than looked them up `external:` (FLIP#957).
@@ -529,39 +518,6 @@ remove-networks:
 
 recreate-networks: remove-networks create-networks
 	@echo "🔄 All networks recreated!"
-
-# Add a parameterized debug command
-debug: _check-compose-project-owner
-	@if [ -z "$(SERVICE)" ]; then \
-		echo "❌ Usage: make debug SERVICE=<service-name>"; \
-		echo "   Available services: data-access-api, imaging-api, trust-api, flip-api, fl-api-net-1"; \
-		exit 1; \
-	fi
-	@echo "🚨 Starting debug mode for $(SERVICE)..."
-	@case "$(SERVICE)" in \
-		data-access-api|imaging-api|trust-api) \
-			DEBUG=true $(MAKE) -C trust debug-$(SERVICE) ;; \
-		flip-api|fl-api-net-1) \
-			DEBUG=true $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
-		*) \
-			echo "❌ Unknown service: $(SERVICE)"; exit 1 ;; \
-	esac
-
-debug-off: _check-compose-project-owner
-	@if [ -z "$(SERVICE)" ]; then \
-		echo "❌ Usage: make debug-off SERVICE=<service-name>"; \
-		exit 1; \
-	fi
-	@echo "🚨 Stopping debug mode for $(SERVICE)..."
-	@case "$(SERVICE)" in \
-		data-access-api|imaging-api|trust-api) \
-			DEBUG=false $(MAKE) -C trust debug-$(SERVICE)-off ;; \
-		flip-api|fl-api-net-1) \
-			DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
-		*) \
-			echo "❌ Unknown service: $(SERVICE)"; exit 1 ;; \
-	esac
-	@echo "✅ Debug mode for $(SERVICE) stopped successfully!"
 
 .PHONY: print-docker-tag
 print-docker-tag:  ## Print the current DOCKER_TAG value
@@ -865,13 +821,11 @@ help-dev: ## Show every other root command, for platform developers
 	@echo "Development stack:"
 	@echo "  make up-no-trust | up-trusts               start the hub only | the trusts only (hub already up)"
 	@echo "  make central-hub                           flip-api and its database, no UI"
-	@echo "  make restart-no-trust                      recreate flip-api alone; honours DEBUG"
+	@echo "  make restart-no-trust                      recreate flip-api alone"
 	@echo "  make restart-fl                            recreate the FL clients, flip-api, FL APIs and servers"
 	@echo "  make ui | ui-off                           start | stop the UI container"
 	@echo "  make up-pgadmin                            start pgAdmin"
 	@echo "  make reset-keycloak                        recreate the dev identity provider from flip-realm.json"
-	@echo "  make debug | debug-off SERVICE=<name>      restart a service in debug mode (port 5678) | out of it"
-	@echo "  make debug-all | debug-off-all             the same for every API service"
 	@echo "  make build | build-fl                      build hub and trust images (--no-cache) | the FL images at :dev"
 	@echo "  make create-networks | remove-networks | recreate-networks"
 	@echo "                                             the Docker networks (create-networks-centralhub: the hub's)"

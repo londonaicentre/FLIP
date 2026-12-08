@@ -62,7 +62,6 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 # Expose port (use 8000 since we dropped NGINX and aren't using a socket)
 EXPOSE 8000
-EXPOSE 5679
 
 # Run FastAPI application using uvicorn via uv
 CMD ["bash", "-c", "/app/entrypoint.sh"]

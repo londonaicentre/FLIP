@@ -105,7 +105,7 @@ class DockerNode:
         return found[0] if found else None
 
     def container_port(self, pod: str) -> int | None:
-        """None: every Compose API listens on the checks' default, 8000 (a debug port is exposed beside it)."""
+        """None: every Compose API listens on the checks' default, 8000."""
         return None
 
     def container_state(self, pod: str) -> tuple[bool, int]:

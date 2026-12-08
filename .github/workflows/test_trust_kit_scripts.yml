@@ -78,12 +78,6 @@ on:
       - "deploy/env_mode.mk"
       - "deploy/fl_backend.mk"
       - ".github/workflows/docker_build_*.yml"
-      # test_docker_build.py holds the API Dockerfiles' stages, and the images every deployment
-      # names, to the production/-dev split (FLIP#2276).
-      - "trust/trust-api/Dockerfile"
-      - "trust/imaging-api/Dockerfile"
-      - "trust/data-access-api/Dockerfile"
-      - "deploy/aws/ecs_tasks.tf"
       - ".github/workflows/fl-docker-build-*.yml"
       - ".github/workflows/release.yml"
       # test_install_graphviz.py scans every workflow for a graphviz install outside the action (FLIP#1988).

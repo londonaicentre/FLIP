@@ -56,20 +56,12 @@ jobs:
     permissions: # override top-level read-only default to allow GHCR push
       contents: read
       packages: write
-    # For build-and-push-dev, so both images get the tags computed here.
-    outputs:
-      tags: ${{ steps.tags.outputs.tags }}
-      dev_tags: ${{ steps.tags.outputs.dev_tags }}
-      release: ${{ steps.tags.outputs.release }}
     defaults:
       run:
         working-directory: ./trust/trust-api
     env:
       REGISTRY: ghcr.io
       IMAGE_NAME: londonaicentre/trust-api
-      # The Dockerfile's development target: the image above plus the dev dependency group,
-      # which development pulls (deploy/AGENTS.md, "Dev image sourcing"). Nothing deploys it.
-      DEV_IMAGE_NAME: londonaicentre/trust-api-dev
       BUILD_ARGS: |
         --build-arg UID=1000
         --build-arg GID=1000
@@ -162,13 +154,6 @@ jobs:
           echo "tags=${TAGS}" >> $GITHUB_OUTPUT
           echo "Generated tags: ${TAGS}"
 
-          # The development image gets the same tags, so a DOCKER_TAG names one commit in both.
-          FROM="${REGISTRY}/${IMAGE_NAME}:"
-          TO="${REGISTRY}/${DEV_IMAGE_NAME}:"
-          DEV_TAGS="${TAGS//"$FROM"/$TO}"
-          echo "dev_tags=${DEV_TAGS}" >> $GITHUB_OUTPUT
-          echo "Development image tags: ${DEV_TAGS}"
-
       - name: Log in to GitHub Container Registry
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -189,9 +174,8 @@ jobs:
           for tag in "${TAG_ARRAY[@]}"; do
             TAG_FLAGS+=("-t" "$tag")
           done
-          # BUILDKIT_INLINE_CACHE writes the layer cache into the image, for build-and-push-dev.
           # shellcheck disable=SC2086
-          docker build --target production --build-arg FLIP_RELEASE="$FLIP_RELEASE" --build-arg BUILDKIT_INLINE_CACHE=1 $BUILD_ARGS "${TAG_FLAGS[@]}" .
+          docker build --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
 
       - name: Push Docker image
         env:
@@ -201,93 +185,3 @@ jobs:
           for tag in "${TAG_ARRAY[@]}"; do
             docker push "$tag"
           done
-
-  # The development image (FLIP#2276), in its own job so that its failure never touches the
-  # production image: "Re-run failed jobs" reruns this job alone, with build-and-push's outputs,
-  # where a step of that job would rebuild the production image and push it again under the same
-  # sha-<short7> tag. On a release tag a failure here leaves the run green: release.yml and
-  # staging_candidate.yml wait for the run's conclusion, and nothing deploys this image. On a
-  # branch the run goes red.
-  build-and-push-dev:
-    needs: build-and-push
-    # build-and-push's condition: this job checks out the same code, so it carries the same guards.
-    if: >-
-      (github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'push' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)) &&
-      github.repository == 'londonaicentre/FLIP'
-    continue-on-error: ${{ startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    defaults:
-      run:
-        working-directory: ./trust/trust-api
-    env:
-      BUILD_ARGS: |
-        --build-arg UID=1000
-        --build-arg GID=1000
-        --build-arg UNAME=flip
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-        with:
-          repository: ${{ github.event.workflow_run.head_repository.full_name || github.repository }}
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-
-      - name: Log in to GitHub Container Registry
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_ACTOR: ${{ github.actor }}
-        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
-
-      - name: Copy shared logging library into build context
-        run: cp -r ../observability/log_config ./log_config
-
-      # The production build's context and build args. The production image's inline cache supplies
-      # the stage the two targets share, so this build adds only the dev group.
-      - name: Build and push the development image
-        env:
-          DOCKER_TAGS: ${{ needs.build-and-push.outputs.dev_tags }}
-          PRODUCTION_TAGS: ${{ needs.build-and-push.outputs.tags }}
-          FLIP_RELEASE: ${{ needs.build-and-push.outputs.release }}
-        run: |
-          IFS=',' read -ra TAG_ARRAY <<< "$DOCKER_TAGS"
-          TAG_FLAGS=()
-          for tag in "${TAG_ARRAY[@]}"; do
-            TAG_FLAGS+=("-t" "$tag")
-          done
-          # shellcheck disable=SC2086
-          docker build --target development --cache-from "${PRODUCTION_TAGS%%,*}" --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
-          for tag in "${TAG_ARRAY[@]}"; do
-            docker push "$tag"
-          done
-
-      # Development pulls this image, which a contributor outside the org can do only while the
-      # package is public. GHCR creates a package private and GITHUB_TOKEN cannot change that, so an
-      # org admin makes it public once, as for the XNAT images (trust/xnat/README.md); until then
-      # this step fails the job. It uses no credentials, so it sees what an anonymous pull sees.
-      - name: Verify the development image is anonymously pullable
-        env:
-          DOCKER_TAGS: ${{ needs.build-and-push.outputs.dev_tags }}
-        run: |
-          ref="${DOCKER_TAGS%%,*}"
-          registry="${ref%%/*}"
-          repo="${ref#*/}"
-          repo="${repo%:*}"
-          # GHCR mints no anonymous token for a package that is not public, so the GET below fails.
-          token=$(curl -sS "https://${registry}/token?scope=repository:${repo}:pull" | jq -r '.token // empty' || true)
-          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" \
-            -H "Accept: application/vnd.oci.image.index.v1+json" \
-            -H "Accept: application/vnd.oci.image.manifest.v1+json" \
-            -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
-            -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
-            "https://${registry}/v2/${repo}/manifests/${ref##*:}")
-          if [[ "$code" != 200 ]]; then
-            echo "::error::${ref} is not anonymously pullable (HTTP ${code}): an org admin sets github.com/orgs/londonaicentre/packages/container/${repo#*/}/settings to Public, then re-runs this job"
-            exit 1
-          fi
-          echo "${ref} is anonymously pullable."
