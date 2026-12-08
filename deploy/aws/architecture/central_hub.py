@@ -301,7 +301,7 @@ def _draw_network(drawn: _Drawn) -> None:
     trust_api >> Edge(label="poll tasks, heartbeat\nTRUST_API_KEY", style="dashed") >> edge_cloudfront
 
     # FL: TLS passes through both NLBs untouched to the FL server.
-    fl_client >> Edge(label="TLS :443 or :8002") >> edge_nlb
+    fl_client >> Edge(label="TLS :443 or :8002 prod\n:8003 stag") >> edge_nlb
     relay_nlb >> firewall
     edge_nlb >> firewall
     firewall >> tgw >> Edge(label=":443 web · :8002 FL") >> internal_nlb
