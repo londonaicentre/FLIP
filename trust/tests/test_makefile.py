@@ -374,6 +374,18 @@ esac
         assert "com.docker.compose.volume=trust-local-grafana" not in out, "a volume the node never had is not made"
         assert "volume rm" not in out, "the old volumes stay, for a rollback"
 
+    def test_the_bridge_waits_for_the_overlay_to_leave_the_node(self):
+        """Swarm removes an overlay asynchronously: it is still listed for a moment after `docker network rm`."""
+        lagging = self.LEGACY.replace(
+            '"network inspect "*|',
+            '"network inspect deploy_trust-network-9")\n'
+            '    n=$(grep -c "^docker network inspect deploy_trust-network-9$" "$CALLS"); [ "$n" -le 2 ] ;;\n'
+            '  "network inspect "*|',
+        )
+        out = self.migrate(lagging)
+        assert out.count("docker network inspect deploy_trust-network-9\n") == 3, out
+        assert out.index("network rm deploy_trust-network-9") < out.index("network create --driver bridge"), out
+
     def test_a_moved_node_only_ensures_its_network(self):
         out = self.migrate(
             self.LEGACY.replace("echo overlay", "exit 1").replace(

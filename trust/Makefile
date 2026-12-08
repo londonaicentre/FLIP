@@ -1013,6 +1013,8 @@ _upgrade-trust-apply:
 # upgrade, replaces the overlay with a bridge, and copies the trust's named volumes (Loki's logs,
 # Grafana's state) to the new project's. The old volumes stay, for a rollback. A no-op once moved.
 TRUST_NAMED_VOLUMES := trust-local-loki-data trust-local-grafana-data
+# `docker network rm` returns before a swarm overlay has left the node's own list, so the step waits
+# for it: the bridge of the same name cannot be created while it is still listed.
 migrate-trust-layout:
 	$(require_kit)
 	@driver="$$(docker network inspect -f '{{.Driver}}' $(LEGACY_TRUST_NETWORK) 2>/dev/null)"; \
@@ -1027,7 +1029,11 @@ migrate-trust-layout:
 	  echo "   Disconnect them (docker network disconnect $(LEGACY_TRUST_NETWORK) <name>), then run upgrade-trust again."; \
 	  echo "   The trust and its XNAT are stopped; their data is untouched."; exit 1; \
 	fi; \
-	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null
+	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null || exit 1; \
+	i=0; while docker network inspect $(LEGACY_TRUST_NETWORK) >/dev/null 2>&1; do \
+	  [ $$i -lt 60 ] || { echo "❌ $(LEGACY_TRUST_NETWORK) is still there 60s after its removal: run the upgrade again."; exit 1; }; \
+	  sleep 1; i=$$((i + 1)); \
+	done
 	@[ "$(LEGACY_TRUST_PROJECT)" != "$(TRUST_PROJECT)" ] || exit 0; \
 	for v in $(TRUST_NAMED_VOLUMES); do \
 	  docker volume inspect $(LEGACY_TRUST_PROJECT)_$$v >/dev/null 2>&1 || continue; \
