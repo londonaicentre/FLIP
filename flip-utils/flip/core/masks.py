@@ -16,13 +16,32 @@ XNAT's nifti_to_seg command (trust/xnat/nifti-to-seg/) reads it to turn the mask
 checked here, where the job can still fix it, rather than failing a container at the trust.
 """
 
-from typing import Any
+from typing import Any, Protocol
 
 LABELS_FILE = "labels.json"
 # DICOM-SEG segment numbers are 16-bit; far fewer structures than this is the realistic range.
 MAX_LABELS = 1000
 _CODE_KEYS = ("category", "type", "modifier")
 _KEYS = {"name", "color", "algorithm", *_CODE_KEYS}
+
+
+class NiftiImage(Protocol):
+    """What flip.add_mask needs of a mask: nibabel's ``to_filename``. Keeps nibabel out of flip's imports."""
+
+    def to_filename(self, filename: str) -> None: ...
+
+
+def check_mask_name(name: str) -> None:
+    """Refuse a mask file name that is not a bare NIfTI file name.
+
+    Args:
+        name (str): The file name.
+
+    Raises:
+        ValueError: If it has a folder part or does not end ``.nii`` or ``.nii.gz``.
+    """
+    if "/" in name or "\\" in name or not name.endswith((".nii", ".nii.gz")):
+        raise ValueError(f"expect a NIfTI file name (.nii or .nii.gz, no folder), got {name}")
 
 
 def labels_json(labels: dict[int, str | dict[str, Any]]) -> dict[str, dict[str, Any]]:

@@ -251,7 +251,7 @@ e2e_smoke_spleen_evaluation: e2e_smoke ## The smoke on the spleen evaluation tut
 # scan. Same roster and credentials as theirs (SPLEEN_XNAT_URLS, XNAT_USER / XNAT_PASS).
 TOTALSEG_INFERENCE_NVFLARE_DIR := ../fl-tutorials/nvflare/image_inference/totalsegmentator_inference
 TOTALSEG_CONVERSION_TIMEOUT ?= 1800
-TOTALSEG_CONVERSION_WAIT_CMD := uv run --no-project --with $(abspath ../flip-utils) python -m flip.xnat wait-converted --flip-project-id $$FLIP_PROJECT_ID --timeout $(TOTALSEG_CONVERSION_TIMEOUT) $(foreach url,$(SPLEEN_XNAT_URLS),--xnat-url $(url))
+TOTALSEG_CONVERSION_WAIT_CMD := uv run python -m tests.xnat_nifti_wait --flip-project-id $$FLIP_PROJECT_ID --timeout $(TOTALSEG_CONVERSION_TIMEOUT) $(foreach url,$(SPLEEN_XNAT_URLS),--xnat-url $(url))
 e2e_smoke_totalsegmentator_inference: MODEL_FILES_DIR := $(TOTALSEG_INFERENCE_NVFLARE_DIR)/app_files
 e2e_smoke_totalsegmentator_inference: QUERY_FILE := $(SPLEEN_NVFLARE_DIR)/query.sql
 e2e_smoke_totalsegmentator_inference: ENRICHMENT_ARGS := --data-enrichment-cwd . --data-enrichment-cmd '$(TOTALSEG_CONVERSION_WAIT_CMD)'

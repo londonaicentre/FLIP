@@ -152,28 +152,17 @@ def save_mask(flip: FLIP, project_id: str, item: dict, mask: nib.Nifti1Image, ta
     """Keep one mask where the images are. True when it was stored.
 
     At a trust, flip.add_mask stores it on the image's scan in XNAT, as ``pred_*.nii.gz`` with a labels.json
-    naming its labels, which the trust's XNAT can turn into a DICOM-SEG the OHIF viewer draws. FLIP's imaging
-    service takes files only from ``<images>/<net>/upload/``, by a path relative to it, and refuses a file name
-    the resource already holds, so a second run keeps the first run's mask. A failure to store a mask is
+    naming its labels, which the trust's XNAT can turn into a DICOM-SEG the OHIF viewer draws. The resource
+    refuses a file name it already holds, so a second run keeps the first run's mask. In the simulator
+    there is no XNAT and flip.add_mask keeps the mask under ``DEV_MASKS_DIR``. A failure to store a mask is
     counted, not raised: the other studies still run.
     """
-    relative = f"{item['accession_id']}/{item['image'].name.replace('input_', 'pred_', 1)}"
+    # .../scans/<id>-<description>/resources/NIFTI/files/input_*.nii.gz
+    parts = item["image"].parts
+    scan_id = parts[parts.index("scans") + 1].split("-")[0] if "scans" in parts else ""
+    name = item["image"].name.replace("input_", "pred_", 1)
     try:
-        if FlipConstants.LOCAL_DEV:
-            # Simulator only: there is no XNAT, so the mask goes to a local folder when one is given.
-            if not os.environ.get("DEV_MASKS_DIR"):
-                return False
-            path = Path(os.environ["DEV_MASKS_DIR"]) / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            nib.save(mask, str(path))
-            return True
-        # .../scans/<id>-<description>/resources/NIFTI/files/input_*.nii.gz
-        parts = item["image"].parts
-        scan_id = parts[parts.index("scans") + 1].split("-")[0]
-        path = Path(os.environ.get("IMAGES_DIR", "/app/data/images")) / os.environ["NET_ID"] / "upload" / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        nib.save(mask, str(path))
-        flip.add_mask(project_id, item["accession_id"], scan_id, relative, mask_labels(mask, task))
+        flip.add_mask(project_id, item["accession_id"], scan_id, mask, name, mask_labels(mask, task))
         return True
     except Exception as err:
         logger.warning("The mask for %s was not saved: %s", item["accession_id"], err)

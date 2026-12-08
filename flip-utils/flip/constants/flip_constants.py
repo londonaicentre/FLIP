@@ -45,6 +45,8 @@ class DevSettings(_Common):
 
     DEV_DATAFRAME: str = ""
     DEV_IMAGES_DIR: str = ""
+    # Where a local run keeps the masks flip.add_mask is given; empty keeps none.
+    DEV_MASKS_DIR: str = ""
 
 
 class ProdSettings(_Common):
@@ -136,6 +138,7 @@ class _FlipConstantsProxy:
     # DevSettings
     DEV_DATAFRAME: str
     DEV_IMAGES_DIR: str
+    DEV_MASKS_DIR: str
     # ProdSettings
     FLIP_API_INTERNAL_URL: HttpUrl
     SERVER_CHECKPOINT_ROOT: str

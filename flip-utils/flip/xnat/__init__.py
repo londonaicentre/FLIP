@@ -41,7 +41,6 @@ Example usage:
 
 from flip.xnat.client import XnatClient, XnatScan
 from flip.xnat.enrichment import (
-    ConversionProgress,
     EnrichmentItem,
     EnrichmentReport,
     EnrichmentSummary,
@@ -49,11 +48,9 @@ from flip.xnat.enrichment import (
     read_manifest,
     run_enrichment,
     upload_enrichment_files,
-    wait_for_conversion,
 )
 
 __all__ = [
-    "ConversionProgress",
     "EnrichmentItem",
     "EnrichmentReport",
     "EnrichmentSummary",
@@ -63,5 +60,4 @@ __all__ = [
     "read_manifest",
     "run_enrichment",
     "upload_enrichment_files",
-    "wait_for_conversion",
 ]

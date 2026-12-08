@@ -25,7 +25,7 @@ from typing import Any
 import pandas as pd
 
 from flip.constants.flip_constants import MASK_RESOURCE, FlipConstants, ModelStatus, ResourceType
-from flip.core.masks import LABELS_FILE, labels_json
+from flip.core.masks import LABELS_FILE, NiftiImage, check_mask_name, labels_json
 from flip.schemas import FLLogEvent
 
 
@@ -114,7 +114,8 @@ class FLIPBase(ABC):
         project_id: str,
         accession_id: str,
         scan_id: str,
-        mask: str,
+        mask: NiftiImage,
+        name: str,
         labels: dict[int, str | dict[str, Any]],
         resource_id: str = MASK_RESOURCE,
     ) -> None:
@@ -122,31 +123,34 @@ class FLIPBase(ABC):
         Stores a label mask on a scan, with the labels.json that names its labels, so the trust can show it.
 
         The mask is a NIfTI label map (one integer value per structure, 0 for background) in the scan's
-        patient space, already written under this net's upload folder, as for ``add_resource``. labels.json
-        is written beside it and uploaded after it: a trust that enables XNAT's nifti_to_seg command turns
-        the resource into a DICOM-SEG the OHIF viewer draws once it holds both. One mask per scan and
-        resource: the resource refuses a file name it already holds.
+        patient space. It is written as ``<accession_id>/<name>`` under this net's upload folder, with
+        labels.json beside it, and both are uploaded, the labels last: a trust that enables XNAT's
+        nifti_to_seg command turns the resource into a DICOM-SEG the OHIF viewer draws once it holds both.
+        One mask per scan and resource: the resource refuses a file name it already holds.
 
         Args:
             project_id (str): The project identifier
             accession_id (str): The accession ID
             scan_id (str): The scan ID the mask was predicted from
-            mask (str): Path of the NIfTI mask, relative to this net's upload folder
+            mask (NiftiImage): The mask, as a nibabel image (anything with ``to_filename``)
+            name (str): File name to store it under, ending ``.nii`` or ``.nii.gz``
             labels (dict[int, str | dict[str, Any]]): Each label value to its name, or to a dict with
                 ``name`` and optionally ``category``, ``type``, ``modifier`` (each ``[code, scheme,
                 meaning]``, e.g. SNOMED CT), ``color`` (``[r, g, b]``) and ``algorithm``
             resource_id (str): The scan resource to store them in (default ``MASK_RESOURCE``)
 
         Raises:
-            ValueError: If ``mask`` is not a NIfTI file or ``labels`` is not a valid label map.
+            ValueError: If ``name`` is not a NIfTI file name or ``labels`` is not a valid label map.
         """
-        if not mask.endswith((".nii", ".nii.gz")):
-            raise ValueError(f"expect a NIfTI mask (.nii or .nii.gz), got {mask}")
-        labels_file = str(Path(mask).parent / LABELS_FILE)
-        target = Path(FlipConstants.IMAGES_DIR) / FlipConstants.NET_ID / "upload" / labels_file
-        target.write_text(json.dumps(labels_json(labels), indent=1))
+        check_mask_name(name)
+        entries = labels_json(labels)
+        folder = Path(FlipConstants.IMAGES_DIR) / FlipConstants.NET_ID / "upload" / accession_id
+        folder.mkdir(parents=True, exist_ok=True)
+        mask.to_filename(str(folder / name))
+        (folder / LABELS_FILE).write_text(json.dumps(entries, indent=1))
         # labels.json last: nifti_to_seg runs once the resource holds both files.
-        self.add_resource(project_id, accession_id, scan_id, resource_id, [mask, labels_file])
+        files = [f"{accession_id}/{name}", f"{accession_id}/{LABELS_FILE}"]
+        self.add_resource(project_id, accession_id, scan_id, resource_id, files)
 
     @abstractmethod
     def update_status(self, model_id: str, new_model_status: ModelStatus) -> bool:
