@@ -54,11 +54,12 @@ RUN chown -R ${UNAME}:${UNAME} /app
 RUN chmod +x /app/entrypoint.sh
 USER ${UNAME}
 
-# Sync dependencies using uv
-RUN uv sync
+# Sync the runtime dependencies only: the image ships no dev group (FLIP#2276).
+RUN uv sync --no-dev
 
-# Add fastapi executable to path
-ENV PATH="/app/.venv/bin:$PATH"
+# Add fastapi executable to path. The entrypoint starts the API through `uv run`, which would
+# otherwise sync the dev group at start, on ECS's read-only root filesystem.
+ENV PATH="/app/.venv/bin:$PATH" UV_NO_SYNC=1
 
 # Expose port (use 8000 since we dropped NGINX and aren't using a socket)
 EXPOSE 8000

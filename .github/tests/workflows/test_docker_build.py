@@ -111,6 +111,9 @@ class FlipReleaseBuildArg(unittest.TestCase):
                 assert "ENV FLIP_RELEASE=${FLIP_RELEASE}" in text, dockerfile
 
 
+FL_API_DOCKERFILES = ["fl-services/nvflare/fl-api-base/Dockerfile", "fl-services/flower/fl-api-flower/Dockerfile"]
+
+
 class ApiImagesCarryNoDevGroup(unittest.TestCase):
     """The API images hold no dev-group package (FLIP#2276). Development pulls the image that deploys and runs
     ruff, mypy and pytest from the host venv, so there is one image per API and no ``-dev`` image."""
@@ -123,6 +126,17 @@ class ApiImagesCarryNoDevGroup(unittest.TestCase):
                 assert re.findall(r"\buv sync\b.*", text) == ["uv sync --locked --no-dev"], dockerfile
                 # Otherwise `uv run` at start would sync the dev group into the image.
                 assert re.search(r"^ENV .*\bUV_NO_SYNC=1\b", text, re.M), dockerfile
+
+    def test_the_fl_api_images_install_no_dev_group(self) -> None:
+        for dockerfile in FL_API_DOCKERFILES:
+            path = GITHUB_DIR.parent / dockerfile
+            text = code_text(path)
+            with self.subTest(dockerfile=dockerfile):
+                syncs = re.findall(r"\buv sync\b.*", text)
+                assert syncs, dockerfile
+                assert all("--no-dev" in line for line in syncs), syncs
+                if "uv run" in (path.parent / "entrypoint.sh").read_text():
+                    assert re.search(r"^ENV .*\bUV_NO_SYNC=1\b", text, re.M), dockerfile
 
     def test_no_dev_image_is_named(self) -> None:
         found = subprocess.run(

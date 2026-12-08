@@ -78,9 +78,8 @@ that `uv lock` fails instead. When you fix an alert:
   `trust/xnat/export-mask`. A transitive Python fix goes in `constraint-dependencies` with the advisory IDs beside it;
   a transitive npm fix goes in `overrides`.
 - **Leave dev and docs tooling lock-only** (`docs/`, `deploy/aws/`, dev-only groups) unless the first rule
-  applies. None of it ships: the four API images (`flip-api`, `trust-api`, `imaging-api`, `data-access-api`) are
-  built without their dev groups (FLIP#2276). The FLARE `fl-api` image is the one exception: it still installs its
-  dev group.
+  applies. None of it ships: the four API images (`flip-api`, `trust-api`, `imaging-api`, `data-access-api`) and
+  both FL API images (`fl-api` for NVFLARE and Flower) are built without their dev groups (FLIP#2276).
 
 `constraint-dependencies` is read only by uv. Every service and FL image installs from its uv lockfile (the Flower
 `fl-base` through `uv export`), so a floor reaches those images through the lock. `trust/monailabel` is not a uv
