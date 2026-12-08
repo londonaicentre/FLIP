@@ -28,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 from make_dry_run import KIT, dry_run, kit_with, main, run_target  # noqa: E402
 
+from no_kit import NO_KIT_FILE  # noqa: E402
+
 
 def _path_with(tmp: str, **stubs: str) -> str:
     """A PATH whose ``<tmp>/bin`` holds each stub (name -> script body) ahead of the real one."""
@@ -50,7 +52,7 @@ class FirstInstallGuard(unittest.TestCase):
     def _guard(self, data_dir: Path, *args: str, docker: str = LOCAL_DOCKER) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as stubs:
             return subprocess.run(
-                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", f"XNAT_DATA_DIR={data_dir}", *args],
+                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", NO_KIT_FILE, f"XNAT_DATA_DIR={data_dir}", *args],
                 cwd=Path(__file__).resolve().parents[1],
                 env={**os.environ, "PATH": _path_with(stubs, docker=docker)},
                 capture_output=True,
@@ -74,7 +76,9 @@ class FirstInstallGuard(unittest.TestCase):
             (Path(tmp) / "volume" / "archive").mkdir(parents=True)
             (Path(tmp) / "volume" / "archive" / "scan.dcm").touch()
             (Path(tmp) / "xnat").symlink_to(Path(tmp) / "volume")
-            assert self._guard(Path(tmp) / "xnat", "HUB=prod").returncode != 0
+            refused = self._guard(Path(tmp) / "xnat", "HUB=prod")
+            assert refused.returncode != 0
+            assert "holds XNAT data" in refused.stdout
 
     def test_a_context_that_does_not_resolve_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

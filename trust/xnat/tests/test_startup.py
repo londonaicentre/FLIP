@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from no_kit import NO_KIT_FILE
 from plugin_fixtures import PLUGIN_JARS, declared_ids, plugins_listing, write_plugin_jar, xnat_home
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -347,14 +348,17 @@ def test_readiness_stops_well_before_lockout_when_the_credentials_are_rejected(t
 
 def _dry_run_up_xnat(**overrides: str) -> subprocess.CompletedProcess[str]:
     """Dry-run ``up-xnat`` from trust/xnat/ and return the recipe make would have executed."""
-    return subprocess.run(
-        ["make", "-n", "up-xnat", "KIT=Trust_1", *(f"{k}={v}" for k, v in overrides.items())],
+    result = subprocess.run(
+        ["make", "-n", "up-xnat", "KIT=Trust_1", NO_KIT_FILE, *(f"{k}={v}" for k, v in overrides.items())],
         cwd=XNAT_DIR,
         check=False,
         capture_output=True,
         text=True,
         timeout=60,
     )
+    # A make that stops at parse time prints no recipe, and an "is absent" assertion would then pass on nothing.
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
 
 
 def test_dev_up_xnat_validates_the_plugin_cache_before_tearing_xnat_down() -> None:
