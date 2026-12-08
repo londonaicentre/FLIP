@@ -990,8 +990,9 @@ _upgrade-trust-apply:
 	# A site upgrading from before the membership store (FLIP#857) has no directory for it yet.
 	$(ensure_snapshot_dir)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) pull
-	# Back XNAT up while it runs, before anything below can stop it.
-	$(MAKE) --no-print-directory -C xnat xnat-upgrade-prepare KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG)
+	# Back XNAT up while it runs, before anything below can stop it. XNAT_PREPARED=1 resumes an upgrade
+	# whose layout move stopped after this backup, with XNAT already down (migrate-trust-layout says so).
+	$(if $(XNAT_PREPARED),@echo "⏭️  XNAT was backed up by the upgrade this resumes (XNAT_PREPARED=1).",$(MAKE) --no-print-directory -C xnat xnat-upgrade-prepare KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG))
 	$(MAKE) --no-print-directory migrate-trust-layout KIT=$(KIT) HUB=$(HUB)
 	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
 	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
@@ -1012,26 +1013,32 @@ _upgrade-trust-apply:
 # removes the XNAT swarm stack and the trust's containers, which come back with the rest of the
 # upgrade, replaces the overlay with a bridge, and copies the trust's named volumes (Loki's logs,
 # Grafana's state) to the new project's. The old volumes stay, for a rollback. A no-op once moved.
+# It refuses before stopping anything while a container from outside the trust is on the overlay. A
+# failure after the stop leaves XNAT down but already backed up, so each one names the resume: the
+# same upgrade with XNAT_PREPARED=1, which skips the backup it can no longer take. `docker network rm`
+# returns before a swarm overlay has left the node's own list, so the step waits for it: the bridge
+# of the same name cannot be created while the overlay is still listed.
 TRUST_NAMED_VOLUMES := trust-local-loki-data trust-local-grafana-data
-# `docker network rm` returns before a swarm overlay has left the node's own list, so the step waits
-# for it: the bridge of the same name cannot be created while it is still listed.
+MIGRATE_RESUME = echo "   XNAT, if stopped, was backed up first. Once fixed, run the same upgrade-trust again with XNAT_PREPARED=1."
 migrate-trust-layout:
 	$(require_kit)
 	@driver="$$(docker network inspect -f '{{.Driver}}' $(LEGACY_TRUST_NETWORK) 2>/dev/null)"; \
 	[ "$$driver" = overlay ] || { [ -n "$$driver" ] && [ "$(LEGACY_TRUST_NETWORK)" != "$(TRUST_NETWORK)" ]; } || exit 0; \
+	others="$$(docker ps -a --filter network=$(LEGACY_TRUST_NETWORK) \
+	  --format '{{.Names}} {{.Label "com.docker.compose.project"}}{{.Label "com.docker.stack.namespace"}}' \
+	  | awk '$$2 != "$(LEGACY_TRUST_PROJECT)" && $$2 != "$(LEGACY_XNAT_STACK)" { printf "%s ", $$1 }')"; \
+	if [ -n "$$others" ]; then \
+	  echo "❌ Containers outside the trust are on $(LEGACY_TRUST_NETWORK): $$others"; \
+	  echo "   Disconnect them (docker network disconnect $(LEGACY_TRUST_NETWORK) <name>), then run upgrade-trust again."; \
+	  echo "   Nothing was stopped."; exit 1; \
+	fi; \
 	echo "🔀 Moving $(KIT) off $(LEGACY_TRUST_NETWORK) to $(TRUST_NETWORK), a bridge, with XNAT as Compose project $(XNAT_STACK) (FLIP#2356)..."; \
 	$(MAKE) --no-print-directory -C xnat xnat-stack-down STACK=$(LEGACY_XNAT_STACK) && \
 	$(TRUST_VARS) TRUST_NETWORK_NAME=$(LEGACY_TRUST_NETWORK) \
 	  ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(LEGACY_TRUST_PROJECT) down && \
-	left="$$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' $(LEGACY_TRUST_NETWORK) | tr ' ' '\n' | grep -v -- '-endpoint$$' | tr '\n' ' ')"; \
-	if [ -n "$${left% }" ]; then \
-	  echo "❌ Containers outside the trust are still on $(LEGACY_TRUST_NETWORK): $$left"; \
-	  echo "   Disconnect them (docker network disconnect $(LEGACY_TRUST_NETWORK) <name>), then run upgrade-trust again."; \
-	  echo "   The trust and its XNAT are stopped; their data is untouched."; exit 1; \
-	fi; \
-	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null || exit 1; \
+	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null || { $(MIGRATE_RESUME); exit 1; }; \
 	i=0; while docker network inspect $(LEGACY_TRUST_NETWORK) >/dev/null 2>&1; do \
-	  [ $$i -lt 60 ] || { echo "❌ $(LEGACY_TRUST_NETWORK) is still there 60s after its removal: run the upgrade again."; exit 1; }; \
+	  [ $$i -lt 60 ] || { echo "❌ $(LEGACY_TRUST_NETWORK) is still there 60s after its removal."; $(MIGRATE_RESUME); exit 1; }; \
 	  sleep 1; i=$$((i + 1)); \
 	done
 	@[ "$(LEGACY_TRUST_PROJECT)" != "$(TRUST_PROJECT)" ] || exit 0; \
@@ -1042,11 +1049,11 @@ migrate-trust-layout:
 	    $(TRUST_PROJECT)_$$v >/dev/null && \
 	  docker run --rm --user 0 --entrypoint cp -v $(LEGACY_TRUST_PROJECT)_$$v:/from:ro -v $(TRUST_PROJECT)_$$v:/to \
 	    $(HOST_TOOLS_IMAGE) -a /from/. /to/ || { \
-	    echo "❌ Could not copy volume $(LEGACY_TRUST_PROJECT)_$$v to $(TRUST_PROJECT)_$$v."; \
+	    echo "❌ Could not copy volume $(LEGACY_TRUST_PROJECT)_$$v to $(TRUST_PROJECT)_$$v."; $(MIGRATE_RESUME); \
 	    docker volume rm $(TRUST_PROJECT)_$$v >/dev/null 2>&1; exit 1; }; \
 	  echo "   Copied volume $(LEGACY_TRUST_PROJECT)_$$v to $(TRUST_PROJECT)_$$v (the old one stays until you remove it)."; \
 	done
-	$(call ensure_trust_network,$(TRUST_NETWORK),$(TRUST_NETWORK_SUBNET))
+	@$(MAKE) --no-print-directory create-trust-network KIT=$(KIT) HUB=$(HUB) || { $(MIGRATE_RESUME); exit 1; }
 
 # EC2 variant — no host-port override, --pull always. Networks and the trust's
 # data are provisioned on the instance by trust/deploy/ansible/aws-ec2.yml, so the

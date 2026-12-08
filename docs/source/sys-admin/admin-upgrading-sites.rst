@@ -254,8 +254,10 @@ playbook; see :ref:`onprem-operator-access`):
    removes the XNAT stack and the trust's containers, replaces the overlay with a bridge network (on the kit's
    ``TRUST_NETWORK_SUBNET`` when set), copies the Loki and Grafana volumes to the new names (the old ones stay until you
    remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container outside the trust still attached to the overlay
-   stops the upgrade here, named, with the trust and XNAT stopped: disconnect it (``docker network disconnect``) and
-   run the upgrade again. On a node already on a bridge this step does nothing.
+   stops the upgrade before anything is stopped, named: disconnect it (``docker network disconnect``) and run the
+   upgrade again. If the step fails after stopping XNAT, run the same upgrade again with ``XNAT_PREPARED=1``: XNAT was
+   backed up just before, and with XNAT down the backup cannot run again. On a node already on a bridge this step does
+   nothing.
 #. **Recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on their
    bind mounts.
 #. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
@@ -662,7 +664,8 @@ What can go wrong
 
 ``No running …_xnat-db to back up`` / ``The XNAT database dump failed or is incomplete``
    The upgrade never migrates XNAT without a complete dump. Check it with ``docker compose -p flip-xnat ps`` and re-run.
-   Nothing was upgraded.
+   Nothing was upgraded. The exception is a re-run after the move to a bridge network stopped partway (it says so):
+   XNAT was backed up before it stopped, so add ``XNAT_PREPARED=1`` to the same command.
 
 ``XNAT bind-mount sources … are not all owned by 1001:1001``
    Sites installed before XNAT ran as non-root have a root-owned archive that the new image cannot read. Run the

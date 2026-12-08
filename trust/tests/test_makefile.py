@@ -68,6 +68,13 @@ class UpgradeTrust(unittest.TestCase):
         assert "com.docker.compose.service=omop-db" in out, out
         assert "make -C trust omop-db-roles KIT=SCR HUB=prod" in out, out
 
+    def test_a_resumed_apply_skips_the_xnat_backup_it_already_took(self):
+        """After a layout move stopped XNAT, its backup cannot run again: XNAT_PREPARED=1 resumes past it."""
+        assert "xnat-upgrade-prepare" in dry_run("_upgrade-trust-apply")
+        out = dry_run("_upgrade-trust-apply", "XNAT_PREPARED=1")
+        assert "xnat-upgrade-prepare" not in out, out
+        assert "migrate-trust-layout" in out, out
+
     def test_the_role_target_runs_only_the_role_script(self):
         out = dry_run("omop-db-roles")
         assert "50_create_readonly_users.sh" in out, out
@@ -345,7 +352,7 @@ case "$*" in
 esac
 """
 
-    def migrate(self, stub: str, hub: str = "prod") -> str:
+    def migrate(self, stub: str, hub: str = "prod", fails: bool = False) -> str:
         """The docker calls migrate-trust-layout makes against ``stub``, then its output."""
         with tempfile.TemporaryDirectory() as tmp:
             docker = Path(tmp).resolve() / "docker"
@@ -355,7 +362,7 @@ esac
             calls.touch()
             env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}
             result = run_target("migrate-trust-layout", env=env, hub=hub)
-            assert result.returncode == 0, result.stdout + result.stderr
+            assert (result.returncode != 0) == fails, result.stdout + result.stderr
             return calls.read_text() + result.stdout
 
     def test_a_legacy_node_is_stopped_moved_to_a_bridge_and_keeps_its_volumes(self):
@@ -385,6 +392,24 @@ esac
         out = self.migrate(lagging)
         assert out.count("docker network inspect deploy_trust-network-9\n") == 3, out
         assert out.index("network rm deploy_trust-network-9") < out.index("network create --driver bridge"), out
+
+    def test_a_container_from_outside_the_trust_stops_it_before_anything_is_stopped(self):
+        outsider = self.LEGACY.replace(
+            "esac\n",
+            '  "ps -a --filter network=deploy_trust-network-9"*)\n'
+            '    printf "%s\\n" "trust9-orthanc-1 trust9" "xnat9_xnat-web.1.abc xnat9" "debug-1 " ;;\nesac\n',
+        )
+        out = self.migrate(outsider, fails=True)
+        assert "are on deploy_trust-network-9: debug-1 \n" in out, out
+        assert "Nothing was stopped" in out, out
+        for step in (" down", "network rm", "stack rm"):
+            assert step not in out, (step, out)
+
+    def test_a_failure_after_the_stop_names_the_resume(self):
+        """XNAT is down by then and cannot be backed up again, so the hint skips the backup already taken."""
+        out = self.migrate(self.LEGACY.replace("esac\n", '  "network rm "*) exit 1 ;;\nesac\n'), fails=True)
+        assert "-p trust9 down" in out, out
+        assert "run the same upgrade-trust again with XNAT_PREPARED=1" in out, out
 
     def test_a_moved_node_only_ensures_its_network(self):
         out = self.migrate(
