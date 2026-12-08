@@ -183,10 +183,11 @@ these requirements is the platform team's choice.
      - Turn error responses into ``index.html`` across the whole distribution. ``/api/*`` would inherit it and
        return 200 for its errors.
    * - **API** (``/api/*``)
-     - Forward every method, header, cookie and query string, uncached, over TLS 1.2 or 1.3 to the web port
-       (``/flip/networking/web_port``), with the hub's domain as the server name: the web listener's certificate
-       is issued for that name. Any rate limit must allow each node's polling: ``trust-api`` calls every 5 seconds
-       by default, and a site's nodes may share one address.
+     - Forward every method, query string and header (except ``X-Job-Credential``, below), uncached, over TLS
+       1.2 or 1.3 to the web port (``/flip/networking/web_port``), with the hub's domain as the server name: the web
+       listener's certificate is issued for that name. Any rate limit must allow each node's polling: by default
+       ``trust-api`` sends a heartbeat and a task poll every 5 seconds, about 24 requests a minute, plus its task
+       results, and a site's nodes may share one address.
      - Cache responses.
    * - **FL**
      - Pass TCP through to the FL port (``/flip/networking/fl_port``). Where the sites' addresses are known,
