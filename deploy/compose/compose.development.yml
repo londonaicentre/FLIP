@@ -242,8 +242,6 @@ services:
     volumes:
       - ../flip-api/src/:/app/src/
       - ../flip-api/entrypoint.sh:/app/entrypoint.sh
-      - ../flip-api/tests/:/app/tests/
-      - ../flip-api/.vscode:/app/.vscode
       # Bind-mount the base FL app templates over the baked-in copy so template edits take effect
       # without a rebuild (the bundler reads them from FL_APP_BASE_DIR=/app/fl-apps). FLIP#724.
       - ../fl-apps/:/app/fl-apps/

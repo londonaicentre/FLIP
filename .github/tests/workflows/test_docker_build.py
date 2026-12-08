@@ -140,7 +140,7 @@ class ApiImagesCarryNoDevGroup(unittest.TestCase):
 
     def test_no_dev_image_is_named(self) -> None:
         found = subprocess.run(
-            ["git", "grep", "-n", "-E", r"\b(flip|trust|imaging|data-access)-api-dev\b"],
+            ["git", "grep", "-n", "-w", "-E", "(flip|trust|imaging|data-access)-api-dev"],
             cwd=GITHUB_DIR.parent,
             capture_output=True,
             text=True,

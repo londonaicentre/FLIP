@@ -96,8 +96,6 @@ services:
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/flip-fl-api-net-${NET_NUMBER}/transfer:/app/admin/transfer
       # Static code from fl-services/ (tracked in git)
       - ../../fl-services/nvflare/fl-api-base/fl_api:/app/fl_api
-      - ../../fl-services/nvflare/fl-api-base/tests:/app/tests
-      - ../../fl-services/nvflare/fl-api-base/.vscode:/app/.vscode
     command: ["/bin/bash", "/opt/flip/entrypoint.sh"]
 
   # Every write into the clients' kits, once, before they start (FLIP#1570), so the clients mount local/

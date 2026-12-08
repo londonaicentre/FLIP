@@ -45,7 +45,7 @@ RUN chown -R ${UNAME}:${UNAME} /app
 # Add uv
 COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /uvx /bin/
 
-# Sync the project into a new environment, using the frozen lockfile
+# The project's metadata and lockfile, for the sync below
 COPY pyproject.toml uv.lock ./
 
 COPY ./entrypoint.sh /app/entrypoint.sh
@@ -58,7 +58,7 @@ USER ${UNAME}
 RUN uv sync --no-dev
 
 # Add fastapi executable to path. The entrypoint starts the API through `uv run`, which would
-# otherwise sync the dev group at start; ECS sets it too, for its read-only root (FLIP#1795).
+# otherwise sync the dev group at start. ECS also sets UV_NO_SYNC, for its read-only root (FLIP#1795).
 ENV PATH="/app/.venv/bin:$PATH" UV_NO_SYNC=1
 
 # Expose port (use 8000 since we dropped NGINX and aren't using a socket)
