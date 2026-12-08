@@ -97,8 +97,8 @@ Which port does the federated-learning connection use?
 
 Does a Trust need a site-to-site VPN?
    Usually not. Everything FLIP does, the federated-learning connection included, is outbound TLS on 443. A VPN is
-   available where site policy forbids internet egress for the federated-learning traffic. See
-   :ref:`site-to-site-vpn`.
+   available where site policy forbids internet egress for the Trust's traffic to the hub. It then carries both the
+   federated-learning connection and the Trust API's polling. See :ref:`site-to-site-vpn`.
 
 Can the node sit behind the Trust's web proxy?
    Not yet. The node needs a direct route, through a firewall allow-list, to the destinations on
