@@ -471,7 +471,7 @@ version beside the new one would load both. `check` verifies the same rules and 
 | Target | What it does |
 | --- | --- |
 | `xnat-shell KIT=<CODE>` | `docker exec -it` a bash shell in that trust's running `xnat-web` container. |
-| `xnat-configure XNAT_PROJECT=xnat<N>` | Re-run `configure-xnat.sh` + `configure-dcm2niix.sh` against a **live** instance, without resetting its data. |
+| `xnat-configure KIT=<CODE> XNAT_PROJECT=xnat<N>` | Re-run `configure-xnat.sh` + `configure-dcm2niix.sh`, and the export_mask and nifti_to_seg registrations the kit turns on, against a **live** instance, without resetting its data. On a deployed trust: `KIT=<CODE> HUB=<env> XNAT_PROJECT=flip-xnat`. |
 | `create-xnat-network KIT=<CODE>` | Ensure this trust's bridge network exists, on the kit's `TRUST_NETWORK_SUBNET` when set (run for you by `up-xnat`). Refuses a bridge on another range, and a swarm overlay from before FLIP#2356, which `upgrade-trust` replaces. |
 | `xnat-stack-down STACK=<project>` | `docker compose -p <project> down` (and `docker stack rm` of a swarm stack of that name, from before FLIP#2356) and **block** until its containers are gone — `docker stack rm` is asynchronous, and `xnat-reset` must not delete bind-mount sources still held by a running container. Times out at 120s. |
 | `xnat-war-download` / `xnat-plugins-download` | Fill the build-context WAR / dev plugin cache from the manifest's upstream URLs (or `ARTIFACTS_DIR=<dir>`), verifying checksums (see above). |

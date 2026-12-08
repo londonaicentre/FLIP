@@ -336,8 +336,8 @@ from the repo root on the trust host:
 
 .. code-block:: shell
 
-   make -C trust reconvert-nifti KIT=<CODE>             # report what would be converted
-   make -C trust reconvert-nifti KIT=<CODE> LAUNCH=1    # convert them
+   make -C trust reconvert-nifti KIT=<CODE> HUB=<env>             # report what would be converted
+   make -C trust reconvert-nifti KIT=<CODE> HUB=<env> LAUNCH=1    # convert them
 
 See :ref:`ts-k8s-nifti-backlog` for what it selects and its options.
 

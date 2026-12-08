@@ -175,7 +175,7 @@ different policies in the same federation, with no hub redeploy.
 
    .. code-block:: shell
 
-      make -C trust up-fl-clients-kit KIT=<CODE>
+      make -C trust up-fl-clients-kit KIT=<CODE> HUB=<env>
 
    A one-shot init step writes the policy into the client's kit before the client starts; the running client
    mounts that configuration read-only. With nothing set, no policy is written and only the app's filter applies.
@@ -242,8 +242,8 @@ is invalid, that step fails and the client does not start.
 
 .. code-block:: shell
 
-   make -C trust check-governance KIT=<CODE>    # validate the document
-   make -C trust reload-governance KIT=<CODE>   # recreate data-access-api (and the FLARE clients) only
+   make -C trust check-governance KIT=<CODE> HUB=<env>    # validate the document
+   make -C trust reload-governance KIT=<CODE> HUB=<env>   # recreate data-access-api (and the FLARE clients) only
 
 ``reload-governance`` touches no data. Recreating the FL clients does interrupt any job they are running, so apply
 it between runs.

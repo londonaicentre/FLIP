@@ -495,9 +495,13 @@ Two things to know:
 - **It is registered only when `MONAI_LABEL=true`.** `make xnat-configure` gates it (see
   `xnat-configure-export-mask` in `trust/xnat/Makefile`), so a trust without MONAI Label gets
   neither the converter command nor the subscription. **If you enable MONAI Label on a trust
-  that was already up, re-run `make -C trust/xnat xnat-configure KIT=<CODE> XNAT_PROJECT=xnat<N>`**
-  (`<N>` the trust's FL kit slot number; or bring XNAT up again) — otherwise the annotation UI works
-  but masks are never converted.
+  that was already up, re-run `xnat-configure`** — otherwise the annotation UI works but masks
+  are never converted. On a deployed trust that is
+  `make -C trust/xnat xnat-configure KIT=<CODE> HUB=<env> XNAT_PROJECT=flip-xnat` (without
+  `HUB=` the trust's kit is not read, so `MONAI_LABEL` stays false and the step is skipped), and
+  `upgrade-trust` re-runs it too. In development it is
+  `make -C trust/xnat xnat-configure KIT=<CODE> XNAT_PROJECT=xnat<N>`, `<N>` the trust's FL kit
+  slot number.
 - **The converter is FLIP-built:** `ghcr.io/londonaicentre/xnat-export-mask:<version>`, from
   [`xnat/export-mask/`](xnat/export-mask/), pinned by an immutable version tag in
   `export_mask_command.json`. It runs on the trust network with the XNAT credentials the

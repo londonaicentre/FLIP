@@ -341,8 +341,9 @@ Terraform root: `CREATE DATABASE`, `CREATE COMPUTE POOL`, `EXECUTE TASK`. It has
 directory issues all work through **ownership**: an owner may grant privileges on its own
 objects without `MANAGE GRANTS`.
 
-`make up` attaches `FLIP_<CODE>_HUB_EAI` to the two services that leave the account (see
-[Egress](#egress-the-one-integration-a-trust-may-attach)); the integration itself is created by the break-glass root.
+When the kit sets `HUB_EGRESS=true`, `make up` attaches `FLIP_<CODE>_HUB_EAI` to the two services that leave the
+account; by default it attaches nothing (see [Egress](#egress-the-one-integration-a-trust-may-attach)). The
+integration itself is created by the break-glass root.
 
 A kit that carries no value for a secret leaves that secret untouched and says so. That
 is not an error: a trust running no XNAT has no XNAT passwords, and nothing maps them.
