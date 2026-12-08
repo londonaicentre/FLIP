@@ -208,6 +208,16 @@ def test_a_site_below_the_floor_refuses_without_saying_how_many(fp, config):
         fp.assert_site_may_release(fp.HARD_MIN_SITE_CASES, {**config, "MIN_SITE_CASES": 50})
 
 
+@pytest.mark.parametrize(
+    "bad", [-3.0, 0.0, 0.0001, np.nan, np.inf], ids=["negative", "zero", "below-grid", "nan", "inf"]
+)
+def test_a_spacing_that_is_not_a_positive_number_on_the_grid_is_refused(fp, config, bad):
+    """A negative bin index would wrap round to the top of the grid, and NaN has no bin at all."""
+    cases = [_case(fp, (3.0, 0.5, 0.5), (20, 384, 384))] * 11
+    with pytest.raises(ValueError, match="outside the histogram ranges"):
+        fp.site_statistics([*cases, _case(fp, (3.0, bad, 0.5), (20, 384, 384))], config, "s")
+
+
 def test_a_case_beyond_the_histogram_range_is_refused_not_clipped(fp, config):
     cases = [_case(fp, (3.0, 0.5, 0.5), (20, 384, 384))] * 11
     with pytest.raises(ValueError, match="outside the histogram ranges"):

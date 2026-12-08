@@ -136,8 +136,9 @@ def fold_small_cells(counts: np.ndarray, minimum: int) -> np.ndarray:
 def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) -> dict[str, np.ndarray]:
     """One site's arrays: its case count, and the share of its cases in every bin.
 
-    A spacing, shape or extent beyond the configured range is refused, since clipping it would
-    move the quantiles the plan is built from. Intensities are clipped into the end bins: MR
+    A spacing, shape or extent outside the configured range is refused, since clipping it would
+    move the quantiles the plan is built from: above the maximum, below the first bin (zero or
+    negative), or not a number at all. Intensities are clipped into the end bins: MR
     outliers are common and only shift the reported extremes. The per-case counts then pass the
     small-cell rule (:func:`fold_small_cells`); the intensity histogram is a mean over all the
     site's cases and is released as it is.
@@ -149,14 +150,17 @@ def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) 
 
     for case in cases:
         extent = np.asarray(case.shape_after_crop) * np.asarray(case.spacing)
+        if not np.all(np.isfinite(extent)):
+            logger.info("site %s: a case's spacing %s is not a finite number", site_name, case.spacing)
+            raise ValueError("a case falls outside the histogram ranges in config.json (see the site's own log)")
         binned = {
             "spacing": np.rint(np.asarray(case.spacing) / config["SPACING_BIN_MM"]).astype(int),
             "shape": np.asarray(case.shape_after_crop, dtype=int),
             "extent": np.rint(extent / config["EXTENT_BIN_MM"]).astype(int),
         }
         for key, indices in binned.items():
-            if np.any(indices >= shapes[key][1]):
-                logger.info("site %s: a case's %s %s is beyond the configured range", site_name, key, indices)
+            if np.any(indices < 1) or np.any(indices >= shapes[key][1]):
+                logger.info("site %s: a case's %s %s is outside the configured range", site_name, key, indices)
                 raise ValueError("a case falls outside the histogram ranges in config.json (see the site's own log)")
             stats[key][np.arange(3), indices] += 1
         stats["relative_size"][int(round(case.relative_size_after_cropping * (RELATIVE_SIZE_BINS - 1)))] += 1

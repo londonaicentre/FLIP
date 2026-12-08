@@ -42,7 +42,7 @@ The required files (see [`required_files.json`](./required_files.json)) are:
 | `NUM_CHANNELS` | image channels `iter_cases` yields |
 | `MIN_SITE_CASES` | fewest cases a site releases a fingerprint for; values below 10 are ignored |
 | `MIN_CELL_COUNT` | fewest cases in any released spacing, shape, extent or crop-ratio bin; values below 5 are ignored |
-| `SPACING_BIN_MM`, `MAX_SPACING_MM` | spacing grid; a case beyond the maximum is refused, not clipped |
+| `SPACING_BIN_MM`, `MAX_SPACING_MM` | spacing grid; a case beyond the maximum, below the first bin or not a number is refused, not clipped |
 | `MAX_SHAPE` | largest cropped shape in voxels on any axis; refused beyond it |
 | `EXTENT_BIN_MM`, `MAX_EXTENT_MM` | physical-extent grid; refused beyond the maximum |
 | `INTENSITY_MIN`, `INTENSITY_MAX`, `INTENSITY_BIN` | intensity grid; values outside are clipped into the end bins |

@@ -221,7 +221,7 @@ error text to the hub.
 | `MODALITY` | which of the study's series to fingerprint (`t2w`, `adc`, `hbv`); must match the training app's |
 | `MIN_SITE_CASES` | the case floor above; values below 10 are ignored |
 | `MIN_CELL_COUNT` | the small-cell floor above; values below 5 are ignored |
-| `SPACING_BIN_MM`, `MAX_SPACING_MM` | spacing grid. A case beyond the maximum is refused, not clipped |
+| `SPACING_BIN_MM`, `MAX_SPACING_MM` | spacing grid. A case beyond the maximum, below the first bin or not a number is refused, not clipped |
 | `MAX_SHAPE` | largest cropped shape, in voxels, on any axis. Refused beyond it |
 | `EXTENT_BIN_MM`, `MAX_EXTENT_MM` | physical-extent grid. Refused beyond the maximum |
 | `INTENSITY_MIN`, `INTENSITY_MAX`, `INTENSITY_BIN` | intensity grid. Values outside are clipped into the end bins |
