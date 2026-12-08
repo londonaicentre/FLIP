@@ -28,6 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 from make_dry_run import KIT, dry_run, kit_with, main, run_target  # noqa: E402
 
+# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
+# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
+NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
+
 
 def _path_with(tmp: str, **stubs: str) -> str:
     """A PATH whose ``<tmp>/bin`` holds each stub (name -> script body) ahead of the real one."""
@@ -50,7 +54,7 @@ class FirstInstallGuard(unittest.TestCase):
     def _guard(self, data_dir: Path, *args: str, docker: str = LOCAL_DOCKER) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as stubs:
             return subprocess.run(
-                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", f"XNAT_DATA_DIR={data_dir}", *args],
+                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", NO_KIT_FILE, f"XNAT_DATA_DIR={data_dir}", *args],
                 cwd=Path(__file__).resolve().parents[1],
                 env={**os.environ, "PATH": _path_with(stubs, docker=docker)},
                 capture_output=True,

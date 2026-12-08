@@ -79,6 +79,9 @@ COMPOSE_OVERLAYS = [XNAT_DIR / "docker-compose-stack.prod.yml", XNAT_DIR / "dock
 # Long enough for a `make -n` parse; short enough that a hang fails the suite
 # rather than wedging CI.
 TIMEOUT_SECONDS = 60
+# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
+# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
+NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
 
 
 def _make_var(name: str) -> str:
@@ -230,6 +233,7 @@ class TestOwnershipGuardFires:
                 "--no-print-directory",
                 "xnat-reset",
                 "KIT=GSTT",
+                NO_KIT_FILE,
                 f"XNAT_DATA_DIR={data_dir}",
                 f"XNAT_CONTAINER_UID={expected_uid}",
                 f"XNAT_CONTAINER_GID={expected_gid}",
@@ -323,6 +327,7 @@ class TestDevBranchProvisionsTheContainerUid:
                 "--no-print-directory",
                 "xnat-reset",
                 "KIT=GSTT",
+                NO_KIT_FILE,
                 f"XNAT_DATA_DIR={data_dir}",
                 f"XNAT_CONTAINER_UID={expected_uid}",
                 f"XNAT_CONTAINER_GID={expected_gid}",

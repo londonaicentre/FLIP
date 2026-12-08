@@ -41,6 +41,9 @@ XNAT_DIR = Path(__file__).resolve().parents[1]
 MAKEFILE = XNAT_DIR / "Makefile"
 
 TIMEOUT_SECONDS = 60
+# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
+# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
+NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
 
 STACK = "xnat1"
 WANTED_ID = "d3f08e4beed6"
@@ -107,7 +110,7 @@ def _recipe(target: str, *variables: str) -> str:
     Makefile exports ``.env.development``) would otherwise prefix ``XNAT_STACK``.
     """
     result = subprocess.run(
-        ["make", "-n", "--no-print-directory", target, "KIT=GSTT", "FLIP_INSTANCE=", *variables],
+        ["make", "-n", "--no-print-directory", target, "KIT=GSTT", NO_KIT_FILE, "FLIP_INSTANCE=", *variables],
         cwd=XNAT_DIR,
         capture_output=True,
         text=True,

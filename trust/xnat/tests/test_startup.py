@@ -23,6 +23,9 @@ from plugin_fixtures import PLUGIN_JARS, declared_ids, plugins_listing, write_pl
 REPO_ROOT = Path(__file__).resolve().parents[3]
 XNAT_DIR = REPO_ROOT / "trust" / "xnat"
 WAIT_FOR_PLUGINS = REPO_ROOT / "trust" / "xnat" / "xnat" / "config" / "wait-for-xnat-plugins.sh"
+# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
+# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
+NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
 
 
 def _write_executable(path: Path, body: str) -> None:
@@ -348,7 +351,7 @@ def test_readiness_stops_well_before_lockout_when_the_credentials_are_rejected(t
 def _dry_run_up_xnat(**overrides: str) -> subprocess.CompletedProcess[str]:
     """Dry-run ``up-xnat`` from trust/xnat/ and return the recipe make would have executed."""
     return subprocess.run(
-        ["make", "-n", "up-xnat", "KIT=Trust_1", *(f"{k}={v}" for k, v in overrides.items())],
+        ["make", "-n", "up-xnat", "KIT=Trust_1", NO_KIT_FILE, *(f"{k}={v}" for k, v in overrides.items())],
         cwd=XNAT_DIR,
         check=False,
         capture_output=True,
@@ -393,6 +396,7 @@ def test_resolve_image_opts_out_only_for_a_known_non_amd64_arch(arch: str, expec
             "-",
             f"XNAT_NODE_ARCH={arch}",
             "KIT=Trust_1",
+            NO_KIT_FILE,
             "__probe_resolve",
         ],
         cwd=XNAT_DIR,
