@@ -1114,6 +1114,16 @@ class FlClientKey(unittest.TestCase):
             assert result.returncode == 0, result.stderr
             assert result.stdout.split()[-1] == PINNED_FL_CLIENT_KEY, repr(line)
 
+    def test_a_key_holding_shell_syntax_is_hashed_not_run(self):
+        key = "ab'c;echo INJECTED;`echo TICK`"
+        expected = hashlib.sha256(f"flip-fl-client:{key}".encode()).hexdigest()
+        kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", f"TRUST_INTERNAL_SERVICE_KEY={key}")
+        result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split()[-1] == expected
+        assert "INJECTED" not in result.stdout + result.stderr
+        assert "TICK" not in result.stdout + result.stderr
+
     def test_no_fl_client_compose_service_gets_the_trust_internal_key(self):
         compose_dir = Path(__file__).resolve().parents[1] / "deploy" / "compose"
         for name in ("development", "prod"):
