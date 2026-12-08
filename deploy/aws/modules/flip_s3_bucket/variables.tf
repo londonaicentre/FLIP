@@ -37,7 +37,7 @@ variable "cors_methods" {
 
 variable "cors_allowed_origins" {
   type        = list(string)
-  description = "Browser origins permitted to make CORS calls against this bucket. Typically the public canonical https://<flip_alb_subdomain>. Ignored when cors_methods is empty."
+  description = "Browser origins permitted to make CORS calls against this bucket. Typically the public canonical https://<hub_domain>. Ignored when cors_methods is empty."
   default     = []
 }
 

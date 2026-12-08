@@ -931,10 +931,10 @@ def main(
     # Change to terraform directory
     os.chdir(terraform_dir)
 
-    # The hub's public domain, at the networking account's edge. ALB_SUBDOMAIN takes
-    # precedence; otherwise derive from HUB: 'prod' → production domain, else → staging domain.
+    # The hub's public domain, at the networking account's edge. HUB_DOMAIN takes precedence; otherwise
+    # derive from HUB: 'prod' → production domain, else → staging domain.
     _default_domain = "app.flip.aicentre.co.uk" if os.getenv("HUB") == "prod" else "stag.flip.aicentre.co.uk"
-    hub_domain = os.getenv("ALB_SUBDOMAIN", _default_domain)
+    hub_domain = os.getenv("HUB_DOMAIN") or _default_domain
 
     # Check prerequisites
     print_section("Checking Prerequisites")

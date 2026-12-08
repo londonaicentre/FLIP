@@ -243,7 +243,7 @@ module "cognito" {
   # Hostname stamped into invite emails; derived from local.ui_origin
   # (cloudfront.tf) so a zone-less bring-up (FLIP#749) sends the reachable
   # CloudFront default domain rather than a dead subdomain. Identical to
-  # var.flip_alb_subdomain whenever DNS is managed.
+  # var.hub_domain whenever DNS is managed.
   sign_in_hostname = trimprefix(local.ui_origin, "https://")
   # Managed Login (v2) blocks PrivateLink access to cognito-idp, and the LZA
   # account's ONLY path to Cognito is the central interface endpoint -- flip-api
@@ -286,7 +286,7 @@ module "cognito" {
   # registers the localhost origins (deploy/keycloak/flip-realm.json).
   #
   # The one origin is local.ui_origin (cloudfront.tf) rather than a literal
-  # "https://${var.flip_alb_subdomain}": the two are the same string wherever DNS
+  # "https://${var.hub_domain}": the two are the same string wherever DNS
   # is managed, and while it is not (FLIP#749) the local resolves to the edge
   # distribution's domain, which is the browser origin there. It is the same value fed to the S3 bucket CORS
   # rules above, so the two allowlists cannot drift apart.

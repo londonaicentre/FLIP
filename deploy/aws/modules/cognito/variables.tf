@@ -24,7 +24,7 @@ variable "client_name" {
 
 variable "sign_in_hostname" {
   type        = string
-  description = "Hostname the invite email and SMS link to (\"Sign in at https://{host}\"): the UI origin's host, which is the hub's public domain (ALB_SUBDOMAIN) once the edge handoff is done."
+  description = "Hostname the invite email and SMS link to (\"Sign in at https://{host}\"): the UI origin's host, which is the hub's public domain (HUB_DOMAIN) once the edge handoff is done."
 }
 
 variable "callback_urls" {
