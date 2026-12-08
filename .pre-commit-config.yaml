@@ -140,3 +140,7 @@ repos:
         name: uv-lock (fl-api-base)
         args: ['--check', '--project', 'fl-services/nvflare/fl-api-base']
         files: '^fl-services/nvflare/fl-api-base/(pyproject\.toml|uv\.lock|uv\.toml)$'
+      - id: uv-lock
+        name: uv-lock (arkplus-dataset-tools)
+        args: ['--check', '--project', 'fl-tutorials/datasets/arkplus']
+        files: '^fl-tutorials/datasets/arkplus/(pyproject\.toml|uv\.lock|uv\.toml)$'
