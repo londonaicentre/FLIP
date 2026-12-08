@@ -1,0 +1,110 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The TotalSegmentator inference app reports the studies it left out (FLIP#1945).
+
+A study whose DICOM the trust's XNAT has not converted yet has no ``input_*.nii.gz``. The app skips it and
+runs the rest, so a job started too early finishes on part of the cohort. ``studies_skipped`` in the result
+is what shows that to the researcher.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+
+import nibabel as nib
+import numpy as np
+import pandas as pd
+import pytest
+from tutorial_apps import TUTORIALS_ROOT, load_module
+
+APP_DIR = TUTORIALS_ROOT / "nvflare/image_inference/totalsegmentator_inference/app_files"
+MODULE_NAME = "totalsegmentator_inference_under_test"
+
+
+@pytest.fixture
+def app():
+    try:
+        yield load_module(MODULE_NAME, APP_DIR / "inference.py")
+    finally:
+        sys.modules.pop(MODULE_NAME, None)
+
+
+class FakeFlip:
+    """Answers ``get_by_accession_number`` from a map of accession to folder, raising for an unknown one."""
+
+    def __init__(self, folders: dict[str, Path]) -> None:
+        self.folders = folders
+
+    def get_by_accession_number(self, project_id: str, accession_id: str, resource_type=None) -> Path:
+        if accession_id not in self.folders:
+            raise RuntimeError("404: no NIFTI resource")
+        return self.folders[accession_id]
+
+
+def _cohort(*accessions: str) -> pd.DataFrame:
+    return pd.DataFrame({"accession_id": list(accessions)})
+
+
+def _converted(folder: Path) -> Path:
+    files = folder / "scans" / "1-CT" / "resources" / "NIFTI" / "files"
+    files.mkdir(parents=True)
+    (files / "input_000000_1.nii.gz").touch()
+    return folder
+
+
+def test_a_study_with_no_converted_image_is_counted_and_the_rest_are_found(app, tmp_path, caplog) -> None:
+    empty = tmp_path / "ACC2"
+    empty.mkdir()
+    flip = FakeFlip({"ACC1": _converted(tmp_path / "ACC1"), "ACC2": empty})
+
+    with caplog.at_level(logging.WARNING):
+        images, skipped = app.find_images(flip, _cohort("ACC1", "ACC2", "ACC3"), "project")
+
+    assert [item["accession_id"] for item in images] == ["ACC1"]
+    assert skipped == 2
+    warned = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert any("ACC2" in message for message in warned)
+    assert any("ACC3" in message for message in warned)
+    assert any("2 of 3 studies" in message for message in warned)
+
+
+def test_a_fully_converted_cohort_skips_nothing(app, tmp_path) -> None:
+    flip = FakeFlip({"ACC1": _converted(tmp_path / "ACC1"), "ACC2": _converted(tmp_path / "ACC2")})
+
+    images, skipped = app.find_images(flip, _cohort("ACC1", "ACC2"), "project")
+
+    assert len(images) == 2
+    assert skipped == 0
+
+
+def test_a_cohort_with_no_converted_image_at_all_still_fails(app) -> None:
+    with pytest.raises(RuntimeError, match="No input_"):
+        app.find_images(FakeFlip({}), _cohort("ACC1", "ACC2"), "project")
+
+
+def test_the_result_carries_the_skipped_count(app, tmp_path, monkeypatch) -> None:
+    mask = nib.Nifti1Image(np.ones((2, 2, 2), dtype=np.uint8), np.eye(4))
+    monkeypatch.setattr(app, "predict", lambda image_path, options: mask)
+    monkeypatch.setattr(app, "save_mask", lambda *args: True)
+    images = [{"accession_id": "ACC1", "image": tmp_path / "input_000000_1.nii.gz"}]
+
+    metrics = app.infer(flip=None, project_id="project", images=images, config={}, skipped=3)
+
+    assert metrics == {
+        "studies_predicted": 1.0,
+        "studies_failed": 0.0,
+        "studies_skipped": 3.0,
+        "masks_saved": 1.0,
+        "masks_empty": 0.0,
+    }

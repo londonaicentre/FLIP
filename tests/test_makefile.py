@@ -1359,6 +1359,27 @@ class E2eSmokeSpleenBackend(unittest.TestCase):
                 for rel in (model_dir, query):
                     assert (REPO / "flip-api" / rel).exists(), (target, backend, rel)
 
+    def test_the_inference_smoke_uploads_the_flare_app_with_the_spleen_cohort_and_no_labels(self):
+        out = dry_run("e2e_smoke_totalsegmentator_inference", "FL_BACKEND=nvflare", subdir="flip-api")
+        model_dir = re.search(r'--model-files-dir "([^"]+)"', out)[1]
+        query = re.search(r'--query-file "([^"]+)"', out)[1]
+        assert model_dir.endswith("/fl-tutorials/nvflare/image_inference/totalsegmentator_inference/app_files"), out
+        assert query.endswith("/fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql"), out
+        assert "upload_spleen_labels_to_xnat.py" not in out
+        for rel in (model_dir, query):
+            assert (REPO / "flip-api" / rel).exists(), rel
+
+    def test_the_inference_smoke_waits_for_the_nifti_conversion_on_every_trust(self):
+        """The pull counts a study before XNAT converts it and the app skips one with no NIfTI, so a job
+        started straight after the pull passed on 4 of 41 studies (FLIP#1945)."""
+        out = dry_run("e2e_smoke_totalsegmentator_inference", "FL_BACKEND=nvflare", subdir="flip-api")
+        wait = re.search(r"--data-enrichment-cmd '([^']+)'", out)[1]
+        assert "python -m tests.xnat_nifti_wait" in wait, out
+        assert "--flip-project-id $FLIP_PROJECT_ID" in wait, out
+        assert wait.count("--xnat-url ") == 2, out
+        assert "--timeout 1800" in wait, out
+        assert "--data-enrichment-cwd ." in out
+
     def test_a_command_line_enrichment_replaces_the_default_and_keeps_its_project_id(self):
         """A trust whose XNAT is out of reach (a TRE) swaps in its own step; `$$` survives one make."""
         step = "--data-enrichment-cwd /tmp/s --data-enrichment-cmd 'echo $$FLIP_PROJECT_ID > /tmp/s/id'"

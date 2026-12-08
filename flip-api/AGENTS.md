@@ -179,6 +179,17 @@ upload the tutorial matching `FL_BACKEND` (FLARE's `app_files/` by default, Flow
 `make download-checkpoints`. The enrichment step itself is backend-agnostic and runs out of the
 shared `fl-tutorials/datasets/spleen/` tree either way.)
 
+`make -C flip-api e2e_smoke_totalsegmentator_inference` runs the `inference` job type on the same spleen
+cohort: no labels to upload and no checkpoint, because TotalSegmentator and its weights are
+in the FLARE client image (FLIP#1945). FLARE only. Its enrichment hook waits for XNAT's DICOM-to-NIfTI conversion
+(`tests/xnat_nifti_wait.py`, up to `TOTALSEG_CONVERSION_TIMEOUT` seconds, default 1800) and fails the smoke if a scan
+is still unconverted: the pull counts a study before it is converted, and the app skips a study with no NIfTI, so
+without the wait the job passes on part of the cohort. It needs `XNAT_USER`/`XNAT_PASS` and uses `SPLEEN_XNAT_URLS`,
+as the spleen smokes do; the account must be able to read the project (the kit's `XNAT_SERVICE_USER`: `XNAT_ADMIN_USER`
+sees no project, and the wait then times out saying so). The result's `studies_skipped` must be 0. Each mask is stored on its scan in the trust's XNAT as
+`pred_*.nii.gz` with a `labels.json` in the `NIFTI_SEG` resource (`flip.add_mask`), which refuses a second file of the same name, so a re-run on
+the same project reports `masks_saved` as 0.
+
 **Prostate.** `make -C flip-api e2e_smoke_prostate FL_BACKEND=flower` does the same for the PI-CAI
 tutorial (`fl-tutorials/flower/image_segmentation/3d_prostate_segmentation`, Flower only). The cohort is `prostate_project`
 (`make -C trust seed-trusts PROJECTS=prostate_project`), and enrichment uploads two masks per study with
