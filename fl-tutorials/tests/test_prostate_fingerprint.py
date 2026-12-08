@@ -51,11 +51,13 @@ def _case(fp, spacing, shape, relative_size=1.0, intensities=(100.0,)):
 
 
 def _fedavg(sites: list[dict[str, np.ndarray]], weights: list[int]) -> dict[str, np.ndarray]:
-    """The template strategy's aggregation: a size-weighted mean of float32 arrays."""
+    """The fingerprint strategy's aggregation: a size-weighted mean, with the case counts summed."""
     total = sum(weights)
-    return {
+    pooled = {
         key: sum(site[key] * np.float32(weight / total) for site, weight in zip(sites, weights)) for key in sites[0]
     }
+    pooled["site_cases"] = np.array([total], dtype=np.float32)
+    return pooled
 
 
 def _pool(fp, config, cases_by_site: dict[str, list]) -> dict:
@@ -215,7 +217,7 @@ def test_a_case_beyond_the_histogram_range_is_refused_not_clipped(fp, config):
 
 
 def test_noised_histograms_are_rejected_at_export(fp, config):
-    """What clip-and-noise, or two sites sharing a site_cases slot, would leave: shares that are not counts."""
+    """What clip-and-noise would leave, or another job's model: shares that are not counts."""
     state = fp.site_statistics([_case(fp, (3.0, 0.5, 0.5), (20, 384, 384))] * 12, config, "Trust_1")
     state["spacing"] = state["spacing"] + np.float32(0.01)
     with pytest.raises(ValueError, match="do not add up"):
@@ -311,3 +313,76 @@ def test_the_client_refuses_below_the_case_floor(client_app):
     client_app.Trust.cases = 9
     with pytest.raises(ValueError, match="too few usable cases"):
         client_app.train(_message(client_app), _context())
+
+
+# --- the server's strategy ---------------------------------------------------------------------
+
+
+class _Grid:
+    """The only Grid surface FedAvg's configure hooks touch."""
+
+    def __init__(self, node_ids: list[int]):
+        self._node_ids = node_ids
+
+    def get_node_ids(self) -> list[int]:
+        return list(self._node_ids)
+
+
+@pytest.fixture
+def strategy_module():
+    """The tutorial's strategy, with the task identity flwr's runtime sets before building a Message."""
+    from flwr.supercore.task_identity import TaskIdentity
+
+    TaskIdentity.task_id, TaskIdentity.run_id, TaskIdentity.node_id = 1, 1, 0
+    try:
+        with app_package(TUTORIAL):
+            yield importlib.import_module("app.strategy")
+    finally:
+        TaskIdentity._task_id = TaskIdentity._run_id = TaskIdentity._node_id = None
+
+
+def _train_round(strategy_module, fp, config, site_cases: list[int | None], sites_asked: int | None = None):
+    """One train round of the fingerprint strategy over ``sites_asked`` sites (default: one per reply).
+
+    ``None`` in ``site_cases`` is a site that replied with an error; past its end, sites never replied.
+    """
+    from unittest.mock import MagicMock
+
+    from flwr.app import Array, ArrayRecord, Error, Message, MetricRecord
+
+    def record(state: dict[str, np.ndarray]) -> ArrayRecord:
+        return ArrayRecord({key: Array(value) for key, value in state.items()})
+
+    sites_asked = sites_asked or len(site_cases)
+    strategy = strategy_module.FedAvgWithClientMetrics(MagicMock(), "model-1", min_clients=sites_asked)
+    initial = record({key: np.zeros(shape, dtype=np.float32) for key, shape in fp.state_shapes(config).items()})
+    messages = list(strategy.configure_train(1, initial, ConfigRecord(), _Grid(list(range(101, 101 + sites_asked)))))
+    replies = []
+    for index, (msg, count) in enumerate(zip(messages, site_cases), start=1):
+        if count is None:
+            replies.append(Message(Error(code=0, reason="too few usable cases"), reply_to=msg))
+            continue
+        cases = [_case(fp, (3.0, 0.5, 0.5), (20, 384, 384))] * count
+        state = fp.site_statistics(cases, config, f"Trust_{index}")
+        content = {"arrays": record(state), "metrics": MetricRecord({"num-examples": count})}
+        replies.append(Message(content=RecordDict(content), reply_to=msg))
+    return strategy.aggregate_train(1, replies)
+
+
+def test_the_server_writes_the_pooled_case_count(strategy_module, fp, config):
+    """Sites do not coordinate, so the count is the server's: the sum, not the size-weighted mean."""
+    arrays, _ = _train_round(strategy_module, fp, config, [12, 30, 11])
+    state = {key: array.numpy() for key, array in arrays.items()}
+    np.testing.assert_array_equal(state["site_cases"], [53])
+    assert len(fp.pooled_fingerprint(state, config)["spacings"]) == 53
+
+
+def test_a_site_that_refused_fails_the_fingerprint(strategy_module, fp, config):
+    """FedAvg leaves an error reply out of the mean; a fingerprint of part of the federation is refused."""
+    with pytest.raises(strategy_module.IncompleteFingerprintError, match="2 of 3 sites"):
+        _train_round(strategy_module, fp, config, [12, None, 11])
+
+
+def test_a_site_that_never_replied_fails_the_fingerprint(strategy_module, fp, config):
+    with pytest.raises(strategy_module.IncompleteFingerprintError, match="2 of 3 sites"):
+        _train_round(strategy_module, fp, config, [12, 11], sites_asked=3)

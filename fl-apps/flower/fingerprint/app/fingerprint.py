@@ -25,16 +25,14 @@ is accurate to half a bin. Axes are in nnU-Net's ``(d, h, w)`` order throughout.
 site folds every bin holding fewer than five of its cases into the nearest well-populated one, so
 the pooled quantiles are those of the pooled cases only up to that rule.
 
-No site knows the pooled case count, which the planner needs. Each site writes its own count into
-one slot of ``site_cases``; after size-weighted averaging slot ``j`` holds ``n_j^2 / N``, and
-``N = (sum_j sqrt(slot_j))^2`` recovers the total (the causal-discovery tutorial's device).
+No site knows the pooled case count, which the planner needs. Each site sends its own count in
+``site_cases``, and the server, which sees every reply's count, replaces their weighted mean there
+with their sum.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -43,8 +41,6 @@ from scipy.ndimage import binary_fill_holes
 logger = logging.getLogger(__name__)
 
 STATE_KEYS = ("site_cases", "spacing", "shape", "extent", "intensity", "relative_size")
-#: Slots in ``site_cases``: a site's slot is its index (Trust_1 -> 0), or a hash of its name.
-MAX_SITES = 64
 #: Relative size after cropping lies in (0, 1]; binned to 0.001.
 RELATIVE_SIZE_BINS = 1001
 #: No site releases a fingerprint of fewer cases than this; ``MIN_SITE_CASES`` can only raise it.
@@ -100,7 +96,7 @@ def _bins(maximum: float, width: float) -> int:
 def state_shapes(config: dict) -> dict[str, tuple[int, ...]]:
     """Shape of each exchanged array, fixed by ``config.json`` alone."""
     return {
-        "site_cases": (MAX_SITES,),
+        "site_cases": (1,),
         "spacing": (3, _bins(config["MAX_SPACING_MM"], config["SPACING_BIN_MM"])),
         "shape": (3, int(config["MAX_SHAPE"]) + 1),
         "extent": (3, _bins(config["MAX_EXTENT_MM"], config["EXTENT_BIN_MM"])),
@@ -110,14 +106,6 @@ def state_shapes(config: dict) -> dict[str, tuple[int, ...]]:
         ),
         "relative_size": (RELATIVE_SIZE_BINS,),
     }
-
-
-def site_slot(site_name: str) -> int:
-    """Which ``site_cases`` slot this site writes: its index when the name ends in one."""
-    match = re.search(r"(\d+)\s*$", site_name or "")
-    if match:
-        return (int(match.group(1)) - 1) % MAX_SITES
-    return int(hashlib.sha256((site_name or "").encode()).hexdigest(), 16) % MAX_SITES
 
 
 def assert_site_may_release(num_cases: int, config: dict, site_name: str = "") -> None:
@@ -146,7 +134,7 @@ def fold_small_cells(counts: np.ndarray, minimum: int) -> np.ndarray:
 
 
 def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) -> dict[str, np.ndarray]:
-    """One site's arrays: its case count in its slot, and the share of its cases in every bin.
+    """One site's arrays: its case count, and the share of its cases in every bin.
 
     A spacing, shape or extent beyond the configured range is refused, since clipping it would
     move the quantiles the plan is built from. Intensities are clipped into the end bins: MR
@@ -156,7 +144,7 @@ def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) 
     """
     shapes = state_shapes(config)
     stats = {key: np.zeros(shape, dtype=np.float64) for key, shape in shapes.items()}
-    stats["site_cases"][site_slot(site_name)] = len(cases)
+    stats["site_cases"][0] = len(cases)
     intensity_bins = shapes["intensity"][1]
 
     for case in cases:
@@ -188,8 +176,8 @@ def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) 
 
 
 def pooled_case_count(site_cases: np.ndarray) -> int:
-    """The pooled case count from the size-weighted mean of the sites' ``site_cases``."""
-    return int(round(float(np.sum(np.sqrt(np.asarray(site_cases, dtype=np.float64)))) ** 2))
+    """The case count ``site_cases`` holds: one site's, or after the server's aggregation all sites'."""
+    return int(round(float(np.asarray(site_cases, dtype=np.float64)[0])))
 
 
 def _expand(shares: np.ndarray, num_cases: int) -> np.ndarray:
@@ -199,8 +187,8 @@ def _expand(shares: np.ndarray, num_cases: int) -> np.ndarray:
     # Shares of a whole number of cases, or the arrays are not what the sites computed.
     if counts.sum() != num_cases or np.abs(expected - counts).max() > 0.05:
         raise ValueError(
-            "the histograms do not add up to the pooled case count: was this model produced with dp-enabled = false, "
-            "by sites whose names map to different site_cases slots?"
+            "the histograms do not add up to the pooled case count: is this the model of a fingerprint job "
+            "run with this config.json?"
         )
     return np.repeat(np.arange(len(counts)), counts)
 

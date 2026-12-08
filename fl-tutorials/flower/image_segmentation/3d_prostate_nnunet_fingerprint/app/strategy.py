@@ -15,8 +15,9 @@
 
 from collections.abc import Iterable
 
+import numpy as np
 from flip.flower.strategy import FlipFedAvg
-from flwr.app import ArrayRecord, Message, MetricRecord
+from flwr.app import Array, ArrayRecord, Message, MetricRecord
 from flwr.common import ConfigRecord
 from flwr.serverapp import Grid
 
@@ -44,15 +45,30 @@ def _record_per_client_metrics(msg: Message, server_round: int, store: dict[int,
     store.setdefault(server_round, {})[site_name] = client_metrics
 
 
+class IncompleteFingerprintError(RuntimeError):
+    """Not every site that was asked returned its fingerprint."""
+
+
 class FedAvgWithClientMetrics(FlipFedAvg):
     """FedAvg strategy that captures per-client train and evaluation metrics.
 
     All Central Hub telemetry (status, metric/exception forwarding, round
     events) is inherited from ``FlipFedAvg``, as is best-model selection. This
-    subclass only adds the app-specific behaviour: capturing per-client metrics
-    for output, and running evaluation on the final round only — unless
-    best-model selection is on, which needs every round evaluated.
+    subclass adds the app-specific behaviour: capturing per-client metrics
+    for output, running evaluation on the final round only — unless
+    best-model selection is on, which needs every round evaluated — and the
+    fingerprint's two rules on aggregation (see ``aggregate_train``).
     """
+
+    _train_dispatched = 0
+
+    def configure_train(
+        self, server_round: int, arrays: ArrayRecord, config: ConfigRecord, grid: Grid
+    ) -> Iterable[Message]:
+        """Dispatch the round's train tasks, remembering how many sites were asked."""
+        messages = list(super().configure_train(server_round, arrays, config, grid))
+        self._train_dispatched = len(messages)
+        return messages
 
     def configure_evaluate(
         self, server_round: int, arrays: ArrayRecord, config: ConfigRecord, grid: Grid
@@ -70,7 +86,18 @@ class FedAvgWithClientMetrics(FlipFedAvg):
         server_round: int,
         replies: Iterable[Message],
     ) -> tuple[ArrayRecord | None, MetricRecord | None]:
-        """Aggregate training results while capturing per-client metrics."""
+        """Aggregate the sites' histograms, refusing a fingerprint that is missing a site.
+
+        FedAvg leaves an error reply out of the mean, so a site that refused (fewer cases than the
+        release floor) or failed would otherwise drop out of the pooled fingerprint without a word.
+        Every site that was asked, and at least ``min_train_nodes``, must have replied.
+
+        The mean of the sites' ``site_cases`` is not the pooled count, so it is replaced by the sum
+        of the counts the sites reported.
+
+        Raises:
+            IncompleteFingerprintError: Fewer sites returned a fingerprint than were asked.
+        """
         replies = list(replies)
 
         # Store per-client training metrics before aggregation; hub forwarding
@@ -78,8 +105,19 @@ class FedAvgWithClientMetrics(FlipFedAvg):
         for msg in replies:
             _record_per_client_metrics(msg, server_round, per_client_train_metrics)
 
-        # Call parent method for hub telemetry + standard aggregation
-        return super().aggregate_train(server_round, replies)
+        # The parent forwards the sites' errors to the hub before the refusal below.
+        arrays, metrics = super().aggregate_train(server_round, replies)
+
+        fingerprints = [msg for msg in replies if not msg.has_error()]
+        expected = max(self._train_dispatched, self.min_train_nodes)
+        if arrays is None or len(fingerprints) < expected:
+            raise IncompleteFingerprintError(
+                f"{len(fingerprints)} of {expected} sites returned a fingerprint; a plan from part of the "
+                "federation would not describe the data the training job sees (each site's log says why)"
+            )
+        total = sum(int(msg.content["metrics"]["num-examples"]) for msg in fingerprints)
+        arrays["site_cases"] = Array(np.array([total], dtype=np.float32))
+        return arrays, metrics
 
     def aggregate_evaluate(
         self,

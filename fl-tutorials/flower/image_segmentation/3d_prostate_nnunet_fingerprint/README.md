@@ -57,8 +57,9 @@ number of cases. Each is a per-axis quantile or a count, so a site sends, for ea
 of its cases** at each spacing, each shape and each physical extent (shape × spacing, which is what
 the resampled shape depends on), together with its mean per-case histogram of the T2 intensities
 inside the gland and the share of cases at each crop ratio. The reply is weighted by the site's case
-count, so the server's average of the shares is the pooled dataset's own histogram. The site's case
-count travels in a slot of its own, from which the pooled count is recovered.
+count, so the server's average of the shares is the pooled dataset's own histogram. The server
+writes the pooled case count, the sum of the counts the sites reported, and fails the job if any site
+did not return its fingerprint.
 
 Values are binned by rounding to a grid fixed in `app/config.json`. A spacing of exactly 0.5 mm or a
 shape in voxels comes back unchanged; anything else is accurate to half a bin (0.0005 mm of spacing,
@@ -84,8 +85,8 @@ One round is enough: what a site sends does not depend on what it receives.
 │   ├── client_app.py         # byte-copy of fl-apps/flower/fingerprint: cases -> histograms -> reply
 │   ├── fingerprint.py        # byte-copy: the per-case crop, the histograms, the floors, the way back
 │   ├── models.py             # byte-copy: the "model", a module whose buffers are the histograms
-│   ├── server_app.py         # byte-copy: FedAvg + FLIP status
-│   └── strategy.py           # byte-copy: per-client metrics
+│   ├── server_app.py         # byte-copy: FedAvg + FLIP status, ERROR when a site is missing
+│   └── strategy.py           # byte-copy: per-client metrics, every site or none, the pooled count
 ├── docs/picai_fold0_geometry.csv   # PI-CAI fold 0's spacings and shapes, for the agreement test
 ├── export_fingerprint.py     # host-side: the downloaded model -> dataset_fingerprint.json
 ├── pyproject.toml            # flwr app config for the simulator
@@ -179,7 +180,7 @@ identifier or per-case record is sent.
 | `spacing`, `shape`, `extent` | per axis, the share of the site's cases in each bin | 3 × 10,001; 3 × 2,049; 3 × 10,001 |
 | `intensity` | the mean over cases of each case's normalised histogram of T2 values inside the gland | 1 × 4,096 |
 | `relative_size` | the share of cases at each crop ratio | 1,001 |
-| `site_cases` | the site's case count, in its own slot | 64 |
+| `site_cases` | the site's case count | 1 |
 
 What this does and does not protect:
 

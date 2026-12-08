@@ -19,8 +19,9 @@
 federation whose sites cannot be read from one place. Nothing is trained. Each site reduces its
 cases to histograms (per axis, the share of its cases at each voxel spacing, cropped shape and
 physical extent; its mean per-case foreground intensity histogram; the share of cases at each crop
-ratio), and the unmodified `standard` server averages them by case count, which gives the pooled
-dataset's own histograms. The downloaded model is the pooled fingerprint.
+ratio), and the server averages them by case count, which gives the pooled dataset's own
+histograms. The server is the `standard` one with two rules added to its strategy (below). The
+downloaded model is the pooled fingerprint.
 
 Unlike `standard` and `evaluation`, the **client is FLIP's**: `app/client_app.py`,
 `app/fingerprint.py` and `app/models.py` ship with the template beside `app/server_app.py` and
@@ -55,6 +56,10 @@ Other uploaded files (the modules `cases.py` imports) are bundled alongside.
 - **A site with fewer than ten cases sends nothing**, and the refusal does not say how many it has.
 - **No released bin holds fewer than five of a site's cases.** Smaller bins are folded into the
   nearest bin that holds at least five.
+- **Every site or none.** If a site refuses or fails, the job ends in error and nothing is uploaded:
+  plain FedAvg would leave the site out of the mean, and the plan would describe part of the data.
+- **The pooled case count is the sum of the sites' counts**, written by the server; the sites do not
+  coordinate.
 - **No local differential privacy.** The clip-and-noise mod is calibrated for weight updates and
   would turn the histograms into noise without an error, so the template does not register it and
   declares no `dp-*` key.

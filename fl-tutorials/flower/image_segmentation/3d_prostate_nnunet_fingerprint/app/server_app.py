@@ -31,6 +31,7 @@ from flwr.serverapp import Grid, ServerApp
 from app.models import get_model
 from app.strategy import (
     FedAvgWithClientMetrics,
+    IncompleteFingerprintError,
     per_client_eval_metrics,
     per_client_train_metrics,
 )
@@ -93,11 +94,17 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
         flip.update_status(model_id, ModelStatus.ERROR)
         raise
 
-    result = strategy.start(
-        grid=grid,
-        initial_arrays=arrays,
-        num_rounds=num_rounds,
-    )
+    try:
+        result = strategy.start(
+            grid=grid,
+            initial_arrays=arrays,
+            num_rounds=num_rounds,
+        )
+    except IncompleteFingerprintError as err:
+        # Nothing is saved or uploaded: a fingerprint of part of the federation is not one.
+        log(INFO, f"✗ {err}")
+        flip.update_status(model_id, ModelStatus.ERROR)
+        raise
 
     log(INFO, f"\n{'=' * 60}")
     log(INFO, "Training and evaluation complete!")

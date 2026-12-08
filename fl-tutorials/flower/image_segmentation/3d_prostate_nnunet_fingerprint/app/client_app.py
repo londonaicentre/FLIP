@@ -34,7 +34,7 @@ from flwr.clientapp import ClientApp
 from flwr.common import log
 
 from app.cases import iter_cases
-from app.fingerprint import STATE_KEYS, analyze_case, assert_site_may_release, site_slot, site_statistics
+from app.fingerprint import STATE_KEYS, analyze_case, assert_site_may_release, site_statistics
 from app.models import get_model, load_config
 
 app = ClientApp()
@@ -58,7 +58,7 @@ def _site_statistics(context: Context, client_name: str) -> dict[str, np.ndarray
 
 
 def _reply(msg: Message, statistics: dict[str, np.ndarray], client_name: str, arrays: bool) -> Message:
-    num_cases = int(statistics["site_cases"][site_slot(client_name)])
+    num_cases = int(statistics["site_cases"][0])
     content = {
         "metrics": MetricRecord({"cases": float(num_cases), "num-examples": num_cases}),
         "config": ConfigRecord({"site": client_name}),
