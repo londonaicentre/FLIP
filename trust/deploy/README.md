@@ -90,7 +90,7 @@ them (the repo-root `make create-networks` forwards to it), and `up-trust` runs 
 
 | Network | `create-networks` sub-target | Carries |
 | ------- | ---------------------------- | ------- |
-| `${TRUST_NETWORK_NAME}` (`deploy_trust-network-<N>`) | `create-networks-trust-1` / `-2` | this trust's own services |
+| `${TRUST_NETWORK_NAME}` (`flip-trust-network` deployed, `deploy_trust-network-<N>` in development) | `create-trust-network`; `create-networks-trust-1` / `-2` in development | this trust's own services and its XNAT (a bridge, on the kit's `TRUST_NETWORK_SUBNET` when set) |
 | `deploy_central-hub-trust-apis-network` | `create-networks-core` | trust-api ↔ flip-api |
 | `deploy_fl-net-1`, `deploy_fl-net-2` | `create-networks-core` | fl-client ↔ fl-server (FL data plane) |
 
@@ -112,8 +112,9 @@ separate Compose project and cannot derive the hub's network names from its own,
 (and the instance prefix) is spelled out on both sides.
 
 The two axes are numbered differently and are **not** parallel: `deploy_fl-net-<N>` is numbered by FL net,
-`deploy_trust-network-<N>` by the trust's FL kit slot. A trust on slot 2 training on FL net 1 sits on
-`deploy_trust-network-2` and `deploy_fl-net-1` at once.
+`deploy_trust-network-<N>` (development) by the trust's FL kit slot. A dev trust on slot 2 training on FL net 1 sits
+on `deploy_trust-network-2` and `deploy_fl-net-1` at once; a deployed trust's network is `flip-trust-network` whatever
+its slot.
 
 Note the FL data plane carries **no hub API**: `flip-api` is deliberately absent from `deploy_fl-net-<N>`,
 so an fl-client — which holds no Central Hub credential by design — has no route to it. The fl-server

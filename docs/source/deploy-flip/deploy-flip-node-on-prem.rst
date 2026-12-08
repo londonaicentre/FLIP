@@ -30,7 +30,8 @@ host itself needs:
   22.04 until its first release after May 2027, when Canonical's standard support for 22.04 ends. The readiness
   checklist's *Host OS* row warns on 22.04 until then.
 - **Internet access**, to pull Docker images and packages.
-- **Docker in swarm mode, as a manager** (XNAT runs as a swarm stack; details under `Access the operator needs`_).
+- **Docker in swarm mode, as a manager** (XNAT's Container Service runs its jobs as swarm services; details under
+  `Access the operator needs`_).
   The readiness checklist tells you if it is missing; the one-off fix is ``docker swarm init``.
 - **A writable directory for FLIP**, default ``/opt/flip``, with the sub-directories the stack mounts. The
   :gh:`on-prem Ansible playbook <trust/deploy/ansible/onprem.yml>` creates them and shows the full list.
@@ -49,7 +50,7 @@ Access the operator needs
 No FLIP command on this page runs ``sudo`` itself. The account that runs them needs:
 
 - **Docker socket access**: ``docker ps`` works, and the daemon is in swarm mode as a manager (``docker swarm init``
-  once makes it one; a worker node cannot ``docker stack deploy`` XNAT). Socket access is root-equivalent on the host, so granting it is the host owner's decision, not FLIP's.
+  once makes it one; a worker node cannot create the Container Service's swarm services). Socket access is root-equivalent on the host, so granting it is the host owner's decision, not FLIP's.
 - **Bind-mount directories owned by the uid of the container that writes them.** Two ways to get there:
 
   - **Run the containers as yourself.** Set ``FLIP_UID`` and ``FLIP_GID`` in the kit to your own ids (``id -u``,
@@ -318,6 +319,11 @@ the admin manages them.
        ``127.0.0.1``), so reach Grafana, Orthanc or the database over an SSH tunnel. Change any that clash
        with something already there.
      - If needed
+   * - ``TRUST_NETWORK_SUBNET``
+     - The address range of the trust's own Docker network, which its services and XNAT share, e.g.
+       ``172.31.0.0/16``. Set it only when the host's firewall passes container traffic from ranges it names, and
+       before the trust first starts; unset, Docker picks one.
+     - If needed
    * - ``FLIP_DATA_ROOT``
      - One absolute directory, this trust's alone, for all five data stores (:ref:`onprem-operator-access`). In a
        kit that came as a tarball, also comment out ``ORTHANC_STORAGE_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and
@@ -422,7 +428,7 @@ release and images the node runs, the hub, and the version of the checks) and cl
 what a pass of its rows does not show. Keep the report as the record of the install.
 
 The install has worked when trust-api's log shows its polls answered ``200 OK``
-(``docker logs -f trust<N>-trust-api-1``, where ``<N>`` is the kit's ``FL_KIT_SLOT_NUMBER``) and, within about 30 seconds, the hub's **Connection Status** page shows
+(``docker logs -f flip-trust-trust-api-1``) and, within about 30 seconds, the hub's **Connection Status** page shows
 the trust online. Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 .. tip::
@@ -440,7 +446,7 @@ the trust online. Then continue at step 6 of :doc:`onboarding-a-trust`.
 Troubleshooting
 ***************
 
-Every trust container is named ``trust<N>-<service>-1``, where ``<N>`` is ``FL_KIT_SLOT_NUMBER`` in the kit file.
+Every trust container is named ``flip-trust-<service>-1``, and XNAT's ``flip-xnat-<service>-1``.
 
 .. list-table::
    :header-rows: 1
@@ -449,7 +455,7 @@ Every trust container is named ``trust<N>-<service>-1``, where ``<N>`` is ``FL_K
    * - Symptom
      - Check
    * - Trust not polling the hub
-     - Is the stack running (``docker ps``)? Look for polling errors in ``docker logs trust<N>-trust-api-1``.
+     - Is the stack running (``docker ps``)? Look for polling errors in ``docker logs flip-trust-trust-api-1``.
    * - ``CERTIFICATE_VERIFY_FAILED`` in the trust-api log
      - A proxy is re-signing the hub's HTTPS with a CA the container does not trust. Set ``SITE_CA_BUNDLE``
        (:ref:`onprem-forward-proxy`). If it still fails and the message names a missing key identifier, the

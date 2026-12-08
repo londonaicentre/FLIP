@@ -83,7 +83,7 @@ def _run(tmp_path: Path, subscriptions: list[dict], **env_overrides) -> tuple[su
         "STUB_POSTED": str(posted),
         "XNAT_ADMIN_USER": "admin",
         "XNAT_ADMIN_PASSWORD": "test-password",  # pragma: allowlist secret
-        "TRUST_NETWORK_NAME": "deploy_trust-network-1",
+        "XNAT_JOB_NETWORK": "host",
         **env_overrides,
     }
     result = subprocess.run(["bash", str(SCRIPT)], cwd=CONFIG_DIR, env=env, capture_output=True, text=True, timeout=60)

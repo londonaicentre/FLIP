@@ -712,13 +712,13 @@ class MakeKitSelection(unittest.TestCase):
         (self.root / "trust/.env.SITE.prod").write_text(KIT)
         docker = self.root / "bin/docker"
         docker.write_text(
-            '#!/bin/sh\ncase "$*" in compose*trust8*) exit 1;; *config*) echo fl-client-net-1;;'
+            '#!/bin/sh\ncase "$*" in compose*OTHER*) exit 1;; *config*) echo fl-client-net-1;;'
             ' compose*) echo "$*";; esac\n'
         )
         docker.chmod(0o755)
         result = self.make("down-fl-clients", "HUB=prod", subdir="trust")
         assert result.returncode != 0, result.stdout + result.stderr
-        assert "-p trust9 rm" in result.stdout, result.stdout  # the later kit still ran
+        assert ".env.SITE.prod" in result.stdout, result.stdout  # the later kit still ran
 
     def test_sync_trust_kits_fails_when_a_kit_fails(self):
         self.write_kits(".env.SITE.prod", ".env.OTHER.prod")
@@ -954,7 +954,7 @@ print(json.dumps({'ready': ready, 'governance': hint[1:hint.rfind('`')]}))
                         assert "trust//" not in result.stdout, result.stdout
                         hint_path = requested if Path(requested).is_absolute() else f"trust/{requested}"
                         assert f"in {hint_path}" in result.stdout, result.stdout
-                        expected = "already in use" if owner else "cannot be identified"
+                        expected = "already runs a trust" if owner else "cannot be identified"
                         assert expected in result.stdout, result.stdout
 
     def test_missing_kit_diagnostics_show_absolute_or_repo_relative_paths(self):

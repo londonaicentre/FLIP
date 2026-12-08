@@ -99,7 +99,7 @@ NON_ROOT_DEV_SERVICES = {
 
 # The compose files whose bind-mount writers follow FLIP_UID, and whether any OTHER service in them
 # may set `user:`. Prod runs every other service as its image's baked user (GHSA-8465), and so does
-# the XNAT stack in either overlay; the dev trust compose runs its API services as the host user.
+# XNAT's Compose files, either variant; the dev trust compose runs its API services as the host user.
 FLIP_UID_COMPOSE_GLOBS = {
     "deploy/compose/compose.prod*.yml": False,
     "trust/deploy/compose/compose_trust.prod*.yml": False,

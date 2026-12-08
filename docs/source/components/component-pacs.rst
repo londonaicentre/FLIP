@@ -299,11 +299,11 @@ Trusts on FLIP v0.6.0 to v0.15.0 published the receiver whatever the PACS. A tru
 it at its next upgrade.
 
 Where it is published, the publication binds **every interface** of the host, not just loopback, and a host firewall
-rule does not close it: XNAT runs as a Docker Swarm service, and Docker forwards the port before the host firewall
-sees the traffic. Restrict the port to the PACS's sending addresses on the network the host sits on.
+rule does not close it: XNAT runs in a Docker container, and Docker forwards a published port before the host
+firewall sees the traffic. Restrict the port to the PACS's sending addresses on the network the host sits on.
 
-The receiver is published in Docker's host mode, bound on the node itself rather than through Swarm's routing mesh,
-so XNAT sees each sender's real address and ``PACS_STORE_SENDERS`` can restrict by it.
+The receiver is published as an ordinary Compose port, straight from the node, so XNAT sees each sender's real
+address and ``PACS_STORE_SENDERS`` can restrict by it.
 
 .. warning::
 
@@ -403,8 +403,8 @@ sending addresses.
 
 .. note::
 
-   An address entry only works where XNAT sees the PACS's own address. FLIP arranges that on Compose (host-mode
-   publishing) and Kubernetes (``externalTrafficPolicy: Local``). It has not been checked for a Snowflake trust: before
+   An address entry only works where XNAT sees the PACS's own address. FLIP arranges that on Compose (a port published
+   straight from the node) and Kubernetes (``externalTrafficPolicy: Local``). It has not been checked for a Snowflake trust: before
    relying on an IP entry there, send one study and read the sender address in XNAT's ``received.log``.
 
 Scheduling and throughput
