@@ -38,7 +38,14 @@
                 <Transition v-else-if="isProjectPage" name="fade" mode="out-in">
                     <AiLoader v-if="!hasProject" />
                     <div v-else class="w-full h-full">
-                        <component :is="Component" class="w-full" @update-project="mutate" />
+                        <!-- Keyed on the model so a link to another model (e.g. "Derived from") mounts a fresh
+                             page: the model page reads its id once, and its child panels do the same. -->
+                        <component
+                            :is="Component"
+                            :key="route.params.modelId"
+                            class="w-full"
+                            @update-project="mutate"
+                        />
                         <CreateModelModal
                             :open="modalsStore.createModelOpen"
                             :project-id="route.params.projectId as string"
