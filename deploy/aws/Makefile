@@ -236,13 +236,9 @@ endif
 ifneq ($(COGNITO_EMAIL_VIA_SES),)
 export TF_VAR_cognito_email_via_ses=${COGNITO_EMAIL_VIA_SES}
 endif
-# HUB_DOMAIN was called ALB_SUBDOMAIN until v0.18. An env file that still uses the old name works until v0.19.
-ifeq ($(strip $(HUB_DOMAIN)),)
-ifneq ($(strip $(ALB_SUBDOMAIN)),)
-HUB_DOMAIN := $(ALB_SUBDOMAIN)
-$(warning ALB_SUBDOMAIN is deprecated and is read only until v0.19: rename it to HUB_DOMAIN in $(MAIN_ENV_FILE))
-endif
-endif
+# The hub's public domain. A Terraform goal stops without it rather than plan the hub with an empty domain,
+# which is what an env file written before v0.18, where the key was ALB_SUBDOMAIN, would otherwise do.
+$(if $(TF_INPUT_RUN),$(if $(strip $(HUB_DOMAIN)),,$(error HUB_DOMAIN must be set in $(MAIN_ENV_FILE)$(if $(strip $(ALB_SUBDOMAIN)), (it was called ALB_SUBDOMAIN before v0.18: rename that key)))))
 export TF_VAR_hub_domain=${HUB_DOMAIN}
 export TF_VAR_flip_nlb_subdomain=${NLB_SUBDOMAIN}
 export TF_VAR_FLIP_UI_BUCKET_NAME=${FLIP_UI_BUCKET_NAME}

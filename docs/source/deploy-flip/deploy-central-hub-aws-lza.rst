@@ -177,7 +177,7 @@ these requirements is the platform team's choice.
      - Must
      - Must not
    * - **Web app**
-     - Serve the UI bucket through origin access control, on the hub's domain (``ALB_SUBDOMAIN``). Answer a deep
+     - Serve the UI bucket through origin access control, on the hub's domain (``HUB_DOMAIN``). Answer a deep
        link, any path that is not a file, with ``/index.html``: the UI routes in the browser.
      - Turn error responses into ``index.html`` across the whole distribution. ``/api/*`` would inherit it and
        return 200 for its errors.
@@ -299,8 +299,8 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
    COGNITO_RESEARCHER_EMAIL=<address>
 
 - ``HUB_DOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
-  used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` until v0.18. Until v0.19 an env file that still
-  uses the old name works, with a warning, and so does an ``ALB_SUBDOMAIN`` variable on the GitHub environment.
+  used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` before v0.18: a Terraform goal stops until an env
+  file that still uses the old name is renamed, and the GitHub environment needs a ``HUB_DOMAIN`` variable.
 - **Production:** the edge also serves production FL traffic on 443, which perimeter firewalls that reset TLS on
   other ports let through. Set ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment so
   kits dial it; 8002 stays open for trusts set up before, and for a trust that pins ``FL_EDGE_PORT_OVERRIDE=8002``
