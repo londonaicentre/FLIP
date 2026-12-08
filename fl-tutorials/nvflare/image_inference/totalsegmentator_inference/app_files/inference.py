@@ -68,7 +68,11 @@ def find_images(flip: FLIP, dataframe, project_id: str, config: dict) -> tuple[l
     config.json).
     """
     fetcher = StudyFetcher(flip, project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
-    accession_ids = dataframe["accession_id"].dropna().astype(str).unique()
+    column = dataframe["accession_id"]
+    # StudyFetcher would count these rows too, but it never sees them once they are dropped here.
+    if without_accession := int(column.isna().sum()):
+        logger.warning("Passed over %d cohort rows that have no accession id", without_accession)
+    accession_ids = column.dropna().astype(str).unique()
     images: list[dict] = []
     unconverted = 0
     for accession_id in accession_ids:

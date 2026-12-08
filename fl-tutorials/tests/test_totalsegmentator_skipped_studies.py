@@ -177,6 +177,7 @@ def test_a_study_named_on_several_rows_is_fetched_and_predicted_once(app, tmp_pa
     assert skipped == 1
     warned = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
     assert any("1 of 2 studies have no converted image" in message for message in warned)
+    assert any("Passed over 1 cohort rows that have no accession id" in message for message in warned)
 
 
 def test_the_error_for_no_converted_image_counts_studies_not_rows(app, tmp_path) -> None:

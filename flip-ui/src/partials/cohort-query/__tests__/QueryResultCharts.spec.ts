@@ -217,7 +217,10 @@ describe("QueryResultCharts", () => {
         });
         await flushPromises();
 
-        expect(wrapper.find("[data-test='ai-loader']").exists()).toBe(true);
+        // The loader stays, with the failures beside it: an offline trust would otherwise leave a bare loader.
+        const waiting = wrapper.find("[data-test='waiting-for-trusts-message']");
+        expect(waiting.find("[data-test='ai-loader']").exists()).toBe(true);
+        expect(waiting.text()).toContain("1 of 3 trusts could not run the query");
         expect(wrapper.find("[data-test='trusts-failed-message']").exists()).toBe(false);
         expect(wrapper.find("[data-test='no-results-message']").exists()).toBe(false);
     });
