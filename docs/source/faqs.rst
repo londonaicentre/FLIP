@@ -122,7 +122,8 @@ What happens if the node goes offline during training?
 How is a Trust upgraded to a new release?
    The Trust's operator runs one upgrade command when ready; nothing on the hub pushes an upgrade. A site runs the
    release its hub runs, and the command defaults to it. Never use the first-install commands on a live site: they
-   wipe the XNAT archive. See :ref:`admin-upgrading-sites`.
+   wipe the XNAT archive, and refuse a site whose XNAT holds data unless ``RESET_XNAT=1`` asks for that. See
+   :ref:`admin-upgrading-sites`.
 
 **************************
 For FLIP admins
@@ -147,5 +148,5 @@ How are a Trust's keys rotated?
    the site stays online while the refreshed kit goes to its operator, whose upgrade command restarts every
    trust-internal container together. ``REVOKE_OLD=1`` cuts the old key off at once, for a leaked key. XNAT's credentials
    do not rotate with it. See :ref:`deploy-central-hub-rotate-trust-keys`.
-   For a site on a Docker Compose host, **Issue new keys** in the Trust settings on My Trust does the same, cutting the
-   old key off at once, and downloads the new kit.
+   For a site on a Docker Compose host or Kubernetes, **Issue new keys** in the Trust settings on My Trust does the
+   same, cutting the old key off at once, and downloads the new kit.

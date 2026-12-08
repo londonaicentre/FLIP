@@ -145,7 +145,7 @@ make -C trust/omop-db load-adni-cohort TRUST_INDEX=2 OMOP_DB_PORT=5436   # Trust
 
 A Kubernetes trust publishes no host port: port-forward `svc/omop-db` and pass the connection as
 `make` variables instead — recipe in
-[`trust/deploy/helm/README.md`](../deploy/helm/README.md), "Local clusters (kind)".
+[`trust/deploy/helm/README.md`](../deploy/helm/README.md), "OMOP core vocabulary".
 
 Design (see `src/omop_db_tools/synthea_ehr.py`): Synthea ids are shifted by `PERSON_ID_OFFSET` so
 they never collide with the imaging cohorts' existing keys at insert time, and the tutorial's
@@ -214,9 +214,9 @@ as the loader and nothing else. The read side is the separate SELECT-only
 [`trust/data-access-api/sql/snowflake_readonly_grants.sql`](../data-access-api/sql/snowflake_readonly_grants.sql).
 
 `SNOW_CONNECTION` (required, no default) names a `snow connection add` entry; it is a connection
-name, never a credential. When the Snowflake node shape (FLIP#1582) merges, its
-`trust/deploy/snowflake/Makefile` will forward its seed target to these ones rather than
-reimplementing the fetch and the split.
+name, never a credential. The Snowflake node shape (FLIP#1582, `trust/deploy/snowflake/`) has no OMOP
+seed target of its own: its operator runs these targets
+(`docs/source/deploy-flip/deploy-flip-node-snowflake.rst`).
 
 ## Building the image
 

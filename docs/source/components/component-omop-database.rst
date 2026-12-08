@@ -321,8 +321,9 @@ it, are the Trust's decisions.
 **One query, every backend.** Cohort queries are authored once, in PostgreSQL dialect, and the hub fans the same
 string out to every Trust in a project. Each Trust parses it, applies the identical safety rules, and re-emits
 it for its own engine with ``sqlglot``. There is no per-Trust query authoring and no hub-side change when a
-Trust migrates. Result column names are also folded to the same lower case on every backend, so
-``flip.get_dataframe`` consumers and the tutorial transform chains cannot tell the difference.
+Trust migrates. Result column names also come back as PostgreSQL names them on every backend (Snowflake's
+upper-cased unquoted names are folded back to lower case), so ``flip.get_dataframe`` consumers and the tutorial
+transform chains cannot tell the difference.
 
 Configuring a Snowflake Trust
 =============================
@@ -346,8 +347,9 @@ never written by ``register-trust``:
 .. note::
 
    Only the Snowpark Container Services node sets these variables on the Data Access API today, in its service
-   spec. The Docker Compose files and the Helm chart do not pass them, so on those nodes the kit-file values
-   have no effect and the Trust keeps reading PostgreSQL.
+   spec, from the Trust's own Snowflake object names rather than the kit file. The Docker Compose files and the
+   Helm chart do not pass them, so the kit-file values have no effect on any node and a Compose or Kubernetes
+   Trust keeps reading PostgreSQL.
 
 Authentication is **never** by password, and there is no setting for one. Two modes are supported:
 

@@ -204,6 +204,8 @@ How the site policy behaves (verified against FLARE 2.9.0):
   audit trail. A filter that raises never sends the update unfiltered.
 - **FLARE only.** Flower has no site-side filter hook, so on Flower the review of uploaded training code remains
   the control.
+- **Not on Snowflake.** A Snowflake node cannot apply a site filter, so its deploy refuses a kit or governance
+  document that asks for one.
 
 .. _trust-governance-document:
 
@@ -249,4 +251,5 @@ it between runs.
 .. warning::
 
    Do not use ``up-trust`` or ``restart-trust`` to apply a governance change. They are first-install commands: on
-   a live Trust they wipe the XNAT archive and database and can replace the data volumes.
+   a live Trust they wipe the XNAT archive and database (a deployed Trust whose XNAT holds data refuses them unless
+   ``RESET_XNAT=1``) and can replace the data volumes.

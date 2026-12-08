@@ -38,7 +38,7 @@ The trust kit lifecycle scripts (`new_trust.py`, `trust_kit_lib.py`, `distribute
 ## Drift guards
 
 None of these is a pre-commit hook. The first two are `make`-time guards that run in no CI
-workflow; the other three are CI-only:
+workflow; the other four are CI-only:
 
 - **`check-fl-provisioned.sh`** (the `make up` / `make up-no-trust` guard, via the root
   Makefile's `_check-fl-provisioned`) — fails fast when a backend's per-net FL credentials are
@@ -96,9 +96,9 @@ platform run (CloudWatch logs) or a local FLARE simulator workspace. See
 
 Tests for the scripts in this directory are in `scripts/tests/test_*.py`. They use only the
 standard library, not pytest, and each runs as a plain script (`if __name__ == "__main__": main()`).
-The only external tool needed is `uv`, because
-`trust/deploy/scripts/tests/test_sync_trust_kit.py` runs `sync_trust_kit.py` through
-`uv run --no-config`.
+Besides `bash`, `git`, `jq` and `make` (and `openssl`, whose tests skip without it), the one external tool
+needed is `uv`, because `trust/deploy/scripts/tests/test_sync_trust_kit.py` runs `sync_trust_kit.py`
+through `uv run --no-config`.
 
 Run the tests here and in `trust/deploy/scripts/tests/` together:
 
@@ -109,7 +109,8 @@ for test_file in scripts/tests/test_*.py trust/deploy/scripts/tests/test_*.py; d
 done
 ```
 
-CI runs the same loop in [`.github/workflows/test_trust_kit_scripts.yml`](../.github/workflows/test_trust_kit_scripts.yml)
+CI runs the same loop, extended to the repo-level `tests/` and `.github/tests/`, in
+[`.github/workflows/test_trust_kit_scripts.yml`](../.github/workflows/test_trust_kit_scripts.yml)
 on every pull request into `develop`. On push to `develop` it triggers on `scripts/**`,
 `trust/deploy/scripts/**` and the files outside them that a guard checks, such as the hub and trust
 compose files `test_container_identity.py` asserts against, so a compose-only edit still runs it.
@@ -148,7 +149,7 @@ the authoritative list):
 - **xnat-dcm2niix-pin-sync**: Checks that the dcm2niix Container Service image pin (`ARG DCM2NIIX_VERSION` in its Dockerfile) agrees across the three deploy configs that reference it as a literal tag string. Report-only — the sites are hand-written, not generated.
 - **trufflehog**: Scans for high-entropy strings and verified secrets
 - **detect-secrets**: Pattern-based secret detection with baseline support
-- **check-added-large-files**: Prevents committing files larger than 1000 KiB (`--maxkb=1000` — the hook compares against `getsize // 1024`, so the cap is ~1.024 MB)
+- **check-added-large-files**: Prevents committing files larger than 1000 KiB (`--maxkb=1000` — the hook compares against `ceil(size / 1024)`, so the cap is ~1.024 MB)
 - **check-merge-conflict**: Detects merge conflict markers
 - **check-yaml**: Validates YAML syntax
 - **prettier**: Formats YAML under `deploy/aws/`

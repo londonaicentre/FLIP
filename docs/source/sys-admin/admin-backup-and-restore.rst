@@ -262,8 +262,8 @@ Recommended backups
 
 *Who: site operator, on the trust host*
 
-FLIP schedules none of these. Take them with the site running: starting a stopped site with a first-install command
-wipes XNAT (see the warning under `Restoring a trust node`_).
+FLIP schedules none of these. Take them with the site running: a first-install command starts a stopped site only by
+wiping XNAT (see the warning under `Restoring a trust node`_).
 
 #. **Copy the kit file and the governance document** to a secure store. The kit file holds secrets.
 
@@ -305,8 +305,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
 
    **Never run a first-install command on a restored site.** ``make up-onprem-trust``, ``make -C trust up-trust``,
    ``make -C trust restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` delete the whole
-   ``XNAT_DATA_DIR`` (archive, database and dumps). Starting a stopped site with them
-   has the same effect.
+   ``XNAT_DATA_DIR`` (archive, database and dumps). Starting a stopped site with them has the same effect. While it
+   holds data they stop before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
 
 - **The upgrade command touches no data.** It recreates the trust containers on their existing directories (see
   :ref:`admin-upgrading-sites`). It does not start a stopped XNAT stack, though: its XNAT step dumps the running XNAT

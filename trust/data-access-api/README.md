@@ -86,6 +86,10 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `CACHE_MAX_RESULT_ROWS` | Largest result (rows, default `50000`) that is cached at all — anything bigger is returned but not stored, keeping memory bounded |
 | `CACHE_MAX_ENTRIES` | Maximum number of cached results (default `64`); inserting past the limit evicts the oldest entry |
 
+`SNAPSHOT_MAX_BYTES` and the three `CACHE_*` settings run at their code defaults on a deployed trust: no
+compose file, Helm template or Snowflake spec passes them into the container, so a kit-file line for them
+has no effect.
+
 <a id="omop-backends"></a>
 ### OMOP backends (FLIP#13)
 

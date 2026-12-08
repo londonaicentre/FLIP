@@ -75,7 +75,7 @@ Download the kit from the FLIP UI
       * - Platform
         - Command
       * - Docker Compose host
-        - On the trust host (step 1 of :doc:`deploy-flip-node-on-prem`):
+        - On the trust host (step 2 of :doc:`deploy-flip-node-on-prem`):
 
           ``make -C trust install-kit FILE=<file>``
       * - Kubernetes cluster
@@ -578,8 +578,8 @@ databases already on the host keep the passwords they were created with, so copy
 starting anything.
 
 A trust registered from the command line gets update kits and new keys from **Trust settings** in the same way;
-it shows *Update available* only after a first download from the UI. For a node the
-UI route does not cover (Kubernetes, AWS EC2, Azure), the FLIP admin rotates from the command line instead:
+it shows *Update available* only after a first download from the UI. For a node this page gives no
+update commands for (AWS EC2, Azure VM), the FLIP admin rotates from the command line instead:
 :ref:`deploy-central-hub-rotate-trust-keys`.
 
 ********************************

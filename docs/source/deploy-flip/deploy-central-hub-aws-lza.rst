@@ -47,7 +47,7 @@ Terraform. The security controls are on :ref:`security`.
    :alt: Users and Trust nodes outside AWS; in the networking account an edge CloudFront with WAF, a web
          relay NLB, an internet-facing edge NLB, and a Network Firewall in front of a Transit Gateway; in
          the workload account the accelerator-provisioned VPC with app subnets holding one internal NLB,
-         three Fargate services, Cloud Map and an SSM bastion, a private hosted
+         four Fargate services, Cloud Map and an SSM bastion, a private hosted
          zone, the UI bucket, the SSM handoff parameters and an ECR pull-through cache reaching GHCR.
 
    Request and FL paths on an LZA estate.
@@ -78,15 +78,16 @@ port 22 is never open.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-data.png
    :align: center
-   :alt: The three Fargate services with EFS and RDS Proxy in the app subnets and RDS PostgreSQL in the
+   :alt: The four Fargate services with EFS and RDS Proxy in the app subnets and RDS PostgreSQL in the
          isolated data subnets of the accelerator-provisioned VPC; central interface endpoints in the
-         networking account; five S3 buckets; and Cognito, KMS, CloudWatch Logs, SES, Parameter Store,
+         networking account; six S3 buckets; and Cognito, KMS, CloudWatch Logs, SES, Parameter Store,
          Secrets Manager and an ACM certificate as regional services.
 
    Data and platform services on an LZA estate.
 
-**Compute is ECS Fargate in the app subnets.** ``flip-api``, ``fl-api-net-1`` and ``fl-server-net-1`` run as Fargate
-tasks with no public IPs, discovered by name through a Cloud Map private DNS namespace (``flip.local``).
+**Compute is ECS Fargate in the app subnets.** ``flip-api``, ``fl-api-net-1`` and ``fl-server-net-1``, and on a
+Flower hub ``fl-serverapp-net-1``, run as Fargate tasks with no public IPs, discovered by name through a Cloud Map
+private DNS namespace (``flip.local``).
 
 **State lives in managed services.** ``flip-api`` reaches PostgreSQL through **RDS Proxy** with a short-lived IAM
 token minted per connection: the application holds no database password, and rotating the master secret is not an
@@ -281,8 +282,8 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
 First bring-up without a hosted zone
 ====================================
 
-With ``MANAGE_DNS=false``, Terraform skips the hosted-zone lookup, every Route 53 record and both DNS-validated
-certificates, so the stack applies in an account with no zone. If the zone later moves into the account, set
+With ``MANAGE_DNS=false``, Terraform skips the hosted-zone lookup, the DNS-validated certificate and its validation
+records, so the stack applies in an account with no zone. If the zone later moves into the account, set
 ``MANAGE_DNS=true`` and apply again.
 
 The internal load balancer's web listener terminates TLS either way. With ``MANAGE_DNS=true`` it uses this stack's

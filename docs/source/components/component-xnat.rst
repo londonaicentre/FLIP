@@ -380,9 +380,6 @@ handle one of its rows. Setup uses these XNAT endpoints:
     * - Method
       - Endpoint
       - Description
-    * - GET
-      - ``/xapi/anonymize/default``
-      - Gets XNAT's stock anonymisation script
     * - PUT
       - ``/xapi/anonymize/site``
       - Sets the site-wide anonymisation script

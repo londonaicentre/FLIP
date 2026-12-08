@@ -175,7 +175,7 @@ Example DQR import request (imaging-api fills `pacsId` from `GET /xapi/pacs?quer
 ```json
 {
   "pacsId": 1,
-  "aeTitle": "XNAT",
+  "aeTitle": "FLIP_XNAT",
   "port": 8104,
   "projectId": "b83294b0-4ff8-4629-bfb3-4cb587e87756",
   "forceImport": true,
@@ -379,6 +379,10 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `AES_KEY_BASE64` | AES-256 key shared with the hub, used to open the AES-256-GCM-enveloped project identifiers the FL client forwards (FLIP#1179). Must be byte-identical to the hub's and to trust-api's; a mismatch fails closed |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Validated as inbound auth on every router except `/health`, and forwarded outbound on calls to data-access-api `/cohort/accession-ids`. |
+
+`DCM2NIIX_IMAGE`, `CONVERT_POLL_SECONDS`, `CONVERT_TIMEOUT_SECONDS` and `REIMPORT_STUDIES_ENABLED` run at
+their code defaults on a deployed trust: no compose file, Helm template or Snowflake spec passes them into
+the container, so a kit-file line for them has no effect.
 
 ## Two XNAT identities
 

@@ -27,7 +27,7 @@ views and nothing else: the views are owner's-rights and the platform tier owns 
 
 ## Who can see it
 
-`FLIP_<CODE>_OBSERVER`, granted by the platform root to `FLIP_<CODE>_DEPLOY` only. A person gets
+`FLIP_<CODE>_OBSERVER`, granted by the identity root to `FLIP_<CODE>_DEPLOY` only. A person gets
 it the same way the break-glass operator gets `ACCOUNTADMIN`: an admin grants the role, in
 Snowsight, to the named user. `FLIP_<CODE>_SVC` has no `USAGE` on `FLIP_PLATFORM` at all, so a
 running container cannot read its neighbours' logs.

@@ -132,7 +132,8 @@ Prerequisites
      - ``prod``
      - production
 
-With ``HUB=prod``, deleting the database instance takes a final snapshot first; staging does not.
+With ``HUB=prod``, Terraform takes a final snapshot before it deletes the database instance; staging does not.
+``make destroy`` deletes it with no final snapshot on either.
 
 ************************
 Required IAM permissions
@@ -241,10 +242,9 @@ one-off task inside it.
 A trust's **kit file**, ``trust/.env.<CODE>.<hub>``, is its identity and its configuration: ``HUB=prod`` reads
 ``trust/.env.<CODE>.prod``, ``HUB=stag`` ``trust/.env.<CODE>.stag``.
 
-This section is the command-line route. A site on a Docker Compose host can instead be added with **Add Trust** on
-the Connection Status page and download its own kit from the FLIP UI, with no kit file on your workstation:
-:ref:`onboarding-kit-from-ui`. Use the command line for Kubernetes, AWS EC2 and Azure nodes, and for nodes the hub
-team runs.
+This section is the command-line route. A site can instead be added with **Add Trust** on the Connection Status
+page and download its own kit from the FLIP UI, with no kit file on your workstation:
+:ref:`onboarding-kit-from-ui`. Use the command line for nodes the hub team runs.
 
 1. **Create the kit file.** From the repository root:
 
@@ -289,11 +289,11 @@ file are kept.
 If registration fails
 =====================
 
-- **The error is printed for you.** The command collects the ``ERROR`` and ``WARNING`` lines from the task's log
-  and prints them before cleaning up. That is where the remedy is, for example that the FL kit slots have run out.
+- **The error is printed for you.** The command prints the last lines of the task's log before cleaning up. That
+  is where the remedy is, for example that the FL kit slots have run out.
 - **A run over several kits tries every kit** and exits non-zero if any failed, so one bad kit never blocks the
   rest and a partial failure never looks like success.
-- **"No trust/.env.*.<hub> kits found"** means no kit file exists for this environment (``.example`` templates
+- **"No trust/.env.<CODE>.<hub> kits found"** means no kit file exists for this environment (``.example`` templates
   do not count). Run ``make new-trust`` first. This is only a warning, so a ``full-deploy`` carries on past it.
 
 .. _deploy-central-hub-kit-slots:
@@ -360,9 +360,9 @@ keeps the number from being used again, and the hub's log then lists that slot a
 Rotating keys
 *************
 
-*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host, the trust's Trust Admin
-or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new keys** ("Later — issue new keys" on
-:doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
+*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host or Kubernetes, the
+trust's Trust Admin or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new
+keys** ("Later — issue new keys" on :doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
 any key a command-line rotation had staged; the points under "Two more things to plan for" apply to both routes. From the command line, a trust's API key and
 trust-internal service key are reissued in place, without re-registering it:
 
@@ -442,8 +442,8 @@ is a separate operation.
 Deploying and rolling back the hub
 **********************************
 
-*Who: FLIP admin.* This redeploys the hub's three services (``flip-api``, ``fl-api-net-1``, ``fl-server-net-1``)
-and publishes the UI. Every deploy pins an immutable image tag.
+*Who: FLIP admin.* This redeploys the hub's services (``flip-api``, ``fl-api-net-1``, ``fl-server-net-1``, and on a
+Flower hub ``fl-serverapp-net-1``) and publishes the UI. Every deploy pins an immutable image tag.
 
 1. **Pause FL activity.** Replacing the FL server kills any training run in progress and leaves its model stuck at
    ``RUNNING``. Enable Deployment Mode (*Admin → Deployments*): queued jobs hold, and only a running job

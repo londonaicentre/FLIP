@@ -74,7 +74,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 ```bash
 make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`, `make -C fl-tutorials help`)
 make help-dev              # Every other root command, for platform developers
-make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*; not trust/xnat)
+make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*; not trust/xnat or trust/monailabel-demo)
 make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
 make up-no-trust           # Start central hub only
@@ -285,9 +285,10 @@ Cross-cutting keys and URLs live here. The rest are documented where they are co
   [`flip-api/AGENTS.md`](flip-api/AGENTS.md#hub-environment-variables).
 - `CENTRAL_HUB_API_URL` — public base URL of flip-api (with `/api`); read by flip-ui and trust-api. In prod this is the
   CloudFront URL.
-- `FLIP_API_INTERNAL_URL` — Central-Hub-internal base URL of flip-api (with `/api`); read **only** by fl-server. Must
-  resolve over the Docker network (e.g. `http://flip-api:8000/api`), never the CloudFront URL: the FL server's callbacks
-  stay on the hub's own network, and on a platform-managed estate it has no route to the public edge.
+- `FLIP_API_INTERNAL_URL` — Central-Hub-internal base URL of flip-api (with `/api`); read **only** by the FL server
+  side: fl-server on NVFLARE, each run's ServerApp container (`fl-serverapp-net-<N>`) on Flower. Must resolve over the
+  Docker network (e.g. `http://flip-api:8000/api`), never the CloudFront URL: the FL server's callbacks stay on the
+  hub's own network, and on a platform-managed estate it has no route to the public edge.
 
 ## Deployment Architecture
 

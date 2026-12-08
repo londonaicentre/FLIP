@@ -42,7 +42,8 @@ lists them.
 
    Several fixes below mention the first-install commands (``make up-onprem-trust``,
    ``make -C trust/deploy/terraform/aws/ec2 deploy``, ``make -C trust/xnat up-xnat``). They **wipe the XNAT
-   archive**. Never use them to move a live site to a new release; see
+   archive**. On a deployed trust whose XNAT holds data they stop before touching anything; ``RESET_XNAT=1`` is the
+   deliberate wipe. Never use them to move a live site to a new release; see
    :ref:`admin-upgrading-sites`.
 
 ***********************
@@ -197,11 +198,12 @@ the EC2. Docker creates that directory empty and Orthanc starts with no studies.
 #. Set host paths (``/opt/flip/...``) for ``ORTHANC_STORAGE_DIR`` and the other host-local entries in the kit file.
    Check the other containers' mounts the same way.
 #. Redeploy the trust, which stops the stack, seeds OMOP and Orthanc on the host and starts it again. This is a
-   first-install command: it wipes the XNAT archive (see the warning at the top of this page).
+   first-install command: it wipes the XNAT archive (see the warning at the top of this page), and on a node whose
+   XNAT holds data it needs ``RESET_XNAT=1`` to do so.
 
    .. code-block:: shell
 
-      make -C trust/deploy/terraform/aws/ec2 deploy KIT=<CODE> HUB=<env>
+      make -C trust/deploy/terraform/aws/ec2 deploy KIT=<CODE> HUB=<env> RESET_XNAT=1
 
 #. Re-trigger the import from the project page.
 
@@ -264,15 +266,15 @@ got the whole one.
 
    .. code-block:: shell
 
-      make -C trust/xnat up-xnat KIT=<CODE> HUB=prod
+      make -C trust/xnat up-xnat KIT=<CODE> HUB=prod RESET_XNAT=1
 
-   ``up-xnat`` deletes the XNAT archive and database and configures a new XNAT from the kit. For the AWS-hosted
-   trust, run it from the workstation against the node's Docker context, as
-   ``make -C trust/deploy/terraform/aws/ec2 deploy`` does:
+   ``up-xnat`` deletes the XNAT archive and database and configures a new XNAT from the kit; without
+   ``RESET_XNAT=1`` it refuses an XNAT that holds data. For the AWS-hosted trust, run it from the workstation against
+   the node's Docker context, as ``make -C trust/deploy/terraform/aws/ec2 deploy`` does:
 
    .. code-block:: shell
 
-      DOCKER_CONTEXT=flip-<env>-<code> make -C trust/xnat up-xnat KIT=<CODE> HUB=<env>
+      DOCKER_CONTEXT=flip-<env>-<code> make -C trust/xnat up-xnat KIT=<CODE> HUB=<env> RESET_XNAT=1
 #. Recreate imaging-api so it reads the new value. A plain ``docker restart`` keeps the old environment. The
    command to recreate one container is in "Changing the log level" on
    :doc:`../components/component-logging-stack`.

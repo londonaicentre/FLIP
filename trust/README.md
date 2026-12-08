@@ -271,7 +271,7 @@ commit and the tag are separate calls to the Hub: if the second fails, the bytes
 nothing pinning them and no consumer resolving them — re-run the same command to finish it.
 
 ```sh
-uv run orthanc/publish_dicom.py --project … --revision main --out orthanc/dist/dicom/<project>.tar.gz
+uv run orthanc/publish_dicom.py --project … --source … --revision main --out orthanc/dist/dicom/<project>.tar.gz
 make publish-trust-data VERSION=20261001 DRY_RUN=1 \
   OMOP_CSV=omop-db/data/canonical DICOM=orthanc/dist/dicom/<project>.tar.gz [CARD=…]
 make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001 and commit .data_manifest.json
@@ -495,8 +495,9 @@ Two things to know:
 - **It is registered only when `MONAI_LABEL=true`.** `make xnat-configure` gates it (see
   `xnat-configure-export-mask` in `trust/xnat/Makefile`), so a trust without MONAI Label gets
   neither the converter command nor the subscription. **If you enable MONAI Label on a trust
-  that was already up, re-run `make -C trust/xnat xnat-configure KIT=<CODE>`** (or bring XNAT
-  up again) — otherwise the annotation UI works but masks are never converted.
+  that was already up, re-run `make -C trust/xnat xnat-configure KIT=<CODE> XNAT_PROJECT=xnat<N>`**
+  (`<N>` the trust's FL kit slot number; or bring XNAT up again) — otherwise the annotation UI works
+  but masks are never converted.
 - **The converter is FLIP-built:** `ghcr.io/londonaicentre/xnat-export-mask:<version>`, from
   [`xnat/export-mask/`](xnat/export-mask/), pinned by an immutable version tag in
   `export_mask_command.json`. It runs on the trust network with the XNAT credentials the
@@ -663,4 +664,4 @@ make -C data-access-api integration_test
 
 The seed data lives in [`trust-api/tests/integration/fixtures/omop_seed.sql`](trust-api/tests/integration/fixtures/omop_seed.sql) and follows the MI-CDM shape — `image_occurrence` joined to `concept` for modality lookups. Counts there match the assertions in `test_cohort_query.py` and `test_cohort_endpoint.py` (24 patients, 20 of them with imaging; 32 image occurrences). When adjusting the seed, update both. The trust-api side mocks nothing on the HTTP boundary — the only stub is an in-process HTTP server that catches the trust-api → flip-api callback (the hub leg is deliberately out of scope, see issue #369).
 
-Both Make targets are also wired into CI via dedicated jobs in `test_trust_trust_api.yml` and `test_trust_data_access_api.yml`.
+Both suites also run in CI, in dedicated jobs in `test_trust_trust_api.yml` and `test_trust_data_access_api.yml`, which run the Make targets' steps one by one rather than the targets themselves.

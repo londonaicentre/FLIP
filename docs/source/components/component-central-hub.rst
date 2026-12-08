@@ -52,13 +52,16 @@ A FastAPI application serving everything under ``/api``. Its route groups map on
    * - ``/model``, ``/models``
      - Models under a project, their job types, metrics, logs and per-Trust status.
    * - ``/files``
-     - Model-file upload (presigned POST), scan status, listing, download, and federated results download.
+     - Model-file upload (presigned POST), scan status, listing, download, deletion, and federated results
+       download.
    * - ``/fl``
      - Training start and stop, net status, and the deployment-mode quiesce report.
    * - ``/users``, ``/roles``, ``/site``
      - Users, access requests, MFA status and roles; site banner and deployment mode.
-   * - ``/trust``, ``/admin/trusts``
-     - Trust roster, connection health and registration; a Trust's project decisions, for its Trust Admin.
+   * - ``/trust``, ``/trusts``, ``/admin/trusts``
+     - Trust roster, connection health and registration; a Trust's project decisions, for its Trust Admin; its
+       automatic-upgrade settings (``/trust/{trust_id}/auto-upgrade``), for its Trust Admin and hub admins who
+       manage deployments, who also see every Trust's (``GET /trusts/auto-upgrade``).
        ``POST /admin/trusts`` (Add Trust) registers a Trust and assigns its FL slot but creates no keys. The kit
        routes, for the Trust's Trust Admin and hub admins: ``GET /trust/{trust_id}/kit`` (download status),
        ``POST /trust/{trust_id}/kit`` (download; the first one creates the Trust's keys) and
@@ -164,7 +167,7 @@ Talking to the Trusts
 *********************
 
 The hub **never connects to a Trust**. Work for a Trust is queued as a task on the hub, and the Trust's
-``trust-api`` collects it. The Trust calls four endpoints:
+``trust-api`` collects it. ``trust-api`` calls four endpoints:
 
 .. list-table::
    :header-rows: 1
@@ -184,6 +187,9 @@ The hub **never connects to a Trust**. Work for a Trust is queued as a task on t
      - A cohort query's aggregate statistics from one Trust. The hub saves them and recomputes the combined
        statistics each time a Trust answers. It accepts them only from a Trust it dispatched that query to (the
        Trust's ``cohort_query`` task) and only while the project is still unstaged; anything else is refused.
+
+On a Kubernetes Trust with automatic upgrades on, its upgrade agent also calls ``GET /api/trust/upgrade-policy``
+and ``POST /api/trust/upgrade-status``.
 
 The task types are ``cohort_query``, ``persist_cohort``, ``create_imaging``, ``delete_imaging``,
 ``get_imaging_status``, ``reimport_studies`` and ``update_user_profile``. Task payloads are encrypted with the

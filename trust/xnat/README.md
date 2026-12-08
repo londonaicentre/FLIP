@@ -102,7 +102,7 @@ XNAT is deployed using Docker Swarm (both locally and on EC2). This is because S
   | Development (default) | `docker-compose-stack.yml` + `docker-compose-stack.development.yml` |
   | Staging / Production | `docker-compose-stack.yml` + `docker-compose-stack.prod.yml` |
 
-  The base file defines the three services (`xnat-web`, `xnat-db`, `xnat-nginx`). The development overlay adds host bind-mounts for hot-reload and resource limits sized for dev machines. The production overlay mounts persistent data volumes under `/opt/flip/xnat/`.
+  The base file defines the three services (`xnat-web`, `xnat-db`, `xnat-nginx`). The development overlay adds host bind-mounts for hot-reload and resource limits sized for dev machines. The production overlay mounts persistent data volumes under `XNAT_DATA_DIR`: `$FLIP_DATA_ROOT/xnat` when the kit sets `FLIP_DATA_ROOT`, else `/opt/flip/xnat-trust<N>`.
 - Two XNAT instances are deployed as separate Swarm stacks (`xnat1`, `xnat2`), one per trust
 - **`up-xnat` is a fresh install; `upgrade-xnat` is the in-place upgrade (FLIP#1204).** `up-xnat`
   blocks on `down-xnat` and then runs `xnat-reset`, which `rm -rf`s `XNAT_DATA_DIR` and recreates
@@ -227,8 +227,9 @@ that turns the label masks an FL job stores with `flip.add_mask` into DICOM-SEG 
 a time, so the mask creates the resource and the `labels.json` written last updates it, and the command does nothing
 until the resource holds both. It runs as the user who caused the event, not the admin who registered it, and refuses
 oversized or malformed input before parsing it (`NIFTI_TO_SEG_MAX_BYTES`, `NIFTI_TO_SEG_MAX_VOXELS`, at most 1000
-labels), with a memory and CPU limit on the container. A job's uploads come from imaging-api's service account,
-which is a site administrator, so the command still holds that account's rights there. Its version tag lives in the Dockerfile's `NIFTI_TO_SEG_VERSION`, held to
+labels), with a memory and CPU limit on the container. A job's uploads come from the project's data account
+(`flip_data_<hub project id>`, a Member of that project alone; see imaging-api's "Two XNAT identities"), so the
+command holds that account's rights there. Its version tag lives in the Dockerfile's `NIFTI_TO_SEG_VERSION`, held to
 [`xnat/config/nifti_to_seg_command.json`](xnat/config/nifti_to_seg_command.json) by
 `tests/test_nifti_to_seg_image_pin.py`. Not yet on Kubernetes trusts: there the Container Service runs the command as a
 pod, which needs its own route to XNAT's REST API checked first.
@@ -354,8 +355,10 @@ rather than silently falling back.
 The throttle group exists because a production PACS may refuse further associations after a certain
 volume, and a trust may want retrieval confined to out-of-hours.
 
-**`XNAT_PORT` and `XNAT_WEB_PORT` are two different ports** (split in FLIP#993). Both are host-published — the receiver so a real PACS can complete the C-STORE return leg of
-a retrieval, and dev keeps the same wiring — so they must differ; `xnat-reset` refuses to deploy if
+**`XNAT_PORT` and `XNAT_WEB_PORT` are two different ports** (split in FLIP#993). The web UI is always host-published,
+and the receiver too when `PACS_HOST` names a real PACS (`docker-compose-stack.real-pacs.yml`, FLIP#1142), so it can
+complete the C-STORE return leg of a retrieval; the mocked Orthanc reaches it over the container network. They must
+differ on every kit, so a trust can move to a real PACS without reallocating; `xnat-reset` refuses to deploy if
 they collide or are non-numeric. The dev allocation is 8104/8105 (GSTT) and 8106/8107 (KCH).
 
 Re-running also converges the DICOM SCP receiver onto the kit instead of re-creating it (FLIP#1456).
@@ -548,7 +551,7 @@ This can also be done manually from XNAT:
 - At the top of the homepage, select the **Browse > All Projects** tab.
 - Open your project.
 - Click on **Import from PACS** on the right-hand sidebar.
-- Select **Orthanc** as your **Source PACS** (the selected SCP Receiver should default to **XNAT:8104**).
+- Select **Orthanc** as your **Source PACS** (the selected SCP Receiver should default to **FLIP_XNAT:8104**, the kit's `XNAT_AETITLE`:`XNAT_PORT`).
 - [Query PACS](https://wiki.xnat.org/xnat-tools/using-dqr-searching-the-pacs-and-importing-data#UsingDQR:SearchingthePACSandImportingData-Querying/SearchingforImageSessions).
 
 ## DICOM Anonymization
@@ -630,7 +633,7 @@ The development overlay (`docker-compose-stack.development.yml`) sets these cons
   running instance already has the correct plugins and only configuration needs retrying, use
   `make -C trust/xnat xnat-configure XNAT_PROJECT=xnat<N>` instead.
 
-- **"Error: Cannot import" when importing studies from PACS** — the DICOM SCP Receiver lacks the `dqrObjectIdentifier` identifier. `make up` sets it; on an instance configured by hand, set the identifier to `dqrObjectIdentifier` and enable custom processing under **Administer > Site Administration > DICOM SCP Receivers > XNAT**.
+- **"Error: Cannot import" when importing studies from PACS** — the DICOM SCP Receiver lacks the `dqrObjectIdentifier` identifier. `make up` sets it; on an instance configured by hand, set the identifier to `dqrObjectIdentifier` and enable custom processing under **Administer > Site Administration > DICOM SCP Receivers > FLIP_XNAT** (the kit's `XNAT_AETITLE`).
 
 - **`DockerRequestException` on container launch** — Container Service 3.4.3 is incompatible with Docker 25+ ([known issue](https://groups.google.com/g/xnat_discussion/c/2kh3J-p_8bE), [3.5.0 release notes](https://bitbucket.org/xnatdev/container-service/src/master/CHANGELOG.md)); 3.6.2+ fixes it. FLIP pins a later release (see [Plugin compatibility](#plugin-compatibility)), so you should only see this with an older plugin jar loaded.
 

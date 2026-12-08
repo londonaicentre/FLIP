@@ -182,10 +182,10 @@ refused by validation and by the database, and a cohort can be frozen and remove
 ``SELFTEST WARN`` line is advice and does not fail it (see `Network and security`_).
 ``make smoke-cstore`` waits for its verdict in the same way.
 
-**Order matters on a first install.** ``render`` runs before ``up`` (``up`` deploys what was
-rendered, not what the kit says now), and ``xnat-configure`` runs before any retrieval: until it
-has, XNAT has registered no DICOM receiver and rejects every C-STORE, so the trust answers HTTP and
-retrieves nothing.
+**Order matters on a first install.** ``up`` renders the specs from the kit again before it deploys
+them, so ``mirror-images`` runs first (the specs name the digests it recorded), and ``xnat-configure``
+runs before any retrieval: until it has, XNAT has registered no DICOM receiver and rejects every
+C-STORE, so the trust answers HTTP and retrieves nothing.
 
 ``make render`` writes ``rendered/<CODE>.<env>/``, one YAML per service plus ``manifest.json``.
 Both are gitignored. The manifest is what ``up`` reads to know what to create, and as which role.

@@ -33,7 +33,8 @@ Two rules apply throughout:
 
    **Never use the first-install commands to move a live site.** ``make up-onprem-trust``, ``make -C trust
    up-trust``, ``restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` **wipe
-   the XNAT archive**. Use only the upgrade commands below.
+   the XNAT archive**. On a site whose XNAT holds data they stop before touching anything; ``RESET_XNAT=1`` is the
+   deliberate wipe. Use only the upgrade commands below.
 
 .. list-table:: Upgrade command per deployment shape
    :header-rows: 1
@@ -108,8 +109,8 @@ trust host, with no FL job running:
    make -C trust down-fl-clients-kit KIT=<CODE> HUB=prod   # so the FL client remounts the new FL files
 
 ``install-kit`` asks for the file's passphrase, then replaces the Hub-shared block and the FL files and keeps the rest
-of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the image tags move only with the upgrade
-command in step 4, which also recreates the containers on the new values.
+of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the upgrade command in step 4 sets them,
+and recreates the containers on the new values.
 
 On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
 KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
@@ -229,7 +230,8 @@ playbook; see :ref:`onprem-operator-access`):
 #. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
    database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
    an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
-   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>``.
+   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>
+   HUB=prod``.
 #. **Upgrade XNAT in place**:
 
    - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
@@ -306,8 +308,8 @@ The upgrade never re-seeds data and never resets XNAT.
      - Upgrade completed.
      - Verify (step 5).
    * - 1
-     - The readiness checklist failed.
-     - Fix the rows marked as failing and re-run.
+     - The readiness checklist failed, or the GPU driver check did.
+     - Fix the rows marked as failing, or what the GPU check prints, and re-run.
    * - 2
      - No usable target: the hub did not report a release, the kit has no hub URL, or ``FL_TAG`` is not an image tag.
      - Pass ``TAG=vX.Y.Z`` from the release page.
@@ -473,7 +475,8 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
 
 It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
 on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
-first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive.
+first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a node whose XNAT holds
+data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
 
 .. _upgrade-rolling-back:
 
@@ -512,8 +515,8 @@ pairing at all: those images predate the read-only client kit (FLIP#1570) that t
 .. warning::
 
    **XNAT schema migrations are forward-only.** To roll back across an XNAT version change, stop the stack, restore the
-   dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data`` volume, and
-   redeploy at the old tag.
+   dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data``
+   directory, and redeploy at the old tag.
 
 ****************
 The admin's part
@@ -534,7 +537,7 @@ until it is re-keyed. On the admin workstation:
 
       cd deploy/aws
       uv run --no-project --with boto3 python scripts/reconcile_ci_env.py \
-          --env prod --compare ../../../.env.prod
+          --env prod --compare ../../.env.prod
 
 #. **Refresh every local kit's Hub-shared block** from the reconciled env file.
 
@@ -645,9 +648,9 @@ What can go wrong
 ``[fl-client-init] cannot write …/local`` after an upgrade
    The kit's ``local/`` directory, or files the old root-running FL client left in it, are owned by root. ``chown``
    them to the kit directory's owner (uid 1000), then re-run the step with ``make -C trust up-fl-clients-kit
-   KIT=<CODE>``, which starts ``fl-client-init`` before the clients. A plain restart of the client does not re-run
-   it, and the client refuses to start on a missing render. ``fl-client-init`` does every write into the kit; the
-   client itself mounts ``local/`` and ``startup/`` read-only (FLIP#1570). On Kubernetes the message is in
+   KIT=<CODE> HUB=prod``, which starts ``fl-client-init`` before the clients. A plain restart of the client does not
+   re-run it, and the client refuses to start on a missing render. ``fl-client-init`` does every write into the kit;
+   the client itself mounts ``local/`` and ``startup/`` read-only (FLIP#1570). On Kubernetes the message is in
    ``kubectl logs <fl-client pod> -c fl-client-init``, and the pod retries the step itself.
 
 .. seealso::

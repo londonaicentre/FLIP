@@ -86,11 +86,12 @@ its paths are genuinely two levels up (`../../trust-api`, `../../data-access-api
 
 **Neither the trust stack nor the hub stack creates these networks.** Both declare them `external: true`,
 so both *fail* on a missing network rather than creating one. `make -C trust create-networks` creates all of
-them (the repo-root `make create-networks` forwards to it), and `up-trust` runs it first:
+them but the trust network of a kit on slot 3 or above (the repo-root `make create-networks` forwards to it),
+and `up-trust` runs it first:
 
 | Network | `create-networks` sub-target | Carries |
 | ------- | ---------------------------- | ------- |
-| `${TRUST_NETWORK_NAME}` (`deploy_trust-network-<N>`) | `create-networks-trust-1` / `-2` | this trust's own services |
+| `${TRUST_NETWORK_NAME}` (`deploy_trust-network-<N>`) | `create-networks-trust-1` / `-2`; slot 3 or above: `create-trust-network`, which `up-trust` also runs | this trust's own services |
 | `deploy_central-hub-trust-apis-network` | `create-networks-core` | trust-api ↔ flip-api |
 | `deploy_fl-net-1`, `deploy_fl-net-2` | `create-networks-core` | fl-client ↔ fl-server (FL data plane) |
 

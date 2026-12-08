@@ -108,7 +108,8 @@ flip/
 │   ├── runtime.py     # Runtime helpers for FLARE apps
 │   ├── k8s_job_mode.py # Kubernetes job-pod mode for the FLARE client
 │   ├── site_policy.py # Client-side entrypoint (`python -m flip.nvflare.site_policy`):
-│   │                  # renders `local/privacy.json` from FL_SITE_PRIVACY_* env vars in the fl-client's init step
+│   │                  # renders `local/privacy.json` from FL_SITE_PRIVACY_* env vars or the governance
+│   │                  # document's `[fl_privacy.nvflare]` section, in the fl-client's init step
 │   ├── server_site_config.py # Server-side entrypoint (`python -m flip.nvflare.server_site_config`):
 │   │                  # registers FLIP's server site components in `local/flip__p_resources.json`
 │   ├── site_config.py # Both kits' entrypoint (`python -m flip.nvflare.site_config`): renders each
@@ -222,7 +223,7 @@ in `fl-apps/nvflare/<template>/app/config/`.
 
 DEV mode lets you run an FL application locally on the FLARE simulator before
 deploying. The runnable tutorials live in [`../fl-tutorials/`](../fl-tutorials/); each
-carries a `.env.app` (`JOB_TYPE`, `DEV_IMAGES_DIR`, `DEV_DATAFRAME`) and a `job.py` that
+carries a `.env.app` (`JOB_TYPE`; most also `DEV_IMAGES_DIR` / `DEV_DATAFRAME`) and a `job.py` that
 drives a FLIP recipe on the FLARE simulator (SimEnv) from the flip-utils venv.
 
 1. Get the tutorial's dataset with its `make -C fl-tutorials download-*-data` target, listed in
@@ -337,7 +338,8 @@ make -C fl-services/nvflare provision NET_NUMBER=3
 ### Running a Network
 
 From ``fl-services/nvflare/`` (the per-backend Makefile that owns these targets — the
-``flip-utils/`` directory itself only ships ``lint``, ``format``, ``format-check``, ``mypy`` and ``unit-test``):
+``flip-utils/`` directory itself only ships ``lint``, ``format``, ``format-check``, ``mypy``, ``unit-test``
+(alias ``unit_test``) and ``help``):
 
 ```bash
 make build                # Build the :dev FL images (flare-fl-{base,server,client,api})
@@ -352,12 +354,13 @@ GitHub Actions workflows use OIDC to authenticate to AWS (no long-lived keys).
 
 The FL app templates in [`../fl-apps/`](../fl-apps/) are baked into the flip-api image at build time and
 read from a local directory (`FL_APP_BASE_DIR`, default `/app/fl-apps`). flip-api validates job types and
-bundles applications straight from that tree. Two CI checks guard the templates on every PR:
+bundles applications straight from that tree. Two CI checks run on a PR into `develop` that touches their paths:
 
 - `fl-apps-check-required-files.yml` — regenerates each backend's `required_files.json` from the
   per-template arrays and fails if the committed manifest is stale.
-- `fl-apps-check-tutorial-sync.yml` — checks the byte-identical file pairs listed in
-  `scripts/check_tutorial_sync.sh`.
+- `fl-apps-check-tutorial-sync.yml` — checks the byte-identical tutorial-to-tutorial file pairs listed in
+  `scripts/check_tutorial_sync.sh`. Flower tutorials are checked against their `fl-apps/flower/` template by
+  `fl-tutorials/tests/test_flower_platform_parity.py`.
 
 To exercise a PR's templates on a running FLIP stack **before merge**, rebuild the flip-api image
 from the PR branch (the templates ride along in the image) — for local dev the `../fl-apps` bind-mount
