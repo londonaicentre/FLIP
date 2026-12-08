@@ -793,7 +793,7 @@ def check_ecs_target_group_health() -> None:
         return
 
     if not tg_list:
-        print_status("WARN", "No ECS target groups found (expected ecs-flip-api and ecs-fl-server-tcp)")
+        print_status("WARN", "No ECS target groups found (expected ecs-flip-api-lza and ecs-fl-server[-flwr]-lza)")
         return
 
     for tg in tg_list:

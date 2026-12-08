@@ -135,8 +135,8 @@ CHECKS="${IAM_DOCUMENT_CHECKS},${IAM_RESOURCE_CHECKS},${POSTURE_CHECKS}"
 #   CKV_AWS_26/27                sg-drift SNS/SQS CMK — alert plumbing, no
 #                                sensitive payload; EventBridge+CMK coupling
 #   CKV_AWS_310/374              CloudFront origin failover / geo restriction
-#   CKV_AWS_378                  target group HTTP — TLS ends at the internal
-#                                NLB; targets are private-subnet ECS tasks
+#   CKV_AWS_378                  target group HTTP — nothing to flag: both
+#                                target groups are TCP behind the internal NLB
 #   CKV_AWS_184                  EFS CMK — AWS-managed encryption at rest
 #   CKV2_AWS_5                   "SG not attached" — graph false positives for
 #                                SGs attached through module outputs
