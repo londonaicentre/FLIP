@@ -261,7 +261,8 @@ The host must meet the prerequisites of a Docker Compose host
 (:doc:`deploy-flip-node-on-prem`). In a TRE you typically install these yourself rather than
 with the Ansible playbook:
 
-- Docker Engine (>= 24.0) in swarm mode with overlay networking, and Docker Compose (>= 2.40)
+- Docker Engine (>= 24.0) in swarm mode (XNAT's Container Service runs its jobs as swarm services), and Docker
+  Compose (>= 2.40)
 - NVIDIA driver (>= 580) and the NVIDIA Container Toolkit, for GPU work
 - Python 3.13
 - PostgreSQL client libraries (``postgresql-client``)

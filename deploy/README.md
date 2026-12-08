@@ -37,7 +37,7 @@ whose images it builds**, so most of them are elsewhere.
 | ---------- | ----- |
 | Run/change the **Central Hub** container stack | `deploy/compose/compose.*.yml` (run with `--project-directory deploy`, as the Makefiles do: their relative paths are from `deploy/`) |
 | Run/change the **trust** container stack | [`trust/deploy/`](../trust/deploy/README.md) |
-| Run/change the **XNAT** swarm stack | `trust/xnat/docker-compose-stack*.yml` |
+| Run/change **XNAT** (a Compose project per trust) | `trust/xnat/docker-compose-stack*.yml` |
 | Build/populate the mock **OMOP** database | `trust/omop-db/compose.yml` |
 | Run the **FL** services standalone | `fl-services/<backend>/compose*.yml` |
 | Provision **AWS** (the hub: ECS, RDS, the SSM bastion; a trust node is `trust/deploy/terraform/aws/`) | [`deploy/aws/`](aws/README.md) |
@@ -59,7 +59,7 @@ Nothing in the development stack mounts `~/.aws` or reaches an AWS service: sign
 **Networking** is the one place hub compose touches "trust". `compose.development.yml` joins `central-hub-trust-apis-network`, `trust-network-1/2` and `fl-net-1/2` as `external: true`, exactly as the trust composes do. Neither side creates them; `make create-networks` does. There are **six** hub-shared networks, split across two Makefiles:
 
 - Root `create-networks-centralhub` (also run by `make central-hub`) creates `deploy_central-hub-network` (hub-internal) and `deploy_central-hub-trust-apis-network`. flip-api joins both (FLIP#1344).
-- `create-networks` then forwards to `trust/Makefile`. It ensures the trust-apis network too (idempotently, for a trust brought up on its own) and owns the other four: `deploy_fl-net-1/2` (bridge) and `deploy_trust-network-1/2` (overlay, because XNAT attaches from a swarm stack).
+- `create-networks` then forwards to `trust/Makefile`. It ensures the trust-apis network too (idempotently, for a trust brought up on its own) and owns the other four: `deploy_fl-net-1/2` (bridge) and `deploy_trust-network-1/2` (bridge, shared by each trust's services and its XNAT; FLIP#2356).
 - Teardown: root `remove-networks` removes the hub-internal network and delegates the rest.
 
 `fl-net-<N>` is the FL data plane, and carries exactly two services: the hub's `fl-server-net-<N>` and each
@@ -289,12 +289,12 @@ container.
 > assume the **non-root** `orthanc` and `xnat-web` images. An older, root-running GHCR image breaks
 > under these caps: orthanc crash-loops writing its `orthanc`-owned `/etc/hostid` (root without
 > `DAC_OVERRIDE`), and xnat-web — still root — cannot write its UID-1001 bind mounts
-> (config/archive/build/cache/plugins), so `make up`'s XNAT configure step fails on both trusts
-> (swarm enforces `cap_drop` even though it ignores `security_opt`). When running this hardening
+> (config/archive/build/cache/plugins), so `make up`'s XNAT configure step fails on both trusts.
+> When running this hardening
 > from a branch whose images are not yet published, build the hardened images locally:
 > `make up BUILD=true` covers the compose-built services (including orthanc and omop-db) and the
-> XNAT stack, which it builds and deploys at the local-only `:dev` tag (or a command-line `XNAT_TAG`) so `docker stack deploy`
-> runs the locally built images instead of the GHCR ones.
+> XNAT images, which it builds and deploys at the local-only `:dev` tag (or a command-line `XNAT_TAG`) so XNAT runs the
+> locally built images instead of the GHCR ones.
 
 ### Docker Socket Isolation (XNAT Container Service)
 
@@ -312,12 +312,12 @@ It used to do this through `/var/run/docker.sock` mounted straight into `xnat-we
 which is a root-equivalent capability: anything that compromises XNAT can exec into any container
 on the host, start privileged containers, or mount arbitrary host paths.
 
-`xnat-web` no longer mounts the socket. The XNAT stack instead runs a
+`xnat-web` no longer mounts the socket. Each XNAT instead runs a
 [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy) sidecar
 (`xnat-socket-proxy` in `trust/xnat/docker-compose-stack.yml`) that holds the socket read-only
-and serves a filtered Docker API (`tcp://xnat-socket-proxy:2375`) on a dedicated stack-scoped
-overlay network (`<stack>_socket-proxy`, `internal: true`, no published host port). Only
-`xnat-web` is dual-homed onto that network — the other containers on the shared trust overlay
+and serves a filtered Docker API (`tcp://xnat-socket-proxy:2375`) on a dedicated per-project
+network (`<project>_socket-proxy`, `internal: true`, no published host port). Only
+`xnat-web` is dual-homed onto that network — the other containers on the shared trust network
 (`trust-api`, `imaging-api`, `data-access-api`, `orthanc`, the fl-client) have no route to the
 proxy at all. The Container Service is pointed at that endpoint by
 `trust/xnat/xnat/config/container-service-backend-configuration.json`, which
@@ -335,11 +335,11 @@ The proxy allowlists only what a swarm-mode Container Service launch needs — `
 `PING`/`VERSION`/`EVENTS`. Everything else is refused with a 403: `exec`, the container API,
 volumes, networks, secrets, configs, plugins, and build.
 
-**Multiple trusts on one host.** Each trust's XNAT is a separate swarm stack (`xnat<N>`), so each
+**Multiple trusts on one host.** Each trust's XNAT is a separate Compose project (`xnat<N>`), so each
 gets its **own** proxy on its **own** `xnat<N>_socket-proxy` network — they are not shared, which
-keeps the trust boundary intact. The identical `xnat-socket-proxy` service name in both stacks
-does not collide: swarm resolves it per-network, so each `xnat-web` reaches only its own proxy
-(cross-stack access is refused), and the proxy publishes no host port. Both proxies holding the
+keeps the trust boundary intact. The identical `xnat-socket-proxy` service name in both projects
+does not collide: Docker resolves it per-network, so each `xnat-web` reaches only its own proxy
+(cross-project access is refused), and the proxy publishes no host port. Both proxies holding the
 same host socket is fine — it serves concurrent clients, exactly as it did when each `xnat-web`
 mounted it directly.
 
@@ -348,23 +348,16 @@ API the Container Service depends on can itself create a service with an arbitra
 mount, and because the proxy's `POST` switch is global, granting `SWARM` also exposes
 `POST /swarm/*`. So a fully compromised `xnat-web` is not contained — but it loses direct
 container/exec access entirely, and every remaining call now crosses one auditable gateway
-(`docker service logs <stack>_xnat-socket-proxy` shows the full request log) instead of speaking
+(`docker logs xnat<N>-xnat-socket-proxy-1` shows the full request log) instead of speaking
 to the raw socket.
 
 ### No New Privileges
 
 Nearly every container declares `security_opt: [no-new-privileges:true]` to prevent privilege escalation
 via `setuid` binaries or `LD_PRELOAD` injection. The containers without `cap_drop`
-(the dev-only pgadmin, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`, and the XNAT swarm
-stack ignores the `security_opt` key (see caveat below).
-
-> **XNAT swarm caveat.** The XNAT stack (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`)
-> is deployed with
-> `docker stack deploy` (see `trust/xnat/Makefile`), and swarm **ignores** the `security_opt` key —
-> so `no-new-privileges` is *not* applied to those four services from the compose file. The
-> `cap_drop`/`cap_add` hardening still takes effect (swarm honours those). To enforce
-> no-new-privileges on XNAT hosts, set it as the Docker daemon default in `/etc/docker/daemon.json`:
-> `{ "no-new-privileges": true }`. Verify with the `docker inspect` command below.
+(the dev-only pgadmin, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`.
+The four XNAT services (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`) set it too: XNAT runs as a
+Compose project (see `trust/xnat/Makefile`), which applies `security_opt` like any other service (FLIP#2356).
 
 ### Verification
 

@@ -36,9 +36,9 @@ set -euo pipefail
 # Required environment variables:
 #   XNAT_ADMIN_USER     - XNAT admin username
 #   XNAT_ADMIN_PASSWORD - XNAT admin password (must match what configure-xnat.sh set)
-#   TRUST_NETWORK_NAME  - Docker network the launched container joins; it must reach xnat-web,
-#                         because the converter downloads the scan's DICOM and uploads the SEG
-#                         through the XNAT REST API.
+#   XNAT_JOB_NETWORK    - Docker network the launched container joins; it must reach xnat-web
+#                         (at XNAT_HOST, from XNAT's processingUrl), because the converter
+#                         talks to the XNAT REST API. `host` on a Compose trust (FLIP#2356).
 
 XNAT_URL="http://xnat-web:8080" # internal to Docker network
 NIFTI_TO_SEG_NAME="nifti_to_seg"
@@ -48,8 +48,8 @@ NIFTI_TO_SEG_RESOURCE="NIFTI_SEG"
 SUBSCRIPTION_PREFIX="Convert FL job masks to DICOM-SEG"
 STATUSES="UPDATED"
 
-if [[ -z "${TRUST_NETWORK_NAME:-}" ]]; then
-  echo "ERROR: TRUST_NETWORK_NAME is not set. The nifti_to_seg container would start with no" >&2
+if [[ -z "${XNAT_JOB_NETWORK:-}" ]]; then
+  echo "ERROR: XNAT_JOB_NETWORK is not set. The nifti_to_seg container would start with no" >&2
   echo "       route to xnat-web and every conversion would fail." >&2
   exit 1
 fi
@@ -90,8 +90,8 @@ if [[ -n "$COMMAND_ID" ]]; then
   xnat_curl -X DELETE "$XNAT_URL/xapi/commands/$COMMAND_ID" >/dev/null
 fi
 
-echo "Adding $NIFTI_TO_SEG_NAME command on network $TRUST_NETWORK_NAME..."
-CMD_ID=$(jq --arg network "$TRUST_NETWORK_NAME" '.network = $network' nifti_to_seg_command.json \
+echo "Adding $NIFTI_TO_SEG_NAME command on network $XNAT_JOB_NETWORK..."
+CMD_ID=$(jq --arg network "$XNAT_JOB_NETWORK" '.network = $network' nifti_to_seg_command.json \
   | xnat_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d @-)
 if ! [[ "$CMD_ID" =~ ^[0-9]+$ ]]; then
   echo "ERROR: POST /xapi/commands did not return a numeric command id." >&2

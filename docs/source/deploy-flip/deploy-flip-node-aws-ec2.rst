@@ -54,7 +54,7 @@ Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop
 .. figure:: ../assets/generated/trust-node-aws-ec2-host.png
    :align: center
    :alt: On the node: the trust stack under Docker Compose (trust-api, the FL client, imaging-api,
-         data-access-api, the OMOP database and Orthanc), XNAT as a swarm stack (xnat-web and its database), and
+         data-access-api, the OMOP database and Orthanc), XNAT as its own Compose project (xnat-web and its database), and
          the observability stack (Alloy, Loki, Grafana). trust-api polls the hub over HTTPS, the FL client
          connects to the hub's FL endpoint over TLS, and the host pulls images from GHCR and the
          seed data from Hugging Face.
