@@ -60,8 +60,8 @@ Prerequisites
 
 - A Linux host. A CUDA GPU is only needed for GPU training; the stack itself
   runs on CPU.
-- Docker Engine with the Compose plugin and Swarm mode (XNAT runs as a Swarm
-  stack), plus the NVIDIA Container Toolkit on GPU hosts.
+- Docker Engine with the Compose plugin and Swarm mode (XNAT's Container Service
+  runs its jobs as Swarm services), plus the NVIDIA Container Toolkit on GPU hosts.
 - GNU Make, ``jq``, ``curl``, and `uv <https://docs.astral.sh/uv/>`_ (minimum
   version in ``CONTRIBUTING.md``).
 - A GitHub account with read access to the FLIP packages on GitHub Container

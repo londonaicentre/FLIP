@@ -180,7 +180,7 @@ def is_filled(value: str | None) -> bool:
 
 def docker_swarm_state() -> str:
     """Return the local docker swarm state (`active`, `inactive`, etc.), `worker` for an active node that is
-    not a manager (`docker stack deploy` needs one), `permission-denied`, or `unavailable`."""
+    not a manager (XNAT's Container Service needs one for its job services), `permission-denied`, or `unavailable`."""
     try:
         result = subprocess.run(
             ["docker", "info", "--format", "{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}"],
@@ -281,7 +281,8 @@ def check_swarm() -> Check:
         return Check(
             "Docker swarm",
             Status.FAIL,
-            "active, but this node is a swarm worker: the XNAT stack deploy needs a manager",
+            "active, but this node is a swarm worker: XNAT's Container Service creates its jobs as swarm"
+            " services, which needs a manager",
             hints=["Run the trust on a swarm manager, or ask the swarm admin: docker node promote <this node>"],
         )
     if state == "unavailable":
@@ -294,7 +295,7 @@ def check_swarm() -> Check:
     return Check(
         "Docker swarm",
         Status.FAIL,
-        f"{state} (overlay networks require swarm mode)",
+        f"{state} (XNAT's Container Service runs its jobs, dcm2niix among them, as swarm services)",
         hints=["One-off host setup: docker swarm init"],
     )
 

@@ -1055,7 +1055,7 @@ exposure with TLS, an allowed source range and an account process, agreed with t
 
 ### xnat-db roles and credential rotation
 
-xnat-db runs two Postgres roles, mirroring the swarm deployment: the `postgres`
+xnat-db runs two Postgres roles, mirroring the Compose deployment: the `postgres`
 superuser (`xnat-datasource-admin-password`) and the non-superuser `xnat`
 application role (`xnat-datasource-password`) that xnat-web authenticates with. The `xnat` role is created by the
 image's baked `XNAT.sql`, which runs from `/docker-entrypoint-initdb.d`.

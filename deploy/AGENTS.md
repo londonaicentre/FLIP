@@ -50,8 +50,8 @@ working copy. Pass `BUILD=true` (e.g. `make up BUILD=true`) to rebuild from sour
 instead — required after a dependency (`uv.lock`/`pyproject.toml`) or Dockerfile
 change, since those live in the image layer, not the mounted `src/`. It also builds the
 XNAT images (`xnat-web`, `xnat-db`, `xnat-nginx`, via `make -C trust/xnat build`, which fetches
-the WAR and plugins) and deploys them at the unpublished `:dev` tag — the swarm agent re-pulls a
-tag on every deploy and would replace a local `:stag` build with the registry's. Tags are
+the WAR and plugins) and deploys them at the unpublished `:dev` tag, so a local build is never mistaken for the registry's
+`:stag`, built from another commit. Tags are
 daemon-wide, so a second stack on the host (a release check) passes its own: `XNAT_TAG=<tag>` on
 the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
 
@@ -75,10 +75,15 @@ Debug ports (hub `API_DEBUG_PORT`, trust `TRUST/IMAGING/DATA_ACCESS_DEBUG_PORT`)
 `127.0.0.1` only, so the debugger must attach from the same host — for a remote dev box, tunnel the
 port (SSH/SSM) rather than exposing it on the LAN.
 
-## Docker Swarm commands
+## Docker networks and Swarm mode
+
+Each trust's network (`deploy_trust-network-<N>`) is a bridge, shared by the trust's services and its XNAT, which
+runs as its own Compose project `xnat<N>`. The host is still a swarm manager: XNAT's Container Service launches its
+jobs (dcm2niix, MONAI Label conversions) as one-shot swarm services, so Swarm's memory reservation queues a bulk
+import's jobs (FLIP#2356).
 
 ```bash
-docker swarm init                          # Initialize Swarm mode
+docker swarm init                          # Initialize Swarm mode (once per host, for XNAT's Container Service)
 docker network rm deploy_trust-network-1   # Remove trust network
 docker network rm deploy_trust-network-2   # Remove trust network
 make create-networks                       # Create all networks

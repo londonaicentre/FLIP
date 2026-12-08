@@ -204,9 +204,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--xnat-url",
         default="http://127.0.0.1:8105",
         help=(
-            "Trust XNAT base URL for segment 3. Keep the IPv4 literal: the XNAT ports are published by "
-            "Docker Swarm ingress, which accepts but never answers ::1 connections — python-requests "
-            "resolves localhost to ::1 and read-times-out (browsers fall back to IPv4 on their own)."
+            "Trust XNAT base URL for segment 3. Keep the IPv4 literal: a trust installed before FLIP#2356 "
+            "publishes XNAT through Docker Swarm ingress, which accepts but never answers ::1 connections, "
+            "and python-requests resolves localhost to ::1 and read-times-out."
         ),
     )
     parser.add_argument(

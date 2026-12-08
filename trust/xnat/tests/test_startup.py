@@ -365,68 +365,6 @@ def test_dev_up_xnat_validates_the_plugin_cache_before_tearing_xnat_down() -> No
     assert stdout.index("xnat_artifacts.sh check plugin") < stdout.index("xnat-reset")
 
 
-@pytest.mark.parametrize(
-    ("arch", "expected"),
-    [
-        pytest.param("x86_64", "always", id="amd64-keeps-digest-pinning"),
-        pytest.param("aarch64", "never", id="known-non-amd64-opts-out"),
-        # `docker info` returns empty whenever the daemon cannot be reached — not yet up, caller
-        # not in the `docker` group, an unreachable rootless/remote DOCKER_HOST, a context needing
-        # auth. Testing for a known-amd64 value would hand all of those `never` on an amd64 Linux
-        # host, dropping digest pinning as a side effect of detection failing quietly.
-        pytest.param("", "always", id="undetected-arch-fails-safe"),
-    ],
-)
-def test_resolve_image_opts_out_only_for_a_known_non_amd64_arch(arch: str, expected: str) -> None:
-    """Losing digest pinning must be an explicit decision, not a silent detection failure."""
-    resolved = subprocess.run(
-        [
-            "make",
-            # Without this the probe's output is framed by "Entering/Leaving directory" whenever
-            # make runs as a sub-make (MAKELEVEL > 0) — which is exactly how CI invokes the suite,
-            # via `make -C trust/xnat/tests unit_test`. A bare interactive run is MAKELEVEL 0 and
-            # prints nothing, so the banner would only ever appear in CI.
-            "--no-print-directory",
-            "-f",
-            "Makefile",
-            "-f",
-            "-",
-            f"XNAT_NODE_ARCH={arch}",
-            "KIT=Trust_1",
-            "__probe_resolve",
-        ],
-        cwd=XNAT_DIR,
-        input="__probe_resolve: ; @echo $(XNAT_RESOLVE_IMAGE)\n",
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert resolved.returncode == 0, resolved.stdout + resolved.stderr
-    assert resolved.stdout.strip() == expected, (
-        f"arch {arch!r} resolved --resolve-image to {resolved.stdout.strip()!r}, expected {expected!r}"
-    )
-
-
-def test_an_empty_resolve_image_override_cannot_swallow_the_next_flag() -> None:
-    """An explicitly cleared override must fail naming the flag, not consume the one after it.
-
-    ``?=`` yields to a command-line assignment even when that assignment is empty, so
-    ``make up-xnat XNAT_RESOLVE_IMAGE=`` expands to nothing. Unquoted, the empty word
-    disappears from the recipe and ``--resolve-image`` takes ``--detach=false`` as its
-    value, failing with ``invalid argument "--detach=false"`` — which reads as a bug in
-    the Makefile rather than as the override the caller actually typed.
-    """
-    stdout = _dry_run_up_xnat(XNAT_RESOLVE_IMAGE="").stdout
-
-    assert "--resolve-image --detach=false" not in stdout, (
-        "an unquoted expansion lets --resolve-image consume --detach=false as its argument"
-    )
-    assert '--resolve-image "" --detach=false' in stdout, (
-        "the empty override must reach docker as an empty value for --resolve-image"
-    )
-
-
 def test_up_xnat_skips_the_host_plugin_cache_outside_development() -> None:
     """Only the development stack bind-mounts plugins; elsewhere they are baked into the image.
 
@@ -910,7 +848,7 @@ def test_a_trust_on_any_slot_gets_its_own_network(tmp_path: Path) -> None:
     result = _trust_make(trust_dir, env, "create-trust-network", "KIT=AZ1")
 
     assert result.returncode == 0, result.stderr
-    assert "network create --driver overlay --attachable deploy_trust-network-3" in record.read_text()
+    assert "network create --driver bridge deploy_trust-network-3" in record.read_text()
 
     up_trust = next(
         line for line in (REPO_ROOT / "trust" / "Makefile").read_text().splitlines() if line.startswith("up-trust:")
@@ -918,6 +856,47 @@ def test_a_trust_on_any_slot_gets_its_own_network(tmp_path: Path) -> None:
     assert "create-trust-network" in up_trust.split(":", 1)[1], "up-trust must create its network before compose"
     ec2_recipe = (REPO_ROOT / "trust" / "Makefile").read_text().split("\nup-trust-ec2:", 1)[1].split("\n\n", 1)[0]
     assert "create-trust-network" in ec2_recipe.split(" up -d", 1)[0], "so must up-trust-ec2 (FLIP#1277)"
+
+
+def test_the_kit_subnet_is_the_trust_networks_range(tmp_path: Path) -> None:
+    """A site whose firewall passes only named ranges puts the trust's network in one (FLIP#2356)."""
+    trust_dir, record, env = _slot3_tree(tmp_path)
+    kit = trust_dir / ".env.AZ1.development"
+    kit.write_text(kit.read_text() + "TRUST_NETWORK_SUBNET=10.9.0.0/24\n")
+
+    result = _trust_make(trust_dir, env, "create-trust-network", "KIT=AZ1")
+
+    assert result.returncode == 0, result.stderr
+    assert "network create --driver bridge --subnet 10.9.0.0/24 deploy_trust-network-3" in record.read_text()
+
+
+@pytest.mark.parametrize(
+    ("driver", "subnets", "refused"),
+    [
+        ("overlay", "", "a swarm overlay network, from before FLIP#2356"),
+        ("bridge", " 172.20.0.0/16", "but the kit's TRUST_NETWORK_SUBNET is 10.9.0.0/24"),
+        ("bridge", " 10.9.0.0/24", ""),
+    ],
+    ids=["an-overlay-is-refused", "another-range-is-refused", "the-kit-range-is-kept"],
+)
+def test_an_existing_trust_network_is_kept_only_as_the_kit_describes_it(
+    tmp_path: Path, driver: str, subnets: str, refused: str
+) -> None:
+    """An existing network is never silently replaced: its containers would have to go first."""
+    trust_dir, record, env = _slot3_tree(tmp_path)
+    kit = trust_dir / ".env.AZ1.development"
+    kit.write_text(kit.read_text() + "TRUST_NETWORK_SUBNET=10.9.0.0/24\n")
+    _write_executable(
+        Path(env["PATH"].split(":", 1)[0]) / "docker",
+        f'#!/bin/sh\necho "$@" >> "{record}"\n'
+        f'case "$*" in *"{{{{.Driver}}}}"*) echo {driver};; *"{{{{.Subnet}}}}"*) echo "{subnets}";; esac\nexit 0\n',
+    )
+
+    result = _trust_make(trust_dir, env, "create-trust-network", "KIT=AZ1")
+
+    assert (result.returncode != 0) == bool(refused), result.stdout + result.stderr
+    assert refused in result.stdout + result.stderr
+    assert "network create" not in record.read_text()
 
 
 def test_recreate_networks_brings_back_the_slot_network(tmp_path: Path) -> None:
@@ -930,7 +909,7 @@ def test_recreate_networks_brings_back_the_slot_network(tmp_path: Path) -> None:
     calls = record.read_text().splitlines()
     rm = next(c for c in calls if c.startswith("network rm") and "trust-network-1" in c)
     assert "deploy_trust-network-3" in rm
-    assert "network create --driver overlay --attachable deploy_trust-network-3" in calls
+    assert "network create --driver bridge deploy_trust-network-3" in calls
 
     record.unlink()
     result = _trust_make(trust_dir, env, "recreate-networks")

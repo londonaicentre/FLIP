@@ -30,8 +30,10 @@ as a user with Docker socket access (``sudo -E`` on a host provisioned by the on
 
 Without ``HUB`` they fall back to the development setup.
 
-**Container names.** A trust's containers are named ``trust<N>-<service>-1`` and its XNAT stack ``xnat<N>``,
-where ``<N>`` is the FL kit slot the hub assigned (``FL_KIT_SLOT_NUMBER`` in the kit file). ``docker ps``
+**Container names.** A trust's containers are named ``flip-trust-<service>-1`` and its XNAT's ``flip-xnat-<service>-1``
+(Compose projects ``flip-trust`` and ``flip-xnat``, on the bridge network ``flip-trust-network``). A node not yet
+upgraded past FLIP#2356 still uses ``trust<N>``, ``xnat<N>`` and ``deploy_trust-network-<N>``, where ``<N>`` is the FL
+kit slot the hub assigned (``FL_KIT_SLOT_NUMBER`` in the kit file). ``docker ps``
 lists them.
 
 .. contents:: On this page
@@ -193,7 +195,7 @@ the EC2. Docker creates that directory empty and Orthanc starts with no studies.
 
    .. code-block:: shell
 
-      ssh flip-<env>-<code> 'docker inspect trust<N>-orthanc-1 --format "{{json .Mounts}}"'
+      ssh flip-<env>-<code> 'docker inspect flip-trust-orthanc-1 --format "{{json .Mounts}}"'
 
 #. Set host paths (``/opt/flip/...``) for ``ORTHANC_STORAGE_DIR`` and the other host-local entries in the kit file.
    Check the other containers' mounts the same way.
@@ -219,7 +221,7 @@ restart to pick up the saved configuration.
 
 .. code-block:: shell
 
-   docker service update --force xnat<N>_xnat-web
+   docker compose -p flip-xnat restart xnat-web
 
 .. _ts-compose-imaging-api-hung:
 
@@ -233,7 +235,7 @@ queue behind it.
 
 .. code-block:: shell
 
-   docker restart trust<N>-imaging-api-1
+   docker restart flip-trust-imaging-api-1
 
 If it hangs again, check that XNAT itself answers (:ref:`ts-compose-xnat-401`).
 
@@ -300,7 +302,7 @@ moves the command to the pinned image in place:
 
 .. code-block:: shell
 
-   make -C trust/xnat xnat-configure XNAT_PROJECT=xnat<N>
+   make -C trust/xnat xnat-configure XNAT_PROJECT=flip-xnat
 
 Scans archived before the fix still have no NIfTI: convert them as in :ref:`ts-compose-nifti-backlog`.
 

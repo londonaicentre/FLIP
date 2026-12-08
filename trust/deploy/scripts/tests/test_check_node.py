@@ -101,8 +101,14 @@ def test_a_container_is_found_by_its_compose_or_swarm_label() -> None:
     _assert("label=com.docker.compose.service=fl-client-net-1" in node.calls[-1][0], "fl-client is fl-client-net-1")
     node.pod("xnat-web")
     _assert(
-        "label=com.docker.swarm.service.name=xnat1_xnat-web" in node.calls[-1][0], "XNAT's by its swarm service name"
+        "label=com.docker.compose.project=xnat1" in node.calls[-1][0]
+        and "label=com.docker.compose.service=xnat-web" in node.calls[-1][0],
+        "XNAT's by its own Compose project",
+        str(node.calls[-1][0]),
     )
+    swarm = FakeDocker({"service=xnat-web": (True, ""), "docker ps": (True, "xnat1_xnat-web.1.abc")})
+    _assert(swarm.pod("xnat-web") == "xnat1_xnat-web.1.abc", "an XNAT still on swarm by its swarm service name")
+    _assert("label=com.docker.swarm.service.name=xnat1_xnat-web" in swarm.calls[-1][0], "asked by that label")
     _assert(FakeDocker({"docker ps": (True, "")}).pod("orthanc") is None, "no running container is None")
 
 
@@ -159,8 +165,13 @@ def test_services_ready_names_what_is_not_running() -> None:
     )
     stack = "xnat1_xnat-web\t1/1\nxnat1_xnat-db\t1/1\nxnat1_xnat-nginx\t1/1 (max 1 per node)\n"
 
-    def ready_with(ps: str, services: str = stack) -> trust_checks.Check:
-        return check_node.check_ready(FakeDocker({"docker ps -a": (True, ps), "docker service ls": (True, services)}))
+    def ready_with(ps: str, services: str = stack, xnat: str = "") -> trust_checks.Check:
+        # XNAT's own Compose project is asked first; with none, the swarm stack an older XNAT runs as.
+        return check_node.check_ready(
+            FakeDocker(
+                {"project=xnat1": (True, xnat), "docker ps -a": (True, ps), "docker service ls": (True, services)}
+            )
+        )
 
     ready = ready_with(up)
     _assert(ready.ok and "trust1 and xnat1" in ready.detail, "running services and finished one-shots are ready")
@@ -175,7 +186,20 @@ def test_services_ready_names_what_is_not_running() -> None:
         down = ready_with(up, services)
         _assert(not down.ok and "xnat1_xnat-db" in down.detail, f"{label} is named", down.detail)
     no_stack = ready_with(up, "")
-    _assert(not no_stack.ok and "xnat1 has no services" in no_stack.detail, "a missing stack is named", no_stack.detail)
+    _assert(
+        not no_stack.ok and "xnat1 has no containers" in no_stack.detail, "a missing XNAT is named", no_stack.detail
+    )
+    xnat = "xnat1-xnat-web-1\trunning\tUp 2 hours\txnat-web\nxnat1-xnat-db-1\trunning\tUp 2 hours\txnat-db\n"
+    compose = ready_with(up, "", xnat)
+    _assert(compose.ok, "an XNAT on Compose with every container running is ready", compose.detail)
+    compose_down = ready_with(
+        up, stack, xnat.replace("xnat-db-1\trunning\tUp 2 hours", "xnat-db-1\texited\tExited (1)")
+    )
+    _assert(
+        not compose_down.ok and "xnat1-xnat-db-1" in compose_down.detail,
+        "a stopped XNAT container is named, whatever a leftover stack says",
+        compose_down.detail,
+    )
     empty = check_node.check_ready(FakeDocker({"docker ps": (True, ""), "docker service ls": (True, stack)}))
     _assert(not empty.ok and "has no containers" in empty.detail, "a project with no containers is not ready")
     clean_stop = ready_with(up + "trust1-omop-db-1\texited\tExited (0) 1 minute ago\tomop-db\n")
@@ -188,7 +212,14 @@ def test_services_ready_names_what_is_not_running() -> None:
         refused = trust_checks.run(
             "services ready",
             lambda replies=replies: check_node.check_ready(
-                FakeDocker({"docker ps -a": (True, up), "docker service ls": (True, stack), **replies})
+                FakeDocker(
+                    {
+                        "project=xnat1": (True, ""),
+                        "docker ps -a": (True, up),
+                        "docker service ls": (True, stack),
+                        **replies,
+                    }
+                )
             ),
         )
         _assert(

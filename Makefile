@@ -528,8 +528,7 @@ remove-networks:
 	@echo "✅ All networks removed!"
 
 recreate-networks: remove-networks create-networks
-	@echo "🔄 All networks recreated for swarm deployment!"
-	@echo "ℹ️  Trust networks now use overlay driver for swarm compatibility"
+	@echo "🔄 All networks recreated!"
 
 # Add a parameterized debug command
 debug: _check-compose-project-owner

@@ -36,17 +36,16 @@ set -euo pipefail
 # Required environment variables:
 #   XNAT_ADMIN_USER     - XNAT admin username
 #   XNAT_ADMIN_PASSWORD - XNAT admin password (must match what configure-xnat.sh set)
-#   TRUST_NETWORK_NAME  - Docker network the launched container joins; it must reach xnat-web,
-#                         because the converter pulls the session's NIfTI resources and uploads
-#                         its output through the XNAT REST API (unlike dcm2niix, which only
-#                         touches mounted files and therefore needs no network).
+#   XNAT_JOB_NETWORK    - Docker network the launched container joins; it must reach xnat-web
+#                         (at XNAT_HOST, from XNAT's processingUrl), because the converter
+#                         talks to the XNAT REST API. `host` on a Compose trust (FLIP#2356).
 
 XNAT_URL="http://xnat-web:8080" # internal to Docker network
 EXPORT_MASK_NAME="export_mask"
 EXPORT_MASK_SUBSCRIPTION_NAME="Convert exported OHIF masks to NIfTI"
 
-if [[ -z "${TRUST_NETWORK_NAME:-}" ]]; then
-  echo "ERROR: TRUST_NETWORK_NAME is not set. The export_mask container would start with no" >&2
+if [[ -z "${XNAT_JOB_NETWORK:-}" ]]; then
+  echo "ERROR: XNAT_JOB_NETWORK is not set. The export_mask container would start with no" >&2
   echo "       route to xnat-web and every conversion would fail at upload time." >&2
   exit 1
 fi
@@ -89,10 +88,10 @@ if [[ -n "$COMMAND_ID" ]]; then
   xnat_curl -X DELETE "$XNAT_URL/xapi/commands/$COMMAND_ID" >/dev/null
 fi
 
-# Pin the launched container to this trust's network. The JSON ships a placeholder rather
-# than a name because the network is per-trust (deploy_trust-network-<N>).
-echo "Adding $EXPORT_MASK_NAME command on network $TRUST_NETWORK_NAME..."
-CMD_ID=$(jq --arg network "$TRUST_NETWORK_NAME" '.network = $network' export_mask_command.json \
+# Pin the launched container to the network that reaches xnat-web. The JSON ships a placeholder
+# rather than a name because the deploy decides it (docker-compose-stack.yml).
+echo "Adding $EXPORT_MASK_NAME command on network $XNAT_JOB_NETWORK..."
+CMD_ID=$(jq --arg network "$XNAT_JOB_NETWORK" '.network = $network' export_mask_command.json \
   | xnat_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d @-)
 
 # POST /xapi/commands returns the new command's numeric id as a bare JSON number (see the

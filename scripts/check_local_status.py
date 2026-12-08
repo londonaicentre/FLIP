@@ -414,7 +414,7 @@ class TrustKit:
         code (str): Trust CODE — the kit filename handle (e.g. "KCH").
         name (str): TRUST_NAME for display; falls back to the CODE when absent.
         slot_number (int | None): Assigned FL kit slot number (FL_KIT_SLOT_NUMBER).
-            Drives the XNAT stack name (xnat<N>) and which trust exposes host APIs.
+            Drives the XNAT project name (xnat<N>) and which trust exposes host APIs.
         xnat_web_port (str | None): Host port for the trust's XNAT web UI. Read from
             XNAT_WEB_PORT, falling back to XNAT_PORT — the same precedence trust/xnat/Makefile
             applies. Those were one variable until FLIP#993 split the DICOM listener off; a kit
@@ -631,80 +631,42 @@ def main(
         except Exception as e:
             print_status("FAIL", f"Could not check Docker containers: {e}")
 
-        # Check Docker Swarm services (XNAT)
-        print_section("Docker Swarm Services (XNAT)")
-        print_status("INFO", "Checking Docker Swarm mode and XNAT stacks...")
+        # XNAT runs as its own Compose project per trust, xnat<slot> (FLIP#2356); its Container Service
+        # launches jobs (dcm2niix) as swarm services, so the host must still be a swarm manager.
+        print_section("XNAT")
         try:
-            # Check if swarm is active
             success, swarm_info = run_command(["docker", "info", "--format", "{{.Swarm.LocalNodeState}}"])
             if success and "active" in swarm_info.lower():
-                print_status("PASS", "Docker Swarm mode is active")
-
-                # Check for XNAT stacks — named xnat<slot> for each discovered
-                # trust (trust/Makefile derives the stack name from the kit's
-                # assigned FL_KIT_SLOT_NUMBER).
-                success, stacks = run_command(["docker", "stack", "ls", "--format", "{{.Name}}"])
-                if success:
-                    xnat_stacks = sorted({f"xnat{k.slot_number}" for k in trust_kits if k.slot_number})
-                    for stack_name in xnat_stacks:
-                        if stack_name in stacks:
-                            print_status("PASS", f"XNAT stack '{stack_name}' is deployed")
-
-                            # Check services in the stack
-                            success, services = run_command(
-                                [
-                                    "docker",
-                                    "stack",
-                                    "services",
-                                    stack_name,
-                                    "--format",
-                                    "{{.Name}}:{{.Replicas}}",
-                                ]
-                            )
-                            if success:
-                                for service_line in services.split("\n"):
-                                    if service_line:
-                                        service_name, replicas = service_line.split(":")
-                                        if "/" in replicas:
-                                            running, desired = replicas.split("/")
-                                            if running == desired and int(running) > 0:
-                                                print_status(
-                                                    "PASS", f"Service '{service_name}' is running ({replicas})"
-                                                )
-                                            else:
-                                                print_status(
-                                                    "FAIL",
-                                                    f"Service '{service_name}' is not fully running ({replicas})",
-                                                )
-                        else:
-                            print_status("FAIL", f"XNAT stack '{stack_name}' is not deployed")
-                else:
-                    print_status("WARN", "Could not retrieve Docker stack list")
+                print_status("PASS", "Docker Swarm mode is active (XNAT's Container Service runs its jobs on it)")
             else:
-                print_status("WARN", "Docker Swarm mode is not active - XNAT may not be running in swarm mode")
-                print_status("INFO", "Checking for XNAT containers in regular docker compose mode...")
+                print_status("FAIL", "Docker Swarm mode is not active: XNAT cannot run dcm2niix (docker swarm init)")
 
-                # Check for XNAT containers running in compose mode
-                xnat_compose_containers = [
-                    "xnat1-xnat-web-1",
-                    "xnat1-xnat-db-1",
-                    "xnat1-xnat-nginx-1",
-                    "xnat2-xnat-web-1",
-                    "xnat2-xnat-db-1",
-                    "xnat2-xnat-nginx-1",
-                ]
-
-                # Its own listing: these are XNAT's own compose projects, unrelated to the hub
-                # project resolved above.
-                _, running = run_command(["docker", "ps", "--format", "{{.Names}}:{{.Status}}"])
-
-                for container in xnat_compose_containers:
-                    if any(line.startswith(f"{container}:") and "Up" in line for line in running.split("\n")):
-                        print_status("PASS", f"XNAT container '{container}' is running")
+            # trust/Makefile names the project from the kit's FL_KIT_SLOT_NUMBER.
+            for project in sorted({f"{INSTANCE_PREFIX}xnat{k.slot_number}" for k in trust_kits if k.slot_number}):
+                success, rows = run_command(
+                    [
+                        "docker",
+                        "ps",
+                        "-a",
+                        "--filter",
+                        f"label=com.docker.compose.project={project}",
+                        "--format",
+                        "{{.Names}}:{{.State}}",
+                    ]
+                )
+                if not success:
+                    print_status("WARN", f"Could not list XNAT project '{project}'")
+                    continue
+                found = [line.rsplit(":", 1) for line in rows.splitlines() if ":" in line]
+                if not found:
+                    print_status("FAIL", f"XNAT project '{project}' has no containers")
+                for name, state in found:
+                    if state == "running":
+                        print_status("PASS", f"XNAT container '{name}' is running")
                     else:
-                        print_status("WARN", f"XNAT container '{container}' is not running")
+                        print_status("FAIL", f"XNAT container '{name}' is {state}")
         except Exception as e:
-            print_status("WARN", f"Could not check Docker Swarm services: {e}")
+            print_status("WARN", f"Could not check XNAT: {e}")
 
         # Check Docker networks
         print_section("Docker Networks")

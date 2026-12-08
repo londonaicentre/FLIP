@@ -50,7 +50,7 @@ IMPORTER_ERRORS = "AbstractMethodError|NoSuchMethodError|unable to read DICOM ob
 
 # What a pass of the drift row does not show here (DockerNode.drift says why).
 DRIFT_LIMITS = (
-    "Drift was compared for the Compose project only: XNAT's swarm stack carries no configuration hash.",
+    "Drift was compared for the trust's Compose project only, not XNAT's, whose files are trust/xnat's.",
     "A change made to a running container without recreating it (docker network connect, docker update) does not "
     "show: the hash is stamped when the container is created.",
     node_checks.DRIFT_BELOW_THE_NODE,
@@ -58,7 +58,11 @@ DRIFT_LIMITS = (
 
 
 class DockerNode:
-    """A trust's Compose project and its XNAT swarm stack, reached through docker."""
+    """A trust's Compose project and its XNAT's, reached through docker.
+
+    ``xnat_stack`` names XNAT's Compose project, or the swarm stack of that name an XNAT installed before
+    FLIP#2356 still runs as until its site upgrade, which both lookups below also find.
+    """
 
     def __init__(self, project: str, xnat_stack: str) -> None:
         self.project = project
@@ -87,9 +91,11 @@ class DockerNode:
         return out.split() if ok else []
 
     def pod(self, component: str) -> str | None:
-        """The running container of a service: XNAT's are swarm tasks, the rest belong to the Compose project."""
+        """The running container of a service: XNAT's belong to XNAT's project, the rest to the trust's."""
         if component.startswith("xnat-"):
-            found = self._names(f"label=com.docker.swarm.service.name={self.xnat_stack}_{component}")
+            found = self._names(
+                f"label=com.docker.compose.project={self.xnat_stack}", f"label=com.docker.compose.service={component}"
+            ) or self._names(f"label=com.docker.swarm.service.name={self.xnat_stack}_{component}")
         else:
             # One name on both platforms: the Compose service is fl-client-net-1.
             service = "fl-client-net-1" if component == "fl-client" else component
@@ -145,8 +151,10 @@ class DockerNode:
         """The container's last lines, stdout and stderr together, as `docker logs` prints them."""
         return self._run(["sh", "-c", 'docker logs --tail "$1" "$2" 2>&1', "logs", str(lines), pod])[1]
 
-    def not_running(self) -> list[str] | None:
+    def not_running(self, project: str | None = None) -> list[str] | None:
         """Containers of the project that are neither running nor a finished one-shot; None when it has none.
+
+        ``project`` defaults to the trust's Compose project.
 
         A one-shot is a service named `…-init`. Any other service that has stopped is not running, exit 0 or not:
         a database told to stop exits 0 too.
@@ -157,7 +165,7 @@ class DockerNode:
                 "ps",
                 "-a",
                 "--filter",
-                f"label=com.docker.compose.project={self.project}",
+                f"label=com.docker.compose.project={project or self.project}",
                 "--format",
                 '{{.Names}}\t{{.State}}\t{{.Status}}\t{{.Label "com.docker.compose.service"}}',
             ]
@@ -174,7 +182,13 @@ class DockerNode:
         ]
 
     def stack_not_running(self) -> list[str]:
-        """Services of the XNAT stack with fewer tasks running than they want, or the stack itself when it has none."""
+        """XNAT's containers that are not running, or XNAT itself when it has none.
+
+        An XNAT still deployed as a swarm stack is judged by its services' running and desired task counts.
+        """
+        compose = self.not_running(self.xnat_stack)
+        if compose is not None:
+            return compose
         ok, out = self._run(
             [
                 "docker",
@@ -190,7 +204,7 @@ class DockerNode:
             raise RuntimeError(f"docker could not list the XNAT stack's services: {out[:160]}")
         rows = [line.split("\t") for line in out.splitlines() if "\t" in line]
         if not rows:
-            return [f"XNAT stack {self.xnat_stack} has no services"]
+            return [f"XNAT {self.xnat_stack} has no containers"]
         down = []
         for name, replicas in rows:
             running, _, desired = replicas.split()[0].partition("/")  # "1/1", or "1/1 (max 1 per node)"
@@ -206,7 +220,7 @@ class DockerNode:
         name changed since it was started shows here. The hash covers the image's name and not its content, so each
         container's image is also compared with the image its name now resolves to on this host.
 
-        Not covered: XNAT's swarm stack, which carries no such hash; a change made to a running container without
+        Not covered: XNAT's Compose project, whose files are trust/xnat's; a change made to a running container without
         recreating it (`docker network connect`, `docker update`), since the hash is stamped when it is created; and
         a container made by hand with the label copied.
         """
@@ -236,7 +250,7 @@ class DockerNode:
 
 
 def check_ready(node: DockerNode) -> Check:
-    """Every container of the Compose project is running, and every service of the XNAT stack."""
+    """Every container of the trust's Compose project is running, and every one of its XNAT's."""
     stopped = node.not_running()
     if stopped is None:
         return failed("services ready", f"Compose project {node.project} has no containers")
@@ -354,8 +368,8 @@ def gpu_not_checked(kit: dict[str, str], endpoint: Callable[[], str | None] = gp
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. trust1")
-    parser.add_argument("--xnat-stack", required=True, help="the trust's XNAT swarm stack, e.g. xnat1")
+    parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. flip-trust")
+    parser.add_argument("--xnat-stack", required=True, help="the trust's XNAT Compose project, e.g. flip-xnat")
     parser.add_argument("--kit-file", type=Path, required=True)
     parser.add_argument("--backend", choices=("nvflare", "flower"), required=True)
     parser.add_argument("--out", type=Path, required=True)
