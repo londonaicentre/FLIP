@@ -351,6 +351,8 @@ case "$*" in
 esac
 """
 
+    OUTPUT = "--- make output ---\n"
+
     def migrate(self, stub: str, hub: str = "prod", fails: bool = False, dry: bool = False) -> str:
         """The docker calls migrate-trust-layout makes against ``stub``, then its output."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -365,7 +367,7 @@ esac
             env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}
             result = run_target("migrate-trust-layout", env=env, hub=hub, dry=dry)
             assert (result.returncode != 0) == fails, result.stdout + result.stderr
-            return calls.read_text() + result.stdout
+            return calls.read_text() + self.OUTPUT + result.stdout
 
     def test_a_legacy_node_is_stopped_moved_to_a_bridge_and_keeps_its_volumes(self):
         out = self.migrate(self.LEGACY)
@@ -386,7 +388,7 @@ esac
     def test_a_dry_run_stops_nothing(self):
         """make runs a recipe line naming $(MAKE) even under -n; the stop line must not be one."""
         out = self.migrate(self.LEGACY, dry=True)
-        calls = [line for line in out.splitlines() if line.startswith("docker ")]
+        calls = out.split(self.OUTPUT)[0].splitlines()  # the stub's log, not make's echo of the recipe
         for step in (" down", "network rm", "stack rm", "volume create", "network create"):
             assert not any(step in call for call in calls), (step, calls)
         assert "xnat-stack-down STACK=xnat9" in out, "the step is still shown"
