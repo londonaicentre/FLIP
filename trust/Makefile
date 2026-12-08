@@ -264,8 +264,9 @@ TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
 COHORT_SNAPSHOT_DIR_HOST := $(or $(COHORT_SNAPSHOT_STORAGE_DIR),$(call data_root_or,cohort-snapshots,$(if $(filter prod,$(__DCKR_SUFFIX)),/opt/flip/cohort-snapshots/trust-$(TRUST_NUM),./data-access-api/.snapshots/Trust_$(TRUST_NUM))))
 COHORT_SNAPSHOT_OWNER := $(if $(filter prod,$(__DCKR_SUFFIX)),$(API_UID):$(API_GID),$(shell id -u):$(shell id -g))
 # Dev only: expose this trust's APIs on the host. The override binds a single
-# fixed host-port set, so only the trust assigned slot Trust_1 claims it.
-TRUST_OVERRIDE := $(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,)
+# fixed host-port set, so only the trust assigned slot Trust_1 claims it. A deployed
+# trust publishes them from compose_trust.prod.yml, whatever its slot.
+TRUST_OVERRIDE := $(if $(IS_DEPLOYED),,$(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,))
 
 # A site whose proxy re-signs HTTPS with its own CA names the host's CA bundle in the kit, and
 # the overlay mounts it into trust-api. Part of DOCKER_COMPOSE_CMD (a recursive assignment, so

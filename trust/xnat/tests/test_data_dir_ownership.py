@@ -61,6 +61,8 @@ from pathlib import Path
 
 import pytest
 
+from no_kit import NO_KIT_FILE
+
 XNAT_DIR = Path(__file__).resolve().parents[1]
 MAKEFILE = XNAT_DIR / "Makefile"
 # Where the container ids live since FLIP#1731: `XNAT_CONTAINER_UID := $(or $(FLIP_UID),1001)` — a kit's
@@ -230,6 +232,7 @@ class TestOwnershipGuardFires:
                 "--no-print-directory",
                 "xnat-reset",
                 "KIT=GSTT",
+                NO_KIT_FILE,
                 f"XNAT_DATA_DIR={data_dir}",
                 f"XNAT_CONTAINER_UID={expected_uid}",
                 f"XNAT_CONTAINER_GID={expected_gid}",
@@ -323,6 +326,7 @@ class TestDevBranchProvisionsTheContainerUid:
                 "--no-print-directory",
                 "xnat-reset",
                 "KIT=GSTT",
+                NO_KIT_FILE,
                 f"XNAT_DATA_DIR={data_dir}",
                 f"XNAT_CONTAINER_UID={expected_uid}",
                 f"XNAT_CONTAINER_GID={expected_gid}",

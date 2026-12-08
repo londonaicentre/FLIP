@@ -118,7 +118,7 @@ export TF_VAR_FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME=${FLIP_MODEL_FILES_UPLOADS_BU
 export TF_VAR_FLIP_FL_RESULTS_BUCKET_NAME=${FLIP_FL_RESULTS_BUCKET_NAME}
 export TF_VAR_FLIP_APP_BUNDLES_BUCKET_NAME=${FLIP_APP_BUNDLES_BUCKET_NAME}
 export TF_VAR_AICENTRE_BUCKET_NAME=${AICENTRE_BUCKET_NAME}
-# Optional access-log bucket name override (empty = derived from flip_alb_subdomain; see variables.tf)
+# Optional access-log bucket name override (empty = derived from hub_domain; see variables.tf)
 export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # A copied-but-unedited .env leaves `<your-...>` placeholders in place. Those are non-empty, so an
 # emptiness check passes them straight through to Terraform, which fails much later with an opaque
@@ -236,7 +236,10 @@ endif
 ifneq ($(COGNITO_EMAIL_VIA_SES),)
 export TF_VAR_cognito_email_via_ses=${COGNITO_EMAIL_VIA_SES}
 endif
-export TF_VAR_flip_alb_subdomain=${ALB_SUBDOMAIN}
+# The hub's public domain. A Terraform goal stops without it rather than plan the hub with an empty domain,
+# which is what an env file written before v0.18, where the key was ALB_SUBDOMAIN, would otherwise do.
+$(if $(TF_INPUT_RUN),$(if $(strip $(HUB_DOMAIN)),,$(error HUB_DOMAIN must be set in $(MAIN_ENV_FILE)$(if $(strip $(ALB_SUBDOMAIN)), (it was called ALB_SUBDOMAIN before v0.18: rename that key)))))
+export TF_VAR_hub_domain=${HUB_DOMAIN}
 export TF_VAR_flip_nlb_subdomain=${NLB_SUBDOMAIN}
 export TF_VAR_FLIP_UI_BUCKET_NAME=${FLIP_UI_BUCKET_NAME}
 # Optional: the public demo's own bucket (FLIP#2012). Unset => no demo bucket.
@@ -535,7 +538,7 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 	@echo "   ✓ The platform's VPC (never this stack's)"
 	@echo ""
 	@echo "🗑️  DESTROYING:"
-	@echo "   • RDS database (PostgreSQL) — no final snapshot"
+	@echo "   • RDS database (PostgreSQL) — $(if $(filter prod,$(ENV_CLASS)),after a final snapshot (flip-database-final-<UTC time>),no final snapshot on $(ENV_CLASS))"
 	@echo "   • The SSM bastion EC2, its key pair and instance role"
 	@echo "   • Security groups"
 	@echo "   • SES email templates"

@@ -170,7 +170,7 @@ locals {
       # decrypts with from Secrets Manager. The tags go without their digest: a release
       # pins `v<X.Y.Z>@sha256:…` of one repository, and a trust pulls others.
       FL_KITS_URI         = var.fl_backend == "flower" ? local.flower_kits_base_s3 : local.flare_kits_base_s3
-      CENTRAL_HUB_API_URL = "https://${var.flip_alb_subdomain}/api"
+      CENTRAL_HUB_API_URL = "https://${var.hub_domain}/api"
       FLARE_KIT_DATE      = var.flare_kit_date
       FLOWER_KIT_DATE     = var.flower_kit_date
       DOCKER_TAG          = split("@", var.docker_image_tag)[0]

@@ -321,7 +321,7 @@ module "alb_security_group" {
 # zone-less first LZA bring-up, FLIP#749): the lookup would hard-fail there.
 data "aws_route53_zone" "subdomain" {
   count = var.manage_dns ? 1 : 0
-  name  = var.flip_alb_subdomain
+  name  = var.hub_domain
 }
 
 # Target group for the fl-server-net-1 ECS Fargate service. Registered by
@@ -447,7 +447,7 @@ output "CognitoAppClientId" {
 }
 
 output "SesDkimTokens" {
-  description = "DKIM tokens of the SES sender domain (flip_alb_subdomain). Whoever runs the domain's zone publishes <token>._domainkey.<domain> CNAME <token>.dkim.amazonses.com for each (FLIP#592)."
+  description = "DKIM tokens of the SES sender domain (hub_domain). Whoever runs the domain's zone publishes <token>._domainkey.<domain> CNAME <token>.dkim.amazonses.com for each (FLIP#592)."
   value       = module.ses.dkim_tokens
 }
 
@@ -468,7 +468,7 @@ module "ses" {
   source = "./modules/ses"
 
   sender_email  = var.SES_VERIFIED_EMAIL
-  sender_domain = var.flip_alb_subdomain
+  sender_domain = var.hub_domain
   templates_dir = "${path.module}/templates/ses"
   # template_name_prefix left empty so prod keeps its existing SES template
   # names (flip-access-request etc.) and this refactor is a pure state-mv.

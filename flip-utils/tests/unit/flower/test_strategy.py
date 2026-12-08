@@ -26,13 +26,16 @@ reproduces them exactly and the assertions need no approx.
 """
 
 import logging
+from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from flwr.app import ArrayRecord, Message, MetricRecord, RecordDict
-from flwr.common import ConfigRecord
+from flwr.app import ArrayRecord, Error, Message, MetricRecord, RecordDict
+from flwr.common import ConfigRecord, MessageType
+from flwr.common.constant import ErrorCode
 
+from flip.constants.flip_constants import ModelStatus
 from flip.flower.strategy import MIN_CLIENTS_KEY, FlipFedAvg, min_clients_from_run_config
 from flip.schemas import FLLogEvent
 
@@ -45,6 +48,51 @@ class _StubGrid:
 
     def get_node_ids(self) -> list[int]:
         return list(self._node_ids)
+
+
+class _AnsweringGrid(_StubGrid):
+    """A Grid whose nodes answer at once: the i-th train dispatch with ``train_replies[i]``.
+
+    A reply of None is a node that never answers. Evaluation messages get a metrics reply. Enough
+    for ``FedAvg.start``'s send-and-receive loop.
+    """
+
+    def __init__(self, node_ids: list[int], train_replies: list[Callable[[Message], Message | None]]):
+        super().__init__(node_ids)
+        self._train_replies = iter(train_replies)
+        self._outbox: list[Message] = []
+
+    def push_messages(self, messages: list[Message]) -> list[str]:
+        train_reply = None
+        for msg in messages:
+            msg.metadata.__dict__["_message_id"] = msg.object_id  # as the real Grid does on push
+            if msg.metadata.message_type == MessageType.TRAIN:
+                train_reply = train_reply or next(self._train_replies)
+                if (reply := train_reply(msg)) is not None:
+                    self._outbox.append(reply)
+            else:
+                metrics = RecordDict({"metrics": MetricRecord({"num-examples": 5})})
+                self._outbox.append(Message(content=metrics, reply_to=msg))
+        return [msg.metadata.message_id for msg in messages]
+
+    def pull_messages(self, message_ids) -> list[Message]:
+        replies, self._outbox = self._outbox, []
+        return replies
+
+
+def _failed(msg: Message) -> Message:
+    """What every site sends when its ClientApp raised, e.g. on a refused DP update."""
+    return Message(Error(code=ErrorCode.CLIENT_APP_RAISED_EXCEPTION, reason="boom"), reply_to=msg)
+
+
+def _silent(msg: Message) -> None:
+    """A site whose reply never arrives, as when the SuperNode rejects an unroutable error reply."""
+    return None
+
+
+def _trained(msg: Message) -> Message:
+    content = RecordDict({"arrays": ArrayRecord([np.array([3.0, 4.0])]), "metrics": MetricRecord({"num-examples": 5})})
+    return Message(content=content, reply_to=msg)
 
 
 def _strategy(**kwargs) -> FlipFedAvg:
@@ -176,6 +224,45 @@ class TestTrainPhaseWiring:
             call for call in flip.send_event.call_args_list if call.kwargs["event_type"] == FLLogEvent.ROUND_AGGREGATED
         )
         assert aggregated_event.kwargs["details"] == {"returned": 2, "expected": 2}
+
+
+class TestNoTrainingRoundAggregated:
+    """flwr returns the initial arrays when no round aggregates: the run must fail, not upload them."""
+
+    @staticmethod
+    def _start(strategy: FlipFedAvg, train_replies: list[Callable[[Message], Message | None]]):
+        grid = _AnsweringGrid([101, 202], train_replies)
+        initial = ArrayRecord([np.array([1.0, 2.0])])
+        return strategy.start(grid, initial, num_rounds=len(train_replies) or 1, timeout=0.01)
+
+    def test_a_run_whose_sites_never_answered_is_set_to_error(self):
+        """No reply means no client exception to forward, so the strategy's ERROR is the only one."""
+        flip = MagicMock()
+
+        with pytest.raises(RuntimeError, match="No training round aggregated a model"):
+            self._start(FlipFedAvg(flip, "model-1", min_clients=2), [_silent, _silent])
+
+        assert [c.args[1] for c in flip.update_status.call_args_list] == [ModelStatus.RUNNING, ModelStatus.ERROR]
+
+    def test_a_run_in_which_every_site_failed_every_round_ends_in_error(self):
+        flip = MagicMock()
+
+        with pytest.raises(RuntimeError, match="No training round aggregated a model"):
+            self._start(FlipFedAvg(flip, "model-1", min_clients=2), [_failed, _failed])
+
+        assert flip.update_status.call_args_list[-1].args[1] == ModelStatus.ERROR
+
+    def test_one_aggregated_round_is_a_result(self):
+        result = self._start(FlipFedAvg(MagicMock(), "model-1", min_clients=2), [_failed, _trained])
+
+        np.testing.assert_array_equal(result.arrays.to_numpy_ndarrays()[0], np.array([3.0, 4.0]))
+
+    def test_an_evaluation_only_run_trains_nothing_and_is_not_failed(self):
+        flip = MagicMock()
+
+        self._start(FlipFedAvg(flip, "model-1", min_clients=2, fraction_train=0.0), [])
+
+        assert [c.args[1] for c in flip.update_status.call_args_list] == [ModelStatus.RUNNING]
 
 
 class TestEvaluationMetricsForwarding:

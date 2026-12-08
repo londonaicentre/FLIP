@@ -88,7 +88,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "flip_ui" {
 ############################
 
 resource "aws_cloudfront_origin_access_control" "flip_ui" {
-  name                              = "flip-ui-${var.flip_alb_subdomain}"
+  name                              = "flip-ui-${var.hub_domain}"
   description                       = "OAC for the flip-ui S3 bucket"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
@@ -99,14 +99,14 @@ resource "aws_cloudfront_origin_access_control" "flip_ui" {
 # (when the demo is enabled) the /ark_demo/* behavior — both serve the same
 # s3-flip-ui origin, one real app at "/" and one second SPA bundled under
 # "/ark_demo/". NOT attached to /api/*,
-# so /api/* responses keep their real ALB status codes.
+# so /api/* responses keep the origin's real status codes.
 # IMPORTANT: do not add distribution-level custom_error_response blocks
 # for 403/404 — they are inherited by /api/* and would mask real error
 # codes as 200 index.html (the bug this function exists to avoid).
 resource "aws_cloudfront_function" "spa_rewrite" {
   # CloudFront Function names are [A-Za-z0-9-_]{1,64}; strip any other
   # character the subdomain might ever contain.
-  name    = "flip-ui-spa-rewrite-${replace(var.flip_alb_subdomain, "/[^a-zA-Z0-9]/", "-")}"
+  name    = "flip-ui-spa-rewrite-${replace(var.hub_domain, "/[^a-zA-Z0-9]/", "-")}"
   runtime = "cloudfront-js-2.0"
   comment = "Rewrite SPA deep links (non-asset) to the matching app's index.html"
   publish = true
@@ -138,7 +138,7 @@ locals {
   # Browser-facing origin of the UI, consumed by the S3 bucket CORS rules and the
   # Cognito URLs in services.tf: the canonical subdomain when this account hosts the
   # zone, else the networking account's edge domain (FLIP#749 WP3).
-  ui_origin = var.manage_dns ? "https://${var.flip_alb_subdomain}" : "https://${var.lza_web_edge_domain}"
+  ui_origin = var.manage_dns ? "https://${var.hub_domain}" : "https://${var.lza_web_edge_domain}"
 }
 
 # Custom origin-request policy for /api/*, attached to no distribution (see the
@@ -160,8 +160,8 @@ locals {
 # untouched because endpoints use them for filters/pagination and there's
 # no central allowlist to vet against.
 resource "aws_cloudfront_origin_request_policy" "flip_api" {
-  name    = "flip-api-origin-request-${replace(var.flip_alb_subdomain, "/[^a-zA-Z0-9]/", "-")}"
-  comment = "Least-privilege origin-request policy for /api/* on ${var.flip_alb_subdomain}"
+  name    = "flip-api-origin-request-${replace(var.hub_domain, "/[^a-zA-Z0-9]/", "-")}"
+  comment = "Least-privilege origin-request policy for /api/* on ${var.hub_domain}"
 
   headers_config {
     header_behavior = "whitelist"
@@ -206,8 +206,8 @@ resource "aws_cloudfront_origin_request_policy" "flip_api" {
 # (the `-Report-Only` suffix must be absent)
 resource "aws_cloudfront_response_headers_policy" "flip_ui_spa" {
   # checkov:skip=CKV_AWS_259:HSTS is sent (1y max-age, includeSubDomains); preload deliberately withheld until the domain is submitted to the browser preload list
-  name    = "flip-ui-spa-${replace(var.flip_alb_subdomain, "/[^a-zA-Z0-9]/", "-")}"
-  comment = "Security response headers for the flip-ui SPA at ${var.flip_alb_subdomain}"
+  name    = "flip-ui-spa-${replace(var.hub_domain, "/[^a-zA-Z0-9]/", "-")}"
+  comment = "Security response headers for the flip-ui SPA at ${var.hub_domain}"
 
   security_headers_config {
     strict_transport_security {
@@ -298,8 +298,8 @@ resource "aws_cloudfront_response_headers_policy" "flip_ui_spa" {
 # would leak CSP policy into every API response for no security benefit.
 resource "aws_cloudfront_response_headers_policy" "flip_api" {
   # checkov:skip=CKV_AWS_259:HSTS is sent (1y max-age, includeSubDomains); preload deliberately withheld until the domain is submitted to the browser preload list
-  name    = "flip-api-${replace(var.flip_alb_subdomain, "/[^a-zA-Z0-9]/", "-")}"
-  comment = "Security response headers for /api/* at ${var.flip_alb_subdomain}"
+  name    = "flip-api-${replace(var.hub_domain, "/[^a-zA-Z0-9]/", "-")}"
+  comment = "Security response headers for /api/* at ${var.hub_domain}"
 
   security_headers_config {
     strict_transport_security {

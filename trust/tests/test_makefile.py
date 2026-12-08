@@ -749,6 +749,28 @@ class SiteCaBundle(unittest.TestCase):
                 assert "site-ca" not in "".join(self.compose_commands(verb, kit)), verb
 
 
+TRUST_1_KIT = kit_with("FL_KIT_SLOT=Trust_9\nFL_KIT_SLOT_NUMBER=9\n", "FL_KIT_SLOT=Trust_1\nFL_KIT_SLOT_NUMBER=1\n")
+
+
+class TrustOneHostPorts(unittest.TestCase):
+    """compose_trust-1_override.yml is for the development trust on slot Trust_1 alone (trust/deploy/README.md)."""
+
+    PROBE = "trust-override: ; @echo '[$(TRUST_OVERRIDE)]'\n"
+
+    def override(self, hub: str, kit: str) -> str:
+        result = run_target("trust-override", hub=hub, kit=kit, probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return next(line for line in result.stdout.splitlines() if line.startswith("["))
+
+    def test_development_trust_1_gets_the_overlay(self):
+        assert self.override("", TRUST_1_KIT) == "[-f deploy/compose/compose_trust-1_override.yml]"
+
+    def test_no_deployed_trust_and_no_other_slot_gets_it(self):
+        for hub, kit in (("stag", TRUST_1_KIT), ("prod", TRUST_1_KIT), ("", KIT)):
+            with self.subTest(hub=hub, kit=kit[-40:]):
+                assert self.override(hub, kit) == "[]"
+
+
 GOVERNED_KIT = KIT + "ACCESS_POLICY_FILE=./governance.SCR.toml\n"
 FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flower")
 # Also on the command line: CI runs this suite from `make ... FL_BACKEND=nvflare`, whose MAKEFLAGS

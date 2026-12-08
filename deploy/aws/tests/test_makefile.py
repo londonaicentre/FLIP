@@ -136,6 +136,7 @@ COMPLETE_ENV = {
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "HUB_DOMAIN": "hub.example.invalid",
     "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
     "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FL_API_KEY": "probe",  # pragma: allowlist secret
@@ -213,6 +214,20 @@ def test_a_goal_that_runs_terraform_needs_the_seeded_users(tmp_path: Path, goal:
     result = _make_dry_run(goal, tmp_path=tmp_path, env_file=env)
     assert result.returncode != 0
     assert "COGNITO_ADMIN_EMAIL must be set" in result.stderr
+
+
+def test_terraform_gets_the_hub_domain(tmp_path: Path) -> None:
+    result = _tf_env(tmp_path, HUB_DOMAIN="hub.example.org")
+    assert "TF_VAR_hub_domain=hub.example.org" in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("old_name", [None, "old.example.org"], ids=["unset", "old-name-only"])
+def test_a_terraform_goal_needs_the_hub_domain(tmp_path: Path, old_name: str | None) -> None:
+    """ALB_SUBDOMAIN became HUB_DOMAIN in v0.18 (FLIP#2383): an old env file stops, rather than plan an empty domain."""
+    result = _tf_env(tmp_path, HUB_DOMAIN=None, ALB_SUBDOMAIN=old_name)
+    assert result.returncode != 0
+    assert "HUB_DOMAIN must be set" in result.stderr
+    assert ("rename that key" in result.stderr) == (old_name is not None), result.stderr
 
 
 def test_none_seeds_no_researcher(tmp_path: Path) -> None:

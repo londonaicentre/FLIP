@@ -112,7 +112,6 @@ What the root does not create
      - - The VPC, subnets, internet gateway, NAT gateways and DHCP options.
        - VPC endpoints (interface endpoints are central; S3 and DynamoDB gateway endpoints come from the platform).
        - CloudFront, its WAF and the public FL NLB. The estate's edge replaces them.
-       - The internal ALB. The internal NLB fronts ``flip-api`` instead.
        - The security-group drift monitor. The organisation baseline covers it.
    * - **Discovers**
      - The accelerator-provisioned VPC and every ``app`` and ``data`` subnet, by Name tag (``LZA_VPC_NAME``).
@@ -148,7 +147,7 @@ Before the first ``plan``, provide:
   also needs the ``ecs`` endpoint: its FL API replaces the ServerApp's task around each run.
 - **Edge**, in the networking account: the CloudFront distribution with its relay, the edge NLB with a listener
   port for this environment, and firewall rules admitting the edge's address ranges to the workload load
-  balancer's web and FL ports.
+  balancer's web and FL ports. :ref:`deploy-central-hub-aws-lza-edge` says what each path must do.
 - **ECR pull-through cache rules:** ``ghcr/`` (backed by a read-only GHCR token in Secrets Manager) and
   ``ecr-public/``, created in the workload account. See :ref:`deploy-central-hub-aws-lza-account`.
 - **Terraform CI bootstrap:** the state bucket, the GitHub OIDC provider and the CI plan and apply roles, applied
@@ -160,6 +159,49 @@ Before the first ``plan``, provide:
 
 This platform layer (Transit Gateway, central firewall, endpoints, NAT and edge) is a shared cost billed to the
 platform team's accounts, not the workload account. :ref:`deploy-central-hub-costs` gives its rough size.
+
+.. _deploy-central-hub-aws-lza-edge:
+
+What the edge must provide
+==========================
+
+The web app comes from the hub's UI bucket. The API and FL paths reach the internal NLB at the fixed addresses in
+the handoff parameters (``/flip/networking/fl_nlb_private_ips``), never through a DNS name. How the edge meets
+these requirements is the platform team's choice.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 50 36
+
+   * - Path
+     - Must
+     - Must not
+   * - **Web app**
+     - Serve the UI bucket through origin access control, on the hub's domain (``HUB_DOMAIN``). Answer a deep
+       link, any path that is not a file, with ``/index.html``: the UI routes in the browser.
+     - Turn error responses into ``index.html`` across the whole distribution. ``/api/*`` would inherit it and
+       return 200 for its errors.
+   * - **API** (``/api/*``)
+     - Forward every method, query string and header (except ``X-Job-Credential``, below), uncached, over TLS
+       1.2 or 1.3 to the web port (``/flip/networking/web_port``), with the hub's domain as the server name: the web
+       listener's certificate is issued for that name. Any rate limit must allow each node's polling: by default
+       ``trust-api`` sends a heartbeat and a task poll every 5 seconds, about 24 requests a minute, plus its task
+       results, and a site's nodes may share one address.
+     - Cache responses.
+   * - **FL**
+     - Pass TCP through to the FL port (``/flip/networking/fl_port``). Where the sites' addresses are known,
+       admit only them.
+     - Terminate or inspect TLS, at the edge or at a central firewall, or put an application load balancer or a
+       CDN on the path. Each node checks the FL server's certificate against its kit, and NVFLARE nodes also
+       present their own.
+
+We also recommend:
+
+- **A WAF on the distribution**, with managed rule sets and a per-IP rate limit above the nodes' polling. The NLB
+  filters no paths, so CloudFront and the WAF are the only layer-7 gate.
+- **Dropping the** ``X-Job-Credential`` **header on** ``/api/*``. The FL server authenticates its callbacks to
+  ``flip-api`` with it, and those calls stay inside the workload account (``FLIP_API_INTERNAL_URL``), so a request
+  that brings it through the edge did not come from the FL server.
 
 .. _deploy-central-hub-aws-lza-account:
 
@@ -234,7 +276,7 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
 
    # DNS: false until the account has a hosted zone (see below)
    MANAGE_DNS=false
-   ALB_SUBDOMAIN=<ui name>
+   HUB_DOMAIN=<ui name>
    NLB_SUBDOMAIN=<fl name>
 
    # From the networking account, passed straight to Terraform
@@ -256,8 +298,9 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
    COGNITO_ADMIN_EMAIL=<address>
    COGNITO_RESEARCHER_EMAIL=<address>
 
-- ``ALB_SUBDOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
-  used to name resources.
+- ``HUB_DOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
+  used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` before v0.18: a Terraform goal stops until an env
+  file that still uses the old name is renamed, and the GitHub environment needs a ``HUB_DOMAIN`` variable.
 - **Production:** the edge also serves production FL traffic on 443, which perimeter firewalls that reset TLS on
   other ports let through. Set ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment so
   kits dial it; 8002 stays open for trusts set up before, and for a trust that pins ``FL_EDGE_PORT_OVERRIDE=8002``
@@ -286,13 +329,13 @@ certificates, so the stack applies in an account with no zone. If the zone later
 ``MANAGE_DNS=true`` and apply again.
 
 The internal load balancer's web listener terminates TLS either way. With ``MANAGE_DNS=true`` it uses this stack's
-own certificate. Otherwise the platform team issues one for ``ALB_SUBDOMAIN`` into the account, validated in the zone
+own certificate. Otherwise the platform team issues one for ``HUB_DOMAIN`` into the account, validated in the zone
 they keep, and Terraform finds it by name, so it must be issued **before the first apply**: the plan fails without
 it. The relay passes TLS through, so the edge's origin in the networking account must be HTTPS-only.
 
-The edge checks that certificate against the host it forwards, so the API answers on ``ALB_SUBDOMAIN`` only, never
+The edge checks that certificate against the host it forwards, so the API answers on ``HUB_DOMAIN`` only, never
 on the distribution's default ``*.cloudfront.net`` domain. Attach the real domain (below) before building the UI or
-giving trusts a URL: ``CENTRAL_HUB_API_URL`` is ``https://<ALB_SUBDOMAIN>/api``.
+giving trusts a URL: ``CENTRAL_HUB_API_URL`` is ``https://<HUB_DOMAIN>/api``.
 
 Attaching the real domain
 -------------------------
@@ -315,7 +358,7 @@ The edge is built from the workload stack's outputs, so the two are always appli
 
 1. **Issue the web listener's certificate** (only with ``MANAGE_DNS=false``). *Who: platform team.*
 
-   A certificate for ``ALB_SUBDOMAIN`` in the workload account, validated in the zone they keep. The workload plan
+   A certificate for ``HUB_DOMAIN`` in the workload account, validated in the zone they keep. The workload plan
    fails until it is issued. With ``MANAGE_DNS=true`` the stack issues its own certificate; skip this step.
 
 2. **Apply the workload stack.** *Who: FLIP admin (or CI).*
@@ -331,7 +374,7 @@ The edge is built from the workload stack's outputs, so the two are always appli
 
 4. **Point the workload stack at the edge.** *Who: FLIP admin (or CI).*
 
-   Set ``TF_VAR_lza_web_edge_domain`` to ``ALB_SUBDOMAIN``, the name the API answers on, and
+   Set ``TF_VAR_lza_web_edge_domain`` to ``HUB_DOMAIN``, the name the API answers on, and
    ``TF_VAR_lza_web_edge_distribution_arn`` to the edge distribution's ARN, then apply again. This grants the edge
    read access to the UI bucket and points bucket CORS and the Cognito callback URLs at the edge. Where the estate
    serves the public demo, set ``TF_VAR_lza_web_demo_distribution_arn`` to the demo's distribution in the same

@@ -130,8 +130,10 @@ Also worth knowing:
 - **The update must be floating point.** Clipping and noise cannot privatise an integer, and a counter such as
   BatchNorm's ``num_batches_tracked`` reveals how many steps a site trained. The apps therefore never send integer
   buffers: ``flip.flower.model_state.exchange_arrays`` builds the record from the floating-point state, and
-  ``load_exchange_arrays`` loads one while keeping the site's own counters. An update that still carries an integer
-  array is refused.
+  ``load_exchange_arrays`` loads one while keeping the site's own counters. A reply built from the full
+  ``state_dict``, as apps written before v0.18 build it, has the counters dropped before it leaves the site. Any
+  other mismatch with the global model's keys, and an integer array the global model carries too, fails the site's
+  round with an error the hub records.
 - **The mechanism is Flower's** ``LocalDpMod``. FLIP's mod builds it from the run config each round and adds the
   checks and the clipping report above.
 
