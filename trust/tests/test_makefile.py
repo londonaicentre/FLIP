@@ -346,7 +346,6 @@ class MigrateTrustLayout(unittest.TestCase):
 echo "docker $*" >> "$CALLS"
 case "$*" in
   "network inspect -f {{.Driver}} deploy_trust-network-9") echo overlay ;;
-  "network inspect -f {{range .Containers}}"*) echo "gateway_abc-endpoint " ;;
   "volume inspect trust9_trust-local-loki-data") ;;
   "network inspect "*|"volume inspect "*) exit 1 ;;
 esac
@@ -358,6 +357,9 @@ esac
             docker = Path(tmp).resolve() / "docker"
             docker.write_text(stub)
             docker.chmod(0o755)
+            sleep = docker.with_name("sleep")
+            sleep.write_text("#!/bin/sh\n")
+            sleep.chmod(0o755)
             calls = Path(tmp) / "calls"
             calls.touch()
             env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}

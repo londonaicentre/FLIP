@@ -254,7 +254,6 @@ endif
 # (TRUST_PROJECT), its network (TRUST_NETWORK) and its XNAT's project (XNAT_STACK): fixed names on a
 # deployed host, slot-numbered ones in development, where two trusts share a host.
 TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
-XNAT_PROJECT := $(XNAT_STACK)
 # The approved-cohort membership store (FLIP#857): ONE resolved host path, handed to compose in
 # TRUST_VARS so the directory $(ensure_snapshot_dir) prepares is the one compose mounts. The
 # deployed default is absolute, like the OMOP and Orthanc dirs, so it names the same place on a
@@ -652,7 +651,7 @@ check-node:
 	$(require_kit_file)
 	@$(DECLARED_HASHES) \
 	| python3 deploy/scripts/check_node.py --site --project $(TRUST_PROJECT) \
-	  --xnat-stack $(XNAT_PROJECT) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
+	  --xnat-stack $(XNAT_STACK) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
 	  --kit-file '$(subst ','"'"',$(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),$(CURDIR)/$(KIT_FILE)))' \
 	  --out '$(subst ','"'"',$(CHECKS_OUT))' --declared-hashes /dev/stdin
 
@@ -1019,6 +1018,9 @@ _upgrade-trust-apply:
 # returns before a swarm overlay has left the node's own list, so the step waits for it: the bridge
 # of the same name cannot be created while the overlay is still listed.
 TRUST_NAMED_VOLUMES := trust-local-loki-data trust-local-grafana-data
+# The sub-make below is named through XNAT_MAKE, not $(MAKE): make runs a recipe line naming $(MAKE) even
+# under `make -n`, and this line stops the trust.
+XNAT_MAKE = $(MAKE) --no-print-directory -C xnat
 MIGRATE_RESUME = echo "   XNAT, if stopped, was backed up first. Once fixed, run the same upgrade-trust again with XNAT_PREPARED=1."
 migrate-trust-layout:
 	$(require_kit)
@@ -1033,7 +1035,7 @@ migrate-trust-layout:
 	  echo "   Nothing was stopped."; exit 1; \
 	fi; \
 	echo "🔀 Moving $(KIT) off $(LEGACY_TRUST_NETWORK) to $(TRUST_NETWORK), a bridge, with XNAT as Compose project $(XNAT_STACK) (FLIP#2356)..."; \
-	$(MAKE) --no-print-directory -C xnat xnat-stack-down STACK=$(LEGACY_XNAT_STACK) && \
+	$(XNAT_MAKE) xnat-stack-down STACK=$(LEGACY_XNAT_STACK) && \
 	$(TRUST_VARS) TRUST_NETWORK_NAME=$(LEGACY_TRUST_NETWORK) \
 	  ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(LEGACY_TRUST_PROJECT) down && \
 	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null || { $(MIGRATE_RESUME); exit 1; }; \
@@ -1461,11 +1463,8 @@ create-networks-core:
 # Prefixed like every other per-instance network — a trust number alone does not isolate them,
 # since a second hub hands out slot 1 again. The loaded kit's TRUST_NETWORK_SUBNET applies to its
 # own slot's network only.
-create-networks-trust-1:
-	$(call ensure_trust_network,$(INSTANCE_PREFIX)deploy_trust-network-1,$(if $(filter 1,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
-
-create-networks-trust-2:
-	$(call ensure_trust_network,$(INSTANCE_PREFIX)deploy_trust-network-2,$(if $(filter 2,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
+create-networks-trust-%:
+	$(call ensure_trust_network,$(call slot_trust_network,$*),$(if $(filter $*,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
 
 # A deployed host runs one trust, on its own fixed-name network (create-trust-network), so it gets
 # no development trust networks.
@@ -1486,7 +1485,7 @@ create-trust-network:
 remove-networks:
 	@echo "🗑️  Removing all trust networks..."
 	@docker network rm $(INSTANCE_PREFIX)deploy_central-hub-trust-apis-network $(INSTANCE_PREFIX)deploy_fl-net-1 $(INSTANCE_PREFIX)deploy_fl-net-2 2>/dev/null || true
-	@docker network rm $(INSTANCE_PREFIX)deploy_trust-network-1 $(INSTANCE_PREFIX)deploy_trust-network-2 $(if $(TRUST_NUM),$(TRUST_NETWORK)) 2>/dev/null || true
+	@docker network rm $(call slot_trust_network,1) $(call slot_trust_network,2) $(if $(TRUST_NUM),$(TRUST_NETWORK)) 2>/dev/null || true
 	@echo "✅ Trust networks removed!"
 
 # With a KIT on slot 3 or above, or on a deployed host, its own network comes back too (create-trust-network).

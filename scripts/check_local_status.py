@@ -643,28 +643,14 @@ def main(
 
             # trust/Makefile names the project from the kit's FL_KIT_SLOT_NUMBER.
             for project in sorted({f"{INSTANCE_PREFIX}xnat{k.slot_number}" for k in trust_kits if k.slot_number}):
-                success, rows = run_command(
-                    [
-                        "docker",
-                        "ps",
-                        "-a",
-                        "--filter",
-                        f"label=com.docker.compose.project={project}",
-                        "--format",
-                        "{{.Names}}:{{.State}}",
-                    ]
-                )
-                if not success:
-                    print_status("WARN", f"Could not list XNAT project '{project}'")
-                    continue
-                found = [line.rsplit(":", 1) for line in rows.splitlines() if ":" in line]
-                if not found:
+                containers = discover_compose_containers(project)
+                if not containers:
                     print_status("FAIL", f"XNAT project '{project}' has no containers")
-                for name, state in found:
-                    if state == "running":
-                        print_status("PASS", f"XNAT container '{name}' is running")
+                for c in containers.values():
+                    if c.running:
+                        print_status("PASS", f"XNAT container '{c.name}' is running")
                     else:
-                        print_status("FAIL", f"XNAT container '{name}' is {state}")
+                        print_status("FAIL", f"XNAT container '{c.name}' is {c.status}")
         except Exception as e:
             print_status("WARN", f"Could not check XNAT: {e}")
 

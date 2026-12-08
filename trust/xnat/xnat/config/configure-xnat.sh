@@ -318,22 +318,20 @@ sleep 10 # Additional wait to ensure XNAT is fully up before proceeding
 # with XNAT_SITE_URL if an externally reachable URL is ever needed (e.g. for SMTP links).
 # Re-issued on converge too: idempotent, and an instance migrated from 1.9.x boots with siteUrl
 # empty and re-reports itself uninitialised (every request 302s to /setup) until this lands.
+#
+# processingUrl is the URL the Container Service hands its jobs as XNAT_HOST (else siteUrl). Set by
+# the Compose deploy, whose converter jobs run on the host's network and reach xnat-web through its
+# published port (docker-compose-stack.yml, FLIP#2356); elsewhere jobs resolve the siteUrl.
+site_config="\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\""
+if [[ -n "${XNAT_PROCESSING_URL:-}" ]]; then
+  echo "Container Service jobs will reach XNAT at ${XNAT_PROCESSING_URL}."
+  site_config+=", \"processingUrl\": \"${XNAT_PROCESSING_URL}\""
+fi
 echo "Activating XNAT instance..."
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \
-  -d "{\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\"}"
-
-# The URL the Container Service hands its jobs as XNAT_HOST (processingUrl, else siteUrl). Set by
-# the Compose deploy, whose converter jobs run on the host's network and reach xnat-web through its
-# published port (docker-compose-stack.yml, FLIP#2356); elsewhere jobs resolve the siteUrl.
-if [[ -n "${XNAT_PROCESSING_URL:-}" ]]; then
-  echo "Setting the processing URL for Container Service jobs to ${XNAT_PROCESSING_URL}..."
-  xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
-    -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
-    -H "Content-Type: application/json" \
-    -d "{\"processingUrl\": \"${XNAT_PROCESSING_URL}\"}"
-fi
+  -d "{${site_config}}"
 
 # Make FLIP's administrator, signed in as the built-in admin. It is created disabled and enabled only
 # once it holds its roles, so a run that stops part-way leaves an account that cannot sign in, and the
