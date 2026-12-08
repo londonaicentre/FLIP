@@ -42,7 +42,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | `trust/AGENTS.md` | Trust stack, kit files, trust data + seeding, XNAT/PACS env vars, trust-internal service auth, registration and keys, FL client isolation |
 | `trust/*/AGENTS.md` | Per-service detail (trust-api, imaging-api, data-access-api, omop-db); the cohort security rules are in `trust/data-access-api/AGENTS.md` |
 | `trust/deploy/AGENTS.md` | The trust node by target (Helm, Snowflake, Terraform on Azure and AWS, Ansible), site upgrades, the one-registry rule |
-| `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, debug mode, Docker networks and Swarm mode |
+| `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, Docker networks and Swarm mode |
 | `deploy/aws/AGENTS.md` | Terraform, the CI plan/apply/drift flow, image tags and deploys |
 | `fl-services/AGENTS.md` | FL images, provisioning, `FL_*` env vars, `FL_API_KEY`, NVFLARE project studies |
 | `fl-tutorials/AGENTS.md` | Tutorials and the shared dataset tooling, the no-download rule for FL apps |
@@ -81,7 +81,7 @@ make up-no-trust           # Start central hub only
 make up-trusts             # Start trust services only
 make down                  # Stop all services
 make restart               # Stop and restart all
-make restart-no-trust      # Recreate the flip-api container only (flip-db, FL services and trusts stay up; honours DEBUG; starts a stopped flip-db, keycloak or object-store)
+make restart-no-trust      # Recreate the flip-api container only (flip-db, FL services and trusts stay up; starts a stopped flip-db, keycloak or object-store)
 make build                 # Build the hub and trust images (--no-cache; does not start); the FL images: `make build-fl`
 make lock                  # Regenerate every uv.lock from its pyproject.toml
 make ui                    # Start UI only
@@ -95,10 +95,6 @@ make recreate-networks     # Remove + recreate all networks (every one a bridge,
 make central-hub           # Start flip-api + database (no UI)
 make print-docker-tag      # Print the resolved DOCKER_TAG value
 make check-aws-access      # Verify the AWS CLI is installed and credentials resolve (no longer part of `make up`)
-make debug SERVICE=<name>  # Restart service in debug mode (port 5678)
-make debug-off SERVICE=<name>
-make debug-all             # Debug all API services
-make debug-off-all         # Remove all debug modes
 make deploy-trust-k8s      # Deploy trust services to Kubernetes via Helm (forwards to trust/deploy/helm)
 make undeploy-trust-k8s    # Remove trust services from Kubernetes
 ```
@@ -140,8 +136,8 @@ make -C deploy/aws lint   # Three of validate_terraform.yml's checks over that t
 ```
 
 Commands for one tree are in that tree's `AGENTS.md` (the table above): trust registration, kits and seeding in
-`trust/`, trust nodes and site upgrades in `trust/deploy/`, migrations and test data in `flip-api/`, debug mode and
-Docker networks in `deploy/`, the release pipeline in `.github/`.
+`trust/`, trust nodes and site upgrades in `trust/deploy/`, migrations and test data in `flip-api/`, Docker
+networks in `deploy/`, the release pipeline in `.github/`.
 
 ## Workflow Requirements
 

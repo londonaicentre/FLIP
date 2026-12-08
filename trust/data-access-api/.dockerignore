@@ -41,11 +41,19 @@ local.properties
 *.log
 *.err
 
-# Test directories
+# Test directories and what the host's `make test` leaves
 test
 tests
 coverage
 .pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov*
+coverage*.xml
+.coverage
+
+# A development trust's frozen cohort memberships (trust/Makefile, COHORT_SNAPSHOT_DIR_HOST)
+.snapshots
 
 # Virtual environment
 .venv

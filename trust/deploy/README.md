@@ -39,7 +39,6 @@ make -C trust up-trust KIT=<CODE> HUB=prod   # against a remote hub
 
 - `up-trust`: base + backend overlay, plus the GPU, MONAI Label and `Trust_1` overrides when they apply (up to five files).
 - `up-fl-clients-kit`: the same set without MONAI Label.
-- The debug targets: base + backend + MONAI Label (when on) + the debug override. They never add the GPU or `Trust_1` overlays.
 - Every one of them, and the node check's drift render, adds the site CA overlay when the kit sets `SITE_CA_BUNDLE`.
 - `compose.test.yml` is never combined with any of them.
 
@@ -53,7 +52,6 @@ make -C trust up-trust KIT=<CODE> HUB=prod   # against a remote hub
 | `compose_trust.<env>.monailabel.yml` | Optional MONAI Label server for AI-assisted annotation in the XNAT OHIF viewer | Only when the kit or the command line sets `MONAI_LABEL=true` (`MONAILABEL_OVERRIDE`) |
 | `compose_trust.site-ca.yml` | Mounts the host's CA bundle read-only into `trust-api` and points `SSL_CERT_FILE` at it, for a site whose proxy re-signs HTTPS with its own CA | Only when the kit sets `SITE_CA_BUNDLE` (`SITE_CA_OVERRIDE`, part of `DOCKER_COMPOSE_CMD`). One file for development and production |
 | `compose_trust-1_override.yml` | Publishes the trust APIs on host ports | Dev only, and only for the trust holding FL slot `Trust_1` (`TRUST_OVERRIDE`) — the override binds one fixed port set, so exactly one trust can claim it |
-| `compose_trust.development.debug.override.yml` | debugpy ports + `DEBUG` env on the three APIs | `make -C trust debug-trust-api` / `debug-imaging-api` / `debug-data-access-api`. **Dev only**: there is no `prod` variant and the filename is hardcoded rather than `<env>`-interpolated, so these targets do not work when `HUB` is set |
 | `compose.test.yml` | Integration-test stack (`omop-db-test` + `data-access-api-test`) | Testcontainers from pytest, and CI (`test_trust_{trust_api,data_access_api}.yml`). Not part of any `make up` path |
 
 Dev pulls repo-built images from GHCR by default (`pull_policy: always`); `BUILD=true` rebuilds from the

@@ -346,24 +346,28 @@ class MigrateTrustLayout(unittest.TestCase):
 echo "docker $*" >> "$CALLS"
 case "$*" in
   "network inspect -f {{.Driver}} deploy_trust-network-9") echo overlay ;;
-  "network inspect -f {{range .Containers}}"*) echo "gateway_abc-endpoint " ;;
   "volume inspect trust9_trust-local-loki-data") ;;
   "network inspect "*|"volume inspect "*) exit 1 ;;
 esac
 """
 
-    def migrate(self, stub: str, hub: str = "prod", fails: bool = False) -> str:
+    OUTPUT = "--- make output ---\n"
+
+    def migrate(self, stub: str, hub: str = "prod", fails: bool = False, dry: bool = False) -> str:
         """The docker calls migrate-trust-layout makes against ``stub``, then its output."""
         with tempfile.TemporaryDirectory() as tmp:
             docker = Path(tmp).resolve() / "docker"
             docker.write_text(stub)
             docker.chmod(0o755)
+            sleep = docker.with_name("sleep")
+            sleep.write_text("#!/bin/sh\n")
+            sleep.chmod(0o755)
             calls = Path(tmp) / "calls"
             calls.touch()
             env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}
-            result = run_target("migrate-trust-layout", env=env, hub=hub)
+            result = run_target("migrate-trust-layout", env=env, hub=hub, dry=dry)
             assert (result.returncode != 0) == fails, result.stdout + result.stderr
-            return calls.read_text() + result.stdout
+            return calls.read_text() + self.OUTPUT + result.stdout
 
     def test_a_legacy_node_is_stopped_moved_to_a_bridge_and_keeps_its_volumes(self):
         out = self.migrate(self.LEGACY)
@@ -380,6 +384,14 @@ esac
         assert [out.index(step) for step in steps] == sorted(out.index(step) for step in steps), out
         assert "com.docker.compose.volume=trust-local-grafana" not in out, "a volume the node never had is not made"
         assert "volume rm" not in out, "the old volumes stay, for a rollback"
+
+    def test_a_dry_run_stops_nothing(self):
+        """make runs a recipe line naming $(MAKE) even under -n; the stop line must not be one."""
+        out = self.migrate(self.LEGACY, dry=True)
+        calls = out.split(self.OUTPUT)[0].splitlines()  # the stub's log, not make's echo of the recipe
+        for step in (" down", "network rm", "stack rm", "volume create", "network create"):
+            assert not any(step in call for call in calls), (step, calls)
+        assert "xnat-stack-down STACK=xnat9" in out, "the step is still shown"
 
     def test_the_bridge_waits_for_the_overlay_to_leave_the_node(self):
         """Swarm removes an overlay asynchronously: it is still listed for a moment after `docker network rm`."""
@@ -737,6 +749,28 @@ class SiteCaBundle(unittest.TestCase):
                 assert "site-ca" not in "".join(self.compose_commands(verb, kit)), verb
 
 
+TRUST_1_KIT = kit_with("FL_KIT_SLOT=Trust_9\nFL_KIT_SLOT_NUMBER=9\n", "FL_KIT_SLOT=Trust_1\nFL_KIT_SLOT_NUMBER=1\n")
+
+
+class TrustOneHostPorts(unittest.TestCase):
+    """compose_trust-1_override.yml is for the development trust on slot Trust_1 alone (trust/deploy/README.md)."""
+
+    PROBE = "trust-override: ; @echo '[$(TRUST_OVERRIDE)]'\n"
+
+    def override(self, hub: str, kit: str) -> str:
+        result = run_target("trust-override", hub=hub, kit=kit, probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return next(line for line in result.stdout.splitlines() if line.startswith("["))
+
+    def test_development_trust_1_gets_the_overlay(self):
+        assert self.override("", TRUST_1_KIT) == "[-f deploy/compose/compose_trust-1_override.yml]"
+
+    def test_no_deployed_trust_and_no_other_slot_gets_it(self):
+        for hub, kit in (("stag", TRUST_1_KIT), ("prod", TRUST_1_KIT), ("", KIT)):
+            with self.subTest(hub=hub, kit=kit[-40:]):
+                assert self.override(hub, kit) == "[]"
+
+
 GOVERNED_KIT = KIT + "ACCESS_POLICY_FILE=./governance.SCR.toml\n"
 FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flower")
 # Also on the command line: CI runs this suite from `make ... FL_BACKEND=nvflare`, whose MAKEFLAGS
@@ -744,9 +778,7 @@ FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flo
 ON_FLOWER = "FL_BACKEND=flower"
 
 
-def _reload(
-    probe_output: str, policy: bool = True, logged: str = "", up_debug: str = ""
-) -> tuple[subprocess.CompletedProcess[str], str]:
+def _reload(probe_output: str, policy: bool = True, logged: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
     """Run reload_governance.sh on NVFLARE against a stub docker; return the result and the calls it made.
 
     The stub prints ``probe_output`` for every ``compose run`` probe and a ``[governance]`` line naming
@@ -760,7 +792,7 @@ def _reload(
         stub = Path(tmp) / "docker"
         stub.write_text(
             "#!/bin/sh\n"
-            'echo "DEBUG=$DEBUG $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
+            'echo " $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
             'case "$*" in *" run "*) echo "$PROBE";; *" logs "*) echo "[governance] $LOGGED";; esac\n'
         )
         stub.chmod(0o755)
@@ -773,7 +805,6 @@ def _reload(
             "SERVICES": "data-access-api fl-governance-init",
             "COMPOSE": "docker compose -p trust9",
             "COMPOSE_UP": "docker compose -p trust9",
-            "UP_DEBUG": up_debug,
             "TRUST_PROJECT": "trust9",
             "POLICY_DOC": str(doc) if policy else "",
             "GOVERNANCE_INIT": "fl-governance-init",
@@ -908,11 +939,9 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_recreates_then_checks_the_document_it_validated(self):
         """With both probes passing it recreates without pulling and reads back the document's hash."""
-        result, calls = _reload(probe_output="--extract --assert-rendered", up_debug="true")
+        result, calls = _reload(probe_output="--extract --assert-rendered")
         assert result.returncode == 0, result.stdout + result.stderr
         assert "up -d --no-deps --force-recreate --pull never data-access-api fl-governance-init" in calls, calls
-        assert "DEBUG=true up " in calls, calls  # DEBUG reaches the recreate, and only there
-        assert "DEBUG=true run " not in calls, calls
         assert "✅ data-access-api enforces the document you validated" in result.stdout, result.stdout
         mismatch, _ = _reload(probe_output="--extract --assert-rendered", logged="policy sha256=000000000000")
         assert mismatch.returncode == 1, mismatch.stdout

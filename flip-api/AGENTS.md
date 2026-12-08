@@ -45,12 +45,11 @@ make test          # ruff + mypy + pytest (unit + integration)
 make unit_test     # ruff + mypy + pytest unit + step function tests
 make integration_test  # ruff + mypy + the integration tests (a throwaway Postgres via Testcontainers)
 make local_test    # Tests without Docker (same suite as unit_test)
-make lint          # ruff check --fix (in Docker)
-make mypy          # mypy type check (in Docker)
+make lint          # ruff check --fix (this host's venv)
+make mypy          # mypy type check (this host's venv)
 make build         # docker compose build
 make up            # Start flip-db then flip-api
 make down          # Stop flip-api then flip-db
-make debug         # Restart in debug mode (port 5678)
 make migrate       # alembic upgrade head (apply migrations)
 make migration MESSAGE="..."   # autogenerate a revision from the model diff (flip-db must be up)
 make migration_downgrade       # alembic downgrade -1

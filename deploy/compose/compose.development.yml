@@ -153,7 +153,7 @@ services:
   # S3_PUBLIC_ENDPOINT_URL), while the fl-api fetches bundles at object-store:9000 over the
   # docker network. Both ports bind to loopback: the keys are the repo's dev placeholders
   # and the store's root user, and docker's iptables rules sit ahead of most host firewalls
-  # — a remote dev box is reached through an SSH tunnel, like the debug ports. The console
+  # — a remote dev box is reached through an SSH tunnel. The console
   # on 9001 (sign in with the two keys) browses objects. `make clean-object-store` empties
   # the directory; `make down` keeps it.
   # Not 1.0.0: it answered HTTP 500 to most presigned-POST uploads, which is how every model
@@ -227,15 +227,8 @@ services:
       additional_contexts:
         fl_apps: ../fl-apps
       dockerfile: Dockerfile
-      target: development
     ports:
       - "${HUB_BIND_ADDRESS:-127.0.0.1}:${API_PORT}:8000"
-      # Bound to loopback: an open debugpy port is arbitrary code execution for
-      # anyone who can reach it, and docker's iptables rules sit ahead of most host
-      # firewalls. This was the intent behind the network driver_opts added with the
-      # debugger in nhsflame#311, which never applied because the networks are
-      # external — compose ignores driver options there (FLIP#959).
-      - 127.0.0.1:${API_DEBUG_PORT:-5678}:5678
     depends_on:
       flip-db:
         condition: service_started
@@ -249,8 +242,6 @@ services:
     volumes:
       - ../flip-api/src/:/app/src/
       - ../flip-api/entrypoint.sh:/app/entrypoint.sh
-      - ../flip-api/tests/:/app/tests/
-      - ../flip-api/.vscode:/app/.vscode
       # Bind-mount the base FL app templates over the baked-in copy so template edits take effect
       # without a rebuild (the bundler reads them from FL_APP_BASE_DIR=/app/fl-apps). FLIP#724.
       - ../fl-apps/:/app/fl-apps/
@@ -303,7 +294,6 @@ services:
       # (override via LOG_LEVEL in .env.development) so debug-level
       # diagnostics are still visible during development.
       - LOG_LEVEL=${LOG_LEVEL:-DEBUG}
-      - DEBUG=${DEBUG}
       # SigV4 needs a region even against RustFS, which accepts any; `:?` fails at `up`
       # rather than at the first presign (botocore InvalidRegionError → 500).
       - AWS_REGION=${AWS_REGION:?AWS_REGION must be set in the env file}
@@ -363,8 +353,7 @@ services:
       # `make register-trusts` populates the per-trust kit file's managed
       # block instead of leaving `<run-make-sync-trust-kit>` placeholders.
       # Keep this list in lockstep with HUB_SHARED_ENV_KEYS in that script.
-      # (AES_KEY_BASE64, TRUST_API_KEY_HEADER, FL_BACKEND and
-      # UPLOADED_FEDERATED_DATA_BUCKET are passed above.)
+      # (AES_KEY_BASE64, TRUST_API_KEY_HEADER and FL_BACKEND are passed above.)
       - CENTRAL_HUB_API_URL=${CENTRAL_HUB_API_URL}
       - FLOWER_KIT_DATE=${FLOWER_KIT_DATE}
       - FLARE_KIT_DATE=${FLARE_KIT_DATE}

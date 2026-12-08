@@ -43,7 +43,6 @@ DEV_COMPOSE_FILES = (
     "deploy/compose/compose.development.yml",
     "deploy/compose/compose.development.nvflare.yml",
     "deploy/compose/compose.development.flower.yml",
-    "deploy/compose/compose.development.debug.override.yml",
 )
 
 # Interpolated by the composes but supplied by make, not the env file:

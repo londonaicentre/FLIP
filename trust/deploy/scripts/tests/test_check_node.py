@@ -114,7 +114,7 @@ def test_a_container_is_found_by_its_compose_or_swarm_label() -> None:
 
 def test_a_container_answers_what_the_shared_checks_ask() -> None:
     node = FakeDocker({"docker ps": (True, "trust1-orthanc-1")})
-    _assert(node.container_port("x") is None, "no port guessed: the checks' 8000, never a debug port beside it")
+    _assert(node.container_port("x") is None, "no port guessed: the checks' 8000")
     _assert(node.container_state("x") == (True, 2), "its state is running and its restart count")
     restarting = {**INSPECT, "State": {"Running": True, "Restarting": True}}
     looping = FakeDocker({"docker inspect": (True, json.dumps([restarting]))})

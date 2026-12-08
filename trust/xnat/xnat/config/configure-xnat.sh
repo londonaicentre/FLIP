@@ -179,14 +179,24 @@ if ! jq -en --arg ae "${XNAT_AETITLE}" \
   exit 1
 fi
 
+# DQR keeps a PACS label in at most 100 characters (Pacs.label is @Size(max = 100)) and fails a save
+# that breaks the limit, part-way through the writes below. jq counts code points whatever the locale.
+if ! jq -en --arg label "${PACS_LABEL}" '$label | length <= 100' >/dev/null; then
+  echo "ERROR: PACS_LABEL (pacs.label in the Helm chart) must be at most 100 characters, XNAT's limit for a" \
+    "PACS label, got '${PACS_LABEL}'" >&2
+  exit 1
+fi
+
 # PACS_ADDITIONAL, held to the rules the default PACS's values are held to above, before XNAT is
-# touched. A PACS is one AE title at one host and port, so two entries may share an AE title.
+# touched. A PACS is one AE title at one host and port, so two entries may share an AE title. They
+# may not share a label, the default's PACS_LABEL included: DQR keeps one registration per label (a
+# unique constraint), and a clash would fail the run part-way through the writes below (FLIP#2368).
 pacs_additional="${PACS_ADDITIONAL:-[]}"
 if ! jq -e 'type == "array"' <<< "$pacs_additional" >/dev/null 2>&1; then
   echo "ERROR: PACS_ADDITIONAL must be a JSON list of PACS, got '${PACS_ADDITIONAL}'" >&2
   exit 1
 fi
-pacs_problem=$(jq -rn --argjson additional "$pacs_additional" \
+pacs_problem=$(jq -rn --argjson additional "$pacs_additional" --arg label "${PACS_LABEL}" \
   --arg ae "${PACS_AETITLE}" --arg host "${PACS_HOST}" --arg port "${PACS_QR_PORT}" '
   def whole($min; $max): type == "number" and . == floor and . >= $min and . <= $max;
   def time_of_day: type == "string" and test("^(([01][0-9]|2[0-3]):[0-5][0-9]|[0-9]:[0-5][0-9]|24:00)$");
@@ -214,6 +224,8 @@ pacs_problem=$(jq -rn --argjson additional "$pacs_additional" \
       | "needs \($key), a non-empty string" ),
     ( select(.qrPort | whole(1; 65535) | not) | "needs qrPort, a whole number from 1 to 65535" ),
     ( select(has("label") and (.label | type != "string" or . == "")) | "has a label that is not a non-empty string" ),
+    ( select(.label | type == "string" and length > 100)
+      | "has a label longer than 100 characters, the most XNAT keeps in a PACS label" ),
     ( select(has("supportsExtendedNegotiations") and (.supportsExtendedNegotiations | type != "boolean"))
       | "needs supportsExtendedNegotiations to be true or false" ),
     ( select(has("default") and .default != false)
@@ -229,6 +241,9 @@ pacs_problem=$(jq -rn --argjson additional "$pacs_additional" \
         end ),
     ( [$additional[] | objects | .name] | group_by(.)[] | select(length > 1)
       | "the name \(.[0]) is declared \(length) times" ),
+    ( [$label] + [$additional[] | objects | .label // .name] | group_by(.)[] | select(length > 1)
+      | "the label \(.[0]) is declared \(length) times, counting PACS_LABEL (pacs.label in the Helm chart) and"
+        + " the name of an entry without a label: XNAT keeps one PACS per label" ),
     ( [{aeTitle: $ae, host: $host, qrPort: $port}] + [$additional[] | objects]
       | group_by([.aeTitle, .host, (.qrPort | tostring)])[] | select(length > 1)
       | "\(.[0].aeTitle) at \(.[0].host):\(.[0].qrPort) is declared \(length) times" );
@@ -318,22 +333,20 @@ sleep 10 # Additional wait to ensure XNAT is fully up before proceeding
 # with XNAT_SITE_URL if an externally reachable URL is ever needed (e.g. for SMTP links).
 # Re-issued on converge too: idempotent, and an instance migrated from 1.9.x boots with siteUrl
 # empty and re-reports itself uninitialised (every request 302s to /setup) until this lands.
+#
+# processingUrl is the URL the Container Service hands its jobs as XNAT_HOST (else siteUrl). Set by
+# the Compose deploy, whose converter jobs run on the host's network and reach xnat-web through its
+# published port (docker-compose-stack.yml, FLIP#2356); elsewhere jobs resolve the siteUrl.
+site_config="\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\""
+if [[ -n "${XNAT_PROCESSING_URL:-}" ]]; then
+  echo "Container Service jobs will reach XNAT at ${XNAT_PROCESSING_URL}."
+  site_config+=", \"processingUrl\": \"${XNAT_PROCESSING_URL}\""
+fi
 echo "Activating XNAT instance..."
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \
-  -d "{\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\"}"
-
-# The URL the Container Service hands its jobs as XNAT_HOST (processingUrl, else siteUrl). Set by
-# the Compose deploy, whose converter jobs run on the host's network and reach xnat-web through its
-# published port (docker-compose-stack.yml, FLIP#2356); elsewhere jobs resolve the siteUrl.
-if [[ -n "${XNAT_PROCESSING_URL:-}" ]]; then
-  echo "Setting the processing URL for Container Service jobs to ${XNAT_PROCESSING_URL}..."
-  xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
-    -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
-    -H "Content-Type: application/json" \
-    -d "{\"processingUrl\": \"${XNAT_PROCESSING_URL}\"}"
-fi
+  -d "{${site_config}}"
 
 # Make FLIP's administrator, signed in as the built-in admin. It is created disabled and enabled only
 # once it holds its roles, so a run that stops part-way leaves an account that cannot sign in, and the
@@ -758,6 +771,7 @@ pacs_declared=$(jq -cn \
       threads: ($window.threads // 1), utilizationPercent: ($window.utilizationPercent // 100)}]' \
   --args "${avail_day_list[@]}")
 
+# shellcheck disable=SC2016 # jq's variables, not the shell's
 pacs_jq_defs='
 def identity: [.aeTitle, .host, .queryRetrievePort];
 def payload: {
@@ -772,16 +786,41 @@ def payload: {
   storable: true,
   supportsExtendedNegotiations
 };
+# "<label> (id <id>)", the label cut short when the whole would pass the 100 characters DQR keeps.
+def temporary_label: " (id \(.id))" as $suffix | .label[:100 - ($suffix | length)] + $suffix;
 '
 
 pacs_payload() {  # pacs_payload <index into pacs_declared>
   jq -c --argjson i "$1" "$pacs_jq_defs"'.[$i] | payload' <<< "$pacs_declared"
 }
 
+# A relabel's body: the registration's fields as XNAT lists them, under its temporary label. Its
+# address and default flag stay as they are, so a run that stops after a relabel leaves retrieval as
+# it was. DQR's PUT sets only the fields a body carries (Pacs.copySettings skips nulls).
+pacs_relabel_payload() {  # pacs_relabel_payload <registration id>
+  jq -c --argjson id "$1" "$pacs_jq_defs"'
+    first(.[] | select(.id == $id))
+    | {aeTitle, defaultQueryRetrievePacs, defaultStoragePacs, host, ormStrategySpringBeanId, queryRetrievePort,
+       queryable, storable, supportsExtendedNegotiations, label: temporary_label}' <<< "$existing_pacs"
+}
+
 # What to do to each registration, as tab-separated lines: action, registration id ("-" for a
-# creation, since `read` collapses an empty field), index into pacs_declared ("-" for a removal), AE
-# title, host:port and the drifted fields. Removals come first and the default PACS last, so the
-# others have given up a default flag before it takes it.
+# creation, since `read` collapses an empty field), index into pacs_declared ("-" for a relabel or a
+# removal), AE title, host:port and the drifted fields (a relabel's temporary label). Relabels come
+# first, then the default PACS, then the others, and removals last. DQR takes the default flags from
+# every other registration itself when it saves a new default, and a relabel leaves the flag where it
+# is, so nothing takes the default away before the new one holds it: a run that stops part-way
+# leaves XNAT the default PACS it had or the new one. Every query imaging-api makes relies on it.
+#
+# DQR also keeps one registration per label and one per AE title, host and port (unique constraints,
+# FLIP#2368), and the validation above refuses either declared twice. A declared AE title, host and
+# port belongs to the registration that already holds it (the match below), so no write takes one
+# from another registration, and a registration that is removed holds none. A label can move, though:
+# to the other registration when the default is changed by exchanging AE titles, hosts and ports but
+# not labels, or from a registration being removed to a declared PACS. Each registration's turn is its
+# declared PACS's place in the list, or after them all when it is removed. One holding the label of a
+# PACS written before its turn is first relabelled with its temporary label, and in its turn takes its
+# own label or is removed.
 #
 # Drift is judged over every kit-managed field, not just host+port: label and
 # supportsExtendedNegotiations come from the kit too, and the k8s init job re-runs this script on
@@ -800,9 +839,11 @@ pacs_plan() {  # pacs_plan <listing JSON from GET /xapi/pacs>
                first($existing[] | select(.aeTitle == $ae and (.id as $id | any($exact[]; . == $id) | not)) | .id)
                // null
              else null end ] as $ids
-    | ( $existing[] | select(.id as $id | any($ids[]; . == $id) | not)
-        | ["remove", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", ""] ),
-      ( (range(1; $declared | length), 0) as $i | $declared[$i] as $d
+    | ( $existing[] | . as $entry
+        | (first(range(0; $ids | length) | select($ids[.] == $entry.id)) // ($ids | length)) as $turn
+        | select(any($declared[:$turn][]; .label == $entry.label))
+        | ["relabel", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", temporary_label] ),
+      ( range(0; $declared | length) as $i | $declared[$i] as $d
         | ["\($d.host):\($d.queryRetrievePort)"] as $place
         | if $ids[$i] == null then ["create", "-", $i, $d.aeTitle] + $place + [""]
           else
@@ -811,7 +852,9 @@ pacs_plan() {  # pacs_plan <listing JSON from GET /xapi/pacs>
                  "defaultQueryRetrievePacs", "queryable") | select($entry[.] != $want[.]) ] as $drift
             | [(if $drift == [] then "unchanged" else "update" end), $entry.id, $i, $d.aeTitle] + $place
               + [$drift | join(", ")]
-          end )
+          end ),
+      ( $existing[] | select(.id as $id | any($ids[]; . == $id) | not)
+        | ["remove", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", ""] )
     | @tsv'
 }
 
@@ -845,6 +888,15 @@ while IFS=$'\t' read -r pacs_op pacs_id pacs_index pacs_ae pacs_place pacs_drift
       xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
         -X DELETE "$XNAT_URL/xapi/pacs/${pacs_id}" >/dev/null
       ;;
+    relabel)
+      echo "PACS ${pacs_ae} at ${pacs_place} (id ${pacs_id}) holds a label that a PACS written before it takes:" \
+        "labelling it '${pacs_drift}' until its own update or removal below..."
+      pacs_body=$(pacs_relabel_payload "$pacs_id")
+      xnat_curl -X PUT "$XNAT_URL/xapi/pacs/${pacs_id}" \
+        -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+        -H "Content-Type: application/json" \
+        -d "$pacs_body"
+      ;;
     create)
       echo "Registering PACS '${pacs_ae}' at ${pacs_place}..."
       pacs_body=$(pacs_payload "$pacs_index")
@@ -872,7 +924,7 @@ done <<< "$pacs_todo"
 existing_pacs=$(xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/pacs")
 pacs_todo=$(pacs_plan "$existing_pacs")
 while IFS=$'\t' read -r pacs_op pacs_id pacs_index pacs_ae pacs_place pacs_drift; do
-  [[ -n "$pacs_op" && "$pacs_op" != "remove" ]] || continue
+  [[ "$pacs_op" == create || "$pacs_op" == update || "$pacs_op" == unchanged ]] || continue  # one per declared PACS
   if [[ "$pacs_op" == "create" || "$pacs_drift" == *defaultQueryRetrievePacs* || "$pacs_drift" == *queryable* ]]; then
     if [[ "$pacs_index" == 0 ]]; then
       echo "ERROR: PACS '${pacs_ae}' is not registered as the DQR default queryable PACS after configuration" >&2
@@ -1028,7 +1080,7 @@ converge_availability() {  # converge_availability <AE title> <host:port>
 }
 
 while IFS=$'\t' read -r pacs_op PACS_ID pacs_index pacs_ae pacs_place pacs_drift; do
-  [[ -n "$pacs_op" && "$pacs_op" != "remove" ]] || continue
+  [[ "$pacs_op" == create || "$pacs_op" == update || "$pacs_op" == unchanged ]] || continue  # one per declared PACS
   require_numeric_id "XNAT listed a PACS registration" "$PACS_ID"
   avail_url="$XNAT_URL/xapi/pacs/${PACS_ID}/availability"
   avail_window=$(jq -r --argjson i "$pacs_index" \

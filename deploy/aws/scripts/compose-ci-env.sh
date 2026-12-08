@@ -203,7 +203,7 @@ REQUIRED_KEYS=(
     TRUST_API_KEY_HEADER
 
     # DNS
-    ALB_SUBDOMAIN
+    HUB_DOMAIN
     NLB_SUBDOMAIN
 
     # Images
@@ -259,7 +259,7 @@ OPTIONAL_KEYS=(
 # The LZA keys (FLIP#749): every estate is a platform-managed (LZA) one, and each
 # of these is load-bearing there:
 #
-#   ACCESS_LOGS_BUCKET_NAME     — "" would derive flip-access-logs-<flip_alb_subdomain>,
+#   ACCESS_LOGS_BUCKET_NAME     — "" would derive flip-access-logs-<hub_domain>,
 #                                 a bucket only the retired self-contained mode owned
 #   EFS_PROVISION_IMAGE         — the one-shot EFS-provision utility image; it must
 #                                 come from the ecr-public/ pull-through cache,

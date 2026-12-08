@@ -249,9 +249,10 @@ FLIP touchpoints live in the ``ServerApp`` function, not in the strategy. You ca
 
 On the platform, though, the strategy is the template's ``FedAvgWithClientMetrics``, built on
 ``flip.flower.strategy.FlipFedAvg``. ``FlipFedAvg`` forwards each client's metrics and errors to the hub and reports
-round progress to the Live activity feed (see :ref:`fl-jobs`). A strategy built on stock ``FedAvg`` trains
-correctly but reports nothing. Base your local strategy on ``FlipFedAvg`` too, so the UI shows what the platform
-will:
+round progress to the Live activity feed (see :ref:`fl-jobs`). If no training round aggregates a model, because every
+site failed or never answered, ``strategy.start`` sets ``ERROR`` and raises instead of returning the untrained
+initial model. A strategy built on stock ``FedAvg`` trains correctly but reports nothing. Base your local strategy on
+``FlipFedAvg`` too, so the UI shows what the platform will:
 
 .. code-block:: python
 
@@ -263,6 +264,9 @@ will:
            result = super().aggregate_train(server_round, replies)  # forwards metrics to the hub
            # push any custom server-side signals here
            return result
+
+An override of ``configure_train`` or ``aggregate_train`` must call ``super()``, as above: ``FlipFedAvg`` counts the
+rounds it dispatched and aggregated there, and a run whose count of aggregated rounds stays at zero ends in ``ERROR``.
 
 .. warning::
 
@@ -430,7 +434,8 @@ On each SuperNode, the mod clips the local update to ``dp-clipping-norm`` and ad
 logs each round, or clipping shrinks every update and the run learns next to nothing.
 
 The update must be floating point: send and load the model with ``flip.flower.model_state``, which keeps integer
-buffers such as BatchNorm's ``num_batches_tracked`` on the site, or the mod refuses the update:
+buffers such as BatchNorm's ``num_batches_tracked`` on the site. (The mod also drops them from a reply built from the
+full ``state_dict``, so an app written that way still trains.)
 
 .. code-block:: python
 

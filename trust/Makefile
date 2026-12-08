@@ -205,14 +205,6 @@ endef
 # (compose tolerates absence of --env-file just fine).
 __ENV_FILE_FLAG := $(if $(wildcard $(KIT_FILE)),--env-file $(KIT_FILE),)
 DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(SITE_CA_OVERRIDE)
-# $(MONAILABEL_OVERRIDE) is load-bearing here even though nothing in the debug override
-# touches monailabel: the debug targets run `up --remove-orphans`, so a compose invocation
-# that omits this overlay sees the running monailabel container as an orphan and DELETES it.
-# GPU_OVERRIDE / TRUST_OVERRIDE only ever modify existing services, which is why omitting
-# them was harmless; MONAILABEL_OVERRIDE is the first overlay here that ADDS one. Defined
-# below at MONAILABEL_OVERRIDE — safe to reference here because this is a recursive (`=`)
-# assignment, expanded when the recipe runs.
-DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMPOSE_CMD) $(MONAILABEL_OVERRIDE) -f deploy/compose/compose_trust.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the up-trust targets.
 #
@@ -254,7 +246,6 @@ endif
 # (TRUST_PROJECT), its network (TRUST_NETWORK) and its XNAT's project (XNAT_STACK): fixed names on a
 # deployed host, slot-numbered ones in development, where two trusts share a host.
 TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
-XNAT_PROJECT := $(XNAT_STACK)
 # The approved-cohort membership store (FLIP#857): ONE resolved host path, handed to compose in
 # TRUST_VARS so the directory $(ensure_snapshot_dir) prepares is the one compose mounts. The
 # deployed default is absolute, like the OMOP and Orthanc dirs, so it names the same place on a
@@ -265,8 +256,9 @@ XNAT_PROJECT := $(XNAT_STACK)
 COHORT_SNAPSHOT_DIR_HOST := $(or $(COHORT_SNAPSHOT_STORAGE_DIR),$(call data_root_or,cohort-snapshots,$(if $(filter prod,$(__DCKR_SUFFIX)),/opt/flip/cohort-snapshots/trust-$(TRUST_NUM),./data-access-api/.snapshots/Trust_$(TRUST_NUM))))
 COHORT_SNAPSHOT_OWNER := $(if $(filter prod,$(__DCKR_SUFFIX)),$(API_UID):$(API_GID),$(shell id -u):$(shell id -g))
 # Dev only: expose this trust's APIs on the host. The override binds a single
-# fixed host-port set, so only the trust assigned slot Trust_1 claims it.
-TRUST_OVERRIDE := $(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,)
+# fixed host-port set, so only the trust assigned slot Trust_1 claims it. A deployed
+# trust publishes them from compose_trust.prod.yml, whatever its slot.
+TRUST_OVERRIDE := $(if $(IS_DEPLOYED),,$(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,))
 
 # A site whose proxy re-signs HTTPS with its own CA names the host's CA bundle in the kit, and
 # the overlay mounts it into trust-api. Part of DOCKER_COMPOSE_CMD (a recursive assignment, so
@@ -646,13 +638,13 @@ build:
 # Its drift row compares the running containers with what the compose files and this kit render to now
 # (`docker compose config --hash`, with the files and variables up-trust uses), so run it from the checkout
 # the stack was started from.
-DECLARED_HASHES = $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
+DECLARED_HASHES = $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
 	$(TRUST_OVERRIDE) -p $(TRUST_PROJECT) config --hash '*'
 check-node:
 	$(require_kit_file)
 	@$(DECLARED_HASHES) \
 	| python3 deploy/scripts/check_node.py --site --project $(TRUST_PROJECT) \
-	  --xnat-stack $(XNAT_PROJECT) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
+	  --xnat-stack $(XNAT_STACK) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
 	  --kit-file '$(subst ','"'"',$(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),$(CURDIR)/$(KIT_FILE)))' \
 	  --out '$(subst ','"'"',$(CHECKS_OUT))' --declared-hashes /dev/stdin
 
@@ -737,7 +729,7 @@ up-trust: require-kit-file require-xnat-aetitle create-networks create-trust-net
 	$(ensure_snapshot_dir)
 	@echo "$(GPU_STATUS_MSG)"
 	@$(if $(MONAILABEL_OVERRIDE),echo "$(MONAI_LABEL_STATUS_MSG)",:)
-	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
 	$(MAKE) ensure-seeded KIT=$(KIT) HUB=$(HUB)
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
@@ -867,7 +859,7 @@ reload-governance: check-governance
 	    $(resolve_fl_clients); \
 	    services="$$services $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients"; \
 	  fi; \
-	  $(TRUST_VARS) SERVICES="$$services" UP_DEBUG="${DEBUG}" \
+	  $(TRUST_VARS) SERVICES="$$services" \
 	  COMPOSE="${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT)" \
 	  COMPOSE_UP="${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT)" \
 	  TRUST_PROJECT=$(TRUST_PROJECT) \
@@ -945,7 +937,7 @@ upgrade-trust: require-xnat-aetitle
 	$(refuse_gpu_driver_mismatch)
 	@$(MAKE) --no-print-directory -C xnat xnat-check-ports KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG)
 	uv run --no-config deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
-	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB) DEBUG=$(DEBUG)
+	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB)
 
 # A GPU kit (GPU_OVERRIDE) refuses to upgrade while this host's nvidia-smi fails, typically NVIDIA libraries updated
 # without a reboot (FLIP#2309): checked before the kit is pinned, so the running FL client is left as it is.
@@ -994,7 +986,7 @@ _upgrade-trust-apply:
 	# whose layout move stopped after this backup, with XNAT already down (migrate-trust-layout says so).
 	$(if $(XNAT_PREPARED),@echo "⏭️  XNAT was backed up by the upgrade this resumes (XNAT_PREPARED=1).",$(MAKE) --no-print-directory -C xnat xnat-upgrade-prepare KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG))
 	$(MAKE) --no-print-directory migrate-trust-layout KIT=$(KIT) HUB=$(HUB)
-	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
 	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
 	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
 	# fails — the services are already on the new release and the operator can run it again.
@@ -1019,6 +1011,9 @@ _upgrade-trust-apply:
 # returns before a swarm overlay has left the node's own list, so the step waits for it: the bridge
 # of the same name cannot be created while the overlay is still listed.
 TRUST_NAMED_VOLUMES := trust-local-loki-data trust-local-grafana-data
+# The sub-make below is named through XNAT_MAKE, not $(MAKE): make runs a recipe line naming $(MAKE) even
+# under `make -n`, and this line stops the trust.
+XNAT_MAKE = $(MAKE) --no-print-directory -C xnat
 MIGRATE_RESUME = echo "   XNAT, if stopped, was backed up first. Once fixed, run the same upgrade-trust again with XNAT_PREPARED=1."
 migrate-trust-layout:
 	$(require_kit)
@@ -1033,7 +1028,7 @@ migrate-trust-layout:
 	  echo "   Nothing was stopped."; exit 1; \
 	fi; \
 	echo "🔀 Moving $(KIT) off $(LEGACY_TRUST_NETWORK) to $(TRUST_NETWORK), a bridge, with XNAT as Compose project $(XNAT_STACK) (FLIP#2356)..."; \
-	$(MAKE) --no-print-directory -C xnat xnat-stack-down STACK=$(LEGACY_XNAT_STACK) && \
+	$(XNAT_MAKE) xnat-stack-down STACK=$(LEGACY_XNAT_STACK) && \
 	$(TRUST_VARS) TRUST_NETWORK_NAME=$(LEGACY_TRUST_NETWORK) \
 	  ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(LEGACY_TRUST_PROJECT) down && \
 	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null || { $(MIGRATE_RESUME); exit 1; }; \
@@ -1097,7 +1092,7 @@ up-trust-ec2: require-xnat-aetitle
 	fi
 	$(ensure_snapshot_dir)
 	$(MAKE) create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
-	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
+	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
@@ -1151,7 +1146,7 @@ up-fl-clients-kit:
 	@echo "$(GPU_STATUS_MSG)"
 	$(ensure_net_dirs)
 	@$(resolve_fl_clients); \
-	  $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
+	  $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
 	    up -d --no-deps $(UP_PULL_FLAGS) $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients
 
 down-fl-clients:
@@ -1461,11 +1456,8 @@ create-networks-core:
 # Prefixed like every other per-instance network — a trust number alone does not isolate them,
 # since a second hub hands out slot 1 again. The loaded kit's TRUST_NETWORK_SUBNET applies to its
 # own slot's network only.
-create-networks-trust-1:
-	$(call ensure_trust_network,$(INSTANCE_PREFIX)deploy_trust-network-1,$(if $(filter 1,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
-
-create-networks-trust-2:
-	$(call ensure_trust_network,$(INSTANCE_PREFIX)deploy_trust-network-2,$(if $(filter 2,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
+create-networks-trust-%:
+	$(call ensure_trust_network,$(call slot_trust_network,$*),$(if $(filter $*,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
 
 # A deployed host runs one trust, on its own fixed-name network (create-trust-network), so it gets
 # no development trust networks.
@@ -1486,44 +1478,12 @@ create-trust-network:
 remove-networks:
 	@echo "🗑️  Removing all trust networks..."
 	@docker network rm $(INSTANCE_PREFIX)deploy_central-hub-trust-apis-network $(INSTANCE_PREFIX)deploy_fl-net-1 $(INSTANCE_PREFIX)deploy_fl-net-2 2>/dev/null || true
-	@docker network rm $(INSTANCE_PREFIX)deploy_trust-network-1 $(INSTANCE_PREFIX)deploy_trust-network-2 $(if $(TRUST_NUM),$(TRUST_NETWORK)) 2>/dev/null || true
+	@docker network rm $(call slot_trust_network,1) $(call slot_trust_network,2) $(if $(TRUST_NUM),$(TRUST_NETWORK)) 2>/dev/null || true
 	@echo "✅ Trust networks removed!"
 
 # With a KIT on slot 3 or above, or on a deployed host, its own network comes back too (create-trust-network).
 recreate-networks: remove-networks create-networks $(if $(or $(IS_DEPLOYED),$(filter-out 1 2,$(TRUST_NUM))),create-trust-network)
 	@echo "✅ All trust networks recreated!"
-
-# First registered dev trust — the default KIT for the debug targets when none
-# is given (pass KIT=<CODE> to debug a specific trust).
-FIRST_DEV_KIT := $(firstword $(patsubst .env.%.$(ENV),%,$(wildcard .env.*.$(ENV))))
-
-# Debug targets operate on one trust stack (KIT=<CODE>, default the first dev
-# kit). They recurse so the sub-make's `-include` loads that kit (the -include
-# is parse-time, so KIT must be set at make-invocation, not target-local).
-debug:
-	$(MAKE) DEBUG=true restart-trust KIT=$(or $(KIT),$(FIRST_DEV_KIT))
-debug-off:
-	$(MAKE) DEBUG=false restart-trust KIT=$(or $(KIT),$(FIRST_DEV_KIT))
-debug-data-access-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=data-access-api
-debug-imaging-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=imaging-api
-debug-trust-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=trust-api
-debug-data-access-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=data-access-api
-debug-imaging-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=imaging-api
-debug-trust-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=trust-api
-
-# Internal helper — brings one service up under the debug compose override. Guarded like the
-# rest: it drives `-p $(TRUST_PROJECT)` with `--remove-orphans`, which under a colliding kit
-# would delete the other instance's containers as "orphans" of this compose file.
-_debug-service:
-	$(check_slot_not_taken)
-	DEBUG=$(DEBUG) $(TRUST_VARS) ${DEBUG_OVERRIDE_COMPOSE_COMMAND} -p $(TRUST_PROJECT) up --remove-orphans -d $(SVC)
-
 
 # Trust-side integration tests (issue #369, B3). Each delegated target brings up
 # the shared trust/deploy/compose/compose.test.yml stack via Testcontainers — run them serially

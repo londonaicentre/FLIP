@@ -132,12 +132,12 @@ def delete_cohort_snapshot_status(session: Session, project_ids: list[str]) -> b
 
 
 def load_project_ids() -> dict[str, str]:
-    """Load project IDs from the JSON file created by debug_prelaunch_task.py"""
-    json_file_path = "tests/debug_prelaunch_task_projects.json"
+    """Load project IDs from the JSON file created by create_testing_projects.py"""
+    json_file_path = "tests/testing_projects.json"
 
     if not os.path.exists(json_file_path):
         print(f"❌ Project IDs file not found: {json_file_path}")
-        print("Please run debug_prelaunch_task.py first to create projects.")
+        print("Please run create_testing_projects.py first to create projects.")
         return {}
 
     try:
@@ -290,9 +290,9 @@ def delete_project_data_in_order(session: Session, project_ids: list[str]) -> bo
     return success
 
 
-def cleanup_debug_projects() -> bool:
-    """Main function to cleanup all debug projects from the database"""
-    print("🧹 Starting database cleanup of debug projects...")
+def cleanup_testing_projects() -> bool:
+    """Main function to cleanup all testing projects from the database"""
+    print("🧹 Starting database cleanup of testing projects...")
 
     # Load project IDs from JSON file
     projects = load_project_ids()
@@ -357,7 +357,7 @@ def cleanup_debug_projects() -> bool:
 
 def cleanup_json_file():
     """Remove the JSON file after cleanup"""
-    json_file_path = "tests/debug_prelaunch_task_projects.json"
+    json_file_path = "tests/testing_projects.json"
 
     try:
         if os.path.exists(json_file_path):
@@ -370,7 +370,7 @@ def cleanup_json_file():
 
 
 if __name__ == "__main__":
-    print("🚀 Starting database cleanup of debug projects...")
+    print("🚀 Starting database cleanup of testing projects...")
     print("=" * 60)
 
     # Load projects before cleanup for verification
@@ -378,7 +378,7 @@ if __name__ == "__main__":
     project_ids = [pid for pid in projects.values() if pid]
 
     # Perform cleanup
-    cleanup_success = cleanup_debug_projects()
+    cleanup_success = cleanup_testing_projects()
 
     if cleanup_success:
         print("\n" + "=" * 60)

@@ -598,10 +598,10 @@ Sending from your own domain
 
 Mail sent from an address on a domain you do not control (a webmail address, say) fails the receiving server's DMARC
 check and is often junked or dropped. So FLIP also creates an SES identity for the hub's own domain
-(``ALB_SUBDOMAIN``), and you move the sender onto it in steps. Until you do, nothing changes: FLIP sends from
+(``HUB_DOMAIN``), and you move the sender onto it in steps. Until you do, nothing changes: FLIP sends from
 ``SES_VERIFIED_EMAIL``, and access-request notifications go to that same address.
 
-1. **Publish the DNS records** in the zone that serves ``ALB_SUBDOMAIN``. The three DKIM tokens are the
+1. **Publish the DNS records** in the zone that serves ``HUB_DOMAIN``. The three DKIM tokens are the
    ``SesDkimTokens`` Terraform output, available after the first apply:
 
    .. list-table::
@@ -611,16 +611,16 @@ check and is often junked or dropped. So FLIP also creates an SES identity for t
       * - Name
         - Type
         - Value
-      * - ``<token>._domainkey.<ALB_SUBDOMAIN>`` (one per token)
+      * - ``<token>._domainkey.<HUB_DOMAIN>`` (one per token)
         - CNAME
         - ``<token>.dkim.amazonses.com``
-      * - ``mail.<ALB_SUBDOMAIN>``
+      * - ``mail.<HUB_DOMAIN>``
         - MX
         - ``10 feedback-smtp.<region>.amazonses.com``
-      * - ``mail.<ALB_SUBDOMAIN>``
+      * - ``mail.<HUB_DOMAIN>``
         - TXT
         - ``v=spf1 include:amazonses.com ~all``
-      * - ``_dmarc.<ALB_SUBDOMAIN>``
+      * - ``_dmarc.<HUB_DOMAIN>``
         - TXT
         - ``v=DMARC1; p=quarantine``
 
@@ -630,7 +630,7 @@ check and is often junked or dropped. So FLIP also creates an SES identity for t
    more step: once the records resolve, open the domain identity in the SES console and choose **Retry DKIM
    verification**, then **Retry configuring MAIL FROM domain**. Both keep the same tokens, so the published records
    stay valid.
-3. **Set** ``SES_SENDER_EMAIL=no-reply@<ALB_SUBDOMAIN>`` in the hub env file and apply. FLIP's own emails now come from
+3. **Set** ``SES_SENDER_EMAIL=no-reply@<HUB_DOMAIN>`` in the hub env file and apply. FLIP's own emails now come from
    that address. ``SES_VERIFIED_EMAIL`` stays the address access-request notifications are sent to, so keep it a
    mailbox somebody reads.
 4. **Request SES production access** for the account, if it is still in the sandbox.
@@ -658,7 +658,7 @@ Email address*).
   invite again.
 
 In the mail client's view of the original message (*Show original* in Gmail), SPF, DKIM and DMARC should all show
-**PASS**, with DKIM signed for ``ALB_SUBDOMAIN``.
+**PASS**, with DKIM signed for ``HUB_DOMAIN``.
 
 .. note::
 

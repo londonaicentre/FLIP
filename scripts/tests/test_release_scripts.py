@@ -969,10 +969,6 @@ class AcknowledgementsTest(unittest.TestCase):
         assert acknowledgements.fill(no_heading) == no_heading
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=1)
-
-
 def kit_lines(text: str) -> dict[str, str]:
     return dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", text, re.M))
 
@@ -1158,6 +1154,12 @@ class Preflight(unittest.TestCase):
             mock.patch.object(preflight, "check_data", return_value=([], [])),
             mock.patch.object(preflight, "gpu_processes", return_value=[]),
             mock.patch.object(preflight, "gpu_driver_error", return_value=mismatch),
+            # The instance and unit gates' other checks ask the host's Docker, ports and sudo: answer for them.
+            mock.patch.object(preflight, "network_probe", return_value=[]),
+            mock.patch.object(preflight, "leftovers", return_value=[]),
+            mock.patch.object(preflight, "busy_ports", return_value=[]),
+            mock.patch.object(preflight, "docker_free_gb", return_value=float("inf")),
+            mock.patch.object(preflight.instance_mod, "own_ids", return_value=None),
         ):
             failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
             assert any(mismatch in f and "reboot" in f for f in failures), failures
@@ -1206,3 +1208,7 @@ class Preflight(unittest.TestCase):
             preflight.run(["tutorials-flower"], "rel0130", 10000, Path("/nope"))
             probe.assert_called_once()
             data.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

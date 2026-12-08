@@ -352,7 +352,7 @@ puts a localhost origin into the production allowlist. `tests/test_cognito_callb
 against both that and an added localhost origin, and runs in CI as the `AWS deploy tests` job of `validate_terraform.yml`.
 
 The stag/prod list holds one entry, and it is the expression `local.ui_origin` rather than a literal
-URL: the canonical UI origin differs between a DNS-managed environment (`https://<flip_alb_subdomain>`)
+URL: the canonical UI origin differs between a DNS-managed environment (`https://<hub_domain>`)
 and a zone-less one, where it is the edge distribution's domain. `cloudfront.tf` resolves it once, and the same local feeds the S3 bucket CORS rules, so the
 two allowlists cannot drift apart. Adding a *second* origin means adding a literal entry alongside it;
 the guard follows the reference into `cloudfront.tf`, so a localhost origin is caught either way.
@@ -623,7 +623,7 @@ NLB DNS name) that the edge NLB and relay consume, so the workload account neces
 distribution exists. On that first apply `TF_VAR_lza_web_edge_domain` and `TF_VAR_lza_web_edge_distribution_arn`
 are still empty: the UI-bucket policy then grants no principal (fail-closed — the edge simply cannot read the
 bucket yet) and `local.ui_origin` is a placeholder. Once the edge stack is up, set both values in `.env.prod`
-(`ALB_SUBDOMAIN`, the only name the API answers on, and the distribution's ARN) and re-apply to grant the cross-account OAC read and point
+(`HUB_DOMAIN`, the only name the API answers on, and the distribution's ARN) and re-apply to grant the cross-account OAC read and point
 bucket CORS + Cognito URLs at the edge domain. This ordering is why the two variables deliberately carry no
 "required-when-LZA" validation — it would hard-fail the legitimate first apply. The operator side of
 the handoff is in the manual's [Two-phase edge handoff](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub-aws-lza.html#two-phase-edge-handoff).
@@ -644,17 +644,17 @@ Maintainer notes the manual leaves out:
   an environment's env file where it serves the public demo (see
   [Public demo](#public-demo-its-own-host-flip1746-flip2012)); `DEMO_SITE_URL` is the demo host the CI publish
   reads back from. `setup-github-environments.sh` copies them to the GitHub environment.
-- The access-log bucket defaults to a subdomain-derived name (`flip-access-logs-<ALB_SUBDOMAIN>`), and
-  `ALB_SUBDOMAIN` keeps its post-cutover value on LZA, so `ACCESS_LOGS_BUCKET_NAME` is overridden into the
+- The log buckets default to subdomain-derived names (`flip-access-logs-`/`flip-cf-logs-<HUB_DOMAIN>`), and
+  `HUB_DOMAIN` keeps its post-cutover value on LZA, so `ACCESS_LOGS_BUCKET_NAME` is overridden into the
   `flip-lza-*` namespace — bucket names are global.
 - With `MANAGE_DNS=false` the public zone lookup, the DNS-validated ACM cert and its validation records are skipped
   (the private `fl_server_bare_name` zone in `fl_ingress_lza.tf` is declared either way). The workload account holds
   no CloudFront distribution: the edge is the platform's. The zone stays in the networking account, so `MANAGE_DNS`
   stays `false`.
 - The internal NLB's web listener is TLS, on the certificate `aicentre-lza-iac` issues into the account for
-  `ALB_SUBDOMAIN` (`fl_ingress_lza.tf`, FLIP#1797); the plan fails until it is ISSUED. The relay passes TLS through,
+  `HUB_DOMAIN` (`fl_ingress_lza.tf`, FLIP#1797); the plan fails until it is ISSUED. The relay passes TLS through,
   so the environment's edge origin must be https-only (`origin_tls`, aicentre-lza-iac#99). The edge checks the
-  certificate against the host it forwards, so `/api/*` answers on `ALB_SUBDOMAIN` only, never on the
+  certificate against the host it forwards, so `/api/*` answers on `HUB_DOMAIN` only, never on the
   distribution's `*.cloudfront.net` name.
 - Secrets (`AES_KEY_BASE64`, `ADMIN_USER_PASSWORD`, …) were minted fresh for the account
   during the WP3 bring-up and later replaced by the carried-over legacy **values** in the WP4 data migration (so
@@ -1785,7 +1785,7 @@ Ingress at the internal NLB (not at any EC2 SG — the bastion has no inbound ru
 | Port | Load balancer | Status | Source allow-list | Purpose |
 | ---- | ------------- | ------ | ----------------- | ------- |
 | **22** | — | 🔴 **CLOSED everywhere** | n/a | SSH never exposed — remote access is via SSM Session Manager tunnel |
-| **443** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` | `/api/*` relayed from the edge CloudFront to `flip-api` (TLS, ending at the NLB) |
+| **443** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` | `/api/*` relayed from the edge CloudFront to `flip-api` (TLS, ending at the NLB); a VPN trust's `trust-api` reaches it through the tunnel instead |
 | **`FL_SERVER_PORT`** | Internal NLB | 🟢 **OPEN to the edge path** | `networking_ingress_cidrs` + the `ecs-fl-api` SG (NVFLARE admin) | TCP pass-through (TLS) from the edge NLB to the `fl-server-net-1` Fargate task |
 
 Ports referenced internally only (no internet-facing ingress; reached only from inside the VPC or from the load balancers):
@@ -1963,14 +1963,14 @@ Changes to template files are automatically picked up on next `terraform apply` 
 
 ### Template Placeholders
 
-**Cognito templates** use single-brace placeholders substituted by AWS Cognito, except `{flip_alb_subdomain}`, which
+**Cognito templates** use single-brace placeholders substituted by AWS Cognito, except `{hub_domain}`, which
 Terraform fills in (`modules/cognito/main.tf`):
 
 | Placeholder | Replaced By | Example |
 | --- | --- | --- |
 | `{username}` | Cognito username (email) | <john.smith@example.com> |
 | `{####}` | 6-digit temporary password or verification code | 123456 |
-| `{flip_alb_subdomain}` | Terraform, with the UI origin's host (`sign_in_hostname`) | flip-app.example.com |
+| `{hub_domain}` | Terraform, with the UI origin's host (`sign_in_hostname`) | flip-app.example.com |
 | `{## Reset Password ##}` | Cognito-substituted reset link (link text between `{##` and `##}`) | \<a>Reset Password\</a> |
 
 **SES templates** use double-brace (Mustache) placeholders substituted at send time:

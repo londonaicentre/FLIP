@@ -35,6 +35,7 @@ import numpy as np
 import nvflare.client as flare
 from flip import FLIP
 from flip.constants import FlipConstants, ResourceType
+from flip.studies import StudyFetcher
 
 logger = logging.getLogger(__name__)
 
@@ -56,32 +57,40 @@ def load_query() -> str:
         return ""
 
 
-def find_images(flip: FLIP, dataframe, project_id: str) -> tuple[list[dict], int]:
+def find_images(flip: FLIP, dataframe, project_id: str, config: dict) -> tuple[list[dict], int]:
     """Every converted image in the cohort, as ``{accession_id, image}``, and how many studies have none.
 
-    A study is skipped when its images cannot be fetched or hold no converted NIfTI (the trust's XNAT has
-    not converted it yet, say). It is counted and logged, not raised: the other studies still run.
+    Each study is fetched once, however many cohort rows name it (one per series, say), and a row with no
+    accession id names no study. A study is skipped when imaging-api has no images for it (404), or when it
+    has no converted NIfTI (the trust's XNAT has not converted it yet, say). Both are counted and logged, and
+    the other studies still run. Any other fetch error (a 5xx, a wrong key) is about the trust, not the
+    study, and is raised, as is a cohort with too few studies fetched (``MIN_FETCHED_FRACTION`` in
+    config.json).
     """
+    fetcher = StudyFetcher(flip, project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
+    column = dataframe["accession_id"]
+    # StudyFetcher would count these rows too, but it never sees them once they are dropped here.
+    if without_accession := int(column.isna().sum()):
+        logger.warning("Passed over %d cohort rows that have no accession id", without_accession)
+    accession_ids = column.dropna().astype(str).unique()
     images: list[dict] = []
-    skipped = 0
-    for accession_id in dataframe["accession_id"].astype(str):
-        try:
-            folder = flip.get_by_accession_number(project_id, accession_id, resource_type=[ResourceType.NIFTI])
-            found = sorted(folder.rglob("input_*.nii.gz"))
-        except Exception as err:
-            skipped += 1
-            logger.warning("Skipping accession_id=%s: its images could not be fetched: %s", accession_id, err)
+    unconverted = 0
+    for accession_id in accession_ids:
+        folder = fetcher.fetch(accession_id)
+        if folder is None:
             continue
+        found = sorted(folder.rglob("input_*.nii.gz"))
         if not found:
-            skipped += 1
+            unconverted += 1
             logger.warning("Skipping accession_id=%s: it has no input_*.nii.gz", accession_id)
             continue
         images += [{"accession_id": accession_id, "image": path} for path in found]
+    fetcher.check()
     if not images:
-        raise RuntimeError(f"No input_*.nii.gz found across {len(dataframe)} accessions.")
-    if skipped:
-        logger.warning("%d of %d studies have no converted image and are skipped", skipped, len(dataframe))
-    return images, skipped
+        raise RuntimeError(f"No input_*.nii.gz found across {len(accession_ids)} studies.")
+    if unconverted:
+        logger.warning("%d of %d studies have no converted image and are skipped", unconverted, len(accession_ids))
+    return images, len(fetcher.skipped) + unconverted
 
 
 def site_share(images: list[dict]) -> list[dict]:
@@ -215,7 +224,7 @@ def main() -> None:
     dataframe = flip.get_dataframe(args.project_id, load_query())
     if "accession_id" not in dataframe.columns:
         raise ValueError("The dataframe must contain an 'accession_id' column.")
-    images, skipped = find_images(flip, dataframe, args.project_id)
+    images, skipped = find_images(flip, dataframe, args.project_id, config)
 
     flare.init()
     images = site_share(images)

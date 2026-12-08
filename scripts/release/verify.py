@@ -92,7 +92,7 @@ def check_containers(found: list[dict], instance: str, repo: Path) -> list[str]:
         workdir = labels.get("com.docker.compose.project.working_dir")
         if workdir is None:
             problems.append(f"{name}: not a compose container")
-        elif workdir is not None and not Path(workdir).resolve().is_relative_to(repo.resolve()):
+        elif not Path(workdir).resolve().is_relative_to(repo.resolve()):
             problems.append(f"{name}: started from {workdir}, not this checkout")
         if is_repo_built(image, instance) and not image_ok(image, instance):
             problems.append(f"{name}: runs {image}, not :{instance}")

@@ -421,8 +421,6 @@ Day-to-day use
      - Rebuild images after a dependency or Dockerfile change. Ordinary
        source edits are bind-mounted and reload live (see
        `Running the stack <https://github.com/londonaicentre/FLIP/blob/develop/CONTRIBUTING.md#running-the-stack-pull-vs-build>`__).
-   * - ``make debug SERVICE=flip-api``
-     - Attach a debugger on port 5678 (see `DEBUG.md <https://github.com/londonaicentre/FLIP/blob/develop/DEBUG.md>`__)
    * - ``make up FL_BACKEND=flower``
      - Use Flower instead of FLARE; provision it first with
        ``make -C fl-services/flower provision NET_NUMBER=1`` (and ``2``). See

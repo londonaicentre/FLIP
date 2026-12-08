@@ -505,7 +505,7 @@ def resize_3d(image, target_shape=(128, 128, 128)):
 
 
 if __name__ == "__main__":
-    print("🚀 Starting debug project creation...")
+    print("🚀 Starting testing project creation...")
     print("=" * 60)
 
     # Set the base URL for the client
@@ -567,7 +567,7 @@ if __name__ == "__main__":
     else:
         print("❗Error: Failed to create approved project with model")
 
-    # Save the project IDs for deletion on the debug_post_debug_task.py
+    # Save the project IDs for deletion by delete_testing_projects.py
     projects = {
         "unstaged_project_id": unstaged_project_id,
         "unstaged_project_with_query_id": unstaged_project_with_query_id,
@@ -589,9 +589,9 @@ if __name__ == "__main__":
     try:
         # Filter out None values before saving
         valid_projects = {k: v for k, v in projects.items() if v is not None}
-        with open("tests/debug_prelaunch_task_projects.json", "w") as f:
+        with open("tests/testing_projects.json", "w") as f:
             json.dump(valid_projects, f, indent=4)
-        print(f"✅ {len(valid_projects)} project IDs saved to tests/debug_prelaunch_task_projects.json")
+        print(f"✅ {len(valid_projects)} project IDs saved to tests/testing_projects.json")
         if len(valid_projects) < len(projects):
             print(f"❗Error: {len(projects) - len(valid_projects)} projects failed to create")
     except Exception as e:
@@ -602,7 +602,7 @@ if __name__ == "__main__":
     print("\n" + "=" * 60)
     successful_projects = sum(1 for p in projects.values() if p is not None)
     print(f"🎉 {successful_projects}/{len(projects)} projects created successfully!")
-    print("📝 You can now run the post-debug task cleanup script:")
-    print("   python tests/debug_post_debug_task.py")
-    print("🏁 Debug prelaunch task completed.")
+    print("📝 To remove them again:")
+    print("   make -C flip-api delete_testing_projects")
+    print("🏁 Testing projects created.")
     exit(0)

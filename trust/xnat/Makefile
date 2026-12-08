@@ -109,7 +109,6 @@ NIFTI_TO_SEG ?= false
 # Compose project (TRUST_PROJECT), its network and this XNAT's project (XNAT_STACK) through
 # deploy/instance.mk, so XNAT and the trust's services land on the same network.
 TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
-XNAT_NETWORK := $(TRUST_NETWORK)
 # XNAT_PORT is the DICOM SCP receiver port: the port XNAT binds, registers on its dicomscp
 # receiver, advertises as the C-MOVE destination, and, for a real PACS only, publishes on the host
 # so the PACS can complete the C-STORE return leg of a DQR retrieval (FLIP#993, FLIP#1142; see
@@ -392,6 +391,12 @@ up:
 	  $(MAKE) up-xnat KIT=$$kit || { echo "❌ Failed to start XNAT for trust $$kit"; exit 1; }; \
 	done
 
+# Starts or updates XNAT's Compose project, for up-xnat and upgrade-xnat.
+XNAT_COMPOSE_UP = XNAT_PATH=${XNAT_PATH} XNAT_TAG=$(XNAT_TAG) \
+	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
+	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
+	TRUST_NETWORK_NAME=$(TRUST_NETWORK) docker compose -p $(XNAT_STACK) ${STACK_FILES} up -d
+
 # Bring up XNAT for one trust (KIT=Trust_1 / Trust_2): a Compose project of its own, on the
 # trust's network. Only the Container Service's jobs run on the host's single-node swarm (FLIP#2356).
 # trust/Makefile's up-trust calls this so a trust comes up complete.
@@ -411,14 +416,7 @@ ifdef XNAT_PLUGINS_FROM_HOST
 endif
 	$(MAKE) down-xnat KIT=$(KIT)
 	$(MAKE) xnat-reset KIT=$(KIT)
-	XNAT_PATH=${XNAT_PATH} \
-	XNAT_TAG=$(XNAT_TAG) \
-	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) \
-	XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
-	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) \
-	PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
-	TRUST_NETWORK_NAME=$(XNAT_NETWORK) \
-	docker compose -p $(XNAT_STACK) ${STACK_FILES} up -d
+	$(XNAT_COMPOSE_UP)
 	$(MAKE) xnat-configure XNAT_PROJECT=$(XNAT_STACK)
 
 
@@ -491,13 +489,7 @@ upgrade-xnat: xnat-check-ports create-xnat-network
 	$(require_xnat_passwords)
 	@echo "⬆️  Upgrading XNAT $(XNAT_STACK) to $(XNAT_TAG) (data dir $(XNAT_DATA_DIR) kept)..."
 	$(if $(XNAT_PREPARED),,$(MAKE) xnat-upgrade-prepare KIT=$(KIT))
-	XNAT_PATH=${XNAT_PATH} \
-	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) \
-	XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
-	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) \
-	PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
-	TRUST_NETWORK_NAME=$(XNAT_NETWORK) \
-	docker compose -p $(XNAT_STACK) ${STACK_FILES} up -d \
+	$(XNAT_COMPOSE_UP) \
 	  || { $(xnat_db_drop_unused_dump); exit 1; }
 	$(MAKE) xnat-db-drop-unused-dump KIT=$(KIT)
 	$(MAKE) xnat-configure XNAT_PROJECT=$(XNAT_STACK)
@@ -920,8 +912,8 @@ define check_network_matches_trust
 	if [ -n "$$actual" ]; then \
 	  nets=$$(docker inspect "$$actual" --format '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' 2>/dev/null); \
 	  case " $$nets " in \
-	    *" $(XNAT_NETWORK) "*) ;; \
-	    *) echo "❌ XNAT would use $(XNAT_NETWORK), but $(TRUST_PROJECT) is on: $$nets"; \
+	    *" $(TRUST_NETWORK) "*) ;; \
+	    *) echo "❌ XNAT would use $(TRUST_NETWORK), but $(TRUST_PROJECT) is on: $$nets"; \
 	       echo "   They must share a trust network or imaging-api cannot reach XNAT."; \
 	       echo "   Re-run with FLIP_INSTANCE set to the instance that owns $(TRUST_PROJECT)"; \
 	       echo "   (or unset it, if that trust belongs to the default instance)."; \
@@ -933,9 +925,12 @@ endef
 create-xnat-network:
 	$(require_kit)
 	$(check_network_matches_trust)
-	@echo "🔧 Ensuring the trust's bridge network $(XNAT_NETWORK) exists..."
-	$(call ensure_trust_network,$(XNAT_NETWORK),$(TRUST_NETWORK_SUBNET))
+	@echo "🔧 Ensuring the trust's bridge network $(TRUST_NETWORK) exists..."
+	$(call ensure_trust_network,$(TRUST_NETWORK),$(TRUST_NETWORK_SUBNET))
 
-# Anonymization-script tests (pure Python; no XNAT or Docker required)
+# Anonymization-script tests (pure Python; no XNAT or Docker required). They read no kit: once this Makefile has
+# read one (KIT= here or in the shell), every key in it is exported to them and changes the recipes they render.
 test unit_test local_test:
+	$(if $(wildcard $(KIT_FILE)),$(error The XNAT tests read no kit, but $(KIT_FILE) was read: \
+		run them without KIT or KIT_FILE))
 	$(MAKE) -C tests $@
