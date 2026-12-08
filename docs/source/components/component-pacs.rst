@@ -494,6 +494,22 @@ On Compose, the same list as JSON on one line of the kit file, applied with
      its health snapshot, as ``dicom-<XNAT id>``, pinged separately: one that does not answer is reported down and
      does not change the default PACS's status.
 
+Switching the default for a while
+---------------------------------
+
+The exchange works both ways, so a trust can retrieve from its other source for a while and then go back: exchange
+the two sets of values and apply them, and when done exchange them back and apply again. Each time:
+
+- **Exchange the schedule too.** The default PACS's schedule is ``PACS_AVAILABILITY_*``, ``PACS_THREADS`` and
+  ``PACS_UTILIZATION_PERCENT`` (Helm: ``pacs.availability``); an entry's is its ``availability``, all week and all
+  day when left out. Exchanging only the AE title, host and port gives the new default the old one's window.
+- **Apply with a configure run:** ``make -C trust/xnat upgrade-xnat KIT=<CODE> HUB=<hub>`` on Compose, or
+  ``helm upgrade`` on Kubernetes, whose ``xnat-init`` job applies it.
+- **Review who may send.** The new default must be allowed to store into XNAT (see the note above).
+- **Imports already queued keep their PACS.** imaging-api names the default PACS in each import request when it
+  queues it, and DQR retries the request with the same one. The previous default stays registered, so those imports
+  still complete while XNAT can reach it within its schedule.
+
 Verification
 ============
 
