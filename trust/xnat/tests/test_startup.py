@@ -18,14 +18,12 @@ from pathlib import Path
 
 import pytest
 
+from no_kit import NO_KIT_FILE
 from plugin_fixtures import PLUGIN_JARS, declared_ids, plugins_listing, write_plugin_jar, xnat_home
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 XNAT_DIR = REPO_ROOT / "trust" / "xnat"
 WAIT_FOR_PLUGINS = REPO_ROOT / "trust" / "xnat" / "xnat" / "config" / "wait-for-xnat-plugins.sh"
-# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
-# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
-NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
 
 
 def _write_executable(path: Path, body: str) -> None:
@@ -350,7 +348,7 @@ def test_readiness_stops_well_before_lockout_when_the_credentials_are_rejected(t
 
 def _dry_run_up_xnat(**overrides: str) -> subprocess.CompletedProcess[str]:
     """Dry-run ``up-xnat`` from trust/xnat/ and return the recipe make would have executed."""
-    return subprocess.run(
+    result = subprocess.run(
         ["make", "-n", "up-xnat", "KIT=Trust_1", NO_KIT_FILE, *(f"{k}={v}" for k, v in overrides.items())],
         cwd=XNAT_DIR,
         check=False,
@@ -358,6 +356,9 @@ def _dry_run_up_xnat(**overrides: str) -> subprocess.CompletedProcess[str]:
         text=True,
         timeout=60,
     )
+    # A make that stops at parse time prints no recipe, and an "is absent" assertion would then pass on nothing.
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
 
 
 def test_dev_up_xnat_validates_the_plugin_cache_before_tearing_xnat_down() -> None:

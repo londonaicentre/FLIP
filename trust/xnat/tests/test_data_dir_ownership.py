@@ -61,6 +61,8 @@ from pathlib import Path
 
 import pytest
 
+from no_kit import NO_KIT_FILE
+
 XNAT_DIR = Path(__file__).resolve().parents[1]
 MAKEFILE = XNAT_DIR / "Makefile"
 # Where the container ids live since FLIP#1731: `XNAT_CONTAINER_UID := $(or $(FLIP_UID),1001)` — a kit's
@@ -79,9 +81,6 @@ COMPOSE_OVERLAYS = [XNAT_DIR / "docker-compose-stack.prod.yml", XNAT_DIR / "dock
 # Long enough for a `make -n` parse; short enough that a hang fails the suite
 # rather than wedging CI.
 TIMEOUT_SECONDS = 60
-# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
-# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
-NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
 
 
 def _make_var(name: str) -> str:

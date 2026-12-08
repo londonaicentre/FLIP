@@ -37,13 +37,12 @@ from pathlib import Path
 
 import pytest
 
+from no_kit import NO_KIT_FILE
+
 XNAT_DIR = Path(__file__).resolve().parents[1]
 MAKEFILE = XNAT_DIR / "Makefile"
 
 TIMEOUT_SECONDS = 60
-# The kit file the recipes read: none, as in CI. KIT= alone would read this checkout's gitignored
-# trust/.env.<CODE>.<env>, whose values (NIFTI_TO_SEG, MONAI_LABEL, XNAT_RESOLVE_IMAGE, ...) change the recipe.
-NO_KIT_FILE = "KIT_FILE=/nonexistent/kit-file"
 
 STACK = "xnat1"
 WANTED_ID = "d3f08e4beed6"
