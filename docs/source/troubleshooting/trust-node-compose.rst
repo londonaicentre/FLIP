@@ -302,7 +302,7 @@ moves the command to the pinned image in place:
 
 .. code-block:: shell
 
-   make -C trust/xnat xnat-configure XNAT_PROJECT=flip-xnat
+   make -C trust/xnat xnat-configure KIT=<CODE> HUB=prod XNAT_PROJECT=flip-xnat
 
 Scans archived before the fix still have no NIfTI: convert them as in :ref:`ts-compose-nifti-backlog`.
 
