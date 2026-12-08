@@ -122,9 +122,9 @@ fetched, and keeps it in the ClientApp's `context.state`:
 - A study that cannot be used is dropped from its own split and logged with a count per split.
 - A patient who leaves the cohort mid-run (an opt-out drops out of the next fetch) is dropped too.
 
-Neither moves another case, so a test or validation case is never trained on. The kept split is
-lost if the SuperNode restarts on in-memory state; it is then made again from the cohort as it
-stands.
+Neither moves another case, so a test or validation case is never trained on. On a trust the
+split is also written to `<images dir>/<net>/splits/run-<run id>.json` (patient and accession ids
+only), so it survives a SuperNode restart mid-run; the simulator keeps it in memory.
 
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run

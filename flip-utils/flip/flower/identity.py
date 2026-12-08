@@ -35,11 +35,14 @@ itself comes with the ``flower`` extra, which importing ``flip.flower`` requires
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
+import time
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 
@@ -215,6 +218,9 @@ def partition_cohort(
 SPLIT_NAMES = ("train", "val", "test")
 # Where cohort_splits keeps a run's split in the ClientApp's context.state.
 SPLITS_STATE_KEY = "flip-splits"
+# The folder, inside this net's slice of the images tree, where a deployed run's split is kept on disk.
+SPLITS_DIR_NAME = "splits"
+SPLITS_KEEP_DAYS = 30
 
 
 def assign_splits(
@@ -279,12 +285,67 @@ def _split_unit(prefix: str, value: object) -> str:
     return f"{prefix}:{value}"
 
 
+def splits_file(context: Context | None) -> Path | None:
+    """Where a deployed run's split is kept on disk, or None when it is kept in memory only.
+
+    ``<IMAGES_DIR>/<NET_ID>/splits/run-<run id>.json``: this net's slice of the images tree is the
+    one place on a trust an FL client can write that outlives its container. imaging-api's cache
+    sweep removes only study folders, two levels further down, so it leaves these files alone.
+    None under ``LOCAL_DEV`` (the simulator has no such tree) and for a context with no run id.
+    """
+    run_id = getattr(context, "run_id", None)
+    if FlipConstants.LOCAL_DEV or run_id is None or not getattr(FlipConstants, "IMAGES_DIR", ""):
+        return None
+    return Path(FlipConstants.IMAGES_DIR) / FlipConstants.NET_ID / SPLITS_DIR_NAME / f"run-{run_id}.json"
+
+
+def _read_kept_split(context: Context | None, path: Path | None) -> dict[str, Any] | None:
+    """The run's kept split: from ``context.state``, else from its file, else None."""
+    if context is not None and SPLITS_STATE_KEY in context.state:
+        return dict(context.state[SPLITS_STATE_KEY])
+    if path is None or not path.is_file():
+        return None
+    try:
+        kept: dict[str, Any] = json.loads(path.read_text())
+        if not all(isinstance(kept[name], list) for name in SPLIT_NAMES):
+            raise TypeError("a split is not a list")
+        float(kept["val-split"]), float(kept["test-split"]), int(kept["seed"])
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        logger.warning("Cannot read the run's kept split from %s (%s); splitting again.", path, error)
+        return None
+    logger.info("The run's split was read back from %s.", path)
+    return kept
+
+
+def _keep_split(record: dict[str, Any], context: Context | None, path: Path | None, changed: bool) -> None:
+    """Keep the run's split in ``context.state`` and in its file, writing only what is missing or stale."""
+    if context is not None and (changed or SPLITS_STATE_KEY not in context.state):
+        from flwr.common import ConfigRecord
+
+        context.state[SPLITS_STATE_KEY] = ConfigRecord(record)
+    if path is None or (path.is_file() and not changed):
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Earlier runs' files: the split is only needed while its run lasts.
+        cutoff = time.time() - SPLITS_KEEP_DAYS * 86400
+        for old in path.parent.glob("run-*.json"):
+            if old != path and old.stat().st_mtime < cutoff:
+                old.unlink(missing_ok=True)
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(record))
+        os.replace(temporary, path)
+    except OSError as error:
+        logger.warning("Cannot keep the run's split in %s (%s); it is kept in memory only.", path, error)
+
+
 def cohort_splits(
     dataframe: pd.DataFrame,
     val_split: float,
     test_split: float,
     seed: int = 42,
     context: Context | None = None,
+    store: Path | None = None,
 ) -> dict[str, str]:
     """Give every accession of a site's cohort its split, by patient, and keep it for the whole run.
 
@@ -300,9 +361,12 @@ def cohort_splits(
       leaves is dropped, and nobody else moves.
 
     Flower keeps ``context.state`` per node for the run (the SuperNode holds it between messages,
-    the simulator per simulated node). It is not kept when the handler raises, nor across a SuperNode
-    restart on in-memory state; the split is then made again from the cohort as it stands. The kept
-    split is also made again when the fractions or the seed differ from the ones it was made with, or
+    the simulator per simulated node), but in memory: it is gone when the SuperNode restarts. On a
+    trust the split is therefore also written to a file (:func:`splits_file`) and read back when the
+    state is empty, so a restart mid-run changes nothing. The file holds patient and accession ids
+    and nothing else; files of runs older than ``SPLITS_KEEP_DAYS`` are removed when a new one is
+    written. Where the file cannot be written the split is kept in memory only, with a warning. The
+    kept split is made again when the fractions or the seed differ from the ones it was made with, or
     when it shares nobody with the cohort. A patient the kept split does not know joins training, and
     nobody else moves: an approved cohort never grows on the platform, but a local CSV can.
 
@@ -312,6 +376,7 @@ def cohort_splits(
         test_split: Test fraction, as :func:`assign_splits`.
         seed: As :func:`assign_splits`.
         context: The ClientApp ``Context``. None splits the cohort as it stands, keeping nothing.
+        store: The file to keep the split in, in place of :func:`splits_file`'s.
 
     Returns:
         dict[str, str]: ``str(accession_id)`` to ``"train"``, ``"val"`` or ``"test"``.
@@ -334,10 +399,11 @@ def cohort_splits(
     }
     units = set(unit_of.values())
 
+    path = store if store is not None else splits_file(context)
+    kept = _read_kept_split(context, path)
     split_of_unit: dict[str, str] | None = None
     changed = False
-    if context is not None and SPLITS_STATE_KEY in context.state:
-        kept = context.state[SPLITS_STATE_KEY]
+    if kept is not None:
         if (kept["val-split"], kept["test-split"], kept["seed"]) != (float(val_split), float(test_split), int(seed)):
             logger.warning("The run's kept split was made with other fractions or another seed; splitting again.")
         else:
@@ -359,17 +425,14 @@ def cohort_splits(
     if split_of_unit is None:
         split_of_unit = assign_splits(units, val_split, test_split, seed=seed)
         changed = True
-    if changed and context is not None:
-        from flwr.common import ConfigRecord
-
-        record: dict[str, float | int | list[str]] = {
-            "val-split": float(val_split),
-            "test-split": float(test_split),
-            "seed": int(seed),
-        }
-        for name in SPLIT_NAMES:
-            record[name] = sorted(unit for unit, split in split_of_unit.items() if split == name)
-        context.state[SPLITS_STATE_KEY] = ConfigRecord(record)  # type: ignore[arg-type]
+    record: dict[str, float | int | list[str]] = {
+        "val-split": float(val_split),
+        "test-split": float(test_split),
+        "seed": int(seed),
+    }
+    for name in SPLIT_NAMES:
+        record[name] = sorted(unit for unit, split in split_of_unit.items() if split == name)
+    _keep_split(record, context, path, changed)
 
     return {accession_id: split_of_unit[unit] for accession_id, unit in unit_of.items()}
 

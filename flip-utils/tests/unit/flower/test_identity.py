@@ -33,6 +33,7 @@ from flip.flower.identity import (
     cohort_splits,
     partition_cohort,
     partition_count,
+    splits_file,
 )
 
 
@@ -360,3 +361,62 @@ def test_an_accession_on_several_rows_has_one_unit_whatever_the_row_order():
 
     assert set(first) == {"a", "b", "c"}
     assert sorted(context.state[SPLITS_STATE_KEY]["train"]) == ["person:7", "person:8"]
+
+
+def test_the_split_survives_a_supernode_restart(tmp_path):
+    """The SuperNode keeps context.state in memory: after a restart the split comes back from its file."""
+    store = tmp_path / "splits" / "run-7.json"
+    cohort = pd.DataFrame({"accession_id": _ids(60)})
+    first = cohort_splits(cohort, 0.2, 0.2, context=_run_context(), store=store)
+
+    restarted = _run_context()
+    later = cohort_splits(cohort.iloc[1:], 0.2, 0.2, context=restarted, store=store)
+
+    assert _moved(first, later) == {}
+    assert SPLITS_STATE_KEY in restarted.state
+    assert sorted(path.name for path in store.parent.iterdir()) == ["run-7.json"]
+
+
+def test_an_unreadable_or_unwritable_split_file_is_not_fatal(tmp_path):
+    broken = tmp_path / "run-1.json"
+    broken.write_text("{not json")
+    assert (
+        len(cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=_run_context(), store=broken))
+        == 10
+    )
+
+    blocked = tmp_path / "a-file"
+    blocked.write_text("")
+    unwritable = blocked / "splits" / "run-2.json"
+    assert (
+        len(cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=_run_context(), store=unwritable))
+        == 10
+    )
+
+
+def test_old_runs_split_files_are_removed_when_a_new_one_is_written(tmp_path):
+    import os
+    import time
+
+    old, recent = tmp_path / "run-1.json", tmp_path / "run-2.json"
+    for path in (old, recent):
+        path.write_text("{}")
+    long_ago = time.time() - (identity.SPLITS_KEEP_DAYS + 1) * 86400
+    os.utime(old, (long_ago, long_ago))
+
+    cohort_splits(
+        pd.DataFrame({"accession_id": _ids(4)}), 0.0, 0.0, context=_run_context(), store=tmp_path / "run-3.json"
+    )
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["run-2.json", "run-3.json"]
+
+
+def test_splits_file_is_on_the_nets_images_slice_only_when_deployed(monkeypatch: pytest.MonkeyPatch):
+    context = SimpleNamespace(state={}, run_id=42)
+    monkeypatch.setattr(identity, "FlipConstants", SimpleNamespace(LOCAL_DEV=True, IMAGES_DIR="/data", NET_ID="net-1"))
+    assert splits_file(context) is None
+
+    monkeypatch.setattr(identity, "FlipConstants", SimpleNamespace(LOCAL_DEV=False, IMAGES_DIR="/data", NET_ID="net-1"))
+    assert str(splits_file(context)) == "/data/net-1/splits/run-42.json"
+    assert splits_file(_run_context()) is None
+    assert splits_file(None) is None

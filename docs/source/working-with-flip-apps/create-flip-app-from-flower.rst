@@ -698,7 +698,8 @@ serves only its own rows.
 
 A ``ClientApp`` builds its data again on every round and once more to evaluate, so the image tutorials take their
 train, validation and test split from ``cohort_splits`` (same module) before fetching anything. It splits by patient
-and keeps the first call's split in ``context.state`` for the run. A study that cannot be fetched in one round, or a
+and keeps the first call's split for the run: in ``context.state``, and on a trust also in a file
+under the net's images folder, so a SuperNode restart does not change it. A study that cannot be fetched in one round, or a
 patient who leaves the cohort between two rounds, is dropped from its own split and moves no other case, so a test
 or validation case is never trained on.
 
