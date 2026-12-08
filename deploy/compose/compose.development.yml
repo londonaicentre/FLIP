@@ -363,8 +363,7 @@ services:
       # `make register-trusts` populates the per-trust kit file's managed
       # block instead of leaving `<run-make-sync-trust-kit>` placeholders.
       # Keep this list in lockstep with HUB_SHARED_ENV_KEYS in that script.
-      # (AES_KEY_BASE64, TRUST_API_KEY_HEADER, FL_BACKEND and
-      # UPLOADED_FEDERATED_DATA_BUCKET are passed above.)
+      # (AES_KEY_BASE64, TRUST_API_KEY_HEADER and FL_BACKEND are passed above.)
       - CENTRAL_HUB_API_URL=${CENTRAL_HUB_API_URL}
       - FLOWER_KIT_DATE=${FLOWER_KIT_DATE}
       - FLARE_KIT_DATE=${FLARE_KIT_DATE}
