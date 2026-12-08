@@ -936,6 +936,9 @@ create-xnat-network:
 	@echo "🔧 Ensuring the trust's bridge network $(XNAT_NETWORK) exists..."
 	$(call ensure_trust_network,$(XNAT_NETWORK),$(TRUST_NETWORK_SUBNET))
 
-# Anonymization-script tests (pure Python; no XNAT or Docker required)
+# Anonymization-script tests (pure Python; no XNAT or Docker required). They read no kit: once this Makefile has
+# read one (KIT= here or in the shell), every key in it is exported to them and changes the recipes they render.
 test unit_test local_test:
+	$(if $(wildcard $(KIT_FILE)),$(error The XNAT tests read no kit, but $(KIT_FILE) was read: \
+		run them without KIT or KIT_FILE))
 	$(MAKE) -C tests $@

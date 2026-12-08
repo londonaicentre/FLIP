@@ -37,6 +37,8 @@ from pathlib import Path
 
 import pytest
 
+from no_kit import NO_KIT_FILE
+
 XNAT_DIR = Path(__file__).resolve().parents[1]
 MAKEFILE = XNAT_DIR / "Makefile"
 
@@ -107,7 +109,7 @@ def _recipe(target: str, *variables: str) -> str:
     Makefile exports ``.env.development``) would otherwise prefix ``XNAT_STACK``.
     """
     result = subprocess.run(
-        ["make", "-n", "--no-print-directory", target, "KIT=GSTT", "FLIP_INSTANCE=", *variables],
+        ["make", "-n", "--no-print-directory", target, "KIT=GSTT", NO_KIT_FILE, "FLIP_INSTANCE=", *variables],
         cwd=XNAT_DIR,
         capture_output=True,
         text=True,

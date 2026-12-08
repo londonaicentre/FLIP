@@ -18,7 +18,7 @@ each trust, and keeps the masks there. Nothing is trained and nothing is scored:
 there are no labels. It is the worked example of the `inference` job type.
 
 The server sends one task to every trust. Each trust predicts a mask per scan, stores it beside the scan, and replies
-with four counts.
+with five counts.
 
 ## At a glance
 
@@ -108,6 +108,7 @@ The options in `app_files/config.json`:
 | `totalsegmentator.roi_subset` | a list of structure names to predict, or `null` for all 117. The tutorial predicts 12 that a clinician asked for: the spleen, both kidneys, the liver, the five lung lobes, iliopsoas on both sides and the L3 vertebra. They need three of the task's five models (organs, vertebrae, muscles) |
 | `totalsegmentator.fastest` | `true` for the 6 mm model: quicker and coarser |
 | `totalsegmentator.device` | `gpu` or `cpu` |
+| `MIN_FETCHED_FRACTION` | optional, not set: the share of the cohort's studies a trust must fetch for the run to go on. The default is 0.5 |
 
 `app_files/meta.json` asks for one GPU at each trust.
 
@@ -150,16 +151,19 @@ Each trust returns five counts, collected into `evaluation_results.json` and sho
 
 - `studies_predicted`: scans for which a mask was predicted
 - `studies_failed`: scans the model could not process
-- `studies_skipped`: studies in the cohort with no converted image at the trust, which the model never saw
+- `studies_skipped`: studies in the cohort the model never saw, because the trust holds no image or no converted
+  image for them
 - `masks_saved`: masks that were stored
 - `masks_empty`: scans holding none of the structures asked for, so nothing was stored
 
 A scan that fails is counted and logged at the trust, and the other scans still run. No per-scan information is
 returned.
 
-A study is skipped when the trust's XNAT holds no NIfTI for it, most often because the job started before the
-DICOM-to-NIfTI conversion finished. Check that `studies_skipped` is 0 before reading the other counts as the whole
-cohort.
+A study is skipped when the trust's imaging service has no images for it (it answers 404), or when the trust's XNAT
+holds no NIfTI for it, most often because the job started before the DICOM-to-NIfTI conversion finished. Check that
+`studies_skipped` is 0 before reading the other counts as the whole cohort. Any other error fetching a study (the
+imaging service down, a wrong trust key) is about the trust rather than the study, so it stops the run at that trust,
+and so does fetching fewer than `MIN_FETCHED_FRACTION` of the cohort's studies.
 
 ## Expected performance
 
@@ -178,8 +182,12 @@ What a failed run looks like:
 - **`No module named 'totalsegmentator'` at a trust**: the trust's FL client image is older than this job type.
 - **A download error from `github.com` at a trust, or a read-only file system error**: the app asked for weights the
   image does not hold. Check that `task` is `total` and that `fast` is not set.
-- **`studies_skipped` is above 0**: those studies had no converted image when the job ran. Wait for the conversion at
-  the trust and run the job again; the trust's log names each one.
+- **`studies_skipped` is above 0**: those studies had no image or no converted image when the job ran. Wait for the
+  image pull and the conversion at the trust and run the job again; the trust's log names each one.
+- **`Only N of M studies could be fetched` at a trust**: the trust's imaging service had no images for most of the
+  cohort, usually because the image pull has not finished. Wait for it, or lower `MIN_FETCHED_FRACTION`.
+- **An HTTP error such as `401` or `503` at a trust**: the trust could not fetch a study at all. Its log says why;
+  ask the trust's administrator.
 - **`masks_saved` is 0 with `studies_predicted` above 0**: the masks of an earlier run are still in the resource,
   unless `masks_empty` accounts for them.
 
