@@ -92,11 +92,18 @@ Keep `NUM_CASES` at 10 or more: each simulated site gets roughly half the studie
 validation and test splits must each land at least one study per site. Results (final and best
 global model, `cross_val_results.json`) go under `fl-services/flower/runs/<model-id>/training_outputs/`.
 
-**Each case keeps its split.** `flip.flower.identity.assign_splits` gives every accession its
-train, validation or test split from the cohort and a fixed seed, before any image is fetched, and
-the loader is rebuilt on every round and again for evaluation. An accession that cannot be fetched
-is dropped from its own split and logged with a count per split, so it never moves another case:
-a test case is never trained on because some other study timed out.
+**Each case keeps its split for the whole run.** The loader is rebuilt on every round and again for
+evaluation, so `flip.flower.identity.cohort_splits` decides the split once, before any image is
+fetched, and keeps it in the ClientApp's `context.state`:
+
+- The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
+  patient's studies land in one split. `val-split` and `test-split` are fractions of patients.
+- A study that cannot be used is dropped from its own split and logged with a count per split.
+- A patient who leaves the cohort mid-run (an opt-out drops out of the next fetch) is dropped too.
+
+Neither moves another case, so a test or validation case is never trained on. The kept split is
+lost if the SuperNode restarts on in-memory state; it is then made again from the cohort as it
+stands.
 
 ### On the platform
 

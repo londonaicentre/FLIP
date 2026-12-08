@@ -292,7 +292,7 @@ def _draw_host(drawn: _Drawn) -> None:
             data_access = drawn.node("data-access-api", Server)
             omop = drawn.node("omop-db", PostgreSQL, caption="omop-db\n(OMOP CDM)")
             orthanc = drawn.node("orthanc", Server, caption="orthanc\n(mock PACS)")
-        with _cluster("XNAT (swarm stack)"):
+        with _cluster("XNAT (Docker Compose)"):
             xnat_web = drawn.node("xnat-web", Server, caption="xnat-web\n(+ nginx)")
             xnat_db = drawn.node("xnat-db", PostgreSQL)
         with _cluster("Observability"):

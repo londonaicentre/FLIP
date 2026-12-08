@@ -13,10 +13,15 @@
 # limitations under the License.
 #
 
-FROM flwr/base:${FLWR_VERSION:-1.43.0-py3.13-ubuntu24.04} AS base
+FROM flwr/base:${FLWR_VERSION:-1.45.0-py3.13-ubuntu24.04} AS base
 
 ARG LOCAL_DEV=false
 WORKDIR /app
+# No Flower process FLIP ships contacts Flower Labs: flwr's usage telemetry (telemetry.flower.ai) and
+# its version check (api.flower.ai) are both on by default. Set here so the SuperLink, the ServerApp
+# and every trust's SuperNode carry it on every platform, whatever their compose file or chart sets.
+ENV FLWR_TELEMETRY_ENABLED=0 \
+    FLWR_DISABLE_UPDATE_CHECK=1
 # flwr/base on its own: a conflict it ships fails this step, not the `pip check` after flip-utils' install.
 RUN python -m pip check
 

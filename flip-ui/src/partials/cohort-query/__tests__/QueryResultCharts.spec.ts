@@ -43,7 +43,7 @@ const RESULTS_WITH_PLOTS = {
     recordCount: 42,
     trustsResults: [
         {
-            name: "age",
+            name: "Age Distribution",
             results: [{
                 trustId: "t1",
                 trustName: "T1",
@@ -178,6 +178,106 @@ describe("QueryResultCharts", () => {
         await flushPromises();
 
         expect(wrapper.find("[data-test='no-results-message']").text()).toContain("did not return enough records");
+        expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(false);
+    });
+
+    test("says no trust could run the query when every trust failed (#1699)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustFailed: ["t1", "t2"]
+            }
+        });
+        await flushPromises();
+
+        const message = wrapper.find("[data-test='no-results-message']");
+        expect(message.find("[data-test='trusts-failed-message']").exists()).toBe(true);
+        expect(message.text()).toContain("no trust could run the query");
+        expect(message.text()).not.toContain("did not return enough records");
+    });
+
+    test("keeps the loader while other queried trusts are still running beside a failed one (#2365)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustRecordCounts: {},
+                trustErrors: {},
+                trustFailed: ["t1"]
+            },
+            project: {
+                id: "p-1",
+                status: "UNSTAGED",
+                query: {
+                    id: "q-1",
+                    queriedTrustIds: ["t1", "t2", "t3"]
+                }
+            }
+        });
+        await flushPromises();
+
+        // The loader stays, with the failures beside it: an offline trust would otherwise leave a bare loader.
+        const waiting = wrapper.find("[data-test='waiting-for-trusts-message']");
+        expect(waiting.find("[data-test='ai-loader']").exists()).toBe(true);
+        expect(waiting.text()).toContain("1 of 3 trusts could not run the query");
+        expect(wrapper.find("[data-test='trusts-failed-message']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='no-results-message']").exists()).toBe(false);
+    });
+
+    test("says no trust could run the query once every queried trust has failed (#2365)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustRecordCounts: {},
+                trustErrors: {},
+                trustFailed: ["t1", "t2", "t3"]
+            },
+            project: {
+                id: "p-1",
+                status: "UNSTAGED",
+                query: {
+                    id: "q-1",
+                    queriedTrustIds: ["t1", "t2", "t3"]
+                }
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='ai-loader']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='trusts-failed-message']").exists()).toBe(true);
+    });
+
+    test("keeps the record-count message when a trust answered beside a failed one (#1699)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustRecordCounts: { t1: 0 },
+                trustFailed: ["t2"]
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='no-results-message']").text()).toContain("did not return enough records");
+    });
+
+    test("does not blame the record count when results with records carry no series", async () => {
+        // Results stored before the charts were limited to the age, sex and modality
+        // distributions can come back with records and nothing to plot.
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 946,
+                trustsResults: [],
+                trustRecordCounts: { t1: 946 }
+            }
+        });
+        await flushPromises();
+
+        const message = wrapper.find("[data-test='no-results-message']");
+        expect(message.text()).toContain("No charts are available for these results");
+        expect(message.text()).not.toContain("did not return enough records");
         expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(false);
     });
 

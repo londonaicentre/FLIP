@@ -30,20 +30,20 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 | `fl_services/` | FL training initiation, status, stop, per-net/quiesce status, job scheduling |
 | `trusts_services/` | Trust registration, health checks, imaging creation, kit download (`trust_kit.py`: `GET`/`POST /trust/{trust_id}/kit`, `POST /trust/{trust_id}/kit/rotate`, FLIP#1852) |
 | `cohort_services/` | Cohort query submission, results retrieval |
-| `step_functions_services/` | Step function orchestration (register user, approve, cohort) |
+| `step_functions_services/` | Step function orchestration (register user, approve, cohort, retrieve model) |
 | `file_services/` | S3 model-file upload/download, plus the scan-and-promote pipeline (`services/malware_scan_service.py`) that gates the `uploaded/` → `scanned/` quarantine boundary (#52) |
-| `private_services/` | Trust-to-hub internal endpoints (tasks, cohort results) |
+| `private_services/` | Trust-to-hub internal endpoints (tasks, cohort results) and the FL server's callbacks (logs, metrics, status, results upload) |
 | `site_services/` | Site configuration, details |
 | `role_services/` | Role CRUD |
-| `scheduler/` | APScheduler background jobs (FL scheduling, trust polling, malware-scan reconcile sweep) |
-| `utils/` | Cross-cutting helpers: `s3_client.py` (presigned POST/GET, `MAX_PRESIGNED_URL_TTL_SECONDS` clamp), `email_sender.py::send_templated_email` (SES/console dispatch, secret redaction), `encryption.py` (AES via `AES_KEY_BASE64`), `user_roles.py` (role/permission lookups + validation) |
+| `scheduler/` | APScheduler background jobs (FL job pickup and watchdog, fl-api keep-alive, imaging re-import, stale-task recovery, malware-scan reconcile sweep, staged trust-key expiry, daily access-request summary) |
+| `utils/` | Cross-cutting helpers: `s3_client.py` (presigned POST/GET, `MAX_PRESIGNED_URL_TTL_SECONDS` clamp), `email_sender.py::send_templated_email` (SES/console dispatch, secret redaction), `encryption.py` (the AES-256-GCM envelope, the same file in the trust APIs; `scripts/check_encryption_sync.sh` checks it) and `aes_key_source.py` (where the key comes from: Secrets Manager in production, else `AES_KEY_BASE64`), `user_roles.py` (role/permission lookups + validation) |
 
 ## Commands (from `flip-api/`)
 
 ```bash
 make test          # ruff + mypy + pytest (unit + integration)
 make unit_test     # ruff + mypy + pytest unit + step function tests
-make integration_test  # Integration tests only
+make integration_test  # ruff + mypy + the integration tests (a throwaway Postgres via Testcontainers)
 make local_test    # Tests without Docker (same suite as unit_test)
 make lint          # ruff check --fix (in Docker)
 make mypy          # mypy type check (in Docker)
@@ -70,6 +70,8 @@ make backfill_cohort_snapshots # queue PERSIST_COHORT for approved projects with
 - pytest + factory_boy for test data. Fixtures in `conftest.py`.
 - Ruff config (`[tool.ruff.lint]`, `preview = true`): line-length 120, select I/F/E/W/PT + UP006/UP007/UP035/UP042/UP045 (`UP042` enforces `StrEnum` over the legacy `(str, Enum)` pattern).
 - All tests in `tests/unit/` and `tests/integration/`.
+
+- Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates through RDS Proxy with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
 
 ## End-to-End Smoke Test
 
@@ -177,6 +179,17 @@ upload the tutorial matching `FL_BACKEND` (FLARE's `app_files/` by default, Flow
 `make download-checkpoints`. The enrichment step itself is backend-agnostic and runs out of the
 shared `fl-tutorials/datasets/spleen/` tree either way.)
 
+`make -C flip-api e2e_smoke_totalsegmentator_inference` runs the `inference` job type on the same spleen
+cohort: no labels to upload and no checkpoint, because TotalSegmentator and its weights are
+in the FLARE client image (FLIP#1945). FLARE only. Its enrichment hook waits for XNAT's DICOM-to-NIfTI conversion
+(`tests/xnat_nifti_wait.py`, up to `TOTALSEG_CONVERSION_TIMEOUT` seconds, default 1800) and fails the smoke if a scan
+is still unconverted: the pull counts a study before it is converted, and the app skips a study with no NIfTI, so
+without the wait the job passes on part of the cohort. It needs `XNAT_USER`/`XNAT_PASS` and uses `SPLEEN_XNAT_URLS`,
+as the spleen smokes do; the account must be able to read the project (the kit's `XNAT_SERVICE_USER`: `XNAT_ADMIN_USER`
+sees no project, and the wait then times out saying so). The result's `studies_skipped` must be 0. Each mask is stored on its scan in the trust's XNAT as
+`pred_*.nii.gz` with a `labels.json` in the `NIFTI_SEG` resource (`flip.add_mask`), which refuses a second file of the same name, so a re-run on
+the same project reports `masks_saved` as 0.
+
 **Prostate.** `make -C flip-api e2e_smoke_prostate FL_BACKEND=flower` does the same for the PI-CAI
 tutorial (`fl-tutorials/flower/image_segmentation/3d_prostate_segmentation`, Flower only). The cohort is `prostate_project`
 (`make -C trust seed-trusts PROJECTS=prostate_project`), and enrichment uploads two masks per study with
@@ -203,8 +216,10 @@ as `FLIP_E2E_TOKEN` (the Cognito **AccessToken** of a TOTP-enrolled admin) plus 
 can renew it across a long training run (through Cognito: a supplied token is never sent to the local Keycloak, even
 when `.env.development` makes it the configured backend). The module also imports flip-api `Settings`, whose dev class requires
 `POSTGRES_PASSWORD` even though the smoke never opens the database — export any dummy value on an LZA env, which has
-none (IAM DB auth). `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
-`FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
+none (IAM DB auth). The same holds for `KEYCLOAK_ADMIN_CLIENT_SECRET` where the env file sets none: without it the
+import fails with `AUTH_BACKEND=keycloak requires KEYCLOAK_ADMIN_CLIENT_SECRET`, and a supplied token never reaches
+Keycloak, so any value does. `HUB` selects the env file, from the root or with `make -C flip-api` (FLIP#2127):
+`FLIP_E2E_BASE_URL=https://<edge>/api FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x KEYCLOAK_ADMIN_CLIENT_SECRET=x make e2e_smoke_ehr HUB=stag FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>"`.
 The targets with no root form run the same way, `make -C flip-api e2e_smoke_spleen HUB=prod …`: flip-api's
 Makefile loads the hub's env file itself when `HUB` is set. A CPU-only trust also needs `--gpus 0` in
 `EXTRA_ARGS` and the tutorial's CPU settings (its README, "On a CPU-only trust").
@@ -215,6 +230,7 @@ until a marker appears.
 
 ```bash
 mkdir -p /tmp/spleen && FLIP_E2E_BASE_URL=… FLIP_E2E_TOKEN=… FLIP_E2E_REFRESH_TOKEN=… POSTGRES_PASSWORD=x \
+  KEYCLOAK_ADMIN_CLIENT_SECRET=x \
   make -C flip-api e2e_smoke_spleen HUB=prod FL_BACKEND=nvflare EXTRA_ARGS="--trusts <CODE>" \
   ENRICHMENT_ARGS="--data-enrichment-cwd /tmp/spleen --data-enrichment-cmd 'echo \$\$FLIP_PROJECT_ID > /tmp/spleen/project-id; until [ -f /tmp/spleen/labels-done ]; do sleep 10; done'"
 # when /tmp/spleen/project-id appears: on the trust host, run upload_spleen_labels_to_xnat.py with that
@@ -251,7 +267,8 @@ form in `trust/deploy/helm/README.md`, "Local clusters (kind)"), then restart bo
 EHR query was ever submitted before the load (results are cached by query text). Imaging projects
 get fast feedback instead: submitting a cohort whose explicit SELECT list
 has no `accession_id` column is a 400 at submission (hub pre-check, not a security control — `SELECT *` passes
-through to the trust's authoritative check).
+through to the trust's authoritative check). Every project gets the same for an explicit SELECT list naming neither
+`person_id` nor `accession_id` (`projection_lacks_subject_column`, FLIP#1219), which the trusts refuse anyway.
 
 **Testing a change on BOTH FL backends in one sitting (the backend switch).** The pulled DICOM lives in
 each trust's Orthanc/XNAT, which `make restart-fl` leaves untouched — so you can pull once on the first
@@ -270,6 +287,26 @@ Before trusting either run, confirm the live container actually carries your cod
 runs old images otherwise): `docker exec deploy-fl-api-net-1-1 cat fl_api/utils/upload.py`
 (the compose SERVICE name — dev containers set no `container_name`, so they are named by the project). See
 [`fl-services/AGENTS.md`](../fl-services/AGENTS.md) for `make build-fl` / `:dev` image details.
+
+### The targets at the repo root
+
+```bash
+make e2e_smoke                                  # defaults track FL_BACKEND (default nvflare)
+make e2e_smoke FL_BACKEND=flower
+make e2e_smoke EXTRA_ARGS="--project-id <UUID>" # reuse an approved project, skip the ~6 min re-pull
+make e2e_smoke EXTRA_ARGS="--no-imaging"        # tabular-only project (has_imaging=false, FLIP#1071)
+make e2e_smoke EXTRA_ARGS="--trusts <CODE>"  # HUB unset: vocabulary-free query_novocab.sql, so a Helm NO_VOCAB_LOAD=1 trust works
+```
+
+The spleen and prostate tutorials additionally need a **data-enrichment** step (label upload to XNAT)
+between the image pull and training; `make -C flip-api e2e_smoke_spleen` and `e2e_smoke_prostate` carry it.
+
+Tabular-only cohorts (`has_imaging=false`, FLIP#1071) skip the imaging stage entirely; the EHR
+risk-prediction tutorials are the first such cohort and have their own target,
+`make e2e_smoke_ehr [FL_BACKEND=flower]`, which pins `--no-imaging` for you. The biomarker causal-discovery
+tutorial is the second: `make e2e_smoke_causal [FL_BACKEND=flower]`, after the licence holder's converted ADNI
+cohort has been loaded into the **local** dev trusts (`make -C trust load-adni-cohort TRUST_INDEX=<1|2>
+OMOP_DB_PORT=<5434|5436>`); the FL images carry causal-learn through flip-utils' `full` extra.
 
 ## Approved-cohort snapshots (FLIP#857)
 
@@ -342,8 +379,7 @@ make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
   --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/spleen/images'"
 ```
 
-XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:8105`): Docker Swarm ingress
-accepts `::1` connections and never answers them. Before segment 3 the recorder waits for the XNAT project's container
+XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:8105`). Before segment 3 the recorder waits for the XNAT project's container
 jobs (the dcm2niix burst right after the import, during which a page takes ~40 s to open) to drain, giving up with a
 warning after 90 s without progress (a finalize stall) or 15 min, then deletes the XNAT user's sessions last, which
 otherwise surface on camera as a sessions-per-IP banner or a greyed "Session Expired" page. Segment 6 switches the
@@ -368,8 +404,39 @@ Auth, email, and the model-file upload/scan pipeline. The cross-cutting keys
 - `PRE_SIGNED_URL_EXPIRATION_SECONDS` — Setting default for presigned-URL TTLs, in seconds: the model-file presigned POST policy (upload) and the presigned GET URLs for model-file downloads (FLIP#784). The hub silently clamps to the 1800s (30 min) security ceiling encoded as `MAX_PRESIGNED_URL_TTL_SECONDS` in `flip_api/utils/s3_client.py` (a leaked URL is a capability against the bucket in either direction — writable for POST, readable for GET — so the leak window must stay tight). The ceiling is 1800s rather than the original 600s to give larger transfers (up to the `MAX_MODEL_FILE_BYTES` cap) enough time to complete. Setting default equals the ceiling (1800) so default-configured deployments never trip the clamp; over-ceiling operator values leave a warning in the logs and are clamped.
 - `UPLOADED_MODEL_FILES_BUCKET` / `SCANNED_MODEL_FILES_BUCKET` — the two model-file prefixes, and the platform's quarantine boundary (FLIP#52). Researcher uploads are written to the `uploaded/` staging prefix by the presigned POST policy; `POST /files/process-scanned-file/{model_id}/{file}` registers the row as `SCANNING` and schedules the scan, which promotes clean files into `scanned/` and deletes rejected ones. Every consumer — the FL app bundler (`fl_services/services/fl_service.py`), model-file downloads, and listings — reads `scanned/` only, so an unscanned or rejected file can never be bundled to a trust. **They must point at distinct prefixes**: pointed at the same location the promote step degrades to a no-op (logged) and the boundary disappears.
 - `ALLOWED_MODEL_FILE_EXTENSIONS` — extension whitelist enforced before a presigned POST policy is minted, so a disallowed type never reaches S3. JSON list or comma-separated string, matched case-insensitively; default `.py .json .toml .pt .pth .pkl .txt .yaml .yml .safetensors`. `.toml` is **required by the Flower backend** — every Flower app and tutorial ships a `config.toml` run-config that fl-api-flower feeds to `flwr run --run-config`, so dropping it rejects every Flower upload. Opaque archives (`.zip`/`.tar`) are excluded — the scan pipeline cannot gate their contents. A value that normalises to nothing (`",,,"`) falls back to the default rather than an empty list, which would otherwise reject everything (or, for `PICKLESCAN_FILE_SUFFIXES`, silently skip all scanning). A rejection returns 400 with the allowed set, which the UI surfaces verbatim.
-- `PICKLESCAN_FILE_SUFFIXES` / `PICKLESCAN_TIMEOUT_SECONDS` — which uploads get a structural picklescan before promotion (default `.pt .pth .pkl .pickle`) and the wall-clock cap per scan (default 120s). Dangerous globals mark the file `INFECTED` and delete the object; a scan that errors or times out fails closed to `ERROR`. The scan itself runs **out of process** (`file_services/services/picklescan_worker.py`, spawned in isolated mode — `-I`, and with only `PATH` in its environment — with `sys.executable`, so it is the same venv and the same picklescan install), capped with `RLIMIT_AS` (`PICKLESCAN_ADDRESS_SPACE_BYTES`, 512 MiB, deliberately below the 1 GiB Fargate task so the child's own cap binds first) and `RLIMIT_CPU` (the timeout above, which also bounds an orphaned child) — the memory a scan takes is decided by the uploaded file, and `run_bandit` already shelled out for the same reason. The cap is a module constant, not a setting: retune it in code if a legitimate checkpoint ever trips it. Two details make the cap actually hold: the worker raises its own `oom_score_adj` so the task's OOM killer picks the scan over the API, and it watches picklescan's own log for the `MemoryError` picklescan swallows (`_list_globals` logs it at DEBUG inside `except Exception`, then reports the file as not-a-pickle, i.e. clean — the one case where the scan did not finish and cannot say so), failing the scan when it sees one. Watching the exception picklescan actually caught is what makes that exact: an earlier version walked the streams itself, and it only stood in for the scan while both happened to need the same memory — a `BINBYTES` argument is one exact-size allocation, so a file sized into the few MiB between them came back clean. A non-zero child exit (what a hit limit looks like), a timeout or unparseable child output are all the same fail-closed `ERROR` as a scan error. Signature-based AV (GuardDuty Malware Protection for S3) is tracked separately in FLIP#838.
+- `PICKLESCAN_FILE_SUFFIXES` / `PICKLESCAN_TIMEOUT_SECONDS` — which uploads get a structural picklescan before promotion (default `.pt .pth .pkl .pickle`) and the wall-clock cap per scan (default 120s). Dangerous globals mark the file `INFECTED` and delete the object, and so does TorchScript (a zip with a `code/` folder or `constants.pkl`, or a `PTMF` flatbuffer), whose pickles scan clean but whose program runs when it loads, under whatever name it was uploaded as — only `PICKLESCAN_FILE_SUFFIXES` are looked at; a scan that errors or times out fails closed to `ERROR`. The scan itself runs **out of process** (`file_services/services/picklescan_worker.py`, spawned in isolated mode — `-I`, and with only `PATH` in its environment — with `sys.executable`, so it is the same venv and the same picklescan install), capped with `RLIMIT_AS` (`PICKLESCAN_ADDRESS_SPACE_BYTES`, 512 MiB, deliberately below the 1 GiB Fargate task so the child's own cap binds first) and `RLIMIT_CPU` (the timeout above, which also bounds an orphaned child) — the memory a scan takes is decided by the uploaded file, and `run_bandit` already shelled out for the same reason. The cap is a module constant, not a setting: retune it in code if a legitimate checkpoint ever trips it. Two details make the cap actually hold: the worker raises its own `oom_score_adj` so the task's OOM killer picks the scan over the API, and it watches picklescan's own log for the `MemoryError` picklescan swallows (`_list_globals` logs it at DEBUG inside `except Exception`, then reports the file as not-a-pickle, i.e. clean — the one case where the scan did not finish and cannot say so), failing the scan when it sees one. Watching the exception picklescan actually caught is what makes that exact: an earlier version walked the streams itself, and it only stood in for the scan while both happened to need the same memory — a `BINBYTES` argument is one exact-size allocation, so a file sized into the few MiB between them came back clean. A non-zero child exit (what a hit limit looks like), a timeout or unparseable child output are all the same fail-closed `ERROR` as a scan error. Signature-based AV (GuardDuty Malware Protection for S3) is tracked separately in FLIP#838.
 - `BANDIT_TIMEOUT_SECONDS` — wall-clock cap (default 60s) on the non-blocking Bandit pass over `.py` uploads (FLIP#877, GHSA-8465). Unlike `PICKLESCAN_TIMEOUT_SECONDS` a timeout here just means no findings are recorded (fail-open, never `ERROR`) — Bandit is advisory only and never gates promotion. Findings land on `UploadedFiles.bandit_findings` (`[]` = scanned clean, `NULL` = never scanned) and surface in the UI as an amber indicator. `bandit` is a dependency baked into the `flip-api` image, not the mounted `src/`: under the dev pull-by-default sourcing above, running without `BUILD=true` after picking up this dependency serves an image with no `bandit` binary, so every upload silently records `NULL` findings while the UI and docs still claim a scan ran.
 - `SCHEDULER_MALWARE_SCAN_RECONCILE_RATE` — how often (minutes, default 1) the sweep re-checks uploads left `SCANNING` by an app restart mid-scan.
 - `TRUST_KEY_ROTATION_GRACE_DAYS` — how long (days, default 14) a staged rotated trust key may stay unused (FLIP#1714). `issue_trust_keys` in `register_trust.py` is the one writer of the key columns: it stages only for a CLI rotation of a trust that has a live key, and every other change (first issue, UI rotate, `--revoke-old`) is a cutover that also clears any staged key. `authenticate_trust` promotes a staged key on its first use with a conditional `UPDATE` (one `KEY_PROMOTED` row, never over a later cutover) and writes nothing else; passed by the development compose only, so a deployed hub uses the default.
 - `SCHEDULER_TRUST_KEY_EXPIRY_RATE` — how often (minutes, default 15) `expire_staged_trust_keys` clears staged keys past their deadline and audits `KEY_EXPIRED`. Cleanup only: an expired staged key stops authenticating at its deadline either way.
+
+- Job credential — not an env var: flip-api mints one per FL job at dispatch (`fl_service.start_training`), stores its SHA-256 on `fl_job.credential_hash` and sends the plaintext to the FL API with the app. The fl-server callback routes (`/model/{id}/status|logs|metrics` and the results upload, `/model/{id}/results-upload[/part|/complete|/abort]`) require it in `X-Job-Credential`, and accept it only for the model of that job, while the job is still reporting (`flip_api/auth/job_callback.py`). Delivery to the job is `JOB_CREDENTIAL_DIR` in [`fl-services/AGENTS.md`](../fl-services/AGENTS.md#environment-variables).
+- `KEYCLOAK_ADMIN_PASSWORD` / `KEYCLOAK_ADMIN_CLIENT_SECRET` — dev only: the local Keycloak's admin-console password and the secret of its `flip-api-admin` client (shared by the realm import and flip-api). Neither has a default in the compose or in `DevSettings`; `make up` mints both into the env file (`make generate-keycloak-secrets`, `FORCE=1` rotates), and a dev hub without the secret fails at boot.
+
+## Test data
+
+```bash
+make -C flip-api create_testing_projects   # Create test projects
+make -C flip-api backfill_cohort_snapshots # Freeze the approved-cohort membership of approved projects that have none
+                                           # (e.g. approved before FLIP#857); EXTRA_ARGS="--dry-run" previews
+make -C flip-api delete_testing_projects   # Clean up test data
+make seed-demo-projects                    # Curated radiology catalogue in honest lifecycle states
+                                           # (EXTRA_ARGS="--cleanup" removes it again)
+make capture-demo-project EXTRA_ARGS="--project-id <uuid> --slug <name>"  # Capture a project from the running hub as
+                                           # public-demo fixtures under flip-ui/mocks/demo/projects/<name>/ (FLIP#1746)
+```
+
+## Database migrations
+
+flip-api's PostgreSQL schema is owned by **Alembic** (`flip-api/src/flip_api/db/migrations/`), not `SQLModel.metadata.create_all`. The flip-api entrypoint runs `alembic upgrade head` before seeding at boot (fail-fast). Any schema-affecting change to `flip-api/src/flip_api/db/models/*.py` **must** ship a revision in the same PR — the integration drift guard (`flip-api/tests/integration/test_migrations.py`) fails otherwise.
+
+```bash
+make -C flip-api migration MESSAGE="..."   # autogenerate a revision (flip-db must be up); then review it
+make -C flip-api migrate                   # alembic upgrade head
+make -C flip-api migration_current         # show current revision
+```
+
+## Authentication rules
+
+- AWS Cognito for hub auth in stag/prod, per-trust API keys for trust-to-hub auth. Hub user auth is provider-shaped (FLIP#919): `AUTH_BACKEND` selects the identity provider behind one generic OIDC verifier and one `IdentityProvider` interface (`flip-api/src/flip_api/auth/`), `keycloak` the only value `DevSettings` accepts (the `keycloak` service + `deploy/keycloak/flip-realm.json`, no AWS account needed to sign in) and `cognito` the only value `ProdSettings` accepts. Keep Cognito-specific claims and calls inside the Cognito rules/provider, never in a router; a new cloud's IdP is a new provider module plus a deliberate `ProdSettings` widening. Detail in [`flip-api/AGENTS.md`](AGENTS.md#hub-environment-variables).
+- Per-job credential for fl-server-to-hub auth (separate from trust keys): the callback routes require the calling job's own credential, bound to the model in the path (`flip_api/auth/job_callback.py`), and nothing hub-wide stands beside it. A new fl-server-facing route that names a model takes `authorise_job_callback`.

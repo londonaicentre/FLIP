@@ -363,8 +363,7 @@ services:
       # `make register-trusts` populates the per-trust kit file's managed
       # block instead of leaving `<run-make-sync-trust-kit>` placeholders.
       # Keep this list in lockstep with HUB_SHARED_ENV_KEYS in that script.
-      # (AES_KEY_BASE64, TRUST_API_KEY_HEADER, FL_BACKEND and
-      # UPLOADED_FEDERATED_DATA_BUCKET are passed above.)
+      # (AES_KEY_BASE64, TRUST_API_KEY_HEADER and FL_BACKEND are passed above.)
       - CENTRAL_HUB_API_URL=${CENTRAL_HUB_API_URL}
       - FLOWER_KIT_DATE=${FLOWER_KIT_DATE}
       - FLARE_KIT_DATE=${FLARE_KIT_DATE}
@@ -451,17 +450,16 @@ services:
 volumes:
   pgadmin_data:
 
-# Every network here is created outside compose by `make create-networks` —
-# trust-network-* as swarm overlays (`--driver overlay --attachable`) because the
-# XNAT stack attaches to them via `docker stack deploy`, the rest as plain bridges.
-# They are therefore `external: true` and compose only looks them up by name.
+# Every network here is created outside compose by `make create-networks`, as a plain
+# bridge: the trust-network-* ones are joined by each trust's own compose project and its
+# XNAT's as well (FLIP#2356). They are therefore `external: true` and compose only looks
+# them up by name.
 #
 # These blocks used to also carry `driver: bridge` and `driver_opts` pinning a
 # per-network bridge name plus a distinct host_binding_ipv4 (127.0.0.1, .10.0.1,
 # .20.0.1, .30.0.1, .40.0.1, .50.0.1). None of it has ever applied: compose ignores
 # driver options for external networks, and `create-networks` passes no `-o`, so
-# every network reports `opts=map[]` and published ports bind to 0.0.0.0. The
-# `driver: bridge` was additionally wrong for trust-network-*, which are overlay.
+# every network reports `opts=map[]` and published ports bind to 0.0.0.0.
 # Removed rather than left standing as a description of behaviour that does not
 # happen. If loopback-only binding is wanted, it belongs on the `docker network
 # create` calls in `create-networks` as `-o`, not here (FLIP#959).

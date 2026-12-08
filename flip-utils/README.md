@@ -24,7 +24,7 @@ image and is imported as `from flip import ...` by user-uploaded training code. 
 
 Sibling FL trees in the same mono-repo:
 
-- **[`../fl-apps/`](../fl-apps/)** — FL job-type implementations / app templates per backend (`nvflare/{standard,evaluation,fed_opt}`, `flower/{standard,evaluation}`)
+- **[`../fl-apps/`](../fl-apps/)** — FL job-type implementations / app templates per backend (`nvflare/{standard,evaluation,fed_opt,inference}`, `flower/{standard,evaluation}`)
 - **[`../fl-tutorials/`](../fl-tutorials/)** — runnable end-to-end tutorial examples per backend (`nvflare/`, `flower/`)
 - **[`../fl-services/`](../fl-services/)** — Docker images and network provisioning for FL networks per backend (`nvflare/`, `flower/`); each backend's `Makefile` owns build / provision / up / down / submit
 
@@ -74,6 +74,7 @@ Each FL backend is an extra, so an install carries only the one it runs (FLIP#10
 | `nvflare` | NVFLARE, and the `kubernetes` client its K8s job launcher imports | `flip.nvflare` |
 | `flower` | flwr | `flip.flower` |
 | `full` | The ML stack (torch, MONAI, …); no FL backend | FL training and evaluation code, `flip.export` |
+| `segmentation` | TotalSegmentator, with nnU-Net and SimpleITK; install it with `full` | Jobs that run TotalSegmentator at a trust; in the FLARE client image |
 
 `import flip` and every module outside `flip.nvflare` / `flip.flower` need neither backend; importing a
 backend package without its extra fails with an `ImportError` naming the extra. A plain `flip-utils`
@@ -110,11 +111,15 @@ flip/
 │   │                  # renders `local/privacy.json` from FL_SITE_PRIVACY_* env vars in the fl-client's init step
 │   ├── server_site_config.py # Server-side entrypoint (`python -m flip.nvflare.server_site_config`):
 │   │                  # registers FLIP's server site components in `local/flip__p_resources.json`
+│   ├── site_config.py # Both kits' entrypoint (`python -m flip.nvflare.site_config`): renders each
+│   │                  # `local/<name>.json.default` (kept) to `local/<name>.json` with this deployment's
+│   │                  # log level and GPUs, and sets the server port in `startup/fed_client.json`
 │   └── metrics.py     # Metrics collection and reporting
 └── flower/       # Flower helpers (mix of server-side and client-side modules)
     ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site-identity fallback
     ├── metrics.py    # Server-side: handle_client_metrics / handle_client_exception (hub only)
-    ├── privacy.py    # Client-side: flip_local_dp_mod (Flower local DP mod: clipping + Gaussian noise)
+    ├── model_state.py # Both sides: exchange_arrays / load_exchange_arrays (float state only; integer buffers stay local)
+    ├── privacy.py    # Client-side: flip_local_dp_mod (Flower's LocalDpMod, configured from run_config)
     ├── progress.py   # Server-side: RoundTelemetry + typed round events
     ├── selection.py  # Server-side: BestModelSelector + best-model run-config parsing
     └── strategy.py   # Server-side: FlipFedAvg (hub telemetry + best-model wiring; needs flwr)
@@ -129,8 +134,9 @@ per-client metrics and crashed-reply exceptions — extracted from Flower reply 
 hub credential. Two modules are legitimately client-side and imported by fl-client Flower apps
 (not every app — some pull only one, and the `fl-apps/flower/` templates pull neither):
 `flip.flower.identity` (partition-id / `SUPERNODE_NAME` site-identity resolver) and `flip.flower.privacy`
-(`flip_local_dp_mod`, the local-DP mod attached to each client). For the FLARE equivalents of the hub-side
-helpers, see `flip.nvflare.metrics`.
+(`flip_local_dp_mod`, the local-DP mod attached to each client). `flip.flower.model_state` is used on both sides:
+the ServerApp and each ClientApp send and load the model's floating-point state with it. For the FLARE equivalents
+of the hub-side helpers, see `flip.nvflare.metrics`.
 
 `FlipFedAvg` also owns opt-in **best-global-model selection**: constructed with `best_model_metric` (and
 `best_model_metric_minimize` for loss-like metrics), it scores each round's freshly aggregated model on the
@@ -206,8 +212,9 @@ Pass the job type to the `FLIP()` factory (`FLIP(job_type=...)`). The `JobType` 
 | `standard` | Federated training with FedAvg aggregation (default) |
 | `evaluation` | Distributed model evaluation without training |
 | `fed_opt` | Adaptive federated optimisation (FedOpt) |
+| `inference` | Running a model at each trust with no training and no labels (FLARE only) |
 
-The FLARE templates under `fl-apps/nvflare/` (`standard`, `evaluation`, `fed_opt`) are all
+The FLARE templates under `fl-apps/nvflare/` (`standard`, `evaluation`, `fed_opt`, `inference`) are all
 Client-API apps with recipe-generated configs. The corresponding configs live
 in `fl-apps/nvflare/<template>/app/config/`.
 
@@ -267,6 +274,7 @@ Paths below are relative to `../fl-tutorials/` (per-backend subdirectories):
 | nvflare | `evaluation` | `nvflare/image_evaluation/3d_spleen_segmentation_evaluation` |
 | nvflare | `evaluation` | `nvflare/image_evaluation/arkplus_baseline_classification_evaluation` |
 | nvflare | `evaluation` | `nvflare/image_evaluation/arkplus_multimodel_classification_evaluation` |
+| nvflare | `inference` | `nvflare/image_inference/totalsegmentator_inference` |
 | nvflare | `standard` | `nvflare/image_generation/brain_mri_ldm_stage1_autoencoder` |
 | nvflare | `standard` | `nvflare/image_generation/xray_diffusion` (pixel-space) |
 | nvflare | `standard` | `nvflare/image_generation/brain_mri_ldm_stage2_diffusion` |

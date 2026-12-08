@@ -25,10 +25,12 @@ import pytest
 from flip.flower import identity
 from flip.flower.identity import (
     COMPOSE_STACK_SUPERNODES,
+    SPLITS_STATE_KEY,
     UNKNOWN_CLIENT,
     assign_splits,
     check_splits_are_populated,
     client_identity,
+    cohort_splits,
     partition_cohort,
     partition_count,
 )
@@ -243,3 +245,92 @@ def test_assign_splits_without_fractions_is_all_train():
 def test_assign_splits_refuses_fractions_that_leave_no_training_set(val_split: float, test_split: float):
     with pytest.raises(ValueError, match="Invalid split configuration"):
         assign_splits(_ids(10), val_split=val_split, test_split=test_split)
+
+
+def _run_context() -> SimpleNamespace:
+    """A ClientApp Context as far as cohort_splits reads it: ``state`` is a mapping of records."""
+    return SimpleNamespace(state={})
+
+
+def _moved(before: dict[str, str], after: dict[str, str]) -> dict[str, tuple[str, str]]:
+    return {key: (before[key], split) for key, split in after.items() if before[key] != split}
+
+
+def test_a_shrinking_cohort_moves_cases_when_nothing_is_kept():
+    """Why cohort_splits keeps the run's split: the counts follow the cohort's size."""
+    cohort = pd.DataFrame({"accession_id": _ids(60)})
+
+    moved = _moved(cohort_splits(cohort, 0.2, 0.2), cohort_splits(cohort.iloc[1:], 0.2, 0.2))
+
+    assert ("val", "train") in moved.values()
+
+
+@pytest.mark.parametrize("size", [10, 20, 60])
+def test_cohort_splits_keeps_the_runs_split_when_the_cohort_shrinks(size: int):
+    """Each round fetches the cohort again and an opt-out drops out of it: nobody else may move."""
+    cohort = pd.DataFrame({"accession_id": _ids(size)})
+    context = _run_context()
+    first = cohort_splits(cohort, 0.2, 0.2, context=context)
+
+    for dropped in range(size):
+        later = cohort_splits(cohort.drop(index=dropped), 0.2, 0.2, context=context)
+        assert set(later) == set(first) - {f"acc{dropped}"}
+        assert _moved(first, later) == {}
+
+
+def test_cohort_splits_state_is_a_flower_config_record():
+    """What is kept must be storable in a real Context's state, not only in the stand-in."""
+    from flwr.common import ConfigRecord, Context, RecordDict
+
+    context = Context(run_id=1, node_id=1, node_config={}, state=RecordDict(), run_config={})
+    first = cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=context)
+
+    assert isinstance(context.state[SPLITS_STATE_KEY], ConfigRecord)
+    assert cohort_splits(pd.DataFrame({"accession_id": _ids(9)}), 0.2, 0.2, context=context) == {
+        key: split for key, split in first.items() if key != "acc9"
+    }
+
+
+def test_cohort_splits_keeps_a_patients_studies_together():
+    """Ten patients with three studies each: no patient has studies in two splits."""
+    cohort = pd.DataFrame({"accession_id": _ids(30), "person_id": [index // 3 for index in range(30)]})
+
+    splits = cohort_splits(cohort, 0.2, 0.3)
+
+    per_patient = cohort.assign(split=cohort["accession_id"].map(splits)).groupby("person_id")["split"].nunique()
+    assert (per_patient == 1).all()
+    # The fractions are of patients: 3 test and 2 validation patients, three studies each.
+    assert len(_members(splits, "test")) == 9
+    assert len(_members(splits, "val")) == 6
+
+
+def test_cohort_splits_places_a_study_without_a_patient_by_its_accession():
+    """A NULL person_id turns the column to floats; the patients keep their unit when that row leaves."""
+    cohort = pd.DataFrame({"accession_id": _ids(12), "person_id": [None, *range(1, 12)]})
+    context = _run_context()
+
+    first = cohort_splits(cohort, 0.25, 0.25, context=context)
+    later = cohort_splits(cohort.iloc[1:].astype({"person_id": "int64"}), 0.25, 0.25, context=context)
+
+    assert set(first) == set(_ids(12))
+    assert "accession:acc0" in {
+        unit for name in ("train", "val", "test") for unit in context.state[SPLITS_STATE_KEY][name]
+    }
+    assert _moved(first, later) == {}
+
+
+def test_cohort_splits_ignores_rows_without_an_accession_and_repeated_rows():
+    cohort = pd.DataFrame({"accession_id": ["a", "a", None, "b"], "person_id": [1, 1, 2, 3]})
+
+    assert set(cohort_splits(cohort, 0.0, 0.0)) == {"a", "b"}
+
+
+def test_cohort_splits_splits_again_for_other_fractions_or_an_unknown_patient():
+    """The kept split answers for one cohort and one configuration only."""
+    context = _run_context()
+    cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=context)
+
+    assert set(cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.0, 0.0, context=context).values()) == {"train"}
+    grown = cohort_splits(pd.DataFrame({"accession_id": _ids(20)}), 0.0, 0.0, context=context)
+    assert set(grown) == set(_ids(20))
+    assert len(context.state[SPLITS_STATE_KEY]["train"]) == 20

@@ -83,27 +83,41 @@ These came with the move to 1.10 and still apply:
 > listing (`GET /data/experiments?project={id}`) instead, which is modality-agnostic and needs no
 > registration; keep it that way. See `imaging_api/services/projects.py::get_experiments`.
 
-## Docker Swarm
+## Docker Compose and Swarm mode
 
-XNAT is deployed using Docker Swarm (both locally and on EC2). This is because Swarm provides overlay networking, resource constraints, and restart policies needed for XNAT services.
+Each trust's XNAT is a Docker Compose project of its own, on the trust's bridge network, which it shares with the
+trust's services: `flip-xnat` on `flip-trust-network` on a deployed node, `xnat<N>` on `deploy_trust-network-<N>` in
+development, where two trusts share a host (the names are in `deploy/instance.mk`). Its services have
+`restart: unless-stopped`, so they come back with the Docker daemon after a reboot (FLIP#2356).
 
 **Prerequisites:**
 
-- Docker Swarm must be initialized before running XNAT: `docker swarm init`
-- Overlay networks are created automatically by Make targets
+- Swarm mode, as a manager: `docker swarm init`. XNAT itself does not run on the swarm, but its Container Service
+  launches every job (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory
+  reservation is what queues a bulk import's jobs instead of starting them all at once.
+- The trust network is created by the Make targets (`create-xnat-network`, run by `up-xnat`), on the kit's
+  `TRUST_NETWORK_SUBNET` when it sets one.
 
 **How it works:**
 
-- `make up` / `make down` use `docker stack deploy` / `docker stack rm` under the hood
-- The stack definition uses layered compose files, selected by the `HUB` variable:
+- `make up` / `make down` run `docker compose -p xnat<N> -f docker-compose-stack.yml -f … up -d` / `docker compose
+  -p xnat<N> down` under the hood
+- The project uses layered compose files, selected by the `HUB` variable:
 
   | Environment | Files |
   | --- | --- |
   | Development (default) | `docker-compose-stack.yml` + `docker-compose-stack.development.yml` |
   | Staging / Production | `docker-compose-stack.yml` + `docker-compose-stack.prod.yml` |
 
-  The base file defines the three services (`xnat-web`, `xnat-db`, `xnat-nginx`). The development overlay adds host bind-mounts for hot-reload and resource limits sized for dev machines. The production overlay mounts persistent data volumes under `/opt/flip/xnat/`.
-- Two XNAT instances are deployed as separate Swarm stacks (`xnat1`, `xnat2`), one per trust
+  The base file defines the four services (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`). The development overlay adds host bind-mounts for hot-reload and resource limits sized for dev machines. The production overlay mounts persistent data volumes under `/opt/flip/xnat/`.
+- Two XNAT instances are deployed as separate Compose projects (`xnat1`, `xnat2`), one per trust. Their containers
+  are `xnat<N>-<service>-1`: `docker compose -p xnat<N> ps`, `docker compose -p xnat<N> logs xnat-web`
+- The two jobs that call XNAT's REST API, `export_mask` (`MONAI_LABEL=true`) and `nifti_to_seg` (`NIFTI_TO_SEG=true`),
+  run on the host network (`XNAT_JOB_NETWORK=host`): a swarm service can join only an overlay or the host's network,
+  not a bridge. They reach xnat-web through XNAT's `processingUrl`, `http://127.0.0.1:${XNAT_WEB_PORT}`
+  (`XNAT_PROCESSING_URL`, set by `configure-xnat.sh`). On the host network a job can also reach services listening
+  only on the host's loopback and, on a cloud VM, the instance metadata endpoint; FLIP#2360 makes them network-free.
+  dcm2niix needs no network.
 - **`up-xnat` is a fresh install; `upgrade-xnat` is the in-place upgrade (FLIP#1204).** `up-xnat`
   blocks on `down-xnat` and then runs `xnat-reset`, which `rm -rf`s `XNAT_DATA_DIR` and recreates
   it wherever it may: as root, over ssh under sudo on a remote Docker context, or unprivileged when
@@ -111,7 +125,9 @@ XNAT is deployed using Docker Swarm (both locally and on EC2). This is because S
   the tree. Any other non-root operator on a deployed host deletes nothing: the reset accepts the
   empty tree `make -C trust prepare-host-dirs` made and refuses one that holds files, naming the
   root `rm -rf` (FLIP#1723). In development any other developer, or a root-created directory, gets
-  the `sudo` prompt. Never use it to move a live site to a release. `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
+  the `sudo` prompt. Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
+  files, `up-xnat` first runs `xnat-first-install-guard`, which refuses before anything is stopped unless
+  `RESET_XNAT=1` (FLIP#2286). `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
   by `make -C trust upgrade-trust`) keeps the data dir. In order, it:
 
   1. takes a `pg_dumpall` of `xnat-db` into `$XNAT_DATA_DIR/backups/`;
@@ -178,8 +194,8 @@ keeps the base of the day it was built, until the next `trust/xnat/**` change or
 registry route, `make build XNAT_BUILD_PULL=` builds on the local copy of the base.
 
 `make up BUILD=true` (from the repo root) runs this build before deploying each trust's stack, at `XNAT_TAG=dev`. The tag
-must be one the registry does not have: the swarm agent re-pulls a tag on every deploy and keeps the local image only
-when that pull fails, so a local `:stag` build would be replaced by the registry's `:stag`. Tags are daemon-wide, so a
+must be one the registry does not have, so a local build is never mistaken for the registry's `:stag`, built from
+another commit. Tags are daemon-wide, so a
 second stack on the same host (a release check) passes its own on the command line, e.g. `XNAT_TAG=rel0130`; an
 `XNAT_TAG` in the kit is a pull pin and is ignored under `BUILD=true`.
 
@@ -217,7 +233,21 @@ command that turns an OHIF DICOM-SEG assessor into NIfTI. Its version tag lives 
 `EXPORT_MASK_VERSION`, and `tests/test_export_mask_image_pin.py` holds
 [`xnat/config/export_mask_command.json`](xnat/config/export_mask_command.json) to it.
 
-Both tool images are rebuilt on every green `Trust - XNAT CI` run, but their version tag is
+Trusts that set `NIFTI_TO_SEG=true` in their kit file also register `ghcr.io/londonaicentre/xnat-nifti-to-seg` (built
+from [`nifti-to-seg/`](nifti-to-seg/), published by `docker_build_xnat_nifti_to_seg.yml`): the `nifti_to_seg` command
+that turns the label masks an FL job stores with `flip.add_mask` into DICOM-SEG ROI collections the OHIF viewer draws
+(FLIP#1945). `configure-nifti-to-seg.sh`, run by `make xnat-configure`, subscribes it site-wide to `ResourceEvent`
+`UPDATED` on resources labelled `NIFTI_SEG` (flip-utils' `MASK_RESOURCE`): imaging-api adds a job's files one request at
+a time, so the mask creates the resource and the `labels.json` written last updates it, and the command does nothing
+until the resource holds both. It runs as the user who caused the event, not the admin who registered it, and refuses
+oversized or malformed input before parsing it (`NIFTI_TO_SEG_MAX_BYTES`, `NIFTI_TO_SEG_MAX_VOXELS`, at most 1000
+labels), with a memory and CPU limit on the container. A job's uploads come from imaging-api's service account,
+which is a site administrator, so the command still holds that account's rights there. Its version tag lives in the Dockerfile's `NIFTI_TO_SEG_VERSION`, held to
+[`xnat/config/nifti_to_seg_command.json`](xnat/config/nifti_to_seg_command.json) by
+`tests/test_nifti_to_seg_image_pin.py`. Not yet on Kubernetes trusts: there the Container Service runs the command as a
+pod, which needs its own route to XNAT's REST API checked first.
+
+The tool images are rebuilt on every green `Trust - XNAT CI` run, but their version tag is
 republished only when the image's own directory changed: the workflow tags each published build
 context (`context-<git tree>`) and leaves the version tag alone while that tag still names the same
 image. A change that must reach sites under an unchanged version therefore still does; an unrelated
@@ -227,7 +257,7 @@ tag: it is the route for a rebuild with no source change, such as a fix in the m
 #### Operator action: the GHCR packages must be public
 
 **After the first publish, and again after any delete-and-recreate of a package, set
-`ghcr.io/londonaicentre/xnat-dcm2niix` (and `xnat-export-mask`) to public.** New org packages default to **private**, and
+`ghcr.io/londonaicentre/xnat-dcm2niix` (and `xnat-export-mask`, `xnat-nifti-to-seg`) to public.** New org packages default to **private**, and
 `GITHUB_TOKEN` cannot change a package's visibility, so the publish workflow cannot do this for you:
 
 > github.com/orgs/londonaicentre/packages/container/xnat-dcm2niix/settings → Danger Zone →
@@ -259,8 +289,8 @@ Run both configured development XNAT instances with:
 make up
 ```
 
-`make up` validates the local plugin cache first, creates the required data directories, deploys the XNAT stack via
-Docker Swarm, and automatically configures both XNAT instances (FLIP's administrator `flipAdmin` with XNAT's built-in `admin` disabled, service account, SCP receiver, PACS
+`make up` validates the local plugin cache first, creates the required data directories, starts each XNAT as a
+Compose project, and automatically configures both XNAT instances (FLIP's administrator `flipAdmin` with XNAT's built-in `admin` disabled, service account, SCP receiver, PACS
 registration, dcm2niix command). The repo-root `make up` follows the same path after registering the example Trusts.
 
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's
@@ -325,7 +355,8 @@ rather than silently falling back.
 | `PACS_QR_PORT` | `4242` | The PACS query/retrieve port XNAT dials. Must be reachable **from the XNAT container** — not a host-published port. |
 | `PACS_LABEL` | `Test PACS instance` | Display label for the registration in the DQR UI. |
 | `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS` | `true` | Whether the PACS supports relational queries / extended negotiation. A capability of the PACS, not a preference — one that does not support it rejects the association outright. Validated as literally `true` or `false` before it reaches `jq`. |
-| `PACS_STORE_SENDERS` | empty (off) | Who may C-STORE into the receiver: comma-separated `AE@IP`, IP/CIDR or AE-title entries, applied as XNAT's sender whitelist. Use `AE@IP`, with the AE title and address the PACS **stores** from; a wrong list rejects the PACS's own C-STORE and retrievals time out. A real PACS's receiver is published in host mode so XNAT sees the sender's real address. |
+| `PACS_STORE_SENDERS` | empty (off) | Who may C-STORE into the receiver: comma-separated `AE@IP`, IP/CIDR or AE-title entries, applied as XNAT's sender whitelist. Use `AE@IP`, with the AE title and address the PACS **stores** from; a wrong list rejects the PACS's own C-STORE and retrievals time out. A real PACS's receiver is published straight from the host, so XNAT sees the sender's real address. |
+| `PACS_ADDITIONAL` | empty (none) | More PACS registered beside the one above, as a JSON list: see below. |
 | `PACS_AVAILABILITY_DAYS` | all seven days | Retrieval window: which days retrieval may run. Comma-separated `MONDAY` … `SUNDAY`, in capitals. |
 | `PACS_AVAILABILITY_START` / `_END` | `00:00` / `24:00` | Retrieval window start/end, `HH:MM` from `00:00` to `23:59`, or `24:00` for the end of the day. The start must come before the end, so the window cannot cross midnight (see below). |
 | `XNAT_TZ` | `Europe/London` (in `.env`) | XNAT's time zone (`TZ`). DQR reads the window in it (`LocalTime.now()`), so it is UK local time, BST included. |
@@ -354,21 +385,42 @@ characters, no backslash, no leading or trailing space) before XNAT is contacted
 operator registered for another DICOM source is left alone, but one on `XNAT_PORT` makes the run
 refuse before anything is written.
 
-`configure-xnat.sh` keeps exactly one PACS registration, flagged as DQR's default query/retrieve PACS:
+`configure-xnat.sh` keeps one registration per declared PACS. The `PACS_*` variables above declare the
+default PACS, the only one flagged as DQR's default query/retrieve PACS; `PACS_ADDITIONAL` declares any
+others (FLIP#2015):
 
-- It updates the existing registration in place when a kit-managed field drifts (host, query/retrieve
-  port, label, extended-negotiation flag) or it has lost DQR's `defaultQueryRetrievePacs` or
-  `queryable` flag. A PACS registered by hand starts without the default flag, which the admin UI's
-  "Default Q/R AE" switch leaves at No.
-- It deletes every other registration. The delete is conditional: if foreign registrations exist while
-  `PACS_AETITLE`/`PACS_HOST` are still the mocked-Orthanc defaults, the script refuses and exits 1
-  rather than remove a real PACS the operator never declared (FLIP#993).
+- It updates a registration in place when a kit-managed field drifts (host, query/retrieve
+  port, label, extended-negotiation flag) or its DQR `defaultQueryRetrievePacs` or `queryable` flag is
+  not what the kit says. A PACS registered by hand starts without the default flag, which the admin
+  UI's "Default Q/R AE" switch leaves at No.
+- It deletes every registration the kit does not declare. The delete is conditional: if such
+  registrations exist while `PACS_AETITLE`/`PACS_HOST` are still the mocked-Orthanc defaults and
+  `PACS_ADDITIONAL` is empty, the script refuses and exits 1 rather than remove a real PACS the
+  operator never declared (FLIP#993).
 
 This is why imaging-api needs no PACS id: its queries name none, so DQR uses the default, and each
 import reads the default's id back from XNAT.
 
+`PACS_ADDITIONAL` is a JSON list on one line of the kit, each entry
+`{"name", "aeTitle", "host", "qrPort"}` with optional `"label"` (the name when left out),
+`"supportsExtendedNegotiations"` (`true`) and `"availability"`
+(`{"days", "start", "end", "threads", "utilizationPercent"}`: all week, all day, one thread, 100%):
+
+```bash
+PACS_ADDITIONAL=[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104}]
+```
+
+Nothing is retrieved from an additional PACS: it is registered, scheduled and pinged. To change the
+trust's source, exchange an entry's values with the `PACS_*` ones; both registrations keep their XNAT
+ids and only the default flag moves. A registration belongs to the declared PACS with its AE title,
+host and port, or failing that to the one with its AE title when no other declared PACS shares that
+title, so a changed host or port updates the same registration. The list is validated before XNAT is
+contacted: an entry that sets `default`, an unknown key, and a name or an AE title with host and port
+declared twice are refused. Like `PACS_STORE_SENDERS`, a change reaches the script through xnat-web's
+environment, so apply it with `make -C trust/xnat upgrade-xnat`.
+
 **The availability schedule is set from the kit.** Each configure run (`xnat-configure`,
-`upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for the
+`upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for each
 registered PACS onto the kit's one window per listed day. It updates drifted intervals in place,
 creates missing days, and removes the days no longer listed and any extra interval on a listed day.
 An unchanged schedule is not written. Removals run first, so a run that fails part-way leaves less
@@ -417,8 +469,8 @@ version beside the new one would load both. `check` verifies the same rules and 
 | --- | --- |
 | `xnat-shell KIT=<CODE>` | `docker exec -it` a bash shell in that trust's running `xnat-web` container. |
 | `xnat-configure XNAT_PROJECT=xnat<N>` | Re-run `configure-xnat.sh` + `configure-dcm2niix.sh` against a **live** instance, without resetting its data. |
-| `create-xnat-network KIT=<CODE>` | Ensure this trust's attachable overlay network exists (run for you by `up-xnat`). |
-| `xnat-stack-down STACK=<stack>` | `docker stack rm` one stack and **block** until its containers have stopped — `docker stack rm` is asynchronous, and `xnat-reset` must not delete bind-mount sources still held by a running container. Times out at 120s. |
+| `create-xnat-network KIT=<CODE>` | Ensure this trust's bridge network exists, on the kit's `TRUST_NETWORK_SUBNET` when set (run for you by `up-xnat`). Refuses a bridge on another range, and a swarm overlay from before FLIP#2356, which `upgrade-trust` replaces. |
+| `xnat-stack-down STACK=<project>` | `docker compose -p <project> down` (and `docker stack rm` of a swarm stack of that name, from before FLIP#2356) and **block** until its containers are gone — `docker stack rm` is asynchronous, and `xnat-reset` must not delete bind-mount sources still held by a running container. Times out at 120s. |
 | `xnat-war-download` / `xnat-plugins-download` | Fill the build-context WAR / dev plugin cache from the manifest's upstream URLs (or `ARTIFACTS_DIR=<dir>`), verifying checksums (see above). |
 | `xnat-plugins-check` | Verify the dev plugin cache against the manifest without downloading; run by `up-xnat` in development. |
 | `test` / `unit_test` / `local_test` | The anonymization-script test pack in [`tests/`](./tests/) — pure Python, no XNAT or Docker. |
@@ -567,7 +619,7 @@ its exit codes: [`trust/deploy/helm/TROUBLESHOOTING.md` §2.3e](../deploy/helm/T
 
 ## Resource limits
 
-XNAT's container service plugin can launch many containers simultaneously (e.g. multiple dcm2niix conversions during a large import). Without resource limits, this can exhaust host CPU and memory, causing XNAT itself to hang. Docker Swarm's deploy resource constraints (`reservations` and `limits`) prevent this by capping what each service can consume.
+XNAT's container service plugin can launch many containers simultaneously (e.g. multiple dcm2niix conversions during a large import). Without limits, this can exhaust host CPU and memory, causing XNAT itself to hang. Two things prevent it. Each job is a one-shot swarm service with a memory reservation (`reserve-memory` in its command), so Swarm queues the jobs that do not fit instead of starting them all at once (FLIP#2356). And the XNAT services' own `deploy.resources` cap what each can consume: Compose applies the CPU and memory `limits`, and a memory `reservation` as a soft reservation.
 
 The development overlay (`docker-compose-stack.development.yml`) sets these constraints for `xnat-web` and `xnat-db`. EC2 deployments should also set limits, but the current instance type may be too small for the development values — adjust them to match the available resources on your target instance.
 

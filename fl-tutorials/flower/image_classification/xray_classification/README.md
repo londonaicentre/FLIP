@@ -152,18 +152,25 @@ DICOMs land in `DEV_IMAGES_DIR` keyed by accession number. With `LOCAL_DEV=true`
 |----------------------|---------|---------|
 | `LOCAL_ROUNDS`       | 3       | Local epochs per global round |
 | `LR_START` / `LR_END`| 1e-3 / 1e-4 | ExponentialLR sweep across the local round, restarted every round (the FLARE twin decays once over the whole job) |
-| `VAL_SPLIT`          | 0.2     | Validation fraction of the site's accessions |
-| `TEST_SPLIT`         | 0.2     | Test fraction of the site's accessions (used by `@app.evaluate`) |
+| `VAL_SPLIT`          | 0.2     | Validation fraction of the site's patients |
+| `TEST_SPLIT`         | 0.2     | Test fraction of the site's patients (used by `@app.evaluate`) |
 | `BATCH_SIZE`         | 8       | DataLoader batch size |
 | `LESIONS`            | Effusion / Edema / "Lungs in normal arrangement" | Multi-label heads + the normal-override column |
 | `value_to_numerical` | {0:"No",1:"Yes"} | Maps dataframe string values to binary labels |
 | `VALIDATE_EVERY`     | 1       | Not read by the app: it validates after every epoch |
 
-**Each case keeps its split.** `flip.flower.identity.assign_splits` gives every accession its
-train, validation or test split from the cohort and a fixed seed, before any image is fetched, and
-the loader is rebuilt on every round and again for evaluation. An accession that cannot be fetched
-is dropped from its own split and logged with a count per split, so it never moves another case,
-and every image of one study lands in the same split.
+**Each case keeps its split for the whole run.** The loader is rebuilt on every round and again for
+evaluation, so `flip.flower.identity.cohort_splits` decides the split once, before any image is
+fetched, and keeps it in the ClientApp's `context.state`:
+
+- The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
+  patient's studies land in one split. `VAL_SPLIT` and `TEST_SPLIT` are fractions of patients.
+- A study that cannot be used is dropped from its own split and logged with a count per split.
+- A patient who leaves the cohort mid-run (an opt-out drops out of the next fetch) is dropped too.
+
+Neither moves another case, so a test or validation case is never trained on. The kept split is
+lost if the SuperNode restarts on in-memory state; it is then made again from the cohort as it
+stands.
 
 ## Best-model selection
 
@@ -213,9 +220,8 @@ sigma = dp-sensitivity * sqrt(2 * ln(1.25 / dp-delta)) / dp-epsilon
 It is wired in `app/client_app.py` as `@app.train(mods=[flip_local_dp_mod])`, so it covers training
 rounds only — `@app.evaluate` is untouched. That mirrors the scope of the FLARE apps'
 `PercentilePrivacy` result filter, though the mechanism is stronger: FLARE sparsifies by
-percentile and adds no noise, while this is a real (epsilon, delta) mechanism built on Flower's own
-`clip_inputs_inplace` / `add_gaussian_noise_inplace` (its `compute_clip_model_update`, unrolled so
-the mod can log the pre-clip norm).
+percentile and adds no noise, while this is a real (epsilon, delta) mechanism: Flower's own
+`LocalDpMod`, built from the run config each round, with FLIP's pre-clip norm report on top.
 
 | Key                | Default | Meaning |
 |--------------------|---------|---------|
@@ -242,10 +248,9 @@ bash fl-tutorials/flower/sim-tutorial.sh xray_classification --run-config "dp-ep
 > across rounds, which this mod does not do: every round spends the budget again. With only a
 > handful of trusts the noise also does not average down the way central DP's does.
 
-Integer entries in the state dict (BatchNorm's `num_batches_tracked` counters) pass through
-unprivatised. They are step counts rather than learned parameters, and Flower's clipping scales
-each array in place by a float, which numpy refuses to write back into an int array — so the mod
-excludes them rather than crashing the client the first time clipping engages.
+DenseNet121's integer BatchNorm counters (`num_batches_tracked`) are never sent: the apps exchange
+the floating-point state only (`flip.flower.model_state`), so each site keeps its own counters.
+A counter reveals how many steps a site trained, and clipping and noise cannot privatise it.
 
 ## Data assumptions
 

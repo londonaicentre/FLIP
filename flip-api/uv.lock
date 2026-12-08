@@ -566,7 +566,7 @@ wheels = [
 
 [[package]]
 name = "flip-api"
-version = "0.16.2"
+version = "0.17.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

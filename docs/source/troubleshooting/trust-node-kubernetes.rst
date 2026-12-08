@@ -70,6 +70,29 @@ Many entries below use ``$XNAT_POD``. If you jumped straight to one, set it firs
 Pods and deployments
 **********************
 
+.. _ts-k8s-pending-install:
+
+Deploy refused: ``another operation (install/upgrade/rollback) is in progress``
+===============================================================================
+
+A first install that was stopped part-way leaves the release ``pending-install``, and Helm refuses every later
+``upgrade`` of it. The usual cause was an install started without ``values-secrets.yaml``: every pod waits in
+``CreateContainerConfigError`` on ``secret "flip-trust-secrets" not found`` until the wait budget runs out. The
+preflight now refuses that install before Helm runs.
+
+.. code-block:: shell
+
+   helm status trust-release -n flip-trust          # STATUS: pending-install
+   make -C trust/deploy/helm undeploy               # remove the half-made release (asks first)
+   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> --output-dir trust/deploy/helm
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
+
+Removing a release whose pods never started (``kubectl get pods`` shows only ``CreateContainerConfigError``) loses
+nothing a trust has stored: its databases were never started. A first install interrupted after its pods ran (a
+lost connection, Ctrl-C during the rollout or ``xnat-init`` wait) is also ``pending-install``, and ``undeploy``
+deletes the volumes it has already filled. Do not do this to a release that has run (``STATUS: deployed`` or ``failed`` after an upgrade); see
+:ref:`ts-k8s-pods-not-starting` instead.
+
 .. _ts-k8s-pods-not-starting:
 
 A pod does not start
@@ -314,6 +337,46 @@ leaves those keys alone:
 
 Helm 3 never raises this conflict.
 
+.. _ts-k8s-xnat-web-replicas-conflict:
+
+Upgrade refused: conflict on xnat-web's replicas
+================================================
+
+.. code-block:: text
+
+   Error: UPGRADE FAILED: conflict occurred while applying object
+   flip-trust/trust-release-flip-trust-xnat-web apps/v1, Kind=Deployment:
+   Apply failed with 1 conflict: conflict with "Python-urllib" using apps/v1: .spec.replicas
+
+The manager it names is ``Python-urllib`` or ``flip-xnat-db-migrate``. After a dump that succeeded XNAT is down:
+xnat-web is at 0 replicas, while xnat-db restores the dump on its new PostgreSQL major.
+
+**Cause.** An upgrade that moves xnat-db to a newer PostgreSQL major (v0.15.x or earlier to v0.17.0) runs a
+pre-upgrade hook that scales xnat-web to 0 to dump the database. Kubernetes makes whoever writes a field its owner,
+and Helm 4 applies the chart server-side and refuses a field another manager owns (Helm 3 never raises this
+conflict). v0.17.0's hook names no manager, so the owner is recorded as ``Python-urllib``, the name of the HTTP
+library it uses; a failed dump leaves the same claim, through the scale that starts xnat-web again. Later releases
+write as ``flip-xnat-db-migrate`` and remove their own claim, on every upgrade, so they only show this error when
+that removal failed. They do not remove a ``Python-urllib`` entry left by v0.17.0: that one stays until removed as
+below.
+
+**Fix.** Let xnat-db finish its restore (``kubectl -n flip-trust get pod trust-release-flip-trust-xnat-db-0``
+shows ``1/1``), then remove the entry of the manager the error names and upgrade again at the same tag:
+
+.. code-block:: shell
+
+   D=trust-release-flip-trust-xnat-web
+   M=Python-urllib  # or flip-xnat-db-migrate: the manager the error names
+   i=$(kubectl -n flip-trust get deploy $D --show-managed-fields -o json \
+     | python3 -c 'import json,sys; m=json.load(sys.stdin)["metadata"]["managedFields"]; print(next((n for n,e in enumerate(m) if e["manager"]==sys.argv[1]), ""))' "$M")
+   [ -n "$i" ] || echo "no $M entry on $D: nothing to remove"
+   kubectl -n flip-trust patch deploy $D --type=json -p "[{\"op\":\"test\",\"path\":\"/metadata/managedFields/$i/manager\",\"value\":\"$M\"},{\"op\":\"remove\",\"path\":\"/metadata/managedFields/$i\"}]"
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=<tag>
+
+The ``test`` operation makes the patch refuse to remove anything but that entry. The upgrade needs no ``FORCE=1``
+(that only allows a downgrade), and it ends with ``xnat-init``. Do not use ``--force-conflicts``, for the reason in
+:ref:`ts-k8s-secret-conflict`.
+
 .. _ts-k8s-recreate-forbidden:
 
 Upgrade refused: ``rollingUpdate: Forbidden`` on a ``Recreate`` Deployment
@@ -357,7 +420,7 @@ budget, or failed. The release is already applied and rolled out by then; only X
 unfinished. A job that fails ends the wait at once and its log follows the message; see the next entry for the most
 common failure on a cluster you run yourself.
 
-**Fix.** Time one run of the job, then deploy with a larger budget (the default is ``30m``):
+**Fix.** Time one run of the job, then deploy with a larger budget (the default is ``45m``):
 
 .. code-block:: shell
 
@@ -645,8 +708,8 @@ imaging-api gets 401 from XNAT
 ==============================
 
 Project creation fails at once. trust-api logs
-``External API error 401 for POST http://imaging-api:8000/projects/create-project-from-central-hub-project``, with
-XNAT's *Your login attempt failed* page in the body.
+``External API error 401 for POST http://imaging-api:8000/projects/create-project-from-central-hub-project``. It does
+not log the response body: XNAT's *Your login attempt failed* page is in imaging-api's log.
 
 **Cause.** XNAT's service account (``flipServiceAccount``) does not accept the password imaging-api sends. Older
 charts created the account directly in XNAT's database with a fixed password. On XNAT 1.10 and later an account
@@ -950,7 +1013,8 @@ every later upgrade skips it. Force one reload: set ``trustData.seed.forceDicomV
 Every cohort query fails with ``query_failed``
 ==============================================
 
-data-access-api answers ``500 {"detail": "query_failed"}`` and logs
+data-access-api answers ``500 {"detail": "query_failed"}`` and logs ``Database error (OperationalError)``. It logs
+the error's class, never the database's message: that is in the omop-db pod's log, as
 ``FATAL: password authentication failed for user "data_analyst_reader"``. Unqualified table names may also fail
 with ``The table 'person' does not exist.``
 

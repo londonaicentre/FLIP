@@ -18,7 +18,7 @@ limitations under the License.
 
 # FLIP release
 
-[`CONTRIBUTING.md` § Cutting a release](../../../CONTRIBUTING.md#cutting-a-release) is the procedure: versioning
+[`docs/developer/releasing.md`](../../../docs/developer/releasing.md) is the procedure: versioning
 rules, the two tag namespaces, the pre-release checklist, merge rules and roll-out. Read it and
 `.github/workflows/release.yml` first; this skill adds only what an agent needs on top and does not restate them.
 
@@ -41,7 +41,7 @@ the root `Makefile`). Your work is the judgement around them: scope, the notes' 
    worktree off `origin/develop` (branch `release-v<X.Y.Z>`); leave the main checkout's untracked files alone.
    `develop` CI must be green and every intended PR merged.
 2. **`make release-prepare TAG=v<X.Y.Z>`** (`DRY_RUN=1` first). A release from `develop` is always the next
-   **minor** (`v0.16.2` → `v0.17.0`); a patch comes only from a hotfix branch (CONTRIBUTING § Versioning), or staging
+   **minor** (`v0.16.2` → `v0.17.0`); a patch comes only from a hotfix branch (`docs/developer/releasing.md`, Versioning), or staging
    trusts on `v0.17.0-dev.N` candidates would never move to it. It refuses while a merged PR is unlabelled — label
    it from `.github/release.yml`'s categories and rerun. It prints the open Dependabot alerts: fix every actionable one
    **together, in one** `v<X.Y.Z> dependency fixes` PR (never one PR per package, and never in the bump PR), merged
@@ -56,14 +56,14 @@ the root `Makefile`). Your work is the judgement around them: scope, the notes' 
    plumbing out of the generated notes. The gates run at its head; if the head moves,
    rerun the gates it affects.
 4. **On the GPU host, at the PR head:** `make release-gates TAG=… PR=<n>`. It refuses a dirty checkout or one that
-   is not the PR head. It runs the quickest gates first (unit, integration, then both tutorial suites) on a quiet
-   host, then brings up the isolated instance (`release-instance`), verifies provenance before each smoke, records
+   is not the PR head, and stops at its preflight (`make release-preflight`, seconds) when the host lacks something
+   a selected gate needs: a Docker network, free ports, tutorial data, disk, or a clean slate from the last run. It runs the quickest gates first (unit, integration, then both tutorial suites) on a quiet
+   host, building the instance's FL images while the tutorials run (`head-start.log`), then brings up the isolated instance (`release-instance`), verifies provenance before each smoke, records
    `release-gates/<TAG>/<gate>.json`, keeps every container's log when a stack gate fails, and tears the instance
    down.
 5. **`make release-record TAG=… PR=<n> APPLY=1`** writes *Release checks* from those results (it refuses results
-   from another commit). Commit and push; wait for CI to go green; mark the PR ready; request review from a
-   maintainer other than the person running the release (e.g. `garciadias`, or `atriaybagur` when garciadias runs
-   it) and confirm with `gh pr view <n> --json reviewRequests`. A gate that did not pass stays `[ ]` and goes in the
+   from another commit). Commit and push; wait for CI to go green; mark the PR ready; if the user names a reviewer,
+   request their review and confirm it with `gh pr view <n> --json reviewRequests`. A gate that did not pass stays `[ ]` and goes in the
    report as pending or failed — never as passed.
 
 ## The GPU host
@@ -74,7 +74,7 @@ ask only if you find none. Keep a release worktree there at the PR head and run 
 has to be a dedicated one: `release-gates` refuses a checkout whose `trust/.env.<KIT>.development` kits another
 stack wrote.
 
-- **Inputs.** The tutorials need the datasets, the prostate prep and the Ark+ checkpoint (CONTRIBUTING).
+- **Inputs.** The tutorials need the datasets, the prostate prep and the Ark+ checkpoint (`docs/developer/releasing.md`, Pre-release checklist).
   `fl-tutorials/data/` is gitignored, so point a new worktree's at the main checkout's copy (symlink) rather than
   downloading again.
 - **Shared host.** The instance (`release-instance`, run by `release-gates`) gets its own `FLIP_INSTANCE`, ports (`PORT_OFFSET`, default
@@ -82,7 +82,8 @@ stack wrote.
   shared `:dev`/`:stag` tags or the default `deploy` stack. Pick another `PORT_OFFSET` if those ports are taken.
   `FORCE=1` replaces the worktree's own env and kit files only. A Flower simulator run hijacked by an orphaned
   SuperLink is someone's leftover process: check whose before killing it.
-- **Partial reruns.** `GATES=smoke-nvflare,smoke-flower KEEP=1` reruns a subset and leaves the instance up;
+- **Partial reruns.** `RESUME=1` reruns only what has not passed at this commit (a stack gate takes the stack gates
+  after it along). `GATES=smoke-nvflare,smoke-flower KEEP=1` reruns a subset and leaves the instance up;
   `CONTINUE=1` runs past a failure. Results for a gate not reached are written as `not-run`, so a stale pass never
   stands in for one.
 
@@ -96,10 +97,10 @@ notes). Run that command only when asked. With the PR open, it fails unless the 
 preview comment is present. Read that comment. When asked to merge, merge it **with a merge commit**.
 
 The merge triggers two prod Terraform applies: the push apply at `sha-`, then the `release.yml` apply at
-`v<X.Y.Z>` once the fourteen image builds are green. Both can hold on the FL gate. Only the user may attest
+`v<X.Y.Z>` once every image build is green. Both can hold on the FL gate. Only the user may attest
 `fl_quiesced`. Nothing may merge to `main` until the release apply has run.
 
-Then check that the Release page, GHCR `:v<X.Y.Z>` (every image the fourteen builds publish) and PyPI (if bumped)
+Then check that the Release page, GHCR `:v<X.Y.Z>` (every image the release builds publish) and PyPI (if bumped)
 are correct, and that prod `/api/health` reports `v<X.Y.Z>`. The release apply publishes flip-ui itself (#1186):
 check that its *Publish flip-ui (prod)* jobs passed. The same run publishes the public demo to its own host (#2012),
 and staging has served the same demo since its `develop` merge: open the live demo host (`DEMO_SITE_URL`) and see

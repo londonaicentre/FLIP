@@ -17,6 +17,45 @@ from fastapi import HTTPException
 
 from trust_api.utils.logger import logger
 
+# What an upstream error response becomes. Its body is neither forwarded nor logged: a
+# trust-internal service's error detail can quote its database, the detail raised here is
+# relayed to the central hub, and this service's log is read more widely than that database.
+# The status code is kept: the hub tells failures apart by it (FLIP#1022).
+UPSTREAM_ERROR_DETAIL = "Upstream service returned an error."
+
+# The one exception. data-access-api sets this header on a refusal that is about the request
+# itself: its validator's reading of the submitted query, made before any row is read. The detail
+# of such a response quotes only what the submitter wrote, so a caller may ask for it to be
+# relayed, naming the kind. It is recognised by the header, never by the wording of the body.
+REFUSAL_HEADER = "X-FLIP-Refusal"
+INVALID_QUERY = "invalid_query"
+# The longest refusal detail relayed; a validator message is a sentence.
+MAX_REFUSAL_DETAIL = 500
+
+
+class UpstreamRefusal(HTTPException):
+    """An upstream error the upstream marked as a refusal whose detail may be relayed.
+
+    Attributes:
+        kind (str): The refusal kind the upstream named, e.g. ``INVALID_QUERY``.
+    """
+
+    def __init__(self, status_code: int, kind: str, detail: str) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.kind = kind
+
+
+def _refusal_detail(resp: httpx.Response) -> str | None:
+    """The ``detail`` string of a marked refusal, printable and bounded, or None when it has none."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, str) or not detail:
+        return None
+    return "".join(ch if ch.isprintable() else " " for ch in detail)[:MAX_REFUSAL_DETAIL]
+
 
 async def make_request(
     method: str,
@@ -27,6 +66,7 @@ async def make_request(
     headers: dict | None = None,
     timeout_seconds: float = 30.0,
     follow_redirects: bool = True,
+    relay_refusals: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """
     Utility function to help make HTTP requests to external APIs.
@@ -39,12 +79,18 @@ async def make_request(
         headers (dict | None): Headers for the request
         timeout_seconds (float): Timeout for the request in seconds
         follow_redirects (bool): Whether to follow redirects
+        relay_refusals (frozenset[str]): Refusal kinds whose detail the caller wants relayed
+            (see ``REFUSAL_HEADER``). Empty by default: no upstream text is relayed.
 
     Returns:
         dict[str, Any]: JSON response from the external API
 
     Raises:
-        HTTPException: If there is an error during the request or if the response is not JSON
+        HTTPException: If there is an error during the request or if the response is not JSON.
+            An upstream error keeps its status code and carries ``UPSTREAM_ERROR_DETAIL``,
+            never the upstream body.
+        UpstreamRefusal: For an upstream error marked as one of ``relay_refusals``; it carries
+            the upstream's ``detail``.
     """
     params = params or {}
     headers = dict(headers or {})  # copy so we don't mutate callers
@@ -76,15 +122,19 @@ async def make_request(
 
         # Raise for HTTP errors, then parse JSON
         if resp.status_code >= 400:
-            text_preview = (resp.text or "")[:1000]
-            logger.error(f"External API error {resp.status_code} for {method} {url} – body(first1k)={text_preview}")
-            raise HTTPException(status_code=resp.status_code, detail=text_preview or "External API error")
+            kind = resp.headers.get(REFUSAL_HEADER) if relay_refusals else None
+            if kind in relay_refusals:
+                detail = _refusal_detail(resp)
+                if detail is not None:
+                    logger.error(f"External API refusal {resp.status_code} ({kind}) for {method} {url}")
+                    raise UpstreamRefusal(status_code=resp.status_code, kind=kind, detail=detail)
+            logger.error(f"External API error {resp.status_code} for {method} {url}")
+            raise HTTPException(status_code=resp.status_code, detail=UPSTREAM_ERROR_DETAIL)
 
         try:
             return resp.json()
         except ValueError:
-            text_preview = (resp.text or "")[:1000]
-            logger.error(f"Expected JSON from {url}, got non-JSON (first1k)={text_preview}")
+            logger.error(f"Expected JSON from {url}, got a non-JSON response of {len(resp.text or '')} characters")
             raise HTTPException(status_code=502, detail="External API returned non-JSON response")
 
     except httpx.RequestError as e:

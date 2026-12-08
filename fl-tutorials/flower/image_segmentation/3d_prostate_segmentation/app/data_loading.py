@@ -11,17 +11,18 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from logging import INFO, WARNING
 from pathlib import Path
 from typing import Any
 
-import requests
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
-from flip.flower.identity import SPLIT_NAMES, assign_splits
+from flip.flower.identity import SPLIT_NAMES, cohort_splits
+from flip.studies import StudyFetcher
 from flwr.common import log
 from monai.data import Dataset
 from monai.transforms import Compose
@@ -114,6 +115,12 @@ class FLIP_BASE:
         self.query: str = ""
         self.dataframe = None
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
+        # The ClientApp's Context, set by client_app: cohort_splits keeps the run's split in its state.
+        self.context = None
 
     def fetch_dataframe(self) -> None:
         """Populate `self.dataframe` from the FLIP cohort query (reads project_id/query)."""
@@ -129,10 +136,10 @@ class FLIP_BASE:
     ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Return train/val (or test) datalists of `{IMAGE_KEY, WHOLE_GLAND_KEY, PZ_TZ_KEY}` paths.
 
-        Every accession's split is fixed from the cohort and `SEED` before anything is fetched
-        (`flip.flower.identity.assign_splits`), and a skipped study is dropped from its own split.
-        Splitting the cases that survived the fetch would let one skipped study move every other
-        case, and a test case could be trained on (FLIP#1407).
+        Every accession's split is fixed before anything is fetched, by patient, and kept for the
+        run (`flip.flower.identity.cohort_splits`); a skipped study is dropped from its own split.
+        Splitting the cases that survived the fetch would let one skipped study move other cases,
+        and a test case could be trained on (FLIP#1407).
 
         Args:
             modality: Which of the study's three scans (`t2w`, `adc`, `hbv`) to train on. query.sql
@@ -148,29 +155,20 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call fetch_dataframe() first.")
 
+        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED, context=self.context)
         datalists: dict[str, list[dict[str, Any]]] = {name: [] for name in SPLIT_NAMES}
-        skipped_in = dict.fromkeys(SPLIT_NAMES, 0)
-        # We only skip a study when the problem is with that study: imaging-api returns 404 for it,
-        # it has no input NIfTI, or its masks are missing. Any other error (wrong trust key, a 5xx,
-        # a timeout, a full disk) is raised as is, so the user sees the real cause.
-        skipped: dict[str, list[str]] = {"not_found": [], "no_image": [], "no_labels": []}
+        usable: set[str] = set()
+        # We only skip a study when the problem is with that study: imaging-api returns 404 for it
+        # (StudyFetcher), it has no input NIfTI, or its masks are missing. Any other error (wrong trust
+        # key, a 5xx, a timeout, a full disk) is raised as is, so the user sees the real cause.
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.NIFTI], self.min_fetched_fraction)
+        skipped: dict[str, list[str]] = {"not_found": self.fetcher.skipped, "no_image": [], "no_labels": []}
         first_skip: Exception | None = None
         accession_ids = self.dataframe["accession_id"].unique()
-        split_of = assign_splits(accession_ids, val_split, test_split, seed=SEED)
         # One row per modality per study (see query.sql); pull each study's files once.
         for accession_id in accession_ids:
-            split = split_of[str(accession_id)]
-            try:
-                accession_folder = self.flip.get_by_accession_number(
-                    self.project_id, accession_id, resource_type=[ResourceType.NIFTI]
-                )
-            except requests.HTTPError as err:
-                if err.response is None or err.response.status_code != 404:
-                    raise
-                log(WARNING, f"Skipping accession_id={accession_id}: imaging-api has no such study (404): {err}")
-                skipped["not_found"].append(accession_id)
-                skipped_in[split] += 1
-                first_skip = first_skip or err
+            accession_folder = self.fetcher.fetch(accession_id)
+            if accession_folder is None:
                 continue
 
             try:
@@ -178,7 +176,6 @@ class FLIP_BASE:
             except FileNotFoundError as err:
                 log(WARNING, f"Skipping accession_id={accession_id}: {err}")
                 skipped["no_image"].append(accession_id)
-                skipped_in[split] += 1
                 first_skip = first_skip or err
                 continue
             whole_gland_path = Path(str(image_path).replace("/input_", "/label_"))
@@ -187,11 +184,11 @@ class FLIP_BASE:
             if missing:
                 log(WARNING, f"Skipping accession_id={accession_id}: no enrichment mask(s) {missing}")
                 skipped["no_labels"].append(accession_id)
-                skipped_in[split] += 1
                 first_skip = first_skip or FileNotFoundError(f"missing masks for {accession_id}: {missing}")
                 continue
 
-            datalists[split].append(
+            usable.add(str(accession_id))
+            datalists[split_of[str(accession_id)]].append(
                 {
                     IMAGE_KEY: image_path,
                     WHOLE_GLAND_KEY: whole_gland_path,
@@ -200,16 +197,20 @@ class FLIP_BASE:
                 }
             )
 
+        self.fetcher.check()
         counts = ", ".join(f"{len(ids)} {reason}" for reason, ids in skipped.items() if ids) or "none"
-        n_cases = sum(len(cases) for cases in datalists.values())
+        skipped_in = {
+            name: sum(1 for accession, split in split_of.items() if split == name and accession not in usable)
+            for name in SPLIT_NAMES
+        }
         per_split = ", ".join(f"{name}={len(datalists[name])}" for name in SPLIT_NAMES)
         skipped_per_split = ", ".join(f"{name}={skipped_in[name]}" for name in SPLIT_NAMES)
         log(
             INFO,
-            f"Dataset ready: {n_cases} of {len(accession_ids)} case(s) ({per_split}); "
+            f"Dataset ready: {len(usable)} of {len(accession_ids)} case(s) ({per_split}); "
             f"skipped: {counts} ({skipped_per_split})",
         )
-        if not n_cases:
+        if not usable:
             hints = []
             if skipped["not_found"]:
                 hints.append(f"{len(skipped['not_found'])} not found in XNAT — has the image pull finished?")

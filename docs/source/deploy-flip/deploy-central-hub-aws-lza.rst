@@ -252,6 +252,10 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
    # Optional on HUB=prod, required on HUB=stag
    LZA_VPC_NAME=<Name tag of the accelerator VPC>
 
+   # The first admin and researcher, created in the Cognito pool with ADMIN_USER_PASSWORD
+   COGNITO_ADMIN_EMAIL=<address>
+   COGNITO_RESEARCHER_EMAIL=<address>
+
 - ``ALB_SUBDOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
   used to name resources.
 - **Production:** the edge also serves production FL traffic on 443, which perimeter firewalls that reset TLS on
@@ -264,6 +268,13 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
   variable on the staging GitHub environment: the hub puts it in the kits downloaded from the FLIP UI, and without it
   they carry ``FL_SERVER_PORT``. FLARE kits take the port from the staging
   provisioning file instead (``connect_to`` in ``fl-services/nvflare/provision/net-1_project_stag.yml``).
+- ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Both
+  are **required**: ``make plan`` and ``make apply`` refuse to run without them (targets that run no Terraform,
+  such as registering a trust, do not need them) (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher).
+  Set them before the first apply: the users cannot be changed afterwards without removing them from the Terraform
+  state, so on an existing hub they must be the addresses its pool already holds. They are
+  read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables
+  of the same names by the CI apply.
 - Mint the secrets (``AES_KEY_BASE64``, ``FL_API_KEY``, ``ADMIN_USER_PASSWORD``) for the account. Do not
   reuse another account's Secrets Manager secret.
 

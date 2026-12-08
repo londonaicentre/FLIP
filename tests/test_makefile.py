@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from make_dry_run import KIT as DRY_RUN_KIT  # noqa: E402
-from make_dry_run import REPO, assert_data_safe, dry_run, main, run_target  # noqa: E402
+from make_dry_run import REPO, assert_data_safe, dry_run, kit_with, main, run_target  # noqa: E402
 
 HUB_ONLY_SERVICES = {"flip-db", "flip-api"}  # what `make central-hub` starts (flip-api/Makefile `up`)
 
@@ -111,16 +111,103 @@ class UpgradeOnpremTrust(unittest.TestCase):
         assert ".env.SCR.prod" in gate, gate
         assert "_upgrade-trust-apply" in out, out
         # XNAT's port guard runs before the plan rewrites the kit's tag: nothing changes on a refusal.
-        assert out.index("must differ") < out.index("site_upgrade.py plan"), out
+        assert out.index("bash scripts/xnat_check_ports.sh") < out.index("site_upgrade.py plan"), out
         assert_data_safe(out, "upgrade-onprem-trust")
 
     def test_a_relative_kit_file_reaches_the_xnat_sub_make_as_a_full_path(self):
         """A command-line KIT_FILE is passed on as typed, and trust/xnat would look for it in its own directory."""
         out = dry_run("upgrade-trust", "KIT_FILE=.env.SCR.prod", "YES=1")
-        assert '[ "8198" = "8199" ]' in out, f"the port guard did not read the kit's ports:\n{out}"
+        assert "XNAT_PORT='8198' XNAT_WEB_PORT='8199'" in out, f"the port guard did not read the kit's ports:\n{out}"
         for line in out.splitlines():
             if "-C xnat " in line and "KIT=SCR" in line:
                 assert "KIT_FILE='/" in line, line
+
+    def test_upgrade_trust_asks_the_gpu_driver_only_for_a_gpu_kit(self):
+        """FLIP#2309: a GPU kit's guard runs before the plan pins the kit; SKIP_GPU_CHECK=1 skips it, =0 does not."""
+        gpu_kit = kit_with("NUM_AVAILABLE_GPUS=0", "NUM_AVAILABLE_GPUS=1")
+        for kit, extra, gated_off, skip in (
+            (DRY_RUN_KIT, (), True, False),
+            (gpu_kit, (), False, False),
+            (gpu_kit, ("SKIP_GPU_CHECK=1",), False, True),
+            (gpu_kit, ("SKIP_GPU_CHECK=0",), False, False),
+        ):
+            out = dry_run("upgrade-trust", "YES=1", *extra, kit=kit)
+            guard = next(line for line in out.splitlines() if "gpu_driver.py --docker" in line)
+            assert guard.startswith('[ -z "" ]') is gated_off, guard
+            assert guard.rstrip().endswith("--skip") is skip, guard
+            assert out.index("gpu_driver.py") < out.index("site_upgrade.py plan"), out
+
+
+class UvScripts(unittest.TestCase):
+    def test_every_script_a_makefile_starts_with_uv_run_carries_its_own_metadata(self):
+        """Without a ``# /// script`` block, ``uv run --no-config x.py`` builds the root project and rewrites the
+        tracked uv.lock first (FLIP#2309's guard did): on a host with no PyPI route the verb fails before x.py runs."""
+        makefiles = subprocess.run(
+            ["git", "ls-files", "*Makefile", "*.mk"], cwd=REPO, capture_output=True, text=True, check=True
+        ).stdout.split()
+        found = 0
+        for makefile in makefiles:
+            text = (REPO / makefile).read_text()
+            for script in re.findall(r"uv run --no-config\s+((?:\$\([A-Z_]+\)/?)?[\w./-]+\.py)", text):
+                found += 1
+                relative = re.sub(r"^\$\((REPO_ROOT|CURDIR|CHART_DIR)\)/?", "", script)
+                base = REPO if script.startswith("$(REPO_ROOT)") else (REPO / makefile).parent
+                path = base / relative
+                assert path.is_file(), f"{makefile}: {script} not found at {path}"
+                assert "# /// script" in path.read_text(), f"{makefile} uv-runs {script}, which has no metadata"
+        assert found, "no uv run --no-config script found: the pattern no longer matches the Makefiles"
+
+
+class CheckOnpremTrust(unittest.TestCase):
+    """The running-stack check (FLIP#1449): what the new targets run, and that a failed check never fails a verb."""
+
+    def test_check_node_checks_this_kits_own_stack_as_a_site(self):
+        out = dry_run("check-node")
+        line = next(line for line in out.splitlines() if "check_node.py" in line)
+        for expected in (
+            "--site",
+            "--backend",
+            "--project",
+            "--xnat-stack",
+            "--kit-file '/",
+            ".env.SCR.prod",
+            "--out '/",
+        ):
+            assert expected in out[out.index(line) :], f"{expected} missing from:\n{out}"
+
+    def test_the_drift_row_is_given_what_up_trust_would_render(self):
+        """The declared hashes come from the compose files and variables up-trust uses, DEBUG included (FLIP#2078)."""
+        out = dry_run("check-node")
+        declared = dry_run("_declared-hashes")  # the self-test's drift row, on the stack it has just started
+        up = dry_run("up-trust")
+        started = next(line for line in up.splitlines() if " up -d" in line and "docker compose" in line)
+        for flag in re.findall(r"-f \S+|-p \S+", started):
+            assert flag in out, f"check-node renders without {flag}:\n{out}"
+            assert flag in declared, f"_declared-hashes renders without {flag}:\n{declared}"
+        assert "config --hash '*'" in declared, declared
+        assert "DEBUG=" in out[: out.index("config --hash")], out
+        assert "--declared-hashes /dev/stdin" in out, out
+        assert "2>/dev/null" not in out, "compose's own complaints explain a hash that cannot be computed"
+
+    def test_check_node_refuses_a_kit_that_is_not_there(self):
+        """An empty kit would read as "sample data on" and send a study into a site's own XNAT."""
+        result = run_target("check-node", "KIT=NOPE", dry=False)
+        assert result.returncode != 0, result.stdout
+        assert "not found" in result.stdout + result.stderr
+        assert "check_node.py" not in result.stdout
+
+    def test_both_verbs_end_with_the_check_and_survive_its_failure(self):
+        for target, extra in (("up-onprem-trust", ()), ("upgrade-onprem-trust", ("TAG=v0.6.0", "YES=1"))):
+            out = dry_run(target, *extra, subdir=".")
+            lines = [line for line in out.splitlines() if "check-onprem-trust" in line]
+            assert lines, f"{target} does not run the check:\n{out}"
+            assert "|| echo" in lines[-1], lines[-1]
+            assert "make check-onprem-trust KIT=SCR" in lines[-1], "the hint names the command to re-run"
+
+    def test_the_standalone_check_fails_when_the_check_does(self):
+        out = dry_run("check-onprem-trust", subdir=".")
+        line = next(line for line in out.splitlines() if "check-node" in line)
+        assert "|| echo" not in line, line
 
 
 class HostDirsArePreparedNotEscalated(unittest.TestCase):
@@ -282,6 +369,109 @@ class DebugOffTakesWhatDebugTakes(unittest.TestCase):
                     assert call.endswith(" up --remove-orphans -d fl-api-net-1"), call
 
 
+class CleanAsks(unittest.TestCase):
+    """`make clean` ends in `docker system prune -f`, which prunes the whole host, so it asks first (FLIP#2320)."""
+
+    def run_clean(self, *extra: str, answer: str) -> tuple[int, str, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp).resolve() / "docker"
+            docker.write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+            docker.chmod(0o755)
+            result = run_target(
+                "clean", *extra, subdir=".", hub="", stdin=answer, env={"PATH": f"{docker.parent}:{os.environ['PATH']}"}
+            )
+            calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+            return result.returncode, result.stdout + result.stderr, calls
+
+    def test_anything_but_yes_removes_nothing(self):
+        for answer in ("", "no\n", "Y\n"):
+            with self.subTest(answer=answer):
+                code, out, calls = self.run_clean(answer=answer)
+                assert code != 0, out
+                assert "Nothing removed." in out, out
+                assert calls == [], calls
+
+    def test_yes_or_yes_1_removes_the_stack_then_prunes(self):
+        for extra, answer in (((), "yes\n"), (("YES=1",), "")):
+            with self.subTest(extra=extra):
+                code, out, calls = self.run_clean(*extra, answer=answer)
+                assert code == 0, out
+                assert calls[0].startswith("CALLED docker compose -p deploy "), calls
+                assert calls[0].endswith(" down --rmi local"), calls
+                assert calls[-1] == "CALLED docker system prune -f", calls
+
+
+class EveryRootVerbIsInAHelp(unittest.TestCase):
+    """A root target is listed by `make help` or `make help-dev` (FLIP#2322); `_`-prefixed ones are internal."""
+
+    def test_every_root_target_is_listed(self):
+        makefile = (REPO / "Makefile").read_text()
+        targets = dict.fromkeys(re.findall(r"^([a-zA-Z0-9][a-zA-Z0-9_-]*)\s*:(?!=)", makefile, re.MULTILINE))
+        env = {k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "HUB", "FLIP_INSTANCE", "FORCE"}}
+        listed = subprocess.run(
+            ["make", "-s", "-C", str(REPO), "help", "help-dev"], capture_output=True, text=True, check=True, env=env
+        ).stdout
+        # A verb is printed after `make `, after ` | ` in a row of alternatives, or as `(<verb>: ...)`; a word in a
+        # description is not a listing.
+        verbs = set(re.findall(r"(?:(?<![\w-])make |\| |\()([a-zA-Z0-9][\w-]*)", listed))
+        missing = [t for t in targets if t not in verbs and t != "help"]
+        assert not missing, f"in neither make help nor make help-dev: {missing}"
+
+
+SERVICE_MAKEFILES = (
+    "fl-services/flower",
+    "fl-services/flower/fl-api-flower",
+    "fl-services/nvflare",
+    "fl-services/nvflare/fl-api-base",
+    "flip-api",
+    "flip-ui",
+    "flip-utils",
+    "trust/data-access-api",
+    "trust/imaging-api",
+    "trust/omop-db",
+    "trust/orthanc",
+    "trust/trust-api",
+)
+
+
+class ServiceMakefilesDescribeTheirTargets(unittest.TestCase):
+    """Each service Makefile's `make help` lists its `## `-described targets (FLIP#2323)."""
+
+    def test_help_lists_every_described_target(self):
+        env = {**os.environ, "MAIN_ENV_FILE": ".env.help-probe"}
+        env.pop("HUB", None)
+        for directory in SERVICE_MAKEFILES:
+            with self.subTest(directory=directory):
+                makefile = (REPO / directory / "Makefile").read_text()
+                described = set(re.findall(r"^([a-zA-Z0-9_-]+):.*## ", makefile, re.MULTILINE))
+                out = subprocess.run(
+                    ["make", "-s", "-C", str(REPO / directory), "help"], capture_output=True, text=True, env=env
+                )
+                assert out.returncode == 0, out.stdout + out.stderr
+                listed = set(re.findall(r"^  make (\S+) ", out.stdout, re.MULTILINE))
+                assert listed == described, (directory, described ^ listed)
+
+    def test_the_deprecated_tls_shortcut_runs_provision(self):
+        env = {**os.environ, "MAIN_ENV_FILE": ".env.help-probe"}
+        env.pop("HUB", None)
+        out = subprocess.run(
+            ["make", "-n", "-C", str(REPO / "fl-services/flower"), "generate-tls-certificates-net-1"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "is now: make provision NET_NUMBER=1" in out.stdout, out.stdout
+        assert "generate-tls-certificates.sh net-1" in out.stdout, out.stdout
+
+    def test_flip_utils_answers_to_unit_test(self):
+        out = subprocess.run(
+            ["make", "-n", "-C", str(REPO / "flip-utils"), "unit_test"], capture_output=True, text=True
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "pytest" in out.stdout, out.stdout
+
+
 class HubScratchVolumes(unittest.TestCase):
     """restart-fl and down remove a hub container's anonymous volumes with it (FLIP#1795).
 
@@ -364,6 +554,8 @@ AWS_STUB_ENV = {
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
+    "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FL_API_KEY": "probe",  # pragma: allowlist secret
     "MANAGE_DNS": "false",
 }
@@ -442,6 +634,12 @@ class MakeKitSelection(unittest.TestCase):
         assert self.hub_file.read_text() == (hub or ("" if subdir == "trust" else "prod"))
         return output
 
+    def test_the_checklist_needs_a_kit_named(self):
+        """It checked `Trust_2` when none was given; its sibling verbs refuse."""
+        result = self.make("onboard-onprem-trust")
+        assert result.returncode != 0, result.stdout
+        assert "KIT=<CODE> is required" in result.stdout, result.stdout + result.stderr
+
     def test_a_kit_under_two_names_is_refused(self):
         """Only one of them holds the live kit; choosing either silently could deploy the stale one."""
         for hub, names in (
@@ -514,13 +712,13 @@ class MakeKitSelection(unittest.TestCase):
         (self.root / "trust/.env.SITE.prod").write_text(KIT)
         docker = self.root / "bin/docker"
         docker.write_text(
-            '#!/bin/sh\ncase "$*" in compose*trust8*) exit 1;; *config*) echo fl-client-net-1;;'
+            '#!/bin/sh\ncase "$*" in compose*OTHER*) exit 1;; *config*) echo fl-client-net-1;;'
             ' compose*) echo "$*";; esac\n'
         )
         docker.chmod(0o755)
         result = self.make("down-fl-clients", "HUB=prod", subdir="trust")
         assert result.returncode != 0, result.stdout + result.stderr
-        assert "-p trust9 rm" in result.stdout, result.stdout  # the later kit still ran
+        assert ".env.SITE.prod" in result.stdout, result.stdout  # the later kit still ran
 
     def test_sync_trust_kits_fails_when_a_kit_fails(self):
         self.write_kits(".env.SITE.prod", ".env.OTHER.prod")
@@ -756,7 +954,7 @@ print(json.dumps({'ready': ready, 'governance': hint[1:hint.rfind('`')]}))
                         assert "trust//" not in result.stdout, result.stdout
                         hint_path = requested if Path(requested).is_absolute() else f"trust/{requested}"
                         assert f"in {hint_path}" in result.stdout, result.stdout
-                        expected = "already in use" if owner else "cannot be identified"
+                        expected = "already runs a trust" if owner else "cannot be identified"
                         assert expected in result.stdout, result.stdout
 
     def test_missing_kit_diagnostics_show_absolute_or_repo_relative_paths(self):
@@ -779,7 +977,7 @@ print(json.dumps({'ready': ready, 'governance': hint[1:hint.rfind('`')]}))
             expected = requested if Path(requested).is_absolute() else f"trust/{requested}"
             assert result.returncode != 0, result.stdout
             assert f"Kit file {expected} not found" in result.stdout, result.stdout
-            assert f"Copy {expected}.example to {expected}" in result.stdout, result.stdout
+            assert f"copy it to {expected}." in result.stdout, result.stdout
             assert "trust//" not in result.stdout, result.stdout
 
     def test_both_gate_callers_and_the_deployment_use_the_same_file(self):
@@ -1160,6 +1358,27 @@ class E2eSmokeSpleenBackend(unittest.TestCase):
                 assert "upload_spleen_labels_to_xnat.py" in out, (target, backend)
                 for rel in (model_dir, query):
                     assert (REPO / "flip-api" / rel).exists(), (target, backend, rel)
+
+    def test_the_inference_smoke_uploads_the_flare_app_with_the_spleen_cohort_and_no_labels(self):
+        out = dry_run("e2e_smoke_totalsegmentator_inference", "FL_BACKEND=nvflare", subdir="flip-api")
+        model_dir = re.search(r'--model-files-dir "([^"]+)"', out)[1]
+        query = re.search(r'--query-file "([^"]+)"', out)[1]
+        assert model_dir.endswith("/fl-tutorials/nvflare/image_inference/totalsegmentator_inference/app_files"), out
+        assert query.endswith("/fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql"), out
+        assert "upload_spleen_labels_to_xnat.py" not in out
+        for rel in (model_dir, query):
+            assert (REPO / "flip-api" / rel).exists(), rel
+
+    def test_the_inference_smoke_waits_for_the_nifti_conversion_on_every_trust(self):
+        """The pull counts a study before XNAT converts it and the app skips one with no NIfTI, so a job
+        started straight after the pull passed on 4 of 41 studies (FLIP#1945)."""
+        out = dry_run("e2e_smoke_totalsegmentator_inference", "FL_BACKEND=nvflare", subdir="flip-api")
+        wait = re.search(r"--data-enrichment-cmd '([^']+)'", out)[1]
+        assert "python -m tests.xnat_nifti_wait" in wait, out
+        assert "--flip-project-id $FLIP_PROJECT_ID" in wait, out
+        assert wait.count("--xnat-url ") == 2, out
+        assert "--timeout 1800" in wait, out
+        assert "--data-enrichment-cwd ." in out
 
     def test_a_command_line_enrichment_replaces_the_default_and_keeps_its_project_id(self):
         """A trust whose XNAT is out of reach (a TRE) swaps in its own step; `$$` survives one make."""

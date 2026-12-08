@@ -28,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 from make_dry_run import KIT, dry_run, kit_with, main, run_target  # noqa: E402
 
+from no_kit import NO_KIT_FILE  # noqa: E402
+
 
 def _path_with(tmp: str, **stubs: str) -> str:
     """A PATH whose ``<tmp>/bin`` holds each stub (name -> script body) ahead of the real one."""
@@ -37,6 +39,71 @@ def _path_with(tmp: str, **stubs: str) -> str:
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     return f"{bin_dir}:{os.environ['PATH']}"
+
+
+class FirstInstallGuard(unittest.TestCase):
+    """A first-install verb deletes XNAT's archive and database: on a deployed trust that holds any, it stops first."""
+
+    # A local Docker context, whatever the developer's own is (an ssh one would send the check to that host).
+    LOCAL_DOCKER = (
+        '#!/bin/sh\ncase "$1 $2" in "context show") echo default ;; *) echo unix:///var/run/docker.sock ;; esac\n'
+    )
+
+    def _guard(self, data_dir: Path, *args: str, docker: str = LOCAL_DOCKER) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as stubs:
+            return subprocess.run(
+                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", NO_KIT_FILE, f"XNAT_DATA_DIR={data_dir}", *args],
+                cwd=Path(__file__).resolve().parents[1],
+                env={**os.environ, "PATH": _path_with(stubs, docker=docker)},
+                capture_output=True,
+                text=True,
+            )
+
+    def test_a_deployed_trust_that_holds_data_is_refused_before_anything_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "archive").mkdir()
+            (Path(tmp) / "archive" / "scan.dcm").touch()
+            refused = self._guard(Path(tmp), "HUB=prod")
+            assert refused.returncode != 0
+            assert "holds XNAT data" in refused.stdout
+            assert "upgrade-trust KIT=SCR HUB=prod" in refused.stdout
+            assert "RESET_XNAT=1" in refused.stdout
+            assert self._guard(Path(tmp), "HUB=prod", "RESET_XNAT=1").returncode == 0, "the deliberate wipe"
+            assert self._guard(Path(tmp)).returncode == 0, "development resets as before"
+
+    def test_a_symlinked_data_dir_is_looked_through(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "volume" / "archive").mkdir(parents=True)
+            (Path(tmp) / "volume" / "archive" / "scan.dcm").touch()
+            (Path(tmp) / "xnat").symlink_to(Path(tmp) / "volume")
+            refused = self._guard(Path(tmp) / "xnat", "HUB=prod")
+            assert refused.returncode != 0
+            assert "holds XNAT data" in refused.stdout
+
+    def test_a_context_that_does_not_resolve_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            refused = self._guard(Path(tmp), "HUB=prod", docker="#!/bin/sh\nexit 1\n")
+            assert refused.returncode != 0
+            assert "could not be checked" in refused.stdout
+
+    def test_a_first_install_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "archive").mkdir()  # what prepare-host-dirs leaves: directories, no files
+            assert self._guard(Path(tmp), "HUB=prod").returncode == 0
+            assert self._guard(Path(tmp) / "absent", "HUB=prod").returncode == 0
+
+    def test_the_guard_runs_before_xnat_or_the_trust_is_stopped(self):
+        up_xnat = dry_run("up-xnat", subdir="trust/xnat")
+        assert up_xnat.index("xnat-first-install-guard") < up_xnat.index("down-xnat")
+        makefile = (Path(__file__).resolve().parents[2] / "Makefile").read_text()
+        restart = makefile.split("\nrestart-trust:\n", 1)[1].split("\n\n", 1)[0]
+        assert restart.index("$(xnat_reset_guard)") < restart.index("down-trust")
+        ec2 = makefile.split("\nup-trust-ec2: ", 1)[1].split("\n\n", 1)[0]
+        assert "$(xnat_reset_guard)" in ec2
+        ec2_root = (Path(__file__).resolve().parents[2] / "deploy/terraform/aws/ec2/Makefile").read_text()
+        deploy = ec2_root.split("\ndeploy: ", 1)[1].split("\n\n", 1)[0]
+        assert deploy.index("xnat-first-install-guard") < deploy.index("down-trust-ec2")
+        assert "RESET_XNAT=1" not in deploy, "the EC2 deploy is a first install, not a standing override"
 
 
 class UpgradeXnat(unittest.TestCase):
@@ -53,8 +120,10 @@ class UpgradeXnat(unittest.TestCase):
         port published twice (BDMS, v0.8.0 to v0.15.0). The guard must run before anything changes.
         """
         out = self.recipe
-        assert "must differ" in out, f"upgrade-xnat has no port guard:\n{out}"
-        assert out.index("must differ") < out.index("xnat-backup"), f"the guard must come first:\n{out}"
+        guard = "bash scripts/xnat_check_ports.sh"
+        assert guard in out, f"upgrade-xnat has no port guard:\n{out}"
+        assert out.index(guard) < out.index("xnat-backup"), f"the guard must come first:\n{out}"
+        assert "must differ" in (Path(__file__).resolve().parents[1] / "scripts" / "xnat_check_ports.sh").read_text()
 
     def test_the_port_guard_refuses_a_kit_it_did_not_read(self):
         """With no kit read both ports fall back to one default: say so, not that the ports collide."""
@@ -77,29 +146,30 @@ class UpgradeXnat(unittest.TestCase):
         assert "Fix: ssh $xnat_ctx sudo chown" in out, f"the remote remedy must be runnable on the host:\n{out}"
 
     def test_upgrade_xnat_creates_the_mount_sources_before_checking_them(self):
-        """A site installed before FLIP#1818 has no prearchive dir; Swarm fails a task whose mount source is missing."""
+        """A site installed before FLIP#1818 has no prearchive dir, which Docker would otherwise make as root."""
         out = self.recipe
         assert out.index("xnat-web-dirs KIT=SCR") < out.index("owned="), out
 
     def test_upgrade_xnat_backs_up_before_redeploying(self):
         out = self.recipe
         assert "xnat-backup KIT=SCR" in out, out
-        assert out.index("xnat-backup KIT=SCR") < out.index("docker stack deploy"), out
+        assert out.index("xnat-backup KIT=SCR") < out.index("-f docker-compose-stack.yml"), out
 
     def test_upgrade_xnat_takes_the_migration_dump_while_the_old_db_still_runs(self):
         """The new image cannot read the old cluster, so its dump has to exist before the deploy (FLIP#1812)."""
         out = self.recipe
         assert out.index("xnat-backup KIT=SCR") < out.index("xnat-db-migrate-dump KIT=SCR"), out
-        assert out.index("xnat-db-migrate-dump KIT=SCR") < out.index("docker stack deploy"), out
+        assert out.index("xnat-db-migrate-dump KIT=SCR") < out.index("-f docker-compose-stack.yml"), out
 
     def test_upgrade_xnat_drops_a_dump_the_deploy_did_not_use(self):
         """A kit pinning the old release keeps the old database live, and its dump goes stale."""
         out = self.recipe
-        assert out.index("docker stack deploy") < out.index("xnat-db-drop-unused-dump KIT=SCR"), out
+        assert out.index("-f docker-compose-stack.yml") < out.index("xnat-db-drop-unused-dump KIT=SCR"), out
 
     def test_upgrade_xnat_drops_the_dump_when_the_deploy_fails(self):
         """The old server may stay up after a failed deploy, and a later one would restore that dump."""
-        deploy = next(line for line in self.recipe.replace("\\\n", "").splitlines() if "docker stack deploy" in line)
+        lines = self.recipe.replace("\\\n", "").splitlines()
+        deploy = next(line for line in lines if "-f docker-compose-stack.yml" in line)
         assert deploy.rstrip().endswith("xnat_db_drop_unused_dump.sh; exit 1; }"), deploy
 
 
@@ -388,7 +458,7 @@ class XnatWebDirs(unittest.TestCase):
 
 
 class XnatImageRegistry(unittest.TestCase):
-    """The registry `docker stack deploy` substitutes into the XNAT images, from make's environment (FLIP#1480)."""
+    """The registry `docker compose` substitutes into the XNAT images, from make's environment (FLIP#1480)."""
 
     ECR = "111122223333.dkr.ecr.eu-west-2.amazonaws.com/ghcr/londonaicentre/"
     STACK = (Path(__file__).resolve().parents[1] / "docker-compose-stack.yml").read_text()
@@ -423,9 +493,8 @@ class XnatImageRegistry(unittest.TestCase):
 class UpXnatBuild(unittest.TestCase):
     """`make up BUILD=true` builds the XNAT images from this checkout and deploys exactly those.
 
-    The swarm agent re-pulls a tag on every deploy and keeps a local image only when that pull
-    fails, so the build goes to the unpublished `dev` tag: tagged `stag`, it would be replaced
-    by the registry's `stag` and the stack would run images built from another commit.
+    The build goes to the unpublished `dev` tag: tagged `stag`, it could be mistaken for, or replaced
+    by, the registry's `stag`, and XNAT would run images built from another commit.
     """
 
     def test_build_true_builds_then_deploys_the_local_tag(self):
@@ -433,7 +502,6 @@ class UpXnatBuild(unittest.TestCase):
         for image in ("xnat-web", "xnat-db", "xnat-nginx"):
             assert f"{image}:dev " in out, f"{image} is not built at :dev:\n{out}"
         assert "XNAT_TAG=dev" in out, out
-        assert '--resolve-image "never"' in out, out
         # Built before the running stack is torn down, so a failed build leaves it up.
         assert out.index("docker build") < out.index("down-xnat"), out
 
@@ -449,7 +517,6 @@ class UpXnatBuild(unittest.TestCase):
             assert f"{image}:rel0130 " in out, f"{image} is not built at :rel0130:\n{out}"
         assert "XNAT_TAG=rel0130" in out, out
         assert ":dev" not in out, out
-        assert '--resolve-image "never"' in out, out
 
     def test_a_kit_xnat_tag_is_a_pull_pin_not_a_build_tag(self):
         out = dry_run("up-xnat", "BUILD=true", subdir="trust/xnat", kit=KIT + "XNAT_TAG=stag\n")

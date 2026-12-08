@@ -21,7 +21,7 @@ _TEST_ENV_DEFAULTS = {
     "IMAGING_API_URL": "http://localhost:8002",
     "TRUST_API_KEY": "test-key",  # pragma: allowlist secret
     "TRUST_API_KEY_HEADER": "Authorization",  # pragma: allowlist secret
-    "AES_KEY_BASE64": "dGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdGtleTA9PQ==",
+    "AES_KEY_BASE64": "QgZ+TBA0lUxcuCiRPLneFe/JjMaUEUJWHACHHGz2gGA=",  # 32-byte key, base64  # pragma: allowlist secret
     "TRUST_INTERNAL_SERVICE_KEY": "test-trust-internal-service-key",  # pragma: allowlist secret
     "TRUST_INTERNAL_SERVICE_KEY_HEADER": "X-Trust-Internal-Service-Key",  # pragma: allowlist secret
 }

@@ -66,7 +66,6 @@ def _rollback_cognito_on_audit_failure(idp: IdentityProvider, email: str, origin
         ) from original_err
 
 
-# TODO [#114] This endpoint was not defined in the old repo, it was run from the step function 'registerUser'.
 @router.post("", response_model=IUserResponse)
 def register_user(
     user_data: IRegisterUser,

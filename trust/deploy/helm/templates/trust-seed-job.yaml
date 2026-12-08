@@ -24,7 +24,8 @@ vocabulary the rows land in a constrained database, which the loader handles (th
 goes in first, so every imaging concept the rows reference resolves).
 
 The procedure is trust/seed_trust.sh in the repository, and the loaders it runs are the repository's
-own (trust/omop-db's omop_db_tools and trust/orthanc/seed_orthanc.py); all three are fetched at run
+own (trust/omop-db's omop_db_tools and trust/orthanc/seed_orthanc.py); all three, and the sample-data
+manifest they check the dataset against (trust/.data_manifest.json), are fetched at run
 time (the package as a GitHub source archive — the image has no git) from the ref of the release
 the site runs, or `trustData.seed.sourceRef`, so the chart carries no copy of them and needs no
 extra image. The Job therefore
@@ -93,7 +94,11 @@ spec:
             - name: PROJECTS
               value: {{ .Values.trustData.seed.projects | quote }}
             - name: SOURCE_TRUST
-              value: {{ default .Values.trustNumber .Values.trustData.seed.sourceTrust | quote }}
+              value: {{ include "flip-trust.seedSourceTrust" . | quote }}
+            {{- if not .Values.trustData.seed.sourceTrust }}
+            - name: FL_SLOT
+              value: {{ .Values.trustNumber | quote }}
+            {{- end }}
             - name: NUM_TRUSTS
               value: {{ .Values.trustData.seed.numTrusts | quote }}
             - name: VOCAB_DICOM_BUNDLE

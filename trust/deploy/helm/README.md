@@ -96,7 +96,7 @@ images that exist.
   `trust-internal-service-key[-header]`, `aes-key-base64`) into the chart's Secret
   (`trust-release-flip-trust-secrets`) over kubectl's TLS channel — never to disk — and writes the
   secret-free override `k8s-trust-<CODE>.yaml` (hub URL, FL backend, AWS region, `flClient.kitHostPath`
-  from the kit's `FL_KIT_DIR`). It stamps a newly created Secret with Helm ownership metadata so the
+  from `fl-kit/` under the kit's `FLIP_DATA_ROOT`, else its `FL_KIT_DIR`). It stamps a newly created Secret with Helm ownership metadata so the
   first install can adopt it, and regenerates the FL-server egress port (and `flClient.nvflare.serverPort` or,
   for Flower, `flClient.flower.superlink`) on every run so upgrades never lose them. The port is the kit's
   `FL_EDGE_PORT_OVERRIDE`, else `FL_EDGE_PORT`, else `FL_SERVER_PORT`. `sync-kit-override` writes only
@@ -118,7 +118,7 @@ images that exist.
   workloads, because `--wait` is all-or-nothing and one permanently-Pending optional pod (an idle GPU
   `fl-client`) would fail every upgrade — see
   [Why the rollout wait is scoped](#why-the-rollout-wait-is-scoped-and-not-helm---wait).
-- **`HELM_TIMEOUT`** (default `30m`) is the deploy's wait budget. On the Makefile path it bounds, each
+- **`HELM_TIMEOUT`** (default `45m`) is the deploy's wait budget. On the Makefile path it bounds, each
   separately: helm's remaining hooks (`omop-vocab-load`, `trust-seed`), the rollout wait (ONE budget
   shared by all the core workloads, not one each), and the `xnat-init` step's delete of the previous Job
   and its `kubectl wait`. It bounds the waits, not the Jobs — they have no `activeDeadlineSeconds`, so
@@ -133,7 +133,7 @@ images that exist.
   `deploy/env_mode.mk`'s `kit_file` and passes it to `scripts/preflight.sh` as `KIT_FILE` and to
   `sync_k8s_kit.py` as `--kit-file`, so the checklist reads the kit the site actually has.
 - **`stage-kit`** detects the backend from the kit's shape (FLARE `startup/`, Flower `certificates/` +
-  `keys/`), chowns to that image's uid (1000 / 49999), empties the kit path (the kit file's `FL_KIT_DIR`) before the copy so a
+  `keys/`), chowns to that image's uid (1000 / 49999), empties the kit path (`fl-kit/` under the kit file's `FLIP_DATA_ROOT`, else its `FL_KIT_DIR`) before the copy so a
   re-stage leaves no stale credentials, and pre-creates the subPath directories the chart mounts. On a
   kind node it copies with `docker cp`; on any other node (k3s, a VM) through a short-lived root pod pinned
   to the node with that path as a hostPath, and `kubectl cp` (`scripts/stage-to-node.sh`, FLIP#1958).
@@ -141,7 +141,7 @@ images that exist.
   will not run the pod (the image out of reach, an admission policy) gets the same steps printed as one command
   to run as root on the node (FLIP#1477). Under Pod Security `baseline` the chart's own hostPath mounts are refused
   too, so use the kit Secret there. `stage-vocab` goes the same way.
-- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) is `helm uninstall`. Every standalone PVC in the
+- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) asks for a typed `yes` (`YES=1` skips it), then is `helm uninstall`. Every standalone PVC in the
   chart has no `helm.sh/resource-policy: keep`, so uninstall deletes them (orthanc, xnat-web,
   data-access-api's cohort snapshots, grafana, shared images); only StatefulSet `volumeClaimTemplates`
   (`omop-db`, `xnat-db`, `loki`) survive.
@@ -252,7 +252,7 @@ from `dicom.log` and the container log alike. See
 | `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
 | `trustData.seed.omop` / `.orthanc` | `true` / `false` | Which stores to seed. Orthanc is off by default: ~2 GB of DICOM per trust, posted over REST (minutes, once) |
 | `trustData.seed.projects` | `cxr_project` | Published projects to load (`omop-csv/<project>/` + `dicom/<project>.tar.gz`). One list for both halves, so only projects the dataset carries both for; spleen and brain_mri publish tables only since FLIP#1221 and regenerate their DICOMs locally, which no in-cluster hook can do |
-| `trustData.seed.sourceTrust` | `""` (= `trustNumber`) | The dataset partition (`source_trust`) this trust receives |
+| `trustData.seed.sourceTrust` | `""` (= `trustNumber`, wrapped round `numTrusts`) | The dataset partition (`source_trust`) this trust receives |
 | `trustData.seed.sourceRef` | `""` (= the release's ref) | FLIP git ref the seed tools are installed from at run time. Empty takes it from the tag trust-api runs (FLIP#2118): `vX.Y.Z` (pre-releases too) as it is, `sha-<sha>` its commit, `prod`/`main` `main`, `stag`/`develop` `develop`. With seeding on, any other tag fails the render until this is set |
 | `trustData.seed.dicomVocabBundle` | `vocab_dicom_paulnagy_20260109` | The Apache-licensed DICOM vocabulary bundle loaded before the rows |
 | `trustData.seed.forceDicomVocab` | `false` | Recovery only: reload the DICOM vocabulary over one that reports itself present. The load skips on a single concept committed before the bulk load, so a Job killed between them leaves a half-loaded vocabulary every later upgrade skips. Set for one upgrade, then put it back |
@@ -476,7 +476,7 @@ Available services:
 | --------------- | ------------- | ----------- |
 | `trustApi` | API gateway, polls Central Hub | No |
 | `imagingApi` | DICOM image retrieval | No |
-| `dataAccessApi` | OMOP database queries | No |
+| `dataAccessApi` | OMOP database queries | Yes (the approved-cohort store) |
 | `flClient` | FL participant | No |
 | `omopDb` | OMOP PostgreSQL database | Yes |
 | `orthanc` | DICOM PACS server | Yes |
@@ -543,6 +543,45 @@ omopDb:
 
 When `enabled: false`, the chart creates an `ExternalName` Service pointing to
 the external host instead of deploying the service itself.
+
+### More than one PACS
+
+`pacs.host`, `pacs.aeTitle`, `pacs.qrPort` and the rest of `pacs.*` describe the trust's **default** PACS, the
+one every retrieval uses. A trust with one PACS sets nothing else. `pacs.additional` registers more PACS in XNAT
+beside it (FLIP#2015), for a trust with two image sources: for example the hospital PACS, and an in-cluster
+Orthanc that receives a vendor's anonymised export.
+
+```yaml
+pacs:
+  host: orthanc              # the default PACS
+  aeTitle: ORTHANC
+  qrPort: 4242
+  additional:
+    - name: hospital         # required, unique
+      aeTitle: HOSPITAL_PACS # required
+      host: pacs.example.org # required
+      qrPort: 104            # required
+      label: Hospital PACS   # optional, the name when left out
+      supportsExtendedNegotiations: true
+      availability:          # optional: all week, all day, 1 thread, 100% when left out
+        days: MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY
+        start: "19:00"
+        end: "24:00"
+        threads: 1
+        utilizationPercent: 100
+```
+
+On every `helm upgrade` the `xnat-init` job creates or updates each listed PACS in place, gives it its own
+availability schedule, flags only the default one as DQR's default, and removes a registration that is neither.
+Nothing is retrieved from an additional PACS; trust-api pings it and reports it in the trust's health snapshot as
+`dicom-<XNAT id>`. To change the trust's source, exchange an entry's values with the `pacs.*` ones: both
+registrations keep their XNAT ids and only the default flag moves. An entry cannot set `default`, and a repeated
+name, or AE title with host and port, fails the job before XNAT is changed.
+
+Each additional PACS outside the cluster needs its query/retrieve port in
+`networkPolicies.allowedEgressCIDRsWithPorts`. The render-time checks (egress rule, DICOM Service, ingress CIDR)
+look at the default PACS only. Background and the Compose form:
+[PACS](https://londonaicentreflip.readthedocs.io/en/latest/components/component-pacs.html).
 
 ### OMOP core vocabulary
 
@@ -646,18 +685,23 @@ assumes a published port a cluster trust does not have. The loader reads the
 same `OMOP_DB_HOST` / `OMOP_POSTGRES_*` settings as above, but pass them as
 `make` variables rather than exporting them: `trust/omop-db/Makefile` includes
 the example kit file, and a makefile assignment beats the environment, so an
-exported password is silently replaced by the example one. `TRUST_INDEX` is the
-trust's slot number, as in the compose examples.
+exported password is silently replaced by the example one. `TRUST_INDEX` is this
+trust's share of the dataset: a number from 1 to `NUM_TRUSTS`, different at each trust
+and agreed with the FLIP team. It is not the FL slot number: two trusts given the same
+index load the same patients.
 
 ```sh
 kubectl -n <ns> port-forward svc/omop-db 5999:5432 &
 PW=$(kubectl -n <ns> get secret <secret> \
        -o jsonpath='{.data.omop-postgres-password}' | base64 -d)
-make -C trust/omop-db load-synthea-ehr TRUST_INDEX=2 \
+make -C trust/omop-db load-synthea-ehr TRUST_INDEX=2 NUM_TRUSTS=2 \
   OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=postgres \
   OMOP_POSTGRES_PASSWORD="$PW" OMOP_POSTGRES_DB=trustomopdb
 kubectl -n <ns> rollout restart deployment/<release>-flip-trust-data-access-api
 ```
+
+`TRUST_INDEX` must be between 1 and `NUM_TRUSTS` (default 2): a trust on FL slot 4 of four
+passes `TRUST_INDEX=4 NUM_TRUSTS=4`.
 
 The restart is not optional here either: the tutorial's `query.sql` is a fixed
 text, so an empty answer cached from a cohort submitted before the load would be
@@ -723,9 +767,9 @@ retry limit is reached, it ends as `FINISHED:CAN_NOT_SCHEDULE`; the elapsed time
 With a count of 1, the client stops at start unless
 `nvidia-smi` in the pod sees a GPU (see [Pods in CrashLoopBackOff](#pods-in-crashloopbackoff)).
 
-The NVFLARE client renders the kit's `log_config.template.json` using `logLevel` (default `INFO`).
-Older kits without that template use `log_config.json.default` unchanged. Missing or unwritable log
-configuration stops the client with an explicit error.
+The NVFLARE client's `log_config.json` is the kit's `log_config.json.default` with the root logger at
+`logLevel` (default `INFO`). A missing or unwritable log configuration, or a `logLevel` that is not a
+logging level, stops the client with an explicit error.
 
 ### NVFLARE job pods: a GPU only while a job runs (FLIP#1428)
 
@@ -906,7 +950,9 @@ Network policies are enabled by default and implement the zero-inbound-trust
 model:
 
 - Deny all ingress from outside the namespace
-- Allow all intra-namespace communication
+- Allow intra-namespace communication, except from the pods that run training code (the FL client and NVFLARE
+  job pods, labelled `flip/fl-workload`): those reach only imaging-api and data-access-api, and a job pod also its
+  own net's parent on the `fl-parent` port. The rule filters by source, so other trust pods can still reach them
 - Allow egress to DNS (port 53) and HTTPS (port 443)
 - Allow custom egress CIDRs via `networkPolicies.allowedEgressCIDRs`
 
@@ -973,9 +1019,43 @@ the same way by its next deploy.
   XNAT credentials changes. With `AUTO_UPGRADE` the Secret is outside the release, and the deploy passes
   the hash as `secrets.xnatCredentialsChecksum`.
 
+### Opening the XNAT web console
+
+The console has no address outside the cluster: its Service is `ClusterIP` and ingress is default-deny (see
+[Security Model](#security-model)). An operator who needs it for a check opens it through a port-forward, which
+lasts only while the command runs and changes nothing in the cluster.
+
+On the host that has the kubeconfig, forward a local port to XNAT's own Service:
+
+```bash
+kubectl -n <ns> port-forward svc/xnat-web 18081:8080
+```
+
+and open `http://localhost:18081/` in a browser on that host. `8080` is the Service's port, `xnat.web.service.port`;
+use that value if the release changes it.
+
+If the browser runs on another machine, such as a workstation that reaches the cluster only through an admin
+host, add an SSH local forward from it, with the same port number at both ends:
+
+```bash
+ssh -L 18081:127.0.0.1:18081 <user>@<admin-host>
+```
+
+and open `http://localhost:18081/` there. A graphical SSH client's "local port forwarding" takes the same four
+values (local port 18081, destination `127.0.0.1:18081`, the admin host, your user).
+
+Forward `svc/xnat-web`, not the `svc/xnat-nginx` proxy. Through the proxy XNAT's redirects lose the port
+(`http://127.0.0.1:18080/` redirects to `http://127.0.0.1/app/template/Login.vm`), so the browser would have to
+use port 80, which a workstation often cannot bind.
+
+Sign in with a personal XNAT account, not `flipAdmin`.
+
+This is for an operator's occasional check. Giving clinical users the console is a different change: a deliberate
+exposure with TLS, an allowed source range and an account process, agreed with the site.
+
 ### xnat-db roles and credential rotation
 
-xnat-db runs two Postgres roles, mirroring the swarm deployment: the `postgres`
+xnat-db runs two Postgres roles, mirroring the Compose deployment: the `postgres`
 superuser (`xnat-datasource-admin-password`) and the non-superuser `xnat`
 application role (`xnat-datasource-password`) that xnat-web authenticates with. The `xnat` role is created by the
 image's baked `XNAT.sql`, which runs from `/docker-entrypoint-initdb.d`.
@@ -1117,8 +1197,13 @@ provisioned by one file, `trust/omop-db/files/create_readonly_users.sql`, which
 the `omop-db` image ships at `/flip/omop/create_readonly_users.sql`: membership
 of `omop_readonly_base` — `CONNECT`, `USAGE` on the `omop` schema, `SELECT` on
 its tables and sequences (present and future), `INSERT`/`UPDATE`/`DELETE`/
-`TRUNCATE`/`CREATE` explicitly revoked — plus a five-connection limit and a
-300-second `statement_timeout`. Nothing wider: everything the trust reads lives
+`TRUNCATE`/`CREATE` explicitly revoked — plus a five-connection limit, a
+300-second `statement_timeout` and read-only transactions by default. The file
+also revokes from `PUBLIC`, in this database, `TEMPORARY` and `EXECUTE` on the
+built-in functions a reader has no use for (`query_to_xml*`, `lo_*`,
+`set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend`,
+`pg_terminate_backend`), and `CONNECT` and `TEMPORARY` on the cluster's other
+databases (`postgres`, `template1`). Nothing wider: everything the trust reads lives
 in `omop`, and the schema pin inside data-access-api's `validate_query` is a
 second layer over that grant, not the only one.
 
@@ -1248,7 +1333,7 @@ Before pointing an agent at a trust, ask which store that trust's release is in 
 to install:
 
 ```bash
-python3 trust/deploy/helm/scripts/release_driver.py --release flip-trust --namespace flip-trust
+python3 trust/deploy/helm/scripts/release_driver.py --release trust-release --namespace flip-trust
 ```
 
 It reads both stores and answers `configmap` (the agent can upgrade this trust), `secret` (it cannot;
@@ -1397,7 +1482,9 @@ with the fix resets it.
   (trust-api, imaging-api, data-access-api, fl-client) plus `monailabel`
   apply a container `securityContext` (`allowPrivilegeEscalation: false`, drop
   `ALL` capabilities, `seccompProfile: RuntimeDefault`) from `.Values.securityContext`.
-  `runAsNonRoot` / `readOnlyRootFilesystem` are left opt-in (image-dependent).
+  `runAsNonRoot` / `readOnlyRootFilesystem` are left opt-in (image-dependent), except on NVFLARE job
+  pods, which run researcher code: their pod sets `runAsNonRoot` and the FL image's user (uid 1000),
+  which a container-level `securityContext` value can still override.
   **Remaining for full `restricted` enforcement:** the images that own a
   PersistentVolume (`xnat-web`, `xnat-db`, `omop-db`, `orthanc`, and `monailabel`
   — whose weights PVC the server writes at model-load time) need `fsGroup`/chown
@@ -1509,7 +1596,7 @@ make -C trust/deploy/helm xnat-init
 It re-renders only the `xnat-init` job from the chart (`--set
 xnat.initJob.enabled=true`, applied with the
 `app.kubernetes.io/component=xnat-init` selector), waits up to `HELM_TIMEOUT` (default
-`30m`) for it to complete or fail, and on failure tails the job's logs before exiting non-zero.
+`45m`) for it to complete or fail, and on failure tails the job's logs before exiting non-zero.
 
 Run without `OVERRIDES_FILE` (like that, or with `KIT=<CODE> HUB=<env>`, which names no override
 file), the job is rendered from the values the release was deployed with (`helm get values`), so

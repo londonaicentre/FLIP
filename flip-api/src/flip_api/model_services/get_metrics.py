@@ -26,7 +26,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/model", tags=["model_services"])
 
 
-# [#114] ✅
 @router.get("/{model_id}/metrics", response_model=list[IModelMetrics], status_code=status.HTTP_200_OK)
 def get_metrics_endpoint(
     model_id: UUID = Path(..., title="Model ID"),

@@ -663,7 +663,8 @@ In the mail client's view of the original message (*Show original* in Gmail), SP
 
 .. note::
 
-   SES carries only the emails FLIP itself sends: access-request notifications and XNAT credential emails.
+   SES carries only the emails FLIP itself sends: access-request summaries, XNAT credential emails and Trust upgrade
+   notices.
    **Cognito sends user invitations and password-reset codes itself**, not through SES, unless
    ``COGNITO_EMAIL_VIA_SES=true`` (above). So with the default, a broken or sandboxed SES identity does not stop
    invitations or password resets, and fixing SES does not fix them. Cognito's built-in sender has its own delivery

@@ -101,6 +101,7 @@ def run_target(
     env: dict[str, str] | None = None,
     probe: str = "",
     hub: str = "prod",
+    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``make [-n] <target>`` in a scratch copy of the repo's Makefiles with a scratch kit.
 
@@ -108,7 +109,8 @@ def run_target(
     root operator entry points. ``env`` is layered over the caller's environment — how a test
     puts a stub ``docker`` first on PATH for a real (non ``-n``) run. ``probe`` is extra makefile
     text read after the real Makefile (a ``--eval`` that make 3.81 can run), e.g. a target that
-    echoes a variable. ``hub`` is the HUB the kit is written for (``""`` is development).
+    echoes a variable. ``hub`` is the HUB the kit is written for (``""`` is development). ``stdin``
+    answers a recipe that asks a question.
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -124,6 +126,7 @@ def run_target(
             "fl-services/nvflare/Makefile",
             "trust/Makefile",
             "trust/xnat/Makefile",
+            "trust/xnat/scripts/xnat_check_ports.sh",
             "trust/xnat/scripts/xnat_db_drop_unused_dump.sh",
             "trust/xnat/scripts/xnat_db_migrate_dump.sh",
             "trust/xnat/scripts/xnat_db_remove_old_cluster.sh",
@@ -136,6 +139,7 @@ def run_target(
         (root / "trust" / f".env.SCR.{hub or 'development'}").write_text(kit)
         # The resolver must exist to be printed; an empty file is enough for -n.
         (root / "trust" / "deploy" / "scripts").mkdir(parents=True)
+        shutil.copy(REPO / "trust/deploy/scripts/reload_governance.sh", root / "trust/deploy/scripts")
         (root / "trust" / "deploy" / "scripts" / "site_upgrade.py").write_text("")
         files: list[str] = []
         if probe:
@@ -155,6 +159,7 @@ def run_target(
             ],
             capture_output=True,
             text=True,
+            input=stdin,
             env={**_without_make_vars(os.environ), "HUB": hub, **(env or {})},
             timeout=60,
         )

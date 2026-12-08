@@ -203,6 +203,8 @@ jobs:
           CI_VARS_AUTO_UPGRADE_TARGET_RELEASE: ${{ vars.AUTO_UPGRADE_TARGET_RELEASE }}
           CI_VARS_AWS_REGION: ${{ vars.AWS_REGION }}
           CI_VARS_COGNITO_EMAIL_VIA_SES: ${{ vars.COGNITO_EMAIL_VIA_SES }}
+          CI_VARS_COGNITO_ADMIN_EMAIL: ${{ vars.COGNITO_ADMIN_EMAIL }}
+          CI_VARS_COGNITO_RESEARCHER_EMAIL: ${{ vars.COGNITO_RESEARCHER_EMAIL }}
           CI_VARS_DOCKER_FL_TAG: ${{ vars.DOCKER_FL_TAG }}
           CI_VARS_DOCKER_REGISTRY: ${{ vars.DOCKER_REGISTRY }}
           CI_VARS_DOCKER_TAG: ${{ vars.DOCKER_TAG }}
@@ -321,8 +323,13 @@ jobs:
     needs: plan-impact
     # Staging under the deploy's own quiesce (FL_QUIESCE_AUTO_STAG, FLIP#2209) asks
     # no one. Production always asks: there approval is consent to the disruption.
+    # always(): start-staging is skipped on main, and without it that skip would
+    # skip this job too, so a production apply that touches FL would ask no one and
+    # apply nothing.
     if: >-
-      needs.plan-impact.outputs.current == 'true'
+      always()
+      && needs.plan-impact.result == 'success'
+      && needs.plan-impact.outputs.current == 'true'
       && needs.plan-impact.outputs.impact == 'true'
       && needs.plan-impact.outputs.attempt == github.run_attempt
       && !(github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true')

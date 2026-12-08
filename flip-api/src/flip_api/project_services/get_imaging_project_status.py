@@ -31,7 +31,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# [#114] ✅
 @router.get(
     "/{project_id}/image/status",
     summary="Get the status of an imaging project.",

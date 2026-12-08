@@ -125,7 +125,7 @@ def test_the_shared_script_applies_the_repository_dependency_cooldown():
 
 
 def test_seed_values_defaults():
-    """Defaults: OMOP on, Orthanc off (2 GB of DICOM), the two dev projects, partition = trustNumber."""
+    """Defaults: OMOP on, Orthanc off (2 GB of DICOM), the dev project, partition = the wrapped trustNumber."""
     seed = VALUES["trustData"]["seed"]
     assert seed["enabled"] is True
     assert seed["omop"] is True

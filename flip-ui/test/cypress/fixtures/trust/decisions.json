@@ -16,7 +16,8 @@
         "status": "PENDING",
         "decidedByName": null,
         "decidedAt": null,
-        "decidedAs": null
+        "decidedAs": null,
+        "canDecide": true
     },
     {
         "projectId": "9a8b7c6d-5e4f-4a3b-8c1d-0e9f8a7b6c5d",
@@ -35,6 +36,7 @@
         "status": "APPROVED",
         "decidedByName": "Trust Admin User",
         "decidedAt": "2026-09-02T12:00:00.000Z",
-        "decidedAs": "SITE"
+        "decidedAs": "SITE",
+        "canDecide": true
     }
 ]

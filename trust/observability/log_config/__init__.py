@@ -27,15 +27,23 @@ def configure_logging(
 
     Args:
         api_name: The name of the API (e.g. "trust-api", "imaging-api").
-        level: Log level string (e.g. "DEBUG", "INFO"). Set via LOG_LEVEL env var.
+        level: Log level string (e.g. "DEBUG", "INFO"). Set via LOG_LEVEL env var. DEBUG reaches
+            the API's own package (``api_name`` with underscores) and this one; libraries stay at INFO.
     """
     global _configured
     if _configured:
         return
     _configured = True
 
+    requested = getattr(logging, level.upper(), logging.INFO)
     root = logging.getLogger()
-    root.setLevel(getattr(logging, level.upper(), logging.INFO))
+    # A level below INFO applies to this API's own loggers only. On the root it would also switch
+    # on every library's debug output (httpcore prints response headers, urllib3 full URLs), which
+    # nobody here vets and which changes with a dependency upgrade (FLIP-SR-050).
+    root.setLevel(max(requested, logging.INFO))
+    if requested < logging.INFO:
+        for name in (api_name.replace("-", "_"), "log_config"):
+            logging.getLogger(name).setLevel(requested)
 
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JSONFormatter(api_name=api_name))

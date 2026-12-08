@@ -28,7 +28,6 @@ from flip_api.utils.user_roles import get_user_role_data
 router = APIRouter(prefix="/users", tags=["user_services"])
 
 
-# [#114] ✅
 @router.get(
     "",
     summary="Get Users",

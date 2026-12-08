@@ -24,8 +24,9 @@ from pathlib import Path
 
 import torch
 from flip.flower.identity import client_identity, partition_cohort
+from flip.flower.model_state import exchange_arrays, load_exchange_arrays
 from flip.flower.privacy import flip_local_dp_mod
-from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
+from flwr.app import ConfigRecord, Context, Message, MetricRecord, RecordDict
 from flwr.clientapp import ClientApp
 from flwr.common import log
 from monai.data import DataLoader, Dataset
@@ -63,6 +64,7 @@ def _flatten_per_lesion(metrics: dict, prefix: str) -> dict[str, float]:
 
 def _build_flip_utils(context: Context) -> FLIP_BASE:
     flip_utils = FLIP_BASE()
+    flip_utils.context = context  # the run's train/val/test split is kept in its state
     flip_utils.project_id = context.run_config.get("flip-project-id", "xray-flower-tutorial")
     flip_utils.query = context.run_config.get("flip-cohort-query", "*")
     flip_utils.fetch_dataframe()
@@ -75,11 +77,9 @@ def _load_model_on_device(msg: Message) -> tuple[torch.nn.Module, torch.device]:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     log(INFO, "Using device: %s", device)
     model = get_model()
-    # strict=True (default) — server and client build get_model() from the same
-    # factory, so any missing/unexpected key means the wire format has drifted
-    # from the architecture; fail loudly instead of running with random weights
-    # in mismatched layers.
-    model.load_state_dict(msg.content["arrays"].to_torch_state_dict())
+    # Floating-point state only, so this site keeps its own integer buffers. A missing float entry
+    # or an unexpected key means server and client built different architectures: fail the round.
+    load_exchange_arrays(model, msg.content["arrays"])
     model.to(device)
     return model, device
 
@@ -87,8 +87,8 @@ def _load_model_on_device(msg: Message) -> tuple[torch.nn.Module, torch.device]:
 # The DP mod clips the update to `dp-clipping-norm` and adds Gaussian noise calibrated to
 # (dp-epsilon, dp-delta) before the reply leaves the SuperNode — see pyproject.toml's
 # [tool.flwr.app.config]. It is applied to @app.train only; @app.evaluate below is untouched.
-# DenseNet121's 121 int64 `num_batches_tracked` BatchNorm counters pass through unprivatised;
-# the mod excludes them because clipping cannot write a float scale back into an int array.
+# DenseNet121's 121 int64 `num_batches_tracked` BatchNorm counters are never sent
+# (flip.flower.model_state), so the update the mod sees is all floating point.
 @app.train(mods=[flip_local_dp_mod])
 def train(msg: Message, context: Context) -> Message:
     """Train chest-X-ray DenseNet for ``LOCAL_ROUNDS`` epochs against the local cohort."""
@@ -156,9 +156,11 @@ def train(msg: Message, context: Context) -> Message:
         "num-examples": len(train_loader.dataset),
         "num-iterations": len(train_loader) * local_rounds,
         **per_epoch_metrics,
+        # How much of this site's cohort the round trained on, plotted per site on the hub.
+        **flip_utils.fetcher.metrics(training_samples=len(train_datalist)),
     }
 
-    model_record = ArrayRecord(model.state_dict())
+    model_record = exchange_arrays(model)
     site_config = ConfigRecord({"site": client_name})
     metric_record = MetricRecord(metrics)
     content = RecordDict({"arrays": model_record, "metrics": metric_record, "config": site_config})

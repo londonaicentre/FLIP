@@ -302,9 +302,9 @@ This section is the mechanism (FLIP#751, FLIP#770).
 1. **FL quiesce reminder.** Printed on every deploy, not an enforced gate; with `HUB=prod` it is followed by an
    interactive confirmation, while staging stays non-interactive for scripted deploys.
 2. **Tag resolution.** `TAG=sha-<short7>` from the tip of `DEPLOY_GIT_REF` — `origin/main` for `HUB=prod`,
-   `origin/develop` for `HUB=stag` (`git fetch` runs inside the target; `cut -c1-7` pins the
-   abbreviation to CI's truncation). A `TAG=` override must match `sha-<7 hex>` or a release `v<X.Y.Z>`; anything
-   mutable is rejected before any AWS call.
+   `origin/develop` for `HUB=stag` (`git fetch` runs inside `scripts/deploy-centralhub.sh`, which the target
+   calls; `cut -c1-7` pins the abbreviation to CI's truncation). A `TAG=` override must match `sha-<7 hex>` or a
+   release `v<X.Y.Z>`; anything mutable is rejected before any AWS call.
 3. **Two phases.** **Every** service's image is verified in GHCR at that tag **before mutating anything**, so a
    missing tag (builds are path-filtered, and flip-api's is test-gated via `workflow_run`) aborts with nothing
    deployed. A non-404 registry error is reported as such. Non-`ghcr.io` registries skip the manifest check (the
@@ -1507,8 +1507,8 @@ names them. A replacement then creates the new group and its rules, moves the se
 deployment), and deletes the old group once the old task has stopped. The old rules still go before the old task
 stops, so a replacement costs a minute or two while the new task starts: do it in a quiet FL window. Moving
 `fl-server-net-1` or `fl-api-net-1` to a new group starts a new task, which the FL gate above holds like any other
-FL change. On NVFLARE, restart the trusts' FL clients afterwards (a client that reconnects to a restarted server
-can lose its org). On Flower the key-registration one-shot re-runs by itself.
+FL change. On NVFLARE the trusts' FL clients reconnect by themselves, and the server gives each its organisation
+back (FLIP#2158). On Flower the key-registration one-shot re-runs by itself.
 
 `scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
 fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).
@@ -1548,7 +1548,7 @@ told:
 
 1. The push to `main` runs `terraform_apply.yml` as usual and pins
    `sha-<short7>`.
-2. `release.yml` creates the tag, dispatches the fourteen image builds at it, then
+2. `release.yml` creates the tag, dispatches every image build at it, then
    **waits** for those runs to conclude (bounded by the repository variable
    `RELEASE_BUILD_WAIT_SECONDS`, default 5400s; polled every
    `RELEASE_BUILD_POLL_SECONDS`, default 30s). A red build or an expired budget
@@ -1938,6 +1938,10 @@ deploy/aws/
 │   └── ses/
 │       ├── flip-access-request.html         # Daily access-request summary
 │       ├── flip-access-request.txt          # Plain-text fallback
+│       ├── flip-trust-upgrade-started.html  # A trust's upgrade has started
+│       ├── flip-trust-upgrade-started.txt   # Plain-text fallback
+│       ├── flip-trust-upgrade-finished.html # A trust's upgrade has finished (succeeded or failed)
+│       ├── flip-trust-upgrade-finished.txt  # Plain-text fallback
 │       ├── flip-xnat-added-to-project.html  # Added-to-XNAT-project notification
 │       ├── flip-xnat-added-to-project.txt   # Plain-text fallback
 │       ├── flip-xnat-invite.html            # XNAT set-your-own-password invite link (FLIP-PT-079)
@@ -1983,10 +1987,13 @@ Changes to template files are automatically picked up on next `terraform apply` 
 
 | Placeholder | Replaced By | Used In |
 | --- | --- | --- |
-| `{{name}}` | Requestor's name | access-request |
-| `{{email}}` | Requestor's email | access-request |
-| `{{purpose}}` | Access request purpose | access-request |
-| `{{trust_name}}` | Trust name | xnat-invite, xnat-added-to-project |
+| `{{count}}` | How many new access requests the daily summary covers | access-request |
+| `{{trust_name}}` | Trust name | xnat-invite, xnat-added-to-project, trust-upgrade-started, trust-upgrade-finished |
+| `{{trust_code}}` | Trust code | trust-upgrade-started, trust-upgrade-finished |
+| `{{release}}` | The release the trust is upgrading to | trust-upgrade-started, trust-upgrade-finished |
+| `{{state}}` | How the upgrade ended (`SUCCEEDED` or `FAILED`) | trust-upgrade-finished |
+| `{{succeeded}}` | Boolean, true when `state` is `SUCCEEDED`; picks the template's `{{#if succeeded}}` branch | trust-upgrade-finished |
+| `{{detail}}` | The upgrade's failure detail, when there is one | trust-upgrade-finished |
 | `{{project_name}}` | XNAT project name | xnat-invite, xnat-added-to-project |
 | `{{project_id}}` | XNAT project ID | xnat-invite, xnat-added-to-project |
 | `{{username}}` | XNAT username | xnat-invite, xnat-added-to-project |

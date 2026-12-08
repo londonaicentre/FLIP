@@ -25,7 +25,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(tags=["private_services"])
 
 
-# [#114] ✅
 @router.post(
     "/model/{model_id}/metrics",
     summary="Save training metrics for a model from a specific FL client.",

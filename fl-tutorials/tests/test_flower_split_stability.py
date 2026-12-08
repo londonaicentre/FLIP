@@ -10,13 +10,15 @@
 # limitations under the License.
 #
 
-"""Pin that a Flower image tutorial's train / val / test split depends only on the cohort (FLIP#1407).
+"""Pin that a Flower image tutorial's train / val / test split holds for the whole run (FLIP#1407).
 
 Each of these loaders is called again on every ``train()`` round and once more by ``evaluate()``.
-They used to split the cases that *survived* the fetch, so an accession that failed in one call and
-not the next moved other cases between splits: a test case could be trained on, then scored as
-unseen. The split is now assigned per accession before anything is fetched
-(``flip.flower.identity.assign_splits``), and these tests hold every loader to that.
+Splitting the cases that *survive* the fetch lets an accession that is skipped in one call and not the
+next move other cases between splits: a test case can be trained on, then scored as unseen. So does
+splitting afresh a cohort that shrank between two calls, as it does when a patient opts out. Each
+loader therefore takes its split from ``flip.flower.identity.cohort_splits``: per patient, before
+anything is fetched, and kept in the ClientApp's ``context.state`` for the run. These tests hold every
+loader to that.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import importlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -33,6 +35,7 @@ import nibabel as nib
 import numpy as np
 import pandas as pd
 import pytest
+import requests
 from tutorial_apps import TUTORIALS_ROOT, app_package
 
 ACCESSIONS = [f"acc{index:02d}" for index in range(20)]
@@ -100,7 +103,7 @@ LOADERS = [
 
 
 class Site:
-    """A loader over a pulled cohort on disk, with a switch to make chosen accessions fail to fetch."""
+    """One site's run: a pulled cohort on disk, the run's Context, and a switch to make a fetch 404."""
 
     def __init__(self, loader: Loader, module: ModuleType, root: Path) -> None:
         self.loader = loader
@@ -113,30 +116,35 @@ class Site:
             module.pydicom = MagicMock()  # the header read; a touched file is not a DICOM
         for accession in ACCESSIONS:
             loader.make_accession(root / accession)
-        self.flip_base = module.FLIP_BASE()
-        self.flip_base.project_id = "proj"
-        self.flip_base.dataframe = pd.DataFrame({"accession_id": ACCESSIONS, "Effusion": "Yes"})
-        self.flip_base.flip = MagicMock()
-        self.flip_base.flip.get_by_accession_number.side_effect = self._fetch
+        self.cohort = pd.DataFrame({"accession_id": ACCESSIONS, "Effusion": "Yes"})
+        # One Context for the whole run: Flower hands every round and evaluate() the same state.
+        self.context = SimpleNamespace(state={})
 
     def _fetch(self, _project: str, accession: str, **_kwargs: Any) -> Path:
         if accession in self.failing:
-            # Prostate skips a study only on imaging-api's 404; the other two skip on any error.
-            response = MagicMock(status_code=404)
-            raise (
-                self.module.requests.HTTPError("404", response=response)
-                if hasattr(self.module, "requests")
-                else RuntimeError("fetch failed")
-            )
+            # imaging-api's 404 is the one failure a loader skips a study for (flip.studies.StudyFetcher).
+            response = requests.Response()
+            response.status_code = 404
+            raise requests.HTTPError("404 from imaging-api", response=response)
         return self.root / accession
+
+    def flip_base(self) -> Any:
+        """A fresh loader over the cohort as it stands, as client_app builds one per message."""
+        flip_base = self.module.FLIP_BASE()
+        flip_base.context = self.context
+        flip_base.project_id = "proj"
+        flip_base.dataframe = self.cohort
+        flip_base.flip = MagicMock()
+        flip_base.flip.get_by_accession_number.side_effect = self._fetch
+        return flip_base
 
     def _accessions(self, datalist: list[dict]) -> list[str]:
         return [Path(item[self.loader.image_key]).relative_to(self.root).parts[0] for item in datalist]
 
     def splits(self) -> dict[str, list[str]]:
         """The accession of every item in each split, as train() and then evaluate() would build them."""
-        train, val = self.loader.lists(self.flip_base, self.module, False)
-        test = self.loader.lists(self.flip_base, self.module, True)
+        train, val = self.loader.lists(self.flip_base(), self.module, False)
+        test = self.loader.lists(self.flip_base(), self.module, True)
         return {"train": self._accessions(train), "val": self._accessions(val), "test": self._accessions(test)}
 
     def logged(self) -> str:
@@ -180,13 +188,43 @@ def test_a_failed_fetch_moves_no_other_case(site: Site, failing_split: str) -> N
         assert after[name] == [accession for accession in accessions if accession != victim]
 
 
+@pytest.mark.parametrize("leaving_split", ["train", "val", "test"])
+def test_a_patient_leaving_the_cohort_moves_no_other_case(site: Site, leaving_split: str) -> None:
+    """Each round fetches the cohort again, and an opt-out is gone from it: the rest keep their split.
+
+    Splitting the smaller cohort afresh moves the boundaries with its size, and validation cases land
+    in training.
+    """
+    before = site.splits()
+
+    for victim in before[leaving_split][:3]:
+        site.cohort = site.cohort[site.cohort["accession_id"] != victim]
+        gone = set(ACCESSIONS) - set(site.cohort["accession_id"])
+        after = site.splits()
+        for name, accessions in before.items():
+            assert after[name] == [accession for accession in accessions if accession not in gone]
+
+
+def test_an_accession_with_no_usable_item_only_leaves_its_own_split(site: Site) -> None:
+    """The fetch succeeds but the folder holds nothing to train on: counted as skipped, nobody moves."""
+    before = site.splits()
+    victim = before["val"][0]
+    for file in (site.root / victim).iterdir():
+        file.unlink()
+    site.log.reset_mock()
+
+    after = site.splits()
+
+    for name, accessions in before.items():
+        assert after[name] == [accession for accession in accessions if accession != victim]
+    assert "train=0, val=1, test=0" in site.logged()
+
+
 def test_a_skipped_accession_is_logged_against_its_split(site: Site) -> None:
     victim = site.splits()["val"][0]
     site.failing = {victim}
     site.log.reset_mock()
 
-    site.loader.lists(site.flip_base, site.module, False)
+    site.loader.lists(site.flip_base(), site.module, False)
 
-    logged = site.logged()
-    assert victim in logged
-    assert "train=0, val=1, test=0" in logged
+    assert "train=0, val=1, test=0" in site.logged()

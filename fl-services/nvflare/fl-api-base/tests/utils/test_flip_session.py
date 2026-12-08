@@ -86,6 +86,31 @@ def test_do_command_propagates_exception_if_retry_fails_after_reconnect(session)
     assert parent_do_command.call_count == 2
 
 
+def test_submit_job_first_runs_a_command_the_server_recreates_a_lost_session_on(session):
+    """After an FL server restart, an upload as the session's first command fails every time (FLIP#2158)."""
+    with (
+        patch("nvflare.fuel.flare_api.flare_api.Session.list_jobs") as list_jobs,
+        patch("nvflare.fuel.flare_api.flare_api.Session.submit_job", return_value="job-1") as submit_job,
+    ):
+        list_jobs.side_effect = lambda **_: submit_job.assert_not_called()
+
+        assert session.submit_job("/jobs/model-1") == "job-1"
+
+    list_jobs.assert_called_once_with(limit=1)
+    submit_job.assert_called_once_with("/jobs/model-1", None)
+
+
+def test_submit_job_is_not_sent_when_the_session_cannot_be_recreated(session):
+    with (
+        patch("nvflare.fuel.flare_api.flare_api.Session.list_jobs", side_effect=InternalError("down")),
+        patch("nvflare.fuel.flare_api.flare_api.Session.submit_job") as submit_job,
+        pytest.raises(InternalError),
+    ):
+        session.submit_job("/jobs/model-1")
+
+    submit_job.assert_not_called()
+
+
 def test_check_server_status_returns_server_info(session):
     sys_info = SystemInfoModel(
         server_info=ServerInfoModel(status="running", start_time=123.0),

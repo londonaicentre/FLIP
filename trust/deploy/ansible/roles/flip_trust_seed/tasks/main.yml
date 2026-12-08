@@ -59,11 +59,9 @@
       orthanc_password are required — the kit's OMOP_POSTGRES_PASSWORD, DATA_ACCESS_POSTGRES_PASSWORD,
       ORTHANC_USERNAME and ORTHANC_PASSWORD, passed by the EC2 root's make seed
 
-# The FL kit slot is only the DEFAULT partition (trust/Makefile says why: slots are claimed in
-# registration order, partitions are a property of the dataset). A slot past the dataset's
-# partition count — Trust_3 on the two-partition mock data, i.e. any third registered trust —
-# has no slice of its own; the loader would refuse it ten minutes in, from inside the no_log'd
-# container. Name the fix here instead.
+# The FL kit slot is only the DEFAULT partition, wrapped round the dataset's partition count
+# (defaults/main.yml, FLIP#2234), so only a SOURCE_TRUST the operator named can miss. The loader
+# would refuse it ten minutes in, from inside the no_log'd container. Name the fix here instead.
 - name: assert the source_trust partition exists in the dataset
   assert:
     that:
@@ -71,10 +69,9 @@
       - seed_source_trust | int <= seed_num_trusts | int
     fail_msg: >-
       source_trust {{ seed_source_trust }} is not a partition of the dataset (it has
-      {{ seed_num_trusts }}): this trust's FL kit slot number is being used as the default and
-      exceeds it. Pick the partition this trust should receive and pass it explicitly as
-      SOURCE_TRUST=<n> to the seed: make seed or make deploy for a node from
-      trust/deploy/terraform/aws/ec2.
+      {{ seed_num_trusts }}). Pass one that is, as SOURCE_TRUST=<n> to make seed or make deploy
+      for a node from trust/deploy/terraform/aws/ec2, or leave it out to take the default for
+      this trust's FL slot.
 
 # omop-db's entrypoint takes ownership of its data dir itself (it runs as root with CHOWN);
 # Orthanc runs as uid 999 with no way to chown, so its directories must be 999-owned first.
@@ -115,6 +112,7 @@
     mode: "0644"
   loop:
     - { src: "{{ flip_repo_root }}/trust/seed_trust.sh", dest: "seed_trust.sh" }
+    - { src: "{{ flip_repo_root }}/trust/.data_manifest.json", dest: "data_manifest.json" }
     - {
         src: "{{ flip_repo_root }}/trust/orthanc/seed_orthanc.py",
         dest: "seed_orthanc.py",
@@ -162,10 +160,12 @@
         -e WORK_DIR=/seed/work
         -e TOOLS_SPEC="omop-db-tools @ /seed/omop-db"
         -e SEEDER=/seed/seed_orthanc.py
+        -e TRUST_DATA_MANIFEST=/seed/data_manifest.json
         -e TRUST_DATA_VERSION={{ hf_trust_data_revision }}
         -e HF_TRUST_DATA_REPO={{ hf_trust_data_repo }}
         -e PROJECTS="{{ seed_project_list }}"
         -e SOURCE_TRUST={{ seed_source_trust }}
+        -e FL_SLOT={{ seed_fl_slot }}
         -e NUM_TRUSTS={{ seed_num_trusts }}
         -e SEED_OMOP=true
         -e SEED_ORTHANC={{ 'true' if seed_orthanc_enabled | bool else 'false' }}

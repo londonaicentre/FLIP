@@ -82,6 +82,11 @@ class ReleaseDispatchesTheBuilds(unittest.TestCase):
         loop_end = step.index("done")
         assert step.index("exit 1") > loop_end, "the failure exit must come after every dispatch was tried"
 
+    def test_release_notes_fill_the_acknowledgements(self) -> None:
+        """The template's Acknowledgements placeholder is replaced by the PR authors (FLIP#2307)."""
+        step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
+        assert "scripts/release/acknowledgements.py" in step
+
     def test_release_notes_start_from_the_previous_stable_release(self) -> None:
         """Release-candidate tags sort above their release (sort -V), so they must not be the notes' start."""
         step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
@@ -94,7 +99,7 @@ class ReleaseWaitsThenDispatchesTheApply(unittest.TestCase):
     """The release re-pins production, and only after its own builds are green (FLIP#1283).
 
     The hub bakes FLIP_RELEASE at build time, so only the ``:v<X.Y.Z>`` images name the release.
-    They exist only once the fourteen dispatches above conclude, and the resolver fails closed when
+    They exist only once the dispatches above conclude, and the resolver fails closed when
     told a release tag it cannot find — so waiting is what makes the dispatch safe, and the ref it
     is dispatched at is what makes the apply's OIDC work. Both are read as text here.
     """
@@ -322,8 +327,8 @@ jq -c "$jqf" < "$fx"
         assert "::error::" in result.stdout
 
     def test_one_transient_poll_failure_is_not_a_failed_release(self) -> None:
-        """A single 502 used to abort the wait under `set -e`, costing a rebuild of all fourteen
-        images. It must read as 'still pending' instead."""
+        """A single 502 used to abort the wait under `set -e`, costing a rebuild of every
+        image. It must read as 'still pending' instead."""
         self.write("a.yml", [self.run_entry("a")])
         (self.fixtures / "fail").write_text("")
         result = self.wait(BUILD_WAIT_SECONDS=1, BUILD_POLL_MAX_FAILURES=50)
@@ -346,7 +351,7 @@ jq -c "$jqf" < "$fx"
         assert "no builds were dispatched" in result.stdout
 
     def test_no_failure_message_tells_the_operator_to_re_run_the_release(self) -> None:
-        """A re-run goes back through the dispatch step: it rebuilds all fourteen images and
+        """A re-run goes back through the dispatch step: it rebuilds every image and
         republishes :v<X.Y.Z> with different digests from the ones sites already pulled. Every
         message must name the manual apply instead."""
         self.write("a.yml", [self.run_entry("a", conclusion="failure")])
@@ -760,10 +765,6 @@ class TerraformApplyTakesTheReleaseTag(unittest.TestCase):
         assert granted == {"contents": "read", "id-token": "write", "packages": "read", "actions": "read"}, granted
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FlipUtilsReleaseNotesCoverThePackageOnly(unittest.TestCase):
     """The flip-utils release lists the PRs that changed flip-utils/, not the platform's notes."""
 
@@ -838,3 +839,7 @@ class FlipUtilsReleaseNotesCoverThePackageOnly(unittest.TestCase):
         assert "flip-utils-release-notes.sh" in step_block(text, "Prepare release notes")
         assert "RELEASE_NOTES_TEMPLATE" not in text
         assert "--latest=false" in step_block(text, "Create GitHub Release")
+
+
+if __name__ == "__main__":
+    unittest.main()

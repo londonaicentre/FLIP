@@ -18,7 +18,7 @@ is what made published FL images unrunnable for any developer whose host uid was
 failure that actually happened rather than a hypothetical:
 
 - A dev service that writes the host-provisioned FLARE kit must run as the host uid,
-  or ``fl-client-init``'s ``envsubst`` into the bind-mounted ``local/`` fails and the
+  or ``fl-client-init``'s write into the bind-mounted ``local/`` fails and the
   client never starts. This was missed once already, in the standalone harness
   (``fl-services/nvflare/compose.dev.yml``), which the deploy composes' fix did not
   reach.
@@ -58,7 +58,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PROVISIONED_KIT_MARKERS = ("workspace-dev/", "${FL_PROVISIONED_DIR}")
 
 # ...and specifically by the container path they mount it AT, because only some of the
-# kit is written. The entrypoints (fl-client-init for the client) envsubst their generated config into `local/`, and
+# kit is written. The entrypoints (fl-client-init for the client) write their generated config into `local/`, and
 # FLARE stages job payloads through `transfer/`; `startup/` holds the certs and is
 # only read. fl-api in the deploy composes mounts just `admin/local` and
 # `admin/startup`, writes neither, and so legitimately runs as the image's own uid —
@@ -99,7 +99,7 @@ NON_ROOT_DEV_SERVICES = {
 
 # The compose files whose bind-mount writers follow FLIP_UID, and whether any OTHER service in them
 # may set `user:`. Prod runs every other service as its image's baked user (GHSA-8465), and so does
-# the XNAT stack in either overlay; the dev trust compose runs its API services as the host user.
+# XNAT's Compose files, either variant; the dev trust compose runs its API services as the host user.
 FLIP_UID_COMPOSE_GLOBS = {
     "deploy/compose/compose.prod*.yml": False,
     "trust/deploy/compose/compose_trust.prod*.yml": False,

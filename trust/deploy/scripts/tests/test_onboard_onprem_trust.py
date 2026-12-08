@@ -426,6 +426,95 @@ def test_18_a_gate_never_suggests_a_command() -> None:
         _assert(named == expect_first_install, f"{argv[1:]}: footer names up-onprem-trust = {expect_first_install}")
 
 
+def test_67_out_writes_the_checklist_as_a_report_and_never_fails_on_it() -> None:
+    """--out adds the report every trust check writes; a folder that cannot be written changes nothing else."""
+    print("▶ --out: the checklist is also written as JSON + markdown")
+    checks = [
+        mod.Check("Kit file present", mod.Status.PASS, "trust/.env.Trust_9"),
+        mod.Check("x", mod.Status.WARN, "w"),
+        mod.Check("Hub API reachable", mod.Status.PASS, "answers"),
+        mod.Check("Image registries reachable", mod.Status.WARN, "ghcr.io: timed out"),
+        mod.Check("Trust-local passwords", mod.Status.SKIPPED, "not asked"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        blocked = Path(tmp) / "a-file"
+        blocked.write_text("")
+        for out, written in ((Path(tmp) / "reports", True), (blocked / "reports", False)):
+            text = io.StringIO()
+            with (
+                mock.patch.object(sys, "argv", ["prog", "Trust_9", "--out", str(out)]),
+                mock.patch.object(sys, "stdout", text),
+                mock.patch.object(mod, "run_checks", return_value=checks),
+            ):
+                try:
+                    mod.main()
+                except SystemExit as e:
+                    _assert(e.code == 0, f"READY exits 0 whether or not the report was written ({written})")
+            if not written:
+                _assert("Report not written" in text.getvalue(), "an unwritable folder is a note")
+                continue
+            report = json.loads(next(out.glob("checklist-Trust_9-*.json")).read_text())
+            _assert(report["shape"] == "compose" and report["kit"] == "Trust_9", "the report names the kit")
+            _assert(
+                report["ok"] is True
+                and [c["status"] for c in report["checks"]] == ["pass", "warn", "pass", "warn", "skipped"],
+                "rows keep their status",
+            )
+            limits = report["not_covered"]
+            _assert(limits[0] == mod.STARTS_NOTHING, "the report says first that nothing was started")
+            _assert(
+                sum("from this host" in line for line in limits) == 1
+                and any("no image was pulled" in line for line in limits),
+                "a limit two rows share is said once, beside each row's own",
+                str(limits),
+            )
+            _assert(not any("passwords" in line for line in limits), "a row that did not run states no limit")
+            md = (out / "latest-checklist-Trust_9.md").read_text()
+            _assert("## Not covered" in md and mod.STARTS_NOTHING in md, "the markdown closes with the limits")
+            _assert((out / "latest-checklist-Trust_9.md").is_file(), "latest-checklist-<kit>.md is written")
+
+
+def test_67b_every_stated_limit_belongs_to_a_row_the_checklist_writes() -> None:
+    """A renamed row would otherwise drop its limit from the report without a word."""
+    print("▶ each limit is keyed by a row name the checklist uses")
+    source = Path(mod.__file__).read_text()
+    for name in mod.LIMITS:
+        _assert(source.count(f'"{name}"') >= 2, f"{name!r} is a row's name as well as a limit's key")
+
+
+def test_68_a_checklist_that_breaks_is_not_ready_and_exits_2() -> None:
+    print("▶ a checklist that raises: could not run, NOT READY, exit 2")
+    out = io.StringIO()
+    with (
+        mock.patch.object(sys, "argv", ["prog", "Trust_9"]),
+        mock.patch.object(sys, "stdout", out),
+        mock.patch.object(mod, "run_checks", side_effect=RuntimeError("docker info hung")),
+    ):
+        try:
+            mod.main()
+        except SystemExit as e:
+            _assert(e.code == 2, "exits 2", str(e.code))
+    said = out.getvalue()
+    _assert("NOT READY" in said and "docker info hung" in said, "says why", said[-300:])
+    _assert("1 could not run" in said and "The checklist itself broke" in said, "the summary counts it", said[-300:])
+    _assert("Fix the" not in said, "and does not tell the operator to fix rows that did not fail")
+
+
+def test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report() -> None:
+    print("▶ one row raises: that row could not run, every other row still reports")
+
+    def check_registries_reachable():
+        raise RuntimeError("endpoints.toml broke")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with mock.patch.object(mod, "check_registries_reachable", check_registries_reachable):
+            checks = mod.run_checks("Trust_9", Path(tmp))
+    errors = [c for c in checks if c.status == mod.Status.ERROR]
+    _assert(len(errors) == 1 and "endpoints.toml broke" in errors[0].detail, "one ERROR row, saying why", str(errors))
+    _assert(errors[0].name == "registries reachable", "named after its check", errors[0].name)
+    _assert(len(checks) > 20, "the other rows still ran", str(len(checks)))
+
+
 def test_19_hub_on_its_release_sha_build_is_not_behind() -> None:
     """A CI-applied hub reports the sha build of its release commit; from that release's checkout the
     kit pinning the release is current, not "behind"."""
@@ -538,10 +627,10 @@ def test_27_selected_kit_controls_values_and_filename_hints() -> None:
             mock.patch.object(mod.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "invalid")),
         ):
             checks = mod.run_checks("SITE", root, selected)
-        present = next(check for check in checks if check.label == "Kit file present")
+        present = next(check for check in checks if check.name == "Kit file present")
         _assert(present.status == mod.Status.PASS, "selected file is present")
         _assert(present.detail == "trust/.env.SITE.prod", "names the selected file", present.detail)
-        identity = next(check for check in checks if check.label == "EXPECTED_TRUST_ID self-check")
+        identity = next(check for check in checks if check.name == "EXPECTED_TRUST_ID self-check")
         _assert(identity.detail == "set to selected-file", "reads the selected kit's values", identity.detail)
         hints = "\n".join(hint for check in checks for hint in check.hints)
         _assert("trust/.env.SITE.prod" in hints, "edit hints name the selected kit", hints)
@@ -628,7 +717,7 @@ def test_30_governance_action_preserves_and_quotes_the_selected_kit() -> None:
                 ),
             ):
                 checks = mod.run_checks("SITE", root, selected)
-            result = next(check for check in checks if check.label == "Governance document")
+            result = next(check for check in checks if check.name == "Governance document")
             _assert(result.status == mod.Status.FAIL, "governance validation still fails")
             hint = next(hint for hint in result.hints if "check-governance" in hint)
             command = hint[1 : hint.rfind("`")]
@@ -798,12 +887,12 @@ def test_35_the_checklist_carries_the_three_rows_and_gates_on_the_hub() -> None:
             mock.patch.object(mod.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")),
         ):
             checks = mod.run_checks("SITE", root, kit_file)
-    labels = [check.label for check in checks]
+    labels = [check.name for check in checks]
     for label in ("Hub API reachable", "FL endpoint reachable", "Image registries reachable"):
         _assert(label in labels, f"row present: {label}")
-    hub = next(check for check in checks if check.label == "Hub API reachable")
+    hub = next(check for check in checks if check.name == "Hub API reachable")
     _assert(hub.status == mod.Status.FAIL, "unreachable hub is a FAIL (blocks --gate)", str(hub))
-    registries = next(check for check in checks if check.label == "Image registries reachable")
+    registries = next(check for check in checks if check.name == "Image registries reachable")
     _assert(registries.status == mod.Status.PASS, "registries probed through probe_tcp", str(registries))
 
 
@@ -1019,7 +1108,7 @@ def test_45_fl_kit_contents_warn_when_the_client_cannot_enter_the_mount_root() -
 
 
 def test_46_swarm_worker_fails_naming_the_manager() -> None:
-    """`docker stack deploy` (up-xnat) needs a swarm manager, so an active worker is not a PASS."""
+    """XNAT's Container Service creates swarm services, which needs a manager, so an active worker is not a PASS."""
     print("▶ Docker swarm: active manager PASS, active worker FAIL naming the manager")
 
     def state(stdout: str) -> str:
@@ -1099,39 +1188,38 @@ def test_50_fl_endpoint_timeout_hints_at_the_hub_source_address_list() -> None:
             _assert(mod.lookup_egress_ip() is None, f"{type(error).__name__} -> None, not a crash")
 
 
-def test_51_log_level_debug_fails_a_deployed_kit() -> None:
-    """FLIP-SR-050: a prod/stag kit left at TRUST_LOG_LEVEL=DEBUG is a blocking FAIL."""
-    print("\n[51] TRUST_LOG_LEVEL=DEBUG on a deployed kit -> FAIL")
-    for env in ("prod", "stag"):
-        with mock.patch.dict(os.environ, {"HUB": env}):
-            result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, f"trust/.env.SITE.{env}")
-        _assert(result.status == mod.Status.FAIL, f".{env} at DEBUG is a FAIL", result.detail)
+def test_51_log_level_debug_warns_on_every_kit() -> None:
+    """FLIP-SR-050: DEBUG no longer logs credentials, so it is a WARN wherever the kit is deployed."""
+    print("\n[51] TRUST_LOG_LEVEL=DEBUG -> WARN, deployed or not")
+    for hub in ("prod", "stag", ""):
+        with mock.patch.dict(os.environ, {"HUB": hub}):
+            result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, "trust/.env.SITE")
+        _assert(result.status == mod.Status.WARN, f"HUB={hub!r} at DEBUG is a WARN, not a blocker", result.detail)
+        _assert("credentials" not in result.detail, "detail does not claim DEBUG logs credentials", result.detail)
         _assert(any("INFO" in h for h in result.hints), "hint names INFO", result.detail)
+        _assert(any("v0.16.0" in h for h in result.hints), "hint names the images that did log them")
         _assert(any("rotate" in h for h in result.hints), "hint says to rotate the keys")
-
-
-def test_52_log_level_debug_warns_a_development_kit() -> None:
-    """DEBUG on a development kit is a non-blocking WARN (mock data, throwaway creds)."""
-    print("\n[52] TRUST_LOG_LEVEL=DEBUG on a development kit -> WARN")
-    with mock.patch.dict(os.environ, {"HUB": ""}):
-        result = mod.check_log_level({"TRUST_LOG_LEVEL": "DEBUG"}, True, "trust/.env.SITE.development")
-    _assert(result.status == mod.Status.WARN, "development at DEBUG is a WARN, not a blocker", result.detail)
 
 
 def test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name() -> None:
     """A prod kit under a pre-#1479 name, a bare name or a KIT_FILE= path is still a deployed kit (FLIP#2047)."""
     print("\n[65] deployed kit: HUB decides, whatever the file is called")
-    debug = {"TRUST_LOG_LEVEL": "DEBUG"}
+    repo_root = SCRIPTS_DIR.parents[2]
+    emptied = {key: "" for key in mod.TRUST_LOCAL_PASSWORD_KEYS}
+
+    def judged(name: str):
+        return mod.check_unrotated_passwords(emptied, True, repo_root, "GSTT", name)
+
     for name in ("trust/.env.GSTT.development", "trust/.env.GSTT", "/srv/kits/gstt.env"):
         for hub in ("prod", "stag"):
             with mock.patch.dict(os.environ, {"HUB": hub}):
-                _assert(mod.check_log_level(debug, True, name).status == mod.Status.FAIL, f"HUB={hub} {name}: FAIL")
+                _assert(judged(name).status == mod.Status.FAIL, f"HUB={hub} {name}: FAIL")
         # What `make -C trust onboard-onprem-trust` passes in development.
         with mock.patch.dict(os.environ, {"HUB": ""}):
-            _assert(mod.check_log_level(debug, True, name).status == mod.Status.WARN, f"HUB= {name}: WARN")
+            _assert(judged(name).status == mod.Status.WARN, f"HUB= {name}: WARN")
     without_hub = {k: v for k, v in os.environ.items() if k != "HUB"}
     with mock.patch.dict(os.environ, without_hub, clear=True):  # run by hand: prod, as make defaults
-        check = mod.check_log_level(debug, True, "trust/.env.GSTT.development")
+        check = judged("trust/.env.GSTT.development")
     _assert(check.status == mod.Status.FAIL, "no HUB: deployed", check.detail)
     _assert(any("HUB=prod" in h and "run with HUB=" in h for h in check.hints), "says how it was judged", str(check))
 
@@ -1219,19 +1307,17 @@ def test_53_log_level_info_passes_and_unset_warns() -> None:
     _assert(unset.status == mod.Status.WARN, "unset level is a WARN", unset.detail)
 
 
-def test_60_log_level_passes_only_a_level_quieter_than_debug() -> None:
-    """NOTSET and a numeric level log everything, as DEBUG does, so only the named quiet levels pass."""
+def test_60_log_level_passes_only_the_named_quiet_levels() -> None:
+    """Only the four named levels pass; anything else is a WARN that says what the APIs do with it."""
     print("\n[60] TRUST_LOG_LEVEL: only INFO / WARNING / ERROR / CRITICAL pass")
     for level in ("INFO", "warning", "ERROR", "CRITICAL"):
         result = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
         _assert(result.status == mod.Status.PASS, f"{level} passes", result.detail)
     for level in ("NOTSET", "0", "5", "TRACE"):
         with mock.patch.dict(os.environ, {"HUB": "prod"}):
-            deployed = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
-        _assert(deployed.status == mod.Status.FAIL, f"{level} on a deployed kit is a FAIL", deployed.detail)
-        with mock.patch.dict(os.environ, {"HUB": ""}):
-            dev = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.development")
-        _assert(dev.status == mod.Status.WARN, f"{level} on a development kit is a WARN", dev.detail)
+            result = mod.check_log_level({"TRUST_LOG_LEVEL": level}, True, "trust/.env.SITE.prod")
+        _assert(result.status == mod.Status.WARN, f"{level} is a WARN", result.detail)
+        _assert("log at INFO" in result.detail, f"{level}: says the APIs log at INFO", result.detail)
 
 
 def test_61_an_empty_trust_local_password_is_not_a_rotated_one() -> None:
@@ -1281,7 +1367,7 @@ def test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones() -> None
     _assert(mod.HUB_SHARED_KEYS == expected, "the ten required keys, in order", repr(mod.HUB_SHARED_KEYS))
     _assert("FL_EDGE_PORT" not in mod.HUB_SHARED_KEYS, "FL_EDGE_PORT is not required")
     check = mod.check_hub_shared({}, False)
-    _assert(check.label == "Hub-shared block (10 keys)", "the row label still counts ten keys", check.label)
+    _assert(check.name == "Hub-shared block (10 keys)", "the row label still counts ten keys", check.name)
 
 
 def test_56_fl_kit_contents_a_kit_private_to_another_uid_is_not_called_missing() -> None:
@@ -1534,8 +1620,7 @@ def main() -> None:
     test_47_empty_dir_with_sample_data_off_says_nothing_is_seeded()
     test_49_a_sample_data_value_up_trust_refuses_fails_the_checklist()
     test_50_fl_endpoint_timeout_hints_at_the_hub_source_address_list()
-    test_51_log_level_debug_fails_a_deployed_kit()
-    test_52_log_level_debug_warns_a_development_kit()
+    test_51_log_level_debug_warns_on_every_kit()
     test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name()
     test_66_an_unset_data_dir_fails_naming_the_shared_fallback()
     test_67_dicom_sender_whitelist_row()
@@ -1546,11 +1631,15 @@ def main() -> None:
     test_57_fl_kit_contents_a_closed_folder_above_the_slot_is_named_not_crashed_on()
     test_58_a_site_without_the_membership_store_dir_is_told_the_exact_root_step()
     test_59_standalone_ready_also_names_the_upgrade()
-    test_60_log_level_passes_only_a_level_quieter_than_debug()
+    test_60_log_level_passes_only_the_named_quiet_levels()
     test_61_an_empty_trust_local_password_is_not_a_rotated_one()
     test_62_flip_data_root_holds_every_store_the_kit_does_not_name()
     test_63_a_data_root_never_strands_a_store_or_is_shared()
     test_64_a_data_dir_below_a_closed_directory_names_it()
+    test_67_out_writes_the_checklist_as_a_report_and_never_fails_on_it()
+    test_67b_every_stated_limit_belongs_to_a_row_the_checklist_writes()
+    test_68_a_checklist_that_breaks_is_not_ready_and_exits_2()
+    test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report()
     test_68_host_os_row_names_the_release_and_warns_on_22_04()
 
     print("—")

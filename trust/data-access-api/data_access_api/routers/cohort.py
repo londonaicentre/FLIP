@@ -40,10 +40,12 @@ from data_access_api.routers.schema import (
 from data_access_api.services.cohort import (
     ACCESSION_ID_COLUMN,
     SUBJECT_ID_COLUMN,
+    UNCOUNTABLE_SUBJECTS_DETAIL,
     count_distinct_subjects,
     get_records,
     get_statistics,
     keep_imaging_accessions,
+    require_subject_column,
     validate_query,
 )
 from data_access_api.services.cohort_snapshot import (
@@ -74,16 +76,6 @@ _BELOW_THRESHOLD_DETAIL = "Cohort is too small for row-level data to be released
 # (FLIP#857); there is no path that serves a caller's own SQL. Deliberately
 # generic: it must not reveal whether the project exists.
 _NO_SNAPSHOT_DETAIL = "No approved cohort snapshot exists for this project."
-
-# Returned when a cohort's subject count cannot be established from its own projection. This
-# reports the SHAPE of the query and never anything about the data behind it, so unlike
-# _BELOW_THRESHOLD_DETAIL it is safe to be specific: it cannot be used as a membership oracle,
-# and a researcher needs to know exactly which column to add.
-_UNCOUNTABLE_SUBJECTS_DETAIL = (
-    "Cohort query must expose the subjects it covers so the disclosure threshold can be applied "
-    "per subject: add a person_id column to the SELECT list, or an accession_id column for an "
-    "imaging cohort."
-)
 
 
 def _evaluate(action: str, project_id: str | None) -> Decision:
@@ -169,9 +161,10 @@ def _project_id_for_policy(encrypted_project_id: str) -> str | None:
 
 # Two routers under the same /cohort prefix, split by privilege (FLIP#857).
 #
-# read_router — statistics + the two row-level serve routes. Gated on the trust-internal key
-# alone: every trust-internal service (trust-api, imaging-api, fl-client) legitimately reads
-# here, and the routes serve only the approved, project-scoped, threshold-gated cohort.
+# read_router — the two row-level serve routes, gated on the trust-internal key alone: every
+# trust-internal service (trust-api, imaging-api, fl-client) legitimately reads here, and the
+# routes serve only the approved, project-scoped, threshold-gated cohort. The statistics route
+# sits on this router too but carries cohort-admin as a dependency of its own (see below).
 #
 # write_router — the routes that DEFINE/destroy the frozen membership the row-level routes then
 # serve. Gated on the trust-internal key AND cohort-admin (proof of possessing AES_KEY_BASE64),
@@ -327,7 +320,13 @@ def _count_subjects_or_zero(df: pd.DataFrame, project_id: str) -> int:
         return 0
 
 
-@read_router.post("", response_model=StatisticsResponse)
+# Statistics is the one route that runs SQL the caller supplies, on live OMOP, before any
+# approval. Only trust-api calls it, relaying a hub task, so it requires cohort-admin as the
+# snapshot routes do: job code in the fl-client holds the trust-internal key and no AES key, and
+# has no use for this route (it reads /cohort/dataframe and, through imaging-api,
+# /cohort/accession-ids). Declared on the route so it runs after the router's trust-internal
+# check: 401 without the key, 403 with the key alone.
+@read_router.post("", response_model=StatisticsResponse, dependencies=[Depends(authenticate_cohort_admin)])
 def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     """
     Receives a cohort query and returns the aggregated statistics.
@@ -339,12 +338,12 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     Below-threshold results are privacy-suppressed: any count below the threshold —
     including a genuine zero — comes back as a normal ``StatisticsResponse`` with
     ``record_count=0``, empty ``data`` and ``suppressed=True``, *not* an HTTP error.
-    The threshold counts distinct subjects, and a cohort whose subjects cannot be established
-    is suppressed the same way, so the response shape never varies with the cause of a
-    shortfall (FLIP#1219 tracks giving the researcher that diagnosis another way). A true
-    zero and a small below-threshold count are deliberately indistinguishable so the response
-    can't reveal that >=1 patient matched; the ``suppressed`` flag only tells the hub/UI to
-    show a "below-threshold" chip rather than a bare 0 (issue #519).
+    The threshold counts distinct subjects. A query whose SELECT list provably exposes neither
+    ``person_id`` nor ``accession_id`` is refused from its text before it runs, as an invalid query
+    naming the column to add (FLIP#1219); any other cohort whose subjects cannot be established is
+    suppressed like a small one. A true zero and a small below-threshold count are deliberately
+    indistinguishable so the response can't reveal that >=1 patient matched; the ``suppressed``
+    flag only tells the hub/UI to show a "below-threshold" chip rather than a bare 0 (issue #519).
 
     Args:
         query_input (data_access_api.routers.schema.CohortQueryInput): The input data for the cohort query.
@@ -354,13 +353,15 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         when the count is below ``COHORT_QUERY_THRESHOLD``.
 
     Raises:
-        HTTPException: If there is an error during the execution of the query.
+        HTTPException: 400 if the query is invalid or its SELECT list exposes no subject column, or
+            if there is an error during the execution of the query.
     """
     logger.info("Received cohort query")
 
     # Judged before the policy, so an invalid query is refused the same way whether or not a
-    # rule covers this project (see _evaluate).
+    # rule covers this project (see _evaluate). So is a query that can never be counted per subject.
     safe_query = validate_query(query_input.query)
+    require_subject_column(query_input.query)
 
     # The project id is only opened when a configured policy could actually use it. With no
     # policy this route must behave exactly as before, and decrypting unconditionally would
@@ -400,15 +401,16 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         # drop duplicate columns
         df = df.loc[:, ~df.columns.duplicated()]
     except Exception as e:
-        logger.error(f"Error executing query: {str(e)}")
+        logger.error(f"Error executing query ({type(e).__name__})")
         raise
 
     try:
         results = get_statistics(df, query_input=query_input, threshold=minimum_cohort_size)
-    except Exception:
+    except Exception as e:
         # Detail is category-only: the trust forwards it to the hub, which shows it to every
         # project member, and raw exception text from the aggregation can carry row values.
-        logger.exception("Cohort statistics aggregation failed")
+        # The log names the class alone for the same reason.
+        logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
 
     logger.info("Cohort query returned results")
@@ -636,7 +638,7 @@ def create_snapshot(query_input: SnapshotCreateRequest) -> SnapshotResponse:
             f"Refusing to snapshot project {project_id}: cohort exposes neither person_id nor "
             "accession_id, so its subject count cannot be established"
         )
-        raise HTTPException(status_code=400, detail=_UNCOUNTABLE_SUBJECTS_DETAIL)
+        raise HTTPException(status_code=400, detail=UNCOUNTABLE_SUBJECTS_DETAIL)
     _check_threshold(project_id, subject_count, decision.effective_threshold)
 
     try:

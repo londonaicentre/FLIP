@@ -1,5 +1,9 @@
 # AGENTS.md — AWS Deployment
 
+## Layout
+
+- `deploy/aws/` — Terraform/OpenTofu IaC for the hub only (no trust since #1438), plus the bastion play bastion.yml.
+
 ## Terraform Files
 
 | File | Resources |
@@ -47,8 +51,9 @@ re-created, not edited.
 ## Key Deploy Commands
 
 ```bash
-# Every target but the static ones (lint, fmt-check, tflint-lint, checkov-lint, help) needs HUB=stag|prod —
-# there is no default — and its env file (.env.stag / .env.prod).
+# Every target but the static ones (lint, fmt-check, tflint-lint, checkov-lint, help, trigger-builds) needs
+# HUB=stag|prod — there is no default — and its env file (.env.stag / .env.prod). `make help` groups the verbs and
+# marks with `!` those that change the hub HUB names (FLIP#2322).
 make full-deploy HUB=stag                    # Full staging deploy (the hub only — trusts deploy from trust/deploy/, FLIP#1438)
 make full-deploy HUB=prod                    # Full prod deploy
 make init/plan/apply HUB=prod                # BREAK-GLASS ONLY on the LZA estate — CI applies it (apply on push to `main`, nightly drift; see "Terraform CI" below and README "Repointing CI at the LZA accounts"), and the next CI run reverts a laptop apply. The full-deploy chains are untested there (README "Deploying onto an LZA estate"). HUB=stag requires LZA_VPC_NAME in .env.stag
@@ -154,7 +159,7 @@ Things worth knowing before touching any of it:
   running `repo:tag@sha256:…` back whole, so an infrastructure-only apply keeps the
   pin; a bare `repo@sha256:…` still yields no tag, since Terraform interpolates
   `repo:<tag>`. `RELEASE_TAG` is set by exactly one caller: `release.yml`, which
-  after creating the `v<X.Y.Z>` tag dispatches the fourteen image builds at it, waits
+  after creating the `v<X.Y.Z>` tag dispatches every image build at it, waits
   for them to conclude green (bounded by `RELEASE_BUILD_WAIT_SECONDS`, default
   5400s), and only then dispatches `terraform_apply.yml` on **`refs/heads/main`**
   with `release_tag: v<X.Y.Z>`. The ref is not negotiable: the apply role's trust
@@ -315,3 +320,7 @@ An FL redeploy is `make deploy-centralhub` (branch-tip resolution, or `TAG=sha-<
 
 - Remote state in S3 (`FLIP_TFSTATE_BUCKET_NAME`) with S3 native locking (`use_lockfile = true` in `backend.tf`; no DynamoDB lock table)
 - Persistent resources (S3, Secrets, Cognito) preserved during destroy
+
+## After changing the hub's AWS resources
+
+Central Hub AWS resources (`deploy/aws/*.tf`): `deploy/aws/architecture/central_hub.py` — the drawn-node map; `tests/test_architecture_diagram.py` fails CI when a drawn resource disappears or a load-bearing one is added undrawn. Then `make aws-diagram` for the two README copies; `docs/source/deploy-flip/deploy-central-hub-aws-lza.rst` if the prose changes (the components page is deployment-agnostic)

@@ -11,14 +11,17 @@
 
 """Chest-X-ray data loading and label extraction for FLIP."""
 
+import json
 from collections.abc import Sequence
 from logging import INFO
+from pathlib import Path
 
 import pydicom
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
-from flip.flower.identity import SPLIT_NAMES, assign_splits
+from flip.flower.identity import SPLIT_NAMES, cohort_splits
+from flip.studies import StudyFetcher
 from flwr.common import log
 from pandas import Series
 from pydantic import BaseModel
@@ -95,6 +98,12 @@ class FLIP_BASE:
         self.query: str = ""
         self.dataframe = None
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
+        # The ClientApp's Context, set by client_app: cohort_splits keeps the run's split in its state.
+        self.context = None
 
     def fetch_dataframe(self) -> None:
         """Populate ``self.dataframe`` from the FLIP cohort query.
@@ -120,11 +129,10 @@ class FLIP_BASE:
         Walks the FLIP-supplied cohort dataframe, pulls each accession's DICOM
         files, and pairs every readable .dcm with the row's lesion labels.
 
-        Every accession's split is fixed from the cohort and ``SEED`` before anything
-        is fetched (``flip.flower.identity.assign_splits``), and an accession that
-        cannot be used is dropped from its own split. Splitting the images that
-        survived the fetch would let one failed fetch move other cases across the
-        boundaries, and a test case could be trained on (FLIP#1407).
+        Every accession's split is fixed before anything is fetched, by patient, and kept for the
+        run (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
+        from its own split. Splitting the items that survived the fetch would let one skipped study
+        move other cases, and a test case could be trained on (FLIP#1407).
 
         Args:
             lesions (LesionDict): Active lesions to score.
@@ -144,25 +152,16 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call flip.get_dataframe first.")
 
-        split_of = assign_splits(self.dataframe["accession_id"], val_split, test_split, seed=SEED)
+        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED, context=self.context)
         datalists: dict[str, list[dict]] = {name: [] for name in SPLIT_NAMES}
-        skipped = dict.fromkeys(SPLIT_NAMES, 0)
+        usable: set[str] = set()
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.DICOM], self.min_fetched_fraction)
         for _, row in self.dataframe.iterrows():
             accession_id = row["accession_id"]
-            split = split_of[str(accession_id)]
-            items = datalists[split]
-            n_before = len(items)
             pathology_dict = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_key)
 
-            try:
-                accession_folder_path = self.flip.get_by_accession_number(
-                    self.project_id,
-                    accession_id,
-                    resource_type=[ResourceType.DICOM],
-                )
-            except Exception as err:
-                log(INFO, f"Could not get image data folder path for {accession_id} ({split} split): {err}")
-                skipped[split] += 1
+            accession_folder_path = self.fetcher.fetch(accession_id)
+            if accession_folder_path is None:
                 continue
 
             all_images = list(accession_folder_path.rglob("*.dcm"))
@@ -176,17 +175,20 @@ class FLIP_BASE:
 
                 item_ = {"image": str(img)}
                 item_.update(pathology_dict)
-                items.append(item_)
+                datalists[split_of[str(accession_id)]].append(item_)
+                usable.add(str(accession_id))
 
-            if len(items) == n_before:
-                skipped[split] += 1
-
+        self.fetcher.check()
+        skipped = {
+            name: sum(1 for accession, split in split_of.items() if split == name and accession not in usable)
+            for name in SPLIT_NAMES
+        }
         train_datalist, val_datalist, test_datalist = (datalists[name] for name in SPLIT_NAMES)
         log(INFO, "Dataset ready: %d image/label pairs", sum(len(items) for items in datalists.values()))
         log(
             INFO,
             f"Split: {len(train_datalist)} train, {len(val_datalist)} val, {len(test_datalist)} test; "
-            "skipped cohort rows: " + ", ".join(f"{name}={skipped[name]}" for name in SPLIT_NAMES) + ".",
+            "skipped accessions: " + ", ".join(f"{name}={skipped[name]}" for name in SPLIT_NAMES) + ".",
         )
 
         if is_test:

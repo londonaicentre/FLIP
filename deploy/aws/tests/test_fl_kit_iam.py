@@ -166,7 +166,7 @@ def test_flip_api_offers_only_the_slots_it_can_read():
 
 def test_the_flare_upload_keeps_the_ca_state_out_of_the_kit_prefix():
     makefile = (REPO_ROOT / "fl-services" / "nvflare" / "Makefile").read_text()
-    target = makefile.split("\nupload-kits-to-s3:\n", 1)[1].split("\n\n", 1)[0]
+    target = re.split(r"\nupload-kits-to-s3:[^\n]*\n", makefile, maxsplit=1)[1].split("\n\n", 1)[0]
     kits, state = (line.strip() for line in target.splitlines() if line.strip().startswith("aws s3 sync"))
     assert "$(FL_KIT_S3)" in kits
     assert '--exclude "state/*"' in kits

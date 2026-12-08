@@ -183,8 +183,9 @@ Set these in the Trust's kit file (``trust/.env.<CODE>.<env>``):
      - Description
    * - ``TRUST_LOG_LEVEL``
      - All three APIs (as ``LOG_LEVEL`` inside each container)
-     - Python log level for the Trust APIs. The kit template sets ``DEBUG``. On Kubernetes the chart's
-       ``logLevel`` value sets it instead (default ``INFO``).
+     - Python log level for the Trust APIs. The kit template sets ``INFO``. ``DEBUG`` adds the APIs' own
+       debug lines; the libraries they use stay at ``INFO``. On Kubernetes the chart's ``logLevel`` value
+       sets it instead (default ``INFO``).
    * - ``GRAFANA_PORT``
      - Grafana
      - Host port for the Grafana UI (default ``3000``)
@@ -264,20 +265,19 @@ Troubleshooting
 Logs not appearing in Grafana
 =============================
 
-On Kubernetes, see :doc:`/troubleshooting/trust-node-kubernetes`. On a Compose Trust host, where ``<N>`` is the
-Trust's slot number:
+On Kubernetes, see :doc:`/troubleshooting/trust-node-kubernetes`. On a Compose Trust host:
 
 1. Check that the API containers are running:
 
    .. code-block:: shell
 
-      docker ps --filter name=trust<N>-
+      docker ps --filter name=flip-trust-
 
 2. Check that Alloy can reach Loki:
 
    .. code-block:: shell
 
-      docker logs trust<N>-alloy-1
+      docker logs flip-trust-alloy-1
 
 3. Check that the Docker socket (``/var/run/docker.sock``) is mounted into the Alloy container. Alloy cannot
    find containers without it.
@@ -313,3 +313,8 @@ the chart's ``logLevel`` value instead.
 .. note::
 
    ``docker compose restart`` is not enough: it restarts the existing container with its old environment.
+
+``DEBUG`` is meant for an investigation: set it, reproduce the problem, then set ``INFO`` again. The debug
+lines name request headers and body fields but never print their values. Releases before v0.16.0 did print
+them, so a site that ran one of those at ``DEBUG`` should rotate both of its Trust keys
+(``make rotate-trust-keys KIT=<CODE>``).

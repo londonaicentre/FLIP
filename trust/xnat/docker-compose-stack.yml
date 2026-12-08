@@ -15,12 +15,7 @@ services:
     # (FLIP#2149). xnat-db keeps its root entrypoint: every existing site's database is uid 70's,
     # the image's postgres user, which the entrypoint keeps it.
     user: "${FLIP_UID:-1001}:${FLIP_GID:-1001}"
-    deploy:
-      replicas: 1
-      restart_policy:
-        condition: any
-      placement:
-        constraints: [node.role == manager]
+    restart: unless-stopped
     ports:
       # Host-published web UI. The DICOM SCP receiver (XNAT_PORT) is published only for a trust
       # whose kit names a real PACS, by docker-compose-stack.real-pacs.yml (FLIP#1142); the mocked
@@ -65,6 +60,8 @@ services:
       # rejects the association unless this is false.
       - PACS_SUPPORTS_EXTENDED_NEGOTIATIONS=${PACS_SUPPORTS_EXTENDED_NEGOTIATIONS-true}
       - PACS_STORE_SENDERS=${PACS_STORE_SENDERS-}
+      # More PACS registered beside the default one above, as a JSON list (FLIP#2015).
+      - PACS_ADDITIONAL=${PACS_ADDITIONAL-}
       # PACS throttle — a production PACS may refuse further associations after a certain volume.
       - PACS_AVAILABILITY_DAYS=${PACS_AVAILABILITY_DAYS-MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY,SATURDAY,SUNDAY}
       - PACS_AVAILABILITY_START=${PACS_AVAILABILITY_START-00:00}
@@ -73,10 +70,15 @@ services:
       - PACS_UTILIZATION_PERCENT=${PACS_UTILIZATION_PERCENT-100}
       - DQR_MAX_PACS_REQUEST_ATTEMPTS=${DQR_MAX_PACS_REQUEST_ATTEMPTS-100}
       - DQR_RETRY_WAIT_SECONDS=${DQR_RETRY_WAIT_SECONDS-300}
-      # Read by config/configure-export-mask.sh, which pins the export_mask container-service
-      # command to this trust's network so the converter can reach xnat-web to upload results.
-      # Named DOCKER_NETWORK_NAME at the stack level (see the networks block below).
-      - TRUST_NETWORK_NAME=${DOCKER_NETWORK_NAME}
+      # How the Container Service's converter jobs (export-mask, nifti-to-seg) reach xnat-web. They
+      # run as one-shot Swarm services, which can join only an overlay or the host's network, and
+      # this stack is on a bridge (FLIP#2356): so they run on the host's network and call xnat-web
+      # through its published web port. configure-xnat.sh sets XNAT_PROCESSING_URL as XNAT's
+      # processingUrl, which the Container Service hands every job as XNAT_HOST. On the host's
+      # network a job also reaches loopback-only services and a cloud VM's metadata endpoint; both
+      # jobs are opt-in (MONAI_LABEL, NIFTI_TO_SEG), and FLIP#2360 makes them network-free.
+      - XNAT_JOB_NETWORK=host
+      - XNAT_PROCESSING_URL=http://127.0.0.1:${XNAT_WEB_PORT}
       - XNAT_DATASOURCE_DRIVER=${XNAT_DATASOURCE_DRIVER}
       - XNAT_DATASOURCE_URL=${XNAT_DATASOURCE_URL}
       - XNAT_DATASOURCE_NAME=${XNAT_DATASOURCE_NAME}
@@ -92,7 +94,7 @@ services:
       - XNAT_SMTP_AUTH=${XNAT_SMTP_AUTH}
       - XNAT_SMTP_USERNAME=${XNAT_SMTP_USERNAME}
       - XNAT_SMTP_PASSWORD=${XNAT_SMTP_PASSWORD}
-    # Dual-homed: the trust overlay for everything else, plus the stack-scoped
+    # Dual-homed: the trust network for everything else, plus this XNAT's own
     # socket-proxy network — the only route to the Docker API proxy below.
     networks:
       - default
@@ -110,12 +112,7 @@ services:
       - max_connections=300
       - -c
       - shared_buffers=512MB
-    deploy:
-      replicas: 1
-      restart_policy:
-        condition: any
-      placement:
-        constraints: [node.role == manager]
+    restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -135,18 +132,9 @@ services:
 
   xnat-nginx:
     image: ${DOCKER_REGISTRY}xnat-nginx:${XNAT_TAG}
-    deploy:
-      replicas: 1
-      restart_policy:
-        condition: any
-      # An in-place upgrade (make upgrade-xnat) replaces xnat-web alongside this service; until
-      # the new xnat-web task is up its name does not resolve and nginx exits with `host not
-      # found in upstream "xnat-web"`. restart_policy retries it, and `continue` keeps Swarm's
-      # default (pause) from stopping the whole update on that first failed start (FLIP#1204).
-      update_config:
-        failure_action: continue
-      placement:
-        constraints: [node.role == manager]
+    # Until xnat-web is up its name does not resolve and nginx exits with `host not found in
+    # upstream "xnat-web"`; the restart policy retries it (FLIP#1204).
+    restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -161,8 +149,8 @@ services:
   # xnat-web does not mount the Docker socket: the plugin reaches Docker over
   # tcp://xnat-socket-proxy:2375 (set in xnat/config/container-service-backend-
   # configuration.json), and only this proxy holds the (root-equivalent) socket.
-  # The proxy lives on the stack-scoped internal socket-proxy network (below),
-  # NOT the shared trust overlay — only the dual-homed xnat-web can reach it;
+  # The proxy lives on this XNAT's internal socket-proxy network (below),
+  # NOT the shared trust network — only the dual-homed xnat-web can reach it;
   # trust-api, imaging-api, data-access-api, fl-client etc. have no route.
   # A compromised xnat-web is left with the allowlisted API groups below —
   # notably it can no longer exec into containers or reach the container,
@@ -172,13 +160,7 @@ services:
   xnat-socket-proxy:
     # FLIP's GHCR mirror of the upstream image, pinned by digest (trust/deploy/mirror-images.manifest).
     image: ghcr.io/londonaicentre/mirror/tecnativa/docker-socket-proxy:v0.4.2@sha256:1f3a6f303320723d199d2316a3e82b2e2685d86c275d5e3deeaf182573b47476
-    deploy:
-      replicas: 1
-      restart_policy:
-        condition: any
-      placement:
-        # The services API is only served by a manager's Docker socket.
-        constraints: [node.role == manager]
+    restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     # No cap_add at all: haproxy (v0.4.2) runs as root, which owns the socket,
@@ -187,7 +169,9 @@ services:
       - ALL
     environment:
       # The Container Service (swarm mode) launches dcm2niix as a one-shot swarm
-      # service: create/inspect/logs/remove need SERVICES (+ POST for the
+      # service, so the host's single-node swarm queues jobs by their memory
+      # reservation: the only cap on how many run at once in a bulk import
+      # (FLIP#2356). create/inspect/logs/remove need SERVICES (+ POST for the
       # mutating calls), job state tracking needs TASKS, scheduling info needs
       # NODES, and pull-images-on-xnat-init needs IMAGES. PING/VERSION/EVENTS
       # are the proxy's defaults; the container, exec, volume, network, secret,
@@ -212,12 +196,15 @@ services:
       - socket-proxy
 
 networks:
+  # The trust's bridge network, shared with the trust's services and created by trust/xnat/Makefile
+  # (create-xnat-network). A bridge, not an overlay (FLIP#2356): Docker restarts the containers of a
+  # bridge network as soon as it starts, while those of an overlay wait for the swarm, and one also
+  # attached to another network failed to start at all after a daemon restart.
   default:
-    name: ${DOCKER_NETWORK_NAME}
+    name: ${TRUST_NETWORK_NAME}
     external: true
-  # Dedicated network for xnat-web -> xnat-socket-proxy traffic. Swarm prefixes
-  # it per stack (<stack>_socket-proxy), so each trust's proxy is reachable only
-  # from its own xnat-web. internal: the proxy needs no egress, only the socket.
+  # Dedicated network for xnat-web -> xnat-socket-proxy traffic. Compose prefixes it per project
+  # (<project>_socket-proxy), so each trust's proxy is reachable only from its own xnat-web.
+  # internal: the proxy needs no egress, only the socket.
   socket-proxy:
-    driver: overlay
     internal: true

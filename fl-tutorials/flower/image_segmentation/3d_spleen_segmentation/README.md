@@ -113,11 +113,18 @@ the compose stack — both of which otherwise hand every client the same `DEV_DA
 only under `LOCAL_DEV`: deployed, each trust's data-access-api already serves that trust its own
 cohort. See that function's docstring for how the buckets are chosen.
 
-**Each case keeps its split.** `flip.flower.identity.assign_splits` gives every accession its
-train, validation or test split from the cohort and a fixed seed, before any image is fetched, and
-the loader is rebuilt on every round and again for evaluation. An accession that cannot be fetched
-is dropped from its own split and logged with a count per split, so it never moves another case:
-a test case is never trained on because some other study timed out.
+**Each case keeps its split for the whole run.** The loader is rebuilt on every round and again for
+evaluation, so `flip.flower.identity.cohort_splits` decides the split once, before any image is
+fetched, and keeps it in the ClientApp's `context.state`:
+
+- The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
+  patient's studies land in one split. `val-split` and `test-split` are fractions of patients.
+- A study that cannot be used is dropped from its own split and logged with a count per split.
+- A patient who leaves the cohort mid-run (an opt-out drops out of the next fetch) is dropped too.
+
+Neither moves another case, so a test or validation case is never trained on. The kept split is
+lost if the SuperNode restarts on in-memory state; it is then made again from the cohort as it
+stands.
 
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run
@@ -207,9 +214,8 @@ sigma = dp-sensitivity * sqrt(2 * ln(1.25 / dp-delta)) / dp-epsilon
 It is wired in `app/client_app.py` as `@app.train(mods=[flip_local_dp_mod])`, so it covers training
 rounds only — `@app.evaluate` is untouched. That mirrors the scope of the FLARE apps'
 `PercentilePrivacy` result filter, though the mechanism is stronger: FLARE sparsifies by
-percentile and adds no noise, while this is a real (epsilon, delta) mechanism built on Flower's own
-`clip_inputs_inplace` / `add_gaussian_noise_inplace`. These unroll Flower's `compute_clip_model_update` so the mod
-can log the pre-clip norm.
+percentile and adds no noise, while this is a real (epsilon, delta) mechanism: Flower's own
+`LocalDpMod`, built from the run config each round, with FLIP's pre-clip norm report on top.
 
 | Key                | Default | Meaning |
 |--------------------|---------|---------|
@@ -236,10 +242,9 @@ bash fl-tutorials/flower/sim-tutorial.sh 3d_spleen_segmentation --run-config "dp
 > across rounds, which this mod does not do: every round spends the budget again. With only a
 > handful of trusts the noise also does not average down the way central DP's does.
 
-Integer entries in the state dict (BatchNorm's `num_batches_tracked` counters) pass through
-unprivatised. They are step counts rather than learned parameters, and Flower's clipping scales
-each array in place by a float, which numpy refuses to write back into an int array — so the mod
-excludes them rather than crashing the client the first time clipping engages.
+The UNet's integer BatchNorm counters (`num_batches_tracked`) are never sent: the apps exchange
+the floating-point state only (`flip.flower.model_state`), so each site keeps its own counters.
+A counter reveals how many steps a site trained, and clipping and noise cannot privatise it.
 
 ## Running on a real FLIP project: data enrichment
 

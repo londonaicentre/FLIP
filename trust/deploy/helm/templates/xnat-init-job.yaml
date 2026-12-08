@@ -62,7 +62,7 @@ spec:
       # `--timeout $(HELM_TIMEOUT)`, which bounds the hook below both, and did so
       # before this change too. Observed installs complete in 37-69s on a laptop
       # kind cluster and ~22 minutes on a real trust cluster. If a budget here is
-      # ever raised past HELM_TIMEOUT (30m by default, trust/deploy/helm/Makefile),
+      # ever raised past HELM_TIMEOUT (45m by default, trust/deploy/helm/Makefile),
       # raise that with it: the extra budget is otherwise unreachable, because Helm
       # stops waiting first and marks the release failed. (It does not stop this Job —
       # there is no activeDeadlineSeconds here and the delete policy is
@@ -151,6 +151,9 @@ spec:
             # A list is joined: a YAML list renders as "[a b]", one entry no sender matches.
             - name: PACS_STORE_SENDERS
               value: {{ if kindIs "slice" .Values.pacs.storeSenders }}{{ join "," .Values.pacs.storeSenders | quote }}{{ else }}{{ .Values.pacs.storeSenders | quote }}{{ end }}
+            # The PACS registered beside the default one above, as the JSON list the script reads.
+            - name: PACS_ADDITIONAL
+              value: {{ .Values.pacs.additional | default list | toJson | quote }}
             # Throttle: a production PACS may refuse further associations after a certain volume.
             - name: PACS_AVAILABILITY_DAYS
               value: {{ .Values.pacs.availability.days | quote }}

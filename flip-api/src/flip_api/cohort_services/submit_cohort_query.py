@@ -127,6 +127,14 @@ def validate_query(query: str) -> sqlglot.expressions.Expression:
 # if the trust ever changes how it derives accession ids, this fast-feedback check goes stale and
 # must follow. The trust stays authoritative either way, so staleness costs feedback, not safety.
 ACCESSION_ID_COLUMN = "accession_id"
+# The columns the trust counts a cohort's distinct subjects from (``count_distinct_subjects`` in
+# trust/data-access-api/data_access_api/services/cohort.py). A cohort exposing neither cannot be
+# counted, so the trust refuses it as an invalid query and never approves it.
+SUBJECT_ID_COLUMN = "person_id"
+MISSING_SUBJECT_COLUMN_DETAIL = (
+    "The cohort query must return a person_id column, or an accession_id column for an imaging "
+    "cohort, so each trust can count the patients it covers. Add one to the SELECT list."
+)
 MISSING_ACCESSION_ID_DETAIL = (
     "This project includes imaging, so its cohort query must return an accession_id column. "
     "Add it to the SELECT list, or create the project with 'Includes imaging data' turned off "
@@ -148,6 +156,47 @@ def _output_identifier(projection: sqlglot.expressions.Expression) -> sqlglot.ex
         column_name = projection.this
         return column_name if isinstance(column_name, sqlglot.expressions.Identifier) else None
     return None
+
+
+def _projection_lacks(statement: sqlglot.expressions.Expression, columns: frozenset[str]) -> bool:
+    """Whether the statement's outermost SELECT list is fully explicit and names none of ``columns``.
+
+    See :func:`projection_lacks_accession_id` for what counts as provable.
+    """
+    node = statement.unnest()
+    # A set operation takes its output names from its left-most SELECT: follow ``this`` down the left
+    # spine (a breadth-first find would reach the right-hand branch of a nested UNION first).
+    while isinstance(node, sqlglot.expressions.SetOperation):
+        node = node.this.unnest()
+    if not isinstance(node, sqlglot.expressions.Select):
+        return False
+    for projection in node.expressions:
+        if projection.find(sqlglot.expressions.Star):
+            return False
+        identifier = _output_identifier(projection)
+        if identifier is None:
+            return False
+        name = identifier.name if identifier.quoted else identifier.name.lower()
+        if name in columns:
+            return False
+    return True
+
+
+def projection_lacks_subject_column(statement: sqlglot.expressions.Expression) -> bool:
+    """Whether the statement's outermost SELECT list is fully explicit and names neither subject column.
+
+    Fast-feedback companion to :func:`validate_query` for *every* project (FLIP#1219): the trust counts
+    a cohort's distinct subjects from ``person_id`` or ``accession_id`` and refuses, as an invalid
+    query, one whose explicit SELECT list has neither. Catching it here answers before the fan-out.
+    What this cannot prove passes through, exactly as in :func:`projection_lacks_accession_id`.
+
+    Args:
+        statement (sqlglot.expressions.Expression): The parsed statement :func:`validate_query` returned.
+
+    Returns:
+        bool: True only when the outermost SELECT list is explicit and provably has neither column.
+    """
+    return _projection_lacks(statement, frozenset({SUBJECT_ID_COLUMN, ACCESSION_ID_COLUMN}))
 
 
 def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> bool:
@@ -173,27 +222,9 @@ def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> 
         bool: True only when the outermost SELECT list is explicit and provably has no
         ``accession_id`` output column.
     """
-    node = statement.unnest()
-    # A set operation takes its output names from its left-most SELECT: follow ``this`` down the left
-    # spine (a breadth-first find would reach the right-hand branch of a nested UNION first).
-    while isinstance(node, sqlglot.expressions.SetOperation):
-        node = node.this.unnest()
-    if not isinstance(node, sqlglot.expressions.Select):
-        return False
-    for projection in node.expressions:
-        if projection.find(sqlglot.expressions.Star):
-            return False
-        identifier = _output_identifier(projection)
-        if identifier is None:
-            return False
-        name = identifier.name if identifier.quoted else identifier.name.lower()
-        if name == ACCESSION_ID_COLUMN:
-            return False
-    return True
+    return _projection_lacks(statement, frozenset({ACCESSION_ID_COLUMN}))
 
 
-# TODO [#114] This endpoint was not defined in the old repo. The old repo defined a step function that ran the
-# following steps: (1) getProject, (2) save_cohort_query, (3) submit_cohort_query
 @router.post("/submit", response_model=SubmitCohortQueryOutput)
 def submit_cohort_query(
     request: Request,
@@ -216,8 +247,9 @@ def submit_cohort_query(
     Raises:
         HTTPException: If the query is over length, unparseable, not exactly one statement, or not
         SELECT-shaped (see `validate_query`); if an imaging project's explicit SELECT list names no
-        `accession_id` column (see `projection_lacks_accession_id`); if no trusts are found; or if
-        there is an error communicating with the trusts.
+        `accession_id` column (see `projection_lacks_accession_id`); if any project's explicit SELECT
+        list names neither `person_id` nor `accession_id` (see `projection_lacks_subject_column`); if no
+        trusts are found; or if there is an error communicating with the trusts.
     """
     try:
         if not can_modify_project(user_id, cohort_query.project_id, db):
@@ -284,6 +316,9 @@ def submit_cohort_query(
             raise HTTPException(status_code=404, detail="Project not found.")
         if project.has_imaging and projection_lacks_accession_id(parsed_query):
             raise HTTPException(status_code=400, detail=MISSING_ACCESSION_ID_DETAIL)
+        # Every project needs a subject column, or no trust can count its cohort (FLIP#1219).
+        if projection_lacks_subject_column(parsed_query):
+            raise HTTPException(status_code=400, detail=MISSING_SUBJECT_COLUMN_DETAIL)
 
         # Query database for trusts
         statement = select(Trust)
