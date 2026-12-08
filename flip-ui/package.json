@@ -124,7 +124,7 @@
         "js-cookie": ">=3.0.7",
         "@babel/plugin-transform-modules-systemjs": ">=7.29.4",
         "tmp": ">=0.2.6 <0.3.0",
-        "minimatch": ">=11.0.8 <12.0.0",
+        "minimatch": ">=11.0.10 <12.0.0",
         "cross-spawn": ">=7.1.0 <8.0.0",
         "form-data": ">=4.0.6",
         "js-yaml": ">=3.15.2 <4.0.0",
@@ -134,6 +134,7 @@
         "joi": ">=17.13.9 <18.0.0",
         "source-map-js": ">=1.2.2",
         "postcss-selector-parser": ">=7.1.6",
-        "systeminformation": ">=5.33.16 <6.0.0"
+        "systeminformation": ">=5.33.16 <6.0.0",
+        "glob": ">=14.0.6 <15.0.0"
     }
 }
