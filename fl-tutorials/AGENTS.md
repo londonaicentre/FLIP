@@ -53,8 +53,8 @@ the simulator, and `sim-tutorial` is an alias for `run-tutorial`. On Flower that
 a local SuperLink flwr starts itself (`flower/sim-tutorial.sh`: no SuperLink container, no
 SuperNodes, no fl-api, no Docker). On both backends the FL images, the fl-api submit path and
 SuperNode registration are exercised by `make e2e_smoke` on the dev stack (FLIP#1435);
-`fl-services/flower`'s `make up` / `make submit` runs the Flower containers by hand. The app code is identical either way — site identity comes from
-`context.node_config`'s `partition-id`, falling back to the `SUPERNODE_NAME` a container sets
+`fl-services/flower`'s `make up` / `make submit` runs the Flower containers by hand. The app code is identical either way — site identity is the
+`SUPERNODE_NAME` a container sets, falling back to `context.node_config`'s `partition-id`
 (`flip.flower.identity`). Under `LOCAL_DEV` both paths hand every client the same
 `DEV_DATAFRAME`, so `partition_cohort` slices it per site; deployed, each trust's
 data-access-api already serves its own cohort and no partitioning happens. The one thing the
@@ -126,7 +126,7 @@ as a seedable project: its metadata table is built from the downloaded DICOMs an
 is published with three required tags filled (`prepare-arkplus-dicom`), and `source_trust` is the
 dataset's own site (`site1` → 1, `site2` → 2), a non-IID split by design — see `datasets/arkplus/README.md`.
 
-See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for all three chains, the shared
+See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for every chain, the shared
 contract in `datasets/utils/`, and the `download-<dataset>-msd-raw` regeneration-path first step.
 
 ## End-to-end on the platform

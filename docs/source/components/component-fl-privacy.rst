@@ -177,7 +177,7 @@ different policies in the same federation, with no hub redeploy.
 
    .. code-block:: shell
 
-      make -C trust up-fl-clients-kit KIT=<CODE>
+      make -C trust up-fl-clients-kit KIT=<CODE> HUB=<env>
 
    A one-shot init step writes the policy into the client's kit before the client starts; the running client
    mounts that configuration read-only. With nothing set, no policy is written and only the app's filter applies.
@@ -206,6 +206,8 @@ How the site policy behaves (verified against FLARE 2.9.0):
   audit trail. A filter that raises never sends the update unfiltered.
 - **FLARE only.** Flower has no site-side filter hook, so on Flower the review of uploaded training code remains
   the control.
+- **Not on Snowflake.** A Snowflake node cannot apply a site filter, so its deploy refuses a kit or governance
+  document that asks for one.
 
 .. _trust-governance-document:
 
@@ -242,8 +244,8 @@ is invalid, that step fails and the client does not start.
 
 .. code-block:: shell
 
-   make -C trust check-governance KIT=<CODE>    # validate the document
-   make -C trust reload-governance KIT=<CODE>   # recreate data-access-api (and the FLARE clients) only
+   make -C trust check-governance KIT=<CODE> HUB=<env>    # validate the document
+   make -C trust reload-governance KIT=<CODE> HUB=<env>   # recreate data-access-api (and the FLARE clients) only
 
 ``reload-governance`` touches no data. Recreating the FL clients does interrupt any job they are running, so apply
 it between runs.
@@ -251,4 +253,5 @@ it between runs.
 .. warning::
 
    Do not use ``up-trust`` or ``restart-trust`` to apply a governance change. They are first-install commands: on
-   a live Trust they wipe the XNAT archive and database and can replace the data volumes.
+   a live Trust they wipe the XNAT archive and database (a deployed Trust whose XNAT holds data refuses them unless
+   ``RESET_XNAT=1``) and can replace the data volumes.

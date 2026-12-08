@@ -100,7 +100,8 @@ For which MAP template accepts which `--form`, see [Two bundle forms](#two-bundl
   - Fields: `model_id`, `project_id`, `participating_trusts`, `global_rounds`, `local_rounds`,
     `final_aggregate_metric`, `source_checkpoint`, `fl_backend`, `flip_version`, `architecture`,
     plus caller-supplied `extra` fields. Packaging does not call the Central Hub, so every field is
-    caller-supplied rather than discovered.
+    caller-supplied rather than discovered, apart from `source_checkpoint` (the checkpoint's filename
+    when unset) and, from the CLI, `flip_version`.
   - `.as_dict()` writes `model_id` and `project_id` under the JSON keys `flip_model_id` and
     `flip_project_id` (the rest keep their field names). It drops empty values, stamps `exported_at`
     and sets `not_for_clinical_use: True`, because a federated research model is neither CE-marked

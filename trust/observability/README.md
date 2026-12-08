@@ -39,9 +39,10 @@ They run alongside `trust-api`, `imaging-api`, `data-access-api`, `orthanc` and 
   there, and to this directory of the checkout otherwise (FLIP#2246).
 - **Data:** Loki and Grafana persist to `${LOKI_DATA_VOLUME:-trust-local-loki-data}` and
   `${GRAFANA_DATA_VOLUME:-trust-local-grafana-data}`. By default these are named volumes, compose-prefixed on
-  disk (e.g. `trust<N>_trust-local-loki-data`). An Ansible-provisioned EC2 or on-prem kit overrides them to
-  bind paths under `/opt/flip/volumes/{loki,grafana}`. The trust Ansible plays (`trust/deploy/ansible/`)
-  create those directories with the right ownership.
+  disk (e.g. `flip-trust_trust-local-loki-data` on a deployed trust, `trust<N>_trust-local-loki-data` in
+  development). A kit that sets the two keys gets bind paths instead; nothing
+  writes them for you. The AWS EC2 and Azure Ansible plays (`trust/deploy/ansible/`) create
+  `/opt/flip/volumes/{loki,grafana}` with the right ownership for that.
 
 ## What is collected
 

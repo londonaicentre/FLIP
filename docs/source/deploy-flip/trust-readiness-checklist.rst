@@ -282,8 +282,8 @@ If the first is reset (``errno=104``, no certificate) and the second returns a c
 only on 443. Keep the kit's default FL port, 443. Once the address is admitted, the check on
 :ref:`deploy-trust-node-network` tests the FL endpoint itself.
 
-On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe every destination
-from the host and list what it cannot reach.
+On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe the hub, the FL
+endpoint and the image registries from the host and list what it cannot reach.
 
 .. _readiness-hardware:
 

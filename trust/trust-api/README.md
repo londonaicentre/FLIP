@@ -102,6 +102,10 @@ Override them through the environment only for a non-standard deployment.
 - The kit's own `OMOP_DB_PORT` is a different variable: it is the *host*-published port of the
   omop-db container. trust-api probes the container port over the trust network.
 
+`COHORT_QUERY_TIMEOUT_SECONDS`, `HEALTH_COLLECT_INTERVAL_SECONDS` and `HEALTH_PROBE_DEGRADED_MS` run at
+their code defaults on a deployed trust: no compose file, Helm template or Snowflake spec passes them into
+the container, so a kit-file line for them has no effect.
+
 ## Authentication
 
 trust-api authenticates **outbound** in two directions:

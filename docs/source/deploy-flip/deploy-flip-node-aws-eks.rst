@@ -125,7 +125,7 @@ Prerequisites
 - An AWS account with internet egress. The hub's own Landing Zone Accelerator accounts have none by
   design, so the node cannot run there.
 - AWS credentials for that account (``AWS_PROFILE``) and an S3 bucket for the cluster's Terraform state.
-- Terraform >= 1.13, the AWS CLI, ``kubectl``, Helm 3.16 or newer and ``python3``.
+- Terraform >= 1.13, the AWS CLI, ``kubectl``, Helm 3.16 or newer, ``python3`` and ``uv``.
 
 *****************
 Build the cluster
@@ -188,11 +188,15 @@ hub's *Trusts* page shows it online, or when its heartbeat is answered:
 
    kubectl --context flip-<env>-<code> -n flip-trust logs deploy/trust-release-flip-trust-trust-api | grep heartbeat   # 200 OK
 
-To redeploy or upgrade from the installed kit:
+To redeploy from the installed kit:
 
 .. code-block:: bash
 
    make deploy KIT=$KIT HUB=$HUB
+
+To move the trust to a release, check out its tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=$KIT
+HUB=$HUB KUBE_CONTEXT=flip-<env>-<code>`` from the repo root (:doc:`/sys-admin/admin-upgrading-sites`). The overlays
+the kit file records still apply.
 
 ******
 Remove

@@ -748,7 +748,7 @@ Common pitfalls
 - ``BEST_MODEL_METRIC`` **with one round.** Selection skips round 0, so FLIP refuses the job at Initiate Training
   (after your files have uploaded cleanly). Use ``GLOBAL_ROUNDS >= 2``, or drop the key.
 - **Missing** ``ResourceType`` **or labels.** If a Trust lacks the requested resource type for an accession,
-  ``get_by_accession_number`` raises — skip that accession. If *no* accession yields a sample, raise an error that
+  ``StudyFetcher.fetch`` returns ``None`` — skip that accession. If *no* accession yields a sample, raise an error that
   points at the data-enrichment step rather than letting the DataLoader fail on ``num_samples=0``.
 - **Uploading FLARE config files.** ``config_fed_server.json``, ``config_fed_client.json`` and ``job.py`` are
   ignored on the platform; the template's copies are used. Only the files in ``app_files/`` matter. The exception is

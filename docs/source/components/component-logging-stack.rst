@@ -2,9 +2,9 @@
 Logging Stack
 ###############
 
-Every Trust runs a logging stack that collects, stores and displays its containers' logs, under Docker Compose
-or from the Kubernetes Helm chart. The logs never leave the Trust. This page is for Trust operators and engineers
-who need to find out what a Trust's services did.
+Every Trust on Docker Compose or Kubernetes runs a logging stack that collects, stores and displays its containers'
+logs. The logs never leave the Trust. A Snowflake Trust runs none: its containers' logs go to the account's event
+table. This page is for Trust operators and engineers who need to find out what a Trust's services did.
 
 The stack has three layers:
 
@@ -142,8 +142,9 @@ Grafana
 =======
 
 Grafana is the web UI for exploring logs. It starts with a Loki data source and a **Trust APIs** dashboard
-already set up, so no manual configuration is needed. Under Compose it is at ``http://<trust-host>:3000`` (or
-``GRAFANA_PORT``). Sign in as ``admin`` with ``GRAFANA_ADMIN_PASSWORD`` from the Trust's kit file.
+already set up, so no manual configuration is needed. Under Compose it is published on the host's loopback
+(``TRUST_BIND_ADDRESS``, default ``127.0.0.1``): open ``http://localhost:3000`` (or ``GRAFANA_PORT``) on the Trust
+host, or through an SSH tunnel to it. Sign in as ``admin`` with ``GRAFANA_ADMIN_PASSWORD`` from the Trust's kit file.
 
 On Kubernetes, Grafana has no external address; port-forward it from a machine with cluster access:
 
@@ -222,8 +223,9 @@ services. The Helm chart uses the same images, and its ``observability.enabled``
 The images are FLIP's byte-identical mirrors of upstream's, pinned by digest, so a trust pulls them from GHCR
 alongside FLIP's own images (:gh:`trust/deploy/mirror-images.manifest`).
 
-In production, Loki and Grafana keep their data in persistent volumes. On hosts provisioned with Ansible (AWS
-EC2 or on-prem), these are ``/opt/flip/volumes/loki`` and ``/opt/flip/volumes/grafana``.
+In production, Loki and Grafana keep their data in named Docker volumes. To keep it under host paths instead, set
+``LOKI_DATA_VOLUME`` and ``GRAFANA_DATA_VOLUME`` in the kit file; the AWS EC2 and Azure Ansible plays create
+``/opt/flip/volumes/loki`` and ``/opt/flip/volumes/grafana`` for that.
 
 *************
 Querying logs
@@ -232,8 +234,8 @@ Querying logs
 Accessing Grafana
 =================
 
-1. Open Grafana in a browser: ``http://<trust-host>:3000`` (or your ``GRAFANA_PORT``) under Compose, or the
-   port-forward above on Kubernetes.
+1. Open Grafana in a browser: ``http://localhost:3000`` (or your ``GRAFANA_PORT``) on the Trust host or through an
+   SSH tunnel under Compose, or the port-forward above on Kubernetes.
 2. Sign in as ``admin`` with ``GRAFANA_ADMIN_PASSWORD`` from the Trust's kit file.
 3. Open the **Trust APIs** dashboard in the **Observability** folder for an overview, or go to **Explore** and
    choose the **Loki** data source for your own queries.
@@ -294,7 +296,7 @@ Loki keeps logs for 30 days. If disk space is tight:
 
 - lower ``retention_period`` in ``trust/observability/loki/loki-config.yml``;
 - check that the compactor is running (it runs every 10 minutes);
-- watch the size of Loki's data volume (``/opt/flip/volumes/loki`` on Ansible-provisioned hosts).
+- watch the size of Loki's data volume (the ``LOKI_DATA_VOLUME`` path, when the kit sets one).
 
 Changing the log level
 ======================
@@ -317,4 +319,4 @@ the chart's ``logLevel`` value instead.
 ``DEBUG`` is meant for an investigation: set it, reproduce the problem, then set ``INFO`` again. The debug
 lines name request headers and body fields but never print their values. Releases before v0.16.0 did print
 them, so a site that ran one of those at ``DEBUG`` should rotate both of its Trust keys
-(``make rotate-trust-keys KIT=<CODE>``).
+(:ref:`deploy-central-hub-rotate-trust-keys`).

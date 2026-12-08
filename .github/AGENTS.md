@@ -31,8 +31,8 @@ pair's `query.sql` / `query_novocab.sql`; Flower `fl-apps/`/`fl-tutorials/` pari
 tree by `fl-tutorials/tests/test_flower_platform_parity.py`, run by `fl-tutorials-tests.yml`),
 `fl-api-validation-sync.yml` (the two backends'
 `fl_api/utils/validation.py` guards and their byte-identical `fl_api/utils/refusals.py` researcher-refusal
-contract stay in sync), `encryption-sync.yml` (the hub-trust payload envelope, `utils/encryption.py`, and its test
-suite are the same file in flip-api and the three trust APIs apart from the package name:
+contract, `auth.py` and `job_credential.py` stay in sync), `encryption-sync.yml` (the hub-trust payload envelope,
+`utils/encryption.py`, and its test suite are the same file in flip-api and the three trust APIs apart from the package name:
 `scripts/check_encryption_sync.sh`), `fl_round_metrics_tests.yml` (tests over
 `scripts/fl_round_metrics/**`). **Deploy-target tests** — `test_helm_chart.yml`
 (`trust/deploy/helm/**`), `test_local_trust_playbook.yml`
@@ -46,8 +46,9 @@ PRs to develop/main), `validate_branch_origin.yml` (PRs targeting `main` must or
 (publishes flip-utils to PyPI on push to `main`), `pr-release-notes-preview.yml` (previews
 release notes on a PR to `main`), `regenerate_docs_gifs.yml` (re-records the docs GIFs from
 Cypress on push to `develop` touching `flip-ui/src/**` or the Cypress docs harness —
-`flip-ui/test/cypress/docs/**`, `flip-ui/cypress.docs.config.ts`, `flip-ui/scripts/videos-to-gifs.sh` — or
-manual dispatch; the GIFs are not in git (FLIP#1236): a secret-free `record` job hands them to
+`flip-ui/test/cypress/docs/**`, `flip-ui/cypress.docs.config.ts`, `flip-ui/scripts/videos-to-gifs.sh` — or the
+live-trust GIF pins, `docs/scripts/live-recorded-gifs.txt`, or manual dispatch; the GIFs are not in git (FLIP#1236):
+a secret-free `record` job hands them to
 a `publish` job in the `flip` environment, gated to `develop` (the environment is the shared CI one
 and adds no isolation — the ref gate is the control), that publishes the recording as one commit on
 `main` of the HF dataset `aicentreflip/docs-gifs` and writes nothing back to git — docs builds fetch the
@@ -72,7 +73,8 @@ for the trust roots, each on its own paths (FLIP#2021). On top of that, these
 OIDC-authenticated workflows drive real state — no long-lived AWS keys in GitHub: `terraform_plan.yml`
 (plan staging on every PR touching `deploy/aws/**`), `terraform_apply.yml` (every push to
 `develop` → stag, which starts staging first and stops it again after a hold; every push to `main` → **prod**),
-`terraform_drift.yml` (nightly plan, one issue per environment; it stands down while staging is stopped), and
+`terraform_drift.yml` (nightly plan, one issue per environment; it plans staging stopped or not, and skips it while
+`TF_STAG_DISABLED` is `true`), and
 `staging_lifecycle.yml` (staging-only power on/off plus a 03:30 UTC nightly stop guard, FLIP#1596), and
 `staging_candidate.yml` (dispatch only, from develop: tags develop's head `vX.Y.Z-dev.N`, builds the trust images at it and
 publishes the trust chart, so staging trusts on the auto-upgrade `staging` channel follow develop, FLIP#2173). **Merging to `main` changes production infrastructure.** After a successful apply the

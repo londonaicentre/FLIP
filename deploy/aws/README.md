@@ -76,7 +76,7 @@ This command executes the following steps in order:
 6. **`update-env`**: Refresh the root environment file with Terraform outputs
 7. **`ssh-config`**: Update `~/.ssh/config` with SSM-managed EC2 instance IDs
 8. **`ansible-init`**: Patch the Central Hub bastion and install `psql` on it
-9. **`deploy-centralhub`**: Deploy the Central Hub ECS Fargate services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) at the tip of the env's branch via new task-definition revisions (see [Central Hub deploys and rollback](#central-hub-deploys-and-rollback-immutable-sha-tags)) and sync the UI to S3
+9. **`deploy-centralhub`**: Deploy the Central Hub ECS Fargate services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower `fl-serverapp-net-1`) at the tip of the env's branch via new task-definition revisions (see [Central Hub deploys and rollback](#central-hub-deploys-and-rollback-immutable-sha-tags)) and sync the UI to S3
 10. **`register-trusts`**: Register every locally-present trust kit file (none yet is fine) (`trust/.env.<CODE>.<hub>`) on the running hub and write its credentials back, with the hub-shared block from the local `.env.<hub>` (see [Registering trusts against the ECS hub](#registering-trusts-against-the-ecs-hub))
 11. **`status`**: Run comprehensive health checks
 
@@ -91,7 +91,7 @@ The hub creates no trust (FLIP#1438). Each trust joins with its kit:
    then register it from **this** directory: `make register-trusts KIT=<CODE> HUB=<hub>`
    — **see "Registering trusts against the ECS hub" below**. Do not use the root
    `make register-trust`: it execs into a *local* flip-api container (an EC2-hub-era
-   assumption, FLIP#936) and cannot reach the ECS task.
+   assumption, FLIP#936), so with a deployed `HUB` it refuses and names this target.
 2. Deploy the node from its own shape: an AWS node from
    [`trust/deploy/terraform/aws/`](../../trust/deploy/terraform/aws/), Kubernetes from
    [`trust/deploy/helm/`](../../trust/deploy/helm/README.md), or an on-prem host: stage the FL kit
@@ -149,8 +149,7 @@ KIT=<CODE>` tarballs `trust/.env.<CODE>.<hub>` (or the kit named by `KIT_FILE=<p
 
 - **The task's exit code is not the signal.** Fargate misreports exit codes for one-off tasks (a container exiting
   7 has been observed as `exitCode` 0), so the script treats an absent or empty kit in SSM as the failure. It
-  salvages the `ERROR`/`WARNING` lines from the task's log stream before deleting it, falling back to the log tail
-  for an unhandled traceback.
+  salvages the tail of the task's log stream (the last 40 lines, whatever their level) before deleting it.
 - **Interactive debugging inside the running service** is still possible with ECS Exec, which is off by default
   (`var.ecs_exec_enabled`). It needs a writable root filesystem (the SSM agent it starts in the container writes
   there), so the variable also lifts the services' read-only one (FLIP#1795). Switching exec on with
@@ -233,12 +232,12 @@ The Central Hub uses four S3 buckets, each with a distinct purpose, access patte
 
 | Bucket (per env) | Env-var (`.env.{stag,prod}`) | Consumer | Browser CORS | Holds |
 |---|---|---|---|---|
-| `flip{env}-model-files-uploads` | `FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME` | researcher browser (presigned **POST** upload, presigned **GET** download), flip-api reads | `POST`, `GET` from `https://<hub_domain>` | researcher-uploaded model artefacts in two prefixes: `uploaded/` (staging — where the browser POSTs) and `scanned/` (promoted by flip-api's malware scan, FLIP#52). Every consumer reads `scanned/` only, so an unscanned or rejected file can never be bundled to a trust. Noncurrent versions expire after 30 days (the scan deletes rejected uploads and moves promoted ones, so this bucket accumulates tombstones). |
-| `flip{env}-fl-results` | `FLIP_FL_RESULTS_BUCKET_NAME` | flip-api (an FL job uploads its own results through presigned part URLs), researcher browser (presigned **GET**) | `GET` from `https://<hub_domain>` | FL training output / aggregated weights — the whole bucket is dedicated to this tenant so no prefix is needed |
+| `flip{env}-model-files-uploads` | `FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME` | researcher browser (presigned **POST** upload, presigned **GET** download), flip-api reads | `POST`, `GET` from the UI origin (`local.ui_origin`) | researcher-uploaded model artefacts in two prefixes: `uploaded/` (staging — where the browser POSTs) and `scanned/` (promoted by flip-api's malware scan, FLIP#52). Every consumer reads `scanned/` only, so an unscanned or rejected file can never be bundled to a trust. Noncurrent versions expire after 30 days (the scan deletes rejected uploads and moves promoted ones, so this bucket accumulates tombstones). |
+| `flip{env}-fl-results` | `FLIP_FL_RESULTS_BUCKET_NAME` | flip-api (an FL job uploads its own results through presigned part URLs), researcher browser (presigned **GET**) | `GET` from the UI origin (`local.ui_origin`) | FL training output / aggregated weights — the whole bucket is dedicated to this tenant so no prefix is needed |
 | `flip{env}-app-bundles` | `FLIP_APP_BUNDLES_BUCKET_NAME` | flip-api (boto3 only) | **none** (server-only — no `aws_s3_bucket_cors_configuration` resource is emitted at all) | `app_destinations/<model_id>/` (per-bundle FL apps: base templates + user model files, assembled by flip-api). The base FL application templates themselves are baked into the flip-api image (FLIP#724), not stored here. |
 | `flip{env}-aicentre` | `AICENTRE_BUCKET_NAME` | AWS trust nodes (the EC2 root's kit staging), the EFS provisioning task, flip-api (read-only), AI Centre operators | **none** (no browser reads or writes it) | FL participant kits |
 
-All four share standard configs: public access blocked, SSE-KMS server-side encryption with bucket keys enabled, versioning enabled. The three FLIP application buckets are rendered by the shared **`modules/flip_s3_bucket`** module, which `main.tf` consumes for every deployed environment, so a CORS or bucket-policy change plans identically across them. (Development uses no AWS buckets: the dev stack's object store is a local RustFS container, FLIP#1291.)
+All four share standard configs: public access blocked, SSE-KMS server-side encryption with bucket keys enabled, versioning enabled. The three FLIP application buckets are rendered by the shared **`modules/flip_s3_bucket`** module, which `services.tf` consumes for every deployed environment, so a CORS or bucket-policy change plans identically across them. (Development uses no AWS buckets: the dev stack's object store is a local RustFS container, FLIP#1291.)
 
 **Base FL application templates ship in the image, not S3.** As of FLIP#724 the base FL application templates (the repo's `fl-apps/` tree) are baked into the `flip-api` image and read from a local directory (`FL_APP_BASE_DIR`, default `/app/fl-apps`); flip-api bundles applications by uploading a selection from those local templates, plus the user's model files, into `flip{env}-app-bundles/app_destinations/<model_id>/`. The selection is an allowlist (FLIP#1008): the backend's app folder(s) plus its single root file ship, and everything else in the template directory is excluded and listed at debug level — worth knowing before pointing `FL_APP_BASE_DIR` at an operator-provided tree, since an unrecognised file is dropped rather than shipped. There is no longer any CI that syncs templates to S3, so the `flip{env}-app-bundles` bucket is written **only** by flip-api at bundle time. Template hotfixes therefore ship by rebuilding and redeploying the `flip-api` image.
 
@@ -296,8 +295,9 @@ partial-deploy caveat — is in
 [Deploy the Central Hub → Deploying and rolling back the hub](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#deploy-central-hub-deploys).
 This section is the mechanism (FLIP#751, FLIP#770).
 
-`make deploy-centralhub` deploys the Central Hub ECS services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) by
-**immutable image tag + task-definition revision**, then publishes the UI (same as `make deploy-ui`):
+`make deploy-centralhub` deploys the Central Hub ECS services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on
+Flower `fl-serverapp-net-1`) by **immutable image tag + task-definition revision**, then publishes the UI (same as
+`make deploy-ui`):
 
 1. **FL quiesce reminder.** Printed on every deploy, not an enforced gate; with `HUB=prod` it is followed by an
    interactive confirmation, while staging stays non-interactive for scripted deploys.
@@ -309,7 +309,8 @@ This section is the mechanism (FLIP#751, FLIP#770).
    missing tag (builds are path-filtered, and flip-api's is test-gated via `workflow_run`) aborts with nothing
    deployed. A non-404 registry error is reported as such. Non-`ghcr.io` registries skip the manifest check (the
    LZA ECR pull-through cache, FLIP#749).
-4. **Per service**, a new task-definition revision is registered with only the app container's image tag swapped —
+4. **Per service**, a new task-definition revision is registered with only the app container's image tag swapped (on
+   Flower's `fl-server-net-1`, also the fleet-proxy and runtime-proxy sidecars') —
    containers are selected **by name**, never by index (the same convention as the `describe-tasks` digest check in
    [`TROUBLESHOOTING.md` §1.8](TROUBLESHOOTING.md)), robust to sidecar/ordering changes — and the service is
    repointed at it. If the repoint fails, the just-registered revision is deregistered again so the `max()` tracking
@@ -440,9 +441,8 @@ running fl-api's log shows a run lifetime or cannot be read, unless `FORCE=1`. B
 `FLOWER_KIT_DATE` is the date the hub runs (flip-api's `FLOWER_KITS_S3_URI`), since the copy to the hub syncs that
 date's keys onto the live EFS. The operator needs `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`,
 `ecs:RunTask`, `ecs:DescribeTasks` and `iam:PassRole` for the `efs-provision-certs` task definition,
-`ecs:UpdateService` and `ecs:ListTasks` on `fl-api-net-1`, `logs:FilterLogEvents` on `/ecs/fl-api-net-1`,
-`logs:GetLogEvents` on `/ecs/fl-server-net-1`, and S3 read and write under `fl-flower-participant-kits/` and
-`fl-flower-kit-state/`.
+`ecs:UpdateService` and `ecs:ListTasks` on `fl-api-net-1`, `logs:FilterLogEvents` on `/ecs/fl-api-net-1`, and S3
+read and write under `fl-flower-participant-kits/` and `fl-flower-kit-state/`.
 
 **After a backend switch, a minted slot can already be assigned.** The hub has one slot table for both backends
 (a trust keeps its `Trust_<N>` across a switch), but each script numbers past its own backend's kits or keys only.
@@ -647,9 +647,10 @@ Maintainer notes the manual leaves out:
 - The log buckets default to subdomain-derived names (`flip-access-logs-`/`flip-cf-logs-<HUB_DOMAIN>`), and
   `HUB_DOMAIN` keeps its post-cutover value on LZA, so `ACCESS_LOGS_BUCKET_NAME` is overridden into the
   `flip-lza-*` namespace — bucket names are global.
-- With `MANAGE_DNS=false` the zone lookup, every Route 53 record and both DNS-validated ACM certs are skipped. The
-  workload CloudFront is gated off on LZA anyway, so `terraform output CloudfrontDistributionDomain` is null there by
-  design. The zone stays in the networking account, so `MANAGE_DNS` stays `false`.
+- With `MANAGE_DNS=false` the public zone lookup, the DNS-validated ACM cert and its validation records are skipped
+  (the private `fl_server_bare_name` zone in `fl_ingress_lza.tf` is declared either way). The workload account holds
+  no CloudFront distribution: the edge is the platform's. The zone stays in the networking account, so `MANAGE_DNS`
+  stays `false`.
 - The internal NLB's web listener is TLS, on the certificate `aicentre-lza-iac` issues into the account for
   `HUB_DOMAIN` (`fl_ingress_lza.tf`, FLIP#1797); the plan fails until it is ISSUED. The relay passes TLS through,
   so the environment's edge origin must be https-only (`origin_tls`, aicentre-lza-iac#99). The edge checks the
@@ -760,9 +761,9 @@ deploy/aws/
 │   └── terraform_ci_bootstrap/ # CI plan/apply roles, permissions boundary, state bucket (not applied by this root)
 ```
 
-The Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) run on **ECS
-Fargate**. `aws_instance.ec2_instance` is an intentional minimum-viable SSM bastion for ad-hoc
-PostgreSQL and network diagnostics: it runs no application containers, has no inbound security-group
+The Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower
+`fl-serverapp-net-1`) run on **ECS Fargate**. `aws_instance.ec2_instance` is an intentional minimum-viable SSM
+bastion for ad-hoc PostgreSQL and network diagnostics: it runs no application containers, has no inbound security-group
 rules, and carries only the SSM managed IAM policy. The internal NLB's web and FL-server listeners
 forward to ECS Fargate `target_type=ip` target groups
 (`aws_lb_target_group.ecs_flip_api`, `aws_lb_target_group.ecs_fl_server_tcp`).
@@ -779,20 +780,18 @@ make destroy HUB=<stag|prod>
 
 **What gets destroyed:**
 
-- Central Hub SSM bastion instance
-- ECS Fargate cluster, services, task definitions, and EFS file systems
-- The internal Network Load Balancer (NLB)
-- Cloud Map private DNS namespace
-- RDS database (in `stag` only — `prod` is protected, see [RDS lifecycle](#rds-lifecycle-stag-vs-prod))
-- Security groups (the VPC and subnets are the platform's)
-- IAM roles and policies (EC2 + ECS execution/task roles)
-- SSM Parameter Store entries
+- Central Hub SSM bastion instance, its key pair, instance profile and IAM role
+- RDS database, after a final snapshot in `prod` (refused while deletion protection is on, see
+  [RDS lifecycle](#rds-lifecycle-stag-vs-prod)), and its parameter and subnet groups
+- The bastion, RDS and ALB security groups (the VPC and subnets are the platform's)
+- SES email templates
 
 **What gets preserved:**
 
 - Cognito User Pool and users (authentication data)
 - Secrets Manager secret (FLIP_API configuration)
 - S3 buckets — both the application buckets and the AI Centre bucket (see [FLIP application S3 buckets](#flip-application-s3-buckets))
+- The ECS cluster and services, EFS, the internal NLB, Cloud Map, the ACM certificate and Route 53 records
 
 #### RDS lifecycle (stag vs prod)
 
@@ -903,7 +902,7 @@ bash scripts/tflint_lint.sh                # or directly, from this directory
 
 It needs tflint at the version pinned in [`scripts/tflint_lint.sh`](scripts/tflint_lint.sh) (GitHub release
 binaries; Homebrew no longer packages it) and downloads the AWS ruleset plugin on first run (`GITHUB_TOKEN`
-lifts the anonymous rate limit). Every directory holding `.tf` files — both roots, `ci/` and each module — is
+lifts the anonymous rate limit). Every directory holding `.tf` files — the root, `ci/` and each module — is
 linted on its own. A deliberate exception is acknowledged in-code with `# tflint-ignore: <rule_name> # <why>` on
 the line above the flagged block, never by disabling the rule (any separator other than that second `#`, such as
 `-- why`, makes tflint ignore the annotation). Like the checkov lint, the script
@@ -1174,7 +1173,7 @@ Run against staging this found a batch of differences from the checked-out
 plans as `must be replaced` against a `prevent_destroy` lifecycle rule, a stale
 `FLARE_KIT_DATE`, and rotated service keys. Several
 were not stale but **absent**, which is worse: the Makefile exports
-`JOB_RESOURCE_SPEC_*` either
+most `TF_VAR_*` inputs either
 unconditionally or behind a `?=` default, so an absent key arrives at Terraform as
 `""` or as the Makefile's own default and **does not** fall back to the
 `variables.tf` one.
@@ -1320,16 +1319,6 @@ apply run:
 production 2026-10-06), so there is no estate to roll back to: recovery is the
 break-glass laptop apply against the LZA account.
 
-**Two things the Terraform pipeline does not cover.** `docker_build_xnat_web.yml`
-assumes the older, over-broad role `GitHubAction-AssumeRoleWithAction-FLIP`
-(trusting `repo:londonaicentre/FLIP:*`, created outside this repository) through
-three **repository-level** variables — `AWS_ROLE_TO_ASSUME`,
-`AWS_ROLE_SESSION_NAME`, `AWS_REGION` — rather than through an environment. If it
-is to keep working in the new account, that role and those three variables have to
-follow. It is recorded as a known finding in FLIP#962 and predates this pipeline;
-the migration is the opportunity to retire it. The bootstrap's roles are additive
-and do not depend on it.
-
 ### What an automated apply will not do
 
 Two hazards would make an unattended apply unsafe. Both are handled in the
@@ -1400,7 +1389,7 @@ error waits the full budget. A release apply is unaffected: the resolver probes 
 in-flight run (FLIP#770). A runner cannot ask the hub whether one is in flight —
 `GET /fl/quiesce` needs a Cognito session (and prod runs `ENFORCE_MFA=true`),
 and the scheduler state is in a private subnet. So `scripts/check-fl-plan-impact.sh` asks the plan
-instead: if the plan changes `fl-server-net-1` / `fl-api-net-1` (task definition
+instead: if the plan changes `fl-server-net-1` / `fl-api-net-1` / Flower's `fl-serverapp-net-1` (task definition
 or service), or deletes any EFS resource, the job **holds** and names what it
 found. Everything else — IAM, S3, SSM, and a plain `flip-api` roll — applies
 unattended.
@@ -1502,13 +1491,13 @@ deleted. Under a fixed `name`, Terraform deletes first: the group's rules go, th
 `DependencyViolation` after 15 minutes, and whatever the group admitted stays cut off. v0.16.0's production apply
 failed this way on `ecs_fl_api`, and flip-api could not reach the FL API until the apply was finished by hand.
 
-The three ECS groups (`ecs_sg.tf`) take a `name_prefix` and `create_before_destroy`, and so does every rule that
-names them. A replacement then creates the new group and its rules, moves the service onto it (a rolling
+The ECS groups (`ecs_sg.tf`; three, four on Flower) take a `name_prefix` and `create_before_destroy`, and so does
+every rule that names them. A replacement then creates the new group and its rules, moves the service onto it (a rolling
 deployment), and deletes the old group once the old task has stopped. The old rules still go before the old task
 stops, so a replacement costs a minute or two while the new task starts: do it in a quiet FL window. Moving
 `fl-server-net-1` or `fl-api-net-1` to a new group starts a new task, which the FL gate above holds like any other
 FL change. On NVFLARE the trusts' FL clients reconnect by themselves, and the server gives each its organisation
-back (FLIP#2158). On Flower the key-registration one-shot re-runs by itself.
+back (FLIP#2158). On Flower the new SuperLink task's supervisor registers every SuperNode key on EFS as it starts.
 
 `scripts/check-sg-replacement.sh` refuses any plan that replaces a group delete-first, or create-first under a
 fixed name (a group inherits `create_before_destroy` from a rule that names it, then collides with its own name).
@@ -1616,8 +1605,8 @@ Two more pipeline-level escapes:
 
 - **A plan is stuck on the state lock.** PR plans run with `-lock=false` and never
   take it. An apply does; `make force-unlock LOCK_ID=<id>` releases it.
-- **An apply must not run.** Disable `terraform_apply.yml` in the Actions tab, or
-  revert the merge — the workflow only acts on `deploy/aws/**` changes.
+- **An apply must not run.** Disable `terraform_apply.yml` in the Actions tab. Reverting the merge is no escape:
+  the workflow runs on every push to `develop` and `main`, so the revert's own push applies too.
 
 ### Staging is stopped between deploys ([FLIP#1596](https://github.com/londonaicentre/FLIP/issues/1596))
 
@@ -1758,7 +1747,7 @@ commit a re-render whose only change is the graphviz that made it.
 ### Central Hub Infrastructure
 
 - **Network**: the accelerator-provisioned VPC, discovered by Name tag (`network_lza.tf`): compute in its TGW-routed **app** subnets, RDS in the isolated **data** subnets. No IGW and no NAT — AWS APIs go through the estate's central interface endpoints, images through the in-account ECR pull-through cache.
-- **ECS Fargate cluster**: Runs the Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) as awsvpc tasks in the **app subnets**. Task definitions, services, and per-service security groups live in `ecs*.tf` and `iam_ecs.tf`.
+- **ECS Fargate cluster**: Runs the Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower `fl-serverapp-net-1`) as awsvpc tasks in the **app subnets**. Task definitions, services, and per-service security groups live in `ecs*.tf` and `iam_ecs.tf`.
 - **Central Hub SSM bastion**: t3.micro instance with a 10 GB root volume in a **private subnet**. It carries only the SSM managed IAM policy and a PostgreSQL client for ad-hoc RDS operations; application workloads run on ECS Fargate.
 - **Internal NLB** (`module.fl_server_internal_nlb`, `fl_ingress_lza.tf`): one static private IP per app subnet, which the networking account's edge registers once as targets. A `:443` web listener forwards to the `ecs-flip-api-lza` target group (TLS on the ACM certificate, ending at the NLB) and an `FL_SERVER_PORT` listener to the `fl-server-net-1` target group. Its security group admits the networking ingress CIDRs, plus, on NVFLARE, fl-api's security group on the FL port (its FLARE admin kit dials the bare `fl-server-net-1` name, which resolves here); nothing else in the VPC, the bastion included. **Why an NLB?** FLARE FL traffic is end-to-end mutual TLS (a WebSocket inside it), and a Layer 7 load balancer terminates TLS, which breaks FLARE's own certificate handshake. An NLB (Layer 4) does raw TCP pass-through, so the FL client and FL server complete their mTLS handshake untouched. The driver being called `http` does not change this: the WebSocket runs inside that mutual TLS, and the server checks each trust's client certificate against FLIP's root CA in the handshake. NVFLARE's `connection_security: tls` would let an ALB or CloudFront end TLS, but the server would then stop asking for a client certificate and a trust's identity would rest on NVFLARE's own registration tokens alone, so FLIP keeps `mtls`. A Flower SuperNode authenticates in the application layer and its fleet proxy ends TLS itself, so it would survive an L7 front; it shares the NLB to keep one FL path for both backends.
 - **Edge (networking account)**: CloudFront with its WAF, serving the UI bucket over cross-account OAC and relaying `/api/*`, and an internet-facing edge NLB for FL traffic — declared in aicentre-lza-iac, not here.
@@ -1766,7 +1755,7 @@ commit a re-render whose only change is the graphviz that made it.
 - **Route53**: a private hosted zone resolving the FL server's bare name to the internal NLB for fl-api's FLARE admin kit; the public records live in the networking account.
 - **EFS**: Shared file systems and access points used by the FL services for workspace volumes (configs, certs, transfer dir). Mount targets live in the **app subnets**.
 - **Cloud Map (Service Discovery)**: Private DNS namespace `flip.local` used for ECS task-to-task resolution (e.g. `fl-api-net-1.flip.local`).
-- **RDS**: PostgreSQL 17 managed database (Terraform default, see `var.postgres_version`), in the **data subnets**. Subnet group + security group ingress restricted to the Central Hub bastion SG and the `flip-api` ECS task SG.
+- **RDS**: PostgreSQL 17 managed database (Terraform default, see `var.postgres_version`), in the **data subnets**. Subnet group + security group ingress restricted to the Central Hub bastion SG and the RDS Proxy SG (`flip-api` reaches the database through the proxy).
 - **CloudWatch**: Logging and monitoring for ECS tasks. The minimal Central Hub bastion does not run the CloudWatch agent.
 - **Secrets Manager**: Secure storage for API secrets and database credentials (`FLIP_API` secret).
 - **SSM Parameter Store**: Configuration values read by ECS tasks at startup — bucket URIs, internal service URL.
@@ -1778,7 +1767,7 @@ commit a re-render whose only change is the graphviz that made it.
 | --- | --- | --- |
 | Internal NLB | **App** | One static private IP per subnet (`.251`), registered once by the edge |
 | Central Hub SSM bastion (`aws_instance.ec2_instance`) | **App** | t3.micro, 10 GB; no inbound rules or app workloads; `psql` + SSM only |
-| ECS Fargate tasks (`flip-api`, `fl-api-net-1`, `fl-server-net-1`) | **App** | `assign_public_ip = false`, awsvpc ENIs |
+| ECS Fargate tasks (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, Flower's `fl-serverapp-net-1`) | **App** | `assign_public_ip = false`, awsvpc ENIs |
 | RDS Proxy | **App** | |
 | RDS (PostgreSQL) | **Data** | Local routes only |
 | EFS mount targets | **App** | One per AZ |
@@ -1801,9 +1790,9 @@ Ingress at the internal NLB (not at any EC2 SG — the bastion has no inbound ru
 
 Ports referenced internally only (no internet-facing ingress; reached only from inside the VPC or from the load balancers):
 
-- **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks) reach it.
+- **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks; on Flower also the `ecs-fl-serverapp` SG) reach it.
 - **8000** — `fl-api-net-1` ECS task port (`local.api_container_port`). Cloud Map internal only; no LB and no external ingress.
-- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG and the `flip-api` ECS task SG.
+- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG and the RDS Proxy SG; the proxy admits the `flip-api` ECS task SG.
 - **Trust API** — no inbound port needed; trusts poll the hub outbound.
 
 ### Security-group egress
@@ -1974,13 +1963,14 @@ Changes to template files are automatically picked up on next `terraform apply` 
 
 ### Template Placeholders
 
-**Cognito templates** use single-brace placeholders substituted by AWS Cognito:
+**Cognito templates** use single-brace placeholders substituted by AWS Cognito, except `{hub_domain}`, which
+Terraform fills in (`modules/cognito/main.tf`):
 
 | Placeholder | Replaced By | Example |
 | --- | --- | --- |
 | `{username}` | Cognito username (email) | <john.smith@example.com> |
 | `{####}` | 6-digit temporary password or verification code | 123456 |
-| `{hub_domain}` | ALB domain from Terraform var | flip-app.example.com |
+| `{hub_domain}` | Terraform, with the UI origin's host (`sign_in_hostname`) | flip-app.example.com |
 | `{## Reset Password ##}` | Cognito-substituted reset link (link text between `{##` and `##}`) | \<a>Reset Password\</a> |
 
 **SES templates** use double-brace (Mustache) placeholders substituted at send time:

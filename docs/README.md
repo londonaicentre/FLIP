@@ -63,7 +63,8 @@ FLIP_DOCS_SKIP_DIAGRAMS=1 FLIP_DOCS_SKIP_GIF_FETCH=1 make -C docs docs
 make -C docs test
 ```
 
-Runs the GIF fetcher, publisher and release-tagger suites.
+Runs the GIF fetcher, publisher and release-tagger suites, the `conf.py` hook tests, the rst↔spec wiring guard
+and the GIF workflow's tests, then ruff over the docs scripts.
 
 ## Documentation GIFs
 
@@ -74,7 +75,8 @@ run was 95% of a clone). Instead:
 
 - `.github/workflows/regenerate_docs_gifs.yml` runs on every push to `develop` that touches `flip-ui/src/**`,
   the Cypress docs harness (`flip-ui/test/cypress/docs/**`, `cypress.docs.config.ts`,
-  `scripts/videos-to-gifs.sh`) or the workflow itself, or by hand via *Run workflow*: its `record` job mints
+  `scripts/videos-to-gifs.sh`), `docs/scripts/live-recorded-gifs.txt` or the workflow itself, or by hand via
+  *Run workflow*: its `record` job mints
   the version `YYYYMMDDTHHMMSSZ-<sha7>`, records the demo specs under
   `flip-ui/test/cypress/docs/<category>/<name>.spec.ts` and converts each video to
   `docs/source/assets/generated/gifs/<category>/<name>.gif` with `ffmpeg`; its `publish` job — **`develop`

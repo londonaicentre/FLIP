@@ -23,9 +23,13 @@ they would only ever fail trying to reach `londonaicentre`-owned resources — s
 `if: github.repository == 'londonaicentre/FLIP'` and shows up as **skipped** (neutral, not a red failure) on fork
 pushes. These are:
 
-- **Image publishing** — `Build and Push FLARE/Flower FL Docker Images`, and the `orthanc`, `xnat-*`, `flip-api`,
-  and `trust-*` GHCR build-and-push workflows.
-- **Releases** — `release.yml` and `release-pypi.yml` (git tags, GitHub releases, PyPI publishing).
+- **Image publishing** — `Build and Push FLARE/Flower FL Docker Images`, the `orthanc`, `omop-db`, `monailabel`,
+  `xnat-*`, `flip-api` and `trust-*` GHCR build-and-push workflows, and `mirror_images.yml`.
+- **Releases** — `release.yml` and `release-pypi.yml` (git tags, GitHub releases, PyPI publishing), and
+  `staging_candidate.yml`.
+- **Deploys** — `terraform_plan.yml`, `terraform_apply.yml`, `terraform_drift.yml` and `staging_lifecycle.yml`,
+  which a fork can turn on with the `TF_CI_ON_FORK` repository variable.
+- **Docs GIFs** — `regenerate_docs_gifs.yml`.
 
 Everything that **validates** your change still runs, and a red result is a real failure to fix: lint,
 type-checking, unit and integration tests, docs, Terraform validation, Helm tests, and secret scanning.
@@ -155,7 +159,7 @@ FLIP#1589), neither holding hub credentials:
 | `trust/deploy/terraform/snowflake-platform` | break glass | a **person** user with **MFA**, `ACCOUNTADMIN`, or the role that owns objects with `account_admin = false` | rarely, by hand, never in CI |
 | `trust/deploy/terraform/snowflake` | workload | `FLIP_<CODE>_DEPLOY_USER` (`TYPE = SERVICE`, key pair) | every deploy |
 
-The identity root creates the six `FLIP_<CODE>_*` roles, the role hierarchy and the deploy
+The identity root creates the seven `FLIP_<CODE>_*` roles, the role hierarchy and the deploy
 `SERVICE` user. The platform root creates the account's security objects: the egress integration, the account
 network/password/session policies, the event table and `EVENT_TABLE` parameter, the resource
 monitor and the trust warehouse it is attached to (assigning a monitor needs `ACCOUNTADMIN`), and
@@ -184,7 +188,7 @@ invariants no plan can show without an account. In the workload root: no `snowfl
 no user, no integration, no network/password/session policy, no account parameter and no
 `on_account` grant (all of those belong to the platform root), plus no grant to `PUBLIC`,
 server-side encryption on every stage, and auto-suspend on every compute pool. In the platform
-root: the deploy role receives exactly those four account privileges and no others, the
+root: the deploy role receives exactly those three account privileges and no others, the
 break-glass identity authenticates with MFA, and no password, passcode or key is ever a Terraform
 variable. Read both READMEs before changing either: secrets are written by `make sync-kit`
 (FLIP#1582), never by Terraform.

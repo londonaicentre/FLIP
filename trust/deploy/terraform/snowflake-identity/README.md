@@ -13,7 +13,7 @@
 
 # Snowflake identity tier (FLIP#1581, epic #1589)
 
-The six `FLIP_<CODE>_*` roles, their hierarchy and the deploy `SERVICE` user. Nothing else: no
+The seven `FLIP_<CODE>_*` roles, their hierarchy and the deploy `SERVICE` user. Nothing else: no
 object that holds data, no privilege on one, no person user.
 
 It is the first of three roots, each with its own state and its own role:

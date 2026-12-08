@@ -45,7 +45,7 @@ Quick checks, in order
 
    # 3. OMOP data is there
    kubectl exec -n flip-trust trust-release-flip-trust-omop-db-0 -- \
-     psql -U omop -d omop -c "SELECT COUNT(*) FROM omop.image_occurrence;"
+     psql -U postgres -d trustomopdb -c "SELECT COUNT(*) FROM omop.image_occurrence;"
 
    # 4. XNAT's retrieval queue and log
    kubectl exec -n flip-trust trust-release-flip-trust-xnat-db-0 -- psql -U xnat -d xnat -c \
@@ -411,8 +411,8 @@ Deploy reports ``xnat-init did not complete``
 =============================================
 
 **Symptom.** ``make deploy`` (or ``deploy-trust-k8s`` / ``upgrade-trust-k8s``) prints ``the release is live and
-rolled out, but xnat-init did not complete`` after ``❌  XNAT init failed — check logs:``. A plain ``helm install``
-or ``helm upgrade`` of the chart, which still runs ``xnat-init`` as a hook, reports the same thing as
+rolled out, but xnat-init did not complete`` after ``❌  XNAT init failed (<reason>) — check logs:``. A plain
+``helm install`` or ``helm upgrade`` of the chart, which still runs ``xnat-init`` as a hook, reports the same thing as
 ``resource Job/flip-trust/trust-release-flip-trust-xnat-init not ready``.
 
 **Cause.** The ``xnat-init`` job, which configures XNAT after each install or upgrade, ran longer than the wait
@@ -425,7 +425,7 @@ common failure on a cluster you run yourself.
 .. code-block:: shell
 
    kubectl get job -n flip-trust -w
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=90m
 
 If the job is wedged rather than slow, run ``make -C trust/deploy/helm xnat-init`` on its own, where its logs are
 easy to read; the release does not need deploying again. "The wait budget" under Step 4
@@ -586,7 +586,7 @@ duration:
 
 .. code-block:: shell
 
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=90m
 
 If a stalled pod from reason 2 is still stuck, delete it (``kubectl -n flip-trust delete pod <pod>``) so the new one
 can take the volume. Then confirm the pod was replaced and send a test study:
@@ -858,7 +858,7 @@ finish; the job controller retries each at most a minute apart.
    kubectl get jobs -n flip-trust -l XNAT_PROJECT -o json | jq -r '.items[]
      | select(.spec.template.spec.containers[0].resources.limits.cpu != null) | .metadata.name'
 
-**Fix.** If the registration still shows ``1000`` / ``1``, run ``helm upgrade`` (it re-runs the ``xnat-init`` hook).
+**Fix.** If the registration still shows ``1000`` / ``1``, run ``make -C trust/deploy/helm xnat-init``.
 Then delete the jobs the last command lists (``... | xargs kubectl delete job -n flip-trust``). The scans they were
 for stay unconverted, so relaunch dcm2niix on them (:ref:`ts-k8s-nifti-backlog`); the cap paces them.
 ``make -C trust/deploy/helm selftest`` checks that a conversion completes.
@@ -946,7 +946,7 @@ are archived a few minutes later.
 The chart refuses to render with a real PACS
 ============================================
 
-With ``pacs.host`` set to the Trust's PACS, ``helm`` stops with a message starting ``pacs.host is <host> but …``.
+With ``pacs.host`` set to the Trust's PACS, ``helm`` stops with a message starting ``pacs.host is <host>``.
 Each message names its fix:
 
 .. list-table::
@@ -1247,8 +1247,8 @@ Defaults for the mocked Orthanc; a real PACS overrides them through the values n
      - Answers C-FIND and C-MOVE
 
 XNAT queries the PACS under the receiver's own AE title, so there is no separate AE for imaging-api. The receiver's
-expected settings in XNAT's database are ``ae_title=XNAT, port=8104, direct_archive=t, custom_processing=t,
-identifier=dqrObjectIdentifier``:
+expected settings in XNAT's database are ``ae_title=FLIP_XNAT`` (``xnat.web.dicomAet``), ``port=8104,
+direct_archive=t, custom_processing=t, identifier=dqrObjectIdentifier``:
 
 .. code-block:: shell
 
@@ -1273,7 +1273,7 @@ The chart ships no DICOM test pod. Start a throwaway pod from any image with DCM
    kubectl exec -n flip-trust <dcmtk-pod> -- findscu -aet DCMTK -aec ORTHANC orthanc 4242 \
      -k "QueryRetrieveLevel=STUDY" -k "StudyInstanceUID=" -k "AccessionNumber="
    # Send one study to XNAT
-   kubectl exec -n flip-trust <dcmtk-pod> -- movescu -aet DCMTK -aec ORTHANC -aem XNAT orthanc 4242 \
+   kubectl exec -n flip-trust <dcmtk-pod> -- movescu -aet DCMTK -aec ORTHANC -aem FLIP_XNAT orthanc 4242 \
      -k "QueryRetrieveLevel=STUDY" -k "StudyInstanceUID=<uid>"
 
 Aim C-ECHO at ``xnat-web-dicom``, not ``xnat-web``, which serves the web console only. A passing C-ECHO does not

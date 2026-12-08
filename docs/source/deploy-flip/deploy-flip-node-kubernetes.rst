@@ -410,7 +410,8 @@ with ``flClient.kit.source=secret``:
   ``deploy``, ``deploy-trust-k8s`` and ``upgrade-trust-k8s`` with that ``KIT`` then applies it. A run without it
   moves PGDATA back to the volume root (both databases crash-loop) and looks for the kit on the node (the FL client
   stays ``Pending``).
-- On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class). The
+- On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class, plus XNAT's archive
+  on the ``ReadWriteMany`` ``xnat-efs`` class). The
   :doc:`EKS root <deploy-flip-node-aws-eks>` creates the cluster and runs both steps for you with
   ``make -C trust/deploy/terraform/aws/eks join``; the :doc:`AKS root <deploy-flip-node-azure-aks>` does the same
   with ``make -C trust/deploy/terraform/azure/aks join``.
@@ -443,7 +444,8 @@ This runs, in order:
 #. **Preflight.** Checks tools and versions, cluster access, a default StorageClass, the chart files and the kit, and
    runs ``helm lint``. A failed required check stops the deploy; a missing default StorageClass is only a warning.
 #. **Install.** ``helm upgrade --install`` of release ``trust-release`` into namespace ``flip-trust``, with the
-   chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order.
+   chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order. It then waits for the core
+   workloads to roll out and runs the ``xnat-init`` job (see the wait budget below).
 #. **Keys.** Patches the kit's per-trust keys into the release Secret and restarts trust-api, imaging-api and
    data-access-api. This runs even if the install step failed, so trust-api never polls with a stale key; the
    command still exits with the install's status.

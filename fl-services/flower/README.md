@@ -302,7 +302,7 @@ make -C fl-services/flower provision-add-supernode KEY_NUMBER=<n> OUT_DIR=<dir> 
 ```
 
 On a stag/prod hub, do not call it by hand. One command mints the next `N` key pairs and makes them
-claimable, with no Terraform apply and no SuperLink restart (FLIP#1942):
+claimable, with no Terraform apply and no SuperLink redeploy (FLIP#1942):
 
 ```bash
 make -C deploy/aws add-fl-kits N=<n> HUB=<stag|prod>

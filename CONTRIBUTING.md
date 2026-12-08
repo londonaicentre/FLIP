@@ -139,8 +139,8 @@ above it) and the root `AGENTS.md` is skipped — you lose the repo's main instr
 
 ### Python environment management
 
-FLIP uses [UV](https://docs.astral.sh/uv) for all Python services. Each service has a `pyproject.toml` and a
-`.python-version` file in its root directory.
+FLIP uses [UV](https://docs.astral.sh/uv) for all Python services. Each service has a `pyproject.toml` in its root
+directory, and takes its Python version from the nearest `.python-version` file: its own, or the repository root's.
 
 To install dependencies for a service:
 
@@ -366,7 +366,7 @@ services:
       context: ../path/to/service
       dockerfile: Dockerfile
     ports:
-      - "8080:8080"
+      - "${HUB_BIND_ADDRESS:-127.0.0.1}:8080:8080"
     volumes:
       - ../path/to/service:/app
     depends_on:
@@ -391,6 +391,6 @@ new-service/
 Optionally add Makefile shortcuts at the repository root:
 
 ```makefile
-new-service:
-    docker compose --project-directory deploy -f deploy/compose/compose.development.yml up -d new-service
+new-service: _check-compose-project-owner
+	$(DOCKER_COMMAND) up -d new-service
 ```

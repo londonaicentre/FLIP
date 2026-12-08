@@ -24,7 +24,7 @@ one of the following is a place where a wrong assumption fails **silently** rath
 | Item | Where | Why it matters |
 | --- | --- | --- |
 | `LABELS` | `classifier_operator.py` | Channel order must match the training labels. Reversed labels produce a confident, wrong report. |
-| Activation | `post_process` in `compute()` | Must match the training loss. The FLIP xray tutorial uses BCE, so outputs are **independent sigmoid** labels — a softmax would turn two findings into one either/or choice. |
+| Activation | `torch.sigmoid` in `compute()` | Must match the training loss. The FLIP xray tutorial uses BCE, so outputs are **independent sigmoid** labels — a softmax would turn two findings into one either/or choice. |
 | Preprocessing | `pre` in `compute()` | Must mirror the app's validation transforms, not its training transforms (no random augmentation). |
 | Orientation | absent from `pre`, deliberately | **Do not copy an orientation transform from a training chain.** It served the training loader, not the model. See [Checking the orientation](#checking-the-orientation-for-your-own-model). |
 | Input size | `Resize(spatial_size=…)` | Must match what the network was trained on. |

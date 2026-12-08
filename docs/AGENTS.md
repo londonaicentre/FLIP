@@ -6,9 +6,9 @@
 |------|-------|
 | `source/overview.rst` | Project overview, architecture, motivation |
 | `source/components.rst` | Toctree of the component pages (Overview, Central Hub, FL nets, FL jobs, FL privacy, Trust APIs, OMOP, XNAT, PACS, Logging Stack) |
-| `source/sys-admin.rst` | System administration, deployment, auth configuration |
+| `source/sys-admin.rst` | System administration: projects and users, user roles, platform support, upgrading sites, trust auto-upgrade, backup and restore |
 | `source/user-guides.rst` | User-facing workflows and guides |
-| `source/api-reference.rst` | Auto-generated Python reference for `flip-utils` only (sphinx-autoapi; the hub and trust services are applications, not libraries); the REST endpoint table lives in `source/components/component-central-hub.rst` |
+| `source/api-reference.rst` | Auto-generated Python reference (sphinx-autoapi) for `flip-utils` (`flip`), the hub (`flip_api`) and the three trust services; the REST endpoint table lives in `source/components/component-central-hub.rst` |
 | `source/deploy-flip.rst` | Deployment section index: the Central Hub, a trust node, local development |
 | `source/working-with-flip-apps.rst` | Building FL apps (FLARE / Flower) |
 | `source/flip-workflow.rst` | End-to-end FLIP workflow |
@@ -16,7 +16,7 @@
 | `source/glossary.rst` | Terminology definitions |
 | `source/security.rst` | How FLIP addresses security at each layer (network, cloud estate, identity, clinical-data boundary, the FL process itself, storage/transport, supply chain) — written for partner trusts and information governance leads |
 | `source/governance-and-compliance.rst` | Who decides what in FLIP and how the platform maps onto NHS assurance frameworks — written for information governance/Caldicott functions and research ethics committees; companion to `security.rst` |
-| `source/paper.rst` | The FLIP paper (arXiv 2609.36001): citation, plus the guides reproducing its experiments under `source/paper/` (Ark+ fine-tuning, platform overhead) — last section of the Documentation toctree |
+| `source/paper.rst` | The FLIP paper (arXiv 2609.36001): citation, plus the guides reproducing its experiments under `source/paper/` (Ark+ fine-tuning, platform overhead) — the `Research` section of the `index.rst` toctree |
 | `source/troubleshooting.rst` | Troubleshooting section index (symptom → cause → fix pages under `source/troubleshooting/`) |
 | `source/release-notes.rst` | Where release notes live (GitHub Releases) and how releases are versioned |
 
@@ -54,14 +54,15 @@ cd docs && make docs     # Build Sphinx HTML documentation
 cd docs && make test     # pytest over tests/ + ruff over scripts/, tests/, conf.py
 ```
 
-The build needs graphviz (`dot`) on PATH: `conf.py`'s `builder-inited` hook renders the Central Hub AWS
-diagrams from `deploy/aws/architecture/central_hub.py` into the gitignored
+The build needs graphviz (`dot`) on PATH: `conf.py`'s `builder-inited` hook renders the architecture
+diagrams (the Central Hub's from `deploy/aws/architecture/central_hub.py`, the trust nodes' on AWS EC2, Amazon
+EKS and Azure from `trust/deploy/terraform/{aws/ec2,aws/eks,azure}/architecture/`) into the gitignored
 `source/assets/generated/` and fails loudly without it (ReadTheDocs installs it via `build.apt_packages`,
 the CI jobs via `.github/actions/install-graphviz`, which retries a mirror outage, FLIP#1988). A ReadTheDocs build
 that fails in its `apt_packages` step (`apt-get update`, `Failed to fetch … archive.ubuntu.com`) never reached
 Sphinx: it is an Ubuntu mirror outage, which no project setting can retry (that step runs before any build job,
 and the jobs have no root), so rebuild it from the ReadTheDocs UI rather than looking for a docs error. `FLIP_DOCS_SKIP_DIAGRAMS=1 make docs` builds text-only on a host without
-graphviz — with a warning, and missing-image warnings on the Central Hub page. Pages renamed in FLIP#364
+graphviz — with a warning, and missing-image warnings on the Central Hub and trust-node deployment pages. Pages renamed in FLIP#364
 keep their old URLs through `sphinx-reredirects` (`redirects` in `conf.py`).
 
 The user-guide GIFs are **not tracked in git** (FLIP#1236). A second `builder-inited` hook in `conf.py` fetches
@@ -86,5 +87,5 @@ GIFs that need a live trust (the MONAI Label walkthrough: GPU + the real XNAT OH
 wiring test and the publisher treat them alike. They are cut by `make -C trust/monailabel-demo demo-gifs` and
 published by hand to dataset branch `pr-<N>` of the PR that re-cuts them (its preview shows them). The list pins
 each one's sha256, so a CI publish, which cannot record them, fetches exactly the reviewed bytes from whichever
-dataset branch holds them (`main`, else any `pr-<N>`): a cancelled merge run loses nothing, and a dataset branch
+dataset ref holds them (the branch it publishes to, `main`, any `pr-<N>`, then any tag): a cancelled merge run loses nothing, and a dataset branch
 edited after review changes nothing.

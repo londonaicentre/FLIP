@@ -755,5 +755,5 @@ Common pitfalls
   fails. On the platform, the template's ``pyproject.toml`` (under ``fl-apps/flower/<job_type>/``) is what FLIP's
   overrides and your ``config.toml`` are checked against; an uploaded ``pyproject.toml`` is not used.
 - **One failing accession aborting the round.** If a Trust lacks the requested ``ResourceType`` for an accession,
-  ``get_by_accession_number`` raises. Wrap the call in ``try / except`` and skip that accession, so one bad study
-  does not abort the round.
+  ``StudyFetcher.fetch`` returns ``None``. Skip that accession, so one bad study does not abort the round; any other
+  error is about the Trust, so do not catch it.

@@ -295,7 +295,7 @@ The receiver is **published on the host only when the kit names a real PACS**: `
 the receiver over the container network. ``XNAT_WEB_PORT`` and ``XNAT_PORT`` must still differ on every kit, so a
 trust can move to a real PACS without reallocating ports.
 
-Trusts on FLIP v0.6.0 to v0.15.0 published the receiver whatever the PACS. A trust on the mocked PACS stops publishing
+Trusts on FLIP v0.6.0 to v0.16.2 published the receiver whatever the PACS. A trust on the mocked PACS stops publishing
 it at its next upgrade.
 
 Where it is published, the publication binds **every interface** of the host, not just loopback, and a host firewall

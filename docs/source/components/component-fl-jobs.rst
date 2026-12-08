@@ -359,7 +359,8 @@ round) return the local copy after a small check with XNAT, which downloads agai
    (``NIFTI_TO_SEG=true`` in its kit file), that resource becomes a DICOM-SEG ROI collection the XNAT OHIF
    viewer draws. One mask per scan; the worked example is the TotalSegmentator inference tutorial.
 
-**Communication with the Central Hub:**
+**Communication with the Central Hub** (from the FL server only; FL clients hold no hub credential, so a trainer
+publishes its metrics with FLARE's ``SummaryWriter`` or in its Flower reply, and the server forwards them):
 
 ``flip.update_status(model_id, new_model_status)``
    Updates the hub on the status of the running model, such as training started, or an error.

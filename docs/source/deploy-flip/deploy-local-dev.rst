@@ -376,9 +376,9 @@ minutes):
 
    make e2e_smoke
 
-The smoke test talks to ``http://localhost:8080/api``. If you changed
-``API_PORT``, point it at your port instead:
-``FLIP_E2E_BASE_URL=http://127.0.0.1:<API_PORT>/api make e2e_smoke``.
+The smoke test talks to ``http://localhost:<API_PORT>/api``, the ``API_PORT``
+in ``.env.development`` (``8080`` by default). To point it at another hub,
+set ``FLIP_E2E_BASE_URL``: ``FLIP_E2E_BASE_URL=<hub URL>/api make e2e_smoke``.
 
 On a development stack the smoke test submits the x-ray tutorial's
 ``query_novocab.sql``, which needs no vocabulary. Pass
