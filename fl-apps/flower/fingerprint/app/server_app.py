@@ -11,7 +11,12 @@
 # limitations under the License.
 #
 
-"""standard-app: FLIP's standard-template Flower ServerApp (training-only, model-agnostic)."""
+"""fingerprint-app: the ServerApp of the fingerprint job type.
+
+The standard template's ServerApp on the fingerprint strategy. Nothing is trained: a round pools
+the sites' histograms, and the saved "model" is the pooled fingerprint. The results bundle keeps
+the standard template's shape (model file and results JSON) so the platform handles it unchanged.
+"""
 
 import json
 import os
@@ -107,7 +112,7 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
         raise
 
     log(INFO, f"\n{'=' * 60}")
-    log(INFO, "Training and evaluation complete!")
+    log(INFO, "Fingerprint pooled from every site")
     log(INFO, f"{'=' * 60}")
 
     # Get output directory from constants
@@ -120,9 +125,9 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
     try:
         state_dict = result.arrays.to_torch_state_dict()
         torch.save(state_dict, output_dir / FinalModelFilename)
-        log(INFO, "✓ Final model saved to %s", output_dir / FinalModelFilename)
+        log(INFO, "✓ Pooled fingerprint saved to %s", output_dir / FinalModelFilename)
     except Exception as e:
-        log(INFO, "Failed to save final model: %s", str(e))
+        log(INFO, "Failed to save the pooled fingerprint: %s", str(e))
         flip.update_status(model_id, ModelStatus.ERROR)
         return
 
@@ -203,6 +208,6 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
         flip.update_status(model_id, ModelStatus.ERROR)
         return
 
-    log(INFO, "\n✓ Training complete. All outputs saved to %s", output_dir)
-    log(INFO, "  - Model: %s", FinalModelFilename)
+    log(INFO, "\n✓ Fingerprint job complete. All outputs saved to %s", output_dir)
+    log(INFO, "  - Pooled fingerprint: %s", FinalModelFilename)
     log(INFO, "  - Results JSON: %s", CrossValResultsJsonFilename)

@@ -11,7 +11,7 @@
 # limitations under the License.
 #
 
-"""Custom Federated Learning strategies."""
+"""The fingerprint job's strategy: FedAvg with per-client metrics, every site or none, and the pooled count."""
 
 from collections.abc import Iterable
 
