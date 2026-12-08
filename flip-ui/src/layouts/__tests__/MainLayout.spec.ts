@@ -389,6 +389,7 @@ describe("MainLayout", () => {
             await nextTick();
             pageMounts.length = 0;
 
+            mockRoute.path = "/project/abc/model/m2";
             mockRoute.params = {
                 projectId: "abc",
                 modelId: "m2"

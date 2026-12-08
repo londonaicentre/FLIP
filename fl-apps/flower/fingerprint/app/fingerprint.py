@@ -48,6 +48,7 @@ HARD_MIN_SITE_CASES = 10
 #: No site releases a spacing, shape, extent or crop-ratio bin holding fewer cases than this (a
 #: small cell in the statistical-disclosure-control sense); ``MIN_CELL_COUNT`` can only raise it.
 HARD_MIN_CELL_COUNT = 5
+_OUT_OF_RANGE = "a case falls outside the histogram ranges in config.json (see the site's own log)"
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,7 @@ def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) 
         extent = np.asarray(case.shape_after_crop) * np.asarray(case.spacing)
         if not np.all(np.isfinite(extent)):
             logger.info("site %s: a case's spacing %s is not a finite number", site_name, case.spacing)
-            raise ValueError("a case falls outside the histogram ranges in config.json (see the site's own log)")
+            raise ValueError(_OUT_OF_RANGE)
         binned = {
             "spacing": np.rint(np.asarray(case.spacing) / config["SPACING_BIN_MM"]).astype(int),
             "shape": np.asarray(case.shape_after_crop, dtype=int),
@@ -161,7 +162,7 @@ def site_statistics(cases: list[CaseFingerprint], config: dict, site_name: str) 
         for key, indices in binned.items():
             if np.any(indices < 1) or np.any(indices >= shapes[key][1]):
                 logger.info("site %s: a case's %s %s is outside the configured range", site_name, key, indices)
-                raise ValueError("a case falls outside the histogram ranges in config.json (see the site's own log)")
+                raise ValueError(_OUT_OF_RANGE)
             stats[key][np.arange(3), indices] += 1
         stats["relative_size"][int(round(case.relative_size_after_cropping * (RELATIVE_SIZE_BINS - 1)))] += 1
         for channel, values in enumerate(case.foreground_intensities):

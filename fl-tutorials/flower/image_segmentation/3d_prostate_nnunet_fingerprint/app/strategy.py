@@ -60,16 +60,6 @@ class FedAvgWithClientMetrics(FlipFedAvg):
     fingerprint's two rules on aggregation (see ``aggregate_train``).
     """
 
-    _train_dispatched = 0
-
-    def configure_train(
-        self, server_round: int, arrays: ArrayRecord, config: ConfigRecord, grid: Grid
-    ) -> Iterable[Message]:
-        """Dispatch the round's train tasks, remembering how many sites were asked."""
-        messages = list(super().configure_train(server_round, arrays, config, grid))
-        self._train_dispatched = len(messages)
-        return messages
-
     def configure_evaluate(
         self, server_round: int, arrays: ArrayRecord, config: ConfigRecord, grid: Grid
     ) -> Iterable[Message]:
@@ -109,7 +99,8 @@ class FedAvgWithClientMetrics(FlipFedAvg):
         arrays, metrics = super().aggregate_train(server_round, replies)
 
         fingerprints = [msg for msg in replies if not msg.has_error()]
-        expected = max(self._train_dispatched, self.min_train_nodes)
+        # The sites asked, as FlipFedAvg counted them for the hub's "k of m".
+        expected = max(self._telemetry.dispatched_count("train") or 0, self.min_train_nodes)
         if arrays is None or len(fingerprints) < expected:
             raise IncompleteFingerprintError(
                 f"{len(fingerprints)} of {expected} sites returned a fingerprint; a plan from part of the "

@@ -95,14 +95,12 @@ def edit_model(model_id: UUID, model_details: IModelDetails, user_id: UUID, sess
     if not model:
         raise ValueError(f"Model {model_id} not found")
     # The link is left alone when the request omits the field; an explicit null clears it.
-    link_sent = "derived_from_model_id" in model_details.model_fields_set
-    if link_sent:
+    if "derived_from_model_id" in model_details.model_fields_set:
         validate_derived_from(model_details.derived_from_model_id, model.project_id, session, model_id)
+        model.derived_from_model_id = model_details.derived_from_model_id
 
     model.name = model_details.name
     model.description = model_details.description
-    if link_sent:
-        model.derived_from_model_id = model_details.derived_from_model_id
 
     session.add(model)
     session.commit()
