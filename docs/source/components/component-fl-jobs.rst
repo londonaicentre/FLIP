@@ -348,9 +348,10 @@ round) return the local copy after a small check with XNAT, which downloads agai
    resource, that file is left as it is and the call raises ``FileExistsError``: the files listed before it are
    uploaded, the ones after it are not. Pass ``exist_ok=True`` to replace such a file instead.
 
-``flip.add_mask(project_id, accession_id, scan_id, mask, labels)``
+``flip.add_mask(project_id, accession_id, scan_id, mask, name, labels)``
    Stores a label mask on a scan: a NIfTI label map (one integer per structure, 0 for background) in the scan's
-   patient space, written under the upload folder as for ``add_resource``. ``labels`` maps each value to its
+   patient space. ``mask`` is the nibabel image and ``name`` the file name to store it under (``.nii`` or
+   ``.nii.gz``); the call writes it under the upload folder itself. ``labels`` maps each value to its
    name, or to a dict with ``name`` and optionally ``category``, ``type`` and ``modifier`` (each
    ``[code, scheme, meaning]``, such as SNOMED CT), ``color`` (``[r, g, b]``) and ``algorithm``. It writes them
    as ``labels.json`` beside the mask and uploads both to the scan's ``NIFTI_SEG`` resource

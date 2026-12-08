@@ -14,6 +14,7 @@
 
 import json
 import re
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -74,31 +75,55 @@ def test_a_malformed_label_map_is_refused(labels, message) -> None:
         labels_json(labels)
 
 
-def test_prod_writes_labels_json_beside_the_mask_and_uploads_it_last(tmp_path) -> None:
-    (tmp_path / "net-1" / "upload" / "ACC1").mkdir(parents=True)
+class FakeMask:
+    """Stands in for a nibabel image: ``to_filename`` is all flip.add_mask asks of it."""
+
+    def to_filename(self, filename: str) -> None:
+        Path(filename).write_bytes(b"nifti")
+
+
+def test_prod_writes_the_mask_and_labels_json_into_the_upload_folder_and_uploads_labels_last(tmp_path) -> None:
     flip = FLIPStandardProd()
     with (
         patch("flip.core.base.FlipConstants") as constants,
         patch.object(FLIPStandardProd, "add_resource") as add_resource,
     ):
         constants.IMAGES_DIR, constants.NET_ID = str(tmp_path), "net-1"
-        flip.add_mask("proj", "ACC1", "1", "ACC1/pred_1.nii.gz", {5: LIVER})
+        flip.add_mask("proj", "ACC1", "1", FakeMask(), "pred_1.nii.gz", {5: LIVER})
 
     add_resource.assert_called_once_with("proj", "ACC1", "1", MASK_RESOURCE, ["ACC1/pred_1.nii.gz", "ACC1/labels.json"])
-    assert json.loads((tmp_path / "net-1" / "upload" / "ACC1" / "labels.json").read_text()) == {"5": LIVER}
+    folder = tmp_path / "net-1" / "upload" / "ACC1"
+    assert (folder / "pred_1.nii.gz").read_bytes() == b"nifti"
+    assert json.loads((folder / "labels.json").read_text()) == {"5": LIVER}
 
 
-def test_a_mask_that_is_not_nifti_is_refused_before_anything_is_written(tmp_path) -> None:
+@pytest.mark.parametrize("name", ["pred_1.png", "ACC1/pred_1.nii.gz"], ids=["not-nifti", "with-folder"])
+def test_a_bad_mask_name_is_refused_before_anything_is_written(tmp_path, name) -> None:
     flip = FLIPStandardProd()
-    with patch.object(FLIPStandardProd, "add_resource") as add_resource, pytest.raises(ValueError, match="NIfTI"):
-        flip.add_mask("proj", "ACC1", "1", "ACC1/pred_1.png", {5: LIVER})
+    with (
+        patch("flip.core.base.FlipConstants") as constants,
+        patch.object(FLIPStandardProd, "add_resource") as add_resource,
+    ):
+        constants.IMAGES_DIR, constants.NET_ID = str(tmp_path), "net-1"
+        with pytest.raises(ValueError, match="NIfTI"):
+            flip.add_mask("proj", "ACC1", "1", FakeMask(), name, {5: LIVER})
     add_resource.assert_not_called()
+    assert not list(tmp_path.iterdir())
 
 
-def test_dev_checks_the_labels_but_uploads_nothing(tmp_path) -> None:
+def test_dev_checks_the_labels_and_uploads_nothing() -> None:
     flip = FLIPStandardDev()
     with patch.object(FLIPStandardDev, "add_resource") as add_resource:
-        flip.add_mask("proj", "ACC1", "1", "ACC1/pred_1.nii.gz", {5: LIVER})
+        flip.add_mask("proj", "ACC1", "1", FakeMask(), "pred_1.nii.gz", {5: LIVER})
         with pytest.raises(ValueError, match="background"):
-            flip.add_mask("proj", "ACC1", "1", "ACC1/pred_1.nii.gz", {0: "background"})
+            flip.add_mask("proj", "ACC1", "1", FakeMask(), "pred_1.nii.gz", {0: "background"})
     add_resource.assert_not_called()
+
+
+def test_dev_keeps_the_mask_under_dev_masks_dir_when_it_is_set(tmp_path) -> None:
+    flip = FLIPStandardDev()
+    with patch("flip.core.standard.FlipConstants") as constants:
+        constants.DEV_MASKS_DIR = str(tmp_path)
+        flip.add_mask("proj", "ACC1", "1", FakeMask(), "pred_1.nii.gz", {5: LIVER})
+
+    assert (tmp_path / "ACC1" / "pred_1.nii.gz").read_bytes() == b"nifti"

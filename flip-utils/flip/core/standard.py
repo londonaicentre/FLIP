@@ -38,7 +38,7 @@ from requests import HTTPError
 
 from flip.constants.flip_constants import MASK_RESOURCE, XNAT_ARCHIVE_DIR, FlipConstants, ModelStatus, ResourceType
 from flip.core.base import FLIPBase
-from flip.core.masks import labels_json
+from flip.core.masks import NiftiImage, check_mask_name, labels_json
 from flip.exceptions import ResultsUploadError
 from flip.schemas import DEFAULT_X_AXIS_LABEL, FLLogEvent, TrainingLog, TrainingMetrics
 from flip.utils.utils import Utils
@@ -871,15 +871,21 @@ class FLIPStandardDev(FLIPBase):
         project_id: str,
         accession_id: str,
         scan_id: str,
-        mask: str,
+        mask: NiftiImage,
+        name: str,
         labels: dict[int, str | dict[str, Any]],
         resource_id: str = MASK_RESOURCE,
     ) -> None:
-        """Check the labels and log only in dev mode - nothing is written or uploaded."""
+        """Check the labels and keep the mask under DEV_MASKS_DIR when it is set - nothing is uploaded."""
+        check_mask_name(name)
         labels_json(labels)
+        if FlipConstants.DEV_MASKS_DIR:
+            folder = Path(FlipConstants.DEV_MASKS_DIR) / accession_id
+            folder.mkdir(parents=True, exist_ok=True)
+            mask.to_filename(str(folder / name))
         self.logger.info(
             "[DEV] Mask → %s with %s label(s) to accession=%s scan=%s resource=%s",
-            mask,
+            name,
             len(labels),
             accession_id,
             scan_id,
