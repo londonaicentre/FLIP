@@ -182,7 +182,7 @@ shared `fl-tutorials/datasets/spleen/` tree either way.)
 `make -C flip-api e2e_smoke_totalsegmentator_inference` runs the `inference` job type on the same spleen
 cohort: no labels to upload and no checkpoint, because TotalSegmentator and its weights are
 in the FLARE client image (FLIP#1945). FLARE only. Its enrichment hook waits for XNAT's DICOM-to-NIfTI conversion
-(`flip-xnat wait-converted`, up to `TOTALSEG_CONVERSION_TIMEOUT` seconds, default 1800) and fails the smoke if a scan
+(`tests/xnat_nifti_wait.py`, up to `TOTALSEG_CONVERSION_TIMEOUT` seconds, default 1800) and fails the smoke if a scan
 is still unconverted: the pull counts a study before it is converted, and the app skips a study with no NIfTI, so
 without the wait the job passes on part of the cohort. It needs `XNAT_USER`/`XNAT_PASS` and uses `SPLEEN_XNAT_URLS`,
 as the spleen smokes do; the account must be able to read the project (the kit's `XNAT_SERVICE_USER`: `XNAT_ADMIN_USER`

@@ -1374,7 +1374,7 @@ class E2eSmokeSpleenBackend(unittest.TestCase):
         started straight after the pull passed on 4 of 41 studies (FLIP#1945)."""
         out = dry_run("e2e_smoke_totalsegmentator_inference", "FL_BACKEND=nvflare", subdir="flip-api")
         wait = re.search(r"--data-enrichment-cmd '([^']+)'", out)[1]
-        assert "python -m flip.xnat wait-converted" in wait, out
+        assert "python -m tests.xnat_nifti_wait" in wait, out
         assert "--flip-project-id $FLIP_PROJECT_ID" in wait, out
         assert wait.count("--xnat-url ") == 2, out
         assert "--timeout 1800" in wait, out
