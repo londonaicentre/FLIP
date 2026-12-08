@@ -12,8 +12,7 @@
 
 The uv projects are listed by hand three times: ``UV_PROJECTS`` in the root Makefile (``make lock``), the
 ``uv lock --check`` loop in ``secret-scanning.yml`` and the ``uv-lock`` pre-commit hooks. A project missing from them
-keeps a lock that nothing relocks or checks, and one without ``exclude-newer`` resolves outside the 72-hour cooldown;
-``fl-tutorials/datasets/arkplus`` was both.
+keeps a lock that nothing relocks or checks, and one without ``exclude-newer`` resolves outside the 72-hour cooldown.
 Stdlib only: CI runs each file under scripts/tests/ with plain ``python``.
 """
 
