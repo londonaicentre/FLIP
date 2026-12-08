@@ -1108,7 +1108,7 @@ def test_45_fl_kit_contents_warn_when_the_client_cannot_enter_the_mount_root() -
 
 
 def test_46_swarm_worker_fails_naming_the_manager() -> None:
-    """`docker stack deploy` (up-xnat) needs a swarm manager, so an active worker is not a PASS."""
+    """XNAT's Container Service creates swarm services, which needs a manager, so an active worker is not a PASS."""
     print("▶ Docker swarm: active manager PASS, active worker FAIL naming the manager")
 
     def state(stdout: str) -> str:

@@ -23,7 +23,7 @@ the published Docker image at build time. They are now per-trust secrets: minted
 into the trust's kit file (``trust/.env.<CODE>.<env>``) at registration time and
 loaded into the containers as runtime environment variables only. The kit file is
 the target because trust hosts carry no hub env file — ``trust/xnat/Makefile``
-exports the kit's values for ``docker stack deploy`` substitution.
+exports the kit's values for ``docker compose`` substitution.
 
 Usage (root Makefile wraps this per kit; runs automatically in register-trust):
     make generate-xnat-credentials                 # every local kit file

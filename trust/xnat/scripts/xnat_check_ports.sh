@@ -18,8 +18,8 @@
 #   KIT, KIT_FILE    the trust and its kit file, for the messages (the ports come from the kit)
 #   XNAT_PORT        the DICOM receiver's port (the kit's, else 8104)
 #   XNAT_WEB_PORT    the web UI's port (the kit's, else XNAT_PORT)
-#   XNAT_STACK       this trust's XNAT swarm stack
-#   REAL_PACS        non-empty when the kit names a real PACS: its receiver is then published in host mode
+#   XNAT_STACK       this trust's XNAT Compose project (the name its swarm stack had before FLIP#2356)
+#   REAL_PACS        non-empty when the kit names a real PACS: its receiver is then published on the host
 #                    and the port must be free on the node
 
 if [ ! -f "$KIT_FILE" ]; then
@@ -44,10 +44,12 @@ if [ "$XNAT_PORT" = "$XNAT_WEB_PORT" ]; then
 fi
 [ -n "$REAL_PACS" ] || exit 0
 
-# A real PACS's receiver is published in host mode (FLIP#1143): bound on the node, so a port another
-# process holds fails the xnat-web task to bind and Swarm retries it forever while the deploy waits.
-# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
-ours="$(docker service inspect "${XNAT_STACK}_xnat-web" \
+# A real PACS's receiver is published on the host (FLIP#1143), so a port another process holds fails
+# xnat-web to start. This XNAT's own publication is not a conflict: the update stops it first. Before
+# FLIP#2356 it was a swarm service's, which an upgrade replaces in the same way.
+ours=" $(docker ps --filter "label=com.docker.compose.project=${XNAT_STACK}" \
+	--filter label=com.docker.compose.service=xnat-web --format '{{.Ports}}' 2>/dev/null \
+	| grep -oE ':[0-9]+->' | tr -d ':->' | tr '\n' ' ') $(docker service inspect "${XNAT_STACK}_xnat-web" \
 	--format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"
 case "$ours " in *" $XNAT_PORT "*) exit 0;; esac
 probe='command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :'"$XNAT_PORT"'" && echo PROBED'
@@ -65,7 +67,7 @@ if [ -n "$why" ]; then
 elif [ -n "$held" ]; then
 	echo "ERROR: XNAT_PORT $XNAT_PORT is already in use on the node:"
 	printf '%s\n' "$held" | sed 's/^/       /'
-	echo "       A real PACS's DICOM receiver is published in host mode and needs the port to itself."
+	echo "       A real PACS's DICOM receiver is published on the host and needs the port to itself."
 	echo "       Free it, or give the kit ($KIT_FILE) another XNAT_PORT and tell the PACS team. Nothing was changed."
 	exit 1
 fi

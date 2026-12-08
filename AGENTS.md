@@ -42,7 +42,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | `trust/AGENTS.md` | Trust stack, kit files, trust data + seeding, XNAT/PACS env vars, trust-internal service auth, registration and keys, FL client isolation |
 | `trust/*/AGENTS.md` | Per-service detail (trust-api, imaging-api, data-access-api, omop-db); the cohort security rules are in `trust/data-access-api/AGENTS.md` |
 | `trust/deploy/AGENTS.md` | The trust node by target (Helm, Snowflake, Terraform on Azure and AWS, Ansible), site upgrades, the one-registry rule |
-| `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, debug mode, Docker Swarm |
+| `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, debug mode, Docker networks and Swarm mode |
 | `deploy/aws/AGENTS.md` | Terraform, the CI plan/apply/drift flow, image tags and deploys |
 | `fl-services/AGENTS.md` | FL images, provisioning, `FL_*` env vars, `FL_API_KEY`, NVFLARE project studies |
 | `fl-tutorials/AGENTS.md` | Tutorials and the shared dataset tooling, the no-download rule for FL apps |
@@ -60,7 +60,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | Package mgmt (JS) | npm |
 | Testing | pytest (unit + integration), Vitest (frontend unit), Cypress (frontend e2e) |
 | Linters/Formatters | Ruff (Python), MyPy (Python), ESLint (JS/TS) |
-| Containers | Docker, Docker Compose, Docker Swarm (XNAT) |
+| Containers | Docker, Docker Compose, Docker Swarm mode (XNAT's Container Service jobs) |
 | Infrastructure | Terraform/OpenTofu (AWS), Ansible (EC2 + on-prem provisioning) |
 | FL frameworks | NVIDIA FLARE, Flower |
 | Auth | AWS Cognito (stag/prod), Keycloak (development) |
@@ -91,7 +91,7 @@ make reset-keycloak        # Recreate the dev identity provider from deploy/keyc
 make generate-flower-hub-secrets  # Mint FLOWER_SUPEREXEC_SECRET + FLOWER_SUPERVISOR_KEY into the env file (run by `make up`; FORCE=1 rotates)
 make clean                 # Remove the stack and its built images, then prune the whole host (asks first; YES=1 skips)
 make clean-object-store    # Empty the dev object store (stop RustFS, remove ./object-store/)
-make recreate-networks     # Remove + recreate all networks (bridge, except the two trust networks: overlay, for the XNAT swarm stack)
+make recreate-networks     # Remove + recreate all networks (every one a bridge, the trust networks included)
 make central-hub           # Start flip-api + database (no UI)
 make print-docker-tag      # Print the resolved DOCKER_TAG value
 make check-aws-access      # Verify the AWS CLI is installed and credentials resolve (no longer part of `make up`)
@@ -141,7 +141,7 @@ make -C deploy/aws lint   # Three of validate_terraform.yml's checks over that t
 
 Commands for one tree are in that tree's `AGENTS.md` (the table above): trust registration, kits and seeding in
 `trust/`, trust nodes and site upgrades in `trust/deploy/`, migrations and test data in `flip-api/`, debug mode and
-Docker Swarm in `deploy/`, the release pipeline in `.github/`.
+Docker networks in `deploy/`, the release pipeline in `.github/`.
 
 ## Workflow Requirements
 
