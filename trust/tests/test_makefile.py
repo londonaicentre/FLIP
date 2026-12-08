@@ -351,7 +351,7 @@ case "$*" in
 esac
 """
 
-    def migrate(self, stub: str, hub: str = "prod", fails: bool = False) -> str:
+    def migrate(self, stub: str, hub: str = "prod", fails: bool = False, dry: bool = False) -> str:
         """The docker calls migrate-trust-layout makes against ``stub``, then its output."""
         with tempfile.TemporaryDirectory() as tmp:
             docker = Path(tmp).resolve() / "docker"
@@ -363,7 +363,7 @@ esac
             calls = Path(tmp) / "calls"
             calls.touch()
             env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}
-            result = run_target("migrate-trust-layout", env=env, hub=hub)
+            result = run_target("migrate-trust-layout", env=env, hub=hub, dry=dry)
             assert (result.returncode != 0) == fails, result.stdout + result.stderr
             return calls.read_text() + result.stdout
 
@@ -382,6 +382,14 @@ esac
         assert [out.index(step) for step in steps] == sorted(out.index(step) for step in steps), out
         assert "com.docker.compose.volume=trust-local-grafana" not in out, "a volume the node never had is not made"
         assert "volume rm" not in out, "the old volumes stay, for a rollback"
+
+    def test_a_dry_run_stops_nothing(self):
+        """make runs a recipe line naming $(MAKE) even under -n; the stop line must not be one."""
+        out = self.migrate(self.LEGACY, dry=True)
+        calls = [line for line in out.splitlines() if line.startswith("docker ")]
+        for step in (" down", "network rm", "stack rm", "volume create", "network create"):
+            assert not any(step in call for call in calls), (step, calls)
+        assert "xnat-stack-down STACK=xnat9" in out, "the step is still shown"
 
     def test_the_bridge_waits_for_the_overlay_to_leave_the_node(self):
         """Swarm removes an overlay asynchronously: it is still listed for a moment after `docker network rm`."""
