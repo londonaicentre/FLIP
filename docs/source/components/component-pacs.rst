@@ -449,13 +449,16 @@ a registration for each, and exactly one of them is the **default**.
 
 Use it to prepare a second source before switching to it, or to keep the first one registered after a switch. **To
 change a trust's source, exchange the two sets of values**: the entry in the list takes the default PACS's values and
-the default settings take the entry's. Both registrations keep their XNAT ids, and only the default flag moves.
+the default settings take the entry's. Both registrations keep their XNAT ids, and the default flag moves, with
+any label left in place.
 Choosing a PACS per project is not available (`issue 2343 <https://github.com/londonaicentre/FLIP/issues/2343>`_).
 
 Each entry needs a ``name``, ``aeTitle``, ``host`` and ``qrPort``. ``label`` (the name when left out),
 ``supportsExtendedNegotiations`` (``true``) and ``availability`` (all week, all day, one thread, 100%) are optional,
-with the meanings and rules of the default PACS's settings. An entry cannot be marked as the default, and a name or
-an AE title, host and port that appears twice is refused before XNAT is changed.
+with the meanings and rules of the default PACS's settings. An entry cannot be marked as the default, and a name, a
+label, or an AE title, host and port that appears twice is refused before XNAT is changed. XNAT keeps one PACS per
+label, so the labels must also differ from the default PACS's (``PACS_LABEL``, Helm ``pacs.label``); an entry
+without a label is labelled with its name.
 
 On Kubernetes, in the values file:
 

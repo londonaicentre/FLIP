@@ -398,11 +398,14 @@ PACS_ADDITIONAL=[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.examp
 
 Nothing is retrieved from an additional PACS: it is registered, scheduled and pinged. To change the
 trust's source, exchange an entry's values with the `PACS_*` ones; both registrations keep their XNAT
-ids and only the default flag moves. A registration belongs to the declared PACS with its AE title,
-host and port, or failing that to the one with its AE title when no other declared PACS shares that
-title, so a changed host or port updates the same registration. The list is validated before XNAT is
-contacted: an entry that sets `default`, an unknown key, and a name or an AE title with host and port
-declared twice are refused. Like `PACS_STORE_SENDERS`, a change reaches the script through xnat-web's
+ids, and the default flag moves, with any label left in place. A registration belongs to the declared
+PACS with its AE title, host and port, or failing that to the one with its AE title when no other
+declared PACS shares that title, so a changed host or port updates the same registration. The list is
+validated before XNAT is contacted: an entry that sets `default`, an unknown key, and a name, a label
+or an AE title with host and port declared twice are refused. Labels include `PACS_LABEL` and the name
+of an entry without one: XNAT's DQR keeps one PACS per label. The default PACS is written first, and
+DQR takes the flag from the old one as it saves the new, so a run that fails part-way never leaves
+XNAT without a default. Like `PACS_STORE_SENDERS`, a change reaches the script through xnat-web's
 environment, so apply it with `make -C trust/xnat upgrade-xnat`.
 
 **The availability schedule is set from the kit.** Each configure run (`xnat-configure`,
