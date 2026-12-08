@@ -336,7 +336,6 @@ class RestartNoTrustIsFlipApiAlone(unittest.TestCase):
                 assert "--no-deps" not in started, started
 
 
-
 class CleanAsks(unittest.TestCase):
     """`make clean` ends in `docker system prune -f`, which prunes the whole host, so it asks first (FLIP#2320)."""
 
