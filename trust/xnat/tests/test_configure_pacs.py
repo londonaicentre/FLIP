@@ -1323,6 +1323,24 @@ def test_dqr_stays_restricted_to_authorised_accounts(tmp_path):
     assert payload_for(payloads, "/xapi/dqr/settings")["allowAllUsersToUseDqr"] is False
 
 
+def test_the_processing_url_goes_out_with_the_site_activation(tmp_path):
+    """Container Service jobs reach XNAT at processingUrl; it rides on the one POST that initialises the site."""
+    url = "http://127.0.0.1:8104"
+    code, payloads, output = run_configure(tmp_path, {"XNAT_PROCESSING_URL": url})
+    assert code == 0, output
+    activation = [p for p in site_config_payloads(payloads) if "initialized" in p]
+    assert len(activation) == 1, activation
+    assert activation[0]["initialized"] is True, activation
+    assert activation[0]["siteUrl"], activation
+    assert activation[0]["processingUrl"] == url, activation
+
+
+def test_without_a_processing_url_the_activation_sends_none(tmp_path):
+    code, payloads, output = run_configure(tmp_path)
+    assert code == 0, output
+    assert not any("processingUrl" in p for p in site_config_payloads(payloads)), payloads
+
+
 def test_only_administrators_create_projects_and_projects_are_private(tmp_path):
     """A project another account made could stand in for a hub project's, and a protected one lists its hub id."""
     projects = json.dumps({"ResultSet": {"Result": [{"ID": "PROTECTED1"}, {"ID": "PRIVATE1"}]}})
