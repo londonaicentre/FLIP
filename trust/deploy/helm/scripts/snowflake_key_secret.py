@@ -68,7 +68,7 @@ def secret_data(kit: dict[str, str], trust_dir: Path = TRUST_DIR) -> dict[str, b
         raise ValueError(f"SNOWFLAKE_PRIVATE_KEY_FILE={ref!r} (resolved to {path}) could not be read: {e}") from None
     if not PEM_PRIVATE_KEY.search(key):
         raise ValueError(
-            f"{path} is not a PKCS#8 PEM private key (-----BEGIN PRIVATE KEY----- or "
+            f"{path} is not a PKCS#8 PEM private key (-----BEGIN PRIVATE KEY----- or "  # pragma: allowlist secret
             "-----BEGIN ENCRYPTED PRIVATE KEY-----). Convert one with: openssl pkcs8 -topk8 -in <key> -out <file>"
         )
     data = {"private-key": key}

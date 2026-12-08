@@ -101,7 +101,7 @@ def test_the_private_key_is_a_read_only_file_from_its_own_secret():
     pod, env = _data_access(_docs(*SNOWFLAKE))
     (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-key"]
     assert volume["secret"] == {
-        "secretName": "trust-release-flip-trust-snowflake-key",
+        "secretName": "trust-release-flip-trust-snowflake-key",  # pragma: allowlist secret
         "items": [{"key": "private-key", "path": "private-key"}],
     }
     (mount,) = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "snowflake-key"]
@@ -117,7 +117,7 @@ def test_the_private_key_is_a_read_only_file_from_its_own_secret():
 def test_a_site_can_name_its_own_key_secret():
     pod, env = _data_access(_docs(*SNOWFLAKE, "dataAccessApi.omop.snowflake.keySecretName=site-key"))
     (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-key"]
-    assert volume["secret"]["secretName"] == "site-key"
+    assert volume["secret"]["secretName"] == "site-key"  # pragma: allowlist secret
     assert env["SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"]["valueFrom"]["secretKeyRef"]["name"] == "site-key"
 
 

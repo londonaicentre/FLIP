@@ -91,7 +91,8 @@ def test_only_data_access_api_is_handed_the_account(tmp_path, env):
         name for name, svc in services.items() if any("SNOWFLAKE" in key for key in svc.get("environment") or {})
     }
     assert holders == {"data-access-api"}
-    assert services["data-access-api"]["environment"]["SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"] == "open-sesame"
+    environment = services["data-access-api"]["environment"]
+    assert environment["SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"] == "open-sesame"  # pragma: allowlist secret
     assert not [
         name for name, svc in services.items() if name != "data-access-api" and "open-sesame" in json.dumps(svc)
     ]

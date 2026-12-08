@@ -32,7 +32,7 @@ snowflake_key_secret = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(snowflake_key_secret)
 
 # The framing of a key, with no key in it: the script checks the form, the service loads the key.
-PEM = b"-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n"
+PEM = b"-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n"  # pragma: allowlist secret
 
 needs_make = pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
 
@@ -55,7 +55,7 @@ def test_an_encrypted_key_takes_its_passphrase_along(tmp_path):
 def test_a_relative_path_resolves_against_the_trust_tree(tmp_path):
     (tmp_path / "keys").mkdir()
     (tmp_path / "keys" / "snowflake.p8").write_bytes(PEM)
-    kit = {"OMOP_BACKEND": "snowflake", "SNOWFLAKE_PRIVATE_KEY_FILE": "keys/snowflake.p8"}
+    kit = {"OMOP_BACKEND": "snowflake", "SNOWFLAKE_PRIVATE_KEY_FILE": "keys/snowflake.p8"}  # pragma: allowlist secret
     assert snowflake_key_secret.secret_data(kit, trust_dir=tmp_path) == {"private-key": PEM}
 
 
@@ -74,7 +74,11 @@ def test_a_kit_with_no_key_to_install_is_refused(kit, said):
 
 @pytest.mark.parametrize(
     "not_a_key",
-    [b"", b"ssh-rsa AAAA", b"-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----\n"],
+    [
+        b"",
+        b"ssh-rsa AAAA",
+        b"-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----\n",  # pragma: allowlist secret
+    ],
 )
 def test_a_file_the_service_could_not_load_is_refused(tmp_path, not_a_key):
     with pytest.raises(ValueError, match="not a PKCS#8 PEM private key"):

@@ -700,7 +700,7 @@ _SNOWFLAKE_KIT = {
     "SNOWFLAKE_ROLE": "FLIP_OMOP_READER",
     "SNOWFLAKE_USER": "FLIP_DATA_ACCESS_USER",
     "SNOWFLAKE_PRIVATE_KEY_FILE": "/etc/flip/snowflake.p8",
-    "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE": "open sesame",
+    "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE": "open sesame",  # pragma: allowlist secret
 }
 
 
