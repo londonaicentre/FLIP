@@ -249,7 +249,7 @@ Step 6 — Check the trust is polling
    * - Platform
      - Command
    * - Docker Compose host
-     - ``docker logs -f trust<N>-trust-api-1``
+     - ``docker logs -f flip-trust-trust-api-1``
    * - Kubernetes
      - ``kubectl logs -n flip-trust -l app.kubernetes.io/component=trust-api``
 
@@ -315,7 +315,7 @@ allow that redistribution.
       * - Platform
         - Command
       * - Docker Compose host
-        - ``docker restart trust<N>-data-access-api-1``
+        - ``docker restart flip-trust-data-access-api-1``
       * - Kubernetes
         - ``kubectl -n flip-trust rollout restart deployment/trust-release-flip-trust-data-access-api``
 

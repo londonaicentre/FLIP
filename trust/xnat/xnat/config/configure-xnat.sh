@@ -324,6 +324,17 @@ xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -H "Content-Type: application/json" \
   -d "{\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\"}"
 
+# The URL the Container Service hands its jobs as XNAT_HOST (processingUrl, else siteUrl). Set by
+# the Compose deploy, whose converter jobs run on the host's network and reach xnat-web through its
+# published port (docker-compose-stack.yml, FLIP#2356); elsewhere jobs resolve the siteUrl.
+if [[ -n "${XNAT_PROCESSING_URL:-}" ]]; then
+  echo "Setting the processing URL for Container Service jobs to ${XNAT_PROCESSING_URL}..."
+  xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
+    -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
+    -H "Content-Type: application/json" \
+    -d "{\"processingUrl\": \"${XNAT_PROCESSING_URL}\"}"
+fi
+
 # Make FLIP's administrator, signed in as the built-in admin. It is created disabled and enabled only
 # once it holds its roles, so a run that stops part-way leaves an account that cannot sign in, and the
 # next run finishes it here. non_expiring: a year after a password is set XNAT redirects every API
