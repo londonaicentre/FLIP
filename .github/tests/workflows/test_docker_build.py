@@ -37,6 +37,7 @@ from image_workflows import (  # noqa: E402
     ReleaseTagContract,
     code_text,
     covered,
+    jobs,
     push_block,
     push_paths,
     step_block,
@@ -123,6 +124,19 @@ DEPLOYED = (
     "deploy/aws/ecs_tasks.tf",
     "trust/deploy/snowflake/spec_templates.py",
 )
+# The production job's own steps; every other step of it prepares the build, so the development job has it too.
+PRODUCTION_ONLY_STEPS = {"Release tag guard", "Determine tags", "Build Docker image", "Push Docker image"}
+
+
+def job_if(job: str) -> str:
+    """A job's folded ``if: >-`` condition."""
+    condition = re.search(r"^    if: >-\n((?:      .*\n)+)", job, re.M)
+    assert condition, job[:200]
+    return condition[1]
+
+
+def steps_named(job: str) -> set[str]:
+    return set(re.findall(r"^      - name: (.+)$", job, re.M))
 
 
 class DevelopmentImages(unittest.TestCase):
@@ -130,25 +144,74 @@ class DevelopmentImages(unittest.TestCase):
     every deployment runs and which holds no dev-group package, and `<image>-dev`, the development target,
     which the dev composes pull because `make test` and `make debug` run inside it."""
 
-    def test_the_workflows_publish_production_as_the_image_and_development_as_its_dev_image(self) -> None:
+    def test_the_production_job_builds_the_production_image_alone(self) -> None:
+        """A failed job is rerun whole ("Re-run failed jobs"), so a development step that failed in this job
+        would build the production image again and push it under the same sha tag, which deploys pin."""
         for name in API_WORKFLOWS:
-            text = code_text(WORKFLOWS / name)
-            image = re.search(r"^      IMAGE_NAME: (\S+)$", text, re.M)
+            production = jobs(code_text(WORKFLOWS / name))["build-and-push"]
+            image = re.search(r"^      IMAGE_NAME: (\S+)$", production, re.M)
             assert image, name
+            steps = production.split("    steps:\n", 1)[1]
             with self.subTest(workflow=name):
-                assert f"      DEV_IMAGE_NAME: {image[1]}-dev\n" in text, name
-                assert 'echo "dev_tags=${DEV_TAGS}" >> $GITHUB_OUTPUT' in text, name
-                production = step_block(text, "Build Docker image")
-                assert "DOCKER_TAGS: ${{ steps.tags.outputs.tags }}" in production, name
-                assert "docker build --target production " in production, name
-                development = step_block(text, "Build and push the development image")
-                assert "DOCKER_TAGS: ${{ steps.tags.outputs.dev_tags }}" in development, name
-                assert "docker build --target development " in development, name
-                assert "FLIP_RELEASE: ${{ steps.tags.outputs.release }}" in development, name
-                # The production push first: the hub's Terraform apply waits for flip-api's sha tag.
-                assert text.index("- name: Push Docker image") < text.index(
-                    "- name: Build and push the development image"
-                ), name
+                assert f"      DEV_IMAGE_NAME: {image[1]}-dev\n" in production, name
+                assert 'echo "dev_tags=${DEV_TAGS}" >> $GITHUB_OUTPUT' in steps, name
+                build = step_block(production, "Build Docker image")
+                assert "DOCKER_TAGS: ${{ steps.tags.outputs.tags }}" in build, name
+                assert "docker build --target production " in build, name
+                push = step_block(production, "Push Docker image")
+                assert "DOCKER_TAGS: ${{ steps.tags.outputs.tags }}" in push, name
+                assert steps.count("docker build ") == 1, name
+                assert "--target development" not in steps, name
+                assert "outputs.dev_tags" not in steps, name
+
+    def test_the_development_image_is_built_in_a_job_that_needs_the_production_job(self) -> None:
+        """A failure in that job is rerun alone, on the tags the production job computed, and on a release tag
+        it leaves the run green: release.yml and staging_candidate.yml wait for the run's conclusion."""
+        for name in API_WORKFLOWS:
+            all_jobs = jobs(code_text(WORKFLOWS / name))
+            with self.subTest(workflow=name):
+                assert sorted(all_jobs) == ["build-and-push", "build-and-push-dev"], sorted(all_jobs)
+                production, development = all_jobs["build-and-push"], all_jobs["build-and-push-dev"]
+                assert re.search(r"^    needs: build-and-push$", development, re.M), name
+                # It checks out the same code, so it carries the same guards (FLIP#882, FLIP#2020).
+                assert job_if(development) == job_if(production), name
+                assert "\n    continue-on-error: ${{ startsWith(github.ref, 'refs/tags/v') }}\n" in development, name
+                for output in ("tags", "dev_tags", "release"):
+                    assert f"\n      {output}: ${{{{ steps.tags.outputs.{output} }}}}\n" in production, output
+                build = step_block(development, "Build and push the development image")
+                assert "DOCKER_TAGS: ${{ needs.build-and-push.outputs.dev_tags }}" in build, name
+                assert "FLIP_RELEASE: ${{ needs.build-and-push.outputs.release }}" in build, name
+                assert "docker build --target development " in build, name
+                assert steps_named(development) == steps_named(production) - PRODUCTION_ONLY_STEPS | {
+                    "Build and push the development image",
+                    "Verify the development image is anonymously pullable",
+                }, name
+
+    def test_the_development_build_reuses_the_production_build(self) -> None:
+        """The same context and build args, and the production image's inline cache for the shared stage."""
+        for name in API_WORKFLOWS:
+            all_jobs = jobs(code_text(WORKFLOWS / name))
+            production, development = all_jobs["build-and-push"], all_jobs["build-and-push-dev"]
+            production_build = step_block(production, "Build Docker image")
+            build = step_block(development, "Build and push the development image")
+            with self.subTest(workflow=name):
+                for setting in (r"working-directory: \S+", r"^      BUILD_ARGS: .*\n(?:        .*\n)*"):
+                    assert re.findall(setting, development, re.M) == re.findall(setting, production, re.M), setting
+                assert re.findall(r"--build-context \S+", build) == re.findall(r"--build-context \S+", production_build)
+                assert "--build-arg BUILDKIT_INLINE_CACHE=1 " in production_build, name
+                assert "PRODUCTION_TAGS: ${{ needs.build-and-push.outputs.tags }}" in build, name
+                assert '--cache-from "${PRODUCTION_TAGS%%,*}" ' in build, name
+
+    def test_the_development_job_checks_the_package_is_public(self) -> None:
+        """GHCR creates a package private and development pulls it; the check carries no credentials."""
+        for name in API_WORKFLOWS:
+            development = jobs(code_text(WORKFLOWS / name))["build-and-push-dev"]
+            probe = step_block(development, "Verify the development image is anonymously pullable")
+            with self.subTest(workflow=name):
+                assert "DOCKER_TAGS: ${{ needs.build-and-push.outputs.dev_tags }}" in probe, name
+                assert '[[ "$code" != 200 ]]' in probe, name
+                for credential in ("secrets.", "GH_TOKEN", "docker "):
+                    assert credential not in probe, credential
 
     def test_only_the_development_stage_adds_the_dev_group(self) -> None:
         for dockerfile in API_WORKFLOWS.values():

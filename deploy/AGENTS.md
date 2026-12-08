@@ -65,6 +65,8 @@ the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
   checkout, whose composes pull the image that still held the dev group, or with `BUILD=true`.
   The `-dev` packages are public like the rest; GHCR creates a new package private, so a
   recreated one needs an org admin to flip its visibility, as `trust/xnat/README.md` describes.
+  The build's `-dev` job checks this and stays red until then. A stale `-dev` image is
+  rebuilt by re-running that failed job ([`.github/AGENTS.md`](../.github/AGENTS.md#docker-image-builds-gated-on-tests-manual-trigger-for-branches)).
 - **Prerequisite:** be logged into GHCR (`docker login ghcr.io`) and have the
   `${DOCKER_TAG}` tag published (dev defaults to `:stag`, the `develop` build).
   A failed pull fails the bring-up; it does not fall back to a build.
