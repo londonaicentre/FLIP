@@ -205,14 +205,6 @@ endef
 # (compose tolerates absence of --env-file just fine).
 __ENV_FILE_FLAG := $(if $(wildcard $(KIT_FILE)),--env-file $(KIT_FILE),)
 DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(SITE_CA_OVERRIDE)
-# $(MONAILABEL_OVERRIDE) is load-bearing here even though nothing in the debug override
-# touches monailabel: the debug targets run `up --remove-orphans`, so a compose invocation
-# that omits this overlay sees the running monailabel container as an orphan and DELETES it.
-# GPU_OVERRIDE / TRUST_OVERRIDE only ever modify existing services, which is why omitting
-# them was harmless; MONAILABEL_OVERRIDE is the first overlay here that ADDS one. Defined
-# below at MONAILABEL_OVERRIDE — safe to reference here because this is a recursive (`=`)
-# assignment, expanded when the recipe runs.
-DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMPOSE_CMD) $(MONAILABEL_OVERRIDE) -f deploy/compose/compose_trust.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the up-trust targets.
 #
@@ -646,7 +638,7 @@ build:
 # Its drift row compares the running containers with what the compose files and this kit render to now
 # (`docker compose config --hash`, with the files and variables up-trust uses), so run it from the checkout
 # the stack was started from.
-DECLARED_HASHES = $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
+DECLARED_HASHES = $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
 	$(TRUST_OVERRIDE) -p $(TRUST_PROJECT) config --hash '*'
 check-node:
 	$(require_kit_file)
@@ -737,7 +729,7 @@ up-trust: require-kit-file require-xnat-aetitle create-networks create-trust-net
 	$(ensure_snapshot_dir)
 	@echo "$(GPU_STATUS_MSG)"
 	@$(if $(MONAILABEL_OVERRIDE),echo "$(MONAI_LABEL_STATUS_MSG)",:)
-	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
 	$(MAKE) ensure-seeded KIT=$(KIT) HUB=$(HUB)
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
@@ -867,7 +859,7 @@ reload-governance: check-governance
 	    $(resolve_fl_clients); \
 	    services="$$services $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients"; \
 	  fi; \
-	  $(TRUST_VARS) SERVICES="$$services" UP_DEBUG="${DEBUG}" \
+	  $(TRUST_VARS) SERVICES="$$services" \
 	  COMPOSE="${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT)" \
 	  COMPOSE_UP="${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT)" \
 	  TRUST_PROJECT=$(TRUST_PROJECT) \
@@ -945,7 +937,7 @@ upgrade-trust: require-xnat-aetitle
 	$(refuse_gpu_driver_mismatch)
 	@$(MAKE) --no-print-directory -C xnat xnat-check-ports KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG)
 	uv run --no-config deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
-	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB) DEBUG=$(DEBUG)
+	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB)
 
 # A GPU kit (GPU_OVERRIDE) refuses to upgrade while this host's nvidia-smi fails, typically NVIDIA libraries updated
 # without a reboot (FLIP#2309): checked before the kit is pinned, so the running FL client is left as it is.
@@ -994,7 +986,7 @@ _upgrade-trust-apply:
 	# whose layout move stopped after this backup, with XNAT already down (migrate-trust-layout says so).
 	$(if $(XNAT_PREPARED),@echo "⏭️  XNAT was backed up by the upgrade this resumes (XNAT_PREPARED=1).",$(MAKE) --no-print-directory -C xnat xnat-upgrade-prepare KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG))
 	$(MAKE) --no-print-directory migrate-trust-layout KIT=$(KIT) HUB=$(HUB)
-	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
 	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
 	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
 	# fails — the services are already on the new release and the operator can run it again.
@@ -1100,7 +1092,7 @@ up-trust-ec2: require-xnat-aetitle
 	fi
 	$(ensure_snapshot_dir)
 	$(MAKE) create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
-	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
+	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
@@ -1154,7 +1146,7 @@ up-fl-clients-kit:
 	@echo "$(GPU_STATUS_MSG)"
 	$(ensure_net_dirs)
 	@$(resolve_fl_clients); \
-	  $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
+	  $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
 	    up -d --no-deps $(UP_PULL_FLAGS) $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients
 
 down-fl-clients:
@@ -1492,38 +1484,6 @@ remove-networks:
 # With a KIT on slot 3 or above, or on a deployed host, its own network comes back too (create-trust-network).
 recreate-networks: remove-networks create-networks $(if $(or $(IS_DEPLOYED),$(filter-out 1 2,$(TRUST_NUM))),create-trust-network)
 	@echo "✅ All trust networks recreated!"
-
-# First registered dev trust — the default KIT for the debug targets when none
-# is given (pass KIT=<CODE> to debug a specific trust).
-FIRST_DEV_KIT := $(firstword $(patsubst .env.%.$(ENV),%,$(wildcard .env.*.$(ENV))))
-
-# Debug targets operate on one trust stack (KIT=<CODE>, default the first dev
-# kit). They recurse so the sub-make's `-include` loads that kit (the -include
-# is parse-time, so KIT must be set at make-invocation, not target-local).
-debug:
-	$(MAKE) DEBUG=true restart-trust KIT=$(or $(KIT),$(FIRST_DEV_KIT))
-debug-off:
-	$(MAKE) DEBUG=false restart-trust KIT=$(or $(KIT),$(FIRST_DEV_KIT))
-debug-data-access-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=data-access-api
-debug-imaging-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=imaging-api
-debug-trust-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=trust-api
-debug-data-access-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=data-access-api
-debug-imaging-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=imaging-api
-debug-trust-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=trust-api
-
-# Internal helper — brings one service up under the debug compose override. Guarded like the
-# rest: it drives `-p $(TRUST_PROJECT)` with `--remove-orphans`, which under a colliding kit
-# would delete the other instance's containers as "orphans" of this compose file.
-_debug-service:
-	$(check_slot_not_taken)
-	DEBUG=$(DEBUG) $(TRUST_VARS) ${DEBUG_OVERRIDE_COMPOSE_COMMAND} -p $(TRUST_PROJECT) up --remove-orphans -d $(SVC)
-
 
 # Trust-side integration tests (issue #369, B3). Each delegated target brings up
 # the shared trust/deploy/compose/compose.test.yml stack via Testcontainers — run them serially

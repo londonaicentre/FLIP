@@ -30,7 +30,6 @@ dev = [
     "pytest>=8.3.5",
     "ruff>=0.11.0",
     "types-requests>=2.32.0.20250515",
-    "debugpy>=1.8.14",
 ]
 
 [tool.uv]

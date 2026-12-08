@@ -39,14 +39,12 @@ down: ## Stop this service's container
 	$(docker_command) down --remove-orphans $(service_name)
 shell: ## A shell in a fresh container of this service
 	$(docker_command) $(run_clean) $(service_name) /bin/bash
-lint: ## Ruff, in the service container
-	$(docker_command) $(run_clean) $(service_name) $(lint_command)
-mypy: ## Mypy, in the service container
-	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test: ## Ruff in the service container, then mypy and the tests on this host (HTML coverage)
+# Ruff, mypy and pytest run from this host's venv: no image carries the dev group (FLIP#2276).
+lint: local_lint ## make local_lint
+mypy: local_mypy ## make local_mypy
+test: ## Ruff, mypy, then the tests, on this host (HTML coverage)
 	BASE_IMAGES_DOWNLOAD_DIR="/tmp/images" \
-	TRUST_NETWORK_NAME="deploy_trust-network-1" \
-	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)
+	$(lint_command) && $(mypy_command) && $(test_coverage_html_command)
 local_lint: ## Ruff, on this host
 	$(lint_command)
 local_mypy: ## Mypy, on this host

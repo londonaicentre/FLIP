@@ -42,7 +42,7 @@ test_coverage_html_command_integration = uv run pytest ./tests/integration $(tes
 # directory of the first -f file (always deploy/), pinning every instance to `deploy` and, on
 # a second stack, running these targets — including the alembic ones that write into the
 # bind-mounted source tree — against the default stack's containers (FLIP#957).
-docker_command = DEBUG=$(DEBUG) docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
+docker_command = docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
 run_clean = run --rm --remove-orphans
 mypy_command = uv run mypy . --ignore-missing-imports
 
@@ -63,12 +63,11 @@ down: ## Stop flip-api and flip-db
 	$(docker_command) down --remove-orphans flip-db
 shell: ## A shell in a fresh flip-api container
 	$(docker_command) $(run_clean) $(service_name) /bin/bash
-lint: ## Ruff, in the flip-api container
-	$(docker_command) $(run_clean) $(service_name) $(lint_command)
-mypy: ## Mypy, in the flip-api container
-	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test: ## Ruff in the flip-api container, then mypy and every test on this host (HTML coverage)
-	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)
+# Ruff, mypy and pytest run from this host's venv: no image carries the dev group (FLIP#2276).
+lint: local_lint ## make local_lint
+mypy: local_mypy ## make local_mypy
+test: ## Ruff, mypy, then every test, on this host (HTML coverage)
+	$(lint_command) && $(mypy_command) && $(test_coverage_html_command)
 local_lint: ## Ruff, on this host
 	$(lint_command)
 local_mypy: ## Mypy, on this host
@@ -85,12 +84,8 @@ integration_test: ## Ruff, mypy, then the integration tests (a throwaway Postgre
 build: ## Build the flip-api image
 	$(docker_command) build $(service_name)
 restart: down up ## make down, then make up
-# docker compose restart takes no --remove-orphans and applies no new env: the root target recreates the
-# container with DEBUG=true.
-debug: ## Restart flip-api in debug mode (port 5678): make debug SERVICE=flip-api from the root
-	$(MAKE) -C .. debug SERVICE=$(service_name)
 # --- Database migrations (Alembic) ---
-# Run inside the flip-api service container (same pattern as lint/test). The
+# Run inside the flip-api service container, from its runtime packages. The
 # entrypoint already runs `alembic upgrade head` at boot; these are for manual
 # use. `migration` autogenerates a revision by diffing the models against the
 # live flip-db and writes it to src/flip_api/db/migrations/versions/ via the
@@ -106,12 +101,12 @@ migration_history: ## alembic history
 	$(docker_command) $(run_clean) $(service_name) uv run alembic history
 migration_current: ## alembic current
 	$(docker_command) $(run_clean) $(service_name) uv run alembic current
-create_testing_projects: ## Create the debugging projects in the local database
-	@echo "🔢 Creating projects for debugging..."
-	env DB_HOST=localhost uv run python -m tests.debug_prelaunch_task
-delete_testing_projects: ## Remove the debugging projects
-	@echo "🔢 Removing projects created for debugging..."
-	env DB_HOST=localhost uv run python -m tests.debug_post_debug_task
+create_testing_projects: ## Create the testing projects in the local database
+	@echo "🔢 Creating projects for manual testing..."
+	env DB_HOST=localhost uv run python -m tests.create_testing_projects
+delete_testing_projects: ## Remove the testing projects
+	@echo "🔢 Removing the projects created for manual testing..."
+	env DB_HOST=localhost uv run python -m tests.delete_testing_projects
 # Curated radiology catalogue in honest lifecycle states so a fresh platform
 # doesn't look empty. Cleanup: EXTRA_ARGS="--cleanup".
 seed_demo_projects: ## Seed the demo radiology catalogue (EXTRA_ARGS="--cleanup" removes it)

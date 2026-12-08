@@ -176,7 +176,7 @@ class CheckOnpremTrust(unittest.TestCase):
             assert expected in out[out.index(line) :], f"{expected} missing from:\n{out}"
 
     def test_the_drift_row_is_given_what_up_trust_would_render(self):
-        """The declared hashes come from the compose files and variables up-trust uses, DEBUG included (FLIP#2078)."""
+        """The declared hashes come from the compose files and variables up-trust uses (FLIP#2078)."""
         out = dry_run("check-node")
         declared = dry_run("_declared-hashes")  # the self-test's drift row, on the stack it has just started
         up = dry_run("up-trust")
@@ -185,7 +185,6 @@ class CheckOnpremTrust(unittest.TestCase):
             assert flag in out, f"check-node renders without {flag}:\n{out}"
             assert flag in declared, f"_declared-hashes renders without {flag}:\n{declared}"
         assert "config --hash '*'" in declared, declared
-        assert "DEBUG=" in out[: out.index("config --hash")], out
         assert "--declared-hashes /dev/stdin" in out, out
         assert "2>/dev/null" not in out, "compose's own complaints explain a hash that cannot be computed"
 
@@ -320,7 +319,6 @@ class RestartNoTrustIsFlipApiAlone(unittest.TestCase):
                     "restart-no-trust",
                     "HUB=",
                     f"FL_BACKEND={backend}",
-                    "DEBUG=true",
                     "ALLOW_FOREIGN_PROJECT=1",
                     subdir=".",
                 )
@@ -333,40 +331,9 @@ class RestartNoTrustIsFlipApiAlone(unittest.TestCase):
                     assert "--remove-orphans" not in line, line
                     assert "flip-db" not in line, line
                 assert " rm -fsv " in removed, removed
-                assert started.startswith("DEBUG=true "), started
                 # Without --no-deps, so compose starts a stopped dependency and waits on it.
                 assert " up -d --no-recreate " in started, started
                 assert "--no-deps" not in started, started
-
-
-class DebugOffTakesWhatDebugTakes(unittest.TestCase):
-    """``debug-off`` accepts the FL API under the name ``debug`` starts it by (FLIP#2047)."""
-
-    def compose_calls(self, target: str, backend: str) -> list[str]:
-        """Each ``docker compose`` call the target really makes, as the stub docker prints it."""
-        with tempfile.TemporaryDirectory() as tmp:
-            docker = Path(tmp).resolve() / "docker"
-            docker.write_text('#!/bin/sh\ncase "$1" in compose) echo "docker DEBUG=$DEBUG $*";; esac\n')
-            docker.chmod(0o755)
-            result = run_target(
-                target,
-                "SERVICE=fl-api-net-1",
-                f"FL_BACKEND={backend}",
-                subdir=".",
-                hub="",
-                env={"PATH": f"{docker.parent}:{os.environ['PATH']}"},
-            )
-            assert result.returncode == 0, result.stdout + result.stderr
-            return [line for line in result.stdout.splitlines() if line.startswith("docker ")]
-
-    def test_the_fl_api_goes_into_debug_mode_and_out_of_it(self):
-        for backend in ("flower", "nvflare"):
-            for target, debug in (("debug", "true"), ("debug-off", "false")):
-                with self.subTest(backend=backend, target=target):
-                    (call,) = self.compose_calls(target, backend)
-                    assert call.startswith(f"docker DEBUG={debug} compose "), call
-                    assert f" -f deploy/compose/compose.development.{backend}.yml " in call, call
-                    assert call.endswith(" up --remove-orphans -d fl-api-net-1"), call
 
 
 class CleanAsks(unittest.TestCase):
@@ -1017,10 +984,6 @@ OWNER_GUARDED_TARGETS = {
     "restart-no-trust",
     "ui",
     "ui-off",
-    "debug",
-    "debug-off",
-    "debug-all",
-    "debug-off-all",
     "up-pgadmin",
     "reset-keycloak",
     "register-trust",
@@ -1028,7 +991,7 @@ OWNER_GUARDED_TARGETS = {
 }
 
 
-COMPOSE_COMMAND = re.compile(r"\b(DEBUG_OVERRIDE_COMPOSE_COMMAND|DOCKER_COMMAND)\b")
+COMPOSE_COMMAND = re.compile(r"\bDOCKER_COMMAND\b")
 
 
 class RotateTrustKeys(unittest.TestCase):
@@ -1125,7 +1088,7 @@ class LocalRegistrationRefusesADeployedHub(unittest.TestCase):
 
 
 def compose_targets(makefile: str) -> set[str]:
-    """The targets whose recipe runs `$(DOCKER_COMMAND)` or its debug-override twin."""
+    """The targets whose recipe runs `$(DOCKER_COMMAND)`."""
     targets: set[str] = set()
     current = None
     for line in makefile.splitlines():

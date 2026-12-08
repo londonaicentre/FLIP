@@ -778,9 +778,7 @@ FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flo
 ON_FLOWER = "FL_BACKEND=flower"
 
 
-def _reload(
-    probe_output: str, policy: bool = True, logged: str = "", up_debug: str = ""
-) -> tuple[subprocess.CompletedProcess[str], str]:
+def _reload(probe_output: str, policy: bool = True, logged: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
     """Run reload_governance.sh on NVFLARE against a stub docker; return the result and the calls it made.
 
     The stub prints ``probe_output`` for every ``compose run`` probe and a ``[governance]`` line naming
@@ -794,7 +792,7 @@ def _reload(
         stub = Path(tmp) / "docker"
         stub.write_text(
             "#!/bin/sh\n"
-            'echo "DEBUG=$DEBUG $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
+            'echo " $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
             'case "$*" in *" run "*) echo "$PROBE";; *" logs "*) echo "[governance] $LOGGED";; esac\n'
         )
         stub.chmod(0o755)
@@ -807,7 +805,6 @@ def _reload(
             "SERVICES": "data-access-api fl-governance-init",
             "COMPOSE": "docker compose -p trust9",
             "COMPOSE_UP": "docker compose -p trust9",
-            "UP_DEBUG": up_debug,
             "TRUST_PROJECT": "trust9",
             "POLICY_DOC": str(doc) if policy else "",
             "GOVERNANCE_INIT": "fl-governance-init",
@@ -942,11 +939,9 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_recreates_then_checks_the_document_it_validated(self):
         """With both probes passing it recreates without pulling and reads back the document's hash."""
-        result, calls = _reload(probe_output="--extract --assert-rendered", up_debug="true")
+        result, calls = _reload(probe_output="--extract --assert-rendered")
         assert result.returncode == 0, result.stdout + result.stderr
         assert "up -d --no-deps --force-recreate --pull never data-access-api fl-governance-init" in calls, calls
-        assert "DEBUG=true up " in calls, calls  # DEBUG reaches the recreate, and only there
-        assert "DEBUG=true run " not in calls, calls
         assert "✅ data-access-api enforces the document you validated" in result.stdout, result.stdout
         mismatch, _ = _reload(probe_output="--extract --assert-rendered", logged="policy sha256=000000000000")
         assert mismatch.returncode == 1, mismatch.stdout

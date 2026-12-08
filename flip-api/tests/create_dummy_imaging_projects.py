@@ -15,7 +15,7 @@ Run from `flip-api/`:
 
     env DB_HOST=localhost uv run python -m tests.create_dummy_imaging_projects
 
-Uses the project + cohort save/submit helpers from `debug_prelaunch_task` so
+Uses the project + cohort save/submit helpers from `create_testing_projects` so
 auth, error handling, and trust submission stay in one place. The xray query
 mirrors `fl-tutorials/nvflare/image_classification/xray_classification/query.sql`;
 the spleen query mirrors `tutorials/image_segmentation/3d_spleen_segmentation/query.sql`.
@@ -23,7 +23,7 @@ the spleen query mirrors `tutorials/image_segmentation/3d_spleen_segmentation/qu
 
 import requests
 
-from tests.debug_prelaunch_task import (
+from tests.create_testing_projects import (
     AUTH_TOKEN,
     add_project_query,
     create_unstaged_project,

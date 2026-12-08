@@ -16,14 +16,12 @@
 # restart-trust is in the comment above the target.
 #
 # Environment, set by the target. The trust's compose variables (TRUST_VARS) are in it too, for compose.
-# DOCKER_TAG, DOCKER_FL_TAG and DEBUG are whatever make exports (in development, the two tags), as they
-# were for the recipe; the target hands them over again under the names below, so that DEBUG reaches the
-# recreate alone and the messages name the tags.
+# DOCKER_TAG and DOCKER_FL_TAG are whatever make exports (in development, the two tags), as they were for
+# the recipe; the target hands them over again under the names below, so that the messages name the tags.
 #   SERVICES              the services to recreate: data-access-api, plus on FLARE the governance and client
 #                         inits and the fl-clients
 #   COMPOSE               the trust's compose command, with -p <project>
 #   COMPOSE_UP            the same with the GPU and slot overrides, for the recreate
-#   UP_DEBUG              DEBUG for the recreated services
 #   TRUST_PROJECT         the compose project, for the messages
 #   POLICY_DOC            the governance document's absolute path; empty when ACCESS_POLICY_FILE is unset
 #   GOVERNANCE_INIT       fl-governance-init on FLARE, empty on Flower
@@ -55,7 +53,7 @@ if [ -n "$FL_CLIENT_INIT" ] \
 fi
 echo "   recreating: $SERVICES"
 # shellcheck disable=SC2086  # one argument per service
-DEBUG="$UP_DEBUG" "${dc_up[@]}" up -d --no-deps --force-recreate --pull never $SERVICES || exit
+"${dc_up[@]}" up -d --no-deps --force-recreate --pull never $SERVICES || exit
 
 echo "⏳ Waiting for data-access-api to report the policy it loaded..."
 want=""
