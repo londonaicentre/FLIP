@@ -99,7 +99,7 @@ resource "aws_cloudfront_origin_access_control" "flip_ui" {
 # (when the demo is enabled) the /ark_demo/* behavior — both serve the same
 # s3-flip-ui origin, one real app at "/" and one second SPA bundled under
 # "/ark_demo/". NOT attached to /api/*,
-# so /api/* responses keep their real ALB status codes.
+# so /api/* responses keep the origin's real status codes.
 # IMPORTANT: do not add distribution-level custom_error_response blocks
 # for 403/404 — they are inherited by /api/* and would mask real error
 # codes as 200 index.html (the bug this function exists to avoid).

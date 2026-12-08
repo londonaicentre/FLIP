@@ -478,8 +478,7 @@ mechanism: on ECS, Terraform sets it to the Cloud Map private-DNS name
 (`http://flip-api.flip.local:8000/api`, built in `locals.tf`); on the local compose harness it is the
 Docker-network URL (`http://flip-api:8000/api`).
 
-What it must not be: the public CloudFront URL. The callbacks never leave the hub's network; an
-internal-ALB value would also work.
+What it must not be: the public CloudFront URL. The callbacks never leave the hub's network.
 
 > **Note on troubleshooting**: AWS-deployment-specific failure modes (Terraform state drift, ECS
 > service stuck in `PENDING`, CloudFront cache invalidation, RDS connectivity) are documented in
