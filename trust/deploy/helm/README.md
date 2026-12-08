@@ -583,6 +583,28 @@ Each additional PACS outside the cluster needs its query/retrieve port in
 look at the default PACS only. Background and the Compose form:
 [PACS](https://londonaicentreflip.readthedocs.io/en/latest/components/component-pacs.html).
 
+### OMOP in the site's Snowflake (FLIP#2355)
+
+A kit with `OMOP_BACKEND=snowflake` makes `sync-kit` write this block into the trust's override, from the
+kit's `SNOWFLAKE_*` lines:
+
+| Parameter | Default | Description |
+| ----------- | --------- | ------------- |
+| `dataAccessApi.omop.backend` | `postgres` | `snowflake`: cohort queries run in the site's own Snowflake account |
+| `dataAccessApi.omop.snowflake.account`, `.warehouse`, `.database`, `.role`, `.user` | `""` | Required on that backend; the render fails naming the one that is empty |
+| `dataAccessApi.omop.snowflake.schema` | `OMOP` | The query validator admits only a schema of this name |
+| `dataAccessApi.omop.snowflake.keySecretName` | `<release>-flip-trust-snowflake-key` | Secret holding `private-key` and, for an encrypted key, `passphrase` |
+
+On that backend the chart renders no `omop-db` (StatefulSet, Service or `omopDb.external` alias), no
+`omop-vocab-load` Job and no OMOP half of the seed, whatever `omopDb.enabled` says; trust-api is told to probe
+data-access-api's `/health/omop`.
+
+The private key is not a chart value. `make deploy` and `make deploy-release` run
+`make snowflake-key-secret KIT=<CODE>` first, which reads the file the kit's `SNOWFLAKE_PRIVATE_KEY_FILE`
+names on this machine and applies it as the Secret above; data-access-api mounts it read-only at
+`/run/secrets/snowflake/private-key`. Run the target alone after rotating the key, then restart
+data-access-api. A site that keeps its own Secret names it in `keySecretName`.
+
 ### OMOP core vocabulary
 
 The `omop-db` image and the database the `trust-seed` hook fills are both

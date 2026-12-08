@@ -55,9 +55,11 @@ MAKE_USE = r"\$[({]KEY[)}]|\$\$\{?KEY(?![A-Za-z0-9_])|\^KEY="
 QUOTED = r'"KEY"'
 # The text is joined, so `\s*` spans a call that wraps after `kit.get(`.
 KIT_LOOKUP = r'\bkit(?:\.get\(\s*|\[)"KEY"'
-# The XNAT stack file and the two Makefiles serve the deployed and the development trust alike.
+# The XNAT stack file, the Snowflake OMOP overlay and the two Makefiles serve the deployed and the
+# development trust alike.
 COMPOSE_SHARED = (
     ("trust/xnat/docker-compose-stack.yml", COMPOSE_VAR),
+    ("trust/deploy/compose/compose_trust.snowflake-omop.yml", COMPOSE_VAR),
     ("trust/Makefile", MAKE_USE),
     ("trust/xnat/Makefile", MAKE_USE),
 )
@@ -71,6 +73,8 @@ READERS = {
     "helm": (
         ("trust/deploy/helm/sync_k8s_kit.py", QUOTED),
         ("trust/deploy/helm/scripts/generate_values.py", QUOTED),
+        # The Secret that carries a Snowflake trust's private key and its passphrase.
+        ("trust/deploy/helm/scripts/snowflake_key_secret.py", QUOTED),
         ("trust/deploy/helm/Makefile", MAKE_USE),
     ),
     "snowflake": (
@@ -90,16 +94,14 @@ MONAI_LABEL = (
     "MONAI_LABEL MONAI_LABEL_PORT MONAI_LABEL_MODELS MONAI_LABEL_PROJECTS MONAI_LABEL_PUBLIC_URL "
     "MONAI_LABEL_SHM_SIZE MONAI_LABEL_BIND_HOST MONAI_LABEL_AUTH_ENABLE"
 )
-SNOWFLAKE_OMOP = (
-    "OMOP_BACKEND SNOWFLAKE_ACCOUNT SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_SCHEMA SNOWFLAKE_ROLE "
-    "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PRIVATE_KEY_PASSPHRASE SNOWFLAKE_HOST"
-)
+# Why no shape outside Snowflake reads SNOWFLAKE_HOST.
+SPCS_SETS_THE_HOST = {"set by SPCS inside a container service; elsewhere the account names the host": "SNOWFLAKE_HOST"}
 
 # shape -> reason -> keys. Keep the reason to a few words.
 COMPOSE_BOTH = {
     "Helm only": "OMOP_VOCAB_DIR K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
     "Snowflake only: the hub's external access integration": "HUB_EGRESS",
-    "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
+    **SPCS_SETS_THE_HOST,
     "the hub's kit prefix; only an EC2 node's S3 kit fetch reads it": "FLOWER_KIT_DATE FLARE_KIT_DATE",
     "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
 }
@@ -132,7 +134,7 @@ NOT_APPLICABLE = {
             "PACS_UTILIZATION_PERCENT DQR_MAX_PACS_REQUEST_ATTEMPTS DQR_RETRY_WAIT_SECONDS POLL_INTERVAL_SECONDS "
             "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
         ),
-        "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
+        **SPCS_SETS_THE_HOST,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
         "Compose only for now: the converter pod's route to XNAT on Kubernetes is unchecked (#1945)": "NIFTI_TO_SEG",
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",

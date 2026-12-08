@@ -736,6 +736,14 @@ overlay win for the keys they set. Do not pass settings with
 ``ACCESS_POLICY_FILE`` at it in the kit file, validate it with ``make -C trust check-governance KIT=<CODE>
 HUB=<env>``, then re-run Step 4. The chart README's "Trust governance policy" section has the details.
 
+OMOP in your own Snowflake account
+==================================
+
+A site whose OMOP is in Snowflake sets ``OMOP_BACKEND=snowflake`` and the ``SNOWFLAKE_*`` lines in the kit file.
+The next ``deploy-trust-k8s`` or ``upgrade-trust-k8s`` then installs the service user's private key as a Secret,
+points the Data Access API at the account and runs no OMOP database in the cluster. What your Snowflake
+administrator provides first, and what changes on the node, is in :ref:`omop-snowflake-node`.
+
 Connect a real PACS
 ===================
 

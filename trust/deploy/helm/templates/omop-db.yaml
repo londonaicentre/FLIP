@@ -9,7 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-{{- if .Values.omopDb.enabled }}
+{{- if include "flip-trust.omopDbPod" . }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -242,7 +242,7 @@ spec:
           requests:
             storage: 1Gi
   {{- end }}
-{{- else }}
+{{- else if ne (include "flip-trust.omopBackend" .) "snowflake" }}
 # External omop-db: create a minimal Service to point at the external host
 apiVersion: v1
 kind: Service

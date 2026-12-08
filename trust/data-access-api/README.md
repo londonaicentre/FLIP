@@ -72,7 +72,7 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `SNOWFLAKE_SCHEMA` | Schema holding the OMOP CDM tables (default `OMOP`) |
 | `SNOWFLAKE_ROLE` | Read-only role to run as (`FLIP_<CODE>_OMOP_READER`) |
 | `SNOWFLAKE_USER` | Service user for key-pair auth; unset on SPCS, where the token carries the identity |
-| `SNOWFLAKE_PRIVATE_KEY_FILE` | PEM private key for key-pair auth. Optional: unset on SPCS |
+| `SNOWFLAKE_PRIVATE_KEY_FILE` | PKCS#8 PEM private key for key-pair auth, as a path in the container. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
 | `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | Passphrase for an encrypted private key. Optional |
 | `SNOWFLAKE_TOKEN_FILE` | SPCS OAuth token path (default `/snowflake/session/token`) |
 | `AES_KEY_BASE64` | AES-256 key shared with the hub, used to open the AES-256-GCM-enveloped project identifiers the FL client forwards (FLIP#1179). Must be byte-identical to the hub's and to trust-api's; a mismatch fails closed |
@@ -93,10 +93,12 @@ A trust's OMOP is read through one configured backend (`data_access_api/db/backe
 `OMOP_BACKEND` environment variable of this service; the hub is not involved. The engine is built on
 **first use**, not at import, so the backend is a deployment decision rather than an import-time one.
 
-Setting `OMOP_BACKEND` in a kit file is not yet enough on every node shape. The SPCS service spec
-(`trust/deploy/snowflake/spec_templates.py`) sets it and the `SNOWFLAKE_*` variables on the container. The
-Compose files and the Helm chart pass `data-access-api` a fixed list of variables that includes neither, so
-a Compose or Kubernetes trust reads PostgreSQL whatever its kit file says until they are wired.
+Every node shape sets it from the kit. The SPCS service spec (`trust/deploy/snowflake/spec_templates.py`)
+derives it and the `SNOWFLAKE_*` variables from the trust's object names. On Compose, `trust/Makefile` adds
+`deploy/compose/compose_trust.snowflake-omop.yml` when the kit has `OMOP_BACKEND=snowflake`; on Kubernetes,
+`sync-kit` writes `dataAccessApi.omop` into the trust's override (FLIP#2355). On both the node then runs no
+`omop-db`, and the private key reaches this service as a read-only file: a bind mount on Compose, a Secret of
+its own (`make -C trust/deploy/helm snowflake-key-secret`) on Kubernetes.
 
 | `OMOP_BACKEND` | Where OMOP is | Notes |
 | --- | --- | --- |

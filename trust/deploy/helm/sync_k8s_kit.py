@@ -694,6 +694,42 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     return aligned
 
 
+# Kit line -> key under dataAccessApi.omop.snowflake, for a trust whose OMOP is in Snowflake. The private key
+# is not here: it travels as a Secret of its own (scripts/snowflake_key_secret.py).
+SNOWFLAKE_OMOP_VALUES = (
+    ("SNOWFLAKE_ACCOUNT", "account"),
+    ("SNOWFLAKE_WAREHOUSE", "warehouse"),
+    ("SNOWFLAKE_DATABASE", "database"),
+    ("SNOWFLAKE_ROLE", "role"),
+    ("SNOWFLAKE_USER", "user"),
+)
+
+
+def omop_values(kit: dict[str, str]) -> list[str]:
+    """The ``omop:`` lines of the override's dataAccessApi block: empty for a trust on the local omop-db.
+
+    Raises:
+        ValueError: ``OMOP_BACKEND`` is neither ``postgres`` nor ``snowflake``, or it is ``snowflake`` and a
+            line the service needs is unset or still a placeholder.
+    """
+    backend = kit.get("OMOP_BACKEND", "").strip() or "postgres"
+    if backend == "postgres":
+        return []
+    if backend != "snowflake":
+        raise ValueError(f"OMOP_BACKEND must be postgres or snowflake, not {backend!r}")
+    missing = [key for key, _ in SNOWFLAKE_OMOP_VALUES if _is_placeholder(kit.get(key, ""))]
+    if _is_placeholder(kit.get("SNOWFLAKE_PRIVATE_KEY_FILE", "")):
+        missing.append("SNOWFLAKE_PRIVATE_KEY_FILE")
+    if missing:
+        raise ValueError(f"OMOP_BACKEND=snowflake needs {', '.join(missing)}")
+    lines = ["  omop:", "    backend: snowflake", "    snowflake:"]
+    lines += [f"      {value_key}: {yaml_quote(kit[key].strip())}" for key, value_key in SNOWFLAKE_OMOP_VALUES]
+    schema = kit.get("SNOWFLAKE_SCHEMA", "").strip()
+    if schema:
+        lines.append(f"      schema: {yaml_quote(schema)}")
+    return lines
+
+
 def build_secret_entries(kit: dict[str, str]) -> dict[str, str]:
     """Pick the per-trust secret keys the kit carries with real values."""
     entries: dict[str, str] = {}
@@ -870,9 +906,11 @@ def render_override(
 
     # The trust's own disclosure floor. The chart passed none before, so every chart-deployed
     # trust ran at the default 10 while check-governance validated against the kit's value.
+    # Where OMOP lives travels in the same block: for Snowflake the chart then runs no omop-db.
     threshold = kit.get("COHORT_QUERY_THRESHOLD", "").strip()
-    if threshold:
-        lines += ["", "dataAccessApi:", f"  cohortQueryThreshold: {threshold}"]
+    data_access = ([f"  cohortQueryThreshold: {threshold}"] if threshold else []) + omop_values(kit)
+    if data_access:
+        lines += ["", "dataAccessApi:", *data_access]
 
     # FL-server egress (FLIP#593 pt.3): the default-deny egress NetworkPolicy
     # drops the fl-client's outbound connection to the FL server unless its dial port

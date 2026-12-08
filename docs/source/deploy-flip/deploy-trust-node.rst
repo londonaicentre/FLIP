@@ -335,6 +335,13 @@ different load balancers, so allow both. This is everything a node connects out 
      - Provisioning and updates
      - Docker Engine and its updates, where FLIP's provisioning installs it
      - Yes, Nov 2026
+   * - Your own Snowflake account, only where the node reads its OMOP there (:ref:`omop-snowflake-node`)
+     - 443
+     - Always
+     - Cohort queries, which run in your account. The hosts are the ones ``SELECT SYSTEM$ALLOWLIST()`` lists in
+       that account, or ``SYSTEM$ALLOWLIST_PRIVATELINK()`` for an account reached over a private link. The
+       certificate status (OCSP) hosts in that list are on port 80
+     - No
 
 Some hosts are not in the table, because no running node calls them. The host a Docker Compose node is installed
 from needs ``github.com`` to clone the repository, and ``astral.sh`` with ``releases.astral.sh`` where ``uv`` is

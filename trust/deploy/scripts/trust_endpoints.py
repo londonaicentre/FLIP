@@ -17,7 +17,7 @@ from pathlib import Path
 
 ENDPOINTS_FILE = Path(__file__).resolve().parents[1] / "endpoints.toml"
 WHEN = ("always", "first-install", "provisioning")
-PLATFORMS = ("", "azure-vm", "aks", "kubernetes")  # empty: every node
+PLATFORMS = ("", "azure-vm", "aks", "kubernetes", "snowflake-omop")  # empty: every node
 
 
 @dataclass(frozen=True)

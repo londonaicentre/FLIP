@@ -341,13 +341,10 @@ never written by ``register-trust``:
    SNOWFLAKE_ROLE=FLIP_<CODE>_OMOP_READER
    # Key-pair auth only (off Snowpark Container Services):
    SNOWFLAKE_USER=<service user>
-   SNOWFLAKE_PRIVATE_KEY_FILE=/run/secrets/snowflake_key.pem
+   SNOWFLAKE_PRIVATE_KEY_FILE=/etc/flip/snowflake_key.p8
 
-.. note::
-
-   Only the Snowpark Container Services node sets these variables on the Data Access API today, in its service
-   spec. The Docker Compose files and the Helm chart do not pass them, so on those nodes the kit-file values
-   have no effect and the Trust keeps reading PostgreSQL.
+A Docker Compose or Kubernetes node reads them from the kit (:ref:`omop-snowflake-node`). The Snowpark Container
+Services node sets them in its own service spec and signs in with its token.
 
 Authentication is **never** by password, and there is no setting for one. Two modes are supported:
 
@@ -355,8 +352,8 @@ Authentication is **never** by password, and there is no setting for one. Two mo
   ``/snowflake/session/token`` and connects back to its own account through ``SNOWFLAKE_HOST``. Nothing is
   stored, and the token is re-read on every connect so a rotation is picked up. This is how an SPCS service is
   meant to authenticate, and it is used automatically whenever the token file is present.
-- **Key-pair.** For a Trust node reading Snowflake over the internet: a ``TYPE = SERVICE`` Snowflake user, which
-  cannot have a password at all, with the private key mounted on the node.
+- **Key-pair.** For a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot have a
+  password at all, with the private key mounted into the Data Access API as a read-only file.
 
 **The read-only role is a prerequisite, and the Trust creates it.** FLIP cannot: the Trust owns its Snowflake
 account. The script to run is shipped at :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql`; it
@@ -364,13 +361,77 @@ grants ``SELECT`` on the OMOP schema and nothing else, no write or DDL privilege
 timeout. Treat it exactly as the PostgreSQL read-only role below is treated: the Trust cannot be onboarded until
 it exists.
 
-**Network.** One new outbound destination from the Trust node, HTTPS 443 to
-``<account>.snowflakecomputing.com``. No inbound rule, and no change to the claim that Trust systems accept no
-inbound connections. A Trust that egresses through a proxy needs that proxy configured for the connector.
+**Network.** One new outbound destination from the Trust node: the Trust's own Snowflake account, on HTTPS 443.
+The account's host is not the only one the connector calls (large results come from the account's stage storage,
+and certificates are checked against OCSP hosts on port 80), so take the list from the account itself:
+``SELECT SYSTEM$ALLOWLIST()``, or ``SYSTEM$ALLOWLIST_PRIVATELINK()`` for an account reached over a private link.
+No inbound rule, and no change to the claim that Trust systems accept no inbound connections. A Trust that
+egresses through a proxy needs that proxy configured for the connector.
 
 **Health.** ``data-access-api`` exposes ``/health/omop``, which opens a session and reports what happened; the
 Trust API uses it instead of the TCP port probe whenever the backend is not ``postgres``, so a Snowflake Trust
 reports a truthful OMOP status rather than a permanently red port.
+
+.. _omop-snowflake-node:
+
+A Docker Compose or Kubernetes node on Snowflake
+================================================
+
+With ``OMOP_BACKEND=snowflake`` in the kit, the node's services stay where they are and only the cohort queries
+leave it, for the Trust's own Snowflake account. No patient row is copied onto the node, and a patient removed
+from the Trust's OMOP is gone from the next query.
+
+What changes on the node:
+
+- **No OMOP database runs.** Docker Compose starts no ``omop-db`` and the Helm chart renders none, nor its
+  vocabulary load. The first install loads no sample OMOP rows; sample imaging still goes to the PACS unless
+  the kit has ``TRUST_DATA_SEED=false``. The ``make`` targets that work on ``omop-db`` (``seed-omop``,
+  ``omop-db-roles`` and the rest) refuse, saying why.
+- **The private key is a file, never a value.** ``SNOWFLAKE_PRIVATE_KEY_FILE`` is the key's path outside the
+  container. On Docker Compose that is a path on the Trust host, mounted read-only into the Data Access API; the
+  container's user (``FLIP_UID``, else 1000) must be able to read it. On Kubernetes it is a path on the machine
+  that runs the deploy: ``make deploy`` copies the key into a Secret of its own,
+  ``<release>-flip-trust-snowflake-key``, which the pod mounts
+  (``make -C trust/deploy/helm snowflake-key-secret KIT=<CODE>`` does that step alone, for a rotated key). The key
+  is in no values file and not in ``helm get values``.
+- **A kit that is half filled in is refused** before any container is touched, naming the missing line.
+
+To move a running Docker Compose node from its own ``omop-db`` to Snowflake, stop it first
+(``make -C trust down-trust KIT=<CODE>``), then edit the kit and start it again. The old database's data
+directory is left as it is.
+
+What the Trust's Snowflake administrator provides:
+
+- **A service user, the read-only role and a warehouse**, with
+  :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user). Make the key pair on
+  the node and send only the public half. Give FLIP a small warehouse of its own with a credit limit: the script
+  sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
+- **A schema named** ``OMOP``. The query validator admits that schema name and no other, whatever
+  ``SNOWFLAKE_SCHEMA`` says. A Trust whose tables are named or keyed differently builds a layer of tables in that
+  schema from its own model, which also limits what FLIP can read to what the Trust chose to put there.
+- **A route from the node to the account**: the hosts under *Network* above, and the node's outbound address in
+  the account's network policy if it has one.
+
+FLIP's own SQL reads these columns, whatever the cohort queries read on top:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Table
+     - Columns
+   * - ``person``
+     - ``person_id`` (integer), ``gender_concept_id``, ``gender_source_value``, ``birth_datetime``
+   * - ``image_occurrence``
+     - ``image_occurrence_id``, ``person_id``, ``accession_id``, ``modality_concept_id``
+   * - ``concept``
+     - ``concept_id``, ``concept_name``
+   * - ``concept_ancestor``
+     - Not empty: cohort queries are refused when it is
+
+**Cost.** Every query runs on the Trust's warehouse. Cohort statistics are cached, but the list of a cohort's
+accession numbers is not: the imaging status of an open project page asks for it about every ten seconds, which
+can keep a warehouse from suspending. A warehouse of FLIP's own, with a credit limit, bounds that.
 
 **************
 Access control
