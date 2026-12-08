@@ -243,8 +243,9 @@ def _check_and_report(msg: Message, reply: Message, config: LocalDpConfig) -> No
             f"{len(reply.content.array_records)}."
         )
     global_record = next(iter(msg.content.array_records.values()))
-    reply_record = next(iter(reply.content.array_records.values()))
-    _keep_integer_buffers_on_site(global_record, reply_record)
+    reply_name, reply_record = next(iter(reply.content.array_records.items()))
+    reply_record = _keep_integer_buffers_on_site(global_record, reply_record)
+    reply.content[reply_name] = reply_record
     if list(global_record.keys()) != list(reply_record.keys()):
         missing = [k for k in global_record if k not in reply_record]
         unexpected = [k for k in reply_record if k not in global_record]
@@ -297,33 +298,37 @@ def _check_and_report(msg: Message, reply: Message, config: LocalDpConfig) -> No
         )
 
 
-def _keep_integer_buffers_on_site(global_record: ArrayRecord, reply_record: ArrayRecord) -> None:
-    """Drop from the reply each non-floating entry the global model does not carry.
+def _keep_integer_buffers_on_site(global_record: ArrayRecord, reply_record: ArrayRecord) -> ArrayRecord:
+    """The reply without the non-floating entries the global model does not carry.
 
     The ServerApp sends floating-point state only (``flip.flower.model_state``). An app written
     before that, which replies with the full ``state_dict``, also returns BatchNorm's
-    ``num_batches_tracked`` counters. Dropping them keeps them on the site, as ``exchange_arrays``
-    does, so that app runs without being uploaded again.
+    ``num_batches_tracked`` counters. Leaving them out of the reply keeps them on the site, as
+    ``exchange_arrays`` does, so that app runs without being uploaded again.
 
     Args:
         global_record (ArrayRecord): The arrays the ServerApp sent.
-        reply_record (ArrayRecord): The app's update, changed in place.
+        reply_record (ArrayRecord): The app's update. It is not changed: the app may hold the same
+            record elsewhere, in ``context.state`` say.
+
+    Returns:
+        ArrayRecord: ``reply_record`` itself when nothing is left out, else a copy without those entries.
     """
     local_only = [
         key
         for key, array in reply_record.items()
         if key not in global_record and not np.issubdtype(array.numpy().dtype, np.floating)
     ]
-    for key in local_only:
-        del reply_record[key]
-    if local_only:
-        log(
-            INFO,
-            "FLIP local DP: %d non-floating entries the global model does not carry (%s, ...) stay on the site; "
-            "send the update with flip.flower.model_state.exchange_arrays.",
-            len(local_only),
-            local_only[0],
-        )
+    if not local_only:
+        return reply_record
+    log(
+        INFO,
+        "FLIP local DP: %d non-floating entries the global model does not carry (%s, ...) stay on the site; "
+        "send the update with flip.flower.model_state.exchange_arrays.",
+        len(local_only),
+        local_only[0],
+    )
+    return ArrayRecord({key: array for key, array in reply_record.items() if key not in local_only})
 
 
 def _config_bool(run_config: Mapping[str, Any], key: str, default: bool) -> bool:

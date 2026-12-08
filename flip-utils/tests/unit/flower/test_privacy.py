@@ -431,6 +431,21 @@ class TestFlipLocalDpMod:
 
         assert list(released) == ["bn.weight", "bn.running_mean"]
 
+    def test_the_counters_stay_in_a_record_the_app_still_holds(self):
+        """An app may keep the record it returns in ``context.state``: leaving the counters out of the
+        reply must not take them out of the app's own copy."""
+        global_arrays = {"bn.weight": np.zeros(2, dtype=np.float32)}
+        kept = _record({"bn.weight": np.array([3.0, 4.0], dtype=np.float32), "bn.num_batches_tracked": np.array(19)})
+
+        def call_next(msg: Message, context: Context) -> Message:
+            context.state["model"] = kept
+            return Message(content=RecordDict({"arrays": kept}), reply_to=msg)
+
+        reply = flip_local_dp_mod(_message(global_arrays), _context(NOISELESS), call_next)
+
+        assert list(_arrays_of(reply)) == ["bn.weight"]
+        assert list(kept.keys()) == ["bn.weight", "bn.num_batches_tracked"]
+
 
 class TestClippingReport:
     """The mod logs how hard clipping bit, and warns below a tenth: over-clipping fails silently (#1754)."""

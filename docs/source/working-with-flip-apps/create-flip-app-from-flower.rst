@@ -265,6 +265,9 @@ initial model. A strategy built on stock ``FedAvg`` trains correctly but reports
            # push any custom server-side signals here
            return result
 
+An override of ``configure_train`` or ``aggregate_train`` must call ``super()``, as above: ``FlipFedAvg`` counts the
+rounds it dispatched and aggregated there, and a run whose count of aggregated rounds stays at zero ends in ``ERROR``.
+
 .. warning::
 
    **Set the strategy's node thresholds from** ``flip-min-clients``. Flower defaults ``min_train_nodes``,
