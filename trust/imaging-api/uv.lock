@@ -439,7 +439,6 @@ dependencies = [
     { name = "requests" },
     { name = "snowflake-connector-python" },
     { name = "starlette" },
-    { name = "types-requests" },
     { name = "urllib3" },
     { name = "uvicorn" },
     { name = "xnat" },
@@ -452,6 +451,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "types-requests" },
 ]
 
 [package.metadata]
@@ -466,7 +466,6 @@ requires-dist = [
     { name = "requests", specifier = ">=2.33.0" },
     { name = "snowflake-connector-python", specifier = ">=5.2.0" },
     { name = "starlette", specifier = ">=1.2.1" },
-    { name = "types-requests", specifier = ">=2.32.0.20250328" },
     { name = "urllib3", specifier = ">=2.7.0" },
     { name = "uvicorn", specifier = ">=0.34.0" },
     { name = "xnat", specifier = ">=0.7.0" },
@@ -479,6 +478,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.26.0" },
     { name = "pytest-cov", specifier = ">=6.0.0" },
     { name = "ruff", specifier = ">=0.11.4" },
+    { name = "types-requests", specifier = ">=2.32.0.20250328" },
 ]
 
 [[package]]

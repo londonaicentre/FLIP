@@ -34,7 +34,6 @@ dependencies = [
     # >=5.2.0 matches data-access-api: 4.x caps filelock<4 (see the filelock advisories listed there).
     "snowflake-connector-python>=5.2.0",
     "starlette>=1.2.1",
-    "types-requests>=2.32.0.20250328",
     "urllib3>=2.7.0",
     "uvicorn>=0.34.0",
     "xnat>=0.7.0",
@@ -47,6 +46,7 @@ dev = [
     "pytest-asyncio>=0.26.0",
     "pytest-cov>=6.0.0",
     "ruff>=0.11.4",
+    "types-requests>=2.32.0.20250328",
 ]
 
 [tool.uv]
