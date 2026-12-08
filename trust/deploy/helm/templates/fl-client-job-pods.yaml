@@ -107,10 +107,6 @@ spec:
         - configMapRef:
             name: {{ include "flip-trust.fullname" . }}-fl-client
       env:
-        {{- with .Values.uploadedFederatedDataBucket }}
-        - name: UPLOADED_FEDERATED_DATA_BUCKET
-          value: {{ . | quote }}
-        {{- end }}
         - name: TRUST_INTERNAL_SERVICE_KEY_HEADER
           valueFrom:
             secretKeyRef:
