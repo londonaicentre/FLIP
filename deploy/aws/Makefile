@@ -118,7 +118,7 @@ export TF_VAR_FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME=${FLIP_MODEL_FILES_UPLOADS_BU
 export TF_VAR_FLIP_FL_RESULTS_BUCKET_NAME=${FLIP_FL_RESULTS_BUCKET_NAME}
 export TF_VAR_FLIP_APP_BUNDLES_BUCKET_NAME=${FLIP_APP_BUNDLES_BUCKET_NAME}
 export TF_VAR_AICENTRE_BUCKET_NAME=${AICENTRE_BUCKET_NAME}
-# Optional access-log bucket name override (empty = derived from flip_alb_subdomain; see variables.tf)
+# Optional access-log bucket name override (empty = derived from hub_domain; see variables.tf)
 export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # A copied-but-unedited .env leaves `<your-...>` placeholders in place. Those are non-empty, so an
 # emptiness check passes them straight through to Terraform, which fails much later with an opaque
@@ -236,7 +236,14 @@ endif
 ifneq ($(COGNITO_EMAIL_VIA_SES),)
 export TF_VAR_cognito_email_via_ses=${COGNITO_EMAIL_VIA_SES}
 endif
-export TF_VAR_flip_alb_subdomain=${ALB_SUBDOMAIN}
+# HUB_DOMAIN was called ALB_SUBDOMAIN until v0.18. An env file that still uses the old name works until v0.19.
+ifeq ($(strip $(HUB_DOMAIN)),)
+ifneq ($(strip $(ALB_SUBDOMAIN)),)
+HUB_DOMAIN := $(ALB_SUBDOMAIN)
+$(warning ALB_SUBDOMAIN is deprecated and is read only until v0.19: rename it to HUB_DOMAIN in $(MAIN_ENV_FILE))
+endif
+endif
+export TF_VAR_hub_domain=${HUB_DOMAIN}
 export TF_VAR_flip_nlb_subdomain=${NLB_SUBDOMAIN}
 export TF_VAR_FLIP_UI_BUCKET_NAME=${FLIP_UI_BUCKET_NAME}
 # Optional: the public demo's own bucket (FLIP#2012). Unset => no demo bucket.

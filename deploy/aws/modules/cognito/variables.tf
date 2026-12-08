@@ -24,7 +24,7 @@ variable "client_name" {
 
 variable "sign_in_hostname" {
   type        = string
-  description = "Hostname interpolated into the SMS invite template (\"Sign in at https://{host}\"). Typically the hub's public domain (ALB_SUBDOMAIN) in stag and prod, or \"localhost\" in dev."
+  description = "Hostname interpolated into the SMS invite template (\"Sign in at https://{host}\"). Typically the hub's public domain (HUB_DOMAIN) in stag and prod, or \"localhost\" in dev."
 }
 
 variable "callback_urls" {

@@ -235,7 +235,7 @@ COMPOSE_ENV = {
     "FL_API_KEY": "probe",  # pragma: allowlist secret
     "TRUST_API_KEY_HEADER": "X-Probe",  # pragma: allowlist secret
     "SES_VERIFIED_EMAIL": "probe@example.com",
-    "ALB_SUBDOMAIN": "alb",
+    "HUB_DOMAIN": "alb",
     "NLB_SUBDOMAIN": "nlb",
     "DOCKER_REGISTRY": "example.com/",
     "DOCKER_TAG": "probe",

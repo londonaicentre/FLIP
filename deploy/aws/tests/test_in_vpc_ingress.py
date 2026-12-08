@@ -126,7 +126,7 @@ def test_internal_nlb_cidr_rules_are_the_edge_path_only() -> None:
     cidr_lines = re.findall(r"cidr_blocks\s*=\s*(.+)$", rules, re.MULTILINE)
     assert cidr_lines == ["var.networking_ingress_cidrs"] * 2, cidr_lines
     ports = re.findall(r"port\s*=\s*(\S+)", rules)
-    assert sorted(ports) == ["var.ALB_HTTPS_PORT", "var.FL_SERVER_PORT"], ports
+    assert sorted(ports) == ["var.FL_SERVER_PORT", "var.WEB_LISTENER_PORT"], ports
     assert "source_security_group_id" not in rules
     assert "prefix_list_ids" not in rules
     # No networking CIDRs (a standalone apply) means no rules, never an empty one the module refuses.

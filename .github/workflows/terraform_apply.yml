@@ -199,7 +199,8 @@ jobs:
         env: &terraform_ci_inputs
           CI_VARS_ACCESS_LOGS_BUCKET_NAME: ${{ vars.ACCESS_LOGS_BUCKET_NAME }}
           CI_VARS_AICENTRE_BUCKET_NAME: ${{ vars.AICENTRE_BUCKET_NAME }}
-          CI_VARS_ALB_SUBDOMAIN: ${{ vars.ALB_SUBDOMAIN }}
+          # HUB_DOMAIN was ALB_SUBDOMAIN until v0.18; the old variable is read until v0.19.
+          CI_VARS_HUB_DOMAIN: ${{ vars.HUB_DOMAIN || vars.ALB_SUBDOMAIN }}
           CI_VARS_AUTO_UPGRADE_TARGET_RELEASE: ${{ vars.AUTO_UPGRADE_TARGET_RELEASE }}
           CI_VARS_AWS_REGION: ${{ vars.AWS_REGION }}
           CI_VARS_COGNITO_EMAIL_VIA_SES: ${{ vars.COGNITO_EMAIL_VIA_SES }}

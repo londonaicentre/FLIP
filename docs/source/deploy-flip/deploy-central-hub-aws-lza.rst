@@ -233,7 +233,7 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
 
    # DNS: false until the account has a hosted zone (see below)
    MANAGE_DNS=false
-   ALB_SUBDOMAIN=<ui name>
+   HUB_DOMAIN=<ui name>
    NLB_SUBDOMAIN=<fl name>
 
    # From the networking account, passed straight to Terraform
@@ -255,8 +255,9 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
    COGNITO_ADMIN_EMAIL=<address>
    COGNITO_RESEARCHER_EMAIL=<address>
 
-- ``ALB_SUBDOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
-  used to name resources.
+- ``HUB_DOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
+  used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` until v0.18. Until v0.19 an env file that still
+  uses the old name works, with a warning, and so does an ``ALB_SUBDOMAIN`` variable on the GitHub environment.
 - **Production:** the edge also serves production FL traffic on 443, which perimeter firewalls that reset TLS on
   other ports let through. Set ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment so
   kits dial it; 8002 stays open for trusts set up before, and for a trust that pins ``FL_EDGE_PORT_OVERRIDE=8002``
@@ -285,13 +286,13 @@ certificates, so the stack applies in an account with no zone. If the zone later
 ``MANAGE_DNS=true`` and apply again.
 
 The internal load balancer's web listener terminates TLS either way. With ``MANAGE_DNS=true`` it uses this stack's
-own certificate. Otherwise the platform team issues one for ``ALB_SUBDOMAIN`` into the account, validated in the zone
+own certificate. Otherwise the platform team issues one for ``HUB_DOMAIN`` into the account, validated in the zone
 they keep, and Terraform finds it by name, so it must be issued **before the first apply**: the plan fails without
 it. The relay passes TLS through, so the edge's origin in the networking account must be HTTPS-only.
 
-The edge checks that certificate against the host it forwards, so the API answers on ``ALB_SUBDOMAIN`` only, never
+The edge checks that certificate against the host it forwards, so the API answers on ``HUB_DOMAIN`` only, never
 on the distribution's default ``*.cloudfront.net`` domain. Attach the real domain (below) before building the UI or
-giving trusts a URL: ``CENTRAL_HUB_API_URL`` is ``https://<ALB_SUBDOMAIN>/api``.
+giving trusts a URL: ``CENTRAL_HUB_API_URL`` is ``https://<HUB_DOMAIN>/api``.
 
 Attaching the real domain
 -------------------------
@@ -314,7 +315,7 @@ The edge is built from the workload stack's outputs, so the two are always appli
 
 1. **Issue the web listener's certificate** (only with ``MANAGE_DNS=false``). *Who: platform team.*
 
-   A certificate for ``ALB_SUBDOMAIN`` in the workload account, validated in the zone they keep. The workload plan
+   A certificate for ``HUB_DOMAIN`` in the workload account, validated in the zone they keep. The workload plan
    fails until it is issued. With ``MANAGE_DNS=true`` the stack issues its own certificate; skip this step.
 
 2. **Apply the workload stack.** *Who: FLIP admin (or CI).*
@@ -330,7 +331,7 @@ The edge is built from the workload stack's outputs, so the two are always appli
 
 4. **Point the workload stack at the edge.** *Who: FLIP admin (or CI).*
 
-   Set ``TF_VAR_lza_web_edge_domain`` to ``ALB_SUBDOMAIN``, the name the API answers on, and
+   Set ``TF_VAR_lza_web_edge_domain`` to ``HUB_DOMAIN``, the name the API answers on, and
    ``TF_VAR_lza_web_edge_distribution_arn`` to the edge distribution's ARN, then apply again. This grants the edge
    read access to the UI bucket and points bucket CORS and the Cognito callback URLs at the edge. Where the estate
    serves the public demo, set ``TF_VAR_lza_web_demo_distribution_arn`` to the demo's distribution in the same
