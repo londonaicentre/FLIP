@@ -147,7 +147,7 @@ Before the first ``plan``, provide:
   also needs the ``ecs`` endpoint: its FL API replaces the ServerApp's task around each run.
 - **Edge**, in the networking account: the CloudFront distribution with its relay, the edge NLB with a listener
   port for this environment, and firewall rules admitting the edge's address ranges to the workload load
-  balancer's web and FL ports.
+  balancer's web and FL ports. :ref:`deploy-central-hub-aws-lza-edge` says what each path must do.
 - **ECR pull-through cache rules:** ``ghcr/`` (backed by a read-only GHCR token in Secrets Manager) and
   ``ecr-public/``, created in the workload account. See :ref:`deploy-central-hub-aws-lza-account`.
 - **Terraform CI bootstrap:** the state bucket, the GitHub OIDC provider and the CI plan and apply roles, applied
@@ -159,6 +159,49 @@ Before the first ``plan``, provide:
 
 This platform layer (Transit Gateway, central firewall, endpoints, NAT and edge) is a shared cost billed to the
 platform team's accounts, not the workload account. :ref:`deploy-central-hub-costs` gives its rough size.
+
+.. _deploy-central-hub-aws-lza-edge:
+
+What the edge must provide
+==========================
+
+The web app comes from the hub's UI bucket. The API and FL paths reach the internal NLB at the fixed addresses in
+the handoff parameters (``/flip/networking/fl_nlb_private_ips``), never through a DNS name. How the edge meets
+these requirements is the platform team's choice.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 50 36
+
+   * - Path
+     - Must
+     - Must not
+   * - **Web app**
+     - Serve the UI bucket through origin access control, on the hub's domain (``ALB_SUBDOMAIN``). Answer a deep
+       link, any path that is not a file, with ``/index.html``: the UI routes in the browser.
+     - Turn error responses into ``index.html`` across the whole distribution. ``/api/*`` would inherit it and
+       return 200 for its errors.
+   * - **API** (``/api/*``)
+     - Forward every method, query string and header (except ``X-Job-Credential``, below), uncached, over TLS
+       1.2 or 1.3 to the web port (``/flip/networking/web_port``), with the hub's domain as the server name: the web
+       listener's certificate is issued for that name. Any rate limit must allow each node's polling: by default
+       ``trust-api`` sends a heartbeat and a task poll every 5 seconds, about 24 requests a minute, plus its task
+       results, and a site's nodes may share one address.
+     - Cache responses.
+   * - **FL**
+     - Pass TCP through to the FL port (``/flip/networking/fl_port``). Where the sites' addresses are known,
+       admit only them.
+     - Terminate or inspect TLS, at the edge or at a central firewall, or put an application load balancer or a
+       CDN on the path. Each node checks the FL server's certificate against its kit, and NVFLARE nodes also
+       present their own.
+
+We also recommend:
+
+- **A WAF on the distribution**, with managed rule sets and a per-IP rate limit above the nodes' polling. The NLB
+  filters no paths, so CloudFront and the WAF are the only layer-7 gate.
+- **Dropping the** ``X-Job-Credential`` **header on** ``/api/*``. The FL server authenticates its callbacks to
+  ``flip-api`` with it, and those calls stay inside the workload account (``FLIP_API_INTERNAL_URL``), so a request
+  that brings it through the edge did not come from the FL server.
 
 .. _deploy-central-hub-aws-lza-account:
 
