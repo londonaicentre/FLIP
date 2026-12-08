@@ -70,3 +70,31 @@ def test_under_job_pods_the_parent_and_the_job_pods_get_the_derived_key():
     template = yaml.safe_dump(_render("templates/fl-client-job-pods.yaml", *job_pods))
     assert "key: trust-fl-client-key" in template
     assert "key: trust-internal-service-key\n" not in template
+
+
+HOOK = "templates/fl-client-key-check-job.yaml"
+
+
+def test_a_secret_outside_the_release_is_checked_before_anything_is_applied():
+    """The chart cannot write that Secret, so it refuses the upgrade that would strand the fl-client."""
+    outside = ("--set", "secrets.create=false", "--set", "secrets.existingName=site-secret")
+    docs = {d["kind"]: d for d in _render(HOOK, *outside)}
+    assert set(docs) == {"ConfigMap", "Job"}
+    for doc in docs.values():
+        assert doc["metadata"]["annotations"]["helm.sh/hook"] == "pre-install,pre-upgrade"
+    # Before the xnat-db dump hook (-10 / -5), which stops xnat-web.
+    assert int(docs["ConfigMap"]["metadata"]["annotations"]["helm.sh/hook-weight"]) < -10
+    assert int(docs["Job"]["metadata"]["annotations"]["helm.sh/hook-weight"]) < -10
+    pod = docs["Job"]["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    (secret,) = [v["secret"] for v in pod["volumes"] if "secret" in v]
+    assert secret["secretName"] == "site-secret"  # pragma: allowlist secret
+    # Optional, so a missing entry is a missing file the script reports, not a pod that never starts.
+    assert secret["optional"] is True
+    assert [i["key"] for i in secret["items"]] == ["trust-internal-service-key", "trust-fl-client-key"]
+    assert "fl_client_key_check.py" in docs["ConfigMap"]["data"]
+
+
+def test_a_secret_the_chart_renders_needs_no_check():
+    """With secrets.create the entry comes from this release, after the pre-upgrade hooks have run."""
+    assert _render(HOOK) == []
