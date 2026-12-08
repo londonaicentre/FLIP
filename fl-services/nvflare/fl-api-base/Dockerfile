@@ -58,7 +58,7 @@ USER ${UNAME}
 RUN uv sync --no-dev
 
 # Add fastapi executable to path. The entrypoint starts the API through `uv run`, which would
-# otherwise sync the dev group at start, on ECS's read-only root filesystem.
+# otherwise sync the dev group at start; ECS sets it too, for its read-only root (FLIP#1795).
 ENV PATH="/app/.venv/bin:$PATH" UV_NO_SYNC=1
 
 # Expose port (use 8000 since we dropped NGINX and aren't using a socket)
