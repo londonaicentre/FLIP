@@ -69,10 +69,22 @@ case "$*" in
         if [ -n "${STUB_DELETE_ERROR:-}" ]; then echo "${STUB_DELETE_ERROR}" >&2; exit 254; fi
         echo "deleting" ;;
     "rds wait db-instance-deleted"*)
-        exit 0 ;;
+        if [ -n "${STUB_WAIT_TIMEOUT:-}" ]; then
+            echo "Waiter DBInstanceDeleted failed: Max attempts exceeded" >&2
+            exit 255
+        fi
+        : >"${CALLS}.deleted" ;;
     "rds describe-db-snapshots"*)
         if [ -n "${STUB_SNAPSHOT_MISSING:-}" ]; then echo "DBSnapshotNotFound" >&2; exit 254; fi
-        echo "${STUB_SNAPSHOT_STATUS:-available}" ;;
+        if [ -n "${STUB_CLI_WARNING:-}" ]; then echo "WARNING: this AWS CLI version is deprecated" >&2; fi
+        # RDS keeps a deleting instance in `deleting` until its final snapshot is created, so the snapshot is
+        # `creating` for as long as the instance exists.
+        status="${STUB_SNAPSHOT_STATUS:-available}"
+        [ -e "${CALLS}.deleted" ] || status=creating
+        case "$*" in
+            *"--output text"*) echo "${status}" ;;
+            *) echo "\"${status}\"" ;;
+        esac ;;
     *)
         echo "unexpected aws call: $*" >&2; exit 99 ;;
 esac
@@ -93,11 +105,20 @@ chmod +x "${BIN}/aws" "${BIN}/terraform" "${BIN}/sleep"
 
 # Runs the script in a clean environment. Arguments are VAR=value pairs for the world; prints nothing, sets
 # RC and CALLS (the recorded calls) and OUT (the script's output).
+# HUB follows TF_VAR_environment, as the Makefile exports both, unless a test passes its own.
 run_script() {
     CALLS="${TEST_ROOT}/calls.$((PASS + FAIL))"
     : >"${CALLS}"
+    rm -f "${CALLS}.deleted"
+    local hub="" arg
+    for arg in "$@"; do
+        case "${arg}" in
+            TF_VAR_environment=*) [ -n "${hub}" ] || hub="${arg#TF_VAR_environment=}" ;;
+            HUB=*) hub="${arg#HUB=}" ;;
+        esac
+    done
     OUT=$(env -i PATH="${BIN}:/usr/bin:/bin" HOME="${TEST_ROOT}" CALLS="${CALLS}" \
-        AWS_REGION=eu-west-2 AWS_PROFILE=test "$@" bash "${SCRIPT}" 2>&1)
+        AWS_REGION=eu-west-2 AWS_PROFILE=test HUB="${hub}" "$@" bash "${SCRIPT}" 2>&1)
     RC=$?
 }
 
@@ -153,12 +174,20 @@ for env_value in "" production development; do
         run_script STUB_DB_ID=flip-database
     fi
     label="TF_VAR_environment='${env_value}'"
-    if [ "${RC}" -ne 0 ] && [ ! -s "${CALLS}" ]; then
+    if [ "${RC}" -ne 0 ] && [ ! -s "${CALLS}" ] && printf '%s' "${OUT}" | grep -q 'must be prod or stag'; then
         ok "${label}: refused, nothing called"
     else
         no "${label}: refused, nothing called" "rc=${RC}" "$(cat "${CALLS}")"
     fi
 done
+
+section "HUB and TF_VAR_environment must agree"
+run_script HUB=prod TF_VAR_environment=stag STUB_DB_ID=flip-database
+if [ "${RC}" -ne 0 ] && [ ! -s "${CALLS}" ] && printf '%s' "${OUT}" | grep -q 'disagree'; then
+    ok "HUB=prod with TF_VAR_environment=stag: refused, nothing called"
+else
+    no "HUB=prod with TF_VAR_environment=stag: refused, nothing called" "rc=${RC}" "${OUT}" "$(cat "${CALLS}")"
+fi
 
 section "a refused delete stops the script before anything else is destroyed"
 run_script TF_VAR_environment=prod STUB_DB_ID=flip-database \
@@ -187,6 +216,21 @@ if [ "${RC}" -ne 0 ] && [ "$(terraform_calls)" -eq 0 ]; then
     ok "snapshot missing: stops, runs no terraform destroy"
 else
     no "snapshot missing: stops, runs no terraform destroy" "rc=${RC}" "$(cat "${CALLS}")"
+fi
+
+run_script TF_VAR_environment=prod STUB_DB_ID=flip-database STUB_WAIT_TIMEOUT=1
+if [ "${RC}" -ne 0 ] && [ "$(terraform_calls)" -eq 0 ] && printf '%s' "${OUT}" | grep -q 'creating'; then
+    ok "waiter timed out, snapshot still creating: stops, runs no terraform destroy"
+else
+    no "waiter timed out, snapshot still creating: stops, runs no terraform destroy" "rc=${RC}" "${OUT}"
+fi
+
+section "a warning on stderr does not hide an available snapshot"
+run_script TF_VAR_environment=prod STUB_DB_ID=flip-database STUB_CLI_WARNING=1
+if [ "${RC}" -eq 0 ] && [ "$(terraform_calls)" -eq 2 ]; then
+    ok "proceeds to destroy the rest"
+else
+    no "proceeds to destroy the rest" "rc=${RC}" "${OUT}"
 fi
 
 section "deletion protection still stops it"

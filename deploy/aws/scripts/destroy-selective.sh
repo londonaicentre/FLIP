@@ -1,4 +1,15 @@
 #!/bin/bash
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Selectively destroy FLIP infrastructure while preserving persistent resources
 # (Cognito, Secrets Manager, S3 buckets, ACM certificates, Route53 records).
 # The VPC is the platform's (LZA), never this stack's.
@@ -7,9 +18,15 @@ set -eo pipefail
 source "$(dirname "$0")/utils.sh"
 
 # The database's final snapshot follows Terraform's own rule (main.tf: skip_final_snapshot =
-# environment != "prod"). The Makefile exports TF_VAR_environment from HUB.
+# environment != "prod"). The Makefile exports both HUB and TF_VAR_environment, derived from HUB; a
+# TF_VAR_environment overridden away from HUB (make -e, or on the command line) would skip prod's snapshot.
 case "${TF_VAR_environment:-}" in
-  prod|stag) ;;
+  prod|stag)
+    if [ "${HUB:-}" != "$TF_VAR_environment" ]; then
+      log_error "HUB='${HUB:-}' and TF_VAR_environment='$TF_VAR_environment' disagree. Unset TF_VAR_environment."
+      exit 1
+    fi
+    ;;
   *)
     log_error "TF_VAR_environment must be prod or stag, got '${TF_VAR_environment:-}'."
     log_error "Run it as: make destroy HUB=<stag|prod>"
@@ -61,13 +78,16 @@ if [ -n "$DB_INSTANCE_ID" ]; then
     2>&1 || log_warn "  Timeout waiting for DB deletion - proceeding anyway"
 
   if [ -n "$FINAL_SNAPSHOT_ID" ]; then
+    # stdout only: a CLI warning on stderr must not turn "available" into something else.
+    SNAPSHOT_ERR=$(mktemp)
     SNAPSHOT_STATUS=$(aws_cmd rds describe-db-snapshots --db-snapshot-identifier "$FINAL_SNAPSHOT_ID" \
-      --query 'DBSnapshots[0].Status' --output text 2>&1) || SNAPSHOT_STATUS="not found: $SNAPSHOT_STATUS"
+      --query 'DBSnapshots[0].Status' --output text 2>"$SNAPSHOT_ERR") ||
+      SNAPSHOT_STATUS="describe failed: $(cat "$SNAPSHOT_ERR")"
+    rm -f "$SNAPSHOT_ERR"
     if [ "$SNAPSHOT_STATUS" != "available" ]; then
       log_error "  Final snapshot $FINAL_SNAPSHOT_ID is not available ($SNAPSHOT_STATUS)."
-      log_error "  Nothing else has been destroyed. Once this shows available, run make destroy again:"
-      log_error "  aws rds describe-db-snapshots --db-snapshot-identifier $FINAL_SNAPSHOT_ID \\"
-      log_error "    --query 'DBSnapshots[0].Status'"
+      log_error "  Nothing else has been destroyed. Once its Status is available, run make destroy again:"
+      log_error "  aws rds describe-db-snapshots --db-snapshot-identifier $FINAL_SNAPSHOT_ID"
       exit 1
     fi
     log_success "  Final snapshot $FINAL_SNAPSHOT_ID is available"
