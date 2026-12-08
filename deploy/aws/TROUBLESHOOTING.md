@@ -96,18 +96,6 @@ If the existing resource has a mismatched attribute (e.g., different public key 
 
 ---
 
-### 1.6 ALB returns 502 / NLB shows unhealthy targets after ECS cutover
-
-**Symptom**: After bringing ECS Fargate up alongside the legacy EC2 stack, the ALB still returns 502 for `/api/*` and the NLB target group shows the legacy EC2 target as unhealthy. Trust-side fl-client cannot reach fl-server. trust-api heartbeats may also return 401 because they hit the legacy flip-api whose secret hashes are stale.
-
-**Root cause**: The ALB listener rule and NLB TCP listener still forward to the EC2-instance target groups. Adding ECS services without `load_balancer` blocks does not register the task ENI IPs anywhere — the LBs keep routing to the now-stopped EC2 containers.
-
-**Fix** (already in place on `develop`): in `main.tf`, ECS task IPs are registered to dedicated `target_type = "ip"` target groups (`ecs_flip_api`, `ecs_fl_server_tcp`) and the listener rules / default actions point at them. The `ecs_services.tf` services include `load_balancer` blocks so each running task auto-registers. The legacy module-managed `ec2-instance-fl-server-tcp` target group is removed from the NLB module config so it stops registering an unhealthy EC2 target.
-
-If you regress this: confirm the ALB listener rule's `target_group_arn` is `aws_lb_target_group.ecs_flip_api.arn` and the NLB TCP listener default action targets `aws_lb_target_group.ecs_fl_server_tcp.arn`. `target_type = "ip"` is mandatory for awsvpc Fargate — `instance` will not register.
-
----
-
 ### 1.7 ECS-internal call from fl-api → fl-server hangs in `try_connect`
 
 **Symptom**: On ECS `fl-api-net-1` boots, registers in Cloud Map, but its FLARE admin client hangs trying to reach fl-server. `fl-server-net-1` is healthy on the NLB and reachable from off-VPC trust FL clients.

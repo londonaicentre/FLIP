@@ -25,7 +25,7 @@
 # is answerable offline, from the plan itself, and is the stricter of the two
 # questions when the answer is "no".
 #
-# Consequence: the common apply (VPC, IAM, S3, SSM, CloudFront, ALB) touches nothing
+# Consequence: the common apply (IAM, S3, SSM, Cognito, CloudFront) touches nothing
 # on the watch list and proceeds unattended. Only an apply that would actually
 # recreate FL infrastructure stops for a human.
 #

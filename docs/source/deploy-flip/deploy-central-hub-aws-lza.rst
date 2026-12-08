@@ -112,7 +112,6 @@ What the root does not create
      - - The VPC, subnets, internet gateway, NAT gateways and DHCP options.
        - VPC endpoints (interface endpoints are central; S3 and DynamoDB gateway endpoints come from the platform).
        - CloudFront, its WAF and the public FL NLB. The estate's edge replaces them.
-       - The internal ALB. The internal NLB fronts ``flip-api`` instead.
        - The security-group drift monitor. The organisation baseline covers it.
    * - **Discovers**
      - The accelerator-provisioned VPC and every ``app`` and ``data`` subnet, by Name tag (``LZA_VPC_NAME``).

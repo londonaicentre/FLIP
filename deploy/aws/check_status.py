@@ -30,7 +30,7 @@ WHAT IT CHECKS:
   ✓ Network Connectivity (SSH via SSM, HTTP) for the Central Hub bastion
   ✓ Application Endpoints (UI + flip-api via the CloudFront edge)
   ✓ ECS services (flip-api, fl-api-net-N, fl-server-net-N) — desired vs running,
-    deployment rollout state, ALB/NLB target group health
+    deployment rollout state, internal NLB target group health
   ✓ System Resources (disk, memory) on the SSM bastion
   ✓ CloudWatch Logs (ECS log groups for flip-api / fl-server / fl-api)
   ✓ Recent error scans against CloudWatch (no docker exec required)
@@ -764,13 +764,13 @@ def check_ecs_services_running(net_numbers: list[int]) -> None:
 
 
 def check_ecs_target_group_health() -> None:
-    """Verify ALB + NLB target groups for ECS services have all targets healthy.
+    """Verify the internal NLB's target groups have all targets healthy.
 
-    Hits both ``ecs-flip-api`` (ALB, HTTP 8000, target_type=ip) and
-    ``ecs-fl-server-tcp`` (NLB, TCP 8002, target_type=ip). target_type=ip
-    means each Fargate task ENI registers as a separate target.
+    Hits ``ecs-flip-api-lza`` (the web listener's, TCP 8000) and the FL server's
+    (``ecs-fl-server-lza``, or ``ecs-fl-server-flwr-lza`` on Flower). Both are
+    target_type=ip, so each Fargate task ENI registers as a separate target.
     """
-    print_status("INFO", "Checking ECS target group health (ALB + NLB)...")
+    print_status("INFO", "Checking ECS target group health (internal NLB)...")
 
     success, tgs = run_aws_command(
         [
@@ -793,7 +793,7 @@ def check_ecs_target_group_health() -> None:
         return
 
     if not tg_list:
-        print_status("WARN", "No ECS target groups found (expected ecs-flip-api and ecs-fl-server-tcp)")
+        print_status("WARN", "No ECS target groups found (expected ecs-flip-api-lza and ecs-fl-server[-flwr]-lza)")
         return
 
     for tg in tg_list:
@@ -931,10 +931,10 @@ def main(
     # Change to terraform directory
     os.chdir(terraform_dir)
 
-    # Determine ALB subdomain from environment. ALB_SUBDOMAIN takes precedence;
-    # otherwise derive from HUB: 'prod' → production domain, else → staging domain.
+    # The hub's public domain, at the networking account's edge. ALB_SUBDOMAIN takes
+    # precedence; otherwise derive from HUB: 'prod' → production domain, else → staging domain.
     _default_domain = "app.flip.aicentre.co.uk" if os.getenv("HUB") == "prod" else "stag.flip.aicentre.co.uk"
-    alb_subdomain = os.getenv("ALB_SUBDOMAIN", _default_domain)
+    hub_domain = os.getenv("ALB_SUBDOMAIN", _default_domain)
 
     # Check prerequisites
     print_section("Checking Prerequisites")
@@ -1157,7 +1157,7 @@ def main(
             print_status("WARN", "Could not retrieve certificate status")
 
         # Check HTTPS endpoint connectivity
-        https_url = f"https://{alb_subdomain}"
+        https_url = f"https://{hub_domain}"
         print_status("INFO", f"Testing HTTPS connection to {https_url}...")
 
         import socket
@@ -1167,8 +1167,8 @@ def main(
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         try:
             # Test SSL/TLS handshake
-            with socket.create_connection((alb_subdomain, 443), timeout=10) as sock:
-                with context.wrap_socket(sock, server_hostname=alb_subdomain) as ssock:
+            with socket.create_connection((hub_domain, 443), timeout=10) as sock:
+                with context.wrap_socket(sock, server_hostname=hub_domain) as ssock:
                     cert = ssock.getpeercert()
                     common_name = cert.get("subject", [[("commonName", "N/A")]])[0][0][1]
                     print_status(
@@ -1183,11 +1183,11 @@ def main(
         except ssl.SSLError as e:
             print_status("FAIL", f"SSL/TLS handshake failed: {e}")
         except socket.timeout:
-            print_status("FAIL", f"Connection to {alb_subdomain}:443 timed out")
+            print_status("FAIL", f"Connection to {hub_domain}:443 timed out")
         except socket.gaierror:
-            print_status("WARN", f"DNS resolution failed for {alb_subdomain} (may not be configured yet)")
+            print_status("WARN", f"DNS resolution failed for {hub_domain} (may not be configured yet)")
         except ConnectionRefusedError:
-            print_status("FAIL", f"Connection refused on port 443 for {alb_subdomain}")
+            print_status("FAIL", f"Connection refused on port 443 for {hub_domain}")
         except Exception as e:
             print_status("WARN", f"HTTPS check failed: {e}")
 
@@ -1241,8 +1241,8 @@ def main(
 
         # Public endpoints through the networking account's CloudFront edge, which relays
         # /api/* to flip-api on ECS Fargate through the internal NLB.
-        check_http_endpoint(f"https://{alb_subdomain}", "FLIP UI", 200)
-        check_http_endpoint(f"https://{alb_subdomain}/api/health", "FLIP API Health (CloudFront edge)", 200)
+        check_http_endpoint(f"https://{hub_domain}", "FLIP UI", 200)
+        check_http_endpoint(f"https://{hub_domain}/api/health", "FLIP API Health (CloudFront edge)", 200)
         # FL API and FL server health: the per-net containers are ECS tasks
         # behind Cloud Map (fl-api-net-N.flip.local:8000) reachable only from
         # inside the VPC, so we cannot curl them from a developer workstation.
@@ -1337,7 +1337,7 @@ def main(
             )
             # Open centralhub on browser
             try:
-                subprocess.run(["open", f"https://{alb_subdomain}"], check=False)
+                subprocess.run(["open", f"https://{hub_domain}"], check=False)
             except Exception:
                 pass
         sys.exit(0)
