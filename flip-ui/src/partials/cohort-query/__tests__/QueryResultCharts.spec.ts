@@ -197,6 +197,55 @@ describe("QueryResultCharts", () => {
         expect(message.text()).not.toContain("did not return enough records");
     });
 
+    test("keeps the loader while other queried trusts are still running beside a failed one (#2365)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustRecordCounts: {},
+                trustErrors: {},
+                trustFailed: ["t1"]
+            },
+            project: {
+                id: "p-1",
+                status: "UNSTAGED",
+                query: {
+                    id: "q-1",
+                    queriedTrustIds: ["t1", "t2", "t3"]
+                }
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='ai-loader']").exists()).toBe(true);
+        expect(wrapper.find("[data-test='trusts-failed-message']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='no-results-message']").exists()).toBe(false);
+    });
+
+    test("says no trust could run the query once every queried trust has failed (#2365)", async () => {
+        const wrapper = mountCharts({
+            data: {
+                recordCount: 0,
+                trustsResults: [],
+                trustRecordCounts: {},
+                trustErrors: {},
+                trustFailed: ["t1", "t2", "t3"]
+            },
+            project: {
+                id: "p-1",
+                status: "UNSTAGED",
+                query: {
+                    id: "q-1",
+                    queriedTrustIds: ["t1", "t2", "t3"]
+                }
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='ai-loader']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='trusts-failed-message']").exists()).toBe(true);
+    });
+
     test("keeps the record-count message when a trust answered beside a failed one (#1699)", async () => {
         const wrapper = mountCharts({
             data: {
