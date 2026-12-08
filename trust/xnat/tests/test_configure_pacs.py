@@ -261,8 +261,8 @@ case "$url" in
     ;;
   *"/xapi/pacs")
     if [ "$method" = "POST" ] && [ -z "$SWALLOW_PACS_POST" ]; then
-      # XNAT assigns the id. Ours start at 7 so nothing can pass by assuming 1.
-      edit "$PACS_STATE" --argjson id "$(( $(jq 'length' "$PACS_STATE") + 7 ))" --argjson e "$data" \
+      # XNAT assigns the id, above every one it holds. Ours start at 7 so nothing can pass by assuming 1.
+      edit "$PACS_STATE" --argjson id "$(jq '[.[].id, 6] | max + 1' "$PACS_STATE")" --argjson e "$data" \
         '. + [$e + {id: $id}]'
     fi
     body=$(cat "$PACS_STATE")
@@ -1991,3 +1991,220 @@ def test_the_kit_owns_line_marks_only_a_hand_edit_being_replaced(tmp_path, env, 
     code, _, output = run_configure(tmp_path, env, pacs_state=MOCK_PACS_REGISTRATION, avail_state=schedule)
     assert code == 0, output
     assert ("The kit owns this schedule" in output) is printed
+
+
+# ── More than one PACS (FLIP#2015) ───────────────────────────────────────────────────────────────
+#
+# PACS_* describes the default PACS and PACS_ADDITIONAL lists the others. These seed XNAT with
+# registrations and assert the writes the script made and what XNAT holds afterwards.
+
+HOSPITAL = {"name": "hospital", "aeTitle": "HOSPITAL_PACS", "host": "pacs.example.org", "qrPort": 104}
+PACS_URL = "http://xnat-web:8080/xapi/pacs"
+
+
+def registered(id_, ae, host, port, default, label=None):
+    """One PACS as GET /xapi/pacs lists it, in step with what the script would write for it."""
+    return {
+        "id": id_,
+        "aeTitle": ae,
+        "host": host,
+        "queryRetrievePort": port,
+        "label": label or ae,
+        "supportsExtendedNegotiations": True,
+        "defaultQueryRetrievePacs": default,
+        "queryable": True,
+    }
+
+
+MOCK_ORTHANC = registered(7, "ORTHANC", "orthanc", 4242, True, label="Test PACS instance")
+HOSPITAL_REGISTERED = registered(8, "HOSPITAL_PACS", "pacs.example.org", 104, False, label="hospital")
+
+
+def additional(*entries: dict) -> dict[str, str]:
+    return {"PACS_ADDITIONAL": json.dumps(list(entries))}
+
+
+def pacs_after(tmp_path) -> list[tuple]:
+    """(id, AE title, host, port, default flag) of every registration XNAT holds after the run."""
+    return [
+        (p["id"], p["aeTitle"], p["host"], p["queryRetrievePort"], p["defaultQueryRetrievePacs"])
+        for p in json.loads((tmp_path / "pacs.json").read_text())
+    ]
+
+
+def test_two_declared_pacs_are_registered_and_only_the_default_is_flagged(tmp_path):
+    code, payloads, output = run_configure(tmp_path, additional(HOSPITAL))
+    assert code == 0, output
+
+    assert pacs_writes(payloads) == [("POST", PACS_URL), ("POST", PACS_URL)]
+    assert pacs_after(tmp_path) == [
+        (7, "HOSPITAL_PACS", "pacs.example.org", 104, False),
+        (8, "ORTHANC", "orthanc", 4242, True),
+    ]
+    hospital = json.loads((tmp_path / "pacs.json").read_text())[0]
+    assert hospital["label"] == "hospital", "an entry without a label takes its name"
+    assert hospital["defaultStoragePacs"] is False
+    assert hospital["queryable"] is True
+    assert hospital["supportsExtendedNegotiations"] is True
+
+
+def test_a_declared_pacs_is_updated_in_place(tmp_path):
+    """A changed port and flag reach the registration under its id: an import may already hold that id."""
+    moved = {**HOSPITAL, "qrPort": 11112, "supportsExtendedNegotiations": False}
+    code, payloads, output = run_configure(
+        tmp_path, additional(moved), pacs_state=json.dumps([MOCK_ORTHANC, HOSPITAL_REGISTERED])
+    )
+    assert code == 0, output
+
+    assert "PACS 'HOSPITAL_PACS' drifted on queryRetrievePort, supportsExtendedNegotiations" in output
+    assert pacs_writes(payloads) == [("PUT", f"{PACS_URL}/8")]
+    assert pacs_after(tmp_path) == [
+        (7, "ORTHANC", "orthanc", 4242, True),
+        (8, "HOSPITAL_PACS", "pacs.example.org", 11112, False),
+    ]
+    assert json.loads((tmp_path / "pacs.json").read_text())[1]["supportsExtendedNegotiations"] is False
+
+
+def test_declared_pacs_that_match_are_left_alone(tmp_path):
+    code, payloads, output = run_configure(
+        tmp_path, additional(HOSPITAL), pacs_state=json.dumps([MOCK_ORTHANC, HOSPITAL_REGISTERED])
+    )
+    assert code == 0, output
+    assert pacs_writes(payloads) == []
+
+
+def test_only_an_undeclared_registration_is_removed(tmp_path):
+    stray = registered(9, "STRAY", "198.51.100.9", 104, False)
+    code, payloads, output = run_configure(
+        tmp_path, additional(HOSPITAL), pacs_state=json.dumps([MOCK_ORTHANC, HOSPITAL_REGISTERED, stray])
+    )
+    assert code == 0, output
+
+    assert "Removing PACS STRAY at 198.51.100.9:104 (id 9)" in output
+    assert pacs_writes(payloads) == [("DELETE", f"{PACS_URL}/9")]
+    assert [p[:2] for p in pacs_after(tmp_path)] == [(7, "ORTHANC"), (8, "HOSPITAL_PACS")]
+
+
+def test_a_registration_declared_as_additional_survives_the_mock_defaults(tmp_path):
+    """The refusal protects a registration nothing declares; declaring it is how an operator keeps it."""
+    code, payloads, output = run_configure(tmp_path, additional(HOSPITAL), pacs_state=json.dumps([HOSPITAL_REGISTERED]))
+    assert code == 0, output
+    assert pacs_writes(payloads) == [("POST", PACS_URL)]
+    assert pacs_after(tmp_path) == [
+        (8, "HOSPITAL_PACS", "pacs.example.org", 104, False),
+        (9, "ORTHANC", "orthanc", 4242, True),
+    ]
+
+
+def test_moving_the_default_rewrites_two_flags_and_deletes_nothing(tmp_path):
+    """Changing a trust's image source: the two sets of values change places, and both ids stay."""
+    orthanc = {"name": "export", "aeTitle": "ORTHANC", "host": "orthanc", "qrPort": 4242, "label": "Test PACS instance"}
+    code, payloads, output = run_configure(
+        tmp_path,
+        {
+            "PACS_AETITLE": "HOSPITAL_PACS",
+            "PACS_HOST": "pacs.example.org",
+            "PACS_QR_PORT": "104",
+            "PACS_LABEL": "hospital",
+            **additional(orthanc),
+        },
+        pacs_state=json.dumps([MOCK_ORTHANC, HOSPITAL_REGISTERED]),
+    )
+    assert code == 0, output
+
+    # The old default gives the flag up before the new one takes it.
+    assert pacs_writes(payloads) == [("PUT", f"{PACS_URL}/7"), ("PUT", f"{PACS_URL}/8")]
+    assert pacs_after(tmp_path) == [
+        (7, "ORTHANC", "orthanc", 4242, False),
+        (8, "HOSPITAL_PACS", "pacs.example.org", 104, True),
+    ]
+
+
+def test_two_pacs_sharing_an_ae_title_are_told_apart_by_host_and_port(tmp_path):
+    twin = {"name": "second-node", "aeTitle": "ORTHANC", "host": "orthanc-2", "qrPort": 4242}
+    first = run_configure(tmp_path / "first", additional(twin))
+    assert first[0] == 0, first[2]
+    state = (tmp_path / "first" / "pacs.json").read_text()
+    assert pacs_after(tmp_path / "first") == [
+        (7, "ORTHANC", "orthanc-2", 4242, False),
+        (8, "ORTHANC", "orthanc", 4242, True),
+    ]
+
+    code, payloads, output = run_configure(tmp_path / "second", additional(twin), pacs_state=state)
+    assert code == 0, output
+    assert pacs_writes(payloads) == [], "a second run did not recognise its own registrations"
+
+
+def test_each_pacs_gets_its_own_availability_window(tmp_path):
+    out_of_hours = {"days": "SATURDAY, SUNDAY", "start": "7:00", "end": "24:00", "threads": 2, "utilizationPercent": 50}
+    code, payloads, output = run_configure(tmp_path, additional({**HOSPITAL, "availability": out_of_hours}))
+    assert code == 0, output
+
+    intervals = json.loads((tmp_path / "availability.json").read_text())
+    hospital = [i for i in intervals if i["pacsId"] == 7]
+    assert [(i["dayOfWeek"], *window(i)) for i in hospital] == [
+        ("SATURDAY", "07:00", "00:00", 2, 50),
+        ("SUNDAY", "07:00", "00:00", 2, 50),
+    ]
+    default = [i for i in intervals if i["pacsId"] == 8]
+    assert [(i["dayOfWeek"], *window(i)) for i in default] == [(day, "00:00", "00:00", 1, 100) for day in WEEK]
+
+
+def test_an_empty_list_is_a_single_pacs_configuration(tmp_path):
+    """What the Helm chart renders for a trust that lists none must run exactly as an unset variable does."""
+    unset = run_configure(tmp_path / "unset", pacs_state=MOCK_PACS_REGISTRATION, avail_state=DEFAULT_SCHEDULE)
+    empty = run_configure(
+        tmp_path / "empty", {"PACS_ADDITIONAL": "[]"}, pacs_state=MOCK_PACS_REGISTRATION, avail_state=DEFAULT_SCHEDULE
+    )
+    assert unset[0] == empty[0] == 0, unset[2] + empty[2]
+    assert requests_made(unset[1]) == requests_made(empty[1])
+    assert pacs_writes(empty[1]) == availability_writes(empty[1]) == []
+
+
+@pytest.mark.parametrize(
+    ("entries", "problem"),
+    [
+        ('{"name": "hospital"}', "must be a JSON list"),
+        ("not json", "must be a JSON list"),
+        ([{**HOSPITAL, "default": True}], "there is exactly one default PACS"),
+        ([HOSPITAL, {**HOSPITAL, "host": "pacs-2.example.org"}], "the name hospital is declared 2 times"),
+        ([HOSPITAL, {**HOSPITAL, "name": "again"}], "HOSPITAL_PACS at pacs.example.org:104 is declared 2 times"),
+        (
+            [{"name": "mock", "aeTitle": "ORTHANC", "host": "orthanc", "qrPort": 4242}],
+            "ORTHANC at orthanc:4242 is declared",
+        ),
+        ([{k: v for k, v in HOSPITAL.items() if k != "name"}], "entry 1 needs a name"),
+        ([{k: v for k, v in HOSPITAL.items() if k != "host"}], "the PACS named hospital needs host"),
+        ([{**HOSPITAL, "qrPort": "104"}], "needs qrPort, a whole number"),
+        ([{**HOSPITAL, "port": 104}], 'has an unknown key "port"'),
+        ([{**HOSPITAL, "supportsExtendedNegotiations": "yes"}], "supportsExtendedNegotiations to be true or false"),
+        ([{**HOSPITAL, "availability": {"days": "Monday"}}], "days must list days as MONDAY ... SUNDAY"),
+        ([{**HOSPITAL, "availability": {"start": "19:00", "end": "07:00"}}], "start must be before end"),
+        ([{**HOSPITAL, "availability": {"threads": 0}}], "threads must be a whole number from 1"),
+        ([{**HOSPITAL, "availability": {"utilizationPercent": 101}}], "utilizationPercent must be a whole number"),
+    ],
+    ids=[
+        "not-a-list",
+        "not-json",
+        "two-defaults",
+        "duplicate-name",
+        "duplicate-pacs",
+        "the-default-again",
+        "no-name",
+        "no-host",
+        "port-as-text",
+        "unknown-key",
+        "flag-as-text",
+        "bad-day",
+        "window-crosses-midnight",
+        "no-threads",
+        "over-100-percent",
+    ],
+)
+def test_an_invalid_list_is_refused_before_xnat_is_touched(tmp_path, entries, problem):
+    value = entries if isinstance(entries, str) else json.dumps(entries)
+    code, payloads, output = run_configure(tmp_path, {"PACS_ADDITIONAL": value}, pacs_state=MOCK_PACS_REGISTRATION)
+    assert code != 0, "an invalid PACS_ADDITIONAL was accepted"
+    assert "PACS_ADDITIONAL" in output
+    assert problem in output
+    assert requests_made(payloads) == [], "XNAT was contacted before the list was validated"

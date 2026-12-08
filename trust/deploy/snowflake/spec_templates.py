@@ -655,6 +655,7 @@ def _pacs_env(kit: dict[str, str], names: Names) -> dict[str, str]:
         "PACS_LABEL": kit.get("PACS_LABEL", "Test PACS instance"),
         "PACS_SUPPORTS_EXTENDED_NEGOTIATIONS": kit.get("PACS_SUPPORTS_EXTENDED_NEGOTIATIONS", "true"),
         "PACS_STORE_SENDERS": _store_senders(kit),
+        "PACS_ADDITIONAL": kit.get("PACS_ADDITIONAL", ""),
         # No default of its own: a second one here said Monday to Friday while every other
         # shape retrieves all week. Absent from the kit, configure-xnat.sh's default applies.
         **({"PACS_AVAILABILITY_DAYS": kit["PACS_AVAILABILITY_DAYS"]} if "PACS_AVAILABILITY_DAYS" in kit else {}),

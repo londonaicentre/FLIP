@@ -328,6 +328,7 @@ rather than silently falling back.
 | `PACS_LABEL` | `Test PACS instance` | Display label for the registration in the DQR UI. |
 | `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS` | `true` | Whether the PACS supports relational queries / extended negotiation. A capability of the PACS, not a preference — one that does not support it rejects the association outright. Validated as literally `true` or `false` before it reaches `jq`. |
 | `PACS_STORE_SENDERS` | empty (off) | Who may C-STORE into the receiver: comma-separated `AE@IP`, IP/CIDR or AE-title entries, applied as XNAT's sender whitelist. Use `AE@IP`, with the AE title and address the PACS **stores** from; a wrong list rejects the PACS's own C-STORE and retrievals time out. A real PACS's receiver is published in host mode so XNAT sees the sender's real address. |
+| `PACS_ADDITIONAL` | empty (none) | More PACS registered beside the one above, as a JSON list: see below. |
 | `PACS_AVAILABILITY_DAYS` | all seven days | Retrieval window: which days retrieval may run. Comma-separated `MONDAY` … `SUNDAY`, in capitals. |
 | `PACS_AVAILABILITY_START` / `_END` | `00:00` / `24:00` | Retrieval window start/end, `HH:MM` from `00:00` to `23:59`, or `24:00` for the end of the day. The start must come before the end, so the window cannot cross midnight (see below). |
 | `XNAT_TZ` | `Europe/London` (in `.env`) | XNAT's time zone (`TZ`). DQR reads the window in it (`LocalTime.now()`), so it is UK local time, BST included. |
@@ -356,21 +357,42 @@ characters, no backslash, no leading or trailing space) before XNAT is contacted
 operator registered for another DICOM source is left alone, but one on `XNAT_PORT` makes the run
 refuse before anything is written.
 
-`configure-xnat.sh` keeps exactly one PACS registration, flagged as DQR's default query/retrieve PACS:
+`configure-xnat.sh` keeps one registration per declared PACS. The `PACS_*` variables above declare the
+default PACS, the only one flagged as DQR's default query/retrieve PACS; `PACS_ADDITIONAL` declares any
+others (FLIP#2015):
 
-- It updates the existing registration in place when a kit-managed field drifts (host, query/retrieve
-  port, label, extended-negotiation flag) or it has lost DQR's `defaultQueryRetrievePacs` or
-  `queryable` flag. A PACS registered by hand starts without the default flag, which the admin UI's
-  "Default Q/R AE" switch leaves at No.
-- It deletes every other registration. The delete is conditional: if foreign registrations exist while
-  `PACS_AETITLE`/`PACS_HOST` are still the mocked-Orthanc defaults, the script refuses and exits 1
-  rather than remove a real PACS the operator never declared (FLIP#993).
+- It updates a registration in place when a kit-managed field drifts (host, query/retrieve
+  port, label, extended-negotiation flag) or its DQR `defaultQueryRetrievePacs` or `queryable` flag is
+  not what the kit says. A PACS registered by hand starts without the default flag, which the admin
+  UI's "Default Q/R AE" switch leaves at No.
+- It deletes every registration the kit does not declare. The delete is conditional: if such
+  registrations exist while `PACS_AETITLE`/`PACS_HOST` are still the mocked-Orthanc defaults and
+  `PACS_ADDITIONAL` is empty, the script refuses and exits 1 rather than remove a real PACS the
+  operator never declared (FLIP#993).
 
 This is why imaging-api needs no PACS id: its queries name none, so DQR uses the default, and each
 import reads the default's id back from XNAT.
 
+`PACS_ADDITIONAL` is a JSON list on one line of the kit, each entry
+`{"name", "aeTitle", "host", "qrPort"}` with optional `"label"` (the name when left out),
+`"supportsExtendedNegotiations"` (`true`) and `"availability"`
+(`{"days", "start", "end", "threads", "utilizationPercent"}`: all week, all day, one thread, 100%):
+
+```bash
+PACS_ADDITIONAL=[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104}]
+```
+
+Nothing is retrieved from an additional PACS: it is registered, scheduled and pinged. To change the
+trust's source, exchange an entry's values with the `PACS_*` ones; both registrations keep their XNAT
+ids and only the default flag moves. A registration belongs to the declared PACS with its AE title,
+host and port, or failing that to the one with its AE title when no other declared PACS shares that
+title, so a changed host or port updates the same registration. The list is validated before XNAT is
+contacted: an entry that sets `default`, an unknown key, and a name or an AE title with host and port
+declared twice are refused. Like `PACS_STORE_SENDERS`, a change reaches the script through xnat-web's
+environment, so apply it with `make -C trust/xnat upgrade-xnat`.
+
 **The availability schedule is set from the kit.** Each configure run (`xnat-configure`,
-`upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for the
+`upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for each
 registered PACS onto the kit's one window per listed day. It updates drifted intervals in place,
 creates missing days, and removes the days no longer listed and any extra interval on a listed day.
 An unchanged schedule is not written. Removals run first, so a run that fails part-way leaves less
