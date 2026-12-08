@@ -145,3 +145,43 @@ def test_the_result_carries_the_skipped_count(app, tmp_path, monkeypatch) -> Non
         "masks_saved": 1.0,
         "masks_empty": 0.0,
     }
+
+
+class CountingFlip(FakeFlip):
+    """A FakeFlip that counts the fetches."""
+
+    def __init__(self, folders: dict[str, Path]) -> None:
+        super().__init__(folders)
+        self.fetches = 0
+
+    def get_by_accession_number(self, project_id: str, accession_id: str, resource_type=None) -> Path:
+        self.fetches += 1
+        return super().get_by_accession_number(project_id, accession_id, resource_type)
+
+
+def test_a_study_named_on_several_rows_is_fetched_and_predicted_once(app, tmp_path, caplog) -> None:
+    # One row per series, as FLIP's OMOP image_occurrence gives it, plus a row with no study.
+    study = _converted(tmp_path / "ACC1")
+    for series in (2, 3):
+        (study / "scans" / "1-CT" / "resources" / "NIFTI" / "files" / f"input_000000_{series}.nii.gz").touch()
+    empty = tmp_path / "ACC2"
+    empty.mkdir()
+    flip = CountingFlip({"ACC1": study, "ACC2": empty})
+
+    with caplog.at_level(logging.WARNING):
+        images, skipped = app.find_images(flip, _cohort("ACC1", "ACC1", "ACC1", "ACC2", None), "project", {})
+
+    assert flip.fetches == 2
+    assert len(images) == 3
+    assert len({item["image"] for item in images}) == 3
+    assert skipped == 1
+    warned = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert any("1 of 2 studies have no converted image" in message for message in warned)
+
+
+def test_the_error_for_no_converted_image_counts_studies_not_rows(app, tmp_path) -> None:
+    (tmp_path / "ACC1").mkdir()
+    flip = FakeFlip({"ACC1": tmp_path / "ACC1"})
+
+    with pytest.raises(RuntimeError, match="across 1 studies"):
+        app.find_images(flip, _cohort("ACC1", "ACC1", "ACC1"), "project", {})

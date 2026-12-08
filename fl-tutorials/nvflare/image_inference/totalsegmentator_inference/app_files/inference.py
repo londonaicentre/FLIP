@@ -60,15 +60,18 @@ def load_query() -> str:
 def find_images(flip: FLIP, dataframe, project_id: str, config: dict) -> tuple[list[dict], int]:
     """Every converted image in the cohort, as ``{accession_id, image}``, and how many studies have none.
 
-    A study is skipped when imaging-api has no images for it (404), or when it has no converted NIfTI (the
-    trust's XNAT has not converted it yet, say). Both are counted and logged, and the other studies still
-    run. Any other fetch error (a 5xx, a wrong key) is about the trust, not the study, and is raised, as is
-    a cohort with too few studies fetched (``MIN_FETCHED_FRACTION`` in config.json).
+    Each study is fetched once, however many cohort rows name it (one per series, say), and a row with no
+    accession id names no study. A study is skipped when imaging-api has no images for it (404), or when it
+    has no converted NIfTI (the trust's XNAT has not converted it yet, say). Both are counted and logged, and
+    the other studies still run. Any other fetch error (a 5xx, a wrong key) is about the trust, not the
+    study, and is raised, as is a cohort with too few studies fetched (``MIN_FETCHED_FRACTION`` in
+    config.json).
     """
     fetcher = StudyFetcher(flip, project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
+    accession_ids = dataframe["accession_id"].dropna().astype(str).unique()
     images: list[dict] = []
     unconverted = 0
-    for accession_id in dataframe["accession_id"].astype(str):
+    for accession_id in accession_ids:
         folder = fetcher.fetch(accession_id)
         if folder is None:
             continue
@@ -80,9 +83,9 @@ def find_images(flip: FLIP, dataframe, project_id: str, config: dict) -> tuple[l
         images += [{"accession_id": accession_id, "image": path} for path in found]
     fetcher.check()
     if not images:
-        raise RuntimeError(f"No input_*.nii.gz found across {len(dataframe)} accessions.")
+        raise RuntimeError(f"No input_*.nii.gz found across {len(accession_ids)} studies.")
     if unconverted:
-        logger.warning("%d of %d studies have no converted image and are skipped", unconverted, len(dataframe))
+        logger.warning("%d of %d studies have no converted image and are skipped", unconverted, len(accession_ids))
     return images, len(fetcher.skipped) + unconverted
 
 
