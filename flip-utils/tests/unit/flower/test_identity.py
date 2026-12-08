@@ -314,9 +314,6 @@ def test_cohort_splits_places_a_study_without_a_patient_by_its_accession():
     later = cohort_splits(cohort.iloc[1:].astype({"person_id": "int64"}), 0.25, 0.25, context=context)
 
     assert set(first) == set(_ids(12))
-    assert "accession:acc0" in {
-        unit for name in ("train", "val", "test") for unit in context.state[SPLITS_STATE_KEY][name]
-    }
     assert _moved(first, later) == {}
 
 
@@ -351,16 +348,67 @@ def test_a_patient_the_kept_split_does_not_know_joins_training_and_moves_nobody(
     assert again == grown
 
 
-def test_an_accession_on_several_rows_has_one_unit_whatever_the_row_order():
+def test_an_accession_on_several_rows_follows_its_patient_whatever_the_row_order():
     """One row per series, one of them without a patient: the study still follows its patient."""
-    rows = pd.DataFrame({"accession_id": ["a", "a", "b", "c"], "person_id": [None, 7, 7, 8]})
+    rows = pd.DataFrame({"accession_id": ["a", "a", "b", *_ids(20)], "person_id": [None, 7, 7, *range(100, 120)]})
+
+    assert cohort_splits(rows, 0.3, 0.3) == cohort_splits(rows.iloc[::-1], 0.3, 0.3)
+    for seed in range(20):
+        splits = cohort_splits(rows, 0.3, 0.3, seed=seed)
+        assert splits["a"] == splits["b"]
+
+
+def test_patients_who_share_an_accession_are_split_together():
+    """X names patients 1 and 2, Y names patient 2: one unit, or patient 2 would sit in two splits."""
+    rows = pd.DataFrame({"accession_id": ["X", "X", "Y", *_ids(20)], "person_id": [1, 2, 2, *range(100, 120)]})
+
+    for seed in range(20):
+        splits = cohort_splits(rows, 0.3, 0.3, seed=seed)
+        assert splits["X"] == splits["Y"]
+
+
+def test_a_known_accession_keeps_its_split_when_one_of_its_patients_leaves():
+    """The kept split is per accession: losing the row that named its unit moves nothing."""
+    rows = pd.DataFrame({"accession_id": ["X", "X", *_ids(40)], "person_id": [3, 99, *range(100, 140)]})
     context = _run_context()
+    first = cohort_splits(rows, 0.3, 0.3, context=context)
 
-    first = cohort_splits(rows, 0.0, 0.0, context=context)
-    cohort_splits(rows.iloc[::-1], 0.0, 0.0, context=context)
+    later = cohort_splits(rows.iloc[1:], 0.3, 0.3, context=context)
 
-    assert set(first) == {"a", "b", "c"}
-    assert sorted(context.state[SPLITS_STATE_KEY]["train"]) == ["person:7", "person:8"]
+    assert _moved(first, later) == {}
+
+
+def test_a_new_study_of_a_known_patient_joins_that_patients_split():
+    rows = pd.DataFrame({"accession_id": _ids(40), "person_id": range(40)})
+    context = _run_context()
+    first = cohort_splits(rows, 0.3, 0.3, context=context)
+    patient = int(next(iter(_members(first, "test"))).removeprefix("acc"))
+
+    grown = pd.concat([rows, pd.DataFrame({"accession_id": ["new"], "person_id": [patient]})], ignore_index=True)
+
+    assert cohort_splits(grown, 0.3, 0.3, context=context)["new"] == "test"
+
+
+def test_numeric_accessions_keep_their_split_when_a_null_row_leaves():
+    """A NULL accession turns the column to floats: 101.0 and 101 are one study."""
+    rows = pd.DataFrame({"accession_id": [None, *range(100, 160)]})
+    context = _run_context()
+    first = cohort_splits(rows, 0.2, 0.2, context=context)
+
+    later = cohort_splits(rows.iloc[1:].astype({"accession_id": "int64"}), 0.2, 0.2, context=context)
+
+    assert set(first) == {str(number) for number in range(100, 160)}
+    assert _moved(first, later) == {}
+
+
+def test_the_kept_split_holds_no_id_as_such(tmp_path):
+    store = tmp_path / "run-1.json"
+    rows = pd.DataFrame({"accession_id": ["ACC-SECRET-1", "ACC-SECRET-2"], "person_id": [555001, 555002]})
+
+    cohort_splits(rows, 0.0, 0.0, context=_run_context(), store=store)
+
+    assert "SECRET" not in store.read_text()
+    assert "555" not in store.read_text()
 
 
 def test_the_split_survives_a_supernode_restart(tmp_path):
@@ -409,6 +457,22 @@ def test_old_runs_split_files_are_removed_when_a_new_one_is_written(tmp_path):
     )
 
     assert sorted(path.name for path in tmp_path.iterdir()) == ["run-2.json", "run-3.json"]
+
+
+def test_reading_a_split_back_marks_its_file_as_in_use(tmp_path):
+    """A run longer than the clean-up age must not lose its file to another run's clean-up."""
+    import os
+    import time
+
+    store = tmp_path / "run-1.json"
+    cohort = pd.DataFrame({"accession_id": _ids(10)})
+    cohort_splits(cohort, 0.2, 0.2, context=_run_context(), store=store)
+    long_ago = time.time() - (identity.SPLITS_KEEP_DAYS + 1) * 86400
+    os.utime(store, (long_ago, long_ago))
+
+    cohort_splits(cohort, 0.2, 0.2, context=_run_context(), store=store)
+
+    assert store.stat().st_mtime > long_ago + 86400
 
 
 def test_splits_file_is_on_the_nets_images_slice_only_when_deployed(monkeypatch: pytest.MonkeyPatch):

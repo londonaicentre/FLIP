@@ -20,7 +20,7 @@ from pathlib import Path
 import nibabel as nib
 from flip import FLIP
 from flip.constants import ResourceType
-from flip.flower.identity import SPLIT_NAMES, cohort_splits
+from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
 from flwr.common import Context, log
 from tqdm import tqdm
@@ -117,8 +117,8 @@ class FLIP_BASE:
                     )
                     continue
 
-                datalists[split_of[str(accession_id)]].append({"image": str(img), "label": seg})
-                usable.add(str(accession_id))
+                datalists[split_of[accession_key(accession_id)]].append({"image": str(img), "label": seg})
+                usable.add(accession_key(accession_id))
 
         self.fetcher.check()
         skipped = {

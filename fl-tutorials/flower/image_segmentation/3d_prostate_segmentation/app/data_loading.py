@@ -21,7 +21,7 @@ from typing import Any
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
-from flip.flower.identity import SPLIT_NAMES, cohort_splits
+from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
 from flwr.common import Context, log
 from monai.data import Dataset
@@ -189,8 +189,8 @@ class FLIP_BASE:
                 first_skip = first_skip or FileNotFoundError(f"missing masks for {accession_id}: {missing}")
                 continue
 
-            usable.add(str(accession_id))
-            datalists[split_of[str(accession_id)]].append(
+            usable.add(accession_key(accession_id))
+            datalists[split_of[accession_key(accession_id)]].append(
                 {
                     IMAGE_KEY: image_path,
                     WHOLE_GLAND_KEY: whole_gland_path,

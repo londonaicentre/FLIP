@@ -20,7 +20,7 @@ import pydicom
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
-from flip.flower.identity import SPLIT_NAMES, cohort_splits
+from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
 from flwr.common import Context, log
 from pandas import Series
@@ -177,8 +177,8 @@ class FLIP_BASE:
 
                 item_ = {"image": str(img)}
                 item_.update(pathology_dict)
-                datalists[split_of[str(accession_id)]].append(item_)
-                usable.add(str(accession_id))
+                datalists[split_of[accession_key(accession_id)]].append(item_)
+                usable.add(accession_key(accession_id))
 
         self.fetcher.check()
         skipped = {
