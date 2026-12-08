@@ -354,8 +354,8 @@ class ComposeContainer:
 
     @property
     def running(self) -> bool:
-        """bool: Whether docker reports the container as up."""
-        return self.status.startswith("Up")
+        """bool: Whether docker reports the container as up and not paused."""
+        return self.status.startswith("Up") and "(Paused)" not in self.status
 
 
 def parse_compose_containers(output: str) -> dict[str, ComposeContainer]:
@@ -380,7 +380,7 @@ def parse_compose_containers(output: str) -> dict[str, ComposeContainer]:
     return containers
 
 
-def discover_compose_containers(project: str) -> dict[str, ComposeContainer]:
+def discover_compose_containers(project: str) -> dict[str, ComposeContainer] | None:
     """List one compose project's containers, keyed by compose service name.
 
     `-a` so a crashed/exited container is reported as present-but-not-running rather than missing,
@@ -389,8 +389,12 @@ def discover_compose_containers(project: str) -> dict[str, ComposeContainer]:
     Args:
         project (str): The compose project name (see compose_project()).
 
+    One-off `compose run` containers are left out: they carry the same service label and would
+    stand in for the service's own container.
+
     Returns:
-        dict[str, ComposeContainer]: One entry per compose service; empty when nothing is up.
+        dict[str, ComposeContainer] | None: One entry per compose service, empty when the project has
+            no containers; None when docker could not list them.
     """
     success, output = run_command(
         [
@@ -399,11 +403,13 @@ def discover_compose_containers(project: str) -> dict[str, ComposeContainer]:
             "-a",
             "--filter",
             f"label=com.docker.compose.project={project}",
+            "--filter",
+            "label=com.docker.compose.oneoff=False",
             "--format",
             '{{.Label "com.docker.compose.service"}}\t{{.Names}}\t{{.Status}}',
         ]
     )
-    return parse_compose_containers(output) if success else {}
+    return parse_compose_containers(output) if success else None
 
 
 @dataclass
@@ -557,7 +563,7 @@ def main(
 
     # Resolved once, up here rather than inside the --skip-docker branch: the later `docker exec`
     # and `docker logs` checks need the container names too, and they run under --skip-docker.
-    hub_containers = discover_compose_containers(COMPOSE_PROJECT)
+    hub_containers = discover_compose_containers(COMPOSE_PROJECT) or {}
 
     # Per-trust ports live in each trust's CODE-named kit file
     # (trust/.env.<CODE>.<env>) — the source of truth trust/Makefile -includes and
@@ -644,6 +650,9 @@ def main(
             # trust/Makefile names the project from the kit's FL_KIT_SLOT_NUMBER.
             for project in sorted({f"{INSTANCE_PREFIX}xnat{k.slot_number}" for k in trust_kits if k.slot_number}):
                 containers = discover_compose_containers(project)
+                if containers is None:
+                    print_status("WARN", f"Could not list XNAT project '{project}'")
+                    continue
                 if not containers:
                     print_status("FAIL", f"XNAT project '{project}' has no containers")
                 for c in containers.values():

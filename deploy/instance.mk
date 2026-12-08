@@ -38,7 +38,7 @@ INSTANCE_PREFIX := $(if $(FLIP_INSTANCE),$(FLIP_INSTANCE)-,)
 COMPOSE_PROJECT := $(INSTANCE_PREFIX)deploy
 
 # What both network macros below say when `docker network create` fails ($(1): the network).
-NETWORK_CREATE_FAILED = { echo "❌ Could not create Docker network $(1) — see the daemon error above."; echo "   \"all predefined address pools have been fully subnetted\" means this host has no room for another network:"; echo "   list them (docker network ls) and remove those of stacks that are gone (make remove-networks FLIP_INSTANCE=<name>)."; exit 1; }
+NETWORK_CREATE_FAILED = { echo "❌ Could not create Docker network $(1) — see the daemon error above."; echo "   \"all predefined address pools have been fully subnetted\" means this host has no room for another network:"; echo "   list them (docker network ls) and remove those of stacks that are gone (make remove-networks FLIP_INSTANCE=<name>)."; echo "   \"Pool overlaps\" means another network already holds the range asked for (a kit's TRUST_NETWORK_SUBNET)."; exit 1; }
 
 # Idempotent create for one hub-shared bridge network, whose name carries the prefix above.
 # Inspect first so an existing network is a quiet no-op; inspect again after a failed create
@@ -89,7 +89,8 @@ endef
 # The names every trust had before FLIP#2356, which a deployed trust still runs under until its
 # upgrade moves it (migrate-trust-layout in trust/Makefile).
 LEGACY_TRUST_PROJECT = $(INSTANCE_PREFIX)trust$(TRUST_NUM)
-# A development trust's network, by slot: $(call slot_trust_network,<N>).
+# The slot-numbered trust network: a development trust's, and a deployed trust's before FLIP#2356.
+# $(call slot_trust_network,<N>).
 slot_trust_network = $(INSTANCE_PREFIX)deploy_trust-network-$(1)
 LEGACY_TRUST_NETWORK = $(call slot_trust_network,$(TRUST_NUM))
 LEGACY_XNAT_STACK = $(INSTANCE_PREFIX)xnat$(TRUST_NUM)
