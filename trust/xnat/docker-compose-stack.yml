@@ -74,7 +74,9 @@ services:
       # run as one-shot Swarm services, which can join only an overlay or the host's network, and
       # this stack is on a bridge (FLIP#2356): so they run on the host's network and call xnat-web
       # through its published web port. configure-xnat.sh sets XNAT_PROCESSING_URL as XNAT's
-      # processingUrl, which the Container Service hands every job as XNAT_HOST.
+      # processingUrl, which the Container Service hands every job as XNAT_HOST. On the host's
+      # network a job also reaches loopback-only services and a cloud VM's metadata endpoint; both
+      # jobs are opt-in (MONAI_LABEL, NIFTI_TO_SEG), and FLIP#2360 makes them network-free.
       - XNAT_JOB_NETWORK=host
       - XNAT_PROCESSING_URL=http://127.0.0.1:${XNAT_WEB_PORT}
       - XNAT_DATASOURCE_DRIVER=${XNAT_DATASOURCE_DRIVER}

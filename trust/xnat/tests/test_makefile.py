@@ -164,7 +164,8 @@ class UpgradeXnat(unittest.TestCase):
 
     def test_upgrade_xnat_drops_the_dump_when_the_deploy_fails(self):
         """The old server may stay up after a failed deploy, and a later one would restore that dump."""
-        deploy = next(line for line in self.recipe.replace("\\\n", "").splitlines() if "-f docker-compose-stack.yml" in line)
+        lines = self.recipe.replace("\\\n", "").splitlines()
+        deploy = next(line for line in lines if "-f docker-compose-stack.yml" in line)
         assert deploy.rstrip().endswith("xnat_db_drop_unused_dump.sh; exit 1; }"), deploy
 
 

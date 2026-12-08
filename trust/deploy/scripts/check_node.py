@@ -368,8 +368,8 @@ def gpu_not_checked(kit: dict[str, str], endpoint: Callable[[], str | None] = gp
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. trust1")
-    parser.add_argument("--xnat-stack", required=True, help="the trust's XNAT Compose project, e.g. xnat1")
+    parser.add_argument("--project", required=True, help="the trust's Compose project, e.g. flip-trust")
+    parser.add_argument("--xnat-stack", required=True, help="the trust's XNAT Compose project, e.g. flip-xnat")
     parser.add_argument("--kit-file", type=Path, required=True)
     parser.add_argument("--backend", choices=("nvflare", "flower"), required=True)
     parser.add_argument("--out", type=Path, required=True)

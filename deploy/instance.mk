@@ -69,3 +69,26 @@ define ensure_trust_network
 	  *) echo "❌ $$net is not a bridge network; the trust needs one. Remove it (docker network rm $$net) and retry."; exit 1 ;; \
 	esac
 endef
+
+# The names of a Compose trust on this Docker host (FLIP#2356), for trust/Makefile and
+# trust/xnat/Makefile. Recursively expanded, so TRUST_NUM (the kit's FL_KIT_SLOT_NUMBER, which those
+# Makefiles set after including this file) is read where the names are used:
+#   TRUST_PROJECT  the trust's Compose project
+#   TRUST_NETWORK  its bridge network, which its XNAT joins too
+#   XNAT_STACK     its XNAT's Compose project
+# A deployed host (HUB=stag|prod) runs one trust, so the names are fixed there and carry no slot the
+# hub happened to assign; a second trust on the same host takes its own FLIP_INSTANCE. Development
+# runs two trusts side by side and keeps the slot-numbered names.
+#
+# Every name is instance-scoped: Compose projects and networks are global to the daemon, and FL kit
+# slots are handed out per hub, so a second hub's trusts would otherwise land in the first one's.
+
+# The names every trust had before FLIP#2356, which a deployed trust still runs under until its
+# upgrade moves it (migrate-trust-layout in trust/Makefile).
+LEGACY_TRUST_PROJECT = $(INSTANCE_PREFIX)trust$(TRUST_NUM)
+LEGACY_TRUST_NETWORK = $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)
+LEGACY_XNAT_STACK = $(INSTANCE_PREFIX)xnat$(TRUST_NUM)
+
+TRUST_PROJECT = $(if $(IS_DEPLOYED),$(INSTANCE_PREFIX)flip-trust,$(LEGACY_TRUST_PROJECT))
+TRUST_NETWORK = $(if $(IS_DEPLOYED),$(INSTANCE_PREFIX)flip-trust-network,$(LEGACY_TRUST_NETWORK))
+XNAT_STACK = $(if $(IS_DEPLOYED),$(INSTANCE_PREFIX)flip-xnat,$(LEGACY_XNAT_STACK))

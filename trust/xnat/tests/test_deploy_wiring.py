@@ -546,7 +546,8 @@ def test_every_xnat_service_restarts_with_docker():
 def test_the_trust_network_is_external_and_the_proxy_network_internal():
     """XNAT joins the trust's own bridge network, made by the Makefile, and keeps its proxy to itself."""
     networks = COMPOSE.read_text().split("\nnetworks:\n", 1)[1]
-    assert re.search(r"^  default:\n(?:    #.*\n)*    name: \$\{TRUST_NETWORK_NAME\}\n    external: true$", networks, re.M)
+    default = r"^  default:\n(?:    #.*\n)*    name: \$\{TRUST_NETWORK_NAME\}\n    external: true$"
+    assert re.search(default, networks, re.M)
     assert re.search(r"^  socket-proxy:\n    internal: true$", networks, re.M)
     assert "overlay" not in re.sub(r"#.*", "", networks)
 

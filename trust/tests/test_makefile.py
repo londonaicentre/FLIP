@@ -81,7 +81,7 @@ class UpgradeTrust(unittest.TestCase):
         for needle in (
             "kit pinned to sha-badcff1",
             "were not checked",
-            "docker compose -p trust9 ps",
+            "docker compose -p flip-trust ps",
             "hub_key_match=true",
         ):
             assert needle in last, (needle, last)
@@ -330,6 +330,66 @@ def stub_docker(tmp: str) -> dict[str, str]:
     return {"PATH": f"{docker.parent}:{os.environ['PATH']}"}
 
 
+class MigrateTrustLayout(unittest.TestCase):
+    """A deployed trust installed before FLIP#2356 moves off its swarm overlay and slot-numbered names in one step."""
+
+    # Each docker call is logged; this node is slot 9's overlay with nothing else on it, and a Loki volume (no
+    # Grafana one) under trust9.
+    LEGACY = """#!/bin/sh
+echo "docker $*" >> "$CALLS"
+case "$*" in
+  "network inspect -f {{.Driver}} deploy_trust-network-9") echo overlay ;;
+  "network inspect -f {{range .Containers}}"*) echo "gateway_abc-endpoint " ;;
+  "volume inspect trust9_trust-local-loki-data") ;;
+  "network inspect "*|"volume inspect "*) exit 1 ;;
+esac
+"""
+
+    def migrate(self, stub: str, hub: str = "prod") -> str:
+        """The docker calls migrate-trust-layout makes against ``stub``, then its output."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp).resolve() / "docker"
+            docker.write_text(stub)
+            docker.chmod(0o755)
+            calls = Path(tmp) / "calls"
+            calls.touch()
+            env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}
+            result = run_target("migrate-trust-layout", env=env, hub=hub)
+            assert result.returncode == 0, result.stdout + result.stderr
+            return calls.read_text() + result.stdout
+
+    def test_a_legacy_node_is_stopped_moved_to_a_bridge_and_keeps_its_volumes(self):
+        out = self.migrate(self.LEGACY)
+        steps = [
+            "docker compose -p xnat9 down",
+            "-p trust9 down",
+            "docker network rm deploy_trust-network-9",
+            "docker volume create --label com.docker.compose.project=flip-trust",
+            "trust9_trust-local-loki-data:/from:ro -v flip-trust_trust-local-loki-data:/to",
+            "docker network create --driver bridge flip-trust-network",
+        ]
+        for step in steps:
+            assert step in out, (step, out)
+        assert [out.index(step) for step in steps] == sorted(out.index(step) for step in steps), out
+        assert "com.docker.compose.volume=trust-local-grafana" not in out, "a volume the node never had is not made"
+        assert "volume rm" not in out, "the old volumes stay, for a rollback"
+
+    def test_a_moved_node_only_ensures_its_network(self):
+        out = self.migrate(
+            self.LEGACY.replace("echo overlay", "exit 1").replace(
+                '"volume inspect trust9_trust-local-loki-data") ;;', ""
+            )
+        )
+        for step in (" down", "network rm", "volume create"):
+            assert step not in out, (step, out)
+        assert "docker network create --driver bridge flip-trust-network" in out, out
+
+    def test_a_dev_trust_on_a_bridge_keeps_its_names(self):
+        out = self.migrate(self.LEGACY.replace("echo overlay", "echo bridge"), hub="")
+        for step in (" down", "network rm", "volume create"):
+            assert step not in out, (step, out)
+
+
 class UnseedHasNoOmopDryRun(unittest.TestCase):
     """`unseed DRY_RUN=1` counts the PACS half and skips the OMOP half, which has no dry run and would delete."""
 
@@ -475,9 +535,10 @@ class EnsureSeeded(unittest.TestCase):
     def test_empty_stores_are_seeded_after_probes_with_the_kit_login_and_port(self):
         """Image rows, not persons: load-synthea-ehr adds persons to a database no project was seeded into."""
         asked, out = self._ensure("", "0")
-        # This trust's own omop-db (slot 9, project trust9): a second trust on the host must not read
+        # This trust's own omop-db (project flip-trust): a second trust on the host must not read
         # the first one's database as its own and skip its seed.
-        assert "ps -q -f label=com.docker.compose.project=trust9 -f label=com.docker.compose.service=omop-db" in asked
+        own = "ps -q -f label=com.docker.compose.project=flip-trust -f label=com.docker.compose.service=omop-db"
+        assert own in asked
         assert "exec cid psql -U site_user -d site_db -tAc SELECT 1 FROM omop.image_occurrence LIMIT 1" in asked
         assert "-u o:p http://127.0.0.1:8099/statistics" in asked, asked
         assert self.OMOP_SEED in out, out
@@ -1048,7 +1109,7 @@ class DownUnregisteredKitTests(unittest.TestCase):
 
     def test_a_registered_kit_is_still_stopped(self):
         out = dry_run("down-trust")
-        assert "-p trust9 down --remove-orphans" in out, out
+        assert "-p flip-trust down --remove-orphans" in out, out
         assert "down-xnat" in out, out
 
 

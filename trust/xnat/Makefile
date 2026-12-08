@@ -54,9 +54,9 @@ export XNAT_TAG
 # trust's XNAT_PORT / PACS_UI_PORT (unsuffixed) and its hub-assigned
 # FL_KIT_SLOT_NUMBER — the same host-local profile trust/Makefile reads. KIT
 # has no default so non-KIT targets (build, test) don't spuriously -include a
-# file. The XNAT Compose project and the trust network are derived from the
-# assigned slot NUMBER (not the CODE), so XNAT co-resides on the same
-# deploy_trust-network-<N> as the slot-numbered trust core services.
+# file. The XNAT Compose project and the trust network are named in
+# deploy/instance.mk, from the assigned slot NUMBER (not the CODE) in
+# development, so XNAT co-resides on the same network as the trust's services.
 # ENV (the kit suffix) and IS_DEPLOYED (non-empty whenever HUB is set) come from
 # the shared table in ../../deploy/env_mode.mk.
 include ../../deploy/env_mode.mk
@@ -104,21 +104,12 @@ MONAI_LABEL ?= false
 # Registers XNAT's nifti_to_seg command (FL job masks -> DICOM-SEG for the OHIF viewer); see
 # xnat-configure-nifti-to-seg. Set in the kit file.
 NIFTI_TO_SEG ?= false
-# Slot NUMBER the hub assigned this trust, read from the kit file — NOT a
-# substring of the CODE. Drives the Compose project (xnat<N>) and the trust network
-# ($(INSTANCE_PREFIX)deploy_trust-network-<N>); trust/Makefile derives TRUST_NUM from
-# FL_KIT_SLOT_NUMBER identically, so XNAT and the trust core services land on
-# the same network.
+# Slot NUMBER the hub assigned this trust, read from the kit file — NOT a substring of the CODE.
+# trust/Makefile derives TRUST_NUM from FL_KIT_SLOT_NUMBER identically, and both name the trust's
+# Compose project (TRUST_PROJECT), its network and this XNAT's project (XNAT_STACK) through
+# deploy/instance.mk, so XNAT and the trust's services land on the same network.
 TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
-# Instance-scoped like TRUST_PROJECT: Compose project names are global to the daemon, so two
-# hubs whose slot numbering both restart at 1 would otherwise deploy over each other's XNAT.
-# Before FLIP#2356 this was the name of XNAT's swarm stack, which xnat-stack-down still removes.
-XNAT_STACK := $(INSTANCE_PREFIX)xnat$(TRUST_NUM)
-XNAT_NETWORK := $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)
-# The trust core services this XNAT must sit beside — same derivation as trust/Makefile's
-# TRUST_PROJECT. Instance-scoped: unprefixed, the guard below inspects whichever hub owns
-# plain `trust<N>` and reports on a trust that is not ours.
-TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
+XNAT_NETWORK := $(TRUST_NETWORK)
 # XNAT_PORT is the DICOM SCP receiver port: the port XNAT binds, registers on its dicomscp
 # receiver, advertises as the C-MOVE destination, and, for a real PACS only, publishes on the host
 # so the PACS can complete the C-STORE return leg of a DQR retrieval (FLIP#993, FLIP#1142; see
