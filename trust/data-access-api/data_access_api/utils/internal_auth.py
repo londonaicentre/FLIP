@@ -89,7 +89,7 @@ def _verify(api_key: str | None, expected: str, other: str, other_holder: str) -
     if not hmac.compare_digest(api_key.encode(), expected.encode()):
         if other and hmac.compare_digest(api_key.encode(), other.encode()):
             # Not a wrong key: the caller is not one this route serves, or it and this service were
-            # started from different releases (the fl-client held the trust-internal key before 0.17).
+            # started from different releases (the fl-client held the trust-internal key before 0.18).
             logger.warning(f"Trust-internal service authentication failed: the caller sent {other_holder} key.")
         else:
             logger.warning("Trust-internal service authentication failed: invalid key.")
