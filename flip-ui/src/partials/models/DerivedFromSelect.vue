@@ -55,10 +55,20 @@ const emit = defineEmits<{ "update:modelValue": [value: string | null] }>();
 
 const options = ref<IModel[]>([]);
 
+// Every page, so an older model can still be chosen and an existing link still shows.
+const listAllModels = async (): Promise<IModel[]> => {
+    const models: IModel[] = [];
+    for (let page = 1; ; page++) {
+        const url = `/projects/${props.projectId}/models?pageSize=100&pageNumber=${page}`;
+        const { data, totalPages } = await getModels(url);
+        models.push(...data);
+        if (!(page < totalPages)) return models;
+    }
+};
+
 onMounted(async () => {
     try {
-        const { data } = await getModels(`/projects/${props.projectId}/models?pageSize=100`);
-        options.value = data.filter(model => model.id !== props.excludeId);
+        options.value = (await listAllModels()).filter(model => model.id !== props.excludeId);
     } catch {
         // The link is optional: without the list the form still saves, just without the field.
         options.value = [];

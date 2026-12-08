@@ -48,15 +48,32 @@ const mountSelect = async (props = {}) => {
 describe("DerivedFromSelect", () => {
     beforeEach(() => {
         mockGetModels.mockReset();
-        mockGetModels.mockResolvedValue({ data: models });
+        mockGetModels.mockResolvedValue({
+            data: models,
+            totalPages: 1
+        });
     });
 
     it("offers the project's other models and no link by default", async () => {
         const wrapper = await mountSelect({ excludeId: "training" });
 
-        expect(mockGetModels).toHaveBeenCalledWith("/projects/proj-1/models?pageSize=100");
+        expect(mockGetModels).toHaveBeenCalledWith("/projects/proj-1/models?pageSize=100&pageNumber=1");
+        expect(mockGetModels).toHaveBeenCalledTimes(1);
         expect(wrapper.findAll("option").map(option => option.text())).toEqual(["None", "Fingerprint"]);
         expect((wrapper.find("select").element as HTMLSelectElement).value).toBe("");
+    });
+
+    it("lists every page, so a model older than the newest hundred can be chosen and shown", async () => {
+        mockGetModels.mockImplementation(async (url: string) => ({
+            data: url.endsWith("pageNumber=1") ? [models[0]] : [models[1]],
+            totalPages: 2
+        }));
+
+        const wrapper = await mountSelect({ modelValue: "training" });
+
+        expect(mockGetModels).toHaveBeenCalledWith("/projects/proj-1/models?pageSize=100&pageNumber=2");
+        expect(wrapper.findAll("option").map(option => option.text())).toEqual(["None", "Fingerprint", "Training"]);
+        expect((wrapper.find("select").element as HTMLSelectElement).value).toBe("training");
     });
 
     it("emits the chosen model, and null when the link is cleared", async () => {
