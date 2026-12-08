@@ -219,6 +219,25 @@ def test_receiver_publication_reads_the_kit_file(tmp_path):
     assert "docker-compose-stack.real-pacs.yml" in stack_files
 
 
+def test_a_kit_files_additional_pacs_reach_the_deploy_unchanged(tmp_path):
+    """PACS_ADDITIONAL is JSON on a kit line; make must export it to ``docker stack deploy`` as written."""
+    value = '[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104,"label":"A PACS"}]'
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"PACS_ADDITIONAL={value}\n")
+    probe = tmp_path / "probe.mk"
+    probe.write_text("__probe:\n\t@printf '%s' \"$$PACS_ADDITIONAL\"\n")
+    result = subprocess.run(
+        ["make", "-f", "Makefile", "-f", str(probe), "__probe", f"KIT_FILE={kit_file}"],
+        cwd=XNAT_DIR,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == value
+    assert compose_environment()["PACS_ADDITIONAL"] == "${PACS_ADDITIONAL-}"
+
+
 def test_web_port_defaults_to_the_dicom_port():
     """They were one variable until this change, so a kit that predates it sets only XNAT_PORT.
 

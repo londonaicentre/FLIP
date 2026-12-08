@@ -261,7 +261,7 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
   mocked Orthanc (`orthanc` / `ORTHANC` / `4242`). `PACS_QR_PORT` must be reachable *from the XNAT
   container*, not a host-published port — conflating the two is what the retired `PACS_DICOM_PORT`
   did (FLIP#822/#862). `configure-xnat.sh` updates an existing registration in place when the host or
-  port drift, keeps exactly one registration and flags it `defaultQueryRetrievePacs` (a re-run
+  port drift, keeps one registration per declared PACS and flags this one alone `defaultQueryRetrievePacs` (a re-run
   restores that flag, and `queryable`, on a registration that lacks them). imaging-api has
   no PACS id setting: its C-FINDs send no `pacsId`, so DQR queries that default PACS itself, and each
   import — DQR's import does not default — reads the default PACS's id from
@@ -271,6 +271,16 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
   negotiation (default `true`). A capability of the PACS rather than a preference: one that does not
   support it rejects the association outright. Validated as literally `true` or `false` before it
   reaches jq, so a `yes` or a bare `1` fails naming the variable instead of registering the number 1.
+- `PACS_ADDITIONAL` — more PACS registered beside the default one (FLIP#2015): a JSON list on one kit line, each
+  `{"name", "aeTitle", "host", "qrPort"}` plus optional `label`, `supportsExtendedNegotiations` and `availability`
+  (Helm: `pacs.additional`, rendered to the same JSON by `xnat-init-job.yaml`). `PACS_*` stay the default PACS and
+  every retrieval uses it; an additional one is registered, scheduled and pinged (imaging-api's id-less `ping_pacs`
+  lists each under `registered` without pinging it, trust-api pings it by id and reports it to the hub as
+  `dicom-<XNAT id>`, so a PACS that does not answer never delays `dicom`), never retrieved from. Changing
+  source means exchanging the two sets of values: registrations match by AE title + host + port (then by an AE title
+  no other declared PACS shares), so both keep their ids. An entry may not set `default`; undeclared registrations
+  are removed, and the mock-default refusal applies only while the list is empty. Per-project choice is FLIP#2343.
+  Reaches the script as `PACS_STORE_SENDERS` does (`upgrade-xnat` on Compose).
 - `PACS_STORE_SENDERS` — who may C-STORE into XNAT's receiver (FLIP#1143): comma-separated XNAT whitelist
   entries, `AE@IP` (the one that restricts), IP/CIDR, or an AE title alone (the sender chooses it). Empty,
   the default, leaves the whitelist off; set, `configure-xnat.sh` turns it on with the entries trimmed,

@@ -544,6 +544,45 @@ omopDb:
 When `enabled: false`, the chart creates an `ExternalName` Service pointing to
 the external host instead of deploying the service itself.
 
+### More than one PACS
+
+`pacs.host`, `pacs.aeTitle`, `pacs.qrPort` and the rest of `pacs.*` describe the trust's **default** PACS, the
+one every retrieval uses. A trust with one PACS sets nothing else. `pacs.additional` registers more PACS in XNAT
+beside it (FLIP#2015), for a trust with two image sources: for example the hospital PACS, and an in-cluster
+Orthanc that receives a vendor's anonymised export.
+
+```yaml
+pacs:
+  host: orthanc              # the default PACS
+  aeTitle: ORTHANC
+  qrPort: 4242
+  additional:
+    - name: hospital         # required, unique
+      aeTitle: HOSPITAL_PACS # required
+      host: pacs.example.org # required
+      qrPort: 104            # required
+      label: Hospital PACS   # optional, the name when left out
+      supportsExtendedNegotiations: true
+      availability:          # optional: all week, all day, 1 thread, 100% when left out
+        days: MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY
+        start: "19:00"
+        end: "24:00"
+        threads: 1
+        utilizationPercent: 100
+```
+
+On every `helm upgrade` the `xnat-init` job creates or updates each listed PACS in place, gives it its own
+availability schedule, flags only the default one as DQR's default, and removes a registration that is neither.
+Nothing is retrieved from an additional PACS; trust-api pings it and reports it in the trust's health snapshot as
+`dicom-<XNAT id>`. To change the trust's source, exchange an entry's values with the `pacs.*` ones: both
+registrations keep their XNAT ids and only the default flag moves. An entry cannot set `default`, and a repeated
+name, or AE title with host and port, fails the job before XNAT is changed.
+
+Each additional PACS outside the cluster needs its query/retrieve port in
+`networkPolicies.allowedEgressCIDRsWithPorts`. The render-time checks (egress rule, DICOM Service, ingress CIDR)
+look at the default PACS only. Background and the Compose form:
+[PACS](https://londonaicentreflip.readthedocs.io/en/latest/components/component-pacs.html).
+
 ### OMOP core vocabulary
 
 The `omop-db` image and the database the `trust-seed` hook fills are both

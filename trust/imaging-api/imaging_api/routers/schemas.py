@@ -234,6 +234,14 @@ class Experiment(BaseModel):
 # #########################
 
 
+class RegisteredPacs(BaseModel):
+    """One queryable PACS registered in XNAT."""
+
+    pacs_id: int = Field(..., alias="pacsId")
+    ae_title: str | None = Field(None, alias="aeTitle")
+    default: bool
+
+
 class PacsStatus(BaseModel):
     """Represents the status of a PACS system."""
 
@@ -245,6 +253,9 @@ class PacsStatus(BaseModel):
     timestamp: int
     id: int
     disabled: int = Field(..., alias="disabled")
+    # Every queryable PACS registered in XNAT, the default included, listed and not pinged. Set by the ping that
+    # names no id.
+    registered: list[RegisteredPacs] | None = None
 
 
 class Patient(BaseModel):
