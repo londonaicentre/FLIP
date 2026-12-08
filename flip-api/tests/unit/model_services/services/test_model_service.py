@@ -66,14 +66,26 @@ def test_edit_model_records_the_model_it_was_derived_from():
     assert model.derived_from_model_id == source_id
 
 
-def test_edit_model_clears_the_link_when_none_is_sent():
+def test_edit_model_clears_the_link_when_null_is_sent():
     session = MagicMock()
     model = MagicMock(derived_from_model_id=uuid4())
     session.get.return_value = model
 
-    edit_model(uuid4(), IModelDetails(name="training"), "user", session)
+    edit_model(uuid4(), IModelDetails(name="training", derivedFromModelId=None), "user", session)
 
     assert model.derived_from_model_id is None
+
+
+def test_edit_model_keeps_the_link_when_the_field_is_omitted():
+    """A client that edits only the name and description must not drop the link."""
+    session = MagicMock()
+    source_id = uuid4()
+    model = MagicMock(derived_from_model_id=source_id)
+    session.get.return_value = model
+
+    edit_model(uuid4(), IModelDetails.model_validate({"name": "training", "description": "d"}), "user", session)
+
+    assert model.derived_from_model_id == source_id
 
 
 @pytest.mark.parametrize("problem", ["missing", "deleted", "other_project", "itself"])
