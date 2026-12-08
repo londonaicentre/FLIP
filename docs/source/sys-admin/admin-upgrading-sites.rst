@@ -130,13 +130,6 @@ step 4's upgrade applies the rest.
    that runs the trust on a bridge network (FLIP#2356). That upgrade recreates the trust's network, and without the
    setting Docker picks the range itself, usually one from its default pool.
 
-.. figure:: ../assets/deploy/trust-compose-before-after-2356.svg
-   :alt: A Compose trust before and after FLIP#2356: XNAT moves from a swarm stack on an overlay network to a Compose
-         project on a bridge network, and a deployed node's names lose their FL kit slot number.
-   :width: 100%
-
-   What the first upgrade past FLIP#2356 changes on a Compose trust.
-
 Step 3 — Move your FLIP checkout to the release
 ===============================================
 
