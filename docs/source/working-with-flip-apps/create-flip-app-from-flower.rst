@@ -124,7 +124,8 @@ Imports
 
    from flip import FLIP
    from flip.constants.flip_constants import ModelStatus
-   from flwr.app import ArrayRecord, Context
+   from flip.flower.model_state import exchange_arrays
+   from flwr.app import Context
    from flwr.serverapp import Grid, ServerApp
    from flwr.serverapp.strategy import FedAvg
 
@@ -175,7 +176,7 @@ Wrap your training entry point with four ``update_status`` calls. They drive the
    model = get_model()
    flip.update_status(model_id, ModelStatus.PREPARED)           # after initial weights are built
 
-   arrays = ArrayRecord(model.state_dict())
+   arrays = exchange_arrays(model)   # floating-point state; integer buffers stay on each site
    strategy = FedAvg(fraction_train=1.0, fraction_evaluate=0.0)
 
    flip.update_status(model_id, ModelStatus.RUNNING)            # the rounds start here
@@ -204,7 +205,8 @@ also has the best-model bookkeeping, the results-file layout and the ``min_clien
 
    from flip import FLIP
    from flip.constants.flip_constants import ModelStatus
-   from flwr.app import ArrayRecord, Context
+   from flip.flower.model_state import exchange_arrays
+   from flwr.app import Context
    from flwr.serverapp import Grid, ServerApp
    from flwr.serverapp.strategy import FedAvg
 
@@ -224,7 +226,7 @@ also has the best-model bookkeeping, the results-file layout and the ``min_clien
        model = get_model()
        flip.update_status(flip_model_id, ModelStatus.PREPARED)
 
-       arrays = ArrayRecord(model.state_dict())
+       arrays = exchange_arrays(model)
        strategy = FedAvg(fraction_train=1.0, fraction_evaluate=0.0)
 
        flip.update_status(flip_model_id, ModelStatus.RUNNING)
@@ -352,25 +354,22 @@ Then inside the ``ClientApp``:
 ClientApp: fetching images by accession
 *******************************************
 
-Iterate the DataFrame's ``accession_id`` column and call ``flip.get_by_accession_number`` for each study. The call
-returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` files. If you requested
-``ResourceType.SEGMENTATION``, or labels were uploaded during data enrichment, it also contains ``label_*.nii.gz``.
+Iterate the DataFrame's ``accession_id`` column and fetch each study through ``flip.studies.StudyFetcher``, which
+calls ``flip.get_by_accession_number`` for you. ``fetch`` returns a ``pathlib.Path`` to a local directory
+containing ``input_*.nii.gz`` files. If you requested ``ResourceType.SEGMENTATION``, or labels were uploaded during
+data enrichment, it also contains ``label_*.nii.gz``.
 
 .. code-block:: python
 
    from pathlib import Path
 
    from flip.constants import ResourceType
+   from flip.studies import StudyFetcher
 
+   fetcher = StudyFetcher(flip_client, project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
    for accession_id in df["accession_id"]:
-       try:
-           accession_folder_path = flip_client.get_by_accession_number(
-               project_id,
-               accession_id,
-               resource_type=[ResourceType.NIFTI],
-           )
-       except Exception as err:
-           print(f"Could not get image data for {accession_id}: {err}")
+       accession_folder_path = fetcher.fetch(accession_id)
+       if accession_folder_path is None:  # imaging-api has no images for this study
            continue
 
        for img in accession_folder_path.rglob("input_*.nii.gz"):
@@ -378,12 +377,20 @@ returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` fi
            if not Path(seg).exists():
                continue
            datalist.append({"image": str(img), "label": seg})
+   fetcher.check()
 
 .. warning::
 
-   **Skip a failing accession; fail on an empty datalist.** Wrap ``get_by_accession_number`` in ``try / except``
-   and ``continue`` on failure: a Trust may lack a resource type for one accession (for example, imaging but no
-   segmentation), and one bad study should not abort the round.
+   **Skip a study the Trust has no images for; fail on too few.** ``fetch`` returns ``None`` when imaging-api
+   answers 404 for a study, for example one whose imaging resource is empty, so one bad study does not abort the
+   round. Any other error (a 5xx, a timeout, a wrong key) is about the Trust rather than the study, and is raised.
+   ``check()`` stops the round when less than ``MIN_FETCHED_FRACTION`` of the cohort's studies (default 0.5, read
+   from ``app/config.json`` in the tutorials) could be fetched: that usually means the image pull has not finished.
+   Its message carries counts only, never an accession id, since the hub shows a client's exception text.
+
+   Add ``fetcher.metrics(training_samples=len(train_datalist))`` to the training reply's ``MetricRecord``: the
+   model page then plots, per Trust, how many studies were fetched and skipped and how many samples the round
+   trained on.
 
    If the loop ends with **no** samples, raise an error that names the likely cause — usually a skipped
    data-enrichment (label upload) step. Otherwise the DataLoader fails with a ``num_samples=0`` error that looks like
@@ -422,8 +429,19 @@ On each SuperNode, the mod clips the local update to ``dp-clipping-norm`` and ad
 ``config.toml``. The template's ``dp-clipping-norm = 1.0`` is a placeholder: set it near the pre-clip norm the mod
 logs each round, or clipping shrinks every update and the run learns next to nothing.
 
-Integer buffers, such as BatchNorm's ``num_batches_tracked`` counters, pass through untouched. See *Privacy filters
-on shared model updates* on :ref:`fl-update-privacy` for how it works and its caveats.
+The update must be floating point: send and load the model with ``flip.flower.model_state``, which keeps integer
+buffers such as BatchNorm's ``num_batches_tracked`` on the site, or the mod refuses the update:
+
+.. code-block:: python
+
+   from flip.flower.model_state import exchange_arrays, load_exchange_arrays
+
+   model = get_model()
+   load_exchange_arrays(model, msg.content["arrays"])   # not model.load_state_dict(...)
+   ...
+   content = RecordDict({"arrays": exchange_arrays(model), ...})
+
+See *Privacy filters on shared model updates* on :ref:`fl-update-privacy` for how it works and its caveats.
 
 .. warning::
 
@@ -445,7 +463,8 @@ They populate the graphs on the model page (see :ref:`training-metrics`).
 .. code-block:: python
 
    from flip.flower.identity import client_identity
-   from flwr.app import ArrayRecord, ConfigRecord, Message, MetricRecord, RecordDict
+   from flip.flower.model_state import exchange_arrays
+   from flwr.app import ConfigRecord, Message, MetricRecord, RecordDict
 
    client_name = client_identity(context)  # SUPERNODE_NAME on a SuperNode; partition-id under the simulator
 
@@ -473,7 +492,7 @@ They populate the graphs on the model page (see :ref:`training-metrics`).
        **per_epoch_metrics,
    }
    content = RecordDict({
-       "arrays": ArrayRecord(model.state_dict()),
+       "arrays": exchange_arrays(model),
        "metrics": MetricRecord(metrics),
        "config": ConfigRecord({"site": client_name}),
    })
@@ -541,7 +560,7 @@ FLIP run-config keys (placeholder values are fine) and your training hyperparame
    version = "1.0.0"
    dependencies = [
        # flip-utils is deliberately NOT declared — see the note under "Starting point"
-       "flwr[simulation]>=1.43.0",
+       "flwr[simulation]>=1.45.0",
        # ... your model-framework deps (monai, torch, nibabel, ...)
    ]
 

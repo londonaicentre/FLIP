@@ -57,6 +57,16 @@ def test_join_needs_a_tarball():
     assert "TARBALL=" in result.stdout + result.stderr
 
 
+def test_join_takes_a_kit_downloaded_from_the_ui():
+    """FLIP#2300: the chart's install-kit writes the kit file and the kit Secret, so no tarball is unpacked."""
+    out = make("join", "KIT=EKS1", "HUB=stag", "FILE=kit.enc").stdout
+    assert "install-kit FILE=" in out
+    assert "KIT_SOURCE=secret" in out
+    assert "tar -xzf" not in out
+    assert "_fl-kit" not in out
+    assert "deploy KIT=EKS1 HUB=stag" in out
+
+
 def test_join_records_the_eks_overlays_in_the_kit():
     out = make("join", "KIT=EKS1", "HUB=stag", "TARBALL=kit.tar.gz", "MOCK_PACS=1").stdout
     overlays = "values-eks.yaml values-small-node.yaml ../terraform/azure/aks/values-mock-pacs.yaml"
@@ -104,7 +114,7 @@ def test_undeploy_deletes_the_namespace_and_destroy_refuses_left_volumes():
 def test_undeploy_asks_before_it_deletes():
     out = make("undeploy", "KIT=EKS1", "HUB=stag").stdout
     assert "on context flip-stag-eks1? Type yes to continue" in out
-    assert out.index("Type yes") < out.index("undeploy || true")
+    assert out.index("Type yes") < out.index("undeploy YES=1 || true")
 
 
 def test_undeploy_without_a_kit_stops():

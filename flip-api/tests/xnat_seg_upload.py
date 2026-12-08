@@ -337,7 +337,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help=f"Trust XNAT base URL; repeatable (default: {' '.join(DEFAULT_XNAT_URLS)})",
     )
-    parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "admin"))
+    parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
     parser.add_argument("--xnat-password", default=os.environ.get("XNAT_ADMIN_PASSWORD", "admin"))
     parser.add_argument("--label-prefix", default="label_", help="Filename prefix of the NIfTI labels")
     parser.add_argument("--segment-label", default="Spleen", help="Anatomical label encoded in the SEG")

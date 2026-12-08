@@ -28,8 +28,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
 # not): an empty value interpolated into a JSON payload produces invalid JSON
 # that XNAT rejects — the failure mode behind the silent PACS registration
 # bug (FLIP#822 / FLIP#862).
-: "${XNAT_ADMIN_USER:?}" "${XNAT_ADMIN_INITIAL_PASSWORD:?}" "${XNAT_ADMIN_PASSWORD:?}"
+: "${XNAT_ADMIN_USER:?}" "${XNAT_ADMIN_PASSWORD:?}"
 : "${XNAT_SERVICE_USER:?}" "${XNAT_SERVICE_PASSWORD:?}" "${XNAT_PORT:?}"
+
+# FLIP configures XNAT as its own administrator and disables XNAT's built-in `admin` (FLIP#1569), so
+# the two cannot be the same account.
+XNAT_BUILTIN_ADMIN="admin"
+if [[ "${XNAT_ADMIN_USER}" == "${XNAT_BUILTIN_ADMIN}" ]]; then
+  echo "ERROR: XNAT_ADMIN_USER is '${XNAT_BUILTIN_ADMIN}', XNAT's built-in account, which this script disables" \
+    "(FLIP#1569). Set XNAT_ADMIN_USER=flipAdmin in the kit; the next run creates it with XNAT_ADMIN_PASSWORD." >&2
+  exit 1
+fi
 
 # ${VAR-default} rather than ${VAR:-default} throughout: an *unset* variable takes the default,
 # but one set to the empty string stays empty and trips the guard below. An operator who writes
@@ -56,6 +65,13 @@ PACS_LABEL="${PACS_LABEL-Test PACS instance}"
 # every PACS we have integrated with support it, but it is a genuine per-PACS capability: a PACS
 # that does not support it must have this off or it rejects the association (FLIP#993).
 PACS_SUPPORTS_EXTENDED_NEGOTIATIONS="${PACS_SUPPORTS_EXTENDED_NEGOTIATIONS-true}"
+# Who may C-STORE into the receiver (FLIP#1143): comma-separated entries in XNAT's whitelist formats,
+# an AE title, an IP or CIDR, or AE@IP. DICOM has no authentication and the sender chooses its own
+# AE title, so AE@IP (the PACS's sending AE title at its sending address) is the entry that actually
+# restricts. Empty, the default, leaves the whitelist off: a wrong list rejects the PACS's own C-STORE
+# leg, and retrievals then time out with nothing logged on the PACS side. A PACS often stores from a
+# different AE title, or host, than the one that answers queries.
+PACS_STORE_SENDERS="${PACS_STORE_SENDERS-}"
 
 # DQR retry behaviour and the PACS availability schedule — the throttle for a production PACS, which
 # may refuse further associations after a certain volume (FLIP#993). Defaults are today's values.
@@ -66,6 +82,12 @@ PACS_AVAILABILITY_START="${PACS_AVAILABILITY_START-00:00}"
 PACS_AVAILABILITY_END="${PACS_AVAILABILITY_END-24:00}"
 PACS_THREADS="${PACS_THREADS-1}"
 PACS_UTILIZATION_PERCENT="${PACS_UTILIZATION_PERCENT-100}"
+# The PACS registered beside the one above (FLIP#2015). The PACS_* values describe the default PACS,
+# the one every retrieval uses; PACS_ADDITIONAL is a JSON list of the others, each {"name", "aeTitle",
+# "host", "qrPort"} with optional "label" (the name when left out), "supportsExtendedNegotiations"
+# (true) and "availability" {"days", "start", "end", "threads", "utilizationPercent"} (all week, all
+# day, one thread, 100%). Empty, the default, declares none.
+PACS_ADDITIONAL="${PACS_ADDITIONAL-}"
 
 # Same fail-loud contract as the credentials above: a default must never resolve to empty, or the
 # interpolated JSON is malformed and XNAT rejects it silently (FLIP#822 / FLIP#862).
@@ -157,6 +179,65 @@ if ! jq -en --arg ae "${XNAT_AETITLE}" \
   exit 1
 fi
 
+# PACS_ADDITIONAL, held to the rules the default PACS's values are held to above, before XNAT is
+# touched. A PACS is one AE title at one host and port, so two entries may share an AE title.
+pacs_additional="${PACS_ADDITIONAL:-[]}"
+if ! jq -e 'type == "array"' <<< "$pacs_additional" >/dev/null 2>&1; then
+  echo "ERROR: PACS_ADDITIONAL must be a JSON list of PACS, got '${PACS_ADDITIONAL}'" >&2
+  exit 1
+fi
+pacs_problem=$(jq -rn --argjson additional "$pacs_additional" \
+  --arg ae "${PACS_AETITLE}" --arg host "${PACS_HOST}" --arg port "${PACS_QR_PORT}" '
+  def whole($min; $max): type == "number" and . == floor and . >= $min and . <= $max;
+  def time_of_day: type == "string" and test("^(([01][0-9]|2[0-3]):[0-5][0-9]|[0-9]:[0-5][0-9]|24:00)$");
+  def minutes: split(":") | (.[0] | tonumber) * 60 + (.[1] | tonumber);
+  def day: "(MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)";
+  def unknown($allowed): (keys - $allowed)[] | "has an unknown key \(tojson)";
+  def window_problems:
+    if type != "object" then "must be an object"
+    else
+      unknown(["days", "start", "end", "threads", "utilizationPercent"]),
+      ( select(has("days") and (.days | type != "string" or (test("^[ ,]*\(day)([ ,]+\(day))*[ ,]*$") | not)))
+        | "days must list days as MONDAY ... SUNDAY in capitals, separated by commas" ),
+      ( ("start", "end") as $key | select(has($key) and (.[$key] | time_of_day | not))
+        | "\($key) must be a time of day, HH:MM from 00:00 to 23:59 or 24:00 for the end of the day" ),
+      ( {start: "00:00", end: "24:00"} + . | select((.start | time_of_day) and (.end | time_of_day))
+        | select((.start | minutes) >= (.end | minutes))
+        | "start must be before end: DQR runs a window that crosses midnight inverted (FLIP#1465)" ),
+      ( select(has("threads") and (.threads | whole(1; 999999999) | not)) | "threads must be a whole number from 1" ),
+      ( select(has("utilizationPercent") and (.utilizationPercent | whole(1; 100) | not))
+        | "utilizationPercent must be a whole number from 1 to 100" )
+    end;
+  def entry_problems:
+    unknown(["name", "aeTitle", "host", "qrPort", "label", "supportsExtendedNegotiations", "default", "availability"]),
+    ( ("aeTitle", "host") as $key | select(.[$key] | type != "string" or . == "")
+      | "needs \($key), a non-empty string" ),
+    ( select(.qrPort | whole(1; 65535) | not) | "needs qrPort, a whole number from 1 to 65535" ),
+    ( select(has("label") and (.label | type != "string" or . == "")) | "has a label that is not a non-empty string" ),
+    ( select(has("supportsExtendedNegotiations") and (.supportsExtendedNegotiations | type != "boolean"))
+      | "needs supportsExtendedNegotiations to be true or false" ),
+    ( select(has("default") and .default != false)
+      | "sets default, but there is exactly one default PACS and PACS_HOST / PACS_AETITLE (pacs.host / pacs.aeTitle"
+        + " in the Helm chart) describe it. To change the default, exchange the two sets of values" ),
+    ( select(has("availability")) | .availability | "has an availability whose " + window_problems );
+  def problems:
+    ( $additional | to_entries[] | "entry \(.key + 1)" as $nth | .value
+      | if type != "object" then "\($nth) is not an object"
+        elif (.name | type != "string" or (test("^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$") | not)) then
+          "\($nth) needs a name: 1 to 32 letters, digits, dots, hyphens or underscores, starting with a letter or digit"
+        else "the PACS named \(.name) " + entry_problems
+        end ),
+    ( [$additional[] | objects | .name] | group_by(.)[] | select(length > 1)
+      | "the name \(.[0]) is declared \(length) times" ),
+    ( [{aeTitle: $ae, host: $host, qrPort: $port}] + [$additional[] | objects]
+      | group_by([.aeTitle, .host, (.qrPort | tostring)])[] | select(length > 1)
+      | "\(.[0].aeTitle) at \(.[0].host):\(.[0].qrPort) is declared \(length) times" );
+  first(problems) // empty')
+if [[ -n "$pacs_problem" ]]; then
+  echo "ERROR: PACS_ADDITIONAL: ${pacs_problem}." >&2
+  exit 1
+fi
+
 wait_for_xnat 900
 
 # NOTE: the plugin-readiness wait deliberately does NOT run here. It cannot: the probe is an
@@ -164,26 +245,24 @@ wait_for_xnat 900
 # /setup, so it can only answer once the site has been initialized below. See FLIP#966 — running
 # it here deadlocked every fresh bring-up against a step downstream of itself.
 
-# Which admin password this XNAT accepts decides the mode. FIRST BOOT: the initial password still
-# authenticates — activate with it, then rotate it. CONVERGE: only the configured (rotated) password
-# does — an instance a prior run configured, or one just migrated from 1.9, which re-reports itself
-# uninitialised; activate with the rotated password and skip the rotation. Everything else is
-# re-applied in both modes, which is what lets `upgrade-xnat` redeploy onto a LIVE data dir and
-# still land the receiver port, the DQR lockdown, the PACS registration and siteUrl.
-# NOTE: when the configured admin password equals the initial one (the dev kits do this), every run
-# is a first boot — so the conflict-prone calls below (service account, PACS registration,
-# availability intervals) carry their own already-configured guards rather than relying on the mode.
+# FLIP configures XNAT as its own administrator, XNAT_ADMIN_USER, and disables XNAT's built-in
+# `admin`, as XNAT advises for a production site (FLIP#1569). make-xnat-config.sh seeds `admin` with the
+# kit's XNAT_ADMIN_PASSWORD on a new database, so XNAT never runs on its factory password; a trust set
+# up before FLIP#1569 holds the same password on `admin`.
+
+# Which account signs in decides the path: FLIP's administrator on every run after the first, else the
+# built-in admin (a new database, a trust from before FLIP#1569, or a run that stopped before FLIP's
+# administrator was enabled), which then makes FLIP's administrator below.
 # (These probes check status codes explicitly — a non-200 here is a signal, not an error, so they use
 # xnat_request rather than xnat_curl, with their own deadlines. A timeout reads as status 000 and
 # reaches the checks below: the wait above proves XNAT serves the login page, not that an
 # authenticated route answers.)
 #
 # On a first boot XNAT serves that login page before its database initialisation finishes, and until
-# then both passwords get 401 (FLIP#1384), so the probes are retried a few times. The cap is a count,
+# then every login gets 401 (FLIP#1384), so the probes are retried a few times. The cap is a count,
 # not a deadline: a genuinely wrong password costs one failed login per probe, XNAT locks the account
-# after about 20, and a run must fail well short of that. Hence the 1-8 bound below and a single probe
-# per round when the two passwords are the same (the dev kits). The Helm xnat-init Job sets one
-# attempt: Kubernetes restarts the failed container, which is its retry.
+# after about 20, and a run must fail well short of that. Hence the 1-8 bound below. The Helm
+# xnat-init Job sets one attempt: Kubernetes restarts the failed container, which is its retry.
 auth_attempts="${XNAT_AUTH_PROBE_ATTEMPTS:-6}"
 auth_wait="${XNAT_AUTH_PROBE_WAIT_SECONDS:-20}"
 if ! [[ "$auth_attempts" =~ ^[1-8]$ ]]; then
@@ -197,53 +276,35 @@ if ! [[ "$auth_wait" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: XNAT_AUTH_PROBE_WAIT_SECONDS must be a whole number of seconds from 1, got '${auth_wait}'" >&2
   exit 1
 fi
-ADMIN_PASSWORD_ROTATED=false
 for ((attempt = 1; ; attempt++)); do
-  xnat_request 5 15 -o /dev/null -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_INITIAL_PASSWORD}" \
-    "$XNAT_URL/xapi/siteConfig/initialized"
-  init_pw_status=$xnat_status
-  [[ "${init_pw_status}" == "200" ]] && break
-  if [[ "${XNAT_ADMIN_PASSWORD}" == "${XNAT_ADMIN_INITIAL_PASSWORD}" ]]; then
-    rotated_status="${init_pw_status}"
-  else
-    xnat_request 5 15 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
-    rotated_status=$xnat_status
-    initialized=$xnat_body
-    [[ "${rotated_status}" == "200" ]] && break
-  fi
-  statuses="initial: HTTP ${init_pw_status:-000}, configured: HTTP ${rotated_status:-000}"
+  xnat_request 5 15 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
+  flip_status=$xnat_status initialized=$xnat_body
+  if [[ "$flip_status" == "200" ]]; then SIGNED_IN_AS="${XNAT_ADMIN_USER}"; break; fi
+  xnat_request 5 15 -u "${XNAT_BUILTIN_ADMIN}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
+  builtin_status=$xnat_status initialized=$xnat_body
+  if [[ "$builtin_status" == "200" ]]; then SIGNED_IN_AS="${XNAT_BUILTIN_ADMIN}"; break; fi
+  statuses="${XNAT_ADMIN_USER}: HTTP ${flip_status:-000}, ${XNAT_BUILTIN_ADMIN}: HTTP ${builtin_status:-000}"
   if [[ "$attempt" -ge "$auth_attempts" ]]; then
-    echo "ERROR: neither admin password authenticates (${statuses}) after ${attempt} attempt(s)." >&2
-    case "${init_pw_status:-000} ${rotated_status:-000}" in
-      *401*)
-        echo "  Check XNAT_ADMIN_PASSWORD in the kit against this XNAT's admin account. After about" \
-          "20 failed logins XNAT locks the account and rejects even the right password." >&2 ;;
-      "000 000")
+    echo "ERROR: XNAT accepts XNAT_ADMIN_PASSWORD for neither account (${statuses}) after ${attempt} attempt(s)." >&2
+    case " ${flip_status:-000} ${builtin_status:-000} " in
+      *" 3"[0-9][0-9]" "*)
+        echo "  XNAT redirected the login, which is how it refuses an expired password (an account" \
+          "without the non_expiring role, a year after its password was set)." >&2 ;;
+      *" 401 "*)
+        echo "  Check XNAT_ADMIN_PASSWORD in the kit: it must be ${XNAT_ADMIN_USER}'s password in XNAT. After" \
+          "about 20 failed logins XNAT locks an account and rejects even the right password." >&2 ;;
+      " 000 000 ")
         echo "  Nothing answered at $XNAT_URL — check that the xnat-web container is running and reachable." >&2 ;;
-      *5??*)
+      *" 5"[0-9][0-9]" "*)
         echo "  XNAT returned a server error — check the xnat-web logs." >&2 ;;
     esac
     exit 1
   fi
-  echo "Neither admin password authenticates yet (${statuses}); XNAT may still be initialising its" \
-    "database. Retrying in ${auth_wait}s (attempt ${attempt}/${auth_attempts})."
+  echo "XNAT accepts no admin login yet (${statuses}); it may still be initialising its database." \
+    "Retrying in ${auth_wait}s (attempt ${attempt}/${auth_attempts})."
   sleep "$auth_wait"
 done
-if [[ "${init_pw_status}" != "200" ]]; then
-  ADMIN_PASSWORD_ROTATED=true
-  if [[ "${initialized}" == "true" ]]; then
-    echo "XNAT already configured (the initial admin password no longer works) — converging configuration."
-  else
-    echo "XNAT reports itself uninitialised but only the configured admin password works" \
-      "(an instance migrated from an older XNAT) — activating it with that password."
-  fi
-fi
-# The admin password the activation call authenticates with: whichever one XNAT accepts.
-if [[ "$ADMIN_PASSWORD_ROTATED" == true ]]; then
-  ACTIVATION_PASSWORD="${XNAT_ADMIN_PASSWORD}"
-else
-  ACTIVATION_PASSWORD="${XNAT_ADMIN_INITIAL_PASSWORD}"
-fi
+echo "Signed in as ${SIGNED_IN_AS} (site initialized: ${initialized})."
 
 echo "Configuring XNAT instance..."
 sleep 10 # Additional wait to ensure XNAT is fully up before proceeding
@@ -259,9 +320,81 @@ sleep 10 # Additional wait to ensure XNAT is fully up before proceeding
 # empty and re-reports itself uninitialised (every request 302s to /setup) until this lands.
 echo "Activating XNAT instance..."
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
-  -u "${XNAT_ADMIN_USER}:${ACTIVATION_PASSWORD}" \
+  -u "${SIGNED_IN_AS}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \
   -d "{\"initialized\": true, \"siteUrl\": \"${XNAT_SITE_URL:-$XNAT_URL}\"}"
+
+# Make FLIP's administrator, signed in as the built-in admin. It is created disabled and enabled only
+# once it holds its roles, so a run that stops part-way leaves an account that cannot sign in, and the
+# next run finishes it here. non_expiring: a year after a password is set XNAT redirects every API
+# call it signs (passwordExpirationInterval), which would stop this script on every deploy.
+if [[ "$SIGNED_IN_AS" == "$XNAT_BUILTIN_ADMIN" ]]; then
+  echo "Creating XNAT administrator ${XNAT_ADMIN_USER}..."
+  builtin_admin=("-u" "${XNAT_BUILTIN_ADMIN}:${XNAT_ADMIN_PASSWORD}" "-H" "Content-Type: application/json")
+  xnat_request 10 120 -X POST "$XNAT_URL/xapi/users" "${builtin_admin[@]}" -d "$(jq -n \
+    --arg u "$XNAT_ADMIN_USER" --arg p "$XNAT_ADMIN_PASSWORD" \
+    '{username: $u, password: $p, firstName: "FLIP", lastName: "Administrator", email: "xnat@example.com",
+      enabled: false, verified: true}')"
+  case "$xnat_status" in
+    2*) ;;
+    409)
+      # Finished only if it is the account an earlier run left: disabled, with the placeholder email.
+      # imaging-api names a project member's account after their email address, so an account of this
+      # name can be a person's, and giving it the kit's password and Administrator would hand them XNAT.
+      xnat_curl "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" "${builtin_admin[@]}" \
+        | jq -e '.enabled == false and .email == "xnat@example.com"' >/dev/null || {
+        echo "ERROR: XNAT already has an account named ${XNAT_ADMIN_USER} that this script did not create." \
+          "Set XNAT_ADMIN_USER in the kit to a name XNAT does not use." >&2
+        exit 1
+      }
+      xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}" "${builtin_admin[@]}" \
+        -d "$(jq -n --arg p "$XNAT_ADMIN_PASSWORD" '{password: $p}')" >/dev/null ;;
+    *)
+      echo "ERROR: creating ${XNAT_ADMIN_USER} failed (HTTP $xnat_status)" >&2
+      printf '%s\n' "$xnat_body" >&2
+      exit 1 ;;
+  esac
+  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles" "${builtin_admin[@]}" \
+    -d '["Administrator", "non_expiring"]' >/dev/null
+  xnat_curl "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles" "${builtin_admin[@]}" \
+    | jq -e 'index("Administrator") and index("non_expiring")' >/dev/null \
+    || { echo "ERROR: ${XNAT_ADMIN_USER} does not hold the Administrator and non_expiring roles" >&2; exit 1; }
+  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/enabled/true" "${builtin_admin[@]}" >/dev/null
+fi
+
+# From here on FLIP's administrator signs every call. XNAT's built-in admin is disabled, as XNAT advises,
+# so the one account a stranger can guess the name of signs nobody in; and the plain-text copy of its
+# seed password that prefs-init leaves in XNAT's preferences, readable by any site administrator, is
+# cleared. Both on every run: they are cheap, and a site restored from an older backup gets them back.
+xnat_curl "$XNAT_URL/xapi/users/${XNAT_BUILTIN_ADMIN}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  | jq -e '.enabled == false' >/dev/null || {
+  echo "Disabling XNAT's built-in ${XNAT_BUILTIN_ADMIN} account..."
+  xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_BUILTIN_ADMIN}/enabled/false" \
+    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" >/dev/null
+}
+xnat_curl -X PUT "$XNAT_URL/xapi/prefs/props/system/defaultAdminPassword" \
+  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" -H "Content-Type: application/json" -d '""' >/dev/null
+
+# The service account's password is the kit's, set on every run, so a kit change reaches XNAT (it was
+# only ever set at creation). Setting the password it already holds changes nothing; a new one also
+# clears a lockout that imaging-api, restarted on it first, ran into meanwhile. Here rather than after
+# the plugin wait, to keep that window short.
+echo "Setting up service account ${XNAT_SERVICE_USER}..."
+service_account=$(jq -n --arg u "$XNAT_SERVICE_USER" --arg p "$XNAT_SERVICE_PASSWORD" \
+  '{username: $u, password: $p, firstName: "flip Service Account", lastName: "flip Service Account",
+    email: "xnat@example.com"}')
+xnat_request 10 120 -X POST "$XNAT_URL/xapi/users" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  -H "Content-Type: application/json" -d "$service_account"
+case "$xnat_status" in
+  2*) ;;
+  409)
+    xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_SERVICE_USER}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+      -H "Content-Type: application/json" -d "$(jq -n --arg p "$XNAT_SERVICE_PASSWORD" '{password: $p}')" >/dev/null ;;
+  *)
+    echo "ERROR: creating service account failed (HTTP $xnat_status)" >&2
+    printf '%s\n' "$xnat_body" >&2
+    exit 1 ;;
+esac
 
 # Now that the site is initialized, authenticated routes stop redirecting to /setup and the
 # plugin-readiness probe can actually answer.
@@ -269,58 +402,18 @@ xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
 # Tomcat serves the login page before plugin routes have registered, so everything below that
 # touches a plugin — the DQR settings, the OHIF viewer preferences — would otherwise race into a
 # stream of 404s and leave XNAT half-configured. This is the earliest point the wait can succeed,
-# and still ahead of every plugin-dependent call. Nothing between here and those calls (password
-# rotation, service account, roles, guest) touches a plugin route.
+# and still ahead of every plugin-dependent call. Nothing above touches a plugin route or role.
 #
-# The helper accepts either the initial or already-rotated admin password, so a configuration-only
-# retry stays idempotent. XNAT_URL is passed explicitly: it is a plain (unexported) variable here
-# and the helper otherwise falls back to its own default, so the two could silently probe and
-# configure different hosts.
+# XNAT_URL is passed explicitly: it is a plain (unexported) variable here and the helper otherwise
+# falls back to its own default, so the two could silently probe and configure different hosts.
 XNAT_URL="$XNAT_URL" bash wait-for-xnat-plugins.sh
-
-# Change admin password — first boot only: on converge the initial password no longer
-# authenticates, and the rotated one is already in place.
-if [[ "$ADMIN_PASSWORD_ROTATED" == true ]]; then
-  echo "Admin password already rotated — leaving as-is."
-else
-  echo "Changing admin password..."
-  xnat_curl -X PUT "$XNAT_URL/xapi/users/admin" \
-    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_INITIAL_PASSWORD}" \
-    -H "Content-Type: application/json" \
-    -d "{\"username\": \"${XNAT_ADMIN_USER}\", \"password\": \"${XNAT_ADMIN_PASSWORD}\"}"
-fi
-
-# Create service account. Tolerates the 409 XNAT returns when the account
-# already exists (re-run on an already-configured instance — see the
-# idempotency note above); anything else non-2xx fails the deploy.
-echo "Creating service account..."
-xnat_request 10 120 -X POST "$XNAT_URL/xapi/users" \
-  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"username\": \"${XNAT_SERVICE_USER}\",
-    \"password\": \"${XNAT_SERVICE_PASSWORD}\",
-    \"firstName\": \"flip Service Account\",
-    \"lastName\": \"flip Service Account\",
-    \"email\": \"xnat@example.com\"
-  }"
-create_user_status=$xnat_status
-if [[ "$create_user_status" == 2* ]]; then
-  echo "Service account created."
-elif [[ "$create_user_status" == "409" ]]; then
-  echo "Service account already exists (HTTP 409) — leaving as-is."
-else
-  echo "ERROR: creating service account failed (HTTP $create_user_status)" >&2
-  printf '%s\n' "$xnat_body" >&2
-  exit 1
-fi
 
 # Add ContainerManager role to admin user
 # NOTE This was added when the ContainerManager role was introduced in Container Service 3.7.0 (see
 # release notes in https://bitbucket.org/xnatdev/container-service/src/master/CHANGELOG.md) and
 # https://wiki.xnat.org/container-service/container-service-administration#ContainerServiceAdministration-EnablingaContainerManager
 echo " "
-echo "Assigning role 'ContainerManager' to admin account..."
+echo "Assigning role 'ContainerManager' to ${XNAT_ADMIN_USER}..."
 # On a fresh install XNAT 1.10.2.1 can add the role and still answer 500 (a duplicate-key error
 # within the same request, FLIP#1954), so a failed grant is judged by the roles admin holds after it.
 if ! xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles/ContainerManager" \
@@ -328,8 +421,8 @@ if ! xnat_curl -X PUT "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles/ContainerMa
   -H "accept: application/json"; then
   xnat_curl "$XNAT_URL/xapi/users/${XNAT_ADMIN_USER}/roles" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
     | jq -e 'index("ContainerManager")' >/dev/null \
-    || { echo "ERROR: admin does not hold the ContainerManager role" >&2; exit 1; }
-  echo "admin holds ContainerManager despite the error above; continuing."
+    || { echo "ERROR: ${XNAT_ADMIN_USER} does not hold the ContainerManager role" >&2; exit 1; }
+  echo "${XNAT_ADMIN_USER} holds ContainerManager despite the error above; continuing."
 fi
 
 # Assign roles to service account (including 'ContainerManager' role)
@@ -359,6 +452,43 @@ echo " "
 echo "Disabling guest account..."
 xnat_curl -X PUT "$XNAT_URL/xapi/users/guest/enabled/false" \
   -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}"
+
+# Only site administrators create projects, and every project is private (FLIP#2225). imaging-api
+# finds a hub project's XNAT project by its secondary_ID and gives each one a data account, so a
+# project another account made could stand in for a hub project's. XNAT's default accessibility,
+# protected, also shows every project's name and hub id to every account. The projects already here
+# are made private first: with non-private projects off, XNAT refuses any accessibility change. That
+# is done as the provisioning account, which is in the all-data administrators group: XNAT asks for
+# the right to delete the project, which a site administrator alone does not have (403, XNAT 1.10.2.1).
+echo "Restricting project creation to site administrators and making projects private..."
+xnat_curl "$XNAT_URL/data/projects?format=json" -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" \
+  | jq -r '.ResultSet.Result[].ID' \
+  | while read -r project; do
+      access=$(xnat_curl "$XNAT_URL/data/projects/${project}/accessibility" \
+        -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}")
+      if [[ "$access" != "private" ]]; then
+        echo "Project ${project} was ${access}; making it private."
+        xnat_curl -X PUT "$XNAT_URL/data/projects/${project}/accessibility/private" \
+          -u "${XNAT_SERVICE_USER}:${XNAT_SERVICE_PASSWORD}" >/dev/null
+      fi
+    done
+# Accounts are made only here (the admin and service users) and by imaging-api, so nobody registers
+# themselves, and only site administrators list the site's users (their e-mails and last logins).
+xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
+  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  -H "Content-Type: application/json" \
+  -d '{"uiAllowNonAdminProjectCreation": false, "securityAllowNonPrivateProjects": false,
+       "securityNewUserRegistrationDisabled": true, "restrictUserListAccessToAdmins": true}'
+# Read each back: the POST's 200 does not say XNAT has a property of that name.
+for expected in uiAllowNonAdminProjectCreation=false securityAllowNonPrivateProjects=false \
+  securityNewUserRegistrationDisabled=true restrictUserListAccessToAdmins=true; do
+  setting="${expected%%=*}"
+  value=$(xnat_curl "$XNAT_URL/xapi/siteConfig/${setting}" -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}")
+  if [[ "$value" != "${expected#*=}" ]]; then
+    echo "ERROR: XNAT reports ${setting}=${value} after it was set to ${expected#*=}." >&2
+    exit 1
+  fi
+done
 
 # Configure DQR plugin. allowAllUsersToUseDqr stays FALSE (FLIP#846): PACS query/retrieve is
 # restricted to site admins and holders of the DQR plugin's "Dqr" role — the service account is
@@ -461,7 +591,8 @@ fi
 # study to the project DQR requested it for, and it is also what marks the receiver as FLIP-owned. The
 # body never carries an id: the PUT merges every property of the body into the stored receiver, an id
 # included.
-scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" '{
+scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" --arg senders "${PACS_STORE_SENDERS}" '
+  ($senders | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | unique) as $whitelist | {
     aeTitle: $ae,
     port: $port,
     enabled: true,
@@ -469,7 +600,8 @@ scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" '{
     directArchive: true,
     identifier: "dqrObjectIdentifier",
     anonymizationEnabled: true,
-    whitelistEnabled: false,
+    whitelistEnabled: ($whitelist | length > 0),
+    whitelist: $whitelist,
     routingExpressionsEnabled: false,
     projectRoutingExpression: "",
     subjectRoutingExpression: "",
@@ -477,10 +609,12 @@ scp_payload=$(jq -n --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" '{
   }')
 
 # Drift is any field of the payload that differs. A routing expression XNAT returns as null is the
-# empty one the kit sends, or a receiver made another way would drift on every run.
+# empty one the kit sends, or a receiver made another way would drift on every run. XNAT keeps the
+# whitelist as a set, so its order is not the kit's: both sides are compared sorted (scp_norm).
 # shellcheck disable=SC2016 # jq's variables, not the shell's
 scp_jq_defs="$XNAT_JQ_DRIFT"'
 def owned: .identifier == "dqrObjectIdentifier" or .aeTitle == "XNAT";
+def scp_norm: .whitelist |= ((. // []) | unique);
 '
 
 scp_keep=$(printf '%s' "$response" | jq -c --arg ae "${XNAT_AETITLE}" --argjson port "${XNAT_PORT}" \
@@ -514,7 +648,7 @@ if [[ -z "$scp_keep_id" ]]; then
     scp_written=true
 else
     scp_drift=$(jq -cn --argjson entry "$scp_keep" --argjson desired "$scp_payload" \
-      "$scp_jq_defs"'drift($entry; $desired)')
+      "$scp_jq_defs"'drift($entry | scp_norm; $desired)')
     if [[ "$scp_drift" == "[]" ]]; then
         echo "SCP receiver '${XNAT_AETITLE}:${XNAT_PORT}' (id ${scp_keep_id}) already matches the kit" \
              "— leaving as-is."
@@ -540,13 +674,18 @@ if [[ "$scp_written" == true ]]; then
           map(select(owned)) as $ours
           | if ($ours | length) != 1 then "\($ours | length) receivers this script owns are left, not one"
             elif $keep != null and $ours[0].id != $keep then "its id changed from \($keep) to \($ours[0].id)"
-            else drift($ours[0]; $desired) | select(length > 0) | "it still differs on \(join(", "))"
+            else drift($ours[0] | scp_norm; $desired) | select(length > 0) | "it still differs on \(join(", "))"
             end')
     if [[ -n "$scp_problem" ]]; then
         echo "ERROR: the DICOM SCP receiver did not converge on '${XNAT_AETITLE}:${XNAT_PORT}': ${scp_problem}" >&2
         exit 1
     fi
     echo "SCP receiver '${XNAT_AETITLE}:${XNAT_PORT}' is configured."
+fi
+if [[ "$(printf '%s' "$scp_payload" | jq '.whitelistEnabled')" == true ]]; then
+    echo "SCP receiver accepts C-STORE only from: $(printf '%s' "$scp_payload" | jq -r '.whitelist | join(", ")')."
+else
+    echo "SCP receiver accepts C-STORE from any sender that reaches port ${XNAT_PORT} (PACS_STORE_SENDERS unset)."
 fi
 
 # Configure OHIF viewer
@@ -556,7 +695,7 @@ xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -H "Content-Type: application/json" \
   -d '{"addOhifViewLinkToProjectListingDefaults": true }'
 
-# Register the upstream PACS.
+# Register the declared PACS: the default one (PACS_*) and those in PACS_ADDITIONAL.
 #
 # queryRetrievePort is the port XNAT dials the PACS on and must be the port that is actually
 # reachable from the XNAT container: the mock Orthanc's fixed container port 4242 over the container
@@ -565,17 +704,19 @@ xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
 # registration (FLIP#822 / FLIP#862) — hence PACS_QR_PORT is guarded non-empty above and documented
 # as the reachable port.
 #
-# A trust XNAT talks to exactly one PACS, so this script owns the registration list: the configured
-# PACS is created or updated in place, and any *other* registration is removed. Two things make that
-# the right behaviour rather than merely tidy. A duplicate surfaces as an unspecific 500 (DB
-# unique-constraint violation) if we re-POST, and — more importantly — we set
-# defaultQueryRetrievePacs on ours, so a leftover entry claiming the same default leaves DQR's
-# choice of PACS ambiguous. Changing PACS_AETITLE would otherwise strand the old entry exactly as a
-# changed XNAT_AETITLE used to strand the old SCP receiver.
+# This script owns the registration list: every declared PACS is created or updated in place, the
+# default one alone is flagged defaultQueryRetrievePacs, and any *other* registration is removed. Two
+# things make that the right behaviour rather than merely tidy. A duplicate surfaces as an unspecific
+# 500 (DB unique-constraint violation) if we re-POST, and — more importantly — imaging-api retrieves
+# from the one PACS flagged default, so a leftover entry claiming the same default leaves that choice
+# ambiguous. Changing PACS_AETITLE would otherwise strand the old entry exactly as a changed
+# XNAT_AETITLE used to strand the old SCP receiver.
 #
 # Updating in place rather than delete-and-recreate keeps the PACS id stable, and means a kit change
-# actually takes effect: the previous check-then-create silently ignored a drifted host or port on
-# redeploy, leaving DQR pointing at the old PACS with no signal to the operator.
+# actually takes effect. A registration belongs to the declared PACS with its AE title, host and
+# port; failing that, to the one with its AE title when no other declared PACS shares that title, so
+# a changed host or port is an update of the same registration. Moving the default from one declared
+# PACS to another therefore rewrites two flags and deletes nothing.
 # Built with jq rather than string interpolation. Splicing operator-supplied values straight into
 # JSON is an injection point: a PACS_HOST of `x", "defaultQueryRetrievePacs": false, "z": "y`
 # produces *valid* JSON whose duplicate key wins, silently disabling the flag on the registration
@@ -583,102 +724,156 @@ xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
 # XNAT rejects with an opaque 400 mid-run. --arg/--argjson keep them data. --argjson also parses the
 # numeric fields, so a non-numeric port fails here naming the variable, rather than as an
 # unexplained 400 (FLIP#993).
-pacs_payload=$(jq -n \
+#
+# Every declared PACS, the default first, each with the availability window the converge below gives
+# it, its times as DQR stores them.
+pacs_declared=$(jq -cn \
   --arg ae "${PACS_AETITLE}" \
   --arg host "${PACS_HOST}" \
   --arg label "${PACS_LABEL}" \
   --argjson port "${PACS_QR_PORT}" \
   --argjson ext "${PACS_SUPPORTS_EXTENDED_NEGOTIATIONS}" \
-  '{
-    aeTitle: $ae,
-    defaultQueryRetrievePacs: true,
-    defaultStoragePacs: true,
-    host: $host,
-    label: $label,
-    ormStrategySpringBeanId: "dicomOrmStrategy",
-    queryRetrievePort: $port,
-    queryable: true,
-    storable: true,
-    supportsExtendedNegotiations: $ext
-  }')
+  --arg start "$avail_start" --arg end "$avail_end" \
+  --argjson threads "${PACS_THREADS}" --argjson util "${PACS_UTILIZATION_PERCENT}" \
+  --argjson additional "$pacs_additional" '
+  def dqr_time: if . == "24:00" then "00:00" elif test("^[0-9]:") then "0" + . else . end;
+  [{aeTitle: $ae, host: $host, queryRetrievePort: $port, label: $label, supportsExtendedNegotiations: $ext,
+    default: true, days: $ARGS.positional, start: $start, end: $end, threads: $threads, utilizationPercent: $util}]
+  + [$additional[] | (.availability // {}) as $window | {
+      aeTitle, host, queryRetrievePort: .qrPort, label: (.label // .name),
+      supportsExtendedNegotiations: (.supportsExtendedNegotiations != false), default: false,
+      days: [$window.days // "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY,SATURDAY,SUNDAY" | scan("[A-Z]+")],
+      start: ($window.start // "00:00" | dqr_time), end: ($window.end // "24:00" | dqr_time),
+      threads: ($window.threads // 1), utilizationPercent: ($window.utilizationPercent // 100)}]' \
+  --args "${avail_day_list[@]}")
+
+pacs_jq_defs='
+def identity: [.aeTitle, .host, .queryRetrievePort];
+def payload: {
+  aeTitle,
+  defaultQueryRetrievePacs: .default,
+  defaultStoragePacs: .default,
+  host,
+  label,
+  ormStrategySpringBeanId: "dicomOrmStrategy",
+  queryRetrievePort,
+  queryable: true,
+  storable: true,
+  supportsExtendedNegotiations
+};
+'
+
+pacs_payload() {  # pacs_payload <index into pacs_declared>
+  jq -c --argjson i "$1" "$pacs_jq_defs"'.[$i] | payload' <<< "$pacs_declared"
+}
+
+# What to do to each registration, as tab-separated lines: action, registration id ("-" for a
+# creation, since `read` collapses an empty field), index into pacs_declared ("-" for a removal), AE
+# title, host:port and the drifted fields. Removals come first and the default PACS last, so the
+# others have given up a default flag before it takes it.
+#
+# Drift is judged over every kit-managed field, not just host+port: label and
+# supportsExtendedNegotiations come from the kit too, and the k8s init job re-runs this script on
+# every helm upgrade against persistent XNAT data — a narrower comparison logs "leaving as-is"
+# and keeps the old flag forever, exactly the silently-ignored kit change the in-place update
+# exists to prevent. Comparison against the desired payload rather than the env vars keeps type
+# handling in jq (port and the flag are JSON number/boolean in both documents, not strings).
+# The two DQR flags are compared too: imaging-api's queries need the default one, and a PACS
+# registered by hand (the admin UI's "Default Q/R AE" starts at No) is adopted without it.
+pacs_plan() {  # pacs_plan <listing JSON from GET /xapi/pacs>
+  jq -rn --argjson existing "$1" --argjson declared "$pacs_declared" "$pacs_jq_defs"'
+    [$declared[] as $d | first($existing[] | select(identity == ($d | identity)) | .id) // null] as $exact
+    | [ range(0; $declared | length) as $i | $declared[$i].aeTitle as $ae
+        | $exact[$i]
+          // if ([$declared[] | select(.aeTitle == $ae)] | length) == 1 then
+               first($existing[] | select(.aeTitle == $ae and (.id as $id | any($exact[]; . == $id) | not)) | .id)
+               // null
+             else null end ] as $ids
+    | ( $existing[] | select(.id as $id | any($ids[]; . == $id) | not)
+        | ["remove", .id, "-", (.aeTitle | tostring), "\(.host):\(.queryRetrievePort)", ""] ),
+      ( (range(1; $declared | length), 0) as $i | $declared[$i] as $d
+        | ["\($d.host):\($d.queryRetrievePort)"] as $place
+        | if $ids[$i] == null then ["create", "-", $i, $d.aeTitle] + $place + [""]
+          else
+            first($existing[] | select(.id == $ids[$i])) as $entry | ($d | payload) as $want
+            | [ ("host", "queryRetrievePort", "label", "supportsExtendedNegotiations",
+                 "defaultQueryRetrievePacs", "queryable") | select($entry[.] != $want[.]) ] as $drift
+            | [(if $drift == [] then "unchanged" else "update" end), $entry.id, $i, $d.aeTitle] + $place
+              + [$drift | join(", ")]
+          end )
+    | @tsv'
+}
 
 existing_pacs=$(xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/pacs")
-pacs_entry=$(printf '%s' "$existing_pacs" | jq -c --arg ae "${PACS_AETITLE}" \
-  'map(select(.aeTitle == $ae)) | .[0] // empty')
+pacs_todo=$(pacs_plan "$existing_pacs")
 
-# Remove every registration that is not the configured one, so exactly one survives. Logged per
-# entry: this deletes configuration an administrator may have added through the XNAT UI, and that
-# should be visible in the deploy output rather than silent.
+# Removals are logged per entry: they delete configuration an administrator may have added through
+# the XNAT UI, and that should be visible in the deploy output rather than silent.
 #
-# Refuse rather than delete when the configuration is still the shipped default. An operator whose
-# XNAT already carries a hand-registered real PACS, running an unrelated upgrade without having set
-# PACS_AETITLE, would otherwise have that registration deleted and replaced with the mock — a
-# retrieval outage caused by a deploy that changed nothing else. Deleting is right only once the
-# operator has said which PACS is theirs (FLIP#993).
-foreign_pacs=$(printf '%s' "$existing_pacs" \
-  | jq -r --arg ae "${PACS_AETITLE}" 'map(select(.aeTitle != $ae)) | .[] | @base64')
-if [[ -n "$foreign_pacs" ]]; then
-  if [[ "${PACS_AETITLE}" == "ORTHANC" && "${PACS_HOST}" == "orthanc" ]]; then
-    echo "ERROR: XNAT has PACS registrations other than the configured one, but PACS_AETITLE and" >&2
-    echo "       PACS_HOST are still the mocked-Orthanc defaults. Refusing to delete a registration" >&2
-    echo "       this deployment may not own. Set PACS_AETITLE/PACS_HOST to the trust's PACS, or" >&2
-    echo "       remove the unwanted registration in XNAT's admin UI. Found:" >&2
-    printf '%s' "$existing_pacs" | jq -r --arg ae "${PACS_AETITLE}" \
-      '.[] | select(.aeTitle != $ae) | "         \(.aeTitle) at \(.host):\(.queryRetrievePort) (id \(.id))"' >&2
+# Refuse rather than delete when the configuration is still the shipped default with nothing else
+# declared. An operator whose XNAT already carries a hand-registered real PACS, running an unrelated
+# upgrade without having set PACS_AETITLE, would otherwise have that registration deleted and
+# replaced with the mock — a retrieval outage caused by a deploy that changed nothing else. Deleting
+# is right only once the operator has said which PACS are theirs (FLIP#993).
+if grep -q $'^remove\t' <<< "$pacs_todo" && [[ "${PACS_AETITLE}" == "ORTHANC" && "${PACS_HOST}" == "orthanc" ]] \
+    && jq -e 'length == 1' <<< "$pacs_declared" >/dev/null; then
+  echo "ERROR: XNAT has PACS registrations other than the configured one, but PACS_AETITLE and" >&2
+  echo "       PACS_HOST are still the mocked-Orthanc defaults. Refusing to delete a registration" >&2
+  echo "       this deployment may not own. Set PACS_AETITLE/PACS_HOST to the trust's PACS, declare" >&2
+  echo "       the registration in PACS_ADDITIONAL, or remove it in XNAT's admin UI. Found:" >&2
+  grep $'^remove\t' <<< "$pacs_todo" | awk -F'\t' '{ printf "         %s at %s (id %s)\n", $4, $5, $2 }' >&2
+  exit 1
+fi
+
+while IFS=$'\t' read -r pacs_op pacs_id pacs_index pacs_ae pacs_place pacs_drift; do
+  [[ -n "$pacs_op" ]] || continue
+  [[ "$pacs_op" == "create" ]] || require_numeric_id "XNAT listed a PACS registration" "$pacs_id"
+  case "$pacs_op" in
+    remove)
+      echo "Removing PACS ${pacs_ae} at ${pacs_place} (id ${pacs_id}): this deployment does not declare it."
+      xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+        -X DELETE "$XNAT_URL/xapi/pacs/${pacs_id}" >/dev/null
+      ;;
+    create)
+      echo "Registering PACS '${pacs_ae}' at ${pacs_place}..."
+      pacs_body=$(pacs_payload "$pacs_index")
+      xnat_curl -X POST "$XNAT_URL/xapi/pacs" \
+        -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+        -H "Content-Type: application/json" \
+        -d "$pacs_body"
+      ;;
+    update)
+      echo "PACS '${pacs_ae}' drifted on ${pacs_drift}, updating to ${pacs_place}..."
+      pacs_body=$(pacs_payload "$pacs_index")
+      xnat_curl -X PUT "$XNAT_URL/xapi/pacs/${pacs_id}" \
+        -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+        -H "Content-Type: application/json" \
+        -d "$pacs_body"
+      ;;
+    unchanged)
+      echo "PACS '${pacs_ae}' already registered at ${pacs_place} — leaving as-is."
+      ;;
+  esac
+done <<< "$pacs_todo"
+
+# Read the registrations back: each declared PACS must be there with the flags DQR selects on, and
+# the availability schedule below is written against the id XNAT gave it.
+existing_pacs=$(xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/pacs")
+pacs_todo=$(pacs_plan "$existing_pacs")
+while IFS=$'\t' read -r pacs_op pacs_id pacs_index pacs_ae pacs_place pacs_drift; do
+  [[ -n "$pacs_op" && "$pacs_op" != "remove" ]] || continue
+  if [[ "$pacs_op" == "create" || "$pacs_drift" == *defaultQueryRetrievePacs* || "$pacs_drift" == *queryable* ]]; then
+    if [[ "$pacs_index" == 0 ]]; then
+      echo "ERROR: PACS '${pacs_ae}' is not registered as the DQR default queryable PACS after configuration" >&2
+    else
+      echo "ERROR: PACS '${pacs_ae}' at ${pacs_place} is not registered as a queryable PACS that is not DQR's" \
+        "default after configuration" >&2
+    fi
     exit 1
   fi
-  while read -r entry; do
-    [[ -n "$entry" ]] || continue
-    # base64 per record: an IPv6 host contains colons, which a ':'-delimited read would mis-split.
-    stale=$(printf '%s' "$entry" | base64 -d)
-    stale_id=$(printf '%s' "$stale" | jq -r '.id')
-    echo "Removing PACS $(printf '%s' "$stale" | jq -r '"\(.aeTitle) at \(.host):\(.queryRetrievePort) (id \(.id))"'):" \
-         "a trust XNAT retrieves from one PACS, and '${PACS_AETITLE}' is the configured one."
-    xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-      -X DELETE "$XNAT_URL/xapi/pacs/${stale_id}" >/dev/null
-  done <<< "$foreign_pacs"
-fi
+done <<< "$pacs_todo"
 
-if [[ -z "$pacs_entry" ]]; then
-  echo "Registering PACS '${PACS_AETITLE}' at ${PACS_HOST}:${PACS_QR_PORT}..."
-  xnat_curl -X POST "$XNAT_URL/xapi/pacs" \
-    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-    -H "Content-Type: application/json" \
-    -d "$pacs_payload"
-else
-  PACS_ID=$(printf '%s' "$pacs_entry" | jq -r '.id')
-
-  # Drift is judged over every kit-managed field, not just host+port: label and
-  # supportsExtendedNegotiations come from the kit too, and the k8s init job re-runs this script on
-  # every helm upgrade against persistent XNAT data — a narrower comparison logs "leaving as-is"
-  # and keeps the old flag forever, exactly the silently-ignored kit change the in-place update
-  # exists to prevent. Comparison against the desired payload rather than the env vars keeps type
-  # handling in jq (port and the flag are JSON number/boolean in both documents, not strings).
-  # The two DQR flags are compared too: imaging-api's queries need the default one, and a PACS
-  # registered by hand (the admin UI's "Default Q/R AE" starts at No) is adopted without it.
-  pacs_drift=$(jq -cn --argjson entry "$pacs_entry" --argjson desired "$pacs_payload" \
-    '[("host","queryRetrievePort","label","supportsExtendedNegotiations","defaultQueryRetrievePacs","queryable")
-      | select($entry[.] != $desired[.])]')
-
-  if [[ "$pacs_drift" == "[]" ]]; then
-    echo "PACS '${PACS_AETITLE}' already registered at ${PACS_HOST}:${PACS_QR_PORT} — leaving as-is."
-  else
-    echo "PACS '${PACS_AETITLE}' drifted on $(printf '%s' "$pacs_drift" | jq -r 'join(", ")')," \
-         "updating to ${PACS_HOST}:${PACS_QR_PORT}..."
-    xnat_curl -X PUT "$XNAT_URL/xapi/pacs/${PACS_ID}" \
-      -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-      -H "Content-Type: application/json" \
-      -d "$pacs_payload"
-  fi
-fi
-
-# The availability schedule below is written against the registered PACS, so resolve its id whether
-# it was just created or already existed.
-PACS_ID=$(xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/pacs" \
-  | jq -r --arg ae "${PACS_AETITLE}" 'map(select(.aeTitle == $ae and .defaultQueryRetrievePacs and .queryable)) | .[0].id // empty')
-: "${PACS_ID:?PACS '${PACS_AETITLE}' is not registered as the DQR default queryable PACS after configuration}"
-
-# Converge the PACS availability schedule (the retrieval throttle, FLIP#993) onto the kit, which owns
+# Converge a PACS's availability schedule (the retrieval throttle, FLIP#993) onto the kit, which owns
 # it: one window per listed day. Removals come first (days no longer listed, extra intervals on a
 # listed day), then in-place updates of drifted intervals, then creations, so a run that fails
 # part-way leaves less retrieval scheduled, never more. A day that matches is not written, and the
@@ -688,15 +883,14 @@ PACS_ID=$(xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xa
 #     move to PACS 0);
 #   - overlap is judged per day, so a create on a day emptied above cannot collide; POST answers 400
 #     on overlap, which xnat_curl turns into a failed run.
-avail_url="$XNAT_URL/xapi/pacs/${PACS_ID}/availability"
-# The plan walks the week, so a day listed twice is scheduled once.
-avail_days_json=$(jq -cn '$ARGS.positional' --args "${avail_day_list[@]}")
+# The functions below read the PACS and its window from PACS_ID, avail_url, avail_days_json,
+# avail_start, avail_end, avail_threads and avail_util, which the loop at the end sets per PACS.
 
 # The kit's window for one day, as DQR's PacsAvailability takes it.
 availability_payload() {  # availability_payload <day>
   jq -cn --arg day "$1" --arg start "$avail_start" --arg end "$avail_end" \
-    --argjson pacs "${PACS_ID}" --argjson threads "${PACS_THREADS}" \
-    --argjson util "${PACS_UTILIZATION_PERCENT}" '{
+    --argjson pacs "${PACS_ID}" --argjson threads "${avail_threads}" \
+    --argjson util "${avail_util}" '{
       dayOfWeek: $day,
       availabilityStart: $start,
       availabilityEnd: $end,
@@ -710,11 +904,12 @@ availability_payload() {  # availability_payload <day>
 # What to do to each day, as tab-separated lines: action, day, interval id ("-" for a creation, since
 # `read` collapses an empty field) and a description for the log, ordered removals, updates,
 # creations, unchanged. Drift is judged on the four fields the kit sets. When a listed day has
-# several intervals, one matching the kit is kept, otherwise the oldest.
+# several intervals, one matching the kit is kept, otherwise the oldest. The plan walks the week, so
+# a day listed twice is scheduled once.
 availability_plan() {  # availability_plan <schedule JSON from GET {pacsId}/availability>
   jq -rn --argjson current "$1" --argjson days "$avail_days_json" \
     --arg start "$avail_start" --arg end "$avail_end" \
-    --argjson threads "${PACS_THREADS}" --argjson util "${PACS_UTILIZATION_PERCENT}" '
+    --argjson threads "${avail_threads}" --argjson util "${avail_util}" '
     def window: {availabilityStart, availabilityEnd, threads, utilizationPercent};
     def shown: "\(.availabilityStart)-\(if .availabilityEnd == "00:00" then "24:00" else .availabilityEnd end),"
       + " \(.threads) thread(s), \(.utilizationPercent)%";
@@ -754,69 +949,83 @@ availability_schedule() {
   printf '%s' "$schedule"
 }
 
-echo "Converging the PACS availability schedule onto the kit (days ${PACS_AVAILABILITY_DAYS}," \
-  "${PACS_AVAILABILITY_START}-${PACS_AVAILABILITY_END}, ${PACS_THREADS} thread(s), ${PACS_UTILIZATION_PERCENT}%)..."
-# Two assignments rather than a nested $(...): set -e does not see a failure inside an argument.
-avail_current=$(availability_schedule)
-avail_plan=$(availability_plan "$avail_current")
-if printf '%s\n' "$avail_plan" | grep -qE $'^(update|remove-extra)\t'; then
-  echo "  The kit owns this schedule: a change made in XNAT's DQR admin page is replaced below."
-fi
-avail_wrote=false
-while IFS=$'\t' read -r avail_op avail_day avail_id avail_detail; do
-  [[ -n "$avail_op" ]] || continue
-  [[ "$avail_op" == "create" ]] || require_numeric_id "DQR reported an availability interval for ${avail_day}" "$avail_id"
-  case "$avail_op" in
-    remove|remove-extra)
-      if [[ "$avail_op" == "remove" ]]; then
-        echo "  ${avail_day}: removing interval ${avail_id} (${avail_detail}); ${avail_day} is no longer in PACS_AVAILABILITY_DAYS."
-      else
-        echo "  ${avail_day}: removing extra interval ${avail_id} (${avail_detail}); the kit sets one window per day."
-      fi
-      xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" -X DELETE "${avail_url}/${avail_id}" >/dev/null
-      ;;
-    update)
-      echo "  ${avail_day}: interval ${avail_id} drifted on ${avail_detail}; updating it in place."
-      avail_payload=$(availability_payload "$avail_day")
-      xnat_curl --allow-not-modified -X PUT "${avail_url}/${avail_id}" \
-        -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-        -H "Content-Type: application/json" \
-        -d "$avail_payload" >/dev/null
-      ;;
-    create)
-      echo "  ${avail_day}: no interval scheduled; creating ${avail_detail}."
-      avail_payload=$(availability_payload "$avail_day")
-      xnat_curl -X POST "$avail_url" \
-        -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-        -H "Content-Type: application/json" \
-        -d "$avail_payload" >/dev/null
-      ;;
-    unchanged)
-      echo "  ${avail_day}: already ${avail_detail}; leaving as-is."
-      continue
-      ;;
-    *)
-      echo "ERROR: unexpected availability action '${avail_op}' for ${avail_day}" >&2
-      exit 1
-      ;;
-  esac
-  avail_wrote=true
-done <<< "$avail_plan"
-
-# Read back what was written rather than trust each 2xx: XNAT answering 2xx without persisting is
-# how the PACS registration bug stayed hidden (FLIP#822).
-if [[ "$avail_wrote" == true ]]; then
+converge_availability() {  # converge_availability <AE title> <host:port>
+  local avail_current avail_plan avail_wrote avail_op avail_day avail_id avail_detail avail_payload avail_residue
+  echo "Converging the availability schedule of PACS '$1' at $2 onto the kit (days ${avail_days}," \
+    "${avail_start}-${avail_end/#00:00/24:00}, ${avail_threads} thread(s), ${avail_util}%)..."
+  # Two assignments rather than a nested $(...): set -e does not see a failure inside an argument.
   avail_current=$(availability_schedule)
-  avail_residue=$(availability_plan "$avail_current")
-  avail_residue=$(printf '%s\n' "$avail_residue" | grep -v $'^unchanged\t' || true)
-  if [[ -n "$avail_residue" ]]; then
-    echo "ERROR: after configuration DQR's availability schedule for PACS ${PACS_ID} still differs from the kit." \
-      "Outstanding (action, day, interval id, detail):" >&2
-    printf '%s\n' "$avail_residue" | sed 's/^/         /' >&2
-    exit 1
+  avail_plan=$(availability_plan "$avail_current")
+  if printf '%s\n' "$avail_plan" | grep -qE $'^(update|remove-extra)\t'; then
+    echo "  The kit owns this schedule: a change made in XNAT's DQR admin page is replaced below."
   fi
-fi
-echo "PACS availability schedule matches the kit."
+  avail_wrote=false
+  while IFS=$'\t' read -r avail_op avail_day avail_id avail_detail; do
+    [[ -n "$avail_op" ]] || continue
+    [[ "$avail_op" == "create" ]] || require_numeric_id "DQR reported an availability interval for ${avail_day}" "$avail_id"
+    case "$avail_op" in
+      remove|remove-extra)
+        if [[ "$avail_op" == "remove" ]]; then
+          echo "  ${avail_day}: removing interval ${avail_id} (${avail_detail}); ${avail_day} is no longer in the kit's days."
+        else
+          echo "  ${avail_day}: removing extra interval ${avail_id} (${avail_detail}); the kit sets one window per day."
+        fi
+        xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" -X DELETE "${avail_url}/${avail_id}" >/dev/null
+        ;;
+      update)
+        echo "  ${avail_day}: interval ${avail_id} drifted on ${avail_detail}; updating it in place."
+        avail_payload=$(availability_payload "$avail_day")
+        xnat_curl --allow-not-modified -X PUT "${avail_url}/${avail_id}" \
+          -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+          -H "Content-Type: application/json" \
+          -d "$avail_payload" >/dev/null
+        ;;
+      create)
+        echo "  ${avail_day}: no interval scheduled; creating ${avail_detail}."
+        avail_payload=$(availability_payload "$avail_day")
+        xnat_curl -X POST "$avail_url" \
+          -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+          -H "Content-Type: application/json" \
+          -d "$avail_payload" >/dev/null
+        ;;
+      unchanged)
+        echo "  ${avail_day}: already ${avail_detail}; leaving as-is."
+        continue
+        ;;
+      *)
+        echo "ERROR: unexpected availability action '${avail_op}' for ${avail_day}" >&2
+        exit 1
+        ;;
+    esac
+    avail_wrote=true
+  done <<< "$avail_plan"
+
+  # Read back what was written rather than trust each 2xx: XNAT answering 2xx without persisting is
+  # how the PACS registration bug stayed hidden (FLIP#822).
+  if [[ "$avail_wrote" == true ]]; then
+    avail_current=$(availability_schedule)
+    avail_residue=$(availability_plan "$avail_current")
+    avail_residue=$(printf '%s\n' "$avail_residue" | grep -v $'^unchanged\t' || true)
+    if [[ -n "$avail_residue" ]]; then
+      echo "ERROR: after configuration DQR's availability schedule for PACS ${PACS_ID} still differs from the kit." \
+        "Outstanding (action, day, interval id, detail):" >&2
+      printf '%s\n' "$avail_residue" | sed 's/^/         /' >&2
+      exit 1
+    fi
+  fi
+  echo "PACS availability schedule matches the kit."
+}
+
+while IFS=$'\t' read -r pacs_op PACS_ID pacs_index pacs_ae pacs_place pacs_drift; do
+  [[ -n "$pacs_op" && "$pacs_op" != "remove" ]] || continue
+  require_numeric_id "XNAT listed a PACS registration" "$PACS_ID"
+  avail_url="$XNAT_URL/xapi/pacs/${PACS_ID}/availability"
+  avail_window=$(jq -r --argjson i "$pacs_index" \
+    '.[$i] | [(.days | join(",")), .start, .end, .threads, .utilizationPercent] | @tsv' <<< "$pacs_declared")
+  IFS=$'\t' read -r avail_days avail_start avail_end avail_threads avail_util <<< "$avail_window"
+  avail_days_json=$(jq -c --argjson i "$pacs_index" '.[$i].days' <<< "$pacs_declared")
+  converge_availability "$pacs_ae" "$pacs_place"
+done <<< "$pacs_todo"
 
 # Configure FLIP site branding on the login page: a trust-named welcome description and the FLIP
 # FLIP logo (baked into the webapp image at /images/flip-logo.png). XNAT is enclave-only and this is a

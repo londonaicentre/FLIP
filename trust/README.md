@@ -57,7 +57,7 @@ The kit files (`trust/.env.<CODE>.<env>`) are the roster; each is registered on 
 
 * **`make register-trusts`** (from the repo root) — registers the shipped dev roster (every `trust/.env.*.development.example`, currently GSTT and KCH; run automatically by `make up`), or
 * **`make register-trust KIT=<CODE>`** — registers one trust (after `make new-trust TRUST_CODE=<CODE> TRUST_NAME="..."` scaffolds its kit), or
-* the **Add Trust** button on the **Connection status** page — enter the friendly name, code, and region. This registers the trust on the hub and claims its FL kit slot, but mints no keys: they are minted when the trust's kit is first downloaded from its card (**Trust kit** → **Download kit**), and `make -C trust install-kit` installs that download on a stag/prod Docker Compose host (see [Standalone-operator quick-start](#one-time-setup)). For a dev kit file use the `make register-trust` flow above.
+* the **Add Trust** button on the **Connection status** page — enter the friendly name, code, and region. This registers the trust on the hub and claims its FL kit slot, but mints no keys: they are minted when the trust's kit is first downloaded from **Trust settings** on **My Trust** (**Download kit**), and `make -C trust install-kit` installs that download on a stag/prod Docker Compose host (see [Standalone-operator quick-start](#one-time-setup)). For a dev kit file use the `make register-trust` flow above.
 
 Registration from the command line (`register_trust` service):
 
@@ -83,6 +83,13 @@ EXPECTED_TRUST_ID=<from kit>
 
 plus the trust's identity (`TRUST_NAME` / `TRUST_CODE` / `TRUST_REGION`, read by `register-trust`) and its host-local ports and data directories. The optional `EXPECTED_TRUST_ID` lets trust-api self-check the hub-resolved id at startup. The same schema serves dev trusts (GSTT/KCH against a local hub), on-prem trusts (against a prod hub), and laptop-against-prod testing — operator picks the kit code (`trust/.env.<CODE>.<env>`) and `make -C trust up-trust KIT=<CODE> HUB=<env>` handles the rest.
 
+The hub-shared block names the FL endpoint (`NLB_SUBDOMAIN`) and the port the trust dials (`FL_EDGE_PORT`: 443 on
+production, 8003 on staging). A trust that must dial another port, such as `8002` over a site-to-site VPN or through a firewall that lets FL
+out directly on 8002 only, sets
+`FL_EDGE_PORT_OVERRIDE` in its kit file; hub tooling never overwrites it. The effective port is
+`FL_EDGE_PORT_OVERRIDE`, else `FL_EDGE_PORT`, else `FL_SERVER_PORT`. On NVFLARE, `fl-client-init` writes it into the
+kit's `startup/fed_client.json` before the client starts.
+
 The kit also carries **XNAT's own AE title** and the **upstream PACS** block (see the commented
 `── Upstream PACS ──` section of `trust/.env.example`, and
 [`xnat/README.md`](xnat/README.md#pacs-configuration) for what each one does):
@@ -99,7 +106,7 @@ hands the PACS, so all three agree and the PACS's return-leg association is addr
 `up-trust` / `up-trust-ec2` run a `require-xnat-aetitle` guard first: the variable may be absent
 (the default `FLIP_XNAT` applies) but **must not be present-and-empty** — that fails the bring-up naming
 the kit file, before any data fixture is fetched. The remaining `PACS_*` and `DQR_*` variables
-(`PACS_LABEL`, `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS`, `PACS_AVAILABILITY_DAYS`/`_START`/`_END`,
+(`PACS_LABEL`, `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS`, `PACS_STORE_SENDERS`, `PACS_AVAILABILITY_DAYS`/`_START`/`_END`,
 `PACS_THREADS`, `PACS_UTILIZATION_PERCENT`, `DQR_MAX_PACS_REQUEST_ATTEMPTS`,
 `DQR_RETRY_WAIT_SECONDS`) default to the mocked Orthanc plus an unthrottled retrieval window; a
 real trust agrees them with its PACS manager.
@@ -218,7 +225,7 @@ The trust-api container authenticates with its `TRUST_API_KEY` and posts a heart
 
 ### Cleanup / lost kit
 
-The plaintext keys aren't recoverable — only the hash is on disk. If you didn't save the kit, issue the trust new keys: **Issue new keys** on its card in the FLIP UI (the old key stops working at once), or `make rotate-trust-keys KIT=<CODE>` (staged: a site still running keeps its old key until it first uses the new one). Both keep the trust's id and its FL kit slot. Deleting the trust and registering it again is not a way to get new keys: it gives the trust a new id.
+The plaintext keys aren't recoverable — only the hash is on disk. If you didn't save the kit, issue the trust new keys: **Issue new keys** in **Trust settings** on **My Trust** in the FLIP UI (the old key stops working at once), or `make rotate-trust-keys KIT=<CODE>` (staged: a site still running keeps its old key until it first uses the new one). Both keep the trust's id and its FL kit slot. Deleting the trust and registering it again is not a way to get new keys: it gives the trust a new id.
 
 ## Data versions
 
@@ -248,6 +255,16 @@ and Orthanc together, because a tag describes the whole dataset state. Every con
 duplicated as a second directory or a suffixed filename. `HF_TRUST_DATA_REVISION` overrides the
 tag everywhere (`main` to work against files uploaded but not tagged yet; a sha to freeze one).
 
+A tag can be moved, so the seeders do not trust one: [`.data_manifest.json`](.data_manifest.json) beside
+the pin names the commit the tag was published at and the sha256 of every file under `omop-csv/`,
+`omop-vocab/` and `dicom/`. At the pinned version the OMOP tables and the DICOM sets are fetched at that
+commit and the DICOM vocabulary at the tag, and each is refused if its bytes differ, before it is loaded.
+Any other revision is refused unless `TRUST_DATA_UNPINNED=1` says to fetch it unchecked, which the
+omop-db and Orthanc Makefiles set when `HF_TRUST_DATA_REVISION` is overridden. (The spleen label
+uploader, a developer tool, still reads at the tag unchecked.) Publishing writes the manifest; commit it
+with the `.data_version` bump (`uv run publish_trust_data.py --version <tag> --manifest-only` writes it
+for a tag already published).
+
 Publishing a new version needs `hf auth login` with write access to the dataset. It is one commit
 that replaces exactly the artefacts that changed, plus one tag. An existing tag is never moved, so a published version means one set of bytes for good. The
 commit and the tag are separate calls to the Hub: if the second fails, the bytes sit on `main` with
@@ -257,44 +274,52 @@ nothing pinning them and no consumer resolving them — re-run the same command 
 uv run orthanc/publish_dicom.py --project … --revision main --out orthanc/dist/dicom/<project>.tar.gz
 make publish-trust-data VERSION=20261001 DRY_RUN=1 \
   OMOP_CSV=omop-db/data/canonical DICOM=orthanc/dist/dicom/<project>.tar.gz [CARD=…]
-make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001
+make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001 and commit .data_manifest.json
 make publish-trust-data VERSION=20261001 OMOP_CSV=… DELETE=dicom/spleen_project.tar.gz   # retire a re-hosted set
 ```
 
 `DELETE=<path in repo>` removes a file from `main` in the same commit (earlier tags keep it) — how
 `dicom/spleen_project.tar.gz` went when spleen moved to local regeneration.
 
-Bumping `.data_version` is what moves a checkout: the next `up-trust` (its `ensure-seeded` step) re-seeds the trust's projects at
-the new tag — OMOP rows replaced project by project, PACS studies cleared and re-uploaded — and
-every seed/enrichment run reads at the new tag.
+Bumping `.data_version` moves a checkout's seed and enrichment runs to the new tag, but not a trust
+that already holds data: `up-trust` seeds only an empty store (below). Re-seed each sample-data trust
+at the new tag yourself — OMOP rows replaced project by project, PACS studies cleared and re-uploaded:
+
+```sh
+make -C trust seed-trusts PROJECTS="cxr_project" CLEAR=1                       # the dev pair
+make -C trust seed KIT=<CODE> HUB=<env> PROJECTS="…" CLEAR=1                   # any other sample-data trust
+```
+
+`make release-main-check` adds that step to the release checklist whenever a release moves the pin.
 
 ### Seeding at bring-up
 
 `up-trust` starts omop-db and Orthanc on empty, pre-created volumes and then runs
 `ensure-seeded`, which loads `PROJECTS` (default `cxr_project`, see above) from the dataset at
-the pinned version. Each half leaves a marker beside its store — `<omop dir>/../.seeded` and
-`<orthanc parent>/.<storage dir>.seeded` — recording projects, partition and version; a marker
-that matches means nothing to do, so a second `up` fetches and uploads nothing and the seeded
-volumes simply persist on the host. A first bring-up on a fresh host is the one slow step:
+the pinned version into each store that is still empty: OMOP with no `image_occurrence` row,
+Orthanc with no study (FLIP#2111). It asks the stores, so nothing is written on the host and no
+step needs `sudo`; a second `up` finds data and fetches and uploads nothing, and the seeded
+volumes simply persist on the host. A seed that failed part-way leaves a store that is not empty:
+re-run `make -C trust seed`, not `up`. A first bring-up on a fresh host is the one slow step:
 roughly 2 GB of DICOM per trust posted through Orthanc's REST API (a few minutes); the OMOP half
 takes seconds. The DICOM vocabulary is loaded with the rows; the licensed core vocabulary is still
-the separate credentialed `make -C trust/omop-db load-omop-vocab` step.
+the separate credentialed `make -C trust/omop-db load-omop-vocab` step (it fetches the AI Centre's copy,
+which FLIP cannot pass on: a site loads its own Athena export, as in "Step 7 — Load the OMOP core vocabulary" of
+`docs/source/deploy-flip/onboarding-a-trust.rst`).
 
 ```sh
 make -C trust ensure-seeded KIT=GSTT PROJECTS="cxr_project"                   # what up-trust runs; safe to repeat
 make -C trust seed KIT=GSTT PROJECTS="prostate_project"                       # add a project, unconditionally
+make -C trust seed KIT=GSTT PROJECTS="cxr_project" CLEAR=1                    # re-seed after a .data_version bump
 ```
 
 A real trust, whose OMOP and PACS hold its own data, sets `TRUST_DATA_SEED=false` in its kit:
-`ensure-seeded` then fetches, loads and marks nothing, and on Kubernetes `sync-kit` turns
+`ensure-seeded` then asks, fetches and loads nothing, and on Kubernetes `sync-kit` turns
 `trustData.seed.enabled` off. The explicit `seed*` / `unseed*` targets refuse that trust unless `FORCE_SEED=1`. If that trust's OMOP lacks the DICOM vocabulary, load it on its own with
 `make -C trust/omop-db load-dicom-vocab` and the kit's `OMOP_*` values.
 
-**Upgrading a host seeded before FLIP#1187:** a PACS marker left *inside* the storage directory
-(`<storage dir>/.seeded`) is no longer read (the marker now sits beside the directory, which Orthanc's uid owns), so the first `up-trust` re-posts every instance
-(Orthanc answers `AlreadyStored`; the DICOM cache under `trust/orthanc/volumes/dicom/` is keyed by
-data version, so nothing is re-downloaded) — a few minutes, once. The stale `.seeded` inside the
-storage directory can then be deleted.
+`.seeded` files left on a host by earlier releases (beside or inside the data directories) are no
+longer read and can be deleted.
 
 Recovering a half-loaded DICOM vocabulary: the loader skips itself when its scaffolding
 concept is present, and that concept is committed before the bulk load, so a run killed in
@@ -306,7 +331,11 @@ variable reaches the Kubernetes hook (`trustData.seed.forceDicomVocab`) and the 
 ### Which partition a trust is seeded with
 
 `make -C trust seed KIT=<CODE>` loads the OMOP `source_trust` partition matching the trust's **FL
-kit slot** — partition 1 into the trust holding `Trust_1`, and so on. That is a default, not an
+kit slot** — partition 1 into the trust holding `Trust_1`, partition 2 into `Trust_2`. The sample
+data has two partitions and the slot pool is larger, so the default wraps round them: `Trust_3`
+gets partition 1, `Trust_4` partition 2, and the seed says so. Trusts on slots 1 and 3 then hold the
+same patients, which is fine for a test trust and wrong for a federated run that should count each
+patient once. The Helm seed hook and the EC2 play use the same default. That is a default, not an
 invariant: the kit slot and the OMOP partition are separate axes that happen to line up on the
 shipped GSTT/KCH roster. Slots are claimed from a pool in registration order, so a re-registered
 trust, or a third one, can hold slot 2 while the data meant for it is partition 1.
@@ -319,9 +348,15 @@ Override with `SOURCE_TRUST` when the two differ:
 make -C trust seed KIT=<CODE> SOURCE_TRUST=1        # slot stays as assigned; load partition 1
 ```
 
-`SOURCE_TRUST` moves only the partition. The trust's volumes, ports and the `.seeded` marker stay
-keyed to its kit slot, which is why it exists as its own variable rather than an override of
+`SOURCE_TRUST` moves only the partition. The trust's volumes and ports stay keyed to its kit slot, which is why it exists as its own variable rather than an override of
 `TRUST_NUM`.
+
+A partition named on the command line is not remembered. Put `SOURCE_TRUST=<n>` in the kit file so
+every later seed verb (`seed`, `unseed`, `remove-stray-studies`, `load-synthea-ehr`) uses the same
+one; a trust on a slot past the partitions that leaves it out is told on each of them which
+partition the default gives it. `NUM_TRUSTS` (default 2) is the number of partitions, used for the
+wrap and passed to the loader: `prostate_project` has three, so a third trust takes its third
+center with `SOURCE_TRUST=3 NUM_TRUSTS=3`.
 
 To seed the whole shipped dev roster in one go — `seed KIT=GSTT` then `seed KIT=KCH`, same
 projects, same partition-by-slot default:
@@ -346,6 +381,9 @@ delete by the *new* ids and leave the old rows beside them:
 make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911   # the cut the trust holds
 make -C fl-tutorials seed-spleen KIT=GSTT                                              # the new cut, from the local tree
 ```
+
+`unseed` asks nothing. `DRY_RUN=1` counts what the PACS half would remove and skips the OMOP half, which has no dry
+run; `make -C trust unseed-omop` without `DRY_RUN` removes the rows.
 
 `seed-omop CLEAN=all` is the blunt alternative (every project's rows go first); `populate` on the
 build stack is the same loader with that mode.
@@ -373,7 +411,7 @@ It is **off by default** — it needs an NVIDIA GPU on the trust host and pulls 
 a trust that does not want it is unaffected. Enable it per trust:
 
 ```sh
-make up-trust KIT=<CODE> MONAI_LABEL=true       # or set MONAI_LABEL=true in trust/.env.<CODE>.<env>
+make -C trust up-trust KIT=<CODE> MONAI_LABEL=true       # or set MONAI_LABEL=true in trust/.env.<CODE>.<env>
 ```
 
 The trust's kit file carries the rest of the settings:
@@ -504,7 +542,9 @@ make -C trust install-kit FILE=<downloaded file>   # HUB=stag for the staging hu
 ```
 
 It asks for the passphrase, writes `trust/.env.<CODE>.prod` (keys, hub-shared values, freshly minted trust-local
-and XNAT passwords) and stages the FL files under the kit's `FL_KIT_DIR`. It then prints what is left: your site's
+and XNAT passwords) and stages the FL files under the kit's `FL_KIT_DIR`. A new kit file gets
+`FLIP_DATA_ROOT=/opt/flip/<CODE>-<hub>` with the per-store lines commented out, so OMOP, Orthanc, XNAT, the image
+cache and the cohort snapshots all land under that one directory (FLIP#2113); an existing kit file keeps its lines. It then prints what is left: your site's
 own settings, sending the host's public egress IP to the hub team, and `make onboard-onprem-trust` /
 `make up-onprem-trust`. This replaces steps 1 to 4 below. Kubernetes, EC2 and Azure nodes keep the route below.
 
@@ -524,7 +564,9 @@ own settings, sending the host's public egress IP to the hub team, and `make onb
 5. Start the stack:
    - EC2 trust: `make -C trust up-trust-ec2 KIT=<CODE> HUB=prod` (stop it with
      `make -C trust down-trust-ec2 KIT=<CODE> HUB=prod`)
-   - On-prem trust: `make -C trust up-trust KIT=<CODE> HUB=prod`, as a user with
+   - On-prem trust: `make up-onprem-trust KIT=<CODE>` from the repo root, which runs the readiness checklist
+     first and the node check afterwards (`make -C trust up-trust KIT=<CODE> HUB=prod` is the verb it wraps,
+     without either), as a user with
      Docker socket access (on a playbook-provisioned host: `sudo -E make …`, since
      its login user has none; `-E` keeps `$HOME` so root's docker reuses your GHCR login)
    - Laptop-against-prod: the same command, as yourself
@@ -535,18 +577,17 @@ own settings, sending the host's public egress IP to the hub team, and `make onb
    development stack.
 
    On-prem, `up-trust` runs `ensure-seeded` the same way it does in
-   dev: a store with no `.seeded` marker beside it is seeded with the listed mock
+   dev: a store that is still empty is seeded with the listed mock
    projects (anonymous Hugging Face download, no hub credentials) — OMOP via
    `--clean projects`, which replaces only those projects' own rows, and Orthanc by
    posting their studies. A real on-prem operator who points `OMOP_DATA_DIR` /
    `ORTHANC_STORAGE_DIR` at real data must set `TRUST_DATA_SEED=false` in the kit
    before the first bring-up (see [Seeding at bring-up](#seeding-at-bring-up));
-   otherwise the mock projects are loaded alongside the real data.
+   otherwise a store with no imaging yet gets the mock projects.
 
    `up-trust` is the **first-install** verb on every path, on-prem included: its
    XNAT step runs `xnat-reset`, which wipes the XNAT archive and database, and its
-   `ensure-seeded` step re-seeds the listed projects whenever the seed markers
-   differ from the kit (a `.data_version` bump or changed `PROJECTS`). A real
+   `ensure-seeded` step seeds any store that is empty. A real
    on-prem operator runs `up-trust` **once**; every later move to a release goes
    through `upgrade-trust` (below), never `up-trust` or `restart-trust`.
 
@@ -568,7 +609,7 @@ and upgrades XNAT in place (database dump first, no reset); it never runs
 it asks the registry for every image at the target and refuses a tag any of them was
 never built at (each `sha-` build is path-filtered; a release tag builds them all —
 for a `sha-` move, `FL_TAG=` holds the FL client at its own build — on NVFLARE never one older than
-this checkout's compose files, which from FLIP#1570 on need the fl-client image's `/app/fl-client-init.sh`
+this checkout's compose files, which from FLIP#1570 on need the fl-client image's `/opt/flip/fl-client-init.sh`
 and stop an older client — and `OMOP_DB_TAG` /
 `ORTHANC_TAG` in the kit do the same for those data services). `XNAT_TAG` pins all three
 XNAT images together; their builds no longer share `sha-` tags. Set it to a release tag
@@ -590,7 +631,7 @@ Host-local profile and Trust-local credentials stay yours), then re-apply:
 make upgrade-onprem-trust KIT=<CODE> YES=1
 ```
 
-On a Docker Compose host you can fetch the new values yourself instead: when the trust's card shows *Kit update
+On a Docker Compose host you can fetch the new values yourself instead: when **Trust settings** on **My Trust** shows *Update
 available*, download the kit again (an update kit: no keys, yours are kept) and, with no FL job running:
 
 ```bash

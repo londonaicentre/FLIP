@@ -11,14 +11,17 @@
 
 """Chest-X-ray data loading and label extraction for FLIP."""
 
+import json
 from collections.abc import Sequence
 from logging import INFO
+from pathlib import Path
 
 import numpy as np
 import pydicom
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from flwr.common import log
 from pandas import Series
 from pydantic import BaseModel
@@ -93,6 +96,10 @@ class FLIP_BASE:
         self.query: str = ""
         self.dataframe = None
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
 
     def fetch_dataframe(self) -> None:
         """Populate ``self.dataframe`` from the FLIP cohort query.
@@ -137,18 +144,13 @@ class FLIP_BASE:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call flip.get_dataframe first.")
 
         datalist = []
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.DICOM], self.min_fetched_fraction)
         for _, row in self.dataframe.iterrows():
             accession_id = row["accession_id"]
             pathology_dict = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_key)
 
-            try:
-                accession_folder_path = self.flip.get_by_accession_number(
-                    self.project_id,
-                    accession_id,
-                    resource_type=[ResourceType.DICOM],
-                )
-            except Exception as err:
-                log(INFO, f"Could not get image data folder path for {accession_id}: {err}")
+            accession_folder_path = self.fetcher.fetch(accession_id)
+            if accession_folder_path is None:
                 continue
 
             all_images = list(accession_folder_path.rglob("*.dcm"))
@@ -164,6 +166,7 @@ class FLIP_BASE:
                 item_.update(pathology_dict)
                 datalist.append(item_)
 
+        self.fetcher.check()
         log(INFO, "Dataset ready: %d image/label pairs", len(datalist))
 
         train_datalist, val_datalist, test_datalist = np.split(

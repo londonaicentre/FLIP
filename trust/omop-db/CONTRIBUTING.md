@@ -75,6 +75,24 @@ against a cluster that already holds the roles, and converge an existing
 service's CI (`test_trust_omop_db.yml`) asserts every published image carries
 the file.
 
+Beyond the grants, the file narrows what the role inherits from `PUBLIC`,
+which a SELECT-only grant leaves untouched: it sets
+`default_transaction_read_only = on` for `data_analyst_reader`, revokes
+`TEMPORARY` on the database from `PUBLIC`, and revokes `EXECUTE` from `PUBLIC`
+on built-in functions that do more than compute a value (`query_to_xml` and its
+relatives, the large-object functions, `set_config`, `pg_sleep*`, the
+advisory-lock functions, `pg_notify`, `pg_cancel_backend`,
+`pg_terminate_backend`). It also revokes `CONNECT` and `TEMPORARY` from
+`PUBLIC` on every other database of the cluster (`postgres`, `template1`, and
+any added later), so the reader can log in to the OMOP database only. The
+revokes are from `PUBLIC` because that is where the role gets these; revoking
+them from the role itself would change nothing. A superuser is subject to none
+of it, so the loaders and `pg_dump` are unaffected, and `pg_isready` never logs
+in. On a Compose trust the entrypoint runs the file at
+first initdb only; `make -C trust upgrade-trust` re-runs it in the running
+container after the recreate, and `make -C trust omop-db-roles KIT=<CODE>` does
+so on its own.
+
 ### Rotating the data analyst password
 
 The `data_analyst_reader` password is **not baked into the image**: the init
@@ -87,9 +105,10 @@ pgdata volume. Two rotation paths:
   `DATA_ACCESS_POSTGRES_PASSWORD` in the trust kit file so data-access-api
   matches.
 - **Fresh volumes**: set the new value in the trust kit file, remove the trust's
-  OMOP data dir (`OMOP_DATA_DIR`, default `trust/omop-db/volumes/Trust_<N>/db_data`)
-  **and** the `.seeded` marker beside it, and bring the trust up again: first init
-  reads the kit and `ensure-seeded` re-seeds. The standalone build stack
+  OMOP data dir (`OMOP_DATA_DIR`; unset, `trust/omop-db/volumes/Trust_<N>/db_data` in
+  development and `/opt/flip/omop/db_data` on a deployed trust, or `omop/` under
+  `FLIP_DATA_ROOT`) and bring the trust up again: first init reads the kit and
+  `ensure-seeded` seeds the empty database. The standalone build stack
   (`compose.yml`) reads `.env.build` instead.
 
 ### Accession ID encryption

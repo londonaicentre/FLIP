@@ -26,6 +26,9 @@ on:
     paths:
       - "scripts/**"
       - "trust/deploy/scripts/**"
+      # test_trust_endpoints.py holds the docs' network tables to the one endpoint list (FLIP#2076).
+      - "trust/deploy/endpoints.toml"
+      - "docs/source/deploy-flip/*.rst"
       - ".github/workflows/test_trust_kit_scripts.yml"
       # test_trust_data_seed.py holds its TRUST_DATA_SEED readers to trust_kit_lib's.
       - "deploy/env_mode.mk"
@@ -63,7 +66,8 @@ on:
       # mirror manifest (FLIP#1721).
       - "trust/deploy/mirror-images.manifest"
       - "trust/xnat/docker-compose-stack.yml"
-      - "trust/deploy/ansible/roles/flip_trust_seed/defaults/main.yml"
+      - "trust/deploy/ansible/roles/*/defaults/main.yml"
+      - "trust/deploy/ansible/roles/*/tasks/*.yml"
       # test_secret_scanning_gate.py asserts on the secret-scanning workflow, the
       # pre-commit pin and the baseline (FLIP#1215) — same trap, same fix.
       - ".github/workflows/secret-scanning.yml"
@@ -86,6 +90,14 @@ on:
       - "trust/Makefile"
       - "trust/xnat/Makefile"
       - "deploy/portable.mk"
+      - "deploy/data_root.mk"
+      # test_kit_key_coverage.py holds every key of the kit template to each node shape's
+      # kit readers (FLIP#2047).
+      - "trust/.env.example"
+      - "trust/deploy/helm/Makefile"
+      - "trust/deploy/helm/sync_k8s_kit.py"
+      - "trust/deploy/helm/scripts/generate_values.py"
+      - "trust/deploy/snowflake/*.py"
   pull_request:
     branches: [develop]
 
@@ -110,15 +122,40 @@ jobs:
           python-version: "3.13"
       # test_sync_trust_kit.py drives sync_trust_kit.py through `uv run --no-config` and hard-exits
       # (rather than skipping) when uv is absent, so the runner needs it even though the tests
-      # themselves are stdlib-only.
-      - name: Install uv
-        run: pip install uv
+      # themselves are stdlib-only. PyYAML is for tests/test_flower_hub_isolation.py alone, which
+      # reads the Flower hub composes' network layout as YAML (#2162).
+      - name: Install uv and PyYAML
+        run: pip install uv pyyaml==6.0.3
       # scripts/tests/ and trust/deploy/scripts/tests/, plus the repo-level trees that mirror what
-      # they test: tests/ for the root Makefile, .github/tests/ for the workflows and actions. All
-      # stdlib-only.
+      # they test: tests/ for the root Makefile and composes, .github/tests/ for the workflows and
+      # actions. All stdlib-only but the one above.
       - name: Run scripts/, trust/deploy/scripts/, tests/ and .github/tests/
         run: |
           for test_file in scripts/tests/test_*.py trust/deploy/scripts/tests/test_*.py tests/test_*.py $(find .github/tests -name 'test_*.py' | sort); do
+            echo "== $test_file"
+            python "$test_file" || exit 1
+          done
+
+  # The trust host scripts promise Python 3.10, Ubuntu 22.04's python3, and install-kit is the first
+  # command a new site runs. The job above runs 3.13 alone, so a 3.11-only import reachable from
+  # install_kit.py passed it (FLIP#2201). This runs the host scripts' tests on the oldest Python they
+  # claim; UV_PYTHON holds the scripts the tests start through `uv run` to it too.
+  host-scripts-oldest-python:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install uv
+        run: pip install uv
+      - name: Run trust/deploy/scripts/ on Python 3.10
+        run: |
+          for test_file in trust/deploy/scripts/tests/test_*.py; do
             echo "== $test_file"
             python "$test_file" || exit 1
           done

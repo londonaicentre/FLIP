@@ -23,7 +23,8 @@ All outputs land under the shared, gitignored `fl-tutorials/data/` root, so one
 download serves both backends' harnesses (the FLARE simulator via each tutorial's
 `.env.app`, Flower's via `flower/sim-tutorial.sh`).
 
-Invoke the targets through the fl-tutorials root Makefile (which forwards here):
+Invoke the targets through the fl-tutorials root Makefile (which forwards here). `make -C fl-tutorials help` lists the
+downloads with the tutorials they serve; `make -C fl-tutorials help-data` lists the publishing steps below:
 
 ```bash
 # x-ray
@@ -69,7 +70,7 @@ for why the plan is pooled and the measured per-center figures.
 | synthea | Synthea-in-OMOP, 1k persons (AWS Open Data Registry) | `synthea/{dataframe.csv, site{1,2}/dataframe.csv}` | ehr_risk_prediction (both backends); on the platform the same data goes into each trust's OMOP via `make -C trust load-synthea-ehr` |
 | ad_biomarkers | the user's own ADNI download (access-controlled; `convert-adni-cohort ADNI_DIR=`, no download target) | `ad_biomarkers/{dataframe.csv, site{1,2}/dataframe.csv, cohort_summary.json}` | biomarker_causal_discovery (both backends); `make -C trust load-adni-cohort` seeds a local trust from it |
 | prostate | Zenodo PI-CAI + `picai_labels` (GitHub) | `prostate/{images/, labels/, zonal_labels/, clinical_information/, dicom/, nifti/, sites/<CENTER>/}` | 3d_prostate_segmentation (Flower) |
-| weights | `download.pytorch.org` and the Hugging Face hub (sha256-checked; `weights/fetch_weights.py` lists them) | `weights/<hash-named filename>` (flat, e.g. `medicalnet_resnet50_23datasets-ff48a622.pth`) | autoencoder via its own `make weights`, which copies the file into `app_files/` to be uploaded with the app — FL apps never download at run time (FLIP#1206) |
+| weights | the Hugging Face hub; the raw Ark+ checkpoint from its authors' Dropbox (full sha256 checked; `weights/fetch_weights.py` lists them) | `weights/<hash-named filename>` (flat, e.g. `medicalnet_resnet50_23datasets-ff48a622.pth`) | autoencoder via its own `make weights`, which copies the file into `app_files/` to be uploaded with the app — FL apps never download at run time (FLIP#1206); the three Ark+ tutorials convert the raw Ark+ checkpoint in place (`make download-raw-checkpoint`, `make prepare-checkpoint`) |
 
 `download-spleen-data` refuses to overwrite an existing `data/spleen/images` — remove it first
 to rebuild at a different `NUM_CASES`.

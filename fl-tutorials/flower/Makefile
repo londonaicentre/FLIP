@@ -37,7 +37,7 @@ REPO_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 # wildcard would resurrect those as tutorials. sim-tutorial.sh resolves TUTORIAL=<name> by basename.
 TUTORIAL_DIRS := $(sort $(patsubst %/app/,%,$(dir $(wildcard */*/app/.))))
 
-.PHONY: list-tutorials run-tutorial run-all-tutorials sim-tutorial
+.PHONY: list-tutorials run-tutorial run-all-tutorials sim-tutorial help
 
 list-tutorials:
 	@echo "Available Flower tutorials (pass the name to 'make run-tutorial TUTORIAL=…'):"
@@ -48,7 +48,8 @@ list-tutorials:
 run-tutorial:
 	@bash $(REPO_ROOT)/fl-tutorials/flower/sim-tutorial.sh "$(TUTORIAL)"
 
-# FLARE's name for the same thing: `sim-tutorial` means "no containers" on both backends.
+# The same command as run-tutorial, here and in fl-tutorials/nvflare/. The name says "no containers"
+# on both backends, and the docs and the audit-tutorial command use it.
 sim-tutorial: run-tutorial
 
 # An access-controlled tutorial (biomarker_causal_discovery, ADNI) whose data is absent reports
@@ -59,3 +60,7 @@ run-all-tutorials:
 		n=$$(basename $$d); echo "🚀 Running Flower tutorial $$n ($$d)"; \
 		bash $(REPO_ROOT)/fl-tutorials/flower/sim-tutorial.sh "$$n" || { echo "❌ tutorial $$n failed"; exit 1; }; \
 	done
+
+# The tutorial commands are typed from the repo root, so their help lives there.
+help:
+	@$(MAKE) --no-print-directory -C .. help

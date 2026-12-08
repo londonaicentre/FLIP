@@ -26,6 +26,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 import requests
+from flip.exceptions import TooFewStudiesError
 from tutorial_apps import TUTORIALS_ROOT, app_package
 
 PROSTATE_DIR = TUTORIALS_ROOT / "flower" / "image_segmentation" / "3d_prostate_segmentation"
@@ -197,14 +198,36 @@ def _http_error(status: int) -> requests.HTTPError:
 def test_not_pulled_study_is_skipped_and_the_error_says_so(data_loading_module: ModuleType) -> None:
     """A 404 means that study wasn't pulled: skip it, and if nothing is left, say so (not "run enrichment")."""
     flip_base = _flip_base(data_loading_module, {}, ["acc6"])
-    not_found = _http_error(404)
-    flip_base.flip.get_by_accession_number.side_effect = not_found
+    flip_base.flip.get_by_accession_number.side_effect = _http_error(404)
 
-    with pytest.raises(RuntimeError, match="not found in XNAT") as raised:
+    with pytest.raises(TooFewStudiesError, match="Has the image pull finished") as raised:
         flip_base.get_case_list(modality="t2w", val_split=0.0, test_split=0.0)
 
-    assert raised.value.__cause__ is not_found
     assert "enrichment" not in str(raised.value)
+
+
+def test_a_minority_of_not_pulled_studies_is_skipped_and_reported(
+    data_loading_module: ModuleType, tmp_path: Path
+) -> None:
+    """One 404 among three studies: train on the other two, and count the skipped one in the reply metrics."""
+    sites = {acc: _platform_accession(tmp_path, acc, PLATFORM_SCANS) for acc in ("acc8", "acc9")}
+    flip_base = _flip_base(data_loading_module, sites, ["acc8", "gone", "acc9"])
+
+    def get(_project: str, accession: str, **_kw: object) -> Path:
+        if accession not in sites:
+            raise _http_error(404)
+        return sites[accession]
+
+    flip_base.flip.get_by_accession_number.side_effect = get
+
+    train, _ = flip_base.get_case_list(modality="t2w", val_split=0.0, test_split=0.0)
+
+    assert sorted(case["accession_id"] for case in train) == ["acc8", "acc9"]
+    assert flip_base.fetcher.metrics(training_samples=len(train)) == {
+        "STUDIES_FETCHED": 2,
+        "STUDIES_SKIPPED": 1,
+        "TRAINING_SAMPLES": 2,
+    }
 
 
 @pytest.mark.parametrize(

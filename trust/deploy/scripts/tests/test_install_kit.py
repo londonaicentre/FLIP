@@ -213,6 +213,10 @@ def _assert_first_install(s: Site, result: subprocess.CompletedProcess[str], bac
     ]
     assert "TRUST_API_KEY" in result.stdout
     assert "make up-onprem-trust KIT=DEMO" in result.stdout
+
+    # Every store under the kit's own data root, not the template's development paths (FLIP#2113).
+    assert values["FLIP_DATA_ROOT"] == "/opt/flip/DEMO-prod"
+    assert not [key for key in install_kit.STORE_KEYS if key in values], "a store path still overrides the root"
     assert "egress IP" in result.stdout
     assert f"rm {s.download / 'kit.enc'}" in result.stdout
     assert not list(s.tmp.iterdir()), "temp dir left behind"
@@ -294,6 +298,22 @@ def test_update_keeps_keys_tags_and_site_lines() -> None:
         assert "make upgrade-onprem-trust KIT=DEMO YES=1" in result.stdout
         assert "make up-onprem-trust" not in result.stdout, "a first-install verb, for a live trust"
         assert not list(s.tmp.iterdir())
+
+
+def test_update_over_a_kit_from_before_the_data_root_moves_no_store() -> None:
+    """FLIP#2113: the root goes only into a kit file the install creates, or a live site restarts on empty folders."""
+    import install_kit
+
+    with site() as s:
+        assert s.install(s.kit("nvflare")).returncode == 0
+        stores = {key: f"/srv/{key.lower()}" for key in install_kit.STORE_KEYS}
+        lines = [line for line in s.kit_file.read_text().splitlines() if not line.startswith(("FLIP_DATA_ROOT=", "# "))]
+        s.kit_file.write_text("\n".join([*lines, *(f"{key}={path}" for key, path in stores.items())]) + "\n")
+        update = s.kit("nvflare", "update", kit__hub_shared={**HUB_SHARED, "FL_BACKEND": "nvflare"})
+        assert s.install(update).returncode == 0
+        after = s.values()
+        assert {key: after.get(key) for key in stores} == stores
+        assert "FLIP_DATA_ROOT" not in after
 
 
 def test_full_kit_over_an_installed_one_replaces_the_keys() -> None:
@@ -421,6 +441,78 @@ def test_fl_kit_the_client_could_not_read_is_refused() -> None:
         # The kit file is there to take FLIP_UID, and the same kit then installs.
         s.kit_file.write_text(s.kit_file.read_text() + f"FLIP_UID={os.getuid()}\nFLIP_GID={os.getgid()}\n")
         _assert_first_install(s, s.install(s.kit("flower")), "flower")
+
+
+def _slot_kit_dir(out: Path, backend: str) -> Path:
+    """The directory the chart's stage-kit and kit-secret take: what `make -C trust/deploy/helm install-kit` picks."""
+    return out / "net-1" / "services" / "Trust_2" if backend == "nvflare" else out / "net-1"
+
+
+def test_fl_kit_out_writes_the_fl_files_for_another_platform_to_stage() -> None:
+    """FLIP#2300: no client uid is involved, so no root, and what comes out is a kit the chart takes."""
+    kit_secret = REPO_ROOT / "trust" / "deploy" / "helm" / "scripts" / "kit_secret.py"
+    for backend in ("nvflare", "flower"):
+        with site(own_as_me=False) as s:
+            out = s.root / "out"
+            result = s.install(s.kit(backend), "--fl-kit-out", str(out))
+            assert result.returncode == 0, result.stderr
+            assert s.values()["TRUST_API_KEY"] == API_KEY
+            assert s.values()["FLIP_DATA_ROOT"] == "/opt/flip/DEMO-prod", "the node path the chart stages to"
+            assert not s.fl_kit.exists(), "FL files staged for a client on this host too"
+            assert "up-onprem-trust" not in result.stdout, "sent to the Compose verbs"
+            assert "FL private key" in result.stdout, result.stdout
+            assert not list(s.tmp.iterdir()), "temp dir left behind"
+
+            slot = _slot_kit_dir(out, backend)
+            assert _mode(out) == 0o700, "the folder holds the FL private key"
+            if backend == "nvflare":
+                _assert_owned(slot)
+                assert (slot / "startup" / "client.key").read_bytes() == b"flare private key"
+            else:
+                _assert_owned(slot / "certificates")
+                _assert_owned(slot / "keys")
+                assert (slot / "keys" / "supernode_credentials_2").read_bytes() == b"flower private key"
+            secret = subprocess.run(
+                [sys.executable, str(kit_secret), "--kit-src", str(slot), "--name", "n", "--namespace", "ns"],
+                capture_output=True,
+                text=True,
+            )
+            assert secret.returncode == 0, secret.stderr
+
+            # The caller that stages them says what is next.
+            quiet = s.install(s.kit(backend), "--fl-kit-out", str(out), "--no-next-step")
+            assert quiet.returncode == 0, quiet.stderr
+            assert "Next" not in quiet.stdout, quiet.stdout
+
+
+def test_fl_kit_out_update_keeps_the_keys_and_leaves_the_node_path_alone() -> None:
+    with site(own_as_me=False) as s:
+        out = s.root / "out"
+        assert s.install(s.kit("nvflare"), "--fl-kit-out", str(out)).returncode == 0
+        before = s.values()
+        shutil.rmtree(out)
+        shared = {
+            **HUB_SHARED,
+            "FL_BACKEND": "nvflare",
+            "AES_KEY_BASE64": "bmV3LWtleS1uZXcta2V5LW5ldy1rZXktbmV3LWtleTA=",  # pragma: allowlist secret
+        }
+        result = s.install(s.kit("nvflare", kind="update", kit__hub_shared=shared), "--fl-kit-out", str(out))
+        assert result.returncode == 0, result.stderr
+        after = s.values()
+        assert after["AES_KEY_BASE64"] == shared["AES_KEY_BASE64"]
+        unchanged = ("TRUST_API_KEY", "TRUST_INTERNAL_SERVICE_KEY", "FLIP_DATA_ROOT", "FL_KIT_DIR")
+        assert [after.get(key) for key in unchanged] == [before.get(key) for key in unchanged]
+        assert (out / "net-1" / "services" / "Trust_2" / "startup" / "client.key").is_file()
+
+
+def test_no_data_root_leaves_the_store_paths_to_the_platform() -> None:
+    """The EC2 root refuses FLIP_DATA_ROOT and prepares the paths compose defaults to (FLIP#2300)."""
+    with site(own_as_me=False) as s:
+        result = s.install(s.kit("nvflare"), "--fl-kit-out", str(s.root / "out"), "--no-data-root")
+        assert result.returncode == 0, result.stderr
+        values = s.values()
+        assert not values.get("FLIP_DATA_ROOT")
+        assert not values.get("ORTHANC_STORAGE_DIR"), "no store path either: compose's defaults apply"
 
 
 def test_old_kit_name_is_not_doubled() -> None:

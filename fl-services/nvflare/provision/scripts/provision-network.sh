@@ -33,7 +33,7 @@ WORKSPACE_PARENT_DIR="${3:-provision/workspace-dev}"
 VERBOSE="true"
 
 # Shared restructure helpers (log/vlog, get_participant_name(s)_by_type,
-# restructure_participant, create_*_template), also used by add-client.sh. Sourced
+# restructure_participant), also used by add-client.sh. Sourced
 # by absolute path off BASH_SOURCE so it resolves regardless of the caller's cwd.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=restructure-lib.sh
@@ -61,7 +61,7 @@ log "Provisioning network ${NET_NUMBER}..."
 # uv older than 0.10.0 cannot parse `exclude-newer = "3 days"`; it warns, drops
 # the cooldown and rewrites uv.lock. Fail here instead of silently re-resolving.
 "${SCRIPT_DIR}/../../../../scripts/check-uv-version.sh"
-uv run --project fl-api-base nvflare provision -p "${PROJECT_YAML}" -w "${WORKSPACE_PARENT_DIR}"
+PYTHONPATH="${SCRIPT_DIR}/.." uv run --project fl-api-base nvflare provision -p "${PROJECT_YAML}" -w "${WORKSPACE_PARENT_DIR}"
 
 echo "Restructuring provisioned files in workspace..."
 
@@ -98,7 +98,7 @@ echo "Identified admin participant name: ${ADMIN_NAME}"
 client_count=0
 while IFS= read -r client_name; do
     [[ -z "${client_name}" ]] && continue
-    restructure_participant "${client_name}" "${client_name}" 1
+    restructure_participant "${client_name}" "${client_name}"
     client_count=$((client_count + 1))
 done < <(get_participant_names_by_type "$PROJECT_YAML" client)
 if [[ "${client_count}" -eq 0 ]]; then
@@ -107,8 +107,8 @@ if [[ "${client_count}" -eq 0 ]]; then
 fi
 echo "Restructured ${client_count} client participant(s)"
 
-restructure_participant "${SERVER_NAME}" "fl-server-net-${NET_NUMBER}" 0
-restructure_participant "${ADMIN_NAME}" "flip-fl-api-net-${NET_NUMBER}" 0
+restructure_participant "${SERVER_NAME}" "fl-server-net-${NET_NUMBER}"
+restructure_participant "${ADMIN_NAME}" "flip-fl-api-net-${NET_NUMBER}"
 
 # Clean up prod directory
 echo "Cleaning up prod directory..."

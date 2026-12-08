@@ -11,7 +11,7 @@
 #
 
 """
-FLIP - Federated Learning and Interoperability Platform
+FLIP - Federated Learning Interoperability Platform
 
 This package provides the core functionality for federated learning in the FLIP platform.
 
@@ -37,4 +37,4 @@ from flip.exceptions import ResultsUploadError
 
 __all__ = ["FLIP", "FLIPBase", "ResultsUploadError"]
 
-__version__ = "0.15.0"
+__version__ = "0.17.0"

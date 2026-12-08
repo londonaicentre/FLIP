@@ -33,7 +33,7 @@ from trust_api.routers.schemas import (
     ReimportStudiesInput,
     UpdateProfileRequest,
 )
-from trust_api.utils.http import make_request
+from trust_api.utils.http import INVALID_QUERY, UpstreamRefusal, make_request
 from trust_api.utils.logger import logger
 
 DATA_ACCESS_API_URL = get_settings().DATA_ACCESS_API_URL
@@ -61,11 +61,12 @@ def trust_internal_headers() -> dict[str, str]:
 
 
 def cohort_admin_headers() -> dict[str, str]:
-    """Headers for data-access-api's cohort-DEFINING write routes (snapshot create/delete).
+    """Headers for data-access-api's cohort-admin routes: statistics and snapshot create/delete.
 
     Those routes require the trust-internal key AND proof of possessing ``AES_KEY_BASE64``
     (FLIP#857) — the second gate is what stops fl-client's researcher code from rewriting or
-    deleting a project's frozen cohort, since fl-client holds no AES key. The proof is the
+    deleting a project's frozen cohort, or running a query of its own on the statistics route,
+    since fl-client holds no AES key. The proof is the
     SHA-256 of the key, never the key itself, so it stays off the wire and out of logs. Layers
     the cohort-admin header on top of the trust-internal one.
 
@@ -162,8 +163,12 @@ async def handle_cohort_query(payload: dict[str, Any]) -> dict[str, Any]:
             method="POST",
             url=f"{DATA_ACCESS_API_URL}/cohort",
             json_body=payload,
-            headers=trust_internal_headers(),
+            # The statistics route runs the query before any approval, so data-access-api asks
+            # for the cohort-admin proof as well as the trust-internal key.
+            headers=cohort_admin_headers(),
             timeout_seconds=get_settings().COHORT_QUERY_TIMEOUT_SECONDS,
+            # The validator's refusal of the query is for the researcher who wrote it.
+            relay_refusals=frozenset({INVALID_QUERY}),
         )
 
         # Convert all 'value' fields to strings before sending
@@ -183,14 +188,24 @@ async def handle_cohort_query(payload: dict[str, Any]) -> dict[str, Any]:
         logger.info(f"Cohort query completed: query_id={payload.get('query_id')}")
         return {"success": True}
 
+    except UpstreamRefusal as e:
+        # data-access-api's validator refused the query, and marked its reason as one that
+        # describes the query alone. The hub is told the kind, and the reason beside it.
+        logger.error(f"Cohort query refused by data-access-api ({e.kind})")
+        await _report_cohort_error_to_hub(payload, e.kind, detail=e.detail)
+        return {"success": False, "error": e.kind, "status_code": e.status_code}
+
     except Exception as e:
         logger.error(f"Error processing cohort query: {e}")
         await _report_cohort_error_to_hub(payload, str(e))
         return {"success": False, "error": str(e)}
 
 
-async def _report_cohort_error_to_hub(payload: dict[str, Any], error: str) -> None:
+async def _report_cohort_error_to_hub(payload: dict[str, Any], error: str, detail: str | None = None) -> None:
     """Tell the hub this trust's cohort query failed.
+
+    ``detail`` is sent only for a refusal the validator marked as describing the query itself
+    (``error`` is then the refusal kind); every other failure is reported by ``error`` alone.
 
     Without this, the hub never sees the trust at all for this query and the UI
     leaves the per-trust chip on "running" forever. We swallow any failure here
@@ -214,6 +229,7 @@ async def _report_cohort_error_to_hub(payload: dict[str, Any], error: str) -> No
                 "record_count": 0,
                 "data": [],
                 "error": error,
+                **({"error_detail": detail} if detail is not None else {}),
             },
             headers={TRUST_API_KEY_HEADER: TRUST_API_KEY},
         )

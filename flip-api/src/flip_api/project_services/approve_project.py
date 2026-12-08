@@ -34,7 +34,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
-# TODO [#114] This endpoint was not defined in the old repo. It was used as a step of a 'approveProject' step function.
 @router.post(
     "/{project_id}/approve",
     summary="Record trust decisions on a project; it is approved as soon as one trust approves.",

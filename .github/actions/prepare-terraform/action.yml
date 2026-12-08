@@ -1,0 +1,297 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Prepare and plan a hub deployment
+description: Resolve immutable images and create a local, never uploaded Terraform plan.
+inputs:
+  release_tag:
+    description: Release image tag, empty for a normal deployment.
+    required: false
+    default: ""
+  admin_user_password:
+    description: Value passed only to the step that needs it.
+    required: true
+  aes_key_base64:
+    description: Value passed only to the step that needs it.
+    required: true
+  fl_api_key:
+    description: Value passed only to the step that needs it.
+    required: true
+  github_token:
+    description: Value passed only to the step that needs it.
+    required: true
+outputs:
+  fl_stopped:
+    description: Whether both staging FL services are stopped; empty on failure or production.
+    value: ${{ steps.fl_state.outputs.fl_stopped }}
+  hub_tag:
+    description: The immutable hub image tag selected by the resolver.
+    value: ${{ steps.hub-tag.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    # Validated here as well as in the resolver, because the two reject
+    # different things: the resolver only ever sees the string, while the
+    # estate check below is this workflow's own invariant. `release_tag` is a
+    # free-text dispatch input, so a typo would otherwise reach the resolver as
+    # "the release image is absent" and read as a failed build.
+    - name: Validate the release tag
+      if: ${{ inputs.release_tag != '' }}
+      env:
+        RELEASE_TAG: ${{ inputs.release_tag }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+          { echo "::error::release_tag must be a stable release tag v<X>.<Y>.<Z> (got '${RELEASE_TAG}')"; exit 1; }
+        # The estate is chosen by the ref — develop → stag, main → prod — and a
+        # release is a main/prod event by definition. A release_tag on develop
+        # would pin a production release into staging from a branch whose code
+        # is not in it.
+        [[ "${GITHUB_REF_NAME}" == "main" ]] ||
+          { echo "::error::release_tag is only valid on main (prod); got ref ${GITHUB_REF_NAME}"; exit 1; }
+
+        # THE TAG MUST BE THIS COMMIT. The dispatch runs main as it is when the
+        # dispatch fires, up to the whole build wait after the tag was cut. If a
+        # hotfix B merged during that window, B's own push apply has pinned
+        # sha-B; applying release A's images on top of B's code is a silent
+        # rollback of production. Checking the tag against the commit actually
+        # checked out turns that into a red run before any AWS call.
+        #
+        # Recovery is to cut a release from the newer commit, not to re-run
+        # this: by then the older release's images are genuinely not what main
+        # is.
+        TAG_SHA="$(git rev-parse -q --verify "${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
+        [[ -n "${TAG_SHA}" ]] ||
+          { echo "::error::${RELEASE_TAG} does not resolve to a commit in this checkout"; exit 1; }
+        [[ "${TAG_SHA}" == "${GITHUB_SHA}" ]] ||
+          { echo "::error::${RELEASE_TAG} is ${TAG_SHA}, but this run is applying ${GITHUB_SHA} — main moved on after the tag was cut. Applying ${RELEASE_TAG}'s images over newer code would roll production back; cut a release from ${GITHUB_SHA} instead."; exit 1; }
+        echo "Pinning release ${RELEASE_TAG} (${TAG_SHA})."
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+      with:
+        role-to-assume: ${{ env.CI_VARS_TF_APPLY_ROLE_ARN }}
+        role-session-name: flip-tf-apply-${{ github.run_id }}
+        aws-region: ${{ env.CI_VARS_AWS_REGION }}
+
+    - name: Log in to GHCR
+      env:
+        GHCR_TOKEN: ${{ inputs.github_token }}
+      shell: bash
+      run: echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+    # Most applies build no `sha-<short7>` image, and waiting the full budget
+    # for one idles the runner while a deployment is awaiting approval.
+    # The resolver waits per image group: the hub (flip-api) and FL (fl-server,
+    # fl-api and Flower's proxy: one workflow, so one budget). A group gets
+    # GHCR_WAIT_SECONDS only while its build workflow has a queued, running or
+    # green push run on this branch for this commit (a tag's run publishes no
+    # sha- image, FLIP#2184); otherwise it probes once (an API error
+    # waits in full). A push and a dispatch get the same answer (FLIP#1811,
+    # scripts/image-wait-budgets.sh).
+    - name: Decide how long to wait for this commit's images
+      id: wait
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        FL_BACKEND: ${{ env.CI_VARS_FL_BACKEND }}
+        GHCR_WAIT_SECONDS: ${{ env.CI_VARS_GHCR_WAIT_SECONDS || 900 }}
+        RELEASE_TAG: ${{ inputs.release_tag }}
+      shell: bash
+      run: deploy/aws/scripts/image-wait-budgets.sh >> "$GITHUB_OUTPUT"
+
+    # Hazard A. Waits for this commit's `sha-<short7>` images while their build
+    # runs. docker_build_flip_api.yml publishes only after the service's tests
+    # pass — so an apply cannot deploy a flip-api that never went green. When
+    # no image was published (an infrastructure-only merge) it reuses what the
+    # services are already running, never the mutable tag; on develop it first
+    # catches up to a newer develop build if there is one.
+    - name: Resolve the image tags to pin
+      env:
+        GIT_SHA: ${{ github.sha }}
+        # Empty on every path but a release dispatch, which is exactly the
+        # pre-FLIP#1283 sha behaviour — see scripts/resolve-image-tags.sh.
+        RELEASE_TAG: ${{ inputs.release_tag }}
+        # Staging only (FLIP#1375): before reusing a running image, pin the newest
+        # build of an earlier develop commit, so a held apply's images still deploy
+        # after more merges land. Production moves by release_tag.
+        CATCH_UP: ${{ github.ref_name == 'develop' }}
+        DOCKER_REGISTRY: ${{ env.CI_VARS_DOCKER_REGISTRY }}
+        FALLBACK_DOCKER_TAG: ${{ env.CI_VARS_DOCKER_TAG }}
+        FALLBACK_DOCKER_FL_TAG: ${{ env.CI_VARS_DOCKER_FL_TAG }}
+        FL_BACKEND: ${{ env.CI_VARS_FL_BACKEND }}
+        # The fallback for an empty group budget; the groups come from the step above.
+        GHCR_WAIT_SECONDS: ${{ env.CI_VARS_GHCR_WAIT_SECONDS || 900 }}
+        GHCR_WAIT_SECONDS_HUB: ${{ steps.wait.outputs.hub }}
+        GHCR_WAIT_SECONDS_FL: ${{ steps.wait.outputs.fl }}
+      shell: bash
+      run: deploy/aws/scripts/resolve-image-tags.sh >> "$GITHUB_ENV"
+
+    # The image's baked FLIP_RELEASE is this same name (`sha-<short7>` or `v<X.Y.Z>`),
+    # so /api/health can say whether the deployed hub is the one this run applied.
+    - name: Record the hub image tag
+      id: hub-tag
+      shell: bash
+      run: echo "tag=${DOCKER_TAG}" >> "$GITHUB_OUTPUT"
+
+    # DOCKER_TAG / DOCKER_FL_TAG are deliberately absent from this env block:
+    # they are inherited from the step above via $GITHUB_ENV. Setting them from
+    # `vars` here would override the resolved values and reintroduce hazard A.
+    - name: Compose the Terraform env file
+      env:
+        # The estate: TF_HUB (stag | prod) on the environment. No fallback, so an
+        # unset TF_HUB fails this step instead of composing some default estate.
+        HUB: ${{ env.CI_VARS_TF_HUB }}
+        # The class this run is allowed to compose, asserted by the script. The
+        # ref says which class the *branch* deploys; TF_HUB says which estate to
+        # deploy it into, and nothing else checks the two agree. They must:
+        # TF_HUB=stag on aws-prod composes a prod-sized plan whose
+        # RDS is refreshed as deletion_protection = false, skip_final_snapshot =
+        # true — then applies it unattended on main. With this, that is a red
+        # compose step instead of a plan someone has to read closely.
+        EXPECTED_ENV_CLASS: ${{ github.ref_name == 'main' && 'prod' || 'stag' }}
+        AWS_REGION: ${{ env.CI_VARS_AWS_REGION }}
+        FLIP_TFSTATE_BUCKET_NAME: ${{ env.CI_VARS_FLIP_TFSTATE_BUCKET_NAME }}
+        AICENTRE_BUCKET_NAME: ${{ env.CI_VARS_AICENTRE_BUCKET_NAME }}
+        FLIP_APP_BUNDLES_BUCKET_NAME: ${{ env.CI_VARS_FLIP_APP_BUNDLES_BUCKET_NAME }}
+        FLIP_FL_RESULTS_BUCKET_NAME: ${{ env.CI_VARS_FLIP_FL_RESULTS_BUCKET_NAME }}
+        FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME: ${{ env.CI_VARS_FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME }}
+        FLIP_UI_BUCKET_NAME: ${{ env.CI_VARS_FLIP_UI_BUCKET_NAME }}
+        FLIP_DEMO_BUCKET_NAME: ${{ env.CI_VARS_FLIP_DEMO_BUCKET_NAME }}
+        FL_SERVER_PORT: ${{ env.CI_VARS_FL_SERVER_PORT }}
+        ENFORCE_MFA: ${{ env.CI_VARS_ENFORCE_MFA }}
+        AUTO_UPGRADE_TARGET_RELEASE: ${{ env.CI_VARS_AUTO_UPGRADE_TARGET_RELEASE }}
+        FL_ADMIN_DIRECTORY: ${{ env.CI_VARS_FL_ADMIN_DIRECTORY }}
+        TRUST_API_KEY_HEADER: ${{ env.CI_VARS_TRUST_API_KEY_HEADER }}
+        SES_VERIFIED_EMAIL: ${{ env.CI_VARS_SES_VERIFIED_EMAIL }}
+        SES_SENDER_EMAIL: ${{ env.CI_VARS_SES_SENDER_EMAIL }}
+        COGNITO_EMAIL_VIA_SES: ${{ env.CI_VARS_COGNITO_EMAIL_VIA_SES }}
+        COGNITO_ADMIN_EMAIL: ${{ env.CI_VARS_COGNITO_ADMIN_EMAIL }}
+        COGNITO_RESEARCHER_EMAIL: ${{ env.CI_VARS_COGNITO_RESEARCHER_EMAIL }}
+        ALB_SUBDOMAIN: ${{ env.CI_VARS_ALB_SUBDOMAIN }}
+        NLB_SUBDOMAIN: ${{ env.CI_VARS_NLB_SUBDOMAIN }}
+        DOCKER_REGISTRY: ${{ env.CI_VARS_DOCKER_REGISTRY }}
+        FL_BACKEND: ${{ env.CI_VARS_FL_BACKEND }}
+        FLARE_KIT_DATE: ${{ env.CI_VARS_FLARE_KIT_DATE }}
+        FLOWER_KIT_DATE: ${{ env.CI_VARS_FLOWER_KIT_DATE }}
+        JOB_RESOURCE_SPEC_NUM_GPUS: ${{ env.CI_VARS_JOB_RESOURCE_SPEC_NUM_GPUS }}
+        FL_EDGE_PORT: ${{ env.CI_VARS_FL_EDGE_PORT }}
+        # The LZA keys (FLIP#749), required — see compose-ci-env.sh. The last three have no
+        # `export TF_VAR_…` line in the Makefile, so the script writes them into
+        # the env file as raw exports. The two web-edge values are optional on
+        # purpose: the edge is built from this stack's outputs, so they are
+        # legitimately empty on a first apply.
+        ACCESS_LOGS_BUCKET_NAME: ${{ env.CI_VARS_ACCESS_LOGS_BUCKET_NAME }}
+        EFS_PROVISION_IMAGE: ${{ env.CI_VARS_EFS_PROVISION_IMAGE }}
+        LZA_VPC_NAME: ${{ env.CI_VARS_LZA_VPC_NAME }}
+        MANAGE_DNS: ${{ env.CI_VARS_MANAGE_DNS }}
+        NETWORKING_INGRESS_CIDRS: ${{ env.CI_VARS_NETWORKING_INGRESS_CIDRS }}
+        LZA_WEB_EDGE_DOMAIN: ${{ env.CI_VARS_LZA_WEB_EDGE_DOMAIN }}
+        LZA_WEB_EDGE_DISTRIBUTION_ARN: ${{ env.CI_VARS_LZA_WEB_EDGE_DISTRIBUTION_ARN }}
+        LZA_WEB_DEMO_DISTRIBUTION_ARN: ${{ env.CI_VARS_LZA_WEB_DEMO_DISTRIBUTION_ARN }}
+        ADMIN_USER_PASSWORD: ${{ inputs.admin_user_password }}
+        AES_KEY_BASE64: ${{ inputs.aes_key_base64 }}
+        FL_API_KEY: ${{ inputs.fl_api_key }}
+        POSTGRES_DB: ${{ env.CI_VARS_POSTGRES_DB }}
+        POSTGRES_USER: ${{ env.CI_VARS_POSTGRES_USER }}
+      shell: bash
+      run: deploy/aws/scripts/compose-ci-env.sh
+
+    - name: Write the EC2 keypair public key
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.ssh"
+        if ! aws ssm get-parameter \
+          --name /flip/ci/host_aws_public_key \
+          --query Parameter.Value --output text > "$HOME/.ssh/host-aws.pub"; then
+          echo "::error::/flip/ci/host_aws_public_key is missing. It is declared in" \
+               "deploy/aws/parameter_store.tf and created by the first" \
+               "laptop apply of that root in this account."
+          exit 1
+        fi
+        chmod 600 "$HOME/.ssh/host-aws.pub"
+
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: "~> 1.13"
+        terraform_wrapper: false
+
+    - name: Export the Terraform variables
+      working-directory: deploy/aws
+      env:
+        # The compose step's HUB, so `make` reads the env file it wrote and maps
+        # it onto TF_VAR_* exactly as a laptop plan would.
+        HUB: ${{ env.CI_VARS_TF_HUB }}
+      shell: bash
+      run: make --no-print-directory print-tf-env >> "$GITHUB_ENV"
+
+    # tf-via-pr copies its `arg-*` inputs into the text of its own scripts, so
+    # they carry only fixed text: the backend settings go through this file,
+    # written from `env:`, and the action is handed its fixed name.
+    - name: Write the Terraform backend settings
+      working-directory: deploy/aws
+      env:
+        FLIP_TFSTATE_BUCKET_NAME: ${{ env.CI_VARS_FLIP_TFSTATE_BUCKET_NAME }}
+        AWS_REGION: ${{ env.CI_VARS_AWS_REGION }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        [[ "${FLIP_TFSTATE_BUCKET_NAME}" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] ||
+          { echo "::error::FLIP_TFSTATE_BUCKET_NAME is not an S3 bucket name"; exit 1; }
+        [[ "${AWS_REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ||
+          { echo "::error::AWS_REGION is not an AWS region name"; exit 1; }
+        printf 'bucket = "%s"\nregion = "%s"\n' "${FLIP_TFSTATE_BUCKET_NAME}" "${AWS_REGION}" > backend.hcl
+
+    # Plan first and apply *that file*, never `apply -auto-approve` against a
+    # fresh plan: the gate below has to inspect the same plan that gets applied,
+    # or it is checking something else.
+    - name: Terraform plan
+      uses: op5dev/tf-via-pr@39ed2635c056ca408ed24cc5c2baf0ef4381a7a5 # v13.7.4
+      with:
+        command: plan
+        working-directory: deploy/aws
+        arg-backend-config: backend.hcl
+        validate: true
+        format: true
+        # preserve-plan keeps the file in the working directory, which the FL
+        # gate below and the apply step both read. That is local to the runner.
+        preserve-plan: true
+        # upload-plan is a different thing and MUST stay false: it publishes
+        # the plan as a workflow artifact, and the plan file is a zip
+        # containing the full tfstate — AES_KEY_BASE64, FL_API_KEY
+        # and ADMIN_USER_PASSWORD in plaintext. This repository is public, so
+        # that artifact would be a public download of production credentials.
+        # An applied-plan audit trail is not worth that; the run log records
+        # what was applied.
+        upload-plan: false
+
+    # FLIP#1596. The gate below asks whether this apply could disturb a training
+    # run. On a stopped staging estate the answer is no by construction: with
+    # every FL service at desired count 0 there is no task to
+    # interrupt and none can start, so there is nothing for an operator to
+    # attest to. Without this, every develop apply to a stopped estate, a docs
+    # only merge included, requires an approval that means nothing.
+    #
+    # This is a MEASUREMENT, not an attestation. It asks ECS, in this job,
+    # moments before the plan is read, and it is deliberately taken before
+    # restore-staging-services puts the counts back. It never runs on main: the
+    # production estate is not stopped by anything, so a true here could only
+    # ever come from a bug or a misconfigured variable, and the step not
+    # existing is a stronger guarantee than the step returning false.
+    - name: Check whether the FL services are stopped
+      id: fl_state
+      if: github.ref_name != 'main'
+      continue-on-error: true
+      env:
+        AWS_REGION: ${{ env.CI_VARS_AWS_REGION }}
+      shell: bash
+      run: deploy/aws/scripts/staging-power.sh status

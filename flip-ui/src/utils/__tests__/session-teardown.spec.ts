@@ -47,7 +47,7 @@ describe("session-teardown", () => {
 
     describe("leaveToLogin", () => {
         it("discards the document with a hard navigation to the login page, not a router push", () => {
-            // jsdom does not implement navigation, so replace `location` with a spy-bearing
+            // The test DOM does not implement navigation, so replace `location` with a spy-bearing
             // stand-in for this test only.
             const original = window.location;
             const assign = vi.fn();

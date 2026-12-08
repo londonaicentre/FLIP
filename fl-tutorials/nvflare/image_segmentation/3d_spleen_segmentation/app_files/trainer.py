@@ -20,6 +20,7 @@ import pandas as pd
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from models import get_model
 from monai.data import DataLoader, Dataset, decollate_batch
 from monai.inferers import SlidingWindowInferer
@@ -63,16 +64,15 @@ def load_config() -> dict:
         return json.load(f)
 
 
-def build_datalist(flip: FLIP, dataframe: pd.DataFrame, project_id: str) -> list[dict[str, str]]:
+def build_datalist(fetcher: StudyFetcher, dataframe: pd.DataFrame) -> list[dict[str, str]]:
     """Walk every accession in the cohort and return the QC-passing image/label pairs.
 
     Each converted ``input_*.nii.gz`` must have a sibling ``label_*.nii.gz`` (added
     during the data-enrichment stage on the platform, or shipped with the dev dataset).
 
     Args:
-        flip (FLIP): The FLIP client instance.
+        fetcher (StudyFetcher): Fetches each study, skipping and counting those imaging-api has no images for.
         dataframe (pd.DataFrame): The cohort dataframe containing accession IDs.
-        project_id (str): The FLIP project ID.
 
     Returns:
         list[dict[str, str]]: MONAI-compatible items with ``image`` and ``label`` paths.
@@ -81,12 +81,8 @@ def build_datalist(flip: FLIP, dataframe: pd.DataFrame, project_id: str) -> list
     n_images = 0
 
     for accession_id in tqdm(dataframe["accession_id"], desc="Preparing dataset", unit="accession"):
-        try:
-            accession_folder_path = flip.get_by_accession_number(
-                project_id, accession_id, resource_type=[ResourceType.NIFTI]
-            )
-        except Exception as err:
-            logger.info("⚠️ Could not fetch images for accession_id=%s: %s", accession_id, err)
+        accession_folder_path = fetcher.fetch(accession_id)
+        if accession_folder_path is None:
             continue
 
         all_images = list(accession_folder_path.rglob("input_*.nii.gz"))
@@ -116,6 +112,7 @@ def build_datalist(flip: FLIP, dataframe: pd.DataFrame, project_id: str) -> list
 
             datalist.append({"image": str(img), "label": seg})
 
+    fetcher.check()
     if not datalist:
         # Fail loudly: torch's downstream num_samples=0 error reads like an app bug, when the usual
         # cause is a missing data-enrichment step (no label_*.nii.gz uploaded next to the images).
@@ -230,12 +227,13 @@ def main() -> None:
     if "accession_id" not in dataframe.columns:
         raise ValueError("The dataframe must contain 'accession_id' column.")
 
-    datalist = build_datalist(flip, dataframe, args.project_id)
+    fetcher = StudyFetcher(flip, args.project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
+    datalist = build_datalist(fetcher, dataframe)
     train_items, val_items = split_datalist(datalist, config["VAL_SPLIT"])
 
     num_workers = int(config.get("DATALOADER_WORKERS", 4))  # as in Ark+; persistent across rounds (FLIP#1434)
     train_loader = DataLoader(
-        Dataset(train_items, transform=get_train_transforms()),
+        Dataset(train_items, transform=get_train_transforms(int(config.get("NUM_CROPS", 4)))),
         batch_size=config["BATCH_SIZE"],
         shuffle=True,
         num_workers=num_workers,
@@ -300,6 +298,10 @@ def main() -> None:
                 writer.add_scalar("TRAIN_LOSS@epoch", float(train_loss), global_step=cumulative_epoch)
                 writer.add_scalar("VAL_LOSS@epoch", float(last_val_loss), global_step=cumulative_epoch)
                 writer.add_scalar("VAL_DICE@epoch", float(last_val_dice), global_step=cumulative_epoch)
+
+            # How much of this site's cohort the round trained on, plotted per site on the hub.
+            for label, count in fetcher.metrics(training_samples=len(train_items)).items():
+                writer.add_scalar(label, count)
 
             # Send back DIFF: the server aggregates the diffs directly and applies the average
             # to the global model (stock FLARE semantics).

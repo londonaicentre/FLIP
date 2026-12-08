@@ -38,6 +38,7 @@ XNAT_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = XNAT_DIR.parents[1]
 SCRIPT = XNAT_DIR / "xnat" / "config" / "configure-xnat.sh"
 COMPOSE = XNAT_DIR / "docker-compose-stack.yml"
+REAL_PACS_OVERLAY = XNAT_DIR / "docker-compose-stack.real-pacs.yml"
 TRUST_DIR = XNAT_DIR.parent
 INIT_JOB = TRUST_DIR / "deploy" / "helm" / "templates" / "xnat-init-job.yaml"
 # The trust-core compose files: the AE title's consumers outside the XNAT stack.
@@ -131,11 +132,11 @@ def test_compose_defaults_do_not_cancel_the_scripts_empty_check():
     assert not offenders, f"these cancel the script's guard by defaulting an empty value: {sorted(offenders)}"
 
 
-def published_ports() -> list[str]:
-    """The compose file's ``ports:`` entries, comments and blanks skipped."""
+def published_ports(compose: Path = COMPOSE) -> list[str]:
+    """A compose file's ``ports:`` entries, comments and blanks skipped."""
     entries = []
     in_ports = False
-    for line in COMPOSE.read_text().splitlines():
+    for line in compose.read_text().splitlines():
         if re.match(r"\s*ports:\s*$", line):
             in_ports = True
             continue
@@ -158,22 +159,83 @@ def test_published_ports_are_flat_references():
     ``${XNAT_WEB_PORT:-${XNAT_PORT}}:8080`` fails the whole deploy with "Does not match format
     'ports'" — the fallback has to be resolved by the Makefile, not by compose.
     """
-    for entry in published_ports():
-        assert not re.search(r"\$\{[^}]*\$\{", entry), f"nested substitution in a ports entry: {entry}"
+    for compose in (COMPOSE, REAL_PACS_OVERLAY):
+        for line in compose.read_text().splitlines():
+            entry = line.strip().lstrip("- ").strip()
+            if re.match(r"(target|published):", entry) or entry in published_ports(compose):
+                assert not re.search(r"\$\{[^}]*\$\{", line), f"nested substitution in {compose.name}: {line}"
 
 
-def test_dicom_receiver_is_published_on_the_port_xnat_binds():
-    """The receiver is published unconditionally, and on the same number both sides of the mapping.
+def test_base_stack_publishes_only_the_web_ui():
+    """The DICOM receiver accepts C-STORE from anyone who reaches it, so the base stack keeps it unpublished.
+
+    The mocked Orthanc reaches xnat-web over the container network; only a real PACS needs the host
+    port (FLIP#1142).
+    """
+    assert published_ports() == ["${XNAT_WEB_PORT}:8080"]
+
+
+def test_real_pacs_overlay_publishes_the_receiver_in_host_mode_on_the_port_xnat_binds():
+    """Same number both sides of the mapping, bound on the node rather than through the routing mesh.
 
     FLIP retrieves by DQR: after the C-MOVE the PACS opens a new association back to XNAT to
     C-STORE the studies, and DQR matches that destination against a registered receiver by exact
-    AE title and port — so no host:container translation is possible on this leg. It used to be an
-    opt-in overlay; now every deployment publishes it so development runs the same wiring a
-    real-PACS trust relies on.
+    AE title and port, so no host:container translation is possible on this leg. Host mode keeps the
+    PACS's own address, which the sender whitelist's AE@IP entries match (FLIP#1143): through the
+    mesh XNAT sees Swarm's ingress address for every sender.
     """
-    entries = published_ports()
-    assert "${XNAT_PORT}:${XNAT_PORT}" in entries, f"DICOM receiver not published: {entries}"
-    assert "${XNAT_WEB_PORT}:8080" in entries, f"web UI not published: {entries}"
+    entry = re.search(r"^    ports:\n((?:      .*\n)+)", REAL_PACS_OVERLAY.read_text(), re.M)
+    assert entry, "the overlay has no ports block"
+    fields = dict(re.findall(r"^\s*-?\s*(\w+):\s*(\S+)\s*$", entry.group(1), re.M))
+    assert fields == {"target": "${XNAT_PORT}", "published": "${XNAT_PORT}", "protocol": "tcp", "mode": "host"}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "published"),
+    [
+        ({}, False),
+        ({"PACS_HOST": "orthanc"}, False),
+        ({"PACS_HOST": ""}, False),
+        ({"PACS_HOST": "pacs.trust.nhs.uk"}, True),
+        ({"PACS_HOST": "10.20.30.40"}, True),
+        ({"PACS_HOST": "pacs.trust.nhs.uk", "HUB": "prod"}, True),
+        ({"HUB": "prod"}, False),
+    ],
+)
+def test_receiver_is_published_only_for_a_real_pacs(overrides, published):
+    """PACS_HOST other than the mocked ``orthanc`` is a real PACS, the Helm chart's test too.
+
+    An empty value publishes nothing: configure-xnat.sh refuses it, and the safe failure is closed.
+    """
+    stack_files = make_vars("STACK_FILES", **overrides)["STACK_FILES"]
+    assert ("docker-compose-stack.real-pacs.yml" in stack_files) is published, stack_files
+
+
+def test_receiver_publication_reads_the_kit_file(tmp_path):
+    """PACS_HOST comes from the kit on a site, not the command line."""
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text("PACS_HOST=pacs.trust.nhs.uk\n")
+    stack_files = make_vars("STACK_FILES", KIT_FILE=str(kit_file))["STACK_FILES"]
+    assert "docker-compose-stack.real-pacs.yml" in stack_files
+
+
+def test_a_kit_files_additional_pacs_reach_the_deploy_unchanged(tmp_path):
+    """PACS_ADDITIONAL is JSON on a kit line; make must export it to ``docker stack deploy`` as written."""
+    value = '[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104,"label":"A PACS"}]'
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"PACS_ADDITIONAL={value}\n")
+    probe = tmp_path / "probe.mk"
+    probe.write_text("__probe:\n\t@printf '%s' \"$$PACS_ADDITIONAL\"\n")
+    result = subprocess.run(
+        ["make", "-f", "Makefile", "-f", str(probe), "__probe", f"KIT_FILE={kit_file}"],
+        cwd=XNAT_DIR,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == value
+    assert compose_environment()["PACS_ADDITIONAL"] == "${PACS_ADDITIONAL-}"
 
 
 def test_web_port_defaults_to_the_dicom_port():
@@ -292,6 +354,7 @@ def test_explicitly_empty_ae_title_is_refused_before_anything_runs(tmp_path, kit
     assert result.returncode != 0, "an empty XNAT_AETITLE was accepted:\n" + result.stdout
     output = result.stdout + result.stderr
     assert "XNAT_AETITLE" in output
+    assert "take the default 'FLIP_XNAT'" in output, f"the refusal names another default than the stack's:\n{output}"
     source = str(tmp_path / ".env.Probe.development") if not overrides else "command line"
     assert source in output, f"the refusal does not say where the empty value came from:\n{output}"
     assert "docker" not in result.stdout, "something was run (or would have been) before the guard:\n" + result.stdout
@@ -366,7 +429,9 @@ def test_valid_ports_are_accepted(tmp_path):
 
 
 def test_refuses_to_publish_both_services_on_one_port(tmp_path):
-    """The DICOM receiver is published alongside the web UI; one host port cannot serve both.
+    """For a real PACS the DICOM receiver is published alongside the web UI; one host port cannot serve both.
+
+    Refused for a mocked-PACS kit too, so the kit can later name a real PACS without reallocating.
 
     This is also the fate of a kit that predates the FLIP#993 split and sets only XNAT_PORT: the
     web port derives from it (see test_web_port_defaults_to_the_dicom_port), so the deploy stops
@@ -377,10 +442,87 @@ def test_refuses_to_publish_both_services_on_one_port(tmp_path):
     assert "must differ" in result.stdout + result.stderr
 
 
+def run_check_ports(
+    tmp_path, kit: str, *, held: str = "", ours: str = "", remote: str = ""
+) -> subprocess.CompletedProcess:
+    """Runs xnat-check-ports against a kit, with ``ss`` answering ``held`` and this stack publishing ``ours``.
+
+    ``remote`` puts the docker context on ssh: ``reach`` runs the one command string ssh is handed (as the
+    node's shell would), ``fail`` exits as an unreachable or prompting ssh does.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ss").write_text(f"#!/bin/sh\nprintf '%s\\n' '{held}' | grep -v '^$'\nexit 0\n")
+    endpoint = "ssh://node" if remote else "unix:///var/run/docker.sock"
+    (bin_dir / "docker").write_text(
+        "#!/bin/sh\n"
+        'case "$1 $2" in\n'
+        f"  'service inspect') echo ' {ours}';;\n"
+        "  'context show') echo node;;\n"
+        f"  'context inspect') echo {endpoint};;\n"
+        "esac\n"
+    )
+    # ssh hands the remote shell one string; a stub that ran its arguments separately would hide the bug.
+    ssh = 'while [ "$1" = -o ]; do shift 2; done; shift; exec sh -c "$*"' if remote == "reach" else "exit 255"
+    (bin_dir / "ssh").write_text(f"#!/bin/sh\n{ssh}\n")
+    for tool in ("ss", "docker", "ssh"):
+        (bin_dir / tool).chmod(0o755)
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"XNAT_PORT=8104\nXNAT_WEB_PORT=8105\n{kit}")
+    return subprocess.run(
+        ["make", "xnat-check-ports", "KIT=GSTT", f"KIT_FILE={kit_file}"],
+        cwd=XNAT_DIR,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+HELD = "LISTEN 0 4096 0.0.0.0:8104 0.0.0.0:*"
+
+
+def test_a_real_pacs_deploy_refuses_a_dicom_port_another_process_holds(tmp_path):
+    """In host mode xnat-web cannot bind a held port, and Swarm would retry it forever (FLIP#1143)."""
+    result = run_check_ports(tmp_path, "PACS_HOST=pacs.trust.nhs.uk\n", held=HELD)
+    assert result.returncode != 0, result.stdout
+    assert "XNAT_PORT 8104 is already in use" in result.stdout + result.stderr
+    assert HELD in result.stdout
+
+
+def test_the_dicom_port_check_reaches_a_remote_node_over_ssh(tmp_path):
+    """An EC2 node's upgrade runs from the admin workstation: the probe must run on the node, as one command."""
+    result = run_check_ports(tmp_path, "PACS_HOST=pacs.trust.nhs.uk\n", held=HELD, remote="reach")
+    assert result.returncode != 0, result.stdout
+    assert "XNAT_PORT 8104 is already in use" in result.stdout
+
+
+def test_a_dicom_port_probe_that_cannot_run_warns_rather_than_passing_silently(tmp_path):
+    result = run_check_ports(tmp_path, "PACS_HOST=pacs.trust.nhs.uk\n", held=HELD, remote="fail")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "the probe did not run on the node: not checking that XNAT_PORT 8104 is free" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("kit", "held", "ours"),
+    [
+        ("PACS_HOST=pacs.trust.nhs.uk\n", "", ""),
+        ("PACS_HOST=pacs.trust.nhs.uk\n", HELD, "8105 8104"),
+        ("", HELD, ""),
+        ("PACS_HOST=orthanc\n", HELD, ""),
+    ],
+    ids=["port-free", "held-by-this-stack", "mock-unset", "mock"],
+)
+def test_the_dicom_port_check_passes_what_it_should(tmp_path, kit, held, ours):
+    """A free port; this stack's own publication, which the update stops first; and the mock, which publishes none."""
+    result = run_check_ports(tmp_path, kit, held=held, ours=ours)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_xnat_dir_owner_follows_the_kits_flip_uid():
-    """xnat-web runs as the kit's FLIP_UID:FLIP_GID when set (the prod stack's `user:`), so that is who must
-    own its bind-mount sources; unset keeps the image's xnat user, and FLIP_GID alone unset follows FLIP_UID
-    (FLIP#1731)."""
+    """xnat-web runs as the kit's FLIP_UID:FLIP_GID when set (the stack file's `user:`, both environments), so
+    that is who must own its bind-mount sources; unset keeps the image's xnat user, and FLIP_GID alone unset
+    follows FLIP_UID (FLIP#1731)."""
     assert make_vars("XNAT_DIR_OWNER")["XNAT_DIR_OWNER"] == "1001:1001"
     assert make_vars("XNAT_DIR_OWNER", FLIP_UID="4242", FLIP_GID="4243")["XNAT_DIR_OWNER"] == "4242:4243"
     assert make_vars("XNAT_DIR_OWNER", FLIP_UID="4242")["XNAT_DIR_OWNER"] == "4242:4242"

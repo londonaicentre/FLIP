@@ -26,11 +26,13 @@ import json
 from logging import INFO
 from pathlib import Path
 
+import pandas as pd
 import torch
 from flip import FLIP
 from flip.flower.identity import client_identity, partition_cohort
+from flip.flower.model_state import exchange_arrays, load_exchange_arrays
 from flip.flower.privacy import flip_local_dp_mod
-from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
+from flwr.app import ConfigRecord, Context, Message, MetricRecord, RecordDict
 from flwr.clientapp import ClientApp
 from flwr.common import log
 from torch.utils.data import DataLoader, TensorDataset
@@ -55,7 +57,7 @@ def _load_config() -> dict:
         return json.load(fh)
 
 
-def _fetch_cohort(context: Context, client_name: str):
+def _fetch_cohort(context: Context, client_name: str) -> pd.DataFrame:
     """Fetch this client's cohort dataframe via FLIP.
 
     Deployed: each trust's data-access-api already serves a disjoint cohort, and
@@ -74,7 +76,7 @@ def _fetch_cohort(context: Context, client_name: str):
     return dataframe
 
 
-def _build_loaders(config: dict, dataframe) -> tuple[dict[str, DataLoader], torch.Tensor]:
+def _build_loaders(config: dict, dataframe: pd.DataFrame) -> tuple[dict[str, DataLoader], torch.Tensor]:
     """Split, preprocess and wrap the cohort into train/val/test loaders (+ loss pos_weight)."""
     train_df, val_df, test_df = split_frame(dataframe, config["VAL_SPLIT"], config["TEST_SPLIT"], config["SEED"])
     log(INFO, f"Split → train={len(train_df)}, val={len(val_df)}, test={len(test_df)}")
@@ -98,11 +100,9 @@ def _load_model_on_device(msg: Message) -> tuple[torch.nn.Module, torch.device]:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     log(INFO, "Using device: %s", device)
     model = get_model()
-    # strict=True (default) — server and client build get_model() from the same
-    # factory, so any missing/unexpected key means the wire format has drifted
-    # from the architecture; fail loudly instead of running with random weights
-    # in mismatched layers.
-    model.load_state_dict(msg.content["arrays"].to_torch_state_dict())
+    # Floating-point state only, so this site keeps its own integer buffers. A missing float entry
+    # or an unexpected key means server and client built different architectures: fail the round.
+    load_exchange_arrays(model, msg.content["arrays"])
     model.to(device)
     return model, device
 
@@ -165,7 +165,7 @@ def train(msg: Message, context: Context) -> Message:
         **per_epoch_metrics,
     }
 
-    model_record = ArrayRecord(model.state_dict())
+    model_record = exchange_arrays(model)
     site_config = ConfigRecord({"site": client_name})
     metric_record = MetricRecord(metrics)
     content = RecordDict({"arrays": model_record, "metrics": metric_record, "config": site_config})

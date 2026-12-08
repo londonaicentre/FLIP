@@ -49,7 +49,6 @@ from flip_api.model_services import (
     get_job_types,
     get_metrics,
     retrieve_logs_for_model,
-    retrieve_model_status_from_logs,
     retrieve_trusts_in_model,
     save_model,
 )
@@ -89,6 +88,7 @@ from flip_api.trusts_services import (
     admin_create_trust,
     get_trust_decisions,
     get_trusts,
+    trust_auto_upgrade,
     trust_kit,
     trusts_health_check,
     update_trust_status,
@@ -211,7 +211,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_all_models.router,
     get_metrics.router,
     retrieve_logs_for_model.router,
-    retrieve_model_status_from_logs.router,
     retrieve_trusts_in_model.router,
     save_model.router,
     # Private services
@@ -248,6 +247,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     admin_create_trust.router,
     get_trust_decisions.router,
     get_trusts.router,
+    trust_auto_upgrade.router,
     trust_kit.router,
     trusts_health_check.router,
     update_trust_status.router,

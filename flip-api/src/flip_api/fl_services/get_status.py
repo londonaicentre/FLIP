@@ -71,7 +71,6 @@ def match_trust_clients(
     return trust_client_statuses
 
 
-# [#114] ✅
 @router.get("/status", response_model=list[INetStatus])
 def get_status_endpoint(
     request: Request,

@@ -20,15 +20,15 @@ UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full
 # --- Load app-specific env ---
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
-.PHONY: run export sim download-checkpoints clean
+.PHONY: run export sim download-checkpoints clean help
 
 # --- Checkpoint download ---
 # The evaluation app needs the uploaded model checkpoint in app_files/ (the server loads it and
 # broadcasts the weights to clients over the validate task).
-download-checkpoints:
+download-checkpoints: ## Download the model checkpoint the evaluation scores into app_files/
 	@set -e; \
 	ckpt="$(notdir $(MODEL_CHECKPOINT_URL))"; \
 	dst="$(APP_DIR)/app_files/$$ckpt"; \
@@ -44,12 +44,12 @@ download-checkpoints:
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app and
 # invokes `make run`, which delegates to `sim` (the recipe/simulator path via job.py) after
 # ensuring the checkpoint is present.
-run: download-checkpoints sim
+run: download-checkpoints sim ## Download the checkpoint, then run in the simulator (what run-tutorial runs)
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_evaluation/ including meta.json, app/config/, and
 # app/custom/ (bundled flip/ package + staged app_files/ incl. the model.pt checkpoint).
-export: download-checkpoints
+export: download-checkpoints ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -61,11 +61,14 @@ export: download-checkpoints
 # FLIP-specific values are read from FLIP_PROJECT_ID and FLIP_QUERY env vars.
 # DEV_IMAGES_DIR/DEV_DATAFRAME are resolved to absolute paths so the simulator's client workers
 # (which run from the workspace dir, not here) find the LOCAL_DEV dataset.
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU, the dataset and the checkpoint)
 	DEV_IMAGES_DIR="$(abspath $(DEV_IMAGES_DIR))" \
 	DEV_DATAFRAME="$(abspath $(DEV_DATAFRAME))" \
 	$(UV_RUN) python job.py \
 		--n_clients 2
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

@@ -17,10 +17,11 @@ name: Build and Push Docker Image for MONAI Label
 # "Docker image builds").
 on:
   workflow_dispatch:
-  # Release builds (FLIP#1204): every image, at the tag — see AGENTS.md "Docker image builds".
+  # Release builds (FLIP#1204) come only from release.yml's dispatch at the tag. No push.tags: a
+  # hand-pushed release or staging candidate skips this ~10 GB image, which no staging trust runs, so
+  # a trust with MONAI Label on cannot run a candidate tag (FLIP#2180).
   push:
     branches: [main, develop]
-    tags: ['v*.*.*']
     paths:
       - "trust/monailabel/**"
       - ".github/workflows/docker_build_monailabel.yml"

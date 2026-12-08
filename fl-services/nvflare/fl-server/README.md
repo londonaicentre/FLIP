@@ -55,6 +55,14 @@ That file registers `JobSchedulingReporter` (FLIP#1390):
 - When FLARE's scheduler holds a job because a Trust cannot provide the GPUs its `resource_spec` asks for, the reporter records this in the model's activity feed.
 - On the scheduler's last try, it marks the model `ERROR`.
 
+It also registers `ReactivatedClientOrg` (FLIP#2158), for NVFLARE 2.9 only:
+
+- After the FL server restarts, a client that is still running reconnects with the token it holds, and NVFLARE 2.9 takes it back without the organisation from its certificate. Study registration then refuses every job with `Sites [...] are unknown or do not belong to org` until the Trust restarts its FL client.
+- The component gives each such client the server certificate's organisation, which is the one FLIP issues every site of a net in, so jobs are accepted again without a restart at any Trust. It logs each client it sets.
+- NVFLARE 2.10 reads the organisation from the client's certificate (NVIDIA/NVFlare#5900). Remove the component when FLIP moves to it.
+
+The FL API covers the other half of a server restart: NVFLARE recreates a lost admin session on any command but a job upload, so `FLIP_Session.submit_job` lists one job first.
+
 FLARE merges every `local/*__p_resources.json` into the config of the server's parent process, which runs the job scheduler. It never merges them into a job, so the provisioned `resources.json` stays untouched. See
 [GPU requirements and FLARE's scheduler](../../../docs/source/components/component-fl-nets.rst).
 

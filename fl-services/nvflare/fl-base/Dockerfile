@@ -13,18 +13,22 @@
 FROM python:3.13-slim-bookworm AS base
 
 ARG LOCAL_DEV=false
-# Set log level
+# Job code runs as the image user, so everything it imports stays root-owned. PYTHONSAFEPATH keeps the
+# working directory off sys.path; the placeholder PYTHONPATH stops sub_start.sh's trailing ':' adding it back.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:${PATH}"
+    PYTHONSAFEPATH=1 \
+    PYTHONPATH=/opt/flip/empty-pythonpath \
+    PATH="/opt/flip/.venv/bin:${PATH}"
+RUN mkdir -p /opt/flip/empty-pythonpath && chmod 555 /opt/flip/empty-pythonpath
 
 # Minimal OS deps including procps for pkill
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends procps ca-certificates gettext-base && \
+    apt-get install -y --no-install-recommends procps ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
 # Add uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /uvx /bin/
 
 WORKDIR /app
 
@@ -44,46 +48,31 @@ WORKDIR /app
 # 1000 also matches the ubuntu uid that EC2/on-prem trust hosts stage kits as, which
 # is why it was chosen — see deploy/aws/efs.tf.
 # USER is NOT set here — derived images (fl-server, fl-client) switch after their
-# own COPY/RUN so the user owns the files those instructions create. Created
-# before the uv sync below so the final chown lands in the same layer as the
-# venv it's chowning, rather than copying the whole (multi-GB) venv up into a
-# separate layer — see the sync+chown RUN for why that ordering matters.
+# own COPY/RUN.
 ARG UID=1000
 ARG GID=1000
 ARG UNAME=flip
 RUN groupadd -g ${GID} ${UNAME} && \
     useradd -u ${UID} -g ${GID} -m -d /home/${UNAME} -s /bin/bash ${UNAME}
 
-# Sync the project into a new environment, using the frozen lockfile
-# Copy necessary files for building the flip package
-COPY flip-utils/pyproject.toml flip-utils/uv.lock flip-utils/README.md ./
-COPY flip-utils/docs/ ./docs/
-COPY flip-utils/flip/ ./flip/
+# Sync the project into a new environment, using the frozen lockfile.
+# Build input only: flip-utils is installed non-editable below, so nothing imports this tree at run
+# time, and it sits outside the world-writable workspace.
+COPY flip-utils/pyproject.toml flip-utils/uv.lock flip-utils/README.md /opt/flip-utils/
+COPY flip-utils/docs/ /opt/flip-utils/docs/
+COPY flip-utils/flip/ /opt/flip-utils/flip/
 
-# Sync dependencies using uv, then chown the result in the same layer.
+# Sync dependencies using uv into the venv at /opt/flip/.venv (UV_PROJECT_ENVIRONMENT; the path is
+# part of this image's contract — the chart's job-pod pruner calls /opt/flip/.venv/bin/python).
 # If LOCAL_DEV is set to true, install dev dependencies as well, else --no-dev
 # --frozen ensures exact versions from uv.lock are used
 # Install the nvflare extra (this image's FL backend; FLIP#1047) and the full ML extra
-# --compile-bytecode ships the venv's .pyc files (FLIP#1782). PYTHONDONTWRITEBYTECODE
-# stops runtime writes only, so without them every FL job process compiled torch,
-# MONAI and NVFLARE from source on each start (~7-11 s, 2.6 s with them).
-# Chaining the chown onto this RUN (rather than a separate layer) matters: the
-# venv this creates is ~7GB, and overlayfs copies up every byte a later layer
-# touches. A standalone `chown -R /app` after this step would copy the whole
-# venv into a new layer, roughly doubling the image; doing it here chowns the
-# venv while it's still being written in its own layer, so nothing is copied.
-#
-# The two chmods are deliberately NOT recursive, for that same reason and because
-# nothing more is needed (FLIP#1171). The dev composes run this image as the host
-# user's uid with this image's gid, and the only writes that then need group
-# permission are *new entries* in these two directories: FLARE creates /app/pid.fl
-# and a /app/<job-id>/ workspace per run, and torch creates $HOME/.cache when the
-# model persistor builds its model. Creating an entry needs write on the directory,
-# not on its contents — so `chmod -R` would copy the venv up for no benefit, and
-# would additionally make every installed file group-writable, which is a
-# permission grant this does not need and should not make.
-# /app itself is also world-writable, sticky: a kit's FLIP_UID (FLIP#1731) is neither this
-# user nor in its group and still has to create those entries. The files under it are untouched.
-RUN uv sync --frozen --no-cache --compile-bytecode --extra nvflare --extra full $(if [ "$LOCAL_DEV" = "true" ]; then echo "--dev"; else echo "--no-dev"; fi) && \
-    chown -R ${UNAME}:${UNAME} /app && \
+# --compile-bytecode ships the venv's .pyc files (FLIP#1782), so the runtime never writes there.
+# --no-editable: flip goes into site-packages, so no .pth puts a source tree on sys.path. Nothing is
+# chowned — the venv and the scripts in /opt/flip are read-only to the runtime user.
+# The chmods stay non-recursive (FLIP#1171): a later layer would copy the ~7GB venv up. /app is only the
+# workspace, 1777 for a kit's FLIP_UID (FLIP#1731); it holds no code.
+RUN cd /opt/flip-utils && \
+    UV_PROJECT_ENVIRONMENT=/opt/flip/.venv uv sync --frozen --no-cache --compile-bytecode --no-editable \
+      --extra nvflare --extra full $(if [ "$LOCAL_DEV" = "true" ]; then echo "--dev"; else echo "--no-dev"; fi) && \
     chmod 1777 /app && chmod g+rwX /home/${UNAME}

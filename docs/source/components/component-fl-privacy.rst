@@ -57,7 +57,7 @@ Shmatikov, "Privacy-preserving deep learning", CCS '15). The filter:
 - truncates the remaining components to ``±gamma``.
 
 The templates use the FLARE defaults, ``percentile=10`` and ``gamma=0.01`` (share the top 90 %, clip at 0.01).
-The ``evaluation`` templates have no filter: they send metrics, not weights.
+The ``evaluation`` and ``inference`` templates have no filter: they train nothing and send metrics, not weights.
 
 The filter is set in the template's ``config_fed_client.json``, which an upload cannot replace, so every FLIP run
 uses these values. In your own FLARE runs (the simulator, or a job exported with
@@ -127,8 +127,13 @@ Also worth knowing:
   each round's pre-clip norm and the factor it scaled the update by, and warns when that factor is below a tenth;
   set ``dp-clipping-norm`` in your ``app/config.toml`` near the norms it reports (FLIP#1754).
 - **It applies to training rounds only**, not evaluation, matching the FLARE filter's scope.
-- **Integer buffers pass through unprivatised.** Counters such as BatchNorm's ``num_batches_tracked`` are step
-  counts, not learned parameters.
+- **The update must be floating point.** Clipping and noise cannot privatise an integer, and a counter such as
+  BatchNorm's ``num_batches_tracked`` reveals how many steps a site trained. The apps therefore never send integer
+  buffers: ``flip.flower.model_state.exchange_arrays`` builds the record from the floating-point state, and
+  ``load_exchange_arrays`` loads one while keeping the site's own counters. An update that still carries an integer
+  array is refused.
+- **The mechanism is Flower's** ``LocalDpMod``. FLIP's mod builds it from the run config each round and adds the
+  checks and the clipping report above.
 
 .. warning::
 

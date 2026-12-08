@@ -83,6 +83,17 @@ The ``flip`` package is organized into logical modules:
      backward or metric accumulation. ``log`` accepts a warning callback such as
      ``logger.warning``; ``context`` names the phase and batch position.
 
+``flip.studies``
+   Fetching a cohort's studies in an app's datalist build:
+
+   - ``StudyFetcher(flip, project_id, resource_type, min_fetched_fraction=None)`` — ``fetch(accession_id)``
+     returns the study's folder, or ``None`` when imaging-api answers 404 for it (skipped and counted); any
+     other error is raised. A study named on several cohort rows is fetched and counted once, and a row with
+     no accession id is passed over. ``check()`` raises ``TooFewStudiesError`` when less than ``min_fetched_fraction``
+     (default ``DEFAULT_MIN_FETCHED_FRACTION``, 0.5) of the studies were fetched. ``metrics(training_samples)``
+     gives ``STUDIES_FETCHED``, ``STUDIES_SKIPPED`` and ``TRAINING_SAMPLES`` to report as the site's metrics
+     (``TRAINING_SAMPLES`` alone when no study was asked for, as with a local folder in the simulator).
+
 ``flip.nvflare``
    FLARE-specific components:
 
@@ -96,13 +107,19 @@ The ``flip`` package is organized into logical modules:
    - ``server_site_config.py`` — Registers FLIP's server site components at fl-server start
      (``python -m flip.nvflare.server_site_config``), among them ``JobSchedulingReporter``, which
      relays FLARE's scheduling verdict to the hub
+   - ``site_config.py`` — Renders each kit's ``local/<name>.json.default`` (kept as it is) to
+     ``local/<name>.json`` with this deployment's log level and GPUs, and sets the server port in
+     ``startup/fed_client.json``, at fl-client and fl-server start (``python -m flip.nvflare.site_config``)
 
 ``flip.flower``
    Flower-specific helpers:
 
    - ``strategy.py`` — ``FlipFedAvg`` (FedAvg with FLIP hub telemetry and optional best-model
      selection) and ``min_clients_from_run_config``
-   - ``privacy.py`` — ``flip_local_dp_mod``, the client-side local differential-privacy mod
+   - ``model_state.py`` — ``exchange_arrays`` / ``load_exchange_arrays``, the floating-point model state a
+     Flower app sends; integer buffers stay local
+   - ``privacy.py`` — ``flip_local_dp_mod``, the client-side local differential-privacy mod (Flower's
+     ``LocalDpMod``, configured from the run config)
    - ``selection.py`` — ``BestModelSelector``, best-model tracking across rounds
    - ``metrics.py`` — Server-side metrics collection and reporting for Flower runs
    - ``progress.py`` — Progress/status reporting helpers for Flower runs
@@ -138,12 +155,13 @@ Type                         Description
 ``standard``                 Federated training with FedAvg aggregation (default)
 ``evaluation``               Distributed model evaluation without training
 ``fed_opt``                  Custom federated optimization with flexible aggregation strategies
+``inference``                Running a model at each trust with no training and no labels (FLARE only)
 ``fingerprint``              Pooled nnU-Net dataset fingerprint, nothing trained (Flower only)
 ===========================  ====================================================================================
 
 The FLARE backend additionally ships a template directory under
 ``fl-apps/nvflare/`` for each Client-API job type (``standard``,
-``evaluation``, ``fed_opt``); the template names match the
+``evaluation``, ``fed_opt``, ``inference``); the template names match the
 ``JobType`` enum values above. The Flower backend ships its own ``standard``,
 ``evaluation`` and ``fingerprint`` templates under ``fl-apps/flower/`` — selected at the deploy
 layer by ``FL_BACKEND=flower``.

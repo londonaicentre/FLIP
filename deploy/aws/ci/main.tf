@@ -76,6 +76,7 @@ module "terraform_ci" {
   power_workflow_file            = var.power_workflow_file
   drift_workflow_file            = var.drift_workflow_file
   flip_api_secret_name           = var.flip_api_secret_name
+  flower_hub_secret_name         = var.flower_hub_secret_name
   managed_role_names             = var.managed_role_names
   managed_instance_profile_names = var.managed_instance_profile_names
   attachable_managed_policies    = var.attachable_managed_policies

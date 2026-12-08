@@ -14,26 +14,40 @@
 # listed project's OMOP rows into a reachable omop-db (the DICOM vocabulary first, skipped when
 # present) and the matching studies into a reachable Orthanc over REST. The one seeding
 # procedure shared by the Kubernetes chart's trust-seed hook and the EC2 playbook, so both run
-# exactly what `make -C trust ensure-seeded` runs on a dev host — the same two loaders, the same
-# flags — from an image that has python and uv and nothing else (ghcr.io/astral-sh/uv).
+# what `make -C trust ensure-seeded` runs on a dev host — the same two loaders and the same
+# empty-store rule — from an image that has python and uv and nothing else (ghcr.io/astral-sh/uv).
 #
 # The loaders are the repository's own: trust/omop-db's omop_db_tools and trust/orthanc/
 # seed_orthanc.py. Where they come from is the caller's choice —
 #   TOOLS_SPEC   a uv requirement for omop-db-tools; default: the FLIP source archive at FLIP_REF
 #                (a tarball, since the slim image has no git); EC2 passes a local checkout path.
 #   SEEDER       the seed_orthanc.py to run; default: the raw file at FLIP_REF; EC2 a local copy.
+#   TRUST_DATA_MANIFEST  trust/.data_manifest.json, the pinned version's commit and the sha256 of
+#                every file in it; default: the raw file at FLIP_REF; EC2 a local copy. The loaders
+#                refuse a file whose bytes differ, and a TRUST_DATA_VERSION the manifest does not pin.
 # Everything else is plain environment:
 #   OMOP_DB_HOST OMOP_DB_PORT OMOP_POSTGRES_USER OMOP_POSTGRES_PASSWORD OMOP_POSTGRES_DB
 #   ORTHANC_URL and either ORTHANC_USERNAME + ORTHANC_PASSWORD or ORTHANC_REGISTERED_USERS (the
 #   JSON user map Orthanc itself reads; its first entry is used)
 #   TRUST_DATA_VERSION (the dataset tag) HF_TRUST_DATA_REPO PROJECTS SOURCE_TRUST NUM_TRUSTS
+#   FL_SLOT (optional: the trust's FL slot number, set only when SOURCE_TRUST is the default for it;
+#   past NUM_TRUSTS, a line says the partition is shared)
 #   SEED_OMOP / SEED_ORTHANC ("true" to run that half) VOCAB_DICOM_BUNDLE WORK_DIR (scratch)
-#   FORCE_DICOM_VOCAB ("1" to reload the DICOM vocabulary over one that reports itself present)
+#   FORCE_DICOM_VOCAB ("1" to reload the DICOM vocabulary over one that reports itself present;
+#   on a database that holds data, that reload is all it does)
+#   RESEED ("true" to seed a store that already holds data, Orthanc clearing the listed projects'
+#   studies first: how a trust moves to a new data version)
 #   UV_EXCLUDE_NEWER (the dependency cooldown; default the repository's "3 days")
+#
+# Each half seeds only a store that is still empty (FLIP#2111), the rule `make -C trust
+# ensure-seeded` applies on a Compose host: OMOP with no omop.image_occurrence row (persons alone
+# may be Synthea's), Orthanc with no study. So a re-run — every Helm upgrade runs the hook — fetches
+# and loads nothing on a seeded trust, and a data-version bump is an explicit RESEED=true. A run that
+# fails part-way leaves a store that is no longer empty, which a re-run would then skip: the failure
+# is the signal (the chart's hook does not retry), and RESEED=true is the way to finish the load.
 set -euo pipefail
 
 WORK_DIR="${WORK_DIR:-/work}"
-FLIP_REF="${FLIP_REF:-develop}"
 HF_TRUST_DATA_REPO="${HF_TRUST_DATA_REPO:-aicentreflip/trust-data}"
 # Only projects the dataset publishes BOTH tables and a DICOM set for: one list drives both
 # halves, and since FLIP#1221 spleen and brain_mri publish tables only (their DICOMs are
@@ -41,8 +55,8 @@ HF_TRUST_DATA_REPO="${HF_TRUST_DATA_REPO:-aicentreflip/trust-data}"
 PROJECTS="${PROJECTS:-cxr_project}"
 NUM_TRUSTS="${NUM_TRUSTS:-2}"
 VOCAB_DICOM_BUNDLE="${VOCAB_DICOM_BUNDLE:-vocab_dicom_paulnagy_20260109}"
-TOOLS_SPEC="${TOOLS_SPEC:-omop-db-tools @ https://github.com/londonaicentre/FLIP/archive/${FLIP_REF}.tar.gz#subdirectory=trust/omop-db}"
-SEEDER="${SEEDER:-https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/orthanc/seed_orthanc.py}"
+TOOLS_SPEC="${TOOLS_SPEC:-omop-db-tools @ https://github.com/londonaicentre/FLIP/archive/${FLIP_REF:?the FLIP git ref to fetch the tools at, or set TOOLS_SPEC}.tar.gz#subdirectory=trust/omop-db}"
+SEEDER="${SEEDER:-https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF:?the FLIP git ref to fetch the seeder at, or set SEEDER}/trust/orthanc/seed_orthanc.py}"
 : "${TRUST_DATA_VERSION:?the dataset tag to seed at (trust/.data_version)}"
 : "${SOURCE_TRUST:?the source_trust partition this trust receives}"
 
@@ -89,27 +103,62 @@ for attempt in range(1, 4):
 PY
 }
 
-echo "seed_trust: source_trust ${SOURCE_TRUST} of ${NUM_TRUSTS}; projects [${PROJECTS}]; data version ${TRUST_DATA_VERSION}; tools ${TOOLS_SPEC}"
+# The DICOM vocabulary, loaded first so the projects' imaging concepts resolve. The loader's "already
+# loaded" signal is a single scaffolding concept, committed before the concepts and relationships it
+# precedes — so a crash, an OOM or an evicted pod between those loads leaves a database that reports
+# itself loaded while holding an incomplete vocabulary, and every later run skips straight past it.
+# FORCE_DICOM_VOCAB=1 is the way back, the same escape `make -C trust/omop-db load-dicom-vocab` has;
+# it reloads, duplicating concept_relationship rows (no unique key there), the lesser of the two states.
+dicom_vocab() {
+  local vocab="${WORK_DIR}/${VOCAB_DICOM_BUNDLE}" mode=--skip-if-loaded path="omop-vocab/${VOCAB_DICOM_BUNDLE}.zip"
+  # A zip, fetched now or left by an earlier run, is checked before it is loaded.
+  if [ ! -d "${vocab}" ]; then
+    [ -f "${vocab}.zip" ] || fetch "https://huggingface.co/datasets/${HF_TRUST_DATA_REPO}/resolve/${TRUST_DATA_VERSION}/${path}" "${vocab}.zip"
+    tools python -m omop_db_tools.dataset verify --revision "${TRUST_DATA_VERSION}" --path-in-repo "${path}" "${vocab}.zip" ||
+      { rm -f "${vocab}.zip"; exit 1; }
+  fi
+  [ "${FORCE_DICOM_VOCAB:-}" = "1" ] && mode=--force
+  tools python -m omop_db_tools.load_dicom_vocab --vocab-dir "${vocab}" "${mode}"
+}
 
-if [ "${SEED_OMOP:-true}" = "true" ]; then
-  wait_tcp "${OMOP_DB_HOST:?}" "${OMOP_DB_PORT:?}"
-  # shellcheck disable=SC2086
-  tools python -m omop_db_tools.dataset fetch --revision "${TRUST_DATA_VERSION}" --dest "${WORK_DIR}/canonical" --projects ${PROJECTS}
-  VOCAB="${WORK_DIR}/${VOCAB_DICOM_BUNDLE}"
-  [ -f "${VOCAB}.zip" ] || [ -d "${VOCAB}" ] || fetch "https://huggingface.co/datasets/${HF_TRUST_DATA_REPO}/resolve/${TRUST_DATA_VERSION}/omop-vocab/${VOCAB_DICOM_BUNDLE}.zip" "${VOCAB}.zip"
-  # The loader's "already loaded" signal is a single scaffolding concept, committed before the
-  # concepts and relationships it precedes — so a crash, an OOM or an evicted pod between those
-  # loads leaves a database that reports itself loaded while holding an incomplete vocabulary,
-  # and every later run skips straight past it. FORCE_DICOM_VOCAB=1 is the way back, the same
-  # escape `make -C trust/omop-db load-dicom-vocab` has; it reloads, duplicating
-  # concept_relationship rows (no unique key there), which is the lesser of the two states.
-  if [ "${FORCE_DICOM_VOCAB:-}" = "1" ]; then VOCAB_MODE=--force; else VOCAB_MODE=--skip-if-loaded; fi
-  tools python -m omop_db_tools.load_dicom_vocab --vocab-dir "${VOCAB}" "${VOCAB_MODE}"
-  # shellcheck disable=SC2086
-  tools python -m omop_db_tools.import_tables --trust-index "${SOURCE_TRUST}" --num-trusts "${NUM_TRUSTS}" \
-    --partition source_trust --clean projects --projects ${PROJECTS} --data-dir "${WORK_DIR}/canonical"
-else
+if [ -z "${TRUST_DATA_MANIFEST:-}" ]; then
+  TRUST_DATA_MANIFEST="${WORK_DIR}/data_manifest.json"
+  fetch "https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF:?the FLIP git ref to fetch the dataset manifest at, or set TRUST_DATA_MANIFEST}/trust/.data_manifest.json" "${TRUST_DATA_MANIFEST}"
+fi
+export TRUST_DATA_MANIFEST
+
+echo "seed_trust: source_trust ${SOURCE_TRUST} of ${NUM_TRUSTS}; projects [${PROJECTS}]; data version ${TRUST_DATA_VERSION}; tools ${TOOLS_SPEC}"
+# The default partition is the slot wrapped round the dataset's (FLIP#2234); say so, as nothing else does.
+if [ "${FL_SLOT:-0}" -gt "${NUM_TRUSTS}" ] 2>/dev/null; then
+  echo "seed_trust: FL slot ${FL_SLOT} is past the sample data's ${NUM_TRUSTS} partitions: seeding partition ${SOURCE_TRUST} by default, which another trust may hold too. SOURCE_TRUST (Helm: trustData.seed.sourceTrust) picks one."
+fi
+
+RESEED="${RESEED:-false}"
+
+if [ "${SEED_OMOP:-true}" != "true" ]; then
   echo "seed_trust: OMOP half disabled (SEED_OMOP=${SEED_OMOP:-})"
+else
+  wait_tcp "${OMOP_DB_HOST:?}" "${OMOP_DB_PORT:?}"
+  OMOP_HELD="$(tools python -m omop_db_tools.import_tables --trust-index "${SOURCE_TRUST}" --holds-data)"
+  case "${OMOP_HELD}" in
+    yes | no) ;;
+    *) echo "seed_trust: the OMOP probe answered '${OMOP_HELD}', not yes or no: stopping" >&2; exit 1 ;;
+  esac
+  if [ "${OMOP_HELD}" = yes ] && [ "${RESEED}" != "true" ]; then
+    if [ "${FORCE_DICOM_VOCAB:-}" = "1" ]; then
+      echo "seed_trust: OMOP holds data; reloading only the DICOM vocabulary (FORCE_DICOM_VOCAB=1)"
+      dicom_vocab
+    else
+      echo "seed_trust: OMOP already holds data, left as it is (RESEED=true re-seeds it)"
+    fi
+  else
+    # shellcheck disable=SC2086
+    tools python -m omop_db_tools.dataset fetch --revision "${TRUST_DATA_VERSION}" --dest "${WORK_DIR}/canonical" --projects ${PROJECTS}
+    dicom_vocab
+    # shellcheck disable=SC2086
+    tools python -m omop_db_tools.import_tables --trust-index "${SOURCE_TRUST}" --num-trusts "${NUM_TRUSTS}" \
+      --partition source_trust --clean projects --projects ${PROJECTS} --data-dir "${WORK_DIR}/canonical"
+  fi
 fi
 
 if [ "${SEED_ORTHANC:-false}" = "true" ]; then
@@ -117,20 +166,33 @@ if [ "${SEED_ORTHANC:-false}" = "true" ]; then
     # Orthanc's own user map (as the chart holds it); the seeder wants one login.
     eval "$(python3 -c 'import json, os, shlex; u, p = next(iter(json.loads(os.environ["ORTHANC_REGISTERED_USERS"]).items())); print(f"export ORTHANC_USERNAME={shlex.quote(u)} ORTHANC_PASSWORD={shlex.quote(p)}")')"
   fi
-  python3 - <<'PY'
-import base64, os, sys, time, urllib.request
-url = os.environ["ORTHANC_URL"] + "/system"
+  # Waits for Orthanc, then prints how many studies it holds.
+  STUDIES="$(python3 - <<'PY'
+import base64, json, os, sys, time, urllib.error, urllib.request
+url = os.environ["ORTHANC_URL"] + "/statistics"
 auth = base64.b64encode(f'{os.environ["ORTHANC_USERNAME"]}:{os.environ["ORTHANC_PASSWORD"]}'.encode()).decode()
 for _ in range(60):
     try:
-        urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Basic " + auth}), timeout=5).close(); sys.exit(0)
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Basic " + auth}), timeout=5) as r:
+            print(int(json.load(r).get("CountStudies", 0))); sys.exit(0)
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):  # a wrong login, not an Orthanc still starting
+            sys.exit(f"{url} refused the login ({error.code}): check ORTHANC_USERNAME / ORTHANC_REGISTERED_USERS")
+        time.sleep(5)
     except Exception:
         time.sleep(5)
 sys.exit(f"{url} not reachable after 5 minutes")
 PY
-  # shellcheck disable=SC2086
-  uv run --no-project "${SEEDER}" --trust-index "${SOURCE_TRUST}" --projects ${PROJECTS} \
-    --revision "${TRUST_DATA_VERSION}" --orthanc-url "${ORTHANC_URL:?}" --cache-dir "${WORK_DIR}/dicom"
+)"
+  if [ "${STUDIES}" -gt 0 ] && [ "${RESEED}" != "true" ]; then
+    echo "seed_trust: Orthanc already holds ${STUDIES} studies, left as they are (RESEED=true re-seeds it)"
+  else
+    CLEAR=""
+    [ "${RESEED}" = "true" ] && CLEAR=--clear-projects
+    # shellcheck disable=SC2086
+    uv run --no-project "${SEEDER}" --trust-index "${SOURCE_TRUST}" --projects ${PROJECTS} \
+      --revision "${TRUST_DATA_VERSION}" --orthanc-url "${ORTHANC_URL:?}" --cache-dir "${WORK_DIR}/dicom" ${CLEAR}
+  fi
 else
   echo "seed_trust: Orthanc half disabled (SEED_ORTHANC=${SEED_ORTHANC:-})"
 fi

@@ -203,7 +203,15 @@ def test_add_fl_backend_job_id_updates_db(fl_job_id, fake_session):
 def test_submit_job_raises_when_no_job_id(mock_post, fl_job_id, model_id, fake_session):
     mock_post.return_value = ""
     with pytest.raises(ValueError, match="No backend job id returned"):
-        fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj")
+        fl_service.submit_job(
+            fl_job_id,
+            "endpoint",
+            model_id,
+            fake_session,
+            study="proj",
+            trusts=["Trust_1"],
+            fl_backend=FLBackend.FLOWER,
+        )
 
 
 # TODO add tests for fetch_server_status, fetch_client_status
@@ -359,9 +367,12 @@ def test_start_training_with_config(
         endpoint="endpoint",
         bundle_urls=["url"],
         session=fake_session,
+        fl_backend=FLBackend.FLOWER,
     )
     mock_upload.assert_called_once()
     mock_submit.assert_called_once()
+    assert mock_submit.call_args.kwargs["trusts"] == ["client1"]
+    assert mock_submit.call_args.kwargs["fl_backend"] == FLBackend.FLOWER
     mock_encrypt.assert_called_once_with("proj", context=PROJECT_ID_CONTEXT)
 
 
@@ -393,6 +404,7 @@ def test_start_training_mints_a_job_credential_and_keeps_only_its_hash(
         endpoint="endpoint",
         bundle_urls=["url"],
         session=fake_session,
+        fl_backend=FLBackend.FLOWER,
     )
 
     sent = mock_upload.call_args.args[1].job_credential
@@ -447,6 +459,7 @@ def test_start_training_stops_when_job_no_longer_in_progress(
             endpoint="endpoint",
             bundle_urls=["url"],
             session=fake_session,
+            fl_backend=FLBackend.FLOWER,
         )
 
     assert mock_upload.call_count == uploads
@@ -566,6 +579,7 @@ EVAL_MODELS = {"models": {"arkplus": {"checkpoint": "weights.pt", "path": "ArkPl
             "evaluator.py",
             ["config.json", "evaluator.py"],
         ),
+        ("inference", "inference", EVAL_MODELS, "weights.pt", "inference.py", ["config.json", "inference.py"]),
         (
             "standard",
             "standard",
@@ -575,7 +589,7 @@ EVAL_MODELS = {"models": {"arkplus": {"checkpoint": "weights.pt", "path": "ArkPl
             ["trainer.py", "validator.py", "config.json", "models.py"],
         ),
     ],
-    ids=["evaluation", "evaluation_client_api", "standard"],
+    ids=["evaluation", "evaluation_client_api", "inference", "standard"],
 )
 @patch("flip_api.fl_services.services.fl_service.JobRequiredFiles.is_valid_job_type", return_value=True)
 @patch("flip_api.fl_services.services.fl_service.verify_bundle_paths")
@@ -633,6 +647,37 @@ def test_bundle_nvflare_application_diverts_server_checkpoint(
     # verify_bundle_paths is told which files were diverted.
     _, verify_kwargs = mock_verify.call_args
     assert verify_kwargs["server_checkpoints"] == {checkpoint}
+
+
+# An inference job may name a model the trust's image already holds: an empty ``models`` entry. Nothing is then
+# diverted to the server, and the app's files reach the clients as usual.
+@patch("flip_api.fl_services.services.fl_service.JobRequiredFiles.is_valid_job_type", return_value=True)
+@patch("flip_api.fl_services.services.fl_service.verify_bundle_paths")
+@patch("flip_api.fl_services.services.fl_service.JobRequiredFiles.get_required_files")
+@patch("flip_api.fl_services.services.fl_service.S3Client")
+def test_bundle_nvflare_application_inference_without_checkpoint(
+    mock_s3, mock_required, mock_verify, mock_is_valid, model_id, mocked_settings
+):
+    model_bucket = mocked_settings.SCANNED_MODEL_FILES_BUCKET
+    dest_bucket = mocked_settings.FL_APP_DESTINATION_BUCKET
+    required = ["config.json", "inference.py"]
+    write_base_tree(mocked_settings.FL_APP_BASE_DIR, "nvflare", "inference", ["app/custom/flip.py", "meta.json"])
+
+    mock_client = mock_s3.return_value
+    mock_client.get_object.return_value = _config_json({"job_type": "inference", "models": {"totalsegmentator": {}}})
+    mock_required.return_value = required
+    mock_client.list_objects.side_effect = [[f"{model_bucket}/{model_id}/{f}" for f in required], []]
+    mock_client.copy_object.return_value = None
+    mock_client.object_exists.return_value = False
+    mock_verify.return_value = None
+
+    fl_service.bundle_nvflare_application(model_id)
+
+    destinations = [call.args[1] for call in mock_client.copy_object.call_args_list if len(call.args) >= 2]
+    assert not any("/server_checkpoints/" in destination for destination in destinations)
+    assert f"{dest_bucket}/{model_id}/app/custom/inference.py" in destinations
+    _, verify_kwargs = mock_verify.call_args
+    assert verify_kwargs["server_checkpoints"] == set()
 
 
 @patch("flip_api.fl_services.services.fl_service.JobRequiredFiles.is_valid_job_type", return_value=True)
@@ -1449,10 +1494,62 @@ def test_submit_job_persists_backend_id_on_success(mock_post, mock_add, fl_job_i
     """A valid backend job id from the FL API is persisted against the FLJob row."""
     mock_post.return_value = "backend-job-99"
 
-    fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study="proj")
+    fl_service.submit_job(
+        fl_job_id, "endpoint", model_id, fake_session, study="proj", trusts=["Trust_1"], fl_backend=FLBackend.FLOWER
+    )
+
+    mock_post.assert_called_once_with(
+        f"endpoint/submit_job/{model_id}",
+        timeout=fl_service.flower_submit_timeout_seconds(1),
+        params=[
+            ("study", "proj"),
+            ("trusts", "Trust_1"),
+            (
+                "deadline_seconds",
+                str(fl_service.flower_submit_timeout_seconds(1) - fl_service.SUBMIT_JOB_ANSWER_MARGIN_SECONDS),
+            ),
+        ],
+    )
+    mock_add.assert_called_once_with(fl_job_id, "backend-job-99", fake_session)
+
+
+@patch("flip_api.fl_services.services.fl_service.add_fl_backend_job_id")
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_an_nvflare_submit_is_sent_as_before_flower_runs_were_scoped(
+    mock_post, mock_add, fl_job_id, model_id, fake_session
+):
+    """NVFLARE's submit has its own short wait and only the study; the trusts and the deadline are Flower's (#2162)."""
+    mock_post.return_value = "backend-job-99"
+
+    fl_service.submit_job(
+        fl_job_id,
+        "endpoint",
+        model_id,
+        fake_session,
+        study="proj",
+        trusts=["Trust_1", "Trust_2"],
+        fl_backend=FLBackend.NVFLARE,
+    )
 
     mock_post.assert_called_once_with(f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", "proj")])
-    mock_add.assert_called_once_with(fl_job_id, "backend-job-99", fake_session)
+
+
+def test_the_submit_wait_grows_with_the_trusts_of_the_run():
+    """A Flower submit resets the SuperLink to the run's trusts' keys, each registered in up to 30 s (#2162)."""
+    assert fl_service.flower_submit_timeout_seconds(1) == (
+        fl_service.SUBMIT_JOB_TIMEOUT_BASE_SECONDS + fl_service.SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS
+    )
+    assert fl_service.flower_submit_timeout_seconds(3) - fl_service.flower_submit_timeout_seconds(2) == (
+        fl_service.SUBMIT_JOB_TIMEOUT_PER_TRUST_SECONDS
+    )
+
+
+def test_an_nvflare_job_is_given_longer_to_reach_its_fl_server_than_upload_and_submit_may_take():
+    """The job watchdog fails a job with no backend id after FL_JOB_PREPARE_TIMEOUT_MINUTES: not while the hub
+    still waits for the submit that would start it. The margin is for bundling the app before the upload."""
+    prepare = Settings.model_fields["FL_JOB_PREPARE_TIMEOUT_MINUTES"].default * 60
+
+    assert prepare - (fl_service.UPLOAD_APP_TIMEOUT_SECONDS + fl_service.NVFLARE_SUBMIT_JOB_TIMEOUT_SECONDS) >= 300
 
 
 # --- check_server_status / check_client_status (the raw FL-API calls) ----------------------------
@@ -2587,7 +2684,7 @@ class TestNormaliseJobType:
     def test_pre_rename_aliases_resolve_against_the_real_manifest(self, real_manifest_settings, alias, resolved):
         assert fl_service._normalise_job_type(alias, FLBackend.NVFLARE) == resolved
 
-    @pytest.mark.parametrize("job_type", ["standard", "evaluation", "fed_opt"])
+    @pytest.mark.parametrize("job_type", ["standard", "evaluation", "fed_opt", "inference"])
     def test_plain_names_pass_through_against_the_real_manifest(self, real_manifest_settings, job_type):
         assert fl_service._normalise_job_type(job_type, FLBackend.NVFLARE) == job_type
 
@@ -2684,7 +2781,9 @@ def _start(model_id, fl_job_id, fake_session, job, upload_reply=None):
         ),
         patch("flip_api.model_services.services.model_service.add_log") as add_log,
     ):
-        fl_service.start_training(model_id, fl_job_id, ["Trust_1"], "endpoint", ["url"], fake_session)
+        fl_service.start_training(
+            model_id, fl_job_id, ["Trust_1"], "endpoint", ["url"], fake_session, fl_backend=FLBackend.FLOWER
+        )
     return upload.call_args.args[1], [(c.args[1], c.kwargs.get("success", True)) for c in add_log.call_args_list]
 
 
@@ -2789,6 +2888,7 @@ def test_start_training_submits_under_the_project_study(
         endpoint="endpoint",
         bundle_urls=["url"],
         session=fake_session,
+        fl_backend=FLBackend.FLOWER,
     )
 
     assert mock_submit.call_args.kwargs["study"] == PROJECT_STUDY
@@ -2799,9 +2899,37 @@ def test_start_training_submits_under_the_project_study(
 def test_submit_job_sends_the_study(mock_post, mock_add, fl_job_id, model_id, fake_session):
     mock_post.return_value = "backend-job-99"
 
-    fl_service.submit_job(fl_job_id, "endpoint", model_id, fake_session, study=PROJECT_STUDY)
+    fl_service.submit_job(
+        fl_job_id,
+        "endpoint",
+        model_id,
+        fake_session,
+        study=PROJECT_STUDY,
+        trusts=["Trust_1", "Trust_2"],
+        fl_backend=FLBackend.NVFLARE,
+    )
 
     mock_post.assert_called_once_with(f"endpoint/submit_job/{model_id}", timeout=30, params=[("study", PROJECT_STUDY)])
+
+
+def test_submit_job_sends_the_trust_slot_names():
+    with (
+        patch("flip_api.fl_services.services.fl_service.add_fl_backend_job_id"),
+        patch("flip_api.fl_services.services.fl_service.http_post", return_value="job-1") as mock_post,
+    ):
+        fl_service.submit_job(
+            uuid4(),
+            "endpoint",
+            uuid4(),
+            MagicMock(),
+            study="proj",
+            trusts=["Trust_1", "Trust_2"],
+            fl_backend=FLBackend.FLOWER,
+        )
+
+    params = mock_post.call_args.kwargs["params"]
+    assert [v for k, v in params if k == "trusts"] == ["Trust_1", "Trust_2"]
+    assert ("study", "proj") in params
 
 
 @patch("flip_api.fl_services.services.fl_service.http_get")

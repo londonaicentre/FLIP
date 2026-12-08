@@ -30,8 +30,8 @@ PLAN_OUT := configs
 # whose sites cannot all be read from one host. Set PLAN_GPU_MEMORY_GB to its smallest GPU.
 FINGERPRINT ?=
 
-.PHONY: plan
-plan:
+.PHONY: plan help
+plan: ## nnU-Net planning over every site at once, or FINGERPRINT=<model.pt> from a federated fingerprint; the plan is copied into app/ (see README)
 	@mkdir -p $(PLAN_OUT)
 ifeq ($(FINGERPRINT),)
 	@for site in $(PLAN_SITES); do [ -d "$$site" ] || { echo "❌ site folder missing: $$site (run make -C fl-tutorials partition-prostate-data)"; exit 1; }; done
@@ -46,3 +46,6 @@ else
 endif
 	@cp $(PLAN_OUT)/nnUNetPlans_segmentation.json app/nnUNetPlans_segmentation.json
 	@echo "✅ plan written to app/nnUNetPlans_segmentation.json — commit it, and record the sites/date in README.md"
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

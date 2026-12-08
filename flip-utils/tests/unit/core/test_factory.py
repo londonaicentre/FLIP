@@ -30,10 +30,12 @@ class TestFLIPFactory:
             JobType.STANDARD,
             JobType.EVALUATION,
             JobType.FED_OPT,
+            JobType.INFERENCE,
             JobType.FINGERPRINT,
             "standard",
             "evaluation",
             "fed_opt",
+            "inference",
             "fingerprint",
         ],
     )

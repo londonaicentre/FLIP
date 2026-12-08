@@ -74,7 +74,9 @@ Trust Admins
   it, or add models to it. The models' own pages (metrics, logs, results) stay with the project's members.
 - **Where their authority stops.** The approval right applies at their one trust only. They see nothing of projects
   staged only at other trusts and have no say over them.
-- **Where they decide.** On the **My Trust** page (see :ref:`trust-admin-guide`).
+- **Where they decide.** On the **My Trust** page (see :ref:`trust-admin-guide`). An ``admin`` opens the same page
+  for any trust, for support: it reads a trust's requests, decides them only where the trust has no Trust Admin, and
+  may change the trust's support settings, which then show the trust who changed them.
 - **Their trust's kit.** A Trust Admin can download their trust's kit and issue it new keys, from the **Trust kit**
   section of the same page (see :ref:`onboarding-kit-from-ui`). An ``admin`` can do the same for any trust, from its
   card on the Connection Status page. Each download and each key change is written to the trust's audit log.
@@ -168,7 +170,8 @@ only read. Editing, staging or deleting the project itself stays with the owner 
 Disabling or deleting users
 ***************************
 
-Both are in the user's **Danger Zone** in the Admin Area and need the *Manage users* permission.
+Both are in the user's **Danger Zone** in the Admin Area and need the *Manage users* permission. The hub refuses to
+disable, enable or delete your own account. Ask another admin to do it.
 
 .. list-table::
    :header-rows: 1
@@ -182,7 +185,8 @@ Both are in the user's **Danger Zone** in the Admin Area and need the *Manage us
      - Once the account is disabled (the button is greyed out until then). Use it when someone leaves or asks to be
        erased.
    * - Sign-in
-     - Refused until the account is re-enabled.
+     - Refused until the account is re-enabled. A user who is already signed in loses access within a minute, and
+       signs in again after a re-enable.
      - The account is removed from the identity provider.
    * - Roles and project memberships
      - Kept.

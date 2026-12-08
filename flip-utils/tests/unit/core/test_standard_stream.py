@@ -93,12 +93,25 @@ def test_add_resource_sends_the_files_themselves(stream_constants, tmp_path):
         "accession_id": "ACC001",
         "scan_id": "scan-1",
         "resource_id": "SEG",
+        "exist_ok": False,
     }
     # The same relative path the mount route takes, opened from this net's upload folder.
     [(field, (name, handle))] = put.call_args.kwargs["files"]
     assert (field, name) == ("files", "run-1/seg.nii.gz")
     assert handle.name == str(run_dir / "seg.nii.gz")
     assert handle.closed  # the ExitStack closed it after the request
+
+
+def test_add_resource_sends_exist_ok_as_a_form_field(stream_constants, tmp_path):
+    stream_constants.IMAGES_DIR = str(tmp_path)
+    (tmp_path / "net-1" / "upload").mkdir(parents=True)
+    (tmp_path / "net-1" / "upload" / "seg.nii.gz").write_bytes(b"seg")
+
+    with patch("flip.core.standard.requests.put", return_value=Mock(status_code=200)) as put:
+        FLIPStandardProd().add_resource("proj-1", "ACC001", "scan-1", "SEG", ["seg.nii.gz"], exist_ok=True)
+
+    # requests sends True as "True", which the route's bool Form field reads as true.
+    assert put.call_args.kwargs["data"]["exist_ok"] is True
 
 
 @pytest.fixture
@@ -204,15 +217,22 @@ def test_a_listed_path_that_leaves_its_directory_is_refused(archive_constants, t
     assert not list((tmp_path / "studies").rglob("*.nii.gz"))
 
 
-def test_a_refused_layout_fails_the_fetch_with_imaging_apis_reason(archive_constants):
+def test_a_refused_layout_fails_the_fetch_and_logs_imaging_apis_reason(archive_constants):
+    """The reason names the study, so it goes to the trust's log; the exception, which can reach the hub, does not."""
     refused = Mock(status_code=404, ok=False, text="accession ACC001 is not in the project's approved cohort")
+    flip = FLIPStandardProd()
 
     with (
         patch("flip.core.standard.requests.post", return_value=refused) as post,
-        pytest.raises(requests.HTTPError, match="404 accession ACC001 is not in the project's approved cohort"),
+        patch.object(flip, "logger") as logger,
+        pytest.raises(requests.HTTPError, match="could not lay out a study: 404$") as raised,
     ):
-        FLIPStandardProd().get_by_accession_number("proj-1", "ACC001", ResourceType.NIFTI)
+        flip.get_by_accession_number("proj-1", "ACC001", ResourceType.NIFTI)
 
+    assert "ACC001" not in str(raised.value)
+    assert raised.value.response is refused
+    logger.error.assert_called_once()
+    assert "ACC001 is not in the project's approved cohort" in logger.error.call_args.args[0]
     assert post.call_args.kwargs["timeout"] == standard._LAYOUT_TIMEOUT_SECONDS
 
 

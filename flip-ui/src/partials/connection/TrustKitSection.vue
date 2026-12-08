@@ -11,88 +11,60 @@
     limitations under the License.
 -->
 
-<!-- The trust's kit (keys + FL credentials, one encrypted file) on its detail card (FLIP#1852). Only the trust's own
-     admin and hub admins see it; for anyone else it renders nothing and asks the hub nothing.
-     `compact` is the Connection Status table's cell: the download button alone, which asks the hub for the kit's
-     status only once it is clicked, so a table of trusts costs no request per row. -->
+<!-- The trust's kit (keys + FL credentials, one encrypted file, FLIP#1852), a section of My Trust's settings panel
+     (FLIP#2182). Only the trust's own admin and hub admins see it; for anyone else it renders nothing and asks the
+     hub nothing. -->
 <template>
-    <!-- Clicks and keys stop here: the table row behind the button opens the trust's drawer. -->
-    <span
-        v-if="canManageKit && compact"
-        data-test="trust-kit-cell"
-        @click.stop
-        @keydown.stop
-    >
-        <AiButton
-            primary
-            small
-            class="whitespace-nowrap"
-            data-test="kit-download-btn"
-            :aria-label="`Download the ${trustLabel} trust kit`"
-            @click="askDownload"
-        >
-            Download trust kit
-        </AiButton>
-    </span>
-    <div
-        v-else-if="canManageKit"
+    <section
+        v-if="canManageKit"
         data-test="trust-kit-section"
-        class="px-[22px] pt-4 pb-[18px] border-b border-gray-200 dark:border-dark-border bg-primary-100/60 dark:bg-dark-canvas"
+        aria-labelledby="trust-kit-heading"
+        class="space-y-3"
     >
         <div class="flex items-center justify-between gap-2">
-            <p class="text-xs text-gray-500 dark:text-gray-300">
+            <h3 id="trust-kit-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">
                 Trust kit
-            </p>
+            </h3>
             <span
                 v-if="status?.update_available"
                 data-test="kit-update-chip"
-                class="px-1.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-            >Kit update available</span>
+                class="px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+            >Update available</span>
         </div>
+        <p class="text-sm text-gray-700 dark:text-gray-200">
+            The keys and FL credentials this Trust's node runs with.
+        </p>
 
-        <p v-if="statusError" data-test="kit-error" class="mt-2 text-[12.5px] text-red-700 dark:text-red-300">
+        <p v-if="statusError" data-test="kit-error" class="text-note text-red-700 dark:text-red-300">
             The kit status could not be loaded. Reload the page to try again.
         </p>
-        <p v-else-if="!status" data-test="kit-loading" class="mt-2 text-[12.5px] text-gray-600 dark:text-gray-300">
+        <p v-else-if="!status" data-test="kit-loading" class="text-note text-gray-600 dark:text-gray-300">
             Loading…
         </p>
         <template v-else>
-            <div class="flex items-center justify-between gap-3 mt-2">
-                <div class="min-w-0">
-                    <p data-test="kit-status" class="text-[13px] font-semibold text-gray-900 dark:text-gray-100">
-                        {{ statusText }}
-                    </p>
-                    <p class="text-[11.5px] text-gray-600 dark:text-gray-300 mt-0.5">
-                        Keys and FL credentials for this trust's node.
-                    </p>
-                </div>
-                <AiButton
-                    primary
-                    small
-                    class="shrink-0"
-                    data-test="kit-download-btn"
-                    @click="askDownload"
-                >
+            <p data-test="kit-status" class="text-note text-gray-600 dark:text-gray-300">
+                <span v-if="kitIdentity">{{ kitIdentity }} · </span>{{ statusText }}
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+                <AiButton primary data-test="kit-download-btn" @click="askDownload">
+                    <icon-ph-download-simple class="w-4 h-4 mr-1.5" aria-hidden="true" />
                     Download kit
                 </AiButton>
+                <AiButton
+                    v-if="status.keys_issued"
+                    text
+                    text-primary
+                    data-test="kit-rotate-btn"
+                    :disabled="!trust.code"
+                    :tooltip="trust.code ? '' : 'This trust has no code, so new keys cannot be issued from here.'"
+                    @click="asking = 'rotate'"
+                >
+                    Issue new keys
+                </AiButton>
             </div>
-            <AiButton
-                v-if="status.keys_issued"
-                text
-                text-primary
-                small
-                class="mt-1 -ml-2.5 w-fit"
-                data-test="kit-rotate-btn"
-                :disabled="!trust.code"
-                :tooltip="trust.code ? '' : 'This trust has no code, so new keys cannot be issued from here.'"
-                @click="asking = 'rotate'"
-            >
-                Issue new keys
-            </AiButton>
         </template>
-    </div>
+    </section>
 
-    <!-- Shared by both forms. -->
     <template v-if="canManageKit">
         <AiConfirmModal
             :dialog="asking === 'download'"
@@ -140,11 +112,12 @@ import { downloadTrustKit,
     rotateTrustKit } from "@/services/trust-service";
 import { useAuthStore } from "@/store/auth";
 import { extractErrorDetail } from "@/utils/api-errors";
+import { FL_BACKEND_LABELS } from "@/utils/connection-health";
 import { issuedKit, saveKitFile } from "@/utils/issued-trust-kit";
 import { Snackbar } from "@/utils/snackbar";
 import { shortDate } from "@/utils/trust-decisions";
 
-const props = defineProps<{ trust: Pick<ITrustResponse, "id" | "name" | "code">; compact?: boolean }>();
+const props = defineProps<{ trust: Pick<ITrustResponse, "id" | "name" | "code"> }>();
 
 const authStore = useAuthStore();
 const { isAdmin } = usePermissions();
@@ -153,11 +126,9 @@ const canManageKit = computed(() => isAdmin.value || isThisTrustsAdmin.value);
 
 const trustLabel = computed(() => props.trust.code ?? props.trust.name);
 
-// A null key fetches nothing, so a viewer who may not manage the kit never calls the route, and the
-// compact form calls it only once its button is clicked.
-const wanted = ref(!props.compact);
+// A null key fetches nothing, so a viewer who may not manage the kit never calls the route.
 const { data: status, error: statusError, mutate: refreshStatus } = useSWRV<ITrustKitStatus>(
-    () => (canManageKit.value && wanted.value ? `/trust/${props.trust.id}/kit` : null),
+    () => (canManageKit.value ? `/trust/${props.trust.id}/kit` : null),
     () => getTrustKitStatus(props.trust.id),
     {
         dedupingInterval: 5_000,
@@ -190,9 +161,16 @@ const downloadText = computed(() => {
 
 const asking = ref<"download" | "rotate" | null>(null);
 const askDownload = () => {
-    wanted.value = true;
     asking.value = "download";
 };
+
+// "Flower kit, slot Trust_1": which FL identity the kit carries.
+const kitIdentity = computed(() => {
+    if (!status.value) return "";
+    const backend = `${FL_BACKEND_LABELS[status.value.fl_backend]} kit`;
+
+    return status.value.fl_kit_slot ? `${backend}, slot ${status.value.fl_kit_slot}` : backend;
+});
 const submitting = ref(false);
 const issue = async (newKeys: boolean) => {
     submitting.value = true;

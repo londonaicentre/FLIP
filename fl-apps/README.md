@@ -22,6 +22,7 @@ fl-apps/
 │   ├── standard/          # JOB_TYPE=standard        — FedAvg (Client API)
 │   ├── evaluation/        # JOB_TYPE=evaluation       — cross-site model evaluation
 │   ├── fed_opt/           # JOB_TYPE=fed_opt          — Adaptive Federated Optimization
+│   ├── inference/         # JOB_TYPE=inference        — a model run at each trust, no training or labels
 │   └── required_files.json
 ├── flower/
 │   ├── standard/          # job_type=standard         — FedAvg
@@ -35,7 +36,7 @@ Each `<backend>/<template>/` directory is a **job type**: the server-side orches
 a declaration of which files the researcher must upload alongside it. See each template's own
 README for what it does and what its `required_files.json` requires:
 [`nvflare/standard`](nvflare/standard/README.md), [`nvflare/evaluation`](nvflare/evaluation/README.md),
-[`nvflare/fed_opt`](nvflare/fed_opt/README.md),
+[`nvflare/fed_opt`](nvflare/fed_opt/README.md), [`nvflare/inference`](nvflare/inference/README.md),
 [`flower/standard`](flower/standard/README.md), [`flower/evaluation`](flower/evaluation/README.md),
 [`flower/fingerprint`](flower/fingerprint/README.md).
 
@@ -83,7 +84,8 @@ two things ever ship —
 
 Everything else in the template directory — `recipe.py`, `README.md`, the per-template
 `required_files.json`, dev tool caches — is excluded and logged at debug level, never shipped to a
-trust. The allowlist fails **closed**: for an operator-provided `FL_APP_BASE_DIR`, an unrecognised
+trust. The allowlist fails **closed**: for an operator-provided template tree (mounted or baked at `/app/fl-apps`; no
+compose file or ECS task passes `FL_APP_BASE_DIR`), an unrecognised
 file is omitted (logged only at debug level) rather than shipped, so a hotfix to a base template ships by rebuilding
 (and, in prod, redeploying) the flip-api image, not by editing files in place at a trust.
 

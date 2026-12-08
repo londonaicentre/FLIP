@@ -60,6 +60,10 @@ spec:
         checksum/config: {{ include "flip-trust.trustApiConfigData" . | sha256sum }}
     spec:
       enableServiceLinks: false
+      {{- with .Values.trustApi.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       serviceAccountName: {{ include "flip-trust.fullname" . }}-trust-api
       {{- if .Values.imagePullSecrets }}
       imagePullSecrets:

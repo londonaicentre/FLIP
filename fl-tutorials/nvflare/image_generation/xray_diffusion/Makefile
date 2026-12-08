@@ -21,11 +21,10 @@ FL_TUTORIALS := $(REPO_ROOT)/fl-tutorials
 UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full --group diffusion
 
 # --- Load app-specific env ---
-# Comment lines must be dropped before building the export list: a leading `#` token would start a
-# make comment inside the `export` directive and silently un-export every variable listed after it.
+# Export only the names the file assigns: any other line's words would be exported as empty variables.
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed -e '/^[[:space:]]*\#/d' -e 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 # --- Local-run knobs ---
@@ -57,18 +56,18 @@ $(error DATASET must be arkplus or mini, got '$(DATASET)')
 endif
 site_path = $(if $(1),$(abspath $(1)))
 
-.PHONY: run export sim clean
+.PHONY: run export sim clean help
 
 # --- Tutorial-harness entrypoint ---
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app
 # and invokes `make run`, which delegates to `sim` (the recipe/simulator path via job.py).
-run: sim
+run: sim ## Run the tutorial in the simulator: what make -C fl-tutorials run-tutorial runs
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_fedavg/ including meta.json,
 # app/config/, and app/custom/ (bundled flip/ package + staged app_files/).
 # FLIP-specific values (project_id, query) are injected via environment variables.
-export:
+export: ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -81,7 +80,7 @@ export:
 # SITE{1,2}_* and DEV_* paths are resolved to absolute paths so the simulator's client workers
 # (which run from the workspace dir, not here) find the LOCAL_DEV dataset.
 # A local run does NUM_ROUNDS rounds; GLOBAL_ROUNDS in config.json is what the platform runs.
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU; DATASET=arkplus by default, or mini)
 	@echo "Running tutorial with: n_clients=$(N_CLIENTS), num_rounds=$(NUM_ROUNDS)"
 	@if [ "$(DATASET)" = arkplus ] && [ ! -f "$(SITE1_DATAFRAME)" ]; then \
 		echo "Ark+ data not found at $(SITE1_DATAFRAME)."; \
@@ -100,5 +99,8 @@ sim:
 		--n_clients $(N_CLIENTS) \
 		--num_rounds $(NUM_ROUNDS)
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

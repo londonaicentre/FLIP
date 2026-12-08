@@ -62,17 +62,15 @@ make -C fl-tutorials seed-spleen KIT=GSTT                                 # sple
 
 `seed_orthanc.py` is the DICOM twin of `omop_db_tools.import_tables`. For each project it:
 
-1. reads the published `omop-csv/<project>/image_occurrence.csv` at the pinned data version (the tag in `trust/.data_version`; override with `--revision` / `HF_TRUST_DATA_REVISION`);
-2. keeps the accession numbers whose `source_trust` is this trust's slot number;
-3. streams the project's DICOM set (`dicom/<project>.tar.gz` at that tag — one archive per project, one copy, `<accession>/*.dcm` inside) into `volumes/dicom/<revision>/`, once;
+1. reads the published `omop-csv/<project>/image_occurrence.csv` at the pinned data version (the tag in `trust/.data_version`, fetched at the commit `trust/.data_manifest.json` names for it; override with `--revision` / `HF_TRUST_DATA_REVISION`: another revision is fetched unchecked, and only with `TRUST_DATA_UNPINNED=1`, which this Makefile sets when `HF_TRUST_DATA_REVISION` is overridden);
+2. keeps the accession numbers whose `source_trust` is this trust's partition: `SOURCE_TRUST` where the kit or the command line names one, else the slot number wrapped round the dataset's partitions (slot 3 of two gets 1);
+3. streams the project's DICOM set (`dicom/<project>.tar.gz` at that commit — one archive per project, one copy, `<accession>/*.dcm` inside) into `volumes/dicom/<revision>/`, once, refusing it if its sha256 is not the manifest's;
 4. POSTs each matching instance to `/instances` on `PACS_UI_PORT`.
 
 The studies that land are therefore exactly the ones the trust's OMOP rows point at. If any accession in the OMOP slice has no directory in the archive, it uploads nothing. Orthanc dedupes on `SOPInstanceUID` and never overwrites, so a re-run is a no-op (`AlreadyStored`); to replace instances, use `CLEAR=1`.
 
-A seed writes a marker beside the storage dir (`<parent>/.<storage dir>.seeded`, the
-dir itself being owned by Orthanc's uid) recording projects, partition and data
-version; `make -C trust ensure-seeded` compares it to decide whether to re-seed,
-and on a `.data_version` bump re-runs the seed with `CLEAR=1` for the listed projects.
+`make -C trust ensure-seeded` runs this only while Orthanc holds no study, and keeps no record of
+it (FLIP#2111): after a `.data_version` bump, re-run it with `CLEAR=1` for the listed projects.
 
 ### Publishing a project's DICOM set
 
@@ -93,7 +91,8 @@ make -C trust publish-trust-data VERSION=20261001 DICOM=orthanc/dist/dicom/splee
 source is checked against: an existing tag, or `main` right after uploading new
 tables and before tagging them together with the archive. The archive name
 carries no version — `publish-trust-data` puts it on the dataset in one commit
-and tags that commit, and `trust/.data_version` is then bumped to the tag.
+and tags that commit, and `trust/.data_version` is then bumped to the tag, with the `trust/.data_manifest.json` it
+writes.
 
 `--fill-empty-numbers` sets a present-but-empty `AcquisitionNumber` /
 `SeriesNumber` to 1. Absent tags stay absent; populated ones are untouched.
@@ -125,8 +124,7 @@ together; `make seed-orthanc … DICOM_SOURCE= TABLES_DIR=`) reads a regenerated
 in any layout — instances are grouped by their `AccessionNumber` tag, as
 `publish_dicom.py` reads them — and selects this trust's slice from the local
 `image_occurrence.csv` by the same `source_trust` column, with the same
-zero-mismatch guard. The `.seeded` marker then records `source=<dir>` instead of a
-data version. `make -C fl-tutorials seed-spleen KIT=<CODE>` and `seed-brain-mri`
+zero-mismatch guard. `make -C fl-tutorials seed-spleen KIT=<CODE>` and `seed-brain-mri`
 wrap this together with the OMOP half (`seed-omop … CANONICAL_DIR=`), so a project
 can be proven on a running trust before its data version is tagged.
 

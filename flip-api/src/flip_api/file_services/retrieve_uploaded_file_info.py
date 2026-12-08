@@ -82,7 +82,6 @@ def _serialize_files(files: list[UploadedFiles]) -> list[dict[str, Any]]:
 # TODO Remove duplicate code in these endpoints
 
 
-# [#114] ✅
 @router.get("/{file_ids}", response_model=list[dict[str, Any]])
 def get_uploaded_files_info(
     file_ids: str,
@@ -156,7 +155,6 @@ def get_uploaded_files_info(
         ) from e
 
 
-# TODO [#114] This endpoint was not defined in the old repo.
 # Alternative implementation with a POST request and request body
 @router.post("", response_model=list[dict[str, Any]])
 def get_uploaded_files_info_post(

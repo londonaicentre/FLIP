@@ -6,6 +6,29 @@
   "additionalProperties": true,
   "required": ["trustName", "trustNumber"],
   "properties": {
+    "autoUpgrade": {
+      "type": "object",
+      "description": "The in-cluster upgrade agent (#1644). Off by default: an existing trust has to be opted in.",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "schedule": {"type": "string"},
+        "suspend": {"type": "boolean"},
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": {"type": "string"},
+            "tag": {"type": "string"},
+            "pullPolicy": {"type": "string", "enum": ["Always", "IfNotPresent", "Never"]}
+          }
+        },
+        "channel": {"type": "string", "enum": ["stable", "staging"]},
+        "chartRepository": {"type": "string"},
+        "kitSecretName": {"type": "string"},
+        "backoffLimit": {"type": "integer", "minimum": 0},
+        "activeDeadlineSeconds": {"type": "integer", "minimum": 60},
+        "resources": {"type": "object"}
+      }
+    },
     "trustName": {
       "type": "string",
       "description": "Name of the trust (e.g. Trust_1)"
@@ -404,6 +427,38 @@
               "type": "string",
               "pattern": "^[0-9]+(kB|MB|GB|TB)?$",
               "description": "Postgres shared_buffers, e.g. 512MB (FLIP#662)"
+            },
+            "migrateDump": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Dump the xnat database as a pre-upgrade hook when the release moves xnat-db to a newer PostgreSQL major (FLIP#2071)"
+                },
+                "timeoutSeconds": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "description": "How long the hook waits for xnat-web to stop and for the dump to finish. On expiry xnat-web is put back and the upgrade fails"
+                },
+                "image": {
+                  "type": "object",
+                  "properties": {
+                    "repository": {
+                      "type": "string"
+                    },
+                    "tag": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^(sha256:[a-f0-9]{64})?$"
+                    },
+                    "pullPolicy": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             },
             "persistence": {
               "type": "object",

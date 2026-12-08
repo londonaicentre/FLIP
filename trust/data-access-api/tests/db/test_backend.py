@@ -26,6 +26,9 @@ import pytest
 import sqlglot
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import event
+from sqlalchemy.exc import DisconnectionError
+from sqlalchemy.pool import QueuePool
 from sqlglot import exp
 
 from data_access_api.config import Settings
@@ -118,7 +121,7 @@ def test_the_snowflake_schema_defaults_to_omop():
 
 @pytest.mark.parametrize("value", ["", None])
 def test_an_empty_snowflake_schema_falls_back_to_omop(value):
-    """A commented-out kit entry arrives as an empty string (the Makefile's sed export)."""
+    """A kit entry with no value arrives as an empty string."""
     assert snowflake_settings(SNOWFLAKE_SCHEMA=value).SNOWFLAKE_SCHEMA == "OMOP"
 
 
@@ -140,13 +143,82 @@ def test_the_snowflake_engine_pre_pings_and_recycles(snowflake_backend):
     event.listen.assert_called_once_with(create.return_value, "do_connect", backend_module._snowflake_do_connect)
 
 
-def test_the_postgres_engine_is_unchanged():
+def test_the_postgres_engine_opens_read_only_sessions_and_resets_them():
     """Statement logging stays off: cohort SQL and its bind params carry patient identifiers."""
-    with patch.object(backend_module, "create_engine") as create:
+    with (
+        patch.object(backend_module, "create_engine") as create,
+        patch.object(backend_module, "event") as event,
+    ):
         PostgresOmopBackend().create_engine()
 
-    assert create.call_args.kwargs == {"echo": False}
     assert create.call_args.args[0].startswith("postgresql+psycopg2://")
+    assert create.call_args.kwargs["echo"] is False
+    options = create.call_args.kwargs["connect_args"]["options"]
+    assert "-c default_transaction_read_only=on" in options
+    assert "-c standard_conforming_strings=on" in options
+    event.listen.assert_called_once_with(create.return_value, "checkout", backend_module._postgres_reset_session)
+
+
+def test_a_session_is_reset_before_it_is_handed_out():
+    """Whatever the last request left on the pooled session is gone before the next one uses it."""
+    connection = MagicMock()
+    autocommit_when_run = []
+    cursor = connection.cursor.return_value.__enter__.return_value
+    cursor.execute.side_effect = lambda statement: autocommit_when_run.append(connection.autocommit)
+
+    backend_module._postgres_reset_session(connection, None, None)
+
+    cursor.execute.assert_called_once_with("DISCARD ALL")
+    # DISCARD ALL cannot run inside a transaction block.
+    assert autocommit_when_run == [True]
+    assert connection.autocommit is False
+
+
+def test_a_session_that_cannot_be_reset_is_not_used():
+    """The pool treats DisconnectionError as "discard this connection and try another"."""
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value.execute.side_effect = RuntimeError("ROWMARK7")
+
+    with pytest.raises(DisconnectionError) as raised:
+        backend_module._postgres_reset_session(connection, None, None)
+
+    assert "ROWMARK7" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+def test_the_reset_hook_runs_on_a_real_pool_checkout():
+    """Wired through SQLAlchemy itself: every checkout of a pooled connection runs the hook."""
+    statements = []
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, statement):
+            statements.append(statement)
+
+    class Connection:
+        autocommit = False
+
+        def cursor(self):
+            return Cursor()
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    pool = QueuePool(Connection, pool_size=1)
+    event.listen(pool, "checkout", backend_module._postgres_reset_session)
+
+    pool.connect().close()
+    pool.connect().close()
+
+    assert statements == ["DISCARD ALL", "DISCARD ALL"]
 
 
 # ── Authentication: the SPCS token, then key-pair, and never a password ──────────────
@@ -333,6 +405,54 @@ def test_postgres_classification_is_unchanged():
 def test_postgres_does_not_classify_a_snowflake_message():
     """Each backend recognises only its own driver, so a misconfiguration cannot be papered over."""
     assert PostgresOmopBackend().classify_error(Exception(), "Object 'X' does not exist") is None
+
+
+# ── The engine's own grammar ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT person_id FROM omop.person",
+        "SELECT p.person_id FROM omop.person AS p JOIN omop.death AS d ON d.person_id = p.person_id",
+        "WITH c AS (SELECT person_id FROM omop.person) SELECT person_id FROM c UNION SELECT 1",
+        "SELECT person_id FROM omop.person WHERE person_source_value = 'a;b' AND note = 'x -- y'",
+        "SELECT g FROM GENERATE_SERIES(1, 10) AS g",
+        "SELECT person_id FROM (SELECT person_id FROM omop.person) AS s",
+    ],
+)
+def test_postgres_accepts_one_select_over_omop(sql):
+    assert PostgresOmopBackend().reject_statement(sql) is None
+
+
+@pytest.mark.parametrize(
+    ("sql", "reason"),
+    [
+        ("SELECT 1; SELECT pg_sleep(1)", "Exactly one"),
+        ("SELECT person_id FROM omop.person; SET statement_timeout = 0; COMMIT", "Exactly one"),
+        ("", "Exactly one"),
+        ("SET statement_timeout = 0", "Only SELECT"),
+        ("DELETE FROM omop.person", "Only SELECT"),
+        ("COPY omop.person TO STDOUT", "Only SELECT"),
+        ("SELECT person_id FROM", "Could not validate"),
+        ("SELECT rolname FROM pg_roles", "outside the 'omop' schema"),
+        ("SELECT rolname FROM pg_catalog.pg_roles", "outside the 'omop' schema"),
+        ("SELECT person_id FROM otherdb.omop.person", "outside the 'omop' schema"),
+        ("SELECT person_id FROM omop.person WHERE EXISTS (SELECT 1 FROM public.secrets)", "outside the 'omop' schema"),
+        ("SELECT person_id FROM omop.person FETCH FIRST (SELECT count(*) FROM pg_roles) ROWS ONLY", "outside"),
+        # What PostgreSQL makes of an escape string that swallows the next literal's quote.
+        (r"SELECT e'a\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", "outside the 'omop' schema"),
+    ],
+)
+def test_postgres_refuses_text_its_own_parser_reads_as_more(sql, reason):
+    """Judged with PostgreSQL's parser, so a disagreement between sqlglot and the server shows here."""
+    assert reason in (PostgresOmopBackend().reject_statement(sql) or "")
+
+
+def test_snowflake_has_no_grammar_of_its_own_to_ask(snowflake_backend):
+    backend, _ = snowflake_backend
+
+    assert backend.reject_statement("SELECT 1; SELECT 2") is None
 
 
 # ── Result column names ──────────────────────────────────────────────────────────────

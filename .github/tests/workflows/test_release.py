@@ -82,6 +82,11 @@ class ReleaseDispatchesTheBuilds(unittest.TestCase):
         loop_end = step.index("done")
         assert step.index("exit 1") > loop_end, "the failure exit must come after every dispatch was tried"
 
+    def test_release_notes_fill_the_acknowledgements(self) -> None:
+        """The template's Acknowledgements placeholder is replaced by the PR authors (FLIP#2307)."""
+        step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
+        assert "scripts/release/acknowledgements.py" in step
+
     def test_release_notes_start_from_the_previous_stable_release(self) -> None:
         """Release-candidate tags sort above their release (sort -V), so they must not be the notes' start."""
         step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
@@ -94,7 +99,7 @@ class ReleaseWaitsThenDispatchesTheApply(unittest.TestCase):
     """The release re-pins production, and only after its own builds are green (FLIP#1283).
 
     The hub bakes FLIP_RELEASE at build time, so only the ``:v<X.Y.Z>`` images name the release.
-    They exist only once the fourteen dispatches above conclude, and the resolver fails closed when
+    They exist only once the dispatches above conclude, and the resolver fails closed when
     told a release tag it cannot find — so waiting is what makes the dispatch safe, and the ref it
     is dispatched at is what makes the apply's OIDC work. Both are read as text here.
     """
@@ -322,8 +327,8 @@ jq -c "$jqf" < "$fx"
         assert "::error::" in result.stdout
 
     def test_one_transient_poll_failure_is_not_a_failed_release(self) -> None:
-        """A single 502 used to abort the wait under `set -e`, costing a rebuild of all fourteen
-        images. It must read as 'still pending' instead."""
+        """A single 502 used to abort the wait under `set -e`, costing a rebuild of every
+        image. It must read as 'still pending' instead."""
         self.write("a.yml", [self.run_entry("a")])
         (self.fixtures / "fail").write_text("")
         result = self.wait(BUILD_WAIT_SECONDS=1, BUILD_POLL_MAX_FAILURES=50)
@@ -346,7 +351,7 @@ jq -c "$jqf" < "$fx"
         assert "no builds were dispatched" in result.stdout
 
     def test_no_failure_message_tells_the_operator_to_re_run_the_release(self) -> None:
-        """A re-run goes back through the dispatch step: it rebuilds all fourteen images and
+        """A re-run goes back through the dispatch step: it rebuilds every image and
         republishes :v<X.Y.Z> with different digests from the ones sites already pulled. Every
         message must name the manual apply instead."""
         self.write("a.yml", [self.run_entry("a", conclusion="failure")])
@@ -388,6 +393,14 @@ while [[ $# -gt 0 ]]; do
   case "$1" in --jq) jqf="$2"; shift ;; esac
   shift
 done
+# The Nth listing: at-N.json becomes the fixture, and from list-fails-from on the listing errors.
+n=$(( $(cat "${FIXTURE_DIR}/lists" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "${FIXTURE_DIR}/lists"
+[[ -f "${FIXTURE_DIR}/at-$n.json" ]] && mv "${FIXTURE_DIR}/at-$n.json" "${FIXTURE_DIR}/runs.json"
+if [[ "$n" -ge "$(cat "${FIXTURE_DIR}/list-fails-from" 2>/dev/null || echo 999)" ]]; then
+  echo "HTTP 502: Bad Gateway" >&2
+  exit 1
+fi
 jq -c "$jqf" < "${FIXTURE_DIR}/runs.json"
 """
 
@@ -410,6 +423,7 @@ jq -c "$jqf" < "${FIXTURE_DIR}/runs.json"
             "conclusion": "success",
             "createdAt": "2026-01-01T12:00:00Z",
             "url": "https://example.invalid/apply",
+            "displayTitle": "Terraform Apply: release v1.2.3",
         }
         run.update(over)
         return run
@@ -473,6 +487,83 @@ jq -c "$jqf" < "${FIXTURE_DIR}/runs.json"
         assert "::warning::" in result.stdout
         assert "still queued" in result.stdout
 
+    def test_a_run_waiting_on_the_concurrency_group_has_not_started(self) -> None:
+        """GitHub reports a run held by `tf-apply-main` as pending; it can still be displaced."""
+        self.write([self.run_entry(status="pending", conclusion=None)])
+        result = self.confirm()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "is running" not in result.stdout
+        assert "still queued" in result.stdout
+
+    def test_a_listing_that_never_works_does_not_fail_the_release(self) -> None:
+        """Nothing was learned either way, and the apply is most likely queued."""
+        self.write([self.run_entry(status="queued", conclusion=None)])
+        (self.fixtures / "list-fails-from").write_text("1")
+        result = self.confirm()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "::warning::" in result.stdout
+        assert "could not be listed" in result.stdout
+        assert "::error::" not in result.stdout
+
+    def test_a_listing_error_on_the_last_poll_does_not_fail_the_release(self) -> None:
+        self.write([self.run_entry(status="queued", conclusion=None)])
+        (self.fixtures / "list-fails-from").write_text("2")
+        result = self.confirm()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "could not be listed" in result.stdout
+        assert "::error::" not in result.stdout
+
+    def test_a_late_cancellation_gets_a_full_budget_for_its_re_dispatch(self) -> None:
+        """The re-dispatched run is not listed at once; the first run's deadline must not judge it."""
+        self.write([self.run_entry(status="queued", conclusion=None)])
+        # Polls are 1s apart: cancelled at ~4s of a 6s budget, listed again at ~8s. Two seconds of
+        # slack either side, so a slow runner does not move a poll across a deadline.
+        self.write([self.run_entry(conclusion="cancelled")], "at-5")
+        self.write([], "after")
+        self.write([self.run_entry(status="in_progress", conclusion=None, createdAt="2099-01-01T00:00:00Z")], "at-9")
+        result = self.confirm(APPLY_CONFIRM_SECONDS=6)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert self.dispatches() == 1
+        assert "is running" in result.stdout
+
+    def test_a_re_dispatch_that_is_never_listed_warns_rather_than_failing(self) -> None:
+        self.write([self.run_entry(conclusion="cancelled")])
+        self.write([], "after")
+        result = self.confirm()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert self.dispatches() == 1
+        assert "::warning::" in result.stdout.split("Dispatching it once more.")[1]
+        assert "::error::" not in result.stdout
+
+    def test_another_dispatch_on_main_is_not_the_release_apply(self) -> None:
+        """An operator's run without the tag, or another release's, ran something else (FLIP#2047)."""
+        for title in ("Terraform Apply", "Terraform Apply: release v1.2.30"):
+            with self.subTest(title=title):
+                self.write([self.run_entry(status="in_progress", conclusion=None, displayTitle=title)])
+                result = self.confirm()
+                assert result.returncode != 0, result.stdout + result.stderr
+                assert "::error::no terraform_apply run titled 'Terraform Apply: release v1.2.3'" in result.stdout
+                assert self.dispatches() == 0
+
+    def test_the_release_apply_is_found_behind_an_earlier_untagged_dispatch(self) -> None:
+        self.write(
+            [
+                self.run_entry(displayTitle="Terraform Apply", url="https://example.invalid/operator"),
+                self.run_entry(status="in_progress", conclusion=None, createdAt="2026-01-01T12:05:00Z"),
+            ]
+        )
+        result = self.confirm()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "is running — https://example.invalid/apply" in result.stdout
+
+    def test_the_apply_titles_a_release_run_the_way_the_script_looks_for_it(self) -> None:
+        """Only a dispatch with release_tag gets the title; every other run keeps GitHub's own."""
+        run_name = re.search(r"^run-name: (.+)$", code_text(WORKFLOWS / "terraform_apply.yml"), re.MULTILINE)
+        assert run_name, "terraform_apply.yml has no run-name"
+        expected = "\"${{ inputs.release_tag && format('Terraform Apply: release {0}', inputs.release_tag) || '' }}\""
+        assert run_name.group(1) == expected
+        assert 'RUN_TITLE="Terraform Apply: release ${TAG}"' in CONFIRM_SCRIPT.read_text()
+
     def test_release_runs_the_confirmation_after_the_dispatch(self) -> None:
         text = code_text(WORKFLOWS / "release.yml")
         dispatch = text.index("Dispatch the production Terraform apply")
@@ -489,7 +580,7 @@ class TheReleaseTagValidationRuns(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        text = code_text(WORKFLOWS / "terraform_apply.yml")
+        text = code_text(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
         step = step_block(text, "Validate the release tag")
         body = step[step.index("run: |") + len("run: |") :]
         self.script = textwrap.dedent(body)
@@ -620,6 +711,7 @@ class TerraformApplyTakesTheReleaseTag(unittest.TestCase):
 
     def setUp(self) -> None:
         self.text = code_text(WORKFLOWS / "terraform_apply.yml")
+        self.prepare = code_text(WORKFLOWS.parent / "actions/prepare-terraform/action.yml")
 
     def test_the_dispatch_input_exists_and_defaults_to_empty(self) -> None:
         """Empty is the ordinary value: a push-triggered apply must take the sha path unchanged."""
@@ -629,34 +721,35 @@ class TerraformApplyTakesTheReleaseTag(unittest.TestCase):
         assert "type: string" in block
         assert 'default: ""' in block
 
-    def test_the_fl_quiesce_input_and_gate_are_untouched(self) -> None:
-        assert "fl_quiesced:" in self.text
-        gate = step_block(self.text, "Check the plan for FL impact")
+    def test_release_apply_requires_the_same_fl_approval(self) -> None:
+        assert "needs.approve-fl.result == 'success'" in self.text
+        gate = step_block(self.text, "Recheck FL impact after approval")
         assert "scripts/check-fl-plan-impact.sh tfplan.json" in gate
-        assert "if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.fl_quiesced) }}" in gate
+        assert "scripts/verify-fl-approval.sh" in gate
 
     def test_the_release_tag_is_validated(self) -> None:
-        step = step_block(self.text, "Validate the release tag")
+        step = step_block(self.prepare, "Validate the release tag")
         assert r"^v[0-9]+\.[0-9]+\.[0-9]+$" in step, step
         assert "if: ${{ inputs.release_tag != '' }}" in step
         # A release is a main/prod event; which estate is applied is chosen by the ref.
         assert 'GITHUB_REF_NAME}" == "main"' in step
 
     def test_the_release_tag_is_forwarded_to_the_resolver(self) -> None:
-        step = step_block(self.text, "Resolve the image tags to pin")
+        step = step_block(self.prepare, "Resolve the image tags to pin")
         assert "RELEASE_TAG: ${{ inputs.release_tag }}" in step
         assert "deploy/aws/scripts/resolve-image-tags.sh" in step
 
     def test_the_sha_path_is_still_what_a_push_resolves(self) -> None:
         """GIT_SHA stays the resolver's input; release_tag is additive, not a replacement."""
-        step = step_block(self.text, "Resolve the image tags to pin")
+        step = step_block(self.prepare, "Resolve the image tags to pin")
         assert "GIT_SHA: ${{ github.sha }}" in step
 
     def test_the_apply_still_serialises_on_one_concurrency_group(self) -> None:
         """The push apply and the release dispatch of the same commit share `tf-apply-main`, and
         cancel-in-progress: false makes the later (release) one queue rather than race."""
         block = self.text[self.text.index("concurrency:") :].split("jobs:")[0]
-        assert "group: tf-apply-${{ github.ref_name }}" in block
+        assert "tf-apply-main" in block
+        assert "queue: max" in block
         assert "cancel-in-progress: false" in block
 
     def test_the_apply_job_permissions_stay_minimal(self) -> None:

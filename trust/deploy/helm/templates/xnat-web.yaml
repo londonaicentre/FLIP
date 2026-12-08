@@ -15,6 +15,9 @@ Refuse a real-PACS install whose receiver has no route in from outside the clust
 beside the Service this is a statement about, so it fires whether or not NetworkPolicy is enabled.
 */ -}}
 {{- include "flip-trust.validatePacsReachable" . }}
+{{- if eq .Values.xnat.web.adminUser "admin" }}
+{{- fail "xnat.web.adminUser is admin, XNAT's built-in account, which xnat-init disables (FLIP#1569). Leave it at the chart default, flipAdmin: the next deploy creates it with xnat-admin-password." }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -43,7 +46,7 @@ data:
   TZ: {{ .Values.xnat.web.env.XNAT_TZ | quote }}
   XNAT_MIN_HEAP: {{ .Values.xnat.web.env.XNAT_MIN_HEAP | quote }}
   XNAT_MAX_HEAP: {{ .Values.xnat.web.env.XNAT_MAX_HEAP | quote }}
-  CATALINA_OPTS: "-Xms{{ .Values.xnat.web.env.XNAT_MIN_HEAP }} -Xmx{{ .Values.xnat.web.env.XNAT_MAX_HEAP }} -Dxnat.home=/data/xnat/home -XX:+UseG1GC -Djava.awt.headless=true"
+  CATALINA_OPTS: "-Xms{{ .Values.xnat.web.env.XNAT_MIN_HEAP }} -Xmx{{ .Values.xnat.web.env.XNAT_MAX_HEAP }} -Dxnat.home=/data/xnat/home -XX:+UseG1GC -Djava.awt.headless=true -Djavamelody.update-check-disabled=true"
 ---
 # Tomcat / web console only. Deliberately never carries the DICOM port (see xnat-web-dicom below)
 # so that exposing DICOM externally (NodePort/LoadBalancer) can never expose the web UI with it.
@@ -141,6 +144,10 @@ spec:
       labels:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: xnat-web
+      annotations:
+        # Restarts when the XNAT credentials in its environment change, so the status and self-test
+        # probes, and a hand-run of configure-xnat.sh, never sign in with an old one (FLIP#1569).
+        checksum/xnat-credentials: {{ include "flip-trust.xnatCredentialsChecksum" . | quote }}
     spec:
       enableServiceLinks: false
       serviceAccountName: {{ include "flip-trust.fullname" . }}-xnat-web
@@ -204,14 +211,8 @@ spec:
             - configMapRef:
                 name: {{ include "flip-trust.fullname" . }}-xnat-web
           env:
-            # For a hand-run of configure-xnat.sh; the xnat-init Job says how the two are used. Without
-            # the optional initial key, a hand-run here must export XNAT_ADMIN_INITIAL_PASSWORD as admin.
-            - name: XNAT_ADMIN_INITIAL_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
-                  key: xnat-admin-initial-password
-                  optional: true
+            # make-xnat-config.sh seeds a new database's built-in admin with it (FLIP#1569); also what a
+            # hand-run of configure-xnat.sh in this pod signs in with.
             - name: XNAT_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:

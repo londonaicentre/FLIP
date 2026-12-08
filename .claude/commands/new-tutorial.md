@@ -23,7 +23,8 @@ the two references this command works through.
 **one** `AskUserQuestion` round (skip any answer the user already gave):
 
 1. Backend(s): both / NVFLARE only / Flower only.
-2. Job type: `standard` / `evaluation` / `fed_opt` (the three `fl-apps` templates).
+2. Job type: `standard` / `evaluation` / `fed_opt` / `inference` (the four `fl-apps` templates;
+   `inference` is NVFLARE only).
 3. Data: 2-D DICOM / 3-D NIfTI via XNAT with enrichment labels / tabular (OMOP-only, imaging off).
 4. Dataset: reuse an existing one under `fl-tutorials/datasets/` / new public / new access-controlled.
 
@@ -42,8 +43,8 @@ Then:
    Data only through `flip.FLIP`; simulator-only logic behind `FlipConstants.LOCAL_DEV`; Flower identity
    from `client_identity(context)`; no run-time downloads, `torch.load(..., weights_only=True)`.
 3. Work through `references/registration-checklist.md` — the Flower `sim-tutorial.sh` `case` entry
-   and a new dataset target in `DATASET_TARGETS` break a run when forgotten; the docs catalogue, both
-   `AGENTS.md` files and `fl-tutorials/README.md` make the tutorial invisible when forgotten.
+   and a new dataset target in `DATASET_TARGETS` break a run when forgotten; the docs catalogue,
+   `fl-tutorials/AGENTS.md` and `fl-tutorials/README.md` make the tutorial invisible when forgotten.
 4. Write the README to `references/readme-shape.md`; add the Apache header to every new source file
    (the `headers` command).
 5. Verify: `make -C fl-tutorials test`; `make export` in the NVFLARE tutorial dir (no GPU needed);

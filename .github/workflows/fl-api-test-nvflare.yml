@@ -21,11 +21,17 @@ on:
     branches: [main, develop]
     paths:
       - "fl-services/nvflare/fl-api-base/fl_api/**"
+      # The provisioning builder and the site authorization policy run in this project's environment.
+      - "fl-services/nvflare/fl-api-base/tests/provision/**"
+      - "fl-services/nvflare/provision/**"
       - ".github/workflows/fl-api-test-nvflare.yml"
   pull_request:
     branches: [main, develop]
     paths:
       - "fl-services/nvflare/fl-api-base/fl_api/**"
+      # The provisioning builder and the site authorization policy run in this project's environment.
+      - "fl-services/nvflare/fl-api-base/tests/provision/**"
+      - "fl-services/nvflare/provision/**"
       - ".github/workflows/fl-api-test-nvflare.yml"
 # A new push to a PR cancels that PR's in-flight run. Any other run is a group of its own, so a
 # push to develop or main, a tag or a manual dispatch is never cancelled or queued (FLIP#2021).

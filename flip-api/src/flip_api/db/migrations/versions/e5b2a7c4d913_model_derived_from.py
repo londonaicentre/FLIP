@@ -18,7 +18,7 @@ Adds ``model.derived_from_model_id``: the model of the same project a model was 
 fingerprint job whose result planned a training job. Nullable, so every existing model carries on unchanged.
 
 Revision ID: e5b2a7c4d913
-Revises: c3e1d7a9b4f2
+Revises: d4f6b8a1c2e3
 Create Date: 2026-11-25 00:00:00.000000
 
 """
@@ -30,7 +30,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e5b2a7c4d913"
-down_revision: str | None = "c3e1d7a9b4f2"
+down_revision: str | None = "d4f6b8a1c2e3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -67,11 +67,11 @@ def test_a_succeeded_seed_job_is_removed_and_a_failed_one_kept():
 
 
 def test_seed_job_runs_the_shared_script_at_a_pinned_ref():
-    """The Job fetches trust/seed_trust.sh (the one procedure EC2 runs too) at trustData.seed.sourceRef."""
+    """The Job fetches trust/seed_trust.sh (the one procedure EC2 runs too) at the release's ref (FLIP#2118)."""
     text = SEED_JOB.read_text()
     assert "raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/seed_trust.sh" in text
     assert "exec bash /work/seed_trust.sh" in text
-    assert 'required "trustData.seed.sourceRef is required' in text
+    assert "flip-trust.seedSourceRef" in text
     for env in (
         "TRUST_DATA_VERSION",
         "SOURCE_TRUST",
@@ -79,6 +79,7 @@ def test_seed_job_runs_the_shared_script_at_a_pinned_ref():
         "PROJECTS",
         "SEED_OMOP",
         "SEED_ORTHANC",
+        "RESEED",
         "ORTHANC_URL",
         "WORK_DIR",
     ):
@@ -92,16 +93,17 @@ def test_the_half_loaded_vocabulary_can_be_reloaded_from_the_chart():
     assert "- name: FORCE_DICOM_VOCAB\n" in SEED_JOB.read_text()
     assert VALUES["trustData"]["seed"]["forceDicomVocab"] is False
     script = (CHART_DIR.parents[2] / "trust" / "seed_trust.sh").read_text()
-    assert (
-        'if [ "${FORCE_DICOM_VOCAB:-}" = "1" ]; then VOCAB_MODE=--force; else VOCAB_MODE=--skip-if-loaded; fi'
-    ) in script
+    assert '[ "${FORCE_DICOM_VOCAB:-}" = "1" ] && mode=--force' in script
 
 
 def test_the_shared_script_installs_the_repository_loaders_without_git():
     """trust/seed_trust.sh: omop_db_tools from a source archive (no git in the image), seed_orthanc.py by URL."""
     script = (CHART_DIR.parents[2] / "trust" / "seed_trust.sh").read_text()
-    assert "https://github.com/londonaicentre/FLIP/archive/${FLIP_REF}.tar.gz#subdirectory=trust/omop-db" in script
-    assert "raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/orthanc/seed_orthanc.py" in script
+    assert "https://github.com/londonaicentre/FLIP/archive/${FLIP_REF:?" in script
+    assert ".tar.gz#subdirectory=trust/omop-db" in script
+    assert "raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF:?" in script
+    assert "/trust/orthanc/seed_orthanc.py" in script
+    assert "FLIP_REF:-" not in script, "no moving default ref (FLIP#2118)"
     assert "omop_db_tools.load_dicom_vocab --vocab-dir" in script
     assert "--skip-if-loaded" in script
     assert "--force" in script  # the escape hatch; see test_the_half_loaded_vocabulary_can_be_reloaded_from_the_chart
@@ -123,7 +125,7 @@ def test_the_shared_script_applies_the_repository_dependency_cooldown():
 
 
 def test_seed_values_defaults():
-    """Defaults: OMOP on, Orthanc off (2 GB of DICOM), the two dev projects, partition = trustNumber."""
+    """Defaults: OMOP on, Orthanc off (2 GB of DICOM), the dev project, partition = the wrapped trustNumber."""
     seed = VALUES["trustData"]["seed"]
     assert seed["enabled"] is True
     assert seed["omop"] is True
@@ -131,7 +133,8 @@ def test_seed_values_defaults():
     assert seed["projects"] == "cxr_project"
     assert seed["sourceTrust"] == ""
     assert seed["numTrusts"] == 2
-    assert seed["sourceRef"]
+    assert seed["reseed"] is False, "an upgrade must leave a seeded trust as it is (FLIP#2111)"
+    assert seed["sourceRef"] == "", "empty = the ref of the image tag the site runs (FLIP#2118)"
     assert "initJob" not in VALUES["omopDb"]
     assert "initJob" not in VALUES["orthanc"]
 

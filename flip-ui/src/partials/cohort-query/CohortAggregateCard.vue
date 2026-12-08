@@ -51,7 +51,7 @@ const projectStore = useProjectStore();
 const trustStore = useTrustStore();
 
 // Same SWRV key as PerTrustResponse, so this is a shared cache hit, not a second fetch.
-const { perTrustCounts, perTrustErrors, perTrustSuppressed } = useCohortResults();
+const { perTrustCounts, perTrustErrors, perTrustSuppressed, perTrustFailed } = useCohortResults();
 
 // Restrict the subtitle's counts to the trusts this project actually queried, so the
 // segments (complete · running · errored · suppressed) share one denominator and stay
@@ -80,7 +80,17 @@ const erroredCount = computed(() =>
 const suppressedCount = computed(() =>
     props.submitting ? 0 : queriedTrusts.value.filter(t => perTrustSuppressed.value.has(t.id)).length);
 
-const runningCount = computed(() => Math.max(0, trustCount.value - completeCount.value - erroredCount.value));
+// Trusts whose task failed without a result: they will never answer, so they are not running (#1699).
+// A trust that also posted a count or an error is already in one of those segments.
+const failedCount = computed(() =>
+    props.submitting
+        ? 0
+        : queriedTrusts.value.filter(t =>
+            perTrustFailed.value.has(t.id) && !(t.id in perTrustCounts.value) && !(t.id in perTrustErrors.value)
+        ).length);
+
+const runningCount = computed(() =>
+    Math.max(0, trustCount.value - completeCount.value - erroredCount.value - failedCount.value));
 
 const anyRunning = computed(() => runningCount.value > 0);
 
@@ -91,6 +101,7 @@ const subtitle = computed(() => {
     parts.push(`${completeCount.value} trusts complete`);
     if (runningCount.value > 0) parts.push(`${runningCount.value} running`);
     if (erroredCount.value > 0) parts.push(`${erroredCount.value} errored`);
+    if (failedCount.value > 0) parts.push(`${failedCount.value} failed`);
     if (suppressedCount.value > 0) parts.push(`${suppressedCount.value} suppressed`);
 
     return parts.join(" · ");

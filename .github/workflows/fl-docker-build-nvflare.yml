@@ -170,6 +170,24 @@ jobs:
 
           echo "✅ Built FL Server."
 
+      # Gate before the push: nothing Python imports may be writable by the user the FL processes
+      # run as. Checked on the built image, as the image's own user and as an arbitrary kit FLIP_UID
+      # (FLIP#1731). This is what fails if an editable install, or a chown, comes back.
+      - name: Verify the import path is read-only (FL Server)
+        run: |
+          for uid in 1000 1234; do
+            # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
+            # python3XX.zip), so both calls are
+            # guarded and the answer is the paths printed, not the status.
+            out=$(docker run --rm --user "${uid}:${uid}" --entrypoint sh "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" -c '
+              paths=$(python -c "import os, sys; print(*[p for p in sys.path if p and os.path.exists(p)])")
+              { find $paths -writable -print -quit 2>/dev/null || true
+                find /opt/flip -maxdepth 1 -writable -print -quit 2>/dev/null || true
+              }')
+            test -z "$out" || { echo "writable by the runtime user (${uid}): $out"; exit 1; }
+          done
+          echo "✅ FL Server import path is read-only to the runtime uid."
+
       - name: Push FL Server Image
         env:
           TAGS: ${{ steps.tags.outputs.server_tags }}
@@ -205,6 +223,46 @@ jobs:
             -t $REGISTRY/$ORG/$CLIENT_IMAGE:sha-$SHORT_SHA fl-services/nvflare/fl-client
 
           echo "✅ Built FL Client."
+
+      # A trust has no route to GitHub, so TotalSegmentator must run with what the image holds
+      # (FLIP#1945). No network, read-only root: every weights set of the `total` task is in place,
+      # since TotalSegmentator's own lookup would otherwise try to download it; and usage statistics
+      # are off in a config.json a job cannot change. Before the push, so a client that cannot run
+      # offline is never published.
+      - name: Check TotalSegmentator runs offline in the FL Client Image
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python \
+            $REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }} -c "
+          import json, os, pathlib
+          import nnunetv2, SimpleITK, torch
+          from totalsegmentator.bin.totalseg_download_weights import TASK_TO_ID
+          from totalsegmentator.libs import download_pretrained_weights
+          from totalsegmentator.python_api import totalsegmentator
+          for task_id in TASK_TO_ID['total']:
+              download_pretrained_weights(task_id)
+          config = pathlib.Path(os.environ['TOTALSEG_HOME_DIR']) / 'config.json'
+          assert json.loads(config.read_text())['send_usage_stats'] is False, 'usage statistics are on'
+          st = config.stat()
+          assert st.st_uid == 0 and not st.st_mode & 0o022, 'a job can write config.json'
+          print(torch.__version__)"
+
+          echo "✅ TotalSegmentator runs offline."
+
+      # Same gate as the FL Server step above. The client is where job code actually runs.
+      - name: Verify the import path is read-only (FL Client)
+        run: |
+          for uid in 1000 1234; do
+            # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
+            # python3XX.zip), so both calls are
+            # guarded and the answer is the paths printed, not the status.
+            out=$(docker run --rm --user "${uid}:${uid}" --entrypoint sh "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" -c '
+              paths=$(python -c "import os, sys; print(*[p for p in sys.path if p and os.path.exists(p)])")
+              { find $paths -writable -print -quit 2>/dev/null || true
+                find /opt/flip -maxdepth 1 -writable -print -quit 2>/dev/null || true
+              }')
+            test -z "$out" || { echo "writable by the runtime user (${uid}): $out"; exit 1; }
+          done
+          echo "✅ FL Client import path is read-only to the runtime uid."
 
       - name: Push FL Client Image
         env:

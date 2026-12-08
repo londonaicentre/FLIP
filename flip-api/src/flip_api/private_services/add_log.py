@@ -28,7 +28,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(tags=["private_services"])
 
 
-# [#114] ✅
 @router.post("/model/{model_id}/logs", response_model=dict[str, str])
 def add_log_endpoint(
     model_id: UUID,

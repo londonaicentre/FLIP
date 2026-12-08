@@ -12,7 +12,7 @@
 
 [project]
 name = "flip-fl-api"
-version = "0.15.0"
+version = "0.17.1"
 description = "Wrapper API for FLARE FL Admin API."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
@@ -57,6 +57,10 @@ constraint-dependencies = [
     "urllib3>=2.8.0",            # GHSA-8988-9cw3-xx77, GHSA-gh4c-6fx4-qh6g, GHSA-vxq7-64xx-v4gw, CVE-2026-44431, CVE-2025-66471/66418, CVE-2025-50182/50181
     "werkzeug>=3.1.9",           # GHSA-g6x2-hccm-hh4m, CVE-2026-27199, CVE-2026-21860, CVE-2025-66221, CVE-2024-49767/49766
 ]
+
+[tool.coverage.run]
+# sys.monitoring measures without per-line tracing: line coverage at no runtime cost (#2133).
+core = "sysmon"
 
 [tool.coverage.report]
 exclude_lines = ["if __name__ == .__main__.:"]

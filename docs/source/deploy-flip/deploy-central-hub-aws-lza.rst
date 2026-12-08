@@ -59,8 +59,8 @@ Web and API traffic (browsers and each Trust's ``trust-api``)
    ``/api/*`` through a relay load balancer in the networking account.
 
 FL traffic (each Trust's FL client)
-   An internet-facing **edge NLB**, on TCP port **8002 for production** and **8003 for staging** (the two share one
-   listener set).
+   An internet-facing **edge NLB**, on TCP ports **443 and 8002 for production** and **8003 for staging** (they
+   share one listener set).
 
 Both paths then cross the estate's **Transit Gateway** and central **Network Firewall** into the workload account.
 
@@ -73,7 +73,7 @@ same addresses inside the VPC.
 
 **No internet egress.** Container images come from an in-account **ECR pull-through cache** that mirrors GHCR and
 ECR Public, reached over the estate's central ECR endpoints. The platform team's interface endpoints serve Secrets
-Manager, Cognito, SES, SSM and CloudWatch Logs. Operators still connect through Session Manager to the bastion;
+Manager, Cognito, SES, SSM and CloudWatch Logs, and on a Flower hub ECS. Operators still connect through Session Manager to the bastion;
 port 22 is never open.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-data.png
@@ -144,7 +144,8 @@ Before the first ``plan``, provide:
 - **Network:** a VPC with ``app`` and ``data`` subnets across two availability zones, a Transit Gateway attachment
   spanning both, and a route from the app subnets to the Transit Gateway.
 - **Endpoints**, reachable from the app subnets: central interface endpoints for ``ecr.api`` and ``ecr.dkr``,
-  Secrets Manager, Cognito, SES, SSM and CloudWatch Logs; plus S3 and DynamoDB gateway endpoints.
+  Secrets Manager, Cognito, SES, SSM and CloudWatch Logs; plus S3 and DynamoDB gateway endpoints. A Flower hub
+  also needs the ``ecs`` endpoint: its FL API replaces the ServerApp's task around each run.
 - **Edge**, in the networking account: the CloudFront distribution with its relay, the edge NLB with a listener
   port for this environment, and firewall rules admitting the edge's address ranges to the workload load
   balancer's web and FL ports.
@@ -251,14 +252,29 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
    # Optional on HUB=prod, required on HUB=stag
    LZA_VPC_NAME=<Name tag of the accelerator VPC>
 
+   # The first admin and researcher, created in the Cognito pool with ADMIN_USER_PASSWORD
+   COGNITO_ADMIN_EMAIL=<address>
+   COGNITO_RESEARCHER_EMAIL=<address>
+
 - ``ALB_SUBDOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
   used to name resources.
+- **Production:** the edge also serves production FL traffic on 443, which perimeter firewalls that reset TLS on
+  other ports let through. Set ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment so
+  kits dial it; 8002 stays open for trusts set up before, and for a trust that pins ``FL_EDGE_PORT_OVERRIDE=8002``
+  in its kit file (a site-to-site VPN, :ref:`site-to-site-vpn`).
 - **Staging only:** the edge serves staging FL traffic on port 8003, while the staging FL server still listens on
   8002. Keep ``FL_SERVER_PORT=8002`` and set ``FL_EDGE_PORT=8003`` in ``.env.stag``; ``sync-trust-kit`` copies
   it into each kit and refuses to run on ``HUB=stag`` without it. Set the same value as the ``FL_EDGE_PORT``
   variable on the staging GitHub environment: the hub puts it in the kits downloaded from the FLIP UI, and without it
   they carry ``FL_SERVER_PORT``. FLARE kits take the port from the staging
   provisioning file instead (``connect_to`` in ``fl-services/nvflare/provision/net-1_project_stag.yml``).
+- ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Both
+  are **required**: ``make plan`` and ``make apply`` refuse to run without them (targets that run no Terraform,
+  such as registering a trust, do not need them) (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher).
+  Set them before the first apply: the users cannot be changed afterwards without removing them from the Terraform
+  state, so on an existing hub they must be the addresses its pool already holds. They are
+  read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables
+  of the same names by the CI apply.
 - Mint the secrets (``AES_KEY_BASE64``, ``FL_API_KEY``, ``ADMIN_USER_PASSWORD``) for the account. Do not
   reuse another account's Secrets Manager secret.
 

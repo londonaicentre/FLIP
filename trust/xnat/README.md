@@ -111,7 +111,9 @@ XNAT is deployed using Docker Swarm (both locally and on EC2). This is because S
   the tree. Any other non-root operator on a deployed host deletes nothing: the reset accepts the
   empty tree `make -C trust prepare-host-dirs` made and refuses one that holds files, naming the
   root `rm -rf` (FLIP#1723). In development any other developer, or a root-created directory, gets
-  the `sudo` prompt. Never use it to move a live site to a release. `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
+  the `sudo` prompt. Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
+  files, `up-xnat` first runs `xnat-first-install-guard`, which refuses before anything is stopped unless
+  `RESET_XNAT=1` (FLIP#2286). `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
   by `make -C trust upgrade-trust`) keeps the data dir. In order, it:
 
   1. takes a `pg_dumpall` of `xnat-db` into `$XNAT_DATA_DIR/backups/`;
@@ -217,7 +219,21 @@ command that turns an OHIF DICOM-SEG assessor into NIfTI. Its version tag lives 
 `EXPORT_MASK_VERSION`, and `tests/test_export_mask_image_pin.py` holds
 [`xnat/config/export_mask_command.json`](xnat/config/export_mask_command.json) to it.
 
-Both tool images are rebuilt on every green `Trust - XNAT CI` run, but their version tag is
+Trusts that set `NIFTI_TO_SEG=true` in their kit file also register `ghcr.io/londonaicentre/xnat-nifti-to-seg` (built
+from [`nifti-to-seg/`](nifti-to-seg/), published by `docker_build_xnat_nifti_to_seg.yml`): the `nifti_to_seg` command
+that turns the label masks an FL job stores with `flip.add_mask` into DICOM-SEG ROI collections the OHIF viewer draws
+(FLIP#1945). `configure-nifti-to-seg.sh`, run by `make xnat-configure`, subscribes it site-wide to `ResourceEvent`
+`UPDATED` on resources labelled `NIFTI_SEG` (flip-utils' `MASK_RESOURCE`): imaging-api adds a job's files one request at
+a time, so the mask creates the resource and the `labels.json` written last updates it, and the command does nothing
+until the resource holds both. It runs as the user who caused the event, not the admin who registered it, and refuses
+oversized or malformed input before parsing it (`NIFTI_TO_SEG_MAX_BYTES`, `NIFTI_TO_SEG_MAX_VOXELS`, at most 1000
+labels), with a memory and CPU limit on the container. A job's uploads come from imaging-api's service account,
+which is a site administrator, so the command still holds that account's rights there. Its version tag lives in the Dockerfile's `NIFTI_TO_SEG_VERSION`, held to
+[`xnat/config/nifti_to_seg_command.json`](xnat/config/nifti_to_seg_command.json) by
+`tests/test_nifti_to_seg_image_pin.py`. Not yet on Kubernetes trusts: there the Container Service runs the command as a
+pod, which needs its own route to XNAT's REST API checked first.
+
+The tool images are rebuilt on every green `Trust - XNAT CI` run, but their version tag is
 republished only when the image's own directory changed: the workflow tags each published build
 context (`context-<git tree>`) and leaves the version tag alone while that tag still names the same
 image. A change that must reach sites under an unchanged version therefore still does; an unrelated
@@ -227,7 +243,7 @@ tag: it is the route for a rebuild with no source change, such as a fix in the m
 #### Operator action: the GHCR packages must be public
 
 **After the first publish, and again after any delete-and-recreate of a package, set
-`ghcr.io/londonaicentre/xnat-dcm2niix` (and `xnat-export-mask`) to public.** New org packages default to **private**, and
+`ghcr.io/londonaicentre/xnat-dcm2niix` (and `xnat-export-mask`, `xnat-nifti-to-seg`) to public.** New org packages default to **private**, and
 `GITHUB_TOKEN` cannot change a package's visibility, so the publish workflow cannot do this for you:
 
 > github.com/orgs/londonaicentre/packages/container/xnat-dcm2niix/settings → Danger Zone →
@@ -260,7 +276,7 @@ make up
 ```
 
 `make up` validates the local plugin cache first, creates the required data directories, deploys the XNAT stack via
-Docker Swarm, and automatically configures both XNAT instances (service account, admin password, SCP receiver, PACS
+Docker Swarm, and automatically configures both XNAT instances (FLIP's administrator `flipAdmin` with XNAT's built-in `admin` disabled, service account, SCP receiver, PACS
 registration, dcm2niix command). The repo-root `make up` follows the same path after registering the example Trusts.
 
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's
@@ -288,8 +304,8 @@ In development (when `HUB` is not set), `make up` also mounts the local `xnat/pl
 > which the kit file's Host-local profile sets and every shipped kit carries (`./xnat-data` in
 > `trust/.env.example`, hence in anything `make new-trust` scaffolds; `./xnat-data-GSTT` /
 > `./xnat-data-KCH` in the dev examples) — a relative value resolves against `trust/xnat/`. Only
-> when the kit omits the key does `Makefile` fall back to a per-slot default derived from
-> `TRUST_NUM` (= `FL_KIT_SLOT_NUMBER`): `/opt/flip/xnat-trust<N>` under `HUB=stag|prod`,
+> when the kit omits the key does `Makefile` fall back: to `<FLIP_DATA_ROOT>/xnat` when the kit sets
+> `FLIP_DATA_ROOT` (FLIP#2113), else to a per-slot default derived from `TRUST_NUM` (= `FL_KIT_SLOT_NUMBER`): `/opt/flip/xnat-trust<N>` under `HUB=stag|prod`,
 > `./xnat-data-trust<N>` in development. See `docker-compose-stack.development.yml` for the full
 > volume configuration.
 
@@ -325,6 +341,8 @@ rather than silently falling back.
 | `PACS_QR_PORT` | `4242` | The PACS query/retrieve port XNAT dials. Must be reachable **from the XNAT container** — not a host-published port. |
 | `PACS_LABEL` | `Test PACS instance` | Display label for the registration in the DQR UI. |
 | `PACS_SUPPORTS_EXTENDED_NEGOTIATIONS` | `true` | Whether the PACS supports relational queries / extended negotiation. A capability of the PACS, not a preference — one that does not support it rejects the association outright. Validated as literally `true` or `false` before it reaches `jq`. |
+| `PACS_STORE_SENDERS` | empty (off) | Who may C-STORE into the receiver: comma-separated `AE@IP`, IP/CIDR or AE-title entries, applied as XNAT's sender whitelist. Use `AE@IP`, with the AE title and address the PACS **stores** from; a wrong list rejects the PACS's own C-STORE and retrievals time out. A real PACS's receiver is published in host mode so XNAT sees the sender's real address. |
+| `PACS_ADDITIONAL` | empty (none) | More PACS registered beside the one above, as a JSON list: see below. |
 | `PACS_AVAILABILITY_DAYS` | all seven days | Retrieval window: which days retrieval may run. Comma-separated `MONDAY` … `SUNDAY`, in capitals. |
 | `PACS_AVAILABILITY_START` / `_END` | `00:00` / `24:00` | Retrieval window start/end, `HH:MM` from `00:00` to `23:59`, or `24:00` for the end of the day. The start must come before the end, so the window cannot cross midnight (see below). |
 | `XNAT_TZ` | `Europe/London` (in `.env`) | XNAT's time zone (`TZ`). DQR reads the window in it (`LocalTime.now()`), so it is UK local time, BST included. |
@@ -353,21 +371,42 @@ characters, no backslash, no leading or trailing space) before XNAT is contacted
 operator registered for another DICOM source is left alone, but one on `XNAT_PORT` makes the run
 refuse before anything is written.
 
-`configure-xnat.sh` keeps exactly one PACS registration, flagged as DQR's default query/retrieve PACS:
+`configure-xnat.sh` keeps one registration per declared PACS. The `PACS_*` variables above declare the
+default PACS, the only one flagged as DQR's default query/retrieve PACS; `PACS_ADDITIONAL` declares any
+others (FLIP#2015):
 
-- It updates the existing registration in place when a kit-managed field drifts (host, query/retrieve
-  port, label, extended-negotiation flag) or it has lost DQR's `defaultQueryRetrievePacs` or
-  `queryable` flag. A PACS registered by hand starts without the default flag, which the admin UI's
-  "Default Q/R AE" switch leaves at No.
-- It deletes every other registration. The delete is conditional: if foreign registrations exist while
-  `PACS_AETITLE`/`PACS_HOST` are still the mocked-Orthanc defaults, the script refuses and exits 1
-  rather than remove a real PACS the operator never declared (FLIP#993).
+- It updates a registration in place when a kit-managed field drifts (host, query/retrieve
+  port, label, extended-negotiation flag) or its DQR `defaultQueryRetrievePacs` or `queryable` flag is
+  not what the kit says. A PACS registered by hand starts without the default flag, which the admin
+  UI's "Default Q/R AE" switch leaves at No.
+- It deletes every registration the kit does not declare. The delete is conditional: if such
+  registrations exist while `PACS_AETITLE`/`PACS_HOST` are still the mocked-Orthanc defaults and
+  `PACS_ADDITIONAL` is empty, the script refuses and exits 1 rather than remove a real PACS the
+  operator never declared (FLIP#993).
 
 This is why imaging-api needs no PACS id: its queries name none, so DQR uses the default, and each
 import reads the default's id back from XNAT.
 
+`PACS_ADDITIONAL` is a JSON list on one line of the kit, each entry
+`{"name", "aeTitle", "host", "qrPort"}` with optional `"label"` (the name when left out),
+`"supportsExtendedNegotiations"` (`true`) and `"availability"`
+(`{"days", "start", "end", "threads", "utilizationPercent"}`: all week, all day, one thread, 100%):
+
+```bash
+PACS_ADDITIONAL=[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104}]
+```
+
+Nothing is retrieved from an additional PACS: it is registered, scheduled and pinged. To change the
+trust's source, exchange an entry's values with the `PACS_*` ones; both registrations keep their XNAT
+ids and only the default flag moves. A registration belongs to the declared PACS with its AE title,
+host and port, or failing that to the one with its AE title when no other declared PACS shares that
+title, so a changed host or port updates the same registration. The list is validated before XNAT is
+contacted: an entry that sets `default`, an unknown key, and a name or an AE title with host and port
+declared twice are refused. Like `PACS_STORE_SENDERS`, a change reaches the script through xnat-web's
+environment, so apply it with `make -C trust/xnat upgrade-xnat`.
+
 **The availability schedule is set from the kit.** Each configure run (`xnat-configure`,
-`upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for the
+`upgrade-xnat`, or the chart's `xnat-init` hook on `helm upgrade`) converges DQR's schedule for each
 registered PACS onto the kit's one window per listed day. It updates drifted intervals in place,
 creates missing days, and removes the days no longer listed and any extra interval on a listed day.
 An unchanged schedule is not written. Removals run first, so a run that fails part-way leaves less

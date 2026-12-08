@@ -37,21 +37,21 @@ EXEMPT = {
     # Their own group, with a prefix: both already cancel a PR's superseded run.
     "lighthouse_flip_ui.yml",
     "terraform_plan.yml",
-    # Seconds long, and they act on the PR itself (its body, its target, a comment).
-    "pr_acceptance_criteria.yml",
+    # Seconds long, and they act on the PR itself (its target, a comment).
     "validate_branch_origin.yml",
     "pr-release-notes-preview.yml",
 }
 
 
 def pr_workflows() -> list[Path]:
-    return [w for w in sorted(WORKFLOWS.glob("*.yml")) if re.search(r"^\s+pull_request:", w.read_text(), re.MULTILINE)]
+    trigger = re.compile(r"^\s+pull_request(?:_target)?:", re.MULTILINE)
+    return [w for w in sorted(WORKFLOWS.glob("*.yml")) if trigger.search(w.read_text())]
 
 
 class PrRunsCancelWhenSuperseded(unittest.TestCase):
     def test_every_pr_workflow_carries_the_block(self) -> None:
         missing = [w.name for w in pr_workflows() if w.name not in EXEMPT and BLOCK not in w.read_text()]
-        assert not missing, f"add the concurrency block (see AGENTS.md, PR concurrency): {missing}"
+        assert not missing, f"add the concurrency block (see .github/AGENTS.md, PR concurrency): {missing}"
 
     def test_the_exemptions_are_still_pr_workflows(self) -> None:
         assert EXEMPT <= {w.name for w in pr_workflows()}, EXEMPT

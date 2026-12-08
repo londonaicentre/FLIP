@@ -18,11 +18,10 @@ FLIP_UTILS := $(abspath $(APP_DIR)/../../../../flip-utils)
 UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full
 
 # --- Load app-specific env ---
-# Comment lines must be dropped before building the export list: a leading `#` token would start a
-# make comment inside the `export` directive and silently un-export every variable listed after it.
+# Export only the names the file assigns: any other line's words would be exported as empty variables.
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed -e '/^[[:space:]]*\#/d' -e 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 # --- Local-run knobs ---
@@ -35,13 +34,13 @@ N_CLIENTS ?= 2
 WORKSPACE ?= /tmp/nvflare/causal
 RESULTS ?= $(WORKSPACE)/flip_fedavg/server/simulate_job/FL_global_model.pt
 
-.PHONY: run export sim sim-run clean summarise
+.PHONY: run export sim sim-run clean summarise help
 
 # --- Tutorial-harness entrypoint ---
-run: sim
+run: sim ## Run the tutorial in the simulator: what make -C fl-tutorials run-tutorial runs
 
 # --- Export job config (no GPU, no data needed) ---
-export:
+export: ## Write the FLARE job to ./fl_job without running it (no GPU, no data needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -60,7 +59,7 @@ export:
 # a missing cohort fails with the convert step; under run-all-tutorials (which exports
 # TUTORIAL_SKIP_RESTRICTED_IF_ABSENT=1) it is reported as skipped, so the catalogue loop goes on.
 SIM_INPUTS := $(if $(filter 2,$(N_CLIENTS)),$(SITE1_DATAFRAME) $(SITE2_DATAFRAME),$(DEV_DATAFRAME))
-sim:
+sim: ## Run the job in the FLARE simulator (CPU; needs the cohort from convert-adni-cohort)
 	@for f in $(abspath $(SIM_INPUTS)); do \
 		[ -e "$$f" ] && continue; \
 		if [ -n "$$TUTORIAL_SKIP_RESTRICTED_IF_ABSENT" ]; then \
@@ -84,8 +83,11 @@ sim-run:
 
 # --- Read a finished run's model back: edge-frequency table (beside the model) + PAG figure (docs/) ---
 # RESULTS defaults to the simulator's final model; point it at a downloaded FL_global_model.pt.
-summarise:
+summarise: ## Edge-frequency table and PAG figure from a finished run (RESULTS=<model>, default the last run)
 	$(UV_RUN) python summarise_results.py "$(RESULTS)" --csv "$(dir $(RESULTS))edge_frequencies.csv" --figure docs/recovered_pag.png $(if $(REFERENCE),--reference "$(REFERENCE)")
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

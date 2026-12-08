@@ -22,12 +22,32 @@ only once you approve it. Apart from that, you have the same access as a ``resea
 The My Trust page
 =================
 
-Open **My Trust** from the top navigation. Its badge counts the projects awaiting your decision.
+Open **My Trust** from the top navigation. Its badge counts the projects awaiting your decision. The page is titled
+with your Trust's name, with its code and region underneath.
+
+A strip under the title shows your Trust at a glance:
+
+- **FLIP node** — whether your Trust is online, a dot for each of its services and its last heartbeat. Click it for
+  the side panel the Connection Status page also opens: the health, version and response time of each service. The
+  federated-learning client has a row for each of the hub's FL networks, such as ``fl-client (net-1)``, with its
+  backend (NVIDIA FLARE or Flower). It has no health check of its own, so its status is what that network's FL server
+  sees: *Healthy* while your Trust's client is connected, *Down* when it is not. A training job can go to any of the
+  networks, so a *Down* row means your Trust cannot take part in jobs sent to that network until its client
+  reconnects, and your Trust shows as *Degraded* here and on the Connection Status page until then.
+- **Awaiting your decision** — how many projects wait for you, and when the oldest was staged.
+- **Release** — the release your Trust runs next to the one the hub runs, and whether an upgrade is waiting. Click
+  it to open **Trust settings**.
+
+Below the strip:
 
 - **Awaiting your decision** — a card for each project staged at your Trust that you have not decided yet, with the count beside the heading.
-- **Decided** — a table of the projects you (or the hub, before your Trust had a Trust Admin) approved or declined, each row marked green or red with who decided and when. Click a row for its description and a link to its query.
-- **Trust detail** — to the right, your Trust as the Connection Status page shows it: whether it is online, and the health and version of each of its services.
-- **Trust kit** — in the same card: download the kit your Trust's node is installed from, or issue it new keys. See `Your Trust's kit`_.
+- **Past decisions** — a table of the projects you (or the hub, before your Trust had a Trust Admin) approved or declined, with who decided and when, eight to a page. The chips beside the heading show only the *Approved* or *Declined* ones, each with its count. Click a row for its description and a link to its query.
+
+The gear at the top right opens **Trust settings**. A dot on it means something there needs you: a kit update, a
+failed upgrade, or a Trust behind the hub that will not upgrade itself.
+
+- **Trust kit** — download the kit your Trust's node is installed from, or issue it new keys. See `Your Trust's kit`_.
+- **Automatic upgrades** — the switch that lets a Kubernetes Trust upgrade itself to the hub's release when no training is running on it, with an optional maintenance window. It names who last changed it; a change marked *FLIP support* was made by a FLIP admin helping your Trust. See :ref:`admin-trust-auto-upgrade`.
 
 Deciding on a project
 =====================
@@ -70,7 +90,7 @@ node are on :ref:`onboarding-kit-from-ui`.
 
 - **Download kit** saves the file and shows its passphrase once. FLIP keeps neither, so save the passphrase before
   you close the dialog. The first download creates your Trust's keys; later ones carry no keys and are safe to take
-  whenever the card shows *Kit update available*.
+  whenever **Trust settings** shows *Update available*.
 - **Issue new keys** replaces your Trust's keys and downloads a kit that carries them. The node stops connecting at
   once and stays offline until that kit is installed, so agree a time with whoever runs it. You type your Trust's
   code to confirm.

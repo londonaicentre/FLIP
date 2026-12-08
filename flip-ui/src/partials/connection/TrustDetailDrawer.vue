@@ -120,5 +120,4 @@ watch(
     },
     { immediate: true }
 );
-const displayTrust = computed(() => props.trust ?? lastTrust.value);
-</script>
+const displayTrust = computed(() => props.trust ?? lastTrust.value);</script>

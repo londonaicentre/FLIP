@@ -14,14 +14,14 @@ import json
 import os
 import shutil
 import uuid
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO
 
 import requests
 from fastapi import APIRouter, UploadFile
 
 from imaging_api.config import get_settings
-from imaging_api.services.image_cache import invalidate_accession
+from imaging_api.services.image_cache import invalidate_accession, open_dir_beneath, open_file_beneath
 from imaging_api.services.projects import (
     get_experiment,
     get_project_from_central_hub_project_id,
@@ -90,20 +90,9 @@ async def upload_data_to_xnat(
         ValueError: If the net ID or any file path attempts path traversal outside the upload directory.
         Exception: If the scan does not exist and the session holds no scan to take its type from.
     """
-    upload_directory_abs = _net_upload_directory(net_id)
-
-    # Verify and build full file paths, rejecting any path traversal attempts
-    full_file_paths: list[str] = []
-    for file_relative_path in files_relative_paths_to_upload:
-        full_path = os.path.realpath(os.path.join(upload_directory_abs, file_relative_path))
-        if not full_path.startswith(upload_directory_abs + os.sep):
-            raise ValueError(f"Path traversal detected in file path: {file_relative_path}")
-        full_file_paths.append(full_path)
-
-    # Check files exist
-    for file_path in full_file_paths:
-        if not os.path.isfile(file_path):
-            raise FileNotFoundError(f"File not found: {file_path}")
+    _net_upload_directory(net_id)  # refuses a bad net ID, or an upload directory reached through a link
+    for file_relative_path in files_relative_paths_to_upload:  # fail before any XNAT write
+        _open_upload(net_id, file_relative_path).close()
 
     # Get project ID from central hub project ID
     project = get_project_from_central_hub_project_id(central_hub_project_id, headers)
@@ -134,37 +123,71 @@ async def upload_data_to_xnat(
             headers=headers,
         )
 
-    # Upload files to XNAT
+    # Upload files to XNAT, one at a time: a refused or failed file stops the loop with the ones before it written.
     uploaded_files: list[str] = []
-    for file_path in full_file_paths:
-        uploaded_file = upload_file_to_xnat(
-            project_id=project_id,
-            subject_id=subject_id,
-            experiment_id_or_label=accession_id,
-            scan_id=scan_id,
-            resource_id=resource_id,
-            file_path=file_path,
-            exist_ok=exist_ok,
-            headers=headers,
-        )
-        uploaded_files.append(uploaded_file)
-
-    # The upload changed this accession's content in XNAT, so every net's cached download of
-    # (project, accession) is stale — drop the completeness sentinels so the next request
-    # re-downloads. Best-effort: the XNAT upload already succeeded, and failing here would
-    # push the client into retrying a completed upload; a swallowed error only costs one
-    # extra (harmless, merging) re-download later.
     try:
-        removed = invalidate_accession(BASE_IMAGES_DOWNLOAD_DIR, central_hub_project_id, accession_id)
-        if removed:
-            logger.info(
-                f"Invalidated {removed} cached download sentinel(s) for "
-                f"project={central_hub_project_id} accession={accession_id} after upload"
-            )
-    except (ValueError, OSError) as e:
-        logger.warning(f"Could not invalidate download-cache sentinels for accession {accession_id}: {e}")
+        for file_path in files_relative_paths_to_upload:
+            with _open_upload(net_id, file_path) as file:
+                uploaded_file = upload_file_to_xnat(
+                    project_id=project_id,
+                    subject_id=subject_id,
+                    experiment_id_or_label=accession_id,
+                    scan_id=scan_id,
+                    resource_id=resource_id,
+                    file_path=file_path,
+                    file=file,
+                    exist_ok=exist_ok,
+                    headers=headers,
+                )
+            uploaded_files.append(uploaded_file)
+    finally:
+        # Any file written changed this accession's content in XNAT, even when a later one failed, so every net's
+        # cached download of (project, accession) is stale — drop the completeness sentinels so the next request
+        # re-downloads. Best-effort: the XNAT writes already happened, and failing here would push the client into
+        # retrying them; a swallowed error only costs one extra (harmless, merging) re-download later.
+        if uploaded_files:
+            try:
+                removed = invalidate_accession(BASE_IMAGES_DOWNLOAD_DIR, central_hub_project_id, accession_id)
+                if removed:
+                    logger.info(
+                        f"Invalidated {removed} cached download sentinel(s) for "
+                        f"project={central_hub_project_id} accession={accession_id} after upload"
+                    )
+            except (ValueError, OSError) as e:
+                logger.warning(f"Could not invalidate download-cache sentinels for accession {accession_id}: {e}")
 
     return uploaded_files
+
+
+def _open_upload(net_id: str, relative_path: str) -> BinaryIO:
+    """
+    Opens a file to upload under the net's upload directory, one level at a time and never through a symlink.
+
+    The FL client can write that directory while the upload runs, so the file is read from the object opened here,
+    never by a path checked earlier.
+
+    Args:
+        net_id (str): The FL net ID.
+        relative_path (str): The file's path relative to the net's upload directory.
+
+    Returns:
+        BinaryIO: The file, open for reading.
+
+    Raises:
+        ValueError: If the path is absolute or has an empty or dot segment.
+        FileNotFoundError: If the file is missing, is not a regular file, or is reached through a symlink.
+    """
+    path = PurePosixPath(relative_path)
+    if path.is_absolute() or not path.parts or any(name in (".", "..") for name in path.parts):
+        raise ValueError(f"Path traversal detected in file path: {relative_path}")
+    try:
+        with open_dir_beneath(BASE_IMAGES_DOWNLOAD_DIR, (net_id, "upload", *path.parts[:-1])) as directory:
+            file = open_file_beneath(directory, path.name)
+    except FileNotFoundError:
+        file = None
+    if file is None:
+        raise FileNotFoundError(f"File not found: {relative_path}")
+    return file
 
 
 async def stage_uploads(net_id: str, uploads: list[UploadFile]) -> tuple[str, list[str]]:
@@ -187,14 +210,17 @@ async def stage_uploads(net_id: str, uploads: list[UploadFile]) -> tuple[str, li
     request_id = uuid.uuid4().hex
     staging_dir = os.path.join(upload_directory_abs, request_id)
     relative_paths = [upload.filename or "" for upload in uploads]
-    # Check every path before writing any, so a refused request leaves nothing behind.
+    # Check every path before writing any, so a refused request leaves nothing behind. The checked path is the one
+    # written, so nothing but the check decides where a file lands.
+    staged_paths: list[str] = []
     for relative_path in relative_paths:
         if not os.path.basename(relative_path):
             raise ValueError("every uploaded file needs a name")
-        if not os.path.normpath(os.path.join(staging_dir, relative_path)).startswith(staging_dir + os.sep):
+        staged_path = os.path.realpath(os.path.join(staging_dir, relative_path))
+        if not staged_path.startswith(staging_dir + os.sep):
             raise ValueError(f"Path traversal detected in file path: {relative_path}")
-    for upload, relative_path in zip(uploads, relative_paths, strict=True):
-        staged_path = os.path.join(staging_dir, relative_path)
+        staged_paths.append(staged_path)
+    for upload, staged_path in zip(uploads, staged_paths, strict=True):
         os.makedirs(os.path.dirname(staged_path), exist_ok=True)
         with open(staged_path, "wb") as staged:
             shutil.copyfileobj(upload.file, staged)
@@ -297,6 +323,7 @@ def upload_file_to_xnat(
     scan_id: str,
     resource_id: str,
     file_path: str,
+    file: BinaryIO,
     exist_ok: bool,
     headers: dict[str, str],
 ) -> str:
@@ -309,7 +336,8 @@ def upload_file_to_xnat(
         experiment_id_or_label (str): The ID or label of the experiment in XNAT.
         scan_id (str): The ID of the scan in XNAT.
         resource_id (str): The ID of the resource in XNAT, for example "DICOM" or "NIFTI".
-        file_path (str): The path to the file to be uploaded.
+        file_path (str): The file's path; its last segment names the file in XNAT.
+        file (BinaryIO): The file's content, open for reading.
         exist_ok (bool): Whether to overwrite the file if it already exists.
         headers (dict[str, str]): XNAT authentication headers.
 
@@ -341,8 +369,7 @@ def upload_file_to_xnat(
     )
 
     # Upload the file. The PUT is its own existence check: see xnat_kept_existing_file.
-    with open(file_path, "rb") as file:
-        response = requests.put(url, headers=headers, data=file, timeout=XNAT_TRANSFER_TIMEOUT)
+    response = requests.put(url, headers=headers, data=file, timeout=XNAT_TRANSFER_TIMEOUT)
 
     # XNAT may answer a file PUT with 200 or 201, so accept any 2xx
     if not response.ok:

@@ -375,17 +375,15 @@ def ask_xnat_plugins(pod: str, namespace: str) -> XnatAnswer:
     return XnatAnswer(plugins=plugins, dqr_status=dqr_status.strip())
 
 
-def xnat_enabled(helm_release: str, namespace: str) -> tuple[bool | None, str]:
-    """Ask the live release whether it runs XNAT (``helm get values --all``).
+def release_values(helm_release: str, namespace: str) -> tuple[dict | None, str]:
+    """The live release's effective values (``helm get values --all``).
 
     Args:
         helm_release: Helm release name.
         namespace: Kubernetes namespace.
 
     Returns:
-        ``(enabled, "")``, or ``(None, why not)`` when the values cannot tell. That stays distinct
-        from "off", which skips the check: values that cannot be read warn, and the pods are still
-        checked.
+        ``(values, "")``, or ``(None, why not)`` when they cannot be read.
     """
     if not check_command("helm"):
         return None, "helm is not on PATH"
@@ -399,7 +397,41 @@ def xnat_enabled(helm_release: str, namespace: str) -> tuple[bool | None, str]:
         values = json.loads(output)
     except json.JSONDecodeError as exc:
         return None, f"helm's values are not valid JSON: {exc}"
-    xnat = values.get("xnat") if isinstance(values, dict) else None
+    if not isinstance(values, dict):
+        return None, "helm's values are not a mapping"
+    return values, ""
+
+
+def job_pod_gpus(values: dict | None) -> int | None:
+    """The GPUs an NVFLARE job-pod trust lends to its jobs (``jobPods.maxGpus``), or None when jobs run in the
+    fl-client's own process (or the values cannot tell). In job-pod mode the fl-client itself holds no GPU: the
+    chart refuses ``flClient.gpu.enabled`` beside it (FLIP#2217).
+    """
+    if not values or values.get("flBackend") != "nvflare":
+        return None
+    job_pods = ((values.get("flClient") or {}).get("nvflare") or {}).get("jobPods") or {}
+    if job_pods.get("enabled") is not True:
+        return None
+    max_gpus = job_pods.get("maxGpus")
+    return max_gpus if isinstance(max_gpus, int) and not isinstance(max_gpus, bool) else 0
+
+
+def xnat_enabled(helm_release: str, namespace: str) -> tuple[bool | None, str]:
+    """Ask the live release whether it runs XNAT (``helm get values --all``).
+
+    Args:
+        helm_release: Helm release name.
+        namespace: Kubernetes namespace.
+
+    Returns:
+        ``(enabled, "")``, or ``(None, why not)`` when the values cannot tell. That stays distinct
+        from "off", which skips the check: values that cannot be read warn, and the pods are still
+        checked.
+    """
+    values, why = release_values(helm_release, namespace)
+    if values is None:
+        return None, why
+    xnat = values.get("xnat")
     enabled = xnat.get("enabled") if isinstance(xnat, dict) else None
     if not isinstance(enabled, bool):
         return None, "the release's values carry no xnat.enabled"
@@ -716,7 +748,7 @@ def main(
                     "INFO",
                     "fl-client cannot mount its FL participant kit — the path in "
                     "flClient.kitHostPath does not exist on the node. Stage it first: "
-                    "make stage-kit KIT_SRC=<kit dir> KUBE_CONTEXT=<context>",
+                    "make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<kit dir> KUBE_CONTEXT=<context>",
                 )
             else:
                 print_status("FAIL", f"'{svc}': {ready}/{len(svc_pods)} ready (expected at least {min_ready})")
@@ -752,7 +784,14 @@ def main(
 
         fl_label = f"app.kubernetes.io/instance={helm_release},app.kubernetes.io/component=fl-client"
         fl_pods = kubectl_list(["pods", "-l", fl_label], namespace)
-        if fl_pods:
+        lent = job_pod_gpus(release_values(helm_release, namespace)[0]) if fl_pods else None
+        if lent is not None:
+            # NVFLARE runs each job in its own pod, which takes the GPU; the fl-client holds none.
+            if lent > 0:
+                print_status("PASS", f"NVFLARE job pods may use up to {lent} GPU(s) (jobPods.maxGpus)")
+            else:
+                print_status("WARN", "NVFLARE job pods get no GPU (jobPods.maxGpus is 0), so every job runs on CPU")
+        elif fl_pods:
             gpu_count = "0"
             field = "{.spec.containers[0].env[?(@.name=='NUM_AVAILABLE_GPUS')].value}"
             for pod_name in fl_pods:

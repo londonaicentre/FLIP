@@ -77,7 +77,7 @@ help:
 	@echo "  make plan|apply|destroy  HUB=<env>        The Terraform root (TF_ROOT=workload, or platform)"
 	@echo "  make sync-kit      KIT=<CODE> HUB=<env>   Write SECRET objects, push FL kit + governance"
 	@echo "  make up            KIT=<CODE> HUB=<env>   CREATE (or ALTER and RESUME) each service from the rendered specs"
-	@echo "                    HUB_EGRESS=true        ...attaching the hub/FL egress integration"
+	@echo "                                           ...attaching the hub/FL egress integration when the kit sets HUB_EGRESS=true"
 	@echo "  make down          KIT=<CODE> HUB=<env>   Drop every service"
 	@echo "  make suspend       KIT=<CODE> HUB=<env>   Suspend every service AND every compute pool"
 	@echo "  make status        KIT=<CODE> HUB=<env>   Service and compute-pool status"
@@ -93,7 +93,10 @@ help:
 	@echo "  make test                                  Spec and sync-kit guards (no account needed)"
 	@echo ""
 	@echo "  Add DRY_RUN=true to any Snowflake target to print the SQL instead of running it."
-	@echo "  SNOW_CONNECTION=$(SNOW_CONNECTION)"
+	@echo "  Every target that reaches Snowflake needs SNOW_CONNECTION=<your 'snow connection add' entry>, e.g."
+	@echo "  SNOW_CONNECTION=flip-gstt. It has no default: a default would act through"
+	@echo "  whatever account that name points at."
+	@echo "  SNOW_CONNECTION is now: $(or $(SNOW_CONNECTION),unset)"
 
 require-kit:
 	@if [ -z "$(strip $(KIT))" ]; then \
@@ -109,7 +112,7 @@ require-connection:
 
 # ── Specs ────────────────────────────────────────────────────────────────────
 render: require-kit
-	@HUB_EGRESS=$(HUB_EGRESS) $(PYTHON) $(SNOWFLAKE_DIR)render_specs.py --kit $(KIT) --env $(KIT_ENV) --out-dir $(RENDER_DIR)
+	@$(PYTHON) $(SNOWFLAKE_DIR)render_specs.py --kit $(KIT) --env $(KIT_ENV) --out-dir $(RENDER_DIR)
 
 # ── Images ───────────────────────────────────────────────────────────────────
 # Pull by tag from GHCR, retag into the account repository, push, and record the digest

@@ -228,8 +228,7 @@ def load_policy(*, path: str | None, floor: int) -> Policy | None:
     Raises:
         AccessPolicyError: On an unreadable file or an invalid document.
     """
-    # The service Makefile exports kit-file names with `sed 's/=.*//'`, so a commented-out
-    # entry arrives as KEY="". Empty must behave exactly like absent.
+    # A kit line with no value arrives as KEY="". Empty must behave exactly like absent.
     path = (path or "").strip() or None
     if path is None:
         return None

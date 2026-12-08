@@ -166,6 +166,16 @@ class XnatBuildTriggers(unittest.TestCase):
                 assert published, image
                 assert local[1] == published[1], (local[1], published[1])
 
+    def test_nginx_images_share_one_release(self) -> None:
+        """A security bump of xnat-nginx alone once left the Flower fleet proxy on an older nginx."""
+        env = (GITHUB_DIR.parent / "trust/xnat/.env").read_text()
+        proxy = (GITHUB_DIR.parent / "fl-services/flower/fleet-proxy/Dockerfile").read_text()
+        xnat = re.search(r"^NGINX_VERSION=([\d.]+)-", env, re.M)
+        fleet = re.search(r"^ARG NGINX_VERSION=([\d.]+)-", proxy, re.M)
+        assert xnat
+        assert fleet
+        assert xnat[1] == fleet[1], (xnat[1], fleet[1])
+
     def test_tags_name_the_tested_commit(self) -> None:
         """Under workflow_run, github.sha is the default branch's head, not the commit built."""
         for wf in self.workflows:
@@ -181,7 +191,7 @@ class XnatBuildTriggers(unittest.TestCase):
         A dispatch still republishes it (a base-image rebuild changes no source), and a failed registry
         lookup must fail the step: read as an absent tag, it would republish the pinned tag.
         """
-        for image in ("dcm2niix", "export_mask"):
+        for image in ("dcm2niix", "export_mask", "nifti_to_seg"):
             push = step_block(code_text(WORKFLOWS / f"docker_build_xnat_{image}.yml"), "Push Docker image")
             with self.subTest(image=image):
                 assert "context-$(git rev-parse HEAD:./)" in push, image

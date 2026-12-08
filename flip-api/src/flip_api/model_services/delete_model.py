@@ -26,7 +26,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/model", tags=["model_services"])
 
 
-# [#114] ✅
 @router.delete("/{model_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_model_endpoint(
     model_id: UUID = Path(..., title="Model ID"),

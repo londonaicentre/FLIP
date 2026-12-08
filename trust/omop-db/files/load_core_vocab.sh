@@ -149,9 +149,44 @@ for table in ${PENDING}; do
   fi
 done
 
+# Each table loads in ONE transaction that drops its plain indexes, copies, and
+# builds them again. The image creates every index at initdb, and a COPY into an
+# indexed table updates each index row by row: on a spinning disk that took
+# concept_relationship (40M rows, three indexes) over five hours, where copying
+# first and building each index in one pass takes minutes. The indexes are read
+# from the catalog and rebuilt from their own definitions, so the DDL files stay
+# the one place they are declared; indexes behind a constraint (primary keys)
+# stay. An interrupted load rolls back whole, indexes included. The table is
+# locked against readers meanwhile, and it holds no core vocabulary to read yet.
+SAVE_AND_DROP_INDEXES="
+  CREATE TEMP TABLE vocab_load_indexes ON COMMIT DROP AS
+    SELECT c.relname, pg_get_indexdef(i.indexrelid) AS definition, i.indisclustered
+    FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE i.indrelid = 'omop.%s'::regclass
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid);
+  DO \$\$ DECLARE r record; BEGIN
+    FOR r IN SELECT * FROM vocab_load_indexes LOOP
+      EXECUTE format('DROP INDEX omop.%%I', r.relname);
+    END LOOP;
+  END \$\$"
+REBUILD_INDEXES="
+  DO \$\$ DECLARE r record; BEGIN
+    FOR r IN SELECT * FROM vocab_load_indexes LOOP
+      EXECUTE r.definition;
+      IF r.indisclustered THEN
+        EXECUTE format('ALTER TABLE omop.%s CLUSTER ON %%I', r.relname);
+      END IF;
+    END LOOP;
+  END \$\$"
+
 for table in ${PENDING}; do
   echo "📥 Loading omop.${table} ..."
-  run_psql -c "COPY omop.${table} FROM STDIN WITH (FORMAT CSV, HEADER, DELIMITER E'\t', QUOTE E'\b')" \
+  # shellcheck disable=SC2059  # the SQL above is the format string, %s its table
+  run_psql --single-transaction \
+    -c "SET LOCAL maintenance_work_mem = '256MB'" \
+    -c "$(printf "${SAVE_AND_DROP_INDEXES}" "${table}")" \
+    -c "COPY omop.${table} FROM STDIN WITH (FORMAT CSV, HEADER, DELIMITER E'\t', QUOTE E'\b')" \
+    -c "$(printf "${REBUILD_INDEXES}" "${table}")" \
     < "${VOCAB_DIR}/${table}.csv"
 done
 

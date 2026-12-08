@@ -52,6 +52,11 @@ training loop, model architecture); for the server side, you choose a **job type
      - Federated optimisation. Same client contract as ``standard``; only the server-side optimiser differs.
      - Yes
      - No
+   * - ``inference``
+     - Runs a model at each Trust and collects what the script reports, such as counts. No training and no
+       labels. You upload ``inference.py`` and ``config.json``; no ``models.py`` and no checkpoint is needed.
+     - Yes
+     - No
    * - ``fingerprint``
      - Pools a description of each Trust's images (nnU-Net's dataset fingerprint, as histograms) so one network
        can be planned for all of them. Nothing is trained.
@@ -156,8 +161,9 @@ bundled too, which is how apps ship helper modules and transforms, with these ex
 - **A Flower** ``pyproject.toml`` **always comes from the template.** One you upload is bundled but never used as
   the app's project file. Put per-run overrides in ``config.toml`` instead (see `Flower run configuration`_).
 - **On FLARE, a checkpoint declared for server-side use is not sent to the Trusts.** A file named by
-  ``SERVER_CHECKPOINT``, or by an evaluation job's ``models`` entries, is staged on the FL server instead. This
-  keeps large weights off the client deployment path.
+  ``SERVER_CHECKPOINT``, or by the ``models`` entries of an evaluation or inference job, is staged on the FL
+  server instead. This keeps large weights off the client deployment path. A ``models`` entry may be empty
+  (``{}``) to name a model the Trust's FL client image already holds. Nothing is then uploaded or broadcast.
 
 To see what a fully bundled app looks like, browse the per-job-type templates under :gh:`fl-apps/ <fl-apps>`.
 
@@ -249,7 +255,9 @@ Some further keys are used by FLIP's FLARE components but are **not validated**:
 
 - ``SERVER_CHECKPOINT``: a model file (string, or list of strings) to stage on the FL server instead of bundling
   it into the app (see `What ends up in the bundle`_).
-- ``models``: the checkpoints an evaluation job loads, each entry naming a ``checkpoint`` file.
+- ``models``: the models an evaluation or inference job runs. An entry names a ``checkpoint`` file, or is empty
+  (``{}``) for a model the Trust's FL client image already holds. The worked example of an empty entry is the
+  TotalSegmentator tutorial, ``fl-tutorials/nvflare/image_inference/totalsegmentator_inference/``.
 
 **Any other key is passed through untouched** for your code to read at run time, such as ``LEARNING_RATE`` or
 ``VAL_SPLIT`` in the tutorials. These are neither validated nor defaulted, so a misspelled key is simply absent.
@@ -291,7 +299,9 @@ would for ``nvflare job submit``. FLIP keeps two keys and writes the rest from t
    Written by FLIP from the run: the job is named after the model, and every selected Trust must take part.
 
 **Any other key fails the job** when training starts, including ``launcher_spec``, ``study`` and ``scope``. These
-choose how a Trust runs the job (its container image, data and privacy scope), which is the Trust's decision.
+choose how a Trust runs the job (its container image, data and privacy scope), which is the Trust's decision. A
+Kubernetes Trust that runs jobs in their own pods also refuses, itself, a job carrying a Kubernetes launch block for
+that Trust.
 
 Flower apps have no ``meta.json``.
 
@@ -341,12 +351,25 @@ round) return the local copy after a small check with XNAT, which downloads agai
    To force a re-download (for example a file replaced by one of the same size), the Imaging API's download route
    accepts ``force_refresh=true``. Uploads through ``flip.add_resource`` invalidate the cache automatically.
 
-``flip.add_resource(project_id, accession_id, scan_id, resource_id, files)``
+``flip.add_resource(project_id, accession_id, scan_id, resource_id, files, exist_ok=False)``
    Uploads files into a scan's resource in the project's XNAT (through the Imaging API), creating the scan or the
    resource if missing. Write each file under ``<IMAGES_DIR>/<NET_ID>/upload/`` first (both are in
    ``flip.constants.FlipConstants``) and pass its path relative to that folder, for example
    ``["run-1/seg.nii.gz"]``. That holds wherever the job runs, including a Kubernetes job pod, where the files
-   travel in the request because the pod mounts no images volume.
+   travel in the request because the pod mounts no images volume. If a file of the same name is already in the
+   resource, that file is left as it is and the call raises ``FileExistsError``: the files listed before it are
+   uploaded, the ones after it are not. Pass ``exist_ok=True`` to replace such a file instead.
+
+``flip.add_mask(project_id, accession_id, scan_id, mask, name, labels)``
+   Stores a label mask on a scan: a NIfTI label map (one integer per structure, 0 for background) in the scan's
+   patient space. ``mask`` is the nibabel image and ``name`` the file name to store it under (``.nii`` or
+   ``.nii.gz``); the call writes it under the upload folder itself. ``labels`` maps each value to its
+   name, or to a dict with ``name`` and optionally ``category``, ``type`` and ``modifier`` (each
+   ``[code, scheme, meaning]``, such as SNOMED CT), ``color`` (``[r, g, b]``) and ``algorithm``. It writes them
+   as ``labels.json`` beside the mask and uploads both to the scan's ``NIFTI_SEG`` resource
+   (``flip.constants.MASK_RESOURCE``), the labels last. On a trust whose XNAT runs ``nifti_to_seg``
+   (``NIFTI_TO_SEG=true`` in its kit file), that resource becomes a DICOM-SEG ROI collection the XNAT OHIF
+   viewer draws. One mask per scan; the worked example is the TotalSegmentator inference tutorial.
 
 **Communication with the Central Hub:**
 

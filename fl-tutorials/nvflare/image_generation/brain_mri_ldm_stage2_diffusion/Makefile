@@ -21,11 +21,10 @@ FL_TUTORIALS := $(REPO_ROOT)/fl-tutorials
 UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full --group diffusion
 
 # --- Load app-specific env ---
-# Comment lines must be dropped before building the export list: a leading `#` token would start a
-# make comment inside the `export` directive and silently un-export every variable listed after it.
+# Export only the names the file assigns: any other line's words would be exported as empty variables.
 ifneq ("$(wildcard .env.app)","")
 include ./.env.app
-export $(shell sed -e '/^[[:space:]]*\#/d' -e 's/=.*//' ./.env.app)
+export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
 # --- Local-run knobs ---
@@ -57,18 +56,18 @@ RAW_CONFIG ?=
 # The published autoencoder, fetched (sha256-pinned in fetch_weights.py) when no RAW_CHECKPOINT is given.
 PUBLISHED_AUTOENCODER := $(FL_TUTORIALS)/data/weights/brain_mri_autoencoder_v3.1-84a3ece4.safetensors
 
-.PHONY: run export sim prepare-checkpoint clean
+.PHONY: run export sim prepare-checkpoint clean help
 
 # --- Tutorial-harness entrypoint ---
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app
 # and invokes `make run`, which delegates to `sim` (the recipe/simulator path via job.py).
-run: prepare-checkpoint sim
+run: prepare-checkpoint sim ## Prepare the autoencoder, then run in the simulator (what run-tutorial runs)
 
 # --- Autoencoder checkpoint preparation ---
 # This job trains only the diffusion model. The autoencoder arrives frozen: the checkpoint is loaded on
 # the FL server and broadcast in round 0, and every client builds the bare network from the YAML.
 ifneq ($(RAW_CHECKPOINT),)
-prepare-checkpoint:
+prepare-checkpoint: ## The frozen autoencoder in app_files/, from RAW_CHECKPOINT=<stage-1 model> or the published one
 	$(UV_RUN) python process_tools/extract_autoencoder.py --src "$(RAW_CHECKPOINT)" \
 		--dst "$(PROCESSED_CHECKPOINT)" $(if $(RAW_CONFIG),--autoencoder-config "$(RAW_CONFIG)")
 else
@@ -88,7 +87,7 @@ endif
 # FLIP-specific values (project_id, query) are injected via environment variables.
 # Deliberately does NOT depend on prepare-checkpoint: exporting is for reviewing the job wiring and
 # works without the checkpoint (it is staged only if present).
-export:
+export: ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -102,7 +101,7 @@ export:
 # DEV_IMAGES_DIR/DEV_DATAFRAME are resolved to absolute paths so the simulator's client workers
 # (which run from the workspace dir, not here) find the LOCAL_DEV dataset.
 # A local run does NUM_ROUNDS rounds; GLOBAL_ROUNDS in config.json is what the platform runs.
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU, the dataset and the checkpoint)
 	@echo "Running tutorial with: n_clients=$(N_CLIENTS), num_rounds=$(NUM_ROUNDS)"
 	DEV_IMAGES_DIR="$(abspath $(DEV_IMAGES_DIR))" \
 	DEV_DATAFRAME="$(abspath $(DEV_DATAFRAME))" \
@@ -111,5 +110,8 @@ sim:
 		--n_clients $(N_CLIENTS) \
 		--num_rounds $(NUM_ROUNDS)
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

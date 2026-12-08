@@ -17,11 +17,14 @@ import pandas as pd
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from psycopg2 import errors as pg_errors
+from sqlalchemy.exc import DBAPIError
 
 from data_access_api.config import get_settings
 from data_access_api.main import app
 from data_access_api.routers.cohort import _NO_SNAPSHOT_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
+from data_access_api.services.cohort import INVALID_QUERY, REFUSAL_HEADER, UNCOUNTABLE_SUBJECTS_DETAIL
 from tests.conftest import AUTH_HEADERS, WRITE_AUTH_HEADERS
 
 client = TestClient(app)
@@ -91,7 +94,7 @@ def test_receive_cohort_query_success(mock_get_statistics, mock_validate_query, 
     mock_df = pd.DataFrame({"col1": range(10)})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == sample_statistics_response
@@ -108,7 +111,7 @@ def test_receive_cohort_query_invalid_validation(mock_validate_query, mock_get_s
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
     mock_validate_query.side_effect = HTTPException(status_code=400, detail="Invalid field in query")
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Invalid field in query"
@@ -130,7 +133,7 @@ def test_receive_cohort_query_statistics_error(
     mock_df = pd.DataFrame({"col1": range(10)})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Statistics aggregation failed."
@@ -155,7 +158,7 @@ def test_receive_cohort_query_too_few_records(mock_validate_query, mock_get_sett
     mock_df = pd.DataFrame({"person_id": range(3), "col1": range(3)})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     body = response.json()
@@ -181,7 +184,7 @@ def test_receive_cohort_query_zero_records(mock_validate_query, mock_get_setting
     mock_df = pd.DataFrame({"person_id": [], "col1": []})
     mock_get_records.return_value = mock_df
 
-    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     body = response.json()
@@ -206,7 +209,7 @@ def test_receive_cohort_query_uncountable_cohort_is_suppressed(
     mock_get_records.return_value = pd.DataFrame({"col1": range(30)})
 
     with caplog.at_level("WARNING"):
-        response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+        response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["suppressed"] is True
@@ -231,11 +234,278 @@ def test_receive_cohort_query_zero_rows_with_person_id_is_not_misdiagnosed(
     mock_get_records.return_value = pd.DataFrame({"person_id": pd.Series([], dtype="int64"), "age": []})
 
     with caplog.at_level("WARNING"):
-        response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+        response = client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["suppressed"] is True
     assert "neither person_id nor accession_id" not in caplog.text
+
+
+# Stands in for anything the query itself decides: a result column's alias and its values.
+_QUERY_MARKER = "QRYMARK7"
+
+
+@patch("data_access_api.routers.cohort.get_records")
+def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_records, one_subject_per_accession):
+    """Nothing named after, or taken from, a column of the query's result reaches the response.
+
+    The route, the validator and ``get_statistics`` are real; only the two database reads are
+    stubbed. The cohort clears the floor, so this is the full above-threshold response.
+    """
+    mock_get_records.return_value = pd.DataFrame(
+        {
+            "person_id": range(30),
+            "accession_id": [f"{_QUERY_MARKER}-{i}" for i in range(30)],
+            f"{_QUERY_MARKER.lower()}_alias": [f"{_QUERY_MARKER} value {i}" for i in range(29)] + [None],
+            f"{_QUERY_MARKER.lower()}_empty": [None] * 30,
+        }
+    )
+
+    def fixed_lookups(query=None, params=None, **kwargs):
+        text = str(query)
+        if "birth_datetime" in text:
+            return pd.DataFrame({"age_group": [30.0, 40.0], "count": [18, 12]})
+        if "gender_source_value" in text:
+            return pd.DataFrame({"sex": ["F", "M"], "count": [16, 14]})
+        if "modality_concept_id" in text:
+            return pd.DataFrame({"modality": ["Computed tomography"], "count": [30]})
+        raise AssertionError(f"unexpected lookup: {text}")
+
+    one_subject_per_accession.side_effect = fixed_lookups
+
+    query = (
+        f'SELECT person_id, accession_id, person_source_value AS "{_QUERY_MARKER.lower()}_alias", '
+        f'NULL AS "{_QUERY_MARKER.lower()}_empty" FROM omop.person'
+    )
+    response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=WRITE_AUTH_HEADERS)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["record_count"] == 30
+    assert body["suppressed"] is False
+    assert body["data"] == [
+        {"name": "Age Distribution", "results": [{"value": "30-39", "count": 18}, {"value": "40-49", "count": 12}]},
+        {"name": "Sex Distribution", "results": [{"value": "F", "count": 16}, {"value": "M", "count": 14}]},
+        {"name": "Modality Distribution", "results": [{"value": "Computed tomography", "count": 30}]},
+    ]
+    assert _QUERY_MARKER.lower() not in response.text.lower()
+
+
+# Stands in for a value the database read from a row and quoted in its error message.
+_ROW_MARKER = "ROWMARK7"
+
+
+def _driver_error(pg_cls, message):
+    """The error SQLAlchemy raises when psycopg reports ``message``."""
+    orig = pg_cls()
+    orig.args = (message,)
+    return DBAPIError("statement", {"param": _ROW_MARKER}, orig)
+
+
+@pytest.mark.parametrize(
+    ("pg_cls", "message", "expected_status", "expected_detail"),
+    [
+        (pg_errors.UndefinedTable, f'relation "{_ROW_MARKER}" does not exist', 400, "The table does not exist."),
+        (pg_errors.UndefinedColumn, f'column "{_ROW_MARKER}" does not exist', 400, "The column does not exist."),
+        (pg_errors.InvalidTextRepresentation, f'invalid input syntax for type integer: "{_ROW_MARKER}"', 500, None),
+        (pg_errors.DivisionByZero, f"division by zero near {_ROW_MARKER}", 500, None),
+    ],
+    ids=["undefined-table", "undefined-column", "invalid-text", "division-by-zero"],
+)
+@patch("pandas.read_sql_query")
+def test_receive_cohort_query_database_error_text_stays_in_the_database(
+    mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail
+):
+    """Whatever the database says when the cohort query fails, the caller and the log get a category."""
+    mock_read_sql.side_effect = _driver_error(pg_cls, message)
+
+    with caplog.at_level("DEBUG"):
+        response = client.post(
+            "/cohort",
+            json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+            headers=WRITE_AUTH_HEADERS,
+        )
+
+    assert response.status_code == expected_status
+    assert response.json() == {"detail": expected_detail or "query_failed"}
+    assert _ROW_MARKER not in response.text
+    assert _ROW_MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "lookup_error",
+    [
+        HTTPException(status_code=500, detail="query_failed"),
+        ValueError(f"invalid literal for int() with base 10: '{_ROW_MARKER}'"),
+    ],
+    ids=["database", "conversion"],
+)
+@patch("data_access_api.routers.cohort.get_records")
+def test_receive_cohort_query_statistics_failure_is_logged_by_class(
+    mock_get_records, one_subject_per_accession, caplog, lookup_error
+):
+    """A failure while building the distributions is a fixed 500, and its text is not logged."""
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(30)})
+    one_subject_per_accession.side_effect = lookup_error
+
+    with caplog.at_level("DEBUG"):
+        response = client.post(
+            "/cohort",
+            json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+            headers=WRITE_AUTH_HEADERS,
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Statistics aggregation failed."}
+    assert _ROW_MARKER not in caplog.text
+    assert type(lookup_error).__name__ in caplog.text
+
+
+@patch("data_access_api.routers.cohort.get_records")
+def test_receive_cohort_query_a_non_numeric_person_id_is_not_quoted_in_the_log(mock_get_records, caplog):
+    """A query can alias any expression to ``person_id``; a value that fails conversion is not logged."""
+    mock_get_records.return_value = pd.DataFrame({"person_id": [f"{_ROW_MARKER}-{i}" for i in range(30)]})
+
+    with caplog.at_level("DEBUG"):
+        response = client.post(
+            "/cohort",
+            json={**sample_query_input, "query": "SELECT person_source_value AS person_id FROM omop.person"},
+            headers=WRITE_AUTH_HEADERS,
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Statistics aggregation failed."}
+    assert _ROW_MARKER not in caplog.text
+
+
+# A refusal about the query's own shape is marked; nothing the database says is.
+
+
+@pytest.mark.parametrize(
+    ("query", "reason"),
+    [
+        ("SELECT pg_sleep(1) FROM omop.person", "'pg_sleep' is not an allowed function."),
+        ("SELECT person_id FROM omop.person; SELECT 1", "Exactly one SQL statement is allowed per request."),
+        ("DELETE FROM omop.person", "Only SELECT statements are allowed."),
+        ("SELECT * FROM pg_catalog.pg_roles", "Schema 'pg_catalog' is not accessible."),
+        ("SELECT person_id::regclass FROM omop.person", "'regclass' is not an allowed type."),
+        ("SELECT person_id FROM omop.person LIMIT (SELECT 5)", "LIMIT must be a literal integer."),
+        ("SELECT person_id FROM", "Could not parse SQL query"),
+    ],
+    ids=["function", "two-statements", "not-a-select", "schema", "type", "limit", "unparseable"],
+)
+@patch("pandas.read_sql_query")
+def test_a_validation_refusal_is_marked_and_says_why(mock_read_sql, query, reason):
+    """The reason is made from the submitted text before anything runs, so it is for the submitter."""
+    response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=WRITE_AUTH_HEADERS)
+
+    assert response.status_code == 400
+    assert response.headers[REFUSAL_HEADER] == INVALID_QUERY
+    assert reason in response.json()["detail"]
+    # sqlglot underlines the offending token with terminal escape codes; none reach the detail.
+    assert "\x1b" not in response.json()["detail"]
+    mock_read_sql.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("pg_cls", "message"),
+    [
+        (pg_errors.UndefinedTable, f'relation "{_ROW_MARKER}" does not exist'),
+        (pg_errors.UndefinedTable, 'relation "omop.person" does not exist'),
+        (pg_errors.UndefinedColumn, f'column "{_ROW_MARKER}" does not exist'),
+        (pg_errors.InvalidTextRepresentation, f'invalid input syntax for type integer: "{_ROW_MARKER}"'),
+    ],
+    ids=["undefined-table", "undefined-table-named", "undefined-column", "invalid-text"],
+)
+@patch("pandas.read_sql_query")
+def test_a_database_error_is_never_marked_as_a_validation_refusal(mock_read_sql, pg_cls, message):
+    """Even the 400 that names a missing table: the name came back from the database."""
+    mock_read_sql.side_effect = _driver_error(pg_cls, message)
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code in (400, 500)
+    assert REFUSAL_HEADER not in response.headers
+    assert _ROW_MARKER not in response.text
+
+
+def test_other_refusals_of_the_route_are_not_marked():
+    """Authentication and request-shape errors are not the validator's."""
+    unauthenticated = client.post("/cohort", json=sample_query_input)
+    without_proof = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+    malformed = client.post("/cohort", json={"query": "SELECT 1"}, headers=WRITE_AUTH_HEADERS)
+
+    assert [r.status_code for r in (unauthenticated, without_proof, malformed)] == [401, 403, 422]
+    assert all(REFUSAL_HEADER not in r.headers for r in (unauthenticated, without_proof, malformed))
+
+
+# A cohort query that cannot be counted per subject says so (FLIP#1219). The reason is decided from
+# the query text before anything runs, so it cannot depend on, or reveal, what the query matches.
+
+
+@pytest.mark.parametrize("rows", [0, 10_000], ids=["matches-nothing", "matches-many"])
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_query_with_no_subject_column_is_refused_for_its_shape_whatever_it_matches(mock_get_records, rows):
+    mock_get_records.return_value = pd.DataFrame({"value_as_number": range(rows)})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT value_as_number FROM omop.observation"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert response.headers[REFUSAL_HEADER] == INVALID_QUERY
+    assert response.json() == {"detail": UNCOUNTABLE_SUBJECTS_DETAIL}
+    mock_get_records.assert_not_called()
+
+
+@pytest.mark.parametrize("rows", [0, 10_000], ids=["matches-nothing", "matches-many"])
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_star_query_with_no_subject_column_is_still_suppressed_whatever_it_matches(mock_get_records, rows):
+    """The text cannot show a star query's columns, so the suppression backstop answers it, as before."""
+    mock_get_records.return_value = pd.DataFrame({"value_as_number": range(rows)})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT * FROM omop.observation"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["record_count"], body["data"], body["suppressed"]) == (0, [], True)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [pd.DataFrame({"person_id": []}), pd.DataFrame({"person_id": range(9)})],
+    ids=["zero", "below-threshold"],
+)
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_below_threshold_cohort_with_a_subject_column_is_reported_as_before(
+    mock_get_records, mock_get_settings, frame
+):
+    """Zero and below-threshold answer identically, and the response carries nothing new."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
+    mock_get_records.return_value = frame
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert REFUSAL_HEADER not in response.headers
+    body = response.json()
+    assert body.pop("created")
+    assert body == {"query_id": "1", "trust_id": "mock_trust", "record_count": 0, "data": [], "suppressed": True}
 
 
 @patch("data_access_api.routers.cohort.get_records")
@@ -253,7 +523,7 @@ def test_receive_cohort_query_execution_error(mock_validate_query, mock_get_sett
     # However, let's see how the app is configured. Assuming standard FastAPI behavior for unhandled exceptions.
 
     with pytest.raises(Exception, match="Database connection failed"):
-        client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+        client.post("/cohort", json=sample_query_input, headers=WRITE_AUTH_HEADERS)
 
 
 # Sample request input
@@ -371,11 +641,14 @@ def test_health_does_not_require_auth():
 # Cohort-admin auth — the snapshot WRITE routes require proof of possessing
 # AES_KEY_BASE64 on top of the trust-internal key (FLIP#857), so a caller that
 # holds only the shared trust-internal key (fl-client) cannot DEFINE or destroy a
-# project's frozen cohort. The read routes must stay reachable with the
-# trust-internal key alone.
+# project's frozen cohort. The statistics route requires the same proof: it runs
+# the caller's SQL before any approval, and only trust-api has reason to call it.
+# The two row-level read routes must stay reachable with the trust-internal key
+# alone.
 # ---------------------------------------------------------------------------
 
 _WRITE_ROUTES = [
+    ("/cohort", sample_query_input),
     ("/cohort/snapshot", sample_dataframe_query),
     ("/cohort/snapshot/delete", {"encrypted_project_id": "encrypted-id"}),
 ]
@@ -398,6 +671,36 @@ def test_write_routes_reject_wrong_cohort_admin_proof(path, payload):
     response = client.post(path, json=payload, headers=headers)
     assert response.status_code == 403
     assert "authorised" in response.json()["detail"].lower()
+
+
+@patch("data_access_api.routers.cohort.get_records")
+@patch("data_access_api.routers.cohort.validate_query")
+def test_statistics_runs_nothing_for_a_caller_without_the_cohort_admin_proof(mock_validate_query, mock_get_records):
+    """What job code in the fl-client holds is the trust-internal key: its query is neither parsed nor run."""
+    marker_query = {**sample_query_input, "query": "SELECT person_source_value AS person_id FROM omop.person"}
+
+    for headers in (AUTH_HEADERS, {**AUTH_HEADERS, "X-Cohort-Admin-Key": "0" * 64}):
+        response = client.post("/cohort", json=marker_query, headers=headers)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Not authorised for this cohort route."}
+
+    mock_validate_query.assert_not_called()
+    mock_get_records.assert_not_called()
+
+
+@patch("data_access_api.routers.cohort.get_records")
+def test_statistics_answers_the_caller_that_holds_the_proof(mock_get_records):
+    """trust-api sends both headers; the route behaves as before for it."""
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(3)})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.person"},
+        headers=WRITE_AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["suppressed"] is True
 
 
 @pytest.mark.parametrize("path", ["/cohort/dataframe", "/cohort/accession-ids"])

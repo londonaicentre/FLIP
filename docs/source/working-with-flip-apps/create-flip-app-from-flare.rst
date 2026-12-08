@@ -241,22 +241,20 @@ development (``LOCAL_DEV``) the call ignores ``project_id`` and ``query`` and re
 Fetching images by accession
 ============================
 
-Iterate the DataFrame's ``accession_id`` column and call ``flip.get_by_accession_number`` for each study. The call
-returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` files. If you requested
-``ResourceType.SEGMENTATION``, or labels were uploaded during data enrichment, it also contains ``label_*.nii.gz``.
+Iterate the DataFrame's ``accession_id`` column and fetch each study through ``flip.studies.StudyFetcher``, which
+calls ``flip.get_by_accession_number`` for you. ``fetch`` returns a ``pathlib.Path`` to a local directory
+containing ``input_*.nii.gz`` files. If you requested ``ResourceType.SEGMENTATION``, or labels were uploaded during
+data enrichment, it also contains ``label_*.nii.gz``.
 
 .. code-block:: python
 
+   from flip.studies import StudyFetcher
+
+   fetcher = StudyFetcher(flip, args.project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
    datalist = []
    for accession_id in dataframe["accession_id"]:
-       try:
-           accession_folder_path = flip.get_by_accession_number(
-               args.project_id,
-               accession_id,
-               resource_type=[ResourceType.NIFTI],
-           )
-       except Exception as err:
-           print(f"Could not get image data for {accession_id}: {err}")
+       accession_folder_path = fetcher.fetch(accession_id)
+       if accession_folder_path is None:  # imaging-api has no images for this study
            continue
 
        for img in accession_folder_path.rglob("input_*.nii.gz"):
@@ -264,16 +262,23 @@ returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` fi
            if not Path(seg).exists():
                continue
            datalist.append({"image": str(img), "label": seg})
+   fetcher.check()
 
 .. warning::
 
-   **Skip a failing accession; fail on an empty datalist.** Wrap ``get_by_accession_number`` in ``try / except``
-   and ``continue`` on failure: a Trust may lack a resource type for one accession (for example, imaging but no
-   segmentation), and one bad study should not abort the job.
+   **Skip a study the Trust has no images for; fail on too few.** ``fetch`` returns ``None`` when imaging-api
+   answers 404 for a study, for example one whose imaging resource is empty, so one bad study does not abort the
+   job. Any other error (a 5xx, a timeout, a wrong key) is about the Trust rather than the study, and is raised.
+   ``check()`` stops the job when less than ``MIN_FETCHED_FRACTION`` of the cohort's studies (default 0.5, set
+   in ``config.json``) could be fetched: that usually means the image pull has not finished.
 
    If the loop ends with **no** samples, raise an error that names the likely cause — usually a skipped
    data-enrichment (label upload) step. The spleen tutorial does this. Otherwise torch fails with a
    ``num_samples=0`` error that looks like an app bug.
+
+   Report the counts each round with ``writer.add_scalar(label, count)`` for each item of
+   ``fetcher.metrics(training_samples=len(train_items))``: the model page then plots, per Trust, how many studies
+   were fetched and skipped and how many samples the round trained on.
 
 .. note::
 
@@ -284,7 +289,7 @@ returns a ``pathlib.Path`` to a local directory containing ``input_*.nii.gz`` fi
 
    In local development nothing is downloaded: the call returns ``DEV_IMAGES_DIR/<accession_id>``. If that
    directory is missing it silently **creates an empty one** instead of raising, so a local run just gets no
-   samples for that accession and the ``except`` branch never runs.
+   samples for that accession and nothing is counted as skipped.
 
 The round loop
 ==============
@@ -715,6 +720,12 @@ API shape and change only what the script returns:
   The script handles ``flare.is_evaluate()`` only and returns aggregate metrics with
   ``flare.send(flare.FLModel(metrics={...}))`` — never per-patient values. Reference:
   ``fl-tutorials/nvflare/image_evaluation/3d_spleen_segmentation_evaluation/``.
+- ``inference`` — no training and no labels. Upload ``inference.py`` and ``config.json``; there is no
+  ``models.py``. A ``models`` entry in ``config.json`` may be empty (``{}``) when the Trust's FL client image
+  already holds the model. The script handles ``flare.is_evaluate()`` only and replies with aggregate metrics,
+  such as counts. The job is built with the inference recipe (``FlipInferenceRecipe``). Reference:
+  ``fl-tutorials/nvflare/image_inference/totalsegmentator_inference/``. It imports TotalSegmentator inside the
+  function that uses it, because FLARE also loads app files on the server, whose image does not have it.
 
 :ref:`fl-required-files` is the authoritative list of required files per job type.
 

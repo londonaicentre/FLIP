@@ -134,7 +134,7 @@ def test_the_init_container_switches_the_kit_before_nvflare_starts():
 
     script = container["command"][-1]
     switch = script.index(f"python -m flip.nvflare.k8s_job_mode {WORKSPACE}/local")
-    assert script.index(f"/app/fl-client-init.sh {WORKSPACE}") < switch
+    assert script.index(f"/opt/flip/fl-client-init.sh {WORKSPACE}") < switch
     assert "k8s_job_mode" not in client["command"][-1]
     assert "study_runtime.yaml" in client["command"][-1]
     assert not [n for n in _env(client) if n.startswith("FL_K8S_")], "only the init container reads them"
@@ -173,6 +173,8 @@ def test_a_job_pod_gets_what_the_client_container_has():
     volumes = {v["name"]: v for v in pod["spec"]["volumes"]}
     assert volumes["dshm"]["emptyDir"]["medium"] == "Memory"
     assert pod["spec"]["automountServiceAccountToken"] is False
+    # The image's own user, as a number: the kubelet refuses to start the pod as root.
+    assert pod["spec"]["securityContext"] == {"runAsNonRoot": True, "runAsUser": 1000}
     # None by default: both backends dial the hub's public FL name.
     assert "hostAliases" not in pod["spec"]
     assert "hostAliases" not in client_spec
@@ -253,7 +255,7 @@ def test_an_archive_job_pod_template_carries_nothing_of_xnats():
     assert [v["name"] for v in pod["spec"]["volumes"]] == ["dshm", "images-scratch"]
     # A tabular or streaming job runs on any node, xnat-web up or not.
     assert "affinity" not in pod["spec"]
-    assert "securityContext" not in pod["spec"]
+    assert "supplementalGroups" not in pod["spec"]["securityContext"]
 
 
 def test_the_archive_patch_holds_xnats_volume_read_only_its_group_and_its_node():
@@ -493,7 +495,7 @@ def test_a_pruner_beside_the_parent_deletes_this_nets_finished_job_pods():
     pruner = containers["job-pod-pruner"]
     env = _env(pruner)
 
-    assert pruner["command"] == ["/app/.venv/bin/python", "-m", "flip.nvflare.prune_job_pods"]
+    assert pruner["command"] == ["/opt/flip/.venv/bin/python", "-m", "flip.nvflare.prune_job_pods"]
     assert pruner["image"] == containers["fl-client"]["image"]
     assert pruner["resources"]["requests"], "a BestEffort container would count against the XNAT conversion quota"
     assert env["FL_JOB_POD_KEEP_HOURS"]["value"] == "6"

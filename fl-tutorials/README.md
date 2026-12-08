@@ -20,17 +20,21 @@ the model-file contract, run an application locally, or provide the inputs to th
 
 | Backend | Examples |
 | --- | --- |
-| [`nvflare/`](nvflare/) | Chest X-ray classification, Ark+ fine-tuning and the two Ark+ evaluations (baseline and multi-model), spleen segmentation and evaluation, [image generation](nvflare/image_generation/README.md) (brain MRI latent diffusion in two jobs, chest X-ray diffusion), EHR risk prediction (tabular/OMOP-only), biomarker causal discovery (`biomarker_causal_discovery`: federated bootstrapped FCI, tabular/OMOP-only) |
+| [`nvflare/`](nvflare/) | Chest X-ray classification, Ark+ fine-tuning and the two Ark+ evaluations (baseline and multi-model), spleen segmentation and evaluation, TotalSegmentator inference on CT, [image generation](nvflare/image_generation/README.md) (brain MRI latent diffusion in two jobs, chest X-ray diffusion), EHR risk prediction (tabular/OMOP-only), biomarker causal discovery (`biomarker_causal_discovery`: federated bootstrapped FCI, tabular/OMOP-only) |
 | [`flower/`](flower/) | Chest X-ray classification, spleen segmentation and evaluation, prostate zonal segmentation (PI-CAI, nnU-Net-planned) and the federated nnU-Net fingerprint job that plans it (`3d_prostate_nnunet_fingerprint`), EHR risk prediction (tabular/OMOP-only), biomarker causal discovery (`biomarker_causal_discovery`: federated bootstrapped FCI, tabular/OMOP-only) |
 
 Both trees are laid out as `fl-tutorials/<backend>/<category>/<name>/` (#1500). A tutorial's two copies sit at the
 same relative path. The category names the task family (`image_classification`, `image_segmentation`,
-`image_evaluation`, `image_generation`, `tabular_classification`, …), and every `make` target addresses a tutorial by
+`image_evaluation`, `image_inference`, `image_generation`, `tabular_classification`, …), and every `make` target addresses a tutorial by
 `<name>` alone.
 
 `fl-tutorials/Makefile` targets FLARE by default (`FL_BACKEND=nvflare`); select Flower with `FL_BACKEND=flower`.
 
 ## Run an example
+
+`make -C fl-tutorials help` lists every command below with the variables it takes, and which tutorial each dataset
+download serves (`help-data` lists the maintainers' trust-data publishing steps). Inside an NVFLARE tutorial's folder,
+`make help` lists that tutorial's own targets.
 
 List the examples supported by a backend:
 
@@ -55,6 +59,7 @@ Each example needs its data step first, in place of `download-xray-data` above:
 | --- | --- | --- |
 | Chest X-ray classification | both | `download-xray-data` |
 | Spleen segmentation and evaluation | both | `download-spleen-data` |
+| TotalSegmentator inference on CT | FLARE only | `download-spleen-data`, plus `make download-weights` in the tutorial directory |
 | EHR risk prediction (tabular/OMOP-only, no imaging; CPU is enough) | both | `download-synthea-data` |
 | Biomarker causal discovery (tabular/OMOP-only) | both | `convert-adni-cohort ADNI_DIR=<your IDA download>` |
 | Ark+ fine-tuning | FLARE only | `download-arkplus-finetuning-data`, plus the raw Ark+ checkpoint |
@@ -72,7 +77,7 @@ GPU-backed examples need a CUDA GPU on the host.
 
 Dataset tooling lives in [`datasets/`](datasets/) and is shared by both backends. Downloads land in the shared, gitignored `data/` root, so one download serves both. Generated runs stay in gitignored per-backend output directories.
 
-`make -C fl-tutorials run-all-tutorials` runs the full, heavyweight suite, so run it only when you mean to. It is the pre-release gate, run for both backends before a release is published (see [*Pre-release checklist*](../CONTRIBUTING.md#pre-release-checklist)). The record of that run is the *Release checks* section of the release notes.
+`make -C fl-tutorials run-all-tutorials` runs the full, heavyweight suite, so run it only when you mean to. It is the pre-release gate, run for both backends before a release is published (see [*Pre-release checklist*](../docs/developer/releasing.md#pre-release-checklist)). The record of that run is the *Release checks* section of the release notes.
 
 ## Check the sources without a GPU
 

@@ -1,0 +1,187 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Cut a staging candidate from develop (FLIP#2173): a pre-release tag vX.Y.Z-dev.N, every trust image
+# built at it and the trust chart published as X.Y.Z-dev.N, so staging trusts on the auto-upgrade
+# `staging` channel can move themselves to develop's build before a release reaches production.
+#
+# Develop is always the next minor release, as main is in Kubernetes and Rust: a patch release comes
+# only from a hotfix branch off main. So X.Y.Z is the newest stable release's minor + 1 (v0.16.2 and a
+# hotfix v0.16.3 both give 0.17.0), and N is develop's commit count: a candidate sorts above every
+# release so far and below the next one, and later candidates sort higher. It reuses the
+# release path: the tag is pushed with GITHUB_TOKEN, which starts no workflow, so the builds are
+# dispatched at the tag (as release.yml does) and the chart is published once they are all green.
+# Staging's hub picks the newest candidate up as its target at its next Terraform apply
+# (AUTO_UPGRADE_TARGET_RELEASE=latest-candidate); a dispatch with `apply` runs one now.
+#
+# On demand only, from develop: `gh workflow run staging_candidate.yml --ref develop [-f apply=true]`.
+# A candidate costs a full image build, so one is cut when someone wants to test an upgrade.
+
+name: Staging candidate
+
+on:
+    workflow_dispatch:
+        inputs:
+            apply:
+                description: "Dispatch a staging apply afterwards, so the hub offers this candidate now"
+                type: boolean
+                default: false
+
+permissions:
+    contents: read
+
+concurrency:
+    group: staging-candidate
+    cancel-in-progress: false
+
+jobs:
+    candidate:
+        name: Cut a staging candidate from develop
+        if: github.repository == 'londonaicentre/FLIP' && github.ref == 'refs/heads/develop'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write # push the candidate tag, and prune old ones
+            actions: write # dispatch the image builds at the tag
+            packages: write # push the candidate chart to GHCR
+
+        steps:
+            - name: Checkout develop
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 0 # the commit count and the release tags
+
+            - name: Name the candidate
+              id: version
+              run: |
+                  set -euo pipefail
+                  existing=$(git tag --points-at HEAD --list 'v*-dev.*' | head -n1)
+                  if [[ -n "$existing" ]]; then
+                    echo "develop's head already is $existing; nothing to cut"
+                    echo "skip=true" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+                  base=$(git tag --list 'v*.*.*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+                  [[ -n "$base" ]] || { echo "::error::no stable release tag to base the candidate on"; exit 1; }
+                  IFS=. read -r major minor _ <<< "${base#v}"
+                  tag="v${major}.$((minor + 1)).0-dev.$(git rev-list --count HEAD)"
+                  echo "candidate $tag (after $base)"
+                  echo "skip=false" >> "$GITHUB_OUTPUT"
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+            - name: Tag develop's head
+              if: steps.version.outputs.skip == 'false'
+              env:
+                  TAG: ${{ steps.version.outputs.tag }}
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "github-actions[bot]@users.noreply.github.com"
+                  git tag "$TAG"
+                  git push origin "$TAG"
+
+            # The trust's images, the agent and both FL backends: everything the chart deploys.
+            # Not flip-api / monailabel: the hub is not upgraded by candidates and MONAI Label is
+            # not in the chart. .github/tests/workflows/test_staging_candidate.py pins this roster.
+            - name: Build the trust images at the candidate
+              id: dispatch
+              if: steps.version.outputs.skip == 'false'
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ steps.version.outputs.tag }}
+              run: |
+                  dispatched=()
+                  failed=()
+                  for wf in \
+                      docker_build_omop_db.yml \
+                      docker_build_orthanc.yml \
+                      docker_build_trust_data_access_api.yml \
+                      docker_build_trust_imaging_api.yml \
+                      docker_build_trust_trust_api.yml \
+                      docker_build_trust_upgrade_agent.yml \
+                      docker_build_xnat_db.yml \
+                      docker_build_xnat_dcm2niix.yml \
+                      docker_build_xnat_export_mask.yml \
+                      docker_build_xnat_nifti_to_seg.yml \
+                      docker_build_xnat_nginx.yml \
+                      docker_build_xnat_web.yml \
+                      fl-docker-build-flower.yml \
+                      fl-docker-build-nvflare.yml; do
+                    if gh workflow run "$wf" --ref "$TAG"; then
+                      dispatched+=("$wf")
+                    else
+                      failed+=("$wf")
+                    fi
+                  done
+                  echo "workflows=${dispatched[*]}" >> "$GITHUB_OUTPUT"
+                  if [[ ${#failed[@]} -gt 0 ]]; then
+                    echo "::error::could not dispatch ${failed[*]} at $TAG"
+                    exit 1
+                  fi
+
+            # The tag is new, so every run at it is one this job dispatched. A red or missing build
+            # leaves the candidate unpublished: no chart, so no trust is offered it.
+            - name: Wait for the builds to go green
+              if: steps.version.outputs.skip == 'false'
+              timeout-minutes: 90
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ steps.version.outputs.tag }}
+                  WORKFLOWS: ${{ steps.dispatch.outputs.workflows }}
+              run: |
+                  set -uo pipefail
+                  while true; do
+                    pending=()
+                    red=()
+                    for wf in $WORKFLOWS; do
+                      state=$(gh run list --workflow "$wf" --branch "$TAG" --event workflow_dispatch --limit 1 \
+                        --json status,conclusion -q '.[0] | "\(.status) \(.conclusion)"' 2>/dev/null || echo "unknown")
+                      case "$state" in
+                        "completed success") ;;
+                        completed*) red+=("$wf") ;;
+                        *) pending+=("$wf") ;;
+                      esac
+                    done
+                    if [[ ${#red[@]} -gt 0 ]]; then
+                      echo "::error::build failed at $TAG: ${red[*]}; the candidate is not published"
+                      exit 1
+                    fi
+                    [[ ${#pending[@]} -eq 0 ]] && break
+                    echo "waiting for ${#pending[@]} builds: ${pending[*]}"
+                    sleep 60
+                  done
+
+            # Only once every image exists, so a published candidate is always complete.
+            - name: Publish the candidate chart
+              if: steps.version.outputs.skip == 'false'
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ steps.version.outputs.tag }}
+              run: |
+                  set -euo pipefail
+                  echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+                  python3 trust/deploy/helm/scripts/package_chart.py --version "$TAG"
+
+            # Keep the newest ten candidate tags. Their images and charts stay in GHCR, like sha- builds.
+            - name: Prune old candidate tags
+              if: steps.version.outputs.skip == 'false'
+              run: |
+                  set -euo pipefail
+                  git fetch --tags --force origin
+                  old=$(git tag --list 'v*-dev.*' | sort -V | head -n -10)
+                  if [[ -n "$old" ]]; then
+                    # shellcheck disable=SC2086 # one tag per word
+                    git push origin --delete $old
+                  fi
+
+            - name: Offer it to staging now
+              if: steps.version.outputs.skip == 'false' && inputs.apply
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: gh workflow run terraform_apply.yml --ref develop

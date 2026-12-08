@@ -29,7 +29,10 @@ profile; config from gitignored `.env.build`), NOT the runtime trust stack.
 No published artifact (image, HF dataset) carries the licensed core vocabulary. Every
 environment loads it ONCE into the running database via `files/load_core_vocab.sh` (client-side
 `COPY FROM STDIN` over TCP — no mounts, no server-side files; idempotent via core-aware guards that
-tolerate the DICOM vocab the seed has already loaded):
+tolerate the DICOM vocab the seed has already loaded). Each table loads in one transaction that drops
+its plain indexes, copies, and rebuilds them from their catalog definitions: a COPY into the indexed
+`concept_relationship` took over five hours on a spinning disk. An interrupted load rolls back with its
+indexes intact, and the table is locked against readers until it commits:
 
 - **Dev**: `make load-omop-vocab [OMOP_DB_PORT=5436]` (after the stack is up and seeded). Cohort
   queries joining `omop.concept` return nothing until this runs.
@@ -48,7 +51,9 @@ tolerate the DICOM vocab the seed has already loaded):
 
 - **`trust/.data_version` is THE pin and must not move**: one value for the OMOP and Orthanc mock
   data together, a git tag on `aicentreflip/trust-data` (the dataset holds one copy of every artefact
-  at an unversioned path; consumers fetch `resolve/<tag>/<path>`). Its path is hardcoded in
+  at an unversioned path; consumers fetch `resolve/<tag>/<path>`). `trust/.data_manifest.json` beside it
+  holds the tag's commit and each file's sha256: a fetch at the pin resolves at that commit and refuses
+  other bytes. The pin's path is hardcoded in
   `deploy/aws/Makefile` (→ Ansible `-e trust_data_version=`), `trust/Makefile`, `trust/seed_trust.sh`, this
   Makefile, `seed_orthanc.py` and the spleen uploader; the Helm chart carries the same value as
   `trustData.version` (`TRUST_DATA_VERSION` in `generate_values.py`). Publish with
@@ -64,10 +69,17 @@ tolerate the DICOM vocab the seed has already loaded):
   before the OMOP rows.
 - **Read-only roles are a security boundary**: `files/create_readonly_users.sql` creates
   `omop_readonly_base` + `data_analyst_reader` (SELECT-only, explicit REVOKEs) — the database half of
-  data-access-api's SQL-injection defence-in-depth (`data_access_api/services/cohort.py`). The analyst
+  data-access-api's SQL-injection defence-in-depth (`data_access_api/services/cohort.py`). It also
+  sets `default_transaction_read_only` for the reader and revokes from `PUBLIC` what a SELECT-only
+  grant leaves in place: `TEMPORARY` on the database and `EXECUTE` on `query_to_xml*`, `lo_*`,
+  `set_config`, `pg_sleep*`, advisory locks, `pg_notify`, `pg_cancel_backend` / `pg_terminate_backend`;
+  and `CONNECT` + `TEMPORARY` on every OTHER database of the cluster (`postgres`, `template1`), so the
+  reader logs in to the OMOP database only. Any new non-superuser role for this cluster needs explicit grants.
+  The file runs at first initdb on Compose, at every pod start on Kubernetes, and again from
+  `make -C trust upgrade-trust` / `omop-db-roles`, so every statement in it must stay re-runnable. The analyst
   password is NOT in the image — it is set at first init from `DATA_ACCESS_POSTGRES_PASSWORD` and lives
-  in the pgdata volume; rotate via `ALTER ROLE` + kit update, or re-initialise the trust's data dir (and
-  its `.seeded` marker) with the new kit value (see CONTRIBUTING.md).
+  in the pgdata volume; rotate via `ALTER ROLE` + kit update, or re-initialise the trust's data dir
+  with the new kit value (see CONTRIBUTING.md).
 - **Canonical dataset + N-trust split** (`src/omop_db_tools/dataset.py`): mock rows are ONE dataset on
   HF (`omop-csv/<project>/`, read at the pinned tag), each row carrying `source_trust` — the trust it
   belongs to, decided by the dataset's generator. Partition modes: `source_trust` (default) and `modulo`
@@ -79,32 +91,39 @@ tolerate the DICOM vocab the seed has already loaded):
 - **Seeding a running trust** (#1100): `make -C trust seed KIT=<CODE> PROJECTS="…"` loads the listed
   projects' rows (`import_tables --clean projects`, by the projects' own `person_id`s — Synthea rows
   and other projects untouched, one transaction per project) and their DICOMs (`orthanc/seed_orthanc.py`)
-  into that trust, selected by `source_trust == FL_KIT_SLOT_NUMBER`. Same lifecycle as
+  into that trust, selected by `source_trust == SOURCE_TRUST` (the kit's, else `FL_KIT_SLOT_NUMBER` wrapped
+  round the dataset's `NUM_TRUSTS` partitions: slot 3 of two gets 1, FLIP#2234). Same lifecycle as
   `load-omop-vocab`: idempotent, persists in the bind-mounted volume. `up-trust` runs it at bring-up
-  (`make -C trust ensure-seeded`, #1187) on the empty database the container initialises; a `.seeded`
-  marker beside `db_data` records projects/partition/version so a later `up` skips it and a
-  `.data_version` bump re-seeds. `load-dicom-vocab` runs first (skipped when present — its
+  (`make -C trust ensure-seeded`, #1187) on the empty database the container initialises, and only
+  there: it asks `omop.image_occurrence` for a row, so a later `up` skips a seeded trust and a
+  `.data_version` bump is an explicit `make -C trust seed … CLEAR=1` (FLIP#2111; no marker file).
+  `load-dicom-vocab` runs first (skipped when present — its
   relationship rows have no unique key). `populate` is the same loader with `--clean all`
   (`seed-omop CLEAN=all` does the same on a running trust — the one-time move off a re-cut project
   whose person ids all changed). `seed-omop CANONICAL_DIR=<dir>` loads a local canonical tree
   instead of fetching the tag (#1221): spleen and brain_mri regenerate their DICOMs locally and are
-  seeded from `make -C fl-tutorials seed-<dataset> KIT=<CODE>`, both halves local, so the marker
-  records `source=<dir>` in place of a version. `unseed-omop` (`import_tables --remove-only`) deletes
+  seeded from `make -C fl-tutorials seed-<dataset> KIT=<CODE>`, both halves local. `unseed-omop` (`import_tables --remove-only`) deletes
   the listed projects' rows by the person ids in the given tables and loads nothing — the surgical
   move off a re-cut project (point `HF_TRUST_DATA_REVISION` at the cut the trust holds).
+  `remove-stray-studies` (`import_tables --remove-strays`, FLIP#2084) deletes the persons holding a
+  project's studies (by `accession_id`) under person ids its tables do not give — rows another loader
+  wrote, which no person-id clean reaches; `DRY_RUN=1` only counts.
 - **Seeding a Snowflake trust** (#1580): `omop_db_tools.snowflake_seed` is the twin of `import_tables`,
   reached by `make -C trust/omop-db seed-omop-snowflake KIT=<CODE>` (and `ensure-seeded-snowflake` /
   `unseed-omop-snowflake`). Same canonical source, same `source_trust` selection (it calls
-  `dataset.split_for_trust`, it does not reimplement it), same re-seed contract; the load is an internal
-  stage PUT + `COPY INTO`, and the marker is the table `OMOP._FLIP_SEED_MARKER` instead of the `.seeded`
-  file, rendering the same text. The OMOP tables are **translated from
+  `dataset.split_for_trust`, it does not reimplement it); the load is an internal stage PUT + `COPY INTO`,
+  and `ensure-seeded-snowflake` asks first (`snowflake_seed --holds-data`, before any download) and seeds
+  only an OMOP with no `IMAGE_OCCURRENCE` row, as on Postgres (FLIP#2111). The OMOP tables are **translated from
   `files/OMOPCDM_postgresql_5.4_ddl.sql`** by `snowflake_ddl.py`, never maintained separately, and
   `tests/unit/test_snowflake_ddl.py` fails if a table is missed. The DICOM vocabulary is loaded first and
   skipped when present. Everything runs through `snow sql --stdin` as `FLIP_<CODE>_OMOP_LOADER` (role pinned
   by `USE ROLE`); `DRY_RUN=1` prints the SQL and executes nothing. Object names follow the epic #1589
   contract. The loader lives here, not in `trust/deploy/snowflake/` (#1582), so the fetch and the split
   have one implementation; that Makefile forwards to these targets.
-- **Synthea EHR cohort** (`src/omop_db_tools/synthea_ehr.py`, `make load-synthea-ehr`): the populate
+- **Synthea EHR cohort** (`src/omop_db_tools/synthea_ehr.py`, `make load-synthea-ehr`; on a site's trust
+  `make -C trust load-synthea-ehr KIT=<CODE>`, which hands it the kit's OMOP login and port and the
+  trust's `SOURCE_TRUST` as `TRUST_INDEX`, FLIP#2107 — this directory's Makefile alone falls back to the
+  GSTT dev template's credentials): the populate
   side of the EHR risk-prediction tutorial. The shipped mock OMOP has NO `condition_occurrence`
   rows, so that tutorial's `query.sql` returns nothing until this loads the public 1k-person
   Synthea-in-OMOP set (AWS Open Data Registry, anonymous HTTPS, downloaded at run time, never

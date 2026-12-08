@@ -38,7 +38,7 @@ class SegmentationNetwork(nn.Module):
             strides=(2, 2, 2, 2),
         )
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         logits = self.net(x)
         return logits
 
