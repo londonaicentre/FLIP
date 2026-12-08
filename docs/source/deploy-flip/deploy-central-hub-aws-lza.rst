@@ -33,8 +33,8 @@ Architecture
          the FLIP hub and FL server run on ECS Fargate next to Cognito, RDS PostgreSQL, S3 with KMS and an ECR
          pull-through cache.
 
-   At a glance: three zones and two paths. Every request crosses the platform team's inspected edge, and the
-   workload account has no internet route of its own. The generated diagrams below show every resource.
+   At a glance: three zones and two paths. Every request enters through the platform team's networking account,
+   and the workload account has no internet route of its own. The generated diagrams below show every resource.
 
 The diagrams below are drawn each time this documentation is built, by a script kept next to the Terraform it
 depicts. A test pins every drawn node to a resource in the ``.tf`` files, and every load-bearing resource to a drawn
@@ -62,7 +62,13 @@ FL traffic (each Trust's FL client)
    An internet-facing **edge NLB**, on TCP ports **443 and 8002 for production** and **8003 for staging** (they
    share one listener set).
 
-Both paths then cross the estate's **Transit Gateway** and central **Network Firewall** into the workload account.
+A Trust on a site-to-site VPN (set up on request)
+   Sends both its ``trust-api`` polling and its FL connection through the tunnel, which ends in the networking
+   account. The tunnel's edge passes TCP through to the same two listeners, so this Trust's API calls do not pass
+   CloudFront or the WAF; the hub's own authentication still applies. Browsers stay on the CloudFront path.
+   :ref:`site-to-site-vpn` covers the Trust's side.
+
+Every path then crosses the estate's **Transit Gateway** and central **Network Firewall** into the workload account.
 
 **One internal NLB receives both.** The workload VPC has no internet gateway or NAT, so nothing in it can be
 public. A single internal network load balancer, with a fixed IP address in each subnet (the subnet's ``.251``
@@ -194,6 +200,13 @@ these requirements is the platform team's choice.
      - Terminate or inspect TLS, at the edge or at a central firewall, or put an application load balancer or a
        CDN on the path. Each node checks the FL server's certificate against its kit, and NVFLARE nodes also
        present their own.
+   * - **Site-to-site VPN** (on request)
+     - End the tunnel in the networking account and pass TCP through from it to both the web port and the FL
+       port: a Trust on the VPN sends its API polling and its FL connection through it. Admit only the tunnel's
+       address range, because nothing on this route filters paths before ``flip-api``. The range the tunnel's
+       traffic reaches the internal NLB from goes in ``networking_ingress_cidrs``, which admits both ports.
+     - Terminate or inspect TLS on either port. The Trust checks the hub's certificate and the FL server's against
+       their usual names, as on the public paths.
 
 We also recommend:
 
