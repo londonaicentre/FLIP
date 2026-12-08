@@ -24,14 +24,10 @@
 # must be the same number XNAT binds: no translation is possible on this leg. The Makefile refuses
 # to deploy if XNAT_WEB_PORT and XNAT_PORT collide.
 #
-# Published in host mode, not through Swarm's routing mesh (FLIP#1143): the mesh rewrites every
-# sender's address to its own ingress address, so XNAT's sender whitelist (PACS_STORE_SENDERS) could
-# match AE titles only, which the sender chooses. Bound on the node itself, XNAT sees the PACS's real
-# address and an AE@IP entry restricts. A trust is one node, so the mesh gives it nothing.
+# Published straight from the host, so XNAT sees the PACS's real address and an AE@IP entry in its
+# sender whitelist (PACS_STORE_SENDERS) restricts by address, not only by the AE title the sender
+# chooses (FLIP#1143).
 services:
   xnat-web:
     ports:
-      - target: ${XNAT_PORT}
-        published: ${XNAT_PORT}
-        protocol: tcp
-        mode: host
+      - "${XNAT_PORT}:${XNAT_PORT}"

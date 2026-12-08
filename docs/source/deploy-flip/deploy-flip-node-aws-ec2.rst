@@ -54,7 +54,7 @@ Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop
 .. figure:: ../assets/generated/trust-node-aws-ec2-host.png
    :align: center
    :alt: On the node: the trust stack under Docker Compose (trust-api, the FL client, imaging-api,
-         data-access-api, the OMOP database and Orthanc), XNAT as a swarm stack (xnat-web and its database), and
+         data-access-api, the OMOP database and Orthanc), XNAT as its own Compose project (xnat-web and its database), and
          the observability stack (Alloy, Loki, Grafana). trust-api polls the hub over HTTPS, the FL client
          connects to the hub's FL endpoint over TLS, and the host pulls images from GHCR and the
          seed data from Hugging Face.
@@ -228,7 +228,13 @@ Build the node and join
    make stage-kit KIT=$KIT HUB=$HUB KIT_SRC=<slot kit dir> # copy the FL kit from the hub admin onto the node
    make deploy    KIT=$KIT HUB=$HUB                        # networks, seed with the stack down, start
 
-The FL kit arrives out of band with the kit file. ``KIT_SRC`` is the slot's own kit, as the Kubernetes
+With a kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) there is no kit file or kit folder to be
+sent: ``make install-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` creates the kit file before ``plan``, with the
+stores left at the paths this node prepares, and ``make stage-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` replaces the
+``stage-kit`` line above. Both ask for the file's passphrase, and the decrypted FL files exist only for the length of
+``stage-kit``. For a later update kit, run both again and then ``make upgrade``.
+
+Otherwise the FL kit arrives out of band with the kit file. ``KIT_SRC`` is the slot's own kit, as the Kubernetes
 chart takes it: ``local/``, ``startup/`` and ``transfer/`` for FLARE, ``certificates/`` and ``keys/`` for
 Flower. ``stage-kit`` refuses a FLARE kit that names another slot. On a node planned without a
 ``KIT_BUCKET`` the seed loads no OMOP vocabulary, so cohort queries use the vocabulary-free form. The seed
@@ -273,9 +279,15 @@ Before ``deploy``:
 Operate and remove
 ******************
 
+- ``make check-node KIT=… HUB=…`` checks the running stack from your machine, over the same docker context. It
+  runs the checks of an on-prem node and writes the same report, under ``build/checks/`` in the checkout
+  (:ref:`what it checks <onprem-node-check>`). ``make deploy`` and ``make upgrade`` end with it; a check that does not pass is a
+  warning and never fails either verb. This node's security group allows 80 and 443 to any address, so expect the
+  ⚠️ row about destinations outside FLIP's list.
 - ``make upgrade KIT=… HUB=… TAG=vX.Y.Z`` moves the node to a release with its data in place (see
   :doc:`/sys-admin/admin-upgrading-sites`). ``make deploy`` is the first-install verb: never use it on a
-  live node.
+  live node. On a node whose XNAT holds data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate
+  wipe.
 - ``make stage-kit`` re-stages the FL kit after a re-registration; ``make seed RESEED=1`` re-seeds after a
   data version bump (the stack must be stopped). Without ``RESEED=1`` the seed fills only an empty store.
 - To remove the node, first deregister the trust on the hub, then run ``make destroy KIT=… HUB=…``. It
@@ -287,7 +299,7 @@ Not yet supported
 *****************
 
 - **The node self-test before join** (``selftest_node.sh`` over SSM, as the Azure node runs it through Run
-  Command) and **the running-stack check after join** (FLIP#1449) are not yet available for EC2 nodes.
+  Command) is not yet available for EC2 nodes. The running-stack check after join is ``make check-node``.
 - **GPU hosts**: provisioning installs no NVIDIA driver. On an image that ships one (a GPU AMI) it holds
   the driver and kernel through the package upgrade, registers the NVIDIA runtime with Docker and checks a
   container can see the GPU (the ``flip_gpu_host`` role; it does nothing on a host without ``nvidia-smi``).

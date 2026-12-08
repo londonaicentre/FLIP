@@ -257,7 +257,7 @@ the `nvflare` and `full` extras, the same package set as the FL image.
 With the data downloaded and the autoencoder prepared (see above), from this directory:
 
 ```bash
-make run      # checks app_files/pretrained_autoencoder.pt exists, then runs `make sim`
+make run      # runs `make prepare-checkpoint` (the published autoencoder if app_files/ has none), then `make sim`
 ```
 
 or, from the repository root, `make -C fl-tutorials run-tutorial TUTORIAL=brain_mri_ldm_stage2_diffusion`.

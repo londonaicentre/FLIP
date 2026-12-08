@@ -579,8 +579,9 @@ Objective A — Managing risk
      - —
    * - **A4.b** Secure software development and support
      - Hub
-     - A secure development lifecycle for the platform itself: peer-reviewed changes with
-       automated acceptance checks, contributor sign-off, a protected mainline, secret
+     - A secure development lifecycle for the platform itself: peer-reviewed changes checked
+       against their issue's acceptance criteria, automated tests and checks in CI,
+       contributor sign-off, a protected mainline, secret
        scanning on every change, and security rules enforced by tooling rather than
        convention.
      - —

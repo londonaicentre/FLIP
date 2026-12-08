@@ -86,6 +86,10 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `CACHE_MAX_RESULT_ROWS` | Largest result (rows, default `50000`) that is cached at all — anything bigger is returned but not stored, keeping memory bounded |
 | `CACHE_MAX_ENTRIES` | Maximum number of cached results (default `64`); inserting past the limit evicts the oldest entry |
 
+`SNAPSHOT_MAX_BYTES` and the three `CACHE_*` settings run at their code defaults on a deployed trust: no
+compose file, Helm template or Snowflake spec passes them into the container, so a kit-file line for them
+has no effect.
+
 <a id="omop-backends"></a>
 ### OMOP backends (FLIP#13)
 
@@ -600,10 +604,17 @@ otherwise dropped, so no sub-threshold count is ever published (a lone small buc
 A cohort covering fewer distinct subjects than `COHORT_QUERY_THRESHOLD`, including a genuine zero,
 is answered with `record_count=0`, no charts and `suppressed=true`, so the response cannot reveal
 that at least one patient matched. Above the floor the record count is exact, and each chart groups
-its own buckets below the floor into "Other". A cohort whose subjects cannot be established is
-suppressed the same way, rather than raised, so the response shape never varies with the cause of a
-shortfall; the researcher currently sees that as a privacy refusal rather than a query-shape
-problem, which FLIP#1219 tracks.
+its own buckets below the floor into "Other".
+
+A query whose SELECT list provably exposes neither `person_id` nor `accession_id` can never be
+counted per subject, so it is refused before it runs, as an invalid query whose reason names the
+column to add (FLIP#1219). The hub shows that reason on the trust's row instead of a privacy
+refusal. It is decided from the query text alone (`require_subject_column`), never from the rows,
+so it answers the same for a query matching nothing as for one matching thousands, and the same
+whether or not a policy rule denies the project. Only a SELECT list of aliases and bare columns is
+judged: a star, or an item Postgres names itself (a cast, a function call, a scalar subquery),
+passes, and if the result then has no subject column the cohort is suppressed like a small one.
+That suppression is the backstop, and it also covers a count that could not be taken.
 
 The route runs the submitted query before any approval, so its outputs are what bounds it: the
 record count, the charts, and a fixed error category. The record count and the charts still depend

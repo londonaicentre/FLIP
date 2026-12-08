@@ -329,6 +329,7 @@ translate/
 # MacOS
 .DS_Store
 
+flip-api/tests/testing_projects.json
 flip-api/tests/debug_prelaunch_task_projects.json
 flip-api/tests/seed_demo_projects.json
 
@@ -383,8 +384,7 @@ trust/terraform.tfstate
 .plans/
 plans/
 
-# Security scan reports
-.security-reports/
+# Security scan baseline (tracked; force-added)
 .secrets.baseline
 
 scripts/remove-env-from-history.sh
@@ -527,8 +527,9 @@ trust/deploy/ansible/roles/*.*/
 trust/deploy/snowflake/rendered/
 trust/deploy/snowflake/images.lock.json
 
-# make release-gates results and logs (FLIP#1608)
+# make release-gates results and logs (FLIP#1608), and the release instance's data (FLIP#2301)
 release-gates/
+.release-data/
 
 # flwr's home for the Flower simulator (fl-tutorials/flower/sim-tutorial.sh, FLIP#2069)
 /.flwr/

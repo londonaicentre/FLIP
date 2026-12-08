@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm AS development
+FROM python:3.13-slim-bookworm
 
 # Build identity (FLIP#1204): CI passes the release tag (v<X.Y.Z>) or the sha-<short7>
 # tag it is publishing; /api/health reports it so a trust site can pick the release the
@@ -58,16 +58,18 @@ COPY --chown=${UNAME}:${UNAME} --from=fl_apps . /app/fl-apps/
 WORKDIR /app
 USER ${UNAME}
 
-# Sync dependencies using uv
-RUN uv sync --locked
+# The runtime dependencies only. No image carries the dev group, the one development pulls
+# included: tests, linters and type checks run from the host venv (FLIP#2276).
+RUN uv sync --locked --no-dev
 
 # Add fastapi executable to path
 ENV PATH="/app/.venv/bin:$PATH"
-# The venv is baked above (uv sync --locked) and must never be re-resolved at run
+# The venv is baked above (uv sync --locked --no-dev) and must never be re-resolved at run
 # time: `uv run` would otherwise try to rebuild the project's editable install,
 # fetching its build backend (setuptools) from PyPI -- on the egress-less LZA
 # account (FLIP#749) that hangs every start, and on legacy it silently
-# re-downloads setuptools each time. UV_NO_SYNC makes the build-time venv
+# re-downloads setuptools each time -- and would install the dev group the image
+# leaves out. UV_NO_SYNC makes the build-time venv
 # authoritative; with the sync gone nothing installs the flip_api package, so
 # PYTHONPATH puts the src layout on the import path directly. Image ENV is the
 # one mechanism that covers every way the image runs: the entrypoint, the dev
@@ -82,13 +84,8 @@ VOLUME ["/tmp"]
 # Expose the application port
 EXPOSE 8000
 EXPOSE 8080
-EXPOSE 5678
-
-# Run FastAPI application using uvicorn via uv, but wait before starting to allow the database to be ready
-CMD ["/app/entrypoint.sh"]
-
-FROM development AS production
 
 COPY --chown=${UNAME}:${UNAME} src/ /app/src/
 
+# Run FastAPI application using uvicorn via uv, but wait before starting to allow the database to be ready
 CMD ["/app/entrypoint.sh"]

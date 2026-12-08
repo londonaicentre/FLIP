@@ -341,6 +341,29 @@ class WorkflowBoundary(unittest.TestCase):
         assert "needs.plan-impact.outputs.impact != 'true'" in job(self.text, "supersede-approval")
         assert "needs.plan-impact.outputs.impact == 'true'" in job(self.text, "approve-fl")
 
+    def test_jobs_that_run_on_main_survive_the_skipped_staging_start(self) -> None:
+        # start-staging is skipped on main, and a job whose `if` has no status function is
+        # skipped when any job above it was, so production would plan, ask no one and apply
+        # nothing, all green. Jobs pinned off main need no status function.
+        names = re.findall(r"^  ([a-z][a-z0-9_-]*):\n", self.text.split("\njobs:\n", 1)[1], re.MULTILINE)
+
+        def needs(name: str) -> list[str]:
+            found = re.search(r"^    needs: *\[?([^\]\n]*)", job(self.text, name), re.MULTILINE)
+            return [n.strip() for n in found[1].split(",")] if found else []
+
+        def condition(name: str) -> str:
+            found = re.search(r"^    if:(.*?)(?=^    [a-z-]+:)", job(self.text, name), re.DOTALL | re.MULTILINE)
+            return " ".join(found[1].split()).removeprefix(">- ") if found else ""
+
+        def after_staging_start(name: str) -> bool:
+            return any(n == "start-staging" or after_staging_start(n) for n in needs(name))
+
+        off_main = ("github.ref_name != 'main' ", "github.ref_name == 'develop' ")
+        runs_on_main = [n for n in names if after_staging_start(n) and not condition(n).startswith(off_main)]
+        assert "approve-fl" in runs_on_main
+        missing = [n for n in runs_on_main if not re.search(r"\b(always|success|failure|cancelled)\(\)", condition(n))]
+        assert not missing, f"start the `if` with always() and the needed results: {missing}"
+
     def test_the_deploy_quiesces_fl_itself_where_the_estate_says_so(self) -> None:
         stag_auto = "(github.ref_name == 'develop' && vars.FL_QUIESCE_AUTO_STAG == 'true')"
         workflow_env = self.text.split("\nenv:\n", 1)[1].split("\njobs:\n", 1)[0]

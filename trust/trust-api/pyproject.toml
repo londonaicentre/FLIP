@@ -12,7 +12,7 @@
 
 [project]
 name = "trust-api"
-version = "0.16.2"
+version = "0.17.1"
 description = "flip Trust API"
 readme = "README.md"
 authors = [
@@ -32,7 +32,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "debugpy>=1.8.15",
     "mypy>=1.15.0",
     "pytest>=9.0.3",
     "pytest-asyncio>=0.26.0",

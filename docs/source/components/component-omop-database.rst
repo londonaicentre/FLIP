@@ -321,8 +321,9 @@ it, are the Trust's decisions.
 **One query, every backend.** Cohort queries are authored once, in PostgreSQL dialect, and the hub fans the same
 string out to every Trust in a project. Each Trust parses it, applies the identical safety rules, and re-emits
 it for its own engine with ``sqlglot``. There is no per-Trust query authoring and no hub-side change when a
-Trust migrates. Result column names are also folded to the same lower case on every backend, so
-``flip.get_dataframe`` consumers and the tutorial transform chains cannot tell the difference.
+Trust migrates. Result column names also come back as PostgreSQL names them on every backend (Snowflake's
+upper-cased unquoted names are folded back to lower case), so ``flip.get_dataframe`` consumers and the tutorial
+transform chains cannot tell the difference.
 
 Configuring a Snowflake Trust
 =============================
@@ -346,8 +347,9 @@ never written by ``register-trust``:
 .. note::
 
    Only the Snowpark Container Services node sets these variables on the Data Access API today, in its service
-   spec. The Docker Compose files and the Helm chart do not pass them, so on those nodes the kit-file values
-   have no effect and the Trust keeps reading PostgreSQL.
+   spec, from the Trust's own Snowflake object names rather than the kit file. The Docker Compose files and the
+   Helm chart do not pass them, so the kit-file values have no effect on any node and a Compose or Kubernetes
+   Trust keeps reading PostgreSQL.
 
 Authentication is **never** by password, and there is no setting for one. Two modes are supported:
 
@@ -422,6 +424,9 @@ The container starts with an empty schema. The Trust's slice of the mock project
 published per-project tables:
 
 - A data version is a git tag on the dataset, pinned in ``trust/.data_version`` (one pin for OMOP and Orthanc).
+- ``trust/.data_manifest.json`` records the commit that tag was published at and the sha256 of every file. The
+  tables and DICOM sets are fetched at that commit, and a file whose bytes differ is refused before it is loaded. A
+  version the manifest does not pin is refused unless ``TRUST_DATA_UNPINNED=1`` is set.
 - The download is anonymous; no AWS credentials are needed.
 - Bringing a Trust up seeds an empty database automatically, and later starts reuse the seeded volume. A change
   to the pinned version does not reach a seeded Trust on its own: re-seed it with ``make -C trust seed`` and

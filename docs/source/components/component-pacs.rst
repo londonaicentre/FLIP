@@ -267,6 +267,10 @@ Compose deployment, or in the Helm values for Kubernetes. The PACS team supplies
      - ``pacs.dqr.maxRequestAttempts`` / ``.retryWaitSeconds``
      - How many times, and how far apart, to retry a study the PACS did not deliver
      - ``100`` / ``300``
+   * - ``PACS_ADDITIONAL``
+     - ``pacs.additional``
+     - More PACS registered beside the one above; see `More than one PACS`_
+     - none
 
 .. seealso::
 
@@ -291,15 +295,15 @@ The receiver is **published on the host only when the kit names a real PACS**: `
 the receiver over the container network. ``XNAT_WEB_PORT`` and ``XNAT_PORT`` must still differ on every kit, so a
 trust can move to a real PACS without reallocating ports.
 
-Trusts on FLIP v0.6.0 to v0.15.0 published the receiver whatever the PACS. A trust on the mocked PACS stops publishing
+Trusts on FLIP v0.6.0 to v0.16.2 published the receiver whatever the PACS. A trust on the mocked PACS stops publishing
 it at its next upgrade.
 
 Where it is published, the publication binds **every interface** of the host, not just loopback, and a host firewall
-rule does not close it: XNAT runs as a Docker Swarm service, and Docker forwards the port before the host firewall
-sees the traffic. Restrict the port to the PACS's sending addresses on the network the host sits on.
+rule does not close it: XNAT runs in a Docker container, and Docker forwards a published port before the host
+firewall sees the traffic. Restrict the port to the PACS's sending addresses on the network the host sits on.
 
-The receiver is published in Docker's host mode, bound on the node itself rather than through Swarm's routing mesh,
-so XNAT sees each sender's real address and ``PACS_STORE_SENDERS`` can restrict by it.
+The receiver is published as an ordinary Compose port, straight from the node, so XNAT sees each sender's real
+address and ``PACS_STORE_SENDERS`` can restrict by it.
 
 .. warning::
 
@@ -399,8 +403,8 @@ sending addresses.
 
 .. note::
 
-   An address entry only works where XNAT sees the PACS's own address. FLIP arranges that on Compose (host-mode
-   publishing) and Kubernetes (``externalTrafficPolicy: Local``). It has not been checked for a Snowflake trust: before
+   An address entry only works where XNAT sees the PACS's own address. FLIP arranges that on Compose (a port published
+   straight from the node) and Kubernetes (``externalTrafficPolicy: Local``). It has not been checked for a Snowflake trust: before
    relying on an IP entry there, send one study and read the sender address in XNAT's ``received.log``.
 
 Scheduling and throughput
@@ -428,6 +432,87 @@ request.
 
    **A window cannot cross midnight.** DQR would run a ``19:00``–``07:00`` window inverted, during the day, so FLIP
    refuses it. For out-of-hours retrieval use ``19:00``–``24:00``, ``00:00``–``07:00`` or whole days.
+
+More than one PACS
+==================
+
+A trust can have two image sources at once. For example, XNAT queries the hospital PACS directly, and the PACS
+vendor's anonymise-and-export tool also fills an Orthanc inside the trust, which XNAT can retrieve from. XNAT can hold
+a registration for each, and exactly one of them is the **default**.
+
+- The settings in `Configuring FLIP`_ describe the default PACS. **Every retrieval uses the default.** A trust with
+  one PACS sets nothing else and is unaffected.
+- ``PACS_ADDITIONAL`` (Compose kit) or ``pacs.additional`` (Helm values) lists the others. Each is registered in
+  XNAT, kept in step with the list on every configure run, given its own availability schedule, and pinged for the
+  trust's health. Nothing is retrieved from it.
+- A registration that is neither the default nor in the list is removed on the next configure run, as before.
+
+Use it to prepare a second source before switching to it, or to keep the first one registered after a switch. **To
+change a trust's source, exchange the two sets of values**: the entry in the list takes the default PACS's values and
+the default settings take the entry's. Both registrations keep their XNAT ids and the default flag moves. A label left
+in place moves to the other registration: ``PACS_LABEL`` (Helm ``pacs.label``) labels whichever registration is the
+default, and an entry's label the one the entry describes. Exchange the labels as well to keep each one where it is.
+Choosing a PACS per project is not available (`issue 2343 <https://github.com/londonaicentre/FLIP/issues/2343>`_).
+
+Each entry needs a ``name``, ``aeTitle``, ``host`` and ``qrPort``. ``label`` (the name when left out),
+``supportsExtendedNegotiations`` (``true``) and ``availability`` (all week, all day, one thread, 100%) are optional,
+with the meanings and rules of the default PACS's settings. An entry cannot be marked as the default, and a name, a
+label, or an AE title, host and port that appears twice is refused before XNAT is changed, as is a label over 100
+characters (XNAT's limit, ``PACS_LABEL`` included). XNAT keeps one PACS per label, so the labels must also differ from
+the default PACS's (``PACS_LABEL``, Helm ``pacs.label``); an entry without a label is labelled with its name.
+
+On Kubernetes, in the values file:
+
+.. code-block:: yaml
+
+   pacs:
+     host: orthanc              # the default PACS: every retrieval uses it
+     aeTitle: ORTHANC
+     qrPort: 4242
+     additional:
+       - name: hospital
+         aeTitle: HOSPITAL_PACS
+         host: pacs.example.org
+         qrPort: 104
+         availability:
+           days: MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY
+           start: "19:00"
+           end: "24:00"
+
+On Compose, the same list as JSON on one line of the kit file, applied with
+``make -C trust/xnat upgrade-xnat KIT=<CODE> HUB=<hub>``:
+
+.. code-block:: bash
+
+   PACS_ADDITIONAL=[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104}]
+
+.. note::
+
+   - XNAT has one DICOM receiver, so every PACS registers the same XNAT AE title and port as its destination (see
+     `What the PACS team must register`_).
+   - XNAT must reach each PACS's query/retrieve port. On Kubernetes add an egress rule for each
+     (``networkPolicies.allowedEgressCIDRsWithPorts``); the chart checks it only for the default PACS.
+   - Only the default PACS stores into XNAT, so the rules in `Exposing the DICOM receiver`_ and
+     `Restricting who may send`_ follow the default PACS. Review both when the default changes.
+   - The hub's Connection Status page shows the default PACS. The trust also reports each other registered PACS in
+     its health snapshot, as ``dicom-<XNAT id>``, pinged separately: one that does not answer is reported down and
+     does not change the default PACS's status.
+
+Switching the default for a while
+---------------------------------
+
+The exchange works both ways, so a trust can retrieve from its other source for a while and then go back: exchange
+the two sets of values and apply them, and when done exchange them back and apply again. Each time:
+
+- **Exchange the schedule too.** The default PACS's schedule is ``PACS_AVAILABILITY_*``, ``PACS_THREADS`` and
+  ``PACS_UTILIZATION_PERCENT`` (Helm: ``pacs.availability``); an entry's is its ``availability``, all week and all
+  day when left out. Exchanging only the AE title, host and port gives the new default the old one's window.
+- **Apply with a configure run:** ``make -C trust/xnat upgrade-xnat KIT=<CODE> HUB=<hub>`` on Compose, or
+  ``helm upgrade`` on Kubernetes, whose ``xnat-init`` job applies it.
+- **Review who may send.** The new default must be allowed to store into XNAT (see the note above).
+- **Imports already queued keep their PACS.** imaging-api names the default PACS in each import request when it
+  queues it, and DQR retries the request with the same one. The previous default stays registered, so those imports
+  still complete while XNAT can reach it within its schedule.
 
 Verification
 ============

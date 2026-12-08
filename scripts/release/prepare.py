@@ -14,13 +14,13 @@
 
 ``make release-prepare TAG=v0.13.0 [DRY_RUN=1]``
 
-Applies CONTRIBUTING § Cutting a release mechanically, after two checks that refuse to start:
+Applies docs/developer/releasing.md mechanically, after two checks that refuse to start:
 
 - every PR merged into ``develop`` whose merge commit is not in the previous ``v*`` tag carries a label
   (``.github/release.yml`` sorts the generated notes by label, so an unlabelled PR is missing from them);
 - the previous tag is older than ``TAG``.
 
-Then it sets the root version and every service's version to ``TAG`` (CONTRIBUTING § Versioning); bumps
+Then it sets the root version and every service's version to ``TAG`` (docs/developer/releasing.md, Versioning); bumps
 flip-utils only if ``flip-utils/**`` changed (tests and Markdown do not count), strictly above its last
 ``flip-utils-v*`` tag; runs ``make lock``; and empties the *Release checks*
 section. It prints the open Dependabot alert count. It commits, pushes and opens nothing: the agent reviews
@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import record  # noqa: E402
 from release_lib import REPO, TAG_RE, TEMPLATE, ReleaseError, assert_clean, git, parse_tag  # noqa: E402
 
-# CONTRIBUTING § Versioning: each service's directory and the file carrying its version.
+# docs/developer/releasing.md, Versioning: each service's directory and the file carrying its version.
 SERVICES = (
     "flip-api/pyproject.toml",
     "flip-ui/package.json",

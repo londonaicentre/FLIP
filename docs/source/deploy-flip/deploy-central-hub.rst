@@ -241,10 +241,9 @@ one-off task inside it.
 A trust's **kit file**, ``trust/.env.<CODE>.<hub>``, is its identity and its configuration: ``HUB=prod`` reads
 ``trust/.env.<CODE>.prod``, ``HUB=stag`` ``trust/.env.<CODE>.stag``.
 
-This section is the command-line route. A site on a Docker Compose host can instead be added with **Add Trust** on
-the Connection Status page and download its own kit from the FLIP UI, with no kit file on your workstation:
-:ref:`onboarding-kit-from-ui`. Use the command line for Kubernetes, AWS EC2 and Azure nodes, and for nodes the hub
-team runs.
+This section is the command-line route. A site can instead be added with **Add Trust** on the Connection Status
+page and download its own kit from the FLIP UI, with no kit file on your workstation:
+:ref:`onboarding-kit-from-ui`. Use the command line for nodes the hub team runs.
 
 1. **Create the kit file.** From the repository root:
 
@@ -289,11 +288,11 @@ file are kept.
 If registration fails
 =====================
 
-- **The error is printed for you.** The command collects the ``ERROR`` and ``WARNING`` lines from the task's log
-  and prints them before cleaning up. That is where the remedy is, for example that the FL kit slots have run out.
+- **The error is printed for you.** The command prints the last lines of the task's log before cleaning up. That
+  is where the remedy is, for example that the FL kit slots have run out.
 - **A run over several kits tries every kit** and exits non-zero if any failed, so one bad kit never blocks the
   rest and a partial failure never looks like success.
-- **"No trust/.env.*.<hub> kits found"** means no kit file exists for this environment (``.example`` templates
+- **"No trust/.env.<CODE>.<hub> kits found"** means no kit file exists for this environment (``.example`` templates
   do not count). Run ``make new-trust`` first. This is only a warning, so a ``full-deploy`` carries on past it.
 
 .. _deploy-central-hub-kit-slots:
@@ -360,9 +359,9 @@ keeps the number from being used again, and the hub's log then lists that slot a
 Rotating keys
 *************
 
-*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host, the trust's Trust Admin
-or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new keys** ("Later — issue new keys" on
-:doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
+*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host or Kubernetes, the
+trust's Trust Admin or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new
+keys** ("Later — issue new keys" on :doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
 any key a command-line rotation had staged; the points under "Two more things to plan for" apply to both routes. From the command line, a trust's API key and
 trust-internal service key are reissued in place, without re-registering it:
 
@@ -442,8 +441,8 @@ is a separate operation.
 Deploying and rolling back the hub
 **********************************
 
-*Who: FLIP admin.* This redeploys the hub's three services (``flip-api``, ``fl-api-net-1``, ``fl-server-net-1``)
-and publishes the UI. Every deploy pins an immutable image tag.
+*Who: FLIP admin.* This redeploys the hub's services (``flip-api``, ``fl-api-net-1``, ``fl-server-net-1``, and on a
+Flower hub ``fl-serverapp-net-1``) and publishes the UI. Every deploy pins an immutable image tag.
 
 1. **Pause FL activity.** Replacing the FL server kills any training run in progress and leaves its model stuck at
    ``RUNNING``. Enable Deployment Mode (*Admin → Deployments*): queued jobs hold, and only a running job
@@ -599,10 +598,10 @@ Sending from your own domain
 
 Mail sent from an address on a domain you do not control (a webmail address, say) fails the receiving server's DMARC
 check and is often junked or dropped. So FLIP also creates an SES identity for the hub's own domain
-(``ALB_SUBDOMAIN``), and you move the sender onto it in steps. Until you do, nothing changes: FLIP sends from
+(``HUB_DOMAIN``), and you move the sender onto it in steps. Until you do, nothing changes: FLIP sends from
 ``SES_VERIFIED_EMAIL``, and access-request notifications go to that same address.
 
-1. **Publish the DNS records** in the zone that serves ``ALB_SUBDOMAIN``. The three DKIM tokens are the
+1. **Publish the DNS records** in the zone that serves ``HUB_DOMAIN``. The three DKIM tokens are the
    ``SesDkimTokens`` Terraform output, available after the first apply:
 
    .. list-table::
@@ -612,16 +611,16 @@ check and is often junked or dropped. So FLIP also creates an SES identity for t
       * - Name
         - Type
         - Value
-      * - ``<token>._domainkey.<ALB_SUBDOMAIN>`` (one per token)
+      * - ``<token>._domainkey.<HUB_DOMAIN>`` (one per token)
         - CNAME
         - ``<token>.dkim.amazonses.com``
-      * - ``mail.<ALB_SUBDOMAIN>``
+      * - ``mail.<HUB_DOMAIN>``
         - MX
         - ``10 feedback-smtp.<region>.amazonses.com``
-      * - ``mail.<ALB_SUBDOMAIN>``
+      * - ``mail.<HUB_DOMAIN>``
         - TXT
         - ``v=spf1 include:amazonses.com ~all``
-      * - ``_dmarc.<ALB_SUBDOMAIN>``
+      * - ``_dmarc.<HUB_DOMAIN>``
         - TXT
         - ``v=DMARC1; p=quarantine``
 
@@ -631,7 +630,7 @@ check and is often junked or dropped. So FLIP also creates an SES identity for t
    more step: once the records resolve, open the domain identity in the SES console and choose **Retry DKIM
    verification**, then **Retry configuring MAIL FROM domain**. Both keep the same tokens, so the published records
    stay valid.
-3. **Set** ``SES_SENDER_EMAIL=no-reply@<ALB_SUBDOMAIN>`` in the hub env file and apply. FLIP's own emails now come from
+3. **Set** ``SES_SENDER_EMAIL=no-reply@<HUB_DOMAIN>`` in the hub env file and apply. FLIP's own emails now come from
    that address. ``SES_VERIFIED_EMAIL`` stays the address access-request notifications are sent to, so keep it a
    mailbox somebody reads.
 4. **Request SES production access** for the account, if it is still in the sandbox.
@@ -659,11 +658,12 @@ Email address*).
   invite again.
 
 In the mail client's view of the original message (*Show original* in Gmail), SPF, DKIM and DMARC should all show
-**PASS**, with DKIM signed for ``ALB_SUBDOMAIN``.
+**PASS**, with DKIM signed for ``HUB_DOMAIN``.
 
 .. note::
 
-   SES carries only the emails FLIP itself sends: access-request notifications and XNAT credential emails.
+   SES carries only the emails FLIP itself sends: access-request summaries, XNAT credential emails and Trust upgrade
+   notices.
    **Cognito sends user invitations and password-reset codes itself**, not through SES, unless
    ``COGNITO_EMAIL_VIA_SES=true`` (above). So with the default, a broken or sandboxed SES identity does not stop
    invitations or password resets, and fixing SES does not fix them. Cognito's built-in sender has its own delivery

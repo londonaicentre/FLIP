@@ -175,7 +175,7 @@ KIT_SOURCE_ARGS = $(if $(KIT_SRC),-e fl_kit_source=local -e fl_kit_local_src=$(a
 	$(NODE_KIT_BUCKET),-e flip_aicentre_bucket=$(NODE_KIT_BUCKET) -e fl_kit_date=$(FL_KIT_DATE),-e fl_kit_source=precreate \
 	-e fl_kit_precreate_slot=Trust_$(KIT_SLOT)))
 
-.PHONY: help init plan apply destroy output ssh-config provision stage-kit seed deploy upgrade shell test lint
+.PHONY: help init plan apply destroy output ssh-config provision install-kit stage-kit seed deploy upgrade check-node shell test lint
 
 help: ## Show this help message
 	@echo "FLIP AWS EC2 trust node (KIT=<CODE> HUB=<env>):"
@@ -227,13 +227,38 @@ provision: ## Configure the host (aws-ec2.yml), all but the data plays
 	@# the old groups, and deploy's docker context would then be refused by the socket.
 	@ssh -O exit $(NAME) 2>/dev/null || true
 
-stage-kit: ## Stage the FL kit for the trust's registered slot (from the node's kit bucket, or KIT_SRC=<slot kit dir>)
+# A kit downloaded from the FLIP UI (FLIP#2300), for a node that reads nothing from the hub's account.
+# install-kit creates or updates the kit file, which plan needs, and keeps no FL file: the node is not
+# there yet. stage-kit FILE= decrypts the same download again and copies its FL files to the node. A
+# kit file created here names no store path and no FLIP_DATA_ROOT (this root refuses one), so compose
+# uses its defaults, which are the paths this root's first install prepares.
+UI_KIT_DIR = build/ui-kit-$(KIT)
+ui_kit = [ -f "$(FILE)" ] && [ -n "$(KIT)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }; \
+	[ "$(IS_DEPLOYED)" = "1" ] || { echo "❌ HUB=<stag|prod> is required."; exit 1; }; \
+	rm -rf "$(UI_KIT_DIR)"; trap 'rm -rf "$(UI_KIT_DIR)"' EXIT; mkdir -p -m 700 "$(UI_KIT_DIR)"; \
+	$(MAKE) --no-print-directory -C $(REPO_ROOT)/trust install-kit FILE='$(subst ','"'"',$(abspath $(FILE)))' HUB=$(HUB) KIT=$(KIT) \
+		FL_KIT_OUT="$(abspath $(UI_KIT_DIR))" NO_NEXT_STEP=1 NO_DATA_ROOT=1 || exit 1
+
+install-kit: ## Create or update the kit file from a kit downloaded from the FLIP UI (FILE=<path>); run it before plan
+	@$(ui_kit)
+	@echo "✅ Next: make plan KIT=$(KIT) HUB=$(HUB), or on a running node make stage-kit FILE=<the same file> and make upgrade."
+
+# With FILE=<path>: stage the FL kit of a kit downloaded from the FLIP UI. Undescribed here so help lists
+# stage-kit once, from the rule below, whose description names FILE= too.
+ifneq ($(FILE),)
+stage-kit:
+	@$(ui_kit); \
+	src=$$(ls -d "$(UI_KIT_DIR)"/net-1/services/* 2>/dev/null | head -n 1); src=$${src:-$(UI_KIT_DIR)/net-1}; \
+	$(MAKE) --no-print-directory stage-kit FILE= KIT=$(KIT) HUB=$(HUB) KIT_SRC="$$src"
+else
+stage-kit: ## Stage the FL kit for the trust's registered slot (from the node's kit bucket, KIT_SRC=<slot kit dir>, or FILE=<kit downloaded from the FLIP UI>)
 	$(require_kit)
 	$(require_absolute_fl_kit_dir)
 	$(require_node_state)
-	@[ -n "$(NODE_KIT_BUCKET)$(KIT_SRC)" ] || { echo "❌ The node was applied with no kit bucket: KIT_SRC=<dir holding this slot's kit> is required."; exit 1; }
+	@[ -n "$(NODE_KIT_BUCKET)$(KIT_SRC)" ] || { echo "❌ The node was applied with no kit bucket: KIT_SRC=<dir holding this slot's kit> or FILE=<kit downloaded from the FLIP UI> is required."; exit 1; }
 	@[ -z "$(KIT_SRC)" ] || [ -d "$(KIT_SRC)" ] || { echo "❌ KIT_SRC=$(KIT_SRC) is not a directory."; exit 1; }
 	$(call play,--tags flkit)
+endif
 
 # A trust with its own data sets TRUST_DATA_SEED=false in its kit (FLIP#1687): seed then loads no sample data,
 # only the vocabulary, so deploy leaves its OMOP and Orthanc as they are. Any other value is refused before deploy
@@ -280,10 +305,13 @@ deploy: ## First install: networks, seed with the stack down, then start the tru
 	@out=$$(docker --context $(NAME) swarm init 2>&1) || case "$$out" in \
 		*"already part of a swarm"*) echo "   Swarm already initialised";; \
 		*) echo "$$out" >&2; exit 1;; esac
+	@# A first install: a node whose XNAT holds data is refused before it is stopped (FLIP#2286); upgrade moves it.
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust xnat-first-install-guard KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB) 2>/dev/null || true
 	$(MAKE) seed KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust up-trust-ec2 KIT=$(KIT) HUB=$(HUB)
+	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 upgrade: ## Move the node to a release tag, data in place (TAG=, FL_TAG=, FORCE=1, YES=1)
 	$(require_kit)
@@ -291,6 +319,16 @@ upgrade: ## Move the node to a release tag, data in place (TAG=, FL_TAG=, FORCE=
 	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust upgrade-trust KIT=$(KIT) HUB=$(HUB) TAG=$(TAG) FL_TAG=$(FL_TAG) \
 		FORCE=$(FORCE) YES=$(YES) ALLOW_CHECKOUT_DRIFT=$(ALLOW_CHECKOUT_DRIFT) NUM_AVAILABLE_GPUS=0
+	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
+
+# The checks of the running stack (FLIP#1449), from this workstation over the docker context deploy uses:
+# the kit is read here and nothing runs on the node but `docker exec`. deploy and upgrade end with it, and
+# its result never changes theirs: the stack is up either way. NUM_AVAILABLE_GPUS=0 as up-trust-ec2 has it.
+CHECK_LATER = ⚠️  The node check did not pass (its rows above say why). To run it again: make check-node KIT=$(KIT) HUB=$(HUB)
+check-node: ## Check the running stack (health, data, C-STORE, FL client, hub); report under build/checks/
+	$(require_kit)
+	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust check-node KIT=$(KIT) HUB=$(HUB) NUM_AVAILABLE_GPUS=0
 
 shell: ## Open a shell on the node over SSM
 	aws ssm start-session --region $(REGION) --target "$$($(TF) output -raw instance_id)"

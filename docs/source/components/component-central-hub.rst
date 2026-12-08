@@ -52,13 +52,16 @@ A FastAPI application serving everything under ``/api``. Its route groups map on
    * - ``/model``, ``/models``
      - Models under a project, their job types, metrics, logs and per-Trust status.
    * - ``/files``
-     - Model-file upload (presigned POST), scan status, listing, download, and federated results download.
+     - Model-file upload (presigned POST), scan status, listing, download, deletion, and federated results
+       download.
    * - ``/fl``
      - Training start and stop, net status, and the deployment-mode quiesce report.
    * - ``/users``, ``/roles``, ``/site``
      - Users, access requests, MFA status and roles; site banner and deployment mode.
-   * - ``/trust``, ``/admin/trusts``
-     - Trust roster, connection health and registration; a Trust's project decisions, for its Trust Admin.
+   * - ``/trust``, ``/trusts``, ``/admin/trusts``
+     - Trust roster, connection health and registration; a Trust's project decisions, for its Trust Admin; its
+       automatic-upgrade settings (``/trust/{trust_id}/auto-upgrade``), for its Trust Admin and hub admins who
+       manage deployments, who also see every Trust's (``GET /trusts/auto-upgrade``).
        ``POST /admin/trusts`` (Add Trust) registers a Trust and assigns its FL slot but creates no keys. The kit
        routes, for the Trust's Trust Admin and hub admins: ``GET /trust/{trust_id}/kit`` (download status),
        ``POST /trust/{trust_id}/kit`` (download; the first one creates the Trust's keys) and
@@ -117,7 +120,8 @@ than serve a half-ready hub:
 Background scheduler
 ********************
 
-``flip-api`` runs these jobs on a fixed interval. Each interval is a setting, in minutes.
+``flip-api`` runs these jobs in the background. Each interval is a setting, in minutes; the access-request
+summary runs once a day at a fixed time.
 
 .. list-table::
    :header-rows: 1
@@ -146,6 +150,14 @@ Background scheduler
    * - Malware-scan reconcile
      - 1
      - Re-checks uploads left ``SCANNING`` by a restart mid-scan.
+   * - Staged Trust-key expiry
+     - 15
+     - Clears a Trust's staged keys once their deadline has passed. An expired staged key stops authenticating at
+       its deadline whether or not this has run.
+   * - Access-request summary
+     - Daily, 08:00 UTC
+     - Emails the administrator one summary of the new access requests, with only their count. No email goes out
+       on a day without any.
 
 A Trust's online/offline status is not a scheduled job. The hub works it out on each request from the Trust's
 last heartbeat, with a 30-second timeout.
@@ -155,7 +167,7 @@ Talking to the Trusts
 *********************
 
 The hub **never connects to a Trust**. Work for a Trust is queued as a task on the hub, and the Trust's
-``trust-api`` collects it. The Trust calls four endpoints:
+``trust-api`` collects it. ``trust-api`` calls four endpoints:
 
 .. list-table::
    :header-rows: 1
@@ -175,6 +187,9 @@ The hub **never connects to a Trust**. Work for a Trust is queued as a task on t
      - A cohort query's aggregate statistics from one Trust. The hub saves them and recomputes the combined
        statistics each time a Trust answers. It accepts them only from a Trust it dispatched that query to (the
        Trust's ``cohort_query`` task) and only while the project is still unstaged; anything else is refused.
+
+On a Kubernetes Trust with automatic upgrades on, its upgrade agent also calls ``GET /api/trust/upgrade-policy``
+and ``POST /api/trust/upgrade-status``.
 
 The task types are ``cohort_query``, ``persist_cohort``, ``create_imaging``, ``delete_imaging``,
 ``get_imaging_status``, ``reimport_studies`` and ``update_user_profile``. Task payloads are encrypted with the
@@ -239,7 +254,7 @@ through the same provider.
 Authorisation is **role-based**. A user's roles are tied to their identity-provider account, and per-resource
 checks decide who may see or change a project, model or cohort query. The role matrix is on :ref:`rbac-roles`.
 
-Four other keys each secure one connection:
+Three other keys each secure one connection:
 
 .. list-table::
    :header-rows: 1
@@ -270,8 +285,9 @@ A researcher's upload **never passes through the hub**:
 2. The browser uploads straight to a staging area in object storage.
 3. The hub scans the file, which shows as ``SCANNING`` meanwhile:
 
-   - Pickle-based files get a structural scan. A dangerous file is deleted and marked ``INFECTED``. A scan that
-     errors or times out fails closed as ``ERROR``.
+   - Pickle-based files get a structural scan. A dangerous file is deleted and marked ``INFECTED``, and so is a
+     TorchScript archive, whose program runs when it loads. A scan that errors or times out fails closed as
+     ``ERROR``.
    - Python files get an advisory Bandit scan. Its findings are shown but never block the file.
 
 4. Clean files move to the scanned area.
@@ -283,7 +299,8 @@ a Trust**.
 Email
 *****
 
-FLIP's own emails (access-request notifications, XNAT credentials) are sent according to ``EMAIL_BACKEND``:
+FLIP's own emails (the access-request summary, XNAT credentials, Trust upgrade notices) are sent according
+to ``EMAIL_BACKEND``:
 
 - ``ses`` in staging and production;
 - ``console`` in development (the only value accepted there). Messages are written to the log with secrets

@@ -29,6 +29,8 @@ XNAT_PROJECT = "7e2cc411-ba93-48af-8474-79e56c266013"
 IMAGE = "ghcr.io/londonaicentre/flare-fl-client:stag"
 STREAM = {"name": "IMAGES_TRANSPORT", "value": "stream"}
 ARCHIVE_VOLUME = {"name": "xnat-archive", "persistentVolumeClaim": {"claimName": "xnat-web", "readOnly": True}}
+# The chart's job-pod template runs the pod as the FL image's user; the archive patch must keep that.
+NON_ROOT = {"runAsNonRoot": True, "runAsUser": 1000}
 XNAT_WEB_NODE = {
     "podAffinity": {
         "requiredDuringSchedulingIgnoredDuringExecution": [
@@ -50,7 +52,11 @@ def local(tmp_path) -> Path:
     (local / "pod_specs").mkdir(parents=True)
     job = {"name": "nvflare_job", "env": [STREAM], "volumeMounts": [{"name": "dshm", "mountPath": "/dev/shm"}]}
     volumes = [{"name": "dshm", "emptyDir": {"medium": "Memory"}}]
-    pod = {"apiVersion": "v1", "kind": "Pod", "spec": {"containers": [job], "volumes": volumes}}
+    pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "spec": {"securityContext": NON_ROOT, "containers": [job], "volumes": volumes},
+    }
     (local / POD_TEMPLATE).write_text(yaml.safe_dump(pod))
     patch = {
         "spec": {
@@ -105,7 +111,7 @@ def _assert_streams(local: Path) -> None:
     assert job["env"] == [STREAM]
     assert [v["name"] for v in pod["spec"]["volumes"]] == ["dshm"]
     assert "affinity" not in pod["spec"]
-    assert "securityContext" not in pod["spec"]
+    assert pod["spec"]["securityContext"] == NON_ROOT
 
 
 def test_a_projects_job_pods_mount_only_that_projects_archive_directory_read_only(local, imaging_api):
@@ -113,8 +119,9 @@ def test_a_projects_job_pods_mount_only_that_projects_archive_directory_read_onl
 
     pod = _pod(local)
     assert pod["spec"]["volumes"] == [{"name": "dshm", "emptyDir": {"medium": "Memory"}}, ARCHIVE_VOLUME]
-    # XNAT's group reads the archive; on a ReadWriteOnce volume the pod lands on xnat-web's node.
-    assert pod["spec"]["securityContext"] == {"supplementalGroups": [1001]}
+    # XNAT's group reads the archive, added to the pod's non-root user; on a ReadWriteOnce volume the pod lands
+    # on xnat-web's node.
+    assert pod["spec"]["securityContext"] == {**NON_ROOT, "supplementalGroups": [1001]}
     assert pod["spec"]["affinity"] == XNAT_WEB_NODE
     job = _job(local)
     assert job["volumeMounts"] == [

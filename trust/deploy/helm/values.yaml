@@ -33,10 +33,6 @@ logLevel: INFO
 # fetching from S3 (FLIP#923); sync-kit still writes it into the generated override.
 awsRegion: "eu-west-2"
 
-# S3 bucket for uploaded federated data (s3://…). Leave empty to omit the variable
-# from the FL client (flip-utils then uses its default); an empty string is rejected.
-uploadedFederatedDataBucket: ""
-
 # FL backend selection — switches image, command, volumes, env for the FL client
 # Supported values: "nvflare" | "flower"
 flBackend: "nvflare"
@@ -270,6 +266,14 @@ trustApi:
                   values:
                     - trust-api
             topologyKey: kubernetes.io/hostname
+  # Static /etc/hosts entries for trust-api and the upgrade agent, the two pods that call the hub's
+  # API. Empty by default: DNS resolves the hub's name. A trust on a site-to-site VPN points the host
+  # of CENTRAL_HUB_API_URL at the tunnel's address here, so its API calls use the tunnel as FL does
+  # (flClient.hostAliases). The URL stays as it is: the certificate must still match the hub's name.
+  hostAliases: []
+  #   - ip: "203.0.113.10"
+  #     hostnames:
+  #       - "hub.example.org"
   env:
     CENTRAL_HUB_API_URL: ""
     # HTTP header the hub reads the per-trust API key from. Must match the hub's
@@ -1209,6 +1213,29 @@ pacs:
   dqr:
     maxRequestAttempts: 100
     retryWaitSeconds: 300
+  # More PACS registered in XNAT beside the one above (FLIP#2015). The values above describe the
+  # default PACS, the one every retrieval uses; each entry here is registered, kept up to date and
+  # pinged for the trust's health, and is not retrieved from. Use it for a trust with two image
+  # sources, e.g. the hospital PACS beside an Orthanc that receives a vendor's anonymised export:
+  # to change source, exchange an entry's values with the ones above, and XNAT keeps both
+  # registrations. A registration that is neither the default nor listed here is removed.
+  # name, aeTitle, host and qrPort are required; a PACS is one AE title at one host and port. XNAT
+  # keeps one PACS per label: labels (100 characters at most) must differ from each other and from
+  # pacs.label above.
+  #   additional:
+  #     - name: hospital
+  #       aeTitle: HOSPITAL_PACS
+  #       host: pacs.example.org
+  #       qrPort: 104
+  #       label: Hospital PACS              # the name when left out
+  #       supportsExtendedNegotiations: true
+  #       availability:                     # all week, all day, 1 thread, 100% when left out
+  #         days: MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY
+  #         start: "19:00"
+  #         end: "24:00"
+  #         threads: 1
+  #         utilizationPercent: 100
+  additional: []
 
 networkPolicies:
   enabled: true

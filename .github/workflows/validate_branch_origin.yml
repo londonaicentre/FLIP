@@ -22,7 +22,7 @@ on:
     # PR target is changed away from main, leaving the old failure stuck.
     # Instead, the target branch check is done at runtime in the step below.
     # A PR to main comes from develop (a release) or from hotfix/* (a hotfix release cut from the
-    # last release tag: CONTRIBUTING.md, "Hotfixes"). The job keeps its name so the check's
+    # last release tag: docs/developer/releasing.md, "Hotfixes"). The job keeps its name so the check's
     # identity on existing PRs does not change.
     types: [opened, reopened, synchronize, edited]
 
@@ -46,7 +46,7 @@ jobs:
             develop|hotfix/*) ;;
             *)
               echo "❌ VALIDATION FAILED"
-              echo "PRs to 'main' must originate from 'develop', or from a 'hotfix/*' branch (CONTRIBUTING.md, Hotfixes)."
+              echo "PRs to 'main' must originate from 'develop', or from a 'hotfix/*' branch (docs/developer/releasing.md, Hotfixes)."
               echo "Current source branch: ${SOURCE_BRANCH}"
               exit 1
               ;;

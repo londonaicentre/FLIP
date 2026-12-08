@@ -18,6 +18,15 @@
             mode="out-in"
         >
             <AiLoader v-if="!results || submitting" class="py-8" />
+            <!-- Some queried trusts failed and the rest have not answered yet. The count shows beside the loader:
+            a trust that is offline never answers, and a bare loader would then never end. -->
+            <div v-else-if="waitingForTrusts" data-test="waiting-for-trusts-message">
+                <AiLoader class="py-8" />
+                <p class="mt-2 text-lg text-gray-500 dark:text-gray-300">
+                    {{ failedTrustIds.size }} of {{ queriedTrustIds.length }} trusts could not run the query. Waiting
+                    for the others; if one stays offline, ask your FLIP administrator to check it.
+                </p>
+            </div>
             <div v-else-if="results.trustsResults.length">
                 <div
                     data-test="chart-grid"
@@ -48,6 +57,16 @@
                         >
                             No charts are available for these results.
                         </p>
+                        <!-- No trust answered and every queried trust failed: the query was never counted,
+                        so the record count is not the reason (#1699). Until then the loader shows. -->
+                        <p
+                            v-else-if="noTrustAnswered && results.trustFailed?.length"
+                            data-test="trusts-failed-message"
+                            class="mt-2 text-lg text-gray-500 dark:text-gray-300"
+                        >
+                            No results can be shown as no trust could run the query. Ask your FLIP
+                            administrator to check the trusts, then run the query again.
+                        </p>
                         <p v-else class="mt-2 text-lg text-gray-500 dark:text-gray-300">
                             No results can be shown as your query did not return enough records.
                             Please expand your search.
@@ -62,7 +81,7 @@
 <script lang="ts" setup>
 import { whenever } from "@vueuse/core";
 import useSWRV from "swrv";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import AiChart from "@/components/AiChart/AiCohortChart.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
@@ -78,6 +97,21 @@ withDefaults(defineProps<IProps>(), { submitting: false });
 const projectStore = useProjectStore();
 
 const results = ref();
+
+// True when no trust posted a count or an error for the query.
+const noTrustAnswered = computed(() =>
+    !Object.keys(results.value?.trustRecordCounts ?? {}).length
+    && !Object.keys(results.value?.trustErrors ?? {}).length);
+
+const failedTrustIds = computed(() => new Set<string>(results.value?.trustFailed ?? []));
+const queriedTrustIds = computed<string[]>(() => projectStore.project?.query?.queriedTrustIds ?? []);
+
+// A trust failed and none has answered or has anything to plot, but other trusts the query went to are still
+// running: the hub answers as soon as one trust fails, so the loader stays until every queried trust has answered
+// or failed. Queries from before #519 carry no queried trusts, and then the failure is shown at once.
+const waitingForTrusts = computed(() =>
+    noTrustAnswered.value && !results.value?.trustsResults?.length && failedTrustIds.value.size > 0
+        && queriedTrustIds.value.some(id => !failedTrustIds.value.has(id)));
 
 const { data } = useSWRV(
     () =>

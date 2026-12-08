@@ -56,20 +56,20 @@ Each local Trust host runs:
 
 **Host ports.** The on-prem kit file (`trust/.env.<CODE>.prod`) can set these host ports:
 
-| Kit variable | On-prem kit | Dev (`make up`, first trust) |
+| Kit variable | Kit template (`trust/.env.example`) | Dev (`make up`, first trust) |
 | --- | --- | --- |
-| `IMAGING_API_PORT` | `8005` | `8001` |
-| `DATA_ACCESS_API_PORT` | `8014` | `8010` |
-| `TRUST_API_PORT` | `8024` | `8020` |
+| `IMAGING_API_PORT` | `8001` | `8001` |
+| `DATA_ACCESS_API_PORT` | `8010` | `8010` |
+| `TRUST_API_PORT` | `8020` | `8020` |
 
-The shifted ports let a prod-pointed trust run on a developer laptop next to `make up`. The dev ports are bound by `trust/deploy/compose/compose_trust-1_override.yml`. On a dedicated host you can set the kit values back to `8001` / `8010` / `8020` if your tooling expects them.
+The template ships the dev ports, so a prod-pointed trust on a developer laptop next to `make up` needs other ports in its kit (for example `8005` / `8014` / `8024`). The dev ports are bound by `trust/deploy/compose/compose_trust-1_override.yml`. A dedicated host keeps `8001` / `8010` / `8020`.
 
 ## Prerequisites
 
 1. **Operator workstation** — The machine where you run the commands (typically your laptop). It needs:
    - Python 3.13+ and [UV](https://docs.astral.sh/uv/guides/install-python/)
    - Ansible (installed via `uv sync` in `deploy/aws/`)
-   - Terraform outputs available (you must have run `make init` + `make apply` in `deploy/aws/` first)
+   - The hub's env file (`.env.<stag|prod>`), which the `deploy/aws/` Makefile reads at load
    - SSH access to the trust host (if provisioning remotely)
 
 2. **Trust host** — An Ubuntu 22.04+ machine (physical or VM) with:
@@ -77,7 +77,7 @@ The shifted ports let a prod-pointed trust run on a developer laptop next to `ma
    - SSH access from the operator workstation (if remote), or local access
    - Internet connectivity (to pull Docker images and packages)
 
-3. **AWS Central Hub deployed** — The Central Hub must be running in AWS (required for Terraform outputs and the FL participant kits in S3). See [`deploy/aws/`](../../../deploy/aws/README.md).
+3. **AWS Central Hub deployed** — The Central Hub must be running in AWS (required for the FL participant kits in S3). See [`deploy/aws/`](../../../deploy/aws/README.md).
 
 ## Quick Start
 
@@ -95,7 +95,7 @@ into a container and chroot in), so docker commands and `make -C trust up-trust`
 must be run via `sudo`:
 
 ```bash
-cd ../../..
+cd ../..
 sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>
 ```
 
@@ -203,7 +203,7 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
    [Running docker on the trust host](#running-docker-on-the-trust-host):
 
    ```bash
-   cd ../../..   # back to the repo root from deploy/aws
+   cd ../..   # back to the repo root from deploy/aws
    sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>   # the trust code you registered
    ```
 
@@ -221,7 +221,7 @@ Any machine with the correct credentials can act as a trust: the hub identifies 
 
 **Hub-side prerequisites** (before the trust can connect):
 
-1. The trust must be registered on the hub — run `make register-trusts`, or use the Add-Trust button on the Connection status page. Registration inserts the `trust` row and claims an FL kit slot; `make register-trusts` also sets its `api_key_hash`, while a trust added with the button has no keys until its kit is first downloaded from its card. No hub redeploy is needed.
+1. The trust must be registered on the hub — run `make register-trusts`, or use the Add-Trust button on the Connection status page. Registration inserts the `trust` row and claims an FL kit slot; `make register-trusts` also sets its `api_key_hash`, while a trust added with the button has no keys until its kit is first downloaded from **Trust settings** on **My Trust**. No hub redeploy is needed.
 
 `provision-local-trust` does not register the trust: it must already be registered.
 
@@ -245,19 +245,21 @@ images tree). Roles are found beside the play, so no `roles_path` configuration 
 **Data.** The playbook puts no data on the host. The OMOP and Orthanc stores start empty, and
 `make -C trust up-trust` seeds them from the canonical dataset at bring-up (`ensure-seeded`).
 The licensed core vocabulary is not seeded. On EC2 it is fetched from the hub's S3 bucket through an
-instance role. On-prem, load it yourself with `make -C trust/omop-db load-omop-vocab`.
+instance role. On-prem, load it yourself: `make -C trust/omop-db load-omop-vocab` fetches the AI Centre's copy, which FLIP
+cannot pass on, so a site outside the AI Centre loads its own Athena export ("Step 7 — Load the OMOP core vocabulary" in
+`docs/source/deploy-flip/onboarding-a-trust.rst`).
 
 **Direct usage** (without the Makefile):
 
 ```bash
 cd deploy/aws
-uv run ansible-galaxy install -r ../../../trust/deploy/ansible/requirements.yml
+uv run ansible-galaxy install -r ../../trust/deploy/ansible/requirements.yml
 
 uv run ansible-playbook \
   -i <trust-host-ip>, \
   -u ubuntu \
   --private-key ~/.ssh/trust_key \
-  ../../../trust/deploy/ansible/onprem.yml
+  ../../trust/deploy/ansible/onprem.yml
 ```
 
 ### `requirements.yml`

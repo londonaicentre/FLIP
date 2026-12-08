@@ -58,8 +58,8 @@ platform root and #1582 derive the same names from the same `trust_code`. With
 
 | Object | Name | Created by |
 | ------ | ---- | ---------- |
-| Roles | `FLIP_GSTT_DEPLOY`, `FLIP_GSTT_SVC`, `FLIP_GSTT_FL`, `FLIP_GSTT_OMOP_READER`, `FLIP_GSTT_OMOP_LOADER`, `FLIP_GSTT_OBSERVER`, `FLIP_GSTT_CONVERTER` | platform root |
-| Deploy user | `FLIP_GSTT_DEPLOY_USER` (TYPE = SERVICE, key pair) | platform root |
+| Roles | `FLIP_GSTT_DEPLOY`, `FLIP_GSTT_SVC`, `FLIP_GSTT_FL`, `FLIP_GSTT_OMOP_READER`, `FLIP_GSTT_OMOP_LOADER`, `FLIP_GSTT_OBSERVER`, `FLIP_GSTT_CONVERTER` | identity root |
+| Deploy user | `FLIP_GSTT_DEPLOY_USER` (TYPE = SERVICE, key pair) | identity root |
 | Egress integration | `FLIP_GSTT_HUB_EAI` (optional) | platform root |
 | Resource monitor | `FLIP_GSTT_RM` | platform root (attached to the warehouse there) |
 | Event table | `FLIP_PLATFORM.OBS.FLIP_EVENTS` | platform root |
@@ -77,11 +77,11 @@ platform root and #1582 derive the same names from the same `trust_code`. With
 ## Security posture
 
 - **Least privilege by construction.** This root's role can create a database and a compute pool,
-  bind a service endpoint, and run the tasks it owns (the nightly pool suspend). It uses the trust
+  and run the tasks it owns (the nightly pool suspend). It uses the trust
   warehouse (USAGE, OPERATE, MONITOR) but cannot create, modify or own one. It cannot create a role, a user, an integration or a
   network policy, and it has no `MANAGE GRANTS`.
 - **Grants work through ownership.** The deploy role owns every object here, and an owner may
-  grant privileges on its own objects without `MANAGE GRANTS`. The platform tier granted the four
+  grant privileges on its own objects without `MANAGE GRANTS`. The identity tier granted the six
   consumer roles to the deploy role, so this root may name them. The deploy role grants itself
   nothing: it owns what it creates.
 - **No secret value passes through Terraform.** The root creates no `SECRET` object and holds no
@@ -144,8 +144,8 @@ holds it) and query `FLIP_PLATFORM.OBS.V_RECENT_ERRORS`.
 - OpenTofu (`tofu`) 1.9 or later. `terraform` works as a fallback, but local state encryption is an
   OpenTofu feature, so the test-account path assumes `tofu`.
 - A Snowflake account (the test account is AWS eu-west-2, Enterprise edition).
-- **The platform root applied first.** It creates the roles and the deploy user this root signs in
-  as.
+- **The identity and platform roots applied first.** The identity root creates the roles and the
+  deploy user this root signs in as; the platform root, the warehouse and its account grant.
 - Credentials in the environment, never in a variable:
 
   ```bash
@@ -219,7 +219,7 @@ credential, no account identifier. The role, user and integration names are deri
 
 Static and credential-free, in `validate_terraform_snowflake.yml`: `tofu fmt`, `tofu validate`, tflint
 (bundled terraform ruleset, there is no Snowflake plugin), checkov, and the pytest guards in
-`tests/`, for **both** roots. No Snowflake credential exists in CI, so nothing plans or applies
+`tests/`, for all three roots. No Snowflake credential exists in CI, so nothing plans or applies
 there. The workflow's path filter covers the three Snowflake roots only, so a change here never
 triggers the hub's plan or apply workflows.
 

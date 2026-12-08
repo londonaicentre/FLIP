@@ -38,7 +38,7 @@ The trust kit lifecycle scripts (`new_trust.py`, `trust_kit_lib.py`, `distribute
 ## Drift guards
 
 None of these is a pre-commit hook. The first two are `make`-time guards that run in no CI
-workflow; the other three are CI-only:
+workflow; the other four are CI-only:
 
 - **`check-fl-provisioned.sh`** (the `make up` / `make up-no-trust` guard, via the root
   Makefile's `_check-fl-provisioned`) — fails fast when a backend's per-net FL credentials are
@@ -48,6 +48,10 @@ workflow; the other three are CI-only:
   understand the dependency cooldown (`exclude-newer = "3 days"`, which needs uv >= 0.10.0). An
   older uv silently discards the whole `[tool.uv]` table and resolves with no cooldown at all,
   rewriting `uv.lock` with no warning worth noticing.
+- **`check_encryption_sync.sh`** (CI: `encryption-sync.yml`) — verifies that the hub-trust payload
+  envelope, `utils/encryption.py`, and its `test_encryption.py` are the same file in flip-api,
+  trust-api, imaging-api and data-access-api apart from the package name. The reason they are
+  copies is the one below; where each service reads the key from is its `utils/aes_key_source.py`.
 - **`check_fl_api_validation_sync.sh`** (CI: `fl-api-validation-sync.yml`) — verifies that the
   code the FLARE and Flower fl-api services share stays in sync: `safe_join` and
   `validate_bundle_url` (the SSRF and path-traversal guards in front of the server-side bundle
@@ -71,6 +75,16 @@ workflow; the other three are CI-only:
   gate on it. A PR into `main` always runs everything. `scripts/tests/test_pr_paths_changed.py`
   pins the gate against drift.
 
+## Trust images and the upgrade agent
+
+- **`mirror_images.sh`** (`make mirror-images`, `CHECK=1` for `--check`; CI: `mirror_images.yml`) — copies the
+  third-party images a trust node runs, listed with digests in `trust/deploy/mirror-images.manifest`, into
+  `ghcr.io/londonaicentre/mirror/` by digest (FLIP#1721). `--check` pushes nothing and fails when upstream no longer
+  serves a digest or a mirror is missing or differs.
+- **`trust_upgrade_agent.py`** (the image `docker_build_trust_upgrade_agent.yml` builds) — one tick of a Kubernetes
+  trust's automatic upgrade, run as a CronJob by the flip-trust chart (`autoUpgrade.enabled`); its docstring has the
+  rules and exit codes.
+
 ## fl_round_metrics/
 
 Tooling for extracting and comparing per-round FL timings (not model metrics) from either a live
@@ -82,9 +96,9 @@ platform run (CloudWatch logs) or a local FLARE simulator workspace. See
 
 Tests for the scripts in this directory are in `scripts/tests/test_*.py`. They use only the
 standard library, not pytest, and each runs as a plain script (`if __name__ == "__main__": main()`).
-The only external tool needed is `uv`, because
-`trust/deploy/scripts/tests/test_sync_trust_kit.py` runs `sync_trust_kit.py` through
-`uv run --no-config`.
+Besides `bash`, `git`, `jq` and `make` (and `openssl`, whose tests skip without it), the one external tool
+needed is `uv`, because `trust/deploy/scripts/tests/test_sync_trust_kit.py` runs `sync_trust_kit.py`
+through `uv run --no-config`.
 
 Run the tests here and in `trust/deploy/scripts/tests/` together:
 
@@ -95,56 +109,23 @@ for test_file in scripts/tests/test_*.py trust/deploy/scripts/tests/test_*.py; d
 done
 ```
 
-CI runs the same loop in [`.github/workflows/test_trust_kit_scripts.yml`](../.github/workflows/test_trust_kit_scripts.yml)
+CI runs the same loop, extended to the repo-level `tests/` and `.github/tests/`, in
+[`.github/workflows/test_trust_kit_scripts.yml`](../.github/workflows/test_trust_kit_scripts.yml)
 on every pull request into `develop`. On push to `develop` it triggers on `scripts/**`,
 `trust/deploy/scripts/**` and the files outside them that a guard checks, such as the hub and trust
 compose files `test_container_identity.py` asserts against, so a compose-only edit still runs it.
 
 ## Secret scanning
 
-This directory also contains scripts for detecting secrets and sensitive information in the FLIP
-monorepo.
-
-`utils.sh` holds shared shell helpers (colour-coded `log_info`, `log_success`, etc.). Only the two
-secret-scanning scripts (`scan-secrets.sh`, `setup-secret-scanning.sh`) source it. It is not run directly.
-
-### Quick Start
-
-#### Prerequisites
-
-This monorepo uses `uv` for Python package management. If you haven't installed it yet:
+Commits are scanned by the pre-commit hooks and every pull request by the `secret-scanning.yml` workflow. Install the
+hooks once per clone:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+pip install pre-commit
+pre-commit install
 ```
-
-#### Initial Setup
-
-Run the setup script once per clone. It installs the scanning tools and the pre-commit hooks:
-
-```bash
-./scripts/setup-secret-scanning.sh
-```
-
-This will:
-
-- Install `pre-commit`, `detect-secrets`, and `trufflehog`
-- Set up pre-commit hooks
-- Create a baseline for detect-secrets
-- Update .gitignore to exclude security reports
 
 ### Running Scans
-
-#### Full Monorepo Scan
-
-To scan the entire monorepo for secrets:
-
-```bash
-./scripts/scan-secrets.sh
-```
-
-Reports are written to `.security-reports/` (gitignored). They may contain the secrets found, so review them before
-sharing or attaching them to an issue.
 
 #### Pre-commit Checks
 
@@ -168,13 +149,13 @@ the authoritative list):
 - **xnat-dcm2niix-pin-sync**: Checks that the dcm2niix Container Service image pin (`ARG DCM2NIIX_VERSION` in its Dockerfile) agrees across the three deploy configs that reference it as a literal tag string. Report-only — the sites are hand-written, not generated.
 - **trufflehog**: Scans for high-entropy strings and verified secrets
 - **detect-secrets**: Pattern-based secret detection with baseline support
-- **check-added-large-files**: Prevents committing files larger than 1000 KiB (`--maxkb=1000` — the hook compares against `getsize // 1024`, so the cap is ~1.024 MB)
+- **check-added-large-files**: Prevents committing files larger than 1000 KiB (`--maxkb=1000` — the hook compares against `ceil(size / 1024)`, so the cap is ~1.024 MB)
 - **check-merge-conflict**: Detects merge conflict markers
 - **check-yaml**: Validates YAML syntax
 - **prettier**: Formats YAML under `deploy/aws/`
 - **end-of-file-fixer**: Ensures files end with a newline
 - **detect-private-key**: Detects private SSH/SSL keys
-- **uv-lock** (one entry per uv project — root, flip-api, docs, trust-api, imaging-api, data-access-api, omop-db, xnat-tests, xnat-export-mask, aws-deploy, flip-utils, fl-api-flower, fl-api-base): verifies each project's `uv.lock` is in sync with its `pyproject.toml` (`--check`, so it fails on drift instead of silently regenerating). Use `make lock` to regenerate when a `pyproject.toml` legitimately changes.
+- **uv-lock** (one entry per uv project — root, flip-api, docs, trust-api, imaging-api, data-access-api, omop-db, xnat-tests, xnat-export-mask, xnat-nifti-to-seg, aws-deploy, flip-utils, fl-api-flower, fl-api-base, arkplus-dataset-tools): verifies each project's `uv.lock` is in sync with its `pyproject.toml` (`--check`, so it fails on drift instead of silently regenerating). Use `make lock` to regenerate when a `pyproject.toml` legitimately changes.
 
 #### Component-Specific Scans
 
@@ -226,22 +207,11 @@ detect-secrets audit .secrets.baseline
 
 ### Troubleshooting
 
-#### uv, pre-commit or detect-secrets not found
+#### pre-commit or detect-secrets not found
 
-Install `uv` as in [Prerequisites](#prerequisites). Then make sure `~/.local/bin`, where uv puts itself and the
-tools it installs, is on your PATH:
-
-```bash
-# Add to your ~/.bashrc, ~/.zshrc, or ~/.config/fish/config.fish
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-If `pre-commit` or `detect-secrets` is still missing after fixing PATH, install them via Homebrew:
-
-```bash
-brew install pre-commit
-pip install detect-secrets  # Only if using pipx or virtual environment
-```
+`pip install pre-commit` puts the command in the active Python's scripts directory; if your shell cannot find it,
+install it with Homebrew (`brew install pre-commit`) instead. `detect-secrets` runs inside pre-commit's own environment,
+so it needs installing (`pip install detect-secrets`) only to run it by hand.
 
 #### TruffleHog Not Found
 
@@ -278,4 +248,4 @@ If pre-commit hooks fail due to missing tools:
 For issues or questions about secret scanning:
 
 - Check tool documentation: [TruffleHog](https://github.com/trufflesecurity/trufflehog), [detect-secrets](https://github.com/Yelp/detect-secrets)
-- Review [CONTRIBUTING.md](../CONTRIBUTING.md) for security guidelines
+- Review [`docs/developer/ci-checks.md`](../docs/developer/ci-checks.md#secret-scanning-detect-secrets) for the secret-scanning rules

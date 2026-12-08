@@ -73,7 +73,7 @@ The kit file carries the settings for both keys, and the other values the Trust 
    * - ``TRUST_API_KEY_HEADER``
      - The header it is sent in. It must match the hub's; the platform default is ``Authorization``.
    * - ``CENTRAL_HUB_API_URL``
-     - The public hub URL the Trust polls, e.g. ``https://app.flip.aicentre.co.uk``.
+     - The public hub API URL the Trust polls, e.g. ``https://app.flip.aicentre.co.uk/api``.
    * - ``AES_KEY_BASE64``
      - The key shared with the hub for task payloads (AES-256-GCM). It must match the hub's key exactly; a mismatch
        fails every task with ``failed authentication``. Payloads in the older CBC format are not accepted, so a
@@ -86,7 +86,8 @@ The kit file carries the settings for both keys, and the other values the Trust 
 
 A Trust must be **registered on the hub** before it can connect, by step 2 of :doc:`/deploy-flip/onboarding-a-trust`
 or through the Add-Trust admin flow. Command-line registration writes the API key and internal service key into the
-kit file. A Trust added in the UI has no keys until its kit is first downloaded from its card; ``make -C trust
+kit file. A Trust added in the UI has no keys until its kit is first downloaded from
+**Trust settings** on **My Trust**; ``make -C trust
 install-kit`` then writes them into the kit file on the trust host (:ref:`onboarding-kit-from-ui`). No
 hub redeploy is needed: the hub reads its Trust list live on every request.
 
@@ -155,7 +156,8 @@ Every 30 seconds the collector checks the Trust's own services and grades each o
 - ``imaging-api`` and ``data-access-api``, through their health endpoints;
 - XNAT;
 - the PACS, through ``imaging-api``'s DICOM ping;
-- the OMOP database, with a plain network connection check.
+- the OMOP database, with a plain network connection check (on Snowflake, through ``data-access-api``'s
+  ``/health/omop``).
 
 The snapshot travels with the next heartbeat and is what the hub's connection-status drawer shows. If a check
 cycle fails or hangs, the snapshot is dropped rather than resent, so the hub shows *no data* instead of a stale
@@ -199,9 +201,10 @@ The ``create_imaging`` task runs these steps:
 
 1. Create the XNAT project and set its prearchive rules.
 2. Subscribe the project to the XNAT event that converts new DICOM scans to NIfTI. The subscription is active
-   only when the project has DICOM-to-NIfTI conversion on, and it fires on new scans only; scans already archived
-   are converted with ``make -C trust reconvert-nifti KIT=<CODE> LAUNCH=1``; without ``LAUNCH=1`` it only reports
-   (see :doc:`component-xnat`).
+   only when the project has DICOM-to-NIfTI conversion on, and it fires on new scans only; on a Compose Trust, scans
+   already archived are converted with ``make -C trust reconvert-nifti KIT=<CODE> HUB=<env> LAUNCH=1``; without
+   ``LAUNCH=1`` it only reports (see :doc:`component-xnat`). A Snowflake node has no XNAT Container Service and skips
+   this step; its scans are converted by ``make -C trust/deploy/snowflake reconvert-nifti``.
 3. Create or add the hub project's members as XNAT users. The hub then emails each new user a link to set
    their XNAT password, and tells existing users they have been added.
 4. Start retrieval in the background. ``imaging-api`` asks ``data-access-api`` for the cohort's **accession
@@ -305,6 +308,9 @@ Disclosure threshold
 
 - Aggregate statistics are suppressed when the cohort has fewer distinct patients than the threshold, and
   smaller categories are folded into *Other*.
+- Patients are counted from the query's ``person_id`` or ``accession_id`` column. A query whose SELECT list names
+  neither is refused as invalid before it runs, with a reason naming the column to add; one that selects ``*``
+  from a table with neither is suppressed like a small cohort.
 - Both row-level endpoints refuse a cohort with fewer distinct patients than the threshold. They use one fixed
   message, so a below-threshold cohort looks the same as an empty one.
 - The FL client is given the same value, so an app that releases site-level statistics instead of model weights

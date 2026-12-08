@@ -27,8 +27,6 @@ from flip_api.utils.project_manager import has_project_status
 router = APIRouter(prefix="/cohort", tags=["cohort_services"])
 
 
-# TODO [#114] This endpoint was not defined in the old repo. The old repo defined a step function that ran the
-# following steps: (1) getProject, (2) save_cohort_query, (3) submit_cohort_query
 @router.post(
     "/save",
     response_model=SubmitCohortQueryInput,

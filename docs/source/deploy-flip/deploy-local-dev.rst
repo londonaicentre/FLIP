@@ -60,8 +60,8 @@ Prerequisites
 
 - A Linux host. A CUDA GPU is only needed for GPU training; the stack itself
   runs on CPU.
-- Docker Engine with the Compose plugin and Swarm mode (XNAT runs as a Swarm
-  stack), plus the NVIDIA Container Toolkit on GPU hosts.
+- Docker Engine with the Compose plugin and Swarm mode (XNAT's Container Service
+  runs its jobs as Swarm services), plus the NVIDIA Container Toolkit on GPU hosts.
 - GNU Make, ``jq``, ``curl``, and `uv <https://docs.astral.sh/uv/>`_ (minimum
   version in ``CONTRIBUTING.md``).
 - A GitHub account with read access to the FLIP packages on GitHub Container
@@ -118,7 +118,9 @@ placeholders:
      - Any password for the local hub database.
    * - ``ADMIN_USER_PASSWORD``
      - The password you will sign in with (it is set on every built-in dev
-       user in Keycloak).
+       user in Keycloak). Do not use ``#`` or ``$`` in it: make cuts the
+       value at ``#`` and expands ``$``. After changing it on a running stack,
+       run ``make reset-keycloak``.
    * - ``AES_KEY_BASE64``
      - A new 32-byte key:
        ``python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"``
@@ -326,7 +328,7 @@ under ten thousand before.
 
 Without the vocabulary, a cohort query of your own that joins ``omop.concept`` with an
 inner ``JOIN`` returns zero rows, and the project later fails staging with
-``returned no cohort records (zero or privacy-suppressed)`` — which looks like a
+``returned no cohort records`` — which looks like a
 privacy-threshold problem but is the missing vocabulary.
 
 **************************
@@ -374,9 +376,9 @@ minutes):
 
    make e2e_smoke
 
-The smoke test talks to ``http://localhost:8080/api``. If you changed
-``API_PORT``, point it at your port instead:
-``FLIP_E2E_BASE_URL=http://127.0.0.1:<API_PORT>/api make e2e_smoke``.
+The smoke test talks to ``http://localhost:<API_PORT>/api``, the ``API_PORT``
+in ``.env.development`` (``8080`` by default). To point it at another hub,
+set ``FLIP_E2E_BASE_URL``: ``FLIP_E2E_BASE_URL=<hub URL>/api make e2e_smoke``.
 
 On a development stack the smoke test submits the x-ray tutorial's
 ``query_novocab.sql``, which needs no vocabulary. Pass
@@ -419,8 +421,6 @@ Day-to-day use
      - Rebuild images after a dependency or Dockerfile change. Ordinary
        source edits are bind-mounted and reload live (see
        `Running the stack <https://github.com/londonaicentre/FLIP/blob/develop/CONTRIBUTING.md#running-the-stack-pull-vs-build>`__).
-   * - ``make debug SERVICE=flip-api``
-     - Attach a debugger on port 5678 (see `DEBUG.md <https://github.com/londonaicentre/FLIP/blob/develop/DEBUG.md>`__)
    * - ``make up FL_BACKEND=flower``
      - Use Flower instead of FLARE; provision it first with
        ``make -C fl-services/flower provision NET_NUMBER=1`` (and ``2``). See

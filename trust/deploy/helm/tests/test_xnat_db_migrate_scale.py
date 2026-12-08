@@ -28,6 +28,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -57,6 +58,7 @@ class _FakeApiServer:
         pods: list[list[str]] | None = None,
         refuse: bool = False,
         garbage_pods: bool = False,
+        reorder_once: bool = False,
     ) -> None:
         self.replicas = replicas
         self.pods = pods if pods is not None else [[]]
@@ -65,6 +67,12 @@ class _FakeApiServer:
         self.garbage_pods = garbage_pods
         self.scales: list[int] = []
         self.pod_calls = 0
+        # The Deployment's managedFields, by manager: Helm applied it, and each update adds its manager.
+        self.managers: list[str] = ["helm"]
+        # The Deployment controller writes status between the hook's read and its patch, once: its entry
+        # moves to the front, shifting every index the patch names.
+        self.reorder_once = reorder_once
+        self.release_patches = 0
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -94,7 +102,8 @@ class _FakeApiServer:
                     outer.pod_calls += 1
                     self._send(200, {"items": [{"metadata": {"name": name}} for name in answer]})
                 else:
-                    self._send(200, {"spec": {"replicas": outer.replicas}})
+                    managed = [{"manager": name, "operation": "Update"} for name in outer.managers]
+                    self._send(200, {"metadata": {"managedFields": managed}, "spec": {"replicas": outer.replicas}})
 
             def do_PATCH(self):  # noqa: N802
                 length = int(self.headers.get("Content-Length", 0))
@@ -102,6 +111,26 @@ class _FakeApiServer:
                 if outer.refuse:
                     self._send(403, {"message": "deployments is forbidden"})
                     return
+                if self.headers["Content-Type"] == "application/json-patch+json":
+                    outer.release_patches += 1
+                    if outer.reorder_once:
+                        outer.reorder_once = False
+                        outer.managers.insert(0, "kube-controller-manager")
+                    # Applied as the API server does: all of it or, when a test op fails, none (422).
+                    managers = list(outer.managers)
+                    for test, remove in zip(body[::2], body[1::2], strict=True):
+                        index = int(remove["path"].rsplit("/", 1)[1])
+                        assert test["path"] == f"/metadata/managedFields/{index}/manager"
+                        if index >= len(managers) or managers[index] != test["value"]:
+                            self._send(422, {"message": "the server rejected our request: test operation failed"})
+                            return
+                        del managers[index]
+                    outer.managers = managers
+                    self._send(200, {})
+                    return
+                manager = parse_qs(urlparse(self.path).query).get("fieldManager", ["Python-urllib"])[0]
+                if manager not in outer.managers:
+                    outer.managers.append(manager)
                 outer.scales.append(body["spec"]["replicas"])
                 self._send(200, {})
 
@@ -182,6 +211,7 @@ def test_xnat_web_is_stopped_before_the_dump_and_left_down_on_success(plan_dir: 
         assert server.scales == [0]
         assert (plan_dir / "go").exists()
         assert server.pod_calls >= 3, "the wait must keep polling while a terminating pod is listed"
+        assert server.managers == ["helm"], "the upgrade's server-side apply must find spec.replicas unclaimed"
 
 
 def test_a_failed_dump_puts_xnat_web_back_before_the_job_fails(plan_dir: Path):
@@ -189,12 +219,14 @@ def test_a_failed_dump_puts_xnat_web_back_before_the_job_fails(plan_dir: Path):
         _answer(plan_dir, "failed")
         assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
         assert server.scales == [0, 2], "xnat-web must come back at the replica count it had"
+        assert server.managers == ["helm"], "the next upgrade's apply must not stop on the restore's claim"
 
 
 def test_a_dump_that_never_reports_times_out_and_restores(plan_dir: Path):
     with _FakeApiServer(pods=[[]]) as server:
         assert scale.run(_api(server.url), _args(plan_dir, server.url, timeout=1.0)) == 1
         assert server.scales == [0, 1]
+        assert server.managers == ["helm"]
 
 
 def test_xnat_web_pods_that_never_go_time_out_and_restore(plan_dir: Path):
@@ -203,6 +235,7 @@ def test_xnat_web_pods_that_never_go_time_out_and_restore(plan_dir: Path):
         assert server.scales == [0, 1]
         assert (plan_dir / "abort").exists(), "the dump container must be told to stop waiting"
         assert not (plan_dir / "go").exists()
+        assert server.managers == ["helm"]
 
 
 def test_a_refused_scale_aborts_without_claiming_xnat_web_is_down(plan_dir: Path, capsys):
@@ -229,6 +262,7 @@ def test_an_answer_that_is_not_json_still_puts_xnat_web_back(plan_dir: Path, cap
         assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
         assert server.scales == [0, 1]
         assert (plan_dir / "abort").exists(), "the dump container must be told its dump is no longer wanted"
+        assert server.managers == ["helm"]
     assert "could not stop xnat-web" in capsys.readouterr().err
 
 
@@ -264,3 +298,76 @@ def test_an_absent_replica_count_reads_as_one(plan_dir: Path):
         _answer(plan_dir, "failed")
         assert scale.run(_api(server.url), _args(plan_dir, server.url)) == 1
         assert server.scales == [0, 1]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [scale.ApiError("PATCH -> HTTP 403", 403), ConnectionResetError("reset"), RuntimeError("IncompleteRead")],
+)
+def test_a_replicas_claim_that_cannot_be_released_is_reported_and_the_dump_still_counts(
+    plan_dir: Path, capsys, error: Exception
+):
+    """Releasing the field is after the dump: no failure of it may undo a good dump, which would leave
+    xnat-web at 0 with the hook failed and nothing restored. It only says what is left to do."""
+    with _FakeApiServer(pods=[[]]) as server:
+        _answer(plan_dir, "ok")
+        api = _api(server.url)
+
+        def fail(namespace: str, deployment: str) -> int:
+            raise error
+
+        api.release_replicas = fail
+        assert scale.run(api, _args(plan_dir, server.url)) == 0
+        assert server.scales == [0]
+    err = capsys.readouterr().err
+    assert scale.FIELD_MANAGER in err
+    assert "could not stop xnat-web" not in err
+
+
+def test_a_skip_releases_a_claim_an_earlier_run_left(tmp_path: Path):
+    """Once the volume is on the new major every upgrade plans `skip`, so the skip has to heal a claim
+    a run before it could not release, or every later upgrade stops on it."""
+    (tmp_path / "plan").write_text("skip\n")
+    with _FakeApiServer() as server:
+        server.managers = ["helm", scale.FIELD_MANAGER]
+        assert scale.run(_api(server.url), _args(tmp_path, server.url)) == 0
+        assert server.scales == []
+        assert server.managers == ["helm"]
+
+
+def test_every_entry_of_the_hook_is_released_wherever_it_sits():
+    with _FakeApiServer() as server:
+        server.managers = ["helm", scale.FIELD_MANAGER, "kube-controller-manager", scale.FIELD_MANAGER]
+        assert _api(server.url).release_replicas("flip-trust", "flip-trust-xnat-web") == 2
+        assert server.managers == ["helm", "kube-controller-manager"]
+
+
+def test_a_release_refused_because_the_entries_moved_is_read_again():
+    """A status write between the read and the patch shifts the indexes; the test op refuses the patch."""
+    with _FakeApiServer(reorder_once=True) as server:
+        server.managers = ["helm", scale.FIELD_MANAGER]
+        assert _api(server.url).release_replicas("flip-trust", "flip-trust-xnat-web") == 1
+        assert server.release_patches == 2
+        assert server.managers == ["kube-controller-manager", "helm"]
+
+
+def test_nothing_to_release_sends_no_patch():
+    with _FakeApiServer() as server:
+        assert _api(server.url).release_replicas("flip-trust", "flip-trust-xnat-web") == 0
+        assert server.release_patches == 0
+
+
+def test_sigterm_during_the_dump_still_restores_and_releases(plan_dir: Path, monkeypatch):
+    """The Job's deadline sends SIGTERM; the handler turns it into SystemExit so the finally still runs."""
+
+    def deadline(plan_dir: str, deadline: float) -> str:
+        scale._terminated(15, None)
+        return "unreachable"
+
+    monkeypatch.setattr(scale, "wait_for_result", deadline)
+    with _FakeApiServer(pods=[[]]) as server:
+        with pytest.raises(SystemExit):
+            scale.run(_api(server.url), _args(plan_dir, server.url))
+        assert server.scales == [0, 1]
+        assert server.managers == ["helm"]
+        assert (plan_dir / "abort").exists()

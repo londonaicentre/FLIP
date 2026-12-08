@@ -39,7 +39,7 @@ make -C trust up-trust KIT=<CODE> HUB=prod   # against a remote hub
 
 - `up-trust`: base + backend overlay, plus the GPU, MONAI Label and `Trust_1` overrides when they apply (up to five files).
 - `up-fl-clients-kit`: the same set without MONAI Label.
-- The debug targets: base + backend + MONAI Label (when on) + the debug override. They never add the GPU or `Trust_1` overlays.
+- Every one of them, and the node check's drift render, adds the site CA overlay when the kit sets `SITE_CA_BUNDLE`.
 - `compose.test.yml` is never combined with any of them.
 
 `<env>` is `development` when `HUB` is unset, and `prod` when `HUB=stag` or `HUB=prod`.
@@ -50,8 +50,8 @@ make -C trust up-trust KIT=<CODE> HUB=prod   # against a remote hub
 | `compose_trust.<env>.nvflare.yml` / `compose_trust.<env>.flower.yml` | FL client overlay for the FLARE / Flower backend | Always; `FL_BACKEND` picks one (`FL_BACKEND_COMPOSE_FILE`) |
 | `compose_trust.<env>.gpu.yml` | NVIDIA device reservation for the fl-client | Only when the kit sets `NUM_AVAILABLE_GPUS > 0` (`GPU_OVERRIDE`). Never applied by `up-trust-ec2` — the EC2 test host is GPU-less |
 | `compose_trust.<env>.monailabel.yml` | Optional MONAI Label server for AI-assisted annotation in the XNAT OHIF viewer | Only when the kit or the command line sets `MONAI_LABEL=true` (`MONAILABEL_OVERRIDE`) |
+| `compose_trust.site-ca.yml` | Mounts the host's CA bundle read-only into `trust-api` and points `SSL_CERT_FILE` at it, for a site whose proxy re-signs HTTPS with its own CA | Only when the kit sets `SITE_CA_BUNDLE` (`SITE_CA_OVERRIDE`, part of `DOCKER_COMPOSE_CMD`). One file for development and production |
 | `compose_trust-1_override.yml` | Publishes the trust APIs on host ports | Dev only, and only for the trust holding FL slot `Trust_1` (`TRUST_OVERRIDE`) — the override binds one fixed port set, so exactly one trust can claim it |
-| `compose_trust.development.debug.override.yml` | debugpy ports + `DEBUG` env on the three APIs | `make -C trust debug-trust-api` / `debug-imaging-api` / `debug-data-access-api`. **Dev only**: there is no `prod` variant and the filename is hardcoded rather than `<env>`-interpolated, so these targets do not work when `HUB` is set |
 | `compose.test.yml` | Integration-test stack (`omop-db-test` + `data-access-api-test`) | Testcontainers from pytest, and CI (`test_trust_{trust_api,data_access_api}.yml`). Not part of any `make up` path |
 
 Dev pulls repo-built images from GHCR by default (`pull_policy: always`); `BUILD=true` rebuilds from the
@@ -83,21 +83,23 @@ its paths are genuinely two levels up (`../../trust-api`, `../../data-access-api
 ## Networks
 
 **Neither the trust stack nor the hub stack creates these networks.** Both declare them `external: true`,
-so both *fail* on a missing network rather than creating one. `make -C trust create-networks` creates all of
-them (the repo-root `make create-networks` forwards to it), and `up-trust` runs it first:
+so both *fail* on a missing network rather than creating one. `make -C trust create-networks` creates the
+hub-shared networks, and in development the two dev trusts' networks too (the repo-root `make create-networks`
+forwards to it). The loaded kit's own trust network, on a deployed host or on slot 3 or above, comes from
+`create-trust-network`. `up-trust` runs both first:
 
-| Network | `create-networks` sub-target | Carries |
-| ------- | ---------------------------- | ------- |
-| `${TRUST_NETWORK_NAME}` (`deploy_trust-network-<N>`) | `create-networks-trust-1` / `-2` | this trust's own services |
+| Network | Created by | Carries |
+| ------- | ---------- | ------- |
+| `${TRUST_NETWORK_NAME}` (`flip-trust-network` deployed, `deploy_trust-network-<N>` in development) | `create-trust-network`; `create-networks-trust-1` / `-2` in development | this trust's own services and its XNAT (a bridge, on the kit's `TRUST_NETWORK_SUBNET` when set) |
 | `deploy_central-hub-trust-apis-network` | `create-networks-core` | trust-api ↔ flip-api |
 | `deploy_fl-net-1`, `deploy_fl-net-2` | `create-networks-core` | fl-client ↔ fl-server (FL data plane) |
 
 One more network is the trust project's own and is created by compose, not by `create-networks`:
-`<trust project>_fl-clients` (e.g. `trust1_fl-clients`). The fl-client sits on it **instead of** the trust
-network, beside imaging-api and data-access-api, the only two trust services it calls. Training code runs in
-the fl-client, and on the trust network it could reach every trust service, Orthanc's and XNAT's
-unauthenticated DICOM ports among them (FLIP-SR-102). `scripts/tests/test_fl_client_network.py` holds the
-membership to those three.
+`<trust project>_fl-clients` (`flip-trust_fl-clients` deployed, `trust<N>_fl-clients` in development). The
+fl-client sits on it **instead of** the trust network, beside imaging-api and data-access-api, the only two
+trust services it calls. Training code runs in the fl-client, and on the trust network it could reach every
+trust service, Orthanc's and XNAT's unauthenticated DICOM ports among them (FLIP-SR-102).
+`scripts/tests/test_fl_client_network.py` holds the membership to those three.
 
 So if you hit `network deploy_fl-net-1 declared as external, but could not be found`, the fix is
 `make -C trust create-networks` — starting the hub stack cannot help, and a remote trust operator has no
@@ -110,8 +112,9 @@ separate Compose project and cannot derive the hub's network names from its own,
 (and the instance prefix) is spelled out on both sides.
 
 The two axes are numbered differently and are **not** parallel: `deploy_fl-net-<N>` is numbered by FL net,
-`deploy_trust-network-<N>` by the trust's FL kit slot. A trust on slot 2 training on FL net 1 sits on
-`deploy_trust-network-2` and `deploy_fl-net-1` at once.
+`deploy_trust-network-<N>` (development) by the trust's FL kit slot. A dev trust on slot 2 training on FL net 1 sits
+on `deploy_trust-network-2` and `deploy_fl-net-1` at once; a deployed trust's network is `flip-trust-network` whatever
+its slot.
 
 Note the FL data plane carries **no hub API**: `flip-api` is deliberately absent from `deploy_fl-net-<N>`,
 so an fl-client — which holds no Central Hub credential by design — has no route to it. The fl-server

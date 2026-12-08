@@ -29,7 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-SECRET = b"from outside the study"
+DECOY = b"from outside the study"
 _PROJECT = "decrypted-project-id"
 
 
@@ -115,9 +115,9 @@ def _study(root: Path) -> tuple[Path, Path, Path]:
     images, outside = root / "images", root / "outside"
     study = images / "net1" / _PROJECT / "ACC1"
     _write_study(study, b"study")
-    _write_study(images / "net2" / _PROJECT / "ACC1", SECRET)
-    _write_study(outside, SECRET)
-    (outside / "environ").write_bytes(SECRET)
+    _write_study(images / "net2" / _PROJECT / "ACC1", DECOY)
+    _write_study(outside, DECOY)
+    (outside / "environ").write_bytes(DECOY)
     return images, outside, study
 
 
@@ -179,7 +179,7 @@ def test_the_stream_never_sends_what_an_exchange_points_at(client, served, tmp_p
     sent = _every_open(attempt, tmp_path)
 
     assert len(sent) >= 3, "the exchange came before fewer opens than the study has files"
-    assert not [at for at, body in enumerate(sent, start=1) if SECRET in body]
+    assert not [at for at, body in enumerate(sent, start=1) if DECOY in body]
 
 
 def test_the_stream_sends_the_study_when_nothing_moves(client, served, tmp_path):
@@ -256,7 +256,7 @@ def test_an_upload_never_sends_xnat_what_an_exchange_points_at(client, tmp_path,
             (job / name).write_bytes(b"segmentation")
         outside.mkdir()
         for name in ("environ", "a.nii", "b.nii"):
-            (outside / name).write_bytes(SECRET)
+            (outside / name).write_bytes(DECOY)
         sent: list[bytes] = []
 
         def put(url: str, data: io.BufferedReader, **kwargs: object) -> MagicMock:
@@ -292,4 +292,4 @@ def test_an_upload_never_sends_xnat_what_an_exchange_points_at(client, tmp_path,
     sent = _every_open(attempt, tmp_path)
 
     assert len(sent) >= 2, "the exchange came before fewer opens than the upload has files"
-    assert not [at for at, body in enumerate(sent, start=1) if SECRET in body]
+    assert not [at for at, body in enumerate(sent, start=1) if DECOY in body]

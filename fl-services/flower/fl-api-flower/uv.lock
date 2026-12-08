@@ -268,7 +268,7 @@ wheels = [
 
 [[package]]
 name = "flip-fl-api-flower"
-version = "0.16.2"
+version = "0.17.1"
 source = { virtual = "." }
 dependencies = [
     { name = "boto3" },
@@ -295,7 +295,7 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.40.0" },
     { name = "fastapi", specifier = ">=0.115.11" },
-    { name = "flwr", specifier = ">=1.43.0" },
+    { name = "flwr", specifier = ">=1.45.0" },
     { name = "pydantic", specifier = ">=2.11.0" },
     { name = "pydantic-settings", specifier = ">=2.11.0" },
     { name = "tomlkit", specifier = ">=0.14.0" },
@@ -315,7 +315,7 @@ dev = [
 
 [[package]]
 name = "flwr"
-version = "1.43.0"
+version = "1.45.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "alembic" },
@@ -343,9 +343,9 @@ dependencies = [
     { name = "uv" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/aa/bd/e691b830c0c3d9260be6b2ff35f2110acfc16d950ba850e1cac47672b328/flwr-1.43.0.tar.gz", hash = "sha256:561535404083855f27e3e1753bcd06c45b7eb6836106f4e4ef790f9372fe1771", size = 716475, upload-time = "2026-11-04T16:52:54.529Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/fb/e00470182f9dab3cd12093ff8bb1606dcf2c188cfeabb1e4041c451e6aff/flwr-1.45.0.tar.gz", hash = "sha256:809539cbb44f283423a1c12378ee67516e14a55bb6ba39035dd2ce8b70893161", size = 756488, upload-time = "2026-11-25T14:12:08.218Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/fc/18ed661d212d7906369ea7488cbaa36ffdd94092f8e232d31fdab49a7f05/flwr-1.43.0-py3-none-any.whl", hash = "sha256:0ceb3b06b632cc92e318221a4d9214f725f6ca4d1b963181e90ff55a94931b54", size = 1186900, upload-time = "2026-11-04T16:52:52.628Z" },
+    { url = "https://files.pythonhosted.org/packages/62/ec/5971a237cb8ea218dbbe4098ba2a10c12fe84356189856c6c1c1d946b43f/flwr-1.45.0-py3-none-any.whl", hash = "sha256:a4654ef385bfccb4e87dcbf164b8b462b0b26ee16da813ce79a5228fa0af0f15", size = 1254286, upload-time = "2026-11-25T14:12:06.508Z" },
 ]
 
 [[package]]

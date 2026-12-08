@@ -179,8 +179,9 @@ sent to a Trust.
 - Files that carry Python pickle data (``.pt``, ``.pth``, ``.pkl``), including model checkpoints, are
   **scanned for known unsafe content**, because unpickling one in full runs whatever it contains. The scan looks
   only for what it knows to be dangerous, so passing it does not prove a file safe: load checkpoints with
-  ``weights_only=True`` in your code, or use ``.safetensors``. A file that fails is marked with a red virus icon and
-  deleted from storage. Delete the entry and upload a corrected file.
+  ``weights_only=True`` in your code, or use ``.safetensors``. A TorchScript file (``torch.jit.save``) with one of those
+  extensions fails, because loading it runs the program it carries: upload the weights (``state_dict``) instead. A file
+  that fails is marked with a red virus icon and deleted from storage. Delete the entry and upload a corrected file.
 - Python files are checked for file type, then released and run as they are at every participating Trust (see the
   warning below).
 

@@ -179,6 +179,11 @@ REQUIRED_KEYS=(
     FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME
     FLIP_UI_BUCKET_NAME
 
+    # The Cognito pool's two seeded users (FLIP#2281, required since FLIP#2292): the
+    # Makefile has no default. COGNITO_RESEARCHER_EMAIL=none seeds no researcher.
+    COGNITO_ADMIN_EMAIL
+    COGNITO_RESEARCHER_EMAIL
+
     # Secrets — stored as GitHub environment secrets
     ADMIN_USER_PASSWORD
     AES_KEY_BASE64
@@ -198,7 +203,7 @@ REQUIRED_KEYS=(
     TRUST_API_KEY_HEADER
 
     # DNS
-    ALB_SUBDOMAIN
+    HUB_DOMAIN
     NLB_SUBDOMAIN
 
     # Images
@@ -247,13 +252,14 @@ OPTIONAL_KEYS=(
     # environment once its precondition holds (README, "SES Prerequisites").
     SES_SENDER_EMAIL
     COGNITO_EMAIL_VIA_SES
+
 )
 
 # ---------------------------------------------------------------------------
 # The LZA keys (FLIP#749): every estate is a platform-managed (LZA) one, and each
 # of these is load-bearing there:
 #
-#   ACCESS_LOGS_BUCKET_NAME     — "" would derive flip-access-logs-<flip_alb_subdomain>,
+#   ACCESS_LOGS_BUCKET_NAME     — "" would derive flip-access-logs-<hub_domain>,
 #                                 a bucket only the retired self-contained mode owned
 #   EFS_PROVISION_IMAGE         — the one-shot EFS-provision utility image; it must
 #                                 come from the ecr-public/ pull-through cache,

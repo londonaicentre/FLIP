@@ -12,7 +12,7 @@
 
 [project]
 name = "flip-fl-api"
-version = "0.16.2"
+version = "0.17.1"
 description = "Wrapper API for FLARE FL Admin API."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
@@ -30,7 +30,6 @@ dev = [
     "pytest>=8.3.5",
     "ruff>=0.11.0",
     "types-requests>=2.32.0.20250515",
-    "debugpy>=1.8.14",
 ]
 
 [tool.uv]

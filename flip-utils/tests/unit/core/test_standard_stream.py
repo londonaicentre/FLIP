@@ -217,15 +217,22 @@ def test_a_listed_path_that_leaves_its_directory_is_refused(archive_constants, t
     assert not list((tmp_path / "studies").rglob("*.nii.gz"))
 
 
-def test_a_refused_layout_fails_the_fetch_with_imaging_apis_reason(archive_constants):
+def test_a_refused_layout_fails_the_fetch_and_logs_imaging_apis_reason(archive_constants):
+    """The reason names the study, so it goes to the trust's log; the exception, which can reach the hub, does not."""
     refused = Mock(status_code=404, ok=False, text="accession ACC001 is not in the project's approved cohort")
+    flip = FLIPStandardProd()
 
     with (
         patch("flip.core.standard.requests.post", return_value=refused) as post,
-        pytest.raises(requests.HTTPError, match="404 accession ACC001 is not in the project's approved cohort"),
+        patch.object(flip, "logger") as logger,
+        pytest.raises(requests.HTTPError, match="could not lay out a study: 404$") as raised,
     ):
-        FLIPStandardProd().get_by_accession_number("proj-1", "ACC001", ResourceType.NIFTI)
+        flip.get_by_accession_number("proj-1", "ACC001", ResourceType.NIFTI)
 
+    assert "ACC001" not in str(raised.value)
+    assert raised.value.response is refused
+    logger.error.assert_called_once()
+    assert "ACC001 is not in the project's approved cohort" in logger.error.call_args.args[0]
     assert post.call_args.kwargs["timeout"] == standard._LAYOUT_TIMEOUT_SECONDS
 
 

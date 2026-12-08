@@ -51,9 +51,12 @@ indexes intact, and the table is locked against readers until it commits:
 
 - **`trust/.data_version` is THE pin and must not move**: one value for the OMOP and Orthanc mock
   data together, a git tag on `aicentreflip/trust-data` (the dataset holds one copy of every artefact
-  at an unversioned path; consumers fetch `resolve/<tag>/<path>`). Its path is hardcoded in
-  `deploy/aws/Makefile` (→ Ansible `-e trust_data_version=`), `trust/Makefile`, `trust/seed_trust.sh`, this
-  Makefile, `seed_orthanc.py` and the spleen uploader; the Helm chart carries the same value as
+  at an unversioned path; consumers fetch `resolve/<tag>/<path>`). `trust/.data_manifest.json` beside it
+  holds the tag's commit and each file's sha256: a fetch at the pin resolves at that commit and refuses
+  other bytes. The pin's path is hardcoded in
+  `trust/deploy/terraform/aws/ec2/Makefile` (→ Ansible `-e trust_data_version=`, which `trust/seed_trust.sh`
+  receives), this Makefile, `seed_orthanc.py`, the spleen uploader and `fl-tutorials/datasets/Makefile`; the
+  Helm chart carries the same value as
   `trustData.version` (`TRUST_DATA_VERSION` in `generate_values.py`). Publish with
   `make -C trust publish-trust-data VERSION=<tag> …`, then bump the pin. Never upload a versioned
   filename or `omop-csv/<v>/` directory again.
@@ -117,7 +120,7 @@ indexes intact, and the table is locked against readers until it commits:
   skipped when present. Everything runs through `snow sql --stdin` as `FLIP_<CODE>_OMOP_LOADER` (role pinned
   by `USE ROLE`); `DRY_RUN=1` prints the SQL and executes nothing. Object names follow the epic #1589
   contract. The loader lives here, not in `trust/deploy/snowflake/` (#1582), so the fetch and the split
-  have one implementation; that Makefile forwards to these targets.
+  have one implementation; a Snowflake node runs these targets directly.
 - **Synthea EHR cohort** (`src/omop_db_tools/synthea_ehr.py`, `make load-synthea-ehr`; on a site's trust
   `make -C trust load-synthea-ehr KIT=<CODE>`, which hands it the kit's OMOP login and port and the
   trust's `SOURCE_TRUST` as `TRUST_INDEX`, FLIP#2107 — this directory's Makefile alone falls back to the
@@ -171,13 +174,14 @@ make populate CORE_VOCAB=0          # skip the licensed core vocab (then skip ap
 make seed-omop TRUST_INDEX=2 OMOP_DB_PORT=5436 PROJECTS="…"  # seed a RUNNING trust; normally via `make -C trust seed KIT=…`
 make apply-constraints              # AFTER a full populate
 make push [OMOP_DB_TAG=...]         # manual publish escape hatch (CI publishes normally); confirms first
-make local_test                     # ruff + mypy + pytest tests/unit (no DB needed)
+make local_test                     # ruff + mypy + pytest tests/unit + tests/test_load_core_vocab.sh (no DB needed)
 ```
 
 ## Conventions
 
 - uv project `omop-db-tools` (`src/omop_db_tools/` layout); registered in root `Makefile` `UV_PROJECTS`
-  and the `uv-lock` pre-commit hooks. Tests live in `tests/unit/` only — anything touching a real
+  and the `uv-lock` pre-commit hooks. Tests live in `tests/unit/` (plus the stubbed-psql bash
+  `tests/test_load_core_vocab.sh`) — anything touching a real
   Postgres belongs in `tests/integration/` (none yet).
 - SQL identifiers interpolated into statements must pass `import_tables.validate_identifier`.
 - The vocab/dataset bundles under `data/` and the build env (`.env.build`) are gitignored — keep it

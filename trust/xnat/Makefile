@@ -11,9 +11,9 @@
 #
 
 .PHONY: build up down up-xnat down-xnat upgrade-xnat xnat-backup xnat-backup-writable xnat-shell xnat-stack-down clean \
-	xnat-db-migrate-dump xnat-db-drop-unused-dump xnat-db-remove-old-cluster \
-	xnat-war-download xnat-plugins-download xnat-plugins-check xnat-reset xnat-configure \
-	xnat-configure-export-mask xnat-prepare-dirs xnat-web-dirs xnat-check-ports \
+	xnat-upgrade-prepare xnat-db-migrate-dump xnat-db-drop-unused-dump xnat-db-remove-old-cluster \
+	xnat-war-download xnat-plugins-download xnat-plugins-check xnat-reset xnat-first-install-guard xnat-configure \
+	xnat-configure-export-mask xnat-configure-nifti-to-seg xnat-prepare-dirs xnat-web-dirs xnat-check-ports \
 	create-xnat-network test unit_test local_test
 
 # Mirrors trust/Makefile: no hub `.env.*` include. Runtime config (DOCKER_TAG,
@@ -54,9 +54,9 @@ export XNAT_TAG
 # trust's XNAT_PORT / PACS_UI_PORT (unsuffixed) and its hub-assigned
 # FL_KIT_SLOT_NUMBER — the same host-local profile trust/Makefile reads. KIT
 # has no default so non-KIT targets (build, test) don't spuriously -include a
-# file. The XNAT swarm stack name and overlay network are derived from the
-# assigned slot NUMBER (not the CODE), so XNAT co-resides on the same
-# deploy_trust-network-<N> as the slot-numbered trust core services.
+# file. The XNAT Compose project and the trust network are named in
+# deploy/instance.mk, from the assigned slot NUMBER (not the CODE) in
+# development, so XNAT co-resides on the same network as the trust's services.
 # ENV (the kit suffix) and IS_DEPLOYED (non-empty whenever HUB is set) come from
 # the shared table in ../../deploy/env_mode.mk.
 include ../../deploy/env_mode.mk
@@ -65,11 +65,10 @@ KIT_FILE := $(call kit_file,../,$(KIT))
 endif
 -include $(KIT_FILE)
 include ../../deploy/data_root.mk
-# Kit-file values must reach the shell env, not just Make vars. docker stack
-# deploy (unlike docker compose) has no --env-file flag; it substitutes
-# ${XNAT_ADMIN_USER}, ${PACS_UI_PORT}, ${DOCKER_REGISTRY}, etc. in the
-# compose YAML from the calling shell env only. Without this export, the
-# stack came up with empty admin creds and configure-xnat.sh would 401/403
+# Kit-file values must reach the shell env, not just Make vars: docker compose
+# substitutes ${XNAT_ADMIN_USER}, ${PACS_UI_PORT}, ${DOCKER_REGISTRY}, etc. in
+# the compose YAML from the calling shell env (and trust/xnat/.env, not the kit).
+# Without this export, XNAT came up with empty admin creds and configure-xnat.sh would 401/403
 # on every auth call, leaving "Site has not yet been configured" forever.
 # Pattern mirrors the trust/xnat/.env export above. The sed extracts ONLY real
 # assignments: a plain `sed 's/=.*//'` also emits commented-out lines such as
@@ -80,9 +79,8 @@ export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' $(KIT_
 endif
 
 # BUILD=true (propagated from `make up BUILD=true`): up-xnat builds the XNAT images from this
-# checkout and deploys them, at an unpublished tag rather than DOCKER_TAG: the swarm agent re-pulls
-# a tag on every deploy and keeps a local image only when that pull fails, so a local `stag` build
-# would be replaced by the registry's `stag` — built from another commit. The tag is `dev`, or
+# checkout and deploys them, at an unpublished tag rather than DOCKER_TAG, so a local `stag` build is
+# never mistaken for the registry's `stag`, built from another commit. The tag is `dev`, or
 # XNAT_TAG when given on the command line (a command-line value beats this assignment): tags are
 # daemon-wide, so a second stack on the host (FLIP_INSTANCE, a release check) passes its own, e.g.
 # `make up BUILD=true XNAT_TAG=rel0130`. An XNAT_TAG from the kit or the environment is a pull
@@ -103,20 +101,14 @@ include ../../deploy/instance.mk
 # same default in trust/Makefile. (The OHIF viewer plugin MONAI Label registers through ships
 # by default in every mode since #1243, so this no longer gates the plugin download.)
 MONAI_LABEL ?= false
-# Slot NUMBER the hub assigned this trust, read from the kit file — NOT a
-# substring of the CODE. Drives the stack name (xnat<N>) and overlay network
-# ($(INSTANCE_PREFIX)deploy_trust-network-<N>); trust/Makefile derives TRUST_NUM from
-# FL_KIT_SLOT_NUMBER identically, so XNAT and the trust core services land on
-# the same network.
+# Registers XNAT's nifti_to_seg command (FL job masks -> DICOM-SEG for the OHIF viewer); see
+# xnat-configure-nifti-to-seg. Set in the kit file.
+NIFTI_TO_SEG ?= false
+# Slot NUMBER the hub assigned this trust, read from the kit file — NOT a substring of the CODE.
+# trust/Makefile derives TRUST_NUM from FL_KIT_SLOT_NUMBER identically, and both name the trust's
+# Compose project (TRUST_PROJECT), its network and this XNAT's project (XNAT_STACK) through
+# deploy/instance.mk, so XNAT and the trust's services land on the same network.
 TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
-# Instance-scoped like TRUST_PROJECT: swarm stack names are global to the daemon, so two
-# hubs whose slot numbering both restart at 1 would otherwise deploy over each other's XNAT.
-XNAT_STACK := $(INSTANCE_PREFIX)xnat$(TRUST_NUM)
-XNAT_NETWORK := $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)
-# The trust core services this XNAT must sit beside — same derivation as trust/Makefile's
-# TRUST_PROJECT. Instance-scoped: unprefixed, the guard below inspects whichever hub owns
-# plain `trust<N>` and reports on a trust that is not ours.
-TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
 # XNAT_PORT is the DICOM SCP receiver port: the port XNAT binds, registers on its dicomscp
 # receiver, advertises as the C-MOVE destination, and, for a real PACS only, publishes on the host
 # so the PACS can complete the C-STORE return leg of a DQR retrieval (FLIP#993, FLIP#1142; see
@@ -225,9 +217,9 @@ XNAT_DATA_DIRS := $(XNAT_WEB_DATA_DIRS) $(if $(IS_DEPLOYED),$(XNAT_DATA_DIR)/xna
 # dir that is missing entirely, since stat then prints nothing for it.
 #
 # $(1) is a command printing "<uid>:<gid>" per source, one line each — run
-# locally, or over ssh when the swarm host is remote. $(2) is the prefix that
+# locally, or over ssh when the Docker host is remote. $(2) is the prefix that
 # makes the printed remedy runnable where the directories actually are: empty on
-# the local branches, `ssh <ctx>` on the remote-swarm one, where the paths live
+# the local branches, `ssh <ctx>` on the remote-Docker one, where the paths live
 # on the trust host and an operator pasting a bare `sudo chown` would either get
 # "no such file or directory" or chown a same-named path on their own machine.
 # $(3), optional, is how many sources $(1) stats — every entry of $(XNAT_DATA_DIRS) by
@@ -269,14 +261,14 @@ export XNAT_PATH=$(realpath .)
 # xnat/plugins over the image, so only development needs the host-side plugin cache. Production
 # bakes plugins into the image, so a trust host has no reason to hold or check one.
 ifneq ($(IS_DEPLOYED),)
-STACK_FILES = -c docker-compose-stack.yml -c docker-compose-stack.prod.yml
+STACK_FILES = -f docker-compose-stack.yml -f docker-compose-stack.prod.yml
 XNAT_PLUGINS_FROM_HOST =
 # A deployed trust pulls XNAT from GHCR like every other image, whatever an older kit or the
 # caller's hub env says: an LZA hub's registry is an ECR cache no site can log in to (FLIP#1480).
 export DOCKER_REGISTRY := ghcr.io/londonaicentre/
 else
 # In development, mount plugins and config from the host for hot-reload
-STACK_FILES = -c docker-compose-stack.yml -c docker-compose-stack.development.yml
+STACK_FILES = -f docker-compose-stack.yml -f docker-compose-stack.development.yml
 XNAT_PLUGINS_FROM_HOST = 1
 # The development overlay caps xnat-web at 8G, which .env's 8192m heap would fill: keep the heap to
 # three quarters of it, leaving the rest for the JVM's own memory (FLIP#1880).
@@ -291,13 +283,13 @@ endif
 # configure-xnat.sh refuses it.
 REAL_PACS := $(filter-out orthanc,$(PACS_HOST))
 ifneq ($(REAL_PACS),)
-STACK_FILES += -c docker-compose-stack.real-pacs.yml
+STACK_FILES += -f docker-compose-stack.real-pacs.yml
 endif
 
 # Guard: a KIT-selected target needs KIT set.
 define require_kit
 	@if [ -z "$(KIT)" ]; then \
-	    echo "❌ KIT is required. Usage: make $@ KIT=<name>  (e.g. KIT=Trust_1)"; exit 1; \
+	    echo "❌ KIT is required. Usage: make $@ KIT=<CODE>  (the <CODE> in trust/.env.<CODE>.<env>, e.g. KIT=GSTT)"; exit 1; \
 	fi
 endef
 
@@ -309,7 +301,7 @@ endef
 # any are empty. All of these come from the kit file: XNAT_ADMIN_*/XNAT_SERVICE_*
 # are operator-set, XNAT_DATASOURCE_* are minted by `make register-trust` /
 # `make generate-xnat-credentials`. Checks the exported process env (the same
-# values `docker stack deploy` substitutes), not just Make vars.
+# values `docker compose` substitutes), not just Make vars.
 # Beyond emptiness: refuse the committed kit-template placeholder for any of
 # them, and the historical weak defaults for the minted XNAT_DATASOURCE_* pair
 # (XNAT_ADMIN_*/XNAT_SERVICE_* are operator-set and legitimately simple in dev
@@ -399,14 +391,21 @@ up:
 	  $(MAKE) up-xnat KIT=$$kit || { echo "❌ Failed to start XNAT for trust $$kit"; exit 1; }; \
 	done
 
-# Bring up the XNAT swarm stack for one trust (KIT=Trust_1 / Trust_2).
+# Starts or updates XNAT's Compose project, for up-xnat and upgrade-xnat.
+XNAT_COMPOSE_UP = XNAT_PATH=${XNAT_PATH} XNAT_TAG=$(XNAT_TAG) \
+	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
+	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
+	TRUST_NETWORK_NAME=$(TRUST_NETWORK) docker compose -p $(XNAT_STACK) ${STACK_FILES} up -d
+
+# Bring up XNAT for one trust (KIT=Trust_1 / Trust_2): a Compose project of its own, on the
+# trust's network. Only the Container Service's jobs run on the host's single-node swarm (FLIP#2356).
 # trust/Makefile's up-trust calls this so a trust comes up complete.
 #
 # In development, check the gitignored plugin cache against artifacts.manifest before tearing down
 # a working XNAT. The check never downloads: a cold or stale cache fails here, naming the prep step
 # (`make -C trust prepare-artifacts`), and leaves the running stack untouched. Skipped outside
 # development, where plugins come baked into the image (see XNAT_PLUGINS_FROM_HOST above).
-up-xnat: create-xnat-network
+up-xnat: xnat-first-install-guard create-xnat-network
 	$(require_kit)
 	$(require_xnat_passwords)
 ifeq ($(BUILD),true)
@@ -417,53 +416,9 @@ ifdef XNAT_PLUGINS_FROM_HOST
 endif
 	$(MAKE) down-xnat KIT=$(KIT)
 	$(MAKE) xnat-reset KIT=$(KIT)
-	XNAT_PATH=${XNAT_PATH} \
-	XNAT_TAG=$(XNAT_TAG) \
-	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) \
-	XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
-	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) \
-	PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
-	DOCKER_NETWORK_NAME=$(XNAT_NETWORK) \
-	docker stack deploy --with-registry-auth --resolve-image "$(XNAT_RESOLVE_IMAGE)" --detach=false ${STACK_FILES} $(XNAT_STACK)
+	$(XNAT_COMPOSE_UP)
 	$(MAKE) xnat-configure XNAT_PROJECT=$(XNAT_STACK)
 
-# Docker Swarm enforces image/node architecture strictly and, unlike docker compose,
-# will NOT fall back to emulation: an amd64-only image on an arm64 node sits Pending
-# forever with "no suitable node (unsupported platform on 1 node)". The XNAT images
-# are published amd64-only, so the whole stack stalls on an Apple Silicon host while
-# the compose-deployed hub and trust services run fine under emulation.
-#
-# `--resolve-image never` skips the registry manifest query that feeds that check, so
-# a locally-present amd64 image is scheduled and runs emulated. Opt out of digest
-# pinning only for a KNOWN non-amd64 arch, so anything else — including an empty
-# probe result — keeps the `always` that Linux/amd64 hosts rely on. Override
-# explicitly if needed:
-#   make up-xnat KIT=<CODE> XNAT_RESOLVE_IMAGE=always
-#
-# The use site quotes the expansion. `?=` yields to a command-line assignment even
-# when that assignment is empty, so `make up-xnat XNAT_RESOLVE_IMAGE=` expands to
-# nothing; unquoted, the empty word disappears and `--resolve-image` swallows the
-# next flag, failing with `invalid argument "--detach=false"`. Quoted, docker gets
-# an empty value and names the flag it belongs to. Not falling back to `always`
-# here is deliberate: that would hand a non-amd64 host the digest pinning this
-# whole block exists to avoid, and reinstate the silent "Pending forever" stall.
-#
-# The filter-out direction is deliberate. `docker info` returns empty for plenty of
-# reasons unrelated to architecture: the daemon not up yet, the user not in the
-# `docker` group (reachable only via sudo), a rootless or remote DOCKER_HOST/context
-# that is momentarily unreachable, or a DOCKER_CONTEXT needing auth. Testing for a
-# known-amd64 value instead would hand every one of those `never` on an amd64 Linux
-# host — losing digest pinning, a supply-chain posture change, as a side effect of
-# detection failing quietly rather than as an explicit decision.
-#
-# Recursive `=`, not `:=`: the probe then runs only when XNAT_RESOLVE_IMAGE is actually
-# expanded, in the up-xnat recipe. Simply-expanded, the `docker info` ran at parse time
-# on EVERY invocation of this Makefile — measured firing on `down-xnat` and
-# `xnat-configure`, neither of which consumes the value, and on each sub-make the
-# trust/xnat/tests suite spawns.
-XNAT_NODE_ARCH = $(shell docker info --format '{{.Architecture}}' 2>/dev/null)
-# BUILD=true deploys a local-only tag, so there is no registry digest to resolve.
-XNAT_RESOLVE_IMAGE ?= $(if $(filter true,$(BUILD)),never,$(if $(filter-out x86_64 amd64,$(XNAT_NODE_ARCH)),never,always))
 
 down:
 	@$(call old_kits_hint,../)rc=0; for kit in $(call kit_codes,../); do $(MAKE) down-xnat KIT=$$kit || rc=1; done; exit $$rc
@@ -472,9 +427,10 @@ down-xnat:
 	$(require_kit)
 	$(MAKE) xnat-stack-down STACK=$(XNAT_STACK)
 
-# The running xnat-web container of ONE stack, found by the labels swarm stamps on every task
-# container — never by `docker ps --filter name=`. That filter is a regular-expression *search*,
-# so on a host that also runs a FLIP_INSTANCE-prefixed stack (`lzastag-xnat1` beside `xnat1`)
+# The running xnat-web container of ONE XNAT, found by the labels Compose stamps on every
+# container — or, for an XNAT still deployed as a swarm stack (before FLIP#2356, until its
+# upgrade moves it), the labels swarm stamps — never by `docker ps --filter name=`. That filter
+# is a regular-expression *search*, so on a host that also runs a FLIP_INSTANCE-prefixed stack (`lzastag-xnat1` beside `xnat1`)
 # the unprefixed lookup matched both, and `docker exec $$CONTAINER …` became
 # `docker exec <id1> <id2> …`, failing with `exec: "<id2>": executable file not found` after
 # the stack had deployed — so it was never configured (FLIP#1210). The unprefixed stack is the
@@ -483,7 +439,8 @@ down-xnat:
 # $(1) is the stack name, $(2) the service (xnat-web, xnat-db). Prints the container id(s), one
 # per line, like `docker ps -q`.
 define xnat_service_container_ids
-docker ps -q --filter "label=com.docker.stack.namespace=$(1)" --filter "label=com.docker.swarm.service.name=$(1)_$(2)"
+{ docker ps -q --filter "label=com.docker.compose.project=$(1)" --filter "label=com.docker.compose.service=$(2)"; \
+  docker ps -q --filter "label=com.docker.stack.namespace=$(1)" --filter "label=com.docker.swarm.service.name=$(1)_$(2)"; }
 endef
 define xnat_web_container_ids
 $(call xnat_service_container_ids,$(1),xnat-web)
@@ -508,70 +465,44 @@ endef
 # starts. Checked before
 # the first install wipes anything and before an upgrade changes anything (trust/Makefile upgrade-trust).
 # The ports come from the kit, and `-include` skips one it cannot find: without this refusal both
-# fall back to 8104 and the message below would blame ports that are fine.
+# fall back to 8104 and the message would blame ports that are fine. For a real PACS it also checks
+# that nothing else holds XNAT_PORT on the node (FLIP#1143). The checks: scripts/xnat_check_ports.sh.
 xnat-check-ports:
 	$(require_kit)
-	@[ -f "$(KIT_FILE)" ] || { \
-		echo "ERROR: kit file $(KIT_FILE) not found from $$(pwd): XNAT_PORT and XNAT_WEB_PORT are read from it."; exit 1; }
-	@if ! echo "$(XNAT_PORT_EFFECTIVE)" | grep -qE '^[0-9]+$$'; then \
-		echo "ERROR: XNAT_PORT must be numeric for KIT=$(KIT), got '$(XNAT_PORT_EFFECTIVE)'"; exit 1; \
-	fi
-	@if ! echo "$(XNAT_WEB_PORT_EFFECTIVE)" | grep -qE '^[0-9]+$$'; then \
-		echo "ERROR: XNAT_WEB_PORT must be numeric for KIT=$(KIT), got '$(XNAT_WEB_PORT_EFFECTIVE)'"; exit 1; \
-	fi
-	@if [ "$(XNAT_PORT_EFFECTIVE)" = "$(XNAT_WEB_PORT_EFFECTIVE)" ]; then \
-		echo "ERROR: the web UI and, for a real PACS, the DICOM receiver are published on the host, so"; \
-		echo "       XNAT_WEB_PORT ($(XNAT_WEB_PORT_EFFECTIVE)) and XNAT_PORT ($(XNAT_PORT_EFFECTIVE)) must differ."; \
-		echo "       They were one variable until FLIP#993, when XNAT_PORT was the web UI's port: set both in"; \
-		echo "       the kit file ($(KIT_FILE)), e.g. XNAT_PORT=8104 (DICOM) and XNAT_WEB_PORT=8105 (web UI)."; \
-		echo "       Nothing was changed."; \
-		exit 1; \
-	fi
-ifneq ($(REAL_PACS),)
-	@# A real PACS's receiver is published in host mode (FLIP#1143): bound on the node, so a port another
-	@# process holds fails the xnat-web task to bind and Swarm retries it forever while the deploy waits.
-	@# This stack's own publication (ingress or host) is not a conflict: the update stops it first.
-	@ours="$$(docker service inspect $(XNAT_STACK)_xnat-web --format '{{range .Endpoint.Ports}} {{.PublishedPort}}{{end}}' 2>/dev/null)"; \
-	case "$$ours " in *" $(XNAT_PORT_EFFECTIVE) "*) exit 0;; esac; \
-	probe='command -v ss >/dev/null || { echo NO_SS; exit 0; }; ss -ltnH "sport = :$(XNAT_PORT_EFFECTIVE)" && echo PROBED'; \
-	ctx="$$(docker context show 2>/dev/null)"; \
-	case "$$(docker context inspect "$$ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in \
-		ssh://*) held="$$(ssh -o BatchMode=yes "$$ctx" "$$probe" 2>/dev/null)";; \
-		*) held="$$(sh -c "$$probe" 2>/dev/null)";; \
-	esac; \
-	case "$$held" in \
-		NO_SS) why="ss is not installed on the node";; *PROBED) why="";; *) why="the probe did not run on the node";; \
-	esac; \
-	held="$$(printf '%s\n' "$$held" | grep -v '^PROBED$$')"; \
-	if [ -n "$$why" ]; then \
-		echo "⚠️  $$why: not checking that XNAT_PORT $(XNAT_PORT_EFFECTIVE) is free. If something holds it, xnat-web cannot bind it."; \
-	elif [ -n "$$held" ]; then \
-		echo "ERROR: XNAT_PORT $(XNAT_PORT_EFFECTIVE) is already in use on the node:"; \
-		printf '%s\n' "$$held" | sed 's/^/       /'; \
-		echo "       A real PACS's DICOM receiver is published in host mode and needs the port to itself."; \
-		echo "       Free it, or give the kit ($(KIT_FILE)) another XNAT_PORT and tell the PACS team. Nothing was changed."; \
-		exit 1; \
-	fi
-endif
+	@KIT='$(subst ','"'"',$(KIT))' KIT_FILE='$(subst ','"'"',$(KIT_FILE))' XNAT_STACK='$(XNAT_STACK)' \
+	  XNAT_PORT='$(subst ','"'"',$(XNAT_PORT_EFFECTIVE))' XNAT_WEB_PORT='$(subst ','"'"',$(XNAT_WEB_PORT_EFFECTIVE))' \
+	  REAL_PACS='$(subst ','"'"',$(REAL_PACS))' bash scripts/xnat_check_ports.sh
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
-# Move a LIVE XNAT to the kit's XNAT_TAG with its data in place: back up the database,
-# redeploy the stack (Swarm rolls each service onto the new image; the bind-mounted
-# archive and xnat-db-data stay put; XNAT migrates its schema on boot), then re-run the
-# configure pass, which converges an already-initialised instance (receiver, DQR, PACS,
-# Container Service, dcm2niix). Everything up-xnat does EXCEPT xnat-reset — that rm -rf
-# is why up-xnat can never be the upgrade verb.
+# Move a LIVE XNAT to the kit's XNAT_TAG with its data in place: back up the database
+# (xnat-upgrade-prepare), recreate the services on the new images (the bind-mounted archive and
+# xnat-db-data stay put; XNAT migrates its schema on boot), then re-run the configure pass, which
+# converges an already-initialised instance (receiver, DQR, PACS, Container Service, dcm2niix).
+# Everything up-xnat does EXCEPT xnat-reset — that rm -rf is why up-xnat can never be the upgrade verb.
 #
-# The ownership check is what turns a pre-1.10 site's upgrade into a loud, one-line fix
-# rather than a boot loop: xnat-web is non-root (uid 1001) since the hardening, and an
-# archive written by an older root-running xnat-web is unreadable to it.
+# upgrade-trust runs xnat-upgrade-prepare itself, before it touches the trust's network, and
+# passes XNAT_PREPARED=1: an XNAT still deployed as a swarm stack (before FLIP#2356) is dumped
+# while it runs, then removed with the overlay network it needed (trust-network-to-bridge).
 # XNAT_TAG ?= DOCKER_TAG, so the tag comes from the kit that upgrade-trust just rewrote.
 upgrade-xnat: xnat-check-ports create-xnat-network
 	$(require_kit)
 	$(require_xnat_passwords)
-	@echo "⬆️  Upgrading XNAT stack $(XNAT_STACK) to $(XNAT_TAG) (data dir $(XNAT_DATA_DIR) kept)..."
+	@echo "⬆️  Upgrading XNAT $(XNAT_STACK) to $(XNAT_TAG) (data dir $(XNAT_DATA_DIR) kept)..."
+	$(if $(XNAT_PREPARED),,$(MAKE) xnat-upgrade-prepare KIT=$(KIT))
+	$(XNAT_COMPOSE_UP) \
+	  || { $(xnat_db_drop_unused_dump); exit 1; }
+	$(MAKE) xnat-db-drop-unused-dump KIT=$(KIT)
+	$(MAKE) xnat-configure XNAT_PROJECT=$(XNAT_STACK)
+
+# What an upgrade does to a live XNAT before replacing it: make the data dirs a newer release
+# mounts, check xnat-web's uid owns them, dump the database, and dump it again for a PostgreSQL
+# major change. The ownership check is what turns a pre-1.10 site's upgrade into a loud, one-line
+# fix rather than a boot loop: xnat-web is non-root (uid 1001) since the hardening, and an archive
+# written by an older root-running xnat-web is unreadable to it.
+xnat-upgrade-prepare:
+	$(require_kit)
 	$(MAKE) xnat-web-dirs KIT=$(KIT)
-	@# Check the directories where they are: on the trust host over ssh when the swarm is remote
+	@# Check the directories where they are: on the trust host over ssh when Docker is remote
 	@# (an EC2 node's upgrade runs this from the admin workstation), locally otherwise — the same
 	@# split the first-install reset target makes.
 	@xnat_ctx="$$(docker context show)"; \
@@ -582,23 +513,13 @@ upgrade-xnat: xnat-check-ports create-xnat-network
 	esac
 	$(MAKE) xnat-backup KIT=$(KIT)
 	$(MAKE) xnat-db-migrate-dump KIT=$(KIT)
-	XNAT_PATH=${XNAT_PATH} \
-	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) \
-	XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
-	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) \
-	PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
-	DOCKER_NETWORK_NAME=$(XNAT_NETWORK) \
-	docker stack deploy --with-registry-auth --resolve-image "$(XNAT_RESOLVE_IMAGE)" --detach=false ${STACK_FILES} $(XNAT_STACK) \
-	  || { $(xnat_db_drop_unused_dump); exit 1; }
-	$(MAKE) xnat-db-drop-unused-dump KIT=$(KIT)
-	$(MAKE) xnat-configure XNAT_PROJECT=$(XNAT_STACK)
 
 # pg_dumpall of the running xnat-db into $(XNAT_DATA_DIR)/backups/ — the rollback path for an
 # XNAT upgrade, whose schema migrations are forward-only, so no running xnat-db is a refusal, not
 # a skip. The dump is compressed inside the db container under pipefail, and the host pipeline
 # runs under bash + pipefail too, so pg_dumpall's own failure fails the recipe instead of leaving
 # gzip a valid stream. One throwaway container writes it into the data dir without sudo and keeps
-# it only when it decompresses to pg_dumpall's completion trailer. The db is found by the swarm
+# it only when it decompresses to pg_dumpall's completion trailer. The db is found by its
 # labels, like xnat-web (FLIP#1210). The container runs as xnat-web's uid, the owner of the rest of
 # the tree, so the backups stay deletable by the operator under FLIP_UID and a later xnat-reset
 # still finds a tree it owns (FLIP#1731); xnat-backup-writable checks it can, before anything is dumped.
@@ -611,7 +532,7 @@ xnat-backup: xnat-backup-writable
 	db=$$($(call xnat_service_container_ids,$(XNAT_STACK),xnat-db) | head -1); \
 	if [ -z "$$db" ]; then \
 	  echo "❌ No running $(XNAT_STACK)_xnat-db to back up — refusing to upgrade XNAT without a dump."; \
-	  echo "   Check the stack: docker stack ps $(XNAT_STACK)"; \
+	  echo "   Check it: docker compose -p $(XNAT_STACK) ps"; \
 	  exit 1; \
 	fi; \
 	dump="backups/xnat-db-$$(date +%Y%m%d-%H%M%S).sql.gz"; \
@@ -634,10 +555,12 @@ XNAT_DB_PG_MAJOR := $(firstword $(subst ., ,$(subst -, ,$(PG_VERSION))))
 xnat_db_majors_comparable = case "$(1):$(XNAT_DB_PG_MAJOR)" in *[!0-9:]*|:*|*:) \
 	echo "❌ Cannot compare xnat-db's PostgreSQL major ('$(1)') with the image's ('$(XNAT_DB_PG_MAJOR)', from PG_VERSION in trust/xnat/.env). Nothing was changed."; exit 1 ;; esac
 
-# Before a stack deploy that moves xnat-db to a newer PostgreSQL major (FLIP#1812): stop xnat-web,
+# Before an upgrade that moves xnat-db to a newer PostgreSQL major (FLIP#1812): stop xnat-web,
 # then dump the xnat database beside the running cluster, where the new image restores it on first
 # start (trust/xnat/postgres/restore-xnat-dump.sh). The old cluster stays for a rollback until
-# xnat-db-remove-old-cluster. A no-op once the running cluster is on that major.
+# xnat-db-remove-old-cluster. A no-op once the running cluster is on that major, as every Compose
+# XNAT is (FLIP#2356): a site's last move of major ran while it was still a swarm stack, whose
+# xnat-web is scaled here.
 xnat-db-migrate-dump:
 	$(require_kit)
 	@set -e; \
@@ -688,9 +611,9 @@ xnat-backup-writable:
 	  *) echo "❌ Could not check that uid $(XNAT_DIR_OWNER) can write $(XNAT_DATA_DIR)/backups (docker run failed)."; exit 1 ;; \
 	esac
 
-# Create the xnat-web bind-mount sources a live site lacks, as xnat-web's uid: a Swarm task whose
-# mount source is missing fails to start. prearchive/ is the one sites installed before FLIP#1818
-# lack. A throwaway container, like xnat-backup's, needs no sudo and reaches a remote swarm host too.
+# Create the xnat-web bind-mount sources a live site lacks, as xnat-web's uid: Docker would create a
+# missing mount source as root, which xnat-web cannot write. prearchive/ is the one sites installed before FLIP#1818
+# lack. A throwaway container, like xnat-backup's, needs no sudo and reaches a remote Docker host too.
 # upgrade-trust runs this before it pulls anything, like xnat-backup-writable.
 # A tree with no archive/ is not a live site's (every install makes it): refused, or the dirs made
 # here would pass upgrade-xnat's ownership check and XNAT would be redeployed onto an empty tree.
@@ -716,17 +639,18 @@ xnat-shell:
 	$(call require_one_xnat_web_container,$(XNAT_STACK)); \
 	docker exec -it $$CONTAINER bash
 
-# Remove a single XNAT Swarm stack and BLOCK until all its containers have
-# stopped. `docker stack rm` is asynchronous; callers that then delete the
-# stack's bind-mounted host directories (see `xnat-reset`) must wait for the
-# containers to release those mounts first.
-# Usage: $(MAKE) xnat-stack-down STACK=<stack-name>
+# Remove one XNAT and BLOCK until all its containers are gone: its Compose project, and the
+# swarm stack of the same name it was deployed as before FLIP#2356. `docker stack rm` is
+# asynchronous; callers that then delete the bind-mounted host directories (see `xnat-reset`)
+# must wait for the containers to release those mounts first.
+# Usage: $(MAKE) xnat-stack-down STACK=<project-name>
 xnat-stack-down:
 	@[ -n "$(STACK)" ] || (echo "❌ STACK is required"; exit 1)
-	@echo "🧹 Removing XNAT stack $(STACK) if present..."
-	@docker stack rm $(STACK) 2>/dev/null || true
+	@echo "🧹 Removing XNAT $(STACK) if present..."
+	@docker compose -p $(STACK) down 2>/dev/null || true
+	@if docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx '$(STACK)'; then docker stack rm $(STACK); fi
 	@elapsed=0; \
-	while [ -n "$$(docker ps -aq --filter label=com.docker.stack.namespace=$(STACK) 2>/dev/null)" ]; do \
+	while [ -n "$$(docker ps -aq --filter label=com.docker.stack.namespace=$(STACK) 2>/dev/null)$$(docker ps -aq --filter label=com.docker.compose.project=$(STACK) 2>/dev/null)" ]; do \
 		if [ $$elapsed -ge 120 ]; then \
 			echo "❌ ERROR: $(STACK) containers still running after 120s"; exit 1; \
 		fi; \
@@ -735,8 +659,15 @@ xnat-stack-down:
 	done
 	@echo "✅ $(STACK) fully removed."
 
-# Stop and clean up images
-clean: down
+# Stop every kit's XNAT stack, then `docker system prune -f`, which removes every stopped container,
+# unused network and dangling image on the HOST, FLIP's or not (volumes are left alone). Asks first, before
+# anything stops; YES=1 skips the question.
+clean:
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
+		echo "This stops every XNAT stack, then runs 'docker system prune -f' on the WHOLE host."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
+	$(MAKE) down
 	docker system prune -f
 
 # The third-party artifact caches (FLIP#1292). scripts/xnat_artifacts.sh reads artifacts.manifest:
@@ -755,9 +686,37 @@ xnat-plugins-download:
 xnat-plugins-check:
 	@./scripts/xnat_artifacts.sh check plugin xnat/plugins
 
+# Refuses, before anything is stopped, to run a first-install verb over an XNAT that holds data (FLIP#2286).
+# up-xnat, and so up-trust and restart-trust, delete the archive and the database below; on a deployed trust that
+# was one mistyped verb away. Development (HUB unset) resets as before. RESET_XNAT=1 is the deliberate wipe, and
+# what automation that re-installs a node passes. Like xnat-reset it fails closed: an unresolvable Docker context,
+# an ssh or sudo that fails, or a directory find cannot read counts as data. `find -H` follows an XNAT_DATA_DIR
+# that is itself a symlink to the real volume.
+xnat-first-install-guard:
+	$(require_kit)
+	@[ -n "$(IS_DEPLOYED)" ] && [ "$(RESET_XNAT)" != 1 ] || exit 0; \
+	held=""; \
+	if ! xnat_ctx="$$(docker context show)" || \
+		! xnat_endpoint="$$(docker context inspect "$$xnat_ctx" --format '{{.Endpoints.docker.Host}}')"; then \
+		held="(could not be checked: the Docker context did not resolve)"; \
+	else case "$$xnat_endpoint" in \
+		ssh://*) held=$$(ssh "$$xnat_ctx" "sudo test ! -e $(XNAT_DATA_DIR) || sudo find -H $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print -quit") \
+			|| held="(could not be checked over ssh on '$$xnat_ctx')";; \
+		*) held=$$([ ! -e $(XNAT_DATA_DIR) ] || find -H $(XNAT_DATA_DIR) -mindepth 1 ! -type d -print 2>&1 | head -n 1);; \
+	esac; fi; \
+	[ -z "$$held" ] || { \
+		case "$$held" in \
+			"(could not"*) echo "❌ $(XNAT_DATA_DIR) $$held, and this first-install command deletes XNAT's archive and database.";; \
+			*) echo "❌ $(XNAT_DATA_DIR) holds XNAT data, and this is a first-install command: it deletes XNAT's archive and database.";; \
+		esac; \
+		echo "   Nothing has been stopped or deleted."; \
+		echo "   To move this trust to a release, or apply a changed kit:  make -C trust upgrade-trust KIT=$(KIT) HUB=$(HUB)"; \
+		echo "   To start XNAT again from empty, losing what it holds:      add RESET_XNAT=1"; \
+		exit 1; }
+
 # Creates the data-volume directory structure for one trust's XNAT stack and
-# wipes any previous data where it may (the branches below). Docker Swarm requires host directories to exist
-# before bind-mounting; the wipe avoids stale bind mounts from a prior run
+# wipes any previous data where it may (the branches below). The directories are made before XNAT
+# starts, as xnat-web's uid (Docker would make a missing one as root); the wipe avoids stale bind mounts from a prior run
 # (the second xnat-web otherwise crash-loops on a locked SQLite index).
 # Data dir defaults vary by HUB — see the XNAT_DATA_DIR comment above
 # for the resolution rule and how to override per-host.
@@ -797,7 +756,7 @@ xnat-reset: xnat-check-ports
 		xnat_endpoint="$$(docker context inspect "$$xnat_ctx" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)"; \
 		case "$$xnat_endpoint" in \
 			ssh://*) \
-				echo "  🛰️  remote swarm deploy (context '$$xnat_ctx') — resetting XNAT dirs on the trust host via ssh"; \
+				echo "  🛰️  remote Docker host (context '$$xnat_ctx') — resetting XNAT dirs on the trust host via ssh"; \
 				ssh "$$xnat_ctx" "sudo rm -rf $(XNAT_DATA_DIR) && sudo mkdir -p $(XNAT_DATA_DIRS) && sudo chown -R $(XNAT_DIR_OWNER) $(XNAT_DATA_DIR)"; \
 				$(call check_xnat_dir_owner,ssh "$$xnat_ctx" "stat -c '%u:%g' $(XNAT_DATA_DIRS)",ssh $$xnat_ctx); \
 				;; \
@@ -884,6 +843,7 @@ xnat-configure:
 	bash -o pipefail -c "docker exec -e XNAT_PLUGIN_READINESS_ROSTER=1 $$CONTAINER bash -c 'cd /data/xnat/config && bash configure-xnat.sh' 2>&1 | tee '$(XNAT_CONFIGURE_LOG_DIR)/configure-xnat-$(XNAT_PROJECT).log'" && \
 	bash -o pipefail -c "docker exec $$CONTAINER bash -c 'cd /data/xnat/config && bash configure-dcm2niix.sh' 2>&1 | tee '$(XNAT_CONFIGURE_LOG_DIR)/configure-dcm2niix-$(XNAT_PROJECT).log'"
 	$(MAKE) xnat-configure-export-mask XNAT_PROJECT=$(XNAT_PROJECT)
+	$(MAKE) xnat-configure-nifti-to-seg XNAT_PROJECT=$(XNAT_PROJECT)
 
 # export_mask (DICOM-SEG -> NIfTI) is registered ONLY when this trust runs MONAI Label.
 #
@@ -919,6 +879,26 @@ else
 	@echo "⏭️  MONAI_LABEL is not true — skipping export_mask registration."
 endif
 
+# nifti_to_seg (an FL job's NIfTI masks -> a DICOM-SEG the OHIF viewer draws, FLIP#1945) is registered
+# only when the kit sets NIFTI_TO_SEG=true, as export_mask is gated on MONAI_LABEL: it adds a converter
+# image and a site-wide subscription (on resources labelled NIFTI_SEG, which flip.add_mask writes) that a
+# trust running no such job never needs, and every bring-up and upgrade re-runs xnat-configure.
+# Against an xnat-web image that predates it the script is absent; that skips, rather than failing.
+xnat-configure-nifti-to-seg:
+ifeq ($(strip $(NIFTI_TO_SEG)),true)
+	@[ -n "$(XNAT_PROJECT)" ] || (echo "❌ XNAT_PROJECT is required"; exit 1)
+	CONTAINER=$$($(call xnat_web_container_ids,$(XNAT_PROJECT))); \
+	[ -n "$$CONTAINER" ] || { echo "❌ ERROR: $(XNAT_PROJECT)_xnat-web container not found"; exit 1; }; \
+	$(call require_one_xnat_web_container,$(XNAT_PROJECT)); \
+	if ! docker exec $$CONTAINER bash -c 'test -f /data/xnat/config/configure-nifti-to-seg.sh'; then \
+		echo "⏭️  configure-nifti-to-seg.sh is not in this xnat-web image — skipping nifti_to_seg registration."; \
+		exit 0; fi; \
+	rm -f "$(XNAT_CONFIGURE_LOG_DIR)/configure-nifti-to-seg-$(XNAT_PROJECT).log"; \
+	bash -o pipefail -c "docker exec $$CONTAINER bash -c 'cd /data/xnat/config && bash configure-nifti-to-seg.sh' 2>&1 | tee '$(XNAT_CONFIGURE_LOG_DIR)/configure-nifti-to-seg-$(XNAT_PROJECT).log'"
+else
+	@echo "⏭️  NIFTI_TO_SEG is not true — skipping nifti_to_seg registration."
+endif
+
 # Guard: XNAT and the trust core services must share one network. up-trust brings the trust
 # compose up before invoking us, so the trust's real attachment is observable — compare it
 # rather than assume both sides derived the same FLIP_INSTANCE. A mismatch (most likely the
@@ -932,8 +912,8 @@ define check_network_matches_trust
 	if [ -n "$$actual" ]; then \
 	  nets=$$(docker inspect "$$actual" --format '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' 2>/dev/null); \
 	  case " $$nets " in \
-	    *" $(XNAT_NETWORK) "*) ;; \
-	    *) echo "❌ XNAT would use $(XNAT_NETWORK), but $(TRUST_PROJECT) is on: $$nets"; \
+	    *" $(TRUST_NETWORK) "*) ;; \
+	    *) echo "❌ XNAT would use $(TRUST_NETWORK), but $(TRUST_PROJECT) is on: $$nets"; \
 	       echo "   They must share a trust network or imaging-api cannot reach XNAT."; \
 	       echo "   Re-run with FLIP_INSTANCE set to the instance that owns $(TRUST_PROJECT)"; \
 	       echo "   (or unset it, if that trust belongs to the default instance)."; \
@@ -945,10 +925,12 @@ endef
 create-xnat-network:
 	$(require_kit)
 	$(check_network_matches_trust)
-	@echo "🔧 Ensuring external Docker network $(XNAT_NETWORK) exists..."
-	@docker network inspect $(XNAT_NETWORK) >/dev/null 2>&1 || \
-		docker network create --driver overlay --attachable $(XNAT_NETWORK)
+	@echo "🔧 Ensuring the trust's bridge network $(TRUST_NETWORK) exists..."
+	$(call ensure_trust_network,$(TRUST_NETWORK),$(TRUST_NETWORK_SUBNET))
 
-# Anonymization-script tests (pure Python; no XNAT or Docker required)
+# Anonymization-script tests (pure Python; no XNAT or Docker required). They read no kit: once this Makefile has
+# read one (KIT= here or in the shell), every key in it is exported to them and changes the recipes they render.
 test unit_test local_test:
+	$(if $(wildcard $(KIT_FILE)),$(error The XNAT tests read no kit, but $(KIT_FILE) was read: \
+		run them without KIT or KIT_FILE))
 	$(MAKE) -C tests $@

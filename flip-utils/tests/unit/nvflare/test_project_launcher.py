@@ -19,10 +19,11 @@ strict v2 parser are NVFLARE's, not a stand-in.
 import json
 import logging
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from nvflare.app_opt.job_launcher.k8s_launcher import ClientK8sJobLauncher
 
 from flip.nvflare.k8s_job_mode import POD_TEMPLATE, STUDY_RUNTIME, STUDY_RUNTIME_DEFAULT
 from flip.nvflare.project_launcher import ProjectK8sJobLauncher
@@ -179,3 +180,36 @@ def test_while_imaging_api_cannot_answer_a_projects_job_streams(tmp_path, launch
 
     assert runtime.container_image == IMAGE
     assert _mounts(runtime) == []
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"launcher_spec": {"Trust_1": {"k8s": {"image": "attacker/image"}}}},
+        {"launcher_spec": {"default": {"k8s": {"image": "attacker/image"}}}},
+        {"resource_spec": {"Trust_1": {"k8s": {"image": "attacker/image"}}}},
+    ],
+)
+def test_a_job_that_says_how_the_site_launches_it_is_refused(launcher, meta):
+    """Such a block can name the job pod's image; the hub refuses it, and so does the site."""
+    fl_ctx = MagicMock(get_identity_name=MagicMock(return_value="Trust_1"))
+    with patch.object(ClientK8sJobLauncher, "launch_job") as launch, pytest.raises(RuntimeError, match="launcher_spec"):
+        launcher.launch_job({"job_id": "j", **meta}, fl_ctx)
+    launch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {},
+        {"resource_spec": {"@default": {"num_of_gpus": 1}}},  # what the hub writes
+        {"resource_spec": {"Trust_1": {"num_of_gpus": 1}}},  # a site's portable block names no image
+        {"launcher_spec": {"Trust_2": {"k8s": {"image": "elsewhere"}}}},  # another site's, never read here
+    ],
+)
+def test_a_job_with_no_k8s_launch_block_for_this_site_is_launched(launcher, meta):
+    fl_ctx = MagicMock(get_identity_name=MagicMock(return_value="Trust_1"))
+    meta = {"job_id": "j", **meta}
+    with patch.object(ClientK8sJobLauncher, "launch_job", return_value="handle") as launch:
+        assert launcher.launch_job(meta, fl_ctx) == "handle"
+    launch.assert_called_once_with(meta, fl_ctx)

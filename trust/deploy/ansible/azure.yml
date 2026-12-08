@@ -74,6 +74,6 @@
       register: swarm_state
       changed_when: false
 
-    - name: Initialise a single-node swarm (XNAT runs as a swarm stack)
+    - name: Initialise a single-node swarm (XNAT's Container Service runs its jobs as swarm services)
       ansible.builtin.command: docker swarm init --advertise-addr 127.0.0.1
       when: swarm_state.stdout | trim != "active"

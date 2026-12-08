@@ -57,7 +57,7 @@ The kit files (`trust/.env.<CODE>.<env>`) are the roster; each is registered on 
 
 * **`make register-trusts`** (from the repo root) — registers the shipped dev roster (every `trust/.env.*.development.example`, currently GSTT and KCH; run automatically by `make up`), or
 * **`make register-trust KIT=<CODE>`** — registers one trust (after `make new-trust TRUST_CODE=<CODE> TRUST_NAME="..."` scaffolds its kit), or
-* the **Add Trust** button on the **Connection status** page — enter the friendly name, code, and region. This registers the trust on the hub and claims its FL kit slot, but mints no keys: they are minted when the trust's kit is first downloaded from its card (**Trust kit** → **Download kit**), and `make -C trust install-kit` installs that download on a stag/prod Docker Compose host (see [Standalone-operator quick-start](#one-time-setup)). For a dev kit file use the `make register-trust` flow above.
+* the **Add Trust** button on the **Connection status** page — enter the friendly name, code, and region. This registers the trust on the hub and claims its FL kit slot, but mints no keys: they are minted when the trust's kit is first downloaded from **Trust settings** on **My Trust** (**Download kit**), and `make -C trust install-kit` installs that download on a stag/prod Docker Compose host (see [Standalone-operator quick-start](#one-time-setup)). For a dev kit file use the `make register-trust` flow above.
 
 Registration from the command line (`register_trust` service):
 
@@ -225,7 +225,7 @@ The trust-api container authenticates with its `TRUST_API_KEY` and posts a heart
 
 ### Cleanup / lost kit
 
-The plaintext keys aren't recoverable — only the hash is on disk. If you didn't save the kit, issue the trust new keys: **Issue new keys** on its card in the FLIP UI (the old key stops working at once), or `make rotate-trust-keys KIT=<CODE>` (staged: a site still running keeps its old key until it first uses the new one). Both keep the trust's id and its FL kit slot. Deleting the trust and registering it again is not a way to get new keys: it gives the trust a new id.
+The plaintext keys aren't recoverable — only the hash is on disk. If you didn't save the kit, issue the trust new keys: **Issue new keys** in **Trust settings** on **My Trust** in the FLIP UI (the old key stops working at once), or `make rotate-trust-keys KIT=<CODE>` (staged: a site still running keeps its old key until it first uses the new one). Both keep the trust's id and its FL kit slot. Deleting the trust and registering it again is not a way to get new keys: it gives the trust a new id.
 
 ## Data versions
 
@@ -255,16 +255,26 @@ and Orthanc together, because a tag describes the whole dataset state. Every con
 duplicated as a second directory or a suffixed filename. `HF_TRUST_DATA_REVISION` overrides the
 tag everywhere (`main` to work against files uploaded but not tagged yet; a sha to freeze one).
 
+A tag can be moved, so the seeders do not trust one: [`.data_manifest.json`](.data_manifest.json) beside
+the pin names the commit the tag was published at and the sha256 of every file under `omop-csv/`,
+`omop-vocab/` and `dicom/`. At the pinned version the OMOP tables and the DICOM sets are fetched at that
+commit and the DICOM vocabulary at the tag, and each is refused if its bytes differ, before it is loaded.
+Any other revision is refused unless `TRUST_DATA_UNPINNED=1` says to fetch it unchecked, which the
+omop-db and Orthanc Makefiles set when `HF_TRUST_DATA_REVISION` is overridden. (The spleen label
+uploader, a developer tool, still reads at the tag unchecked.) Publishing writes the manifest; commit it
+with the `.data_version` bump (`uv run publish_trust_data.py --version <tag> --manifest-only` writes it
+for a tag already published).
+
 Publishing a new version needs `hf auth login` with write access to the dataset. It is one commit
 that replaces exactly the artefacts that changed, plus one tag. An existing tag is never moved, so a published version means one set of bytes for good. The
 commit and the tag are separate calls to the Hub: if the second fails, the bytes sit on `main` with
 nothing pinning them and no consumer resolving them — re-run the same command to finish it.
 
 ```sh
-uv run orthanc/publish_dicom.py --project … --revision main --out orthanc/dist/dicom/<project>.tar.gz
+uv run orthanc/publish_dicom.py --project … --source … --revision main --out orthanc/dist/dicom/<project>.tar.gz
 make publish-trust-data VERSION=20261001 DRY_RUN=1 \
   OMOP_CSV=omop-db/data/canonical DICOM=orthanc/dist/dicom/<project>.tar.gz [CARD=…]
-make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001
+make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001 and commit .data_manifest.json
 make publish-trust-data VERSION=20261001 OMOP_CSV=… DELETE=dicom/spleen_project.tar.gz   # retire a re-hosted set
 ```
 
@@ -293,7 +303,9 @@ volumes simply persist on the host. A seed that failed part-way leaves a store t
 re-run `make -C trust seed`, not `up`. A first bring-up on a fresh host is the one slow step:
 roughly 2 GB of DICOM per trust posted through Orthanc's REST API (a few minutes); the OMOP half
 takes seconds. The DICOM vocabulary is loaded with the rows; the licensed core vocabulary is still
-the separate credentialed `make -C trust/omop-db load-omop-vocab` step.
+the separate credentialed `make -C trust/omop-db load-omop-vocab` step (it fetches the AI Centre's copy,
+which FLIP cannot pass on: a site loads its own Athena export, as in "Step 7 — Load the OMOP core vocabulary" of
+`docs/source/deploy-flip/onboarding-a-trust.rst`).
 
 ```sh
 make -C trust ensure-seeded KIT=GSTT PROJECTS="cxr_project"                   # what up-trust runs; safe to repeat
@@ -370,6 +382,9 @@ make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=202
 make -C fl-tutorials seed-spleen KIT=GSTT                                              # the new cut, from the local tree
 ```
 
+`unseed` asks nothing. `DRY_RUN=1` counts what the PACS half would remove and skips the OMOP half, which has no dry
+run; `make -C trust unseed-omop` without `DRY_RUN` removes the rows.
+
 `seed-omop CLEAN=all` is the blunt alternative (every project's rows go first); `populate` on the
 build stack is the same loader with that mode.
 
@@ -396,7 +411,7 @@ It is **off by default** — it needs an NVIDIA GPU on the trust host and pulls 
 a trust that does not want it is unaffected. Enable it per trust:
 
 ```sh
-make up-trust KIT=<CODE> MONAI_LABEL=true       # or set MONAI_LABEL=true in trust/.env.<CODE>.<env>
+make -C trust up-trust KIT=<CODE> MONAI_LABEL=true       # or set MONAI_LABEL=true in trust/.env.<CODE>.<env>
 ```
 
 The trust's kit file carries the rest of the settings:
@@ -480,8 +495,13 @@ Two things to know:
 - **It is registered only when `MONAI_LABEL=true`.** `make xnat-configure` gates it (see
   `xnat-configure-export-mask` in `trust/xnat/Makefile`), so a trust without MONAI Label gets
   neither the converter command nor the subscription. **If you enable MONAI Label on a trust
-  that was already up, re-run `make -C trust/xnat xnat-configure KIT=<CODE>`** (or bring XNAT
-  up again) — otherwise the annotation UI works but masks are never converted.
+  that was already up, re-run `xnat-configure`** — otherwise the annotation UI works but masks
+  are never converted. On a deployed trust that is
+  `make -C trust/xnat xnat-configure KIT=<CODE> HUB=<env> XNAT_PROJECT=flip-xnat` (without
+  `HUB=` the trust's kit is not read, so `MONAI_LABEL` stays false and the step is skipped), and
+  `upgrade-trust` re-runs it too. In development it is
+  `make -C trust/xnat xnat-configure KIT=<CODE> XNAT_PROJECT=xnat<N>`, `<N>` the trust's FL kit
+  slot number.
 - **The converter is FLIP-built:** `ghcr.io/londonaicentre/xnat-export-mask:<version>`, from
   [`xnat/export-mask/`](xnat/export-mask/), pinned by an immutable version tag in
   `export_mask_command.json`. It runs on the trust network with the XNAT credentials the
@@ -549,7 +569,9 @@ own settings, sending the host's public egress IP to the hub team, and `make onb
 5. Start the stack:
    - EC2 trust: `make -C trust up-trust-ec2 KIT=<CODE> HUB=prod` (stop it with
      `make -C trust down-trust-ec2 KIT=<CODE> HUB=prod`)
-   - On-prem trust: `make -C trust up-trust KIT=<CODE> HUB=prod`, as a user with
+   - On-prem trust: `make up-onprem-trust KIT=<CODE>` from the repo root, which runs the readiness checklist
+     first and the node check afterwards (`make -C trust up-trust KIT=<CODE> HUB=prod` is the verb it wraps,
+     without either), as a user with
      Docker socket access (on a playbook-provisioned host: `sudo -E make …`, since
      its login user has none; `-E` keeps `$HOME` so root's docker reuses your GHCR login)
    - Laptop-against-prod: the same command, as yourself
@@ -614,7 +636,7 @@ Host-local profile and Trust-local credentials stay yours), then re-apply:
 make upgrade-onprem-trust KIT=<CODE> YES=1
 ```
 
-On a Docker Compose host you can fetch the new values yourself instead: when the trust's card shows *Kit update
+On a Docker Compose host you can fetch the new values yourself instead: when **Trust settings** on **My Trust** shows *Update
 available*, download the kit again (an update kit: no keys, yours are kept) and, with no FL job running:
 
 ```bash
@@ -646,4 +668,4 @@ make -C data-access-api integration_test
 
 The seed data lives in [`trust-api/tests/integration/fixtures/omop_seed.sql`](trust-api/tests/integration/fixtures/omop_seed.sql) and follows the MI-CDM shape — `image_occurrence` joined to `concept` for modality lookups. Counts there match the assertions in `test_cohort_query.py` and `test_cohort_endpoint.py` (24 patients, 20 of them with imaging; 32 image occurrences). When adjusting the seed, update both. The trust-api side mocks nothing on the HTTP boundary — the only stub is an in-process HTTP server that catches the trust-api → flip-api callback (the hub leg is deliberately out of scope, see issue #369).
 
-Both Make targets are also wired into CI via dedicated jobs in `test_trust_trust_api.yml` and `test_trust_data_access_api.yml`.
+Both suites also run in CI, in dedicated jobs in `test_trust_trust_api.yml` and `test_trust_data_access_api.yml`, which run the Make targets' steps one by one rather than the targets themselves.

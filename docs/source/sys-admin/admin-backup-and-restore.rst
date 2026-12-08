@@ -54,7 +54,7 @@ but takes no final snapshot.
      - Projects, cohort queries, models, FL jobs with their metrics and logs, registered trusts (hashes of their
        credentials) and FL kit-slot assignments, user roles and profiles, access requests, audit records.
      - Automated backups kept for **7 days** and deletion protection, on every estate. Production-grade estates
-       only: a final snapshot (``flip-database-final-…``) when Terraform deletes the instance.
+       only: a final snapshot (``flip-database-final-…``) when Terraform or ``make destroy`` deletes the instance.
      - No.
    * - Model files bucket (``…-model-files-uploads``)
      - Model files uploaded by researchers, before and after the malware scan.
@@ -110,7 +110,8 @@ It lists what it will remove and asks you to type ``yes``.
 
 It **removes**:
 
-- the database (once you have lifted its deletion protection), with its parameter and subnet groups;
+- the database (once you have lifted its deletion protection), after a final snapshot on production-grade estates,
+  with its parameter and subnet groups;
 - the bastion, the security groups, the EC2 IAM role and the key pairs;
 - the SES email templates;
 - any resources Terraform finds depend on these.
@@ -120,10 +121,11 @@ certificates and Route 53 records, the CloudWatch logs, and the platform's VPC (
 
 .. warning::
 
-   **The destroy command never takes a final snapshot of the database.** It deletes the instance directly with
-   ``--skip-final-snapshot`` rather than through Terraform, and does not ask AWS to keep its automated backups.
-   Deletion protection stops it on every estate; if you remove the protection, take a manual snapshot (below) before
-   you run ``make destroy``.
+   **On staging the destroy command takes no final snapshot of the database**, and on every estate AWS deletes the
+   automated backups with the instance. With ``HUB=prod`` it deletes the instance with a final snapshot,
+   ``flip-database-final-<UTC time>``, and stops before destroying anything else if that snapshot is not available
+   afterwards. Deletion protection stops it on every estate; if you remove the protection on staging, take a manual
+   snapshot (below) before you run ``make destroy``.
 
 Recommended backups
 ===================
@@ -262,8 +264,8 @@ Recommended backups
 
 *Who: site operator, on the trust host*
 
-FLIP schedules none of these. Take them with the site running: starting a stopped site with a first-install command
-wipes XNAT (see the warning under `Restoring a trust node`_).
+FLIP schedules none of these. Take them with the site running: a first-install command starts a stopped site only by
+wiping XNAT (see the warning under `Restoring a trust node`_).
 
 #. **Copy the kit file and the governance document** to a secure store. The kit file holds secrets.
 
@@ -305,8 +307,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
 
    **Never run a first-install command on a restored site.** ``make up-onprem-trust``, ``make -C trust up-trust``,
    ``make -C trust restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` delete the whole
-   ``XNAT_DATA_DIR`` (archive, database and dumps). Starting a stopped site with them
-   has the same effect.
+   ``XNAT_DATA_DIR`` (archive, database and dumps). Starting a stopped site with them has the same effect. While it
+   holds data they stop before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
 
 - **The upgrade command touches no data.** It recreates the trust containers on their existing directories (see
   :ref:`admin-upgrading-sites`). It does not start a stopped XNAT stack, though: its XNAT step dumps the running XNAT
@@ -320,8 +322,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
   ``POST /api/projects/{project_id}/cohort-snapshots?include_frozen=true``. Sites that still hold their cohort keep it;
   yours freezes afresh from its live database. Until then your site refuses the project's training and imaging pulls.
 - **Lost OMOP core vocabulary.** Load it again from your own export: :ref:`onprem-core-vocabulary`.
-- **Lost kit file.** The hub cannot show a trust's keys again, so the trust is issued new ones, from its card in the
-  FLIP UI or by the admin from the command line: "Later — issue new keys" on :doc:`/deploy-flip/onboarding-a-trust`.
+- **Lost kit file.** The hub cannot show a trust's keys again, so the trust is issued new ones, from **Trust settings**
+  on **My Trust** in the FLIP UI or by the admin from the command line: "Later — issue new keys" on :doc:`/deploy-flip/onboarding-a-trust`.
   The trust-local passwords were only ever in the kit file; the databases on the host still expect them.
 
 .. warning::
@@ -438,7 +440,10 @@ All three run from the repo root. Things to know:
 - **The hub database lives inside its container.** ``flip-db`` has no named volume, so removing the container
   (``make down`` does) loses it; the next ``make up`` starts an empty hub database and registers the trusts again.
 - **Every** ``make up`` **resets XNAT.** It deletes each trust's XNAT data directory and starts it empty.
-- ``make clean`` also removes locally built images and runs ``docker system prune -f``, which leaves volumes alone.
+- ``make clean`` also removes locally built images and runs ``docker system prune -f``, which removes every stopped
+  container, unused network and dangling image on the host, FLIP's or not, and leaves volumes alone. It asks you to
+  type ``yes`` first; ``YES=1`` skips the question. ``make -C trust/xnat clean`` stops every XNAT stack, then prunes
+  the host the same way; it removes no built image.
 - **Keycloak** keeps nothing: it re-imports ``deploy/keycloak/flip-realm.json`` at every start.
 
 .. seealso::

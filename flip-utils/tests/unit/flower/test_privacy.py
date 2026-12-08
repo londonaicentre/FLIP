@@ -13,10 +13,11 @@
 """Tests for flip.flower.privacy — the client-side (epsilon, delta) update filter.
 
 The counterpart of ``tests/unit/nvflare/components/test_custom_percentile_privacy.py``. As there,
-the DP maths itself belongs to the framework (Flower's ``get_norm``, ``clip_inputs_inplace`` and
-``add_gaussian_noise_inplace``) and is not re-tested here. What is pinned is FLIP's contribution:
-the config toggle, the config-driven parameters, the train-only scope, and the integer-buffer
-carve-out that keeps the mod from crashing on real BatchNorm models.
+the DP maths itself belongs to the framework (Flower's ``LocalDpMod``) and is not re-tested here.
+What is pinned is FLIP's contribution and the parts of ``LocalDpMod`` it relies on: the config
+toggle, the config-driven parameters, the train-only scope, the fail-closed checks, the refusal of
+integer arrays, which ``flip.flower.model_state`` keeps on the site, and that a refused update
+raises, so the error reply Flower builds from it reaches the ServerApp (``TestRefusalReachesTheServerApp``).
 
 Unlike the other ``flip.flower`` test modules, these run against a real ``flwr`` — it is a
 flip-utils dev dependency precisely so this module's API assumptions are checked against the
@@ -25,11 +26,19 @@ installed Flower rather than against mocks.
 
 import math
 from logging import INFO, WARNING
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from flwr.app import Array, ArrayRecord, ConfigRecord, Context, Error, Message, MetricRecord, RecordDict
+from flwr.clientapp import ClientApp
 from flwr.common import MessageType
+from flwr.common.constant import SUPERLINK_NODE_ID, ErrorCode
+from flwr.supercore.object_store import ObjectStoreFactory
+from flwr.supercore.task_identity import TaskIdentity
+from flwr.supernode.nodestate.in_memory_nodestate import InMemoryNodeState
+from flwr.supernode.runtime import run_clientapp as clientapp_runtime
+from flwr.supernode.servicer.runtime import runtime_handlers
 
 from flip.flower.privacy import (
     CONFIG_CLIPPING_NORM,
@@ -267,15 +276,12 @@ class TestFlipLocalDpMod:
         expected = LocalDpConfig.from_run_config(run_config).noise_stddev
         assert np.std(released["w"]) == pytest.approx(expected, rel=0.05)
 
-    def test_integer_buffers_survive_bit_identical(self):
-        """Regression: Flower's clip_inputs_inplace raises UFuncTypeError on int arrays.
+    def test_an_update_carrying_integer_buffers_is_refused(self):
+        """BatchNorm's int64 ``num_batches_tracked`` counters count a site's training steps.
 
-        ``clip_inputs_inplace`` does ``array *= scaling_factor``, which numpy refuses to write back
-        into an int64 array once the factor drops below 1. Real models carry such arrays — MONAI's
-        DenseNet121 state dict has 121 int64 ``num_batches_tracked`` counters and the spleen UNet is
-        built with ``norm="batch"`` — so a bare LocalDpMod would crash the client on the first round
-        where clipping engages. The counters must pass through untouched while the weights are
-        privatised.
+        Clipping and noise cannot privatise them, so they must not be sent at all
+        (``flip.flower.model_state`` keeps them local). One the global model carries too cannot be
+        dropped without breaking the key match, so the update fails.
         """
         global_arrays = {
             "features.norm0.weight": np.zeros(4, dtype=np.float32),
@@ -286,11 +292,8 @@ class TestFlipLocalDpMod:
             "features.norm0.num_batches_tracked": np.array(19, dtype=np.int64),
         }
 
-        released = _released(global_arrays, trained, {**NOISELESS, CONFIG_CLIPPING_NORM: 1.0})
-
-        assert released["features.norm0.num_batches_tracked"].dtype == np.int64
-        assert released["features.norm0.num_batches_tracked"] == 19
-        assert np.linalg.norm(released["features.norm0.weight"]) == pytest.approx(1.0, rel=1e-5)
+        with pytest.raises(ValueError, match=r"non-floating arrays \(\['features.norm0.num_batches_tracked'\]\)"):
+            _released(global_arrays, trained)
 
     def test_default_config_preserves_a_realistic_update(self):
         """The shipped defaults must not gut a realistic fine-tuning update.
@@ -325,22 +328,14 @@ class TestFlipLocalDpMod:
         assert reply.content["config"]["site"] == "Trust_1"
 
     def test_clipping_is_joint_across_float_arrays(self):
-        """The update is clipped to ONE L2 norm over all float arrays, with counters interleaved.
+        """The update is clipped to ONE L2 norm over all arrays.
 
         Per-array clipping would change the sensitivity bound (total norm sqrt(k), not C) and
-        silently invalidate the (epsilon, delta) accounting; a counter between the floats also
-        pins the index alignment between ``float_indices`` and the baselines.
+        silently invalidate the (epsilon, delta) accounting.
         """
-        global_arrays = {
-            "a": np.zeros(2, dtype=np.float32),
-            "counter": np.array(7, dtype=np.int64),
-            "b": np.zeros(2, dtype=np.float32),
-        }
-        trained = {
-            "a": np.array([3.0, 0.0], dtype=np.float32),
-            "counter": np.array(9, dtype=np.int64),
-            "b": np.array([0.0, 4.0], dtype=np.float32),
-        }  # joint update norm 5.0
+        global_arrays = {"a": np.zeros(2, dtype=np.float32), "b": np.zeros(2, dtype=np.float32)}
+        trained = {"a": np.array([3.0, 0.0], dtype=np.float32), "b": np.array([0.0, 4.0], dtype=np.float32)}
+        # joint update norm 5.0
 
         released = _released(global_arrays, trained, {**NOISELESS, CONFIG_CLIPPING_NORM: 1.0})
 
@@ -348,18 +343,17 @@ class TestFlipLocalDpMod:
         assert np.linalg.norm(joint) == pytest.approx(1.0, rel=1e-5)
         np.testing.assert_allclose(released["a"], [0.6, 0.0], rtol=1e-5)
         np.testing.assert_allclose(released["b"], [0.0, 0.8], rtol=1e-5)
-        assert released["counter"] == 9
 
     def test_rejects_a_reply_with_the_same_keys_in_a_different_order(self):
         """Alignment to the global model is positional; set-equality would difference a against b."""
         msg = _message({"a": np.array([1.0], dtype=np.float32), "b": np.array([2.0], dtype=np.float32)})
         reordered = {"b": np.array([2.0], dtype=np.float32), "a": np.array([1.0], dtype=np.float32)}
 
-        with pytest.raises(ValueError, match="same keys"):
+        with pytest.raises(ValueError, match=r"same order \(missing \[\], unexpected \[\]\)"):
             flip_local_dp_mod(msg, _context(), _call_next(reordered))
 
     def test_malformed_message_fails_before_training_runs(self):
-        """The docstring's promise: a malformed message must not cost a training epoch."""
+        """A malformed message is answered with an error before a training epoch is spent on it."""
         content = RecordDict(
             {
                 "arrays": _record({"w": np.array([1.0], dtype=np.float32)}),
@@ -374,16 +368,17 @@ class TestFlipLocalDpMod:
             trained = True
             return _reply_with({"w": np.array([1.0], dtype=np.float32)}, m)
 
-        with pytest.raises(ValueError, match="message from the ServerApp"):
-            flip_local_dp_mod(msg, _context(), call_next)
+        reply = flip_local_dp_mod(msg, _context(), call_next)
+
+        assert reply.has_error()
         assert not trained
 
-    def test_rejects_an_update_carrying_unclassifiable_dtypes(self):
-        """A bool mask (or complex weights) may be learned; only integer counters may pass raw."""
+    def test_rejects_an_update_carrying_other_non_floating_dtypes(self):
+        """A bool mask (or complex weights) may be learned; it cannot be released unprivatised."""
         global_arrays = {"w": np.array([0.0], dtype=np.float32), "mask": np.array([True, False])}
         trained = {"w": np.array([1.0], dtype=np.float32), "mask": np.array([True, True])}
 
-        with pytest.raises(ValueError, match="cannot classify"):
+        with pytest.raises(ValueError, match="non-floating arrays"):
             _released(global_arrays, trained)
 
     def test_rejects_a_reply_carrying_several_array_records(self):
@@ -402,19 +397,54 @@ class TestFlipLocalDpMod:
         with pytest.raises(ValueError, match="exactly one ArrayRecord"):
             flip_local_dp_mod(msg, _context(), call_next)
 
-    def test_rejects_a_reply_whose_keys_do_not_match(self):
+    @pytest.mark.parametrize(
+        ("trained", "missing", "unexpected"),
+        [
+            ({"other": np.array([2.0], dtype=np.float32)}, ["w"], ["other"]),
+            # A floating entry the global model lacks is a different model, not a counter to keep.
+            ({"w": np.array([2.0], dtype=np.float32), "extra": np.array([2.0], dtype=np.float32)}, [], ["extra"]),
+        ],
+    )
+    def test_rejects_a_reply_whose_keys_do_not_match(self, trained, missing, unexpected):
         """Misaligned keys mean the update cannot be differenced against the global model."""
         msg = _message({"w": np.array([1.0], dtype=np.float32)})
 
-        with pytest.raises(ValueError, match="same keys"):
-            flip_local_dp_mod(msg, _context(), _call_next({"other": np.array([2.0], dtype=np.float32)}))
+        with pytest.raises(ValueError, match="global model's keys") as raised:
+            flip_local_dp_mod(msg, _context(), _call_next(trained))
 
-    def test_rejects_an_update_with_no_floating_point_arrays(self):
-        """Nothing to privatise is not the same as nothing to do."""
-        msg = _message({"counter": np.array(1, dtype=np.int64)})
+        assert f"missing {missing}, unexpected {unexpected}" in str(raised.value)
 
-        with pytest.raises(ValueError, match="no floating-point arrays"):
-            flip_local_dp_mod(msg, _context(), _call_next({"counter": np.array(2, dtype=np.int64)}))
+    def test_integer_buffers_the_global_model_lacks_stay_on_the_site(self):
+        """A reply built from the full state_dict (a pre-v0.18 app) still trains under DP.
+
+        The ServerApp sends floating-point state only, so the counters are extra keys in the reply;
+        they are dropped rather than refused, and only the global model's keys leave the site.
+        """
+        global_arrays = {"bn.weight": np.zeros(2, dtype=np.float32), "bn.running_mean": np.zeros(2, dtype=np.float32)}
+        trained = {
+            "bn.weight": np.array([3.0, 4.0], dtype=np.float32),
+            "bn.running_mean": np.array([1.0, 1.0], dtype=np.float32),
+            "bn.num_batches_tracked": np.array(19, dtype=np.int64),
+        }
+
+        released = _released(global_arrays, trained, NOISELESS)
+
+        assert list(released) == ["bn.weight", "bn.running_mean"]
+
+    def test_the_counters_stay_in_a_record_the_app_still_holds(self):
+        """An app may keep the record it returns in ``context.state``: leaving the counters out of the
+        reply must not take them out of the app's own copy."""
+        global_arrays = {"bn.weight": np.zeros(2, dtype=np.float32)}
+        kept = _record({"bn.weight": np.array([3.0, 4.0], dtype=np.float32), "bn.num_batches_tracked": np.array(19)})
+
+        def call_next(msg: Message, context: Context) -> Message:
+            context.state["model"] = kept
+            return Message(content=RecordDict({"arrays": kept}), reply_to=msg)
+
+        reply = flip_local_dp_mod(_message(global_arrays), _context(NOISELESS), call_next)
+
+        assert list(_arrays_of(reply)) == ["bn.weight"]
+        assert list(kept.keys()) == ["bn.weight", "bn.num_batches_tracked"]
 
 
 class TestClippingReport:
@@ -457,3 +487,98 @@ class TestClippingReport:
     def test_the_norm_is_of_the_update_not_the_weights(self, monkeypatch):
         [line], _ = self._report(monkeypatch, [100.0, 100.0], [103.0, 104.0], 10.0)
         assert "pre-clip L2 norm 5.0000" in line
+
+
+class TestRefusalReachesTheServerApp:
+    """A refused update must come back to the ServerApp as an error, not vanish on the SuperNode.
+
+    ``LocalDpMod``'s own error replies answer the app's reply, not the ServerApp's message, so a
+    deployed SuperNode rejects them and the round waits out its timeout. The mod therefore raises,
+    and the reply that matters is the one Flower's ClientApp runtime builds from the exception.
+    These tests run flwr's own ``run_clientapp`` and hand what it pushes to the SuperNode's own
+    ``Runtime.PushMessages`` handler and in-memory state. Only the transport, the FAB install and
+    the process plumbing are stubbed.
+    """
+
+    NODE_ID = 4242
+
+    @staticmethod
+    def _client_app(trained: dict[str, np.ndarray]) -> ClientApp:
+        app = ClientApp()
+
+        @app.train(mods=[flip_local_dp_mod])
+        def train(msg: Message, context: Context) -> Message:
+            return _reply_with(trained, msg)
+
+        return app
+
+    def _run_on_supernode(self, monkeypatch, app: ClientApp, instruction: Message) -> InMemoryNodeState:
+        """Run ``app`` on ``instruction`` through flwr's ClientApp runtime; return the SuperNode's state."""
+        state = InMemoryNodeState(ObjectStoreFactory().store())
+        state.set_node_id(self.NODE_ID)
+        # What the SuperNode does with an instruction it pulls from the SuperLink and hands out.
+        instruction.metadata.__dict__["_message_id"] = instruction.object_id
+        assert state.store_messages([instruction]) == [True]
+        state.record_message_processing_start(instruction.metadata.message_id)
+
+        task = SimpleNamespace(run_id=instruction.metadata.run_id)
+        supernode = SimpleNamespace(
+            PushMessages=lambda request: runtime_handlers.push_messages(request, state, task),
+            PushObject=lambda request: runtime_handlers.push_object(request, state, task),
+            close=lambda: None,
+        )
+        context = Context(
+            run_id=instruction.metadata.run_id, node_id=self.NODE_ID, node_config={}, state=RecordDict(), run_config={}
+        )
+        run = SimpleNamespace(run_id=instruction.metadata.run_id, fab_id="", fab_version="")
+        stubs = {
+            "RuntimeHttpClient": SimpleNamespace(from_server_address=lambda **_: supernode),
+            "HeartbeatSender": lambda _: SimpleNamespace(start=lambda: None, stop=lambda: None, is_running=False),
+            "register_signal_handlers": lambda **_: None,
+            "event": lambda *_, **__: None,
+            "pull_task_input": lambda _: (instruction, context, run, SimpleNamespace(content=b"", hash_str="")),
+            "install_from_fab": lambda *_, **__: None,
+            "get_project_dir": lambda *_: None,
+            "get_load_client_app_fn": lambda **_: lambda *_: app,
+            "flwr_exit": lambda code, **_: None,
+        }
+        for name, stub in stubs.items():
+            monkeypatch.setattr(clientapp_runtime, name, stub)
+        TaskIdentity.node_id = self.NODE_ID  # as pull_task_input sets it; the conftest fixture resets it
+
+        clientapp_runtime.run_clientapp("supernode:9094", "token", insecure=True, runtime_dependency_install=False)
+        return state
+
+    def _instruction(self) -> Message:
+        """A train message from the SuperLink, as the ServerApp's Grid sends it."""
+        TaskIdentity.node_id = SUPERLINK_NODE_ID
+        return Message(
+            content=RecordDict({"arrays": _record({"w": np.array([1.0, 2.0], dtype=np.float32)})}),
+            dst_node_id=self.NODE_ID,
+            message_type=MessageType.TRAIN,
+        )
+
+    def test_a_refused_update_reaches_the_serverapp_as_an_error_reply(self, monkeypatch):
+        instruction = self._instruction()
+        app = self._client_app({"other": np.array([3.0, 4.0], dtype=np.float32)})
+
+        state = self._run_on_supernode(monkeypatch, app, instruction)
+
+        # The query the SuperNode's send loop runs for what to forward to the SuperLink.
+        [reply] = state.get_messages(dst_node_id=SUPERLINK_NODE_ID)
+        assert reply.metadata.reply_to_message_id == instruction.metadata.message_id
+        assert reply.metadata.src_node_id == self.NODE_ID
+        assert reply.has_error()
+        assert reply.error.code == ErrorCode.CLIENT_APP_RAISED_EXCEPTION
+        assert "FLIP local DP: the update must carry the global model's keys" in reply.error.reason
+
+    def test_a_privatised_update_reaches_the_serverapp(self, monkeypatch):
+        """The control: the same path carries a good update, so the test above is not vacuous."""
+        instruction = self._instruction()
+        app = self._client_app({"w": np.array([3.0, 4.0], dtype=np.float32)})
+
+        state = self._run_on_supernode(monkeypatch, app, instruction)
+
+        [reply] = state.get_messages(dst_node_id=SUPERLINK_NODE_ID)
+        assert reply.metadata.reply_to_message_id == instruction.metadata.message_id
+        assert not reply.has_error()

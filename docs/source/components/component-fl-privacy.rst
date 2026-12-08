@@ -57,7 +57,7 @@ Shmatikov, "Privacy-preserving deep learning", CCS '15). The filter:
 - truncates the remaining components to ``±gamma``.
 
 The templates use the FLARE defaults, ``percentile=10`` and ``gamma=0.01`` (share the top 90 %, clip at 0.01).
-The ``evaluation`` templates have no filter: they send metrics, not weights.
+The ``evaluation`` and ``inference`` templates have no filter: they train nothing and send metrics, not weights.
 
 The filter is set in the template's ``config_fed_client.json``, which an upload cannot replace, so every FLIP run
 uses these values. In your own FLARE runs (the simulator, or a job exported with
@@ -127,8 +127,15 @@ Also worth knowing:
   each round's pre-clip norm and the factor it scaled the update by, and warns when that factor is below a tenth;
   set ``dp-clipping-norm`` in your ``app/config.toml`` near the norms it reports (FLIP#1754).
 - **It applies to training rounds only**, not evaluation, matching the FLARE filter's scope.
-- **Integer buffers pass through unprivatised.** Counters such as BatchNorm's ``num_batches_tracked`` are step
-  counts, not learned parameters.
+- **The update must be floating point.** Clipping and noise cannot privatise an integer, and a counter such as
+  BatchNorm's ``num_batches_tracked`` reveals how many steps a site trained. The apps therefore never send integer
+  buffers: ``flip.flower.model_state.exchange_arrays`` builds the record from the floating-point state, and
+  ``load_exchange_arrays`` loads one while keeping the site's own counters. A reply built from the full
+  ``state_dict``, as apps written before v0.18 build it, has the counters dropped before it leaves the site. Any
+  other mismatch with the global model's keys, and an integer array the global model carries too, fails the site's
+  round with an error the hub records.
+- **The mechanism is Flower's** ``LocalDpMod``. FLIP's mod builds it from the run config each round and adds the
+  checks and the clipping report above.
 
 .. warning::
 
@@ -170,7 +177,7 @@ different policies in the same federation, with no hub redeploy.
 
    .. code-block:: shell
 
-      make -C trust up-fl-clients-kit KIT=<CODE>
+      make -C trust up-fl-clients-kit KIT=<CODE> HUB=<env>
 
    A one-shot init step writes the policy into the client's kit before the client starts; the running client
    mounts that configuration read-only. With nothing set, no policy is written and only the app's filter applies.
@@ -199,6 +206,8 @@ How the site policy behaves (verified against FLARE 2.9.0):
   audit trail. A filter that raises never sends the update unfiltered.
 - **FLARE only.** Flower has no site-side filter hook, so on Flower the review of uploaded training code remains
   the control.
+- **Not on Snowflake.** A Snowflake node cannot apply a site filter, so its deploy refuses a kit or governance
+  document that asks for one.
 
 .. _trust-governance-document:
 
@@ -235,8 +244,8 @@ is invalid, that step fails and the client does not start.
 
 .. code-block:: shell
 
-   make -C trust check-governance KIT=<CODE>    # validate the document
-   make -C trust reload-governance KIT=<CODE>   # recreate data-access-api (and the FLARE clients) only
+   make -C trust check-governance KIT=<CODE> HUB=<env>    # validate the document
+   make -C trust reload-governance KIT=<CODE> HUB=<env>   # recreate data-access-api (and the FLARE clients) only
 
 ``reload-governance`` touches no data. Recreating the FL clients does interrupt any job they are running, so apply
 it between runs.
@@ -244,4 +253,5 @@ it between runs.
 .. warning::
 
    Do not use ``up-trust`` or ``restart-trust`` to apply a governance change. They are first-install commands: on
-   a live Trust they wipe the XNAT archive and database and can replace the data volumes.
+   a live Trust they wipe the XNAT archive and database (a deployed Trust whose XNAT holds data refuses them unless
+   ``RESET_XNAT=1``) and can replace the data volumes.

@@ -321,7 +321,7 @@ def build(env: str, profile: str, region: str, bucket: str, cluster: str) -> tup
         "FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME": bucket_of("flip_model_files_uploads_bucket"),
         "FLIP_DEMO_BUCKET_NAME": st.output("FlipDemoBucketName"),
         "SES_VERIFIED_EMAIL": st.attrs("aws_ses_email_identity", "flip_sender").get("email", ""),
-        "ALB_SUBDOMAIN": oac_name.removeprefix("flip-ui-") if oac_name.startswith("flip-ui-") else "",
+        "HUB_DOMAIN": oac_name.removeprefix("flip-ui-") if oac_name.startswith("flip-ui-") else "",
         "NLB_SUBDOMAIN": st.output("FlServerEndpoint"),
         "POSTGRES_DB": api_env.get("POSTGRES_DB", ""),
         "POSTGRES_USER": api_env.get("POSTGRES_USER", ""),

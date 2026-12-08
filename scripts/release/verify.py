@@ -17,8 +17,8 @@
 - the checkout is clean and, with ``PR``, at the PR's head;
 - every ``<INSTANCE>-`` compose container was started from this checkout;
 - every repo-built image (``ghcr.io/londonaicentre/*`` except its ``mirror/`` copies, ``flare-*``, ``flower-*``, the
-  local flip-ui build) of a container or XNAT swarm service is at ``:<INSTANCE>`` — never a pulled ``:stag`` / ``:dev``;
-- every XNAT swarm service is fully replicated;
+  local flip-ui build) of a container is at ``:<INSTANCE>`` — never a pulled ``:stag`` / ``:dev``;
+- every XNAT container is running;
 - the hub's ``/api/health`` is ok and reports the release version;
 - flip-api and every trust API container hold the env file's ``AES_KEY_BASE64`` (compared by digest, never shown);
 - the env file and kits carry no unfilled ``<placeholder>``.
@@ -31,6 +31,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -63,12 +65,6 @@ def containers(instance: str) -> list[dict]:
     return json.loads(_docker("inspect", *ids)) if ids else []
 
 
-def services(instance: str) -> list[dict]:
-    """The instance's swarm services (XNAT), as ``docker service ls`` JSON lines."""
-    out = _docker("service", "ls", "--filter", f"name={instance}-", "--format", "{{json .}}")
-    return [json.loads(line) for line in out.splitlines() if line.strip()]
-
-
 def is_repo_built(image: str, instance: str) -> bool:
     """Whether an image is one this repo builds, so its tag must be the instance's."""
     if image.startswith(MIRROR_PREFIX):
@@ -80,7 +76,7 @@ def image_ok(image: str, instance: str) -> bool:
     """A repo-built image passes only at the instance tag; compose's own flip-ui build is named for the project."""
     if image.startswith(f"{instance}-"):
         return True
-    name = image.split("@", 1)[0].split("/")[-1]  # a swarm task's image carries @sha256:…
+    name = image.split("@", 1)[0].split("/")[-1]  # a mirrored image carries @sha256:…
     return name.partition(":")[2] == instance
 
 
@@ -94,35 +90,44 @@ def check_containers(found: list[dict], instance: str, repo: Path) -> list[str]:
         labels = c["Config"].get("Labels") or {}
         image = c["Config"]["Image"]
         workdir = labels.get("com.docker.compose.project.working_dir")
-        if workdir is None and "com.docker.stack.namespace" not in labels:
-            problems.append(f"{name}: neither a compose container nor a swarm task")
-        elif workdir is not None and not Path(workdir).resolve().is_relative_to(repo.resolve()):
+        if workdir is None:
+            problems.append(f"{name}: not a compose container")
+        elif not Path(workdir).resolve().is_relative_to(repo.resolve()):
             problems.append(f"{name}: started from {workdir}, not this checkout")
         if is_repo_built(image, instance) and not image_ok(image, instance):
             problems.append(f"{name}: runs {image}, not :{instance}")
     return problems
 
 
-def check_services(found: list[dict], instance: str) -> list[str]:
-    """Problems with the XNAT swarm services: not fully replicated, or a repo image not at the instance tag."""
-    problems = []
-    for s in found:
-        running, _, wanted = s["Replicas"].partition("/")
-        if running != wanted or wanted in ("", "0"):
-            problems.append(f"{s['Name']}: {s['Replicas']} replicas")
-        if is_repo_built(s["Image"], instance) and not image_ok(s["Image"], instance):
-            problems.append(f"{s['Name']}: runs {s['Image']}, not :{instance}")
-    return problems
+def check_xnat(found: list[dict]) -> list[str]:
+    """Problems with XNAT: no container of it, or one that is not running."""
+    xnat = [
+        c for c in found if (c["Config"].get("Labels") or {}).get("com.docker.compose.service", "").startswith("xnat-")
+    ]
+    if not xnat:
+        return ["no XNAT containers"]
+    return [f"{c['Name'].lstrip('/')}: not running" for c in xnat if not c["State"]["Running"]]
 
 
-def check_health(api_port: str, tag: str) -> list[str]:
-    """The hub answers and names the release (a local build reports the pyproject version)."""
+def check_health(api_port: str, tag: str, wait: float = 120) -> list[str]:
+    """The hub answers and names the release (a local build reports the pyproject version).
+
+    It waits up to ``wait`` seconds for the hub to answer: the switch to Flower recreates flip-api just before this
+    check, and the first request can land while it is still starting.
+    """
     want = ".".join(map(str, parse_tag(tag)))
-    try:
-        with urllib.request.urlopen(f"http://localhost:{api_port}/api/health", timeout=10) as r:  # noqa: S310
-            body = json.loads(r.read())
-    except OSError as e:
-        return [f"hub /api/health on :{api_port} unreachable: {e}"]
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(f"http://localhost:{api_port}/api/health", timeout=10) as r:  # noqa: S310
+                body = json.loads(r.read())
+            break
+        except urllib.error.HTTPError as e:  # the hub answered: waiting longer changes nothing
+            return [f"hub /api/health on :{api_port} answered {e.code} {e.reason}"]
+        except OSError as e:
+            if time.monotonic() >= deadline:
+                return [f"hub /api/health on :{api_port} unreachable after {wait:.0f} s: {e}"]
+            time.sleep(2)
     if body.get("status") != "ok" or body.get("version") not in (want, tag):
         return [f"hub /api/health says {body.get('status')!r} version {body.get('version')!r}, want {want}"]
     return []
@@ -165,7 +170,7 @@ def verify(tag: str, instance: str, pr: str | None = None, repo: Path = REPO) ->
     found = containers(instance)
     problems = [
         *check_containers(found, instance, repo),
-        *check_services(services(instance), instance),
+        *check_xnat(found),
         *check_health(env["API_PORT"], tag),
         *check_aes(found, digest(env["AES_KEY_BASE64"])),
         *check_placeholders(repo, instance),

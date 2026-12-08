@@ -46,8 +46,10 @@ else in the platform is reachable from the public internet.
 **A site-to-site VPN is available on request.** Trust-to-hub traffic is encrypted in
 transit by default, and payloads carry their own authenticated encryption layer
 (AES-256-GCM) on top of that. Where a trust's own policy calls for network-layer
-separation as well, a site-to-site VPN between the trust's network and the hub VPC can be
-provisioned. It carries all outbound polling and FL client traffic.
+separation as well, a site-to-site VPN between the trust's network and the hub's networking
+account can be provisioned. It carries all outbound polling and FL client traffic. On this
+route the trust's API calls do not pass CloudFront or the WAF; the hub's own authentication
+still applies.
 
 See :ref:`deploy-trust-node-network` for the firewall rules required at a trust host.
 
@@ -432,8 +434,8 @@ Software supply chain and change control
 - **Container images publish only after their tests pass**, so a failing build cannot
   become a deployable artefact. Deployments pin immutable commit-sha tags rather than
   moving labels.
-- **Every change is peer-reviewed**, with automated acceptance checks, DCO sign-off, and a
-  protected mainline.
+- **Every change is peer-reviewed** against its issue's acceptance criteria, with automated
+  tests and checks in CI, DCO sign-off, and a protected mainline.
 - **Infrastructure is defined as code** and validated automatically in CI.
 
 *************************************

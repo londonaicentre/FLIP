@@ -168,11 +168,12 @@ describe("docs: connection status", () => {
         cy.demoPause();
 
         // Drill in: the side drawer lists every container at the trust with
-        // status, version and response time — XNAT shows Down.
+        // status, version and response time — XNAT shows Down. Six services,
+        // then the FL client's row for the one net it is on (FLIP#2182).
         cy.getBySel("trust-row").first().demoClick();
         cy.getBySel("drawer-panel").should("be.visible");
-        cy.getBySel("container-row").should("have.length", 6);
-        cy.getBySel("drawer-banner").contains("1 container affecting service.").should("be.visible");
+        cy.getBySel("container-row").should("have.length", 7);
+        cy.getBySel("drawer-banner").contains("1 service affecting the Trust.").should("be.visible");
         cy.demoPause(1600);
         cy.getBySel("drawer-close").demoClick();
         cy.getBySel("drawer-panel").should("not.exist");

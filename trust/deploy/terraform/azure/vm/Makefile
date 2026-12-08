@@ -13,6 +13,7 @@
 # make -C trust/deploy/terraform/azure/vm. bootstrap, test and lint are in the directory above.
 
 include ../common.mk
+REPO_ROOT := $(abspath $(AZURE_DIR)/../../../..)
 
 FL_BACKEND ?= nvflare
 SSH_PUBLIC_KEY_FILE ?= $(HOME)/.ssh/id_ed25519.pub
@@ -40,7 +41,7 @@ HUB_PATTERN := (stag|prod)
 UNIT_PATTERN := [A-Za-z0-9][A-Za-z0-9@._-]*
 LINES_PATTERN := [0-9]{1,5}
 
-.PHONY: help init plan apply destroy status reprovision selftest kit-upload selftest-kit join logs report stop start
+.PHONY: help init plan apply destroy status reprovision selftest kit-upload kit-upload-ui selftest-kit join logs report stop start
 
 help: ## Show this help message
 	$(call list_targets,FLIP Azure trust node on a VM (bootstrap, test and lint: make -C .. help):)
@@ -102,6 +103,24 @@ kit-upload: ## Put a kit tarball in the node's kit drop (TARBALL=<path> [NAME=<b
 		echo "❌ Upload refused. A 403 usually means your IP ($(OPERATOR_IP)) is not the one the kit drop's firewall allows"; \
 		echo "   (re-run make plan && make apply to update it), or your role assignment is still propagating."; exit 1; }; \
 	echo "✅ Uploaded as $(BLOB_NAME); the blob is deleted within about 48 hours."
+
+# A kit downloaded from the FLIP UI (FLIP#2300) is encrypted, and the node takes a plain tarball from
+# its kit drop. This decrypts it here (`make -C trust install-kit` prompts for the passphrase and
+# creates or updates the kit file in this checkout), packs the kit file and the FL files as
+# `package-onprem-trust-kit` does, uploads that and removes it. The passphrase never reaches the node.
+UI_KIT_BUILD = build/ui-kit-$(KIT)
+UI_KIT_BLOB = flip-trust-kit-$(KIT).tar.gz
+kit-upload-ui: ## Put a kit downloaded from the FLIP UI in the node's kit drop (FILE=<path> KIT=<code> HUB=<env>)
+	@[ -f "$(FILE)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }
+	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
+	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
+	@rm -rf "$(UI_KIT_BUILD)"; trap 'rm -rf "$(UI_KIT_BUILD)"' EXIT; mkdir -p -m 700 "$(UI_KIT_BUILD)"; \
+	$(MAKE) --no-print-directory -C $(REPO_ROOT)/trust install-kit FILE='$(subst ','"'"',$(abspath $(FILE)))' HUB=$(HUB) KIT=$(KIT) \
+		FL_KIT_OUT="$(abspath $(UI_KIT_BUILD))/fl-kit" NO_NEXT_STEP=1 || exit 1; \
+	install -m 0600 "$(REPO_ROOT)/trust/.env.$(KIT).$(HUB)" "$(UI_KIT_BUILD)/.env.$(KIT).$(HUB)" && \
+	COPYFILE_DISABLE=1 tar --no-xattrs -C "$(UI_KIT_BUILD)" -czf "$(UI_KIT_BUILD)/$(UI_KIT_BLOB)" ".env.$(KIT).$(HUB)" fl-kit && \
+	$(MAKE) --no-print-directory kit-upload TARBALL="$(UI_KIT_BUILD)/$(UI_KIT_BLOB)"
+	@echo "✅ Next: make join NAME=$(UI_KIT_BLOB) KIT=$(KIT) HUB=$(HUB)"
 
 selftest-kit: ## Pack a self-test FL kit here and put it in the kit drop (FL_BACKEND=nvflare|flower)
 	@$(call check_arg,FL_BACKEND,$(FL_BACKEND),$(BACKEND_PATTERN))

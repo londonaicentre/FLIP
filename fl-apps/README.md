@@ -22,6 +22,7 @@ fl-apps/
 │   ├── standard/          # JOB_TYPE=standard        — FedAvg (Client API)
 │   ├── evaluation/        # JOB_TYPE=evaluation       — cross-site model evaluation
 │   ├── fed_opt/           # JOB_TYPE=fed_opt          — Adaptive Federated Optimization
+│   ├── inference/         # JOB_TYPE=inference        — a model run at each trust, no training or labels
 │   └── required_files.json
 ├── flower/
 │   ├── standard/          # job_type=standard         — FedAvg
@@ -34,7 +35,7 @@ Each `<backend>/<template>/` directory is a **job type**: the server-side orches
 a declaration of which files the researcher must upload alongside it. See each template's own
 README for what it does and what its `required_files.json` requires:
 [`nvflare/standard`](nvflare/standard/README.md), [`nvflare/evaluation`](nvflare/evaluation/README.md),
-[`nvflare/fed_opt`](nvflare/fed_opt/README.md),
+[`nvflare/fed_opt`](nvflare/fed_opt/README.md), [`nvflare/inference`](nvflare/inference/README.md),
 [`flower/standard`](flower/standard/README.md), [`flower/evaluation`](flower/evaluation/README.md).
 
 All FLARE templates are **Client API** apps (`ClientAPIExecutor`, in-process mode); the legacy
@@ -101,12 +102,13 @@ Some tutorial files are kept as byte-identical copies of another file, and two g
   **derives** the pairs from the tree — every tutorial app against its template's `app/*.py` — and
   fails if a copy differs. The exception is a module that is inert in both trees, such as a
   docstring-only `__init__.py`, which may differ. It runs under `make -C fl-tutorials test` and the `fl-tutorials-tests.yml`
-  CI workflow (paths `fl-apps/flower/**`, `fl-tutorials/**`), so a new Flower tutorial is covered
+  CI workflow (paths include `fl-apps/**`, `fl-tutorials/**`), so a new Flower tutorial is covered
   the moment it exists — there is no list and no path filter to extend. Resync by copying the
   template file over the drifted copy.
 - **Tutorial-to-tutorial pairs, hand-listed.** These families are listed in
   [`scripts/check_tutorial_sync.sh`](../scripts/check_tutorial_sync.sh) (`PAIRS`), run by the
-  `fl-apps-check-tutorial-sync.yml` CI workflow on any push/PR touching the paths on either side:
+  `fl-apps-check-tutorial-sync.yml` CI workflow on any push to, or PR into, `develop` touching the paths
+  on either side:
   - **The Ark+ FLARE pair.** The two Ark+ evaluation tutorials share `data_utils.py` and
     `arkplus_flat_models.py` with each other; nothing in the tree says so, so the pairing is
     hand-listed. Watched paths include `fl-tutorials/nvflare/image_evaluation/**`. Resync by

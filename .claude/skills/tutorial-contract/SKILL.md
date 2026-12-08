@@ -37,9 +37,10 @@ file set:
 
 1. **Backend(s).** New tutorials usually ship on both, under the same `<name>`; single-backend is
    fine when the user says so (prostate is Flower-only; the image-generation tutorials are NVFLARE-only).
-2. **Job type** — one of the three `fl-apps` templates: `standard` (FedAvg training), `evaluation`
-   (no training, an uploaded checkpoint), `fed_opt`. It fixes the required files and the recipe /
-   template.
+2. **Job type** — one of the four `fl-apps` templates: `standard` (FedAvg training), `evaluation`
+   (no training, an uploaded checkpoint), `fed_opt`, `inference` (NVFLARE only: no training and no
+   labels; the model is in the FL client image or uploaded, so no checkpoint is required). It fixes
+   the required files and the recipe / template.
 3. **Data.** 2-D DICOM through MONAI, 3-D NIfTI converted by XNAT with labels as enrichment, or
    tabular / OMOP-only (`has_imaging=false` project, CPU is enough).
 4. **Dataset.** Reuse one under `fl-tutorials/datasets/` when the cohort fits. A new dataset is a
@@ -72,6 +73,7 @@ comments in the copied structural files — each explains a trap that has bitten
 | 2-D imaging classification | `image_classification/xray_classification` | `xray_classification` |
 | 3-D segmentation (NIfTI via XNAT, labels as enrichment) | `image_segmentation/3d_spleen_segmentation` | `3d_spleen_segmentation`; `3d_prostate_segmentation` for multi-series studies + an nnU-Net plan |
 | Evaluation of an uploaded checkpoint | `image_evaluation/3d_spleen_segmentation_evaluation`; `arkplus_*_evaluation` for several checkpoints | `3d_spleen_segmentation_evaluation` |
+| Inference with a model the image holds (no labels) | `image_inference/totalsegmentator_inference` | — |
 | Fine-tuning from a shipped checkpoint | `image_classification/arkplus_fine_tuning` (`SERVER_CHECKPOINT`, `AGGREGATE_ONLY_REGEX`) | — |
 | Generative | `image_generation/xray_diffusion` (one job); `image_generation/brain_mri_ldm_stage1_autoencoder` then `brain_mri_ldm_stage2_diffusion` (two jobs: the second trains in the first's frozen latent space) | — |
 
@@ -85,7 +87,7 @@ Layout `fl-tutorials/nvflare/<category>/<name>/`. Discovery is `$(wildcard */*/.
 directory counts as a tutorial **iff** it sits two levels down and carries a `.env.app`.
 `run-tutorial` matches `TUTORIAL=` on the basename, so names are unique across categories and
 backends. Reuse a category (`image_classification`, `image_segmentation`, `image_evaluation`,
-`image_generation`, `tabular_classification`, `tabular_causal_discovery`); never put an `__init__.py` in `nvflare/` or a
+`image_inference`, `image_generation`, `tabular_classification`, `tabular_causal_discovery`); never put an `__init__.py` in `nvflare/` or a
 category dir — a package named `nvflare` shadows the real one.
 
 | File | Role / trap |
@@ -93,7 +95,7 @@ category dir — a package named `nvflare` shadows the real one.
 | `.env.app` | The discovery marker and local-run env: `JOB_TYPE=…`, data paths relative to the tutorial (`../../../data/<dataset>/…`; `DEV_DATAFRAME` / `DEV_IMAGES_DIR`, or `SITE{N}_…` per site), `FLIP_PROJECT_ID=` and `FLIP_QUERY=` left empty, a commented `# NUM_ROUNDS=` / `# N_CLIENTS=` block. No licence header. |
 | `job.py` | Builds the FLIP recipe, stages `app_files/`, runs `SimEnv` or exports. Copy from `ehr_risk_prediction/job.py`; change the docstring, `--num_rounds` / `--workspace` defaults (`/tmp/nvflare/<short>`), and the recipe class. Do **not** declare `--export` / `--export-dir` — `Recipe.execute` strips them. |
 | `app_files/` | Everything the user uploads, flat (no package, no relative imports); the platform bundles exactly these into `app/custom/`. Required per job type: `fl-apps/nvflare/<job_type>/required_files.json` (flip-api refuses an upload missing one). |
-| `Makefile` | `run` (= `sim`), `sim`, `export`, `clean`. The `.env.app` export line and `$(abspath …)` on every data path are load-bearing: simulator workers run from the workspace dir. |
+| `Makefile` | `run` (= `sim`), `sim`, `export`, `clean`, `help`; every target a user types carries a `## ` description, which `make help` lists (tested). The `.env.app` export line and `$(abspath …)` on every data path are load-bearing: simulator workers run from the workspace dir. |
 | `query.sql` | Not uploaded; saved on the project. `--` Apache header. Single `SELECT` over `omop.*`, deterministic `ORDER BY`, literal `LIMIT`; `person_id` (the disclosure floor counts subjects) and `accession_id` for imaging. Byte-identical to the Flower twin's and pinned in `scripts/check_tutorial_sync.sh`. |
 | `.gitignore` | `fl_job/` (the export output). |
 | `docs/` | The README figure + its generator (`references/readme-shape.md`). |
@@ -115,7 +117,8 @@ category dir — a package named `nvflare` shadows the real one.
 - Recipes (`flip-utils/flip/nvflare/recipes/`): `FlipFedAvgRecipe(num_rounds, min_clients,
   train_script, train_args, project_id, query, local_rounds, model_id, percentile_privacy, …,
   aggregate_only_regex, best_model_metric, best_model_metric_minimize)`; `FlipFedOptRecipe` adds
-  `optimizer_args` / `lr_scheduler_args`; `FlipEvalRecipe` takes `eval_script="evaluator.py"`.
+  `optimizer_args` / `lr_scheduler_args`; `FlipEvalRecipe` takes `eval_script="evaluator.py"`;
+  `FlipInferenceRecipe` takes `eval_script="inference.py"` and needs no `models.py`.
   All expose `.job` for `stage_app_files`.
 - Tests you add by hand: a 2-D DICOM app read through MONAI `LoadImaged` → `tests/tutorial_apps.py`
   `DICOM_APPS` (the orientation suite then covers it); app-file unit tests mirror the path
@@ -221,6 +224,14 @@ template, required files present, template files byte-identical), `test_flower_m
   at run time; the e2e target points `QUERY_FILE` at the training tutorial's query. The demo
   recorder's segments 4–5 assume a training job, so do not record one until an evaluation variant
   exists — say so instead.
+- **Inference.** `inference.py` + `FlipInferenceRecipe` / the `inference` template; NVFLARE only.
+  No training, no labels, no `models.py`. A `models` entry in `config.json` may be empty (`{}`) when
+  the FL client image already holds the model, and then no checkpoint is uploaded. Weights are staged
+  host-side (`download-weights`) for the simulator, never fetched at run time. Import a heavy
+  third-party package inside the function that uses it: FLARE loads app files on the server too,
+  and the server image may not have the package. Masks are stored with `flip.add_mask` (a NIfTI label map
+  plus what each label is, so the trust's XNAT can draw it in OHIF) and the reply is counts; the simulator keeps the masks under `DEV_MASKS_DIR`
+  (`image_inference/totalsegmentator_inference`).
 - **Fine-tune / two-stage.** Fine-tune: `SERVER_CHECKPOINT` seeds round 0, `AGGREGATE_ONLY_REGEX`
   keeps the frozen backbone out of aggregation (Ark+; `prepare-checkpoint` converts the upstream
   pickle host-side under `process_tools/`). Two-stage: two `standard` jobs, the second
@@ -229,7 +240,7 @@ template, required files present, template files byte-identical), `test_flower_m
   NVFLARE only (`image_generation/brain_mri_ldm_*`). A flow diagram only where the loop cannot be
   said in two sentences, in plain words (`references/readme-shape.md`). `fed_opt` has a template and
   no tutorial yet.
-- **Weights and checkpoints** follow the root `AGENTS.md` security rule: no run-time download in
+- **Weights and checkpoints** follow the security rule in `fl-tutorials/AGENTS.md`: no run-time download in
   app code, every `torch.load` with `weights_only=True`, uploads `.safetensors` preferred
   (`test_offline_apps.py` is the guard).
 
@@ -245,7 +256,7 @@ make -C fl-tutorials run-tutorial TUTORIAL=<name> FL_BACKEND=flower  # Flower si
 
 The simulator is the only thing that proves the tutorial trains; report honestly which of the
 three ran, and check the host (`nvidia-smi`, `ls fl-tutorials/data`) before saying a GPU or a
-dataset is missing (the pre-release checklist in `CONTRIBUTING.md` runs `run-all-tutorials` on both
+dataset is missing (the pre-release checklist in `docs/developer/releasing.md` runs `run-all-tutorials` on both
 backends). Then the README (`references/readme-shape.md`) and the registrations
 (`references/registration-checklist.md`).
 

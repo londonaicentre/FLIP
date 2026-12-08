@@ -27,14 +27,16 @@ import pytest
 
 AWS_PROVIDER_DIR = Path(__file__).resolve().parent.parent
 MAKEFILE = AWS_PROVIDER_DIR / "Makefile"
+#: deploy-centralhub's body (FLIP#2324).
+DEPLOY_SCRIPT = AWS_PROVIDER_DIR / "scripts" / "deploy-centralhub.sh"
 
 
 def _tag_guard_regex() -> str:
-    """The grep -E pattern deploy-centralhub applies to TAG, un-escaped from the Makefile."""
-    text = MAKEFILE.read_text()
-    m = re.search(r"printf '%s' \"\$\$TAG\" \| grep -Eq '(?P<pattern>[^']+)'", text)
+    """The grep -E pattern deploy-centralhub applies to TAG, read from its script."""
+    text = DEPLOY_SCRIPT.read_text()
+    m = re.search(r"printf '%s' \"\$TAG\" \| grep -Eq '(?P<pattern>[^']+)'", text)
     assert m, "deploy-centralhub's TAG guard (printf … | grep -Eq '…') not found"
-    return m.group("pattern").replace("$$", "$")
+    return m.group("pattern")
 
 
 @pytest.mark.parametrize("tag", ["sha-badcff1", "v0.6.0", "v10.2.13"])
@@ -59,12 +61,10 @@ def _recipe(target: str) -> str:
 
 
 def _base_ref_shell() -> str:
-    """deploy-centralhub's base_ref() helper, un-escaped from the Makefile into runnable sh."""
-    recipe = _recipe("deploy-centralhub")
-    m = re.search(r"(base_ref\(\) \{.*?\n\t\}; \\)", recipe, re.S)
+    """deploy-centralhub's base_ref() helper, cut from its script into runnable sh."""
+    m = re.search(r"^(base_ref\(\) \{.*?^\})$", DEPLOY_SCRIPT.read_text(), re.S | re.M)
     assert m, "deploy-centralhub's base_ref() helper not found"
-    body = m.group(1).replace("$$", "$")
-    return "\n".join(line.rstrip(" \\").lstrip("\t") for line in body.splitlines())
+    return m.group(1)
 
 
 @pytest.mark.parametrize(
@@ -96,9 +96,9 @@ def test_base_ref_refuses_a_digest_only_reference() -> None:
 
 def test_both_deploy_loops_swap_the_tag_onto_the_stripped_reference() -> None:
     """The verify loop and the register loop must agree, or the deploy verifies A and registers B."""
-    recipe = _recipe("deploy-centralhub")
-    assert '"$${image%:*}:$$TAG"' not in recipe, "a tag swap on the raw (possibly digest-pinned) image reference"
-    assert recipe.count('base_ref "$$image" "$$service"') == 2, "both loops must resolve through base_ref()"
+    script = DEPLOY_SCRIPT.read_text()
+    assert '"${image%:*}:$TAG"' not in script, "a tag swap on the raw (possibly digest-pinned) image reference"
+    assert script.count('base_ref "$image" "$service"') == 2, "both loops must resolve through base_ref()"
 
 
 # ── Static goals run without the deploy env file (FLIP#1440) ─────────────────────────────────
@@ -136,6 +136,9 @@ COMPLETE_ENV = {
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "HUB_DOMAIN": "hub.example.invalid",
+    "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
+    "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FL_API_KEY": "probe",  # pragma: allowlist secret
 }
 
@@ -149,10 +152,87 @@ def _env_file(tmp_path: Path, **changes: str | None) -> Path:
 
 
 @pytest.mark.parametrize("hub", ["", "stag", "prod"])
-@pytest.mark.parametrize("goal", ["lint", "fmt-check", "tflint-lint", "checkov-lint", "help"])
+@pytest.mark.parametrize("goal", ["lint", "fmt-check", "tflint-lint", "checkov-lint", "help", "trigger-builds"])
 def test_a_static_goal_needs_no_env_file(goal: str, hub: str, tmp_path: Path) -> None:
     result = _make_dry_run(goal, f"HUB={hub}", tmp_path=tmp_path)
     assert result.returncode == 0, result.stderr
+
+
+def test_help_names_each_target_beside_its_description(tmp_path: Path) -> None:
+    """Three arguments went to two `%s`, so each line printed the raw grep line and then the target."""
+    result = subprocess.run(["make", "-s", "help"], cwd=AWS_PROVIDER_DIR, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "##" not in result.stdout, result.stdout
+    line = next(line for line in result.stdout.splitlines() if "print-tf-env" in line)
+    assert line.split("print-tf-env", 1)[1].strip().startswith("Print the resolved"), line
+
+
+def test_the_seeded_cognito_users_come_from_the_env_file(tmp_path: Path) -> None:
+    """They were two literals: another organisation's first admin account would have been the AI Centre's."""
+    env = _env_file(tmp_path, COGNITO_ADMIN_EMAIL="admin@example.org", COGNITO_RESEARCHER_EMAIL="res@example.org")
+    named = subprocess.run(
+        ["make", "-s", "print-tf-env", "HUB=stag", f"MAIN_ENV_FILE={env}"],
+        cwd=AWS_PROVIDER_DIR,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert "TF_VAR_flip_cognito_admin_email=admin@example.org" in named.stdout, named.stdout + named.stderr
+    assert "TF_VAR_flip_cognito_researcher_email=res@example.org" in named.stdout, named.stdout
+
+
+def _tf_env(tmp_path: Path, **changes: str | None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["make", "-s", "print-tf-env", "HUB=stag", f"MAIN_ENV_FILE={_env_file(tmp_path, **changes)}"],
+        cwd=AWS_PROVIDER_DIR,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize("value", [None, "", "<address>"])
+def test_a_seeded_user_with_no_address_is_refused(tmp_path: Path, value: str | None) -> None:
+    """No default (FLIP#2292): a default seeded someone else's mailbox, as a prevent_destroy user, into every hub."""
+    result = _tf_env(tmp_path, COGNITO_ADMIN_EMAIL=value)
+    assert result.returncode != 0
+    assert "COGNITO_ADMIN_EMAIL must be set" in result.stderr
+    assert "@gmail.com" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("goal", ["register-trusts", "deploy-centralhub", "rotate-trust-keys", "add-fl-kits"])
+def test_a_goal_that_runs_no_terraform_does_not_need_the_seeded_users(tmp_path: Path, goal: str) -> None:
+    """Only Terraform reads them: registering a trust or deploying an image must not ask for them."""
+    env = _env_file(tmp_path, COGNITO_ADMIN_EMAIL=None, COGNITO_RESEARCHER_EMAIL=None)
+    result = _make_dry_run(goal, "KIT=X", "N=1", tmp_path=tmp_path, env_file=env)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("goal", ["plan", "apply", "full-deploy"])
+def test_a_goal_that_runs_terraform_needs_the_seeded_users(tmp_path: Path, goal: str) -> None:
+    env = _env_file(tmp_path, COGNITO_ADMIN_EMAIL=None)
+    result = _make_dry_run(goal, tmp_path=tmp_path, env_file=env)
+    assert result.returncode != 0
+    assert "COGNITO_ADMIN_EMAIL must be set" in result.stderr
+
+
+def test_terraform_gets_the_hub_domain(tmp_path: Path) -> None:
+    result = _tf_env(tmp_path, HUB_DOMAIN="hub.example.org")
+    assert "TF_VAR_hub_domain=hub.example.org" in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("old_name", [None, "old.example.org"], ids=["unset", "old-name-only"])
+def test_a_terraform_goal_needs_the_hub_domain(tmp_path: Path, old_name: str | None) -> None:
+    """ALB_SUBDOMAIN became HUB_DOMAIN in v0.18 (FLIP#2383): an old env file stops, rather than plan an empty domain."""
+    result = _tf_env(tmp_path, HUB_DOMAIN=None, ALB_SUBDOMAIN=old_name)
+    assert result.returncode != 0
+    assert "HUB_DOMAIN must be set" in result.stderr
+    assert ("rename that key" in result.stderr) == (old_name is not None), result.stderr
+
+
+def test_none_seeds_no_researcher(tmp_path: Path) -> None:
+    skipped = _tf_env(tmp_path, COGNITO_RESEARCHER_EMAIL="none").stdout
+    assert re.search(r"^TF_VAR_flip_cognito_researcher_email=$", skipped, re.M), skipped
 
 
 def test_lint_runs_the_three_static_checks_ci_runs(tmp_path: Path) -> None:
@@ -267,25 +347,3 @@ def test_register_trusts_never_rotates_the_xnat_credentials(tmp_path: Path) -> N
     assert result.returncode == 0, result.stderr
     assert "generate_xnat_credentials --env-file " in result.stdout
     assert "--force" not in result.stdout
-
-
-# ── provision-local-trust stages a Flower kit (FLIP-SR-074) ──────────────────────────────────
-
-
-def test_provision_local_trust_stages_only_this_trusts_flower_files_privately(tmp_path: Path) -> None:
-    """The kit prefix holds the SuperLink's TLS key and every slot's credential; the stage dir is on a shared /tmp."""
-    kit = tmp_path / ".env.AZ1.stag"
-    kit_lines = ("TRUST_CODE=AZ1", "FL_BACKEND=flower", "FL_KIT_SLOT=Trust_3", "FL_KIT_SLOT_NUMBER=3")
-    kit.write_text("".join(f"{line}\n" for line in kit_lines))
-    env_file = _env_file(tmp_path, FL_BACKEND="flower", FLOWER_KIT_DATE="20261009")
-
-    result = _make_dry_run("provision-local-trust", "KIT=AZ1", f"KIT_FILE={kit}", tmp_path=tmp_path, env_file=env_file)
-
-    assert result.returncode == 0, result.stderr
-    staging = result.stdout.split("Downloading the FL participant kit", 1)[1].split("Flower kit staged", 1)[0]
-    sync = " ".join(staging.split("aws s3 sync", 1)[1].split("&&", 1)[0].split())
-    assert sync.endswith('--exclude "*" --include "certificates/ca.crt" --include "keys/supernode_credentials_3"'), (
-        f"the sync is not limited to the trust's own two files: {sync}"
-    )
-    assert "umask 077" in staging.split("aws s3 sync", 1)[0], "the staged credential is readable by other users"
-    assert "/tmp/AZ1_kit " not in staging, "a fixed path in /tmp can be prepared by another user"

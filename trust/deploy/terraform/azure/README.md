@@ -125,7 +125,7 @@ The trust goes onto the cluster from the hub admin's kit tarball (see [Joining a
 ```bash
 make join       TARBALL=<flip-trust-kit-…tar.gz> KIT=<CODE> HUB=<env>   # MOCK_PACS=1 on a test node
 make selftest
-make deploy     KIT=<CODE> HUB=<env>      # redeploy or upgrade from the installed kit
+make deploy     KIT=<CODE> HUB=<env>      # redeploy from the installed kit (release upgrades: trust/deploy/helm upgrade-trust-k8s)
 make clear-jobs                            # delete dcm2niix Jobs created before the conversion cap (asks first)
 ```
 
@@ -143,6 +143,10 @@ make kit-upload AZ_SUBSCRIPTION="$SUB" TARBALL=<flip-trust-kit-…tar.gz>
 make join       AZ_SUBSCRIPTION="$SUB" NAME=<that file name> KIT=<kit name> HUB=<env>
 make logs       AZ_SUBSCRIPTION="$SUB" UNIT=flip-join-<kit name>
 ```
+
+A kit downloaded from the FLIP UI goes in with `make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<download>
+KIT=<CODE> HUB=<env>` in place of `kit-upload` (it decrypts the file here and uploads the tarball
+`flip-trust-kit-<CODE>.tar.gz`), and on AKS with `make join FILE=<download> …` in place of `TARBALL=`.
 
 `join` fetches the kit with the node's identity, installs its kit file owner-only with the
 node's own settings appended, stages the FL kit for the client that reads it and runs

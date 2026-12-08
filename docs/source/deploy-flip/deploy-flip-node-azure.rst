@@ -177,17 +177,16 @@ again with ``FL_BACKEND=flower``.
    make logs         AZ_SUBSCRIPTION="$SUB" UNIT=flip-selftest-nvflare
    make report       AZ_SUBSCRIPTION="$SUB" FL_BACKEND=nvflare
 
-The report has twelve checks:
+The report checks:
 
 - the delivered kit, the kit staged for the FL client, and the kit file
 - the stack starting
-- the three API health endpoints
-- the sample data in OMOP and Orthanc (an imaging row, a study)
-- Orthanc refusing anonymous requests
-- a real DICOM C-STORE from Orthanc into XNAT
-- the FL client staying up
+- then everything an on-prem node checks after bring-up (:ref:`the list <onprem-node-check>`): the services, the sample data,
+  a real DICOM C-STORE from Orthanc into XNAT and its conversion, the FL client staying up, what the node's network
+  lets out, the FL client kept apart from the data stores, and no configuration drift
 
-An unreachable hub is expected at this stage, not a failure.
+The node has no hub at this stage, so the two hub rows are skipped and say why: an unreachable hub is not a failure.
+The drift row must pass here, on a stack started moments earlier.
 
 On a new node the first self-test takes about 20 minutes, most of it loading the mock OMOP and
 Orthanc data; later runs reuse that data and take about 10. ``make report`` shows the last
@@ -200,8 +199,8 @@ shows nothing until the first run ends.
    next; a second one is refused with
    ``Conflict: Run command extension execution is in progress``.
 
-The reports stay on the node, under ``/opt/flip/selftest/`` (``selftest-<backend>-<time>.md`` and
-``.json``), and ``make destroy`` deletes them: keep a copy of each ``make report`` first.
+The reports stay on the node, under ``/opt/flip/selftest/`` (``selftest-<backend>-<time>.md``,
+``.json`` and ``.html``), and ``make destroy`` deletes them: keep a copy of each ``make report`` first.
 
 .. _deploy-flip-node-azure-join:
 
@@ -233,9 +232,22 @@ operator uploads it to the kit drop and installs it with ``join``:
    make join       AZ_SUBSCRIPTION="$SUB" NAME=flip-trust-kit-<slot>-<date>.tar.gz KIT=<CODE> HUB=<env>
    make logs       AZ_SUBSCRIPTION="$SUB" UNIT=flip-join-<CODE>
 
+A kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) needs no hub admin and no tarball. It is
+encrypted and the node takes a plain tarball, so ``kit-upload-ui`` asks for the passphrase on your machine, packs the
+tarball, uploads it and removes its own copy:
+
+.. code-block:: bash
+
+   make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<downloaded file> KIT=<CODE> HUB=<env>
+   make join          AZ_SUBSCRIPTION="$SUB" NAME=flip-trust-kit-<CODE>.tar.gz KIT=<CODE> HUB=<env>
+
+The kit file it creates stays in your checkout as ``trust/.env.<CODE>.<env>``: keep it, because an update kit carries
+no keys and is merged into that file.
+
 ``join`` fetches the kit with the node's identity, installs its kit file (owner-only) with the
 node's own settings appended, stages the FL kit for the client that reads it and runs
-``up-onprem-trust``, whose readiness checklist must pass before anything starts. The node's FL
+``up-onprem-trust``, whose readiness checklist must pass before anything starts and which ends by
+checking the running stack (``make check-onprem-trust KIT=<CODE>`` on the node repeats that check). The node's FL
 client dials the hub's FL edge outbound. The edge admits only declared trust addresses, so the FLIP
 team must have added the node's egress address first (see :ref:`deploy-flip-node-azure-network`).
 

@@ -89,10 +89,12 @@ holoscan run my_flip_map-x64-workstation-dgpu-linux-amd64:latest -i <dicom-dir> 
 
 **Which model file to pass to `--models`:**
 
-- `model.ts` (TorchScript) works for both templates.
-- A directory bundle (`flip.export --form directory`) needs no `torch.jit`, but only `classification/`
-  can consume one in a packaged MAP. The SDK's `ModelFactory` does not recognise a directory bundle and
-  still hands `MonaiBundleInferenceOperator` a placeholder with no predictor, so `segmentation/` fails
+- `model.ts` (TorchScript) works for both templates. A TorchScript file is a program: loading it runs the code it
+  carries, so package only one you exported yourself from weights you trust.
+- A directory bundle (`flip.export --form directory`) needs no `torch.jit` and loads its weights with
+  `weights_only=True`, though it still runs the code in its `scripts/` and configs, so trust its source too. Only
+  `classification/` can consume one in a packaged MAP. The SDK's `ModelFactory` does not recognise a directory
+  bundle and still hands `MonaiBundleInferenceOperator` a placeholder with no predictor, so `segmentation/` fails
   inside inference.
 
 Verified on an RTX 5090. The packaging guide has the detail, and FLIP#1019 the background.
@@ -108,7 +110,7 @@ That matters because this corner is capped and the rest of the repo is not:
 | | Python | why |
 | --- | --- | --- |
 | `map-apps/` | **3.12, fixed** | `monai-deploy-app-sdk` declares `>=3.10,<3.14`; the holoscan CLI pins Ubuntu 24.04 package versions, so the base image must match |
-| everything else | `>=3.13,<3.14` | a deliberate cap (FLIP#1018); 3.14 waits on a `flwr/base` image built on it (FLIP#944) |
+| the repo's other uv projects | `>=3.13,<3.14` (`flip-utils` and `docs`: `>=3.13`) | a deliberate cap (FLIP#1018); 3.14 waits on a `flwr/base` image built on it (FLIP#944) |
 
 So when FLIP lifts its own cap to allow 3.14 or later, **leave these templates alone**. The cap is the App SDK's,
 it is not ours to lift, and it costs nothing: the MAP is a self-contained container. Bumping it

@@ -29,14 +29,6 @@ else
     RELOAD_OPTS="--reload --reload-dir ./fl_api"
 fi
 
-DEBUG_CMD="-Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5679 --wait-for-client"
 API_CMD="-m uvicorn fl_api.app:app --host 0.0.0.0 --port 8000 $RELOAD_OPTS"
 
-
-if [ "$DEBUG" = "true" ]; then
-    echo "🚨 Starting API in debug mode... "
-    exec uv run python $DEBUG_CMD $API_CMD
-else
-    echo "🚢 Starting API in normal mode... "
-    exec uv run python $API_CMD
-fi
+exec uv run python $API_CMD

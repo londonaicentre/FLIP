@@ -24,7 +24,7 @@
 #        so the networking account registers them once, with no sync
 #        machinery.
 #   Web: CloudFront + WAF → relay NLB (networking account) → firewall → TGW
-#        → the SAME internal NLB below on :{ALB_HTTPS_PORT} → flip-api ECS task.
+#        → the SAME internal NLB below on :{WEB_LISTENER_PORT} → flip-api ECS task.
 #        There is no ALB: ALB IPs rotate, which forced the networking account
 #        to run a target-sync Lambda per environment; the NLB's assigned IPs do
 #        not, so the relay registers them once — the FL leg's contract, shared
@@ -92,7 +92,7 @@ locals {
 data "aws_acm_certificate" "web_listener" {
   count = var.manage_dns ? 0 : 1
 
-  domain      = var.flip_alb_subdomain
+  domain      = var.hub_domain
   statuses    = ["ISSUED"]
   most_recent = true
 }
@@ -108,16 +108,18 @@ module "fl_internal_nlb_security_group" {
   # (a standalone apply) means no rules, since the module refuses a rule without a source.
   ingress_rules = length(var.networking_ingress_cidrs) == 0 ? [] : [
     {
-      # The edge-NLB → firewall → TGW path. Trust VPN CIDRs, when the VPN lands, go on this
-      # rule alone (concat here), never into networking_ingress_cidrs, which the web rule shares.
+      # The edge-NLB → firewall → TGW path, and a site-to-site VPN's. A VPN trust sends its
+      # API polling through the tunnel too, so the range its traffic arrives from belongs in
+      # networking_ingress_cidrs, which both rules share.
       port        = var.FL_SERVER_PORT
       description = "FL TCP from the networking-account edge NLB path"
       cidr_blocks = var.networking_ingress_cidrs
     },
     {
       # Web leg: the networking-account relay NLB (CloudFront VPC origin →
-      # relay → firewall → TGW) dials the internal NLB's web listener.
-      port        = var.ALB_HTTPS_PORT
+      # relay → firewall → TGW) dials the internal NLB's web listener, as does a
+      # VPN trust's trust-api through the tunnel.
+      port        = var.WEB_LISTENER_PORT
       description = "Web from the networking-account relay NLB path"
       cidr_blocks = var.networking_ingress_cidrs
     }
@@ -185,7 +187,7 @@ module "fl_server_internal_nlb" {
     # configured to offer. TLS ends here: the hop to the task stays HTTP, like
     # fl-server's job callbacks on the same port.
     "web-listener" = {
-      port            = var.ALB_HTTPS_PORT
+      port            = var.WEB_LISTENER_PORT
       protocol        = "TLS"
       certificate_arn = local.web_listener_certificate_arn
       ssl_policy      = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
@@ -230,7 +232,7 @@ resource "aws_ssm_parameter" "lza_web_port" {
   name        = "/flip/networking/web_port"
   description = "Workload-side web ingress port (the internal NLB's TLS web listener) - the relay NLB's target port on the networking side"
   type        = "String"
-  value       = tostring(var.ALB_HTTPS_PORT)
+  value       = tostring(var.WEB_LISTENER_PORT)
 }
 
 # Task-side admission for the internal NLB: without it the fl-server task admits

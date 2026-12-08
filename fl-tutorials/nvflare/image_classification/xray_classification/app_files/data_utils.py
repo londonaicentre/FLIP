@@ -68,12 +68,12 @@ def get_labels_from_radiology_row(
     return out_dict
 
 
-def get_lesion_label(in_batch: dict, lesions: LesionDict):
+def get_lesion_label(in_batch: dict, lesions: LesionDict) -> torch.Tensor:
     out_tensor = [in_batch[les.lesion] for les in sorted(lesions.items, key=lambda x: x.id)]
     return torch.stack(out_tensor, dim=1).float()
 
 
-def validate_lesions(in_lesions: list, lesions: LesionDict):
+def validate_lesions(in_lesions: list[str], lesions: LesionDict) -> list[str]:
     """
     Given a LesionsDict, verifies whether the the input lesions are valid and contained in LesionDict.
     """

@@ -56,6 +56,8 @@ STUB_ENV = {
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
+    "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FL_API_KEY": "probe",  # pragma: allowlist secret
 }
 
@@ -218,6 +220,8 @@ COMPOSE_ENV = {
     "AWS_REGION": "eu-west-2",
     "FLIP_TFSTATE_BUCKET_NAME": "flip-terraform-state-lza-stag",
     "AICENTRE_BUCKET_NAME": "probe-aicentre",
+    "COGNITO_ADMIN_EMAIL": "admin@example.invalid",
+    "COGNITO_RESEARCHER_EMAIL": "researcher@example.invalid",
     "FLIP_APP_BUNDLES_BUCKET_NAME": "probe-bundles",
     "FLIP_FL_RESULTS_BUCKET_NAME": "probe-results",
     "FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME": "probe-uploads",
@@ -231,7 +235,7 @@ COMPOSE_ENV = {
     "FL_API_KEY": "probe",  # pragma: allowlist secret
     "TRUST_API_KEY_HEADER": "X-Probe",  # pragma: allowlist secret
     "SES_VERIFIED_EMAIL": "probe@example.com",
-    "ALB_SUBDOMAIN": "alb",
+    "HUB_DOMAIN": "alb",
     "NLB_SUBDOMAIN": "nlb",
     "DOCKER_REGISTRY": "example.com/",
     "DOCKER_TAG": "probe",

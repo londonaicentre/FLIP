@@ -22,8 +22,9 @@ Can patient data leave the Trust?
 Why does a Trust show no count for my cohort?
    Each Trust suppresses results below its own disclosure threshold (``COHORT_QUERY_THRESHOLD``, default 10). A
    genuine zero looks the same as a small suppressed count, on purpose, so a response cannot reveal that a handful
-   of patients matched. The hub cannot lower a Trust's threshold. See :ref:`security` and
-   :doc:`components/component-trust-apis`.
+   of patients matched. The hub cannot lower a Trust's threshold. A query whose results have neither a
+   ``person_id`` nor an ``accession_id`` column cannot be counted and is suppressed too, so select one of them.
+   See :ref:`security` and :doc:`components/component-trust-apis`.
 
 Which FL framework should I write my app for?
    The one your deployment runs: each FL net runs one framework, and an app written for the other will not run there.
@@ -96,8 +97,8 @@ Which port does the federated-learning connection use?
 
 Does a Trust need a site-to-site VPN?
    Usually not. Everything FLIP does, the federated-learning connection included, is outbound TLS on 443. A VPN is
-   available where site policy forbids internet egress for the federated-learning traffic. See
-   :ref:`site-to-site-vpn`.
+   available where site policy forbids internet egress for the Trust's traffic to the hub. It then carries both the
+   federated-learning connection and the Trust API's polling. See :ref:`site-to-site-vpn`.
 
 Can the node sit behind the Trust's web proxy?
    Not yet. The node needs a direct route, through a firewall allow-list, to the destinations on
@@ -121,7 +122,8 @@ What happens if the node goes offline during training?
 How is a Trust upgraded to a new release?
    The Trust's operator runs one upgrade command when ready; nothing on the hub pushes an upgrade. A site runs the
    release its hub runs, and the command defaults to it. Never use the first-install commands on a live site: they
-   wipe the XNAT archive. See :ref:`admin-upgrading-sites`.
+   wipe the XNAT archive, and refuse a site whose XNAT holds data unless ``RESET_XNAT=1`` asks for that. See
+   :ref:`admin-upgrading-sites`.
 
 **************************
 For FLIP admins
@@ -146,5 +148,5 @@ How are a Trust's keys rotated?
    the site stays online while the refreshed kit goes to its operator, whose upgrade command restarts every
    trust-internal container together. ``REVOKE_OLD=1`` cuts the old key off at once, for a leaked key. XNAT's credentials
    do not rotate with it. See :ref:`deploy-central-hub-rotate-trust-keys`.
-   For a site on a Docker Compose host, **Issue new keys** in the Trust settings on My Trust does the same, cutting the
-   old key off at once, and downloads the new kit.
+   For a site on a Docker Compose host or Kubernetes, **Issue new keys** in the Trust settings on My Trust does the
+   same, cutting the old key off at once, and downloads the new kit.

@@ -26,7 +26,6 @@ from flip_api.utils.logger import logger
 router = APIRouter(prefix="/trust", tags=["trusts_services"])
 
 
-# [#114] ✅
 @router.get("/health", status_code=status.HTTP_200_OK, response_model=list[ITrustHealth])
 async def check_trusts_health(
     db: Session = Depends(get_session),

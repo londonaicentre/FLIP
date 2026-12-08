@@ -45,7 +45,7 @@ Quick checks, in order
 
    # 3. OMOP data is there
    kubectl exec -n flip-trust trust-release-flip-trust-omop-db-0 -- \
-     psql -U omop -d omop -c "SELECT COUNT(*) FROM omop.image_occurrence;"
+     psql -U postgres -d trustomopdb -c "SELECT COUNT(*) FROM omop.image_occurrence;"
 
    # 4. XNAT's retrieval queue and log
    kubectl exec -n flip-trust trust-release-flip-trust-xnat-db-0 -- psql -U xnat -d xnat -c \
@@ -69,6 +69,29 @@ Many entries below use ``$XNAT_POD``. If you jumped straight to one, set it firs
 **********************
 Pods and deployments
 **********************
+
+.. _ts-k8s-pending-install:
+
+Deploy refused: ``another operation (install/upgrade/rollback) is in progress``
+===============================================================================
+
+A first install that was stopped part-way leaves the release ``pending-install``, and Helm refuses every later
+``upgrade`` of it. The usual cause was an install started without ``values-secrets.yaml``: every pod waits in
+``CreateContainerConfigError`` on ``secret "flip-trust-secrets" not found`` until the wait budget runs out. The
+preflight now refuses that install before Helm runs.
+
+.. code-block:: shell
+
+   helm status trust-release -n flip-trust          # STATUS: pending-install
+   make -C trust/deploy/helm undeploy               # remove the half-made release (asks first)
+   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> --output-dir trust/deploy/helm
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
+
+Removing a release whose pods never started (``kubectl get pods`` shows only ``CreateContainerConfigError``) loses
+nothing a trust has stored: its databases were never started. A first install interrupted after its pods ran (a
+lost connection, Ctrl-C during the rollout or ``xnat-init`` wait) is also ``pending-install``, and ``undeploy``
+deletes the volumes it has already filled. Do not do this to a release that has run (``STATUS: deployed`` or ``failed`` after an upgrade); see
+:ref:`ts-k8s-pods-not-starting` instead.
 
 .. _ts-k8s-pods-not-starting:
 
@@ -314,6 +337,46 @@ leaves those keys alone:
 
 Helm 3 never raises this conflict.
 
+.. _ts-k8s-xnat-web-replicas-conflict:
+
+Upgrade refused: conflict on xnat-web's replicas
+================================================
+
+.. code-block:: text
+
+   Error: UPGRADE FAILED: conflict occurred while applying object
+   flip-trust/trust-release-flip-trust-xnat-web apps/v1, Kind=Deployment:
+   Apply failed with 1 conflict: conflict with "Python-urllib" using apps/v1: .spec.replicas
+
+The manager it names is ``Python-urllib`` or ``flip-xnat-db-migrate``. After a dump that succeeded XNAT is down:
+xnat-web is at 0 replicas, while xnat-db restores the dump on its new PostgreSQL major.
+
+**Cause.** An upgrade that moves xnat-db to a newer PostgreSQL major (v0.15.x or earlier to v0.17.0) runs a
+pre-upgrade hook that scales xnat-web to 0 to dump the database. Kubernetes makes whoever writes a field its owner,
+and Helm 4 applies the chart server-side and refuses a field another manager owns (Helm 3 never raises this
+conflict). v0.17.0's hook names no manager, so the owner is recorded as ``Python-urllib``, the name of the HTTP
+library it uses; a failed dump leaves the same claim, through the scale that starts xnat-web again. Later releases
+write as ``flip-xnat-db-migrate`` and remove their own claim, on every upgrade, so they only show this error when
+that removal failed. They do not remove a ``Python-urllib`` entry left by v0.17.0: that one stays until removed as
+below.
+
+**Fix.** Let xnat-db finish its restore (``kubectl -n flip-trust get pod trust-release-flip-trust-xnat-db-0``
+shows ``1/1``), then remove the entry of the manager the error names and upgrade again at the same tag:
+
+.. code-block:: shell
+
+   D=trust-release-flip-trust-xnat-web
+   M=Python-urllib  # or flip-xnat-db-migrate: the manager the error names
+   i=$(kubectl -n flip-trust get deploy $D --show-managed-fields -o json \
+     | python3 -c 'import json,sys; m=json.load(sys.stdin)["metadata"]["managedFields"]; print(next((n for n,e in enumerate(m) if e["manager"]==sys.argv[1]), ""))' "$M")
+   [ -n "$i" ] || echo "no $M entry on $D: nothing to remove"
+   kubectl -n flip-trust patch deploy $D --type=json -p "[{\"op\":\"test\",\"path\":\"/metadata/managedFields/$i/manager\",\"value\":\"$M\"},{\"op\":\"remove\",\"path\":\"/metadata/managedFields/$i\"}]"
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=<tag>
+
+The ``test`` operation makes the patch refuse to remove anything but that entry. The upgrade needs no ``FORCE=1``
+(that only allows a downgrade), and it ends with ``xnat-init``. Do not use ``--force-conflicts``, for the reason in
+:ref:`ts-k8s-secret-conflict`.
+
 .. _ts-k8s-recreate-forbidden:
 
 Upgrade refused: ``rollingUpdate: Forbidden`` on a ``Recreate`` Deployment
@@ -348,8 +411,8 @@ Deploy reports ``xnat-init did not complete``
 =============================================
 
 **Symptom.** ``make deploy`` (or ``deploy-trust-k8s`` / ``upgrade-trust-k8s``) prints ``the release is live and
-rolled out, but xnat-init did not complete`` after ``❌  XNAT init failed — check logs:``. A plain ``helm install``
-or ``helm upgrade`` of the chart, which still runs ``xnat-init`` as a hook, reports the same thing as
+rolled out, but xnat-init did not complete`` after ``❌  XNAT init failed (<reason>) — check logs:``. A plain
+``helm install`` or ``helm upgrade`` of the chart, which still runs ``xnat-init`` as a hook, reports the same thing as
 ``resource Job/flip-trust/trust-release-flip-trust-xnat-init not ready``.
 
 **Cause.** The ``xnat-init`` job, which configures XNAT after each install or upgrade, ran longer than the wait
@@ -357,12 +420,12 @@ budget, or failed. The release is already applied and rolled out by then; only X
 unfinished. A job that fails ends the wait at once and its log follows the message; see the next entry for the most
 common failure on a cluster you run yourself.
 
-**Fix.** Time one run of the job, then deploy with a larger budget (the default is ``30m``):
+**Fix.** Time one run of the job, then deploy with a larger budget (the default is ``45m``):
 
 .. code-block:: shell
 
    kubectl get job -n flip-trust -w
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=90m
 
 If the job is wedged rather than slow, run ``make -C trust/deploy/helm xnat-init`` on its own, where its logs are
 easy to read; the release does not need deploying again. "The wait budget" under Step 4
@@ -523,7 +586,7 @@ duration:
 
 .. code-block:: shell
 
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=90m
 
 If a stalled pod from reason 2 is still stuck, delete it (``kubectl -n flip-trust delete pod <pod>``) so the new one
 can take the volume. Then confirm the pod was replaced and send a test study:
@@ -795,7 +858,7 @@ finish; the job controller retries each at most a minute apart.
    kubectl get jobs -n flip-trust -l XNAT_PROJECT -o json | jq -r '.items[]
      | select(.spec.template.spec.containers[0].resources.limits.cpu != null) | .metadata.name'
 
-**Fix.** If the registration still shows ``1000`` / ``1``, run ``helm upgrade`` (it re-runs the ``xnat-init`` hook).
+**Fix.** If the registration still shows ``1000`` / ``1``, run ``make -C trust/deploy/helm xnat-init``.
 Then delete the jobs the last command lists (``... | xargs kubectl delete job -n flip-trust``). The scans they were
 for stay unconverted, so relaunch dcm2niix on them (:ref:`ts-k8s-nifti-backlog`); the cap paces them.
 ``make -C trust/deploy/helm selftest`` checks that a conversion completes.
@@ -883,7 +946,7 @@ are archived a few minutes later.
 The chart refuses to render with a real PACS
 ============================================
 
-With ``pacs.host`` set to the Trust's PACS, ``helm`` stops with a message starting ``pacs.host is <host> but …``.
+With ``pacs.host`` set to the Trust's PACS, ``helm`` stops with a message starting ``pacs.host is <host>``.
 Each message names its fix:
 
 .. list-table::
@@ -1184,8 +1247,8 @@ Defaults for the mocked Orthanc; a real PACS overrides them through the values n
      - Answers C-FIND and C-MOVE
 
 XNAT queries the PACS under the receiver's own AE title, so there is no separate AE for imaging-api. The receiver's
-expected settings in XNAT's database are ``ae_title=XNAT, port=8104, direct_archive=t, custom_processing=t,
-identifier=dqrObjectIdentifier``:
+expected settings in XNAT's database are ``ae_title=FLIP_XNAT`` (``xnat.web.dicomAet``), ``port=8104,
+direct_archive=t, custom_processing=t, identifier=dqrObjectIdentifier``:
 
 .. code-block:: shell
 
@@ -1210,7 +1273,7 @@ The chart ships no DICOM test pod. Start a throwaway pod from any image with DCM
    kubectl exec -n flip-trust <dcmtk-pod> -- findscu -aet DCMTK -aec ORTHANC orthanc 4242 \
      -k "QueryRetrieveLevel=STUDY" -k "StudyInstanceUID=" -k "AccessionNumber="
    # Send one study to XNAT
-   kubectl exec -n flip-trust <dcmtk-pod> -- movescu -aet DCMTK -aec ORTHANC -aem XNAT orthanc 4242 \
+   kubectl exec -n flip-trust <dcmtk-pod> -- movescu -aet DCMTK -aec ORTHANC -aem FLIP_XNAT orthanc 4242 \
      -k "QueryRetrieveLevel=STUDY" -k "StudyInstanceUID=<uid>"
 
 Aim C-ECHO at ``xnat-web-dicom``, not ``xnat-web``, which serves the web console only. A passing C-ECHO does not

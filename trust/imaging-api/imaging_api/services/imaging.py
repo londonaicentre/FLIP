@@ -20,6 +20,7 @@ from imaging_api.routers.schemas import (
     ImportStudyRequest,
     ImportStudyResponse,
     PacsStatus,
+    RegisteredPacs,
     Study,
     StudyQuery,
 )
@@ -38,6 +39,85 @@ XNAT_DQR_REQUEST_TIMEOUT = 300
 def _describe_pacs(registration: dict[str, Any]) -> str:
     """Names a PACS registration for an error message: its AE title and XNAT id, never its host."""
     return f"'{registration.get('aeTitle')}' (id {registration.get('id')})"
+
+
+def _list_queryable_pacs(headers: dict[str, str]) -> list[dict[str, Any]]:
+    """
+    Lists the queryable PACS registered in XNAT.
+
+    Args:
+        headers (dict[str, str]): XNAT authentication headers.
+
+    Returns:
+        list[dict[str, Any]]: The registrations, as XNAT lists them.
+
+    Raises:
+        imaging_api.utils.exceptions.XnatFetchError: If XNAT cannot be reached, answers other than 200,
+            or returns a listing that is not a list of registrations.
+    """
+    # queryable=true: DQR's import refuses any other PACS. DQR also leaves a disabled PACS out of this list.
+    try:
+        response = requests.get(
+            xnat_url("xapi", "pacs", query={"queryable": "true"}),
+            headers=headers,
+            timeout=XNAT_REQUEST_TIMEOUT,
+        )
+    except requests.RequestException as e:
+        raise XnatFetchError(f"Could not list the PACS registered in XNAT: {e}") from e
+    if response.status_code != 200:
+        raise XnatFetchError(f"Could not list the PACS registered in XNAT: HTTP {response.status_code}")
+    try:
+        registrations = response.json()
+    except ValueError as e:
+        raise XnatFetchError(f"XNAT's PACS listing is not JSON: {e}") from e
+    if not isinstance(registrations, list) or not all(isinstance(p, dict) for p in registrations):
+        raise XnatFetchError("XNAT's PACS listing is not a list of PACS registrations")
+    return registrations
+
+
+def _default_pacs_id(registrations: list[dict[str, Any]]) -> int:
+    """
+    Picks the id of the one PACS flagged as the default query/retrieve PACS.
+
+    Args:
+        registrations (list[dict[str, Any]]): The queryable PACS, from ``_list_queryable_pacs``.
+
+    Returns:
+        int: The id of the default query/retrieve PACS.
+
+    Raises:
+        imaging_api.utils.exceptions.XnatFetchError: If the default PACS has no usable id.
+        imaging_api.utils.exceptions.NotFoundError: If no queryable PACS is flagged as the default.
+        Exception: If more than one is.
+    """
+    defaults = [p for p in registrations if p.get("defaultQueryRetrievePacs") is True]
+    if not defaults:
+        found = ", ".join(_describe_pacs(p) for p in registrations) or "none"
+        raise NotFoundError(
+            f"XNAT has no PACS flagged as the default query/retrieve PACS (queryable PACS found: {found}), "
+            "so DQR answers every query 404. Re-run XNAT's configure step (configure-xnat.sh; the xnat-init "
+            "job on Kubernetes): it registers the trust's PACS, or restores the flag on it. A PACS disabled in "
+            "DQR's admin page is not listed either, and the configure step does not re-enable it."
+        )
+    if len(defaults) > 1:
+        raise Exception(
+            f"XNAT flags {len(defaults)} PACS as the default query/retrieve PACS "
+            f"({', '.join(_describe_pacs(p) for p in defaults)}); expected exactly one. "
+            "A trust XNAT has one default PACS: re-run XNAT's configure step, which flags only the PACS the "
+            "kit names as the default."
+        )
+
+    chosen = defaults[0]
+    try:
+        pacs_id = int(chosen["id"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise XnatFetchError(
+            f"XNAT's default query/retrieve PACS {_describe_pacs(chosen)} has no usable id ({e!r})"
+        ) from e
+
+    # Debug, not info: trust-api's health probe resolves through here every 30 seconds.
+    logger.debug(f"Resolved the default query/retrieve PACS {_describe_pacs(chosen)}")
+    return pacs_id
 
 
 def resolve_default_pacs_id(headers: dict[str, str]) -> int:
@@ -61,51 +141,7 @@ def resolve_default_pacs_id(headers: dict[str, str]) -> int:
         imaging_api.utils.exceptions.NotFoundError: If no queryable PACS is flagged as the default.
         Exception: If more than one is.
     """
-    # queryable=true: DQR's import refuses any other PACS. DQR also leaves a disabled PACS out of this list.
-    try:
-        response = requests.get(
-            xnat_url("xapi", "pacs", query={"queryable": "true"}),
-            headers=headers,
-            timeout=XNAT_REQUEST_TIMEOUT,
-        )
-    except requests.RequestException as e:
-        raise XnatFetchError(f"Could not list the PACS registered in XNAT: {e}") from e
-    if response.status_code != 200:
-        raise XnatFetchError(f"Could not list the PACS registered in XNAT: HTTP {response.status_code}")
-    try:
-        registrations = response.json()
-    except ValueError as e:
-        raise XnatFetchError(f"XNAT's PACS listing is not JSON: {e}") from e
-    if not isinstance(registrations, list) or not all(isinstance(p, dict) for p in registrations):
-        raise XnatFetchError("XNAT's PACS listing is not a list of PACS registrations")
-
-    defaults = [p for p in registrations if p.get("defaultQueryRetrievePacs") is True]
-    if not defaults:
-        found = ", ".join(_describe_pacs(p) for p in registrations) or "none"
-        raise NotFoundError(
-            f"XNAT has no PACS flagged as the default query/retrieve PACS (queryable PACS found: {found}), "
-            "so DQR answers every query 404. Re-run XNAT's configure step (configure-xnat.sh; the xnat-init "
-            "job on Kubernetes): it registers the trust's PACS, or restores the flag on it. A PACS disabled in "
-            "DQR's admin page is not listed either, and the configure step does not re-enable it."
-        )
-    if len(defaults) > 1:
-        raise Exception(
-            f"XNAT flags {len(defaults)} PACS as the default query/retrieve PACS "
-            f"({', '.join(_describe_pacs(p) for p in defaults)}); expected exactly one. "
-            "A trust XNAT retrieves from one PACS: remove the extra registration in XNAT's admin UI."
-        )
-
-    chosen = defaults[0]
-    try:
-        pacs_id = int(chosen["id"])
-    except (KeyError, TypeError, ValueError) as e:
-        raise XnatFetchError(
-            f"XNAT's default query/retrieve PACS {_describe_pacs(chosen)} has no usable id ({e!r})"
-        ) from e
-
-    # Debug, not info: trust-api's health probe resolves through here every 30 seconds.
-    logger.debug(f"Resolved the default query/retrieve PACS {_describe_pacs(chosen)}")
-    return pacs_id
+    return _default_pacs_id(_list_queryable_pacs(headers))
 
 
 def ping_registered_pacs(headers: dict[str, str]) -> PacsStatus:
@@ -116,18 +152,38 @@ def ping_registered_pacs(headers: dict[str, str]) -> PacsStatus:
     the id XNAT assigned. Resolving per call means a PACS re-registered under a new id while
     imaging-api stays up is pinged at its new id on the next probe — there is no stale id to drop.
 
+    The status is the default PACS's. ``registered`` lists every queryable PACS XNAT holds, and only the default is
+    pinged: XNAT's echo of a PACS it cannot reach takes minutes, which would hold this answer back past the caller's
+    timeout. A caller pings each of the others by id (FLIP#2015).
+
     Args:
         headers (dict[str, str]): XNAT authentication headers.
 
     Returns:
-        PacsStatus: Status of the PACS system.
+        PacsStatus: Status of the default PACS, with every registered PACS listed under ``registered``.
 
     Raises:
         imaging_api.utils.exceptions.NotFoundError: If XNAT has no default query/retrieve PACS, or no
             longer has the resolved one when it is pinged.
         Exception: If the PACS cannot be resolved (see ``resolve_default_pacs_id``) or the ping fails.
     """
-    return ping_pacs(resolve_default_pacs_id(headers), headers)
+    registrations = _list_queryable_pacs(headers)
+    status = ping_pacs(_default_pacs_id(registrations), headers)
+    status.registered = []
+    for registration in registrations:
+        try:
+            pacs_id = int(registration["id"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning(f"XNAT lists a PACS with no usable id: {_describe_pacs(registration)}")
+            continue
+        status.registered.append(
+            RegisteredPacs(
+                pacsId=pacs_id,
+                aeTitle=registration.get("aeTitle"),
+                default=registration.get("defaultQueryRetrievePacs") is True,
+            )
+        )
+    return status
 
 
 def ping_pacs(pacs_id: int, headers: dict[str, str]) -> PacsStatus:

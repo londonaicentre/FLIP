@@ -78,7 +78,6 @@ def get_user_permissions(user_id: UUID, db: Session) -> list[Permission]:
     return user_permissions
 
 
-# [#114] ✅
 @router.get(
     "/{user_id}/permissions",
     response_model=UserPermissionsResponse,
