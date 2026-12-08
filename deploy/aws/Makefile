@@ -535,7 +535,7 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 	@echo "   ✓ The platform's VPC (never this stack's)"
 	@echo ""
 	@echo "🗑️  DESTROYING:"
-	@echo "   • RDS database (PostgreSQL) — no final snapshot"
+	@echo "   • RDS database (PostgreSQL) — $(if $(filter prod,$(ENV_CLASS)),after a final snapshot (flip-database-final-<UTC time>),no final snapshot on $(ENV_CLASS))"
 	@echo "   • The SSM bastion EC2, its key pair and instance role"
 	@echo "   • Security groups"
 	@echo "   • SES email templates"

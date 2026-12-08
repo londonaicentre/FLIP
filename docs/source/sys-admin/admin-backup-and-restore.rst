@@ -54,7 +54,7 @@ but takes no final snapshot.
      - Projects, cohort queries, models, FL jobs with their metrics and logs, registered trusts (hashes of their
        credentials) and FL kit-slot assignments, user roles and profiles, access requests, audit records.
      - Automated backups kept for **7 days** and deletion protection, on every estate. Production-grade estates
-       only: a final snapshot (``flip-database-final-…``) when Terraform deletes the instance.
+       only: a final snapshot (``flip-database-final-…``) when Terraform or ``make destroy`` deletes the instance.
      - No.
    * - Model files bucket (``…-model-files-uploads``)
      - Model files uploaded by researchers, before and after the malware scan.
@@ -110,7 +110,8 @@ It lists what it will remove and asks you to type ``yes``.
 
 It **removes**:
 
-- the database (once you have lifted its deletion protection), with its parameter and subnet groups;
+- the database (once you have lifted its deletion protection), after a final snapshot on production-grade estates,
+  with its parameter and subnet groups;
 - the bastion, the security groups, the EC2 IAM role and the key pairs;
 - the SES email templates;
 - any resources Terraform finds depend on these.
@@ -120,10 +121,11 @@ certificates and Route 53 records, the CloudWatch logs, and the platform's VPC (
 
 .. warning::
 
-   **The destroy command never takes a final snapshot of the database.** It deletes the instance directly with
-   ``--skip-final-snapshot`` rather than through Terraform, and does not ask AWS to keep its automated backups.
-   Deletion protection stops it on every estate; if you remove the protection, take a manual snapshot (below) before
-   you run ``make destroy``.
+   **On staging the destroy command takes no final snapshot of the database**, and on every estate AWS deletes the
+   automated backups with the instance. With ``HUB=prod`` it deletes the instance with a final snapshot,
+   ``flip-database-final-<UTC time>``, and stops before destroying anything else if that snapshot is not available
+   afterwards. Deletion protection stops it on every estate; if you remove the protection on staging, take a manual
+   snapshot (below) before you run ``make destroy``.
 
 Recommended backups
 ===================
