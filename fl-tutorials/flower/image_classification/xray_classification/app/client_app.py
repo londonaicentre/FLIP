@@ -23,7 +23,7 @@ from logging import INFO
 from pathlib import Path
 
 import torch
-from flip.flower.identity import client_identity, partition_cohort
+from flip.flower.identity import check_splits_are_populated, client_identity, partition_cohort, partition_count
 from flip.flower.model_state import exchange_arrays, load_exchange_arrays
 from flip.flower.privacy import flip_local_dp_mod
 from flwr.app import ConfigRecord, Context, Message, MetricRecord, RecordDict
@@ -118,6 +118,13 @@ def train(msg: Message, context: Context) -> Message:
         val_split=val_split,
         test_split=test_split,
         is_test=False,
+    )
+    # The fractions are of patients, so a site with a handful of them can draw an empty split.
+    check_splits_are_populated(
+        {"train": len(train_datalist), "val": len(val_datalist)},
+        cohort_rows=len(flip_utils.dataframe),
+        client_name=client_name,
+        num_partitions=partition_count(context),
     )
 
     train_dataset = Dataset(train_datalist, transform=get_xray_transforms(is_validation=False))

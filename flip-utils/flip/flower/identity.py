@@ -303,7 +303,8 @@ def cohort_splits(
     the simulator per simulated node). It is not kept when the handler raises, nor across a SuperNode
     restart on in-memory state; the split is then made again from the cohort as it stands. The kept
     split is also made again when the fractions or the seed differ from the ones it was made with, or
-    when the cohort holds a patient it does not know.
+    when it shares nobody with the cohort. A patient the kept split does not know joins training, and
+    nobody else moves: an approved cohort never grows on the platform, but a local CSV can.
 
     Args:
         dataframe: The site's cohort; needs ``accession_id``. Rows with no accession id are ignored.
@@ -320,39 +321,55 @@ def cohort_splits(
     """
     rows = dataframe[dataframe["accession_id"].notna()]
     persons = rows["person_id"] if "person_id" in rows.columns else [None] * len(rows)
-    unit_of: dict[str, str] = {}
+    # An accession on several rows takes the smallest patient any of them names, and its own id only
+    # when none does, so the unit does not depend on the order the rows arrive in.
+    patients_of: dict[str, set[str]] = {}
     for accession_id, person_id in zip(rows["accession_id"], persons, strict=True):
-        unit = _split_unit("accession", accession_id) if pd.isna(person_id) else _split_unit("person", person_id)
-        unit_of.setdefault(str(accession_id), unit)
+        patients = patients_of.setdefault(str(accession_id), set())
+        if not pd.isna(person_id):
+            patients.add(_split_unit("person", person_id))
+    unit_of = {
+        accession_id: min(patients) if patients else _split_unit("accession", accession_id)
+        for accession_id, patients in patients_of.items()
+    }
     units = set(unit_of.values())
 
     split_of_unit: dict[str, str] | None = None
+    changed = False
     if context is not None and SPLITS_STATE_KEY in context.state:
         kept = context.state[SPLITS_STATE_KEY]
         if (kept["val-split"], kept["test-split"], kept["seed"]) != (float(val_split), float(test_split), int(seed)):
             logger.warning("The run's kept split was made with other fractions or another seed; splitting again.")
         else:
             split_of_unit = {str(unit): name for name in SPLIT_NAMES for unit in cast(list[str], kept[name])}
-            if not units <= split_of_unit.keys():
-                logger.warning(
-                    "The cohort holds %d patient(s) or study(ies) the run's kept split does not know; splitting again.",
-                    len(units - split_of_unit.keys()),
-                )
+            unknown = units - split_of_unit.keys()
+            if unknown and len(unknown) == len(units):
+                logger.warning("The run's kept split shares nobody with this cohort; splitting again.")
                 split_of_unit = None
+            elif unknown:
+                # Splitting everybody again would move test and validation cases into training.
+                logger.warning(
+                    "The cohort holds %d patient(s) or study(ies) the run's kept split does not know; "
+                    "they join training and nobody else moves.",
+                    len(unknown),
+                )
+                split_of_unit.update(dict.fromkeys(unknown, "train"))
+                changed = True
 
     if split_of_unit is None:
         split_of_unit = assign_splits(units, val_split, test_split, seed=seed)
-        if context is not None:
-            from flwr.common import ConfigRecord
+        changed = True
+    if changed and context is not None:
+        from flwr.common import ConfigRecord
 
-            record: dict[str, float | int | list[str]] = {
-                "val-split": float(val_split),
-                "test-split": float(test_split),
-                "seed": int(seed),
-            }
-            for name in SPLIT_NAMES:
-                record[name] = sorted(unit for unit, split in split_of_unit.items() if split == name)
-            context.state[SPLITS_STATE_KEY] = ConfigRecord(record)  # type: ignore[arg-type]
+        record: dict[str, float | int | list[str]] = {
+            "val-split": float(val_split),
+            "test-split": float(test_split),
+            "seed": int(seed),
+        }
+        for name in SPLIT_NAMES:
+            record[name] = sorted(unit for unit, split in split_of_unit.items() if split == name)
+        context.state[SPLITS_STATE_KEY] = ConfigRecord(record)  # type: ignore[arg-type]
 
     return {accession_id: split_of_unit[unit] for accession_id, unit in unit_of.items()}
 

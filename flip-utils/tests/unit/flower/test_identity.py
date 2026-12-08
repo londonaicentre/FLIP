@@ -201,7 +201,7 @@ def _members(splits: dict[str, str], name: str) -> set[str]:
 
 
 def test_assign_splits_covers_the_cohort_with_exact_counts():
-    """Every id gets exactly one split, and the counts are the int(fraction * n) the tutorials used."""
+    """Every id gets exactly one split, and the counts are exactly int(fraction * n)."""
     splits = assign_splits(_ids(23), val_split=0.2, test_split=0.3)
 
     assert set(splits) == set(_ids(23))
@@ -325,12 +325,38 @@ def test_cohort_splits_ignores_rows_without_an_accession_and_repeated_rows():
     assert set(cohort_splits(cohort, 0.0, 0.0)) == {"a", "b"}
 
 
-def test_cohort_splits_splits_again_for_other_fractions_or_an_unknown_patient():
+def test_cohort_splits_splits_again_for_other_fractions_or_another_cohort():
     """The kept split answers for one cohort and one configuration only."""
     context = _run_context()
-    cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=context)
+    first = cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=context)
 
     assert set(cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.0, 0.0, context=context).values()) == {"train"}
-    grown = cohort_splits(pd.DataFrame({"accession_id": _ids(20)}), 0.0, 0.0, context=context)
-    assert set(grown) == set(_ids(20))
-    assert len(context.state[SPLITS_STATE_KEY]["train"]) == 20
+    cohort_splits(pd.DataFrame({"accession_id": _ids(10)}), 0.2, 0.2, context=context)
+    other = cohort_splits(pd.DataFrame({"accession_id": [f"other{i}" for i in range(10)]}), 0.2, 0.2, context=context)
+    assert len(_members(other, "test")) == 2
+    assert len(first) == 10
+
+
+def test_a_patient_the_kept_split_does_not_know_joins_training_and_moves_nobody():
+    """A cohort that grows mid-run must not be split again: that would move test cases into training."""
+    context = _run_context()
+    first = cohort_splits(pd.DataFrame({"accession_id": _ids(20)}), 0.2, 0.2, context=context)
+
+    grown = cohort_splits(pd.DataFrame({"accession_id": _ids(23)}), 0.2, 0.2, context=context)
+    again = cohort_splits(pd.DataFrame({"accession_id": _ids(23)}), 0.2, 0.2, context=context)
+
+    assert _moved(first, {key: grown[key] for key in first}) == {}
+    assert {grown[key] for key in ("acc20", "acc21", "acc22")} == {"train"}
+    assert again == grown
+
+
+def test_an_accession_on_several_rows_has_one_unit_whatever_the_row_order():
+    """One row per series, one of them without a patient: the study still follows its patient."""
+    rows = pd.DataFrame({"accession_id": ["a", "a", "b", "c"], "person_id": [None, 7, 7, 8]})
+    context = _run_context()
+
+    first = cohort_splits(rows, 0.0, 0.0, context=context)
+    cohort_splits(rows.iloc[::-1], 0.0, 0.0, context=context)
+
+    assert set(first) == {"a", "b", "c"}
+    assert sorted(context.state[SPLITS_STATE_KEY]["train"]) == ["person:7", "person:8"]

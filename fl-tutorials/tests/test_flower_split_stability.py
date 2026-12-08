@@ -39,6 +39,9 @@ import requests
 from tutorial_apps import TUTORIALS_ROOT, app_package
 
 ACCESSIONS = [f"acc{index:02d}" for index in range(20)]
+# Two studies per patient: a split is of patients, and both studies must land in it.
+PATIENT_OF = {accession: index // 2 for index, accession in enumerate(ACCESSIONS)}
+PATIENTS = len(set(PATIENT_OF.values()))
 VAL_SPLIT = 0.2
 TEST_SPLIT = 0.3
 
@@ -116,7 +119,9 @@ class Site:
             module.pydicom = MagicMock()  # the header read; a touched file is not a DICOM
         for accession in ACCESSIONS:
             loader.make_accession(root / accession)
-        self.cohort = pd.DataFrame({"accession_id": ACCESSIONS, "Effusion": "Yes"})
+        self.cohort = pd.DataFrame(
+            {"accession_id": ACCESSIONS, "person_id": [PATIENT_OF[a] for a in ACCESSIONS], "Effusion": "Yes"}
+        )
         # One Context for the whole run: Flower hands every round and evaluate() the same state.
         self.context = SimpleNamespace(state={})
 
@@ -166,13 +171,17 @@ def test_splits_are_disjoint_and_cover_the_cohort(site: Site) -> None:
     splits = site.splits()
     per_accession = site.loader.images_per_accession
 
-    assert len(splits["test"]) == int(TEST_SPLIT * len(ACCESSIONS)) * per_accession
-    assert len(splits["val"]) == int(VAL_SPLIT * len(ACCESSIONS)) * per_accession
+    assert len(splits["test"]) == int(TEST_SPLIT * PATIENTS) * 2 * per_accession
+    assert len(splits["val"]) == int(VAL_SPLIT * PATIENTS) * 2 * per_accession
     members = {name: set(accessions) for name, accessions in splits.items()}
     assert not members["train"] & members["val"]
     assert not members["train"] & members["test"]
     assert not members["val"] & members["test"]
     assert members["train"] | members["val"] | members["test"] == set(ACCESSIONS)
+    patients = {name: {PATIENT_OF[accession] for accession in accessions} for name, accessions in members.items()}
+    assert not patients["train"] & patients["val"]
+    assert not patients["train"] & patients["test"]
+    assert not patients["val"] & patients["test"]
 
 
 @pytest.mark.parametrize("failing_split", ["train", "val", "test"])
