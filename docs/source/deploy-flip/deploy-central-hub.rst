@@ -132,8 +132,7 @@ Prerequisites
      - ``prod``
      - production
 
-With ``HUB=prod``, Terraform takes a final snapshot before it deletes the database instance; staging does not.
-``make destroy`` deletes it with no final snapshot on either.
+With ``HUB=prod``, deleting the database instance takes a final snapshot first; staging does not.
 
 ************************
 Required IAM permissions

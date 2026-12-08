@@ -781,7 +781,7 @@ make destroy HUB=<stag|prod>
 **What gets destroyed:**
 
 - Central Hub SSM bastion instance, its key pair, instance profile and IAM role
-- RDS database, with no final snapshot (refused while deletion protection is on, see
+- RDS database, after a final snapshot in `prod` (refused while deletion protection is on, see
   [RDS lifecycle](#rds-lifecycle-stag-vs-prod)), and its parameter and subnet groups
 - The bastion, RDS and ALB security groups (the VPC and subnets are the platform's)
 - SES email templates
@@ -803,7 +803,7 @@ The RDS instance behaves differently per environment, driven by `TF_VAR_environm
 | `deletion_protection`              | `true`           | `true`                            |
 | `final_snapshot_identifier_prefix` | `flip-database-final` | `flip-database-final`        |
 
-In both environments, `terraform destroy` (or `make destroy`) refuses to delete the RDS instance until deletion protection is removed manually (Security Hub RDS.8, FLIP#1796). In production `terraform destroy` then takes a final snapshot named `flip-database-final-<suffix>` before deletion; staging skips it, so a torn-down tree needs no snapshot cleanup. `make destroy` deletes the instance with no final snapshot in either environment.
+In both environments, `terraform destroy` (or `make destroy`) refuses to delete the RDS instance until deletion protection is removed manually (Security Hub RDS.8, FLIP#1796). In production a final snapshot named `flip-database-final-<suffix>` is then taken before deletion; staging skips it, so a torn-down tree needs no snapshot cleanup.
 
 ### Status Checking
 
