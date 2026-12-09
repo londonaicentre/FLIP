@@ -38,6 +38,9 @@ spec:
       app.kubernetes.io/component: alloy
   template:
     metadata:
+      annotations:
+        # Alloy reads its config once, at start: a changed config restarts the pod.
+        checksum/config: {{ .Files.Get "config/alloy-config.alloy" | sha256sum }}
       labels:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: alloy
