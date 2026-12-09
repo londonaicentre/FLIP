@@ -78,8 +78,9 @@ This command executes the following steps in order:
 8. **`register-trusts`**: Register every locally-present trust kit file (none yet is fine) (`trust/.env.<CODE>.<hub>`) on the running hub and write its credentials back, with the hub-shared block from the local `.env.<hub>` (see [Registering trusts against the ECS hub](#registering-trusts-against-the-ecs-hub))
 9. **`status`**: Run comprehensive health checks
 
-The Central Hub bastion needs no step of its own: it upgrades its packages and installs `psql` at first boot
-(cloud-init, from the `user_data` in `main.tf`).
+The Central Hub bastion needs no step of its own: it installs `psql` at first boot (cloud-init, from the `user_data`
+in `main.tf`). It runs Amazon Linux, whose packages come from S3, so this works in a VPC with no route to the internet.
+It is patched by replacing it: a new bastion launches from the current image.
 
 ### Joining trusts
 
