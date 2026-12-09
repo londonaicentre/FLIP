@@ -30,28 +30,30 @@ Consulting both sources is what lets one app run unchanged in all three.
 
 Only ``node_config`` is touched, so the ``Context`` type sits behind a ``TYPE_CHECKING`` guard; ``flwr``
 itself comes with the ``flower`` extra, which importing ``flip.flower`` requires.
+
+Messages go to Flower's own logger (``flwr.common.logger.log``), as the apps' do: an FL client shows that
+logger and no other, so a message sent anywhere else is lost.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import re
 import time
 from collections.abc import Iterable
+from logging import INFO, WARNING
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
+from flwr.common.logger import log
 
 from flip.constants.flip_constants import FlipConstants
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from flwr.common import Context
-
-logger = logging.getLogger(__name__)
 
 PARTITION_ID_KEY = "partition-id"
 NUM_PARTITIONS_KEY = "num-partitions"
@@ -364,9 +366,9 @@ def _read_kept_split(context: Context | None, path: Path | None) -> dict[str, An
         float(kept["val-split"]), float(kept["test-split"]), int(kept["seed"])
         os.utime(path)  # in use: other runs' clean-up goes by this time
     except (OSError, ValueError, TypeError, KeyError) as error:
-        logger.warning("Cannot read the run's kept split from %s (%s); splitting again.", path, error)
+        log(WARNING, "Cannot read the run's kept split from %s (%s); splitting again.", path, error)
         return None
-    logger.info("The run's split was read back from %s.", path)
+    log(INFO, "The run's split was read back from %s.", path)
     return kept
 
 
@@ -384,7 +386,7 @@ def _keep_split(record: dict[str, Any], context: Context | None, path: Path | No
         temporary.write_text(json.dumps(record))
         os.replace(temporary, path)
     except OSError as error:
-        logger.warning("Cannot keep the run's split in %s (%s); it is kept in memory only.", path, error)
+        log(WARNING, "Cannot keep the run's split in %s (%s); it is kept in memory only.", path, error)
         return
     # Other runs' files, and temporary files a killed write left: a split is only needed while its
     # run lasts. One that cannot be removed is somebody else's to remove.
@@ -461,16 +463,17 @@ def cohort_splits(
     changed = False
     if kept is not None:
         if (kept["val-split"], kept["test-split"], kept["seed"]) != (float(val_split), float(test_split), int(seed)):
-            logger.warning("The run's kept split was made with other fractions or another seed; splitting again.")
+            log(WARNING, "The run's kept split was made with other fractions or another seed; splitting again.")
         else:
             split_of_token = {str(token): name for name in SPLIT_NAMES for token in cast(list[str], kept[name])}
             unknown = [accession_id for accession_id, token in token_of.items() if token not in split_of_token]
             if unknown and len(unknown) == len(token_of):
-                logger.warning("The run's kept split knows none of this cohort; splitting again.")
+                log(WARNING, "The run's kept split knows none of this cohort; splitting again.")
                 split_of_token = None
             elif unknown:
                 # Splitting everybody again would move test and validation cases into training.
-                logger.warning(
+                log(
+                    WARNING,
                     "The cohort holds %d accession(s) the run's kept split does not know; each joins its "
                     "patient's split, or training, and nobody else moves.",
                     len(unknown),

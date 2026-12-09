@@ -475,6 +475,24 @@ def test_reading_a_split_back_marks_its_file_as_in_use(tmp_path):
     assert store.stat().st_mtime > long_ago + 86400
 
 
+def test_split_messages_go_to_the_flwr_logger(tmp_path, caplog: pytest.LogCaptureFixture):
+    """An FL client shows Flower's logger only: a read-back or a failed write must be on it."""
+    import logging
+
+    store = tmp_path / "run-1.json"
+    cohort = pd.DataFrame({"accession_id": _ids(10)})
+    cohort_splits(cohort, 0.2, 0.2, context=_run_context(), store=store)
+
+    with caplog.at_level(logging.INFO, logger="flwr"):
+        cohort_splits(cohort, 0.2, 0.2, context=_run_context(), store=store)
+        cohort_splits(cohort, 0.2, 0.2, context=_run_context(), store=store / "run-2.json")
+
+    by_logger = {record.name for record in caplog.records}
+    assert by_logger == {"flwr"}
+    assert "read back" in caplog.text
+    assert "kept in memory only" in caplog.text
+
+
 def test_splits_file_is_on_the_nets_images_slice_only_when_deployed(monkeypatch: pytest.MonkeyPatch):
     context = SimpleNamespace(state={}, run_id=42)
     monkeypatch.setattr(identity, "FlipConstants", SimpleNamespace(LOCAL_DEV=True, IMAGES_DIR="/data", NET_ID="net-1"))
