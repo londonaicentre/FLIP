@@ -840,7 +840,7 @@ help-dev: ## Show every other root command, for platform developers
 	@echo "  make rotate-trust-keys KIT=                reissue one trust's api and internal-service keys"
 	@echo "  make new-trust TRUST_CODE= TRUST_NAME= HUB= scaffold a new trust kit"
 	@echo "  make sync-trust-kit KIT= | sync-trust-kits refresh the hub-shared block of one kit | every kit"
-	@echo "  make generate-xnat-credentials KIT=        mint the XNAT stack passwords into a kit (FORCE=1 rotates)"
+	@echo "  make generate-xnat-credentials KIT=        mint the XNAT passwords into a kit (FORCE=1 rotates the stack ones)"
 	@echo "  make generate-fl-api-key | generate-flower-hub-secrets | generate-keycloak-secrets"
 	@echo "                                             mint the hub's secrets into the env file (run by make up;"
 	@echo "                                             FORCE=1 rotates)"

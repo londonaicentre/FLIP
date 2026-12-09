@@ -306,7 +306,7 @@ generate-flower-hub-secrets: ## Mint the Flower hub secrets into ENV_FILE (FORCE
 	uv run python -m flip_api.scripts.generate_flower_hub_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 generate-keycloak-secrets: ## Mint the dev Keycloak secrets into ENV_FILE (FORCE=1 rotates)
 	uv run python -m flip_api.scripts.generate_keycloak_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
-generate-xnat-credentials: ## Mint the XNAT stack passwords into ENV_FILE (FORCE=1 rotates)
+generate-xnat-credentials: ## Mint the XNAT passwords into ENV_FILE (FORCE=1 rotates the stack ones)
 	uv run python -m flip_api.scripts.generate_xnat_credentials $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 
 help: ## List this Makefile's described targets

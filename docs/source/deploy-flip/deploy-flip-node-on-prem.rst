@@ -340,10 +340,13 @@ the admin manages them.
        choice: the upgrade verb refuses a kit that changes it on a live site.
      - If needed
    * - Trust-local passwords
-     - ``make new-trust`` and ``install-kit`` mint a random value for each. A kit scaffolded from an older template still carries
-       the mock-stack defaults; replace every one in the *Trust-local credentials* section, or the readiness
-       checklist refuses the kit of a ``prod`` or ``stag`` trust, whatever its file is called.
-     - Yes
+     - Nothing to do on a kit from ``install-kit`` or the FLIP admin: every password in the *Trust-local credentials*
+       section, XNAT's administrator (``XNAT_ADMIN_PASSWORD``) and service account (``XNAT_SERVICE_PASSWORD``)
+       included, is already a random value for this trust alone. A kit scaffolded from an older template still
+       carries shared sample values, and the readiness checklist refuses it for a ``prod`` or ``stag`` trust, whatever
+       its file is called. Replace each value the checklist names with a random one of letters and digits, for
+       example from ``openssl rand -hex 24``.
+     - Check
    * - ``TRUST_DATA_SEED``
      - ``false`` for a trust whose OMOP database and PACS hold real data. The first start then loads none of FLIP's
        sample data and fetches nothing from Hugging Face or PyPI; neither does a later start or upgrade. Leave it
