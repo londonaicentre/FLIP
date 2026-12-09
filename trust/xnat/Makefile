@@ -337,8 +337,8 @@ define require_xnat_passwords
 		if [ -n "$$weak" ]; then echo "   placeholder/weak password(s):$$weak"; fi; \
 		echo "   These are substituted into the compose stack with no default, so an empty or"; \
 		echo "   placeholder value yields a broken/insecure XNAT (Postgres applies its passwords"; \
-		echo "   silently at first initdb). Mint them into the kit file ($(KIT_FILE))"; \
-		echo "   with 'make register-trust KIT=$(KIT)' or 'make generate-xnat-credentials KIT=$(KIT)'."; \
+		echo "   silently at first initdb). Mint them into the kit file ($(KIT_FILE)) from the"; \
+		echo "   repo root with 'make generate-xnat-credentials KIT=$(KIT)$(if $(HUB), HUB=$(HUB))'."; \
 		exit 1; \
 	fi
 endef
