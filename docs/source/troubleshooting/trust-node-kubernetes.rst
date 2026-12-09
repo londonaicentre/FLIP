@@ -533,9 +533,6 @@ The targets do not know about the other release, so guard against these:
    * - Both releases mount the FL kit from ``/opt/flip/fl-kit`` on the node by default.
      - Give the second its own ``FL_KIT_DIR`` in its kit file, or deliver its kit as a Secret (``flClient.kit.source: secret``,
        ``make kit-secret``), which puts no file on the node.
-   * - Each release's log collector is a DaemonSet that reads every pod's logs on the node, so each trust's log
-       store would hold the other's logs.
-     - Set ``observability.enabled: false`` on the release that must not hold the other's logs.
    * - With ``flClient.gpu.allocation: runtime``, each FL client takes the node's GPU 0 without a reservation.
      - Enable the GPU on one release only, or accept that two jobs running at once share its memory.
 

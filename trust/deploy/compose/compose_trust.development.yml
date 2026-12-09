@@ -289,12 +289,17 @@ services:
 
   # --- Observability infrastructure ---
   # Third-party images come from FLIP's GHCR mirror, pinned by digest (trust/deploy/mirror-images.manifest).
+  # The three sit on the `logging` network alone. Loki has no authentication, so on the trust network
+  # every service could read it, write to it and reconfigure the collector.
 
   loki:
     image: ghcr.io/londonaicentre/mirror/grafana/loki:3.4.0@sha256:74b8ccbd6e4b4932874742cf3997389592389ea721b3f210aad266486b985a4c
     command: -config.file=/etc/loki/loki-config.yml
     ports:
-      - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${LOKI_PORT}:3100"
+      # Loopback whatever TRUST_BIND_ADDRESS says: a site that puts its trust on the LAN does not mean Loki.
+      - "127.0.0.1:${LOKI_PORT}:3100"
+    networks:
+      - logging
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -309,8 +314,14 @@ services:
     image: ghcr.io/londonaicentre/mirror/grafana/alloy:v1.9.0@sha256:32bc0ba6bad75ca24bdf4a6d2dd793a564dff06b6446927699c08d9f9c749c6e
     command:
       - run
-      - --server.http.listen-addr=0.0.0.0:12345
+      - --server.http.listen-addr=127.0.0.1:12345
       - /etc/alloy/config.alloy
+    environment:
+      # The two Compose projects config.alloy collects from; trust/Makefile names the XNAT one.
+      TRUST_PROJECT: ${COMPOSE_PROJECT_NAME}
+      XNAT_PROJECT: ${XNAT_PROJECT_NAME:-}
+    networks:
+      - logging
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -327,6 +338,8 @@ services:
     image: ghcr.io/londonaicentre/mirror/grafana/grafana:11.5.0@sha256:0a2874cf39c6487093c682215f7c7903ed8646d78ae5f911af945d2dfcc0a447
     ports:
       - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT}:3000"
+    networks:
+      - logging
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -358,6 +371,8 @@ networks:
   # that code could reach every service, Orthanc's and XNAT's unauthenticated DICOM ports among them.
   # Created by compose for this project (<project>_fl-clients); bridged, so the client keeps its egress.
   fl-clients: {}
+  # Loki, Alloy and Grafana, and no other service. Created by compose for this project (<project>_logging).
+  logging: {}
   # Hub-shared networks, created by the hub's compose project and joined here by
   # literal name — a trust is its own compose project and compose has no cross-project
   # network reference, so the name is the whole contract. Every one of them is

@@ -120,7 +120,10 @@ def test_training_pods_reach_only_their_two_apis_and_a_job_pod_its_parent(shape)
 
 @pytest.mark.parametrize("shape", SHAPES.values(), ids=SHAPES.keys())
 def test_the_rest_of_the_trust_still_reaches_every_pod(shape):
-    """The narrowing applies to training pods only: imaging-api still reaches XNAT, trust-api the APIs, and so on."""
+    """The narrowing applies to training pods only: imaging-api still reaches XNAT, trust-api the APIs, and so on.
+
+    Loki is the one exception, held to its two clients by test_log_stack_render.py.
+    """
     docs = _docs(*shape)
     policies = [d for d in docs if d["kind"] == "NetworkPolicy"]
     pods = _pods(docs)
@@ -128,7 +131,8 @@ def test_the_rest_of_the_trust_still_reaches_every_pod(shape):
         if source.get(FL_LABEL):
             continue
         for target_name, target in pods.items():
-            assert _reachable(policies, source, target), f"{source_name} -> {target_name}"
+            if target_name != "loki":
+                assert _reachable(policies, source, target), f"{source_name} -> {target_name}"
 
 
 def test_only_training_pods_carry_the_label():

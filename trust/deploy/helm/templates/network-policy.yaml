@@ -40,7 +40,12 @@ metadata:
   labels:
     {{- include "flip-trust.labels" . | nindent 4 }}
 spec:
-  podSelector: {}
+  # Every pod but Loki, which has no authentication and takes only its two clients (the policy below).
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [loki]
   # Every pod in the namespace but the ones that run training code (flip/fl-workload: the fl-client and
   # NVFLARE's job pods). From anywhere in the namespace that code read Orthanc's whole PACS mirror over DICOM by
   # calling itself FLIP_XNAT, and could store into XNAT's receiver (FLIP-SR-102). The rule below gives it the
@@ -51,6 +56,28 @@ spec:
             matchExpressions:
               - key: flip/fl-workload
                 operator: DoesNotExist
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-allow-logging-to-loki
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+spec:
+  # Alloy writes the logs and Grafana reads them; no other pod has a use for Loki.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: loki
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [alloy, grafana]
   policyTypes:
     - Ingress
 ---
