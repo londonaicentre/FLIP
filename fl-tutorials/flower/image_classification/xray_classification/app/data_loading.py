@@ -16,15 +16,17 @@ from collections.abc import Sequence
 from logging import INFO
 from pathlib import Path
 
-import numpy as np
 import pydicom
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
 from flwr.common import log
 from pandas import Series
 from pydantic import BaseModel
+
+SEED = 42
 
 
 class Lesion(BaseModel):
@@ -125,6 +127,11 @@ class FLIP_BASE:
         Walks the FLIP-supplied cohort dataframe, pulls each accession's DICOM
         files, and pairs every readable .dcm with the row's lesion labels.
 
+        Every accession's split is fixed before anything is fetched, by patient
+        (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
+        from its own split. Splitting the items that survived the fetch would let one skipped study
+        move other cases, and a test case could be trained on (FLIP#1407).
+
         Args:
             lesions (LesionDict): Active lesions to score.
             value_to_numerical (dict): {0: "No", 1: "Yes"} mapping for the
@@ -143,8 +150,12 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call flip.get_dataframe first.")
 
-        datalist = []
+        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED)
+        datalists: dict[str, list[dict]] = {name: [] for name in SPLIT_NAMES}
+        usable: set[str] = set()
         self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.DICOM], self.min_fetched_fraction)
+        # Row by row, not study by study: each row carries its own labels. A study on several rows is
+        # loaded once per row, so its images repeat in its split (the README says so).
         for _, row in self.dataframe.iterrows():
             accession_id = row["accession_id"]
             pathology_dict = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_key)
@@ -164,24 +175,22 @@ class FLIP_BASE:
 
                 item_ = {"image": str(img)}
                 item_.update(pathology_dict)
-                datalist.append(item_)
+                datalists[split_of[accession_key(accession_id)]].append(item_)
+                usable.add(accession_key(accession_id))
 
         self.fetcher.check()
-        log(INFO, "Dataset ready: %d image/label pairs", len(datalist))
-
-        train_datalist, val_datalist, test_datalist = np.split(
-            datalist,
-            [
-                int(len(datalist) * (1 - val_split - test_split)),
-                int(len(datalist) * (1 - test_split)),
-            ],
-        )
-
+        skipped = {
+            name: sum(1 for accession, split in split_of.items() if split == name and accession not in usable)
+            for name in SPLIT_NAMES
+        }
+        train_datalist, val_datalist, test_datalist = (datalists[name] for name in SPLIT_NAMES)
+        log(INFO, "Dataset ready: %d image/label pairs", sum(len(items) for items in datalists.values()))
         log(
             INFO,
-            f"Split: {len(train_datalist)} train, {len(val_datalist)} val, {len(test_datalist)} test.",
+            f"Split: {len(train_datalist)} train, {len(val_datalist)} val, {len(test_datalist)} test; "
+            "skipped accessions: " + ", ".join(f"{name}={skipped[name]}" for name in SPLIT_NAMES) + ".",
         )
 
         if is_test:
-            return list(test_datalist)
-        return list(train_datalist), list(val_datalist)
+            return test_datalist
+        return train_datalist, val_datalist

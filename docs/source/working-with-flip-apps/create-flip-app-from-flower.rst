@@ -696,6 +696,12 @@ Under the simulator every ``ClientApp`` sees the same cohort, so the tutorials c
 ``flip.flower.identity``) to take their own slice. On the platform this does nothing, because each Trust already
 serves only its own rows.
 
+A ``ClientApp`` builds its data again on every round and once more to evaluate, so the image tutorials take their
+train, validation and test split from ``cohort_splits`` (same module) before fetching anything. It splits by patient,
+from the cohort alone: a study that cannot be fetched in one round is dropped from its own split and moves no other
+case, so a test or validation case is never trained on because of it. If the cohort itself changes between two
+rounds, as when a patient opts out, a few cases next to a boundary can change split.
+
 **Full-fidelity checks: the end-to-end smoke test, or the Flower containers.** The simulator cannot exercise the FL
 images, the FL API submit path or SuperNode registration. The end-to-end smoke tests cover those, against the
 running dev stack, as for FLARE:

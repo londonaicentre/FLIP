@@ -113,6 +113,19 @@ the compose stack — both of which otherwise hand every client the same `DEV_DA
 only under `LOCAL_DEV`: deployed, each trust's data-access-api already serves that trust its own
 cohort. See that function's docstring for how the buckets are chosen.
 
+**A study that cannot be fetched moves no other case.** The loader is rebuilt on every round and
+again for evaluation, so `flip.flower.identity.cohort_splits` decides each study's split from the
+cohort alone, before any image is fetched:
+
+- The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
+  patient's studies land in one split. `val-split` and `test-split` are fractions of patients.
+- A study that cannot be used is dropped from its own split and logged with a count per split.
+
+The split follows the cohort. If the cohort itself changes between two rounds (a patient opting
+out drops out of the next fetch), one test case can move to validation and up to two validation
+cases to training. Start a run once the image pull has finished, so that the studies a site can
+use are the same on every round.
+
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run
 ends, but uv's cache keeps the downloaded wheels, so later runs start faster.
