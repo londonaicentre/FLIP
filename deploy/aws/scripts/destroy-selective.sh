@@ -114,7 +114,6 @@ DESTROY_TARGETS=(
   -target=module.alb_security_group
   -target=module.ec2_role
   -target=aws_iam_instance_profile.ec2_profile
-  -target=aws_key_pair.flip_keypair
   -target=aws_instance.ec2_instance
   -target=module.ses.aws_ses_template.flip_access_request
   -target=module.ses.aws_ses_template.flip_xnat_invite
