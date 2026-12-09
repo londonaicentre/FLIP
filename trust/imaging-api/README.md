@@ -22,7 +22,7 @@ The **imaging-api** is a Trust-side service that manages imaging data operations
 interfaces with [XNAT](https://www.xnat.org/) for imaging project management and [Orthanc](https://www.orthanc-server.com/)
 as the mock PACS source. It is called by the [trust-api](../trust-api/) and, through the [`flip` package](../../flip-utils/flip/), by the FL clients (see [Authentication](#authentication)).
 
-Tested with `XNAT version 1.10.2.1` (DQR 3.1.0, Container Service 3.9.0).
+Tested with `XNAT version 1.10.3` (DQR 3.1.0, Container Service 3.9.0).
 
 ## Role in the FLIP Platform
 
