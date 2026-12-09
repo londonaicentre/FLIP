@@ -39,6 +39,7 @@ from flip_api.utils.constants import (
     IMAGING_PROJECT_ACCESS_TEMPLATE_NAME,
 )
 from flip_api.utils.encryption import XNAT_SETUP_PATH_CONTEXT, encrypt
+from tests.integration.conftest import imaging_payload
 
 # The invite link PT-079 sends in place of a password: an XNAT alias-token path, whose
 # a=/s= pair is a bearer capability to set that user's password.
@@ -97,7 +98,7 @@ def test_imaging_notifications_log_both_templates_without_leaking_the_invite_lin
         trust_id=trust.id,
         task_type=TaskType.CREATE_IMAGING,
         status=TaskStatus.COMPLETED,
-        payload=json.dumps({"project_id": str(project.id)}),
+        payload=imaging_payload(project.id, trust.id, "newbie@example.com", "existing@example.com"),
         result=json.dumps(
             {
                 "ID": str(uuid4()),
