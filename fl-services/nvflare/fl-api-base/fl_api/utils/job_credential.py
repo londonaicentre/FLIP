@@ -56,10 +56,10 @@ def deliver_job_credential(model_id: str, credential: str | None) -> None:
     if "/" in model_id or model_id in {"", ".", ".."}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsafe model id {model_id!r}.")
     directory = Path(root)
-    directory.mkdir(parents=True, exist_ok=True)
     # The FL server can write the volume this directory is on, so job code can put a link in its place:
     # the directory is opened without following one, and everything below goes through that descriptor.
     try:
+        directory.mkdir(parents=True, exist_ok=True)
         directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as err:
         logger.error(f"{JOB_CREDENTIAL_DIR_ENV} could not be opened as a directory: {err}")
