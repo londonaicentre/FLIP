@@ -237,8 +237,10 @@ its OMOP row through the accession number it asked the imaging API for, never th
 
 **Archived file names.** XNAT's default file name starts with the original Study Instance UID, read from the header
 before anonymisation, and the FL client receives those names. FLIP instead names each file from two hashes over the
-SOP Instance UID, so no header text reaches a file name: ``<original Study Instance UID>-602172-1-1a8m7ai.dcm`` is
-archived as, for example, ``d8kjvo-j5v4f4.dcm``. Files archived before FLIP changed the naming keep their old names.
+SOP Instance UID, one with the Instance Number and one with the SOP Class UID, so no header text reaches a file name:
+``<original Study Instance UID>-602172-1-1a8m7ai.dcm`` is archived as, for example, ``1uowqvu-1fvsllr.dcm``. Files
+archived under an earlier naming keep their names until their study is sent again: XNAT matches each instance by SOP
+Instance UID and replaces the file under the new name.
 
 Limits of the profile
 ^^^^^^^^^^^^^^^^^^^^^

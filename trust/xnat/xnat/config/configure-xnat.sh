@@ -554,14 +554,17 @@ xnat_curl -X PUT "$XNAT_URL/xapi/anonymize/site/enabled" \
 # names reach the FL client, which unpacks the downloads as they are. Name files from hashes only:
 # a plain variable copies the sender's header text into the name unchecked, while a hash is a few
 # base-36 characters whatever the header holds, and no easier to reverse than the script's own
-# hashUID. Two hashes over the SOP Instance UID keep every name in a scan unique. Duplicates are
-# still detected by SOP Instance UID, which the script hashes the same way every time, so a re-sent
-# study merges.
+# hashUID. XNAT's hash is Java's List.hashCode, 32 bits and linear in each value, so a second hash
+# over the SOP Instance UID and a value shared by the whole series collides exactly when the first
+# does. Hashing it with the Instance Number instead means two names in a scan collide only when the
+# SOP Instance UIDs collide and the Instance Numbers match, as with the template this replaced; a
+# collision overwrites a file without a warning. Duplicates are still detected by SOP Instance UID,
+# which the script hashes the same way every time, so a re-sent study merges.
 echo "Setting the archive's DICOM file names..."
 xnat_curl -X POST "$XNAT_URL/xapi/siteConfig" \
   -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
   -H "Content-Type: application/json" \
-  -d '{"dicomFileNameTemplate": "${HashSeriesInstanceUIDWithSOPInstanceUID}-${HashSOPClassUIDWithSOPInstanceUID}", "useSopInstanceUidToUniquelyIdentifyDicom": true}'
+  -d '{"dicomFileNameTemplate": "${HashInstanceNumberWithSOPInstanceUID}-${HashSOPClassUIDWithSOPInstanceUID}", "useSopInstanceUidToUniquelyIdentifyDicom": true}'
 
 # The DICOM SCP receiver is converged onto the kit, not re-created (FLIP#1456): this runs on every
 # redeploy and `helm upgrade`, and a delete-then-POST left no receiver for the C-STORE return leg of a

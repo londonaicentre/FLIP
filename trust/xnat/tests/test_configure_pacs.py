@@ -1288,13 +1288,37 @@ def test_site_wide_anonymization_is_uploaded_and_enabled(tmp_path):
     assert ("PUT", "http://xnat-web:8080/xapi/anonymize/site") in requests_made(payloads)
 
 
+def _java_string_hash(value: str) -> int:
+    h = 0
+    for char in value:
+        h = (31 * h + ord(char)) & 0xFFFFFFFF
+    return h
+
+
+def _xnat_file_name(template: str, header: dict[str, str]) -> str:
+    """The name XNAT 1.10's TemplatizedDicomFileNamer gives an object: each ``Hash…With…`` variable is
+    ``Long.toString(List.hashCode() & 0xffffffffL, 36)`` of the named values."""
+
+    def render(match: re.Match[str]) -> str:
+        h = 1
+        for keyword in match.group(1).split("With"):
+            h = (31 * h + _java_string_hash(header[keyword])) & 0xFFFFFFFF
+        digits = ""
+        while True:
+            h, digit = divmod(h, 36)
+            digits = "0123456789abcdefghijklmnopqrstuvwxyz"[digit] + digits
+            if not h:
+                return digits
+
+    return re.sub(r"\$\{Hash([A-Za-z0-9]+)\}", render, template)
+
+
 def test_archived_files_are_named_from_hashes_only(tmp_path):
     """XNAT names each archived file from the header as it arrived, before the anonymization script runs.
 
     A plain variable copies the sender's header text into every file name unchecked: the original value
     of an identifying attribute, as the default template did with the Study Instance UID, or any text at
-    all. A ``Hash…With…`` variable carries only a hash of its inputs. Names that collide overwrite each
-    other without a warning, so the template needs two hashes, both over the SOP Instance UID.
+    all. A ``Hash…With…`` variable carries only a hash of its inputs.
     """
     code, payloads, output = run_configure(tmp_path)
     assert code == 0, output
@@ -1306,8 +1330,28 @@ def test_archived_files_are_named_from_hashes_only(tmp_path):
     variables = re.findall(r"\$\{([A-Za-z0-9]+)\}", template)
     for name in variables:
         assert re.fullmatch(r"Hash\w+WithSOPInstanceUID", name), f"${{{name}}} puts header text in the file name"
-    assert len(set(variables)) >= 2, "one 32-bit hash does not keep the names in a scan unique"
     assert re.fullmatch(r"[-_]*", re.sub(r"\$\{[A-Za-z0-9]+\}", "", template)), f"literal text in {template!r}"
+
+
+def test_archived_file_names_survive_a_sop_instance_uid_hash_collision(tmp_path):
+    """Names that collide overwrite each other without a warning.
+
+    XNAT's hash is 32 bits and linear in each value, so every hash of the SOP Instance UID with a value
+    the whole series shares collides when the UIDs' own hashes do. The template needs a hash over a value
+    that differs between the instances of a scan. "Aa" and "BB" have the same Java string hash.
+    """
+    code, payloads, output = run_configure(tmp_path)
+    assert code == 0, output
+    template = next(p for p in site_config_payloads(payloads) if "dicomFileNameTemplate" in p)["dicomFileNameTemplate"]
+    series = {
+        "StudyInstanceUID": "1.2.3",
+        "SeriesInstanceUID": "1.2.3.4",
+        "SOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+        "SeriesNumber": "1",
+    }
+    first = _xnat_file_name(template, series | {"SOPInstanceUID": "1.2.3.4.Aa", "InstanceNumber": "1"})
+    second = _xnat_file_name(template, series | {"SOPInstanceUID": "1.2.3.4.BB", "InstanceNumber": "2"})
+    assert first != second, f"two instances of one scan are both named {first}"
 
 
 def test_dqr_stays_restricted_to_authorised_accounts(tmp_path):
