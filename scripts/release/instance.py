@@ -90,6 +90,10 @@ def _mint() -> dict[str, str]:
         "AES_KEY_BASE64": base64.b64encode(secrets.token_bytes(32)).decode(),
         "ADMIN_USER_PASSWORD": secrets.token_urlsafe(18),
         "FL_API_KEY": secrets.token_urlsafe(32),
+        # Compose refuses every command without these, and the unit gate runs flip-ui through Compose before `make up`
+        # would mint them.
+        "KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(32),
+        "KEYCLOAK_ADMIN_CLIENT_SECRET": secrets.token_urlsafe(32),
     }
 
 
