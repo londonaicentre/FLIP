@@ -24,7 +24,7 @@ if [ -z "$XNAT_DATASOURCE_USERNAME" ] || [ -z "$XNAT_DATASOURCE_PASSWORD" ]; the
 fi
 
 case "$XNAT_DATASOURCE_PASSWORD" in
-  xnat|password|admin|postgres|"<run-make-generate-xnat-credentials>"|"$XNAT_DATASOURCE_USERNAME")
+  xnat|password|admin|postgres|flip|"<run-make-generate-xnat-credentials>"|"$XNAT_DATASOURCE_USERNAME")
     >&2 echo "ERROR: XNAT_DATASOURCE_PASSWORD is set to a weak default or placeholder value."
     >&2 echo "       Run 'make generate-xnat-credentials' to rotate."
     exit 1

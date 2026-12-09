@@ -74,3 +74,63 @@ def test_a_model_id_that_leaves_the_directory_is_refused_before_anything_is_touc
     assert refused.value.status_code == 400
     assert [path.name for path in directory.iterdir()] == [earlier]
     assert not (tmp_path / "escaped").exists()
+
+
+@pytest.mark.parametrize("target_exists", [True, False])
+def test_a_link_in_place_of_the_directory_is_not_followed(tmp_path, monkeypatch, target_exists):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "client.key").write_text("kept")
+    directory = tmp_path / ".job-credentials"
+    directory.symlink_to(elsewhere if target_exists else tmp_path / "missing", target_is_directory=True)
+    monkeypatch.setenv("JOB_CREDENTIAL_DIR", str(directory))
+
+    with pytest.raises(HTTPException) as failed:
+        deliver_job_credential(str(uuid4()), CREDENTIAL)
+
+    assert failed.value.status_code == 500
+    assert [path.name for path in elsewhere.iterdir()] == ["client.key"]
+
+
+def test_a_folder_left_in_the_directory_does_not_block_the_next_job(tmp_path, monkeypatch):
+    monkeypatch.setenv("JOB_CREDENTIAL_DIR", str(tmp_path))
+    (tmp_path / "left-behind" / "nested").mkdir(parents=True)
+    (tmp_path / "left-behind" / "nested" / "file").write_text("x")
+    model_id = str(uuid4())
+
+    deliver_job_credential(model_id, CREDENTIAL)
+
+    assert [path.name for path in tmp_path.iterdir()] == [model_id]
+
+
+def test_a_link_to_a_folder_left_in_the_directory_is_removed_and_the_folder_kept(tmp_path, monkeypatch):
+    directory = tmp_path / "credentials"
+    directory.mkdir()
+    kept = tmp_path / "startup"
+    kept.mkdir()
+    (kept / "client.key").write_text("kept")
+    (directory / "left-behind").symlink_to(kept, target_is_directory=True)
+    monkeypatch.setenv("JOB_CREDENTIAL_DIR", str(directory))
+    model_id = str(uuid4())
+
+    deliver_job_credential(model_id, CREDENTIAL)
+
+    assert [path.name for path in directory.iterdir()] == [model_id]
+    assert (kept / "client.key").read_text() == "kept"
+
+
+def test_a_link_left_in_the_directory_is_removed_and_its_target_kept(tmp_path, monkeypatch):
+    directory = tmp_path / "credentials"
+    directory.mkdir()
+    kept = tmp_path / "client.key"
+    kept.write_text("kept")
+    model_id = str(uuid4())
+    # Under the next job's own name, where a write that followed the link would replace the target.
+    (directory / model_id).symlink_to(kept)
+    monkeypatch.setenv("JOB_CREDENTIAL_DIR", str(directory))
+
+    deliver_job_credential(model_id, CREDENTIAL)
+
+    assert kept.read_text() == "kept"
+    assert not (directory / model_id).is_symlink()
+    assert (directory / model_id).read_text() == CREDENTIAL

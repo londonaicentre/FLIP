@@ -298,14 +298,13 @@ endef
 # silently brings up a broken/insecure XNAT — admin auth 401s ("Site has not
 # yet been configured" forever, see the export note above) and Postgres comes
 # up with a blank superuser password — instead of failing. Refuse to deploy if
-# any are empty. All of these come from the kit file: XNAT_ADMIN_*/XNAT_SERVICE_*
-# are operator-set, XNAT_DATASOURCE_* are minted by `make register-trust` /
-# `make generate-xnat-credentials`. Checks the exported process env (the same
-# values `docker compose` substitutes), not just Make vars.
-# Beyond emptiness: refuse the committed kit-template placeholder for any of
-# them, and the historical weak defaults for the minted XNAT_DATASOURCE_* pair
-# (XNAT_ADMIN_*/XNAT_SERVICE_* are operator-set and legitimately simple in dev
-# kits, so only the placeholder is rejected there). A skipped mint would
+# any are empty. All of these come from the kit file, minted by `make register-trust` /
+# `make generate-xnat-credentials` (or `make new-trust`). Checks the exported process env (the
+# same values `docker compose` substitutes), not just Make vars.
+# Beyond emptiness: refuse the committed kit-template placeholder and the historical weak
+# defaults for every one of them. That includes the admin and service passwords (FLIP#1413): the
+# templates used to ship them as `admin` and `flip`, and a login anyone can read in this public
+# repo would be XNAT's administrator. A skipped mint would
 # otherwise reach the stock Postgres entrypoint as POSTGRES_PASSWORD — applied
 # silently at first initdb, leaving the superuser password set to a literal
 # committed across this public repo. xnat-web re-checks
@@ -315,7 +314,6 @@ endef
 # earliest, before a half-configured stack is deployed.
 XNAT_REQUIRED_PASSWORDS := XNAT_ADMIN_PASSWORD \
 	XNAT_SERVICE_PASSWORD XNAT_DATASOURCE_PASSWORD XNAT_DATASOURCE_ADMIN_PASSWORD
-XNAT_MINTED_PASSWORDS := XNAT_DATASOURCE_PASSWORD XNAT_DATASOURCE_ADMIN_PASSWORD
 XNAT_CREDENTIAL_PLACEHOLDER := <run-make-generate-xnat-credentials>
 define require_xnat_passwords
 	@if [ "$$(printenv XNAT_ADMIN_USER 2>/dev/null)" = admin ]; then \
@@ -329,10 +327,8 @@ define require_xnat_passwords
 		val="$$(printenv $$v 2>/dev/null)"; \
 		if [ -z "$$val" ]; then missing="$$missing $$v"; \
 		elif [ "$$val" = "$(XNAT_CREDENTIAL_PLACEHOLDER)" ]; then weak="$$weak $$v"; fi; \
-	done; \
-	for v in $(XNAT_MINTED_PASSWORDS); do \
 		case "$$(printenv $$v 2>/dev/null)" in \
-			xnat|password|admin|postgres) weak="$$weak $$v";; \
+			xnat|password|admin|postgres|flip) weak="$$weak $$v";; \
 		esac; \
 	done; \
 	if [ -n "$$missing$$weak" ]; then \
@@ -341,9 +337,8 @@ define require_xnat_passwords
 		if [ -n "$$weak" ]; then echo "   placeholder/weak password(s):$$weak"; fi; \
 		echo "   These are substituted into the compose stack with no default, so an empty or"; \
 		echo "   placeholder value yields a broken/insecure XNAT (Postgres applies its passwords"; \
-		echo "   silently at first initdb). Set XNAT_ADMIN_*/XNAT_SERVICE_* in the kit file"; \
-		echo "   ($(KIT_FILE)); mint XNAT_DATASOURCE_*/XNAT_ACTIVEMQ_PASSWORD into it"; \
-		echo "   with 'make register-trust KIT=$(KIT)' or 'make generate-xnat-credentials'."; \
+		echo "   silently at first initdb). Mint them into the kit file ($(KIT_FILE)) from the"; \
+		echo "   repo root with 'make generate-xnat-credentials KIT=$(KIT)$(if $(HUB), HUB=$(HUB))'."; \
 		exit 1; \
 	fi
 endef

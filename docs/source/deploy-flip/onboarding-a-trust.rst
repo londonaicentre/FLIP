@@ -154,7 +154,8 @@ Step 2 — Register the trust on the hub
    make -C deploy/aws register-trusts KIT=<CODE> HUB=prod
 
 This registers the trust with the hub and writes the trust's **credentials** into its kit file (API key, internal
-service key, FL slot and expected trust id), and mints the trust's XNAT database and message-broker passwords.
+service key, FL slot and expected trust id), and mints any XNAT password the kit does not hold yet: the database
+and message-broker passwords, and XNAT's administrator and service account passwords.
 No hub redeploy is needed. It then fills the **hub-shared settings**, including the encryption key and the hub
 URL, from your local ``.env.prod``, and fails naming any setting missing there.
 

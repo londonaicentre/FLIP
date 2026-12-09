@@ -10,13 +10,19 @@
 # limitations under the License.
 #
 
-"""Generate the XNAT Postgres + ActiveMQ credentials in an environment file.
+"""Generate the XNAT credentials in an environment file.
 
-The XNAT trust services (xnat-web + xnat-db) require three passwords:
+The XNAT trust services (xnat-web + xnat-db) require three stack passwords:
 
 * ``XNAT_DATASOURCE_PASSWORD`` — XNAT app's connection password to xnat-db.
 * ``XNAT_DATASOURCE_ADMIN_PASSWORD`` — Postgres superuser password on xnat-db.
 * ``XNAT_ACTIVEMQ_PASSWORD`` — ActiveMQ broker password used by XNAT for async work.
+
+and two XNAT account passwords, ``XNAT_ADMIN_PASSWORD`` (FLIP's XNAT administrator) and
+``XNAT_SERVICE_PASSWORD`` (the account imaging-api signs in with). Those two are minted only while
+they hold a placeholder or the weak value the kit templates used to ship (FLIP#1413), never rotated by
+``--force``: the administrator's password must change in XNAT first, and a new value for the service
+account reaches XNAT on the next ``xnat-configure`` anyway.
 
 These were previously committed to the repo with weak defaults and baked into
 the published Docker image at build time. They are now per-trust secrets: minted
@@ -28,7 +34,7 @@ exports the kit's values for ``docker compose`` substitution.
 Usage (root Makefile wraps this per kit; runs automatically in register-trust):
     make generate-xnat-credentials                 # every local kit file
     make generate-xnat-credentials KIT=GSTT        # one kit
-    make generate-xnat-credentials FORCE=1         # rotate existing values
+    make generate-xnat-credentials FORCE=1         # rotate the stack passwords
 
 Rotation caveat: Postgres applies ``XNAT_DATASOURCE_*`` only on the very first
 initdb of the xnat-db data volume. Rotating after that volume exists changes what
@@ -59,6 +65,10 @@ PASSWORD_VARS = (
 # Otherwise a value one layer calls strong is refused by the next: a kit set to
 # `postgres` would be reported "skipped" here and then refused by `make up-xnat`.
 # trust/xnat/tests/test_password_guards.py fails if the four ever diverge.
+# Minted while weak, never rotated by --force (see the module docstring).
+ACCOUNT_PASSWORD_VARS = ("XNAT_ADMIN_PASSWORD", "XNAT_SERVICE_PASSWORD")
+
+# "flip" is the service password the kit templates shipped before FLIP#1413.
 PLACEHOLDER_VALUES = frozenset(
     {
         "",
@@ -67,6 +77,7 @@ PLACEHOLDER_VALUES = frozenset(
         "password",
         "admin",
         "postgres",
+        "flip",
     }
 )
 
@@ -93,7 +104,7 @@ def main() -> None:
         SystemExit: If the env file is missing.
     """
     parser = argparse.ArgumentParser(
-        description="Generate XNAT Postgres + ActiveMQ credentials and update an environment file.",
+        description="Generate the XNAT credentials and update an environment file.",
     )
     parser.add_argument(
         "--env-file",
@@ -105,7 +116,7 @@ def main() -> None:
         "--force",
         action="store_true",
         default=False,
-        help="Regenerate every password even if it already has a non-placeholder value.",
+        help="Regenerate the stack passwords even if they already hold a real value (not the account passwords).",
     )
     args = parser.parse_args()
     env_file: Path = args.env_file
@@ -117,9 +128,9 @@ def main() -> None:
     lines = env_file.read_text().splitlines()
 
     actions: dict[str, str] = {}
-    for var in PASSWORD_VARS:
+    for var in PASSWORD_VARS + ACCOUNT_PASSWORD_VARS:
         existing = read_env_value(lines, var)
-        if not args.force and not _is_placeholder(existing):
+        if (not args.force or var in ACCOUNT_PASSWORD_VARS) and not _is_placeholder(existing):
             actions[var] = "skipped"
             continue
         new_value = secrets.token_urlsafe(32)

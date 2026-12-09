@@ -319,6 +319,13 @@ refuses the account's API calls, which would stop every deploy.
 migrates it the same way: it creates ``flipAdmin`` with that password and disables ``admin``. Nothing changes in
 the kit.
 
+**A kit whose** ``XNAT_ADMIN_PASSWORD`` **is still** ``admin``, the value the kit template used to ship, gives
+every site the same password. Put a new value in the kit, generate the secrets file again and deploy: the
+``xnat-init`` job signs in with ``admin`` once, sets the kit's new password and carries on. This works only while
+XNAT still holds ``admin``. Any other password is changed in XNAT first, as below. Do the same for
+``XNAT_SERVICE_PASSWORD`` if it is still ``flip``. Every deploy sets the service account's password to the kit's, so
+changing only the kit is enough there.
+
 **People use their own accounts.** ``flipAdmin`` is FLIP's account for configuring XNAT. It is not for people
 to sign in with. FLIP creates an XNAT account for each member of an approved project. An administrator who needs
 one signs in as ``flipAdmin`` once, creates a personal account with the roles they need, and uses that account
@@ -329,7 +336,8 @@ put the same value in the kit's ``XNAT_ADMIN_PASSWORD``, generate the secrets fi
 
 .. warning::
 
-   Do not change only the kit. XNAT then accepts the password for neither account, the ``xnat-init`` job
+   Do not change only the kit, unless XNAT still holds ``admin`` (above). XNAT then accepts the password for
+   neither account, the ``xnat-init`` job
    fails, and every retry counts towards XNAT locking the account after about 20 failed sign-ins.
 
 *************************************
