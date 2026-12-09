@@ -214,7 +214,14 @@ last seven days, and at most over the 30 days the logs are kept.
   project's approved studies, and how long the list was. The data stays on the node.
 - **Refusals** — what the node declined to do, why, and how many times.
 
-Tasks appear from the release that added the ``task.completed`` line; earlier ones are not shown. Each table can
+Tasks appear from the release that added the ``task.completed`` line; earlier ones are not shown.
+
+.. note::
+
+   Both dashboards read ``INFO`` lines: the hub contact tile, the task tables and the training runs. They need
+   ``TRUST_LOG_LEVEL=INFO``, which is the default. At ``WARNING`` the hub tile shows **No contact** on a healthy
+   node and the activity tables stay empty.
+ Each table can
 be downloaded as CSV from its panel menu (**Inspect**, then **Data**).
 
 Trust APIs dashboard
