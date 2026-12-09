@@ -42,5 +42,5 @@ def test_the_bastion_installs_its_packages_at_first_boot():
     # Read uncommented: strip_comments would take the "#cloud-config" line with it.
     body = hcl_block((AWS_PROVIDER_DIR / "main.tf").read_text(), 'resource "aws_instance" "ec2_instance"')
     assert "#cloud-config" in body
-    assert "postgresql-client" in body
+    assert re.search(r"^\s*- postgresql\d+$", body, re.MULTILINE)
     assert re.search(r"^\s*user_data_replace_on_change\s*=\s*true", body, re.MULTILINE)
