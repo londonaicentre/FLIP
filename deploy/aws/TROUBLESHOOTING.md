@@ -42,7 +42,7 @@ make full-deploy HUB=stag
 
 ### 1.2 Resource already exists in AWS but not in state
 
-**Symptom**: `terraform apply` fails with "already exists" for resources like CloudWatch log groups, SSH key pairs, Route53 records, or VPC endpoints.
+**Symptom**: `terraform apply` fails with "already exists" for resources like CloudWatch log groups, Route53 records, or VPC endpoints.
 
 **Root cause**: Resources were created by a previous deployment (or a different Terraform state) and are orphaned in AWS.
 
@@ -52,9 +52,6 @@ make full-deploy HUB=stag
 # CloudWatch log groups
 terraform import aws_cloudwatch_log_group.ecs_flip_api /ecs/flip-api
 
-# SSH key pair
-terraform import aws_key_pair.flip_keypair flip-keypair
-
 # Route53 record (format: ZONEID_RECORDNAME_TYPE)
 terraform import aws_route53_record.fl_server_nlb Z0477233CC4IIHRHLWJS_fl.stag.flip.aicentre.co.uk_A
 
@@ -63,36 +60,7 @@ aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=<vpc-id>" "Name=ser
 terraform import aws_vpc_endpoint.s3 <vpc-endpoint-id>
 ```
 
-If the existing resource has a mismatched attribute (e.g., different public key for the key pair), delete it in AWS first, then re-apply.
-
----
-
-### 1.3 Ansible `community.general.terraform` fails on S3 backend
-
-**Symptom**: `make ansible-init` fails with `Missing required argument on backend.tf` even after `terraform init`.
-
-**Root cause**: The `community.general.terraform` Ansible module always runs `terraform validate` before `terraform init`, and the S3 backend in `backend.tf` has no `bucket` or `region` (they are passed at init time via `-backend-config`).
-
-**Fix**: The `bastion.yml` playbook (then `site.yml`) has been updated to use raw `terraform init` + `terraform output -json` instead of the module. If you encounter this on other branches:
-
-```yaml
-- name: initialize Terraform backend
-  command: >
-    terraform init
-    -backend-config="bucket={{ lookup('env', 'FLIP_TFSTATE_BUCKET_NAME') }}"
-    -backend-config="region={{ lookup('env', 'AWS_REGION') }}"
-    -reconfigure
-  args:
-    chdir: ./
-  changed_when: false
-
-- name: extract Terraform outputs
-  command: terraform output -json
-  args:
-    chdir: ./
-  register: tf_out
-  changed_when: false
-```
+If the existing resource has a mismatched attribute, delete it in AWS first, then re-apply.
 
 ---
 
@@ -261,9 +229,8 @@ The bastion has `psql` installed and its security group is allowed to reach RDS 
 
 ```bash
 cd deploy/aws
-make ssh-config HUB=stag
 terraform output -raw DbEndpoint
-ssh flip
+make bastion-shell HUB=stag
 
 # On the bastion; substitute the endpoint printed above and the non-secret
 # POSTGRES_USER / POSTGRES_DB values from .env.stag.

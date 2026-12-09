@@ -248,13 +248,6 @@ resource "aws_iam_instance_profile" "ec2_profile" {
   role = module.ec2_role.iam_role_name
 }
 
-# Retain the keypair for SSH-over-SSM (`ssh flip`) and Ansible. No inbound SSH
-# rule is required: the Session Manager ProxyCommand carries the SSH stream.
-resource "aws_key_pair" "flip_keypair" {
-  key_name   = "flip-keypair"
-  public_key = file(pathexpand("${var.flip_keypair}.pub"))
-}
-
 # EC2 Instance
 data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
@@ -268,18 +261,21 @@ resource "aws_instance" "ec2_instance" {
   associate_public_ip_address = false
   instance_type               = "t3.micro"
   ami                         = data.aws_ssm_parameter.ubuntu.value
-  # Changing the generation marker replaces the bastion. Generation 1 forces
-  # the legacy 30 GB application host to be recreated because EBS volumes
-  # cannot be shrunk in place to the minimal 10 GB root volume.
+  # The bastion configures itself at first boot and is reached only through
+  # Session Manager (`aws ssm start-session`): it has no key pair, so sshd
+  # accepts no one. Changing this text replaces the bastion, which is how a
+  # change to its packages reaches a running one.
   user_data                   = <<-EOT
-    #!/bin/bash
-    set -eu
-    echo "1" > /etc/flip-bastion-generation
+    #cloud-config
+    package_update: true
+    package_upgrade: true
+    package_reboot_if_required: true
+    packages:
+      - postgresql-client
   EOT
   user_data_replace_on_change = true
   vpc_security_group_ids      = [module.ec2_security_group.security_group.id]
   iam_instance_profile        = aws_iam_instance_profile.ec2_profile.name
-  key_name                    = aws_key_pair.flip_keypair.key_name
   root_block_device {
     volume_size           = 10
     volume_type           = "gp3"
@@ -297,9 +293,8 @@ resource "aws_instance" "ec2_instance" {
 
   # The SSM parameter moves with every Canonical release, and ami forces
   # replacement: without this, each new image replaces the host on the next
-  # apply, unattended ones in CI included, and bastion.yml is not re-run for it.
-  # Replacing on purpose (the generation marker above, or -replace) still
-  # launches from the current image.
+  # apply, unattended ones in CI included. Replacing on purpose (the user data
+  # above, or -replace) still launches from the current image.
   lifecycle {
     ignore_changes = [ami]
   }

@@ -101,17 +101,8 @@ Prerequisites
 
    If your profile names differ, set ``STAG_AWS_PROFILE`` or ``PROD_AWS_PROFILE`` to them, in the env file or on the
    ``make`` command line.
-7. For the hub's SSM bastion:
-
-   - an **SSH key pair** at ``~/.ssh/host-aws``. Terraform uploads the public key as the EC2 key pair, and you use
-     it for SSH over SSM:
-
-     .. code-block:: shell
-
-        ssh-keygen -t ed25519 -f ~/.ssh/host-aws -C "<your email>"
-
-   - the **AWS Session Manager plugin**, needed for ``ssh flip``. See
-     "Remote Access via SSM Session Manager" in :gh:`deploy/aws/README.md`.
+7. The **AWS Session Manager plugin**, for a shell on the hub's SSM bastion (``make bastion-shell``). The bastion has
+   no SSH key pair. See "Remote Access via SSM Session Manager" in :gh:`deploy/aws/README.md`.
 
 **Choose the hub with** ``HUB``, which every target in ``deploy/aws`` requires:
 
@@ -149,7 +140,7 @@ the same ground:
      - Needed for
      - Managed policy
    * - EC2
-     - Instances, security groups and key pairs, and reads of the platform's VPC and subnets
+     - Instances and security groups, and reads of the platform's VPC and subnets
      - ``AmazonEC2FullAccess``
    * - ECS and Fargate
      - The cluster, task definitions and services. Task images come through the account's ECR pull-through cache

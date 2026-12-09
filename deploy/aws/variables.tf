@@ -118,10 +118,6 @@ variable "postgres_version" {
   default     = "17.9"
 }
 
-variable "flip_keypair" {
-  type = string
-}
-
 variable "AES_KEY_BASE64" {
   type = string
 }

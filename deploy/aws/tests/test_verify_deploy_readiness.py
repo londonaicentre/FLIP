@@ -143,21 +143,16 @@ class TestIntegration:
     def test_verify_actual_files_exist(self) -> None:
         """Test that actual deployment files exist."""
         # These tests run from deploy/aws
-        assert check_file_exists("update_ssm_ssh_config.py", "SSH config script")
         assert check_file_exists("check_status.py", "Status checker")
-        assert check_file_exists("tests/test_update_ssm_ssh_config.py", "Unit tests")
         assert check_file_exists("Makefile", "Makefile")
-        assert check_file_exists("bastion.yml", "Ansible playbook")
 
     def test_verify_actual_makefile_targets(self) -> None:
         """Test that actual Make targets exist."""
-        assert check_makefile_target("ssh-config", "SSH config target")
+        assert check_makefile_target("bastion-shell", "Bastion shell target")
         assert check_makefile_target("full-deploy", "Full deploy target")
         assert check_makefile_target("deploy-centralhub", "Deploy Central Hub target")
 
     def test_verify_actual_makefile_dependencies(self) -> None:
         """Test that actual Make dependencies are correct."""
-        assert check_makefile_dependency_absent(
-            "deploy-centralhub", "ssh-config", "Deploy Central Hub does not depend on SSH config"
-        )
-        assert check_makefile_dependency("full-deploy", "ansible-init", "Full deploy configures the bastion")
+        assert check_makefile_dependency("bastion-shell", "check-ssm-ready", "Bastion shell checks the SSM plugin")
+        assert check_makefile_dependency("full-deploy", "deploy-centralhub", "Full deploy deploys the Central Hub")
