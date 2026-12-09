@@ -138,13 +138,15 @@ export class CognitoAuthProvider implements AuthProvider {
 
     // Read Cognito config at runtime from window.* (populated by
     // public/js/window.js in dev and dist/js/window.js in prod — both
-    // loaded synchronously before main.ts). The region comes from the pool id.
+    // loaded synchronously before main.ts). Amplify reads the region from the
+    // pool id, so window.js carries none.
     //
-    // @aws-amplify/core's Amplify.configure does not wire up Cognito by itself;
-    // the aws-amplify umbrella package did that for us. These lines do the same
-    // for a browser app: the Cognito token provider, kept in localStorage. Without
-    // it fetchAuthSession() returns no tokens. The credentials provider is a
-    // no-op here (no identity pool) and is passed only to match the umbrella.
+    // Amplify.configure installs only the providers passed in its second
+    // argument. Without the Cognito token provider fetchAuthSession() returns
+    // no tokens, and the provider needs the pool config (setAuthConfig) to
+    // store them after signIn; it keeps them in localStorage (defaultStorage).
+    // The credentials provider returns nothing while the config has no identity
+    // pool; it is passed so that adding one needs no change here.
     configure(): void {
         const authConfig = {
             Cognito: {
