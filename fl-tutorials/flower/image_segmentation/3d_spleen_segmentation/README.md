@@ -113,21 +113,18 @@ the compose stack — both of which otherwise hand every client the same `DEV_DA
 only under `LOCAL_DEV`: deployed, each trust's data-access-api already serves that trust its own
 cohort. See that function's docstring for how the buckets are chosen.
 
-**Each case keeps its split for the whole run.** The loader is rebuilt on every round and again for
-evaluation, so `flip.flower.identity.cohort_splits` decides the split once, before any image is
-fetched, and keeps it in the ClientApp's `context.state`:
+**A study that cannot be fetched moves no other case.** The loader is rebuilt on every round and
+again for evaluation, so `flip.flower.identity.cohort_splits` decides each study's split from the
+cohort alone, before any image is fetched:
 
 - The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
   patient's studies land in one split. `val-split` and `test-split` are fractions of patients.
 - A study that cannot be used is dropped from its own split and logged with a count per split.
-- A patient who leaves the cohort mid-run (an opt-out drops out of the next fetch) is dropped too.
 
-Neither moves another case, so a test or validation case is never trained on. What is kept is the
-split's two boundaries, not the cohort, and Flower holds that state in memory: after a SuperNode
-restart mid-run the split is made again, and is the same unless the cohort changed since the run began.
-
-A run keeps one split. An app that calls `cohort_splits` for one cohort with two sets of fractions
-has neither kept: each call replaces the other's, and the split is made again every time.
+The split follows the cohort. If the cohort itself changes between two rounds (a patient opting
+out drops out of the next fetch), one test case can move to validation and up to two validation
+cases to training. Start a run once the image pull has finished, so that the studies a site can
+use are the same on every round.
 
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run

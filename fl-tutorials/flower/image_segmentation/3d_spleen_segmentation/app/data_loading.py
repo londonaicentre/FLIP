@@ -14,7 +14,7 @@
 """Spleen Segmentation: Data loading and transform functions (training-only)."""
 
 import json
-from logging import INFO, WARNING
+from logging import INFO
 from pathlib import Path
 
 import nibabel as nib
@@ -22,7 +22,7 @@ from flip import FLIP
 from flip.constants import ResourceType
 from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
-from flwr.common import Context, log
+from flwr.common import log
 from tqdm import tqdm
 
 SEED = 42
@@ -40,8 +40,6 @@ class FLIP_BASE:
         config = json.loads((Path(__file__).parent / "config.json").read_text())
         self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
         self.fetcher: StudyFetcher | None = None
-        # The ClientApp's Context, set by client_app: cohort_splits keeps the run's split in its state.
-        self.context: Context | None = None
 
     def get_image_and_label_list(self, _val_split: float, _test_split: float, is_test: bool = False):
         """
@@ -49,8 +47,8 @@ class FLIP_BASE:
 
         Each dict contains the path to an image and its corresponding label.
 
-        Every accession's split is fixed before anything is fetched, by patient, and kept for the
-        run (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
+        Every accession's split is fixed before anything is fetched, by patient
+        (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
         from its own split. Splitting the items that survived the fetch would let one skipped study
         move other cases, and a test case could be trained on (FLIP#1407).
 
@@ -67,9 +65,7 @@ class FLIP_BASE:
                 val_datalist (list): List of dicts containing image and label paths for the validation set.
         """
 
-        if self.context is None:
-            log(WARNING, "No ClientApp Context on this loader: the split is made afresh on every call, not kept.")
-        split_of = cohort_splits(self.dataframe, _val_split, _test_split, seed=SEED, context=self.context)
+        split_of = cohort_splits(self.dataframe, _val_split, _test_split, seed=SEED)
         datalists: dict[str, list[dict[str, str]]] = {name: [] for name in SPLIT_NAMES}
         usable: set[str] = set()
         self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.NIFTI], self.min_fetched_fraction)

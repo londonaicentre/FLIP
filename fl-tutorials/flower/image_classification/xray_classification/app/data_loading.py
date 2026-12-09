@@ -13,7 +13,7 @@
 
 import json
 from collections.abc import Sequence
-from logging import INFO, WARNING
+from logging import INFO
 from pathlib import Path
 
 import pydicom
@@ -22,7 +22,7 @@ from flip import FLIP
 from flip.constants import ResourceType
 from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
-from flwr.common import Context, log
+from flwr.common import log
 from pandas import Series
 from pydantic import BaseModel
 
@@ -102,8 +102,6 @@ class FLIP_BASE:
         config = json.loads((Path(__file__).parent / "config.json").read_text())
         self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
         self.fetcher: StudyFetcher | None = None
-        # The ClientApp's Context, set by client_app: cohort_splits keeps the run's split in its state.
-        self.context: Context | None = None
 
     def fetch_dataframe(self) -> None:
         """Populate ``self.dataframe`` from the FLIP cohort query.
@@ -129,8 +127,8 @@ class FLIP_BASE:
         Walks the FLIP-supplied cohort dataframe, pulls each accession's DICOM
         files, and pairs every readable .dcm with the row's lesion labels.
 
-        Every accession's split is fixed before anything is fetched, by patient, and kept for the
-        run (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
+        Every accession's split is fixed before anything is fetched, by patient
+        (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
         from its own split. Splitting the items that survived the fetch would let one skipped study
         move other cases, and a test case could be trained on (FLIP#1407).
 
@@ -152,9 +150,7 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call flip.get_dataframe first.")
 
-        if self.context is None:
-            log(WARNING, "No ClientApp Context on this loader: the split is made afresh on every call, not kept.")
-        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED, context=self.context)
+        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED)
         datalists: dict[str, list[dict]] = {name: [] for name in SPLIT_NAMES}
         usable: set[str] = set()
         self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.DICOM], self.min_fetched_fraction)

@@ -30,9 +30,6 @@ Consulting both sources is what lets one app run unchanged in all three.
 
 Only ``node_config`` is touched, so the ``Context`` type sits behind a ``TYPE_CHECKING`` guard; ``flwr``
 itself comes with the ``flower`` extra, which importing ``flip.flower`` requires.
-
-Messages go to Flower's own logger (``flwr.common.logger.log``), as the apps' do: an FL client shows that
-logger and no other, so a message sent anywhere else is lost.
 """
 
 from __future__ import annotations
@@ -41,11 +38,9 @@ import hashlib
 import os
 import re
 from collections.abc import Iterable
-from logging import WARNING
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pandas as pd
-from flwr.common.logger import log
 
 from flip.constants.flip_constants import FlipConstants
 
@@ -215,17 +210,6 @@ def partition_cohort(
 
 
 SPLIT_NAMES = ("train", "val", "test")
-# Where cohort_splits keeps a run's split in the ClientApp's context.state.
-SPLITS_STATE_KEY = "flip-splits"
-
-
-def _rank(split_id: str, seed: int) -> str:
-    """Where an id falls in the order a split is sliced from: a hash of ``seed:id``.
-
-    Not Python's built-in ``hash()``, which is salted per interpreter and would rank differently in
-    ``train()`` and in ``evaluate()`` whenever they run in different processes.
-    """
-    return hashlib.sha256(f"{seed}:{split_id}".encode()).hexdigest()
 
 
 def assign_splits(
@@ -246,8 +230,8 @@ def assign_splits(
     (``int(fraction * n)``), which a site holding a handful of cases needs for every split to be
     populated. The price is that the counts follow the cohort's size: when an id leaves the cohort
     the boundaries shift, and removing one id can move a test case into validation and up to two
-    validation cases into training. :func:`cohort_splits` therefore keeps the first call's
-    boundaries for the rest of the run.
+    validation cases into training. A cohort changes within a run only when a patient opts out
+    between two rounds.
 
     Args:
         accession_ids: The ids to split: accessions, or patients when a patient's studies must stay
@@ -267,7 +251,12 @@ def assign_splits(
             "Invalid split configuration: val_split and test_split must be >= 0 and "
             f"val_split + test_split must be < 1.0 (got val_split={val_split!r}, test_split={test_split!r})"
         )
-    ranked = sorted({str(accession_id) for accession_id in accession_ids}, key=lambda split_id: _rank(split_id, seed))
+    # Python's built-in hash() is salted per interpreter, so it would rank differently in train()
+    # and in evaluate() whenever they run in different processes.
+    ranked = sorted(
+        {str(accession_id) for accession_id in accession_ids},
+        key=lambda accession_id: hashlib.sha256(f"{seed}:{accession_id}".encode()).digest(),
+    )
     n_test = int(test_split * len(ranked))
     n_val = int(val_split * len(ranked))
     splits = dict.fromkeys(ranked, "train")
@@ -317,43 +306,18 @@ def _split_units(rows: pd.DataFrame) -> dict[str, str]:
     return units
 
 
-def cohort_splits(
-    dataframe: pd.DataFrame,
-    val_split: float,
-    test_split: float,
-    seed: int = 42,
-    context: Context | None = None,
-) -> dict[str, str]:
-    """Give every accession of a site's cohort its split, by patient, and keep it for the whole run.
+def cohort_splits(dataframe: pd.DataFrame, val_split: float, test_split: float, seed: int = 42) -> dict[str, str]:
+    """Give every accession of a site's cohort its split, by patient, before anything is fetched.
 
-    Two things :func:`assign_splits` alone does not give:
-
-    - **Patients, not studies.** Accessions are grouped by ``person_id`` where the cohort has one, so
-      one patient's studies never sit on both sides of a split; an accession with no patient is
-      placed on its own. The fractions are then fractions of patients.
-    - **One split per run.** A ClientApp fetches its cohort again on every round and once more to
-      evaluate, and the cohort can shrink in between (a patient opting out drops out of the next
-      fetch). Splitting the smaller cohort afresh would move validation cases into training. With
-      ``context``, the first call's two boundaries are kept: the rank of its last test patient and
-      of its last validation patient. Every later call places a patient by its own rank against
-      them, so a patient who leaves is dropped, one who joins is placed, and no other moves.
-
-    The boundaries are kept in ``context.state``, which Flower holds per node for the run (the
-    SuperNode between messages, the simulator per simulated node) and in memory. After a SuperNode
-    restart they are taken again from the cohort as it stands: the same split if the cohort has not
-    changed since the run began, and otherwise one that can differ by the cases :func:`assign_splits`
-    names.
-
-    The kept boundaries are taken again when the fractions or the seed differ from the ones they
-    were made with. A run therefore keeps one split: an app that splits one cohort two ways has
-    neither kept, and a second cohort is placed against the first one's boundaries.
+    Accessions are grouped by ``person_id`` where the cohort has one, so one patient's studies never
+    sit on both sides of a split; an accession with no patient is placed on its own. The fractions
+    are then fractions of patients, split as :func:`assign_splits` does.
 
     Args:
         dataframe: The site's cohort; needs ``accession_id``. Rows with no accession id are ignored.
         val_split: Validation fraction, as :func:`assign_splits`.
         test_split: Test fraction, as :func:`assign_splits`.
         seed: As :func:`assign_splits`.
-        context: The ClientApp ``Context``. None splits the cohort as it stands, keeping nothing.
 
     Returns:
         dict[str, str]: Accession id, as text, to ``"train"``, ``"val"`` or ``"test"``. An
@@ -364,34 +328,8 @@ def cohort_splits(
         ValueError: If the fractions are negative or leave nothing for training.
     """
     unit_of = _split_units(dataframe[dataframe["accession_id"].notna()])
-    made_with = {"val-split": float(val_split), "test-split": float(test_split), "seed": int(seed)}
-
-    kept: dict[str, Any] | None = None
-    if context is not None and SPLITS_STATE_KEY in context.state:
-        kept = dict(context.state[SPLITS_STATE_KEY])
-        if any(kept[key] != value for key, value in made_with.items()):
-            log(WARNING, "The run's kept split was made with other fractions or another seed; splitting again.")
-            kept = None
-    if kept is None:
-        split_of_unit = assign_splits(set(unit_of.values()), val_split, test_split, seed=seed)
-        kept = dict(made_with)
-        for name in ("test", "val"):
-            # An empty split's boundary sorts below every rank, so nothing is placed in it.
-            kept[f"{name}-cutoff"] = max(
-                (_rank(unit, seed) for unit, split in split_of_unit.items() if split == name), default=""
-            )
-        if context is not None and unit_of:
-            from flwr.common import ConfigRecord
-
-            context.state[SPLITS_STATE_KEY] = ConfigRecord(kept)
-
-    def split_of(unit: str) -> str:
-        rank = _rank(unit, seed)
-        if rank <= kept["test-cutoff"]:
-            return "test"
-        return "val" if rank <= kept["val-cutoff"] else "train"
-
-    return {accession_id: split_of(unit) for accession_id, unit in unit_of.items()}
+    split_of_unit = assign_splits(set(unit_of.values()), val_split, test_split, seed=seed)
+    return {accession_id: split_of_unit[unit] for accession_id, unit in unit_of.items()}
 
 
 def check_splits_are_populated(

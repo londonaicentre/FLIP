@@ -64,7 +64,6 @@ def _flatten_per_lesion(metrics: dict, prefix: str) -> dict[str, float]:
 
 def _build_flip_utils(context: Context) -> FLIP_BASE:
     flip_utils = FLIP_BASE()
-    flip_utils.context = context  # the run's train/val/test split is kept in its state
     flip_utils.project_id = context.run_config.get("flip-project-id", "xray-flower-tutorial")
     flip_utils.query = context.run_config.get("flip-cohort-query", "*")
     flip_utils.fetch_dataframe()
