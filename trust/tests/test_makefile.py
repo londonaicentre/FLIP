@@ -1104,7 +1104,8 @@ class FlClientKey(unittest.TestCase):
         kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", "TRUST_INTERNAL_SERVICE_KEY=abc-123_x")
         result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
         assert result.returncode == 0, result.stderr
-        assert result.stdout.split()[-1] == PINNED_FL_CLIENT_KEY
+        # Not the last word: under a calling make (CI's runner) make ends with its "Leaving directory" line.
+        assert PINNED_FL_CLIENT_KEY in result.stdout.split(), result.stdout
 
     def test_the_key_is_hashed_as_compose_reads_the_kit_line(self):
         # The services get compose's reading of the line (quotes, trailing blanks and CR dropped).
@@ -1112,7 +1113,7 @@ class FlClientKey(unittest.TestCase):
             kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", f"TRUST_INTERNAL_SERVICE_KEY={line}")
             result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
             assert result.returncode == 0, result.stderr
-            assert result.stdout.split()[-1] == PINNED_FL_CLIENT_KEY, repr(line)
+            assert PINNED_FL_CLIENT_KEY in result.stdout.split(), repr(line)
 
     def test_a_key_holding_shell_syntax_is_hashed_not_run(self):
         key = "ab'c;echo INJECTED;`echo TICK`"
@@ -1120,7 +1121,7 @@ class FlClientKey(unittest.TestCase):
         kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", f"TRUST_INTERNAL_SERVICE_KEY={key}")
         result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
         assert result.returncode == 0, result.stderr
-        assert result.stdout.split()[-1] == expected
+        assert expected in result.stdout.split(), result.stdout
         assert "INJECTED" not in result.stdout + result.stderr
         assert "TICK" not in result.stdout + result.stderr
 
