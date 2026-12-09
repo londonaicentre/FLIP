@@ -469,17 +469,21 @@ def test_a_disabled_member_is_not_mailed(mock_send_email, mock_decrypt, mock_ins
     ],
     ids=["other-url", "trailing-text", "extra-parameter", "too-long"],
 )
-def test_a_malformed_setup_path_is_not_mailed(setup_path, mock_send_email, mock_decrypt, mock_insert_status):
-    """Only the set-password path imaging-api builds goes into an invite; the other invites still go out."""
+def test_a_set_password_path_of_another_shape_keeps_the_task_queued(
+    setup_path, mock_send_email, mock_decrypt, mock_insert_status
+):
+    """Only the path imaging-api builds goes into an invite; any other shape is the only copy of a link the hub
+    cannot place, so nothing is sent and the task stays queued, as for one that fails authentication."""
     task = _make_task(TWO_USERS)
     mock_decrypt.side_effect = [setup_path, _setup_path("enc2")]
 
-    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+    with pytest.raises(EmailDispatchError, match="does not recognise"):
+        handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
 
-    assert [c.kwargs["recipient"] for c in mock_send_email.call_args_list] == ["user2@test.com"]
+    mock_send_email.assert_not_called()
 
 
-@pytest.mark.parametrize("username", ["", "Your account is locked", "user1<b>", "x" * 129])
+@pytest.mark.parametrize("username", ["", "Your account is locked", "x" * 129])
 def test_a_malformed_username_is_not_mailed(username, mock_send_email, mock_decrypt, mock_insert_status):
     task = _make_task(
         [{"username": username, "encrypted_setup_path": "enc1", "email": "user1@test.com"}],
@@ -489,3 +493,24 @@ def test_a_malformed_username_is_not_mailed(username, mock_send_email, mock_decr
     handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
 
     mock_send_email.assert_not_called()
+
+
+def test_an_older_style_xnat_username_is_mailed(mock_send_email, mock_decrypt, mock_insert_status):
+    """Accounts can predate FLIP's username rules or be made by a site admin."""
+    task = _make_task([{"username": "j+smith1", "encrypted_setup_path": "enc1", "email": "user1@test.com"}])
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert mock_send_email.call_args.kwargs["template_data"]["username"] == "j+smith1"
+
+
+def test_a_dropped_entry_does_not_use_up_its_member(mock_send_email, mock_decrypt, mock_insert_status):
+    """A malformed entry for a member leaves a later well-formed one for the same member to be mailed."""
+    task = _make_task(
+        [{"username": "bad name", "encrypted_setup_path": "enc1", "email": "user1@test.com"}],
+        added_users=[{"username": "user1", "email": "user1@test.com"}],
+    )
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert [c.kwargs["template_name"] for c in mock_send_email.call_args_list] == ["flip-xnat-added-to-project"]

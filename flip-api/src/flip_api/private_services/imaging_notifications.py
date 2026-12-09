@@ -25,7 +25,6 @@ from flip_api.domain.interfaces.trust import (
     IAddedImagingUser,
     ICreatedImagingProject,
     ICreatedImagingUser,
-    ICreateImagingProject,
     ISesProjectAccessTemplateData,
     ISesTemplateData,
 )
@@ -35,12 +34,13 @@ from flip_api.utils.email_sender import EmailDispatchError, send_templated_email
 from flip_api.utils.encryption import XNAT_SETUP_PATH_CONTEXT, decrypt
 from flip_api.utils.logger import logger
 
-# These emails go out from the hub's sender, so only the hub's own data decides who gets them and what they say. The
-# two fields the hub cannot supply are held to the shapes imaging-api produces: the set-password path of its
-# XNAT_SETUP_PATH_TEMPLATE (an alias token and its secret, each URL-encoded) and an XNAT username.
+# These emails go out from the hub's sender, so only the hub's own data decides who gets them and what they say. Of
+# the two fields only the trust knows, the set-password path must have the shape of imaging-api's
+# XNAT_SETUP_PATH_TEMPLATE (an alias token and its secret, each URL-encoded), and the XNAT username, which can predate
+# FLIP, is held only to a single bounded word.
 _TOKEN_PART = r"[A-Za-z0-9%._~-]{1,256}"
 _SETUP_PATH = re.compile(rf"/app/template/XDATScreen_UpdateUser\.vm\?a={_TOKEN_PART}&s={_TOKEN_PART}")
-_USERNAME = re.compile(r"[A-Za-z0-9._@-]{1,128}")
+_USERNAME = re.compile(r"\S{1,128}")
 
 
 def _addressed_to_members[U: (ICreatedImagingUser, IAddedImagingUser)](
@@ -48,18 +48,25 @@ def _addressed_to_members[U: (ICreatedImagingUser, IAddedImagingUser)](
 ) -> list[U]:
     """The users in a trust's result that the hub may mail, each with the hub's own address for them.
 
-    ``members`` maps each casefolded member address to the hub's address and loses an entry once it is used, so a
-    member is mailed at most once per task. A user who is not a member, is repeated, or has a malformed username is
-    dropped, with one log line for the lot.
+    A user who is not a member, is repeated, or has a malformed username is dropped, with one log line for the lot.
+
+    Args:
+        users (list[ICreatedImagingUser] | list[IAddedImagingUser]): The users the trust returned.
+        members (dict[str, str]): Casefolded member address to the hub's address. An entry is removed once used, so
+            a member is mailed at most once per task.
+        task_id (UUID): The task, for the log line.
+
+    Returns:
+        list[ICreatedImagingUser] | list[IAddedImagingUser]: The users to mail, with the hub's addresses.
     """
     kept: list[U] = []
     dropped: list[str] = []
     for user in users:
-        address = members.pop(user.email.casefold(), None)
-        if address is None or not _USERNAME.fullmatch(user.username):
-            dropped.append(user.email)
+        key = user.email.casefold()
+        if key in members and _USERNAME.fullmatch(user.username):
+            kept.append(user.model_copy(update={"email": members.pop(key)}))
         else:
-            kept.append(user.model_copy(update={"email": address}))
+            dropped.append(user.email)
     if dropped:
         logger.error(
             f"Task {task_id}: {len(dropped)} user(s) in the trust's result are not project members, are repeated or "
@@ -132,14 +139,18 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
     Raises:
         ValueError: If the task has no result data.
         EmailDispatchError: If dispatch failed systemically, so no recipient
-            could have been reached.
+            could have been reached, or an invite cannot be opened or carries a
+            set-password path of an unknown shape. The task stays queued.
     """
     if not task.result:
         raise ValueError(f"Task {task.id} has no result data")
     imaging_project = _parse_imaging_result(task.result)
 
-    request = ICreateImagingProject.model_validate_json(task.payload)
-    project_id = request.project_id
+    # The payload is the hub's own (ICreateImagingProject), read as written rather than validated again: a check
+    # that a stored task fails would raise before the status row on every retry.
+    payload = json.loads(task.payload)
+    project_id = UUID(payload["project_id"])
+    project_name = payload["project_name"]
 
     # Persist imaging project status to database (idempotent: skip if already exists from a prior attempt)
     existing_status = db.exec(
@@ -168,15 +179,15 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
             db=db,
             query_id=query_id,
         )
-        logger.info(f"Saved imaging project status for '{request.project_name}'")
+        logger.info(f"Saved imaging project status for '{project_name}'")
     else:
         logger.info(f"Status row already exists for trust {task.trust_id}, project {project_id} — skipping insert")
 
-    members = {user.email.casefold(): user.email for user in request.users if not user.is_disabled}
+    members = {user["email"].casefold(): user["email"] for user in payload["users"] if not user.get("is_disabled")}
     invited = _addressed_to_members(imaging_project.created_users, members, task.id)
     notified = _addressed_to_members(imaging_project.added_users, members, task.id)
     if not invited and not notified:
-        logger.info(f"No users to notify for imaging project '{request.project_name}'")
+        logger.info(f"No users to notify for imaging project '{project_name}'")
         return
 
     trust = db.exec(select(Trust).where(Trust.id == task.trust_id)).first()
@@ -195,18 +206,22 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
             f"({type(e).__name__}): the hub's and the trust's AES_KEY_BASE64 differ, or the two run "
             "builds with different payload formats — the task stays queued for retry"
         ) from e
+    # A path of another shape is held back for the same reason: it is the only copy of the link, and a trust on a
+    # release with a different link format is a version mismatch, not a bad recipient.
+    if not all(_SETUP_PATH.fullmatch(path) for path in setup_paths):
+        raise EmailDispatchError(
+            f"XNAT invite from trust '{trust_name}' for task {task.id} carries a set-password path this hub does not "
+            "recognise: the trust may run a release with a different link format — the task stays queued for retry"
+        )
 
     # Send invite emails to newly created users. The email carries a host-less "set your own
     # password" link (an XNAT alias-token path), never a password (FLIP-PT-079). The link is
     # decrypted here only to place it in the email — no standing credential is ever transmitted.
     for user, setup_path in zip(invited, setup_paths, strict=True):
-        if not _SETUP_PATH.fullmatch(setup_path):
-            logger.error(f"Task {task.id}: the trust returned a malformed set-password path for {user.email} — skipped")
-            continue
         try:
             template_data = ISesTemplateData(
                 trust_name=trust_name,
-                project_name=request.project_name,
+                project_name=project_name,
                 project_id=project_id,
                 username=user.username,
                 setup_path=setup_path,
@@ -217,7 +232,7 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
                 template_name=IMAGING_INVITE_TEMPLATE_NAME,
                 template_data=template_data.model_dump(mode="json"),
             )
-            logger.info(f"XNAT invite dispatched to {user.email} for project '{request.project_name}'")
+            logger.info(f"XNAT invite dispatched to {user.email} for project '{project_name}'")
 
         except BotoCoreError as e:
             raise EmailDispatchError(
@@ -235,7 +250,7 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
         try:
             access_template_data = ISesProjectAccessTemplateData(
                 trust_name=trust_name,
-                project_name=request.project_name,
+                project_name=project_name,
                 project_id=project_id,
                 username=added_user.username,
             )
@@ -245,9 +260,7 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
                 template_name=IMAGING_PROJECT_ACCESS_TEMPLATE_NAME,
                 template_data=access_template_data.model_dump(mode="json"),
             )
-            logger.info(
-                f"Project access notification dispatched to {added_user.email} for project '{request.project_name}'"
-            )
+            logger.info(f"Project access notification dispatched to {added_user.email} for project '{project_name}'")
 
         except BotoCoreError as e:
             raise EmailDispatchError(
