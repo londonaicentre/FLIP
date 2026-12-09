@@ -13,10 +13,12 @@
 // local file discovery (replaces Docker socket approach used in compose).
 // Requires pods to write JSON logs to stdout/stderr.
 
-// Discover log files from the local host (K8s pod logs are at /var/log/pods/)
+// Discover the log files of this release's namespace only. The node keeps every pod's logs under
+// /var/log/pods/<namespace>_<pod>_<uid>/, and a namespace name has no underscore, so the prefix
+// matches this namespace and no other. POD_NAMESPACE is the DaemonSet's own namespace.
 local.file_match "pod_logs" {
   path_targets = [
-    {__path__ = "/var/log/pods/*/*/*.log"},
+    {__path__ = "/var/log/pods/" + sys.env("POD_NAMESPACE") + "_*/*/*.log"},
   ]
 }
 

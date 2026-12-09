@@ -9,7 +9,8 @@ table. This page is for Trust operators and engineers who need to find out what 
 The stack has three layers:
 
 1. **Structured logs** — each Trust API writes one JSON object per log line.
-2. **Grafana Alloy + Loki** — Alloy collects every container's logs and Loki stores them for 30 days. Only the
+2. **Grafana Alloy + Loki** — Alloy collects the logs of the Trust's own containers and Loki stores them for 30
+   days. Only the
    Trust APIs' JSON lines get the ``level``, ``api`` and ``event`` labels.
 3. **Grafana** — a web dashboard for querying and viewing the logs.
 
@@ -107,6 +108,8 @@ Grafana Alloy
 
 Alloy collects container logs through the Docker socket. It:
 
+- collects only the Trust's own containers (its Compose project and its XNAT's), not anything else that runs on
+  the same host;
 - looks for new containers every 5 seconds;
 - labels each log with its Docker ``container``, ``service`` and ``project``;
 - parses JSON log lines and turns ``level``, ``api`` and ``event`` into Loki labels, so queries on them are
@@ -114,13 +117,18 @@ Alloy collects container logs through the Docker socket. It:
 
 Its configuration is ``trust/observability/alloy/config.alloy``.
 
-On Kubernetes, Alloy reads the pod log files under ``/var/log/pods`` on the node instead, and labels each log
-with its ``namespace``, ``pod``, ``container`` and ``service`` (the namespace). The JSON parsing is the same.
+On Kubernetes, Alloy reads the pod log files under ``/var/log/pods`` on the node instead, those of the release's
+own namespace only, and labels each log with its ``namespace``, ``pod``, ``container`` and ``service`` (the
+namespace). The JSON parsing is the same.
+
+Loki, Alloy and Grafana are on a network of their own on a Compose Trust, and on Kubernetes a NetworkPolicy lets
+only Alloy and Grafana connect to Loki. No other Trust service can read or write the logs.
 
 Loki
 ====
 
 Loki stores the logs on the local filesystem. Its configuration is ``trust/observability/loki/loki-config.yml``.
+Lines leave only when they reach the retention period: Loki's delete API is turned off.
 
 .. list-table::
    :header-rows: 1
@@ -195,7 +203,7 @@ Set these in the Trust's kit file (``trust/.env.<CODE>.<env>``):
      - Admin password for Grafana
    * - ``LOKI_PORT``
      - Loki
-     - Host port for the Loki API (default ``3100``)
+     - Host port for the Loki API (default ``3100``). Always on the host's loopback address.
 
 Docker Compose services
 =======================
