@@ -116,7 +116,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "RDS Proxy": ("aws_db_proxy.flip_db",),
     "RDS PostgreSQL": ("module.flip_db", "aws_db_subnet_group.flip_db_subnet_group"),
     "EFS": ("aws_efs_file_system.flip_fl",),
-    "SSM bastion": ("aws_instance.ec2_instance",),
+    "SSM bastion": ("aws_instance.ec2_instance", "aws_iam_role_policy.bastion_session"),
     "Cloud Map": ("aws_service_discovery_private_dns_namespace.flip_local",),
     # ---- regional services outside the VPC ----------------------------------------------------------
     "Cognito": ("module.cognito",),

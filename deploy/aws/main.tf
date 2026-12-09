@@ -228,7 +228,7 @@ module "flower_hub_secret" {
 
 # IAM role for the Central Hub SSM bastion. Application workloads run on ECS
 # Fargate and use the task roles in iam_ecs.tf; the bastion needs no access to
-# application secrets, buckets, Cognito, SES, or CloudWatch Logs.
+# application secrets, buckets, Cognito or SES.
 module "ec2_role" {
   source      = "terraform-aws-modules/iam/aws//modules/iam-assumable-role"
   version     = "~> 5.0"
@@ -246,6 +246,47 @@ module "ec2_role" {
 resource "aws_iam_instance_profile" "ec2_profile" {
   name = "ec2-role-profile"
   role = module.ec2_role.iam_role_name
+}
+
+# The platform's Session Manager preferences encrypt every interactive session
+# with its own KMS key and log it to its own log group. The agent on the bastion
+# opens the session, so its role needs both: without the key the session fails
+# at the handshake. The key is named by alias, so nothing is looked up and the
+# statement grants nothing in an account that has no such key.
+data "aws_iam_policy_document" "bastion_session" {
+  statement {
+    sid       = "DecryptTheSessionDataKey"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:aws:kms:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:key/*"]
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "kms:ResourceAliases"
+      values   = ["alias/accelerator/sessionmanager-logs/session"]
+    }
+  }
+
+  statement {
+    sid = "WriteTheSessionLog"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:DescribeLogStreams",
+      "logs:PutLogEvents",
+    ]
+    resources = ["arn:aws:logs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:log-group:AWSAccelerator-sessionmanager-logs:*"]
+  }
+
+  statement {
+    sid       = "FindTheSessionLogGroup"
+    actions   = ["logs:DescribeLogGroups"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "bastion_session" {
+  name   = "flip-bastion-session"
+  role   = module.ec2_role.iam_role_name
+  policy = data.aws_iam_policy_document.bastion_session.json
 }
 
 # EC2 Instance. Amazon Linux, because its package repository is served from S3:

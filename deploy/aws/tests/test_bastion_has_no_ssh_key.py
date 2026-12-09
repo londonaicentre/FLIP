@@ -44,3 +44,15 @@ def test_the_bastion_installs_its_packages_at_first_boot():
     assert "#cloud-config" in body
     assert re.search(r"^\s*- postgresql\d+$", body, re.MULTILINE)
     assert re.search(r"^\s*user_data_replace_on_change\s*=\s*true", body, re.MULTILINE)
+
+
+def test_the_bastion_role_can_open_an_encrypted_session():
+    # A platform-managed account encrypts interactive sessions with its own key; a role without
+    # kms:Decrypt on it reaches Run Command but fails every `aws ssm start-session` at the handshake.
+    source = _root_module()
+    document = hcl_block(source, 'data "aws_iam_policy_document" "bastion_session"')
+    assert '"kms:Decrypt"' in document
+    assert '"alias/accelerator/sessionmanager-logs/session"' in document
+    policy = hcl_block(source, 'resource "aws_iam_role_policy" "bastion_session"')
+    assert "module.ec2_role.iam_role_name" in policy
+    assert "data.aws_iam_policy_document.bastion_session.json" in policy
