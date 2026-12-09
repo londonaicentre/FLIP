@@ -30,6 +30,10 @@ on:
 permissions:
   contents: read
 
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: londonaicentre/flip-api
+
 jobs:
   build-and-push:
     # Only publish when the upstream test run passed. workflow_dispatch (manual) and a release-tag
@@ -52,16 +56,27 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)) &&
       github.repository == 'londonaicentre/FLIP'
-    runs-on: ubuntu-latest
+    # One leg per CPU architecture, each on a native runner (FLIP#2199). A leg pushes its
+    # image under ARCH_TAG alone; the publish job joins the legs under the real tags.
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions: # override top-level read-only default to allow GHCR push
       contents: read
       packages: write
+    # Both legs compute the same value.
+    outputs:
+      tags: ${{ steps.tags.outputs.tags }}
     defaults:
       run:
         working-directory: ./flip-api # Set working directory for subsequent steps
     env:
-      REGISTRY: ghcr.io
-      IMAGE_NAME: londonaicentre/flip-api
+      ARCH_TAG: build-${{ github.run_id }}-${{ matrix.arch }}
       # Empty since FLIP#1171: flip-api/Dockerfile fixes the image identity at
       # flip/1000/1000, so CI and a local BUILD=true image are identical. Passing
       # UID/GID/UNAME here as well would be a second source of truth that can drift
@@ -163,29 +178,42 @@ jobs:
 
       - name: Build Docker image
         env:
-          DOCKER_TAGS: ${{ steps.tags.outputs.tags }}
           # Baked into the image as FLIP_RELEASE so /health names the build (FLIP#1204).
           FLIP_RELEASE: ${{ steps.tags.outputs.release }}
           # Enable BuildKit so `--build-context` (the fl_apps named context below) is honoured.
           DOCKER_BUILDKIT: "1"
         run: |
-          IFS=',' read -ra TAG_ARRAY <<< "$DOCKER_TAGS"
-          TAG_FLAGS=()
-          for tag in "${TAG_ARRAY[@]}"; do
-            TAG_FLAGS+=("-t" "$tag")
-          done
           # fl-apps/ lives at the repo root, outside this build context (./flip-api); pass it as a
           # named build context so the Dockerfile can COPY --from=fl_apps the base FL templates
           # into the image (FLIP#724). The working directory is ./flip-api, so ../fl-apps resolves
           # to the repo-root fl-apps/.
           # shellcheck disable=SC2086
-          docker build --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
+          docker build --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS -t "$REGISTRY/$IMAGE_NAME:$ARCH_TAG" .
 
       - name: Push Docker image
+        run: docker push "$REGISTRY/$IMAGE_NAME:$ARCH_TAG"
+
+  # Each tag is published once, as one image covering both architectures, and only after both
+  # legs pushed: a failed leg publishes no tag.
+  publish:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to GitHub Container Registry
         env:
-          DOCKER_TAGS: ${{ steps.tags.outputs.tags }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+
+      - name: Publish the image tags
+        env:
+          BUILD_TAG: build-${{ github.run_id }}
+          DOCKER_TAGS: ${{ needs.build-and-push.outputs.tags }}
         run: |
           IFS=',' read -ra TAG_ARRAY <<< "$DOCKER_TAGS"
           for tag in "${TAG_ARRAY[@]}"; do
-            docker push "$tag"
+            docker buildx imagetools create -t "$tag" \
+              "$REGISTRY/$IMAGE_NAME:$BUILD_TAG-amd64" "$REGISTRY/$IMAGE_NAME:$BUILD_TAG-arm64"
           done

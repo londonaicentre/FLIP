@@ -124,6 +124,16 @@ not on `main` fails the build, pre-release `v<X.Y.Z>-rc.N` tags pass (the releas
 `docs/developer/releasing.md`, "Testing a release candidate"). Who may create `v*` tags is left to write access by
 decision (no tag ruleset — GitHub cannot exempt the built-in Actions app from one).
 
+The images the hub runs are published for **two architectures**, `linux/amd64` and `linux/arm64` (FLIP#2199):
+`flip-api`, and from each `fl-docker-build-*.yml` the base, server and FL API images plus Flower's fleet proxy.
+The FL client images (`flare-fl-client`, `flower-supernode`) are amd64 alone, since they run on the trusts' x86
+GPU hosts, and so is every trust image. In those three workflows `build-and-push` is a matrix with one leg per
+architecture, each on a native runner (`ubuntu-latest`, `ubuntu-24.04-arm`; no emulation), and a leg pushes its
+images only as `:build-<run id>-<arch>`, a tag nothing resolves. The `publish` job then writes every real tag
+(`sha-<short7>`, `:stag`/`:prod`, `:v<X.Y.Z>`) once, with `docker buildx imagetools create`, as one image covering
+both legs, so a failed leg publishes no tag. A pull picks the host's own architecture.
+`.github/tests/workflows/test_fl_docker_build.py` and `test_docker_build.py` pin this shape.
+
 A branch ruleset restricting creation of `stag`, `prod`, `latest`, `dev`, `sha-*` and `v[0-9]*` is the control that stops a dispatched branch build publishing a tag a deploy resolves; `release-pypi.yml` publishes only when `github.ref` is `refs/heads/main`.
 
 Branch pushes do NOT build images. If you pin a branch-named tag in a compose file for prod testing,

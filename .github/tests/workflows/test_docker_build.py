@@ -111,6 +111,17 @@ class FlipReleaseBuildArg(unittest.TestCase):
                 assert "ENV FLIP_RELEASE=${FLIP_RELEASE}" in text, dockerfile
 
 
+class FlipApiBothArchitectures(unittest.TestCase):
+    """flip-api is the one image of these the hub runs, so its tags cover amd64 and arm64 (FLIP#2199)."""
+
+    def test_the_publish_job_alone_writes_the_tags_from_both_legs(self) -> None:
+        build, publish = code_text(WORKFLOWS / "docker_build_flip_api.yml").split("\n  publish:\n")
+        assert re.findall(r"docker push (.*)", build) == ['"$REGISTRY/$IMAGE_NAME:$ARCH_TAG"'], build
+        assert "needs: build-and-push" in publish, publish
+        assert "DOCKER_TAGS: ${{ needs.build-and-push.outputs.tags }}" in publish, publish
+        assert '"$REGISTRY/$IMAGE_NAME:$BUILD_TAG-amd64" "$REGISTRY/$IMAGE_NAME:$BUILD_TAG-arm64"' in publish, publish
+
+
 FL_API_DOCKERFILES = ["fl-services/nvflare/fl-api-base/Dockerfile", "fl-services/flower/fl-api-flower/Dockerfile"]
 
 
