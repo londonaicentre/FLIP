@@ -177,9 +177,11 @@ Every upload waits in a staging area until it has been checked. Until then it ca
 sent to a Trust.
 
 - Files that carry Python pickle data (``.pt``, ``.pth``, ``.pkl``), including model checkpoints, are
-  **scanned for known unsafe content**, because unpickling one in full runs whatever it contains. The scan looks
-  only for what it knows to be dangerous, so passing it does not prove a file safe: load checkpoints with
-  ``weights_only=True`` in your code, or use ``.safetensors``. A TorchScript file (``torch.jit.save``) with one of those
+  **checked before they are accepted**, because unpickling one in full runs whatever it contains. A file passes only if
+  it holds what ``torch.load(weights_only=True)`` can read: tensors, numbers, strings and plain containers such as the
+  ``state_dict`` of a model or an optimizer. A file that pickles anything else (a whole model object, NumPy arrays or
+  your own classes) fails, even if it is harmless: save the ``state_dict`` instead, or use ``.safetensors``. Load
+  checkpoints with ``weights_only=True`` in your code as well. A TorchScript file (``torch.jit.save``) with one of those
   extensions fails, because loading it runs the program it carries: upload the weights (``state_dict``) instead. A file
   that fails is marked with a red virus icon and deleted from storage. Delete the entry and upload a corrected file.
 - Python files are checked for file type, then released and run as they are at every participating Trust (see the
