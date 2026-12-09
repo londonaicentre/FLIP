@@ -417,7 +417,7 @@ probes still work.
 
 Each trust gets a distinct key — a leak in `Trust_1` cannot drive operations on `Trust_2`'s APIs. The hub
 mints each key at registration and returns it once, but never stores it: the keys live only in trust-side env
-(the trust's kit file `trust/.env.<CODE>.<env>`, which `trust/Makefile` `-include`s so every trust-internal container inherits it). See the
+(the trust's kit file `trust/.env.<CODE>.<env>`, which `trust/Makefile` `-include`s; the fl-client gets only a key derived from it). See the
 [public security model](https://londonaicentreflip.readthedocs.io/en/latest/security.html#trust-internal-service-authentication) for the full threat model.
 
 FL clients (trust side) **do not** have Central Hub API credentials. Only the fl-server communicates with flip-api.

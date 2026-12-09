@@ -85,11 +85,11 @@ class ProdSettings(_Common):
     DATA_ACCESS_API_URL: HttpUrl = "http://localhost:8001"  # type: ignore[assignment]
     IMAGING_API_URL: HttpUrl = "http://localhost:8002"  # type: ignore[assignment]
     # Trust-internal service auth — protects imaging-api and data-access-api on the
-    # trust Docker network from unauthenticated callers. The fl-client container is
-    # injected with the per-trust plaintext key in TRUST_INTERNAL_SERVICE_KEY by the
-    # trust compose stack (see trust/deploy/compose/compose_trust.*.flower.yml / *.nvflare.yml in
-    # the FLIP repo). The flip package forwards it on every call to imaging-api or
-    # data-access-api; user training code does not deal with the header directly.
+    # trust Docker network from unauthenticated callers. In the fl-client this variable holds
+    # the fl-client's own key, derived from the trust's internal key by the trust deployment
+    # (trust/Makefile, the Helm chart), which opens only the job's routes. The flip package
+    # forwards it on every call to imaging-api or data-access-api; user training code does
+    # not deal with the header directly.
     TRUST_INTERNAL_SERVICE_KEY_HEADER: str = "X-Trust-Internal-Service-Key"
     TRUST_INTERNAL_SERVICE_KEY: str = ""
 

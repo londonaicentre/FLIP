@@ -159,7 +159,8 @@ references compose fills from the env file (exported by the root Makefile; a tru
   `X-Trust-Internal-Service-Key`). Sent by every caller (trust-api, imaging-api, fl-client) on every
   call to imaging-api or data-access-api.
 - `TRUST_INTERNAL_SERVICE_KEY` — single per-trust plaintext key, in that trust's kit file
-  (`trust/.env.<CODE>.<env>`), minted by `register_trust`. Read by every trust-internal container. The hub
+  (`trust/.env.<CODE>.<env>`), minted by `register_trust`. Read by trust-api, imaging-api and data-access-api; the fl-client gets only a key
+  derived from it. The hub
   mints it at registration and returns it once, and never stores it. Distinct from the per-job credential
   that protects fl-server → flip-api on the Central Hub. See the [public security model](../source/security.rst#trust-internal-service-authentication).
 

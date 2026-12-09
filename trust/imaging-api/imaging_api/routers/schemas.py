@@ -431,6 +431,13 @@ class StudyLayoutResponse(BaseModel):
     files: list[StudyFile]
 
 
+class ProjectArchiveResponse(BaseModel):
+    """The XNAT project this trust holds for a hub project, and whether XNAT has archived a session in it."""
+
+    xnat_project_id: str
+    archived: bool
+
+
 # ##########################
 # Upload
 # ##########################

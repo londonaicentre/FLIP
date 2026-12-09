@@ -422,18 +422,16 @@ what the two routes need and what they must not reach, and exits non-zero if any
 
 ## Authentication
 
-imaging-api exposes privileged XNAT operations via a service account. To prevent any container on the trust Docker network — or any operator with SSM port-forward access — from acting as that service account, every router except `/health` requires callers to send `TRUST_INTERNAL_SERVICE_KEY` in the configured header. imaging-api compares the header against its own copy of the same per-trust key with a constant-time compare.
+imaging-api exposes privileged XNAT operations via a service account. To prevent any container on the trust Docker network — or any operator with SSM port-forward access — from acting as that service account, every router except `/health` requires a key in the configured header, compared in constant time, and which key depends on the caller:
 
-Direct callers in this repo: trust-api. The fl-client container calls imaging-api indirectly via
-the [`flip` Python package](../../flip-utils/flip/)
-(consumed by both FLARE and Flower fl-client / fl-server images) —
-`flip.get_by_accession_number(...)` and friends read `TRUST_INTERNAL_SERVICE_KEY` from
-`os.environ` and add the header to every HTTP request. User training code (`client_app.py`,
-`server_app.py`, tutorials) doesn't see the header.
+- **trust-api** sends `TRUST_INTERNAL_SERVICE_KEY`. It opens the projects, users, imaging (PACS) and retrieval routers, and nothing else.
+- **The fl-client** runs researcher code, so it never holds that key. It gets `TRUST_FL_CLIENT_KEY`, the SHA-256 of `flip-fl-client:<TRUST_INTERNAL_SERVICE_KEY>` (derived by `trust/Makefile` and the Helm chart; imaging-api derives it from its own copy with `fl_client_key()`), which opens only the `/download` and `/upload` routers: a job's image download and upload, and `GET /download/project/{hub project id}`, which tells the NVFLARE job launcher the XNAT project this trust holds for a hub project (`xnat_project_id`) and whether XNAT has archived a session in it (`archived`). That one is answered as the project's data account, so it is a 404 for a project the trust does not hold.
+
+The fl-client calls imaging-api through the [`flip` Python package](../../flip-utils/flip/) (consumed by both FLARE and Flower fl-client / fl-server images): `flip.get_by_accession_number(...)` and friends read `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` — in the fl-client, the derived key — and add the header to every request. User training code (`client_app.py`, `server_app.py`, tutorials) doesn't see the header.
 
 imaging-api is also a *sender*: it forwards the same key on every call to data-access-api `/cohort/accession-ids`, whose `/cohort` router runs the same auth check.
 
-Each trust has a distinct key. A trust's `TRUST_INTERNAL_SERVICE_KEY` is minted by `register_trust` (`make -C deploy/aws register-trusts KIT=<CODE> HUB=<hub>` on a deployed hub, `make register-trusts` in dev) and written into that trust's kit file (`trust/.env.<CODE>.<env>`), which `trust/Makefile` `-include`s so every trust-internal container inherits it.
+Each trust has a distinct key. A trust's `TRUST_INTERNAL_SERVICE_KEY` is minted by `register_trust` (`make -C deploy/aws register-trusts KIT=<CODE> HUB=<hub>` on a deployed hub, `make register-trusts` in dev) and written into that trust's kit file (`trust/.env.<CODE>.<env>`), which `trust/Makefile` `-include`s. The fl-client gets only the key derived from it.
 
 For more on the threat model, see
 [Trust-internal service authentication](../../docs/source/security.rst#trust-internal-service-authentication).

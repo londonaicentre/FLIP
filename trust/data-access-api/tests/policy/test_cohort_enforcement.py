@@ -33,7 +33,7 @@ from data_access_api.policy import parse_policy
 from data_access_api.routers.cohort import _BELOW_THRESHOLD_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
 from data_access_api.services.cohort_snapshot import Snapshot
-from tests.conftest import AUTH_HEADERS, WRITE_AUTH_HEADERS
+from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS, auth_headers_for
 
 client = TestClient(app)
 
@@ -92,7 +92,7 @@ def test_dataframe_policy_denial_uses_the_fixed_refusal_text(
 
     with caplog.at_level("WARNING"):
         response = client.post(
-            "/cohort/dataframe", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=AUTH_HEADERS
+            "/cohort/dataframe", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=FL_CLIENT_HEADERS
         )
 
     assert response.status_code == 403
@@ -156,7 +156,7 @@ def test_dataframe_rule_threshold_raise_refuses_a_cohort_that_clears_the_kit_flo
     mock_get_records.return_value = _large_cohort()
 
     response = client.post(
-        "/cohort/dataframe", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=AUTH_HEADERS
+        "/cohort/dataframe", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=FL_CLIENT_HEADERS
     )
 
     assert response.status_code == 403
@@ -187,7 +187,7 @@ def test_dataframe_permitted_by_policy_returns_data(
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3]})
 
     response = client.post(
-        "/cohort/dataframe", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=AUTH_HEADERS
+        "/cohort/dataframe", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=FL_CLIENT_HEADERS
     )
 
     assert response.status_code == 200
@@ -222,7 +222,7 @@ def test_statistics_policy_denial_is_suppressed_not_errored(mock_get_records, mo
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=WRITE_AUTH_HEADERS,
+        headers=AUTH_HEADERS,
     )
 
     assert response.status_code == 200
@@ -264,7 +264,7 @@ def test_statistics_does_not_open_the_envelope_when_no_rule_scopes_projects(
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=WRITE_AUTH_HEADERS,
+        headers=AUTH_HEADERS,
     )
 
     assert response.status_code == 200
@@ -300,7 +300,7 @@ def test_statistics_opens_the_envelope_when_a_rule_scopes_projects(
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=WRITE_AUTH_HEADERS,
+        headers=AUTH_HEADERS,
     )
 
     # P_ALLOWED is not in the allowlist, so the request falls to the default deny.
@@ -344,7 +344,7 @@ def test_statistics_denial_logs_the_project_it_blocked(
                 "query": "SELECT 1",
                 "trust_id": "t1",
             },
-            headers=WRITE_AUTH_HEADERS,
+            headers=AUTH_HEADERS,
         )
 
     assert response.status_code == 200
@@ -392,7 +392,7 @@ def test_an_invalid_query_is_refused_as_invalid_whether_or_not_a_rule_denies(
     for policy in (None, _policy(_DENY_ALL.format(action=action))):
         mock_get_policy.return_value = policy
         with patch("data_access_api.routers.cohort.validate_query", side_effect=invalid):
-            responses.append(client.post(path, json=payload, headers=WRITE_AUTH_HEADERS))
+            responses.append(client.post(path, json=payload, headers=auth_headers_for(path)))
 
     assert [r.status_code for r in responses] == [400, 400]
     assert responses[0].json() == responses[1].json()
@@ -419,7 +419,7 @@ def test_a_query_with_no_subject_column_is_refused_the_same_whether_or_not_a_rul
     responses = []
     for policy in (None, _policy(_DENY_ALL.format(action="cohort.statistics"))):
         mock_get_policy.return_value = policy
-        responses.append(client.post("/cohort", json=payload, headers=WRITE_AUTH_HEADERS))
+        responses.append(client.post("/cohort", json=payload, headers=AUTH_HEADERS))
 
     assert [r.status_code for r in responses] == [400, 400]
     assert responses[0].json() == responses[1].json()
@@ -449,7 +449,7 @@ def test_statistics_applies_the_policy_threshold(
     response = client.post(
         "/cohort",
         json={"encrypted_project_id": "sealed", "query_id": "q1", "query_name": "q", "query": "x", "trust_id": "t1"},
-        headers=WRITE_AUTH_HEADERS,
+        headers=AUTH_HEADERS,
     )
 
     assert response.status_code == 200
@@ -522,7 +522,7 @@ def test_statistics_refuses_an_envelope_it_cannot_open_when_a_rule_needs_the_pro
             "query": "SELECT 1",
             "trust_id": "t1",
         },
-        headers=WRITE_AUTH_HEADERS,
+        headers=AUTH_HEADERS,
     )
 
     assert response.status_code == 400
@@ -560,7 +560,7 @@ def test_snapshot_policy_denial_freezes_nothing_and_uses_the_fixed_refusal_text(
 
     with caplog.at_level("WARNING"):
         response = client.post(
-            "/cohort/snapshot", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=WRITE_AUTH_HEADERS
+            "/cohort/snapshot", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=AUTH_HEADERS
         )
 
     assert response.status_code == 403
@@ -599,7 +599,7 @@ def test_snapshot_applies_the_policy_threshold(
     mock_get_records.return_value = _large_cohort()
 
     response = client.post(
-        "/cohort/snapshot", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=WRITE_AUTH_HEADERS
+        "/cohort/snapshot", json={"encrypted_project_id": "sealed", "query": "SELECT 1"}, headers=AUTH_HEADERS
     )
 
     assert response.status_code == 403

@@ -250,7 +250,7 @@ services:
     # credentials, and nothing on the FL data plane calls it. The traffic that looks like
     # it needs this is the fl-server → flip-api callback, and fl-server reaches it over
     # `default` (the hub-internal network) instead — see the FL overlays. A trust's
-    # fl-client carries no hub URL and no hub credential, only TRUST_INTERNAL_SERVICE_KEY,
+    # fl-client carries no hub URL and no hub credential, only its derived trust-internal key,
     # so putting flip-api on the FL nets only widened the reachable surface, and did so
     # further than production, where clients reach the hub VPC on the FL port alone.
     networks:
@@ -500,7 +500,7 @@ networks:
   # admin port on nvflare's `default`) rather than the client-facing Fleet port. Keep it that
   # way. Putting any of them on this network would hand every trust's
   # fl-client a route to a hub service it has no business reaching — wider than the documented
-  # model (an fl-client holds no hub URL and no hub credential, only TRUST_INTERNAL_SERVICE_KEY)
+  # model (an fl-client holds no hub URL and no hub credential, only its derived trust-internal key)
   # and wider than production, where a trust reaches the hub VPC on the FL port alone.
   fl-net-1:
     external: true

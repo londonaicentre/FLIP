@@ -799,7 +799,7 @@ flClient:
 
 What the chart adds: a Role and RoleBinding for the launcher (job pods, their events, and the Secrets it
 mounts into them), a `<release>-flip-trust-fl-client-<net>-parent` Service that job pods connect back through, and the
-job pod template (ConfigMap `<release>-flip-trust-fl-job-pod-<net>`): the client's env and trust-internal key,
+job pod template (ConfigMap `<release>-flip-trust-fl-job-pod-<net>`): the client's env and its derived fl-client key,
 `/dev/shm` and the FL server's host aliases, since a job pod talks to the FL server itself. At start the
 client runs `python -m flip.nvflare.k8s_job_mode`, which switches the kit's launcher and declares the GPU
 pool. Each job runs in the fl-client image.
@@ -989,7 +989,8 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 | `aes-key-base64` | trust-api, imaging-api, data-access-api | AES-256 encryption key (base64) |
 | `trust-api-key` | trust-api, upgrade-agent | API key for hub authentication |
 | `trust-internal-service-key-header` | trust-api, imaging-api, data-access-api, fl-client (and NVFLARE job pods) | Header name for trust-internal auth |
-| `trust-internal-service-key` | trust-api, imaging-api, data-access-api, fl-client (and NVFLARE job pods) | Secret key for trust-internal auth |
+| `trust-internal-service-key` | trust-api, imaging-api, data-access-api | Secret key for trust-internal auth |
+| `trust-fl-client-key` | fl-client (and NVFLARE job pods) | Not set by hand: the chart renders it as the hex SHA-256 of `flip-fl-client:<trust-internal-service-key>`, and `sync-kit` patches it with a rotated key. The fl-client runs researcher code, so this is its only trust-internal credential and opens only the job's routes. A Secret kept outside the release (an operator's `secrets.existingName`, or an `AUTO_UPGRADE` trust's) must carry it **before** the first upgrade to a chart that reads it. The chart checks such a Secret in a pre-install and pre-upgrade hook (`fl-client-key-check`) and refuses the release when the entry is missing or not derived from the current key, so the trust stays on what it runs; the hook Job's log names the fix: run `make apply-trust-secret KIT=<CODE> HUB=<env>` from the new checkout first (an older chart ignores the extra entry), or add the entry to your own Secret |
 | `omop-postgres-password` | omop-db | PostgreSQL password |
 | `data-access-postgres-password` | data-access-api, omop-db | Data reader DB password |
 | `orthanc-registered-users` | orthanc, trust-seed | Orthanc registered users, JSON user map e.g. `{"admin": "<password>"}`. Required when `orthanc.enabled` — the env ref is non-optional (asserted on every chart render by the `Helm Template` CI job) and the image refuses to start without users (FLIP-PT-091). Populated by `scripts/generate_values.py` from `ORTHANC_REGISTERED_USERS`, else from the kit's `ORTHANC_USERNAME` / `ORTHANC_PASSWORD` |

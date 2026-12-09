@@ -51,10 +51,10 @@ _DATA_ACCESS_INTERNAL_PORT = 8000
 TRUST_INTERNAL_KEY = "test-trust-internal-service-key"  # pragma: allowlist secret
 AUTH_HEADERS = {"X-Trust-Internal-Service-Key": TRUST_INTERNAL_KEY}
 
-# Cohort-admin proof for the snapshot WRITE routes (FLIP#857): SHA-256 of the AES key the
-# container runs with (pinned above / baked into compose.test.yml). The read routes never
-# need it. Merged per-request onto the write calls, on top of the client's AUTH_HEADERS.
-COHORT_ADMIN_HEADERS = {"X-Cohort-Admin-Key": hashlib.sha256(os.environ["AES_KEY_BASE64"].encode()).hexdigest()}
+# The fl-client's key, derived from the trust-internal one; it opens /cohort/dataframe only.
+FL_CLIENT_HEADERS = {
+    "X-Trust-Internal-Service-Key": hashlib.sha256(f"flip-fl-client:{TRUST_INTERNAL_KEY}".encode()).hexdigest()
+}
 
 
 @pytest.fixture(scope="session")

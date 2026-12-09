@@ -148,43 +148,36 @@ Trust-internal service authentication
 =====================================
 
 Trust-side APIs can retrieve cohorts and imaging, so Docker or Kubernetes network
-reachability alone is not treated as authorisation. Every call from ``trust-api``,
-``imaging-api``, or an FL client to ``imaging-api`` or ``data-access-api`` carries the
-per-trust ``TRUST_INTERNAL_SERVICE_KEY`` in the configured header. Receivers compare it in
-constant time before running the requested operation. Health endpoints remain
-unauthenticated, so orchestrator liveness probes do not need access to the secret.
+reachability alone is not treated as authorisation. Every call to ``imaging-api`` or
+``data-access-api`` carries a key in the configured header, compared in constant time before
+the requested operation runs. Health endpoints remain unauthenticated, so orchestrator
+liveness probes do not need access to the secret.
+
+**Each caller gets only the key its work needs.** The FL client runs researcher code, and
+anything in that process can read the client's environment, so it never holds the
+trust-internal key.
+
+- ``trust-api`` and ``imaging-api`` send the per-trust ``TRUST_INTERNAL_SERVICE_KEY``. It
+  opens the control routes: XNAT projects and users, PACS queries and imports, cohort
+  statistics, the accession list, and recording or deleting a project's frozen cohort.
+- The FL client sends a key derived from it by a one-way hash. That key opens only what a
+  job needs: its approved cohort's training data, and its own image download and upload.
+- Each route accepts exactly one of the two keys, so researcher code cannot reach a control
+  route, and a control caller cannot read training data.
 
 **Each trust has its own key, which never leaves the trust.**
 
 - The key is minted during trust registration and written only to that trust's
-  deployment kit.
-- It is shared by the services inside one trust and never stored by the Central Hub.
+  deployment kit. The FL client's key is derived from it at deploy time, so no second
+  secret is issued.
+- It is never stored by the Central Hub.
 - It is distinct from both the trust-to-hub API key and the key the hub's FL server uses
   to call back to the hub.
 - Each trust receives a different value, limiting the effect of disclosure to one trust.
 
 Key rotation is performed by issuing a new trust kit and restarting the trust-side
-services together, so callers and receivers change atomically.
-
-**Recording or deleting a frozen cohort, and running a cohort query, need a second
-proof.** The FL client legitimately holds the shared key, because it reads the approved
-cohort and pulls imaging. The key alone therefore cannot separate reading a project's
-cohort from *defining* it, or from submitting a query of its own. So three
-``data-access-api`` routes carry a second gate on top of the shared key: the two that
-record or delete the frozen cohort, and the statistics route that runs a researcher's
-cohort query before approval. The gate is proof of possessing the platform-wide
-payload-encryption key (``AES_KEY_BASE64``), which the trust also holds.
-
-- ``trust-api`` sends that proof when it relays a cohort query or records an approved
-  cohort, and ``data-access-api`` checks it.
-- ``imaging-api`` also holds the key but never calls these routes. The FL client does not
-  hold it.
-- The proof is a one-way digest of the key, not the key itself, so the key never appears
-  on the wire or in logs.
-- A caller that presents a valid shared key but not this proof is refused.
-
-No additional secret is provisioned. The control reuses a possession boundary that
-already exists.
+services together, so callers and receivers change atomically. Rotating the key also
+rotates the FL client's.
 
 **************************
 The clinical data boundary

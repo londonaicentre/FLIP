@@ -28,6 +28,7 @@ carries the ``FLIP_<CODE>_`` prefix while database-level objects are merely qual
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -53,6 +54,7 @@ STAGES = (
 SECRETS = (
     "TRUST_API_KEY",  # pragma: allowlist secret
     "TRUST_INTERNAL_SERVICE_KEY",  # pragma: allowlist secret
+    "TRUST_FL_CLIENT_KEY",  # pragma: allowlist secret
     "AES_KEY_BASE64",  # pragma: allowlist secret
     "XNAT_ADMIN_PASSWORD",  # pragma: allowlist secret
     "XNAT_SERVICE_PASSWORD",  # pragma: allowlist secret
@@ -67,6 +69,8 @@ SECRETS = (
 SECRET_KIT_VAR = {
     "TRUST_API_KEY": "TRUST_API_KEY",  # pragma: allowlist secret
     "TRUST_INTERNAL_SERVICE_KEY": "TRUST_INTERNAL_SERVICE_KEY",  # pragma: allowlist secret
+    # Derived by with_derived_secrets: the fl-client's key, as trust/Makefile derives it.
+    "TRUST_FL_CLIENT_KEY": "TRUST_FL_CLIENT_KEY",  # pragma: allowlist secret
     "AES_KEY_BASE64": "AES_KEY_BASE64",  # pragma: allowlist secret
     "XNAT_ADMIN_PASSWORD": "XNAT_ADMIN_PASSWORD",  # pragma: allowlist secret
     "XNAT_SERVICE_PASSWORD": "XNAT_SERVICE_PASSWORD",  # pragma: allowlist secret
@@ -85,8 +89,17 @@ def with_derived_secrets(kit: dict[str, str], is_placeholder: Callable[[str], bo
     builds inline in compose_trust.prod.yml). A spec can only inject a secret whole, so
     sync-kit stores the composed map as its own secret. Nothing is derived from a
     placeholder password, so an unset ``ORTHANC_PASSWORD`` leaves the map absent too.
+
+    ``TRUST_FL_CLIENT_KEY`` is the fl-client's one-way derivative of the trust-internal key,
+    the hex SHA-256 of ``flip-fl-client:<key>`` (``fl_client_key()`` in imaging-api and
+    data-access-api, ``trust/Makefile``, the Helm chart's secrets.yaml).
     """
     derived = dict(kit)
+    internal_key = kit.get("TRUST_INTERNAL_SERVICE_KEY", "")
+    if not is_placeholder(internal_key):
+        derived["TRUST_FL_CLIENT_KEY"] = hashlib.sha256(f"flip-fl-client:{internal_key}".encode()).hexdigest()
+    else:
+        derived.pop("TRUST_FL_CLIENT_KEY", None)
     password = kit.get("ORTHANC_PASSWORD", "")
     if not is_placeholder(password):
         username = kit.get("ORTHANC_USERNAME", "").strip() or "admin"

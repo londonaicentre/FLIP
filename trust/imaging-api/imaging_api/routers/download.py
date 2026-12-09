@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from imaging_api.routers.schemas import (
     DownloadImagesRequestData,
     DownloadImagesResponse,
+    ProjectArchiveResponse,
     ResourceType,
     StudyLayoutResponse,
 )
@@ -25,12 +26,13 @@ from imaging_api.services.approved_cohort import is_served
 from imaging_api.services.archive_layout import study_layout
 from imaging_api.services.data_account import data_headers
 from imaging_api.services.download import download_and_unzip_images, tar_study
+from imaging_api.services.projects import get_experiments, get_project_from_central_hub_project_id
 from imaging_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
 from imaging_api.utils.exceptions import LocalStorageError, NotFoundError, NotInProjectArchiveError
-from imaging_api.utils.internal_auth import authenticate_internal_service
+from imaging_api.utils.internal_auth import authenticate_fl_client
 from imaging_api.utils.logger import logger
 
-router = APIRouter(prefix="/download", tags=["Download"], dependencies=[Depends(authenticate_internal_service)])
+router = APIRouter(prefix="/download", tags=["Download"], dependencies=[Depends(authenticate_fl_client)])
 
 # No route here takes XNAT headers as a dependency (FLIP#2011): each signs its XNAT requests as the data account
 # of the project it was asked for (data_headers), a Member of that project alone, never as the site administrator.
@@ -240,3 +242,41 @@ async def study_layout_by_accession_number(
     except Exception as e:
         logger.exception(f"Failed to list the files of {request_data.accession_id} on {net_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to list the study's files: {e}")
+
+
+@router.get(
+    "/project/{central_hub_project_id}",
+    summary="Name the XNAT project of a hub project",
+    response_model=ProjectArchiveResponse,
+)
+async def project_archive(central_hub_project_id: str) -> ProjectArchiveResponse:
+    """
+    For the fl-client's job launcher (FLIP#1678), which mounts a project's images in its job pods only once this
+    trust holds the project: the XNAT project made when the trust approved it, and whether XNAT has archived a
+    session in it. Asked as the project's data account, so it answers for no project this trust does not hold.
+
+    The id is not the hub-sealed one the study routes take: the launcher knows a job's project only as its NVFLARE
+    study and holds no key to seal it with. So a holder of the fl-client's key who already knows another project's
+    id (a UUID) can learn that project's XNAT id and whether it has sessions, and nothing it can read a study with.
+
+    Args:
+        central_hub_project_id (str): The hub's id of the project.
+
+    Returns:
+        ProjectArchiveResponse: The XNAT project's id, and whether it holds an archived session.
+
+    Raises:
+        HTTPException: 404 if this trust's XNAT has no project for it, 503 if its data account may not be set up
+            yet, 500 for any other failure.
+    """
+    headers = await run_in_threadpool(data_headers, central_hub_project_id)
+    try:
+        project = await run_in_threadpool(get_project_from_central_hub_project_id, central_hub_project_id, headers)
+        experiments = await run_in_threadpool(get_experiments, project.ID, headers)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=f"Resource not found: {e}")
+    except Exception as e:
+        logger.error(f"Could not name the XNAT project of {central_hub_project_id}: {e}")
+        # The reason stays in the log: the caller holds only the fl-client's key, and XNAT's reply is not for it.
+        raise HTTPException(status_code=500, detail="Could not name the XNAT project")
+    return ProjectArchiveResponse(xnat_project_id=project.ID, archived=bool(experiments))

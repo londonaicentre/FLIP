@@ -15,8 +15,8 @@
 #
 # Usage: KUBECTL=<kubectl command> NAMESPACE=<ns> RELEASE_NAME=<release> patch-kit-secrets.sh <patch command...>
 #
-# The three APIs restart on every run. The FL clients read the trust-internal service key and its
-# header name from the same Secret, but a restart ends an in-flight FL job and this target runs
+# The three APIs restart on every run. The FL clients read the key derived from the trust-internal
+# service key, and its header name, from the same Secret, but a restart ends an in-flight FL job and this target runs
 # on every deploy-trust-k8s, so a client restarts only when the Secret no longer holds what it
 # was last restarted with (FLIP#2047). That is a sha256 of the two entries, kept as an annotation
 # on the client's Deployment (its own metadata: on the pod template it would roll the pods, and

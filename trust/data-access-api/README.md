@@ -246,9 +246,9 @@ logged when it differs). Consequences:
   so a member's row whose LEFT-JOINed `accession_id` is NULL is served as it was counted; a cohort that
   froze no accession value at all is treated as tabular;
 - `POST /cohort/snapshot/delete` removes the record (the FLIP#997 teardown hook);
-- both write routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) require **cohort-admin** auth
-  (AES-key possession) on top of the trust-internal key, so researcher FL code cannot define or
-  destroy the frozen cohort — see [Authentication](#authentication).
+- both write routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) take only the trust-internal
+  key, which the fl-client never holds, so researcher FL code cannot define or destroy the frozen
+  cohort — see [Authentication](#authentication).
 
 **What is frozen: patients, not records.** Approval freezes **who** is in the cohort — its patients
 and imaging studies — not their records. The query of record runs against live OMOP on every fetch,
@@ -293,24 +293,18 @@ from the [`flip` Python package](https://github.com/londonaicentre/FLIP/tree/dev
 `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` and adds the header to its HTTP request. Tutorials
 and user-uploaded `client_app.py` / `server_app.py` do not deal with the header directly.
 
-**Cohort-admin gate on the write routes and on statistics (FLIP#857).** Because fl-client
-legitimately holds the trust-internal key, that key alone cannot separate "may read the approved
-cohort" from "may DEFINE it", nor from "may run a query of its own". The cohort router is therefore
-split: `authenticate_internal_service` gates the two row-level read routes (`/cohort/dataframe`,
-`/cohort/accession-ids`), while the statistics route (`POST /cohort`, which runs caller-supplied
-SQL before any approval and is called by trust-api alone) and the snapshot **write**
-routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) additionally require `authenticate_cohort_admin`
-— proof of possessing `AES_KEY_BASE64`, sent as the **SHA-256 of the key** (never the key itself)
-in `COHORT_ADMIN_KEY_HEADER` (default `X-Cohort-Admin-Key`) and constant-time compared. trust-api
-holds the AES key and sends the proof when it forwards a cohort query or an approval-time snapshot;
-fl-client has no AES key, so researcher FL code cannot rewrite or delete a project's frozen cohort,
-or have the statistics route run SQL for it. A caller with a
-valid trust-internal key but no/invalid proof is refused **403**. No new secret is provisioned — the
-gate reuses the existing AES-key possession boundary, so kit files and `register_trust` are unchanged.
+**One key per caller.** The fl-client runs researcher code, so it never holds
+`TRUST_INTERNAL_SERVICE_KEY`: it gets `TRUST_FL_CLIENT_KEY`, the SHA-256 of
+`flip-fl-client:<TRUST_INTERNAL_SERVICE_KEY>`, which `trust/Makefile` and the Helm chart derive and
+which data-access-api derives from its own copy (`fl_client_key()`). `/cohort/dataframe` accepts only
+that key (`authenticate_fl_client`); `/cohort` statistics, `/cohort/accession-ids` and the snapshot
+routes accept only the trust-internal key (`authenticate_internal_service`), sent by trust-api and
+imaging-api. So researcher FL code can read its own approved cohort and nothing else: no live OMOP
+aggregates, and no way to define or destroy a frozen cohort. The wrong key gets **401**.
 
 Each trust has a distinct key. A trust's `TRUST_INTERNAL_SERVICE_KEY` is minted by `register_trust`
 (`make register-trusts`) and written into that trust's kit file (`trust/.env.<CODE>.<env>`), which
-`trust/Makefile` `-include`s so every trust-internal container inherits it.
+`trust/Makefile` `-include`s. The fl-client gets only the key derived from it.
 
 For the threat model, see
 [Trust-internal service authentication](../../docs/source/security.rst#trust-internal-service-authentication).

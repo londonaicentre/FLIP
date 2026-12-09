@@ -106,7 +106,7 @@ One SPCS service per container. All endpoints `public: false`.
 | `trust-api` | none | TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `data-access-api` | stages COHORT_SNAPSHOTS, GOVERNANCE (read-only) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `imaging-api` | stage IMAGES (all nets) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64, XNAT_SERVICE_PASSWORD | HTTP 8000 |
-| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_INTERNAL_SERVICE_KEY only | none |
+| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_FL_CLIENT_KEY only (handed to the client as `TRUST_INTERNAL_SERVICE_KEY`) | none |
 | `xnat-web` | stages XNAT_ARCHIVE, CONVERTER_IO | XNAT_ADMIN_PASSWORD, XNAT_SERVICE_PASSWORD, XNAT_DB_PASSWORD | HTTP 8080, **TCP `XNAT_PORT`** |
 | `xnat-db` | block volume | XNAT_DB_ADMIN_PASSWORD, XNAT_DB_PASSWORD | TCP 5432 |
 | `orthanc` | block volume | ORTHANC_REGISTERED_USERS (composed by sync-kit) | HTTP 8042, **TCP 4242** |
@@ -139,10 +139,11 @@ service, schema and database names, so Compose's `http://imaging-api:8000` resol
 nowhere. Every inter-service URL (`IMAGING_API_URL`, `DATA_ACCESS_API_URL`, `XNAT_URL`,
 `PACS_HOST`, the XNAT JDBC URL) is built by `naming.Names.dns`.
 
-**The fl-client gets the trust-internal key and nothing else.** Researcher training code
-runs inside the fl-client as the same user as the client. A mapped `AES_KEY_BASE64` would
-let it pass data-access-api's cohort-admin gate and rewrite or delete a project's approved
-cohort (FLIP#857, `trust/AGENTS.md`). Its images mount is sliced to `net-<N>/` for the
+**The fl-client gets the derived fl-client key and nothing else.** Researcher training code
+runs inside the fl-client as the same user as the client. `sync-kit` stores
+`TRUST_FL_CLIENT_KEY`, derived from the kit's trust-internal key as `trust/Makefile` derives
+it, and the fl-client's spec maps only that, which opens its job's routes and not the ones
+that rewrite or delete a project's approved cohort (FLIP#857, `trust/AGENTS.md`). Its images mount is sliced to `net-<N>/` for the
 same reason the Compose client's bind mount is: imaging-api's returned paths live under
 `<IMAGES_DIR>/<NET_ID>/`, and the whole tree would be every other net's cached studies.
 

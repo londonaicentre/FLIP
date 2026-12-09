@@ -323,8 +323,9 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
 - Hub user auth is provider-shaped (`AUTH_BACKEND`): Cognito in stag/prod, Keycloak in development. Trusts
   authenticate to the hub with per-trust API keys, and fl-server callbacks with a per-job credential bound to the
   model: [`flip-api/AGENTS.md`](flip-api/AGENTS.md#authentication-rules).
-- Trust-internal service key for trust-api / imaging-api / fl-client → imaging-api / data-access-api auth (per-trust;
-  minted by the hub at registration, never stored there). See **Trust-internal Service Authentication** below.
+- Trust-internal service key for trust-api / imaging-api → imaging-api / data-access-api auth (per-trust; minted by the
+  hub at registration, never stored there); the fl-client holds only a key derived from it. See **Trust-internal
+  Service Authentication** below.
 - FL clients intentionally have no Central Hub credentials.
 - FL apps never download at run time, and every `torch.load` in them passes `weights_only=True`:
   [`fl-tutorials/AGENTS.md`](fl-tutorials/AGENTS.md#fl-apps-never-download-at-run-time-1206).
@@ -347,10 +348,13 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
 ## Trust-internal Service Authentication
 
 Every trust-internal call (trust-api, imaging-api, fl-client → imaging-api / data-access-api) carries
-a shared-secret header: name from `TRUST_INTERNAL_SERVICE_KEY_HEADER`, value the per-trust
-`TRUST_INTERNAL_SERVICE_KEY` from that trust's kit file, compared with `hmac.compare_digest`. Each
-trust gets a distinct key, which the hub mints at registration and never stores. `/health` stays unauthenticated, as do
-FastAPI's `/docs`,
+a shared-secret header named by `TRUST_INTERNAL_SERVICE_KEY_HEADER`, compared with `hmac.compare_digest`.
+trust-api and imaging-api send the per-trust `TRUST_INTERNAL_SERVICE_KEY` from the kit file, which opens
+every control route. The fl-client runs researcher code, so it gets only `TRUST_FL_CLIENT_KEY` — the
+SHA-256 of `flip-fl-client:<key>`, derived by `trust/Makefile` and the Helm chart — which opens only
+`/cohort/dataframe` and the image download/upload routes. Each route accepts exactly one of the two.
+Each trust gets a distinct key, which the hub mints at registration and never stores. `/health` stays
+unauthenticated, as do FastAPI's `/docs`,
 `/redoc` and `/openapi.json` outside `ENV=production` (the route map, no data). User-uploaded
 training code never handles the header — it calls `flip.*` and the package forwards it.
 

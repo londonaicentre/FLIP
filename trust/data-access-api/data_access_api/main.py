@@ -18,8 +18,8 @@ from log_config import LoggingMiddleware
 
 from data_access_api.config import get_policy, get_settings
 from data_access_api.policy import describe_policy
-from data_access_api.routers.cohort import read_router as cohort_read_router
-from data_access_api.routers.cohort import write_router as cohort_write_router
+from data_access_api.routers.cohort import fl_client_router as cohort_fl_client_router
+from data_access_api.routers.cohort import router as cohort_router
 from data_access_api.routers.health import router as health_router
 from data_access_api.services.cohort_snapshot import ensure_store
 
@@ -62,6 +62,6 @@ app = FastAPI(
 
 app.add_middleware(LoggingMiddleware)
 
-app.include_router(cohort_read_router)
-app.include_router(cohort_write_router)
+app.include_router(cohort_router)
+app.include_router(cohort_fl_client_router)
 app.include_router(health_router)

@@ -50,10 +50,10 @@ from kitfile import is_placeholder
 from naming import Names, fl_client_image
 
 #: Secret object -> container environment variable, per service. This is the contract's
-#: least-privilege map, and the spec guards assert it exactly: the fl-client gets the
-#: trust-internal key and nothing else, because holding AES_KEY_BASE64 would let
-#: researcher training code pass data-access-api's cohort-admin gate and rewrite or
-#: delete an approved cohort (trust/AGENTS.md, FLIP#857).
+#: least-privilege map, and the spec guards assert it exactly: the fl-client runs
+#: researcher training code, so it gets only the derived fl-client key, which opens its
+#: job's routes and not the snapshot routes that define an approved cohort, and no
+#: AES_KEY_BASE64 (trust/AGENTS.md, FLIP#857).
 SECRET_MAP: dict[str, dict[str, str]] = {
     "trust-api": {
         "TRUST_API_KEY": "TRUST_API_KEY",  # pragma: allowlist secret
@@ -70,7 +70,7 @@ SECRET_MAP: dict[str, dict[str, str]] = {
         "XNAT_SERVICE_PASSWORD": "XNAT_SERVICE_PASSWORD",  # pragma: allowlist secret
     },
     "fl-client": {
-        "TRUST_INTERNAL_SERVICE_KEY": "TRUST_INTERNAL_SERVICE_KEY",  # pragma: allowlist secret
+        "TRUST_FL_CLIENT_KEY": "TRUST_INTERNAL_SERVICE_KEY",  # pragma: allowlist secret
     },
     "xnat-web": {
         "XNAT_ADMIN_PASSWORD": "XNAT_ADMIN_PASSWORD",  # pragma: allowlist secret
@@ -496,8 +496,8 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
     * The images mount is sliced to ``net-<N>``. imaging-api's returned paths all live
       under ``<IMAGES_DIR>/<NET_ID>/``; mounting the whole tree would let researcher
       training code read every other net's cached studies.
-    * The kit is mounted read-only and the client receives no AES key, so it cannot pass
-      data-access-api's cohort-admin gate.
+    * The kit is mounted read-only and the client receives only the derived fl-client key
+      and no AES key, so it cannot reach the routes that define an approved cohort.
     """
     net_id = f"net-{net}"
     backend = (kit.get("FL_BACKEND", "").strip() or "nvflare").lower()
