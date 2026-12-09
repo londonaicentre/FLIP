@@ -173,7 +173,7 @@ export default defineConfigWithVueTs(
     {
         // Auth-seam guard (FLIP#919). The UI's authentication is behind
         // `src/auth` (an `AuthProvider` per identity backend, selected from
-        // `window.AUTH_BACKEND`); `aws-amplify` is the Cognito provider's
+        // `window.AUTH_BACKEND`); `@aws-amplify/*` is the Cognito provider's
         // private dependency. A second importer would tie the app back to
         // Cognito and silently break the Keycloak dev stack, so only the
         // Cognito provider — and its own spec — may reach the SDK.
@@ -184,7 +184,7 @@ export default defineConfigWithVueTs(
             "no-restricted-imports": ["error", {
                 patterns: [{
                     group: ["aws-amplify", "aws-amplify/*", "@aws-amplify/*"],
-                    message: "aws-amplify is the Cognito provider's private dependency — go through "
+                    message: "@aws-amplify/* is the Cognito provider's private dependency — go through "
                         + "getAuthProvider() from src/auth (FLIP#919).",
                 }],
             }],

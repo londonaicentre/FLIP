@@ -12,15 +12,14 @@
  */
 
 /**
- * AWS Cognito provider over aws-amplify v6 — the stag/prod backend.
+ * AWS Cognito provider over Amplify v6 (`@aws-amplify/auth`) — the stag/prod backend.
  *
- * This is the ONLY module in src/ that imports `aws-amplify`. Every Amplify
+ * This is the ONLY module in src/ that imports `@aws-amplify/*`. Every Amplify
  * quirk the app has learned the hard way (the post-signIn token race, the
  * UserAlreadyAuthenticated retry, the MFA-preference write after enrolment)
  * lives here, behind the neutral `AuthProvider` contract.
  */
 
-import { Amplify } from "aws-amplify";
 import { confirmResetPassword,
     confirmSignIn,
     fetchAuthSession,
@@ -31,8 +30,9 @@ import { confirmResetPassword,
     signIn,
     signOut,
     updateMFAPreference,
-    verifyTOTPSetup } from "aws-amplify/auth";
-import { Hub } from "aws-amplify/utils";
+    verifyTOTPSetup } from "@aws-amplify/auth";
+import { cognitoCredentialsProvider, cognitoUserPoolsTokenProvider } from "@aws-amplify/auth/cognito";
+import { Amplify, defaultStorage, Hub } from "@aws-amplify/core";
 
 import { AuthCapabilities,
     AuthError,
@@ -138,23 +138,31 @@ export class CognitoAuthProvider implements AuthProvider {
 
     // Read Cognito config at runtime from window.* (populated by
     // public/js/window.js in dev and dist/js/window.js in prod — both
-    // loaded synchronously before main.ts). The generator reads from
-    // AWS_COGNITO_USER_POOL_ID / AWS_COGNITO_APP_CLIENT_ID / AWS_REGION,
-    // matching the rest of the stack; no VITE_AWS_* duplication.
+    // loaded synchronously before main.ts). The region comes from the pool id.
+    //
+    // @aws-amplify/core's Amplify.configure does not wire up Cognito by itself;
+    // the aws-amplify umbrella package did that for us. These lines do the same
+    // for a browser app: the Cognito token provider, kept in localStorage. Without
+    // it fetchAuthSession() returns no tokens. The credentials provider is a
+    // no-op here (no identity pool) and is passed only to match the umbrella.
     configure(): void {
-        // Built as a value first: `region` is not in Amplify v6's typed
-        // Cognito config (the pool id carries it) but has always been passed
-        // here, and an inline literal would fail the excess-property check.
         const authConfig = {
-            Auth: {
-                Cognito: {
-                    region: window.AWS_REGION || "eu-west-2",
-                    userPoolId: window.AWS_USER_POOL_ID,
-                    userPoolClientId: window.AWS_CLIENT_ID
-                }
+            Cognito: {
+                userPoolId: window.AWS_USER_POOL_ID,
+                userPoolClientId: window.AWS_CLIENT_ID
             }
         };
-        Amplify.configure(authConfig);
+        cognitoUserPoolsTokenProvider.setAuthConfig(authConfig);
+        cognitoUserPoolsTokenProvider.setKeyValueStorage(defaultStorage);
+        Amplify.configure(
+            { Auth: authConfig },
+            {
+                Auth: {
+                    tokenProvider: cognitoUserPoolsTokenProvider,
+                    credentialsProvider: cognitoCredentialsProvider
+                }
+            }
+        );
     }
 
     // `opts.totp` is not used: Cognito never takes a TOTP with the password,
@@ -309,18 +317,14 @@ export class CognitoAuthProvider implements AuthProvider {
     }
 
     async resetPassword(email: string): Promise<void> {
-        await resetPassword({
-            username: email,
-            options: { clientMetadata: { source: "web-app" } }
-        });
+        await resetPassword({ username: email });
     }
 
     async confirmResetPassword(args: { email: string; code: string; newPassword: string }): Promise<void> {
         await confirmResetPassword({
             username: args.email,
             confirmationCode: args.code,
-            newPassword: args.newPassword,
-            options: { clientMetadata: { source: "web-app" } }
+            newPassword: args.newPassword
         });
     }
 

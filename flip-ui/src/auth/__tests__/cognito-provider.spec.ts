@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import { Amplify } from "aws-amplify";
 import { confirmResetPassword,
     confirmSignIn,
     fetchAuthSession,
@@ -22,8 +21,9 @@ import { confirmResetPassword,
     signIn,
     signOut,
     updateMFAPreference,
-    verifyTOTPSetup } from "aws-amplify/auth";
-import { Hub } from "aws-amplify/utils";
+    verifyTOTPSetup } from "@aws-amplify/auth";
+import { cognitoUserPoolsTokenProvider } from "@aws-amplify/auth/cognito";
+import { Amplify, defaultStorage, Hub } from "@aws-amplify/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CognitoAuthProvider } from "@/auth/cognito-provider";
@@ -32,8 +32,15 @@ import { AuthError, SignInStep } from "@/auth/provider";
 // Amplify auth functions are all called via named imports; mock every symbol
 // the provider touches. Individual tests re-arm these via
 // vi.mocked(fn).mockResolvedValue(...) / mockRejectedValue(...).
-vi.mock("aws-amplify", () => ({ Amplify: { configure: vi.fn() } }));
-vi.mock("aws-amplify/auth", () => ({
+vi.mock("@aws-amplify/core", () => ({
+    Amplify: { configure: vi.fn() },
+    Hub: {
+        listen: vi.fn(),
+        dispatch: vi.fn()
+    },
+    defaultStorage: {}
+}));
+vi.mock("@aws-amplify/auth", () => ({
     confirmResetPassword: vi.fn(),
     confirmSignIn: vi.fn(),
     fetchAuthSession: vi.fn(),
@@ -46,11 +53,12 @@ vi.mock("aws-amplify/auth", () => ({
     updateMFAPreference: vi.fn(),
     verifyTOTPSetup: vi.fn()
 }));
-vi.mock("aws-amplify/utils", () => ({
-    Hub: {
-        listen: vi.fn(),
-        dispatch: vi.fn()
-    }
+vi.mock("@aws-amplify/auth/cognito", () => ({
+    cognitoUserPoolsTokenProvider: {
+        setAuthConfig: vi.fn(),
+        setKeyValueStorage: vi.fn()
+    },
+    cognitoCredentialsProvider: {}
 }));
 
 // env.d.ts declares the window.AWS_* keys as required strings; the specs
@@ -85,7 +93,6 @@ describe("CognitoAuthProvider", () => {
     });
 
     afterEach(() => {
-        delete win.AWS_REGION;
         delete win.AWS_USER_POOL_ID;
         delete win.AWS_CLIENT_ID;
     });
@@ -105,31 +112,24 @@ describe("CognitoAuthProvider", () => {
     });
 
     describe("configure", () => {
-        it("configures Amplify from the window.AWS_* runtime values", () => {
-            win.AWS_REGION = "eu-west-1";
+        it("configures Amplify with the Cognito token provider from the window.AWS_* values", () => {
             win.AWS_USER_POOL_ID = "eu-west-1_POOL";
             win.AWS_CLIENT_ID = "client-1";
 
             provider.configure();
 
-            expect(Amplify.configure).toHaveBeenCalledWith({
-                Auth: {
-                    Cognito: {
-                        region: "eu-west-1",
-                        userPoolId: "eu-west-1_POOL",
-                        userPoolClientId: "client-1"
-                    }
+            const cognito = {
+                Cognito: {
+                    userPoolId: "eu-west-1_POOL",
+                    userPoolClientId: "client-1"
                 }
-            });
-        });
-
-        it("defaults the region to eu-west-2 when unset", () => {
-            win.AWS_USER_POOL_ID = "p";
-            win.AWS_CLIENT_ID = "c";
-
-            provider.configure();
-
-            expect(vi.mocked(Amplify.configure).mock.calls[0][0]).toMatchObject({ Auth: { Cognito: { region: "eu-west-2" } } });
+            };
+            expect(cognitoUserPoolsTokenProvider.setAuthConfig).toHaveBeenCalledWith(cognito);
+            expect(cognitoUserPoolsTokenProvider.setKeyValueStorage).toHaveBeenCalledWith(defaultStorage);
+            expect(Amplify.configure).toHaveBeenCalledWith(
+                { Auth: cognito },
+                { Auth: expect.objectContaining({ tokenProvider: cognitoUserPoolsTokenProvider }) }
+            );
         });
     });
 
@@ -632,18 +632,15 @@ describe("CognitoAuthProvider", () => {
     });
 
     describe("password reset", () => {
-        it("resetPassword proxies to Amplify with web-app client metadata", async () => {
+        it("resetPassword proxies to Amplify", async () => {
             vi.mocked(resetPassword).mockResolvedValue({ isPasswordReset: false } as never);
 
             await expect(provider.resetPassword("u@e.com")).resolves.toBeUndefined();
 
-            expect(resetPassword).toHaveBeenCalledWith({
-                username: "u@e.com",
-                options: { clientMetadata: { source: "web-app" } }
-            });
+            expect(resetPassword).toHaveBeenCalledWith({ username: "u@e.com" });
         });
 
-        it("confirmResetPassword proxies to Amplify with web-app client metadata", async () => {
+        it("confirmResetPassword proxies to Amplify", async () => {
             vi.mocked(confirmResetPassword).mockResolvedValue(undefined as never);
 
             await provider.confirmResetPassword({
@@ -655,8 +652,7 @@ describe("CognitoAuthProvider", () => {
             expect(confirmResetPassword).toHaveBeenCalledWith({
                 username: "u@e.com",
                 confirmationCode: "123456",
-                newPassword: "new-pw!",  // pragma: allowlist secret
-                options: { clientMetadata: { source: "web-app" } }
+                newPassword: "new-pw!"  // pragma: allowlist secret
             });
         });
     });
