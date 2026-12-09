@@ -113,7 +113,8 @@ runs:
     # pass — so an apply cannot deploy a flip-api that never went green. When
     # no image was published (an infrastructure-only merge) it reuses what the
     # services are already running, never the mutable tag; on develop it first
-    # catches up to a newer develop build if there is one.
+    # catches up to a newer develop build if there is one, asking GitHub for
+    # that commit's green push run.
     - name: Resolve the image tags to pin
       env:
         GIT_SHA: ${{ github.sha }}
@@ -124,6 +125,8 @@ runs:
         # build of an earlier develop commit, so a held apply's images still deploy
         # after more merges land. Production moves by release_tag.
         CATCH_UP: ${{ github.ref_name == 'develop' }}
+        # The catch-up pins a tag only for a commit with a green push run on develop.
+        GH_TOKEN: ${{ inputs.github_token }}
         DOCKER_REGISTRY: ${{ env.CI_VARS_DOCKER_REGISTRY }}
         FALLBACK_DOCKER_TAG: ${{ env.CI_VARS_DOCKER_TAG }}
         FALLBACK_DOCKER_FL_TAG: ${{ env.CI_VARS_DOCKER_FL_TAG }}
