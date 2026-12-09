@@ -15,10 +15,32 @@
 
 XNAT is the medical imaging archive used by each FLIP trust site. It stores DICOM data imported from the trust's PACS (Orthanc) and makes it available to federated learning pipelines via the Imaging API. This directory contains the Docker configuration for running XNAT locally and on EC2, along with the plugins and setup scripts needed to integrate it with the rest of the FLIP Trust Services layer.
 
-## Version notes (XNAT 1.10.2.1)
+## Version notes (XNAT 1.10.3)
 
-FLIP runs XNAT `1.10.2.1` (see `XNAT_VERSION` in `.env`), the security hotfix on the 1.10 line. Older
-XNAT has an unauthenticated account-creation flaw, so sites on an older release should upgrade.
+FLIP runs XNAT `1.10.3` (see `XNAT_VERSION` in `.env`), a security release on the 1.10 line. Older
+XNAT lets an attacker with no account gain site administrator access, so sites on an older release
+should upgrade.
+
+### 1.10.3
+
+- **Security release** ([release notes](https://github.com/NrgXnat/xnat/releases/tag/1.10.3), FLIP#2404).
+  It fixes further routes to site administrator for an attacker with no account, and routes by which a
+  logged-in user could read or change data beyond their permissions. A trust is fixed only once it runs
+  an `xnat-web` image built from this pin.
+- **Java runtime.** Temurin 21.0.13.1 fixes CVE-2026-114938 in the Java runtime's Base64 decoder
+  (x86-64 hosts with AVX-512 VBMI only). The image's `tomcat:9.0-jdk21-temurin-noble` base follows
+  every Temurin release, and CI builds with `--pull`, so any image built after the fix shipped carries it.
+- **Only XNAT's own libraries change.** Every third-party jar in the WAR is the one 1.10.2.1 ships
+  (DicomEdit 6.10.0 and dcm4che included), and the public Java API of XNAT's jars only gains members.
+  `configured-urls.yaml` is unchanged.
+- **The upgrade notes do not apply to FLIP's image.** Upstream asks sites that replace the WAR to
+  clear Tomcat's compiled JSPs. FLIP's image unpacks the WAR at build time and keeps Tomcat's work
+  directory in the container, so a new container starts with none. Upstream also asks sites with
+  database auto-update turned off to run a SQL script; FLIP leaves auto-update on.
+- **Changes FLIP does not meet.** Writes from a browser on another site are refused with 403; the
+  check passes clients that are not browsers, such as imaging-api and Container Service. Searches
+  XNAT cannot run as written now answer 422, `ModifyUser` takes only POST, and the AJAX servlet runs
+  only XNAT's own handlers. FLIP uses none of these, and no installed plugin ships an AJAX handler.
 
 ### 1.10.2.1, and the 1.10.1 and 1.10.2 releases it includes
 
@@ -499,14 +521,14 @@ itself updated (notably the `dcm4che2` → `dcm4che5` DICOM library swap) need a
   pass a basic conversion smoke on 1.10.0.
 - **OHIF viewer** added.
 
-The following table lists the plugin versions for the XNAT version `1.10.2.1` used in this environment.
+The following table lists the plugin versions for the XNAT version `1.10.3` used in this environment.
 The compatibility matrices stop at 1.10.0, so each plugin was also checked against the 1.10.2.1 WAR
 (FLIP#1648). Apart from Container Service 3.8.1's Kubernetes client, no plugin uses a class, method or
-field of XNAT's libraries that 1.10.0 has and 1.10.2.1 lacks. An `xnat-web` image built from this
-manifest loads all four, and imports a study from Orthanc through DQR with the site anonymisation
-applied.
+field of XNAT's libraries that 1.10.0 has and 1.10.2.1 lacks. 1.10.3 removes nothing from that API
+(FLIP#2404). An `xnat-web` image built from this manifest loads all four, and imports a study from
+Orthanc through DQR with the site anonymisation applied.
 
-| Plugin                          | Version for XNAT 1.10.2.1   | Installed | Action for 1.10.2.1 |
+| Plugin                          | Version for XNAT 1.10.3     | Installed | Last change |
 | ------------------------------- | --------------------------- | --------- | ------------------- |
 | DICOM Query-Retrieve Plugin     | 3.1.0                       | Yes       | Upgraded from 3.0.0 (FLIP#1816) — 3.1.0 requires XNAT 1.10.1 or newer, and marks a C-MOVE that leaves nothing in the prearchive `FAILED` instead of leaving it `ISSUED`. On FLIP's direct-archive receiver that is every C-MOVE: see the note below |
 | Container Service Plugin        | 3.9.0 (JDK 21 build)        | Yes       | Upgraded from 3.8.2 (FLIP#1817); needs XNAT 1.10.1 or newer. Docker Swarm status polling loads the database less, and on Kubernetes an XNAT restart no longer marks finished containers failed. FLIP turns on its daily build-directory cleanup (see [DICOM to NIfTI Conversion](#dicom-to-nifti-conversion)) |
@@ -543,9 +565,10 @@ use XNAT-side MFA; hub auth is Cognito and imaging-api authenticates as a servic
 > assuming either is no longer needed.
 
 **Staying on 1.9 instead?** The 1.9 line's security hotfix is **XNAT 1.9.3.9**; earlier 1.9
-releases carry the vulnerability 1.10.2.1 fixes. **DQR 2.3.2** is the thread-leak fix alone (JDK 8).
+releases carry the vulnerability 1.10.2.1 fixes. The 1.10.3 release notes name no 1.9 release with
+their fixes. **DQR 2.3.2** is the thread-leak fix alone (JDK 8).
 
-The 1.10.2.1 artifact set (WAR + DQR 3.1.0 + Container Service 3.9.0 + Batch Launch 0.9.0 + OHIF viewer
+The 1.10.3 artifact set (WAR + DQR 3.1.0 + Container Service 3.9.0 + Batch Launch 0.9.0 + OHIF viewer
 3.8.0) is pinned in [`artifacts.manifest`](artifacts.manifest). Every file is a public download that needs no
 account. The DQR Bitbucket repository also carries `2.3.2`/`2.4.0` for the JDK 8 fallback.
 
