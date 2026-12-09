@@ -15,9 +15,10 @@
 # Black-box tests for scripts/resolve-image-tags.sh — which tag an automated
 # apply bakes into the ECS task definitions.
 #
-# Drives the REAL script with `docker` and `aws` stubbed on PATH (no registry, no
-# credentials, no network). The registry stub answers from a fixture list of
-# published references; the ECS stub answers from a fixture of live images.
+# Drives the REAL script with `docker`, `aws` and `gh` stubbed on PATH (no registry,
+# no credentials, no network). The registry stub answers from a fixture list of
+# published references; the ECS stub answers from a fixture of live images; the
+# GitHub stub answers from a fixture list of build runs.
 #
 # The invariant under test is narrow and important: the script may fall back to
 # the *configured* tag ONLY when there is no running service to read a tag from.
@@ -147,7 +148,31 @@ fi
 exit 1
 MOCK_AWS
 
-chmod +x "${MOCKBIN}/docker" "${MOCKBIN}/aws"
+# gh: `gh api …/actions/workflows/<workflow>/runs?head_sha=<sha>&…` lists the runs
+# ${FIXTURE_DIR}/runs holds for that workflow and commit, one per line as
+# "<workflow> <sha> <branch> <conclusion> <event>". It ignores the branch, event
+# and status filters, so the resolver's own check of each run is what is under test.
+# ${FIXTURE_DIR}/gh-exit makes every call fail with that code.
+cat >"${MOCKBIN}/gh" <<'MOCK_GH'
+#!/usr/bin/env bash
+[[ "$1" == "api" ]] || exit 64
+if [[ -s "${FIXTURE_DIR}/gh-exit" ]]; then
+    echo "gh: HTTP 403: Resource not accessible by integration" >&2
+    exit "$(cat "${FIXTURE_DIR}/gh-exit")"
+fi
+workflow="${2#*/actions/workflows/}"
+workflow="${workflow%%/*}"
+sha="${2#*head_sha=}"
+sha="${sha%%&*}"
+entries=""
+while read -r wf run_sha branch conclusion event; do
+    [[ "${wf}" == "${workflow}" && "${run_sha}" == "${sha}" ]] || continue
+    entries="${entries:+${entries},}{\"head_sha\":\"${run_sha}\",\"head_branch\":\"${branch}\",\"conclusion\":\"${conclusion}\",\"event\":\"${event}\"}"
+done <"${FIXTURE_DIR}/runs"
+printf '{"workflow_runs":[%s]}\n' "${entries}"
+MOCK_GH
+
+chmod +x "${MOCKBIN}/docker" "${MOCKBIN}/aws" "${MOCKBIN}/gh"
 
 PASS=0
 FAIL=0
@@ -199,6 +224,8 @@ fixture() {
     : >"${FIXTURE_DIR}/aws-failure-reason"
     : >"${FIXTURE_DIR}/docker-error"
     : >"${FIXTURE_DIR}/digest"
+    : >"${FIXTURE_DIR}/runs"
+    : >"${FIXTURE_DIR}/gh-exit"
     export FIXTURE_DIR
 }
 
@@ -219,6 +246,8 @@ run_resolve() {
         FL_BACKEND="${FL_BACKEND_UNDER_TEST:-nvflare}" \
         GHCR_WAIT_SECONDS=0 \
         GHCR_POLL_SECONDS=0 \
+        GITHUB_REPOSITORY="londonaicentre/FLIP" \
+        GITHUB_REF_NAME="develop" \
         "$@" \
         bash "${SCRIPT}" 2>"${TEST_ROOT}/err")"
     RC=$?
@@ -975,6 +1004,18 @@ ${FL}:sha-${BUILT:0:7}
 ${FL}:sha-${FEATURE:0:7}" \
         "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-${OLD:0:7}" \
         "fl-server-net-1:12" "${FL}:$1"
+    built "${FL_BUILD}" "${OLD}" "${BUILT}"
+}
+
+# built <workflow> <commit>...: a green push run of that workflow on develop for each.
+FL_BUILD="fl-docker-build-nvflare.yml"
+HUB_SUITE="test_flip_api.yml"
+built() {
+    local workflow="$1" commit
+    shift
+    for commit in "$@"; do
+        echo "${workflow} ${commit} develop success push" >>"${FIXTURE_DIR}/runs"
+    done
 }
 
 catch_up_fixture "sha-${OLD:0:7}"
@@ -1007,6 +1048,83 @@ expect_tag DOCKER_FL_TAG "sha-${SIDE:0:7}"
 catch_up_fixture "stag"
 run_resolve "catch-up leaves a mutable tag alone" CATCH_UP=true GIT_SHA="${TIP}" GIT_DIR="${REPO}/.git"
 expect_tag DOCKER_FL_TAG "stag"
+
+# A tag alone is not a build. TIP built no FL image; PLANTED is a develop commit
+# that built none either, with a tag pushed under its name: the walk passes it
+# and pins BUILT, the newest commit a develop run built.
+PLANTED="${TIP}"
+NEWTIP="$(commit newtip 7000)"
+planted_fixture() {
+    fixture "${FL}:sha-${OLD:0:7}
+${FL}:sha-${BUILT:0:7}
+${FL}:sha-${PLANTED:0:7}" \
+        "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-${OLD:0:7}" \
+        "fl-server-net-1:12" "${FL}:sha-${OLD:0:7}"
+    built "${FL_BUILD}" "${OLD}" "${BUILT}"
+}
+catch_up() { run_resolve "$1" CATCH_UP=true GIT_SHA="${NEWTIP}" GIT_DIR="${REPO}/.git"; }
+
+planted_fixture
+catch_up "catch-up skips a tag no develop run built"
+expect_rc 0 "exits 0"
+expect_tag DOCKER_FL_TAG "sha-${BUILT:0:7}"
+expect_tag DOCKER_FL_API_TAG "sha-${BUILT:0:7}"
+expect_tag DOCKER_TAG "sha-${OLD:0:7}"
+if [[ "${STDERR}" == *"::warning::flare-fl-server:sha-${PLANTED:0:7} is published, but no green ${FL_BUILD} push run on develop"* ]]; then
+    ok "warns about the tag it skipped"
+else
+    no "warns about the tag it skipped" "stderr: ${STDERR}"
+fi
+
+# Runs that do not vouch for the tag: on another branch, not green, skipped,
+# started by hand, or of the other group's workflow.
+for run in "${FL_BUILD} ${PLANTED} sha-${PLANTED:0:7} success push" \
+    "${FL_BUILD} ${PLANTED} develop failure push" \
+    "${FL_BUILD} ${PLANTED} develop skipped push" \
+    "${FL_BUILD} ${PLANTED} develop success workflow_dispatch" \
+    "${HUB_SUITE} ${PLANTED} develop success push"; do
+    planted_fixture
+    echo "${run}" >>"${FIXTURE_DIR}/runs"
+    catch_up "catch-up is not vouched for by: ${run%% *} ${run#* * }"
+    expect_tag DOCKER_FL_TAG "sha-${BUILT:0:7}"
+done
+
+# With a green develop run the same commit is a build like any other.
+planted_fixture
+built "${FL_BUILD}" "${PLANTED}"
+catch_up "catch-up pins a commit a develop run built"
+expect_tag DOCKER_FL_TAG "sha-${PLANTED:0:7}"
+
+# The hub image is vouched for by its own suite's push run.
+fixture "ghcr.io/londonaicentre/flip-api:sha-${BUILT:0:7}" \
+    "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-${OLD:0:7}" \
+    "fl-server-net-1:12" "${FL}:sha-${OLD:0:7}"
+built "${FL_BUILD}" "${BUILT}"
+catch_up "the FL workflow does not vouch for the hub image"
+expect_tag DOCKER_TAG "sha-${OLD:0:7}"
+built "${HUB_SUITE}" "${BUILT}"
+catch_up "the hub suite does"
+expect_tag DOCKER_TAG "sha-${BUILT:0:7}"
+
+# GitHub cannot answer: nothing is caught up, the running tags stay, the run goes on.
+planted_fixture
+echo 1 >"${FIXTURE_DIR}/gh-exit"
+catch_up "catch-up keeps the running tag when the runs cannot be read"
+expect_rc 0 "exits 0"
+expect_tag DOCKER_FL_TAG "sha-${OLD:0:7}"
+if [[ "${STDERR}" == *"::warning::not catching up flare-fl-server: could not read the ${FL_BUILD} runs"* ]]; then
+    ok "says the runs could not be read"
+else
+    no "says the runs could not be read" "stderr: ${STDERR}"
+fi
+
+planted_fixture
+run_resolve "CATCH_UP needs the repository and branch" CATCH_UP=true GITHUB_REPOSITORY= GIT_SHA="${NEWTIP}" GIT_DIR="${REPO}/.git"
+if [[ "${RC}" -ne 0 && "${STDERR}" == *"GITHUB_REPOSITORY is required with CATCH_UP=true"* && -z "${STDOUT}" ]]; then
+    ok "rejects CATCH_UP=true without GITHUB_REPOSITORY"
+else
+    no "rejects CATCH_UP=true without GITHUB_REPOSITORY" "exit ${RC}, stderr: ${STDERR}"
+fi
 
 run_resolve "CATCH_UP must be true or false" CATCH_UP=yes GIT_SHA="${TIP}" GIT_DIR="${REPO}/.git"
 if [[ "${RC}" -ne 0 && "${STDERR}" == *"CATCH_UP must be"* && -z "${STDOUT}" ]]; then

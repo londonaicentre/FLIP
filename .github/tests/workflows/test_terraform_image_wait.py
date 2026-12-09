@@ -232,6 +232,30 @@ class TerraformApplyUsesTheBudgets(unittest.TestCase):
         assert "GHCR_WAIT_SECONDS: ${{ env.CI_VARS_GHCR_WAIT_SECONDS || 900 }}" in step
         assert "FL_BACKEND: ${{ env.CI_VARS_FL_BACKEND }}" in step
 
+    def test_the_catch_up_can_ask_for_the_build_runs(self) -> None:
+        step = step_block(self.text, "Resolve the image tags to pin")
+        assert "CATCH_UP: ${{ github.ref_name == 'develop' }}" in step
+        assert "GH_TOKEN: ${{ inputs.github_token }}" in step
+
+
+class TheCatchUpAsksTheWorkflowsTheWaitFollows(unittest.TestCase):
+    """The resolver pins an earlier commit's tag on a green push run of the workflow the wait follows."""
+
+    def test_each_group_names_the_workflow_the_budgets_ask_about(self) -> None:
+        budgets = dict(re.findall(r'^echo "(\w+)=\$\(budget \1 "?([^")]+)"?\)"$', BUDGETS.read_text(), re.M))
+        assert sorted(budgets) == ["fl", "hub"], budgets
+        for group, workflow in budgets.items():
+            named = re.search(rf'^{group.upper()}_PUSH_WORKFLOW="([^"]+)"$', RESOLVER.read_text(), re.M)
+            with self.subTest(group=group):
+                assert named, f"the resolver names no {group} push workflow"
+                assert named[1] == workflow, (named[1], workflow)
+
+    def test_only_a_push_run_counts(self) -> None:
+        """A suite run started by hand on a commit builds no image."""
+        asked = re.search(r"/runs\?head_sha=\S+", RESOLVER.read_text())[0]
+        assert "event=push" in asked, asked
+        assert "status=success" in asked, asked
+
 
 if __name__ == "__main__":
     unittest.main()

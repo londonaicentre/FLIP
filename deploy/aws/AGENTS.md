@@ -139,6 +139,11 @@ Things worth knowing before touching any of it:
   else one probe; an API error waits in full (FLIP#1811). fl-server and fl-api
   share the FL budget: once one exhausts it the other probes once. A build started by
   hand after a red push run is not seen: re-dispatch the apply once it is green.
+  On develop (`CATCH_UP=true`, FLIP#1375) an apply whose commit has no image first
+  pins the newest build of an earlier develop commit, and only a tag whose commit
+  has a green push run on develop of the workflow the wait follows (`test_flip_api.yml`
+  for the hub, `fl-docker-build-<backend>.yml` for FL): a tag alone is not a build,
+  since any branch workflow can push one.
 - **`RELEASE_TAG` (`v<X.Y.Z>`, FLIP#1283) makes the resolver release-aware.** When
   set, every hub/FL image resolves to that release instead of `sha-<short7>` and is
   pinned by **digest** as `v<X.Y.Z>@sha256:…`: `:v<X.Y.Z>` is republished by design

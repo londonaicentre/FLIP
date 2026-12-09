@@ -101,9 +101,15 @@ export DOCKER_GID := $(shell id -g)
 # host no playbook prepared the checkout's own tree, which is what that role copies (FLIP#2246).
 # Without this default Docker created the missing /opt path as root-owned empty directories, which is
 # why the test is for a file: a host that failed that way has a directory named config.alloy.
+# The playbook's copy is used only while its Alloy and Loki configs are the checkout's: what Alloy
+# collects and what Loki accepts are set there, and an upgrade does not re-run the playbook.
 OBSERVABILITY_PLAYBOOK_DIR ?= /opt/flip/config/observability
+OBSERVABILITY_CHECKOUT_DIR ?= $(CURDIR)/observability
+observability_copy_is_current = $(shell [ -f '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' ] \
+	&& cmp -s '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' '$(OBSERVABILITY_CHECKOUT_DIR)/alloy/config.alloy' \
+	&& cmp -s '$(OBSERVABILITY_PLAYBOOK_DIR)/loki/loki-config.yml' '$(OBSERVABILITY_CHECKOUT_DIR)/loki/loki-config.yml' && echo y)
 ifeq ($(strip $(OBSERVABILITY_CONFIG_DIR)),)
-OBSERVABILITY_CONFIG_DIR := $(if $(shell [ -f '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' ] && echo y),$(OBSERVABILITY_PLAYBOOK_DIR),$(CURDIR)/observability)
+OBSERVABILITY_CONFIG_DIR := $(if $(observability_copy_is_current),$(OBSERVABILITY_PLAYBOOK_DIR),$(OBSERVABILITY_CHECKOUT_DIR))
 endif
 export OBSERVABILITY_CONFIG_DIR
 
@@ -358,6 +364,7 @@ TRUST_DATA_DIR_VARS = $(if $(FLIP_DATA_ROOT),\
 TRUST_VARS = \
 	TRUST_NETWORK_NAME=$(TRUST_NETWORK) \
 	TRUST_NUMBER=$(TRUST_NUM) \
+	XNAT_PROJECT_NAME=$(XNAT_STACK) \
 	COHORT_SNAPSHOT_STORAGE_DIR="$(COHORT_SNAPSHOT_DIR_HOST)" \
 	$(TRUST_DATA_DIR_VARS) \
 	TRUST_NAME="$(or $(TRUST_NAME),$(FL_KIT_SLOT),$(KIT))"

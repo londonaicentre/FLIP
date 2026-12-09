@@ -22,8 +22,9 @@ Deploy components at the trust level:
 * OMOP Database ([omop-db](omop-db))
 * XNAT ([xnat](xnat))
 * Observability ([observability](observability)) — Grafana (host `GRAFANA_PORT` on loopback unless `TRUST_BIND_ADDRESS` says otherwise, container 3000),
-  Loki (host `LOKI_PORT`, container 3100) and an Alloy log collector (internal only, no published
-  port). Each trust runs its own; logs never leave the trust.
+  Loki (host `LOKI_PORT` on loopback always, container 3100) and an Alloy log collector (no published
+  port). The three share a network of their own, and Alloy collects only this trust's containers.
+  Each trust runs its own; logs never leave the trust.
 
 See also the dedicated README files under each folder.
 

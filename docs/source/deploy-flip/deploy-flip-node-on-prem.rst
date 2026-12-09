@@ -132,7 +132,8 @@ No FLIP command on this page runs ``sudo`` itself. The account that runs them ne
 - **Read access to the checkout and the FL kit** (``FL_KIT_DIR``).
 - **The logging config** (Loki, Alloy, Grafana) is mounted from the checkout's ``trust/observability`` folder, so
   keep the checkout where it is while the stack runs. A host the playbook provisioned mounts the copy it made under
-  ``/opt/flip/config/observability`` instead, and ``OBSERVABILITY_CONFIG_DIR`` in the kit names any other folder.
+  ``/opt/flip/config/observability`` instead, for as long as that copy matches the checkout (after an upgrade the
+  checkout's is used), and ``OBSERVABILITY_CONFIG_DIR`` in the kit names any other folder.
 - **Python 3.11 or later** for the readiness checklist and ``make -C trust check-governance``. ``uv`` installs one when
   it can download it; otherwise the host must provide a ``python3.11`` or newer. The checklist refuses an older
   interpreter up front.

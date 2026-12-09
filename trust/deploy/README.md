@@ -101,6 +101,10 @@ trust services it calls. Training code runs in the fl-client, and on the trust n
 trust service, Orthanc's and XNAT's unauthenticated DICOM ports among them (FLIP-SR-102).
 `scripts/tests/test_fl_client_network.py` holds the membership to those three.
 
+`<trust project>_logging` is the other compose-created network: Loki, Alloy and Grafana sit on it and on
+no other, so no trust service reaches the unauthenticated Loki or Alloy's HTTP API (FLIP#2397).
+`scripts/tests/test_logging_network.py` holds the membership to those three.
+
 So if you hit `network deploy_fl-net-1 declared as external, but could not be found`, the fix is
 `make -C trust create-networks` — starting the hub stack cannot help, and a remote trust operator has no
 hub compose on the host at all.

@@ -1067,9 +1067,6 @@ observability:
       tag: "v1.9.0"
       digest: "sha256:32bc0ba6bad75ca24bdf4a6d2dd793a564dff06b6446927699c08d9f9c749c6e"
       pullPolicy: IfNotPresent
-    service:
-      port: 12345
-      type: ClusterIP
     resources:
       requests:
         memory: "128Mi"

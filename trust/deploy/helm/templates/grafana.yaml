@@ -36,6 +36,10 @@ data:
 {{ .Files.Get "config/grafana-dashboards.yaml" | nindent 4 }}
   trust-apis.json: |
 {{ .Files.Get "config/grafana-dashboard-trust-apis.json" | nindent 4 }}
+  node-overview.json: |
+{{ .Files.Get "config/grafana-dashboard-node-overview.json" | nindent 4 }}
+  node-activity.json: |
+{{ .Files.Get "config/grafana-dashboard-node-activity.json" | nindent 4 }}
 ---
 apiVersion: v1
 kind: Service
@@ -107,6 +111,9 @@ spec:
               value: "false"
             - name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES
               value: "false"
+            # The page an operator lands on after signing in.
+            - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
+              value: /etc/grafana/provisioning/dashboards/node-overview.json
           volumeMounts:
             - name: datasources
               mountPath: /etc/grafana/provisioning/datasources

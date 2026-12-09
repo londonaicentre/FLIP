@@ -532,11 +532,28 @@ class ObservabilityConfigDir(unittest.TestCase):
         """The /opt default did not exist there, and Docker made it as root-owned empty directories."""
         assert self._dir("OBSERVABILITY_PLAYBOOK_DIR=/nonexistent").endswith("/trust/observability")
 
-    def test_the_playbook_copy_is_kept_where_it_exists(self):
+    CHECKOUT = Path(__file__).resolve().parents[1] / "observability"
+
+    def _with_playbook_copy(self, copy: str) -> str:
+        return self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}", f"OBSERVABILITY_CHECKOUT_DIR={self.CHECKOUT}")
+
+    def _playbook_copy(self, copy: str) -> None:
+        for rel in ("alloy/config.alloy", "loki/loki-config.yml"):
+            (Path(copy) / rel).parent.mkdir()
+            shutil.copy(self.CHECKOUT / rel, Path(copy) / rel)
+
+    def test_the_playbook_copy_is_kept_while_it_is_the_checkouts(self):
         with tempfile.TemporaryDirectory() as copy:
-            (Path(copy) / "alloy").mkdir()
-            (Path(copy) / "alloy" / "config.alloy").write_text("")
-            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
+            self._playbook_copy(copy)
+            assert self._with_playbook_copy(copy) == copy
+
+    def test_a_playbook_copy_an_upgrade_left_behind_gives_way_to_the_checkout(self):
+        """An upgrade does not re-run the playbook, and what Alloy collects is set in these files (FLIP#2397)."""
+        for stale in ("alloy/config.alloy", "loki/loki-config.yml"):
+            with tempfile.TemporaryDirectory() as copy:
+                self._playbook_copy(copy)
+                (Path(copy) / stale).write_text("# the release before\n")
+                assert self._with_playbook_copy(copy) == str(self.CHECKOUT), stale
 
     def test_the_directories_docker_left_at_the_path_are_not_a_copy(self):
         """A start that failed on the missing path leaves `alloy/config.alloy` there as an empty directory."""
