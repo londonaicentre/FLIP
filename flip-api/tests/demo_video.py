@@ -238,7 +238,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
-    parser.add_argument("--xnat-password", default=os.environ.get("XNAT_ADMIN_PASSWORD", "admin"))
+    parser.add_argument(
+        "--xnat-password",
+        default=os.environ.get("XNAT_ADMIN_PASSWORD"),
+        help="Default: the XNAT's own, from the dev kit that publishes its port",
+    )
     parser.add_argument("--cohort-timeout", type=int, default=300)
     parser.add_argument("--image-pull-threshold", type=float, default=0.9)
     parser.add_argument("--image-pull-timeout", type=int, default=2400)
@@ -839,12 +843,15 @@ def record_segments(
     # ── Segment 3: XNAT + OHIF at one trust ───────────────────────────────
     # A non-imaging study has no XNAT project and never will, so the skip follows the app.
     if not args.skip_xnat and has_imaging and args.from_segment <= 3:
-        xnat_ids = resolve_xnat_ids(args.xnat_url, args.xnat_username, args.xnat_password, project_id)
+        xnat_password = args.xnat_password or xnat_seg_upload.kit_admin_password(args.xnat_url)
+        if not xnat_password:
+            raise SmokeFailure(f"no XNAT admin password for {args.xnat_url}: pass --xnat-password")
+        xnat_ids = resolve_xnat_ids(args.xnat_url, args.xnat_username, xnat_password, project_id)
         with take(browser, segment_video(3, "xnat-ohif"), args.xnat_url, scale) as rec:
             demo_segments.xnat_ohif(
                 rec,
                 args.xnat_username,
-                args.xnat_password,
+                xnat_password,
                 xnat_ids["project"],
                 xnat_ids["experiment"],
                 # Only when the session really has a collection, so classification apps skip the mask beat.

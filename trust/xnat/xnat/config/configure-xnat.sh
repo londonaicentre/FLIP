@@ -291,6 +291,28 @@ if ! [[ "$auth_wait" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: XNAT_AUTH_PROBE_WAIT_SECONDS must be a whole number of seconds from 1, got '${auth_wait}'" >&2
   exit 1
 fi
+# The kit templates shipped XNAT_ADMIN_PASSWORD=admin until FLIP#1413. An XNAT set up from such a kit
+# keeps that password after the kit is minted, so XNAT refuses the kit's for both accounts. Only then,
+# once, sign in with the old one (it is public, so trying it gives nothing away) and give that account
+# the kit's password.
+XNAT_OLD_TEMPLATE_PASSWORD="admin" # pragma: allowlist secret
+adopt_kit_admin_password() {
+  local account
+  [[ "$XNAT_ADMIN_PASSWORD" != "$XNAT_OLD_TEMPLATE_PASSWORD" ]] || return 1
+  for account in "$XNAT_ADMIN_USER" "$XNAT_BUILTIN_ADMIN"; do
+    xnat_request 5 15 -u "${account}:${XNAT_OLD_TEMPLATE_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
+    [[ "$xnat_status" == "200" ]] || continue
+    initialized=$xnat_body
+    echo "${account} still has the password the kit template used to ship; setting the kit's" \
+      "XNAT_ADMIN_PASSWORD (FLIP#1413)."
+    xnat_curl -X PUT "$XNAT_URL/xapi/users/${account}" -u "${account}:${XNAT_OLD_TEMPLATE_PASSWORD}" \
+      -H "Content-Type: application/json" -d "$(jq -n --arg p "$XNAT_ADMIN_PASSWORD" '{password: $p}')" >/dev/null
+    SIGNED_IN_AS="$account"
+    return 0
+  done
+  return 1
+}
+
 for ((attempt = 1; ; attempt++)); do
   xnat_request 5 15 -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$XNAT_URL/xapi/siteConfig/initialized"
   flip_status=$xnat_status initialized=$xnat_body
@@ -300,6 +322,7 @@ for ((attempt = 1; ; attempt++)); do
   if [[ "$builtin_status" == "200" ]]; then SIGNED_IN_AS="${XNAT_BUILTIN_ADMIN}"; break; fi
   statuses="${XNAT_ADMIN_USER}: HTTP ${flip_status:-000}, ${XNAT_BUILTIN_ADMIN}: HTTP ${builtin_status:-000}"
   if [[ "$attempt" -ge "$auth_attempts" ]]; then
+    if [[ "${flip_status} ${builtin_status}" == "401 401" ]] && adopt_kit_admin_password; then break; fi
     echo "ERROR: XNAT accepts XNAT_ADMIN_PASSWORD for neither account (${statuses}) after ${attempt} attempt(s)." >&2
     case " ${flip_status:-000} ${builtin_status:-000} " in
       *" 3"[0-9][0-9]" "*)

@@ -1668,6 +1668,63 @@ def test_neither_account_signing_in_stops_before_touching_xnat(tmp_path):
     assert writes(payloads) == []
 
 
+# ── A kit minted after FLIP#1413 on an XNAT still holding the old template password ────────────
+
+OLD_TEMPLATE_PASSWORD = "admin"  # pragma: allowlist secret
+
+
+def test_flips_administrator_on_the_old_template_password_takes_the_kits(tmp_path):
+    users = configured_site(OLD_TEMPLATE_PASSWORD)
+    code, _, output = run_configure(
+        tmp_path, {"XNAT_AUTH_PROBE_ATTEMPTS": "1"}, pacs_state=MOCK_PACS_REGISTRATION, users=users
+    )
+    assert code == 0, output
+    assert "FLIP#1413" in output
+    assert users_after(tmp_path)["flipAdmin"]["password"] == "kitadmin"  # pragma: allowlist secret
+    assert credentials_used(tmp_path, "PUT", "/xapi/users/flipAdmin") == ["flipAdmin:admin"]
+    assert credentials_used(tmp_path, "POST", "/xapi/siteConfig")[0] == "flipAdmin:kitadmin"
+
+    code, _, output = run_configure(tmp_path / "next", pacs_state=MOCK_PACS_REGISTRATION, users=users_after(tmp_path))
+    assert code == 0, output
+    assert refused_logins(tmp_path / "next") == []
+
+
+def test_a_builtin_admin_on_the_old_template_password_takes_the_kits_and_moves_to_flips(tmp_path):
+    """A trust from before FLIP#1569 whose kit carried the template password."""
+    code, _, output = run_configure(
+        tmp_path,
+        {"XNAT_AUTH_PROBE_ATTEMPTS": "1"},
+        pacs_state=MOCK_PACS_REGISTRATION,
+        users=new_database(OLD_TEMPLATE_PASSWORD),
+    )
+    assert code == 0, output
+    after = users_after(tmp_path)
+    assert after["admin"]["password"] == "kitadmin"  # pragma: allowlist secret
+    assert after["admin"]["enabled"] is False
+    assert (after["flipAdmin"]["password"], after["flipAdmin"]["enabled"]) == ("kitadmin", True)
+
+
+def test_the_old_template_password_is_not_tried_while_a_login_is_merely_unanswered(tmp_path):
+    code, _, output = run_configure(
+        tmp_path,
+        {"FAIL_ON_URL": "/xapi/siteConfig/initialized", "FAIL_STATUS": "000", "XNAT_AUTH_PROBE_ATTEMPTS": "1"},
+        users=configured_site(OLD_TEMPLATE_PASSWORD),
+    )
+    assert code == 1, output
+    assert not [c for c in credentials_used(tmp_path, "GET", "/xapi/siteConfig/initialized") if c.endswith(":admin")]
+
+
+def test_a_kit_still_on_the_old_template_password_gets_no_second_try(tmp_path):
+    """The Make gate refuses such a kit; Helm and Snowflake reach this script without it."""
+    code, _, output = run_configure(
+        tmp_path,
+        {"XNAT_ADMIN_PASSWORD": OLD_TEMPLATE_PASSWORD, "XNAT_AUTH_PROBE_ATTEMPTS": "1"},
+        users=configured_site("other"),
+    )
+    assert code == 1, output
+    assert len(credentials_used(tmp_path, "GET", "/xapi/siteConfig/initialized")) == 2
+
+
 # ── First boot: the login page answers before the database is ready (FLIP#1384) ──────────────
 
 
@@ -1701,7 +1758,8 @@ def test_a_wrong_password_fails_well_short_of_the_xnat_lockout(tmp_path):
     assert code == 1, output
     assert "after 6 attempt(s)" in output
     assert "locks an account" in output
-    assert logins_probed(tmp_path) == 12
+    # Six rounds of both accounts, then one try each of the old template password (FLIP#1413).
+    assert logins_probed(tmp_path) == 14
     assert writes(payloads) == []
 
 
