@@ -1345,8 +1345,11 @@ can still deploy those images, and on a
 stopped staging estate (where the gate does not hold) the next merge catches up
 with nobody dispatching anything. The walk only moves forward: it stops at the
 running commit, and leaves alone a running tag that names no develop commit, such
-as `:stag` or a branch build deployed by hand. Production is unchanged: it moves
-by `release_tag`.
+as `:stag` or a branch build deployed by hand. A tag is pinned only when the
+workflow that leads to the image's build (the flip-api suite, or the FL image
+workflow) has a green push run on develop for that commit: most develop commits
+build no image, and a tag pushed under one of their names is skipped with a
+warning. Production is unchanged: it moves by `release_tag`.
 
 Every lookup in that script **fails closed**. An expired session, a throttle, an
 AccessDenied or a wrong `ECS_CLUSTER` all used to look exactly like "there is no

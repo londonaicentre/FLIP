@@ -111,6 +111,15 @@
 # commit here (`:stag`, a branch build deployed by hand) is left alone, and so is
 # anything git cannot answer: those cases keep step 2's behaviour.
 #
+# A published tag is not enough to be pinned here. Most develop commits build no
+# image, so their `sha-<short7>` names are unused, and any workflow on any branch
+# can push to the registry. The walk therefore pins a tag only when the workflow
+# that leads to the image's build has a green push run on this branch for that
+# commit, which a branch cannot produce: the same runs image-wait-budgets.sh
+# waits on. A tag without one is skipped with a warning, and when GitHub cannot
+# answer nothing is caught up. A build started by hand has no push run, so it is
+# not caught up to.
+#
 # Usage:
 #     resolve-image-tags.sh
 #
@@ -130,6 +139,10 @@
 #     CATCH_UP                   true to pin the newest build of an earlier
 #                                develop commit before reusing the running tag;
 #                                needs the full git history (default false)
+#     GITHUB_REPOSITORY          with CATCH_UP=true: the repository and branch
+#     GITHUB_REF_NAME            whose build runs vouch for a tag (set by
+#                                Actions), and
+#     GH_TOKEN                   a token for `gh` that can read them (actions: read)
 #     GHCR_WAIT_SECONDS          default bound on waiting for an image (default
 #                                900); 0 probes once and moves on
 #     GHCR_WAIT_SECONDS_HUB      per-group bounds, for the hub image and for the
@@ -200,6 +213,10 @@ case "${CATCH_UP}" in
     true | false) ;;
     *) die "CATCH_UP must be 'true' or 'false' (got '${CATCH_UP}')" ;;
 esac
+if [[ "${CATCH_UP}" == "true" ]]; then
+    : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required with CATCH_UP=true}"
+    : "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required with CATCH_UP=true}"
+fi
 
 # Unset and empty mean the same thing — the dispatch input is an empty string on
 # an ordinary push-triggered run, and that must take the pre-FLIP#1283 path
@@ -231,6 +248,14 @@ case "${FL_BACKEND}" in
         ;;
     *) die "FL_BACKEND must be 'nvflare' or 'flower' (got '${FL_BACKEND}')" ;;
 esac
+
+# The workflow whose green push run on a commit leads to each wait group's
+# `sha-<short7>` images, as in image-wait-budgets.sh. For the hub that is the
+# test suite, not docker_build_flip_api.yml, which it triggers: GitHub records a
+# workflow_run run under the default branch's tip at the time, not under the
+# commit it built.
+HUB_PUSH_WORKFLOW="test_flip_api.yml"
+FL_PUSH_WORKFLOW="fl-docker-build-${FL_BACKEND}.yml"
 
 # Probe the registry rather than the build workflow: the tag existing is the
 # condition that actually matters, and it stays true however the image got there
@@ -402,14 +427,32 @@ active_tag() {
     ACTIVE_TAG="${tag}"
 }
 
+# Whether `workflow` has a green push run on this branch for `commit`: 0 yes,
+# 1 no, 2 when GitHub cannot be asked or its answer cannot be read. Only a push:
+# anyone with write access can start the test suite by hand on a commit, and
+# that run builds nothing.
+built_on_branch() {
+    local workflow="$1" commit="$2" runs rc=0
+    runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${commit}&branch=${GITHUB_REF_NAME}&event=push&status=success" 2>/dev/null)" ||
+        return 2
+    jq -e --arg sha "${commit}" --arg branch "${GITHUB_REF_NAME}" '
+        .workflow_runs
+        | if type != "array" then error("no workflow_runs list") else . end
+        | any(.[]; .event == "push" and .head_sha == $sha and .head_branch == $branch
+            and .conclusion == "success")' \
+        <<<"${runs}" >/dev/null 2>&1 || rc=$?
+    [[ "${rc}" -le 1 ]] || rc=2
+    return "${rc}"
+}
+
 # Newest `sha-<short7>` of image_name built for a first-parent ancestor of
 # GIT_SHA that descends from the running commit, into CAUGHT_UP_TAG (CATCH_UP,
-# see the header). Empty when there is none, or when git cannot say: that keeps
-# the running tag. A registry error is still fatal (image_exists).
+# see the header). Empty when there is none, or when git or GitHub cannot say:
+# that keeps the running tag. A registry error is still fatal (image_exists).
 CAUGHT_UP_TAG=""
 
 newer_ancestor_build() {
-    local image_name="$1" running="$2" running_commit commit
+    local image_name="$1" running="$2" workflow="$3" running_commit commit built
     CAUGHT_UP_TAG=""
     case "${running}" in
         sha-*) running_commit="${running#sha-}" ;;
@@ -423,10 +466,20 @@ newer_ancestor_build() {
     while read -r commit; do
         [[ "${commit}" != "${running_commit}" ]] || return 0
         git merge-base --is-ancestor "${running_commit}" "${commit}" 2>/dev/null || return 0
-        if image_exists "${PROBE_REGISTRY}${image_name}:sha-${commit:0:7}"; then
-            CAUGHT_UP_TAG="sha-${commit:0:7}"
-            return 0
-        fi
+        image_exists "${PROBE_REGISTRY}${image_name}:sha-${commit:0:7}" || continue
+        built=0
+        built_on_branch "${workflow}" "${commit}" || built=$?
+        case "${built}" in
+            0)
+                CAUGHT_UP_TAG="sha-${commit:0:7}"
+                return 0
+                ;;
+            1) log "::warning::${image_name}:sha-${commit:0:7} is published, but no green ${workflow} push run on ${GITHUB_REF_NAME} built ${commit:0:7}: not catching up to it." ;;
+            *)
+                log "::warning::not catching up ${image_name}: could not read the ${workflow} runs for ${commit:0:7}."
+                return 0
+                ;;
+        esac
     done < <(git rev-list --first-parent --skip=1 --max-count=50 "${GIT_SHA}" 2>/dev/null)
 }
 
@@ -443,11 +496,17 @@ RESOLVED_TAG=""
 
 resolve() {
     local label="$1" image_name="$2" service="$3" container="$4" fallback="$5" wait_group="$6"
-    local ref="${PROBE_REGISTRY}${image_name}:${SHA_TAG}" budget
+    local ref="${PROBE_REGISTRY}${image_name}:${SHA_TAG}" budget push_workflow
     RESOLVED_TAG=""
     case "${wait_group}" in
-        hub) budget="${GHCR_WAIT_SECONDS_HUB}" ;;
-        fl) budget="${GHCR_WAIT_SECONDS_FL}" ;;
+        hub)
+            budget="${GHCR_WAIT_SECONDS_HUB}"
+            push_workflow="${HUB_PUSH_WORKFLOW}"
+            ;;
+        fl)
+            budget="${GHCR_WAIT_SECONDS_FL}"
+            push_workflow="${FL_PUSH_WORKFLOW}"
+            ;;
         *) die "unknown wait group '${wait_group}'" ;;
     esac
 
@@ -515,7 +574,7 @@ resolve() {
 
     active_tag "${service}" "${container}"
     if [[ "${RESOLVE_SHA_TAG}" == "true" && "${CATCH_UP}" == "true" ]]; then
-        newer_ancestor_build "${image_name}" "${ACTIVE_TAG}"
+        newer_ancestor_build "${image_name}" "${ACTIVE_TAG}" "${push_workflow}"
         if [[ -n "${CAUGHT_UP_TAG}" ]]; then
             log "   catching up from ${ACTIVE_TAG} to ${CAUGHT_UP_TAG}, the newest earlier develop build."
             RESOLVED_TAG="${CAUGHT_UP_TAG}"
