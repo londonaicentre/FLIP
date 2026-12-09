@@ -122,13 +122,12 @@ fetched, and keeps it in the ClientApp's `context.state`:
 - A study that cannot be used is dropped from its own split and logged with a count per split.
 - A patient who leaves the cohort mid-run (an opt-out drops out of the next fetch) is dropped too.
 
-Neither moves another case, so a test or validation case is never trained on. On a trust the
-split is also written to `<images dir>/<net>/splits/run-<run id>.json` (a hash of each accession
-id, no id as such), so it survives a SuperNode restart mid-run; the simulator keeps it in memory.
+Neither moves another case, so a test or validation case is never trained on. What is kept is the
+split's two boundaries, not the cohort, and Flower holds that state in memory: after a SuperNode
+restart mid-run the split is made again, and is the same unless the cohort changed since the run began.
 
-A run keeps one split. An app that calls `cohort_splits` for two cohorts, or for one cohort with two
-sets of fractions, has neither kept: each call replaces the other's, and the split is made again
-every time.
+A run keeps one split. An app that calls `cohort_splits` for one cohort with two sets of fractions
+has neither kept: each call replaces the other's, and the split is made again every time.
 
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run
