@@ -316,7 +316,8 @@ Flower `fl-serverapp-net-1`) by **immutable image tag + task-definition revision
    repointed at it. If the repoint fails, the just-registered revision is deregistered again so the `max()` tracking
    in `ecs_services.tf` cannot adopt a never-deployed revision, and any services already repointed in the same run
    are listed so a partial deploy is visible. A release apply's `repo:v<X.Y.Z>@sha256:…` reference has its digest
-   stripped before the swap; a digest-only reference is refused.
+   stripped before the swap; a digest-only reference is refused. So is a tag with no arm64 build, for a service
+   whose task definition runs on ARM64: every image built before FLIP#2199 (v0.17.1 and earlier) is amd64 only.
 
 `make rollback-centralhub` repoints each service at its previous ACTIVE revision, then **deregisters the revision
 it rolled away from** (it stays describable for forensics). The deregistration is what makes the rollback durable:
@@ -762,7 +763,7 @@ deploy/aws/
 ```
 
 The Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower
-`fl-serverapp-net-1`) run on **ECS Fargate**. `aws_instance.ec2_instance` is an intentional minimum-viable SSM
+`fl-serverapp-net-1`) run on **ECS Fargate**, on ARM64 (Graviton) capacity (FLIP#2199). `aws_instance.ec2_instance` is an intentional minimum-viable SSM
 bastion for ad-hoc PostgreSQL and network diagnostics: it runs no application containers, has no inbound security-group
 rules, and carries only the SSM managed IAM policy. The internal NLB's web and FL-server listeners
 forward to ECS Fargate `target_type=ip` target groups

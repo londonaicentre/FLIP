@@ -140,6 +140,11 @@ resource "aws_ecs_task_definition" "efs_provision" {
   # Its own role: the fl-server role runs FL job code and must not read the kits.
   task_role_arn = aws_iam_role.ecs_fl_kit_provision_task.arn
 
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
+
   container_definitions = jsonencode([
     {
       name = "provision-efs-certs"

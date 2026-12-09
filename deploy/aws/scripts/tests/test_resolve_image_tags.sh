@@ -52,6 +52,16 @@ cat >"${MOCKBIN}/docker" <<'MOCK_DOCKER'
 # resolver uses to turn a release tag into the digest it pins — the TOP-LEVEL
 # descriptor, which is the only shape this reports (unlike `manifest inspect
 # --verbose`, whose per-platform entries are a different digest each).
+if [[ "$1" == "buildx" && "$2" == "imagetools" && "$3" == "inspect" && "$4" == "--raw" ]]; then
+    # The arm64 check: the registry holds every image an apply can pin, the running ones
+    # included, each for both architectures unless ${FIXTURE_DIR}/amd64-only lists it.
+    if grep -Fxq "$5" "${FIXTURE_DIR}/amd64-only" 2>/dev/null; then
+        echo '{"manifests":[{"platform":{"architecture":"amd64","os":"linux"}}]}'
+    else
+        echo '{"manifests":[{"platform":{"architecture":"amd64","os":"linux"}},{"platform":{"architecture":"arm64","os":"linux"}}]}'
+    fi
+    exit 0
+fi
 if [[ "$1" == "buildx" && "$2" == "imagetools" && "$3" == "inspect" ]]; then
     shift 3
     while [[ "$1" == --* ]]; do shift 2; done
@@ -1132,6 +1142,46 @@ if [[ "${RC}" -ne 0 && "${STDERR}" == *"CATCH_UP must be"* && -z "${STDOUT}" ]];
 else
     no "rejects CATCH_UP=yes" "exit ${RC}, stderr: ${STDERR}"
 fi
+
+# ---------------------------------------------------------------------------
+# The hub's tasks run on ARM64 Fargate (FLIP#2199): an apply refuses an image with no
+# arm64 build, since ECS would register the task definition and only fail to start it.
+# ---------------------------------------------------------------------------
+expect_no_arm64() {
+    local ref="$1"
+    expect_rc 1 "the apply stops"
+    if [[ "${STDERR}" == *"${ref} has no arm64 build"* && -z "${STDOUT}" ]]; then
+        ok "names ${ref} and emits no tag"
+    else
+        no "names ${ref} and emits no tag" "stdout: ${STDOUT}" "stderr: ${STDERR}"
+    fi
+}
+
+# The first apply after the switch: nothing built for this commit, and flip-api still
+# runs an image from before the two-architecture builds.
+fixture "" \
+    "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-9999999" \
+    "fl-server-net-1:12" "ghcr.io/londonaicentre/flare-fl-server:sha-9999999"
+printf '%s\n' "ghcr.io/londonaicentre/flip-api:sha-9999999" >"${FIXTURE_DIR}/amd64-only"
+run_resolve "a reused running tag with no arm64 build"
+expect_no_arm64 "ghcr.io/londonaicentre/flip-api:sha-9999999"
+
+fixture "ghcr.io/londonaicentre/flip-api:${SHA_TAG}
+ghcr.io/londonaicentre/flare-fl-server:${SHA_TAG}" \
+    "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-9999999" \
+    "fl-server-net-1:12" "ghcr.io/londonaicentre/flare-fl-server:sha-9999999"
+printf '%s\n' "ghcr.io/londonaicentre/flare-fl-api:${SHA_TAG}" >"${FIXTURE_DIR}/amd64-only"
+run_resolve "this commit's FL API image has no arm64 build"
+expect_no_arm64 "ghcr.io/londonaicentre/flare-fl-api:${SHA_TAG}"
+
+# Plan and drift pin nothing, so they still read an amd64-only running tag.
+fixture "" \
+    "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-9999999" \
+    "fl-server-net-1:12" "ghcr.io/londonaicentre/flare-fl-server:sha-9999999"
+printf '%s\n' "ghcr.io/londonaicentre/flip-api:sha-9999999" >"${FIXTURE_DIR}/amd64-only"
+run_resolve "plan and drift skip the arm64 check" RESOLVE_SHA_TAG=false
+expect_rc 0 "the plan reads the running tag"
+expect_tag DOCKER_TAG "sha-9999999"
 
 echo ""
 echo "==== ${PASS} passed, ${FAIL} failed ===="

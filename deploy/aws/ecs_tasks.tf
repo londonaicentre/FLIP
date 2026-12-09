@@ -138,6 +138,13 @@ resource "aws_ecs_task_definition" "flip_api" {
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
   task_role_arn            = aws_iam_role.ecs_flip_api_task.arn
 
+  # Graviton Fargate, about 20% cheaper than x86 (FLIP#2199). Every image a hub task runs is
+  # published for arm64; resolve-image-tags.sh refuses one that is not.
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
+
   container_definitions = jsonencode([
     {
       name   = "flip-api"
@@ -216,6 +223,11 @@ resource "aws_ecs_task_definition" "fl_api_net_1" {
   memory             = "4096"
   execution_role_arn = aws_iam_role.ecs_task_execution.arn
   task_role_arn      = aws_iam_role.ecs_fl_api_task.arn
+
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
 
   container_definitions = jsonencode([
     {
@@ -372,6 +384,11 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
   memory             = "8192"
   execution_role_arn = aws_iam_role.ecs_task_execution.arn
   task_role_arn      = aws_iam_role.ecs_fl_server_task.arn
+
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
 
   container_definitions = jsonencode(concat([
     {
@@ -646,6 +663,11 @@ resource "aws_ecs_task_definition" "fl_serverapp_net_1" {
   memory             = "8192"
   execution_role_arn = aws_iam_role.ecs_task_execution.arn
   task_role_arn      = aws_iam_role.ecs_fl_serverapp_task[0].arn
+
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
 
   container_definitions = jsonencode([
     {

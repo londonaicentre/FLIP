@@ -56,10 +56,17 @@ esac
 """
 
 # The GHCR token, then the manifest probe's status code: 404 for a repository named in
-# $MISSING_REPO, else published. Each manifest probe is logged to $CALLS.
+# $MISSING_REPO, else published. Each manifest probe is logged to $CALLS. A manifest read without
+# -I is the architecture check: both architectures, or amd64 alone for a repository in $AMD64_ONLY_REPO.
 STUB_CURL = """#!/usr/bin/env bash
 case "$*" in
     *ghcr.io/token*) echo '{"token":"probe"}' ;;
+    -fsSL*/manifests/*)
+        arches='{"platform":{"architecture":"amd64"}}'
+        if [ -z "${AMD64_ONLY_REPO:-}" ] || [[ "$*" != *"/v2/londonaicentre/${AMD64_ONLY_REPO}/manifests/"* ]]; then
+            arches="$arches,"'{"platform":{"architecture":"arm64"}}'
+        fi
+        echo "{\\"manifests\\":[$arches]}" ;;
     *)
         printf 'curl %s\\n' "$*" >>"$CALLS"
         if [ -n "${MISSING_REPO:-}" ] && [[ "$*" == *"/v2/londonaicentre/${MISSING_REPO}/manifests/"* ]]; then
@@ -71,7 +78,8 @@ esac
 """
 
 
-def _task_definition(family: str, containers: list[tuple[str, str]]) -> dict:
+def _task_definition(family: str, containers: list[tuple[str, str]], arch: str = "") -> dict:
+    platform = {"runtimePlatform": {"cpuArchitecture": arch, "operatingSystemFamily": "LINUX"}} if arch else {}
     return {
         "taskDefinition": {
             "taskDefinitionArn": f"arn:aws:ecs:eu-west-2:000000000000:task-definition/{family}:7",
@@ -79,6 +87,7 @@ def _task_definition(family: str, containers: list[tuple[str, str]]) -> dict:
             "status": "ACTIVE",
             "family": family,
             "containerDefinitions": [{"name": name, "image": image, "essential": True} for name, image in containers],
+            **platform,
         },
         "tags": [],
     }
@@ -92,6 +101,7 @@ def _run(
     fl_server_containers: list[tuple[str, str]],
     fl_api_image: str,
     backend: str = "flower",
+    arch: str = "",
     **env: str,
 ) -> StubRun:
     """Run ``make deploy-centralhub TAG=…`` against the stubs; ``registered/`` gets each new task definition."""
@@ -105,7 +115,7 @@ def _run(
         "fl-serverapp-net-1": [SERVERAPP],
     }
     for family, containers in families.items():
-        (fixtures / f"{family}.json").write_text(json.dumps(_task_definition(family, containers)))
+        (fixtures / f"{family}.json").write_text(json.dumps(_task_definition(family, containers, arch)))
     return run_make_with_stubs(
         tmp_path,
         "deploy-centralhub",
@@ -117,10 +127,14 @@ def _run(
 
 
 def _deploy(
-    tmp_path: Path, fl_server_containers: list[tuple[str, str]], fl_api_image: str, backend: str = "flower"
+    tmp_path: Path,
+    fl_server_containers: list[tuple[str, str]],
+    fl_api_image: str,
+    backend: str = "flower",
+    arch: str = "",
 ) -> dict[str, dict]:
     """A deploy that registers and repoints every service; returns the registered task definitions by family."""
-    run = _run(tmp_path, fl_server_containers, fl_api_image, backend)
+    run = _run(tmp_path, fl_server_containers, fl_api_image, backend, arch)
     # Every service is registered and repointed before the stubbed wait fails the run.
     assert run.returncode != 0, run.output
     assert "did not stabilise" in run.output, run.output
@@ -221,3 +235,35 @@ def test_a_digest_only_proxy_reference_is_refused_before_anything_moves(tmp_path
     assert run.returncode != 0, run.output
     assert "digest-only image" in run.output, run.output
     assert not any("register-task-definition" in call for call in run.calls), run.calls
+
+
+NVFLARE_SERVER = [("fl-server-net-1", f"{REGISTRY}flare-fl-server:sha-0000000")]
+
+
+def test_an_arm64_deploy_keeps_the_architecture(tmp_path: Path) -> None:
+    """The hub's tasks run on ARM64 Fargate (FLIP#2199): a deploy must not register an x86 revision."""
+    registered = _deploy(tmp_path, NVFLARE_SERVER, f"{REGISTRY}flare-fl-api:sha-0000000", "nvflare", "ARM64")
+    for family, task_definition in registered.items():
+        assert task_definition["runtimePlatform"]["cpuArchitecture"] == "ARM64", family
+
+
+def test_an_arm64_service_refuses_an_image_with_no_arm64_build(tmp_path: Path) -> None:
+    """ECS registers the task definition either way, then never starts the task."""
+    run = _run(
+        tmp_path,
+        NVFLARE_SERVER,
+        f"{REGISTRY}flare-fl-api:sha-0000000",
+        "nvflare",
+        "ARM64",
+        AMD64_ONLY_REPO="flare-fl-api",
+    )
+    assert run.returncode != 0, run.output
+    assert f"{REGISTRY}flare-fl-api:{TAG} has no arm64 build" in run.output, run.output
+    assert not any("register-task-definition" in call for call in run.calls), run.calls
+
+
+def test_an_x86_service_still_takes_an_amd64_only_image(tmp_path: Path) -> None:
+    fl_api = f"{REGISTRY}flare-fl-api:sha-0000000"
+    run = _run(tmp_path, NVFLARE_SERVER, fl_api, "nvflare", AMD64_ONLY_REPO="flare-fl-api")
+    assert "did not stabilise" in run.output, run.output
+    assert sum("register-task-definition" in call for call in run.calls) == 3, run.calls
