@@ -46,7 +46,7 @@
           "uid": "loki"
         },
         "enable": true,
-        "iconColor": "#9452A8",
+        "iconColor": "purple",
         "expr": "{api=\"trust-api\"} |= `Starting task poller`",
         "titleFormat": "Hub link started",
         "textFormat": "trust-api started (upgrade or restart)"
@@ -79,10 +79,9 @@
       ],
       "description": "Whether the hub answered this node in the last 2 minutes.",
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -98,11 +97,11 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#EF4444",
+                "color": "red",
                 "value": null
               },
               {
-                "color": "#34D399",
+                "color": "green",
                 "value": 1
               }
             ]
@@ -113,7 +112,7 @@
               "options": {
                 "0": {
                   "text": "No contact",
-                  "color": "#EF4444"
+                  "color": "red"
                 }
               }
             },
@@ -124,7 +123,7 @@
                 "to": 1000000000,
                 "result": {
                   "text": "In contact",
-                  "color": "#34D399"
+                  "color": "green"
                 }
               }
             }
@@ -158,10 +157,9 @@
       ],
       "description": "The node checks its own services every few seconds: the image service, the data service, XNAT, the PACS and the database. Each failed check counts.",
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -177,11 +175,11 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#34D399",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "#EF4444",
+                "color": "red",
                 "value": 1
               }
             ]
@@ -192,7 +190,7 @@
               "options": {
                 "0": {
                   "text": "None",
-                  "color": "#34D399"
+                  "color": "green"
                 }
               }
             }
@@ -226,10 +224,9 @@
       ],
       "description": "Error lines from every service on this node.",
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -245,15 +242,15 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#34D399",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "#FBBF24",
+                "color": "yellow",
                 "value": 1
               },
               {
-                "color": "#EF4444",
+                "color": "red",
                 "value": 50
               }
             ]
@@ -264,7 +261,7 @@
               "options": {
                 "0": {
                   "text": "None",
-                  "color": "#34D399"
+                  "color": "green"
                 }
               }
             }
@@ -298,10 +295,9 @@
       ],
       "description": "Runs the FL client started here (NVFLARE nodes).",
       "options": {
-        "colorMode": "value",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -317,7 +313,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#61366E",
+                "color": "blue",
                 "value": null
               }
             ]
@@ -441,7 +437,7 @@
                       "value": null
                     },
                     {
-                      "color": "text",
+                      "color": "green",
                       "value": 1
                     }
                   ]
@@ -467,15 +463,15 @@
                   "mode": "absolute",
                   "steps": [
                     {
-                      "color": "#059669",
+                      "color": "green",
                       "value": null
                     },
                     {
-                      "color": "#B45309",
+                      "color": "yellow",
                       "value": 1
                     },
                     {
-                      "color": "#EF4444",
+                      "color": "red",
                       "value": 50
                     }
                   ]
@@ -513,13 +509,9 @@
       "interval": "1h",
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "shades",
-            "fixedColor": "#9452A8"
-          },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 85,
+            "fillOpacity": 80,
             "lineWidth": 0,
             "stacking": {
               "mode": "normal"
@@ -593,7 +585,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#34D399"
+                  "fixedColor": "green"
                 }
               }
             ]
@@ -608,7 +600,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#EF4444"
+                  "fixedColor": "red"
                 }
               }
             ]

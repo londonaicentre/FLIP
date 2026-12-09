@@ -66,10 +66,9 @@
       ],
       "description": "Everything the hub asked this node to do in the time range, except status checks.",
       "options": {
-        "colorMode": "value",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -85,7 +84,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#61366E",
+                "color": "blue",
                 "value": null
               }
             ]
@@ -120,10 +119,9 @@
       ],
       "description": "Counts of matching patients asked for by researchers.",
       "options": {
-        "colorMode": "value",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -139,7 +137,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#61366E",
+                "color": "blue",
                 "value": null
               }
             ]
@@ -174,10 +172,9 @@
       ],
       "description": "A refused cohort query counts here: the node answers nothing when too few patients match or the query is not allowed.",
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -193,11 +190,11 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#34D399",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "#FBBF24",
+                "color": "yellow",
                 "value": 1
               }
             ]
@@ -208,7 +205,7 @@
               "options": {
                 "0": {
                   "text": "None",
-                  "color": "#34D399"
+                  "color": "green"
                 }
               }
             }
@@ -242,10 +239,9 @@
       ],
       "description": "Runs the FL client started here (NVFLARE nodes).",
       "options": {
-        "colorMode": "value",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -261,7 +257,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#61366E",
+                "color": "blue",
                 "value": null
               }
             ]
@@ -296,10 +292,9 @@
       ],
       "description": "Runs whose training process exited with a non-zero code.",
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
-        "justifyMode": "center",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -315,11 +310,11 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "#34D399",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "#FBBF24",
+                "color": "yellow",
                 "value": 1
               }
             ]
@@ -330,7 +325,7 @@
               "options": {
                 "0": {
                   "text": "None",
-                  "color": "#34D399"
+                  "color": "green"
                 }
               }
             }
@@ -487,11 +482,11 @@
                     "options": {
                       "ok": {
                         "text": "Done",
-                        "color": "#059669"
+                        "color": "green"
                       },
                       "failed": {
                         "text": "Failed or refused",
-                        "color": "#B45309"
+                        "color": "yellow"
                       }
                     }
                   }
@@ -527,13 +522,9 @@
       "interval": "30m",
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "shades",
-            "fixedColor": "#9452A8"
-          },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 85,
+            "fillOpacity": 80,
             "lineWidth": 0,
             "stacking": {
               "mode": "normal"
