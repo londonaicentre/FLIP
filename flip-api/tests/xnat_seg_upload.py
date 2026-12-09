@@ -42,6 +42,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 
@@ -50,10 +51,34 @@ import requests
 DEFAULT_XNAT_URLS = ("http://127.0.0.1:8105", "http://127.0.0.1:8107")
 DCMQI_IMAGE = "qiicr/dcmqi:v1.5.6"
 ROI_COLLECTION_TYPE = "icr:roiCollectionData"
+TRUST_DIR = Path(__file__).resolve().parents[2] / "trust"
 
 
 class SegUploadError(RuntimeError):
     """A step of the conversion/upload pipeline failed unrecoverably."""
+
+
+def kit_admin_password(xnat_url: str, trust_dir: Path = TRUST_DIR) -> str | None:
+    """The XNAT administrator's password of the dev trust whose XNAT answers at ``xnat_url``.
+
+    Each kit mints its own (FLIP#1413), so the trust is found by its XNAT web port: the kit's
+    ``XNAT_WEB_PORT``, else ``XNAT_PORT``, as ``trust/xnat/Makefile`` resolves it.
+
+    Args:
+        xnat_url (str): Base URL of the trust's XNAT, e.g. http://127.0.0.1:8105.
+        trust_dir (Path): Directory holding the ``.env.<CODE>.development`` kit files.
+
+    Returns:
+        str | None: The kit's ``XNAT_ADMIN_PASSWORD``, or None when no kit publishes that port.
+    """
+    port = str(urlparse(xnat_url).port)
+    for kit in sorted(trust_dir.glob(".env.*.development")):
+        values = dict(
+            line.split("=", 1) for line in kit.read_text().splitlines() if "=" in line and not line.startswith("#")
+        )
+        if (values.get("XNAT_WEB_PORT") or values.get("XNAT_PORT")) == port:
+            return values.get("XNAT_ADMIN_PASSWORD")
+    return None
 
 
 def _log(message: str) -> None:
@@ -300,8 +325,11 @@ def process_xnat(xnat_url: str, args: argparse.Namespace) -> int:
     Returns:
         int: Number of sessions that got a collection.
     """
+    password = args.xnat_password or kit_admin_password(xnat_url)
+    if not password:
+        raise SegUploadError(f"no XNAT admin password for {xnat_url}: pass --xnat-password or set XNAT_ADMIN_PASSWORD")
     xnat = requests.Session()
-    xnat.auth = (args.xnat_username, args.xnat_password)
+    xnat.auth = (args.xnat_username, password)
     project_id = find_project(xnat, xnat_url, args.flip_project_id)
     if not project_id:
         _log(f"  ↷ {xnat_url}: no project with secondary_ID={args.flip_project_id}")
@@ -338,7 +366,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"Trust XNAT base URL; repeatable (default: {' '.join(DEFAULT_XNAT_URLS)})",
     )
     parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
-    parser.add_argument("--xnat-password", default=os.environ.get("XNAT_ADMIN_PASSWORD", "admin"))
+    parser.add_argument(
+        "--xnat-password",
+        default=os.environ.get("XNAT_ADMIN_PASSWORD"),
+        help="Default: each XNAT's own, from the dev kit that publishes its port",
+    )
     parser.add_argument("--label-prefix", default="label_", help="Filename prefix of the NIfTI labels")
     parser.add_argument("--segment-label", default="Spleen", help="Anatomical label encoded in the SEG")
     parser.add_argument(

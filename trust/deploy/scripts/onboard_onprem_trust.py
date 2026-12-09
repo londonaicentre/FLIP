@@ -106,6 +106,12 @@ TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
     "XNAT_SERVICE_PASSWORD",
     "GRAFANA_ADMIN_PASSWORD",
 )
+# What trust/.env.example held before it took the mint placeholder (FLIP#1413): a kit scaffolded
+# from it may still carry them, and they no longer match the template.
+FORMER_TEMPLATE_PASSWORDS = {
+    "XNAT_ADMIN_PASSWORD": "admin",  # pragma: allowlist secret
+    "XNAT_SERVICE_PASSWORD": "flip",  # pragma: allowlist secret
+}
 
 # ─────────────────────────────────────────────────────────────────────
 # Output helpers
@@ -1059,7 +1065,8 @@ def check_unrotated_passwords(
     unchanged = [
         key
         for key in TRUST_LOCAL_PASSWORD_KEYS
-        if key in kit_vars and (not kit_vars[key] or kit_vars[key] == template_vars.get(key))
+        if key in kit_vars
+        and (not kit_vars[key] or kit_vars[key] in (template_vars.get(key), FORMER_TEMPLATE_PASSWORDS.get(key)))
     ]
     if not unchanged:
         return Check("Trust-local passwords", Status.PASS, "all rotated from template defaults")

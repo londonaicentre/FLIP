@@ -366,7 +366,9 @@ is off in development. The realm behind sign-in is described in
              <user>@<stack-host>
 
    Add ``-L 8105:localhost:8105 -L 8107:localhost:8107`` to view the Trusts'
-   XNAT in the browser.
+   XNAT in the browser. FLIP's XNAT administrator is ``flipAdmin``, and each Trust's
+   password is ``XNAT_ADMIN_PASSWORD`` in its kit (``trust/.env.GSTT.development``,
+   ``trust/.env.KCH.development``), minted by ``make register-trusts``.
 
 To prove the whole chain works — create a project, run a cohort query, import
 images, train, download results — run the end-to-end smoke test (several
