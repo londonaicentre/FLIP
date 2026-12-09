@@ -16,6 +16,9 @@ them and ask for them to be deleted; and Alloy tailed every pod on the node with
 collects and listens on.
 """
 
+import hashlib
+from pathlib import Path
+
 import pytest
 from test_fl_workload_network_render import SHAPES, _docs, _pods, _reachable
 
@@ -59,3 +62,9 @@ def test_alloy_api_is_on_loopback_with_no_service():
     assert "--server.http.listen-addr=127.0.0.1:12345" in container["args"]
     assert "ports" not in container
     assert not [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "alloy"]
+
+
+def test_a_changed_loki_config_restarts_loki():
+    loki = next(d for d in _docs() if d["kind"] == "StatefulSet" and d["metadata"]["name"].endswith("-loki"))
+    config = (Path(__file__).parents[2] / "config" / "loki-config.yaml").read_bytes()
+    assert loki["spec"]["template"]["metadata"]["annotations"]["checksum/config"] == hashlib.sha256(config).hexdigest()
