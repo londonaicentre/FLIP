@@ -37,7 +37,7 @@ should upgrade.
   clear Tomcat's compiled JSPs. FLIP's image unpacks the WAR at build time and keeps Tomcat's work
   directory in the container, so a new container starts with none. Upstream also asks sites with
   database auto-update turned off to run a SQL script; FLIP leaves auto-update on.
-- **Changes FLIP does not meet.** Writes from a browser on another site are refused with 403; the
+- **Changes that do not affect FLIP.** Writes from a browser on another site are refused with 403; the
   check passes clients that are not browsers, such as imaging-api and Container Service. Searches
   XNAT cannot run as written now answer 422, `ModifyUser` takes only POST, and the AJAX servlet runs
   only XNAT's own handlers. FLIP uses none of these, and no installed plugin ships an AJAX handler.
