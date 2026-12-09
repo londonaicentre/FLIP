@@ -483,7 +483,11 @@ def test_a_set_password_path_of_another_shape_keeps_the_task_queued(
     mock_send_email.assert_not_called()
 
 
-@pytest.mark.parametrize("username", ["", "Your account is locked", "x" * 129])
+@pytest.mark.parametrize(
+    "username",
+    ["", "Your account is locked", "https://elsewhere.example/reset", "admin\u202egnp.exe", "x" * 129],
+    ids=["empty", "sentence", "link", "bidi-override", "too-long"],
+)
 def test_a_malformed_username_is_not_mailed(username, mock_send_email, mock_decrypt, mock_insert_status):
     task = _make_task(
         [{"username": username, "encrypted_setup_path": "enc1", "email": "user1@test.com"}],

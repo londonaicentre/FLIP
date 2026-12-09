@@ -37,10 +37,10 @@ from flip_api.utils.logger import logger
 # These emails go out from the hub's sender, so only the hub's own data decides who gets them and what they say. Of
 # the two fields only the trust knows, the set-password path must have the shape of imaging-api's
 # XNAT_SETUP_PATH_TEMPLATE (an alias token and its secret, each URL-encoded), and the XNAT username, which can predate
-# FLIP, is held only to a single bounded word.
+# FLIP's username rules, may hold the characters of an XNAT login and nothing that reads as a link.
 _TOKEN_PART = r"[A-Za-z0-9%._~-]{1,256}"
 _SETUP_PATH = re.compile(rf"/app/template/XDATScreen_UpdateUser\.vm\?a={_TOKEN_PART}&s={_TOKEN_PART}")
-_USERNAME = re.compile(r"\S{1,128}")
+_USERNAME = re.compile(r"[A-Za-z0-9._@+-]{1,128}")
 
 
 def _addressed_to_members[U: (ICreatedImagingUser, IAddedImagingUser)](
