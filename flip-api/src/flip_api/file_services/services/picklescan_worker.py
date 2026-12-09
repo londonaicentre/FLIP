@@ -414,15 +414,25 @@ def main(argv: list[str]) -> int:
 
     exhaustion = _watch_for_swallowed_exhaustion()
 
+    unreadable: Exception | None = None
     try:
         torchscript = _is_torchscript(path)
-        refused = None if torchscript else _refusal(path)
+        refused = None
+        if not torchscript:
+            try:
+                refused = _refusal(path)
+            except Exception as e:
+                # Still scanned: a stream that names a dangerous global before it breaks is malicious, not broken.
+                unreadable = e
         result = None if torchscript or refused else scan_file_path(path)
     except Exception as e:
         # Deliberately broad, and deliberately not re-raised: a traceback on
         # stderr says nothing the parent can use, and under a hit address-space
         # limit even formatting one can fail. The exit code is the signal.
         print(f"picklescan failed: {type(e).__name__}", file=sys.stderr)
+        return EXIT_SCAN_ERROR
+    if unreadable is not None and not (result and (result.issues_count or result.infected_files)):
+        print(f"the unpickler could not read it: {type(unreadable).__name__}", file=sys.stderr)
         return EXIT_SCAN_ERROR
     if exhaustion.hit:
         # The scan came back with counters that mean "clean" only because the
