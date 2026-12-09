@@ -13,7 +13,7 @@
 import os
 
 import boto3
-from botocore.exceptions import ProfileNotFound
+from botocore.exceptions import ClientError, ProfileNotFound
 
 from flip_api.auth.identity.keycloak import password_grant
 from flip_api.config import get_settings
@@ -57,35 +57,40 @@ def admin_authentication():
 
     client = session.client("cognito-idp", region_name=region)
 
+    password = settings.ADMIN_USER_PASSWORD.get_secret_value()
     try:
         response = client.initiate_auth(
-            ClientId=get_settings().AWS_COGNITO_APP_CLIENT_ID,
+            ClientId=settings.AWS_COGNITO_APP_CLIENT_ID,
             AuthFlow="USER_PASSWORD_AUTH",
-            AuthParameters={
-                "USERNAME": ADMIN_EMAIL,
-                "PASSWORD": get_settings().ADMIN_USER_PASSWORD.get_secret_value(),
-            },
+            AuthParameters={"USERNAME": ADMIN_EMAIL, "PASSWORD": password},
         )
-
-        return {"scheme": "Bearer", "authorization": "Bearer " + response["AuthenticationResult"]["AccessToken"]}
-
     except client.exceptions.InvalidParameterException as e:
         if "USER_PASSWORD_AUTH" not in str(e):
             raise  # another parameter error (a missing PASSWORD, say): surface it, never return None
-        # FLIP's pool never allows USER_PASSWORD_AUTH (deploy/aws/modules/cognito/main.tf
-        # lists SRP and ADMIN_USER_PASSWORD only), so the first call always lands here.
-        # ADMIN_INITIATE_AUTH: needs cognito-idp:AdminInitiateAuth on the caller.
-        response = client.admin_initiate_auth(
-            UserPoolId=get_settings().AWS_COGNITO_USER_POOL_ID,
-            ClientId=get_settings().AWS_COGNITO_APP_CLIENT_ID,
-            AuthFlow="ADMIN_NO_SRP_AUTH",
-            AuthParameters={
-                "USERNAME": ADMIN_EMAIL,
-                "PASSWORD": get_settings().ADMIN_USER_PASSWORD.get_secret_value(),
-            },
-        )
+        # FLIP's pool never allows USER_PASSWORD_AUTH (deploy/aws/modules/cognito/main.tf lists only
+        # SRP, ADMIN_USER_PASSWORD and REFRESH_TOKEN), so the first call always lands here. The admin
+        # flow runs outside this handler so its own error is not reported as caused by that one.
+        response = None
 
-        return {
-            "scheme": "Bearer",
-            "authorization": "Bearer " + response["AuthenticationResult"]["AccessToken"],
-        }
+    if response is None:
+        try:
+            response = client.admin_initiate_auth(
+                UserPoolId=settings.AWS_COGNITO_USER_POOL_ID,
+                ClientId=settings.AWS_COGNITO_APP_CLIENT_ID,
+                AuthFlow="ADMIN_NO_SRP_AUTH",
+                AuthParameters={"USERNAME": ADMIN_EMAIL, "PASSWORD": password},
+            )
+        except ClientError as err:
+            if err.response["Error"]["Code"] != "AccessDeniedException":
+                raise
+            raise RuntimeError(
+                f"Cognito admin sign-in needs cognito-idp:AdminInitiateAuth on the caller (AWS profile "
+                f"{profile!r}); the app client allows no other password flow."
+            ) from err
+
+    if "AuthenticationResult" not in response:
+        raise RuntimeError(
+            f"Cognito answered {ADMIN_EMAIL}'s sign-in with the {response.get('ChallengeName')!r} challenge; "
+            "this helper needs an admin user with no MFA and no pending password change."
+        )
+    return {"scheme": "Bearer", "authorization": "Bearer " + response["AuthenticationResult"]["AccessToken"]}

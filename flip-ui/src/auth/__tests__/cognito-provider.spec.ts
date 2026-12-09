@@ -22,11 +22,10 @@ import { confirmResetPassword,
     signOut,
     updateMFAPreference,
     verifyTOTPSetup } from "@aws-amplify/auth";
-import { cognitoUserPoolsTokenProvider } from "@aws-amplify/auth/cognito";
-import { Amplify, defaultStorage, Hub } from "@aws-amplify/core";
+import { Amplify, Hub } from "@aws-amplify/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CognitoAuthProvider } from "@/auth/cognito-provider";
+import { CognitoAuthProvider, readCognitoConfig } from "@/auth/cognito-provider";
 import { AuthError, SignInStep } from "@/auth/provider";
 
 // Amplify auth functions are all called via named imports; mock every symbol
@@ -111,25 +110,30 @@ describe("CognitoAuthProvider", () => {
         });
     });
 
+    // What configure() hands Amplify, and that tokens come back, is covered
+    // against the real modules in cognito-provider.wiring.spec.ts.
     describe("configure", () => {
-        it("configures Amplify with the Cognito token provider from the window.AWS_* values", () => {
-            win.AWS_USER_POOL_ID = "eu-west-1_POOL";
-            win.AWS_CLIENT_ID = "client-1";
+        it.each([
+            ["an empty pool id", "", "client-1"],
+            ["a pool id with no region", "POOL", "client-1"],
+            ["a client id in the pool slot", "4abcdefghijklmnopqrstuvwx", "client-1"],
+            ["an empty client id", "eu-west-2_POOL", "  "]
+        ])("refuses %s before Amplify sees it", (_case, poolId, clientId) => {
+            win.AWS_USER_POOL_ID = poolId;
+            win.AWS_CLIENT_ID = clientId;
 
-            provider.configure();
+            expect(() => provider.configure()).toThrow(/regenerate window\.js/);
+            expect(Amplify.configure).not.toHaveBeenCalled();
+        });
 
-            const cognito = {
-                Cognito: {
-                    userPoolId: "eu-west-1_POOL",
-                    userPoolClientId: "client-1"
-                }
-            };
-            expect(cognitoUserPoolsTokenProvider.setAuthConfig).toHaveBeenCalledWith(cognito);
-            expect(cognitoUserPoolsTokenProvider.setKeyValueStorage).toHaveBeenCalledWith(defaultStorage);
-            expect(Amplify.configure).toHaveBeenCalledWith(
-                { Auth: cognito },
-                { Auth: expect.objectContaining({ tokenProvider: cognitoUserPoolsTokenProvider }) }
-            );
+        it("trims the ids and accepts a multi-part region", () => {
+            win.AWS_USER_POOL_ID = " us-gov-west-1_AbC123 ";
+            win.AWS_CLIENT_ID = " client-1 ";
+
+            expect(readCognitoConfig()).toEqual({
+                userPoolId: "us-gov-west-1_AbC123",
+                userPoolClientId: "client-1"
+            });
         });
     });
 

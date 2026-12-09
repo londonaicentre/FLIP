@@ -120,6 +120,29 @@ const recordTotpPreference = async (): Promise<void> => {
     }
 };
 
+// A pool id is "<region>_<id>", and Amplify takes the region from it. Checked
+// at boot because Amplify accepts a malformed or empty id silently: the app
+// looks signed out and the real error only appears at the first signIn().
+const USER_POOL_ID = /^[a-z]{2}(-[a-z]+)+-\d+_[0-9A-Za-z]+$/;
+
+export function readCognitoConfig(): { userPoolId: string; userPoolClientId: string } {
+    const userPoolId = (window.AWS_USER_POOL_ID ?? "").trim();
+    const userPoolClientId = (window.AWS_CLIENT_ID ?? "").trim();
+    if (!USER_POOL_ID.test(userPoolId) || !userPoolClientId) {
+        throw new Error(
+            `AUTH_BACKEND is cognito but js/window.js has AWS_USER_POOL_ID "${userPoolId}" and ` +
+            `AWS_CLIENT_ID "${userPoolClientId}"; the pool id must look like eu-west-2_AbC123 and the client id ` +
+            "must be set. Set AWS_COGNITO_USER_POOL_ID and AWS_COGNITO_APP_CLIENT_ID in the hub env file and " +
+            "regenerate window.js (scripts/generate-window-js.sh)."
+        );
+    }
+
+    return {
+        userPoolId,
+        userPoolClientId
+    };
+}
+
 export class CognitoAuthProvider implements AuthProvider {
     readonly backend = "cognito" as const;
 
@@ -148,12 +171,7 @@ export class CognitoAuthProvider implements AuthProvider {
     // The credentials provider returns nothing while the config has no identity
     // pool; it is passed so that adding one needs no change here.
     configure(): void {
-        const authConfig = {
-            Cognito: {
-                userPoolId: window.AWS_USER_POOL_ID,
-                userPoolClientId: window.AWS_CLIENT_ID
-            }
-        };
+        const authConfig = { Cognito: readCognitoConfig() };
         cognitoUserPoolsTokenProvider.setAuthConfig(authConfig);
         cognitoUserPoolsTokenProvider.setKeyValueStorage(defaultStorage);
         Amplify.configure(
