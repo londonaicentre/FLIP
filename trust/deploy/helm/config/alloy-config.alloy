@@ -22,9 +22,11 @@ local.file_match "pod_logs" {
   ]
 }
 
-// Relabel to extract pod metadata from the file path.
+// Label each file from its path, /var/log/pods/<namespace>_<pod>_<uid>/<container>/<n>.log.
+// `service` is the container's name: the dashboards group by it, as they do by the Compose
+// service on a Compose trust.
 discovery.relabel "k8s_logs" {
-  targets = []
+  targets = local.file_match.pod_logs.targets
 
   rule {
     source_labels = ["__path__"]
@@ -51,19 +53,23 @@ discovery.relabel "k8s_logs" {
     source_labels = ["__path__"]
     regex         = "^/var/log/pods/([^/]+)_([^/]+)_([^/]+)/([^/]+)/(\\d+)\\.log$"
     target_label  = "service"
-    replacement   = "$1"
+    replacement   = "$4"
   }
 }
 
 // Read log files and forward to Loki after processing.
 loki.source.file "pod_logs" {
-  targets    = local.file_match.pod_logs.targets
+  targets    = discovery.relabel.k8s_logs.output
   forward_to = [loki.process.json_parse.receiver]
 }
 
 // Parse JSON log lines and promote fields to Loki labels.
 loki.process "json_parse" {
   forward_to = [loki.write.loki.receiver]
+
+  // The container runtime wraps each line as "<time> <stream> <flag> <line>": unwrap it first, or
+  // no line parses as JSON.
+  stage.cri {}
 
   stage.json {
     expressions = {

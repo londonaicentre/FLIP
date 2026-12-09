@@ -27,6 +27,7 @@ trust.
 import asyncio
 import json
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -271,7 +272,22 @@ async def _process_task(task: dict) -> dict:
         return {"success": False, "error": f"Invalid payload: {e}"}
 
     logger.info(f"Processing task {task_id} (type={task_type})")
-    return await handler(payload)
+    started = time.monotonic()
+    result = await handler(payload)
+    # One line per task the hub gave this trust: the trust's Grafana builds its record of what ran
+    # on the trust's data from these. Ids and the outcome only, never the payload.
+    logger.info(
+        f"Task {task_id} finished (type={task_type})",
+        extra={
+            "event": "task.completed",
+            "task_type": task_type,
+            "task_id": str(task_id),
+            "project_id": str(payload.get("project_id") or payload.get("imaging_project_id") or ""),
+            "outcome": "ok" if result.get("success") else "failed",
+            "duration_ms": round((time.monotonic() - started) * 1000),
+        },
+    )
+    return result
 
 
 async def run_poller() -> None:

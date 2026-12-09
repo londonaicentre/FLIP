@@ -67,10 +67,17 @@ Alloy (`discovery.docker`) then:
 3. In its `loki.process` stage, parses each JSON line and promotes `level`, `api` and `event` to Loki
    labels. `request_id` stays in the log body and is not promoted to a label.
 
-The provisioned **Trust APIs**
-Grafana dashboard (`grafana/provisioning/dashboards/trust-apis.json`) reads these labels for
-request-rate, error-rate, p95-latency, status-code and log-stream panels, filterable by
-`trust-api` / `data-access-api` / `imaging-api`.
+Three dashboards are provisioned from `grafana/provisioning/dashboards/`:
+
+| File | Dashboard | For |
+|------|-----------|-----|
+| `node-overview.json` | **Node overview** (Grafana's home page) | The trust operator: hub contact, failed health checks, errors per service |
+| `node-activity.json` | **Activity on this node's data** | The trust operator: tasks from the hub, training runs, refusals |
+| `trust-apis.json` | **Trust APIs** | Engineers: request rate, errors, p95 latency, status codes per API |
+
+The operator dashboards select on `service`, so they cover every container, and read trust-api's
+`task.completed` event for the task tables. The Helm chart ships the same three files
+(`trust/deploy/helm/config/grafana-dashboard-*.json`); a chart test fails when a copy differs.
 
 ## Retention
 

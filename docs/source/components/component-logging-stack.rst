@@ -92,6 +92,11 @@ Structured events
 Log lines can carry an ``event`` field with a dotted name (for example ``request.completed`` or
 ``request.failed``), so the same kind of event can be filtered the same way in every service.
 
+``trust-api`` writes one ``task.completed`` line for every task the hub gives the Trust, with the ``task_type``,
+the ``task_id``, the FLIP ``project_id``, the ``outcome`` (``ok`` or ``failed``) and ``duration_ms``. It never
+holds the task's payload, so no query text and no patient data. The **Activity on this node's data** dashboard is
+built from these lines.
+
 .. note::
 
    **For maintainers:** the three APIs share the ``log_config`` library in ``trust/observability/log_config/``.
@@ -119,7 +124,7 @@ Its configuration is ``trust/observability/alloy/config.alloy``.
 
 On Kubernetes, Alloy reads the pod log files under ``/var/log/pods`` on the node instead, those of the release's
 own namespace only, and labels each log with its ``namespace``, ``pod``, ``container`` and ``service`` (the
-namespace). The JSON parsing is the same.
+container's name, which matches the Compose service's). The JSON parsing is the same.
 
 Loki, Alloy and Grafana are on a network of their own on a Compose Trust, and on Kubernetes a NetworkPolicy lets
 only Alloy and Grafana connect to Loki. No other Trust service can read or write the logs.
@@ -149,8 +154,8 @@ Lines leave only when they reach the retention period: Loki's delete API is turn
 Grafana
 =======
 
-Grafana is the web UI for exploring logs. It starts with a Loki data source and a **Trust APIs** dashboard
-already set up, so no manual configuration is needed. Under Compose it is published on the host's loopback
+Grafana is the web UI for exploring logs. It starts with a Loki data source and three dashboards already set up,
+so no manual configuration is needed, and opens on the **Node overview**. Under Compose it is published on the host's loopback
 (``TRUST_BIND_ADDRESS``, default ``127.0.0.1``): open ``http://localhost:3000`` (or ``GRAFANA_PORT``) on the Trust
 host, or through an SSH tunnel to it. Sign in as ``admin`` with ``GRAFANA_ADMIN_PASSWORD`` from the Trust's kit file.
 
@@ -160,10 +165,63 @@ On Kubernetes, Grafana has no external address; port-forward it from a machine w
 
    kubectl -n <namespace> port-forward svc/grafana 3000:3000
 
+Node overview dashboard
+-----------------------
+
+The page Grafana opens on. It answers one question for the Trust operator: is the node working?
+
+.. figure:: ../assets/logging/node-overview.png
+   :alt: The Node overview dashboard: four status tiles, a table of services, errors per hour and contact with the hub.
+   :width: 100%
+
+   The Node overview, on a development Trust.
+
+- **Hub** — green while the hub has answered the node in the last two minutes.
+- **Failed health checks** — the node checks its own services every few seconds (the image service, the data
+  service, XNAT, the PACS and the database). The tile counts the checks that failed in the last five minutes and
+  is green at none.
+- **Services** — one row per service, with its lines in the last five minutes and its errors in the last hour.
+  **Quiet** means no lines for five minutes: normal for an idle service, and what a stopped one looks like.
+- **Errors per hour, by service** — a dashed line marks each time the node's hub link started, so errors that
+  follow an upgrade or a restart are easy to tell from the rest.
+- **Contact with the hub** — a gap in the green bars is time the node could not reach the hub.
+- **Latest errors** — the lines themselves, newest first, to copy into a report to FLIP.
+
+.. figure:: ../assets/logging/node-overview-services.png
+   :alt: The Services table: each service with its lines in the last five minutes and its errors in the last hour.
+   :width: 70%
+
+   The Services table, sorted by errors.
+
+Activity dashboard
+------------------
+
+**Activity on this node's data** shows what the hub and the federated-learning runs did here: by default over the
+last seven days, and at most over the 30 days the logs are kept.
+
+.. figure:: ../assets/logging/node-activity.png
+   :alt: The activity dashboard: counts of tasks and training runs, a table of tasks from the hub and a table of runs.
+   :width: 100%
+
+   Activity on this node's data, after one project's lifecycle on a development Trust.
+
+- **What the hub asked this node to do** — one row per task: cohort queries, imaging project set-up, study
+  imports and the rest, each with its FLIP project, whether it was done, and how long it took. A cohort query the
+  node refused counts as failed.
+- **Training runs** — a started and an ended row per run, with the exit code. On a Trust whose federated-learning
+  backend is NVFLARE; a Flower Trust shows none.
+- **Approved study lists served, by project** — how often the image service or a training run asked for a
+  project's approved studies, and how long the list was. The data stays on the node.
+- **Refusals** — what the node declined to do, why, and how many times.
+
+Tasks appear from the release that added the ``task.completed`` line; earlier ones are not shown. Each table can
+be downloaded as CSV from its panel menu (**Inspect**, then **Data**).
+
 Trust APIs dashboard
 --------------------
 
-The **Trust APIs** dashboard, in the **Observability** folder, gives an overview of the three Trust APIs:
+The **Trust APIs** dashboard, in the **Observability** folder, is for engineers. It shows request-level detail of the
+three Trust APIs:
 
 - **Stat panels** — request rate, error count, p95 latency, active APIs
 - **Time series** — request rate and error rate by API over time
@@ -245,8 +303,8 @@ Accessing Grafana
 1. Open Grafana in a browser: ``http://localhost:3000`` (or your ``GRAFANA_PORT``) on the Trust host or through an
    SSH tunnel under Compose, or the port-forward above on Kubernetes.
 2. Sign in as ``admin`` with ``GRAFANA_ADMIN_PASSWORD`` from the Trust's kit file.
-3. Open the **Trust APIs** dashboard in the **Observability** folder for an overview, or go to **Explore** and
-   choose the **Loki** data source for your own queries.
+3. Grafana opens on the **Node overview**. The other dashboards are linked at its top right and are in the
+   **Observability** folder. For your own queries go to **Explore** and choose the **Loki** data source.
 
 Example LogQL queries
 =====================
