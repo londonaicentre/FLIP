@@ -178,11 +178,17 @@ resource "aws_cognito_user_pool_client" "client" {
   ]
   prevent_user_existence_errors = "ENABLED"
 
-  allowed_oauth_flows          = ["code", "implicit"]
-  allowed_oauth_scopes         = ["email", "openid", "profile"]
-  callback_urls                = var.callback_urls
-  logout_urls                  = var.logout_urls
-  supported_identity_providers = ["COGNITO"]
+  # OAuth is off for this client: the UI signs in through the SDK (SRP above),
+  # never through the hosted UI's /oauth2 endpoints. The three sets are empty
+  # rather than omitted because the provider keeps an omitted Optional+Computed
+  # attribute at its stored value. callback_urls stays: flip-api reads it as the
+  # browser CORS allowlist (see the module call in ../../services.tf).
+  allowed_oauth_flows_user_pool_client = false
+  allowed_oauth_flows                  = []
+  allowed_oauth_scopes                 = []
+  supported_identity_providers         = []
+  callback_urls                        = var.callback_urls
+  logout_urls                          = var.logout_urls
 
   lifecycle {
     prevent_destroy = true
