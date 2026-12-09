@@ -697,12 +697,10 @@ Under the simulator every ``ClientApp`` sees the same cohort, so the tutorials c
 serves only its own rows.
 
 A ``ClientApp`` builds its data again on every round and once more to evaluate, so the image tutorials take their
-train, validation and test split from ``cohort_splits`` (same module) before fetching anything. It splits by patient
-and keeps the first call's split for the run: in ``context.state``, and on a trust also in a file
-under the net's images folder, so a SuperNode restart does not change it. A study that cannot be fetched in one round, or a
-patient who leaves the cohort between two rounds, is dropped from its own split and moves no other case, so a test
-or validation case is never trained on. A run keeps one split: an app that calls ``cohort_splits`` for two cohorts,
-or for one cohort with two sets of fractions, has neither kept.
+train, validation and test split from ``cohort_splits`` (same module) before fetching anything. It splits by patient,
+from the cohort alone: a study that cannot be fetched in one round is dropped from its own split and moves no other
+case, so a test or validation case is never trained on because of it. If the cohort itself changes between two
+rounds, as when a patient opts out, a few cases next to a boundary can change split.
 
 **Full-fidelity checks: the end-to-end smoke test, or the Flower containers.** The simulator cannot exercise the FL
 images, the FL API submit path or SuperNode registration. The end-to-end smoke tests cover those, against the

@@ -65,7 +65,6 @@ def _load_config() -> dict[str, Any]:
 
 def _fetch_cohort(run_config: dict[str, Any], context: Context) -> FLIP_BASE:
     flip_utils = FLIP_BASE()
-    flip_utils.context = context  # the run's train/val/test split is kept in its state
     flip_utils.project_id = str(run_config.get("flip-project-id", "prostate-flower-tutorial"))
     flip_utils.query = str(run_config.get("flip-cohort-query", "*"))
     flip_utils.fetch_dataframe()

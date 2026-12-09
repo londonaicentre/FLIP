@@ -27,7 +27,7 @@ import importlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -106,7 +106,7 @@ LOADERS = [
 
 
 class Site:
-    """One site's run: a pulled cohort on disk, the run's Context, and a switch to make a fetch 404."""
+    """One site's run: a pulled cohort on disk, and a switch to make a fetch 404."""
 
     def __init__(self, loader: Loader, module: ModuleType, root: Path) -> None:
         self.loader = loader
@@ -122,8 +122,6 @@ class Site:
         self.cohort = pd.DataFrame(
             {"accession_id": ACCESSIONS, "person_id": [PATIENT_OF[a] for a in ACCESSIONS], "Effusion": "Yes"}
         )
-        # One Context for the whole run: Flower hands every round and evaluate() the same state.
-        self.context = SimpleNamespace(state={})
 
     def _fetch(self, _project: str, accession: str, **_kwargs: Any) -> Path:
         if accession in self.failing:
@@ -136,7 +134,6 @@ class Site:
     def flip_base(self) -> Any:
         """A fresh loader over the cohort as it stands, as client_app builds one per message."""
         flip_base = self.module.FLIP_BASE()
-        flip_base.context = self.context
         flip_base.project_id = "proj"
         flip_base.dataframe = self.cohort
         flip_base.flip = MagicMock()
@@ -195,23 +192,6 @@ def test_a_failed_fetch_moves_no_other_case(site: Site, failing_split: str) -> N
 
     for name, accessions in before.items():
         assert after[name] == [accession for accession in accessions if accession != victim]
-
-
-@pytest.mark.parametrize("leaving_split", ["train", "val", "test"])
-def test_a_patient_leaving_the_cohort_moves_no_other_case(site: Site, leaving_split: str) -> None:
-    """Each round fetches the cohort again, and an opt-out is gone from it: the rest keep their split.
-
-    Splitting the smaller cohort afresh moves the boundaries with its size, and validation cases land
-    in training.
-    """
-    before = site.splits()
-
-    for victim in before[leaving_split][:3]:
-        site.cohort = site.cohort[site.cohort["accession_id"] != victim]
-        gone = set(ACCESSIONS) - set(site.cohort["accession_id"])
-        after = site.splits()
-        for name, accessions in before.items():
-            assert after[name] == [accession for accession in accessions if accession not in gone]
 
 
 def test_an_accession_with_no_usable_item_only_leaves_its_own_split(site: Site) -> None:

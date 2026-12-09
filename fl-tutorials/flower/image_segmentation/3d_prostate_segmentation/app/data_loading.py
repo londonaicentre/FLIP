@@ -23,7 +23,7 @@ from flip import FLIP
 from flip.constants import ResourceType
 from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
-from flwr.common import Context, log
+from flwr.common import log
 from monai.data import Dataset
 from monai.transforms import Compose
 
@@ -119,8 +119,6 @@ class FLIP_BASE:
         config = json.loads((Path(__file__).parent / "config.json").read_text())
         self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
         self.fetcher: StudyFetcher | None = None
-        # The ClientApp's Context, set by client_app: cohort_splits keeps the run's split in its state.
-        self.context: Context | None = None
 
     def fetch_dataframe(self) -> None:
         """Populate `self.dataframe` from the FLIP cohort query (reads project_id/query)."""
@@ -136,8 +134,8 @@ class FLIP_BASE:
     ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Return train/val (or test) datalists of `{IMAGE_KEY, WHOLE_GLAND_KEY, PZ_TZ_KEY}` paths.
 
-        Every accession's split is fixed before anything is fetched, by patient, and kept for the
-        run (`flip.flower.identity.cohort_splits`); a skipped study is dropped from its own split.
+        Every accession's split is fixed before anything is fetched, by patient
+        (`flip.flower.identity.cohort_splits`); a skipped study is dropped from its own split.
         Splitting the cases that survived the fetch would let one skipped study move other cases,
         and a test case could be trained on (FLIP#1407).
 
@@ -155,9 +153,7 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call fetch_dataframe() first.")
 
-        if self.context is None:
-            log(WARNING, "No ClientApp Context on this loader: the split is made afresh on every call, not kept.")
-        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED, context=self.context)
+        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED)
         datalists: dict[str, list[dict[str, Any]]] = {name: [] for name in SPLIT_NAMES}
         usable: set[str] = set()
         # We only skip a study when the problem is with that study: imaging-api returns 404 for it

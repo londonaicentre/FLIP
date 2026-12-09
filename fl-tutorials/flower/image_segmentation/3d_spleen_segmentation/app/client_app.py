@@ -44,7 +44,6 @@ app = ClientApp()
 def _build_flip_utils(context: Context) -> FLIP_BASE:
     """Fetch this site's cohort dataframe through FLIP."""
     flip_utils = FLIP_BASE()
-    flip_utils.context = context  # the run's train/val/test split is kept in its state
     flip_utils.project_id = context.run_config.get("flip-project-id", "monai-flower-tutorial")
     flip_utils.query = context.run_config.get("flip-cohort-query", "*")
     log(INFO, "Fetching FLIP dataframe using project_id=%s and query=%s", flip_utils.project_id, flip_utils.query)

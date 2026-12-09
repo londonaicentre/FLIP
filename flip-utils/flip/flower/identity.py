@@ -30,25 +30,17 @@ Consulting both sources is what lets one app run unchanged in all three.
 
 Only ``node_config`` is touched, so the ``Context`` type sits behind a ``TYPE_CHECKING`` guard; ``flwr``
 itself comes with the ``flower`` extra, which importing ``flip.flower`` requires.
-
-Messages go to Flower's own logger (``flwr.common.logger.log``), as the apps' do: an FL client shows that
-logger and no other, so a message sent anywhere else is lost.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
-import time
 from collections.abc import Iterable
-from logging import INFO, WARNING
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import pandas as pd
-from flwr.common.logger import log
 
 from flip.constants.flip_constants import FlipConstants
 
@@ -218,11 +210,6 @@ def partition_cohort(
 
 
 SPLIT_NAMES = ("train", "val", "test")
-# Where cohort_splits keeps a run's split in the ClientApp's context.state.
-SPLITS_STATE_KEY = "flip-splits"
-# The folder, inside this net's slice of the images tree, where a deployed run's split is kept on disk.
-SPLITS_DIR_NAME = "splits"
-SPLITS_KEEP_DAYS = 30
 
 
 def assign_splits(
@@ -243,8 +230,8 @@ def assign_splits(
     (``int(fraction * n)``), which a site holding a handful of cases needs for every split to be
     populated. The price is that the counts follow the cohort's size: when an id leaves the cohort
     the boundaries shift, and removing one id can move a test case into validation and up to two
-    validation cases into training. :func:`cohort_splits` therefore keeps the first call's answer
-    for the rest of the run.
+    validation cases into training. A cohort changes within a run only when a patient opts out
+    between two rounds.
 
     Args:
         accession_ids: The ids to split: accessions, or patients when a patient's studies must stay
@@ -268,7 +255,7 @@ def assign_splits(
     # and in evaluate() whenever they run in different processes.
     ranked = sorted(
         {str(accession_id) for accession_id in accession_ids},
-        key=lambda accession_id: (hashlib.sha256(f"{seed}:{accession_id}".encode()).digest(), accession_id),
+        key=lambda accession_id: hashlib.sha256(f"{seed}:{accession_id}".encode()).digest(),
     )
     n_test = int(test_split * len(ranked))
     n_val = int(val_split * len(ranked))
@@ -295,16 +282,11 @@ def accession_key(value: object) -> str:
     return str(value)
 
 
-def _token(run: object, accession_id: str) -> str:
-    """What stands for an accession in a kept split: a hash, so the record holds no id as such."""
-    return hashlib.sha256(f"{run}:{accession_id}".encode()).hexdigest()[:32]
-
-
 def _split_units(rows: pd.DataFrame) -> dict[str, str]:
-    """Each accession's split unit: its patient, and one unit for patients who share an accession.
+    """Each accession's split unit: its patient, or the accession itself where it has none.
 
-    Accessions that name a common patient, directly or through a chain of them, form one unit, so
-    no patient's studies can be split. An accession with no patient is a unit of its own.
+    The prefix keeps a patient id and an accession id apart. An accession listed under several
+    patients goes with the smallest id, so row order does not matter.
 
     Args:
         rows: The cohort's rows that have an ``accession_id``.
@@ -313,137 +295,29 @@ def _split_units(rows: pd.DataFrame) -> dict[str, str]:
         dict[str, str]: Accession id (as text) to the name of its unit.
     """
     persons = rows["person_id"] if "person_id" in rows.columns else [None] * len(rows)
-    parent: dict[str, str] = {}
-
-    def find(node: str) -> str:
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
+    patient_of: dict[str, str] = {}
+    units: dict[str, str] = {}
     for accession_id, person_id in zip(rows["accession_id"], persons, strict=True):
-        accession = f"accession:{accession_key(accession_id)}"
-        parent.setdefault(accession, accession)
+        accession = accession_key(accession_id)
+        units.setdefault(accession, f"accession:{accession}")
         if not pd.isna(person_id):
-            person = f"person:{accession_key(person_id)}"
-            parent.setdefault(person, person)
-            # The smaller name becomes the root, so a unit's name does not depend on row order.
-            low, high = sorted((find(accession), find(person)))
-            parent[high] = low
-    return {node.removeprefix("accession:"): find(node) for node in parent if node.startswith("accession:")}
+            patient_of[accession] = min(accession_key(person_id), patient_of.get(accession, accession_key(person_id)))
+            units[accession] = f"person:{patient_of[accession]}"
+    return units
 
 
-def splits_file(context: Context | None) -> Path | None:
-    """Where a deployed run's split is kept on disk, or None when it is kept in memory only.
+def cohort_splits(dataframe: pd.DataFrame, val_split: float, test_split: float, seed: int = 42) -> dict[str, str]:
+    """Give every accession of a site's cohort its split, by patient, before anything is fetched.
 
-    ``<IMAGES_DIR>/<NET_ID>/splits/run-<run id>.json``: this net's slice of the images tree is the
-    one place on a trust an FL client can write that outlives its container. imaging-api's cache
-    sweep removes only study folders, two levels further down, so it leaves these files alone.
-
-    Args:
-        context: The ClientApp ``Context``.
-
-    Returns:
-        Path | None: The file, or None under ``LOCAL_DEV`` (the simulator has no such tree) and for a
-        context with no run id.
-    """
-    run_id = getattr(context, "run_id", None)
-    if FlipConstants.LOCAL_DEV or run_id is None or not getattr(FlipConstants, "IMAGES_DIR", ""):
-        return None
-    return Path(FlipConstants.IMAGES_DIR) / FlipConstants.NET_ID / SPLITS_DIR_NAME / f"run-{run_id}.json"
-
-
-def _read_kept_split(context: Context | None, path: Path | None) -> dict[str, Any] | None:
-    """The run's kept split: from ``context.state``, else from its file, else None."""
-    if context is not None and SPLITS_STATE_KEY in context.state:
-        return dict(context.state[SPLITS_STATE_KEY])
-    if path is None or not path.is_file():
-        return None
-    try:
-        kept: dict[str, Any] = json.loads(path.read_text())
-        if not all(isinstance(kept[name], list) for name in SPLIT_NAMES):
-            raise TypeError("a split is not a list")
-        float(kept["val-split"]), float(kept["test-split"]), int(kept["seed"])
-        os.utime(path)  # in use: other runs' clean-up goes by this time
-    except (OSError, ValueError, TypeError, KeyError) as error:
-        log(WARNING, "Cannot read the run's kept split from %s (%s); splitting again.", path, error)
-        return None
-    log(INFO, "The run's split was read back from %s.", path)
-    return kept
-
-
-def _keep_split(record: dict[str, Any], context: Context | None, path: Path | None, changed: bool) -> None:
-    """Keep the run's split in ``context.state`` and in its file, writing only what is missing or stale."""
-    if context is not None and (changed or SPLITS_STATE_KEY not in context.state):
-        from flwr.common import ConfigRecord
-
-        context.state[SPLITS_STATE_KEY] = ConfigRecord(record)
-    if path is None or (path.is_file() and not changed):
-        return
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(record))
-        os.replace(temporary, path)
-    except OSError as error:
-        log(WARNING, "Cannot keep the run's split in %s (%s); it is kept in memory only.", path, error)
-        return
-    # Other runs' files, and temporary files a killed write left: a split is only needed while its
-    # run lasts. One that cannot be removed is somebody else's to remove.
-    cutoff = time.time() - SPLITS_KEEP_DAYS * 86400
-    for old in [*path.parent.glob("run-*.json"), *path.parent.glob(".run-*.json.*.tmp")]:
-        try:
-            if old != path and old.stat().st_mtime < cutoff:
-                old.unlink(missing_ok=True)
-        except OSError:
-            continue
-
-
-def cohort_splits(
-    dataframe: pd.DataFrame,
-    val_split: float,
-    test_split: float,
-    seed: int = 42,
-    context: Context | None = None,
-    store: Path | None = None,
-) -> dict[str, str]:
-    """Give every accession of a site's cohort its split, by patient, and keep it for the whole run.
-
-    Two things :func:`assign_splits` alone does not give:
-
-    - **Patients, not studies.** Accessions are grouped by ``person_id`` where the cohort has one, so
-      one patient's studies never sit on both sides of a split; an accession with no patient is
-      placed on its own. The fractions are then fractions of patients.
-    - **One split per run.** A ClientApp fetches its cohort again on every round and once more to
-      evaluate, and the cohort can shrink in between (a patient opting out drops out of the next
-      fetch). Splitting the smaller cohort afresh would move validation cases into training. With
-      ``context``, the first call's split is kept and reused: an accession that leaves is dropped,
-      and no other moves.
-
-    Flower keeps ``context.state`` per node for the run (the SuperNode holds it between messages,
-    the simulator per simulated node), but in memory: it is gone when the SuperNode restarts. On a
-    trust the split is therefore also written to a file (:func:`splits_file`) and read back when the
-    state is empty, so a restart mid-run changes nothing. Where the file cannot be written the split
-    is kept in memory only, with a warning.
-
-    What is kept is a hash of each accession id with the run id, and the split it is in. The hash
-    keeps ids out of plain sight; it is not a secret, because any app on the same net can read the
-    file and test an id it already holds against it. Files of runs unused for ``SPLITS_KEEP_DAYS``
-    are removed when a new one is written.
-
-    An accession the kept split does not know joins the split of its patient's other studies, or
-    training when there are none; nobody else moves. An approved cohort never grows on the platform,
-    but a local CSV can. The kept split is made again when the fractions or the seed differ from the
-    ones it was made with, or when it knows none of the cohort's accessions. A run therefore keeps
-    one split: an app that splits two cohorts, or one cohort two ways, has neither kept.
+    Accessions are grouped by ``person_id`` where the cohort has one, so one patient's studies never
+    sit on both sides of a split; an accession with no patient is placed on its own. The fractions
+    are then fractions of patients, split as :func:`assign_splits` does.
 
     Args:
         dataframe: The site's cohort; needs ``accession_id``. Rows with no accession id are ignored.
         val_split: Validation fraction, as :func:`assign_splits`.
         test_split: Test fraction, as :func:`assign_splits`.
         seed: As :func:`assign_splits`.
-        context: The ClientApp ``Context``. None splits the cohort as it stands, keeping nothing.
-        store: The file to keep the split in, in place of :func:`splits_file`'s.
 
     Returns:
         dict[str, str]: Accession id, as text, to ``"train"``, ``"val"`` or ``"test"``. An
@@ -454,53 +328,8 @@ def cohort_splits(
         ValueError: If the fractions are negative or leave nothing for training.
     """
     unit_of = _split_units(dataframe[dataframe["accession_id"].notna()])
-    run = getattr(context, "run_id", "")
-    token_of = {accession_id: _token(run, accession_id) for accession_id in unit_of}
-
-    path = store if store is not None else splits_file(context)
-    kept = _read_kept_split(context, path)
-    split_of_token: dict[str, str] | None = None
-    changed = False
-    if kept is not None:
-        if (kept["val-split"], kept["test-split"], kept["seed"]) != (float(val_split), float(test_split), int(seed)):
-            log(WARNING, "The run's kept split was made with other fractions or another seed; splitting again.")
-        else:
-            split_of_token = {str(token): name for name in SPLIT_NAMES for token in cast(list[str], kept[name])}
-            unknown = [accession_id for accession_id, token in token_of.items() if token not in split_of_token]
-            if unknown and len(unknown) == len(token_of):
-                log(WARNING, "The run's kept split knows none of this cohort; splitting again.")
-                split_of_token = None
-            elif unknown:
-                # Splitting everybody again would move test and validation cases into training.
-                log(
-                    WARNING,
-                    "The cohort holds %d accession(s) the run's kept split does not know; each joins its "
-                    "patient's split, or training, and nobody else moves.",
-                    len(unknown),
-                )
-                split_of_known_unit = {
-                    unit_of[accession_id]: split_of_token[token]
-                    for accession_id, token in sorted(token_of.items())
-                    if token in split_of_token
-                }
-                for accession_id in unknown:
-                    split_of_token[token_of[accession_id]] = split_of_known_unit.get(unit_of[accession_id], "train")
-                changed = True
-
-    if split_of_token is None:
-        split_of_unit = assign_splits(set(unit_of.values()), val_split, test_split, seed=seed)
-        split_of_token = {token_of[accession_id]: split_of_unit[unit] for accession_id, unit in unit_of.items()}
-        changed = True
-    record: dict[str, float | int | list[str]] = {
-        "val-split": float(val_split),
-        "test-split": float(test_split),
-        "seed": int(seed),
-    }
-    for name in SPLIT_NAMES:
-        record[name] = sorted(token for token, split in split_of_token.items() if split == name)
-    _keep_split(record, context, path, changed)
-
-    return {accession_id: split_of_token[token] for accession_id, token in token_of.items()}
+    split_of_unit = assign_splits(set(unit_of.values()), val_split, test_split, seed=seed)
+    return {accession_id: split_of_unit[unit] for accession_id, unit in unit_of.items()}
 
 
 def check_splits_are_populated(
