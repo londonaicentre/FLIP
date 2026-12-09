@@ -236,10 +236,9 @@ The images do not need dates, times or patient characteristics, because OMOP hol
 its OMOP row through the accession number it asked the imaging API for, never through the DICOM headers.
 
 **Archived file names.** XNAT's default file name starts with the original Study Instance UID, read from the header
-before anonymisation, and the FL client receives those names. FLIP instead names each file from the series number,
-the instance number and a hash of the SOP Class and Instance UIDs. So
-``<original Study Instance UID>-602172-1-1a8m7ai.dcm`` is archived as ``602172-1-1a8m7ai.dcm``. Files archived before
-FLIP changed the naming keep their old names.
+before anonymisation, and the FL client receives those names. FLIP instead names each file from two hashes over the
+SOP Instance UID, so no header text reaches a file name: ``<original Study Instance UID>-602172-1-1a8m7ai.dcm`` is
+archived as, for example, ``d8kjvo-j5v4f4.dcm``. Files archived before FLIP changed the naming keep their old names.
 
 Limits of the profile
 ^^^^^^^^^^^^^^^^^^^^^

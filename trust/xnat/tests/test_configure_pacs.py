@@ -15,7 +15,6 @@ The script is run for real against a stub ``curl`` that records every payload it
 PUT, so these assert what XNAT would actually receive rather than matching strings in the source.
 """
 
-import csv
 import json
 import os
 import re
@@ -23,13 +22,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from pydicom.datadict import tag_for_keyword
 
 from plugin_fixtures import declared_ids, plugins_listing, xnat_home
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "xnat" / "config"
 SCRIPT = CONFIG_DIR / "configure-xnat.sh"
-PS315_TABLE = Path(__file__).parent / "ps315_table_e1_1.csv"
 
 # A miniature XNAT: it keeps the /xapi/pacs and /xapi/dicomscp collections in files and mutates them
 # on POST/PUT/DELETE, so a GET reflects what the script actually did rather than what the test said.
@@ -1291,12 +1288,13 @@ def test_site_wide_anonymization_is_uploaded_and_enabled(tmp_path):
     assert ("PUT", "http://xnat-web:8080/xapi/anonymize/site") in requests_made(payloads)
 
 
-def test_archived_files_are_not_named_from_identifying_attributes(tmp_path):
+def test_archived_files_are_named_from_hashes_only(tmp_path):
     """XNAT names each archived file from the header as it arrived, before the anonymization script runs.
 
-    A plain variable naming a Table E.1-1 attribute puts its original value in every file name, as the
-    default template did with the Study Instance UID. A ``Hash…With…`` variable carries only a hash of its
-    inputs, and one is needed: names that collide overwrite each other without a warning.
+    A plain variable copies the sender's header text into every file name unchecked: the original value
+    of an identifying attribute, as the default template did with the Study Instance UID, or any text at
+    all. A ``Hash…With…`` variable carries only a hash of its inputs. Names that collide overwrite each
+    other without a warning, so the template needs two hashes, both over the SOP Instance UID.
     """
     code, payloads, output = run_configure(tmp_path)
     assert code == 0, output
@@ -1304,16 +1302,12 @@ def test_archived_files_are_not_named_from_identifying_attributes(tmp_path):
     assert len(naming) == 1, "the file-name template is not set"
     assert naming[0]["useSopInstanceUidToUniquelyIdentifyDicom"] is True
 
-    variables = re.findall(r"\$\{([A-Za-z0-9]+)\}", naming[0]["dicomFileNameTemplate"])
-    assert any(name.startswith("Hash") for name in variables), "nothing keeps the names unique"
-    with PS315_TABLE.open() as table:
-        rows = csv.DictReader(line for line in table if not line.startswith("#"))
-        digits = [row["tag"].strip("()").replace(",", "") for row in rows]
-    listed = {int(tag, 16) for tag in digits if re.fullmatch(r"[0-9A-Fa-f]{8}", tag)}
-    for name in (name for name in variables if not name.startswith("Hash")):
-        tag = tag_for_keyword(name)
-        assert tag is not None, f"${{{name}}} is not a DICOM keyword"
-        assert tag not in listed, f"${{{name}}} puts the original {name} in every archived file name"
+    template = naming[0]["dicomFileNameTemplate"]
+    variables = re.findall(r"\$\{([A-Za-z0-9]+)\}", template)
+    for name in variables:
+        assert re.fullmatch(r"Hash\w+WithSOPInstanceUID", name), f"${{{name}}} puts header text in the file name"
+    assert len(set(variables)) >= 2, "one 32-bit hash does not keep the names in a scan unique"
+    assert re.fullmatch(r"[-_]*", re.sub(r"\$\{[A-Za-z0-9]+\}", "", template)), f"literal text in {template!r}"
 
 
 def test_dqr_stays_restricted_to_authorised_accounts(tmp_path):
