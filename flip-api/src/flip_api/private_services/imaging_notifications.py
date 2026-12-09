@@ -29,7 +29,6 @@ from flip_api.domain.interfaces.trust import (
     ISesProjectAccessTemplateData,
     ISesTemplateData,
 )
-from flip_api.domain.schemas.users import CognitoUser
 from flip_api.private_services.project_images_helpers import insert_status
 from flip_api.utils.constants import IMAGING_INVITE_TEMPLATE_NAME, IMAGING_PROJECT_ACCESS_TEMPLATE_NAME
 from flip_api.utils.email_sender import EmailDispatchError, send_templated_email
@@ -45,36 +44,27 @@ _USERNAME = re.compile(r"[A-Za-z0-9._@-]{1,128}")
 
 
 def _addressed_to_members[U: (ICreatedImagingUser, IAddedImagingUser)](
-    users: list[U], members: dict[str, CognitoUser], mailed: set[str], task_id: UUID
+    users: list[U], members: dict[str, str], task_id: UUID
 ) -> list[U]:
-    """The users in a trust's result that the hub may mail, each under the hub's own address for them.
+    """The users in a trust's result that the hub may mail, each with the hub's own address for them.
 
-    A user is kept only if the hub sent them to the trust in the task's payload, has not already been kept for this
-    task, and has a username of the expected shape. Anyone else is logged and dropped, so the result cannot add a
-    recipient or mail a member twice.
-
-    Args:
-        users (list[ICreatedImagingUser] | list[IAddedImagingUser]): The users the trust returned.
-        members (dict[str, CognitoUser]): The project's enabled members from the payload, keyed by casefolded email.
-        mailed (set[str]): Casefolded addresses already kept for this task; updated in place.
-        task_id (UUID): The task, for the log lines.
-
-    Returns:
-        list[ICreatedImagingUser] | list[IAddedImagingUser]: The kept users, each with the payload's email.
+    ``members`` maps each casefolded member address to the hub's address and loses an entry once it is used, so a
+    member is mailed at most once per task. A user who is not a member, is repeated, or has a malformed username is
+    dropped, with one log line for the lot.
     """
     kept: list[U] = []
+    dropped: list[str] = []
     for user in users:
-        key = user.email.casefold()
-        member = members.get(key)
-        if member is None:
-            logger.error(f"Task {task_id}: the trust returned {user.email}, who is not a project member — not mailed")
-        elif key in mailed:
-            logger.warning(f"Task {task_id}: the trust returned {user.email} more than once — mailed once")
-        elif not _USERNAME.fullmatch(user.username):
-            logger.error(f"Task {task_id}: the trust returned a malformed username for {user.email} — not mailed")
+        address = members.pop(user.email.casefold(), None)
+        if address is None or not _USERNAME.fullmatch(user.username):
+            dropped.append(user.email)
         else:
-            mailed.add(key)
-            kept.append(user.model_copy(update={"email": member.email}))
+            kept.append(user.model_copy(update={"email": address}))
+    if dropped:
+        logger.error(
+            f"Task {task_id}: {len(dropped)} user(s) in the trust's result are not project members, are repeated or "
+            f"have a malformed username — not mailed (first: {', '.join(dropped[:3])})"
+        )
     return kept
 
 
@@ -178,19 +168,16 @@ def handle_imaging_task_completed(task: TrustTask, db: Session) -> None:
             db=db,
             query_id=query_id,
         )
-        logger.info(f"Saved imaging project status for '{imaging_project.name}'")
+        logger.info(f"Saved imaging project status for '{request.project_name}'")
     else:
         logger.info(f"Status row already exists for trust {task.trust_id}, project {project_id} — skipping insert")
 
-    # Skip emails if no users to notify
-    if not imaging_project.created_users and not imaging_project.added_users:
-        logger.info(f"No users to notify for imaging project '{imaging_project.name}'")
+    members = {user.email.casefold(): user.email for user in request.users if not user.is_disabled}
+    invited = _addressed_to_members(imaging_project.created_users, members, task.id)
+    notified = _addressed_to_members(imaging_project.added_users, members, task.id)
+    if not invited and not notified:
+        logger.info(f"No users to notify for imaging project '{request.project_name}'")
         return
-
-    members = {user.email.casefold(): user for user in request.users if not user.is_disabled}
-    mailed: set[str] = set()
-    invited = _addressed_to_members(imaging_project.created_users, members, mailed, task.id)
-    notified = _addressed_to_members(imaging_project.added_users, members, mailed, task.id)
 
     trust = db.exec(select(Trust).where(Trust.id == task.trust_id)).first()
     trust_name = trust.name if trust else "Unknown Trust"

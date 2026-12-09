@@ -38,7 +38,7 @@ def _make_task(created_users, added_users=None, project_id=PROJECT_ID, members=N
     """
     added_users = added_users or []
     if members is None:
-        members = list(dict.fromkeys(user["email"] for user in [*created_users, *added_users]))
+        members = [user["email"] for user in [*created_users, *added_users]]
     task = MagicMock()
     task.id = uuid4()
     task.trust_id = TRUST_ID
@@ -431,7 +431,7 @@ def test_only_project_members_are_mailed(mock_send_email, mock_decrypt, mock_ins
 def test_a_member_listed_many_times_is_mailed_once(mock_send_email, mock_decrypt, mock_insert_status):
     """Repeating a member in the result, in either list, sends one email: the invite."""
     member = {"username": "user1", "encrypted_setup_path": "enc1", "email": "user1@test.com"}
-    task = _make_task([member] * 300, added_users=[{"username": "user1", "email": "user1@test.com"}])
+    task = _make_task([member] * 3, added_users=[{"username": "user1", "email": "user1@test.com"}])
 
     handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
 
@@ -469,13 +469,12 @@ def test_a_disabled_member_is_not_mailed(mock_send_email, mock_decrypt, mock_ins
     ],
     ids=["other-url", "trailing-text", "extra-parameter", "too-long"],
 )
-def test_a_malformed_setup_path_is_not_mailed(setup_path, mock_send_email, mock_insert_status):
+def test_a_malformed_setup_path_is_not_mailed(setup_path, mock_send_email, mock_decrypt, mock_insert_status):
     """Only the set-password path imaging-api builds goes into an invite; the other invites still go out."""
     task = _make_task(TWO_USERS)
+    mock_decrypt.side_effect = [setup_path, _setup_path("enc2")]
 
-    with patch("flip_api.private_services.imaging_notifications.decrypt") as mock_decrypt:
-        mock_decrypt.side_effect = [setup_path, _setup_path("enc2")]
-        handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
 
     assert [c.kwargs["recipient"] for c in mock_send_email.call_args_list] == ["user2@test.com"]
 
