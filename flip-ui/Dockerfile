@@ -21,8 +21,8 @@
 # assets from S3 + CloudFront.
 #
 # This image runs as root. No USER directive is set, deliberately — the dev
-# workflow bind-mounts the host repo into /app and runs `npm install` against
-# it on container start (docker/ui-entrypoint.sh), which needs to write into
+# workflow bind-mounts the host repo into /app and runs `npm ci` into its
+# node_modules volume on container start (docker/ui-entrypoint.sh), which needs to write into
 # the bind-mounted tree regardless of the host UID/GID. Matching host UID/GID
 # at build time (as flip-api/Dockerfile does) was rejected because this
 # Dockerfile is the shared artifact across every contributor's machine —
@@ -39,8 +39,11 @@
 # chain cooldown a documentation artefact.
 FROM node:24-alpine
 
-# Install dependencies for building node modules
-RUN apk add --no-cache python3 make g++ xdg-utils
+# No build toolchain: no dependency compiles native code (the only install
+# scripts are cypress, fsevents, unrs-resolver and vue-demi, and the native ones
+# ship prebuilt binaries). Cypress runs on the host, never in this container,
+# so its ~500 MB binary is not downloaded.
+ENV CYPRESS_INSTALL_BINARY=0
 
 # Install bootstrap entrypoint outside /app so bind mounts don't replace it
 COPY docker/ui-entrypoint.sh /usr/local/bin/ui-entrypoint.sh

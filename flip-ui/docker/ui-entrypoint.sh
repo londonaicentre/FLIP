@@ -26,7 +26,10 @@ if [ -f package-lock.json ]; then
 
     probe="Promise.all([import('vite-plugin-vue-layouts-next'), import('rolldown')]).then(() => process.exit(0), () => process.exit(1))"
     if [ "$expected_state" != "$installed_state" ] || ! node -e "$probe" >/dev/null 2>&1; then
-        npm install --include=optional
+        # npm ci, not npm install: the lockfile is the bind-mounted host file,
+        # and install could rewrite it. ci empties node_modules (the volume's
+        # mount point stays) and installs exactly what the lockfile pins.
+        npm ci --include=optional
         echo "$expected_state" > "$install_state_file"
     fi
 fi
