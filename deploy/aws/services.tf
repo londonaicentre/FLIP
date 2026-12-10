@@ -79,10 +79,10 @@ module "flip_fl_results_bucket" {
   kms_key_arn           = aws_kms_key.flip_app_key.arn
   logging_target_bucket = local.access_logs_bucket_name
   mfa_delete_protection = true
-  # Results are not reproducible without re-running the job, so an overwritten
-  # or deleted object stays recoverable for longer than in the other buckets.
-  noncurrent_version_expiration_days = 90
-  depends_on                         = [aws_s3_bucket_acl.flip_access_logs]
+  # No noncurrent-version expiry: results cannot be regenerated without
+  # re-running the job, and an expiry would let a plain DeleteObject remove
+  # them for good once the window passed, with no MFA.
+  depends_on = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 module "flip_app_bundles_bucket" {
