@@ -72,6 +72,7 @@ class KubectlCluster:
         self.release = release
         self.kubectl = ["kubectl", *(["--context", context] if context else []), "-n", namespace]
         self.helm = ["helm", *(["--kube-context", context] if context else []), "-n", namespace]
+        self.values_error = ""  # helm's own words when values() could not read the release
 
     def _run(self, args: list[str], stdin: str | None = None, timeout: int = 120) -> tuple[bool, str]:
         try:
@@ -91,7 +92,15 @@ class KubectlCluster:
             return None
 
     def values(self) -> dict | None:
-        return self._json([*self.helm, "get", "values", self.release, "--all", "-o", "json"])
+        ok, out = self._run([*self.helm, "get", "values", self.release, "--all", "-o", "json"])
+        if not ok:
+            self.values_error = out
+            return None
+        try:
+            return json.loads(out)
+        except json.JSONDecodeError:
+            self.values_error = "helm get values did not print JSON"
+            return None
 
     def workloads(self) -> list[dict]:
         found = self._json(
@@ -529,7 +538,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {error}", file=sys.stderr)
         return 2
     if values is None:
-        print(f"❌ no release {args.release} in {args.namespace} (helm get values failed)", file=sys.stderr)
+        why = cluster.values_error or "helm get values printed no values"
+        print(f"❌ cannot read release {args.release} in {args.namespace}: {why}", file=sys.stderr)
         return 2
     backend = values.get("flBackend", "nvflare")
 
