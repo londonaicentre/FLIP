@@ -22,15 +22,19 @@
  * whose environment was entirely clean, because the branch guarding it was a
  * cross-module const that rolldown could not fold away (FLIP#794 review). Only
  * an output check catches that class of regression. The Mirage sentinels guard
- * the same class for the mock servers themselves (FLIP#1041): the
- * `flip-ui/no-static-mirage` lint block stops a static re-import at source, but
- * only this check would see a folded branch that stops folding.
+ * the same class for the demo mock server itself: the `flip-ui/no-static-mirage`
+ * lint block stops a static re-import at source, but only this check would see
+ * a folded branch that stops folding.
  *
  * Runs from `postbuild:deploy`, i.e. on exactly the build `make deploy-ui`
- * publishes to the production CloudFront origin. It deliberately does NOT run
- * on `build:demo`, where every sentinel below is expected to be present.
+ * publishes to the production CloudFront origin. `postbuild:demo` runs it the
+ * other way round, with `--expect-present`: the demo bundle must carry every
+ * sentinel, so a needle that no longer matches what the demo emits (a renamed
+ * log line, a re-recorded fixture) fails there instead of passing every deploy
+ * build vacuously.
  *
  * Usage: node scripts/assert-no-demo-artefacts.mjs [distDir]
+ *        node scripts/assert-no-demo-artefacts.mjs --expect-present [demoDistDir]
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -84,11 +88,11 @@ export function sentinels() {
             label: "demo-mode boot branch",
             needle: "Running in FLIP demo mode"
         },
-        // Mirage itself, not just the register (FLIP#1041): mocks/server (the
-        // VITE_LOCAL dev mock) carries no register data, so a static re-import
-        // of it — or a mock branch that stops folding — ships Mirage/Pretender
-        // without touching any needle above. These literals live in the
-        // libraries' own code and survive minification.
+        // Mirage itself, not just the register: a bundle can ship
+        // Mirage/Pretender without any register data (miragejs patches
+        // Error.prototype at module scope, so rolldown keeps any module that
+        // imports it). These literals live in the libraries' own code and
+        // survive minification.
         {
             label: "MirageJS library code",
             needle: "Mirage: Passthrough request for "
@@ -154,6 +158,10 @@ export function scan(distDir) {
 }
 
 export function runCli(argv, io) {
+    if (argv[0] === "--expect-present") {
+        return expectPresent(resolve(UI_ROOT, argv[1] ?? "dist-demo"), io);
+    }
+
     const distDir = resolve(UI_ROOT, argv[0] ?? "dist");
     let result;
 
@@ -177,8 +185,8 @@ export function runCli(argv, io) {
         io.error(
             "\nThis output is published unauthenticated to the production CloudFront origin.\n"
             + "Cause is almost always a mock branch guarded by a value rolldown cannot fold at\n"
-            + "build time — gate on the `import.meta.env.VITE_DEMO === \"true\"` / VITE_LOCAL\n"
-            + "literal in the same module, never on a const imported from another one — or a\n"
+            + "build time — gate on the `import.meta.env.VITE_DEMO === \"true\"` literal in\n"
+            + "the same module, never on a const imported from another one — or a\n"
             + "static import of a mock server, which the flip-ui/no-static-mirage lint block\n"
             + "flags at source. See src/main.ts.\n"
         );
@@ -189,6 +197,51 @@ export function runCli(argv, io) {
 
     io.log(
         `assert-no-demo-artefacts: OK — ${sentinels().length} sentinels absent from `
+        + `${result.scanned} files in ${relative(UI_ROOT, distDir)}/`
+    );
+
+    return 0;
+}
+
+/**
+ * The demo bundle is the one build that must carry every sentinel. A sentinel
+ * missing here no longer matches anything the app emits, so its absence from a
+ * deploy build proves nothing: fail until it is updated.
+ */
+function expectPresent(distDir, io) {
+    let result;
+
+    try {
+        result = scan(distDir);
+    }
+    catch {
+        io.error(`assert-no-demo-artefacts: ERROR — no demo build output at ${distDir}`);
+        io.exit(1);
+
+        return 1;
+    }
+
+    const found = new Set(result.hits.map(hit => hit.needle));
+    const missing = sentinels().filter(({ needle }) => !found.has(needle));
+
+    if (missing.length > 0) {
+        io.error(
+            `assert-no-demo-artefacts: FAILED — ${missing.length} sentinel(s) absent from the demo build `
+            + `in ${relative(UI_ROOT, distDir)}/. A sentinel the demo does not emit cannot catch a leak:\n`
+        );
+
+        for (const { label, needle } of missing) {
+            io.error(`  ${label}: ${JSON.stringify(needle)}`);
+        }
+
+        io.error("\nUpdate sentinels() in scripts/assert-no-demo-artefacts.mjs to match what the demo emits.\n");
+        io.exit(1);
+
+        return 1;
+    }
+
+    io.log(
+        `assert-no-demo-artefacts: OK — all ${sentinels().length} sentinels present in `
         + `${result.scanned} files in ${relative(UI_ROOT, distDir)}/`
     );
 

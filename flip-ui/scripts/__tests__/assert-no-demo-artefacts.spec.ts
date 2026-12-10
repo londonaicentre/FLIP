@@ -71,10 +71,9 @@ describe("sentinels", () => {
     });
 
     it("covers the Mirage/Pretender library code, not just register data", () => {
-        // mocks/server carries no register data, so shipping it (static
-        // re-import, or a VITE_LOCAL branch that stops folding) would pass
+        // A bundle that ships Mirage without the demo register would pass
         // every register sentinel. These literals sit in the libraries' own
-        // code (FLIP#1041 review).
+        // code.
         const needles = sentinels().map(s => s.needle);
         expect(needles).toContain("Mirage: Passthrough request for ");
         expect(needles).toContain("Pretender intercepted");
@@ -162,5 +161,45 @@ describe("runCli", () => {
         expect(runCli([path.join(dist, "does-not-exist")], io)).toBe(1);
         expect(io.exit).toHaveBeenCalledWith(1);
         expect(io.error.mock.calls[0][0]).toContain("no build output");
+    });
+});
+
+describe("runCli --expect-present (the demo build)", () => {
+    /** A fake demo bundle carrying every sentinel except the ones named. */
+    function writeDemoBundle(except: string[] = []): void {
+        const body = sentinels()
+            .filter(({ needle }) => !except.includes(needle))
+            .map(({ needle }) => JSON.stringify(needle))
+            .join(";");
+        write("assets/index.js", body);
+    }
+
+    it("exits 0 when every sentinel is present", () => {
+        writeDemoBundle();
+        const io = makeIo();
+
+        expect(runCli(["--expect-present", dist], io)).toBe(0);
+        expect(io.exit).not.toHaveBeenCalled();
+        expect(io.log.mock.calls[0][0]).toContain(`all ${sentinels().length} sentinels present`);
+    });
+
+    it("fails and names a sentinel the demo no longer emits", () => {
+        // A stale needle is absent from every deploy build whether or not the
+        // content it stands for leaked; only the demo build can tell.
+        writeDemoBundle(["Pretender intercepted"]);
+        const io = makeIo();
+
+        expect(runCli(["--expect-present", dist], io)).toBe(1);
+        expect(io.exit).toHaveBeenCalledWith(1);
+        const output = io.error.mock.calls.map(c => c[0]).join("\n");
+        expect(output).toContain("Pretender library code");
+        expect(output).not.toContain("MirageJS library code");
+    });
+
+    it("fails rather than passing vacuously when there is no demo build output", () => {
+        const io = makeIo();
+
+        expect(runCli(["--expect-present", path.join(dist, "does-not-exist")], io)).toBe(1);
+        expect(io.error.mock.calls[0][0]).toContain("no demo build output");
     });
 });
