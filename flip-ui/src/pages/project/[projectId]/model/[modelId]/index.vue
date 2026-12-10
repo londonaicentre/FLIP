@@ -125,8 +125,8 @@
                                 :job-type="currentJobType"
                                 :fl-backend-label="flBackendLabel"
                                 :job-types-error="jobTypesError"
-                                @uploaded="update"
-                                @deleted-file="onFileDeleted"
+                                @uploaded="onFilesChanged"
+                                @deleted-file="onFilesChanged"
                             />
                         </aside>
 
@@ -406,9 +406,10 @@ const update = () => {
     mutate();
 };
 
-const onFileDeleted = () => {
-    // A new config.json after deletion may declare a different job_type;
-    // clear the cached status so the next poll re-resolves required files.
+// An upload or delete may replace config.json, and a small file can pass its scan before the next
+// poll, so the poll would see COMPLETED both times. Forget the tracked status so config.json is
+// read again and the job type, required files and any config error follow the new file.
+const onFilesChanged = () => {
     resolvedConfigFileStatus.value = null;
     update();
 };

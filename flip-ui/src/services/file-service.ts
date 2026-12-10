@@ -193,9 +193,11 @@ export type IResolvedConfigState =
  * Decides whether `config.json` needs re-reading for a poll tick and — if so —
  * resolves the job type and the required files that follow from it.
  *
- * The model detail page polls on a fixed interval. `config.json` is immutable
- * once uploaded, so we only re-download it when its upload status transitions
- * (e.g. `null` → `SCANNING` → `COMPLETED`, or reset on delete).
+ * The model detail page polls on a fixed interval, so `config.json` is only
+ * re-downloaded when its upload status moves (e.g. `null` → `SCANNING` →
+ * `COMPLETED`). A re-upload under the same name can pass its scan between two
+ * polls, so the page resets `previousStatus` to `null` after its own uploads
+ * and deletes to force a re-read.
  *
  * On a transient fetch failure during the `→ COMPLETED` transition, returns
  * `{ changed: false }` so the caller leaves `previousStatus` intact and the
