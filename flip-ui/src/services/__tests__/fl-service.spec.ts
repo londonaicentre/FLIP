@@ -14,7 +14,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { _http } from "@/services/api";
-import { getFLStatus, getNetDetailedStatus, IFLStatus } from "@/services/fl-service";
+import { getFLStatus, IFLStatus } from "@/services/fl-service";
 
 vi.mock("@/services/api", () => ({
     _http: {
@@ -69,39 +69,6 @@ describe("fl-service", () => {
             vi.mocked(_http.get).mockRejectedValue(new Error("503 Service Unavailable"));
 
             await expect(getFLStatus("/fl/status")).rejects.toThrow("503 Service Unavailable");
-        });
-    });
-
-    describe("getNetDetailedStatus", () => {
-        it("returns the parsed body for a single network", async () => {
-            const network: IFLStatus = {
-                name: "alpha",
-                fl_backend: "flower",
-                clients: [
-                    {
-                        name: "Trust_1",
-                        online: true,
-                        status: "READY"
-                    },
-                    {
-                        name: "Trust_2",
-                        online: false,
-                        status: "OFFLINE"
-                    }
-                ]
-            };
-            vi.mocked(_http.get).mockResolvedValue({ data: network } as never);
-
-            const result = await getNetDetailedStatus("/fl/network/alpha");
-
-            expect(_http.get).toHaveBeenCalledWith("/fl/network/alpha");
-            expect(result).toEqual(network);
-        });
-
-        it("propagates underlying errors", async () => {
-            vi.mocked(_http.get).mockRejectedValue(new Error("404 Not Found"));
-
-            await expect(getNetDetailedStatus("/fl/network/missing")).rejects.toThrow("404 Not Found");
         });
     });
 });

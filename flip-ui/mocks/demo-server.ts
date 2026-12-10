@@ -216,7 +216,7 @@ const allModels = (tables: Tables, query: Record<string, unknown>): unknown => {
  * FL network status for the Connection Status page's nets card.
  *
  * Derived from the roster so the client names match the sites shown
- * everywhere else. Without these routes the card span never resolves and sits on
+ * everywhere else. Without this route the card span never resolves and sits on
  * its spinner for every visitor. `lastConnected` is
  * generated at request time for the same reason as `liveTrusts` above.
  */
@@ -247,7 +247,6 @@ export function makeDemoServer(options: { timing?: number; projects?: readonly D
             this.get(`${BASE}/trust/health`, () => new Response(200, undefined, trustHealth() as never));
             this.get(`${BASE}/trust`, () => new Response(200, undefined, liveTrusts(tables) as never));
             this.get(`${BASE}/fl/status`, () => new Response(200, undefined, flNets() as never));
-            this.get(`${BASE}/fl/:netName/status`, () => new Response(200, undefined, flNets() as never));
             this.get(`${BASE}/site/details`, () => new Response(200, undefined, siteDetails));
             this.get(`${BASE}/users/me/mfa/status`, () => new Response(200, undefined, {
                 enabled: true,
