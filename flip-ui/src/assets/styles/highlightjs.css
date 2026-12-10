@@ -14,7 +14,7 @@
 /*
  * Dracula-toned highlight.js theme for the lazily-highlighted JSON in the
  * FL-net details modal (see utils/highlightJson.ts). The CodeMirror editor
- * theme that used to live here moved to codemirror-flip-dark.css.
+ * theme is codemirror-flip-dark.css.
  */
 
 .hljs {
@@ -76,7 +76,10 @@
     font-weight: bold;
 }
 
+/* highlight.js 11 wraps JSON true/false/null as .hljs-literal > .hljs-keyword;
+   the inner span takes the literal colour, not the keyword pink. */
 .hljs-literal,
+.hljs-literal .hljs-keyword,
 .hljs-number {
     color: #bd93f9;
 }

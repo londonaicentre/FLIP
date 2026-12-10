@@ -47,11 +47,9 @@ services:
     environment:
       # flip-ui reads config at runtime from window.js, which is generated
       # from these canonical names by scripts/generate-window-js.sh (via
-      # the predev npm hook). No VITE_AWS_* duplication — those were
-      # dropped so the build, dev, and deploy paths all consume the same
-      # env vars as the rest of the stack.
+      # the predev npm hook), so the build, dev and deploy paths all read
+      # the same env var names as the rest of the stack.
       - NODE_ENV=${NODE_ENV}
-      - VITE_LOCAL=${VITE_LOCAL}
       - CENTRAL_HUB_API_URL=${CENTRAL_HUB_API_URL}
       # Identity provider (FLIP#919): development is Keycloak, as flip-api's
       # DevSettings pins it; the generator emits window.AUTH_BACKEND + the

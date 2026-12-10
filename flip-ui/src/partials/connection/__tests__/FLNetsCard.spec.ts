@@ -12,8 +12,8 @@
  */
 
 import { createTestingPinia } from "@pinia/testing";
-import { mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
@@ -353,6 +353,69 @@ describe("FLNetsCard", () => {
             } finally {
                 vi.useRealTimers();
             }
+        });
+    });
+
+    describe("reopening the details flyout", () => {
+        const twoNets = () => {
+            mockSwrvData.value = ["net-1", "net-2"].map(name => ({
+                name,
+                fl_backend: "nvflare",
+                clients: [{
+                    name: "Trust A",
+                    online: true,
+                    status: "no_jobs"
+                }]
+            }));
+        };
+        const open = async (wrapper: ReturnType<typeof mountFLNetsCard>, index: number) => {
+            await wrapper.findAll("button").filter(b => b.text().includes("View details"))[index].trigger("click");
+            await flushPromises();
+        };
+
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("shows the second net when it is opened within 500 ms of closing the first", async () => {
+            twoNets();
+            mockGetNetDetailedStatus.mockImplementation((path: string) => Promise.resolve({ net: path }));
+            const wrapper = mountFLNetsCard();
+
+            await open(wrapper, 0);
+            await wrapper.findComponent({ name: "AiCommand" }).vm.$emit("close");
+            vi.advanceTimersByTime(200);
+            await open(wrapper, 1);
+            vi.advanceTimersByTime(600);
+            await flushPromises();
+
+            const command = wrapper.find("[data-test='ai-command']");
+            expect(command.attributes("data-open")).toBe("true");
+            expect(command.text()).toContain("\"net\": \"/fl/net-2/status\"");
+            expect(command.text()).not.toContain("net-1");
+        });
+
+        it("drops the first net's answer when it arrives after the second net was opened", async () => {
+            twoNets();
+            const firstAnswers: ((value: unknown) => void)[] = [];
+            mockGetNetDetailedStatus.mockImplementation((path: string) => (path === "/fl/net-1/status"
+                ? new Promise(resolve => { firstAnswers.push(resolve); })
+                : Promise.resolve({ net: "net-2" })));
+            const wrapper = mountFLNetsCard();
+
+            await open(wrapper, 0);
+            await wrapper.findComponent({ name: "AiCommand" }).vm.$emit("close");
+            await open(wrapper, 1);
+            firstAnswers.forEach(answer => answer({ net: "net-1" }));
+            await flushPromises();
+
+            const command = wrapper.find("[data-test='ai-command']");
+            expect(command.text()).toContain("\"net\": \"net-2\"");
+            expect(command.text()).not.toContain("\"net\": \"net-1\"");
         });
     });
 

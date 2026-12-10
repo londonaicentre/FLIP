@@ -15,15 +15,32 @@
 
 
 import { mount } from "@vue/test-utils";
-import { vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import AiModal from "../AiModal.vue";
 
 describe("AiModal", () => {
-    test("Renders Component", () => {
-        const comp = mount(AiModal);
+    test("shows the dialog only while `dialog` is true", async () => {
+        // The real transitions, so `dialog` decides what renders.
+        const comp = mount(AiModal, {
+            props: { dialog: false },
+            global: {
+                renderStubDefaultSlot: true,
+                stubs: {
+                    TransitionRoot: false,
+                    TransitionChild: false
+                }
+            }
+        });
+        const isOpen = () => comp.find("[data-test=confirm-modal]").exists();
+        expect(isOpen()).toBe(false);
 
-        expect(comp.element).toMatchSnapshot();
+        await comp.setProps({ dialog: true });
+        expect(isOpen()).toBe(true);
+
+        // The leave transition ends on a timer before the dialog unmounts.
+        await comp.setProps({ dialog: false });
+        await vi.waitFor(() => expect(isOpen()).toBe(false));
     });
 
     const mountOpen = (props = {}) => mount(AiModal, {

@@ -113,9 +113,14 @@ export async function getUserPermissions(id: string): Promise<IUserPermissions> 
         // snackbar), so a second snackbar here would just duplicate.
         // Surface only on 5xx / network / parse errors — exactly the
         // cases the user needs to know about.
+        // Status and message only: the AxiosError itself carries the
+        // request's Authorization header.
         const status = (e as { response?: { status?: number } }).response?.status;
         if (status !== 401) {
-            console.error("Failed to fetch user permissions:", e);
+            console.error("Failed to fetch user permissions:", {
+                status,
+                message: (e as Error).message
+            });
             Snackbar.error({
                 title: "Couldn't load your permissions",
                 text: "Some features may be unavailable. Please reload the page."

@@ -219,7 +219,8 @@ warning for humans; keep the two in step.
 
 - Line length: 120. Linter: ESLint + TypeScript + Vue plugins.
 - Components: PascalCase in `src/partials/` (reusable) and `src/pages/`.
-- State: Pinia stores in `src/store/`. Icons: Iconify sets through unplugin-icons (`ph`, `mdi`, `heroicons-outline`).
+- State: Pinia stores in `src/store/`. Icons: Iconify sets through unplugin-icons (`ph`, `mdi`, `heroicons-outline`,
+  `healthicons`), each from its own `@iconify-json/*` devDependency; a new set needs its package added.
 
 ### General
 

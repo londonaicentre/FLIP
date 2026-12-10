@@ -33,7 +33,7 @@
                 name="email"
                 type="email"
                 data-test="email"
-                :initial-value="route.params['email']?.toString()"
+                :initial-value="prefilledEmail"
                 label="Email"
                 autocomplete="username"
                 :pre-icon="AccountOutline"
@@ -127,7 +127,6 @@
 <script setup lang="ts">
 import { Form } from "vee-validate";
 import { onBeforeMount, ref } from "vue";
-import { useRoute } from "vue-router";
 import { object, string } from "yup";
 
 import AiButton from "@/components/AiButton/AiButton.vue";
@@ -154,7 +153,10 @@ const changePasswordFormValidation = object().shape({
 
 const errorStore = useErrorStore();
 const authStore = useAuthStore();
-const route = useRoute();
+// The user menu opens this page with the address in history state (not the
+// URL, so it stays out of browser history and server logs).
+const prefilledEmail: string | undefined =
+    typeof window.history.state?.email === "string" ? window.history.state.email : undefined;
 const changePasswordLoader = ref(false);
 const codeRequested = ref(false);
 

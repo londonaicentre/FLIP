@@ -17,7 +17,7 @@
 </route>
 
 <template>
-    <!-- Owns its gutters: admin.vue's content wrapper no longer pads subpages. -->
+    <!-- Owns its gutters: admin.vue's content wrapper does not pad subpages. -->
     <div data-test="admin-page-gutter" class="w-full p-4 pt-3 md:p-8 md:pt-5">
         <AiCard class="w-full space-y-2">
             <DeploymentMode />

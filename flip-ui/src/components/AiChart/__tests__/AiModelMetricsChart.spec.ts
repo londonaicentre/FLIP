@@ -150,7 +150,7 @@ describe("AiModelMetricsChart", () => {
         expect(opts.toolbox.top).toBe(0);
         expect(opts.toolbox.padding).toBe(0);
         expect(opts.toolbox.top + opts.toolbox.padding + 15).toBeLessThanOrEqual(opts.grid.top);
-        // The legend still floats vertically centred on the right edge, with a
+        // The legend floats vertically centred on the right edge, with a
         // translucent backing so it stays legible over the series lines.
         expect(opts.legend.right).toBe(12);
         expect(opts.legend.top).toBe("middle");
@@ -305,10 +305,10 @@ describe("AiModelMetricsChart", () => {
         // on-demand box-zoom feature on top (covered by the zoom test above).
         expect(opts.toolbox).toMatchObject(chartToolbox(false));
 
-        // The off-token fills/inks flagged in the dark-mode review must not resurface.
+        // Chart chrome comes from the design tokens: these off-token fills/inks must not appear.
         const flattened = JSON.stringify(opts);
-        for (const legacyHex of ["#111827", "#282A36", "#4A5462"]) {
-            expect(flattened).not.toContain(legacyHex);
+        for (const offTokenHex of ["#111827", "#282A36", "#4A5462"]) {
+            expect(flattened).not.toContain(offTokenHex);
         }
     });
 

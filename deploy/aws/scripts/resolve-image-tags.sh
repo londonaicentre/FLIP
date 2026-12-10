@@ -283,6 +283,23 @@ image_exists() {
    ${out}"
 }
 
+# Every hub task definition runs on ARM64 Fargate (ecs_tasks.tf), and ECS registers a
+# task definition whatever its image holds: an amd64-only image fails only when the
+# task starts. So an apply checks each image it is about to pin, a reused running
+# tag included. Plan and drift pin nothing and have no registry login.
+require_arm64() {
+    local label="$1" ref="${PROBE_REGISTRY}$2:${RESOLVED_TAG}" out
+    [[ "${RESOLVE_SHA_TAG}" == "true" ]] || return 0
+    out="$(docker buildx imagetools inspect --raw "${ref}" 2>&1)" ||
+        die "${label}: docker buildx imagetools inspect ${ref} failed while checking for an arm64 build. Output:
+   ${out}"
+    jq -e '[.manifests[]?.platform.architecture] | index("arm64")' <<<"${out}" >/dev/null 2>&1 ||
+        die "${label}: ${ref} has no arm64 build, and the hub's tasks run on ARM64 Fargate.
+   Images built before FLIP#2199 are amd64 only. Dispatch this image's build workflow on the
+   apply's branch (gh workflow run <workflow> --ref <branch>), then dispatch the apply again:
+   it pins this commit's tag once that build has published it."
+}
+
 # Wait for one image, bounded. Returns 0 if it appeared, 1 if the budget ran out.
 wait_for_image() {
     local ref="$1" budget="$2"
@@ -596,21 +613,25 @@ resolve() {
 }
 
 resolve "hub images" "flip-api" "flip-api" "flip-api" "${FALLBACK_DOCKER_TAG}" "hub"
+require_arm64 "hub images" "flip-api"
 hub_tag="${RESOLVED_TAG}"
 # The fl-server container is named for its net, not for the service role
 # (ecs_tasks.tf:275) — same string as the service, which is easy to mis-assume.
 resolve "FL server image" "${FL_SERVER_IMAGE}" "fl-server-net-1" "fl-server-net-1" "${FALLBACK_DOCKER_FL_TAG}" "fl"
+require_arm64 "FL server image" "${FL_SERVER_IMAGE}"
 fl_tag="${RESOLVED_TAG}"
 # Resolved separately from the server: same release tag, different repository,
 # therefore a different digest. See the header. Same wait group, though — one
 # workflow publishes both, so the second one never waits a second full budget.
 resolve "FL API image" "${FL_API_IMAGE}" "fl-api-net-1" "fl-api-net-1" "${FALLBACK_DOCKER_FL_TAG}" "fl"
+require_arm64 "FL API image" "${FL_API_IMAGE}"
 fl_api_tag="${RESOLVED_TAG}"
 # Flower's fleet proxy: the sidecar container in the fl-server task, so the live tag
 # is read off that task's `fleet-proxy` container. Same wait group again.
 fl_proxy_tag=""
 if [[ -n "${FL_PROXY_IMAGE}" ]]; then
     resolve "FL fleet proxy image" "${FL_PROXY_IMAGE}" "fl-server-net-1" "fleet-proxy" "${FALLBACK_DOCKER_FL_TAG}" "fl"
+    require_arm64 "FL fleet proxy image" "${FL_PROXY_IMAGE}"
     fl_proxy_tag="${RESOLVED_TAG}"
 fi
 

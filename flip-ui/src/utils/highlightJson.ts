@@ -14,12 +14,17 @@
 import { Directive } from "vue";
 
 /**
- * Lazy JSON syntax-highlighting directive (#716 entry-chunk diet).
+ * Lazy JSON syntax-highlighting directive.
  *
- * Replaces the app-wide `vue3-highlightjs` plugin, which bundled the full
- * highlight.js (every language) into the entry chunk for a single consumer.
  * The slim core + JSON grammar load on demand the first time a `v-highlightjs`
  * element mounts, so routes that never open the FL-net details pay nothing.
+ *
+ * Highlighting runs on mount only. highlight.js replaces the block's text with
+ * its own spans, so Vue can no longer patch that text in place: a block whose
+ * content changes must be remounted (FLNetsCard swaps it out with `v-if`). An
+ * `updated` hook would fire on every re-render of the host component, and
+ * highlight.js refuses an element it has already highlighted, with a console
+ * warning each time.
  */
 const highlight = async (el: HTMLElement): Promise<void> => {
     const [{ default: hljs }, { default: json }] = await Promise.all([
@@ -30,7 +35,4 @@ const highlight = async (el: HTMLElement): Promise<void> => {
     el.querySelectorAll<HTMLElement>("pre code").forEach((block) => hljs.highlightElement(block));
 };
 
-export const vHighlightjs: Directive<HTMLElement> = {
-    mounted: highlight,
-    updated: highlight
-};
+export const vHighlightjs: Directive<HTMLElement> = { mounted: highlight };
