@@ -11,17 +11,31 @@
  * limitations under the License.
  */
 
-
-
-
 import { mount } from "@vue/test-utils";
+import { describe, expect, test } from "vitest";
 
 import AiSearch from "../AiSearch.vue";
 
 describe("Ai Search", () => {
-    test("Renders Component", () => {
+    test("shows its model value, placeholder and data-test on the search input", () => {
+        const input = mount(AiSearch, {
+            props: {
+                modelValue: "alice",
+                placeholder: "Search users",
+                dataTest: "user-search"
+            }
+        }).find("input[type=search]");
+
+        expect((input.element as HTMLInputElement).value).toBe("alice");
+        expect(input.attributes("placeholder")).toBe("Search users");
+        expect(input.attributes("data-test")).toBe("user-search");
+    });
+
+    test("emits update:modelValue with what is typed", async () => {
         const comp = mount(AiSearch);
 
-        expect(comp.element).toMatchSnapshot();
+        await comp.find("input").setValue("bob");
+
+        expect(comp.emitted("update:modelValue")).toEqual([["bob"]]);
     });
 });
