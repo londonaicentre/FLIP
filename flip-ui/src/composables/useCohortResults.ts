@@ -14,6 +14,7 @@
 import useSWRV from "swrv";
 import { computed } from "vue";
 
+import { apiPath } from "@/services/api-path";
 import { getOMOPResults } from "@/services/cohort-query-service";
 import { useProjectStore } from "@/store/project";
 
@@ -44,7 +45,7 @@ export function useCohortResults() {
     const projectStore = useProjectStore();
 
     const { data } = useSWRV(
-        () => projectStore.project?.query?.id ? `/cohort/${projectStore.project.query.id}` : "",
+        () => projectStore.project?.query?.id ? apiPath`/cohort/${projectStore.project.query.id}` : "",
         getOMOPResults,
         {
             errorRetryInterval: 1_000,
