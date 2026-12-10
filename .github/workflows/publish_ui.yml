@@ -100,8 +100,8 @@ jobs:
           cache: npm
           cache-dependency-path: flip-ui/package-lock.json
 
-      # generate-window-js.sh falls back to localhost for an unset API URL, which
-      # would publish a UI that talks to nothing. Fail here instead.
+      # generate-window-js.sh refuses an unset value too; checking here fails
+      # before the build and also holds the URL to the /api suffix.
       - name: Check the window.js inputs
         if: steps.role.outputs.set == 'true'
         env:
