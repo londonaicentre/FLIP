@@ -277,7 +277,7 @@ export function makeDemoServer(options: { timing?: number; projects?: readonly D
                 status: "APPROVED"
             })) as never));
 
-            this.post(`${BASE}/step/model/:modelId`, (_schema, request) =>
+            this.get(`${BASE}/model/:modelId`, (_schema, request) =>
                 byParam(tables.stepByModel, request.params.modelId));
             this.get(`${BASE}/model/job-types`, () => new Response(200, undefined, jobTypes));
             this.get(`${BASE}/model/:modelId/metrics`, (_schema, request) =>

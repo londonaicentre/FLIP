@@ -60,7 +60,7 @@ class FakeSession:
             counts = {"t-1": 1, "t-2": 1, "t-cohort-only": 4}
             return FakeResponse(200, {"recordCount": 6, "trustsResults": [], "trustRecordCounts": counts})
         for model in MODELS:
-            if f"/step/model/{model}" in path:
+            if path.endswith(f"/model/{model}"):
                 return FakeResponse(200, {"modelId": model, "trusts": TRUSTS})
             if path.endswith(f"/files/model/{model}/config.json"):
                 # The hub answers with a presigned URL; the file body lives behind it.

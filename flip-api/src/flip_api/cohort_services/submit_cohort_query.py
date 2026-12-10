@@ -15,7 +15,7 @@ from uuid import UUID
 
 import sqlglot
 import sqlglot.expressions
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import Body, Depends, HTTPException, Request
 from sqlglot.errors import SqlglotError
 from sqlmodel import Session, select
 
@@ -33,9 +33,6 @@ from flip_api.domain.schemas.status import ProjectStatus, TaskType
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT, encrypt
 from flip_api.utils.logger import logger
 from flip_api.utils.project_manager import get_project_by_id, has_project_status
-
-router = APIRouter(prefix="/cohort", tags=["cohort_services"])
-
 
 # Reject pathologically large queries before the parser allocates an AST. Kept
 # equal to the trust-side MAX_QUERY_LENGTH so the hub does not accept a query
@@ -225,7 +222,6 @@ def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> 
     return _projection_lacks(statement, frozenset({ACCESSION_ID_COLUMN}))
 
 
-@router.post("/submit", response_model=SubmitCohortQueryOutput)
 def submit_cohort_query(
     request: Request,
     cohort_query: SubmitCohortQuery = Body(...),

@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request
 from sqlmodel import Session
 
 from flip_api.auth.access_manager import can_modify_project
@@ -24,16 +24,7 @@ from flip_api.domain.schemas.status import ProjectStatus
 from flip_api.utils.logger import logger
 from flip_api.utils.project_manager import has_project_status
 
-router = APIRouter(prefix="/cohort", tags=["cohort_services"])
 
-
-@router.post(
-    "/save",
-    response_model=SubmitCohortQueryInput,
-    status_code=status.HTTP_201_CREATED,
-    summary="Save a new cohort query",
-    description="Saves a new cohort query to the database.",
-)
 def save_cohort_query(
     request: Request,
     cohort_query: CohortQueryInput,

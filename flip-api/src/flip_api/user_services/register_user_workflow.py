@@ -24,7 +24,7 @@ from flip_api.user_services.register_user import register_user
 from flip_api.user_services.set_user_roles import set_user_roles
 from flip_api.utils.logger import logger
 
-router = APIRouter(prefix="/step", tags=["step_functions_services"])
+router = APIRouter(prefix="/users", tags=["user_services"])
 
 # A 404 from set_user_roles immediately after admin_create_user is Cognito's
 # ListUsers (sub-filter) propagation lag — the user definitely exists, we
@@ -90,8 +90,8 @@ def _rollback_after_role_failure(
     )
 
 
-@router.post("/users", response_model=IRegisterUserDto, status_code=status.HTTP_201_CREATED)
-def register_user_step_function_endpoint(
+@router.post("", response_model=IRegisterUserDto, status_code=status.HTTP_201_CREATED)
+def register_user_workflow(
     request: Request,
     user_data: IRegisterUser,
     db: Session = Depends(get_session),

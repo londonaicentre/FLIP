@@ -290,7 +290,7 @@ onBeforeMount(async () => {
 });
 
 const { data: modelData, error, mutate } = useSWRV(
-    apiPath`/step/model/${modelId}`,
+    apiPath`/model/${modelId}`,
     getModel,
     {
         refreshInterval: 5_000,

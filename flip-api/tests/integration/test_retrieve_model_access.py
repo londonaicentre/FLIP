@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-"""POST /api/step/model/{id} must not tell a caller without access whether a model exists (#2289)."""
+"""GET /api/model/{id} must not tell a caller without access whether a model exists (#2289)."""
 
 from uuid import uuid4
 
@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from tests.integration.conftest import admin_user, override_verify_token_as
 from tests.integration.test_all_models_endpoint import _add_model, _add_project
 
-STEP_MODEL_URL = "/api/step/model"
+MODEL_URL = "/api/model"
 
 
 def test_unknown_and_inaccessible_models_look_the_same(client: TestClient, session, project_factory, model_factory):
@@ -28,8 +28,8 @@ def test_unknown_and_inaccessible_models_look_the_same(client: TestClient, sessi
     model = _add_model(session, model_factory, project_id=project.id, owner_id=owner_id)
 
     override_verify_token_as(outsider_id)
-    inaccessible = client.post(f"{STEP_MODEL_URL}/{model.id}")
-    unknown = client.post(f"{STEP_MODEL_URL}/{unknown_id}")
+    inaccessible = client.get(f"{MODEL_URL}/{model.id}")
+    unknown = client.get(f"{MODEL_URL}/{unknown_id}")
 
     assert inaccessible.status_code == unknown.status_code == 403
     # The detail names the requested id; apart from that the two answers are identical.
@@ -41,6 +41,6 @@ def test_unknown_and_inaccessible_models_look_the_same(client: TestClient, sessi
 def test_unknown_model_is_404_for_a_caller_with_access(client: TestClient, session):
     override_verify_token_as(admin_user(session))
 
-    response = client.post(f"{STEP_MODEL_URL}/{uuid4()}")
+    response = client.get(f"{MODEL_URL}/{uuid4()}")
 
     assert response.status_code == 404

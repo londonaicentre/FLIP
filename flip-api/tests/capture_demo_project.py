@@ -40,7 +40,7 @@ from tests.integration.utils import admin_authentication
 
 MODEL_KINDS: list[tuple[str, str, str]] = [
     # (fixture kind, method, path template)
-    ("step", "POST", "/step/model/{model_id}"),
+    ("step", "GET", "/model/{model_id}"),
     ("config", "GET", "/files/model/{model_id}/config.json"),
     ("metrics", "GET", "/model/{model_id}/metrics"),
     ("logs", "GET", "/model/{model_id}/logs"),

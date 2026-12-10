@@ -113,7 +113,7 @@ describe("Project Page: STAGED", () => {
     });
 
     it("successfully approves the project, recording the trust that declined", () => {
-        cy.intercept("POST", `/step/project/${validProject.id}/approve`, {
+        cy.intercept("POST", `/projects/${validProject.id}/approve`, {
             statusCode: 200,
             body: { projectStatus: "APPROVED" }
         }).as("approveProject");
@@ -136,7 +136,7 @@ describe("Project Page: STAGED", () => {
     });
 
     it("declining every trust keeps the project staged", () => {
-        cy.intercept("POST", `/step/project/${validProject.id}/approve`, {
+        cy.intercept("POST", `/projects/${validProject.id}/approve`, {
             statusCode: 200,
             body: { projectStatus: "STAGED" }
         }).as("declineProject");
@@ -169,7 +169,7 @@ describe("Project Page: STAGED with only one trust", () => {
     });
 
     it("successfully approves the project", () => {
-        cy.intercept("POST", `/step/project/${validProject.id}/approve`, {
+        cy.intercept("POST", `/projects/${validProject.id}/approve`, {
             statusCode: 200,
             body: { projectStatus: "APPROVED" }
         }).as("approveProject");
@@ -203,9 +203,6 @@ describe("Project Page: Researcher & Owner [APPROVED]", () => {
 
         cy.intercept("GET", "/projects/*/image/status", { fixture: "project/getProjectStatus" })
             .as("getImagingProjectsStatus");
-
-        cy.intercept("GET", "/step/model/*", { fixture: "model/getModel" })
-            .as("getModel");
 
         cy.intercept("GET", "/projects/" + validProject.id, { fixture: "project/getApprovedProject" })
             .as("getProject");

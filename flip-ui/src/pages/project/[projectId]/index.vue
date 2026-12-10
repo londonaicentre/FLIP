@@ -380,7 +380,7 @@ const approveProjectEvent = async (decisions: ITrustDecisions) => {
         && staged.every(t => t.status === "DECLINED" || declinedNow.has(t.id));
 
     try {
-        const response = await approveProject(apiPath`/step/project/${projectId.value}/approve`, decisions);
+        const response = await approveProject(apiPath`/projects/${projectId.value}/approve`, decisions);
 
         if (response.projectStatus === "APPROVED" && !decisions.approved.length) {
             Snackbar.success({

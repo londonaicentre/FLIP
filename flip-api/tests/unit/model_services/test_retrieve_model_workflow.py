@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from flip_api.domain.interfaces.model import IModelResponse
 from flip_api.main import app
-from flip_api.step_functions_services.retrieve_model_step_function import (
+from flip_api.model_services.retrieve_model_workflow import (
     get_session,
     verify_token,
 )
@@ -58,7 +58,7 @@ def override_dependencies():
     app.dependency_overrides = {}
 
 
-RETRIEVE_MODEL = "flip_api.step_functions_services.retrieve_model_step_function.retrieve_model"
+RETRIEVE_MODEL = "flip_api.model_services.retrieve_model_workflow.retrieve_model"
 
 
 @patch(RETRIEVE_MODEL)
@@ -66,7 +66,7 @@ def test_retrieve_model_success(mock_retrieve_model, model_id, mock_model_respon
     mock_session, user_id = override_dependencies
     mock_retrieve_model.return_value = mock_model_response
 
-    response = client.post(f"/api/step/model/{model_id}")
+    response = client.get(f"/api/model/{model_id}")
 
     assert response.status_code == 200
     assert response.json() == mock_model_response
@@ -80,7 +80,7 @@ def test_refusal_writes_nothing(mock_retrieve_model, status_code, model_id, over
     mock_session, _ = override_dependencies
     mock_retrieve_model.side_effect = HTTPException(status_code=status_code, detail="refused")
 
-    response = client.post(f"/api/step/model/{model_id}")
+    response = client.get(f"/api/model/{model_id}")
 
     assert response.status_code == status_code
     assert response.json()["detail"] == "refused"
@@ -92,7 +92,7 @@ def test_refusal_writes_nothing(mock_retrieve_model, status_code, model_id, over
 def test_retrieve_model_raises_exception(mock_retrieve_model, model_id):
     mock_retrieve_model.side_effect = Exception("Database connection error")
 
-    response = client.post(f"/api/step/model/{model_id}")
+    response = client.get(f"/api/model/{model_id}")
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Internal server error"

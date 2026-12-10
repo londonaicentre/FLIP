@@ -32,8 +32,8 @@ describe("apiPath", () => {
     it("keeps a crafted id inside its own path segment", () => {
         const id = "../../users/abc?x=1#y";
 
-        expect(requested(apiPath`/step/project/${id}/approve`)).toEqual({
-            path: "/api/step/project/..%2F..%2Fusers%2Fabc%3Fx%3D1%23y/approve",
+        expect(requested(apiPath`/projects/${id}/approve`)).toEqual({
+            path: "/api/projects/..%2F..%2Fusers%2Fabc%3Fx%3D1%23y/approve",
             query: "",
             fragment: ""
         });

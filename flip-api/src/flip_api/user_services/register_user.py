@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from sqlmodel import Session
 
 from flip_api.auth.auth_utils import has_permissions
@@ -25,8 +25,6 @@ from flip_api.user_services.trust_admin_grants import resolve_role_grants
 from flip_api.utils.logger import logger
 from flip_api.utils.user_roles import get_all_roles, validate_roles
 
-router = APIRouter(prefix="/users", tags=["user_services"])
-
 
 def _rollback_cognito_on_audit_failure(idp: IdentityProvider, email: str, original_err: Exception) -> None:
     """Delete the just-created identity-provider user after a failed audit-row write.
@@ -38,7 +36,7 @@ def _rollback_cognito_on_audit_failure(idp: IdentityProvider, email: str, origin
     main call site.
 
     Mirrors the ``_rollback_after_role_failure`` pattern in
-    ``register_user_step_function`` so the two rollback shapes look the same.
+    ``register_user_workflow`` so the two rollback shapes look the same.
 
     Args:
         idp: The identity provider the user was created in.
@@ -66,7 +64,6 @@ def _rollback_cognito_on_audit_failure(idp: IdentityProvider, email: str, origin
         ) from original_err
 
 
-@router.post("", response_model=IUserResponse)
 def register_user(
     user_data: IRegisterUser,
     request: Request,
@@ -79,7 +76,7 @@ def register_user(
 
     Cognito is the source of truth for user identity; we do not mirror users
     in a local table. Role assignment is a separate step (handled by
-    ``/api/step/users``). This endpoint writes a ``UsersAudit`` row keyed by
+    ``POST /api/users``, which calls this). It writes a ``UsersAudit`` row keyed by
     the new Cognito sub on success.
 
     Args:

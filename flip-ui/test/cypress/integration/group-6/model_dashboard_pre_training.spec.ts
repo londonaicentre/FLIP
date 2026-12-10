@@ -53,7 +53,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("redirects you back to the project if the model can not be found.", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { statusCode: 404 })
+        cy.intercept("GET", `/model/${modelId}`, { statusCode: 404 })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -64,7 +64,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("prevents user from initiating training if none of the required files are uploaded", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModel" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModel" })
             .as("getModel");
         cy.visit(`project/${projectId}/model/${modelId}`);
         cy.wait("@getModel");
@@ -85,7 +85,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("does not allow the user to initiate training if any the required files are not uploaded", () => {
-        cy.intercept("POST", `step/model/${modelId}`, { fixture: "model/getModelTrainMissingFile" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrainMissingFile" })
             .as("getModel");
         cy.visit(`project/${projectId}/model/${modelId}`);
         cy.wait("@getModel");
@@ -101,7 +101,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("does not allow the user to initiate training if the data enrichment button has not been checked", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -120,7 +120,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("does not allow the user to initiate training if a minimum of one trust is not selected", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -146,7 +146,7 @@ describe("Model Dashboard - Pre Training", () => {
         }
     ].forEach(({ name, fixture }) => {
         it(name, () => {
-            cy.intercept("POST", `/step/model/${modelId}`, { fixture })
+            cy.intercept("GET", `/model/${modelId}`, { fixture })
                 .as("getModel");
 
             cy.visit(`project/${projectId}/model/${modelId}`);
@@ -197,7 +197,7 @@ describe("Model Dashboard - Pre Training with only one approved trust", () => {
     });
 
     it("does not allow the user to initiate training if the approved trust is not selected", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -223,7 +223,7 @@ describe("Model Dashboard - Pre Training with only one approved trust", () => {
         }
     ].forEach(({ name, fixture }) => {
         it(name, () => {
-            cy.intercept("POST", `/step/model/${modelId}`, { fixture })
+            cy.intercept("GET", `/model/${modelId}`, { fixture })
                 .as("getModel");
 
             cy.visit(`project/${projectId}/model/${modelId}`);

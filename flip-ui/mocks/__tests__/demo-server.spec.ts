@@ -145,8 +145,8 @@ describe("makeDemoServer route coverage", () => {
     });
 
     it.each(DEMO_PROJECTS.flatMap(d => modelIdsOf(d)))("answers model dashboard routes for model %s", async (modelId) => {
-        const resStep = await client.post(`/step/model/${modelId}`);
-        expect(resStep.status, "/step/model").toBe(200);
+        const resStep = await client.get(`/model/${modelId}`);
+        expect(resStep.status, "/model").toBe(200);
 
         const getRoutes = [
             `/model/${modelId}/metrics`,
@@ -271,7 +271,6 @@ describe("makeDemoServer route coverage", () => {
 
     it("serves no download URL and no denied string on any route", async () => {
         const gets = ["/trust", "/trust/health", "/fl/status", "/projects", "/models", "/models/projects", "/site/details"];
-        const posts: string[] = [];
         for (const demo of DEMO_PROJECTS) {
             const proj = projectOf(demo);
             gets.push(
@@ -282,8 +281,8 @@ describe("makeDemoServer route coverage", () => {
             );
             if (demo.imageStatus !== undefined) gets.push(`/projects/${proj.id}/image/status`);
             for (const modelId of modelIdsOf(demo)) {
-                posts.push(`/step/model/${modelId}`);
                 gets.push(
+                    `/model/${modelId}`,
                     `/model/${modelId}/metrics`,
                     `/model/${modelId}/logs`,
                     `/files/model/${modelId}/files/list`,
@@ -293,10 +292,7 @@ describe("makeDemoServer route coverage", () => {
                 );
             }
         }
-        const responses = [
-            ...await Promise.all(gets.map(async path => [path, await client.get(path)] as const)),
-            ...await Promise.all(posts.map(async path => [path, await client.post(path)] as const))
-        ];
+        const responses = await Promise.all(gets.map(async path => [path, await client.get(path)] as const));
         for (const [path, res] of responses) {
             expect(res.status, path).toBe(200);
             expect(() => assertClean(res.data, path), path).not.toThrow();

@@ -24,8 +24,6 @@ the spleen query mirrors `tutorials/image_segmentation/3d_spleen_segmentation/qu
 import requests
 
 from tests.create_testing_projects import (
-    AUTH_TOKEN,
-    add_project_query,
     create_unstaged_project,
     submit_query_to_trusts,
 )
@@ -123,24 +121,7 @@ def create_unstaged_project_with(client, name, description, query_name, query):
         return None
 
     query_info = {"query": query, "name": query_name, "project_id": str(project_id)}
-    save_response = add_project_query(client, query_info)
-    if save_response is None:
-        return project_id
-
-    query_id = save_response.json().get("query_id")
-    if not query_id:
-        return project_id
-
-    submit_query_to_trusts(
-        client,
-        {
-            "authenticationToken": AUTH_TOKEN.get("Authorization", ""),
-            "query": query,
-            "name": query_name,
-            "project_id": str(project_id),
-            "query_id": str(query_id),
-        },
-    )
+    submit_query_to_trusts(client, query_info)
     return project_id
 
 

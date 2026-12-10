@@ -21,11 +21,11 @@ from flip_api.domain.interfaces.model import IModelResponse
 from flip_api.model_services.retrieve_model import retrieve_model
 from flip_api.utils.logger import logger
 
-router = APIRouter(prefix="/step", tags=["step_functions_services"])
+router = APIRouter(prefix="/model", tags=["model_services"])
 
 
-@router.post("/model/{model_id}", response_model=IModelResponse, status_code=status.HTTP_200_OK)
-def retrieve_model_step_function_endpoint(
+@router.get("/{model_id}", response_model=IModelResponse, status_code=status.HTTP_200_OK)
+def retrieve_model_workflow(
     model_id: UUID,
     request: Request,
     db: Session = Depends(get_session),

@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from flip_api.domain.interfaces.user import IUserResponse
 from flip_api.main import app
-from flip_api.step_functions_services.register_user_step_function import (
+from flip_api.user_services.register_user_workflow import (
     get_session,
     verify_token,
 )
@@ -61,13 +61,13 @@ def override_dependencies():
     app.dependency_overrides = {}
 
 
-@patch("flip_api.step_functions_services.register_user_step_function.set_user_roles")
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.set_user_roles")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_register_user_success(mock_register, mock_set_roles, user_payload, mock_register_response):
     mock_register.return_value = mock_register_response
     mock_set_roles.return_value = user_payload["roles"]
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     assert response.status_code == 201
     data = response.json()
@@ -81,9 +81,9 @@ def test_register_user_success(mock_register, mock_set_roles, user_payload, mock
     mock_set_roles.assert_called_once()
 
 
-@patch("flip_api.step_functions_services.register_user_step_function.delete_user")
-@patch("flip_api.step_functions_services.register_user_step_function.set_user_roles")
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.delete_user")
+@patch("flip_api.user_services.register_user_workflow.set_user_roles")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_register_user_role_assignment_fails(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -93,7 +93,7 @@ def test_register_user_role_assignment_fails(
     # "user has been deleted" detail (the rollback succeeded).
     mock_set_roles.side_effect = Exception("Role assignment error")
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     assert response.status_code == 500
     detail = response.json()["detail"].lower()
@@ -105,9 +105,9 @@ def test_register_user_role_assignment_fails(
     mock_delete_user.assert_called_once()
 
 
-@patch("flip_api.step_functions_services.register_user_step_function.delete_user")
-@patch("flip_api.step_functions_services.register_user_step_function.set_user_roles")
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.delete_user")
+@patch("flip_api.user_services.register_user_workflow.set_user_roles")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_role_assignment_400_invalid_roles_rolls_back(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -121,7 +121,7 @@ def test_role_assignment_400_invalid_roles_rolls_back(
         detail="One or more roles are invalid.",
     )
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     assert response.status_code == 500
     detail = response.json()["detail"].lower()
@@ -137,9 +137,9 @@ def test_role_assignment_400_invalid_roles_rolls_back(
     ],
     ids=["listusers-lag-404", "cognito-unavailable-503"],
 )
-@patch("flip_api.step_functions_services.register_user_step_function.delete_user")
-@patch("flip_api.step_functions_services.register_user_step_function.set_user_roles")
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.delete_user")
+@patch("flip_api.user_services.register_user_workflow.set_user_roles")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_role_assignment_transient_error_does_not_roll_back(
     mock_register, mock_set_roles, mock_delete_user, code, detail, user_payload, mock_register_response
 ):
@@ -154,16 +154,16 @@ def test_role_assignment_transient_error_does_not_roll_back(
         status_code=code, detail=detail.format(user_id=mock_register_response.user_id)
     )
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     # Surfaced as-is (non-500) so the operator can retry; the user must remain.
     assert response.status_code == code
     mock_delete_user.assert_not_called()
 
 
-@patch("flip_api.step_functions_services.register_user_step_function.delete_user")
-@patch("flip_api.step_functions_services.register_user_step_function.set_user_roles")
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.delete_user")
+@patch("flip_api.user_services.register_user_workflow.set_user_roles")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_rollback_http_exception_detail_is_preserved(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -179,7 +179,7 @@ def test_rollback_http_exception_detail_is_preserved(
         detail="Sentinel rollback detail",
     )
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     detail = response.json()["detail"]
@@ -192,11 +192,11 @@ def test_rollback_http_exception_detail_is_preserved(
     mock_delete_user.assert_called_once()
 
 
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_register_user_unexpected_exception(mock_register, user_payload):
     mock_register.side_effect = Exception("DB failure")
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Failed to register user"
@@ -206,9 +206,9 @@ def test_register_user_unexpected_exception(mock_register, user_payload):
     mock_register.assert_called_once()
 
 
-@patch("flip_api.step_functions_services.register_user_step_function.delete_user")
-@patch("flip_api.step_functions_services.register_user_step_function.set_user_roles")
-@patch("flip_api.step_functions_services.register_user_step_function.register_user")
+@patch("flip_api.user_services.register_user_workflow.delete_user")
+@patch("flip_api.user_services.register_user_workflow.set_user_roles")
+@patch("flip_api.user_services.register_user_workflow.register_user")
 def test_rollback_failure_surfaces_manual_cleanup_message(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -219,7 +219,7 @@ def test_rollback_failure_surfaces_manual_cleanup_message(
     mock_set_roles.side_effect = Exception("Definitive role assignment failure")
     mock_delete_user.side_effect = Exception("Cognito delete also failed")
 
-    response = client.post("/api/step/users", json=user_payload)
+    response = client.post("/api/users", json=user_payload)
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     detail = response.json()["detail"]
