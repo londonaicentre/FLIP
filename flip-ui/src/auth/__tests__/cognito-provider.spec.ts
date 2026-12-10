@@ -116,7 +116,7 @@ describe("CognitoAuthProvider", () => {
         it.each([
             ["an empty pool id", "", "client-1"],
             ["a pool id with no region", "POOL", "client-1"],
-            ["a client id in the pool slot", "4abcdefghijklmnopqrstuvwx", "client-1"],
+            ["a client id in the pool slot", "4abcdefghijklmnopqrstuvwx", "client-1"], // pragma: allowlist secret
             ["an empty client id", "eu-west-2_POOL", "  "]
         ])("refuses %s before Amplify sees it", (_case, poolId, clientId) => {
             win.AWS_USER_POOL_ID = poolId;
