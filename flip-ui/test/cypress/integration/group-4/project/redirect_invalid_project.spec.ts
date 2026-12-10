@@ -41,15 +41,21 @@ describe("redirect user to the project list page if the given project does not e
         cy.contains("The requested project could not be found.").should("be.visible");
     });
 
+    it("shows the 404 page, without fetching the project, for a model path that is not a model id", () => {
+        cy.intercept("GET", `/projects/${projectId}`, { statusCode: 404 })
+            .as("getProject");
+
+        cy.visit(`/project/${projectId}/model/create`);
+
+        cy.contains("We can't find the page you have requested.").should("be.visible");
+        cy.url().should("include", `/project/${projectId}/model/create`);
+        cy.get("@getProject.all").should("have.length", 0);
+    });
+
     [
         {
             name: "redirects to project list on nav to non-existent project page",
             path: "",
-            status: 404
-        },
-        {
-            name: "redirects to project list on nav to 'create model' of non-existent project",
-            path: "/model/create",
             status: 404
         },
         {

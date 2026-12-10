@@ -402,6 +402,27 @@ describe("MainLayout", () => {
             expect(mockRouterPush).toHaveBeenCalledWith({ path: "/" });
         });
 
+        it("renders the 404 page for a malformed project URL instead of waiting for a project", () => {
+            // The router keeps the URL but resolves the catch-all route, which has no projectId.
+            const wrapper = mountMainLayout({
+                routePath: "/project/..%2F..%2Fusers",
+                routeName: "Page Not Found",
+                routeParams: {}
+            });
+
+            expect(wrapper.find("[data-test='loader']").exists()).toBe(false);
+            expect(wrapper.text()).toContain("stub");
+        });
+
+        it("waits for the project on a project route", () => {
+            const wrapper = mountMainLayout({
+                routePath: "/project/abc",
+                routeParams: { projectId: "abc" }
+            });
+
+            expect(wrapper.find("[data-test='loader']").exists()).toBe(true);
+        });
+
         it("clears the project store when the route leaves /project/", async () => {
             // Mount on a non-project page → the immediate watch falls into the
             // `else` branch and clears the store.

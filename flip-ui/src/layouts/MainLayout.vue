@@ -166,8 +166,10 @@ whenever(error, () => {
     router.push({ path: "/" });
 });
 
-watch(() => route.fullPath, (path) => {
-    if (path.startsWith("/project/")) {
+// A project page is one whose route carries a projectId. The 404 page for a malformed id keeps its
+// /project/... URL but has no projectId, so it renders as itself rather than waiting for a project.
+watch(() => route.fullPath, () => {
+    if (typeof route.params.projectId === "string") {
         isProjectPage.value = true;
     } else {
         hasProject.value = false;
