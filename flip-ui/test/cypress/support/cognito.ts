@@ -28,12 +28,9 @@ export interface LoginOptions {
 
 const DEFAULT_USER_ID = "f10ff491-9418-49fa-9ed7-e0fe4bd01c58";
 
-Cypress.Commands.add("login", (options: LoginOptions | string = {}) => {
-    // Support the legacy `cy.login("user@example.com", "password")` shape that
-    // some specs still use.
-    const opts: LoginOptions = typeof options === "string" ? { username: options } : options;
-    const username = opts.username ?? "HasAdminRole@gmail.com";
-    const permissionsFixture = opts.permissionsFixture ?? "user/getPermissions";
+Cypress.Commands.add("login", (options: LoginOptions = {}) => {
+    const username = options.username ?? "HasAdminRole@gmail.com";
+    const permissionsFixture = options.permissionsFixture ?? "user/getPermissions";
 
     cy.fixture(permissionsFixture).then((perms: {
         permissions: string[];
