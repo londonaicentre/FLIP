@@ -1542,6 +1542,29 @@ def record_fl_api_failure(model_id: UUID, error: httpx.HTTPStatusError, session:
     add_log(model_id, fl_api_error_message(error), session, success=False)
 
 
+def _run_may_be_live(model_id: UUID, session: Session) -> bool:
+    """
+    Whether the FL server may still be running the model's newest job.
+
+    Only a COMPLETED job has ended, and not always: a run can outlive it (``reporting_jobs``). A DELETED job
+    whose net is still pinned to it is one an earlier abort request failed on.
+
+    Args:
+        model_id (UUID): The ID of the model.
+        session (Session): The database session.
+
+    Returns:
+        bool: False when the newest job is COMPLETED and no run of the model may still report.
+    """
+    # Imported locally: auth.job_callback is a route dependency, not otherwise needed by this module.
+    from flip_api.auth.job_callback import reporting_jobs
+
+    newest = session.exec(
+        select(col(FLJob.status)).where(FLJob.model_id == model_id).order_by(col(FLJob.created).desc()).limit(1)
+    ).first()
+    return newest != JobStatus.COMPLETED or bool(reporting_jobs(model_id, session))
+
+
 def abort_model_training(model_id: UUID, session: Session) -> None:
     """
     Check if the model is currently running training, and if it is, send an abort request to the FL server.
@@ -1552,13 +1575,13 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
 
     Raises:
         ValueError: If the FL server is not running, or if its job list is malformed or shows
-            the job more than once. The job is then left as it was. Not raised for a job that
-            had already finished.
+            the job more than once. The job is then left as it was. Not raised for a job whose
+            run has ended (``_run_may_be_live``).
         DatabaseError: If the dequeue or a scheduler lookup fails at the DB layer — surfaced
             rather than swallowed, so a failed abort is never reported as a success.
         httpx.HTTPStatusError: If an FL API job-list or abort request fails. The error
             is recorded in the model activity feed before it is re-raised. A failed job-list
-            request leaves the job as it was, and is not raised for a job that had already finished.
+            request leaves the job as it was, and is not raised for a job whose run has ended.
     """
     logger.debug(f"Checking if model {model_id} is currently running...")
 
@@ -1605,13 +1628,12 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
             raise ValueError(f"FL Server not running for {model_id=}. Server status: {server_status}")
         current_job = extract_current_job_data(net_endpoint, fl_backend_job_id, study=study)
     except (ValueError, httpx.HTTPError) as error:
-        if has_active_fl_job(model_id, session):
+        if _run_may_be_live(model_id, session):
             if isinstance(error, httpx.HTTPStatusError):
                 record_fl_api_failure(model_id, error, session)
             raise
-        # No job of the model is queued or in progress: its job had finished, and the net is free
-        # though still pinned to it. The server is asked only in case the run outlived its job, so
-        # not reaching it does not fail the request.
+        # The job finished and its run with it; the net is free, though still pinned to the job.
+        # There is nothing the server could be asked to abort, so not reaching it fails nothing.
         logger.warning(f"Could not ask the FL server on {net_name} about the finished job of model {model_id}: {error}")
         current_job = None
 

@@ -2240,11 +2240,11 @@ def test_abort_model_training_raises_when_server_not_running(
     ids=["server-down", "job-list-unreachable"],
 )
 @patch("flip_api.fl_services.services.fl_service.record_fl_api_failure")
-@patch("flip_api.fl_services.services.fl_service.has_active_fl_job", return_value=False)
+@patch("flip_api.fl_services.services.fl_service._run_may_be_live", return_value=False)
 @patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
 def test_abort_model_training_finished_job_does_not_need_the_server(
     mock_extract_current_job_data,
-    mock_has_active_fl_job,
+    mock_run_may_be_live,
     mock_record_fl_api_failure,
     server_status,
     job_list,

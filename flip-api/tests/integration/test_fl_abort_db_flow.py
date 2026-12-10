@@ -239,6 +239,46 @@ def test_abort_finished_model_with_its_fl_server_down(session, scheduled_pre_run
     assert not session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
 
 
+@pytest.mark.parametrize(
+    ("job_status", "model_status"),
+    [(JobStatus.COMPLETED, ModelStatus.ERROR), (JobStatus.DELETED, ModelStatus.RUNNING)],
+    ids=["run-may-outlive-its-job", "earlier-abort-request-failed"],
+)
+def test_abort_needs_the_fl_server_while_the_run_may_be_live(
+    session, scheduled_pre_running_job, job_status, model_status
+):
+    """With the FL server down the abort fails, and frees nothing, whenever the run may still be going.
+
+    A run can outlive a job completed with its model in ERROR, and a DELETED job still pinned to
+    its net is one whose abort request failed.
+    """
+    ctx = scheduled_pre_running_job
+    job = session.get(FLJob, ctx["job"].id)
+    model = session.get(Model, ctx["model"].id)
+    assert job is not None
+    assert model is not None
+    job.status = job_status
+    job.completed = datetime.utcnow()
+    job.fl_backend_job_id = "backend-job-id"
+    model.status = model_status
+    session.commit()
+
+    with (
+        patch("flip_api.fl_services.services.fl_service.fetch_server_status", return_value=None),
+        pytest.raises(ValueError, match="FL Server not running"),
+    ):
+        abort_model_training(ctx["model"].id, session)
+
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert job.status == job_status
+    assert scheduler is not None
+    assert scheduler.status == NetStatus.BUSY
+    assert scheduler.job_id == job.id
+
+
 def test_failed_abort_leaves_the_running_job_for_a_retry(session, scheduled_pre_running_job):
     """A Stop that cannot reach the FL server changes nothing, so the retry still aborts the job."""
     ctx = scheduled_pre_running_job
