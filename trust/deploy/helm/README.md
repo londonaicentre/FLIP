@@ -1299,6 +1299,12 @@ pre-upgrade hook of the chart (below), not a step of the Makefile.
 That holds both ways — an existing Secret-recorded trust cannot be deployed with `AUTO_UPGRADE=1` until its
 record is moved (below), and a trust that is on cannot be deployed without it.
 
+The verbs that only read the live release take no kit, so they ask the cluster which store holds it and
+use that driver: `selftest`, `status`, `list`, `failing-hooks`, `smoke-cstore`, and `xnat-init` and `reseed`
+run without an override file. `undeploy` does the same, and stops on a release recorded in both stores
+(an unfinished migration) until `HELM_DRIVER=secret` or `HELM_DRIVER=configmap` names the record to remove.
+`AUTO_UPGRADE=1` or a `HELM_DRIVER` in the environment is used as given.
+
 **Off by default.** Enabling it hands a ServiceAccount the ability to rewrite every workload in the
 namespace, so it is an opt-in with a written-down blast radius rather than something a chart update
 turns on.

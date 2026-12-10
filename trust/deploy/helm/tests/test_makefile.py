@@ -403,3 +403,93 @@ def test_undeploy_asks_before_it_removes_the_release():
     ):
         assert agreed.returncode == 0, agreed.stdout + agreed.stderr
         assert "helm uninstall trust-release --namespace flip-trust" in agreed.stdout
+
+
+# FLIP#2475: the targets that read the live release take no kit, so the Makefile asks the cluster which Helm
+# driver recorded it. A kubectl that lists one release record per store named in $STORES, and a helm that logs
+# the driver it was run with and finds no release.
+STUB_DRIVER_KUBECTL = """#!/bin/sh
+echo "kubectl $*" >> "$CALLS"
+case " $* " in
+  *" get secrets "*) kind=secret ;;
+  *" get configmaps "*) kind=configmap ;;
+  *) exit 0 ;;
+esac
+case " $STORES " in *" $kind "*) echo sh.helm.release.v1.trust-release.v4 ;; esac
+"""
+STUB_DRIVER_HELM = """#!/bin/sh
+echo "helm driver=${HELM_DRIVER:-unset} $*" >> "$CALLS"
+echo "Error: release: not found" >&2
+exit 1
+"""
+
+
+def _driver_make(tmp_path: Path, stores: str, *make_args: str, **env: str) -> tuple[subprocess.CompletedProcess, list]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    for name, body in (("kubectl", STUB_DRIVER_KUBECTL), ("helm", STUB_DRIVER_HELM)):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    calls = tmp_path / "calls"
+    calls.touch()
+    base = {k: v for k, v in os.environ.items() if k not in {"HELM_DRIVER", "AUTO_UPGRADE", "KIT", "MAKEFLAGS"}}
+    out = subprocess.run(
+        ["make", "-C", str(CHART_DIR), *make_args, f"SELFTEST_OUT={tmp_path / 'out'}"],
+        capture_output=True,
+        text=True,
+        env={**base, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(calls), "STORES": stores, **env},
+        timeout=120,
+    )
+    return out, calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize("store", ["configmap", "secret"])
+@pytest.mark.parametrize(
+    ("target", "helm_call"), [("selftest", "get values trust-release"), ("list", "list"), ("status", "status")]
+)
+def test_a_kitless_target_finds_the_release_in_whichever_store_recorded_it(tmp_path, store, target, helm_call):
+    """An auto-upgrade trust records its release in ConfigMaps; without KIT or AUTO_UPGRADE=1 helm looked in
+    Secrets and the self-test stopped at "no release" (seen on L045)."""
+    _, calls = _driver_make(tmp_path, store, target)
+
+    helm = [c for c in calls if c.startswith("helm ") and helm_call in c]
+    assert helm, calls
+    assert all(c.startswith(f"helm driver={store} ") for c in helm), helm
+
+
+def test_a_kitless_target_with_no_release_leaves_the_driver_alone(tmp_path):
+    _, calls = _driver_make(tmp_path, "", "list")
+    assert [c for c in calls if c.startswith("helm ")] == ["helm driver=unset list --namespace flip-trust"], calls
+
+
+@pytest.mark.parametrize(
+    ("make_args", "env", "driver"),
+    [(["AUTO_UPGRADE=1"], {}, "configmap"), ([], {"HELM_DRIVER": "configmap"}, "configmap")],
+)
+def test_a_driver_the_operator_named_is_not_second_guessed(tmp_path, make_args, env, driver):
+    _, calls = _driver_make(tmp_path, "secret", "list", *make_args, **env)
+    assert [c for c in calls if c.startswith("helm ")] == [f"helm driver={driver} list --namespace flip-trust"], calls
+    assert not any("owner=helm" in c for c in calls), calls
+
+
+def test_a_deploy_never_takes_its_driver_from_the_cluster(tmp_path):
+    """Preflight refuses a deploy whose driver cannot see the live release; a detected driver would always see it."""
+    _, calls = _driver_make(tmp_path, "configmap", "-n", "deploy-release")
+    assert not any("owner=helm" in c for c in calls), calls
+
+
+def test_the_self_test_repeats_what_helm_said(tmp_path):
+    out, _ = _driver_make(tmp_path, "", "selftest")
+    assert out.returncode != 0
+    assert "no release trust-release in flip-trust (helm get values failed: Error: release: not found)" in out.stderr
+
+
+def test_undeploy_refuses_a_release_recorded_in_both_stores(tmp_path):
+    """helm would remove the record its driver sees and leave the other behind."""
+    out, calls = _driver_make(tmp_path, "secret configmap", "undeploy", "YES=1")
+    assert out.returncode != 0
+    assert "recorded in both Secrets and ConfigMaps" in out.stdout
+    assert not any("uninstall" in c for c in calls), calls
+
+    out, calls = _driver_make(tmp_path / "named", "secret configmap", "undeploy", "YES=1", "HELM_DRIVER=secret")
+    assert "helm driver=secret uninstall trust-release --namespace flip-trust" in calls, out.stdout + out.stderr

@@ -163,6 +163,22 @@ DEPLOY_HELM_DRIVER := $(if $(AUTO_UPGRADE_ON),configmap,secret)
 ifneq ($(AUTO_UPGRADE_ON),)
 export HELM_DRIVER := configmap
 endif
+# The targets that only read the live release (and undeploy) take no kit, so nothing above says which driver
+# recorded it: ask the cluster (FLIP#2475). Only when every goal is one of them: a deploy keeps the driver it was
+# told, which is what lets preflight refuse one that cannot see the live release. With no record or no cluster
+# HELM_DRIVER stays unset and helm reports it.
+RELEASE_READ_GOALS := selftest status list failing-hooks smoke-cstore xnat-init reseed _reseed-job undeploy
+ifeq ($(AUTO_UPGRADE_ON)$(HELM_DRIVER),)
+ifneq ($(MAKECMDGOALS),)
+ifeq ($(filter-out $(RELEASE_READ_GOALS),$(MAKECMDGOALS)),)
+RELEASE_RECORD := $(shell python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) \
+	--namespace $(NAMESPACE) --kubectl "$(KUBECTL)" --print-driver 2>/dev/null)
+ifneq ($(RELEASE_RECORD),)
+export HELM_DRIVER := $(firstword $(RELEASE_RECORD))
+endif
+endif
+endif
+endif
 
 # Determine which values files to pass
 VALUES_OPTS := $(if $(strip $(VALUES_FILE)),-f $(VALUES_FILE))
@@ -494,6 +510,10 @@ undeploy: ## Remove the Helm release from the cluster (asks first; YES=1 skips t
 		printf "This removes release '%s' from namespace '%s' on context '%s'. Type yes to continue: " \
 			"$(RELEASE_NAME)" "$(NAMESPACE)" "$(or $(KUBE_CONTEXT),$(shell kubectl config current-context 2>/dev/null))"; \
 		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
+	@[ -z "$(filter half-migrated,$(RELEASE_RECORD))" ] || { \
+		echo "❌ $(RELEASE_NAME) is recorded in both Secrets and ConfigMaps: a driver migration was started and not finished,"; \
+		echo "   and helm would remove one record and leave the other. Finish the migration, or pass HELM_DRIVER=secret"; \
+		echo "   or HELM_DRIVER=configmap to remove the one you name."; exit 1; }
 	$(HELM) uninstall $(RELEASE_NAME) --namespace $(NAMESPACE)
 
 up: deploy ## Deploy the trust K8s release (alias for deploy)

@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterable
 
 PREFIX = "sh.helm.release.v1."
 SECRET, CONFIGMAP, NONE = "secret", "configmap", "none"
+HALF_MIGRATED = "half-migrated"
 
 
 def release_names(objects: Iterable[dict], kind: str) -> dict[str, int]:
@@ -146,7 +147,24 @@ def main(argv: list[str] | None = None, run: Callable[..., tuple[str, str]] = re
         choices=(SECRET, CONFIGMAP),
         help="check that a deploy with this driver is safe instead of reporting; exit 1 with the reason if not",
     )
+    parser.add_argument(
+        "--print-driver",
+        action="store_true",
+        help="print only the HELM_DRIVER that sees the release (nothing when there is none), for the Makefile",
+    )
     args = parser.parse_args(argv)
+
+    if args.print_driver:
+        try:
+            in_secrets, in_configmaps = records(args.namespace, args.kubectl)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            print(f"could not read the release records: {exc}", file=sys.stderr)
+            return 2
+        driver, _ = describe(args.release, in_secrets, in_configmaps)
+        if driver != NONE:
+            # Recorded in both stores: the second word lets a caller that removes the release stop instead.
+            print(driver, *([HALF_MIGRATED] if args.release in in_secrets and args.release in in_configmaps else []))
+        return 0
 
     if args.deploy_driver:
         try:

@@ -114,7 +114,8 @@ def _make(
         timeout=120,
         env=env,
     )
-    return result, log.read_text()
+    # Not the Makefile's own look for the release record (`-l owner=helm`, FLIP#2475), which every kit-less run makes.
+    return result, "".join(row for row in log.read_text().splitlines(keepends=True) if "owner=helm" not in row)
 
 
 def test_a_healthy_deploy_exits_zero(tmp_path):
@@ -205,7 +206,8 @@ def test_an_unrenderable_chart_fails_xnat_init_instead_of_reporting_xnat_disable
     assert result.returncode != 0, result.stdout
     assert "could not render the chart" in result.stdout
     assert "XNAT is disabled" not in result.stdout
-    assert "kubectl" not in log.read_text()
+    # The only kubectl calls are the Makefile's own look for the release record (FLIP#2475): no Job is touched.
+    assert all("owner=helm" in row for row in log.read_text().splitlines() if row.startswith("kubectl"))
 
 
 # ---------------------------------------------------------------- the values xnat-init renders with (FLIP#2047)

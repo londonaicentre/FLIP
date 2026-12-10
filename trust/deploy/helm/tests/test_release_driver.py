@@ -167,6 +167,42 @@ class TestExitCodes(unittest.TestCase):
             assert subject.main([], run=boom) == 2
 
 
+class TestPrintDriver(unittest.TestCase):
+    """What the Makefile exports as HELM_DRIVER for the targets that take no kit (FLIP#2475)."""
+
+    def _printed(self, secrets: list[str], configmaps: list[str]) -> tuple[int, str]:
+        def fake(cmd, **kwargs):
+            names = secrets if "secrets" in cmd else configmaps
+            return subprocess.CompletedProcess(cmd, 0, "".join(f"{n}\n" for n in names), "")
+
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.object(subject.subprocess, "run", side_effect=fake):
+            code = subject.main(["--release", "trust-release", "--print-driver"])
+        return code, out.getvalue().strip()
+
+    def test_each_store_prints_its_own_driver(self):
+        record = "sh.helm.release.v1.trust-release.v3"
+        assert self._printed([record], []) == (0, "secret")
+        assert self._printed([], [record]) == (0, "configmap")
+
+    def test_no_release_prints_nothing(self):
+        assert self._printed(["sh.helm.release.v1.another.v1"], []) == (0, "")
+
+    def test_a_half_migrated_release_says_so_after_the_driver(self):
+        record = "sh.helm.release.v1.trust-release.v3"
+        assert self._printed([record], [record]) == (0, "configmap half-migrated")
+
+    def test_an_unreadable_cluster_prints_nothing_and_exits_two(self):
+        out = io.StringIO()
+        with (
+            redirect_stdout(out),
+            mock.patch.object(subject.sys, "stderr", io.StringIO()),
+            mock.patch.object(subject.subprocess, "run", side_effect=FileNotFoundError("kubectl")),
+        ):
+            assert subject.main(["--print-driver"]) == 2
+        assert out.getvalue() == ""
+
+
 class TestKubectlCommandLine(unittest.TestCase):
     """The Makefile passes "$(KUBECTL)", which carries `--context <ctx>` whenever KUBE_CONTEXT is set (FLIP#1997)."""
 
