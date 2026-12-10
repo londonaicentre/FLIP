@@ -17,13 +17,56 @@ import importX from "eslint-plugin-import-x";
 import simpleImportSort from "eslint-plugin-simple-import-sort";
 import pluginVue from "eslint-plugin-vue";
 
+const TEST_FILES = ["src/**/*.spec.ts", "src/**/__tests__/**", "src/unit-tests/**"];
+const COGNITO_PROVIDER = "src/auth/cognito-provider.ts";
+const COGNITO_PROVIDER_SPECS = ["src/auth/__tests__/cognito-provider*.spec.ts"];
+const DEMO_BANNER = "src/demo/DemoBanner.vue";
+
+// Auth seam (FLIP#919). The UI's authentication is behind src/auth (an AuthProvider per identity backend,
+// selected from window.AUTH_BACKEND), and @aws-amplify/* is the Cognito provider's private dependency. A
+// second importer would tie the app back to Cognito and break the Keycloak dev stack, so only the Cognito
+// provider and its own specs may reach the SDK. The plain aws-amplify patterns keep the umbrella package
+// from coming back around the guard.
+const AMPLIFY = {
+    group: ["aws-amplify", "aws-amplify/*", "@aws-amplify/*"],
+    message: "@aws-amplify/* is the Cognito provider's private dependency — go through "
+        + "getAuthProvider() from src/auth (FLIP#919).",
+};
+
+const MIRAGE_MESSAGE = "Mirage must not be statically imported from production source — load it via a "
+    + "dynamic import() inside a folded branch. See bootstrap() in src/main.ts.";
+
+// No static Mirage in production source (FLIP#1041). miragejs is a `dependency` (build:demo ships it), so
+// the dependency-scoping rule cannot flag it, and a static import puts Mirage, Pretender and all of lodash
+// in the production entry chunk. Both mock servers stay behind a dynamic import() inside their folded
+// branch (see bootstrap() in src/main.ts); the rule ignores dynamic imports, so those stay legal.
+// scripts/assert-no-demo-artefacts.mjs backstops this at the artefact level, where a fold failure (which
+// no source lint can see) would land.
+const MIRAGE = {
+    group: ["miragejs", "miragejs/*", "pretender", "pretender/*", "**/mocks/**"],
+    message: MIRAGE_MESSAGE,
+};
+
+// The one sanctioned static import across the src/ <- mocks/ boundary: src/demo/DemoBanner.vue reads
+// EARLIEST_/LATEST_CAPTURE_DATE and PROJECT_COUNT from mocks/demo/capture-window.ts, constants with no
+// imports of their own that are meant to ship in the demo bundle (see the isDemoBuild comment in
+// src/App.vue, and scripts/assert-no-demo-artefacts.mjs, which keeps the demo roster out of every other
+// build). The exception is scoped to that file, so every other src/ file importing anything under mocks/
+// is still an error. It cannot be narrowed inside MIRAGE: these are gitignore-style patterns, where
+// excluding mocks/demo also excludes its contents and "!" cannot re-include a file whose parent directory
+// is excluded. The mock servers stay barred, so the exception cannot grow into one.
+const MOCK_SERVERS = {
+    group: ["miragejs", "miragejs/*", "pretender", "pretender/*", "**/mocks/server", "**/mocks/demo-server"],
+    message: MIRAGE_MESSAGE,
+};
+
+const restrictImports = (...patterns) => ({ "no-restricted-imports": ["error", { patterns }] });
+
 export default defineConfigWithVueTs(
     {
         name: "flip-ui/ignores",
         ignores: [
-            "**/screenshotter.ts",
             "**/*.js",
-            "**/test/ui/**",
             "dist/**",
             "dist-demo/**",
             "coverage/**",
@@ -34,17 +77,6 @@ export default defineConfigWithVueTs(
 
     pluginVue.configs["flat/recommended"],
     vueTsConfigs.recommended,
-
-    {
-        name: "flip-ui/globals",
-        languageOptions: {
-            globals: {
-                defineProps: "readonly",
-                withDefaults: "readonly",
-                defineEmits: "readonly",
-            },
-        },
-    },
 
     {
         name: "flip-ui/rules",
@@ -170,93 +202,30 @@ export default defineConfigWithVueTs(
         },
     },
 
+    // Import guards. Each file gets one block, so its no-restricted-imports entry carries every group that
+    // applies to it: in flat config a later block's options for a rule replace an earlier block's, so two
+    // blocks setting the rule on the same file would leave only the last one's groups in force.
+    // scripts/__tests__/eslint-guards.spec.ts lints probe imports to prove each group still applies.
     {
-        // Auth-seam guard (FLIP#919). The UI's authentication is behind
-        // `src/auth` (an `AuthProvider` per identity backend, selected from
-        // `window.AUTH_BACKEND`); `@aws-amplify/*` is the Cognito provider's
-        // private dependency. A second importer would tie the app back to
-        // Cognito and silently break the Keycloak dev stack, so only the
-        // Cognito provider — and its own specs — may reach the SDK. The plain
-        // `aws-amplify` patterns stay so the umbrella package cannot come back
-        // around the guard.
-        name: "flip-ui/no-amplify-outside-provider",
+        name: "flip-ui/restricted-imports/production",
         files: ["src/**/*.ts", "src/**/*.vue"],
-        ignores: ["src/auth/cognito-provider.ts", "src/auth/__tests__/cognito-provider*.spec.ts"],
-        rules: {
-            "no-restricted-imports": ["error", {
-                patterns: [{
-                    group: ["aws-amplify", "aws-amplify/*", "@aws-amplify/*"],
-                    message: "@aws-amplify/* is the Cognito provider's private dependency — go through "
-                        + "getAuthProvider() from src/auth (FLIP#919).",
-                }],
-            }],
-        },
+        ignores: [...TEST_FILES, COGNITO_PROVIDER, ...COGNITO_PROVIDER_SPECS, DEMO_BANNER],
+        rules: restrictImports(AMPLIFY, MIRAGE),
     },
-
     {
-        // Static-import guard for Mirage (FLIP#1041 review). `miragejs` is a
-        // legitimate `dependency` — build:demo ships it — so the scoping rule above
-        // cannot flag a static re-import from production source, which is exactly the
-        // regression that put ~230 modules (Mirage, Pretender and all of lodash) in
-        // the production entry chunk. Both mock servers must stay behind a dynamic
-        // import() inside their folded branch (see the bootstrap() comment in
-        // src/main.ts); this rule ignores dynamic imports, so those stay legal.
-        // assert-no-demo-artefacts.mjs backstops this at the artefact level, where a
-        // fold failure — the class no source lint can see — would land.
-        name: "flip-ui/no-static-mirage",
-        files: ["src/**/*.ts", "src/**/*.vue"],
-        // src/demo/DemoBanner.vue is the one sanctioned exception — its own block follows.
-        ignores: ["**/*.spec.ts", "**/__tests__/**", "src/unit-tests/**", "src/demo/DemoBanner.vue"],
-        rules: {
-            "no-restricted-imports": ["error", {
-                patterns: [{
-                    group: [
-                        "miragejs",
-                        "miragejs/*",
-                        "pretender",
-                        "pretender/*",
-                        "**/mocks/**",
-                    ],
-                    message: "Mirage must not be statically imported from production source — load it via a "
-                        + "dynamic import() inside a folded branch. See bootstrap() in src/main.ts.",
-                }],
-            }],
-        },
+        name: "flip-ui/restricted-imports/tests",
+        files: TEST_FILES,
+        ignores: COGNITO_PROVIDER_SPECS,
+        rules: restrictImports(AMPLIFY),
     },
-
     {
-        // The single sanctioned static import across the src/ <- mocks/ boundary.
-        // src/demo/DemoBanner.vue reads EARLIEST_/LATEST_CAPTURE_DATE and PROJECT_COUNT
-        // from mocks/demo/capture-window.ts — constants with no imports of its own, so it
-        // cannot reach Mirage, and they are meant to ship in the demo bundle (see the
-        // isDemoBuild comment in src/App.vue, and scripts/assert-no-demo-artefacts.mjs,
-        // which keeps the demo roster out of every other build).
-        //
-        // The exception is scoped to the file that owns it rather than widened into the
-        // group above, so the rule above stays a rule about the tree: every other src/
-        // file importing anything under mocks/ — capture-window.ts included — is an error.
-        // The narrower spellings are not available: these are gitignore-style patterns,
-        // where excluding the mocks/demo directory also excludes its contents and "!"
-        // cannot re-include a file whose parent directory is excluded.
-        //
-        // The mock servers stay barred here, so this exception cannot grow into one.
-        name: "flip-ui/no-static-mirage-demo-banner",
-        files: ["src/demo/DemoBanner.vue"],
-        rules: {
-            "no-restricted-imports": ["error", {
-                patterns: [{
-                    group: [
-                        "miragejs",
-                        "miragejs/*",
-                        "pretender",
-                        "pretender/*",
-                        "**/mocks/server",
-                        "**/mocks/demo-server",
-                    ],
-                    message: "Mirage must not be statically imported from production source — load it via a "
-                        + "dynamic import() inside a folded branch. See bootstrap() in src/main.ts.",
-                }],
-            }],
-        },
+        name: "flip-ui/restricted-imports/cognito-provider",
+        files: [COGNITO_PROVIDER],
+        rules: restrictImports(MIRAGE),
+    },
+    {
+        name: "flip-ui/restricted-imports/demo-banner",
+        files: [DEMO_BANNER],
+        rules: restrictImports(AMPLIFY, MOCK_SERVERS),
     },
 );
