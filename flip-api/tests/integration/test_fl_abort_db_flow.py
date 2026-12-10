@@ -185,10 +185,10 @@ def test_backend_job_id_lookup_returns_newest_job(session, scheduled_pre_running
 
 
 def test_abort_finished_model_leaves_no_activity(session, scheduled_pre_running_job):
-    """Deleting a project aborts each finished model: its job is removed, nothing is logged.
+    """Deleting a project aborts each finished model: its job is removed and its activity gains nothing.
 
-    A finished job's net is released and unpinned, so the old abort path found no net, logged
-    "Net not found" at ERROR and told the model's activity its training was aborted before start.
+    The net here no longer points at the finished job, as once it has been released or taken
+    another job, so the abort finds no net and has nothing to ask the FL server.
     """
     ctx = scheduled_pre_running_job
     job = session.get(FLJob, ctx["job"].id)

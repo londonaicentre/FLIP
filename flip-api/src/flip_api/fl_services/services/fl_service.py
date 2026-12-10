@@ -1564,8 +1564,8 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     from flip_api.fl_services.services import fl_scheduler_service
     from flip_api.model_services.services.model_service import add_log
 
-    # Always remove the job from the queue. The FL server is still asked below whenever a net is
-    # pinned, even with nothing left to dequeue, so a Stop retried after a failed abort reaches it.
+    # Always remove the job from the queue. Whether the FL server is asked below depends only on a
+    # net still pinned to one of the model's jobs, not on what was dequeued here.
     removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
 
     try:
