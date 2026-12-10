@@ -44,8 +44,6 @@ const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const LATE_DISCOVERED = [
     "codemirror-editor-vue3",
     "codemirror/mode/sql/sql.js",
-    "highlight.js/lib/core",
-    "highlight.js/lib/languages/json",
     "jszip",
     "mime"
 ];

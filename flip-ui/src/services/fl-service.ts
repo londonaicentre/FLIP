@@ -46,10 +46,3 @@ export async function getFLStatus(url: string): Promise<IFLStatus[]> {
 
     return sortByKey(response.data ?? [], "name");
 }
-
-export async function getNetDetailedStatus(url: string): Promise<IFLStatus> {
-
-    const response = await _http.get<IFLStatus>(url);
-
-    return response.data;
-}

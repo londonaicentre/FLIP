@@ -157,8 +157,6 @@ export default defineConfig(({ mode, command }) => {
                 "yup",
                 "codemirror-editor-vue3",
                 "codemirror/mode/sql/sql.js",
-                "highlight.js/lib/core",
-                "highlight.js/lib/languages/json",
                 "jszip",
                 "mime"
             ]

@@ -212,12 +212,10 @@ describe("makeDemoServer route coverage", () => {
         expect(searched.data.totalRecords).toBeLessThan(all.data.totalRecords);
     });
 
-    it("answers the FL network status routes behind the Connection Status nets card", async () => {
-        for (const path of ["/fl/status", "/fl/net-1/status"]) {
-            const res = await client.get(path);
-            expect(res.status, path).toBe(200);
-            expect(res.data.length, path).toBeGreaterThan(0);
-        }
+    it("answers the FL network status route behind the Connection Status nets card", async () => {
+        const res = await client.get("/fl/status");
+        expect(res.status).toBe(200);
+        expect(res.data.length).toBeGreaterThan(0);
     });
 
     it("serves trust heartbeats relative to now, not the capture date", async () => {
