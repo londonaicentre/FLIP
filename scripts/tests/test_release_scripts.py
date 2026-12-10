@@ -63,6 +63,8 @@ MINTED = {
     "AES_KEY_BASE64": "aes-SECRET",  # pragma: allowlist secret
     "ADMIN_USER_PASSWORD": "admin-SECRET",  # pragma: allowlist secret
     "FL_API_KEY": "flk-SECRET",  # pragma: allowlist secret
+    "KEYCLOAK_ADMIN_PASSWORD": "kc-admin-SECRET",  # pragma: allowlist secret
+    "KEYCLOAK_ADMIN_CLIENT_SECRET": "kc-client-SECRET",  # pragma: allowlist secret
 }
 
 
@@ -106,6 +108,9 @@ class Instance(unittest.TestCase):
 
         assert len(base64.b64decode(env["AES_KEY_BASE64"])) == 32
         assert len(env["FL_API_KEY"]) >= 32
+        # Compose refuses to run without them, and the unit gate runs before `make up` mints them.
+        assert len(env["KEYCLOAK_ADMIN_PASSWORD"]) >= 32
+        assert len(env["KEYCLOAK_ADMIN_CLIENT_SECRET"]) >= 32
 
     def test_unknown_placeholder_is_refused(self):
         refused(instance.hub_env, HUB_EXAMPLE + "\nNEW_SECRET=<fill-me>\n", "x", 10000, MINTED)
