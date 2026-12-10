@@ -628,7 +628,7 @@ xnat-db-remove-old-cluster: ## List the PostgreSQL cluster an xnat-db major upgr
 # The node checks every trust shape runs (trust/deploy/scripts/node_checks.py) against a deployed
 # release (FLIP#1390): services ready, FL kit, API health, OMOP/Orthanc seeded, Orthanc auth, a real
 # C-STORE, a dcm2niix conversion (FLIP#1448), FL client steady. Needs no hub, unless HUB_CHECK=1 asks
-# for the hub heartbeat too.
+# for the hub rows too (heartbeat, endpoints, clock).
 # Writes selftest-k8s-<backend>-<stamp>.{json,md} under SELFTEST_OUT; exits non-zero on a failure.
 SELFTEST_OUT ?= $(REPO_ROOT)/build/selftest
 selftest: ## Run the trust self-test against the deployed release and write a report (HUB_CHECK=1: also the hub rows: heartbeat, endpoints, clock)
