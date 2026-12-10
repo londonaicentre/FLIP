@@ -31,10 +31,12 @@ class TestFLIPFactory:
             JobType.EVALUATION,
             JobType.FED_OPT,
             JobType.INFERENCE,
+            JobType.FINGERPRINT,
             "standard",
             "evaluation",
             "fed_opt",
             "inference",
+            "fingerprint",
         ],
     )
     @patch("flip.core.factory.FlipConstants")

@@ -14,7 +14,7 @@
 
 import { createTestingPinia } from "@pinia/testing";
 import { mount, VueWrapper } from "@vue/test-utils";
-import { reactive, ref } from "vue";
+import { nextTick, reactive, ref } from "vue";
 
 import { issuedKit } from "@/utils/issued-trust-kit";
 
@@ -28,6 +28,9 @@ const mockRoute = reactive({
 });
 
 const mockRouterPush = vi.fn();
+
+// The model id each mount of the routed page saw, in order.
+const pageMounts: string[] = [];
 
 vi.mock("vue-router", async (importOriginal) => {
     const actual = await importOriginal<typeof import("vue-router")>();
@@ -178,7 +181,14 @@ function mountMainLayout(options: {
                 },
                 "router-view": {
                     template: "<div><slot :Component=\"comp\" /></div>",
-                    data() { return { comp: { template: "<div>stub</div>" } }; }
+                    data() {
+                        return {
+                            comp: {
+                                template: "<div>stub</div>",
+                                mounted() { pageMounts.push(mockRoute.params.modelId); }
+                            }
+                        };
+                    }
                 },
                 transition: { template: "<div><slot /></div>" },
                 Transition: { template: "<div><slot /></div>" }
@@ -362,6 +372,31 @@ describe("MainLayout", () => {
             const authStore = useAuthStore();
 
             expect(authStore.signOut).toHaveBeenCalled();
+        });
+    });
+
+    describe("model pages", () => {
+        it("mounts a fresh page when the route moves to another model", async () => {
+            mountMainLayout({
+                routePath: "/project/abc/model/m1",
+                routeParams: {
+                    projectId: "abc",
+                    modelId: "m1"
+                }
+            });
+            const { whenever } = await import("@vueuse/core");
+            (whenever as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1]();  // the project has loaded
+            await nextTick();
+            pageMounts.length = 0;
+
+            mockRoute.path = "/project/abc/model/m2";
+            mockRoute.params = {
+                projectId: "abc",
+                modelId: "m2"
+            };
+            await nextTick();
+
+            expect(pageMounts).toEqual(["m2"]);
         });
     });
 

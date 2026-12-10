@@ -23,7 +23,8 @@ class JobType(StrEnum):
     EVALUATION = "evaluation"
     FED_OPT = "fed_opt"
     INFERENCE = "inference"
+    FINGERPRINT = "fingerprint"
 
 
 # Type alias for job type string literals
-JobTypeStr = Literal["standard", "evaluation", "fed_opt", "inference"]
+JobTypeStr = Literal["standard", "evaluation", "fed_opt", "inference", "fingerprint"]

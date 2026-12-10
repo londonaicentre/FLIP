@@ -59,10 +59,11 @@ class TestJobTypeEnum:
         assert JobType.EVALUATION.value == "evaluation"
         assert JobType.FED_OPT.value == "fed_opt"
         assert JobType.INFERENCE.value == "inference"
+        assert JobType.FINGERPRINT.value == "fingerprint"
 
     def test_job_type_all_members(self):
-        """JobType should have exactly 4 members."""
-        assert len(JobType) == 4
+        """JobType should have exactly 5 members."""
+        assert len(JobType) == 5
 
 
 class TestFLIPStandardDev:

@@ -214,6 +214,7 @@ Pass the job type to the `FLIP()` factory (`FLIP(job_type=...)`). The `JobType` 
 | `evaluation` | Distributed model evaluation without training |
 | `fed_opt` | Adaptive federated optimisation (FedOpt) |
 | `inference` | Running a model at each trust with no training and no labels (FLARE only) |
+| `fingerprint` | Pooled nnU-Net dataset fingerprint, nothing trained (Flower only) |
 
 The FLARE templates under `fl-apps/nvflare/` (`standard`, `evaluation`, `fed_opt`, `inference`) are all
 Client-API apps with recipe-generated configs. The corresponding configs live
