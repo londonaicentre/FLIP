@@ -76,7 +76,10 @@
     font-weight: bold;
 }
 
+/* highlight.js 11 wraps JSON true/false/null as .hljs-literal > .hljs-keyword;
+   the inner span takes the literal colour, not the keyword pink. */
 .hljs-literal,
+.hljs-literal .hljs-keyword,
 .hljs-number {
     color: #bd93f9;
 }
