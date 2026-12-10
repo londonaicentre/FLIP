@@ -148,6 +148,7 @@ def test_no_finding_maps_to_normal_lungs(converter: ModuleType) -> None:
     (entry,) = converter.get_concepts_from_pathologies("no_finding", "No abnormality.")
 
     assert entry["concept"] == MAPPING_FINDING["normal lungs"]
+    assert entry["negative"] == 0
 
 
 def test_an_unmapped_pathology_raises_where_it_is_unmapped(converter: ModuleType) -> None:

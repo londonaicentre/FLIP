@@ -94,7 +94,7 @@ def get_concepts_from_pathologies(pathologies_str: str, conditioning: str) -> li
             pathology_entry = {
                 "concept": MAPPING_FINDING[pathology_description],
                 "location": MAPPING_ANATOMIC_SITE[location],
-                "negative": 1 if "no_" in pathology else 0,
+                "negative": 1 if "no_" in pathology and pathology != "no_finding" else 0,
             }
         except KeyError as e:
             # Upstream this caught Exception, printed it and appended {}. Nothing downstream guarded
