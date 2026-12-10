@@ -14,13 +14,13 @@
  *
  * A signed-in session leaves data in module-level memory that no store reset reaches:
  * swrv's cache is a module global with `ttl` 0 (never expires), and every Pinia store
- * other than `auth` keeps whatever it last loaded. `signOut` used to `$reset()` the auth
- * store and `router.push("/auth/login")`, which left all of that intact, so the next
- * account signing in to the same tab was rendered the previous user's projects, models,
- * cohort results and metrics straight from cache — with `dedupingInterval` suppressing
- * the refetch that would have corrected it (FLIP#995). Scoping individual swrv keys to
- * the caller (`/users/me#<sub>`) closed one such key, but a constant key anywhere in the
- * tree re-opens it, and swrv's default cache instance is not exported to be cleared.
+ * other than `auth` keeps whatever it last loaded. Resetting the auth store and calling
+ * `router.push("/auth/login")` leaves all of that intact, so the next account signing in
+ * to the same tab would be rendered the previous user's projects, models, cohort results
+ * and metrics straight from cache, with `dedupingInterval` suppressing the refetch that
+ * would correct it (FLIP#995). Scoping a swrv key to the caller (`/users/me#<sub>`)
+ * closes only that key: a constant key anywhere in the tree re-opens it, and swrv's
+ * default cache instance is not exported to be cleared.
  *
  * The general fix is a hard navigation: `window.location.assign` discards the document
  * and its JavaScript heap, so there is nothing left to leak — no cache, no store, no

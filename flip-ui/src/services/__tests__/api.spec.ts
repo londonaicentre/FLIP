@@ -11,13 +11,14 @@
  * limitations under the License.
  */
 
+import { flushPromises } from "@vue/test-utils";
 import axios from "axios";
 import { createPinia, setActivePinia } from "pinia";
 
 import { makeMockAuthProvider, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { _http } from "@/services/api";
 import { useAuthStore } from "@/store/auth";
-import { stashPostSignOutNotice } from "@/utils/session-teardown";
+import { LOGIN_PATH, POST_SIGNOUT_NOTICE_KEY } from "@/utils/session-teardown";
 import { Snackbar } from "@/utils/snackbar";
 
 // The bearer token comes from the identity provider behind the `@/auth`
@@ -42,18 +43,27 @@ vi.mock("@/utils/snackbar", () => ({
     }
 }));
 
-// The 401 path ends the session by discarding the page (utils/session-teardown.ts),
-// so its "Not Authorised" notice is queued for the reload, not shown into a page
-// that is about to be unloaded. Stub the queue and assert on it.
-vi.mock("@/utils/session-teardown", () => ({
-    stashPostSignOutNotice: vi.fn(),
-    leaveToLogin: vi.fn()
-}));
-
-// The store is too heavy to drive through its real actions here; we only
-// need to verify that a 401 triggers signOut(). Stubbing the action
-// avoids executing the Amplify chain inside the interceptor.
-const mockStoreSignOut = vi.fn();
+// The 401 path ends the session through the real store signOut, which discards
+// the page (utils/session-teardown.ts), so its "Not Authorised" notice is queued
+// in sessionStorage for the reload rather than shown into a page that is about
+// to be unloaded. The test DOM cannot load a page: location is stubbed, and each
+// navigation is recorded with the notice stashed at that moment.
+const NOT_AUTHORISED = {
+    type: "info",
+    title: "Not Authorised",
+    text: "You have been signed out. Please log back in."
+};
+const navigations: { path: string; notice: unknown }[] = [];
+const assign = vi.fn((path: string) => {
+    navigations.push({
+        path,
+        notice: JSON.parse(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY) ?? "null")
+    });
+});
+const onPage = (pathname: string) => vi.stubGlobal("location", {
+    pathname,
+    assign
+});
 
 /**
  * Axios interceptor registry — populated by `axios.create` via a spy so
@@ -101,8 +111,9 @@ describe("api.ts Http client", () => {
         setActivePinia(createPinia());
         resetMockAuthProvider(authProvider);
         vi.mocked(Snackbar.show).mockReset();
-        vi.mocked(stashPostSignOutNotice).mockReset();
-        mockStoreSignOut.mockReset();
+        navigations.length = 0;
+        sessionStorage.clear();
+        onPage("/projects");
         fakeAxiosInstance.get.mockReset();
         fakeAxiosInstance.post.mockReset();
         fakeAxiosInstance.put.mockReset();
@@ -118,8 +129,10 @@ describe("api.ts Http client", () => {
         interceptors.requestOnRejected = undefined;
         interceptors.responseOnFulfilled = undefined;
         interceptors.responseOnRejected = undefined;
-        const auth = useAuthStore();
-        auth.signOut = mockStoreSignOut;
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
     });
 
     function primeHttp(): void {
@@ -188,52 +201,45 @@ describe("api.ts Http client", () => {
             const err = { response: { status: 500 } };
 
             await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
-            expect(mockStoreSignOut).not.toHaveBeenCalled();
-            expect(stashPostSignOutNotice).not.toHaveBeenCalled();
+            await flushPromises();
+            expect(authProvider.signOut).not.toHaveBeenCalled();
+            expect(navigations).toEqual([]);
+            expect(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY)).toBeNull();
         });
 
         it("rejects 401s on NO_FORCED_SIGNOUT paths without signing out", async () => {
             primeHttp();
-            Object.defineProperty(window, "location", {
-                configurable: true,
-                value: { pathname: "/auth/mfa-verify" }
-            });
+            onPage("/auth/mfa-verify");
             const err = { response: { status: 401 } };
 
             await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
-            expect(mockStoreSignOut).not.toHaveBeenCalled();
-            expect(stashPostSignOutNotice).not.toHaveBeenCalled();
+            await flushPromises();
+            expect(authProvider.signOut).not.toHaveBeenCalled();
+            expect(navigations).toEqual([]);
+            expect(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY)).toBeNull();
         });
 
-        it("signs out and queues a 'Not Authorised' notice for the login page on 401s from protected routes", async () => {
+        it("signs out to the login page with a 'Not Authorised' notice queued on 401s from protected routes", async () => {
             primeHttp();
-            Object.defineProperty(window, "location", {
-                configurable: true,
-                value: { pathname: "/projects" }
-            });
             const err = { response: { status: 401 } };
 
             await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
+            await flushPromises();
 
-            expect(mockStoreSignOut).toHaveBeenCalledTimes(1);
-            expect(stashPostSignOutNotice).toHaveBeenCalledWith({
-                type: "info",
-                title: "Not Authorised",
-                text: "You have been signed out. Please log back in."
-            });
+            expect(authProvider.signOut).toHaveBeenCalledTimes(1);
+            // The notice is already queued when the page is discarded, so the
+            // login page can replay it.
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: NOT_AUTHORISED
+            }]);
             // Nothing is shown into the page: it is about to be discarded.
             expect(Snackbar.show).not.toHaveBeenCalled();
-            // Queued BEFORE the sign-out that unloads us, so it cannot be lost to ordering.
-            expect(vi.mocked(stashPostSignOutNotice).mock.invocationCallOrder[0])
-                .toBeLessThan(mockStoreSignOut.mock.invocationCallOrder[0]);
+            expect(useAuthStore().user).toBeNull();
         });
 
         it("debounces 'Not Authorised' notices when 401s arrive in a burst", async () => {
             primeHttp();
-            Object.defineProperty(window, "location", {
-                configurable: true,
-                value: { pathname: "/projects" }
-            });
             const err = { response: { status: 401 } };
 
             // The interceptor's cooldown is tracked in module-level state
@@ -243,11 +249,16 @@ describe("api.ts Http client", () => {
             const spy = vi.spyOn(Date, "now").mockReturnValue(9_999_999_999_999);
             try {
                 await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
+                await flushPromises();
+                // Taken off the queue, as the login page does on replay: the
+                // next two 401s of the burst must not queue it again.
+                sessionStorage.removeItem(POST_SIGNOUT_NOTICE_KEY);
                 await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
                 await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
+                await flushPromises();
 
-                expect(stashPostSignOutNotice).toHaveBeenCalledTimes(1);
-                expect(mockStoreSignOut).toHaveBeenCalledTimes(3);
+                expect(authProvider.signOut).toHaveBeenCalledTimes(3);
+                expect(navigations.map(({ notice }) => notice)).toEqual([NOT_AUTHORISED, null, null]);
             } finally {
                 spy.mockRestore();
             }
@@ -258,7 +269,9 @@ describe("api.ts Http client", () => {
             const err = { message: "network error" };
 
             await expect(interceptors.responseOnRejected!(err)).rejects.toBe(err);
-            expect(mockStoreSignOut).not.toHaveBeenCalled();
+            await flushPromises();
+            expect(authProvider.signOut).not.toHaveBeenCalled();
+            expect(navigations).toEqual([]);
         });
     });
 

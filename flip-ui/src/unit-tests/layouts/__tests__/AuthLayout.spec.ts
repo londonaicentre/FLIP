@@ -11,13 +11,15 @@
  * limitations under the License.
  */
 
-import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { makeMockAuthProvider, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { SignInStep } from "@/auth/provider";
 import AuthLayout from "@/layouts/AuthLayout.vue";
-import { useAuthStore } from "@/store/auth";
+import { ABANDON_SIGN_IN_TIMEOUT_MS, useAuthStore } from "@/store/auth";
+import { LOGIN_PATH } from "@/utils/session-teardown";
 
 // The layout uses useRoute() to pick the current page — mock it per test so
 // we can simulate navigation to Login, mfa-verify, mfa-setup etc.
@@ -36,22 +38,20 @@ vi.mock("vue-router", async (importOriginal) => {
 });
 
 // The auth store pulls in @/router at import time (which would instantiate
-// a real router with generated routes). Stub it — the layout itself no
-// longer uses router.push, but the store's transitive import still does.
+// a real router with generated routes). Stub it — the layout itself does not
+// use router.push, but the store's transitive import still does.
 vi.mock("@/router", () => ({
     default: { push: vi.fn() },
     routeChange: { gotoLogin: vi.fn() }
 }));
 
-// The store's transitive `@/auth` import would otherwise load the real
-// Cognito provider (and @aws-amplify/auth with it); the layout never reaches the
-// provider directly — it goes through the store's `abandonSignIn` action.
-vi.mock("@/auth", async () => {
-    const { makeMockAuthProvider } = await import("@/auth/__tests__/mock-provider");
-    const authProvider = makeMockAuthProvider();
+// The real store runs against a provider of spies, so the tests see which
+// sign-out the button asks the provider for and when.
+const provider = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/auth", () => ({ getAuthProvider: () => provider.current }));
 
-    return { getAuthProvider: () => authProvider };
-});
+const auth = makeMockAuthProvider();
+const STORED_TOKEN = "CognitoIdentityServiceProvider.client-1.u1.accessToken";
 
 function mountLayout(route: { name: string; path: string }): VueWrapper {
     currentRoute.name = route.name;
@@ -59,7 +59,6 @@ function mountLayout(route: { name: string; path: string }): VueWrapper {
 
     return mount(AuthLayout, {
         global: {
-            plugins: [createTestingPinia({ createSpy: vi.fn })],
             stubs: {
                 AiErrorAlert: true,
                 "router-view": true
@@ -69,32 +68,25 @@ function mountLayout(route: { name: string; path: string }): VueWrapper {
 }
 
 describe("AuthLayout — Back to log in button", () => {
-    let locationAssign: ReturnType<typeof vi.fn>;
-    let originalLocation: Location;
+    const assign = vi.fn();
 
     beforeEach(() => {
+        setActivePinia(createPinia());
+        resetMockAuthProvider(auth);
+        provider.current = auth;
         currentRoute.name = "";
         currentRoute.path = "";
-        // The test DOM makes no real navigation on window.location.href, so spy on
-        // .assign to verify the hard-navigation happens. Stash the real
-        // location so we can restore it — otherwise the stub leaks into
-        // any subsequent test in the same worker that touches location.
-        originalLocation = window.location;
-        locationAssign = vi.fn();
-        Object.defineProperty(window, "location", {
-            configurable: true,
-            value: {
-                ...window.location,
-                assign: locationAssign
-            }
-        });
+        localStorage.setItem(STORED_TOKEN, "token");
+        // The test DOM cannot load a page through window.location.assign;
+        // stub it so the hard navigation is observable.
+        assign.mockReset();
+        vi.stubGlobal("location", { assign });
     });
 
     afterEach(() => {
-        Object.defineProperty(window, "location", {
-            configurable: true,
-            value: originalLocation
-        });
+        localStorage.clear();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
     });
 
     test("is hidden on the Login page itself (already there)", () => {
@@ -124,44 +116,64 @@ describe("AuthLayout — Back to log in button", () => {
         expect(wrapper.find("[data-test='back-to-login']").exists()).toBe(true);
     });
 
-    test("clicking from mfa-verify abandons the sign-in, resets the store, clears localStorage, and hard-navigates to /auth/login", async () => {
-        // Regression: soft Vue Router navigations were getting swallowed
-        // after a failed MFA attempt (provider SDK + router-guard could
-        // bounce the user straight back). The handler must do a hard
-        // navigation so nothing can short-circuit it.
+    test("from post-sign-in mfa-setup, revokes the full session while the tokens are still stored, then leaves", async () => {
+        auth.hasSession.mockResolvedValue(true);
+        let tokenAtSignOut: string | null = null;
+        auth.signOut.mockImplementation(async () => {
+            tokenAtSignOut = localStorage.getItem(STORED_TOKEN);
+        });
+        const wrapper = mountLayout({
+            name: "auth-mfa-setup",
+            path: "/auth/mfa-setup"
+        });
+        const authStore = useAuthStore();
+        authStore.signInStep = SignInStep.DONE;
+
+        await wrapper.find("[data-test='back-to-login']").trigger("click");
+        await flushPromises();
+
+        expect(auth.signOut).toHaveBeenCalledWith({ global: true });
+        expect(tokenAtSignOut).toBe("token");
+        expect(localStorage.getItem(STORED_TOKEN)).toBeNull();
+        expect(authStore.signInStep).toBeNull();
+        expect(assign).toHaveBeenCalledWith(LOGIN_PATH);
+    });
+
+    test("from mid-challenge mfa-verify, clears the challenge-only session locally and hard-navigates to the login page", async () => {
+        // A soft Vue Router navigation can be bounced straight back to the
+        // challenge page by the provider SDK's leftovers and the router guard,
+        // so the handler must discard the page.
         const wrapper = mountLayout({
             name: "auth-mfa-verify",
             path: "/auth/mfa-verify"
         });
         const authStore = useAuthStore();
         authStore.signInStep = SignInStep.TOTP_CODE;
-        const localStorageClear = vi.spyOn(Storage.prototype, "clear");
 
         await wrapper.find("[data-test='back-to-login']").trigger("click");
+        await flushPromises();
 
-        expect(authStore.abandonSignIn).toHaveBeenCalledTimes(1);
-        expect(authStore.$reset).toHaveBeenCalledTimes(1);
-        expect(localStorageClear).toHaveBeenCalled();
-        expect(locationAssign).toHaveBeenCalledWith("/auth/login");
-
-        localStorageClear.mockRestore();
+        expect(auth.signOut).toHaveBeenCalledWith({ global: false });
+        expect(authStore.signInStep).toBeNull();
+        expect(localStorage.getItem(STORED_TOKEN)).toBeNull();
+        expect(assign).toHaveBeenCalledWith(LOGIN_PATH);
     });
 
-    test("does not wait on the provider sign-out (which can hang on challenge-only sessions)", async () => {
-        // `abandonSignIn` is fire-and-forget by contract (see the store): the
-        // handler is synchronous, so the store reset and navigation fire
-        // regardless of when — or whether — the provider answers.
+    test("leaves anyway once a hanging provider sign-out times out", async () => {
+        vi.useFakeTimers();
+        auth.signOut.mockReturnValue(new Promise<void>(() => {}));
         const wrapper = mountLayout({
             name: "auth-mfa-verify",
             path: "/auth/mfa-verify"
         });
-        const authStore = useAuthStore();
-        (authStore.abandonSignIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(() => undefined);
 
         await wrapper.find("[data-test='back-to-login']").trigger("click");
+        expect(assign).not.toHaveBeenCalled();
+        expect(wrapper.find("[data-test='back-to-login']").attributes("disabled")).toBeDefined();
 
-        expect(authStore.$reset).toHaveBeenCalledTimes(1);
-        expect(locationAssign).toHaveBeenCalledWith("/auth/login");
-        await flushPromises();
+        await vi.advanceTimersByTimeAsync(ABANDON_SIGN_IN_TIMEOUT_MS);
+
+        expect(localStorage.getItem(STORED_TOKEN)).toBeNull();
+        expect(assign).toHaveBeenCalledWith(LOGIN_PATH);
     });
 });

@@ -16,8 +16,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { makeMockAuthProvider, NO_CAPABILITIES, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { AuthError, SignInStep } from "@/auth/provider";
 import { getMfaStatus, getUserPermissions } from "@/services/user-service";
-import { useAuthStore } from "@/store/auth";
-import { leaveToLogin, stashPostSignOutNotice } from "@/utils/session-teardown";
+import { ABANDON_SIGN_IN_TIMEOUT_MS, useAuthStore } from "@/store/auth";
+import { LOGIN_PATH, POST_SIGNOUT_NOTICE_KEY } from "@/utils/session-teardown";
 import { Snackbar } from "@/utils/snackbar";
 
 // The store talks to the identity provider only through the `@/auth`
@@ -39,15 +39,17 @@ vi.mock("@/router", () => ({
     routeChange: { gotoLogin: vi.fn() }
 }));
 
-// signOut ends the session by discarding the document (see
-// utils/session-teardown.ts). The test DOM cannot navigate, so the helper is
-// stubbed and the tests assert that it — not a router push — is what
-// signOut calls, and that notices are queued for the reload rather than
-// shown into a page that is about to be unloaded.
-vi.mock("@/utils/session-teardown", () => ({
-    leaveToLogin: vi.fn(),
-    stashPostSignOutNotice: vi.fn()
-}));
+// signOut ends the session by discarding the document and hands any notice to
+// the login page through sessionStorage (utils/session-teardown.ts). The test
+// DOM cannot load a page, so location.assign is stubbed to record each
+// navigation with the notice stashed at that moment.
+const navigations: { path: string; notice: unknown }[] = [];
+const assign = vi.fn((path: string) => {
+    navigations.push({
+        path,
+        notice: JSON.parse(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY) ?? "null")
+    });
+});
 
 vi.mock("@/utils/snackbar", () => ({
     Snackbar: {
@@ -86,13 +88,19 @@ describe("authStore", () => {
         provider.current = auth;
         vi.mocked(getMfaStatus).mockReset();
         vi.mocked(getUserPermissions).mockReset();
-        vi.mocked(leaveToLogin).mockReset();
-        vi.mocked(stashPostSignOutNotice).mockReset();
+        navigations.length = 0;
+        sessionStorage.clear();
+        vi.stubGlobal("location", { assign });
         vi.mocked(Snackbar.error).mockReset();
         vi.mocked(Snackbar.show).mockReset();
         // Default: a signed-in identity is readable. Tests that exercise a
         // failing hydrate re-arm this.
         auth.getUser.mockResolvedValue(IDENTITY);
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
     });
 
     describe("initial state & getters", () => {
@@ -420,9 +428,43 @@ describe("authStore", () => {
 
             expect(consoleSpy).toHaveBeenCalledWith(
                 "Post-signIn hydrate failed:",
-                expect.objectContaining({ message: "Request failed with status code 401" }),
-                expect.any(Object)
+                {
+                    status: undefined,
+                    message: "Request failed with status code 401"
+                }
             );
+            consoleSpy.mockRestore();
+        });
+
+        it("logs a failed hydrate's status and message, never the request's bearer token or body", async () => {
+            auth.signIn.mockResolvedValue({ step: SignInStep.DONE });
+            // The parts of an AxiosError that must not reach the console.
+            const axiosError = Object.assign(new Error("Request failed with status code 500"), {
+                config: {
+                    url: "/users/me/mfa/status",
+                    headers: { Authorization: "Bearer secret-access-token" },
+                    data: "{\"password\":\"secret-body\"}"  // pragma: allowlist secret
+                },
+                response: {
+                    status: 500,
+                    data: "boom"
+                }
+            });
+            vi.mocked(getMfaStatus).mockRejectedValue(axiosError);
+            const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+            await expect(store.signIn({
+                username: "u",
+                password: "p"
+            })).rejects.toBe(axiosError);
+
+            expect(consoleSpy).toHaveBeenCalledWith("Post-signIn hydrate failed:", {
+                status: 500,
+                message: "Request failed with status code 500"
+            });
+            const logged = JSON.stringify(consoleSpy.mock.calls);
+            expect(logged).not.toContain("secret-access-token");
+            expect(logged).not.toContain("secret-body");
             consoleSpy.mockRestore();
         });
     });
@@ -608,7 +650,7 @@ describe("authStore", () => {
 
             expect(consoleSpy).toHaveBeenCalledWith(
                 "Failed to hydrate user post-MFA setup:",
-                expect.any(Error)
+                expect.objectContaining({ message: "Network" })
             );
             expect(store.signInStep).toBe(SignInStep.DONE);
             expect(store.mfaEnabled).toBeNull();
@@ -705,7 +747,7 @@ describe("authStore", () => {
 
             expect(consoleSpy).toHaveBeenCalledWith(
                 "Failed to hydrate user post-MFA enrolment:",
-                expect.any(Error)
+                expect.objectContaining({ message: "Network" })
             );
             expect(store.signInStep).toBe(SignInStep.DONE);
             expect(store.mfaEnabled).toBeNull();
@@ -726,8 +768,10 @@ describe("authStore", () => {
             // A hard navigation, never a router push: a push would leave swrv's
             // module-level cache and every other store in memory for the next
             // account in this tab (FLIP#995).
-            expect(leaveToLogin).toHaveBeenCalledTimes(1);
-            expect(stashPostSignOutNotice).not.toHaveBeenCalled();
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: null
+            }]);
             expect(Snackbar.show).not.toHaveBeenCalled();
             expect(Snackbar.error).not.toHaveBeenCalled();
         });
@@ -742,7 +786,10 @@ describe("authStore", () => {
 
             expect((provider.current as ReturnType<typeof makeMockAuthProvider>).signOut)
                 .toHaveBeenCalledWith({ global: false });
-            expect(leaveToLogin).toHaveBeenCalledTimes(1);
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: null
+            }]);
         });
 
         it("warns the user when the server-side sign-out fails on a real error", async () => {
@@ -757,17 +804,17 @@ describe("authStore", () => {
 
             expect(consoleSpy).toHaveBeenCalledWith(
                 "Sign out error:",
-                expect.any(Error)
+                expect.objectContaining({ message: "network" })
             );
             expect(store.user).toBeNull();
-            expect(leaveToLogin).toHaveBeenCalledTimes(1);
             // Queued for the login page, not shown into the page being discarded.
-            expect(stashPostSignOutNotice).toHaveBeenCalledWith(
-                expect.objectContaining({
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: expect.objectContaining({
                     type: "error",
                     title: "Sign-out incomplete"
                 })
-            );
+            }]);
             expect(Snackbar.error).not.toHaveBeenCalled();
             consoleSpy.mockRestore();
         });
@@ -785,8 +832,10 @@ describe("authStore", () => {
             await store.signOut({ viaInterceptor: true });
 
             expect(store.user).toBeNull();
-            expect(leaveToLogin).toHaveBeenCalledTimes(1);
-            expect(stashPostSignOutNotice).not.toHaveBeenCalled();
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: null
+            }]);
             expect(Snackbar.error).not.toHaveBeenCalled();
             expect(Snackbar.show).not.toHaveBeenCalled();
             consoleSpy.mockRestore();
@@ -803,16 +852,16 @@ describe("authStore", () => {
             await store.signOut();
 
             expect(store.user).toBeNull();
-            expect(leaveToLogin).toHaveBeenCalledTimes(1);
             // Not an "incomplete" error — the session was already gone — but
             // the user should know that's what happened, so an info notice is
             // queued for the login page.
-            expect(stashPostSignOutNotice).toHaveBeenCalledWith(
-                expect.objectContaining({
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: expect.objectContaining({
                     type: "info",
                     title: "Session already ended"
                 })
-            );
+            }]);
             expect(Snackbar.error).not.toHaveBeenCalled();
             expect(Snackbar.show).not.toHaveBeenCalled();
             consoleSpy.mockRestore();
@@ -820,18 +869,64 @@ describe("authStore", () => {
     });
 
     describe("abandonSignIn", () => {
-        it("fires the provider sign-out without awaiting it and swallows its failure", async () => {
-            let rejectSignOut!: (e: Error) => void;
-            auth.signOut.mockImplementationOnce(
-                () => new Promise<void>((_resolve, reject) => { rejectSignOut = reject; })
-            );
+        it("signs a user who holds full tokens out globally, so the refresh token dies on the server", async () => {
+            auth.hasSession.mockResolvedValue(true);
 
-            expect(store.abandonSignIn()).toBeUndefined();
-            expect(auth.signOut).toHaveBeenCalledTimes(1);
+            await store.abandonSignIn();
 
-            rejectSignOut(new Error("nothing to sign out of"));
-            // No unhandled rejection surfaces: the catch is the whole point.
-            await Promise.resolve();
+            expect(auth.signOut).toHaveBeenCalledWith({ global: true });
+            expect(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY)).toBeNull();
+        });
+
+        it("only clears a challenge-only session locally", async () => {
+            auth.hasSession.mockResolvedValue(false);
+
+            await store.abandonSignIn();
+
+            expect(auth.signOut).toHaveBeenCalledWith({ global: false });
+        });
+
+        it("queues 'Sign-out incomplete' for the login page when revoking a full session fails", async () => {
+            auth.hasSession.mockResolvedValue(true);
+            auth.signOut.mockRejectedValue(new Error("network"));
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            await store.abandonSignIn();
+
+            expect(JSON.parse(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY) ?? "null")).toMatchObject({
+                type: "error",
+                title: "Sign-out incomplete"
+            });
+            warn.mockRestore();
+        });
+
+        it.each([
+            ["a challenge-only session's sign-out fails", false, new Error("nothing to sign out of")],
+            ["the session had already ended", true, new AuthError("SESSION_ALREADY_ENDED")]
+        ])("resolves without a notice when %s", async (_case, hadSession, error) => {
+            auth.hasSession.mockResolvedValue(hadSession);
+            auth.signOut.mockRejectedValue(error);
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            await expect(store.abandonSignIn()).resolves.toBeUndefined();
+
+            expect(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY)).toBeNull();
+            warn.mockRestore();
+        });
+
+        it("stops waiting for a sign-out that hangs", async () => {
+            vi.useFakeTimers();
+            auth.hasSession.mockResolvedValue(true);
+            auth.signOut.mockReturnValue(new Promise<void>(() => {}));
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const abandoned = store.abandonSignIn();
+            await vi.advanceTimersByTimeAsync(ABANDON_SIGN_IN_TIMEOUT_MS);
+
+            await expect(abandoned).resolves.toBeUndefined();
+            // A revocation that never finished is not known to have happened.
+            expect(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY)).not.toBeNull();
+            warn.mockRestore();
         });
     });
 

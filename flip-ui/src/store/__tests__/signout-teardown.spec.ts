@@ -13,13 +13,13 @@
  * FLIP#995 — why signing out must discard the page, demonstrated rather than asserted.
  *
  * The first test reproduces the disclosure with the REAL swrv (deliberately not mocked): a
- * component subscribed to a constant key renders user A's data, the session is ended the way
- * `signOut` used to end it (store reset, no reload), and a fresh mount for user B is served
+ * component subscribed to a constant key renders user A's data, the session is ended by a
+ * store reset alone (no reload), and a fresh mount for user B is served
  * A's data straight from swrv's module-level cache — with B's own fetcher never called,
  * because `dedupingInterval` treats the stale entry as fresh. Nothing in a Vue app can reach
  * that cache to clear it: the default instance is not exported.
  *
- * The second test pins the fix: the real `signOut` ends in `leaveToLogin`, a hard navigation,
+ * The second test pins the fix: the real `signOut` ends in `window.location.assign`, a hard navigation,
  * which is the only operation that discards that cache (along with every Pinia store and
  * closure). The test DOM cannot perform the navigation, so the browser-level proof that the heap is
  * actually gone lives in Cypress: test/cypress/integration/group-3/auth/signout_teardown.spec.ts.
@@ -28,12 +28,12 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import useSWRV from "swrv";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
 import { makeMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { useAuthStore } from "@/store/auth";
-import { leaveToLogin, stashPostSignOutNotice } from "@/utils/session-teardown";
+import { LOGIN_PATH, POST_SIGNOUT_NOTICE_KEY } from "@/utils/session-teardown";
 
 // The identity provider behind the store is a bag of spies; its sign-out
 // resolves so the test exercises the store's own teardown path.
@@ -55,10 +55,16 @@ vi.mock("@/utils/snackbar", () => ({
         warning: vi.fn()
     }
 }));
-vi.mock("@/utils/session-teardown", () => ({
-    leaveToLogin: vi.fn(),
-    stashPostSignOutNotice: vi.fn()
-}));
+
+// The test DOM cannot load a page, so location.assign is stubbed to record each
+// navigation with the notice stashed for the login page at that moment.
+const navigations: { path: string; notice: string | null }[] = [];
+const assign = vi.fn((path: string) => {
+    navigations.push({
+        path,
+        notice: sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY)
+    });
+});
 
 // A constant key, as `/projects`, `/models/projects`, `/users` and `/cohort/<id>` are in the tree.
 const KEY = "/projects#flip-995-repro";
@@ -78,8 +84,13 @@ describe("FLIP#995 — sign-out must discard the page", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         authProvider.current = makeMockAuthProvider();
-        vi.mocked(leaveToLogin).mockReset();
-        vi.mocked(stashPostSignOutNotice).mockReset();
+        navigations.length = 0;
+        sessionStorage.clear();
+        vi.stubGlobal("location", { assign });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
     });
 
     it("reproduces the leak: after a reset-only sign-out, the next account is served the previous user's data from cache", async () => {
@@ -102,7 +113,7 @@ describe("FLIP#995 — sign-out must discard the page", () => {
         expect(asA.text()).toContain("A-secret-project");
         expect(fetchAsA).toHaveBeenCalledTimes(1);
 
-        // The session ends the way signOut used to end it: store reset, page left running.
+        // The session ends with a store reset alone, the page left running.
         asA.unmount();
         auth.$reset();
         expect(auth.user).toBeNull();
@@ -146,9 +157,12 @@ describe("FLIP#995 — sign-out must discard the page", () => {
         await auth.signOut();
 
         expect(auth.user).toBeNull();
-        // leaveToLogin is window.location.assign("/auth/login") — the document, and with it the
-        // swrv cache the test above rendered from, is discarded. A router push would not do that.
-        expect(leaveToLogin).toHaveBeenCalledTimes(1);
+        // The document, and with it the swrv cache the test above rendered from, is discarded.
+        // A router push would not do that. A clean sign-out queues no notice.
+        expect(navigations).toEqual([{
+            path: LOGIN_PATH,
+            notice: null
+        }]);
         const { routeChange } = await import("@/router");
         expect(routeChange.gotoLogin).not.toHaveBeenCalled();
     });

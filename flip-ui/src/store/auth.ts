@@ -81,6 +81,35 @@ type AuthState = {
     mfaRequired: boolean | null;
 };
 
+// How long "Back to log in" waits for the provider's sign-out before the page
+// is torn down anyway.
+export const ABANDON_SIGN_IN_TIMEOUT_MS = 3000;
+
+const SIGN_OUT_INCOMPLETE = {
+    type: "error",
+    title: "Sign-out incomplete",
+    text: "We couldn't fully end your session on the server. Please close all browser windows for this site."
+} as const;
+
+// What a log line may carry of a failure: never the whole error, since an
+// AxiosError holds the request's Authorization header and body.
+const errorSummary = (e: unknown) => ({
+    status: (e as { response?: { status?: number } } | undefined)?.response?.status,
+    message: e instanceof Error ? e.message : String(e)
+});
+
+const withTimeout = async <T>(work: Promise<T>, ms: number): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out after ${ms} ms`)), ms);
+    });
+    try {
+        return await Promise.race([work, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
 const toStoreUser = (
     identity: AuthUser,
     permissions: string[],
@@ -190,29 +219,11 @@ export const useAuthStore = defineStore("auth", {
             try {
                 await this.hydrate();
             } catch (e) {
-                // hydrate rolls up any getUser / getMfaStatus failure
-                // after the provider has already accepted the
-                // credentials. Log the underlying error (AxiosError
-                // status, SDK class name, message, response body) so
-                // DevTools surfaces the real cause instead of
-                // Login.vue's generic "problem logging you in"
-                // snackbar swallowing it.
-                type AxiosErrorLike = {
-                    response?: { status?: number; data?: unknown; headers?: unknown };
-                    config?: { url?: string; headers?: unknown };
-                    name?: string;
-                };
-                const ax = e as AxiosErrorLike;
-                console.error("Post-signIn hydrate failed:", e, {
-                    name: ax.name,
-                    status: ax.response?.status,
-                    responseBody: ax.response?.data,
-                    requestUrl: ax.config?.url,
-                    requestHadAuth: Boolean(
-                        (ax.config?.headers as Record<string, unknown> | undefined)
-                            ?.Authorization
-                    )
-                });
+                // The provider has accepted the credentials, so this is
+                // getUser / getMfaStatus failing. Logged so DevTools shows
+                // the cause behind Login.vue's generic "problem logging you
+                // in" snackbar.
+                console.error("Post-signIn hydrate failed:", errorSummary(e));
                 throw e;
             }
         },
@@ -256,7 +267,7 @@ export const useAuthStore = defineStore("auth", {
                     required: true
                 });
             } catch (e) {
-                console.error("Failed to hydrate user post-TOTP-challenge:", e);
+                console.error("Failed to hydrate user post-TOTP-challenge:", errorSummary(e));
                 this.signInStep = SignInStep.DONE;
                 this.mfaEnabled = null;
                 // Surface the partial-success state. Without this, the user
@@ -311,7 +322,7 @@ export const useAuthStore = defineStore("auth", {
                     required: true
                 });
             } catch (e) {
-                console.error("Failed to hydrate user post-MFA setup:", e);
+                console.error("Failed to hydrate user post-MFA setup:", errorSummary(e));
                 // Leave `mfaEnabled=null` so the router guard re-fetches
                 // the authoritative backend state on the next navigation
                 // (via `fetchInfo()` at utils/auth.ts).
@@ -348,7 +359,7 @@ export const useAuthStore = defineStore("auth", {
                     required: true
                 });
             } catch (e) {
-                console.error("Failed to hydrate user post-MFA enrolment:", e);
+                console.error("Failed to hydrate user post-MFA enrolment:", errorSummary(e));
                 // See confirmTotpSetup: leave mfaEnabled=null so the
                 // router guard converges on the real backend state.
                 this.signInStep = SignInStep.DONE;
@@ -384,7 +395,7 @@ export const useAuthStore = defineStore("auth", {
                 // out that case stays silent; for user-clicked sign-out
                 // we still want to inform them rather than silently mask
                 // a remote revocation.
-                console.error("Sign out error:", error);
+                console.error("Sign out error:", errorSummary(error));
                 if (error instanceof AuthError && error.code === "SESSION_ALREADY_ENDED") {
                     sessionAlreadyEnded = true;
                 } else {
@@ -394,16 +405,11 @@ export const useAuthStore = defineStore("auth", {
 
             this.$reset();
 
-            // The notices below used to be shown after a soft route push. The
-            // page is now discarded (see utils/session-teardown.ts for why a
-            // push is not a sign-out), so they are handed across the reload
-            // and replayed by App.vue on the login page instead.
+            // The page is discarded next (see utils/session-teardown.ts for
+            // why a route push is not a sign-out), so the notices are handed
+            // across the reload and replayed by App.vue on the login page.
             if (serverSideSignOutFailed) {
-                stashPostSignOutNotice({
-                    type: "error",
-                    title: "Sign-out incomplete",
-                    text: "We couldn't fully end your session on the server. Please close all browser windows for this site."
-                });
+                stashPostSignOutNotice(SIGN_OUT_INCOMPLETE);
             } else if (sessionAlreadyEnded && !viaInterceptor) {
                 stashPostSignOutNotice({
                     type: "info",
@@ -415,13 +421,32 @@ export const useAuthStore = defineStore("auth", {
             leaveToLogin();
         },
 
-        // Leave a half-finished sign-in (mid-challenge "Back to log in").
-        // Fire-and-forget: the provider's sign-out can hang on a
-        // challenge-only session, and the caller tears the page down
-        // regardless, so nothing waits on it and nothing to sign out of
-        // is fine.
-        abandonSignIn(): void {
-            getAuthProvider().signOut().catch(() => { /* no-op: nothing to sign out of is fine */ });
+        // Leave a half-finished sign-in ("Back to log in"). A user who
+        // already holds full tokens (post-sign-in /auth/mfa-setup) is signed
+        // out globally, so the refresh token dies on the server too; a
+        // challenge-only session has nothing to revoke and is cleared
+        // locally. The wait is bounded because the provider's sign-out can
+        // hang on a challenge-only session, and the caller tears the page
+        // down next regardless. A failed revocation of a full session is
+        // reported on the login page, as for signOut.
+        async abandonSignIn(): Promise<void> {
+            const provider = getAuthProvider();
+            let hadSession = false;
+            const signOut = (async () => {
+                hadSession = await provider.hasSession();
+                await provider.signOut({ global: hadSession });
+            })();
+            try {
+                await withTimeout(signOut, ABANDON_SIGN_IN_TIMEOUT_MS);
+            } catch (e) {
+                if (e instanceof AuthError && e.code === "SESSION_ALREADY_ENDED") {
+                    return;
+                }
+                console.warn("Sign-out of the abandoned sign-in failed:", errorSummary(e));
+                if (hadSession) {
+                    stashPostSignOutNotice(SIGN_OUT_INCOMPLETE);
+                }
+            }
         },
 
         async resetPassword(email: string) {
