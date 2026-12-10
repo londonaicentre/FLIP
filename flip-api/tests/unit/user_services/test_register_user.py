@@ -50,7 +50,7 @@ def user_data():
     )
 
 
-def test_register_user_success(fake_idp, mock_request, mock_db, token_id, user_data):
+def test_register_user_success(fake_idp, mock_db, token_id, user_data):
     """The identity provider creates the user; an audit row is written; response carries the new sub."""
     fake_idp.create_user.return_value = NEW_USER_ID
 
@@ -94,7 +94,7 @@ def test_register_user_success(fake_idp, mock_request, mock_db, token_id, user_d
         mock_db.commit.assert_called_once()
 
 
-def test_permission_denied(fake_idp, mock_request, mock_db, token_id, user_data):
+def test_permission_denied(fake_idp, mock_db, token_id, user_data):
     """Test when user doesn't have the required permissions."""
     with (
         patch("flip_api.user_services.register_user.has_permissions") as mock_has_permissions,
@@ -113,7 +113,7 @@ def test_permission_denied(fake_idp, mock_request, mock_db, token_id, user_data)
         fake_idp.create_user.assert_not_called()
 
 
-def test_create_user_error(fake_idp, mock_request, mock_db, token_id, user_data):
+def test_create_user_error(fake_idp, mock_db, token_id, user_data):
     """Test when creating the user in the identity provider fails."""
     fake_idp.create_user.side_effect = Exception("Failed to create user")
 
@@ -136,7 +136,7 @@ def test_create_user_error(fake_idp, mock_request, mock_db, token_id, user_data)
         mock_db.add.assert_not_called()
 
 
-def test_audit_commit_failure_rolls_back_provider_user(fake_idp, mock_request, mock_db, token_id, user_data):
+def test_audit_commit_failure_rolls_back_provider_user(fake_idp, mock_db, token_id, user_data):
     """The identity provider created the user, then the audit-row commit raises.
 
     Without the rollback, the next retry would hit the provider's "username exists" rejection
@@ -166,9 +166,7 @@ def test_audit_commit_failure_rolls_back_provider_user(fake_idp, mock_request, m
         mock_db.rollback.assert_called_once()
 
 
-def test_audit_commit_failure_still_500s_when_provider_rollback_fails(
-    fake_idp, mock_request, mock_db, token_id, user_data
-):
+def test_audit_commit_failure_still_500s_when_provider_rollback_fails(fake_idp, mock_db, token_id, user_data):
     """If both the audit commit AND the rollback fail, surface a distinct 500 detail.
 
     The identity-provider user is orphaned. A retry would hit the provider's "username exists"
@@ -202,7 +200,7 @@ def test_audit_commit_failure_still_500s_when_provider_rollback_fails(
         assert mock_logger.exception.call_count >= 2
 
 
-def test_trust_admin_without_a_trust_is_refused_before_the_provider(fake_idp, mock_request, mock_db, token_id):
+def test_trust_admin_without_a_trust_is_refused_before_the_provider(fake_idp, mock_db, token_id):
     """A malformed Trust Admin request (FLIP#1258) is a 400 before any identity-provider user exists.
 
     Refusing it after ``idp.create_user`` would leave an invited user to roll back — the failure the

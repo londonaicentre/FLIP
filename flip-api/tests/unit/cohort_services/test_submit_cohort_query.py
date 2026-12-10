@@ -16,7 +16,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from flip_api.auth.dependencies import verify_token
 from flip_api.cohort_services.submit_cohort_query import (
     MAX_QUERY_LENGTH,
     MISSING_ACCESSION_ID_DETAIL,
@@ -26,9 +28,11 @@ from flip_api.cohort_services.submit_cohort_query import (
     submit_cohort_query,
     validate_query,
 )
+from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Queries, TrustTask
 from flip_api.domain.schemas.cohort import CohortQueryInput
 from flip_api.domain.schemas.status import ProjectStatus, TaskType
+from flip_api.main import app
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT
 
 # Mocking the project ID for the test
@@ -99,9 +103,7 @@ def test_submit_cohort_query_queues_task(sample_query, mock_encrypt, mock_can_mo
     response = submit_cohort_query(sample_query, mock_db, user_id)
 
     # Verify a TrustTask was added to the DB
-    assert mock_db.add.called
-    added_obj = mock_db.add.call_args[0][0]
-    assert isinstance(added_obj, TrustTask)
+    [added_obj] = _queued_tasks(mock_db)
     assert added_obj.task_type == TaskType.COHORT_QUERY
     assert added_obj.trust_id == "trust_1"
 
@@ -420,3 +422,25 @@ def test_submit_hides_an_unexpected_error(mock_can_modify):
     assert excinfo.value.status_code == 500
     assert excinfo.value.detail == "Internal server error"
     mock_db.rollback.assert_called_once()
+
+
+def test_post_cohort_takes_the_uis_body_and_answers_with_the_query_id(mock_encrypt, mock_can_modify):
+    """Over HTTP: the UI's body (``projectId``) is accepted and the saved query's id comes back as ``queryId``."""
+    mock_trust = MagicMock(id=uuid.uuid4())
+    mock_trust.name = "Trust A"
+    mock_db = _db(trusts=[mock_trust])
+    app.dependency_overrides[get_session] = lambda: mock_db
+    app.dependency_overrides[verify_token] = lambda: user_id
+    try:
+        response = TestClient(app).post(
+            "/api/cohort",
+            json={"query": "SELECT accession_id FROM omop.image_occurrence", "name": "Q", "projectId": str(project_id)},
+        )
+    finally:
+        app.dependency_overrides = {}
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {
+        "trust": [{"name": "Trust A", "statusCode": 202, "message": "Task queued"}],
+        "queryId": str(_saved_query(mock_db).id),
+    }
