@@ -32,7 +32,7 @@ from flip_api.domain.schemas.cohort import (
 from flip_api.domain.schemas.status import ProjectStatus, TaskType
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT, encrypt
 from flip_api.utils.logger import logger
-from flip_api.utils.project_manager import get_project_by_id, has_project_status
+from flip_api.utils.project_manager import get_project_by_id
 
 router = APIRouter(prefix="/cohort", tags=["cohort_services"])
 
@@ -244,12 +244,12 @@ def submit_cohort_query(
         SubmitCohortQueryOutput: The saved query's ID and the result of the submission to each trust
 
     Raises:
-        HTTPException: If the user may not modify the project; if the project is not UNSTAGED; if the query is
-        over length, unparseable, not exactly one statement, or not SELECT-shaped (see `validate_query`); if an
-        imaging project's explicit SELECT list names no `accession_id` column (see
-        `projection_lacks_accession_id`); if any project's explicit SELECT list names neither `person_id` nor
-        `accession_id` (see `projection_lacks_subject_column`); if no trusts are found; or if there is an error
-        queuing the trusts' tasks.
+        HTTPException: If the user may not modify the project; if the project does not exist or is not
+        UNSTAGED; if the query is over length, unparseable, not exactly one statement, or not SELECT-shaped
+        (see `validate_query`); if an imaging project's explicit SELECT list names no `accession_id` column
+        (see `projection_lacks_accession_id`); if any project's explicit SELECT list names neither `person_id`
+        nor `accession_id` (see `projection_lacks_subject_column`); if no trusts are found; or if there is an
+        error queuing the trusts' tasks.
     """
     try:
         if not can_modify_project(user_id, cohort_query.project_id, db):
@@ -258,9 +258,13 @@ def submit_cohort_query(
                 detail=f"User with ID: {user_id} is not allowed to modify this project",
             )
 
+        project = get_project_by_id(cohort_query.project_id, db)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+
         # Once a project is staged or approved its cohort of record is frozen: no new query is saved
         # against it and none is dispatched to the trusts.
-        if not has_project_status(cohort_query.project_id, ProjectStatus.UNSTAGED, db):
+        if project.status != ProjectStatus.UNSTAGED.value:
             raise HTTPException(
                 status_code=400,
                 detail="Unable to run the cohort query as the project has been staged/approved",
@@ -292,11 +296,6 @@ def submit_cohort_query(
 
         # Imaging projects need an accession_id output column (the trusts' accession-ids route
         # selects it by name). Fast feedback only — see projection_lacks_accession_id.
-        project = get_project_by_id(cohort_query.project_id, db)
-        if project is None:
-            # can_modify_project proved the project exists, so only a soft-delete racing this request
-            # lands here: refuse, rather than dispatch a deleted project's cohort to every trust.
-            raise HTTPException(status_code=404, detail="Project not found.")
         if project.has_imaging and projection_lacks_accession_id(parsed_query):
             raise HTTPException(status_code=400, detail=MISSING_ACCESSION_ID_DETAIL)
         # Every project needs a subject column, or no trust can count its cohort (FLIP#1219).

@@ -28,7 +28,7 @@ from flip_api.cohort_services.submit_cohort_query import (
 )
 from flip_api.db.models.main_models import Queries, TrustTask
 from flip_api.domain.schemas.cohort import CohortQueryInput
-from flip_api.domain.schemas.status import TaskType
+from flip_api.domain.schemas.status import ProjectStatus, TaskType
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT
 
 # Mocking the project ID for the test
@@ -78,25 +78,14 @@ def _queued_tasks(db: MagicMock) -> list[TrustTask]:
 
 
 @pytest.fixture(autouse=True)
-def mock_unstaged():
-    """Default every test's project to UNSTAGED.
-
-    Autouse: only the staged-rejection test below cares about the handle, and without the
-    default every other test in this module would 400 on the gate instead of the behaviour it
-    is actually asserting.
-    """
-    with patch("flip_api.cohort_services.submit_cohort_query.has_project_status", return_value=True) as mock:
-        yield mock
-
-
-@pytest.fixture(autouse=True)
 def mock_project_row(mock_project):
-    """Default every test's project to has_imaging=True so the existing assertions hold (FLIP#1071).
+    """Default every test's project to an UNSTAGED imaging project (FLIP#1071).
 
     Backed by the conftest-registered ``Projects`` factory rather than a SimpleNamespace: a stub that
     invents its own attributes keeps this suite green through a rename of the column production reads.
     """
     mock_project.has_imaging = True
+    mock_project.status = ProjectStatus.UNSTAGED.value
     with patch("flip_api.cohort_services.submit_cohort_query.get_project_by_id", return_value=mock_project) as mock:
         yield mock
 
@@ -163,10 +152,10 @@ def test_submit_cohort_query_persists_queried_trust_ids(sample_query, mock_encry
 
 
 def test_submit_cohort_query_rejected_once_the_project_is_staged(
-    sample_query, mock_encrypt, mock_can_modify, mock_unstaged
+    sample_query, mock_encrypt, mock_can_modify, mock_project_row
 ):
     """Staging freezes the cohort: no new query is saved against the project and none is dispatched."""
-    mock_unstaged.return_value = False
+    mock_project_row.return_value.status = ProjectStatus.STAGED.value
     mock_db = _db(trusts=[])
 
     with pytest.raises(HTTPException) as exc_info:
@@ -330,7 +319,7 @@ def test_submit_rejects_an_imaging_project_query_without_accession_id(sample_que
 def test_submit_accepts_a_query_without_accession_id_when_the_project_has_no_imaging(
     sample_query, mock_encrypt, mock_can_modify, mock_project_row
 ):
-    mock_project_row.return_value = SimpleNamespace(has_imaging=False)
+    mock_project_row.return_value = SimpleNamespace(has_imaging=False, status=ProjectStatus.UNSTAGED.value)
     mock_trust = MagicMock(id="trust_1", endpoint="http://trust-a.com")
     mock_trust.name = "Trust A"
     mock_db = _db(trusts=[mock_trust])
@@ -370,7 +359,7 @@ def test_submit_rejects_a_query_with_no_subject_column(
 
     An imaging project gets the accession_id message, which also names the fix.
     """
-    mock_project_row.return_value = SimpleNamespace(has_imaging=has_imaging)
+    mock_project_row.return_value = SimpleNamespace(has_imaging=has_imaging, status=ProjectStatus.UNSTAGED.value)
     mock_db = _db(trusts=[MagicMock()])
 
     with pytest.raises(HTTPException) as excinfo:
@@ -382,7 +371,7 @@ def test_submit_rejects_a_query_with_no_subject_column(
 
 
 def test_submit_refuses_when_the_project_row_is_gone(sample_query, mock_encrypt, mock_can_modify, mock_project_row):
-    """A soft-delete racing the request: refuse rather than dispatch a deleted project's cohort."""
+    """A missing or deleted project is a 404: nothing is saved and nothing is dispatched."""
     mock_project_row.return_value = None
     mock_db = _db(trusts=[MagicMock(id="trust_1")])
 
@@ -390,7 +379,7 @@ def test_submit_refuses_when_the_project_row_is_gone(sample_query, mock_encrypt,
         submit_cohort_query(sample_query, mock_db, user_id)
 
     assert excinfo.value.status_code == 404
-    assert _queued_tasks(mock_db) == []
+    mock_db.add.assert_not_called()
 
 
 def test_submit_saves_the_query_before_it_is_checked(mock_can_modify):
