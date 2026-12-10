@@ -27,7 +27,7 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 | `user_services/` | Register, authenticate, update/delete users, roles, permissions |
 | `project_services/` | Project CRUD, approval workflows |
 | `model_services/` | ML model management, metrics, logs, approvals |
-| `fl_services/` | FL training initiation, status, stop, per-net/quiesce status, job scheduling |
+| `fl_services/` | FL training initiation, status, stop, quiesce status, job scheduling |
 | `trusts_services/` | Trust registration, health checks, imaging creation, kit download (`trust_kit.py`: `GET`/`POST /trust/{trust_id}/kit`, `POST /trust/{trust_id}/kit/rotate`, FLIP#1852) |
 | `cohort_services/` | Cohort query submission, results retrieval |
 | `file_services/` | S3 model-file upload/download, plus the scan-and-promote pipeline (`services/malware_scan_service.py`) that gates the `uploaded/` → `scanned/` quarantine boundary (#52) |
