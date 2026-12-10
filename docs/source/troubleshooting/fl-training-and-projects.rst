@@ -230,8 +230,9 @@ The FL client's container is running and the Trust is online on **Connection Sta
 
 **Cause.** One cause is the node's clock. Flower signs every request from a Trust with the time, and the hub accepts
 it only from 5 seconds ahead of its own clock to 305 seconds behind. It does not tell the Trust why it refused.
-NVIDIA FLARE does not check the time, so a node can run on it for months with a clock that is wrong.
+NVIDIA FLARE does not compare the node's clock with the server's, so a node whose clock is minutes off runs on it.
 
-**Fix.** Run the node check, which compares the node's clock with the hub's in its *clock matches hub* row
-(:ref:`deploy-trust-node-checks`; on Kubernetes add ``HUB_CHECK=1``). If the row fails, repair time synchronisation
-on the node: ``timedatectl`` shows ``System clock synchronized: yes`` when it works.
+**Fix.** Run the node check of a node joined to its hub, which compares the node's clock with the hub's in its *clock
+matches hub* row (:ref:`deploy-trust-node-checks`): ``make check-onprem-trust`` on a Compose node, ``make check-node``
+on an EC2 node, and on Kubernetes the self-test with ``HUB_CHECK=1``. If the row fails or warns, repair time
+synchronisation on the node: ``timedatectl`` shows ``System clock synchronized: yes`` when it works.

@@ -25,6 +25,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Protocol
 
@@ -74,12 +75,15 @@ ROWS = (
     "no configuration drift",
 )
 # A Flower hub accepts a SuperNode's signed timestamp only from CLOCK_AHEAD_LIMIT seconds ahead of its own clock to
-# CLOCK_BEHIND_LIMIT behind (flwr's SYSTEM_TIME_TOLERANCE, and its TIMESTAMP_TOLERANCE of 300 added to that), and
-# refuses any other without telling the trust why (FLIP#2466).
+# CLOCK_BEHIND_LIMIT behind, and refuses any other without telling the trust why (FLIP#2466). flwr 1.45,
+# superlink/routers/fleet/node_auth.py: SYSTEM_TIME_TOLERANCE, and TIMESTAMP_TOLERANCE (300) added to it.
 CLOCK_AHEAD_LIMIT = 5
 CLOCK_BEHIND_LIMIT = 305
-# Behind by this much, nothing is keeping the node's clock: a warning before it reaches the limit.
+# Behind by more than this, nothing is keeping the node's clock: a warning, well before Flower's limit.
 CLOCK_BEHIND_WARN = 60
+# How far the hub's clock can be past the Date header it sends: the header is in whole seconds, and uvicorn, which
+# serves flip-api, renews it once a second rather than per answer.
+CLOCK_DATE_LAG = 2
 DRIFT_REFS = ("SATRE 5.5.01", "SATRE 2.4.03", "SATRE 2.4.04")
 # Two well-known hosts no trust node has a reason to reach, tried on 443 to see what the node's network lets out.
 # A sample: a node that blocks both may still allow others. test_trust_endpoints.py keeps them off the declared list.
@@ -194,14 +198,21 @@ asked = json.loads(sys.stdin.readlines()[-1])
 print(json.dumps({t: ask(t, asked["proxied"]) for t in asked["targets"]}))
 """
 # Run inside a container: the container's clock just before and just after it asked the URL on stdin, and the Date
-# and Age headers of the 2xx answer. Anything else exits non-zero, with the reason on stderr.
+# and Age headers of the answer, if it is a 2xx from flip-api's /health. Anything else exits non-zero, with the
+# reason on stderr: a proxy's own page would carry the proxy's clock.
 CLOCK = r"""
 import json, sys, time, urllib.request
 
 before = time.time()
 with urllib.request.urlopen(sys.stdin.read().strip(), timeout=8) as answer:
     after = time.time()
-    headers = answer.headers
+    headers, body = answer.headers, answer.read(4096)
+try:
+    healthy = json.loads(body)["status"] == "ok"
+except Exception:
+    healthy = False
+if not healthy:
+    sys.exit(f"not the health answer of the hub: {body[:100]!r}")
 print(json.dumps({"before": before, "after": after, "date": headers["Date"], "age": headers["Age"]}))
 """
 
@@ -421,51 +432,72 @@ def check_declared_reachable(node: Node, backend: str, fl_enabled: bool) -> Chec
 def check_clock(node: Node) -> Check:
     """The node's clock agrees with the hub's, read from the Date header of the hub's /health (FLIP#2466).
 
-    Asked from trust-api, the container that calls the hub: a container keeps its node's clock. A node more than
-    CLOCK_AHEAD_LIMIT seconds ahead fails whatever its backend: NVFLARE does not look at the clock, and the hub
-    chooses the backend. A node behind is a warning, since Flower allows CLOCK_BEHIND_LIMIT seconds of that.
+    Asked from trust-api, the container that calls the hub: a container keeps its node's clock. The reading is a
+    range, not a point: the node's clock was somewhere between the moments it sent and received, and the hub's up to
+    CLOCK_DATE_LAG seconds past its Date. The row fails only when the whole range is past one of Flower's limits,
+    passes only when none of it is past the ahead limit, and warns in between. It fails on NVFLARE too: NVFLARE ignores
+    the clock, but the hub can move the node to a Flower net without the node changing.
     """
     name = "clock matches hub"
     api = node.pod("trust-api")
     if not api:
         return failed(name, "no running trust-api container")
     ok, hub = node.exec(api, "printenv CENTRAL_HUB_API_URL")
-    if ok:
-        ok, out = node.exec(api, f"python3 -c {shlex.quote(CLOCK)}", stdin=f"{hub.strip()}/health")
-    else:
-        out = "trust-api has no CENTRAL_HUB_API_URL"
+    url = f"{hub.strip()}/health"
+    if not ok or not url.startswith("http"):
+        raise RuntimeError(f"could not read the hub's URL in {api}: {hub.strip() or 'CENTRAL_HUB_API_URL is unset'}")
+    ok, out = node.exec(api, f"python3 -c {shlex.quote(CLOCK)}", stdin=url)
     try:
         read = json.loads(out.strip().splitlines()[-1]) if ok else {}
-        # Date is when the answer was made; a cache that served it says in Age how long ago that was.
-        hub_clock = parsedate_to_datetime(read["date"]).timestamp() + int(read["age"] or 0)
-        # Date is in whole seconds, so the hub's clock was half a second past it on average.
-        ahead = (read["before"] + read["after"]) / 2 - hub_clock - 0.5
+        date = parsedate_to_datetime(read["date"])
+        # An asctime Date carries no zone; HTTP dates are all GMT.
+        date = date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+        # A cache that served the answer says in Age how long ago the hub made it.
+        hub_clock = date.timestamp() + int(read["age"] or 0)
+        least, most = read["before"] - hub_clock - CLOCK_DATE_LAG, read["after"] - hub_clock
     except (json.JSONDecodeError, IndexError, KeyError, TypeError, ValueError) as error:
-        # The reason is the end of what the container said: a Python traceback's last line names it.
-        said = " ".join(out.split())[-200:] or "no answer"
-        raise RuntimeError(f"could not read the hub's clock from {api}: {said}") from error
+        # The reason is the last thing the container said (a Python traceback's last line), not kubectl's own trailer.
+        lines = [line for line in out.splitlines() if line.strip() and not line.startswith("command terminated")]
+        said = lines[-1].strip()[-200:] if lines else "no answer"
+        raise RuntimeError(f"could not read the hub's clock from {api} at {url}: {said}") from error
     hints = (
         "Synchronise the node's clock (chrony or systemd-timesyncd, with a time server the node can reach). On the "
         'node, `timedatectl` says "System clock synchronized: yes" when it is',
     )
-    if ahead > CLOCK_AHEAD_LIMIT:
+    reading = f"{(least + most) / 2:+.1f} s (±{(most - least) / 2:.1f} s) from the hub's clock"
+    if least > CLOCK_AHEAD_LIMIT:
         return Check(
             name,
             trust_checks.Status.FAIL,
-            f"the node's clock is {ahead:.1f} s ahead of the hub's. A Flower hub refuses a trust more than "
-            f"{CLOCK_AHEAD_LIMIT} s ahead and does not tell it why: its FL client only logs that it is waiting for "
-            "the SuperLink",
+            f"the node's clock is {least:.1f} to {most:.1f} s ahead of the hub's. A Flower hub refuses a trust more "
+            f"than {CLOCK_AHEAD_LIMIT} s ahead and does not tell it why: its FL client only logs that it is waiting "
+            "for the SuperLink",
             hints=hints,
         )
-    if -ahead > CLOCK_BEHIND_WARN:
+    if -most > CLOCK_BEHIND_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"the node's clock is {-most:.1f} to {-least:.1f} s behind the hub's. A Flower hub refuses a trust more "
+            f"than {CLOCK_BEHIND_LIMIT} s behind and does not tell it why",
+            hints=hints,
+        )
+    if most > CLOCK_AHEAD_LIMIT:
         return Check(
             name,
             trust_checks.Status.WARN,
-            f"the node's clock is {-ahead:.1f} s behind the hub's. A Flower hub refuses a trust more than "
-            f"{CLOCK_BEHIND_LIMIT} s behind",
+            f"{reading}: it may be more than the {CLOCK_AHEAD_LIMIT} s ahead a Flower hub allows",
             hints=hints,
         )
-    return passed(name, f"{ahead:+.1f} s from the hub's clock, read to about a second")
+    if -(least + most) / 2 > CLOCK_BEHIND_WARN:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            f"{reading}: behind by more than {CLOCK_BEHIND_WARN} s, so nothing is keeping the node's clock. A Flower "
+            f"hub refuses a trust more than {CLOCK_BEHIND_LIMIT} s behind",
+            hints=hints,
+        )
+    return passed(name, reading)
 
 
 def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:

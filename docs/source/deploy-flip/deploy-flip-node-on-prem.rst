@@ -414,7 +414,8 @@ It checks, in this order:
   and the FL client stays up.
 - **The node has joined its hub.** trust-api's heartbeat has reached the hub, and the hub API and the FL server
   answer from the containers that use them. The node's clock is compared with the hub's: more than 5 seconds ahead
-  fails the check, and more than 60 seconds behind is a ⚠️ row.
+  or 305 behind fails the check, and a reading too close to the 5 second limit to tell, or more than 60 seconds
+  behind, is a ⚠️ row.
 - **What the network lets out.** It tries two hosts no trust needs (``example.com``, ``www.wikipedia.org``) from
   inside the stack. One that answers is a ⚠️ row naming it, for your network and governance teams, and never fails
   the check. It is a sample of two hosts, not a proof.

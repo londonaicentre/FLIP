@@ -574,11 +574,11 @@ shares, the same one as the VM node self-test, against the deployed release:
      - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
        (through the pod's proxy on Flower, as the client's own traffic goes).
    * - clock matches hub
-     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, is no more than 5 seconds ahead
-       of the hub's, read from the ``Date`` header of the hub's ``/health`` answer. More than 60 seconds behind is a
-       **warning**. A Flower hub refuses a trust more than 5 seconds ahead or 305 behind
-       (:ref:`ts-fl-clock-ahead`). On a cluster with several nodes, the FL client's node is not asked if it is
-       another one.
+     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, compared with the hub's, read
+       from the ``Date`` header of the hub's ``/health`` answer to within about a second. A Flower hub refuses a trust
+       more than 5 seconds ahead or 305 behind (:ref:`ts-fl-clock-ahead`), so either fails the row. A reading too
+       close to the 5 second limit to tell, or more than 60 seconds behind, is a **warning**. On a cluster with
+       several nodes, the FL client's node is not asked if it is another one.
    * - undeclared destinations blocked
      - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
        FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your
