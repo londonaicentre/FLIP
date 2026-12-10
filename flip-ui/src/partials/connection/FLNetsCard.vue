@@ -168,7 +168,7 @@
                     />
                 </div>
                 <div v-else-if="!!details">
-                    <pre v-highlightjs><code class="json">{{ details }}</code></pre>
+                    <pre :key="details" v-highlightjs><code class="json">{{ details }}</code></pre>
                 </div>
                 <div v-else class="h-40">
                     <AiLoader inverted />
@@ -179,8 +179,7 @@
 </template>
 
 <script setup lang="ts">
-// Theme for the lazily-highlighted JSON in the details modal — scoped to this
-// chunk now that highlight.js is no longer a global plugin (#716).
+// Theme for the lazily-highlighted JSON in the details modal, scoped to this chunk.
 import "@/assets/styles/highlightjs.css";
 
 import { computed, ref } from "vue";
@@ -191,6 +190,7 @@ import AiCard from "@/components/AiCard/AiCard.vue";
 import AiCommand from "@/components/AiCommand/AiCommand.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { useFLStatus } from "@/composables/useTrustPolls";
+import { apiPath } from "@/services/api-path";
 import { getNetDetailedStatus, IFLStatusClients } from "@/services/fl-service";
 import { ITrustResponse } from "@/services/trust-service";
 import { jobModeLabel } from "@/utils/connection-health";
@@ -209,12 +209,17 @@ const detailsError = ref<boolean>(false);
 
 const { data: flStatus } = useFLStatus();
 
+// The net whose details the flyout is showing, so a late answer for another net is dropped.
+let shownNet: string | null = null;
+let clearDetailsTimer: ReturnType<typeof setTimeout> | undefined;
+
 const hideDetails = () => {
     showDetails.value = false;
-    setTimeout(() => {
+    shownNet = null;
+    // Clear what the flyout shows once its leave transition has run.
+    clearDetailsTimer = setTimeout(() => {
         details.value = undefined;
         detailsError.value = false;
-
     }, 500);
 };
 const sortedClients = (clients: IFLStatusClients[]): IFLStatusClients[] =>
@@ -227,16 +232,24 @@ const formatBackend = (backend: "nvflare" | "flower") =>
     backend === "nvflare" ? "FLARE" : "Flower";
 
 const setAndShowDetails = async (netName: string) => {
+    // A net opened within 500 ms of closing the last one cancels that close's pending clear.
+    clearTimeout(clearDetailsTimer);
+    details.value = undefined;
+    detailsError.value = false;
+    shownNet = netName;
     showDetails.value = true;
 
     try {
-        const detailedResponse = await getNetDetailedStatus(`/fl/${netName}/status`);
-        details.value = JSON.stringify(detailedResponse, null, 2);
+        const detailedResponse = await getNetDetailedStatus(apiPath`/fl/${netName}/status`);
+        if (shownNet === netName) {
+            details.value = JSON.stringify(detailedResponse, null, 2);
+        }
     }
     catch {
-        detailsError.value = true;
+        if (shownNet === netName) {
+            detailsError.value = true;
+        }
     }
-
 };
 
 // A net the hub reports offline arrives with clients=[], so checking clients alone is vacuously

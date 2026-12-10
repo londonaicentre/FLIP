@@ -323,7 +323,8 @@ describe("TrustKitSection", () => {
             expect(await blob.text()).toBe("kit");
             expect(anchorClick).toHaveBeenCalledTimes(1);
             expect((anchorClick.mock.contexts[0] as HTMLAnchorElement).download).toBe("flip-trust-kit-GSTT.tar.gz.enc");
-            expect(revokeObjectURL).toHaveBeenCalledWith("blob:kit");
+            // A lost kit download means re-issuing the keys, so the URL outlives the click.
+            expect(revokeObjectURL).not.toHaveBeenCalled();
 
             // MainLayout shows it, so the dialog outlives a table row that leaves the page.
             expect(issuedKit.value).toEqual({

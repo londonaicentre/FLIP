@@ -103,10 +103,10 @@
                 </div>
             </header>
 
-            <!-- Lifecycle lifted out of the card grid so the grid can be the single
+            <!-- The lifecycle sits outside the card grid so the grid can be the single
                  flex-1 row. The 32px above the track is this pt-4 plus the track's my-4;
-                 the 32px below is the track's my-4 plus the grid's own p-4 (what the
-                 grid's gap-4 used to add), so no bottom padding here. -->
+                 the 32px below is the track's my-4 plus the grid's own p-4, so no bottom
+                 padding here. -->
             <div class="px-4 pt-4 shrink-0">
                 <LifecycleTrack :steps="steps" class="my-4" />
             </div>
@@ -206,6 +206,7 @@ import ProjectApproval from "@/partials/projects/ProjectApproval.vue";
 import ProjectStaging from "@/partials/projects/ProjectStaging.vue";
 import ProjectStatus from "@/partials/projects/ProjectStatus.vue";
 import { projectHasImaging } from "@/partials/projects/projectType";
+import { apiPath, errorSummary } from "@/services/api-path";
 import { approveProject,
     editProject,
     ITrustDecisions,
@@ -223,6 +224,8 @@ export interface ITrustToStage {
 }
 
 const route = useRoute();
+// The router guard admits only a UUID here; the page is reused across projects, so read it per call.
+const projectId = computed(() => route.params.projectId.toString());
 const authStore = useAuthStore();
 const errorStore = useErrorStore();
 const projectStore = useProjectStore();
@@ -333,7 +336,7 @@ const updateProjectEvent = async (update: IEditProject) => {
     const { name } = { ...project?.value };
 
     try {
-        await editProject(`/projects/${project?.value?.id}`, update);
+        await editProject(apiPath`/projects/${projectId.value}`, update);
 
         Snackbar.success({
             title: "Project Updated",
@@ -377,7 +380,7 @@ const approveProjectEvent = async (decisions: ITrustDecisions) => {
         && staged.every(t => t.status === "DECLINED" || declinedNow.has(t.id));
 
     try {
-        const response = await approveProject(`/step/project/${route.params.projectId}/approve`, decisions);
+        const response = await approveProject(apiPath`/step/project/${projectId.value}/approve`, decisions);
 
         if (response.projectStatus === "APPROVED" && !decisions.approved.length) {
             Snackbar.success({
@@ -427,7 +430,7 @@ const approveProjectEvent = async (decisions: ITrustDecisions) => {
         emit("UpdateProject");
     }
     catch (error) {
-        console.error(error);
+        console.error("[project page] Saving trust decisions failed:", errorSummary(error));
         Snackbar.error({
             title: "Unable to save trust decisions",
             text: getRefusalReason(error)
@@ -449,7 +452,7 @@ const stageProject = async (trustIds: string[]) => {
     stagingProject.value = true;
 
     try {
-        await stageProjectWithTrusts(`/projects/${project?.value?.id}/stage`, trustIds);
+        await stageProjectWithTrusts(apiPath`/projects/${projectId.value}/stage`, trustIds);
         emit("UpdateProject");
     } catch {
         Snackbar.error({
@@ -470,7 +473,7 @@ const unstageCurrentProject = async () => {
 
         unstagingProject.value = true;
 
-        await unstageProject(`/projects/${project?.value?.id}/unstage`);
+        await unstageProject(apiPath`/projects/${projectId.value}/unstage`);
 
         emit("UpdateProject");
 

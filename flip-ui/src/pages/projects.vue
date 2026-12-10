@@ -464,7 +464,7 @@ debouncedWatch(
 debouncedWatch(
     ownerFilter,
     () => {
-        ownerQueryParam.value = ownerFilter.value ? `&owner=${userId}` : "";
+        ownerQueryParam.value = ownerFilter.value ? `&owner=${encodeURIComponent(userId ?? "")}` : "";
         pageNumber.value = 1;
     },
     { debounce: 300 }
@@ -475,7 +475,7 @@ const addProject = () => {
 };
 
 const getSearchQuery = () => {
-    searchQueryParam.value = search.value ? `&search=${search.value}` : "";
+    searchQueryParam.value = search.value ? `&search=${encodeURIComponent(search.value)}` : "";
 };
 
 const updateProjectList = (pageNumberInt: number) => {
