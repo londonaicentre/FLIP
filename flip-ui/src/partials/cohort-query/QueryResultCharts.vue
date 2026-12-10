@@ -85,6 +85,7 @@ import { computed, ref, watch } from "vue";
 
 import AiChart from "@/components/AiChart/AiCohortChart.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
+import { apiPath } from "@/services/api-path";
 import { getOMOPResults } from "@/services/cohort-query-service";
 import { useProjectStore } from "@/store/project";
 
@@ -116,11 +117,9 @@ const waitingForTrusts = computed(() =>
 const { data } = useSWRV(
     () =>
     {
-        if (!projectStore.project?.query?.id) {
-            return "";
-        }
+        const queryId = projectStore.project?.query?.id;
 
-        return `/cohort/${projectStore.project?.query?.id}`;
+        return queryId ? apiPath`/cohort/${queryId}` : "";
     },
     getOMOPResults,
     {

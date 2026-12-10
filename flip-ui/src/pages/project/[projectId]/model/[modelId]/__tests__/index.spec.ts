@@ -391,9 +391,8 @@ describe("pages/project/[projectId]/model/[modelId]", () => {
         expect(firstPhase3Call?.[1]).toBe(FileUploadStatus.SCANNING);
     });
 
-    // `model-error-banner` element no longer exists in the page template —
-    // training errors now surface via Snackbar.error (see line 170). Test
-    // skipped until the banner-or-snackbar contract is re-decided.
+    // The page has no `model-error-banner`: training errors surface through
+    // Snackbar.error. Skipped until the page decides whether it also shows a banner.
     it.skip("shows a red error banner above the cards when training has errored", async () => {
         resolveModelConfigStateMock.mockResolvedValue({
             changed: true,
@@ -877,12 +876,13 @@ describe("pages/project/[projectId]/model/[modelId] — header actions follow th
 describe("pages/project/[projectId]/model/[modelId] — Initiate Training needs complete run options", () => {
     // A model that is otherwise ready: PENDING, every required file COMPLETED, a
     // query present. Only the run options decide the button from here.
-    async function mountReadyModel() {
+    async function mountReadyModel(configError: string | null = null) {
         resolveModelConfigStateMock.mockResolvedValue({
             changed: true,
             configStatus: FileUploadStatus.COMPLETED,
             jobType: "standard",
-            requiredFiles: jobTypes.standard
+            requiredFiles: jobTypes.standard,
+            configError
         });
         mockSwrvData.value = makeModel(
             [
@@ -917,6 +917,20 @@ describe("pages/project/[projectId]/model/[modelId] — Initiate Training needs 
         const wrapper = await mountReadyModel();
 
         expect(wrapper.find("[data-test='initiate-training-btn']").attributes("disabled")).toBeUndefined();
+    });
+
+    it("says why and stays disabled when config.json cannot be read", async () => {
+        const wrapper = await mountReadyModel("config.json is not a JSON object, so its job_type cannot be read");
+
+        expect(wrapper.find("[data-test='config-error-alert']").text())
+            .toContain("config.json is not a JSON object, so its job_type cannot be read");
+        expect(wrapper.find("[data-test='initiate-training-btn']").attributes("disabled")).toBeDefined();
+    });
+
+    it("shows no config error for a readable config.json", async () => {
+        const wrapper = await mountReadyModel();
+
+        expect(wrapper.find("[data-test='config-error-alert']").exists()).toBe(false);
     });
 
     it.each([

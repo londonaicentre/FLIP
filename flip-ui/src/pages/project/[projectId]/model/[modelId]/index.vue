@@ -101,6 +101,16 @@
                 <template v-if="activeTab === 'prepare'">
                     <LifecycleTrack :steps="steps" class="my-4" />
 
+                    <AiAlert
+                        v-if="configError"
+                        variant="error"
+                        data-test="config-error-alert"
+                        :close="false"
+                        class="mb-4"
+                    >
+                        {{ configError }}. Training stays disabled until a corrected config.json is uploaded.
+                    </AiAlert>
+
                     <div class="flex flex-col flex-1 min-h-0 gap-4 lg:flex-row lg:gap-4">
                         <aside
                             class="flex flex-col flex-1 lg:flex-none lg:w-[26rem] 2xl:min-w-[30rem] shrink-0
@@ -172,6 +182,7 @@ import useSWRV from "swrv";
 import { computed, onBeforeMount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
+import AiAlert from "@/components/AiAlert/AiAlert.vue";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiGuard from "@/components/AiGuard/AiGuard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
@@ -186,6 +197,7 @@ import Training from "@/partials/models/Training.vue";
 import TrainingActionsMenu from "@/partials/models/TrainingActionsMenu.vue";
 import LifecycleTrack from "@/partials/projects/LifecycleTrack.vue";
 import { routeChange } from "@/router";
+import { apiPath, errorSummary } from "@/services/api-path";
 import { resolveModelConfigState } from "@/services/file-service";
 import { getFLStatus } from "@/services/fl-service";
 import { buildModelSteps, clearJobTypesCache, DEFAULT_JOB_TYPE, editModel, fetchJobTypes, getModel, getRequiredFilesForJobType, getStatusEnumValue, type JobType, type JobTypesResponse, ModelStatusEnum } from "@/services/model-service";
@@ -196,8 +208,7 @@ import { stringArrayContainsAll } from "@/utils/helpers";
 import { Snackbar } from "@/utils/snackbar";
 
 const route = useRoute();
-const routeParams = route.params;
-const modelId = routeParams["modelId"];
+const modelId = route.params["modelId"].toString();
 const projectStore = useProjectStore();
 const project = projectStore.project;
 const authStore = useAuthStore();
@@ -216,6 +227,9 @@ const jobTypes = ref<JobTypesResponse>({});
 const currentJobType = ref<JobType>(DEFAULT_JOB_TYPE);
 const resolvedConfigFileStatus = ref<FileUploadStatus | null>(null);
 const requiredFiles = ref<string[]>([]);
+// Set when the uploaded config.json cannot be read: its job type is unknown, so training waits for a
+// corrected file rather than running the default job type.
+const configError = ref<string | null>(null);
 // Set when the job-types map could not be loaded. The required-files list is per-backend, so
 // there is no safe list to assume: the page says so and offers a retry rather than showing a
 // plausible-looking list that belongs to the other FL backend.
@@ -238,7 +252,7 @@ const loadJobTypes = async () => {
         requiredFiles.value = getRequiredFilesForJobType(jobTypes.value, DEFAULT_JOB_TYPE);
         jobTypesError.value = false;
     } catch (err) {
-        console.error("[model page] Unable to load job types:", err);
+        console.error("[model page] Unable to load job types:", errorSummary(err));
         jobTypes.value = {};
         requiredFiles.value = [];
         jobTypesError.value = true;
@@ -276,7 +290,7 @@ onBeforeMount(async () => {
 });
 
 const { data: modelData, error, mutate } = useSWRV(
-    `/step/model/${modelId}`,
+    apiPath`/step/model/${modelId}`,
     getModel,
     {
         refreshInterval: 5_000,
@@ -347,6 +361,7 @@ const runTrusts = computed(() => modelData.value?.trusts?.map(t => t.id) ?? []);
 
 const readyToTrain = computed(() => {
     return !trainingStartedOrStopped.value
+        && !configError.value
         && allFilesUploaded.value
         && allFilesPassScan.value
         && !!modelData.value?.query;
@@ -373,6 +388,7 @@ watch([modelData, jobTypes], async () => {
             resolvedConfigFileStatus.value = resolved.configStatus;
             currentJobType.value = resolved.jobType;
             requiredFiles.value = resolved.requiredFiles;
+            configError.value = resolved.configError;
         }
 
         allFilesUploaded.value = stringArrayContainsAll(
@@ -441,7 +457,7 @@ const closeEditModelDrawer = () => {
 const updateModelEvent = async (updated: IEditModel) => {
     modelUpdating.value = true;
     try {
-        await editModel(`/model/${modelData.value?.modelId}`, updated);
+        await editModel(apiPath`/model/${modelId}`, updated);
         await update();
 
         Snackbar.success({

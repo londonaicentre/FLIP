@@ -145,6 +145,14 @@ describe("trust-service", () => {
             expect(result).toEqual(decisions);
         });
 
+        it("keeps a crafted trust id inside its path segment", async () => {
+            vi.mocked(_http.get).mockResolvedValue({ data: [] } as never);
+
+            await getTrustDecisions("../users/u-1");
+
+            expect(_http.get).toHaveBeenCalledWith("/trust/..%2Fusers%2Fu-1/decisions");
+        });
+
         it("returns [] when the backend body is not an array", async () => {
             // My Trust filters this list into its two sections; a non-array body would throw there.
             vi.mocked(_http.get).mockResolvedValue({ data: { error: "oops" } } as never);

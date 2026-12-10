@@ -13,9 +13,37 @@
 
 // Vite plugins (`vite-plugin-pages`, `vite-plugin-vue-layouts-next`) expose
 // route config via virtual modules at build time; vitest can't resolve them,
-// so stub them before the router module is loaded. Also short-circuit
+// so stub them before the router module is loaded with the routes the id guard
+// cares about, named as vite-plugin-pages names them. Also short-circuit
 // authCheck so the global beforeEach guard is a no-op during tests.
-vi.mock("virtual:generated-pages", () => ({ default: [] }));
+vi.mock("virtual:generated-pages", () => {
+    const page = { render: () => null };
+
+    return {
+        default: [
+            {
+                name: "Projects",
+                path: "/projects",
+                component: page
+            },
+            {
+                name: "Page Not Found",
+                path: "/:PageNotFound(.*)*",
+                component: page
+            },
+            {
+                name: "Project",
+                path: "/project/:projectId",
+                component: page
+            },
+            {
+                name: "Model",
+                path: "/project/:projectId/model/:modelId",
+                component: page
+            }
+        ]
+    };
+});
 vi.mock("virtual:generated-layouts", () => ({ setupLayouts: (r: unknown) => r }));
 vi.mock("@/utils/auth", () => ({ authCheck: vi.fn((_to, _from, next) => next?.()) }));
 vi.mock("@/router/progress", () => ({
@@ -23,6 +51,7 @@ vi.mock("@/router/progress", () => ({
     doneRouteProgress: vi.fn()
 }));
 
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouteLocationNormalized } from "vue-router";
 
@@ -31,7 +60,11 @@ import router, { afterEachGuard,
     handleRouteError,
     routeChange } from "@/router";
 import { doneRouteProgress, startRouteProgress } from "@/router/progress";
+import { useErrorStore } from "@/store/error";
 import { authCheck } from "@/utils/auth";
+
+const PROJECT_ID = "6fcbdd40-3675-45c9-899e-1a005e5245ba";
+const MODEL_ID = "6292d9ec-e821-4e4a-814e-3a315a4cb95e";
 
 describe("routeChange", () => {
     let pushSpy: ReturnType<typeof vi.spyOn>;
@@ -40,6 +73,11 @@ describe("routeChange", () => {
     beforeEach(() => {
         pushSpy = vi.spyOn(router, "push").mockResolvedValue();
         backSpy = vi.spyOn(router, "back").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        pushSpy.mockRestore();
+        backSpy.mockRestore();
     });
 
     it.each([
@@ -59,12 +97,11 @@ describe("routeChange", () => {
         expect(pushSpy).toHaveBeenCalledWith({ path });
     });
 
-    it("changePassword pushes /auth/change-password with email param", () => {
+    it("changePassword carries the email in history state, not the URL", () => {
         routeChange.changePassword("a@b.com");
-        // Name-based: route params only resolve against a named route.
         expect(pushSpy).toHaveBeenCalledWith({
             name: "ChangePassword",
-            params: { email: "a@b.com" }
+            state: { email: "a@b.com" }
         });
     });
 
@@ -74,14 +111,61 @@ describe("routeChange", () => {
     });
 });
 
+describe("malformed route ids", () => {
+    // A real navigation through the router and its guards: vue-router decodes the
+    // params before any guard sees them, which is what makes the crafted URL dangerous.
+    beforeEach(async () => {
+        setActivePinia(createPinia());
+        await router.push("/projects");
+    });
+
+    it.each([
+        ["an encoded traversal in projectId", "/project/..%2F..%2Fusers%2Fabc%3Fx%3D1"],
+        ["a non-UUID projectId", "/project/not-a-uuid"],
+        ["a non-UUID modelId", `/project/${PROJECT_ID}/model/..%2F..%2Ffl%2Fstop`],
+        ["a UUID with a trailing path", `/project/${PROJECT_ID}%2F..%2Fx`]
+    ])("renders the 404 page for %s and keeps the URL", async (_case, url) => {
+        await router.push(url);
+
+        expect(router.currentRoute.value.name).toBe("Page Not Found");
+        // The same address, up to how vue-router spells it ("=" needs no encoding in a path).
+        expect(decodeURIComponent(router.currentRoute.value.fullPath)).toBe(decodeURIComponent(url));
+    });
+
+    it("hands no decoded traversal to a page", async () => {
+        await router.push("/project/..%2F..%2Fusers%2Fabc%3Fx%3D1");
+
+        expect(router.currentRoute.value.params.projectId).toBeUndefined();
+    });
+
+    it.each([
+        ["Project", `/project/${PROJECT_ID}`],
+        ["Project", `/project/${PROJECT_ID.toUpperCase()}`],
+        ["Model", `/project/${PROJECT_ID}/model/${MODEL_ID}`]
+    ])("opens %s for a UUID id (%s)", async (name, url) => {
+        await router.push(url);
+
+        expect(router.currentRoute.value.name).toBe(name);
+    });
+});
+
 describe("navigation guards", () => {
-    // Minimal RouteLocationNormalized stand-in — the guards only read `fullPath`.
-    const to = { fullPath: "/projects" } as RouteLocationNormalized;
-    const from = { fullPath: "/" } as RouteLocationNormalized;
+    // Minimal RouteLocationNormalized stand-in — the guards only read `fullPath`, `path` and `params`.
+    const to = {
+        fullPath: "/projects",
+        path: "/projects",
+        params: {}
+    } as RouteLocationNormalized;
+    const from = {
+        fullPath: "/",
+        path: "/",
+        params: {}
+    } as RouteLocationNormalized;
     const assignMock = vi.fn();
 
     beforeEach(() => {
         vi.clearAllMocks();
+        setActivePinia(createPinia());
         sessionStorage.clear();
         // The test DOM cannot load a page through window.location.assign;
         // stub it so the reload path is observable (and silent).
@@ -125,18 +209,30 @@ describe("navigation guards", () => {
         expect(assignMock).toHaveBeenCalledWith("/projects");
     });
 
-    it("handleRouteError does not reload a second time once the guard flag is set", () => {
+    it("handleRouteError shows the error banner instead of reloading a second time", () => {
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
         sessionStorage.setItem("flip:chunk-reload", "1");
         handleRouteError(new Error("error loading dynamically imported module"), to);
 
         expect(assignMock).not.toHaveBeenCalled();
+        expect(useErrorStore().hasError).toBe(true);
+        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("error loading dynamically imported module"));
     });
 
-    it("handleRouteError ignores non-chunk errors", () => {
+    it("handleRouteError logs any other navigation error and shows the error banner without reloading", () => {
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
         handleRouteError(new Error("some unrelated navigation error"), to);
 
         expect(assignMock).not.toHaveBeenCalled();
         expect(sessionStorage.getItem("flip:chunk-reload")).toBeNull();
+        expect(useErrorStore().hasError).toBe(true);
+        expect(consoleError).toHaveBeenCalledWith("[router] Navigation to /projects failed: some unrelated navigation error");
+    });
+
+    it("handleRouteError leaves the error banner alone when it reloads for a stale chunk", () => {
+        handleRouteError(new Error("Failed to fetch dynamically imported module: /assets/x.js"), to);
+
+        expect(useErrorStore().hasError).toBe(false);
     });
 
     it("handleRouteError coerces a non-Error rejection to a string before matching", () => {

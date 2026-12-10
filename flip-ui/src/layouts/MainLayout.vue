@@ -28,7 +28,7 @@
             />
         </AiHeader>
 
-        <!-- Main Content (full-width — sidebar removed in favour of top nav) -->
+        <!-- Main content spans the full width; navigation lives in the header. -->
         <AiErrorAlert v-if="errorStore.hasError" />
 
         <main class="relative flex w-full overflow-auto grow focus:outline-none bg-body dark:bg-dark-surface">
@@ -71,6 +71,7 @@ import { usePermissions } from "@/composables/usePermissions";
 import DeploymentMode from "@/pages/DeploymentMode.vue";
 import CreateModelModal from "@/partials/models/CreateModelModal.vue";
 import TrustKitModal from "@/partials/trusts/TrustKitModal.vue";
+import { apiPath } from "@/services/api-path";
 import { getProject } from "@/services/project-service";
 import { getCurrentUser } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
@@ -133,12 +134,15 @@ watch(isDark, () => {
     siteSettings.toggleDarkMode(isDark.value);
 }, { immediate: true });
 
-// if route.params.projectId is falsy, don't fetch
+// Outside a project route there is no project to fetch. The Cypress build stops the poll so a spec's
+// intercepts are not hit again mid-assertion.
 const { data, mutate, error } = useSWRV(
-    () => route.params.projectId && `/projects/${route.params.projectId}`,
+    () => (typeof route.params.projectId === "string" && route.params.projectId
+        ? apiPath`/projects/${route.params.projectId}`
+        : null),
     getProject,
     {
-        refreshInterval: !window.Cypress ? 5_000 : 0,
+        refreshInterval: import.meta.env.VITE_E2E === "true" ? 0 : 5_000,
         dedupingInterval: 5_000,
         revalidateOnFocus: false,
         shouldRetryOnError: true,

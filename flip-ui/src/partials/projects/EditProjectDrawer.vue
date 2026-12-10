@@ -241,6 +241,7 @@ import AiDialogOverlay from "@/components/AiDialogOverlay/AiDialogOverlay.vue";
 import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import AiSwitch from "@/components/AiSwitch/AiSwitch.vue";
 import router from "@/router";
+import { apiPath } from "@/services/api-path";
 import { deleteProject } from "@/services/project-service";
 import { IProjectUserLookup } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
@@ -312,7 +313,7 @@ const confirmDeleteProject = async () => {
     submittingDeleteProject.value = true;
 
     try {
-        await deleteProject(`/projects/${props.id}`);
+        await deleteProject(apiPath`/projects/${props.id}`);
     } catch {
         Snackbar.error({
             title: "Unable to delete this project",

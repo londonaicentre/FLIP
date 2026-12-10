@@ -110,6 +110,29 @@ const stopTrainingAction = async () => {
     }
 };
 
+const RESULT_DOWNLOAD_GAP_MS = 1_000;
+
+// The results are presigned object-store URLs. Anything else (javascript:, data:) is not followed.
+const isWebUrl = (url: string): boolean => {
+    try {
+        const { protocol } = new URL(url);
+
+        return protocol === "https:" || protocol === "http:";
+    } catch {
+        return false;
+    }
+};
+
+const startDownload = (url: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    // A download, not a navigation away from the app; the object store names the file.
+    a.setAttribute("download", "");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+};
+
 const downloadTrainingResults = async () => {
     try {
         const urls = await getDownloadUrlForResults(modelId);
@@ -121,12 +144,23 @@ const downloadTrainingResults = async () => {
 
             return;
         }
-        urls.forEach((url) => {
-            const element = document.createElement("a");
-            element.setAttribute("href", url);
-            element.click();
-            element.remove();
-        });
+        const downloads = urls.filter(isWebUrl);
+        if (downloads.length < urls.length) {
+            console.error(`[results] Ignored ${urls.length - downloads.length} result URL(s) that are not http(s)`);
+        }
+        if (!downloads.length) {
+            throw new Error("No result URL is http(s)");
+        }
+        // A browser can drop a download that starts while the previous one is still being negotiated,
+        // so the files start one after another.
+        downloads.forEach((url, i) => setTimeout(() => startDownload(url), i * RESULT_DOWNLOAD_GAP_MS));
+        if (downloads.length > 1) {
+            Snackbar.show({
+                title: "Downloading results",
+                text: `${downloads.length} result files will download one after another. `
+                    + "Your browser may ask you to allow multiple downloads."
+            });
+        }
     }
     catch {
         Snackbar.error({

@@ -179,6 +179,7 @@ import AiDialogOverlay from "@/components/AiDialogOverlay/AiDialogOverlay.vue";
 import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import { usePermissions } from "@/composables/usePermissions";
 import router from "@/router";
+import { apiPath } from "@/services/api-path";
 import { deleteModel } from "@/services/model-service";
 import { useAuthStore } from "@/store/auth";
 import { useErrorStore } from "@/store/error";
@@ -229,7 +230,7 @@ const confirmDeleteModel = async () => {
     submittingDeleteModel.value = true;
 
     try {
-        await deleteModel(`/model/${props.id}`);
+        await deleteModel(apiPath`/model/${props.id}`);
     } catch {
         Snackbar.error({
             title: "Unable to delete this model",

@@ -20,6 +20,7 @@ import { IS_DEMO } from "@/demo/bootstrap";
 import { FileUploadStatus } from "@/interfaces/model/types";
 
 import { _http } from "./api";
+import { apiPath, errorSummary } from "./api-path";
 import { DEFAULT_JOB_TYPE,
     getRequiredFilesForJobType,
     isValidJobType,
@@ -100,17 +101,25 @@ export const downloadModelFile = async (url: string): Promise<Blob> => {
     return response.blob();
 };
 
+/** The uploaded `config.json` is not a JSON object, so the job type it declares cannot be read. */
+export class ModelConfigUnreadableError extends Error {
+    constructor(options?: ErrorOptions) {
+        super("config.json is not a JSON object, so its job_type cannot be read", options);
+        this.name = "ModelConfigUnreadableError";
+    }
+}
+
 /**
  * Fetches and parses the `config.json` file for a model.
  *
- * Returns `null` for legitimate "no usable config" cases — a 404 (file not
- * yet uploaded) or unparseable JSON. Transient network/server errors
- * (5xx, CORS, timeout) are re-thrown so the caller can distinguish "config
- * genuinely missing" from "we couldn't reach S3 right now" and retry on the
- * next poll instead of silently locking in a default.
+ * Returns `null` when the file has not been uploaded (404). Throws
+ * `ModelConfigUnreadableError` when it is not a JSON object: the researcher has
+ * to fix the file, and treating it as missing would silently train the default
+ * job type. Transient network/server errors (5xx, CORS, timeout) are re-thrown
+ * so the caller can retry on the next poll instead of locking in a default.
  */
 export const getModelConfig = async (modelId: string): Promise<IModelConfig | null> => {
-    const path = `/files/model/${modelId}/${encodeURIComponent("config.json")}`;
+    const path = apiPath`/files/model/${modelId}/config.json`;
     let blob: Blob;
     try {
         blob = await downloadModelFile(path);
@@ -120,26 +129,24 @@ export const getModelConfig = async (modelId: string): Promise<IModelConfig | nu
         }
         throw error;
     }
+    let config: unknown;
     try {
-        const text = await blob.text();
-
-        return JSON.parse(text) as IModelConfig;
+        config = JSON.parse(await blob.text());
     } catch (error) {
-        console.warn(
-            `[getModelConfig] config.json for model ${modelId} could not be parsed; treating as missing:`,
-            error
-        );
-
-        return null;
+        throw new ModelConfigUnreadableError({ cause: error });
     }
+    if (typeof config !== "object" || config === null || Array.isArray(config)) {
+        throw new ModelConfigUnreadableError();
+    }
+
+    return config as IModelConfig;
 };
 
 /**
  * Extracts the job_type from `config.json`, validating against available job
- * types from the API. Returns the default for "no usable config" cases (file
- * missing, unparseable, missing/invalid `job_type` field). Transient fetch
- * failures from `getModelConfig` propagate so the caller can decide retry
- * policy.
+ * types from the API. Returns the default when the file is missing or declares
+ * no known `job_type`. An unreadable file and transient fetch failures from
+ * `getModelConfig` propagate so the caller can decide what to show and retry.
  *
  * `jobTypes` is passed in rather than fetched here so the page owns the single
  * `fetchJobTypes` call and the single place its failure is surfaced.
@@ -154,10 +161,6 @@ export const getJobTypeFromConfig = async (
         return config.job_type;
     }
 
-    // Default to standard if:
-    // - config.json hasn't been uploaded (404)
-    // - config.json doesn't have job_type field
-    // - job_type has an invalid/unknown value
     return DEFAULT_JOB_TYPE;
 };
 
@@ -169,7 +172,9 @@ export const getJobTypeFromConfig = async (
  * poll will retry because `previousStatus` was not advanced).
  *
  * `{ changed: true, ... }` — caller updates its tracker and downstream refs
- * (`currentJobType`, `requiredFiles`) from the returned values.
+ * (`currentJobType`, `requiredFiles`) from the returned values. `configError`
+ * is set when the uploaded `config.json` could not be read; training must wait
+ * for a corrected file.
  *
  * Only the `changed: true` arm exposes `configStatus`/`jobType`/`requiredFiles`,
  * so a caller cannot accidentally read filler values from a no-op result.
@@ -181,6 +186,7 @@ export type IResolvedConfigState =
         configStatus: FileUploadStatus | null;
         jobType: JobType;
         requiredFiles: string[];
+        configError: string | null;
     };
 
 /**
@@ -215,19 +221,23 @@ export const resolveModelConfigState = async (
     }
 
     let jobType: JobType = DEFAULT_JOB_TYPE;
+    let configError: string | null = null;
     if (configFile && configStatus === FileUploadStatus.COMPLETED) {
         try {
             jobType = await getJobTypeFromConfig(modelId, jobTypes);
         } catch (error) {
-            // Transient fetch failure (5xx, network, CORS). Reporting "no
-            // change" leaves previousStatus intact so the next poll re-attempts
-            // the fetch instead of locking in DEFAULT_JOB_TYPE for the session.
-            console.warn(
-                `[resolveModelConfigState] Failed to fetch config.json for model ${modelId}; will retry on next poll:`,
-                error
-            );
+            if (!(error instanceof ModelConfigUnreadableError)) {
+                // Transient fetch failure (5xx, network, CORS). Reporting "no
+                // change" leaves previousStatus intact so the next poll re-attempts
+                // the fetch instead of locking in DEFAULT_JOB_TYPE for the session.
+                console.warn(
+                    `[resolveModelConfigState] Failed to fetch config.json for model ${modelId}; will retry on next poll:`,
+                    errorSummary(error)
+                );
 
-            return { changed: false };
+                return { changed: false };
+            }
+            configError = error.message;
         }
     }
 
@@ -241,7 +251,8 @@ export const resolveModelConfigState = async (
         changed: true,
         configStatus,
         jobType,
-        requiredFiles: getRequiredFilesForJobType(jobTypes, jobType)
+        requiredFiles: getRequiredFilesForJobType(jobTypes, jobType),
+        configError
     };
 };
 

@@ -12,6 +12,7 @@
  */
 
 import { _http } from "./api";
+import { apiPath } from "./api-path";
 
 // Wire vocabulary for one probed service inside a trust's health snapshot.
 // Array and union derive from one literal so the runtime guard in
@@ -89,7 +90,7 @@ export interface ITrustDecision {
 }
 
 export async function getTrustDecisions(trustId: string): Promise<ITrustDecision[]> {
-    const response = await _http.get<ITrustDecision[]>(`/trust/${trustId}/decisions`);
+    const response = await _http.get<ITrustDecision[]>(apiPath`/trust/${trustId}/decisions`);
 
     return Array.isArray(response.data) ? response.data : [];
 }
@@ -115,20 +116,20 @@ export interface ITrustKitDownload {
 }
 
 export async function getTrustKitStatus(trustId: string): Promise<ITrustKitStatus> {
-    const response = await _http.get<ITrustKitStatus>(`/trust/${trustId}/kit`);
+    const response = await _http.get<ITrustKitStatus>(apiPath`/trust/${trustId}/kit`);
 
     return response.data;
 }
 
 export async function downloadTrustKit(trustId: string): Promise<ITrustKitDownload> {
-    const response = await _http.post<ITrustKitDownload>(`/trust/${trustId}/kit`);
+    const response = await _http.post<ITrustKitDownload>(apiPath`/trust/${trustId}/kit`);
 
     return response.data;
 }
 
 // Replaces the trust's keys: the kit installed at the site stops working. The hub checks the typed code again.
 export async function rotateTrustKit(trustId: string, confirmCode: string): Promise<ITrustKitDownload> {
-    const response = await _http.post<ITrustKitDownload>(`/trust/${trustId}/kit/rotate`, { confirm_code: confirmCode });
+    const response = await _http.post<ITrustKitDownload>(apiPath`/trust/${trustId}/kit/rotate`, { confirm_code: confirmCode });
 
     return response.data;
 }
@@ -227,13 +228,13 @@ export interface IAutoUpgradeSettings {
 }
 
 export async function getAutoUpgrade(trustId: string): Promise<IAutoUpgrade> {
-    const response = await _http.get<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade`);
+    const response = await _http.get<IAutoUpgrade>(apiPath`/trust/${trustId}/auto-upgrade`);
 
     return response.data;
 }
 
 export async function updateAutoUpgrade(trustId: string, settings: IAutoUpgradeSettings): Promise<IAutoUpgrade> {
-    const response = await _http.put<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade`, settings);
+    const response = await _http.put<IAutoUpgrade>(apiPath`/trust/${trustId}/auto-upgrade`, settings);
 
     return response.data;
 }
@@ -259,7 +260,7 @@ export async function getAutoUpgradeFleet(): Promise<IAutoUpgradeFleetRow[]> {
 }
 
 export async function clearAutoUpgradeFailure(trustId: string): Promise<IAutoUpgrade> {
-    const response = await _http.post<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade/clear-failure`);
+    const response = await _http.post<IAutoUpgrade>(apiPath`/trust/${trustId}/auto-upgrade/clear-failure`);
 
     return response.data;
 }

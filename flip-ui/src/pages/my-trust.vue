@@ -236,6 +236,7 @@ import TrustRequestCard from "@/partials/trusts/TrustRequestCard.vue";
 import TrustSettingsDrawer from "@/partials/trusts/TrustSettingsDrawer.vue";
 import TrustSummaryStrip from "@/partials/trusts/TrustSummaryStrip.vue";
 import { routeChange } from "@/router";
+import { apiPath } from "@/services/api-path";
 import { approveProject } from "@/services/project-service";
 import {     clearAutoUpgradeFailure,
     getAutoUpgrade,
@@ -470,7 +471,7 @@ const confirmDecision = async () => {
     const trustId = selectedId.value;
     submitting.value = true;
     try {
-        const response = await approveProject(`/step/project/${decision.projectId}/approve`, {
+        const response = await approveProject(apiPath`/step/project/${decision.projectId}/approve`, {
             approved: approve ? [trustId] : [],
             declined: approve ? [] : [trustId]
         });

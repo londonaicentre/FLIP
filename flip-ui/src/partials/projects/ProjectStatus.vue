@@ -323,6 +323,7 @@ import { useRoute } from "vue-router";
 import AiAlert from "@/components/AiAlert/AiAlert.vue";
 import AiSkeleton from "@/components/AiSkeleton/AiSkeleton.vue";
 import useErrorHandler from "@/composables/useErrorHandler";
+import { apiPath } from "@/services/api-path";
 import { getImagingProjectsStatus, IImagingProjectStatus } from "@/services/project-service";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
 
@@ -351,7 +352,7 @@ const { data, error } = useSWRV(
             return "";
         }
 
-        return `/projects/${route.params.projectId}/image/status`;
+        return apiPath`/projects/${String(route.params.projectId)}/image/status`;
     },
     getImagingProjectsStatus,
     {

@@ -179,8 +179,7 @@
 </template>
 
 <script setup lang="ts">
-// Theme for the lazily-highlighted JSON in the details modal — scoped to this
-// chunk now that highlight.js is no longer a global plugin (#716).
+// Theme for the lazily-highlighted JSON in the details modal, scoped to this chunk.
 import "@/assets/styles/highlightjs.css";
 
 import { computed, ref } from "vue";
@@ -191,6 +190,7 @@ import AiCard from "@/components/AiCard/AiCard.vue";
 import AiCommand from "@/components/AiCommand/AiCommand.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { useFLStatus } from "@/composables/useTrustPolls";
+import { apiPath } from "@/services/api-path";
 import { getNetDetailedStatus, IFLStatusClients } from "@/services/fl-service";
 import { ITrustResponse } from "@/services/trust-service";
 import { jobModeLabel } from "@/utils/connection-health";
@@ -230,7 +230,7 @@ const setAndShowDetails = async (netName: string) => {
     showDetails.value = true;
 
     try {
-        const detailedResponse = await getNetDetailedStatus(`/fl/${netName}/status`);
+        const detailedResponse = await getNetDetailedStatus(apiPath`/fl/${netName}/status`);
         details.value = JSON.stringify(detailedResponse, null, 2);
     }
     catch {

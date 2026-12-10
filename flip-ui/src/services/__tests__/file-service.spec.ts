@@ -31,6 +31,7 @@ import { deleteModelFile,
     getJobTypeFromConfig,
     getModelConfig,
     getModelFileDownloadUrl,
+    ModelConfigUnreadableError,
     processScannedFile,
     resolveModelConfigState } from "@/services/file-service";
 import { DEFAULT_JOB_TYPE } from "@/services/model-service";
@@ -56,10 +57,9 @@ const jobTypes = {
 };
 
 // downloadModelFile (and everything built on it: getJobTypeFromConfig,
-// resolveModelConfigState, getModelConfig) now fetches in two stages: an
-// axios call to flip-api for a presigned URL, then a `fetch` for the actual
-// bytes. These helpers mock both stages together so call sites read like the
-// old single-mock setup.
+// resolveModelConfigState, getModelConfig) fetches in two stages: an axios
+// call to flip-api for a presigned URL, then a `fetch` for the actual bytes.
+// These helpers mock both stages together.
 const mockPresignedDownload = (blob: Blob) => {
     httpGet.mockResolvedValueOnce({
         data: {
@@ -102,10 +102,9 @@ describe("getJobTypeFromConfig", () => {
         expect(result).toBe(DEFAULT_JOB_TYPE);
     });
 
-    it("falls back to DEFAULT_JOB_TYPE when config.json cannot be parsed", async () => {
+    it("refuses to guess a job type when config.json cannot be parsed", async () => {
         mockPresignedDownload(new Blob(["not-json"], { type: "application/json" }));
-        const result = await getJobTypeFromConfig("model-4", jobTypes);
-        expect(result).toBe(DEFAULT_JOB_TYPE);
+        await expect(getJobTypeFromConfig("model-4", jobTypes)).rejects.toThrow(ModelConfigUnreadableError);
     });
 
     it("falls back to DEFAULT_JOB_TYPE when config.json is not yet uploaded (404)", async () => {
@@ -193,6 +192,37 @@ describe("resolveModelConfigState", () => {
         expect(result.jobType).toBe("diffusion");
         expect(result.requiredFiles).toEqual(jobTypes.diffusion);
         expect(httpGet).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["is not JSON", "{ job_type: diffusion"],
+        ["is JSON but not an object", "[\"diffusion\"]"]
+    ])("reports an unreadable config.json that %s, so the page can say so", async (_case, body) => {
+        mockPresignedDownload(new Blob([body]));
+        const files = [{
+            name: "config.json",
+            status: FileUploadStatus.COMPLETED
+        }];
+        const result = await resolveModelConfigState(
+            files,
+            FileUploadStatus.SCANNING,
+            jobTypes,
+            "model-id"
+        );
+        if (!result.changed) throw new Error("expected changed:true");
+        expect(result.configStatus).toBe(FileUploadStatus.COMPLETED);
+        expect(result.configError).toBe("config.json is not a JSON object, so its job_type cannot be read");
+    });
+
+    it("clears the config error once config.json resolves", async () => {
+        mockConfigJson({ job_type: "diffusion" });
+        const files = [{
+            name: "config.json",
+            status: FileUploadStatus.COMPLETED
+        }];
+        const result = await resolveModelConfigState(files, FileUploadStatus.SCANNING, jobTypes, "model-id");
+        if (!result.changed) throw new Error("expected changed:true");
+        expect(result.configError).toBeNull();
     });
 
     it("resets to defaults when config.json is removed", async () => {
@@ -288,12 +318,12 @@ describe("getModelConfig", () => {
         expect(result).toEqual({ job_type: "diffusion" });
     });
 
-    it("URL-encodes the literal config.json filename", async () => {
+    it("requests config.json under the model's own path segment", async () => {
         mockConfigJson({});
 
-        await getModelConfig("m-1");
+        await getModelConfig("../m-2");
 
-        expect(httpGet).toHaveBeenCalledWith("/files/model/m-1/config.json");
+        expect(httpGet).toHaveBeenCalledWith("/files/model/..%2Fm-2/config.json");
     });
 
     it("returns null when config.json is not yet uploaded (404)", async () => {
@@ -304,18 +334,12 @@ describe("getModelConfig", () => {
         expect(result).toBeNull();
     });
 
-    it("returns null on unparseable JSON so callers fall back to defaults", async () => {
-        // The model could legitimately have a half-uploaded config.json
-        // that's not yet valid JSON; treating that as "missing" lets the
-        // poller retry on the next tick instead of crashing.
-        const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    it("throws ModelConfigUnreadableError on unparseable JSON rather than treating it as missing", async () => {
+        // It is read only once its upload has completed and passed the scan, so a bad file
+        // is the researcher's to fix, not a partial upload.
         mockPresignedDownload(new Blob(["not-json"]));
 
-        const result = await getModelConfig("m-1");
-
-        expect(result).toBeNull();
-        expect(consoleWarn).toHaveBeenCalled();
-        consoleWarn.mockRestore();
+        await expect(getModelConfig("m-1")).rejects.toThrow(ModelConfigUnreadableError);
     });
 
     it("re-throws non-404 axios errors so callers can retry", async () => {

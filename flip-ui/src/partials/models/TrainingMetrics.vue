@@ -167,6 +167,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 import AiMetricsChart from "@/components/AiChart/AiModelMetricsChart.vue";
+import { apiPath } from "@/services/api-path";
 import { getModelMetrics, type IModelMetricData } from "@/services/model-service";
 import { useProjectStore } from "@/store/project";
 
@@ -176,11 +177,11 @@ interface ITrainingMetricsProps {
 
 const props = defineProps<ITrainingMetricsProps>();
 
-const params = useRoute().params;
+const modelId = String(useRoute().params.modelId);
 const projectStore = useProjectStore();
 
 const { data } = useSWRV(
-    `/model/${params.modelId}/metrics`,
+    apiPath`/model/${modelId}/metrics`,
     getModelMetrics,
     {
         refreshInterval: props.inProgress ? 5_000 : 0,

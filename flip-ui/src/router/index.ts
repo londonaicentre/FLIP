@@ -20,12 +20,14 @@ import { createRouter,
     createWebHistory,
     NavigationFailure,
     NavigationGuardNext,
-    RouteLocationNormalized } from "vue-router";
+    RouteLocationNormalized,
+    RouteLocationRaw } from "vue-router";
 
 const routes = setupLayouts(generatedRoutes);
 
 import { IS_DEMO } from "@/demo/bootstrap";
 import { doneRouteProgress, startRouteProgress } from "@/router/progress";
+import { useErrorStore } from "@/store/error";
 import { authCheck } from "@/utils/auth";
 
 // Guards a one-time reload when a lazy route chunk fails to load (see handleRouteError).
@@ -46,13 +48,54 @@ const router = createRouter({
 // them through real navigations is flaky in the test DOM, where window.location and
 // lazy-chunk imports aren't implemented.
 
-/** beforeEach: start the top-of-page progress bar, then run the auth guard. */
+// Every hub id a route carries (projectId, modelId) is a UUID. The pages put these params into API
+// paths, and vue-router decodes them first, so `/project/..%2F..%2Fusers` would otherwise reach a page
+// as projectId "../../users" and send its requests to another hub endpoint.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The 404 page in place of `to` when any `*Id` param is not a UUID, else null. The address bar keeps the
+ * URL that was asked for.
+ */
+export const malformedIdRedirect = (to: RouteLocationNormalized): RouteLocationRaw | null => {
+    const malformed = Object.entries(to.params)
+        .some(([name, value]) => name.endsWith("Id") && !(typeof value === "string" && UUID_PATTERN.test(value)));
+    if (!malformed) {
+        return null;
+    }
+
+    // `to.path` is still percent-encoded and the catch-all param encodes again, so hand it decoded segments.
+    const segments = to.path.slice(1).split("/").map(segment => {
+        try {
+            return decodeURIComponent(segment);
+        } catch {
+            return segment;
+        }
+    });
+
+    return {
+        name: "Page Not Found",
+        params: { PageNotFound: segments },
+        query: to.query,
+        hash: to.hash,
+        replace: true
+    };
+};
+
+/** beforeEach: start the top-of-page progress bar, refuse malformed ids, then run the auth guard. */
 export const beforeEachGuard = (
     to: RouteLocationNormalized,
     from: RouteLocationNormalized,
     next: NavigationGuardNext
 ): void => {
     startRouteProgress();
+
+    const notFound = malformedIdRedirect(to);
+    if (notFound) {
+        next(notFound);
+
+        return;
+    }
 
     // The public demo has no Cognito and no backend, so every /auth/* page is a
     // dead end there. Access Request is the one that matters: it renders a form
@@ -90,7 +133,9 @@ export const afterEachGuard = (
 // has replaced the hashed chunk files this still-open tab references — recover
 // by doing a single full reload to fetch the fresh index.html (and its current
 // chunk manifest). The sessionStorage flag stops this looping if the failure
-// is something other than a stale deploy.
+// is something other than a stale deploy. Any other navigation error (a
+// throwing guard, a second chunk failure) is logged and shown on the error
+// banner, so a broken navigation is never a silent dead click.
 export const handleRouteError = (error: unknown, to: RouteLocationNormalized): void => {
     doneRouteProgress();
     const message = error instanceof Error ? error.message : String(error);
@@ -100,7 +145,11 @@ export const handleRouteError = (error: unknown, to: RouteLocationNormalized): v
     if (isChunkLoadError && !sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
         sessionStorage.setItem(CHUNK_RELOAD_KEY, "1");
         window.location.assign(to.fullPath);
+
+        return;
     }
+    console.error(`[router] Navigation to ${to.path} failed: ${message}`);
+    useErrorStore().setError();
 };
 
 router.beforeEach(beforeEachGuard);
@@ -154,10 +203,14 @@ export const routeChange = {
     notAllowed: (): void => {
         router.push({ path: "/403" });
     },
+    /**
+     * Change route to the password reset page, prefilled with the signed-in user's email. The email
+     * travels in history state rather than the URL, which would keep it in browser history and logs.
+     */
     changePassword: (email: string): void => {
         router.push({
             name: "ChangePassword",
-            params: { email }
+            state: { email }
         });
     },
     newPassword: (): void => {

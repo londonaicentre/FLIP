@@ -125,6 +125,7 @@ import { object } from "yup";
 import AiAlert from "@/components/AiAlert/AiAlert.vue";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiInput from "@/components/AiInput/AiInput.vue";
+import { errorSummary } from "@/services/api-path";
 import { IProjectUserLookup, lookupProjectUser } from "@/services/user-service";
 import { emailValidation } from "@/utils/forms/validation";
 
@@ -189,7 +190,7 @@ const submit = async(v: unknown, { resetForm }: {resetForm: () => void} ): Promi
 
         resetForm();
     } catch (e) {
-        console.log(e);
+        console.error("[project users] User lookup failed:", errorSummary(e));
         if ((e as AxiosError).response?.status === 404) {
             return handleError(`${email} cannot be found`);
         }
