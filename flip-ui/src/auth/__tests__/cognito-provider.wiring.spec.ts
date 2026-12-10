@@ -33,16 +33,22 @@ const jwt = (payload: object) => `${b64url({ alg: "none" })}.${b64url(payload)}.
 const PREFIX = "CognitoIdentityServiceProvider.client-1";
 const ACCESS_TOKEN_KEY = `${PREFIX}.u1.accessToken`;
 
+// An access token as Cognito issues it. `origin_jti` is set while token
+// revocation is on (the pool default), and makes Amplify's local sign-out
+// revoke the refresh token too.
+const accessJwt = (exp: number) => jwt({
+    sub: "u1",
+    username: "u1",
+    origin_jti: "jti-1",
+    iat: exp - 3600,
+    exp
+});
+
 // What Amplify itself stores after a successful signIn.
 const seedTokens = (opts: { expired?: boolean } = {}) => {
     const exp = Math.floor(Date.now() / 1000) + (opts.expired ? -60 : 3600);
     localStorage.setItem(`${PREFIX}.LastAuthUser`, "u1");
-    localStorage.setItem(ACCESS_TOKEN_KEY, jwt({
-        sub: "u1",
-        username: "u1",
-        iat: exp - 3600,
-        exp
-    }));
+    localStorage.setItem(ACCESS_TOKEN_KEY, accessJwt(exp));
     localStorage.setItem(`${PREFIX}.u1.idToken`, jwt({
         sub: "u1",
         "cognito:username": "u1",
@@ -61,11 +67,30 @@ const cognitoResponse = (status: number, body: object) =>
         headers: { "Content-Type": "application/x-amz-json-1.1" }
     });
 
-const target = (init?: RequestInit) => new Headers(init?.headers).get("X-Amz-Target");
+const target = (init?: RequestInit) =>
+    (new Headers(init?.headers).get("X-Amz-Target") ?? "").replace("AWSCognitoIdentityProviderService.", "");
 
 describe("CognitoAuthProvider with the real Amplify modules", () => {
     const fetchSpy = vi.fn();
     let provider: CognitoAuthProvider;
+
+    // Answer each Cognito operation by name; anything else is a network failure.
+    const cognito = (answers: Record<string, () => Response>) =>
+        fetchSpy.mockImplementation(async (_url: string, init?: RequestInit) => {
+            const answer = answers[target(init)];
+            if (!answer) {
+                throw new Error("no network in this test");
+            }
+
+            return answer();
+        });
+    const operations = () => fetchSpy.mock.calls.map(([, init]) => target(init as RequestInit));
+    const bodyOf = (operation: string) => {
+        const call = fetchSpy.mock.calls.find(([, init]) => target(init as RequestInit) === operation);
+
+        return JSON.parse((call?.[1] as RequestInit).body as string);
+    };
+    const ok = () => cognitoResponse(200, {});
 
     beforeEach(() => {
         win.AWS_USER_POOL_ID = "eu-west-2_POOL";
@@ -109,7 +134,7 @@ describe("CognitoAuthProvider with the real Amplify modules", () => {
         it("reads the username from the stored token and the attributes from Cognito's GetUser", async () => {
             seedTokens();
             fetchSpy.mockImplementation(async (_url: string, init?: RequestInit) =>
-                target(init) === "AWSCognitoIdentityProviderService.GetUser"
+                target(init) === "GetUser"
                     ? cognitoResponse(200, {
                         Username: "u1",
                         UserAttributes: [
@@ -172,28 +197,95 @@ describe("CognitoAuthProvider with the real Amplify modules", () => {
     });
 
     describe("signOut", () => {
-        it("revokes every session through Cognito's GlobalSignOut, then clears the stored tokens", async () => {
+        it("revokes every session through GlobalSignOut, then Amplify revokes the refresh token and clears storage", async () => {
             seedTokens();
             const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
-            fetchSpy.mockImplementation(async () => cognitoResponse(200, {}));
+            cognito({
+                GlobalSignOut: ok,
+                RevokeToken: ok
+            });
 
             await expect(provider.signOut({ global: true })).resolves.toBeUndefined();
 
-            expect(fetchSpy).toHaveBeenCalledTimes(1);
-            const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-            expect(url).toBe("https://cognito-idp.eu-west-2.amazonaws.com/");
-            expect(target(init)).toBe("AWSCognitoIdentityProviderService.GlobalSignOut");
-            expect(JSON.parse(init.body as string)).toEqual({ AccessToken: accessToken });
+            expect(operations()).toEqual(["GlobalSignOut", "RevokeToken"]);
+            expect(fetchSpy.mock.calls[0][0]).toBe("https://cognito-idp.eu-west-2.amazonaws.com/");
+            expect(bodyOf("GlobalSignOut")).toEqual({ AccessToken: accessToken });
             expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
             await expect(provider.hasSession()).resolves.toBe(false);
         });
 
+        it("refreshes an expired access token first and revokes with the fresh one", async () => {
+            seedTokens({ expired: true });
+            const fresh = accessJwt(Math.floor(Date.now() / 1000) + 3600);
+            cognito({
+                GetTokensFromRefreshToken: () => cognitoResponse(200, {
+                    AuthenticationResult: {
+                        AccessToken: fresh,
+                        ExpiresIn: 3600,
+                        TokenType: "Bearer"
+                    }
+                }),
+                GlobalSignOut: ok,
+                RevokeToken: ok
+            });
+
+            await expect(provider.signOut({ global: true })).resolves.toBeUndefined();
+
+            expect(operations()).toEqual(["GetTokensFromRefreshToken", "GlobalSignOut", "RevokeToken"]);
+            expect(bodyOf("GlobalSignOut")).toEqual({ AccessToken: fresh });
+            expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+        });
+
+        it("reports a rejected refresh as SESSION_ALREADY_ENDED, without firing onSessionExpired", async () => {
+            seedTokens({ expired: true });
+            cognito({
+                GetTokensFromRefreshToken: () => cognitoResponse(400, {
+                    __type: "NotAuthorizedException",
+                    message: "Refresh Token has been revoked"
+                })
+            });
+            const expired = vi.fn();
+            const unsubscribe = provider.onSessionExpired(expired);
+
+            const err = await provider.signOut({ global: true }).catch((e: unknown) => e);
+            unsubscribe();
+
+            expect((err as AuthError).code).toBe("SESSION_ALREADY_ENDED");
+            expect(operations()).not.toContain("GlobalSignOut");
+            expect(expired).not.toHaveBeenCalled();
+        });
+
+        it("surfaces a refresh that fails on the server, without firing onSessionExpired, and clears storage", async () => {
+            // The refresh token may still be valid: this is "Sign-out
+            // incomplete", not "session expired".
+            seedTokens({ expired: true });
+            cognito({
+                GetTokensFromRefreshToken: () => cognitoResponse(500, {
+                    __type: "InternalErrorException",
+                    message: "Internal error"
+                })
+            });
+            const expired = vi.fn();
+            const unsubscribe = provider.onSessionExpired(expired);
+
+            const err = await provider.signOut({ global: true }).catch((e: unknown) => e);
+            unsubscribe();
+
+            expect(err).toBeInstanceOf(Error);
+            expect((err as AuthError).code).toBeUndefined();
+            expect(expired).not.toHaveBeenCalled();
+            expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+        });
+
         it("surfaces a failed revocation and still clears the stored tokens", async () => {
             seedTokens();
-            fetchSpy.mockImplementation(async () => cognitoResponse(400, {
-                __type: "TooManyRequestsException",
-                message: "Rate exceeded"
-            }));
+            cognito({
+                GlobalSignOut: () => cognitoResponse(400, {
+                    __type: "TooManyRequestsException",
+                    message: "Rate exceeded"
+                }),
+                RevokeToken: ok
+            });
 
             await expect(provider.signOut({ global: true })).rejects.toThrow(/GlobalSignOut failed.*Rate exceeded/);
 
@@ -211,10 +303,12 @@ describe("CognitoAuthProvider with the real Amplify modules", () => {
 
         it("reports tokens Cognito had already revoked as SESSION_ALREADY_ENDED", async () => {
             seedTokens();
-            fetchSpy.mockImplementation(async () => cognitoResponse(400, {
-                __type: "NotAuthorizedException",
-                message: "Access Token has been revoked"
-            }));
+            cognito({
+                GlobalSignOut: () => cognitoResponse(400, {
+                    __type: "NotAuthorizedException",
+                    message: "Access Token has been revoked"
+                })
+            });
 
             const err = await provider.signOut({ global: true }).catch((e: unknown) => e);
 
@@ -230,13 +324,29 @@ describe("CognitoAuthProvider with the real Amplify modules", () => {
             expect(fetchSpy).not.toHaveBeenCalled();
         });
 
-        it("signs out locally without calling GlobalSignOut by default", async () => {
+        it("signs out locally without GlobalSignOut by default", async () => {
             seedTokens();
+            cognito({ RevokeToken: ok });
 
             await expect(provider.signOut()).resolves.toBeUndefined();
 
-            expect(fetchSpy).not.toHaveBeenCalled();
+            expect(operations()).toEqual(["RevokeToken"]);
             expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+        });
+
+        it("forwards a refresh failure to onSessionExpired again once the sign-out is over", async () => {
+            seedTokens();
+            cognito({ GlobalSignOut: ok });
+            await provider.signOut({ global: true });
+            const expired = vi.fn();
+            const unsubscribe = provider.onSessionExpired(expired);
+            seedTokens({ expired: true });
+            cognito({ GetTokensFromRefreshToken: () => cognitoResponse(400, { __type: "NotAuthorizedException" }) });
+
+            await provider.getAccessToken();
+            unsubscribe();
+
+            expect(expired).toHaveBeenCalledTimes(1);
         });
     });
 });

@@ -159,6 +159,11 @@ export class CognitoAuthProvider implements AuthProvider {
     // the TOTP setup URI mid-challenge (before any user identity is readable).
     private pendingUsername: string | null = null;
 
+    // Set while signOut runs. Its token refresh can fail and fire
+    // `tokenRefresh_failure`; that must not reach onSessionExpired, which
+    // would replace the sign-out's own outcome with "session expired".
+    private signingOut = false;
+
     // Read Cognito config at runtime from window.* (populated by
     // public/js/window.js in dev and dist/js/window.js in prod — both
     // loaded synchronously before main.ts). Amplify reads the region from the
@@ -325,8 +330,17 @@ export class CognitoAuthProvider implements AuthProvider {
     // and its failure reported; Amplify then clears the local tokens whether
     // or not the revocation worked.
     async signOut(opts?: { global?: boolean }): Promise<void> {
+        this.signingOut = true;
         try {
-            if (opts?.global) {
+            await this.revokeThenClear(opts?.global ?? false);
+        } finally {
+            this.signingOut = false;
+        }
+    }
+
+    private async revokeThenClear(global: boolean): Promise<void> {
+        try {
+            if (global) {
                 await this.revokeAllSessions();
             }
         } finally {
@@ -383,7 +397,7 @@ export class CognitoAuthProvider implements AuthProvider {
     // the refresh token — the production "your session has expired" signal.
     onSessionExpired(cb: () => void): () => void {
         return Hub.listen("auth", (data: { payload: { event: string } }) => {
-            if (data.payload.event === "tokenRefresh_failure") {
+            if (data.payload.event === "tokenRefresh_failure" && !this.signingOut) {
                 cb();
             }
         });
