@@ -23,24 +23,42 @@ on:
       - ".github/workflows/fl-docker-build-nvflare.yml"
   workflow_dispatch:
 
+env:
+  REGISTRY: ghcr.io
+  ORG: londonaicentre
+  BASE_IMAGE: flare-fl-base
+  SERVER_IMAGE: flare-fl-server
+  CLIENT_IMAGE: flare-fl-client
+  API_IMAGE: flare-fl-api
+
 jobs:
   build-and-push:
     # Skip on forks: they cannot push to ghcr.io/londonaicentre, so this whole
     # build-and-publish job would otherwise show a spurious CI failure on fork
     # pushes. Upstream main/develop publishing is unchanged.
     if: github.repository == 'londonaicentre/FLIP'
-    runs-on: ubuntu-latest
+    # One leg per CPU architecture, each on a native runner (FLIP#2199). A leg pushes its
+    # images under ARCH_TAG alone; the publish job joins the legs under the real tags.
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
+    # Both legs compute the same values.
+    outputs:
+      base_tags: ${{ steps.tags.outputs.base_tags }}
+      server_tags: ${{ steps.tags.outputs.server_tags }}
+      client_tags: ${{ steps.tags.outputs.client_tags }}
+      api_tags: ${{ steps.tags.outputs.api_tags }}
 
     env:
-      REGISTRY: ghcr.io
-      ORG: londonaicentre
-      BASE_IMAGE: flare-fl-base
-      SERVER_IMAGE: flare-fl-server
-      CLIENT_IMAGE: flare-fl-client
-      API_IMAGE: flare-fl-api
+      ARCH_TAG: build-${{ github.run_id }}-${{ matrix.arch }}
       # No UID/GID/UNAME: the Dockerfiles fix the image identity at flip/1000/1000
       # (FLIP#1171), so this workflow and a local `make build-fl` produce byte-identical
       # identity. Passing them here too would be a second source of truth that can drift.
@@ -62,10 +80,8 @@ jobs:
           # Immutable short-SHA tag (FLIP#751): the server/api images are consumed by
           # `make deploy-centralhub`; the base/client tags are pushed uniformly. Length 7
           # must match the tag resolution in deploy/aws/Makefile.
-          # Persisted to GITHUB_ENV so the per-image build/push/cleanup steps see it.
           SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
           [[ -n "$SHORT_SHA" ]] || { echo "::error::empty commit SHA — cannot compute the sha-<short7> tag"; exit 1; }
-          echo "SHORT_SHA=${SHORT_SHA}" >> $GITHUB_ENV
 
           BASE_TAGS="${REGISTRY}/${ORG}/${BASE_IMAGE}:${{ github.sha }},${REGISTRY}/${ORG}/${BASE_IMAGE}:sha-${SHORT_SHA}"
           SERVER_TAGS="${REGISTRY}/${ORG}/${SERVER_IMAGE}:${{ github.sha }},${REGISTRY}/${ORG}/${SERVER_IMAGE}:sha-${SHORT_SHA}"
@@ -127,32 +143,20 @@ jobs:
         run: |
           docker build ${BUILD_ARGS} \
             -f fl-services/nvflare/fl-base/Dockerfile \
-            -t $REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$BASE_IMAGE:sha-$SHORT_SHA .
+            -t $REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} .
 
           echo "✅ Built base image."
 
       - name: Push Base Image
-        env:
-          TAGS: ${{ steps.tags.outputs.base_tags }}
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$BASE_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$BASE_IMAGE:$ARCH_TAG"
           echo "✅ Pushed base image."
 
       - name: Cleanup after base image
         run: |
-          # Remove untagged local copies but keep the SHA-tagged image for dependent builds
-          docker rmi $REGISTRY/$ORG/$BASE_IMAGE:sha-$SHORT_SHA || true
-          if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
-            docker rmi $REGISTRY/$ORG/$BASE_IMAGE:prod || true
-          elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
-            docker rmi $REGISTRY/$ORG/$BASE_IMAGE:stag || true
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            docker rmi $REGISTRY/$ORG/$BASE_IMAGE:${GITHUB_REF_NAME} || true
-          fi
+          # Keep the SHA-tagged image for dependent builds
+          docker rmi $REGISTRY/$ORG/$BASE_IMAGE:$ARCH_TAG || true
           docker system prune -f
           echo "Disk space after base image cleanup:"
           df -h
@@ -165,8 +169,7 @@ jobs:
           docker build ${BUILD_ARGS} \
             -f fl-services/nvflare/fl-server/Dockerfile \
             --build-arg BASE_REF=$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$SERVER_IMAGE:sha-$SHORT_SHA fl-services/nvflare/fl-server
+            -t $REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }} fl-services/nvflare/fl-server
 
           echo "✅ Built FL Server."
 
@@ -188,25 +191,21 @@ jobs:
           done
           echo "✅ FL Server import path is read-only to the runtime uid."
 
-      - name: Push FL Server Image
-        env:
-          TAGS: ${{ steps.tags.outputs.server_tags }}
+      # A package with no build for this architecture fails here, not in a hub task.
+      - name: Check the FL Server image imports its training stack
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker run --rm --entrypoint python "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" \
+            -c "import flip, monai, nvflare, torch; print(torch.__version__)"
+
+      - name: Push FL Server Image
+        run: |
+          docker tag "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$SERVER_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$SERVER_IMAGE:$ARCH_TAG"
           echo "✅ Pushed FL Server."
 
       - name: Cleanup after FL Server
-        env:
-          TAGS: ${{ steps.tags.outputs.server_tags }}
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$SERVER_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$SERVER_IMAGE:$ARCH_TAG" || true
           docker system prune -f
           echo "Disk space after FL Server cleanup:"
           df -h
@@ -214,13 +213,14 @@ jobs:
       ###########################################
       # 3️⃣ Build and Push FL Client
       ###########################################
+      # amd64 only: the client runs on the trusts' x86 GPU hosts.
       - name: Build FL Client Image
+        if: matrix.arch == 'amd64'
         run: |
           docker build ${BUILD_ARGS} \
             -f fl-services/nvflare/fl-client/Dockerfile \
             --build-arg BASE_REF=$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$CLIENT_IMAGE:sha-$SHORT_SHA fl-services/nvflare/fl-client
+            -t $REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }} fl-services/nvflare/fl-client
 
           echo "✅ Built FL Client."
 
@@ -230,6 +230,7 @@ jobs:
       # are off in a config.json a job cannot change. Before the push, so a client that cannot run
       # offline is never published.
       - name: Check TotalSegmentator runs offline in the FL Client Image
+        if: matrix.arch == 'amd64'
         run: |
           docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python \
             $REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }} -c "
@@ -250,6 +251,7 @@ jobs:
 
       # Same gate as the FL Server step above. The client is where job code actually runs.
       - name: Verify the import path is read-only (FL Client)
+        if: matrix.arch == 'amd64'
         run: |
           for uid in 1000 1234; do
             # `find` exits non-zero on a sys.path entry that does not exist (the stdlib's
@@ -265,24 +267,16 @@ jobs:
           echo "✅ FL Client import path is read-only to the runtime uid."
 
       - name: Push FL Client Image
-        env:
-          TAGS: ${{ steps.tags.outputs.client_tags }}
+        if: matrix.arch == 'amd64'
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$CLIENT_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$CLIENT_IMAGE:$ARCH_TAG"
           echo "✅ Pushed FL Client."
 
       - name: Cleanup after FL Client
-        env:
-          TAGS: ${{ steps.tags.outputs.client_tags }}
+        if: matrix.arch == 'amd64'
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$CLIENT_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$CLIENT_IMAGE:$ARCH_TAG" || true
           docker system prune -f
           echo "Disk space after FL Client cleanup:"
           df -h
@@ -298,32 +292,56 @@ jobs:
           docker build ${BUILD_ARGS} \
             --build-arg FLIP_RELEASE="$FLIP_RELEASE" \
             -f fl-services/nvflare/fl-api-base/Dockerfile \
-            -t $REGISTRY/$ORG/$API_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$API_IMAGE:sha-$SHORT_SHA fl-services/nvflare/fl-api-base
+            -t $REGISTRY/$ORG/$API_IMAGE:${{ github.sha }} fl-services/nvflare/fl-api-base
 
           echo "✅ Built FL API."
 
       - name: Push FL API Image
-        env:
-          TAGS: ${{ steps.tags.outputs.api_tags }}
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$API_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$API_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$API_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$API_IMAGE:$ARCH_TAG"
           echo "✅ Pushed FL API."
 
       - name: Final cleanup
-        env:
-          TAGS: ${{ steps.tags.outputs.api_tags }}
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$API_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$API_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$API_IMAGE:$ARCH_TAG" || true
           # Clean up the base image
           docker rmi $REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} || true
           docker system prune -af
           echo "Final disk space:"
           df -h
+
+  # Each tag is published once, as one image covering every architecture it was built for, and
+  # only after every leg pushed: a failed leg publishes no tag.
+  publish:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login $REGISTRY -u ${{ github.actor }} --password-stdin
+
+      - name: Publish the image tags
+        env:
+          BUILD_TAG: build-${{ github.run_id }}
+          BASE_TAGS: ${{ needs.build-and-push.outputs.base_tags }}
+          SERVER_TAGS: ${{ needs.build-and-push.outputs.server_tags }}
+          CLIENT_TAGS: ${{ needs.build-and-push.outputs.client_tags }}
+          API_TAGS: ${{ needs.build-and-push.outputs.api_tags }}
+        run: |
+          # publish <image> <tags> <arch>...
+          publish() {
+            local image="$REGISTRY/$ORG/$1" tags="$2" sources=()
+            shift 2
+            for arch in "$@"; do
+              sources+=("$image:$BUILD_TAG-$arch")
+            done
+            for tag in ${tags//,/ }; do
+              docker buildx imagetools create -t "$tag" "${sources[@]}"
+            done
+          }
+          publish "$BASE_IMAGE" "$BASE_TAGS" amd64 arm64
+          publish "$SERVER_IMAGE" "$SERVER_TAGS" amd64 arm64
+          publish "$CLIENT_IMAGE" "$CLIENT_TAGS" amd64
+          publish "$API_IMAGE" "$API_TAGS" amd64 arm64

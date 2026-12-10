@@ -25,27 +25,46 @@ on:
       - ".github/workflows/fl-docker-build-flower.yml"
   workflow_dispatch:
 
+env:
+  REGISTRY: ghcr.io
+  ORG: londonaicentre
+  BASE_IMAGE: flower-fl-base
+  SERVER_IMAGE: flower-superlink
+  CLIENT_IMAGE: flower-supernode
+  API_IMAGE: flower-fl-api
+  # The SuperLink's trust-facing listener (FLIP#1517); tagged with the others so a
+  # deploy's FL tag names a proxy built from the same commit.
+  PROXY_IMAGE: flower-fleet-proxy
+
 jobs:
   build-and-push:
     # Skip on forks: they cannot push to ghcr.io/londonaicentre, so this whole
     # build-and-publish job would otherwise show a spurious CI failure on fork
     # pushes. Upstream main/develop publishing is unchanged.
     if: github.repository == 'londonaicentre/FLIP'
-    runs-on: ubuntu-latest
+    # One leg per CPU architecture, each on a native runner (FLIP#2199). A leg pushes its
+    # images under ARCH_TAG alone; the publish job joins the legs under the real tags.
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
+    # Both legs compute the same values.
+    outputs:
+      base_tags: ${{ steps.tags.outputs.base_tags }}
+      server_tags: ${{ steps.tags.outputs.server_tags }}
+      client_tags: ${{ steps.tags.outputs.client_tags }}
+      api_tags: ${{ steps.tags.outputs.api_tags }}
+      proxy_tags: ${{ steps.tags.outputs.proxy_tags }}
 
     env:
-      REGISTRY: ghcr.io
-      ORG: londonaicentre
-      BASE_IMAGE: flower-fl-base
-      SERVER_IMAGE: flower-superlink
-      CLIENT_IMAGE: flower-supernode
-      API_IMAGE: flower-fl-api
-      # The SuperLink's trust-facing listener (FLIP#1517); tagged with the others so a
-      # deploy's FL tag names a proxy built from the same commit.
-      PROXY_IMAGE: flower-fleet-proxy
+      ARCH_TAG: build-${{ github.run_id }}-${{ matrix.arch }}
       BUILD_ARGS: |
         --build-arg UID=1000
         --build-arg GID=1000
@@ -67,10 +86,8 @@ jobs:
           # Immutable short-SHA tag (FLIP#751): the server/api images are consumed by
           # `make deploy-centralhub`; the base/client tags are pushed uniformly. Length 7
           # must match the tag resolution in deploy/aws/Makefile.
-          # Persisted to GITHUB_ENV so the per-image build/push/cleanup steps see it.
           SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
           [[ -n "$SHORT_SHA" ]] || { echo "::error::empty commit SHA — cannot compute the sha-<short7> tag"; exit 1; }
-          echo "SHORT_SHA=${SHORT_SHA}" >> $GITHUB_ENV
 
           BASE_TAGS="${REGISTRY}/${ORG}/${BASE_IMAGE}:${{ github.sha }},${REGISTRY}/${ORG}/${BASE_IMAGE}:sha-${SHORT_SHA}"
           SERVER_TAGS="${REGISTRY}/${ORG}/${SERVER_IMAGE}:${{ github.sha }},${REGISTRY}/${ORG}/${SERVER_IMAGE}:sha-${SHORT_SHA}"
@@ -141,8 +158,7 @@ jobs:
         run: |
           docker build ${BUILD_ARGS} \
             -f fl-services/flower/fl-base/Dockerfile \
-            -t $REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$BASE_IMAGE:sha-$SHORT_SHA .
+            -t $REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} .
 
           echo "✅ Built base image."
 
@@ -155,26 +171,15 @@ jobs:
             "$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }}"
 
       - name: Push Base Image
-        env:
-          TAGS: ${{ steps.tags.outputs.base_tags }}
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$BASE_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$BASE_IMAGE:$ARCH_TAG"
           echo "✅ Pushed base image."
 
       - name: Cleanup after base image
         run: |
-          # Remove untagged local copies but keep the SHA-tagged image for dependent builds
-          docker rmi $REGISTRY/$ORG/$BASE_IMAGE:sha-$SHORT_SHA || true
-          if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
-            docker rmi $REGISTRY/$ORG/$BASE_IMAGE:prod || true
-          elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
-            docker rmi $REGISTRY/$ORG/$BASE_IMAGE:stag || true
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            docker rmi $REGISTRY/$ORG/$BASE_IMAGE:${GITHUB_REF_NAME} || true
-          fi
+          # Keep the SHA-tagged image for dependent builds
+          docker rmi $REGISTRY/$ORG/$BASE_IMAGE:$ARCH_TAG || true
           docker system prune -f
           echo "Disk space after base image cleanup:"
           df -h
@@ -187,8 +192,7 @@ jobs:
           docker build ${BUILD_ARGS} \
             -f fl-services/flower/superlink/Dockerfile \
             --build-arg BASE_REF=$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$SERVER_IMAGE:sha-$SHORT_SHA fl-services/flower/superlink
+            -t $REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }} fl-services/flower/superlink
 
           echo "✅ Built SuperLink."
 
@@ -198,25 +202,21 @@ jobs:
           fl-services/flower/scripts/check_image_env_readonly.sh \
             "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}"
 
-      - name: Push SuperLink Image
-        env:
-          TAGS: ${{ steps.tags.outputs.server_tags }}
+      # A package with no build for this architecture fails here, not in a hub task.
+      - name: Check the SuperLink image imports its training stack
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker run --rm --entrypoint python "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" \
+            -c "import flip, flwr, monai, torch; print(torch.__version__)"
+
+      - name: Push SuperLink Image
+        run: |
+          docker tag "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$SERVER_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$SERVER_IMAGE:$ARCH_TAG"
           echo "✅ Pushed SuperLink."
 
       - name: Cleanup after SuperLink
-        env:
-          TAGS: ${{ steps.tags.outputs.server_tags }}
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$SERVER_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$SERVER_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$SERVER_IMAGE:$ARCH_TAG" || true
           docker system prune -f
           echo "Disk space after SuperLink cleanup:"
           df -h
@@ -224,41 +224,35 @@ jobs:
       ###########################################
       # 3️⃣ Build and Push SuperNode (client)
       ###########################################
+      # amd64 only: the SuperNode runs on the trusts' x86 GPU hosts.
       - name: Build SuperNode Image
+        if: matrix.arch == 'amd64'
         run: |
           docker build ${BUILD_ARGS} \
             -f fl-services/flower/supernode/Dockerfile \
             --build-arg BASE_REF=$REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$CLIENT_IMAGE:sha-$SHORT_SHA fl-services/flower/supernode
+            -t $REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }} fl-services/flower/supernode
 
           echo "✅ Built SuperNode."
 
       # The ClientApps run in this image (FLIP#1573) — see the base-image check above.
       - name: Check SuperNode environment is read-only to the runtime user
+        if: matrix.arch == 'amd64'
         run: |
           fl-services/flower/scripts/check_image_env_readonly.sh \
             "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}"
 
       - name: Push SuperNode Image
-        env:
-          TAGS: ${{ steps.tags.outputs.client_tags }}
+        if: matrix.arch == 'amd64'
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$CLIENT_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$CLIENT_IMAGE:$ARCH_TAG"
           echo "✅ Pushed SuperNode."
 
       - name: Cleanup after SuperNode
-        env:
-          TAGS: ${{ steps.tags.outputs.client_tags }}
+        if: matrix.arch == 'amd64'
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$CLIENT_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$CLIENT_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$CLIENT_IMAGE:$ARCH_TAG" || true
           docker system prune -f
           echo "Disk space after SuperNode cleanup:"
           df -h
@@ -271,30 +265,19 @@ jobs:
         run: |
           docker build \
             -f fl-services/flower/fleet-proxy/Dockerfile \
-            -t $REGISTRY/$ORG/$PROXY_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$PROXY_IMAGE:sha-$SHORT_SHA fl-services/flower/fleet-proxy
+            -t $REGISTRY/$ORG/$PROXY_IMAGE:${{ github.sha }} fl-services/flower/fleet-proxy
 
           echo "✅ Built fleet proxy."
 
       - name: Push Fleet Proxy Image
-        env:
-          TAGS: ${{ steps.tags.outputs.proxy_tags }}
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$PROXY_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$PROXY_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$PROXY_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$PROXY_IMAGE:$ARCH_TAG"
           echo "✅ Pushed fleet proxy."
 
       - name: Cleanup after fleet proxy
-        env:
-          TAGS: ${{ steps.tags.outputs.proxy_tags }}
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$PROXY_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$PROXY_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$PROXY_IMAGE:$ARCH_TAG" || true
 
       ###########################################
       # 5️⃣ Build and Push FL API
@@ -307,32 +290,58 @@ jobs:
           docker build ${BUILD_ARGS} \
             --build-arg FLIP_RELEASE="$FLIP_RELEASE" \
             -f fl-services/flower/fl-api-flower/Dockerfile \
-            -t $REGISTRY/$ORG/$API_IMAGE:${{ github.sha }} \
-            -t $REGISTRY/$ORG/$API_IMAGE:sha-$SHORT_SHA fl-services/flower/fl-api-flower
+            -t $REGISTRY/$ORG/$API_IMAGE:${{ github.sha }} fl-services/flower/fl-api-flower
 
           echo "✅ Built FL API."
 
       - name: Push FL API Image
-        env:
-          TAGS: ${{ steps.tags.outputs.api_tags }}
         run: |
-          for tag in ${TAGS//,/ }; do
-            docker tag "$REGISTRY/$ORG/$API_IMAGE:${{ github.sha }}" "$tag"
-            docker push "$tag"
-          done
+          docker tag "$REGISTRY/$ORG/$API_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$API_IMAGE:$ARCH_TAG"
+          docker push "$REGISTRY/$ORG/$API_IMAGE:$ARCH_TAG"
           echo "✅ Pushed FL API."
 
       - name: Final cleanup
-        env:
-          TAGS: ${{ steps.tags.outputs.api_tags }}
         run: |
-          # The two build tags plus every pushed tag (:prod/:stag, or :v<X.Y.Z> on a release run).
-          img="$REGISTRY/$ORG/$API_IMAGE"
-          for tag in $(printf '%s\n' "$img:${{ github.sha }}" "$img:sha-$SHORT_SHA" ${TAGS//,/ } | sort -u); do
-            docker rmi "$tag" || true
-          done
+          docker rmi "$REGISTRY/$ORG/$API_IMAGE:${{ github.sha }}" "$REGISTRY/$ORG/$API_IMAGE:$ARCH_TAG" || true
           # Clean up the base image
           docker rmi $REGISTRY/$ORG/$BASE_IMAGE:${{ github.sha }} || true
           docker system prune -af
           echo "Final disk space:"
           df -h
+
+  # Each tag is published once, as one image covering every architecture it was built for, and
+  # only after every leg pushed: a failed leg publishes no tag.
+  publish:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login $REGISTRY -u ${{ github.actor }} --password-stdin
+
+      - name: Publish the image tags
+        env:
+          BUILD_TAG: build-${{ github.run_id }}
+          BASE_TAGS: ${{ needs.build-and-push.outputs.base_tags }}
+          SERVER_TAGS: ${{ needs.build-and-push.outputs.server_tags }}
+          CLIENT_TAGS: ${{ needs.build-and-push.outputs.client_tags }}
+          API_TAGS: ${{ needs.build-and-push.outputs.api_tags }}
+          PROXY_TAGS: ${{ needs.build-and-push.outputs.proxy_tags }}
+        run: |
+          # publish <image> <tags> <arch>...
+          publish() {
+            local image="$REGISTRY/$ORG/$1" tags="$2" sources=()
+            shift 2
+            for arch in "$@"; do
+              sources+=("$image:$BUILD_TAG-$arch")
+            done
+            for tag in ${tags//,/ }; do
+              docker buildx imagetools create -t "$tag" "${sources[@]}"
+            done
+          }
+          publish "$BASE_IMAGE" "$BASE_TAGS" amd64 arm64
+          publish "$SERVER_IMAGE" "$SERVER_TAGS" amd64 arm64
+          publish "$CLIENT_IMAGE" "$CLIENT_TAGS" amd64
+          publish "$API_IMAGE" "$API_TAGS" amd64 arm64
+          publish "$PROXY_IMAGE" "$PROXY_TAGS" amd64 arm64
