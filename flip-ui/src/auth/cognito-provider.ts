@@ -306,9 +306,9 @@ export class CognitoAuthProvider implements AuthProvider {
 
     // Only a session with a real access token counts. `fetchAuthSession`
     // can return a session object (e.g. with a stale challenge string)
-    // without tokens and without throwing; treating that as "signed in"
-    // is what used to make "Back to log in" from mid-challenge pages
-    // bounce straight back to the challenge page via the router guard.
+    // without tokens and without throwing; counting that as "signed in"
+    // would send "Back to log in" from a mid-challenge page straight back
+    // to the challenge page via the router guard.
     async hasSession(): Promise<boolean> {
         try {
             const session = await fetchAuthSession();
@@ -319,21 +319,52 @@ export class CognitoAuthProvider implements AuthProvider {
         }
     }
 
-    // global:true calls Cognito's GlobalSignOut, which invalidates
-    // all tokens (including the refresh token) for this user session.
+    // A global sign-out revokes every token of the user (refresh tokens
+    // included) through Cognito's GlobalSignOut. Amplify's own global
+    // sign-out swallows every GlobalSignOut error, so the call is made here
+    // and its failure reported; Amplify then clears the local tokens whether
+    // or not the revocation worked.
     async signOut(opts?: { global?: boolean }): Promise<void> {
         try {
-            await signOut({ global: opts?.global ?? false });
-        } catch (error) {
-            // NotAuthorizedException means the tokens were already invalid
-            // (revoked elsewhere, e.g. by an admin MFA reset) — the session
-            // had ended before we asked. Anything else is a real failure
-            // the store must warn about.
-            if ((error as { name?: string }).name === "NotAuthorizedException") {
-                throw new AuthError("SESSION_ALREADY_ENDED", (error as Error).message, { cause: error });
+            if (opts?.global) {
+                await this.revokeAllSessions();
             }
-            throw error;
+        } finally {
+            await signOut({ global: false });
         }
+    }
+
+    // GlobalSignOut needs no SigV4: the access token is the credential.
+    // fetchAuthSession refreshes an expired access token first; a session it
+    // cannot refresh (refresh token rejected) has already ended.
+    private async revokeAllSessions(): Promise<void> {
+        const accessToken = (await fetchAuthSession()).tokens?.accessToken?.toString();
+        if (!accessToken) {
+            throw new AuthError("SESSION_ALREADY_ENDED", "No Cognito session to sign out of.");
+        }
+        const region = readCognitoConfig().userPoolId.split("_")[0];
+        const response = await fetch(`https://cognito-idp.${region}.amazonaws.com/`, {
+            method: "POST",
+            cache: "no-store",
+            headers: {
+                "Content-Type": "application/x-amz-json-1.1",
+                "X-Amz-Target": "AWSCognitoIdentityProviderService.GlobalSignOut"
+            },
+            body: JSON.stringify({ AccessToken: accessToken })
+        });
+        if (response.ok) {
+            return;
+        }
+        const body = (await response.json().catch(() => ({}))) as { __type?: string; message?: string };
+        // `__type` may carry a namespace ("...#NotAuthorizedException").
+        const type = (body.__type ?? "").split("#").pop() ?? "";
+        const message = body.message ?? `HTTP ${response.status}`;
+        if (type === "NotAuthorizedException") {
+            // The tokens were already invalid (revoked elsewhere, e.g. by an
+            // admin MFA reset): the session had ended before we asked.
+            throw new AuthError("SESSION_ALREADY_ENDED", message);
+        }
+        throw new Error(`Cognito GlobalSignOut failed (HTTP ${response.status}${type ? ` ${type}` : ""}): ${message}`);
     }
 
     async resetPassword(email: string): Promise<void> {
@@ -360,9 +391,8 @@ export class CognitoAuthProvider implements AuthProvider {
 
     // Map Amplify's `nextStep.signInStep` onto the neutral steps. A step this
     // app does not implement (SMS / email OTP, custom challenges) — or a
-    // "not signed in, no step" response — is an error, not a silent no-op:
-    // leaving the user on the login form with no feedback was the old
-    // behaviour and it read as "nothing happened".
+    // "not signed in, no step" response — is an error, not a silent no-op
+    // that would leave the user on the login form with no feedback.
     private async mapSignInOutput(out: AmplifySignInOutput): Promise<SignInResult> {
         const step = out.nextStep?.signInStep;
         switch (step) {
