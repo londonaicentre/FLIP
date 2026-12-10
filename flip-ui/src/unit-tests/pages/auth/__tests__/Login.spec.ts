@@ -11,13 +11,14 @@
  * limitations under the License.
  */
 
-import { createTestingPinia, TestingPinia } from "@pinia/testing";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { makeMockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
-import { AccountActionRequiredError, SignInStep } from "@/auth/provider";
+import { makeMockAuthProvider, MockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
+import { AccountActionRequiredError, AuthError, SignInResult, SignInStep } from "@/auth/provider";
 import Login from "@/pages/auth/Login.vue";
+import { getMfaStatus, getUserPermissions } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
 
 // Router is imported at module-scope by the page, so it has to be mocked
@@ -54,43 +55,28 @@ vi.mock("@/utils/snackbar", () => ({
     }
 }));
 
-// The page reaches the provider only through the store (actions are
-// stubbed by the testing pinia) and the `capabilities` getter, which reads
-// the mocked provider below.
+// The page runs the real auth store against a provider of spies, so each
+// test arms what the provider (and flip-api, for the post-sign-in hydrate)
+// answers and asserts the provider call and the route the page takes.
 const authProvider = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/auth", () => ({ getAuthProvider: () => authProvider.current }));
 
+vi.mock("@/services/user-service", () => ({
+    getMfaStatus: vi.fn(),
+    getUserPermissions: vi.fn()
+}));
+
 const win = window as unknown as Record<string, unknown>;
 
-interface AuthStoreState {
-    signInStep: string | null;
-    user: unknown;
-    mfaEnabled: boolean | null;
-    mfaRequired: boolean | null;
-}
+const IDENTITY = {
+    sub: "s",
+    email: "user@example.com",
+    username: "u"
+};
 
-// The pinia is created before the mount so a test can arm store actions
-// (`hasSession`) and getters (`capabilities`) that run during setup /
-// onBeforeMount.
-function makePinia(authState: Partial<AuthStoreState> = {}): TestingPinia {
-    return createTestingPinia({
-        createSpy: vi.fn,
-        initialState: {
-            auth: {
-                signInStep: null,
-                user: null,
-                mfaEnabled: null,
-                mfaRequired: null,
-                ...authState
-            }
-        }
-    });
-}
-
-function mountLogin(pinia: TestingPinia = makePinia()): VueWrapper {
+function mountLogin(): VueWrapper {
     return mount(Login, {
         global: {
-            plugins: [pinia],
             stubs: {
                 // emit the submit event with realistic creds; the page
                 // doesn't care about schema validation when the Form is
@@ -121,7 +107,30 @@ function mountLogin(pinia: TestingPinia = makePinia()): VueWrapper {
 }
 
 describe("Login page", () => {
+    let auth: MockAuthProvider;
+
+    // Sign-in as far as the page sees it: what the provider answers, then
+    // (once the challenge chain is cleared) what flip-api says about MFA.
+    const submitWith = async (
+        wrapper: VueWrapper,
+        result: SignInResult,
+        mfa = {
+            enabled: true,
+            required: true
+        }
+    ) => {
+        auth.signIn.mockResolvedValueOnce(result);
+        vi.mocked(getMfaStatus).mockResolvedValueOnce(mfa);
+        await wrapper.find("form").trigger("submit");
+        await flushPromises();
+    };
+
     beforeEach(() => {
+        setActivePinia(createPinia());
+        auth = makeMockAuthProvider();
+        auth.getUser.mockResolvedValue(IDENTITY);
+        vi.mocked(getMfaStatus).mockReset();
+        vi.mocked(getUserPermissions).mockReset().mockResolvedValue({ permissions: ["CanManageProjects"] });
         mockGotoLogin.mockReset();
         mockViewProjects.mockReset();
         mockNewPassword.mockReset();
@@ -131,7 +140,7 @@ describe("Login page", () => {
         mockSnackbarShow.mockReset();
         mockSnackbarError.mockReset();
         mockSnackbarWarning.mockReset();
-        authProvider.current = makeMockAuthProvider();
+        authProvider.current = auth;
     });
 
     afterEach(() => {
@@ -161,38 +170,32 @@ describe("Login page", () => {
     });
 
     describe("onBeforeMount short-circuit", () => {
-        test("redirects to /projects when the store reports a live session", async () => {
-            const pinia = makePinia();
-            const authStore = useAuthStore(pinia);
-            (authStore.hasSession as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(true);
+        test("redirects to /projects when the provider reports a live session", async () => {
+            auth.hasSession.mockResolvedValue(true);
 
-            mountLogin(pinia);
+            mountLogin();
             await flushPromises();
 
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
         });
 
         test("stays on /auth/login when there is no session (mid-challenge or signed out)", async () => {
-            // Regression guard: a stale challenge-only session used to count
-            // as "signed in" and short-circuit, so "Back to log in" from any
-            // mid-challenge page bounced back to the challenge. `hasSession`
-            // is the provider's answer to exactly that question.
-            const pinia = makePinia();
-            const authStore = useAuthStore(pinia);
-            (authStore.hasSession as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+            // A stale challenge-only session must not count as "signed in",
+            // or "Back to log in" from a mid-challenge page bounces straight
+            // back to the challenge. `hasSession` is the provider's answer to
+            // exactly that question.
+            auth.hasSession.mockResolvedValue(false);
 
-            mountLogin(pinia);
+            mountLogin();
             await flushPromises();
 
             expect(mockViewProjects).not.toHaveBeenCalled();
         });
 
-        test("swallows a hasSession failure and stays on the login page", async () => {
-            const pinia = makePinia();
-            const authStore = useAuthStore(pinia);
-            (authStore.hasSession as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("No current user"));
+        test("stays on the login page when the session check fails", async () => {
+            auth.hasSession.mockRejectedValue(new Error("No current user"));
 
-            mountLogin(pinia);
+            mountLogin();
             await flushPromises();
 
             expect(mockViewProjects).not.toHaveBeenCalled();
@@ -203,186 +206,119 @@ describe("Login page", () => {
         test("NEW_PASSWORD_REQUIRED routes to /auth/new-password", async () => {
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.NEW_PASSWORD_REQUIRED;
-                }
-            );
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, { step: SignInStep.NEW_PASSWORD_REQUIRED });
 
-            expect(authStore.signIn).toHaveBeenCalledWith({
-                username: "user@example.com",
-                password: "Password123!"  // pragma: allowlist secret
-            });
+            expect(auth.signIn).toHaveBeenCalledWith("user@example.com", "Password123!");  // pragma: allowlist secret
             expect(mockNewPassword).toHaveBeenCalledTimes(1);
             expect(mockMfaSetup).not.toHaveBeenCalled();
             expect(mockMfaVerify).not.toHaveBeenCalled();
             expect(mockViewProjects).not.toHaveBeenCalled();
         });
 
-        test("TOTP_SETUP routes to /auth/mfa-setup", async () => {
+        test("TOTP_SETUP routes to /auth/mfa-setup with the setup secret in the store", async () => {
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.TOTP_SETUP;
-                }
-            );
+            const totpSetup = {
+                sharedSecret: "SECRET",
+                setupUri: "otpauth://totp/FLIP:user@example.com?secret=SECRET"
+            };
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, {
+                step: SignInStep.TOTP_SETUP,
+                totpSetup
+            });
 
             expect(mockMfaSetup).toHaveBeenCalledTimes(1);
+            expect(useAuthStore().totpSetup).toEqual(totpSetup);
             expect(mockViewProjects).not.toHaveBeenCalled();
         });
 
         test("TOTP_CODE routes to /auth/mfa-verify", async () => {
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.TOTP_CODE;
-                }
-            );
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, { step: SignInStep.TOTP_CODE });
 
             expect(mockMfaVerify).toHaveBeenCalledTimes(1);
             expect(mockViewProjects).not.toHaveBeenCalled();
         });
 
-        test("default step + needsMfaEnrolment=true routes to /auth/mfa-setup", async () => {
-            // The needsMfaEnrolment getter comes from the real pinia
-            // definition; we tweak the store state so it evaluates true.
-            // needsMfaEnrolment requires mfaRequired=true as well, so set
-            // that explicitly — the default mfaRequired=null would prevent
-            // the enrolment redirect from firing even with mfaEnabled=false.
-            const wrapper = mountLogin(makePinia({
-                mfaEnabled: false,
-                mfaRequired: true
-            }));
+        test("DONE with MFA required but not enrolled routes to /auth/mfa-setup", async () => {
+            const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.DONE;
-                    authStore.mfaEnabled = false;
-                    authStore.mfaRequired = true;
-                }
-            );
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, { step: SignInStep.DONE }, {
+                enabled: false,
+                required: true
+            });
 
             expect(mockMfaSetup).toHaveBeenCalledTimes(1);
             expect(mockViewProjects).not.toHaveBeenCalled();
+            // Permissions would 403 under the MFA gate, so they are not asked for.
+            expect(getUserPermissions).not.toHaveBeenCalled();
         });
 
-        test("default step + needsMfaEnrolment=true still routes to /projects when the backend cannot enrol in-app", async () => {
-            authProvider.current = makeMockAuthProvider({
+        test("DONE with MFA required but not enrolled still routes to /projects when the backend cannot enrol in-app", async () => {
+            auth = makeMockAuthProvider({
                 backend: "keycloak",
                 capabilities: NO_CAPABILITIES
             });
+            auth.getUser.mockResolvedValue(IDENTITY);
+            authProvider.current = auth;
             win.KEYCLOAK_URL = "http://kc.test";
             win.KEYCLOAK_REALM = "flip";
             win.KEYCLOAK_CLIENT_ID = "flip-ui";
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.DONE;
-                    authStore.mfaEnabled = false;
-                    authStore.mfaRequired = true;
-                }
-            );
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, { step: SignInStep.DONE }, {
+                enabled: false,
+                required: true
+            });
 
             expect(mockMfaSetup).not.toHaveBeenCalled();
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
         });
 
-        test("default step + MFA enabled routes to /projects", async () => {
+        test("DONE with MFA enabled loads the user's permissions and routes to /projects", async () => {
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.DONE;
-                    authStore.mfaEnabled = true;
-                    authStore.mfaRequired = true;
-                    authStore.user = {
-                        username: "u",
-                        userId: "u",
-                        attributes: {
-                            sub: "s",
-                            email: "u@e.com"
-                        },
-                        permissions: []
-                    };
-                }
-            );
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, { step: SignInStep.DONE });
 
+            expect(getUserPermissions).toHaveBeenCalledWith("s");
+            expect(useAuthStore().user?.permissions).toEqual(["CanManageProjects"]);
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
             expect(mockMfaSetup).not.toHaveBeenCalled();
         });
 
-        test("dev bypass: mfaRequired=false + mfaEnabled=false still routes to /projects", async () => {
+        test("dev bypass: MFA not required and not enrolled still routes to /projects", async () => {
             // Mirror of the router-guard case: when the backend says MFA
             // is not required for this environment (dev), an unenrolled
             // user logs straight into the app — no /auth/mfa-setup detour.
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.DONE;
-                    authStore.mfaEnabled = false;
-                    authStore.mfaRequired = false;
-                    authStore.user = {
-                        username: "u",
-                        userId: "u",
-                        attributes: {
-                            sub: "s",
-                            email: "u@e.com"
-                        },
-                        permissions: []
-                    };
-                }
-            );
 
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
+            await submitWith(wrapper, { step: SignInStep.DONE }, {
+                enabled: false,
+                required: false
+            });
 
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
             expect(mockMfaSetup).not.toHaveBeenCalled();
         });
 
-        test("signIn failure shows an error snackbar and does NOT navigate", async () => {
+        test("rejected credentials show an error snackbar and do NOT navigate", async () => {
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                new Error("NotAuthorizedException: Incorrect username or password.")
-            );
+            auth.signIn.mockRejectedValueOnce(new AuthError("INVALID_CREDENTIALS", "Incorrect username or password."));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
             expect(mockSnackbarShow).toHaveBeenCalledTimes(1);
-            const [payload] = mockSnackbarShow.mock.calls[0];
-            expect(payload).toMatchObject({
+            expect(mockSnackbarShow.mock.calls[0][0]).toMatchObject({
                 type: "error",
                 title: "Error"
             });
@@ -392,16 +328,47 @@ describe("Login page", () => {
             expect(mockNewPassword).not.toHaveBeenCalled();
         });
 
+        test("a flip-api failure after the provider accepted the credentials shows an error and does NOT navigate", async () => {
+            const wrapper = mountLogin();
+            await flushPromises();
+            auth.signIn.mockResolvedValueOnce({ step: SignInStep.DONE });
+            vi.mocked(getMfaStatus).mockRejectedValueOnce(new Error("Network Error"));
+            const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+            await wrapper.find("form").trigger("submit");
+            await flushPromises();
+
+            expect(mockSnackbarShow).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+            expect(mockViewProjects).not.toHaveBeenCalled();
+            consoleError.mockRestore();
+        });
+
+        test("a misconfigured identity provider shows the provider's actionable message, not 'check your details'", async () => {
+            const wrapper = mountLogin();
+            await flushPromises();
+            auth.signIn.mockRejectedValueOnce(new AuthError(
+                "MISCONFIGURED",
+                "Keycloak refused the client \"flip-ui\" (unauthorized_client)."
+            ));
+
+            await wrapper.find("form").trigger("submit");
+            await flushPromises();
+
+            expect(mockSnackbarError).toHaveBeenCalledWith({
+                title: "Sign-in is misconfigured",
+                text: "Keycloak refused the client \"flip-ui\" (unauthorized_client)."
+            });
+            expect(mockSnackbarShow).not.toHaveBeenCalled();
+            expect(mockViewProjects).not.toHaveBeenCalled();
+        });
+
         test("AccountActionRequiredError shows a long-lived warning with a link to the provider's console", async () => {
             // Keycloak: the account has a required action pending (forced
             // password update, ...). The generic "check your details"
             // message would send the user retrying a correct password.
             const wrapper = mountLogin();
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.signIn as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                new AccountActionRequiredError("http://kc.test/realms/flip/account")
-            );
+            auth.signIn.mockRejectedValueOnce(new AccountActionRequiredError("http://kc.test/realms/flip/account"));
             const windowOpen = vi.spyOn(window, "open").mockImplementation(() => null);
 
             await wrapper.find("form").trigger("submit");

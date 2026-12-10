@@ -11,20 +11,26 @@
  * limitations under the License.
  */
 
-import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { nextTick } from "vue";
 
-import { makeMockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
+import { makeMockAuthProvider, MockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
 import { SignInStep } from "@/auth/provider";
 import MfaSetup from "@/pages/auth/mfa-setup.vue";
-import { useAuthStore } from "@/store/auth";
+import { getUserPermissions } from "@/services/user-service";
+import { AuthenticatedUser, useAuthStore } from "@/store/auth";
 
-// The page reads the store's `capabilities` getter, which comes from the
-// provider behind the `@/auth` seam.
+// The page runs the real auth store against a provider of spies (and a
+// stubbed flip-api for the post-enrolment hydrate), so each test arms what
+// the provider answers and asserts the provider call and the page's outcome.
 const authProvider = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/auth", () => ({ getAuthProvider: () => authProvider.current }));
+
+vi.mock("@/services/user-service", () => ({
+    getMfaStatus: vi.fn(),
+    getUserPermissions: vi.fn()
+}));
 
 // Route/router mocks — the page calls routeChange.* and we need to assert
 // on which navigation target it picked.
@@ -54,37 +60,42 @@ vi.mock("@/utils/snackbar", () => ({
 const mockToDataURL = vi.fn().mockResolvedValue("data:image/png;base64,STUB");
 vi.mock("qrcode", () => ({ default: { toDataURL: (...args: unknown[]) => mockToDataURL(...args) } }));
 
-const SIGN_IN_CHAIN_STEP = SignInStep.TOTP_SETUP;
+const TOTP_SETUP = {
+    sharedSecret: "ABCD1234",  // pragma: allowlist secret
+    setupUri: "otpauth://totp/FLIP"
+};
 
-interface AuthStoreState {
-    signInStep: string | null;
-    user: unknown;
-    mfaEnabled: boolean | null;
-    totpSetup: { sharedSecret: string; setupUri: string } | null;
-}
+const SIGNED_IN_USER: AuthenticatedUser = {
+    username: "u",
+    userId: "s",
+    attributes: {
+        sub: "s",
+        email: "u@e.com"
+    },
+    permissions: []
+};
 
-// Mount with stubbed Pinia — every action on the auth store becomes a
-// vi.fn() automatically, so the Amplify-coupled real implementations
-// never run in the test DOM and we get clean spies to assert against.
-function mountMfaSetup(authState: Partial<AuthStoreState>): VueWrapper {
+// Mid-sign-in: Cognito chained into MFA_SETUP and handed over the secret.
+const SIGN_IN_CHAIN = {
+    signInStep: SignInStep.TOTP_SETUP,
+    totpSetup: TOTP_SETUP
+};
+
+// Signed in, MFA required by the backend but not yet enrolled.
+const POST_AUTH = {
+    signInStep: SignInStep.DONE,
+    user: SIGNED_IN_USER,
+    mfaEnabled: false,
+    mfaRequired: true
+};
+
+const codeError = (name: string, message: string) => Object.assign(new Error(message), { name });
+
+function mountMfaSetup(authState: Partial<ReturnType<typeof useAuthStore>["$state"]>): VueWrapper {
+    useAuthStore().$patch(authState);
+
     return mount(MfaSetup, {
         global: {
-            plugins: [
-                createTestingPinia({
-                    createSpy: vi.fn,
-                    // stubActions defaults to true — keeping that so all
-                    // store actions are no-op spies.
-                    initialState: {
-                        auth: {
-                            signInStep: null,
-                            user: null,
-                            mfaEnabled: null,
-                            totpSetup: null,
-                            ...authState
-                        }
-                    }
-                })
-            ],
             stubs: {
                 Form: {
                     // inheritAttrs:false so Vue doesn't ALSO bind the
@@ -114,278 +125,148 @@ function mountMfaSetup(authState: Partial<AuthStoreState>): VueWrapper {
 }
 
 describe("mfa-setup page", () => {
+    let auth: MockAuthProvider;
+
     beforeEach(() => {
+        setActivePinia(createPinia());
+        auth = makeMockAuthProvider();
+        auth.setUpTotp.mockResolvedValue({
+            sharedSecret: "FRESH",
+            setupUri: "otpauth://totp/FLIP:u@e.com?secret=FRESH"
+        });
+        auth.confirmTotpSetup.mockResolvedValue({ step: SignInStep.DONE });
+        auth.verifyTotpSetup.mockResolvedValue(undefined);
+        auth.getUser.mockResolvedValue({
+            sub: "s",
+            email: "u@e.com",
+            username: "u"
+        });
+        vi.mocked(getUserPermissions).mockReset().mockResolvedValue({ permissions: ["CanManageProjects"] });
+        authProvider.current = auth;
         mockGotoLogin.mockReset();
         mockViewProjects.mockReset();
         mockSnackbarShow.mockReset();
         mockSnackbarError.mockReset();
         mockToDataURL.mockClear();
-        authProvider.current = makeMockAuthProvider();
     });
 
-    // "Back to log in" lives in AuthLayout now (see AuthLayout.spec.ts); the
-    // page no longer renders its own sign-out control.
+    // "Back to log in" lives in AuthLayout (see AuthLayout.spec.ts); the
+    // page renders no sign-out control of its own.
     test("does not render a page-level Back-to-log-in button", () => {
-        const wrapper = mountMfaSetup({ signInStep: SIGN_IN_CHAIN_STEP });
+        const wrapper = mountMfaSetup(SIGN_IN_CHAIN);
 
         expect(wrapper.find("[data-test='mfa-setup-signout-btn']").exists()).toBe(false);
     });
 
     test("bounces to /projects with a notice when the backend cannot enrol TOTP in-app", async () => {
         // Keycloak keeps TOTP enrolment in its own account console.
-        authProvider.current = makeMockAuthProvider({
+        auth = makeMockAuthProvider({
             backend: "keycloak",
             capabilities: NO_CAPABILITIES
         });
+        authProvider.current = auth;
 
-        mountMfaSetup({
-            signInStep: "DONE",
-            user: {
-                username: "u",
-                userId: "u",
-                attributes: {
-                    sub: "s",
-                    email: "u@e.com"
-                },
-                permissions: []
-            },
-            mfaEnabled: false
-        });
+        mountMfaSetup(POST_AUTH);
         await flushPromises();
-        const authStore = useAuthStore();
 
         expect(mockViewProjects).toHaveBeenCalledTimes(1);
         expect(mockSnackbarShow).toHaveBeenCalledWith(expect.objectContaining({ title: "Not available" }));
-        expect(authStore.beginMfaEnrolment).not.toHaveBeenCalled();
+        expect(auth.setUpTotp).not.toHaveBeenCalled();
     });
 
     describe("Sign-in-chain flow (signInStep = TOTP_SETUP)", () => {
-        test("does not call beginMfaEnrolment — the setup details are already in the store", async () => {
-            const wrapper = mountMfaSetup({
-                signInStep: SIGN_IN_CHAIN_STEP,
-                totpSetup: {
-                    sharedSecret: "ABCD1234",  // pragma: allowlist secret
-                    setupUri: "otpauth://totp/FLIP"
-                }
-            });
+        test("renders the secret already in the store without minting a new one", async () => {
+            const wrapper = mountMfaSetup(SIGN_IN_CHAIN);
             await flushPromises();
-            const authStore = useAuthStore();
 
-            expect(authStore.beginMfaEnrolment).not.toHaveBeenCalled();
-            // The form was mounted into the DOM, no early exit.
+            expect(auth.setUpTotp).not.toHaveBeenCalled();
             expect(wrapper.find("form").exists()).toBe(true);
+            expect(wrapper.find("[data-test='mfa-shared-secret']").text()).toBe("ABCD1234");
         });
 
-        test("missing setupUri bounces the user to login", async () => {
-            // If we somehow reach the page mid-sign-in-chain with no
-            // totpSetupDetails in the store, there's nothing to render;
-            // sending the user back to login is the only safe recovery.
+        test("missing setup details bounce the user to login", async () => {
+            // Reaching the page mid-sign-in-chain with no setup details in
+            // the store leaves nothing to render; sending the user back to
+            // login is the only safe recovery.
             mountMfaSetup({
-                signInStep: SIGN_IN_CHAIN_STEP,
+                signInStep: SignInStep.TOTP_SETUP,
                 totpSetup: null
             });
             await flushPromises();
 
             expect(mockGotoLogin).toHaveBeenCalledTimes(1);
-            const authStore = useAuthStore();
-            expect(authStore.beginMfaEnrolment).not.toHaveBeenCalled();
+            expect(auth.setUpTotp).not.toHaveBeenCalled();
         });
 
-        test("submit routes through confirmTotpSetup (not completeMfaEnrolment)", async () => {
-            const wrapper = mountMfaSetup({
-                signInStep: SIGN_IN_CHAIN_STEP,
-                totpSetup: {
-                    sharedSecret: "ABCD1234",  // pragma: allowlist secret
-                    setupUri: "otpauth://totp/FLIP"
-                }
-            });
+        test("a valid code answers the provider's MFA_SETUP challenge, signs the user in and routes to /projects", async () => {
+            const wrapper = mountMfaSetup(SIGN_IN_CHAIN);
             await flushPromises();
-            const authStore = useAuthStore();
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(authStore.confirmTotpSetup).toHaveBeenCalledWith("123456");
-            expect(authStore.completeMfaEnrolment).not.toHaveBeenCalled();
+            expect(auth.confirmTotpSetup).toHaveBeenCalledWith("123456");
+            expect(auth.verifyTotpSetup).not.toHaveBeenCalled();
+            const store = useAuthStore();
+            expect(store.confirmedUser).toBe(true);
+            // The spent secret is not kept around to be re-rendered.
+            expect(store.totpSetup).toBeNull();
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
         });
     });
 
     describe("Post-auth flow (signed-in user with no active TOTP)", () => {
-        const signedInUser = {
-            username: "u",
-            userId: "u",
-            attributes: {
-                sub: "s",
-                email: "u@e.com"
-            },
-            permissions: []
-        };
-
-        test("mfaEnabled=true redirects straight to projects (no enrolment needed)", async () => {
+        test("MFA already active redirects straight to projects (no enrolment needed)", async () => {
             mountMfaSetup({
-                signInStep: "DONE",
-                user: signedInUser,
+                ...POST_AUTH,
                 mfaEnabled: true
             });
             await flushPromises();
-            const authStore = useAuthStore();
 
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
-            expect(authStore.beginMfaEnrolment).not.toHaveBeenCalled();
+            expect(auth.setUpTotp).not.toHaveBeenCalled();
         });
 
         test("no user in the store bounces to login", async () => {
             mountMfaSetup({
-                signInStep: "DONE",
-                user: null,
-                mfaEnabled: false
+                ...POST_AUTH,
+                user: null
             });
             await flushPromises();
-            const authStore = useAuthStore();
 
             expect(mockGotoLogin).toHaveBeenCalledTimes(1);
-            expect(authStore.beginMfaEnrolment).not.toHaveBeenCalled();
+            expect(auth.setUpTotp).not.toHaveBeenCalled();
         });
 
-        test("calls beginMfaEnrolment on mount to mint a fresh secret", async () => {
-            mountMfaSetup({
-                signInStep: "DONE",
-                user: signedInUser,
-                mfaEnabled: false
-            });
+        test("mints a fresh secret labelled with the user's email and renders it", async () => {
+            const wrapper = mountMfaSetup(POST_AUTH);
             await flushPromises();
-            const authStore = useAuthStore();
 
-            expect(authStore.beginMfaEnrolment).toHaveBeenCalledTimes(1);
-            expect(authStore.confirmTotpSetup).not.toHaveBeenCalled();
+            expect(auth.setUpTotp).toHaveBeenCalledWith("u@e.com");
+            expect(auth.confirmTotpSetup).not.toHaveBeenCalled();
+            expect(wrapper.find("[data-test='mfa-shared-secret']").text()).toBe("FRESH");
+            expect(mockToDataURL.mock.calls[0][0]).toBe("otpauth://totp/FLIP:u@e.com?secret=FRESH");
         });
 
-        test("submit routes through completeMfaEnrolment (not confirmTotpSetup)", async () => {
-            const wrapper = mountMfaSetup({
-                signInStep: "DONE",
-                user: signedInUser,
-                mfaEnabled: false,
-                totpSetup: {
-                    sharedSecret: "ABCD1234",  // pragma: allowlist secret
-                    setupUri: "otpauth://totp/FLIP"
-                }
-            });
+        test("a valid code verifies the secret with the provider, enables MFA and routes to /projects", async () => {
+            const wrapper = mountMfaSetup(POST_AUTH);
             await flushPromises();
-            const authStore = useAuthStore();
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(authStore.completeMfaEnrolment).toHaveBeenCalledWith("123456");
-            expect(authStore.confirmTotpSetup).not.toHaveBeenCalled();
+            expect(auth.verifyTotpSetup).toHaveBeenCalledWith("123456");
+            expect(auth.confirmTotpSetup).not.toHaveBeenCalled();
+            expect(useAuthStore().mfaEnabled).toBe(true);
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
         });
 
-        test("beginMfaEnrolment failure surfaces a snackbar and does not crash the page", async () => {
-            const wrapper = mountMfaSetup({
-                signInStep: "DONE",
-                user: signedInUser,
-                mfaEnabled: false
-            });
-            const authStore = useAuthStore();
-            // Re-stub the already-spied beginMfaEnrolment so it rejects
-            // after mount has completed — this exercises the catch block
-            // in the page's onMounted. Pinia's vi.fn stub allows us to
-            // re-arm it mid-test.
-            (authStore.beginMfaEnrolment as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(new Error("Software Token MFA has not been enabled by the userPool"));
+        test("a failure to mint the secret shows 'Couldn't start enrolment' with the provider's message", async () => {
+            // The failure must surface the underlying error rather than
+            // leave a blank page, and must not throw past the page.
+            auth.setUpTotp.mockRejectedValueOnce(new Error("Cognito: throttled"));
 
-            // Trigger a second call path: remount (cheapest way to re-enter onMounted).
-            wrapper.unmount();
-            mountMfaSetup({
-                signInStep: "DONE",
-                user: signedInUser,
-                mfaEnabled: false
-            });
-            await flushPromises();
-            await nextTick();
-
-            // Covered indirectly: a failure during enrolment doesn't throw
-            // past the page boundary (no unhandled rejection surfaces in
-            // the test runner) and the redirect never fires.
-            expect(mockGotoLogin).not.toHaveBeenCalled();
-        });
-
-        test("beginMfaEnrolment failure fires the 'Couldn't start enrolment' snackbar with the error message", async () => {
-            // Directly verify the catch block at onMounted line 157-158:
-            // the failure path must surface the underlying Amplify error
-            // to the user rather than silently leaving a blank page.
-            //
-            // createTestingPinia stubs the store's actions as vi.fn() the
-            // first time useAuthStore() is called under that pinia — which
-            // is during the component's setup(). To make beginMfaEnrolment
-            // reject on that very first call we install a `beforeCreate`
-            // plugin that re-arms the spy the moment the store is
-            // instantiated inside the component tree.
-            const throwingError = new Error("Cognito: throttled");
-            const wrapper = mount(MfaSetup, {
-                global: {
-                    plugins: [
-                        createTestingPinia({
-                            createSpy: vi.fn,
-                            initialState: {
-                                auth: {
-                                    signInStep: "DONE",
-                                    user: signedInUser,
-                                    mfaEnabled: false,
-                                    totpSetup: null
-                                }
-                            }
-                        })
-                    ],
-                    stubs: {
-                        Form: {
-                            template: "<form><slot /></form>",
-                            inheritAttrs: false,
-                            emits: ["submit"]
-                        },
-                        AiInput: {
-                            template: "<input />",
-                            props: ["name", "type", "label", "preIcon", "inputProps"]
-                        },
-                        AiButton: {
-                            template: "<button><slot /></button>",
-                            props: ["primary", "clear", "block", "loading", "disabled"]
-                        }
-                    }
-                }
-            });
-            // Grab the in-component store AFTER mount so we can mutate its
-            // spies, then unmount and remount to trigger onMounted against
-            // the rejecting spy. (Pinia shares state across useAuthStore()
-            // calls within the same pinia instance.)
-            const store = useAuthStore();
-            (store.beginMfaEnrolment as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(throwingError);
-            wrapper.unmount();
-            // Second mount reuses the same pinia (via setActivePinia from
-            // the first createTestingPinia call), so the rejecting spy is
-            // in place when the new onMounted runs.
-            mount(MfaSetup, {
-                global: {
-                    stubs: {
-                        Form: {
-                            template: "<form><slot /></form>",
-                            inheritAttrs: false,
-                            emits: ["submit"]
-                        },
-                        AiInput: {
-                            template: "<input />",
-                            props: ["name", "type", "label", "preIcon", "inputProps"]
-                        },
-                        AiButton: {
-                            template: "<button><slot /></button>",
-                            props: ["primary", "clear", "block", "loading", "disabled"]
-                        }
-                    }
-                }
-            });
+            mountMfaSetup(POST_AUTH);
             await flushPromises();
 
             expect(mockSnackbarError).toHaveBeenCalledWith(
@@ -394,88 +275,41 @@ describe("mfa-setup page", () => {
                     text: expect.stringContaining("Cognito: throttled")
                 })
             );
+            expect(mockGotoLogin).not.toHaveBeenCalled();
         });
     });
 
     describe("submit error handling", () => {
-        const buildSigninChainState = (): Partial<AuthStoreState> => ({
-            signInStep: SIGN_IN_CHAIN_STEP,
-            totpSetup: {
-                sharedSecret: "ABCD1234",  // pragma: allowlist secret
-                setupUri: "otpauth://totp/FLIP"
-            }
-        });
-
-        test("CodeMismatchException shows the 'Invalid code' snackbar (user retry will help)", async () => {
-            const wrapper = mountMfaSetup(buildSigninChainState());
+        test.each([
+            // Cognito's canonical name for a wrong TOTP digit.
+            ["CodeMismatchException", codeError("CodeMismatchException", "Invalid code passed")],
+            // TOTP codes rotate every 30 s; a slow user gets this, which is
+            // still "your code was wrong" from their side.
+            ["ExpiredCodeException", codeError("ExpiredCodeException", "Your software token has expired.")],
+            // Some Amplify wrappers stringify the exception and lose the
+            // name; the page falls back to the message.
+            ["a 'did not match' message", new Error("Provided code did not match an expected value")]
+        ])("%s shows the retryable 'Invalid code' snackbar and stays on the page", async (_case, error) => {
+            const wrapper = mountMfaSetup(SIGN_IN_CHAIN);
             await flushPromises();
-            const authStore = useAuthStore();
-            // Cognito's canonical name for a wrong TOTP digit; the page
-            // treats this as a retryable user error, not an infra error.
-            const mismatch = Object.assign(new Error("Invalid code passed"), { name: "CodeMismatchException" });
-            (authStore.confirmTotpSetup as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(mismatch);
+            auth.confirmTotpSetup.mockRejectedValueOnce(error);
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(mockSnackbarError).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    title: "Invalid code",
-                    text: expect.stringContaining("did not match")
-                })
-            );
-            // Crucial: we stay on the page so the user can retry.
+            expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Invalid code" }));
             expect(mockViewProjects).not.toHaveBeenCalled();
-        });
-
-        test("ExpiredCodeException is also treated as a retryable 'Invalid code'", async () => {
-            // TOTP codes rotate every 30s; a slow user sees Cognito raise
-            // ExpiredCodeException. From the user's perspective this is
-            // still 'your code was wrong' — the same snackbar is correct.
-            const wrapper = mountMfaSetup(buildSigninChainState());
-            await flushPromises();
-            const authStore = useAuthStore();
-            const expired = Object.assign(new Error("Your software token has expired."), { name: "ExpiredCodeException" });
-            (authStore.confirmTotpSetup as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(expired);
-
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
-
-            expect(mockSnackbarError).toHaveBeenCalledWith(
-                expect.objectContaining({ title: "Invalid code" })
-            );
-        });
-
-        test("'did not match' in the error message is also treated as a code error", async () => {
-            // Defensive branch: some Amplify wrappers stringify the
-            // exception rather than preserve the name. The heuristic
-            // regex catches the common phrasing so the user still sees
-            // the retry-friendly snackbar.
-            const wrapper = mountMfaSetup(buildSigninChainState());
-            await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpSetup as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(new Error("Provided code did not match an expected value"));
-
-            await wrapper.find("form").trigger("submit");
-            await flushPromises();
-
-            expect(mockSnackbarError).toHaveBeenCalledWith(
-                expect.objectContaining({ title: "Invalid code" })
-            );
+            // The secret stays for the retry.
+            expect(useAuthStore().totpSetup).toEqual(TOTP_SETUP);
         });
 
         test("unrelated errors fall through to the generic 'Enrolment failed' snackbar", async () => {
             // Network blip, backend outage, Cognito quota — none of these
             // are fixable by re-entering the code. Show the underlying
             // message so the operator has something to act on.
-            const wrapper = mountMfaSetup(buildSigninChainState());
+            const wrapper = mountMfaSetup(SIGN_IN_CHAIN);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpSetup as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(new Error("Network Error"));
+            auth.confirmTotpSetup.mockRejectedValueOnce(new Error("Network Error"));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -488,52 +322,29 @@ describe("mfa-setup page", () => {
             );
         });
 
-        test("completeMfaEnrolment failure in the post-auth flow routes through the same error handling", async () => {
-            // Post-auth path uses completeMfaEnrolment instead of
-            // confirmTotpSetup — the error branches should behave the same.
-            const wrapper = mountMfaSetup({
-                signInStep: "DONE",
-                user: {
-                    username: "u",
-                    userId: "u",
-                    attributes: {
-                        sub: "s",
-                        email: "u@e.com"
-                    },
-                    permissions: []
-                },
-                mfaEnabled: false,
-                totpSetup: {
-                    sharedSecret: "ABCD1234",  // pragma: allowlist secret
-                    setupUri: "otpauth://totp/FLIP"
-                }
-            });
+        test("a wrong code in the post-auth flow gets the same 'Invalid code' handling", async () => {
+            const wrapper = mountMfaSetup(POST_AUTH);
             await flushPromises();
-            const authStore = useAuthStore();
-            const mismatch = Object.assign(new Error("Invalid code passed"), { name: "CodeMismatchException" });
-            (authStore.completeMfaEnrolment as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(mismatch);
+            auth.verifyTotpSetup.mockRejectedValueOnce(codeError("CodeMismatchException", "Invalid code passed"));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(mockSnackbarError).toHaveBeenCalledWith(
-                expect.objectContaining({ title: "Invalid code" })
-            );
+            expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Invalid code" }));
+            expect(useAuthStore().mfaEnabled).toBe(false);
             expect(mockViewProjects).not.toHaveBeenCalled();
         });
     });
 
     describe("QR rendering error handling", () => {
         test("leaves qrDataUrl null and hides the <img> when QRCode.toDataURL throws", async () => {
-            // Exercises the renderQr catch block (line 126). QR rendering
-            // is best-effort — a bad URI must not break the page; the
-            // user can still type the shared secret manually.
+            // QR rendering is best-effort — a bad URI must not break the
+            // page; the user can still type the shared secret manually.
             mockToDataURL.mockRejectedValueOnce(new Error("invalid URI"));
             const wrapper = mountMfaSetup({
-                signInStep: SIGN_IN_CHAIN_STEP,
+                signInStep: SignInStep.TOTP_SETUP,
                 totpSetup: {
-                    sharedSecret: "ABCD1234",  // pragma: allowlist secret
+                    ...TOTP_SETUP,
                     setupUri: "not-a-valid-uri"
                 }
             });
@@ -549,9 +360,9 @@ describe("mfa-setup page", () => {
         test("passes the setupUri and a grey light-mode colour to toDataURL", async () => {
             const setupUri = "otpauth://totp/FLIP:user?secret=ABCD1234";  // pragma: allowlist secret
             mountMfaSetup({
-                signInStep: SIGN_IN_CHAIN_STEP,
+                signInStep: SignInStep.TOTP_SETUP,
                 totpSetup: {
-                    sharedSecret: "ABCD1234",  // pragma: allowlist secret
+                    ...TOTP_SETUP,
                     setupUri
                 }
             });

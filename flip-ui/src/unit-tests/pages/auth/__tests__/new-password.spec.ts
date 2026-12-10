@@ -11,19 +11,26 @@
  * limitations under the License.
  */
 
-import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { makeMockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
+import { makeMockAuthProvider, MockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
 import { SignInStep } from "@/auth/provider";
 import NewPassword from "@/pages/auth/new-password.vue";
+import { getMfaStatus, getUserPermissions } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
 
-// The page reads the store's `capabilities` getter, which comes from the
-// provider behind the `@/auth` seam.
+// The page runs the real auth store against a provider of spies (and a
+// stubbed flip-api for the post-sign-in hydrate), so each test arms what the
+// provider answers and asserts the provider call and the page's outcome.
 const authProvider = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/auth", () => ({ getAuthProvider: () => authProvider.current }));
+
+vi.mock("@/services/user-service", () => ({
+    getMfaStatus: vi.fn(),
+    getUserPermissions: vi.fn()
+}));
 
 const mockGotoLogin = vi.fn();
 const mockViewProjects = vi.fn();
@@ -53,35 +60,12 @@ vi.mock("@/utils/snackbar", () => ({
 const mockIsUserUnconfirmedCheck = vi.fn();
 vi.mock("@/utils/auth", () => ({ isUserUnconfirmedCheck: (...args: unknown[]) => mockIsUserUnconfirmedCheck(...args) }));
 
-interface AuthStoreState {
-    signInStep: string | null;
-    user: unknown;
-    mfaEnabled: boolean | null;
-    mfaRequired: boolean | null;
-}
-
-function mountNewPassword(
-    authState: Partial<AuthStoreState> = {},
-    unconfirmed = true
-): VueWrapper {
+function mountNewPassword(unconfirmed = true): VueWrapper {
     mockIsUserUnconfirmedCheck.mockResolvedValue(unconfirmed);
+    useAuthStore().signInStep = SignInStep.NEW_PASSWORD_REQUIRED;
 
     return mount(NewPassword, {
         global: {
-            plugins: [
-                createTestingPinia({
-                    createSpy: vi.fn,
-                    initialState: {
-                        auth: {
-                            signInStep: SignInStep.NEW_PASSWORD_REQUIRED,
-                            user: null,
-                            mfaEnabled: null,
-                            mfaRequired: null,
-                            ...authState
-                        }
-                    }
-                })
-            ],
             stubs: {
                 Form: {
                     template:
@@ -105,14 +89,25 @@ function mountNewPassword(
 }
 
 describe("new-password page", () => {
+    let auth: MockAuthProvider;
+
     beforeEach(() => {
+        setActivePinia(createPinia());
+        auth = makeMockAuthProvider();
+        auth.getUser.mockResolvedValue({
+            sub: "s",
+            email: "u@e.com",
+            username: "u"
+        });
+        vi.mocked(getMfaStatus).mockReset();
+        vi.mocked(getUserPermissions).mockReset().mockResolvedValue({ permissions: [] });
         mockGotoLogin.mockReset();
         mockViewProjects.mockReset();
         mockMfaSetup.mockReset();
         mockSnackbarShow.mockReset();
         mockSnackbarError.mockReset();
         mockIsUserUnconfirmedCheck.mockReset();
-        authProvider.current = makeMockAuthProvider();
+        authProvider.current = auth;
     });
 
     describe("onBeforeMount guard", () => {
@@ -124,7 +119,7 @@ describe("new-password page", () => {
                 capabilities: NO_CAPABILITIES
             });
 
-            mountNewPassword({}, true);
+            mountNewPassword(true);
             await flushPromises();
 
             expect(mockGotoLogin).toHaveBeenCalledTimes(1);
@@ -133,7 +128,7 @@ describe("new-password page", () => {
         });
 
         test("renders the password form when the user is in the unconfirmed state", async () => {
-            const wrapper = mountNewPassword({}, true);
+            const wrapper = mountNewPassword(true);
             await flushPromises();
 
             expect(mockViewProjects).not.toHaveBeenCalled();
@@ -142,7 +137,7 @@ describe("new-password page", () => {
         });
 
         test("bounces to /projects when the user is already confirmed", async () => {
-            mountNewPassword({}, false);
+            mountNewPassword(false);
             await flushPromises();
 
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
@@ -151,40 +146,36 @@ describe("new-password page", () => {
 
     describe("submit flow", () => {
         test("success → TOTP_SETUP routes to /auth/mfa-setup", async () => {
-            const wrapper = mountNewPassword({}, true);
+            const wrapper = mountNewPassword(true);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.changePassword as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = SignInStep.TOTP_SETUP;
+            auth.confirmNewPassword.mockResolvedValueOnce({
+                step: SignInStep.TOTP_SETUP,
+                totpSetup: {
+                    sharedSecret: "SECRET",
+                    setupUri: "otpauth://totp/FLIP?secret=SECRET"
                 }
-            );
+            });
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(authStore.changePassword).toHaveBeenCalledWith("NewPassw0rd!");
+            expect(auth.confirmNewPassword).toHaveBeenCalledWith("NewPassw0rd!");  // pragma: allowlist secret
             expect(mockMfaSetup).toHaveBeenCalledTimes(1);
             // Success screen should NOT be shown when we chained into
             // MFA setup — the user still has to finish the chain.
             expect(wrapper.find("[data-test='password-changed-message']").exists()).toBe(false);
         });
 
-        test("success → needsMfaEnrolment also routes to /auth/mfa-setup", async () => {
-            const wrapper = mountNewPassword({}, true);
+        test("success → MFA required but not enrolled also routes to /auth/mfa-setup", async () => {
+            // The stag/prod case where the password change cleared the
+            // challenge chain but the user still has to enrol TOTP.
+            const wrapper = mountNewPassword(true);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.changePassword as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    // `needsMfaEnrolment` getter is true when signInStep=DONE AND
-                    // mfaRequired=true AND mfaEnabled=false — the stag/prod case
-                    // where the password change cleared the challenge chain but
-                    // the user still has to enrol TOTP.
-                    authStore.signInStep = "DONE";
-                    authStore.mfaEnabled = false;
-                    authStore.mfaRequired = true;
-                }
-            );
+            auth.confirmNewPassword.mockResolvedValueOnce({ step: SignInStep.DONE });
+            vi.mocked(getMfaStatus).mockResolvedValueOnce({
+                enabled: false,
+                required: true
+            });
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -193,18 +184,14 @@ describe("new-password page", () => {
             expect(wrapper.find("[data-test='password-changed-message']").exists()).toBe(false);
         });
 
-        test("success → neither MFA branch: shows 'Your password has been changed' screen", async () => {
-            const wrapper = mountNewPassword({}, true);
+        test("success → MFA already active: shows 'Your password has been changed' screen", async () => {
+            const wrapper = mountNewPassword(true);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.changePassword as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    // MFA already active + sign-in chain cleared
-                    authStore.signInStep = "DONE";
-                    authStore.mfaEnabled = true;
-                    authStore.mfaRequired = true;
-                }
-            );
+            auth.confirmNewPassword.mockResolvedValueOnce({ step: SignInStep.DONE });
+            vi.mocked(getMfaStatus).mockResolvedValueOnce({
+                enabled: true,
+                required: true
+            });
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -213,11 +200,10 @@ describe("new-password page", () => {
             expect(wrapper.find("[data-test='password-changed-message']").exists()).toBe(true);
         });
 
-        test("changePassword failure shows an error snackbar and hides the success screen", async () => {
-            const wrapper = mountNewPassword({}, true);
+        test("a rejected password shows an error snackbar and hides the success screen", async () => {
+            const wrapper = mountNewPassword(true);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.changePassword as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+            auth.confirmNewPassword.mockRejectedValueOnce(
                 new Error("InvalidPasswordException: Password does not conform to policy.")
             );
 
@@ -236,15 +222,13 @@ describe("new-password page", () => {
 
     describe("success screen", () => {
         test("clicking 'Log in' goes back to the login page", async () => {
-            const wrapper = mountNewPassword({}, true);
+            const wrapper = mountNewPassword(true);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.changePassword as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
-                async () => {
-                    authStore.signInStep = "DONE";
-                    authStore.mfaEnabled = true;
-                }
-            );
+            auth.confirmNewPassword.mockResolvedValueOnce({ step: SignInStep.DONE });
+            vi.mocked(getMfaStatus).mockResolvedValueOnce({
+                enabled: true,
+                required: true
+            });
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 

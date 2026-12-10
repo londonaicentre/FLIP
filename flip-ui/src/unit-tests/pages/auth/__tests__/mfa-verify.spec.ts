@@ -11,19 +11,26 @@
  * limitations under the License.
  */
 
-import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { makeMockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
+import { makeMockAuthProvider, MockAuthProvider, NO_CAPABILITIES } from "@/auth/__tests__/mock-provider";
 import { SignInStep } from "@/auth/provider";
 import MfaVerify from "@/pages/auth/mfa-verify.vue";
+import { getUserPermissions } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
 
-// The page reads the store's `capabilities` getter, which comes from the
-// provider behind the `@/auth` seam.
+// The page runs the real auth store against a provider of spies (and a
+// stubbed flip-api for the post-sign-in hydrate), so each test arms what the
+// provider answers and asserts the provider call and the page's outcome.
 const authProvider = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/auth", () => ({ getAuthProvider: () => authProvider.current }));
+
+vi.mock("@/services/user-service", () => ({
+    getMfaStatus: vi.fn(),
+    getUserPermissions: vi.fn()
+}));
 
 // Route/router mocks — the page calls routeChange.* and we need to assert
 // on which navigation target it picked.
@@ -50,30 +57,11 @@ vi.mock("@/utils/snackbar", () => ({
 
 const TOTP_CHALLENGE_STEP = SignInStep.TOTP_CODE;
 
-interface AuthStoreState {
-    signInStep: string | null;
-    user: unknown;
-    mfaEnabled: boolean | null;
-    totpSetup: { sharedSecret: string; setupUri: string } | null;
-}
+function mountMfaVerify(signInStep: SignInStep | null = TOTP_CHALLENGE_STEP): VueWrapper {
+    useAuthStore().signInStep = signInStep;
 
-function mountMfaVerify(authState: Partial<AuthStoreState> = {}): VueWrapper {
     return mount(MfaVerify, {
         global: {
-            plugins: [
-                createTestingPinia({
-                    createSpy: vi.fn,
-                    initialState: {
-                        auth: {
-                            signInStep: TOTP_CHALLENGE_STEP,
-                            user: null,
-                            mfaEnabled: null,
-                            totpSetup: null,
-                            ...authState
-                        }
-                    }
-                })
-            ],
             stubs: {
                 Form: {
                     template:
@@ -95,12 +83,23 @@ function mountMfaVerify(authState: Partial<AuthStoreState> = {}): VueWrapper {
 }
 
 describe("mfa-verify page", () => {
+    let auth: MockAuthProvider;
+
     beforeEach(() => {
+        setActivePinia(createPinia());
+        auth = makeMockAuthProvider();
+        auth.confirmTotpChallenge.mockResolvedValue({ step: SignInStep.DONE });
+        auth.getUser.mockResolvedValue({
+            sub: "s",
+            email: "u@e.com",
+            username: "u"
+        });
+        vi.mocked(getUserPermissions).mockReset().mockResolvedValue({ permissions: ["CanManageProjects"] });
         mockGotoLogin.mockReset();
         mockViewProjects.mockReset();
         mockSnackbarShow.mockReset();
         mockSnackbarError.mockReset();
-        authProvider.current = makeMockAuthProvider();
+        authProvider.current = auth;
     });
 
     describe("onMounted guard", () => {
@@ -110,7 +109,7 @@ describe("mfa-verify page", () => {
                 capabilities: NO_CAPABILITIES
             });
 
-            mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
 
             expect(mockGotoLogin).toHaveBeenCalledTimes(1);
@@ -118,7 +117,7 @@ describe("mfa-verify page", () => {
         });
 
         test("stays on the page when signInStep is TOTP_CODE", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
 
             expect(mockGotoLogin).not.toHaveBeenCalled();
@@ -127,21 +126,21 @@ describe("mfa-verify page", () => {
         });
 
         test("bounces to /auth/login when signInStep is not the TOTP challenge", async () => {
-            mountMfaVerify({ signInStep: "DONE" });
+            mountMfaVerify(SignInStep.DONE);
             await flushPromises();
 
             expect(mockGotoLogin).toHaveBeenCalledTimes(1);
         });
 
         test("bounces to /auth/login when signInStep is null (no active sign-in)", async () => {
-            mountMfaVerify({ signInStep: null });
+            mountMfaVerify(null);
             await flushPromises();
 
             expect(mockGotoLogin).toHaveBeenCalledTimes(1);
         });
 
         test("renders the 'Lost your authenticator' help text", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
 
             expect(wrapper.find("[data-test='lost-authenticator-msg']").exists()).toBe(true);
@@ -151,25 +150,23 @@ describe("mfa-verify page", () => {
     });
 
     describe("submit flow", () => {
-        test("valid code: calls confirmTotpChallenge and routes to /projects", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+        test("valid code: answers the provider's challenge, loads the user and routes to /projects", async () => {
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(authStore.confirmTotpChallenge).toHaveBeenCalledWith("123456");
+            expect(auth.confirmTotpChallenge).toHaveBeenCalledWith("123456");
+            expect(useAuthStore().confirmedUser).toBe(true);
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
             expect(mockSnackbarError).not.toHaveBeenCalled();
         });
 
         test("CodeMismatchException shows 'Invalid code' snackbar and does NOT navigate", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpChallenge as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(Object.assign(new Error("Code mismatch"), { name: "CodeMismatchException" }));
+            auth.confirmTotpChallenge.mockRejectedValueOnce(Object.assign(new Error("Code mismatch"), { name: "CodeMismatchException" }));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -181,11 +178,9 @@ describe("mfa-verify page", () => {
         });
 
         test("ExpiredCodeException also triggers the 'Invalid code' snackbar", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpChallenge as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(Object.assign(new Error("Token has expired"), { name: "ExpiredCodeException" }));
+            auth.confirmTotpChallenge.mockRejectedValueOnce(Object.assign(new Error("Token has expired"), { name: "ExpiredCodeException" }));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -199,11 +194,9 @@ describe("mfa-verify page", () => {
             // Regression: Amplify sometimes wraps errors without the
             // .name property we expect; the page falls back to a regex
             // over the message for resilience.
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpChallenge as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(new Error("The provided code did not match"));
+            auth.confirmTotpChallenge.mockRejectedValueOnce(new Error("The provided code did not match"));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -214,11 +207,9 @@ describe("mfa-verify page", () => {
         });
 
         test("non-code error shows 'Sign-in failed' snackbar with the underlying message", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpChallenge as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(new Error("Network Error"));
+            auth.confirmTotpChallenge.mockRejectedValueOnce(new Error("Network Error"));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -233,12 +224,10 @@ describe("mfa-verify page", () => {
         });
 
         test("non-code error without a message uses the generic fallback text", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
             // no .message, no .name that matches a known code-mismatch
-            (authStore.confirmTotpChallenge as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce({});
+            auth.confirmTotpChallenge.mockRejectedValueOnce({});
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -250,11 +239,9 @@ describe("mfa-verify page", () => {
         });
 
         test("loading flag is cleared after a failed submit so the user can retry", async () => {
-            const wrapper = mountMfaVerify({ signInStep: TOTP_CHALLENGE_STEP });
+            const wrapper = mountMfaVerify(TOTP_CHALLENGE_STEP);
             await flushPromises();
-            const authStore = useAuthStore();
-            (authStore.confirmTotpChallenge as unknown as ReturnType<typeof vi.fn>)
-                .mockRejectedValueOnce(Object.assign(new Error(""), { name: "CodeMismatchException" }));
+            auth.confirmTotpChallenge.mockRejectedValueOnce(Object.assign(new Error(""), { name: "CodeMismatchException" }));
 
             await wrapper.find("form").trigger("submit");
             await flushPromises();
@@ -270,7 +257,7 @@ describe("mfa-verify page", () => {
             await wrapper.find("form").trigger("submit");
             await flushPromises();
 
-            expect(authStore.confirmTotpChallenge).toHaveBeenCalledTimes(2);
+            expect(auth.confirmTotpChallenge).toHaveBeenCalledTimes(2);
             expect(btn).toBeDefined(); // keeps the stub-scan happy w/ no real AiButton in mount
         });
     });
