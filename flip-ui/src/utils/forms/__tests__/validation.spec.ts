@@ -61,4 +61,23 @@ describe("emailValidation", () => {
             "u@e.com"
         );
     });
+
+    // yup 1.x checks addresses with the browser's <input type="email"> rule, which
+    // allows a domain without a dot and refuses non-ASCII and quoted addresses. The
+    // hub's EmailStr is the authority and still rejects the first two on submit.
+    test.each(["user@localhost", "a@b"])("accepts %j, which has no dot in the domain", async (input) => {
+        await expect(emailValidation.validate(input)).resolves.toBe(input);
+    });
+
+    test.each(["josé@nhs.net", "a@münchen.de", "\"quoted\"@e.com", "a@e_x.com"])(
+        "rejects %j with \"Please enter a valid email address\"",
+        async (input) => {
+            await expect(emailValidation.validate(input)).rejects.toThrow("Please enter a valid email address");
+        }
+    );
+
+    // A null value now fails as missing, with the form's own message, not yup's type error.
+    test("rejects null with the required message", async () => {
+        await expect(emailValidation.validate(null)).rejects.toThrow("An email address is required");
+    });
 });
