@@ -59,7 +59,7 @@ const MIRAGE = {
 // excluding mocks/demo also excludes its contents and "!" cannot re-include a file whose parent directory
 // is excluded. The mock servers stay barred, so the exception cannot grow into one.
 const MOCK_SERVERS = {
-    group: ["miragejs", "miragejs/*", "pretender", "pretender/*", "**/mocks/server", "**/mocks/demo-server"],
+    group: ["miragejs", "miragejs/*", "pretender", "pretender/*", "**/mocks/demo-server"],
     message: MIRAGE_MESSAGE,
 };
 

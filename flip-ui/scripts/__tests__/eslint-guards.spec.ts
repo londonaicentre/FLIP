@@ -90,7 +90,7 @@ describe("the static Mirage guard (FLIP#1041)", () => {
     it.each([
         ["src/main.ts", "miragejs"],
         ["src/store/probe.ts", "pretender"],
-        ["src/store/probe.ts", "../../mocks/server"],
+        ["src/store/probe.ts", "../../mocks/demo-server"],
         ["src/store/probe.ts", "../../mocks/demo/capture-window"],
         ["src/components/Probe/AiProbe.vue", "miragejs"],
         [COGNITO_PROVIDER, "miragejs"],
