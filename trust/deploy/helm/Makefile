@@ -313,6 +313,7 @@ preflight: ## Check all prerequisites before deploying (tools, cluster, files, k
 		--set secrets.create=true --set autoUpgrade.enabled=false --show-only templates/secrets.yaml 2>/dev/null \
 		| sed -n 's/^  name: //p' | head -n 1)" \
 	 CHART_KINDS="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>/dev/null | sed -n 's/^kind: //p' | sort -u | tr '\n' ' ')" \
+	 CHART_RENDER_ERROR="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>&1 >/dev/null)" \
 	 bash $(CHART_DIR)/scripts/preflight.sh
 	@python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) --namespace $(NAMESPACE) \
 		--kubectl "$(KUBECTL)" --deploy-driver $(DEPLOY_HELM_DRIVER)
