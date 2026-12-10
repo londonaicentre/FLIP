@@ -60,4 +60,14 @@ describe("useCohortResults", () => {
 
         expect(key()).toBe("/cohort/..%2Fprojects%3Fx%3D1");
     });
+
+    it("refuses a query id that would resolve to the parent path", () => {
+        project.value = {
+            status: "UNSTAGED",
+            query: { id: ".." }
+        };
+        useCohortResults();
+
+        expect(() => key()).toThrow(/not a path segment/);
+    });
 });
