@@ -70,7 +70,7 @@ def set_user_roles(
         # Validate user existence against the identity provider (the source
         # of truth — no local users table). 404 = genuinely-not-found; 5xx =
         # provider read failure. Surface them as distinct status codes so
-        # callers (in particular ``register_user_workflow``) can decide
+        # callers (in particular ``register_user``) can decide
         # whether to treat this as a definitive "role assignment failed" (and
         # roll back the registration) or a transient "could not verify; retry
         # later". Non-404 client errors (e.g. a future 400 or 429 from the

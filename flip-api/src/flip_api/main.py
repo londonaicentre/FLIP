@@ -21,8 +21,8 @@ from slowapi.errors import RateLimitExceeded
 
 from flip_api.auth.identity import build_identity_provider
 from flip_api.cohort_services import (
-    cohort_query_workflow,
     get_cohort_query_results,
+    submit_cohort_query,
 )
 from flip_api.config import get_settings
 from flip_api.file_services import (
@@ -48,7 +48,7 @@ from flip_api.model_services import (
     get_job_types,
     get_metrics,
     retrieve_logs_for_model,
-    retrieve_model_workflow,
+    retrieve_model,
     retrieve_trusts_in_model,
     save_model,
 )
@@ -61,7 +61,7 @@ from flip_api.private_services import (
     trust_tasks,
 )
 from flip_api.project_services import (
-    approve_project_workflow,
+    approve_project,
     create_project,
     delete_project,
     edit_project,
@@ -93,7 +93,7 @@ from flip_api.user_services import (
     get_user,
     get_users,
     mfa_status,
-    register_user_workflow,
+    register_user,
     reset_user_mfa,
     reset_user_password,
     retrieve_user_permissions,
@@ -180,8 +180,8 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 ROUTERS: tuple[APIRouter, ...] = (
     # Cohort services
-    cohort_query_workflow.router,
     get_cohort_query_results.router,
+    submit_cohort_query.router,
     # File services
     delete_file.router,
     download_file.router,
@@ -204,7 +204,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_all_models.router,
     get_metrics.router,
     retrieve_logs_for_model.router,
-    retrieve_model_workflow.router,
+    retrieve_model.router,
     retrieve_trusts_in_model.router,
     save_model.router,
     # Private services
@@ -215,7 +215,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     save_training_metrics.router,
     trust_tasks.router,
     # Project services
-    approve_project_workflow.router,
+    approve_project.router,
     create_project.router,
     delete_project.router,
     edit_project.router,
@@ -246,7 +246,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_user.router,
     get_users.router,
     mfa_status.router,
-    register_user_workflow.router,
+    register_user.router,
     reset_user_mfa.router,
     reset_user_password.router,
     retrieve_user_permissions.router,

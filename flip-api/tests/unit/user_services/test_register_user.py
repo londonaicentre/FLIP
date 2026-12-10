@@ -19,7 +19,7 @@ from fastapi import HTTPException, status
 
 from flip_api.db.models.user_models import PermissionRef, UserProfile, UsersAudit
 from flip_api.domain.interfaces.user import IRegisterUser, IUserResponse
-from flip_api.user_services.register_user import register_user
+from flip_api.user_services.register_user import _create_user
 
 NEW_USER_ID = UUID("c602d2a4-60e1-70fc-76b5-ac649566cb82")
 
@@ -64,7 +64,7 @@ def test_register_user_success(fake_idp, mock_request, mock_db, token_id, user_d
         mock_validate_roles.return_value = None
 
         # Execute
-        result = register_user(user_data, mock_request, mock_db, token_id, idp=fake_idp)
+        result = _create_user(user_data, mock_db, token_id, fake_idp)
 
         # Assert
         assert isinstance(result, IUserResponse)
@@ -104,7 +104,7 @@ def test_permission_denied(fake_idp, mock_request, mock_db, token_id, user_data)
 
         # Execute and assert
         with pytest.raises(HTTPException) as exc_info:
-            register_user(user_data, mock_request, mock_db, token_id, idp=fake_idp)
+            _create_user(user_data, mock_db, token_id, fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
         assert f"User with ID: {token_id} was unable to register a user" in exc_info.value.detail
@@ -121,21 +121,16 @@ def test_create_user_error(fake_idp, mock_request, mock_db, token_id, user_data)
         patch("flip_api.user_services.register_user.has_permissions") as mock_has_permissions,
         patch("flip_api.user_services.register_user.get_all_roles") as mock_get_all_roles,
         patch("flip_api.user_services.register_user.validate_roles") as mock_validate_roles,
-        patch("flip_api.user_services.register_user.logger") as mock_logger,
     ):
         # Set up mocks
         mock_has_permissions.return_value = True
         mock_get_all_roles.return_value = []
         mock_validate_roles.return_value = None
 
-        # Execute and assert
-        with pytest.raises(HTTPException) as exc_info:
-            register_user(user_data, mock_request, mock_db, token_id, idp=fake_idp)
+        # The error leaves this step as it is: register_user, the route, hides it behind a generic 500.
+        with pytest.raises(Exception, match="Failed to create user"):
+            _create_user(user_data, mock_db, token_id, fake_idp)
 
-        assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        # Generic detail — no exception text leaked into the response body.
-        assert exc_info.value.detail == "Internal server error"
-        mock_logger.exception.assert_called_once()
         # Nothing was created, so nothing to roll back and nothing to audit.
         fake_idp.delete_user.assert_not_called()
         mock_db.add.assert_not_called()
@@ -162,7 +157,7 @@ def test_audit_commit_failure_rolls_back_provider_user(fake_idp, mock_request, m
         mock_validate_roles.return_value = None
 
         with pytest.raises(HTTPException) as exc_info:
-            register_user(user_data, mock_request, mock_db, token_id, idp=fake_idp)
+            _create_user(user_data, mock_db, token_id, fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert exc_info.value.detail == "Failed to register user. Please try again."
@@ -196,7 +191,7 @@ def test_audit_commit_failure_still_500s_when_provider_rollback_fails(
         mock_validate_roles.return_value = None
 
         with pytest.raises(HTTPException) as exc_info:
-            register_user(user_data, mock_request, mock_db, token_id, idp=fake_idp)
+            _create_user(user_data, mock_db, token_id, fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         detail = exc_info.value.detail.lower()
@@ -227,7 +222,7 @@ def test_trust_admin_without_a_trust_is_refused_before_the_provider(fake_idp, mo
         patch("flip_api.user_services.register_user.get_all_roles", return_value=[RoleRef.TRUST_ADMIN.value]),
         pytest.raises(HTTPException) as exc_info,
     ):
-        register_user(data, mock_request, mock_db, token_id, idp=fake_idp)
+        _create_user(data, mock_db, token_id, fake_idp)
 
     assert exc_info.value.status_code == 400
     fake_idp.create_user.assert_not_called()

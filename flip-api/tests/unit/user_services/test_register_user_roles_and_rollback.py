@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from flip_api.domain.interfaces.user import IUserResponse
 from flip_api.main import app
-from flip_api.user_services.register_user_workflow import (
+from flip_api.user_services.register_user import (
     get_session,
     verify_token,
 )
@@ -61,8 +61,8 @@ def override_dependencies():
     app.dependency_overrides = {}
 
 
-@patch("flip_api.user_services.register_user_workflow.set_user_roles")
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user.set_user_roles")
+@patch("flip_api.user_services.register_user._create_user")
 def test_register_user_success(mock_register, mock_set_roles, user_payload, mock_register_response):
     mock_register.return_value = mock_register_response
     mock_set_roles.return_value = user_payload["roles"]
@@ -81,9 +81,9 @@ def test_register_user_success(mock_register, mock_set_roles, user_payload, mock
     mock_set_roles.assert_called_once()
 
 
-@patch("flip_api.user_services.register_user_workflow.delete_user")
-@patch("flip_api.user_services.register_user_workflow.set_user_roles")
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user.delete_user")
+@patch("flip_api.user_services.register_user.set_user_roles")
+@patch("flip_api.user_services.register_user._create_user")
 def test_register_user_role_assignment_fails(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -105,9 +105,9 @@ def test_register_user_role_assignment_fails(
     mock_delete_user.assert_called_once()
 
 
-@patch("flip_api.user_services.register_user_workflow.delete_user")
-@patch("flip_api.user_services.register_user_workflow.set_user_roles")
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user.delete_user")
+@patch("flip_api.user_services.register_user.set_user_roles")
+@patch("flip_api.user_services.register_user._create_user")
 def test_role_assignment_400_invalid_roles_rolls_back(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -137,9 +137,9 @@ def test_role_assignment_400_invalid_roles_rolls_back(
     ],
     ids=["listusers-lag-404", "cognito-unavailable-503"],
 )
-@patch("flip_api.user_services.register_user_workflow.delete_user")
-@patch("flip_api.user_services.register_user_workflow.set_user_roles")
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user.delete_user")
+@patch("flip_api.user_services.register_user.set_user_roles")
+@patch("flip_api.user_services.register_user._create_user")
 def test_role_assignment_transient_error_does_not_roll_back(
     mock_register, mock_set_roles, mock_delete_user, code, detail, user_payload, mock_register_response
 ):
@@ -161,9 +161,9 @@ def test_role_assignment_transient_error_does_not_roll_back(
     mock_delete_user.assert_not_called()
 
 
-@patch("flip_api.user_services.register_user_workflow.delete_user")
-@patch("flip_api.user_services.register_user_workflow.set_user_roles")
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user.delete_user")
+@patch("flip_api.user_services.register_user.set_user_roles")
+@patch("flip_api.user_services.register_user._create_user")
 def test_rollback_http_exception_detail_is_preserved(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
@@ -192,7 +192,7 @@ def test_rollback_http_exception_detail_is_preserved(
     mock_delete_user.assert_called_once()
 
 
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user._create_user")
 def test_register_user_unexpected_exception(mock_register, user_payload):
     mock_register.side_effect = Exception("DB failure")
 
@@ -206,9 +206,9 @@ def test_register_user_unexpected_exception(mock_register, user_payload):
     mock_register.assert_called_once()
 
 
-@patch("flip_api.user_services.register_user_workflow.delete_user")
-@patch("flip_api.user_services.register_user_workflow.set_user_roles")
-@patch("flip_api.user_services.register_user_workflow.register_user")
+@patch("flip_api.user_services.register_user.delete_user")
+@patch("flip_api.user_services.register_user.set_user_roles")
+@patch("flip_api.user_services.register_user._create_user")
 def test_rollback_failure_surfaces_manual_cleanup_message(
     mock_register, mock_set_roles, mock_delete_user, user_payload, mock_register_response
 ):
