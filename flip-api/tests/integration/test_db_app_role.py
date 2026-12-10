@@ -109,7 +109,7 @@ def app_engine(_cluster_url: URL, master_engine: Engine) -> Generator[Engine, No
     engine.dispose()
 
 
-def test_every_schema_object_and_the_database_belong_to_the_owner_role(master_engine: Engine) -> None:
+def test_every_schema_object_belongs_to_the_owner_role_and_the_database_does_not(master_engine: Engine) -> None:
     owners = _owners(master_engine)
 
     assert owners, "the migrated schema should hold objects"
@@ -118,7 +118,7 @@ def test_every_schema_object_and_the_database_belong_to_the_owner_role(master_en
         database_owner = connection.execute(
             text("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")
         ).scalar_one()
-    assert database_owner == _OWNER
+    assert database_owner == _MASTER, "the owner of a database can drop it"
 
 
 def test_only_the_login_role_logs_in_and_neither_role_holds_administrative_rights(master_engine: Engine) -> None:
@@ -154,7 +154,7 @@ def test_the_login_role_acts_as_the_owner(app_engine: Engine) -> None:
 
 
 def test_the_master_user_can_still_use_the_schema(master_engine: Engine) -> None:
-    """The task definition a rollback returns to connects as the master user."""
+    """Break-glass: the master user is not locked out of what it handed over."""
     with master_engine.connect() as connection:
         connection.execute(text("LOCK TABLE alembic_version IN ACCESS EXCLUSIVE MODE"))
         connection.rollback()
@@ -182,7 +182,7 @@ def test_a_second_run_changes_nothing(master_engine: Engine) -> None:
 
 
 def test_a_later_run_hands_over_what_the_master_user_created_since(master_engine: Engine, app_engine: Engine) -> None:
-    """A rollback to the master user followed by a migration leaves objects flip-api cannot alter."""
+    """flip-api cannot alter what the master user creates by hand until the script runs again."""
     with master_engine.begin() as connection:
         connection.execute(text("CREATE TABLE made_by_master (id serial PRIMARY KEY)"))
     assert _owners(master_engine)["made_by_master"] == _MASTER

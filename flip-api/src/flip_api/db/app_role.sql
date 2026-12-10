@@ -14,7 +14,7 @@
 -- Run as the RDS master user, connected to FLIP's database, by the one-shot task in
 -- deploy/aws/db_app_role.tf. Safe to run again: a second run changes nothing.
 --
---   flip_owner  owns FLIP's schema objects and cannot log in.
+--   flip_owner  owns FLIP's schema objects, not the database, and cannot log in.
 --   flip_api    is what flip-api logs in as, with an IAM token (rds_iam) and never a
 --               password. Its sessions act as flip_owner, because flip-api applies its
 --               own Alembic migrations at boot.
@@ -48,8 +48,8 @@ BEGIN
   EXECUTE format('GRANT %I TO CURRENT_USER WITH INHERIT TRUE, SET TRUE', owner_role);
   -- What flip-api creates then belongs to the owner, not to its login.
   EXECUTE format('ALTER ROLE %I SET role = %L', login_role, owner_role);
-  -- Owning the database also gives the owner the public schema, through pg_database_owner.
-  EXECUTE format('ALTER DATABASE %I OWNER TO %I', current_database(), owner_role);
+  -- The database stays the master user's: its owner could drop it.
+  EXECUTE format('GRANT USAGE, CREATE ON SCHEMA public TO %I', owner_role);
 
   FOR stmt IN
     -- Schemas the master user created.

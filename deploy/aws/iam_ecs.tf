@@ -206,15 +206,6 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
     ]
   }
 
-  # The path flip-api used before FLIP#2456, as the master user through RDS Proxy.
-  # Kept with the proxy so the previous task definition still works as a rollback.
-  statement {
-    sid     = "RdsProxyIamConnect"
-    actions = ["rds-db:connect"]
-    resources = [
-      "arn:aws:rds-db:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:dbuser:${local.rds_proxy_resource_id}/${var.POSTGRES_USER}",
-    ]
-  }
 
   statement {
     sid = "CognitoUserPool"

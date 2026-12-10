@@ -29,6 +29,9 @@ from flip_api.db.db_auth_logger import logger
 # the liveness check on top.
 _POOL_RECYCLE_SECONDS = 1500
 
+# The RDS certificate authorities, added to the image by the Dockerfile.
+_RDS_CA_BUNDLE = "/etc/ssl/certs/rds-global-bundle.pem"
+
 # Lazily-created, reused RDS client for minting IAM auth tokens. boto3 clients
 # are not free to construct (service-model load), and the do_connect hook can
 # fire on every new physical connection, so we cache one. Typed Any because the
@@ -117,14 +120,15 @@ def _build_engine() -> Engine:
 
     if stt.ENV == "production":
         # No static password in the URL — the do_connect hook supplies a
-        # short-lived IAM token per connection. IAM auth mandates TLS.
+        # short-lived IAM token per connection. verify-full: the token goes only
+        # to a server that proves it is DB_HOST with an RDS certificate.
         db_url = f"postgresql+psycopg2://{stt.POSTGRES_USER}@{stt.DB_HOST}:{stt.DB_PORT}/{stt.POSTGRES_DB}"
         engine = create_engine(
             db_url,
             echo=False,
             pool_pre_ping=True,
             pool_recycle=_POOL_RECYCLE_SECONDS,
-            connect_args={"sslmode": "require"},
+            connect_args={"sslmode": "verify-full", "sslrootcert": _RDS_CA_BUNDLE},
         )
         event.listen(engine, "do_connect", _do_connect_listener)
         return engine

@@ -112,8 +112,7 @@ module "rds_security_group" {
   tags               = { FlipSG = "true" }
 }
 
-# flip-api's own ingress rule is in db_app_role.tf; the proxy's, kept as the
-# rollback path (FLIP#2456), in rds_proxy.tf.
+# flip-api's own ingress rule is in db_app_role.tf; the proxy's in rds_proxy.tf.
 
 ############################
 # RDS PostgreSQL Database

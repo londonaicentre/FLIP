@@ -741,7 +741,7 @@ deploy/aws/
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
 ├── db_app_role.tf              # flip-api's own database roles and the one-shot task that creates them
-├── rds_proxy.tf                # RDS Proxy: unused since FLIP#2456, kept one release as the rollback path
+├── rds_proxy.tf                # RDS Proxy: unused since FLIP#2456, removed in a follow-up
 ├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories
 ├── s3_logging.tf               # S3 server-access-log bucket for every FLIP application bucket

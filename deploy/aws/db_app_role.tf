@@ -71,7 +71,10 @@ resource "aws_ecs_task_definition" "db_app_role" {
         { name = "PGHOST", value = module.flip_db.db_instance_address },
         { name = "PGPORT", value = "5432" },
         { name = "PGDATABASE", value = var.POSTGRES_DB },
-        { name = "PGSSLMODE", value = "require" },
+        # The master password goes only to a server that proves it is the instance:
+        # the flip-api image carries the RDS certificate authorities.
+        { name = "PGSSLMODE", value = "verify-full" },
+        { name = "PGSSLROOTCERT", value = "/etc/ssl/certs/rds-global-bundle.pem" },
         { name = "HOME", value = "/tmp" },
       ]
       secrets = [
