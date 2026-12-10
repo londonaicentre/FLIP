@@ -108,4 +108,20 @@ async function bootstrap(): Promise<void> {
         .mount("#app");
 }
 
-void bootstrap();
+/**
+ * A failure before mount (a missing or malformed js/window.js, an identity
+ * provider that rejects its config) would otherwise leave an empty page. Say
+ * so on the page; the cause goes to the console only.
+ */
+function showBootFailure(error: unknown): void {
+    console.error("FLIP failed to start:", error);
+
+    const message = document.createElement("p");
+    message.setAttribute("role", "alert");
+    message.className = "p-8 text-center";
+    message.textContent = "FLIP could not start. Reload the page, and if the problem persists, "
+        + "contact your FLIP administrator.";
+    document.getElementById("app")?.replaceChildren(message);
+}
+
+bootstrap().catch(showBootFailure);
