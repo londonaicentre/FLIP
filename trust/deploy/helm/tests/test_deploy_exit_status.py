@@ -114,7 +114,8 @@ def _make(
         timeout=120,
         env=env,
     )
-    # Not the Makefile's own look for the release record (`-l owner=helm`, FLIP#2475), which every kit-less run makes.
+    # Minus the Makefile's own lookup of the release record (`-l owner=helm`, FLIP#2475), which a release-reading
+    # target makes when no driver is named.
     return result, "".join(row for row in log.read_text().splitlines(keepends=True) if "owner=helm" not in row)
 
 

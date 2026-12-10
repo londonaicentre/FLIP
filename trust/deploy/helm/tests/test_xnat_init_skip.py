@@ -96,7 +96,8 @@ def _run_xnat_init(tmp_path: Path, render: str) -> tuple[subprocess.CompletedPro
         timeout=120,
         env=env,
     )
-    # Not the Makefile's own look for the release record (`-l owner=helm`, FLIP#2475), which every kit-less run makes.
+    # Minus the Makefile's own lookup of the release record (`-l owner=helm`, FLIP#2475), which a release-reading
+    # target makes when no driver is named.
     calls = [line for line in log.read_text().splitlines() if line.strip() and "owner=helm" not in line]
     return result, calls
 

@@ -393,21 +393,22 @@ def test_help_names_each_target():
 
 def test_undeploy_asks_before_it_removes_the_release():
     """It was a bare `helm uninstall` on whatever context was current."""
-    refused = _chart_make("undeploy", "HELM=echo helm", stdin="no\n")
+    # KUBECTL=true: the lookup of the release record finds none, whatever cluster this machine points at.
+    refused = _chart_make("undeploy", "HELM=echo helm", "KUBECTL=true", stdin="no\n")
     assert refused.returncode != 0
     assert "Nothing removed." in refused.stdout
     assert "helm uninstall" not in refused.stdout
     for agreed in (
-        _chart_make("undeploy", "HELM=echo helm", stdin="yes\n"),
-        _chart_make("undeploy", "HELM=echo helm", "YES=1"),
+        _chart_make("undeploy", "HELM=echo helm", "KUBECTL=true", stdin="yes\n"),
+        _chart_make("undeploy", "HELM=echo helm", "KUBECTL=true", "YES=1"),
     ):
         assert agreed.returncode == 0, agreed.stdout + agreed.stderr
         assert "helm uninstall trust-release --namespace flip-trust" in agreed.stdout
 
 
-# FLIP#2475: the targets that read the live release take no kit, so the Makefile asks the cluster which Helm
-# driver recorded it. A kubectl that lists one release record per store named in $STORES, and a helm that logs
-# the driver it was run with and finds no release.
+# FLIP#2475: a target that reads the live release, run with no driver named, asks the cluster which Helm store
+# holds the record. The stubs: a kubectl that lists one release record per store named in $STORES and refuses the
+# stores named in $FORBIDDEN, and a helm that logs the driver it was run with and finds no release.
 STUB_DRIVER_KUBECTL = """#!/bin/sh
 echo "kubectl $*" >> "$CALLS"
 case " $* " in
@@ -415,6 +416,7 @@ case " $* " in
   *" get configmaps "*) kind=configmap ;;
   *) exit 0 ;;
 esac
+case " $FORBIDDEN " in *" $kind "*) echo "Error from server (Forbidden): cannot list $kind" >&2; exit 1 ;; esac
 case " $STORES " in *" $kind "*) echo sh.helm.release.v1.trust-release.v4 ;; esac
 """
 STUB_DRIVER_HELM = """#!/bin/sh
@@ -422,6 +424,7 @@ echo "helm driver=${HELM_DRIVER:-unset} $*" >> "$CALLS"
 echo "Error: release: not found" >&2
 exit 1
 """
+UNDEPLOY_VERBS = ["undeploy", "down", "undeploy-trust-k8s"]
 
 
 def _driver_make(tmp_path: Path, stores: str, *make_args: str, **env: str) -> tuple[subprocess.CompletedProcess, list]:
@@ -443,53 +446,124 @@ def _driver_make(tmp_path: Path, stores: str, *make_args: str, **env: str) -> tu
     return out, calls.read_text().splitlines()
 
 
+def _helm(calls: list[str]) -> list[str]:
+    return [c for c in calls if c.startswith("helm ")]
+
+
+def _lookups(calls: list[str]) -> list[str]:
+    return [c for c in calls if "owner=helm" in c]
+
+
 @pytest.mark.parametrize("store", ["configmap", "secret"])
 @pytest.mark.parametrize(
     ("target", "helm_call"), [("selftest", "get values trust-release"), ("list", "list"), ("status", "status")]
 )
-def test_a_kitless_target_finds_the_release_in_whichever_store_recorded_it(tmp_path, store, target, helm_call):
-    """An auto-upgrade trust records its release in ConfigMaps; without KIT or AUTO_UPGRADE=1 helm looked in
-    Secrets and the self-test stopped at "no release" (seen on L045)."""
+def test_a_target_naming_no_driver_runs_helm_with_the_one_that_recorded_the_release(tmp_path, store, target, helm_call):
     _, calls = _driver_make(tmp_path, store, target)
 
-    helm = [c for c in calls if c.startswith("helm ") and helm_call in c]
+    helm = [c for c in _helm(calls) if helm_call in c]
     assert helm, calls
     assert all(c.startswith(f"helm driver={store} ") for c in helm), helm
 
 
-def test_a_kitless_target_with_no_release_leaves_the_driver_alone(tmp_path):
-    _, calls = _driver_make(tmp_path, "", "list")
-    assert [c for c in calls if c.startswith("helm ")] == ["helm driver=unset list --namespace flip-trust"], calls
+@pytest.mark.parametrize(
+    "goal", ["selftest", "status", "list", "failing-hooks", "smoke-cstore", "xnat-init", *UNDEPLOY_VERBS]
+)
+def test_every_target_that_reads_the_live_release_looks_the_record_up(tmp_path, goal):
+    _, calls = _driver_make(tmp_path, "configmap", "-n", goal)
+    assert len(_lookups(calls)) == 2, calls
 
 
 @pytest.mark.parametrize(
-    ("make_args", "env", "driver"),
-    [(["AUTO_UPGRADE=1"], {}, "configmap"), ([], {"HELM_DRIVER": "configmap"}, "configmap")],
+    "goals", [["deploy"], ["up"], ["deploy-release"], ["preflight"], ["status", "deploy-release"], ["help"], []]
 )
-def test_a_driver_the_operator_named_is_not_second_guessed(tmp_path, make_args, env, driver):
-    _, calls = _driver_make(tmp_path, "secret", "list", *make_args, **env)
-    assert [c for c in calls if c.startswith("helm ")] == [f"helm driver={driver} list --namespace flip-trust"], calls
-    assert not any("owner=helm" in c for c in calls), calls
+def test_no_other_goal_takes_its_driver_from_the_cluster(tmp_path, goals):
+    """`helm upgrade --install` runs with the driver preflight checked, also when a read goal shares its command."""
+    _, calls = _driver_make(tmp_path, "configmap", "-n", *goals)
+    assert not _lookups(calls), calls
 
 
-def test_a_deploy_never_takes_its_driver_from_the_cluster(tmp_path):
-    """Preflight refuses a deploy whose driver cannot see the live release; a detected driver would always see it."""
-    _, calls = _driver_make(tmp_path, "configmap", "-n", "deploy-release")
-    assert not any("owner=helm" in c for c in calls), calls
+def test_the_lookup_reads_the_cluster_namespace_and_release_the_target_acts_on(tmp_path):
+    _, calls = _driver_make(tmp_path, "configmap", "list", "KUBE_CONTEXT=other", "NAMESPACE=ns2")
+    assert all(c.startswith("kubectl --context other get ") and " -n ns2 " in c for c in _lookups(calls)), calls
+    assert _helm(calls) == ["helm driver=configmap --kube-context other list --namespace ns2"], calls
+
+    _, calls = _driver_make(tmp_path / "other", "configmap", "list", "RELEASE_NAME=another")
+    assert _helm(calls) == ["helm driver=unset list --namespace flip-trust"], calls
+
+
+def test_with_no_release_the_driver_is_left_alone(tmp_path):
+    _, calls = _driver_make(tmp_path, "", "list")
+    assert _helm(calls) == ["helm driver=unset list --namespace flip-trust"], calls
+
+
+def test_a_driver_named_on_the_command_line_or_in_the_environment_is_used_without_a_lookup(tmp_path):
+    for where, make_args, env in (("arg", ["HELM_DRIVER=configmap"], {}), ("env", [], {"HELM_DRIVER": "configmap"})):
+        _, calls = _driver_make(tmp_path / where, "secret", "list", *make_args, **env)
+        assert _helm(calls) == ["helm driver=configmap list --namespace flip-trust"], calls
+        assert not _lookups(calls), calls
+
+
+def test_auto_upgrade_keeps_the_configmap_driver_whatever_the_cluster_holds(tmp_path):
+    _, calls = _driver_make(tmp_path, "secret", "list", "AUTO_UPGRADE=1")
+    assert _helm(calls) == ["helm driver=configmap list --namespace flip-trust"], calls
+
+
+def test_a_store_the_operator_cannot_list_does_not_hide_the_release_in_the_other(tmp_path):
+    """An auto-upgrade trust's operator may hold no `secrets` verb, and its release is in ConfigMaps."""
+    out, calls = _driver_make(tmp_path, "configmap", "list", FORBIDDEN="secret")
+    assert _helm(calls) == ["helm driver=configmap list --namespace flip-trust"], calls
+    assert "could not read the Helm release records in secrets" in out.stderr
+    assert "cannot list secret" in out.stderr
+
+
+def test_stores_that_cannot_be_read_are_reported_and_helm_keeps_its_default(tmp_path):
+    out, calls = _driver_make(tmp_path, "configmap", "list", FORBIDDEN="secret configmap")
+    assert _helm(calls) == ["helm driver=unset list --namespace flip-trust"], calls
+    assert "could not read the Helm release records in configmaps" in out.stderr
+
+
+def test_a_release_in_both_stores_is_named_to_whoever_reads_it(tmp_path):
+    out, calls = _driver_make(tmp_path, "secret configmap", "list")
+    assert _helm(calls) == ["helm driver=configmap list --namespace flip-trust"], calls
+    assert "recorded in both Secrets and ConfigMaps" in out.stderr
 
 
 def test_the_self_test_repeats_what_helm_said(tmp_path):
     out, _ = _driver_make(tmp_path, "", "selftest")
     assert out.returncode != 0
-    assert "no release trust-release in flip-trust (helm get values failed: Error: release: not found)" in out.stderr
+    assert "cannot read release trust-release in flip-trust: Error: release: not found" in out.stderr
 
 
-def test_undeploy_refuses_a_release_recorded_in_both_stores(tmp_path):
-    """helm would remove the record its driver sees and leave the other behind."""
-    out, calls = _driver_make(tmp_path, "secret configmap", "undeploy", "YES=1")
+@pytest.mark.parametrize("verb", UNDEPLOY_VERBS)
+@pytest.mark.parametrize("named", [[], ["AUTO_UPGRADE=1"]])
+def test_undeploy_refuses_a_release_recorded_in_both_stores(tmp_path, verb, named):
+    """helm would uninstall through the record its driver sees and leave the other behind. Refused before the
+    question, and also when only a kit or AUTO_UPGRADE chose the driver."""
+    out, calls = _driver_make(tmp_path, "secret configmap", verb, *named)
     assert out.returncode != 0
     assert "recorded in both Secrets and ConfigMaps" in out.stdout
+    assert "Type yes" not in out.stdout
     assert not any("uninstall" in c for c in calls), calls
 
-    out, calls = _driver_make(tmp_path / "named", "secret configmap", "undeploy", "YES=1", "HELM_DRIVER=secret")
+
+def test_undeploy_refuses_when_the_stores_cannot_be_read(tmp_path):
+    out, calls = _driver_make(tmp_path, "secret configmap", "undeploy", "YES=1", FORBIDDEN="configmap")
+    assert out.returncode != 0
+    assert "could not read both Helm stores for trust-release" in out.stdout
+    assert not any("uninstall" in c for c in calls), calls
+
+
+def test_undeploy_goes_through_the_record_the_operator_names(tmp_path):
+    out, calls = _driver_make(tmp_path, "secret configmap", "undeploy", "YES=1", "HELM_DRIVER=secret")
     assert "helm driver=secret uninstall trust-release --namespace flip-trust" in calls, out.stdout + out.stderr
+
+
+def test_stage_kit_reads_the_mounted_kit_path_with_the_auto_upgrade_driver(tmp_path):
+    """Its `helm get values` runs in $(shell), which make before 4.4 does not hand an exported HELM_DRIVER."""
+    kit = tmp_path / "kit.env"
+    kit.write_text("FLIP_DATA_ROOT=/data/flip/ABC-stag\nK8S_AUTO_UPGRADE=true\n")
+    (tmp_path / "src" / "startup").mkdir(parents=True)
+    args = ["KIT=ABC", "HUB=stag", f"KIT_FILE={kit}", f"KIT_SRC={tmp_path / 'src'}", "KUBE_CONTEXT=c"]
+    _, calls = _driver_make(tmp_path, "configmap", "-n", "stage-kit", *args)
+    assert [c for c in _helm(calls) if "get values" in c][0].startswith("helm driver=configmap "), calls

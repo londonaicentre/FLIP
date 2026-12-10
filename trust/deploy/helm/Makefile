@@ -163,18 +163,23 @@ DEPLOY_HELM_DRIVER := $(if $(AUTO_UPGRADE_ON),configmap,secret)
 ifneq ($(AUTO_UPGRADE_ON),)
 export HELM_DRIVER := configmap
 endif
-# The targets that only read the live release (and undeploy) take no kit, so nothing above says which driver
-# recorded it: ask the cluster (FLIP#2475). Only when every goal is one of them: a deploy keeps the driver it was
-# told, which is what lets preflight refuse one that cannot see the live release. With no record or no cluster
-# HELM_DRIVER stays unset and helm reports it.
-RELEASE_READ_GOALS := selftest status list failing-hooks smoke-cstore xnat-init reseed _reseed-job undeploy
-ifeq ($(AUTO_UPGRADE_ON)$(HELM_DRIVER),)
+# The targets that read the live release, and undeploy, are usually run with no kit, so nothing above says which
+# driver recorded it: ask the cluster (FLIP#2475). Only when every goal is one of them and no HELM_DRIVER came
+# from the command line or the environment: a deploy runs helm with the driver it was told, and preflight refuses
+# one that cannot see the live release. The answer is the driver, then `half-migrated` for a release in both
+# stores, and `unreadable` when a store could not be read (the script says why). undeploy stops on either word.
+# With AUTO_UPGRADE the driver stays configmap and the answer only feeds that check. With no record HELM_DRIVER
+# stays unset and helm reports it.
+RELEASE_READ_GOALS := selftest status list failing-hooks smoke-cstore xnat-init undeploy down undeploy-trust-k8s
 ifneq ($(MAKECMDGOALS),)
 ifeq ($(filter-out $(RELEASE_READ_GOALS),$(MAKECMDGOALS)),)
+ifeq ($(filter command environment,$(firstword $(origin HELM_DRIVER))),)
 RELEASE_RECORD := $(shell python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) \
-	--namespace $(NAMESPACE) --kubectl "$(KUBECTL)" --print-driver 2>/dev/null)
-ifneq ($(RELEASE_RECORD),)
+	--namespace $(NAMESPACE) --kubectl "$(KUBECTL)" --print-driver || echo unreadable)
+ifeq ($(AUTO_UPGRADE_ON),)
+ifneq ($(filter secret configmap,$(firstword $(RELEASE_RECORD))),)
 export HELM_DRIVER := $(firstword $(RELEASE_RECORD))
+endif
 endif
 endif
 endif
@@ -250,7 +255,8 @@ endif
 # either makes the kit file say the mounted path or passes KIT_MOVED=1 here and at the next deploy.
 ifneq ($(and $(filter stage-kit,$(MAKECMDGOALS)),$(KUBE_CONTEXT)),)
 ifeq ($(KIT_MOVED),)
-RELEASE_KIT_PATH := $(shell $(HELM) get values $(RELEASE_NAME) --namespace $(NAMESPACE) -o json 2>/dev/null \
+# HELM_DRIVER is passed by hand: make before 4.4 does not hand an exported variable to $(shell).
+RELEASE_KIT_PATH := $(shell $(if $(HELM_DRIVER),HELM_DRIVER=$(HELM_DRIVER) )$(HELM) get values $(RELEASE_NAME) --namespace $(NAMESPACE) -o json 2>/dev/null \
 	| python3 $(CHART_DIR)/scripts/check_kit_path.py --print-mounted)
 ifneq ($(if $(RELEASE_KIT_PATH),$(filter-out $(KIT_PATH),$(RELEASE_KIT_PATH))),)
 $(error ❌  release $(RELEASE_NAME) mounts its kit at $(RELEASE_KIT_PATH), and the kit file puts it at $(KIT_PATH) (fl-kit/ under FLIP_DATA_ROOT, else FL_KIT_DIR): make $(KIT_FILE) say $(RELEASE_KIT_PATH) to re-stage it in place, or pass KIT_MOVED=1 here and at the next deploy to move it)
@@ -506,14 +512,20 @@ failing-hooks: ## Name the post-upgrade hooks that did not succeed on the curren
 
 # Asks first: nothing else stands between a mistyped context and a removed trust. YES=1 is for scripts.
 undeploy: ## Remove the Helm release from the cluster (asks first; YES=1 skips the question)
+	@[ -z "$(filter half-migrated,$(RELEASE_RECORD))" ] || { \
+		echo "❌ $(RELEASE_NAME) is recorded in both Secrets and ConfigMaps (an unfinished driver migration):"; \
+		echo "   helm would uninstall through one record and leave the other. Finish it (make migrate-release-driver"; \
+		echo "   CONFIRM=1), or pass HELM_DRIVER=secret or HELM_DRIVER=configmap to uninstall through that record."; \
+		echo "Nothing removed."; exit 1; }
+	@[ -z "$(filter unreadable,$(RELEASE_RECORD))" ] || { \
+		echo "❌ could not read both Helm stores for $(RELEASE_NAME) (see above), so a release recorded in both"; \
+		echo "   would not be noticed. Fix the access, or pass HELM_DRIVER=secret or HELM_DRIVER=configmap to"; \
+		echo "   uninstall through that record."; \
+		echo "Nothing removed."; exit 1; }
 	@[ "$(YES)" = 1 ] || { \
 		printf "This removes release '%s' from namespace '%s' on context '%s'. Type yes to continue: " \
 			"$(RELEASE_NAME)" "$(NAMESPACE)" "$(or $(KUBE_CONTEXT),$(shell kubectl config current-context 2>/dev/null))"; \
 		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
-	@[ -z "$(filter half-migrated,$(RELEASE_RECORD))" ] || { \
-		echo "❌ $(RELEASE_NAME) is recorded in both Secrets and ConfigMaps: a driver migration was started and not finished,"; \
-		echo "   and helm would remove one record and leave the other. Finish the migration, or pass HELM_DRIVER=secret"; \
-		echo "   or HELM_DRIVER=configmap to remove the one you name."; exit 1; }
 	$(HELM) uninstall $(RELEASE_NAME) --namespace $(NAMESPACE)
 
 up: deploy ## Deploy the trust K8s release (alias for deploy)

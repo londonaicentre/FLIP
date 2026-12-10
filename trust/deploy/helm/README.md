@@ -141,7 +141,7 @@ images that exist.
   will not run the pod (the image out of reach, an admission policy) gets the same steps printed as one command
   to run as root on the node (FLIP#1477). Under Pod Security `baseline` the chart's own hostPath mounts are refused
   too, so use the kit Secret there. `stage-vocab` goes the same way.
-- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) asks for a typed `yes` (`YES=1` skips it), then is `helm uninstall`. Every standalone PVC in the
+- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) refuses a release recorded in both Helm stores, asks for a typed `yes` (`YES=1` skips it), then is `helm uninstall`. Every standalone PVC in the
   chart has no `helm.sh/resource-policy: keep`, so uninstall deletes them (orthanc, xnat-web,
   data-access-api's cohort snapshots, grafana, shared images, MONAI Label's models); only StatefulSet `volumeClaimTemplates`
   (`omop-db`, `xnat-db`, `loki`) survive.
@@ -1299,11 +1299,13 @@ pre-upgrade hook of the chart (below), not a step of the Makefile.
 That holds both ways — an existing Secret-recorded trust cannot be deployed with `AUTO_UPGRADE=1` until its
 record is moved (below), and a trust that is on cannot be deployed without it.
 
-The verbs that only read the live release take no kit, so they ask the cluster which store holds it and
-use that driver: `selftest`, `status`, `list`, `failing-hooks`, `smoke-cstore`, and `xnat-init` and `reseed`
-run without an override file. `undeploy` does the same, and stops on a release recorded in both stores
-(an unfinished migration) until `HELM_DRIVER=secret` or `HELM_DRIVER=configmap` names the record to remove.
-`AUTO_UPGRADE=1` or a `HELM_DRIVER` in the environment is used as given.
+The verbs that read the live release name no driver, so they ask the cluster which store holds it and
+use that one: `selftest`, `status`, `list`, `failing-hooks`, `smoke-cstore`, and `xnat-init` (which reads
+the release's values when given no override file). `undeploy` and its aliases do the same, and stop on a
+release recorded in both stores (an unfinished migration), or when the stores cannot be read, until
+`HELM_DRIVER=secret` or `HELM_DRIVER=configmap` names the record to uninstall through. `AUTO_UPGRADE=1`, a
+kit with `K8S_AUTO_UPGRADE=true`, or a `HELM_DRIVER` on the command line or in the environment is used as
+given. A store the operator cannot list (no `secrets` verb, say) is skipped with a message.
 
 **Off by default.** Enabling it hands a ServiceAccount the ability to rewrite every workload in the
 namespace, so it is an opt-in with a written-down blast radius rather than something a chart update

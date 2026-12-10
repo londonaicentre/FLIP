@@ -99,6 +99,7 @@ class KubectlCluster:
         try:
             return json.loads(out)
         except json.JSONDecodeError:
+            self.values_error = "helm get values did not print JSON"
             return None
 
     def workloads(self) -> list[dict]:
@@ -537,8 +538,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {error}", file=sys.stderr)
         return 2
     if values is None:
-        why = f"helm get values failed: {cluster.values_error}" if cluster.values_error else "helm get values failed"
-        print(f"❌ no release {args.release} in {args.namespace} ({why})", file=sys.stderr)
+        why = cluster.values_error or "helm get values printed no values"
+        print(f"❌ cannot read release {args.release} in {args.namespace}: {why}", file=sys.stderr)
         return 2
     backend = values.get("flBackend", "nvflare")
 

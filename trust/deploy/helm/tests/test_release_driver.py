@@ -170,15 +170,32 @@ class TestExitCodes(unittest.TestCase):
 class TestPrintDriver(unittest.TestCase):
     """What the Makefile exports as HELM_DRIVER for the targets that take no kit (FLIP#2475)."""
 
-    def _printed(self, secrets: list[str], configmaps: list[str]) -> tuple[int, str]:
+    def _printed(self, secrets: list[str] | None, configmaps: list[str] | None) -> tuple[int, str]:
+        """What ``--print-driver`` exits with and prints; None is a store kubectl may not list."""
+
         def fake(cmd, **kwargs):
             names = secrets if "secrets" in cmd else configmaps
+            if names is None:
+                raise subprocess.CalledProcessError(1, cmd, stderr="Forbidden")
             return subprocess.CompletedProcess(cmd, 0, "".join(f"{n}\n" for n in names), "")
 
         out = io.StringIO()
-        with redirect_stdout(out), mock.patch.object(subject.subprocess, "run", side_effect=fake):
+        with (
+            redirect_stdout(out),
+            mock.patch.object(subject.sys, "stderr", io.StringIO()),
+            mock.patch.object(subject.subprocess, "run", side_effect=fake),
+        ):
             code = subject.main(["--release", "trust-release", "--print-driver"])
         return code, out.getvalue().strip()
+
+    def test_a_release_in_the_store_that_can_be_read_is_the_answer(self):
+        record = "sh.helm.release.v1.trust-release.v3"
+        assert self._printed(None, [record]) == (0, "configmap unreadable")
+        assert self._printed([record], None) == (0, "secret unreadable")
+
+    def test_a_release_not_found_beside_an_unreadable_store_is_not_called_absent(self):
+        assert self._printed(None, []) == (2, "")
+        assert self._printed([], None) == (2, "")
 
     def test_each_store_prints_its_own_driver(self):
         record = "sh.helm.release.v1.trust-release.v3"
