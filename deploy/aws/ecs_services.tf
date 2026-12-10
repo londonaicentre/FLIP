@@ -107,9 +107,12 @@ resource "aws_ecs_service" "flip_api" {
   # module.fl_server_internal_nlb: the flip-api TG is only "associated with a load balancer"
   # once the NLB's web-listener exists; without this the service update can race it
   # (InvalidParameterException).
+  # null_resource.db_app_role: flip-api's database role exists, and owns the schema,
+  # before a task that connects as it starts (db_app_role.tf).
   depends_on = [
     aws_ecs_task_definition.flip_api,
     module.fl_server_internal_nlb,
+    null_resource.db_app_role,
   ]
 
   # FLIP#1596. Staging is stopped outside a deploy, its hold window and the end to

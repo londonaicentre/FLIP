@@ -297,12 +297,20 @@ def _minimal_state(*, lza: bool = False) -> dict:
                     "portMappings": [{"containerPort": 8000}],
                     "environment": [
                         {"name": "POSTGRES_DB", "value": "centralhub"},
-                        {"name": "POSTGRES_USER", "value": "flipuser"},
+                        # flip-api's own database role, not the master username (db_app_role.tf).
+                        {"name": "POSTGRES_USER", "value": "flip_api"},
                         {"name": "FL_BACKEND", "value": "nvflare"},
                     ],
                 }
             ],
         ),
+        {
+            "module": "module.flip_db.module.db_instance",
+            "mode": "managed",
+            "type": "aws_db_instance",
+            "name": "this",
+            "instances": [{"attributes": {"username": "flipuser"}}],
+        },
         _task_definition(
             "fl_api_net_1",
             [{"name": "fl-api-net-1", "image": "ghcr.io/londonaicentre/flare-fl-api:prod"}],
@@ -376,6 +384,13 @@ class TestBuild:
         values, sources = rce.build("prod", "prod", "eu-west-2", "flip-terraform-state-prod", "flip-cluster")
         assert values["DOCKER_TAG"] == "sha-abc1234"
         assert sources["DOCKER_TAG"] == "live ECS service"
+
+    def test_postgres_user_is_the_master_username_not_the_role_flip_api_connects_as(self, stub_aws):
+        # Terraform uses POSTGRES_USER as the RDS master username: flip-api's role there
+        # would plan a replacement of the database.
+        stub_aws.update(_minimal_state())
+        values, _ = rce.build("prod", "prod", "eu-west-2", "flip-terraform-state-prod", "flip-cluster")
+        assert values["POSTGRES_USER"] == "flipuser"
 
     def test_the_keys_every_estate_requires_come_from_state(self, stub_aws):
         stub_aws.update(_minimal_state(lza=True))

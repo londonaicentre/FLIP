@@ -112,9 +112,8 @@ module "rds_security_group" {
   tags               = { FlipSG = "true" }
 }
 
-# flip-api reaches Postgres only through RDS Proxy (rds_proxy.tf), never
-# directly — so RDS ingress comes from the proxy SG (rds_proxy.tf), not the
-# flip-api task SG.
+# flip-api's own ingress rule is in db_app_role.tf; the proxy's, kept as the
+# rollback path (FLIP#2456), in rds_proxy.tf.
 
 ############################
 # RDS PostgreSQL Database
@@ -151,7 +150,7 @@ module "flip_db" {
 
   # Security Hub FSBP controls (FLIP#1796): RDS.17, RDS.10, RDS.9/RDS.36, RDS.6.
   copy_tags_to_snapshot = true
-  # IAM tokens to the instance itself; the proxy still logs in with the master secret (rds_proxy.tf).
+  # flip-api logs in with an IAM token, as its own role (db_app_role.tf).
   iam_database_authentication_enabled    = true
   enabled_cloudwatch_logs_exports        = ["postgresql", "upgrade"]
   create_cloudwatch_log_group            = true

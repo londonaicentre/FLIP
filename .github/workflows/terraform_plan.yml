@@ -52,6 +52,8 @@ on:
     branches: [main, develop]
     paths:
       - "deploy/aws/**"
+      # Read by deploy/aws/db_app_role.tf: a change to it re-runs the database role task.
+      - "flip-api/src/flip_api/db/app_role.sql"
       - ".github/workflows/terraform_plan.yml"
 
 permissions:

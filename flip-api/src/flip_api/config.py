@@ -550,7 +550,7 @@ class DevSettings(Settings):
 class ProdSettings(Settings):
     """Settings specific to production environment.
 
-    Production authenticates to Postgres via RDS Proxy with per-connection IAM
+    Production authenticates to Postgres with per-connection IAM
     tokens (see db/database.py), so there is no static DB password setting here.
     """
 

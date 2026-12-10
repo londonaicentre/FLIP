@@ -25,10 +25,8 @@ from sqlmodel import Session, create_engine
 from flip_api.config import get_settings
 from flip_api.db.db_auth_logger import logger
 
-# RDS Proxy drops idle client connections after `idle_client_timeout` (1800s by
-# default — see deploy/aws/rds_proxy.tf). Recycle pooled connections
-# comfortably below that so we never hand out a connection the proxy has already
-# closed; pool_pre_ping is the belt-and-braces liveness check on top.
+# Recycle pooled connections so none is kept open indefinitely; pool_pre_ping is
+# the liveness check on top.
 _POOL_RECYCLE_SECONDS = 1500
 
 # Lazily-created, reused RDS client for minting IAM auth tokens. boto3 clients
@@ -109,9 +107,10 @@ def _do_connect_listener(_dialect: object, _conn_rec: object, _cargs: object, cp
 def _build_engine() -> Engine:
     """Build the SQLAlchemy engine for the active environment.
 
-    Production authenticates to Postgres through RDS Proxy with a per-connection
-    IAM token (passwordless URL + a ``do_connect`` hook), so the app holds no
-    static credential and RDS secret rotation is a non-event (FLIP#556). Dev
+    Production authenticates to the RDS instance with a per-connection IAM token
+    (passwordless URL + a ``do_connect`` hook), as flip-api's own database role
+    (``db/app_role.sql``), so the app holds no static credential and RDS secret
+    rotation is a non-event (FLIP#556). Dev
     uses the static ``POSTGRES_PASSWORD`` from the environment.
     """
     stt = get_settings()

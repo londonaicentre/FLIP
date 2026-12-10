@@ -145,11 +145,12 @@ locals {
       AWS_ENDPOINT_URL_S3       = "https://${local.s3_regional_endpoint_host}"
       AWS_COGNITO_USER_POOL_ID  = module.cognito.user_pool_id
       AWS_COGNITO_APP_CLIENT_ID = module.cognito.app_client_id
-      POSTGRES_USER             = var.POSTGRES_USER
-      POSTGRES_DB               = var.POSTGRES_DB
-      # No DB password: flip-api authenticates to Postgres via RDS Proxy with
-      # per-connection IAM tokens (DB_HOST = proxy endpoint, see ecs_tasks.tf),
-      # which fixes the secret-rotation outage (FLIP#556).
+      # flip-api's own database role, not the master user var.POSTGRES_USER (db_app_role.tf).
+      POSTGRES_USER = local.db_app_user
+      POSTGRES_DB   = var.POSTGRES_DB
+      # No DB password: flip-api authenticates to Postgres with per-connection IAM
+      # tokens (DB_HOST = the RDS instance, see ecs_tasks.tf), so rotation of the
+      # master password does not touch it (FLIP#556).
       TRUST_API_KEY_HEADER           = var.TRUST_API_KEY_HEADER
       AWS_SECRET_NAME                = "FLIP_API" # pragma: allowlist secret
       AWS_SES_ADMIN_EMAIL_ADDRESS    = var.SES_VERIFIED_EMAIL
