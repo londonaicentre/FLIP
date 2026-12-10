@@ -22,7 +22,7 @@ from flip_api.domain.interfaces.project import IProjectQuery, IProjectResponse
 from flip_api.domain.interfaces.trust import ITrust
 from flip_api.domain.schemas.status import ProjectStatus, TaskType
 from flip_api.main import app
-from flip_api.project_services.approve_project_workflow import (
+from flip_api.project_services.approve_project import (
     get_session,
     verify_token,
 )
@@ -78,15 +78,15 @@ def mock_project_row(mock_project):
     """
     mock_project.has_imaging = True
     with patch(
-        "flip_api.project_services.approve_project_workflow.get_project_by_id",
+        "flip_api.project_services.approve_project.get_project_by_id",
         return_value=mock_project,
     ) as mock:
         yield mock
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 @patch(
-    "flip_api.project_services.approve_project_workflow.queue_imaging_creation",
+    "flip_api.project_services.approve_project.queue_imaging_creation",
     new_callable=AsyncMock,
 )
 def test_approve_project_success(
@@ -115,7 +115,7 @@ def test_approve_project_success(
     assert mock_start_imaging.await_count == 2
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 def test_approve_project_passes_the_declined_trusts_to_the_decision_step(
     mock_approve_project,
     project_id,
@@ -134,7 +134,7 @@ def test_approve_project_passes_the_declined_trusts_to_the_decision_step(
     assert (payload.trusts, payload.declined) == ([trust_id_1], [trust_id_2])
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 def test_approve_project_rejects_a_trust_both_approved_and_declined(mock_approve_project, project_id):
     response = client.post(
         f"/api/projects/{project_id}/approve",
@@ -146,9 +146,9 @@ def test_approve_project_rejects_a_trust_both_approved_and_declined(mock_approve
     mock_approve_project.assert_not_called()
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 @patch(
-    "flip_api.project_services.approve_project_workflow.queue_imaging_creation",
+    "flip_api.project_services.approve_project.queue_imaging_creation",
     new_callable=AsyncMock,
 )
 def test_approve_project_with_failure_in_trust(
@@ -182,7 +182,7 @@ def test_approve_project_with_failure_in_trust(
     assert [d["message"] for d in data["details"] if not d["success"]] == ["Could not start imaging; see the hub log"]
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 def test_a_late_trust_approval_freezes_that_trusts_cohort_before_its_imaging(
     mock_approve_project, project_id, mock_trusts, override_dependencies, fake_idp
 ):
@@ -215,7 +215,7 @@ def test_a_late_trust_approval_freezes_that_trusts_cohort_before_its_imaging(
     assert queued == [(TaskType.PERSIST_COHORT, late_trust.id), (TaskType.CREATE_IMAGING, late_trust.id)]
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 def test_approve_project_unexpected_exception_returns_generic_detail(
     mock_approve_project,
     project_id,
@@ -232,7 +232,7 @@ def test_approve_project_unexpected_exception_returns_generic_detail(
 
 
 @pytest.mark.parametrize("status_after", [ProjectStatus.STAGED, ProjectStatus.APPROVED])
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 def test_a_call_that_starts_no_trust_dispatches_no_imaging_and_reports_the_real_status(
     mock_approve_project,
     project_id,
@@ -254,10 +254,10 @@ def test_a_call_that_starts_no_trust_dispatches_no_imaging_and_reports_the_real_
     assert data["projectStatus"] == status_after
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
-@patch("flip_api.project_services.approve_project_workflow.queue_cohort_snapshot")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
+@patch("flip_api.project_services.approve_project.queue_cohort_snapshot")
 @patch(
-    "flip_api.project_services.approve_project_workflow.queue_imaging_creation",
+    "flip_api.project_services.approve_project.queue_imaging_creation",
     new_callable=AsyncMock,
 )
 def test_approve_project_skips_imaging_fan_out_when_project_has_no_imaging(
@@ -291,8 +291,8 @@ def test_approve_project_skips_imaging_fan_out_when_project_has_no_imaging(
     assert [call.kwargs["trust"] for call in mock_freeze_cohort.call_args_list] == mock_trusts
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
-@patch("flip_api.project_services.approve_project_workflow.queue_cohort_snapshot")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
+@patch("flip_api.project_services.approve_project.queue_cohort_snapshot")
 def test_a_trust_whose_cohort_cannot_be_frozen_is_reported_as_failed(
     mock_freeze_cohort, mock_approve_project, project_id, request_body, mock_trusts, mock_project_row
 ):
@@ -313,9 +313,9 @@ def test_a_trust_whose_cohort_cannot_be_frozen_is_reported_as_failed(
     assert data["details"][1]["message"] == "Could not queue the cohort snapshot; see the hub log"
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 @patch(
-    "flip_api.project_services.approve_project_workflow.queue_imaging_creation",
+    "flip_api.project_services.approve_project.queue_imaging_creation",
     new_callable=AsyncMock,
 )
 def test_approve_project_leaves_a_missing_row_to_the_authorised_approval_path(
@@ -323,7 +323,7 @@ def test_approve_project_leaves_a_missing_row_to_the_authorised_approval_path(
 ):
     """A missing row must not short-circuit: this route only authenticates.
 
-    ``CAN_APPROVE_PROJECTS`` is checked inside ``approve_project_endpoint``, so refusing here first
+    ``CAN_APPROVE_PROJECTS`` is checked inside ``record_project_decisions``, so refusing here first
     would answer "does this project exist?" for a caller who is not allowed to approve anything —
     404 for a missing project against 403 for a real one. The pre-approval read exists only to carry
     ``has_imaging`` across the commit, so it defaults and lets the authorised path own the error.
@@ -337,9 +337,9 @@ def test_approve_project_leaves_a_missing_row_to_the_authorised_approval_path(
     mock_approve_project.assert_called_once()
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 @patch(
-    "flip_api.project_services.approve_project_workflow.queue_imaging_creation",
+    "flip_api.project_services.approve_project.queue_imaging_creation",
     new_callable=AsyncMock,
 )
 def test_approve_project_reports_the_permission_refusal_whether_or_not_the_project_exists(
@@ -357,9 +357,9 @@ def test_approve_project_reports_the_permission_refusal_whether_or_not_the_proje
     assert mock_start_imaging.await_count == 0
 
 
-@patch("flip_api.project_services.approve_project_workflow.approve_project_endpoint")
+@patch("flip_api.project_services.approve_project.record_project_decisions")
 @patch(
-    "flip_api.project_services.approve_project_workflow.queue_imaging_creation",
+    "flip_api.project_services.approve_project.queue_imaging_creation",
     new_callable=AsyncMock,
 )
 def test_approve_project_hands_the_identity_provider_to_the_imaging_fan_out(

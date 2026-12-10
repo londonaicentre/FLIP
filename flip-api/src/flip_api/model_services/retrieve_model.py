@@ -14,7 +14,7 @@ import os
 from typing import Any
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
@@ -29,6 +29,8 @@ from flip_api.domain.schemas.actions import ModelAuditAction
 from flip_api.domain.schemas.status import FileUploadStatus, ModelStatus
 from flip_api.model_services.services.model_service import queued_positions_by_model
 from flip_api.utils.logger import logger
+
+router = APIRouter(prefix="/model", tags=["model_services"])
 
 RETRIEVE_MODEL_QUERY_FILE = f"{os.path.dirname(os.path.abspath(__file__))}/retrieve_model_query.sql"
 
@@ -95,7 +97,7 @@ def parse_files_from_result(files: Any, model_id: UUID) -> list[UploadedFiles]:
     return parsed_files
 
 
-# Not a route: GET /model/{model_id} in retrieve_model_workflow calls it.
+@router.get("/{model_id}", response_model=IModelResponse, status_code=status.HTTP_200_OK)
 def retrieve_model(
     model_id: UUID = Path(..., title="Model ID"),
     db: Session = Depends(get_session),

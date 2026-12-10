@@ -15,8 +15,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from flip_api.auth.dependencies import verify_token
 from flip_api.cohort_services.submit_cohort_query import (
     MAX_QUERY_LENGTH,
     MISSING_ACCESSION_ID_DETAIL,
@@ -26,33 +28,21 @@ from flip_api.cohort_services.submit_cohort_query import (
     submit_cohort_query,
     validate_query,
 )
-from flip_api.db.models.main_models import TrustTask
-from flip_api.domain.schemas.cohort import SubmitCohortQuery
-from flip_api.domain.schemas.status import TaskType
+from flip_api.db.database import get_session
+from flip_api.db.models.main_models import Queries, TrustTask
+from flip_api.domain.schemas.cohort import CohortQueryInput
+from flip_api.domain.schemas.status import ProjectStatus, TaskType
+from flip_api.main import app
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT
 
 # Mocking the project ID for the test
 project_id = uuid.uuid4()
-query_id = uuid.uuid4()
 user_id = uuid.uuid4()
 
 
 @pytest.fixture
-def mock_auth_request():
-    request = MagicMock(spec=Request)
-    request.headers = {"Authorization": "Bearer test-token"}
-    return request
-
-
-@pytest.fixture
 def sample_query():
-    return SubmitCohortQuery(
-        name="Test Query",
-        query="SELECT * FROM patients",
-        project_id=project_id,
-        query_id=query_id,
-        authenticationToken="Bearer test-token",
-    )
+    return _query("SELECT * FROM patients")
 
 
 @pytest.fixture
@@ -69,72 +59,51 @@ def mock_can_modify():
         yield
 
 
-def _persisted_row(sql: str = "SELECT * FROM patients", name: str = "Test Query") -> MagicMock:
-    """Stand-in for the Queries row submit now re-reads.
-
-    Submit dispatches the *persisted* SQL rather than the request body, so tests must supply a row
-    whose ``query``/``name``/``id`` are the values expected to reach the trusts.
-    """
-    row = MagicMock()
-    row.id = query_id
-    row.name = name
-    row.query = sql
-    return row
+def _query(sql: str) -> CohortQueryInput:
+    return CohortQueryInput(name="Test Query", query=sql, projectId=project_id)
 
 
-def _db(row: MagicMock | None = None, trusts: list | None = None) -> MagicMock:
-    """MagicMock session wired for submit's two exec() calls, in order.
-
-    1. the project-scoped Queries lookup (``.first()``)
-    2. the Trust listing (``.all()``)
-
-    The order matters: the Queries lookup moved ahead of the trust listing so an unauthorised
-    query_id fails before any work is done.
-    """
+def _db(trusts: list | None = None) -> MagicMock:
+    """MagicMock session whose one exec() call, the Trust listing, returns ``trusts``."""
     db = MagicMock()
-    db.exec.side_effect = [
-        MagicMock(first=MagicMock(return_value=row if row is not None else _persisted_row())),
-        MagicMock(all=MagicMock(return_value=list(trusts or []))),
-    ]
+    db.exec.return_value.all.return_value = list(trusts or [])
     return db
 
 
-@pytest.fixture(autouse=True)
-def mock_unstaged():
-    """Default every test's project to UNSTAGED — submit now enforces the same gate save does.
+def _saved_query(db: MagicMock) -> Queries:
+    """The Queries row submit saved: the first thing it adds to the session."""
+    row = db.add.call_args_list[0].args[0]
+    assert isinstance(row, Queries)
+    return row
 
-    Autouse: only the staged-rejection test below cares about the handle, and without the
-    default every other test in this module would 400 on the gate instead of the behaviour it
-    is actually asserting.
-    """
-    with patch("flip_api.cohort_services.submit_cohort_query.has_project_status", return_value=True) as mock:
-        yield mock
+
+def _queued_tasks(db: MagicMock) -> list[TrustTask]:
+    return [call.args[0] for call in db.add.call_args_list if isinstance(call.args[0], TrustTask)]
 
 
 @pytest.fixture(autouse=True)
 def mock_project_row(mock_project):
-    """Default every test's project to has_imaging=True so the existing assertions hold (FLIP#1071).
+    """Default every test's project to an UNSTAGED imaging project (FLIP#1071).
 
     Backed by the conftest-registered ``Projects`` factory rather than a SimpleNamespace: a stub that
     invents its own attributes keeps this suite green through a rename of the column production reads.
     """
     mock_project.has_imaging = True
+    mock_project.status = ProjectStatus.UNSTAGED.value
     with patch("flip_api.cohort_services.submit_cohort_query.get_project_by_id", return_value=mock_project) as mock:
         yield mock
 
 
-def test_submit_cohort_query_queues_task(mock_request, sample_query, mock_encrypt, mock_can_modify):
+def test_submit_cohort_query_queues_task(sample_query, mock_encrypt, mock_can_modify):
     """Submitting a cohort query should create a TrustTask for each trust."""
     mock_trust = MagicMock(id="trust_1", name="Trust A", endpoint="http://trust-a.com")
     mock_trust.name = "Trust A"
     mock_db = _db(trusts=[mock_trust])
 
-    response = submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+    response = submit_cohort_query(sample_query, mock_db, user_id)
 
     # Verify a TrustTask was added to the DB
-    assert mock_db.add.called
-    added_obj = mock_db.add.call_args[0][0]
-    assert isinstance(added_obj, TrustTask)
+    [added_obj] = _queued_tasks(mock_db)
     assert added_obj.task_type == TaskType.COHORT_QUERY
     assert added_obj.trust_id == "trust_1"
 
@@ -142,14 +111,14 @@ def test_submit_cohort_query_queues_task(mock_request, sample_query, mock_encryp
     assert mock_db.commit.called
 
     # Verify response
-    assert response.query_id == sample_query.query_id
+    assert response.query_id == _saved_query(mock_db).id
     assert len(response.trust) == 1
     assert response.trust[0].name == "Trust A"
     assert response.trust[0].statusCode == 202
     assert response.trust[0].message == "Task queued"
 
 
-def test_submit_cohort_query_with_multiple_trusts(mock_request, sample_query, mock_encrypt, mock_can_modify):
+def test_submit_cohort_query_with_multiple_trusts(sample_query, mock_encrypt, mock_can_modify):
     """Should create one task per trust."""
     mock_trust_a = MagicMock(id="trust_1", name="Trust A", endpoint="http://trust-a.com")
     mock_trust_a.name = "Trust A"
@@ -157,15 +126,14 @@ def test_submit_cohort_query_with_multiple_trusts(mock_request, sample_query, mo
     mock_trust_b.name = "Trust B"
     mock_db = _db(trusts=[mock_trust_a, mock_trust_b])
 
-    response = submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+    response = submit_cohort_query(sample_query, mock_db, user_id)
 
-    # Two tasks should be added
-    assert mock_db.add.call_count == 2
+    assert len(_queued_tasks(mock_db)) == 2
     assert len(response.trust) == 2
     assert all(t.statusCode == 202 for t in response.trust)
 
 
-def test_submit_cohort_query_persists_queried_trust_ids(mock_request, sample_query, mock_encrypt, mock_can_modify):
+def test_submit_cohort_query_persists_queried_trust_ids(sample_query, mock_encrypt, mock_can_modify):
     """The dispatched trust IDs must land on Queries.queried_trust_ids so the
     per-trust UI can render trusts that errored or never responded — otherwise
     the panel only knows about trusts that posted a QueryResult and loses
@@ -177,99 +145,27 @@ def test_submit_cohort_query_persists_queried_trust_ids(mock_request, sample_que
     mock_trust_b = MagicMock(id=trust_b)
     mock_trust_b.name = "Trust B"
 
-    mock_query_row = _persisted_row()
-    mock_db = _db(row=mock_query_row, trusts=[mock_trust_a, mock_trust_b])
+    mock_db = _db(trusts=[mock_trust_a, mock_trust_b])
 
-    submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+    submit_cohort_query(sample_query, mock_db, user_id)
 
-    assert mock_query_row.queried_trust_ids == [trust_a, trust_b]
+    assert _saved_query(mock_db).queried_trust_ids == [trust_a, trust_b]
     assert mock_db.commit.called
 
 
-def test_submit_cohort_query_404s_when_query_row_missing(mock_request, sample_query, mock_encrypt, mock_can_modify):
-    """A query_id that resolves to no row of this project is refused before any work.
-
-    Previously this warned and carried on, which was tenable when the row only supplied
-    queried_trust_ids. It is not tenable now the row supplies the SQL that gets dispatched.
-    """
-    mock_db = _db(row=None)
-
-    with pytest.raises(HTTPException) as exc_info:
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
-
-    assert exc_info.value.status_code == 404
-    mock_db.add.assert_not_called()
-    mock_db.commit.assert_not_called()
-
-
-def test_submit_cohort_query_scopes_the_query_lookup_to_the_project(
-    mock_request, sample_query, mock_encrypt, mock_can_modify
-):
-    """The Queries lookup must filter on project_id, not just id.
-
-    Asserting on the statement is white-box, but a mock session cannot otherwise distinguish a
-    scoped lookup from an unscoped one — and the scoping *is* the security property.
-
-    It must be the WHERE clause specifically: ``select(Queries)`` puts every column in the SELECT
-    list, so the string "queries.project_id" appears in the compiled statement whether or not the
-    lookup is scoped. Asserting on the full statement passes against the unscoped version.
-    """
-    mock_db = _db(trusts=[])
-
-    with pytest.raises(HTTPException):
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
-
-    where = str(mock_db.exec.call_args_list[0][0][0].whereclause)
-    assert "queries.project_id" in where
-
-
 def test_submit_cohort_query_rejected_once_the_project_is_staged(
-    mock_request, sample_query, mock_encrypt, mock_can_modify, mock_unstaged
+    sample_query, mock_encrypt, mock_can_modify, mock_project_row
 ):
-    """save_cohort_query freezes the cohort at staging; submit must not re-dispatch past it."""
-    mock_unstaged.return_value = False
+    """Staging freezes the cohort: no new query is saved against the project and none is dispatched."""
+    mock_project_row.return_value.status = ProjectStatus.STAGED.value
     mock_db = _db(trusts=[])
 
     with pytest.raises(HTTPException) as exc_info:
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+        submit_cohort_query(sample_query, mock_db, user_id)
 
     assert exc_info.value.status_code == 400
     assert "staged/approved" in exc_info.value.detail
     mock_db.add.assert_not_called()
-
-
-def test_submit_cohort_query_dispatches_the_persisted_query_not_the_body(
-    mock_request, sample_query, mock_encrypt, mock_can_modify
-):
-    """The SQL sent to the trusts is the SQL of record, even when the body disagrees.
-
-    Queries.query is what the UI renders and what approval is granted against, so allowing the
-    body to differ means the audit record and what actually ran against patient data can diverge.
-    """
-    # Projects accession_id: the autouse project row is an imaging project, whose explicit SELECT
-    # list must name that column (FLIP#1071) — otherwise this test would hit that 400 instead.
-    persisted_sql = "SELECT person_id, accession_id FROM omop.image_occurrence"
-    mock_trust = MagicMock(id=uuid.uuid4())
-    mock_trust.name = "Trust A"
-    mock_db = _db(row=_persisted_row(sql=persisted_sql), trusts=[mock_trust])
-
-    # sample_query carries "SELECT * FROM patients" — deliberately different.
-    submit_cohort_query(mock_request, sample_query, mock_db, user_id)
-
-    added_task = mock_db.add.call_args[0][0]
-    assert persisted_sql in added_task.payload
-    assert sample_query.query not in added_task.payload
-
-
-def _query(sql: str) -> SubmitCohortQuery:
-    """Build a SubmitCohortQuery carrying ``sql``, for the pre-check tests below."""
-    return SubmitCohortQuery(
-        name="Test Query",
-        query=sql,
-        project_id=project_id,
-        query_id=query_id,
-        authenticationToken="Bearer test-token",
-    )
 
 
 @pytest.mark.parametrize(
@@ -282,19 +178,22 @@ def _query(sql: str) -> SubmitCohortQuery:
     ],
 )
 @patch("flip_api.cohort_services.submit_cohort_query.can_modify_project", return_value=True)
-def test_submit_cohort_query_rejects_invalid_sql(mock_can_modify, mock_auth_request, sql, expected_detail):
-    """The hub pre-check rejects the *persisted* SQL before anything is dispatched to the trusts.
+def test_submit_cohort_query_rejects_invalid_sql(mock_can_modify, sql, expected_detail):
+    """The hub pre-check rejects the SQL before anything is dispatched to the trusts.
 
     ``unparseable`` is the case the previous sqlparse-based check let through: ``sqlparse.parse``
     is a non-validating tokenizer and returns a truthy result for arbitrary text. ``oversized`` is
     rejected before the parser allocates an AST.
     """
+    mock_db = _db(trusts=[MagicMock()])
+
     with pytest.raises(HTTPException) as exc_info:
-        submit_cohort_query(mock_auth_request, _query(sql), _db(row=_persisted_row(sql)), user_id)
+        submit_cohort_query(_query(sql), mock_db, user_id)
 
     assert exc_info.value.status_code == 400
     if expected_detail:
         assert expected_detail in str(exc_info.value.detail).lower()
+    assert _queued_tasks(mock_db) == []
 
 
 def test_validate_query_accepts_substring_function():
@@ -317,7 +216,7 @@ def test_validate_query_accepts_cte_with_set_operation():
 
 
 @patch("flip_api.cohort_services.submit_cohort_query.can_modify_project", return_value=True)
-def test_submit_cohort_query_invalid_sql(mock_can_modify, monkeypatch, mock_request, sample_query):
+def test_submit_cohort_query_invalid_sql(mock_can_modify, monkeypatch, sample_query):
     """Invalid SQL should be rejected."""
     monkeypatch.setattr(
         "flip_api.cohort_services.submit_cohort_query.validate_query",
@@ -325,31 +224,31 @@ def test_submit_cohort_query_invalid_sql(mock_can_modify, monkeypatch, mock_requ
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        submit_cohort_query(mock_request, sample_query, _db(), user_id)
+        submit_cohort_query(sample_query, _db(), user_id)
 
     assert exc_info.value.status_code == 400
     assert "Invalid SQL" in str(exc_info.value.detail)
 
 
 @patch("flip_api.cohort_services.submit_cohort_query.can_modify_project", return_value=True)
-def test_submit_cohort_query_no_trusts(mock_can_modify, mock_request, sample_query):
+def test_submit_cohort_query_no_trusts(mock_can_modify, sample_query):
     """No trusts in the database should return 404."""
     mock_db = _db(trusts=[])
 
     with pytest.raises(HTTPException) as exc_info:
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+        submit_cohort_query(sample_query, mock_db, user_id)
 
     assert exc_info.value.status_code == 404
     assert "No trusts found" in str(exc_info.value.detail)
 
 
-def test_submit_cohort_query_task_payload_contains_query(mock_request, sample_query, mock_encrypt, mock_can_modify):
+def test_submit_cohort_query_task_payload_contains_query(sample_query, mock_encrypt, mock_can_modify):
     """The task payload should contain the query details."""
     mock_trust = MagicMock(id="trust_1", name="Trust A", endpoint="http://trust-a.com")
     mock_trust.name = "Trust A"
     mock_db = _db(trusts=[mock_trust])
 
-    submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+    submit_cohort_query(sample_query, mock_db, user_id)
 
     added_task = mock_db.add.call_args[0][0]
     assert isinstance(added_task, TrustTask)
@@ -358,14 +257,12 @@ def test_submit_cohort_query_task_payload_contains_query(mock_request, sample_qu
     assert "encrypted_project_id" in added_task.payload
 
 
-def test_submit_cohort_query_seals_the_project_id_for_its_context(
-    mock_request, sample_query, mock_encrypt, mock_can_modify
-):
+def test_submit_cohort_query_seals_the_project_id_for_its_context(sample_query, mock_encrypt, mock_can_modify):
     """The project id is opened by data-access-api / imaging-api under the ``project_id`` context."""
     mock_trust = MagicMock(id="trust_1", name="Trust A", endpoint="http://trust-a.com")
     mock_trust.name = "Trust A"
 
-    submit_cohort_query(mock_request, sample_query, _db(trusts=[mock_trust]), user_id)
+    submit_cohort_query(sample_query, _db(trusts=[mock_trust]), user_id)
 
     mock_encrypt.assert_called_once_with(str(sample_query.project_id), context=PROJECT_ID_CONTEXT)
 
@@ -408,33 +305,31 @@ def test_validate_query_returns_the_parsed_statement():
     assert statement.sql(dialect="postgres") == "SELECT person_id FROM omop.person"
 
 
-def test_submit_rejects_an_imaging_project_query_without_accession_id(
-    mock_request, sample_query, mock_encrypt, mock_can_modify
-):
+def test_submit_rejects_an_imaging_project_query_without_accession_id(sample_query, mock_encrypt, mock_can_modify):
     """Fast feedback: an imaging project's explicit SELECT list must name accession_id (FLIP#1071)."""
     mock_trust = MagicMock(id="trust_1", endpoint="http://trust-a.com")
-    mock_db = _db(row=_persisted_row("SELECT person_id FROM omop.person"), trusts=[mock_trust])
+    mock_db = _db(trusts=[mock_trust])
 
     with pytest.raises(HTTPException) as excinfo:
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+        submit_cohort_query(_query("SELECT person_id FROM omop.person"), mock_db, user_id)
 
     assert excinfo.value.status_code == 400
     assert excinfo.value.detail == MISSING_ACCESSION_ID_DETAIL
-    assert not mock_db.add.called  # nothing was dispatched
+    assert _queued_tasks(mock_db) == []
 
 
 def test_submit_accepts_a_query_without_accession_id_when_the_project_has_no_imaging(
-    mock_request, sample_query, mock_encrypt, mock_can_modify, mock_project_row
+    sample_query, mock_encrypt, mock_can_modify, mock_project_row
 ):
-    mock_project_row.return_value = SimpleNamespace(has_imaging=False)
+    mock_project_row.return_value = SimpleNamespace(has_imaging=False, status=ProjectStatus.UNSTAGED.value)
     mock_trust = MagicMock(id="trust_1", endpoint="http://trust-a.com")
     mock_trust.name = "Trust A"
-    mock_db = _db(row=_persisted_row("SELECT person_id FROM omop.person"), trusts=[mock_trust])
+    mock_db = _db(trusts=[mock_trust])
 
-    response = submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+    response = submit_cohort_query(_query("SELECT person_id FROM omop.person"), mock_db, user_id)
 
     assert response.trust[0].statusCode == 202
-    assert mock_db.add.called
+    assert len(_queued_tasks(mock_db)) == 1
 
 
 @pytest.mark.parametrize(
@@ -460,32 +355,92 @@ def test_projection_lacks_subject_column(sql, lacks):
 
 @pytest.mark.parametrize("has_imaging", [False, True], ids=["tabular", "imaging"])
 def test_submit_rejects_a_query_with_no_subject_column(
-    mock_request, sample_query, mock_encrypt, mock_can_modify, mock_project_row, has_imaging
+    sample_query, mock_encrypt, mock_can_modify, mock_project_row, has_imaging
 ):
     """Fast feedback: no trust can count a cohort without person_id or accession_id (FLIP#1219).
 
     An imaging project gets the accession_id message, which also names the fix.
     """
-    mock_project_row.return_value = SimpleNamespace(has_imaging=has_imaging)
-    mock_db = _db(row=_persisted_row("SELECT value_as_number FROM omop.observation"), trusts=[MagicMock()])
+    mock_project_row.return_value = SimpleNamespace(has_imaging=has_imaging, status=ProjectStatus.UNSTAGED.value)
+    mock_db = _db(trusts=[MagicMock()])
 
     with pytest.raises(HTTPException) as excinfo:
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+        submit_cohort_query(_query("SELECT value_as_number FROM omop.observation"), mock_db, user_id)
 
     assert excinfo.value.status_code == 400
     assert excinfo.value.detail == (MISSING_ACCESSION_ID_DETAIL if has_imaging else MISSING_SUBJECT_COLUMN_DETAIL)
-    assert not mock_db.add.called
+    assert _queued_tasks(mock_db) == []
 
 
-def test_submit_refuses_when_the_project_row_is_gone(
-    mock_request, sample_query, mock_encrypt, mock_can_modify, mock_project_row
-):
-    """A soft-delete racing the request: refuse rather than dispatch a deleted project's cohort."""
+def test_submit_refuses_when_the_project_row_is_gone(sample_query, mock_encrypt, mock_can_modify, mock_project_row):
+    """A missing or deleted project is a 404: nothing is saved and nothing is dispatched."""
     mock_project_row.return_value = None
     mock_db = _db(trusts=[MagicMock(id="trust_1")])
 
     with pytest.raises(HTTPException) as excinfo:
-        submit_cohort_query(mock_request, sample_query, mock_db, user_id)
+        submit_cohort_query(sample_query, mock_db, user_id)
 
     assert excinfo.value.status_code == 404
-    assert not mock_db.add.called
+    mock_db.add.assert_not_called()
+
+
+def test_submit_saves_the_query_before_it_is_checked(mock_can_modify):
+    """A query the hub refuses to dispatch is still saved as the project's query."""
+    mock_db = _db(trusts=[MagicMock()])
+
+    with pytest.raises(HTTPException):
+        submit_cohort_query(_query("DROP TABLE patients;"), mock_db, user_id)
+
+    saved = _saved_query(mock_db)
+    assert (saved.name, saved.query, saved.project_id, saved.created_by) == (
+        "Test Query",
+        "DROP TABLE patients;",
+        project_id,
+        user_id,
+    )
+    mock_db.commit.assert_called_once()
+
+
+def test_submit_refuses_a_user_who_cannot_modify_the_project():
+    mock_db = _db(trusts=[MagicMock()])
+
+    with patch("flip_api.cohort_services.submit_cohort_query.can_modify_project", return_value=False):
+        with pytest.raises(HTTPException) as excinfo:
+            submit_cohort_query(_query("SELECT person_id FROM omop.person"), mock_db, user_id)
+
+    assert excinfo.value.status_code == 403
+    mock_db.add.assert_not_called()
+
+
+def test_submit_hides_an_unexpected_error(mock_can_modify):
+    mock_db = _db(trusts=[MagicMock()])
+    mock_db.commit.side_effect = RuntimeError("connection reset by peer")
+
+    with pytest.raises(HTTPException) as excinfo:
+        submit_cohort_query(_query("SELECT person_id FROM omop.person"), mock_db, user_id)
+
+    assert excinfo.value.status_code == 500
+    assert excinfo.value.detail == "Internal server error"
+    mock_db.rollback.assert_called_once()
+
+
+def test_post_cohort_takes_the_uis_body_and_answers_with_the_query_id(mock_encrypt, mock_can_modify):
+    """Over HTTP: the UI's body (``projectId``) is accepted and the saved query's id comes back as ``queryId``."""
+    mock_trust = MagicMock(id=uuid.uuid4())
+    mock_trust.name = "Trust A"
+    mock_db = _db(trusts=[mock_trust])
+    app.dependency_overrides[get_session] = lambda: mock_db
+    app.dependency_overrides[verify_token] = lambda: user_id
+    try:
+        response = TestClient(app).post(
+            "/api/cohort",
+            json={"query": "SELECT accession_id FROM omop.image_occurrence", "name": "Q", "projectId": str(project_id)},
+        )
+    finally:
+        app.dependency_overrides = {}
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {
+        "trust": [{"name": "Trust A", "statusCode": 202, "message": "Task queued"}],
+        "queryId": str(_saved_query(mock_db).id),
+    }
