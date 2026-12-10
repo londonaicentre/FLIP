@@ -120,8 +120,9 @@ def _object_statements(names: Names, literals: dict[str, str]) -> list[str]:
             # MANAGE GRANTS, so READ goes to the role the services run as.
             f"GRANT READ ON SECRET {qualified} TO ROLE {names.service_role};",
         ]
-        if entry in FL_CLIENT_SECRETS:
-            statements.append(f"GRANT READ ON SECRET {qualified} TO ROLE {names.fl_role};")
+        # The map is the whole of what the FL role reads: a grant an earlier sync made, under an older map, goes.
+        verb, to = ("GRANT", "TO") if entry in FL_CLIENT_SECRETS else ("REVOKE", "FROM")
+        statements.append(f"{verb} READ ON SECRET {qualified} {to} ROLE {names.fl_role};")
     return statements
 
 

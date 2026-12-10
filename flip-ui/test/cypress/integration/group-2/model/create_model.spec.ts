@@ -39,7 +39,7 @@ describe("create model", () => {
             body: { "id": modelId }
         }).as("createModel");
 
-        cy.intercept("POST", "/step/model/" + modelId, { fixture: "model/getModel" })
+        cy.intercept("GET", "/model/" + modelId, { fixture: "model/getModel" })
             .as("getModel");
 
         cy.getBySel("model-name").type("Model Name Test");

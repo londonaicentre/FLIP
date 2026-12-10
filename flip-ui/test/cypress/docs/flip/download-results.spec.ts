@@ -22,7 +22,7 @@ describe("docs: download results", () => {
         const modelId = "6292d9ec-e821-4e4a-814e-3a315a4cb95e";
 
         cy.intercept("GET", `/projects/${projectId}`, { fixture: "project/getProjectWithQuery" }).as("getProject");
-        cy.intercept("POST", `/step/model/${modelId}`, {
+        cy.intercept("GET", `/model/${modelId}`, {
             body: {
                 modelId,
                 modelName: "CS Test",

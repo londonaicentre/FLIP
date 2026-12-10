@@ -174,7 +174,7 @@ The **platform** gets the same studies from each trust's OMOP database and PACS.
 make -C fl-tutorials download-prostate-data FOLDS="0"        # 300 studies, 5 GB
 make -C fl-tutorials convert-prostate-to-dicom               # t2w/adc/hbv only (PROSTATE_MODALITIES)
 make -C fl-tutorials create-prostate-metadata-table          # data/prostate/source/{dicom_metadata,marksheet}.csv
-make -C fl-tutorials build-prostate-omop-tables              # data/prostate/omop/{prostate_project,trust_1,trust_2}/
+make -C fl-tutorials build-prostate-omop-tables              # data/prostate/omop/{prostate_project,trust_1,trust_2,trust_3}/
 make -C fl-tutorials build-prostate-canonical                # data/prostate/canonical/prostate_project/ (+ source/)
 make -C fl-tutorials package-prostate-dicom                  # verified both ways -> dist/dicom/prostate_project.tar.gz
 make -C trust publish-trust-data VERSION=<tag> OMOP_CSV=... DICOM=... CARD=...   # one commit + one tag
@@ -238,5 +238,5 @@ The [tutorial's README](../../flower/image_segmentation/3d_prostate_segmentation
 cd fl-tutorials/flower/image_segmentation/3d_prostate_segmentation
 uv sync --group planning
 make plan                                                 # pooled over sites/{ZGT,PCNN,RUMC}
-make plan PLAN_SITES=../../data/prostate/sites/RUMC       # one site, for comparison
+make plan PLAN_SITES=../../../data/prostate/sites/RUMC    # one site, for comparison
 ```

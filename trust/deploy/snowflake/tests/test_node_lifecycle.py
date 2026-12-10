@@ -162,7 +162,7 @@ def test_the_fl_role_reads_only_the_secret_its_spec_maps() -> None:
 
     sql = sync_snowflake_kit._object_statements(Names("GSTT"), dict.fromkeys(SECRETS, "'x'"))
     to_fl = [s for s in sql if s.endswith("TO ROLE FLIP_GSTT_FL;")]
-    assert to_fl == ["GRANT READ ON SECRET FLIP_TRUST_GSTT.APP.TRUST_INTERNAL_SERVICE_KEY TO ROLE FLIP_GSTT_FL;"]
+    assert to_fl == ["GRANT READ ON SECRET FLIP_TRUST_GSTT.APP.TRUST_FL_CLIENT_KEY TO ROLE FLIP_GSTT_FL;"]
 
 
 @pytest.mark.parametrize("runner", ["run_up", "run_job"])

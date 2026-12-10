@@ -15,7 +15,9 @@ from unittest.mock import patch
 
 import pytest
 
-from flip_api.scripts.generate_xnat_credentials import PASSWORD_VARS, PLACEHOLDER_VALUES, main
+from flip_api.scripts.generate_xnat_credentials import ACCOUNT_PASSWORD_VARS, PASSWORD_VARS, PLACEHOLDER_VALUES, main
+
+ALL_VARS = PASSWORD_VARS + ACCOUNT_PASSWORD_VARS
 
 ENV_TEMPLATE = """\
 SOME_VAR=foo
@@ -36,7 +38,7 @@ def _parse_env(content: str) -> dict[str, str]:
 
 class TestGenerateXnatCredentials:
     def test_generates_all_passwords(self, tmp_path):
-        """main() should write a non-empty value for every PASSWORD_VARS entry."""
+        """main() should write a non-empty value for every password, the account ones included."""
         env_file = tmp_path / ".env.test"
         env_file.write_text(ENV_TEMPLATE)
 
@@ -47,7 +49,7 @@ class TestGenerateXnatCredentials:
 
         assert env["SOME_VAR"] == "foo"
         assert env["OTHER_VAR"] == "bar"
-        for var in PASSWORD_VARS:
+        for var in ALL_VARS:
             assert var in env
             assert env[var] not in PLACEHOLDER_VALUES
             assert len(env[var]) >= 32
@@ -61,7 +63,7 @@ class TestGenerateXnatCredentials:
             main()
 
         env = _parse_env(env_file.read_text())
-        values = [env[v] for v in PASSWORD_VARS]
+        values = [env[v] for v in ALL_VARS]
         assert len(set(values)) == len(values)
 
     def test_skips_existing_strong_password(self, tmp_path):
@@ -144,6 +146,30 @@ class TestGenerateXnatCredentials:
         out = capsys.readouterr().out
         assert "XNAT_DATASOURCE_PASSWORD: skipped" in out
         assert "WARNING" not in out
+
+    @pytest.mark.parametrize(("var", "old"), [("XNAT_ADMIN_PASSWORD", "admin"), ("XNAT_SERVICE_PASSWORD", "flip")])
+    def test_the_account_passwords_the_templates_shipped_are_minted(self, tmp_path, var, old):
+        """A dev kit seeded before FLIP#1413 holds them; the next register-trust replaces them."""
+        env_file = tmp_path / ".env.test"
+        env_file.write_text(ENV_TEMPLATE + f"{var}={old}\n")
+
+        with patch("sys.argv", ["generate_xnat_credentials", "--env-file", str(env_file)]):
+            main()
+
+        assert len(_parse_env(env_file.read_text())[var]) >= 32
+
+    @pytest.mark.parametrize("var", ACCOUNT_PASSWORD_VARS)
+    def test_force_leaves_a_real_account_password_alone(self, tmp_path, var, capsys):
+        """XNAT must change the administrator's password first, so --force never rotates it in the kit."""
+        existing = "EkdK8x_strongRandomPassword_already_present_xyz123"
+        env_file = tmp_path / ".env.test"
+        env_file.write_text(ENV_TEMPLATE + f"{var}={existing}\n")
+
+        with patch("sys.argv", ["generate_xnat_credentials", "--env-file", str(env_file), "--force"]):
+            main()
+
+        assert _parse_env(env_file.read_text())[var] == existing
+        assert f"{var}: skipped" in capsys.readouterr().out
 
     def test_exits_when_env_file_missing(self, tmp_path):
         """main() should exit non-zero when the env file does not exist."""

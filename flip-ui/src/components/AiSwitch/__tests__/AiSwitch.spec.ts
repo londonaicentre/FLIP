@@ -65,9 +65,9 @@ describe("AiSwitch", () => {
         expect(comp.find("svg").exists()).toBe(false);
     });
 
-    // A field that starts ON is where the two sources of truth used to diverge: the knob and
-    // label came from vee-validate, while aria-checked (and Space) came from Headless UI's own
-    // internal state, which was never told the field started on. Mount inside a form with an
+    // A field that starts ON is where two sources of truth could diverge: the knob and label
+    // come from vee-validate, while aria-checked (and Space) come from Headless UI, which must be
+    // given the field's initial value rather than its own default. Mount inside a form with an
     // initial value so the switch is drawn on from the first render.
     const mountOn = () =>
         mount(

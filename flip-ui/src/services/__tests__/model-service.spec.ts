@@ -239,17 +239,13 @@ describe("model-service", () => {
             expect(result).toEqual(body);
         });
 
-        it("getModel POSTs to the URL (cohort query is server-side, not idempotent)", async () => {
-            // Loading a model dashboard re-runs the cohort query against
-            // current trust data, so the backend exposes it as POST even
-            // though the UI semantically just "fetches" the model. Test
-            // pins the verb to prevent an accidental switch to GET.
-            vi.mocked(_http.post).mockResolvedValue({ data: { modelId: "m-1" } } as never);
+        it("getModel GETs the URL", async () => {
+            vi.mocked(_http.get).mockResolvedValue({ data: { modelId: "m-1" } } as never);
 
-            await getModel("/model/m-1/dashboard");
+            await getModel("/model/m-1");
 
-            expect(_http.post).toHaveBeenCalledWith("/model/m-1/dashboard");
-            expect(_http.get).not.toHaveBeenCalled();
+            expect(_http.get).toHaveBeenCalledWith("/model/m-1");
+            expect(_http.post).not.toHaveBeenCalled();
         });
 
         it("getModelFileStatus GETs the URL", async () => {
@@ -430,6 +426,19 @@ describe("model-service", () => {
             await stopTraining("m-1");
 
             expect(_http.post).toHaveBeenCalledWith("/fl/stop/m-1");
+        });
+
+        // The model id is the last line of defence against a crafted id reaching another hub route.
+        it.each([
+            ["initialiseTraining", () => initialiseTraining("../../users/u-1?x=1", { trust_ids: [] }), _http.post, "/fl/initiate/..%2F..%2Fusers%2Fu-1%3Fx%3D1"],
+            ["stopTraining", () => stopTraining("../../users/u-1?x=1"), _http.post, "/fl/stop/..%2F..%2Fusers%2Fu-1%3Fx%3D1"],
+            ["getDownloadUrlForResults", () => getDownloadUrlForResults("../../users/u-1?x=1"), _http.get, "/files/model/..%2F..%2Fusers%2Fu-1%3Fx%3D1/fl/results"]
+        ] as const)("%s keeps a crafted model id inside its path segment", async (_name, call, method, path) => {
+            vi.mocked(method).mockResolvedValue({ data: [] } as never);
+
+            await call();
+
+            expect(vi.mocked(method).mock.calls[0][0]).toBe(path);
         });
     });
 

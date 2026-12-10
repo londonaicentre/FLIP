@@ -100,6 +100,10 @@ Cluster
 =======
 
 - **Kubernetes 1.28 or newer** (EKS, AKS or on-prem).
+- **Synchronised clocks on every node**: ``chrony`` or ``systemd-timesyncd`` with a time server the node can reach,
+  so that ``timedatectl`` on the node shows ``System clock synchronized: yes``. A Flower hub refuses a trust whose
+  clock is more than **5 seconds** ahead of its own, and the FL client's log does not say why
+  (:ref:`ts-fl-clock-ahead`).
 - **A default StorageClass.** Without one, every PersistentVolumeClaim stays ``Pending``. Default sizes are below;
   change any with ``<block>.persistence.size`` and pick a class with ``<block>.persistence.storageClassName``.
 - **A CNI that enforces NetworkPolicy** (Calico, Cilium, Antrea and similar). On one that ignores them, such as
@@ -171,6 +175,12 @@ use NVFLARE job pods (``flClient.nvflare.jobPods``, with ``maxGpus`` set to the 
 README's "NVFLARE job pods" section.
 With job pods, each project's job gets its NVFLARE study entry (its job image, and the mount of its own studies) when
 it starts at this trust: there is nothing to run after an approval or an upgrade.
+
+Job pods are NVFLARE only, and the chart refuses them with ``flBackend: flower``. Before a trust that uses them
+switches to Flower (``FL_BACKEND=flower`` in its kit), give the GPU to the client in the values file that turns them on
+(usually the one its kit names in ``K8S_PLATFORM_VALUES``): ``flClient.nvflare.jobPods.enabled: false``, with
+``flClient.gpu.enabled: true`` and ``flClient.gpu.count: 1`` as above. Otherwise ``upgrade-trust-k8s`` stops at the
+preflight, which prints the chart's error.
 
 Extra network egress
 ====================
@@ -319,6 +329,13 @@ refuses the account's API calls, which would stop every deploy.
 migrates it the same way: it creates ``flipAdmin`` with that password and disables ``admin``. Nothing changes in
 the kit.
 
+**A kit whose** ``XNAT_ADMIN_PASSWORD`` **is still** ``admin``, the value the kit template used to ship, gives
+every site the same password. Put a new value in the kit, generate the secrets file again and deploy: the
+``xnat-init`` job signs in with ``admin`` once, sets the kit's new password and carries on. This works only while
+XNAT still holds ``admin``. Any other password is changed in XNAT first, as below. Do the same for
+``XNAT_SERVICE_PASSWORD`` if it is still ``flip``. Every deploy sets the service account's password to the kit's, so
+changing only the kit is enough there.
+
 **People use their own accounts.** ``flipAdmin`` is FLIP's account for configuring XNAT. It is not for people
 to sign in with. FLIP creates an XNAT account for each member of an approved project. An administrator who needs
 one signs in as ``flipAdmin`` once, creates a personal account with the roles they need, and uses that account
@@ -329,7 +346,8 @@ put the same value in the kit's ``XNAT_ADMIN_PASSWORD``, generate the secrets fi
 
 .. warning::
 
-   Do not change only the kit. XNAT then accepts the password for neither account, the ``xnat-init`` job
+   Do not change only the kit, unless XNAT still holds ``admin`` (above). XNAT then accepts the password for
+   neither account, the ``xnat-init`` job
    fails, and every retry counts towards XNAT locking the account after about 20 failed sign-ins.
 
 *************************************
@@ -410,7 +428,8 @@ with ``flClient.kit.source=secret``:
   ``deploy``, ``deploy-trust-k8s`` and ``upgrade-trust-k8s`` with that ``KIT`` then applies it. A run without it
   moves PGDATA back to the volume root (both databases crash-loop) and looks for the kit on the node (the FL client
   stays ``Pending``).
-- On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class). The
+- On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class, plus XNAT's archive
+  on the ``ReadWriteMany`` ``xnat-efs`` class). The
   :doc:`EKS root <deploy-flip-node-aws-eks>` creates the cluster and runs both steps for you with
   ``make -C trust/deploy/terraform/aws/eks join``; the :doc:`AKS root <deploy-flip-node-azure-aks>` does the same
   with ``make -C trust/deploy/terraform/azure/aks join``.
@@ -443,7 +462,8 @@ This runs, in order:
 #. **Preflight.** Checks tools and versions, cluster access, a default StorageClass, the chart files and the kit, and
    runs ``helm lint``. A failed required check stops the deploy; a missing default StorageClass is only a warning.
 #. **Install.** ``helm upgrade --install`` of release ``trust-release`` into namespace ``flip-trust``, with the
-   chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order.
+   chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order. It then waits for the core
+   workloads to roll out and runs the ``xnat-init`` job (see the wait budget below).
 #. **Keys.** Patches the kit's per-trust keys into the release Secret and restarts trust-api, imaging-api and
    data-access-api. This runs even if the install step failed, so trust-api never polls with a stale key; the
    command still exits with the install's status.
@@ -541,6 +561,16 @@ shares, the same one as the VM node self-test, against the deployed release:
      - The smallest CR, CT, MR or PET series among the first 50 Orthanc lists, imported into a throwaway
        ``FLIPSELFTEST`` project, is converted by a dcm2niix job: its container ends ``Complete`` and the scan holds a ``.nii``/``.nii.gz`` file within 10 minutes
        (``--conversion-timeout``).
+   * - gpu driver
+     - ``nvidia-smi`` answers on the machine the self-test runs on. It fails whenever ``nvidia-smi`` fails, notably
+       after an NVIDIA library update without a reboot (``Driver/library version mismatch``), which stops every new
+       GPU pod; with no ``nvidia-smi`` it warns. It runs only when the release asks for a GPU (the FL client's
+       ``flClient.gpu.enabled``, NVFLARE job pods with ``maxGpus``, or MONAI Label's ``gpu.enabled``) and the
+       kubeconfig's API server is a loopback address or local socket (k3s's own kubeconfig, on the node); a server
+       named by the node's own IP counts as another machine. Otherwise it skips and says why. ``upgrade-trust-k8s``
+       refuses to start in the same state, before anything is replaced (``SKIP_GPU_CHECK=1`` overrides). The
+       automatic upgrade agent does not check it: on a GPU node, reboot after an NVIDIA driver update before its
+       next tick.
    * - fl client running
      - The FL client is running, with no restart, at two samples 45 s apart.
    * - hub heartbeat
@@ -549,6 +579,12 @@ shares, the same one as the VM node self-test, against the deployed release:
    * - declared endpoints reachable
      - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
        (through the pod's proxy on Flower, as the client's own traffic goes).
+   * - clock matches hub
+     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, compared with the hub's, read
+       from the ``Date`` header of the hub's ``/health`` answer to within about a second. A Flower hub refuses a trust
+       more than 5 seconds ahead or 305 behind (:ref:`ts-fl-clock-ahead`), so either fails the row. A reading too
+       close to the 5 second limit to tell, or more than 60 seconds behind, is a **warning**. On a cluster with
+       several nodes, the FL client's node is not asked if it is another one.
    * - undeclared destinations blocked
      - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
        FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your

@@ -306,11 +306,12 @@ export interface IFLClientRow {
 }
 
 // The FL client has no health endpoint; each net's FL server reports the clients it sees (GET /fl/status, the data
-// the FL nets card's View details reads one net at a time). Every trust is expected on every net: its one kit slot
+// behind the FL nets card). Every trust is expected on every net: its one kit slot
 // is provisioned on each, and the scheduler sends a job to whichever net is free with all the project's trusts. So
 // each of the hub's nets gets a row: Healthy while its server sees the client, Down when it does not (a dead client,
 // or none running there, either of which keeps the trust out of jobs on that net), and unknown when that net's
-// server did not answer. With no FL status at all, one row stands for the client, unknown.
+// server did not answer or its current run leaves the trust out. With no FL status at all, one row stands for the
+// client, unknown.
 export const flClientRows = (
     trust: Pick<ITrustResponse, "name" | "code" | "services">,
     nets: IFLStatus[] | null | undefined
@@ -328,7 +329,8 @@ export const flClientRows = (
     return nets.map(net => {
         const client = net.clients.find(c => (trust.code && c.code ? c.code === trust.code : c.name === trust.name));
         let status: ServiceStatus = "unknown";
-        if (net.online !== false) status = client?.online ? "healthy" : "down";
+        // A Flower run admits only its selected trusts: the rest read NOT_IN_RUN, which says nothing about the client.
+        if (net.online !== false && client?.status !== "NOT_IN_RUN") status = client?.online ? "healthy" : "down";
 
         return {
             net: net.name,

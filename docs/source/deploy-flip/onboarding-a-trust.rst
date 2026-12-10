@@ -75,7 +75,7 @@ Download the kit from the FLIP UI
       * - Platform
         - Command
       * - Docker Compose host
-        - On the trust host (step 1 of :doc:`deploy-flip-node-on-prem`):
+        - On the trust host (step 2 of :doc:`deploy-flip-node-on-prem`):
 
           ``make -C trust install-kit FILE=<file>``
       * - Kubernetes cluster
@@ -154,7 +154,8 @@ Step 2 — Register the trust on the hub
    make -C deploy/aws register-trusts KIT=<CODE> HUB=prod
 
 This registers the trust with the hub and writes the trust's **credentials** into its kit file (API key, internal
-service key, FL slot and expected trust id), and mints the trust's XNAT database and message-broker passwords.
+service key, FL slot and expected trust id), and mints any XNAT password the kit does not hold yet: the database
+and message-broker passwords, and XNAT's administrator and service account passwords.
 No hub redeploy is needed. It then fills the **hub-shared settings**, including the encryption key and the hub
 URL, from your local ``.env.prod``, and fails naming any setting missing there.
 
@@ -249,7 +250,7 @@ Step 6 — Check the trust is polling
    * - Platform
      - Command
    * - Docker Compose host
-     - ``docker logs -f trust<N>-trust-api-1``
+     - ``docker logs -f flip-trust-trust-api-1``
    * - Kubernetes
      - ``kubectl logs -n flip-trust -l app.kubernetes.io/component=trust-api``
 
@@ -315,7 +316,7 @@ allow that redistribution.
       * - Platform
         - Command
       * - Docker Compose host
-        - ``docker restart trust<N>-data-access-api-1``
+        - ``docker restart flip-trust-data-access-api-1``
       * - Kubernetes
         - ``kubectl -n flip-trust rollout restart deployment/trust-release-flip-trust-data-access-api``
 
@@ -578,8 +579,8 @@ databases already on the host keep the passwords they were created with, so copy
 starting anything.
 
 A trust registered from the command line gets update kits and new keys from **Trust settings** in the same way;
-it shows *Update available* only after a first download from the UI. For a node the
-UI route does not cover (Kubernetes, AWS EC2, Azure), the FLIP admin rotates from the command line instead:
+it shows *Update available* only after a first download from the UI. For a node this page gives no
+update commands for (AWS EC2, Azure VM), the FLIP admin rotates from the command line instead:
 :ref:`deploy-central-hub-rotate-trust-keys`.
 
 ********************************

@@ -55,7 +55,7 @@ FLIP is maintained as one monorepo. Each major area owns its detailed setup and 
 | --- | --- |
 | [`flip-api/`](flip-api/) | Central Hub FastAPI service, database, scheduling, and project lifecycle |
 | [`flip-ui/`](flip-ui/) | Vue 3 web application |
-| [`trust/`](trust/) | Trust gateway, data and imaging APIs, local OMOP/PACS/XNAT services, and the trust node's deployment shapes (Compose, Helm chart, Ansible, and Terraform for AWS and Azure nodes) |
+| [`trust/`](trust/) | Trust gateway, data and imaging APIs, local OMOP/PACS/XNAT services, and the trust node's deployment shapes (Compose, Helm chart, Ansible, Terraform for AWS and Azure nodes, and Snowflake) |
 | [`flip-utils/`](flip-utils/) | Shared, pip-installable `flip` Python library |
 | [`fl-services/`](fl-services/) | FLARE and Flower network services, images, and provisioning |
 | [`fl-apps/`](fl-apps/) | Backend-specific application templates bundled by the Central Hub |

@@ -18,6 +18,7 @@ import { IRole } from "@/services/role-service";
 import { Snackbar } from "@/utils/snackbar";
 
 import { _http, IPaginatedResponse } from "./api";
+import { apiPath } from "./api-path";
 
 /** The trust a Trust Admin administers (FLIP#1258). */
 export interface ITrustAdminOf {
@@ -102,7 +103,7 @@ export interface IAccessRequestRecord {
 
 export async function getUserPermissions(id: string): Promise<IUserPermissions> {
     try {
-        const response = await _http.get<IUserPermissions>(`/users/${id}/permissions`);
+        const response = await _http.get<IUserPermissions>(apiPath`/users/${id}/permissions`);
 
         return response.data;
     } catch (e) {
@@ -113,9 +114,14 @@ export async function getUserPermissions(id: string): Promise<IUserPermissions> 
         // snackbar), so a second snackbar here would just duplicate.
         // Surface only on 5xx / network / parse errors — exactly the
         // cases the user needs to know about.
+        // Status and message only: the AxiosError itself carries the
+        // request's Authorization header.
         const status = (e as { response?: { status?: number } }).response?.status;
         if (status !== 401) {
-            console.error("Failed to fetch user permissions:", e);
+            console.error("Failed to fetch user permissions:", {
+                status,
+                message: (e as Error).message
+            });
             Snackbar.error({
                 title: "Couldn't load your permissions",
                 text: "Some features may be unavailable. Please reload the page."
@@ -137,7 +143,7 @@ export async function updateUserRoles(
     roleIds: string[],
     trustId: string | null = null
 ): Promise<string[]> {
-    const response = await _http.post<string[]>(`/users/${userId}/roles`, {
+    const response = await _http.post<string[]>(apiPath`/users/${userId}/roles`, {
         roles: roleIds,
         trustId
     });
@@ -146,25 +152,25 @@ export async function updateUserRoles(
 }
 
 export async function registerUser(user: IRegisterUserDto): Promise<IRegisterUserDto> {
-    const response = await _http.post<IRegisterUserDto>("/step/users", user);
+    const response = await _http.post<IRegisterUserDto>("/users", user);
 
     return response.data;
 }
 
 export async function updateUserDisabledState(userId: string, state: IUserDisabledStateDto):
 Promise<IUserDisabledStateDto> {
-    const response = await _http.put<IUserDisabledStateDto>(`/users/${userId}`, state);
+    const response = await _http.put<IUserDisabledStateDto>(apiPath`/users/${userId}`, state);
 
     return response.data;
 }
 
 // Only for a disabled user who owns no live project and holds no Trust Admin grant; the hub refuses otherwise (409).
 export async function deleteUser(userId: string): Promise<void> {
-    await _http.delete(`/users/${userId}`);
+    await _http.delete(apiPath`/users/${userId}`);
 }
 
 export async function updateUserProfile(userId: string, profile: IUserProfileDto): Promise<IUserProfileDto> {
-    const response = await _http.put<IUserProfileDto>(`/users/${userId}`, profile);
+    const response = await _http.put<IUserProfileDto>(apiPath`/users/${userId}`, profile);
 
     return response.data;
 }
@@ -176,21 +182,17 @@ export async function getCurrentUser(): Promise<IProjectUser> {
 }
 
 export async function lookupProjectUser(email: string): Promise<IProjectUserLookup> {
-    const response = await _http.get<IProjectUserLookup>(`/users/lookup?email=${encodeURIComponent(email)}`);
+    const response = await _http.get<IProjectUserLookup>(apiPath`/users/lookup?email=${email}`);
 
     return response.data;
 }
 
-export async function revokeToken(refreshToken: string): Promise<void> {
-    await _http.put(`/users/revoke/${refreshToken}`);
-}
-
 export async function resetUserMfa(userId: string): Promise<void> {
-    await _http.post(`/users/${userId}/mfa/reset`);
+    await _http.post(apiPath`/users/${userId}/mfa/reset`);
 }
 
 export async function resetUserPassword(userId: string): Promise<void> {
-    await _http.post(`/users/${userId}/password/reset`);
+    await _http.post(apiPath`/users/${userId}/password/reset`);
 }
 
 export async function getMfaStatus(): Promise<{ enabled: boolean; required: boolean }> {
@@ -213,7 +215,7 @@ export async function updateAccessRequestStatus(
     id: string,
     status: AccessRequestStatus
 ): Promise<IAccessRequestRecord> {
-    const response = await _http.patch<IAccessRequestRecord>(`/users/access/${id}`, { status });
+    const response = await _http.patch<IAccessRequestRecord>(apiPath`/users/access/${id}`, { status });
 
     return response.data;
 }

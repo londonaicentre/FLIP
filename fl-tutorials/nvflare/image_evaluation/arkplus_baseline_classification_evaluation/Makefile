@@ -53,7 +53,7 @@ MAX_SAMPLES ?= 128
 # Simulator workspace root, matching job.py's default.
 WORKSPACE ?= /tmp/nvflare/arkplus_baseline_eval
 
-.PHONY: run export sim download-raw-checkpoint prepare-checkpoint clean
+.PHONY: run export sim download-raw-checkpoint prepare-checkpoint clean help
 
 # --- Raw checkpoint download ---
 # The raw Ark+ checkpoint is listed with its full sha256 in fl-tutorials/datasets/weights/fetch_weights.py,
@@ -62,46 +62,26 @@ WORKSPACE ?= /tmp/nvflare/arkplus_baseline_eval
 # RAW_CHECKPOINT points at against the same digest before loading it.
 ARKPLUS_ARCH := arkplus_ark6_swinlarge768
 FETCH_WEIGHTS := $(FL_TUTORIALS)/datasets/weights/fetch_weights.py
+# The three Ark+ tutorials' prepare-checkpoint, beside fetch_weights.py.
+PREPARE_ARKPLUS_CHECKPOINT := $(FL_TUTORIALS)/datasets/weights/prepare_arkplus_checkpoint.sh
 
-download-raw-checkpoint:
+download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, into fl-tutorials/data/weights/
 	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
 
 # --- Checkpoint preprocessing ---
 # The evaluation app needs the foundation-model checkpoint as a clean `.pt` at
 # app_files/arkplus_pretrained_weights.pt. The server (EvaluationModelLocator) loads it and broadcasts
 # the weights to clients over the validate task. `prepare-checkpoint` is a no-op if it already exists.
-prepare-checkpoint:
-	@if [ -f "$(PROCESSED_CHECKPOINT)" ]; then \
-		echo "✅ Processed Ark+ checkpoint found."; \
-	elif [ -z "$(RAW_CHECKPOINT)" ]; then \
-		echo "❌ RAW_CHECKPOINT is not set, and no processed checkpoint exists yet."; \
-		echo ""; \
-		echo "Point RAW_CHECKPOINT at the Ark+ foundation model checkpoint"; \
-		echo "(Ark6_swinLarge768_ep50.pth.tar). An app-relative path is fine, e.g."; \
-		echo "set RAW_CHECKPOINT=../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth in .env.app."; \
-		echo ""; \
-		echo "Don't have the file? Fetch it with: make download-raw-checkpoint"; \
-		echo "Or request access: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
-		exit 1; \
-	elif [ ! -f "$(RAW_CHECKPOINT)" ]; then \
-		echo "❌ Raw Ark+ checkpoint not found at: $(RAW_CHECKPOINT)"; \
-		echo ""; \
-		echo "Fetch it automatically with: make download-raw-checkpoint, which stages it at"; \
-		echo "fl-tutorials/data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth (the default RAW_CHECKPOINT in .env.app),"; \
-		echo "then drop the RAW_CHECKPOINT override or point it there."; \
-		echo "Or request access to Ark6_swinLarge768_ep50.pth.tar: https://forms.gle/qkoDGXNiKRPTDdCe8"; \
-		exit 1; \
-	else \
-		$(UV_RUN) python "$(FETCH_WEIGHTS)" $(ARKPLUS_ARCH) --check "$(RAW_CHECKPOINT)" || exit 1; \
-		echo "Processing raw checkpoint..."; \
-		uv run python "$(APP_DIR)/process_tools/preprocess_checkpoints.py" \
-			--entry "$(RAW_CHECKPOINT)" "$(PROCESSED_CHECKPOINT)" arkplus_pretrained; \
-	fi
+# The steps are fl-tutorials/datasets/weights/prepare_arkplus_checkpoint.sh, shared by the three Ark+ tutorials.
+prepare-checkpoint: ## Make app_files/arkplus_pretrained_weights.pt from the raw checkpoint (no-op if present)
+	@APP_DIR="$(APP_DIR)" PROCESSED_CHECKPOINT="$(PROCESSED_CHECKPOINT)" RAW_CHECKPOINT="$(RAW_CHECKPOINT)" \
+		UV_RUN="$(UV_RUN)" FETCH_WEIGHTS="$(FETCH_WEIGHTS)" ARKPLUS_ARCH=$(ARKPLUS_ARCH) \
+		bash "$(PREPARE_ARKPLUS_CHECKPOINT)"
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_evaluation/ including meta.json, app/config/, and
 # app/custom/ (bundled flip/ package + staged app_files/ incl. the arkplus_pretrained_weights.pt checkpoint).
-export: prepare-checkpoint
+export: prepare-checkpoint ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \
 		--export-dir ./fl_job \
@@ -112,7 +92,7 @@ export: prepare-checkpoint
 # reads SITE{1,2}_* by flare.get_site_name() (see app_files/data_utils.py). DEV_*/SITE{1,2}_* are already
 # resolved to absolute paths above so the simulator's client workers (which run from the workspace dir,
 # not here) find the LOCAL_DEV dataset. FLIP-specific values come from FLIP_PROJECT_ID / FLIP_QUERY.
-sim:
+sim: ## Run the job in the FLARE simulator (needs a GPU, the dataset and the checkpoint)
 	@echo "Running evaluation with: max_samples=$(or $(MAX_SAMPLES),0) (0 = full dataset)"
 	MAX_SAMPLES="$(MAX_SAMPLES)" \
 	DEV_IMAGES_DIR="$(DEV_IMAGES_DIR)" DEV_DATAFRAME="$(DEV_DATAFRAME)" \
@@ -126,7 +106,10 @@ sim:
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app and invokes
 # `make run`, which prepares the checkpoint and delegates to `sim` (the recipe/simulator path
 # via job.py).
-run: prepare-checkpoint sim
+run: prepare-checkpoint sim ## Prepare the checkpoint, then run in the simulator (what run-tutorial runs)
 
-clean:
+clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

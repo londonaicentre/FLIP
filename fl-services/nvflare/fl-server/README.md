@@ -17,14 +17,12 @@ Code to deploy the NVIDIA FLARE Federated Learning server.
 
 ## Ports
 
-The FLARE server typically uses two ports. Both are configurable in the project configuration file.
+The FLARE server listens on one port, the project file's `fed_learn_port` (8002; 8004 for dev net-2). FLIP's
+project files set no `admin_port`, so [the same port serves both client and admin API traffic](https://nvflare.readthedocs.io/en/2.9.0/user_guide/admin_guide/configurations/server_port_consolidation.html).
 
 | Port | Purpose |
 |------|---------|
-| 8002 | Clients (training sites or edge devices) connect over a WebSocket inside mutual TLS to send and receive job data. |
-| 8003 | Communication with the Admin API, which manages the system and job scheduling. |
-
-From FLARE 2.7 onwards, [one port can serve both controller and admin API traffic](https://nvflare.readthedocs.io/en/2.9.0/user_guide/admin_guide/configurations/server_port_consolidation.html).
+| 8002 | Clients (training sites or edge devices) connect over a WebSocket inside mutual TLS to send and receive job data, and the Admin API manages the system and job scheduling. |
 
 ## Configuration
 
@@ -35,7 +33,7 @@ The server config includes a PyTorch model persistor:
 ```json
 {
   "id": "persistor",
-  "path": "nvflare.app_common.pt.pt_file_model_persistor.PTFileModelPersistor",
+  "path": "flip.nvflare.components.pt_model_persistor.InitialCheckpointPTModelPersistor",
   "args": { "model": { "path": "models.get_model" } }
 }
 ```

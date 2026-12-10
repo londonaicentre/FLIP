@@ -31,6 +31,11 @@ trust never approved, and any job while imaging-api cannot answer, runs as the d
 images and streams them through imaging-api, whose download routes serve only the approved cohort.
 
 A job outside a project's study, which only a hub older than FLIP#1678 sends, runs as the kit's default study.
+
+A job whose meta carries a Kubernetes launch block for this site is refused: in ``launcher_spec`` (the site's own
+or its ``default``) or in the site's ``resource_spec``, the places NVFLARE's launcher reads one from. Such a block can
+name the pod's image, and the hub's fl-api refuses it in a researcher's upload; refusing it here too keeps the job
+image the site's whatever reaches the client.
 """
 
 import json
@@ -39,8 +44,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from nvflare.apis.fl_context import FLContext
+from nvflare.apis.job_launcher_spec import JobHandleSpec
 from nvflare.app_opt.job_launcher.k8s_launcher import ClientK8sJobLauncher
 from nvflare.app_opt.job_launcher.study_runtime import StudyRuntime, load_study_runtime_file, resolve_study_runtime
+from nvflare.utils.job_launcher_utils import get_job_launcher_spec
 
 from flip.nvflare.k8s_job_mode import STUDY_RUNTIME, STUDY_RUNTIME_DEFAULT
 from flip.nvflare.project_studies import is_project, project_entry, xnat_project_id
@@ -54,6 +62,14 @@ def default_study_file(local_dir: Path) -> Path:
 
 class ProjectK8sJobLauncher(ClientK8sJobLauncher):
     """``ClientK8sJobLauncher`` that gives each FLIP project's study its entry when the project's job starts."""
+
+    def launch_job(self, job_meta: dict, fl_ctx: FLContext) -> JobHandleSpec:
+        if get_job_launcher_spec(job_meta, fl_ctx.get_identity_name(), "k8s"):
+            raise RuntimeError(
+                "the job's meta carries a k8s launch block for this site (launcher_spec or resource_spec); "
+                "how a job pod runs is the site's decision"
+            )
+        return super().launch_job(job_meta, fl_ctx)
 
     def _resolve_study_runtime(self, workspace_root: str, study: str | None) -> StudyRuntime | None:
         local_dir = Path(workspace_root, "local")

@@ -219,7 +219,7 @@ or equivalently, after `make weights` (the **flip-utils** environment with the `
 `flare-fl-base` FL image installs, plus the `diffusion` group for the local plotting helper):
 
 ```bash
-uv run --project ../../../../flip-utils --extra nvflare --extra full --group diffusion python job.py --export --export-dir ./fl_job --n_clients 2 --num_rounds 1
+uv run --project ../../../../flip-utils --extra nvflare --extra full --group diffusion python job.py --export --export-dir ./fl_job --n_clients 2 --num_rounds 2
 ```
 
 > **Note:** `make run` (what `run-tutorial`/`run-all-tutorials` invoke) is the same as `make sim`.

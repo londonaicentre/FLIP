@@ -66,6 +66,9 @@ spec:
       labels:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: loki
+      annotations:
+        # Loki reads its config once, at start: a changed config restarts the pod.
+        checksum/config: {{ .Files.Get "config/loki-config.yaml" | sha256sum }}
     spec:
       enableServiceLinks: false
       # A fresh cloud disk mounts root-owned and Loki runs as uid 10001: fsGroup hands it the volume, as

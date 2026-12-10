@@ -80,7 +80,7 @@ make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
 make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
 ```
 
-Details: [`trust/omop-db/README.md`](../../../../trust/omop-db/README.md), "The Synthea EHR cohort".
+Details: [`trust/omop-db/README.md`](../../../../trust/omop-db/README.md), "Tutorial cohorts: Synthea EHR and ADNI".
 
 - **Trust on Kubernetes:** it publishes no host port. Use the port-forward form in
   [`trust/deploy/helm/README.md`](../../../../trust/deploy/helm/README.md) ("Local clusters (kind)"), then restart its data-access-api.

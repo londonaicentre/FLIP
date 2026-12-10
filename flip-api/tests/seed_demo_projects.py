@@ -250,27 +250,11 @@ def existing_projects(client: requests.Session, headers: dict[str, str], names: 
 
 def submit_query(client: requests.Session, headers: dict[str, str], project_id: str, query_file: Path) -> None:
     query = read_query_file(query_file)
-    save_resp = _ensure_ok(
-        _post(
-            client,
-            "/cohort/save/",
-            {"query": query, "name": "Radiology cohort query", "project_id": project_id},
-            headers,
-        ),
-        "save cohort query",
-    )
-    query_id = save_resp.json()["query_id"]
     _ensure_ok(
         _post(
             client,
-            "/cohort/submit/",
-            {
-                "authenticationToken": headers.get("authorization", ""),
-                "query": query,
-                "name": "Radiology cohort query",
-                "project_id": project_id,
-                "query_id": str(query_id),
-            },
+            "/cohort/",
+            {"query": query, "name": "Radiology cohort query", "project_id": project_id},
             headers,
             timeout=60,
         ),
@@ -323,7 +307,7 @@ def build_project(
     if rung >= STATE_LADDER.index("approved"):
         trust_ids = [t["id"] for t in trusts]
         _ensure_ok(
-            _post(client, f"/step/project/{project_id}/approve/", {"trusts": trust_ids}, admin_headers),
+            _post(client, f"/projects/{project_id}/approve/", {"trusts": trust_ids}, admin_headers),
             "approve project",
         )
         _log("    ✅ approved (imaging import dispatched to the trusts)")

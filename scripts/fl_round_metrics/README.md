@@ -13,7 +13,7 @@ from FLIP's *model metrics* (the `FLMetrics` training curves served by
 |------|--------|-------|
 | `extract_platform_round_timings.sh` | Central Hub CloudWatch logs (`/ecs/flip-api`, `/ecs/fl-api-net-*`, `/ecs/fl-server-net-*`) for one model, FLARE or Flower | read-only AWS credentials |
 | `extract_simulator_round_timings.sh` | A local FLARE simulator workspace (FLIP `ScatterAndGather` controller events in the server log) | nothing beyond the workspace |
-| `plot_round_timings.py` | A `rounds.tsv` from either extractor | `uv run` (matplotlib) |
+| `plot_round_timings.py` | A `rounds.tsv` from either extractor | `uv run` (pandas, seaborn) |
 
 The Ark+ fine-tuning tutorial
 ([`fl-tutorials/nvflare/image_classification/arkplus_fine_tuning/`](../../fl-tutorials/nvflare/image_classification/arkplus_fine_tuning/))

@@ -26,7 +26,7 @@
 # Discover tutorials: any <category>/<name>/ that carries a .env.app.
 TUTORIAL_DIRS := $(sort $(patsubst %/,%,$(dir $(wildcard */*/.env.app))))
 
-.PHONY: list-tutorials run-tutorial sim-tutorial run-all-tutorials
+.PHONY: list-tutorials run-tutorial sim-tutorial run-all-tutorials help
 
 list-tutorials:
 	@echo "Available FLARE tutorials (pass the name to 'make run-tutorial TUTORIAL=…'):"
@@ -42,9 +42,9 @@ run-tutorial:
 	echo "🚀 Running FLARE tutorial '$(TUTORIAL)' ($$dir)"; \
 	$(MAKE) -C "$$dir" run
 
-# FLARE tutorials only ever run on the simulator (each tutorial's `run` target is an alias
-# for `sim`), so this is run-tutorial under the name the Flower harness uses for its simulator
-# path. Having both on both backends means `sim-tutorial` always means "no containers".
+# The same command as run-tutorial, here and in fl-tutorials/flower/: FLARE tutorials only ever run
+# on the simulator (each tutorial's `run` target is an alias for `sim`). The name says "no
+# containers" on both backends, and the docs and the audit-tutorial command use it.
 sim-tutorial: run-tutorial
 
 # An access-controlled tutorial (biomarker_causal_discovery, ADNI) whose data is absent reports
@@ -55,3 +55,7 @@ run-all-tutorials:
 		echo "🚀 Running FLARE tutorial $$(basename $$d)"; \
 		$(MAKE) -C "$$d" run || { echo "❌ tutorial $$(basename $$d) failed"; exit 1; }; \
 	done
+
+# The tutorial commands are typed from the repo root, so their help lives there.
+help:
+	@$(MAKE) --no-print-directory -C .. help

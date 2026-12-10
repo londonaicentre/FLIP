@@ -115,10 +115,26 @@ def test_an_account_with_every_right_passes_the_kinds_check(tmp_path):
 
 
 def test_a_chart_that_does_not_render_fails_the_kinds_check(tmp_path):
-    """The Makefile's render discards helm's error, so an empty kinds list is a failed render."""
+    """An empty kinds list is a failed render: helm's error is shown, with the command that renders the same values."""
+    error = "Error: execution error at (fl-client.yaml:15:4): needs flBackend: nvflare."
+    out, _ = _preflight(
+        tmp_path,
+        CHART_KINDS="",
+        CHART_RENDER_ERROR=error,
+        KIT="SITE",
+        HUB="stag",
+        OVERRIDES_FILE="/chart/k8s-trust-SITE.yaml",
+    )
+    assert "The chart does not render with these values" in out
+    assert f"      {error}\n" in out
+    assert "make -C trust/deploy/helm template KIT=SITE HUB=stag OVERRIDES_FILE=/chart/k8s-trust-SITE.yaml" in out
+    assert "can create every kind the chart renders" not in out
+
+
+def test_a_failed_render_with_no_kit_or_override_names_the_plain_template(tmp_path):
     out, _ = _preflight(tmp_path, CHART_KINDS="")
     assert "The chart does not render with these values" in out
-    assert "can create every kind the chart renders" not in out
+    assert "Render it again: make -C trust/deploy/helm template\n" in out
 
 
 def test_storage_classes_the_account_cannot_list_are_not_reported_as_missing(tmp_path):
@@ -180,6 +196,13 @@ class TestMakefile:
         assert "TRUST_SECRET_REF=" in recipe
         assert "CHART_OWN_SECRET=" in recipe
         assert "sed -n 's/^kind: //p'" in recipe
+
+    def test_the_preflight_is_given_helms_error_and_none_of_the_render(self):
+        """The render holds the trust's Secret, so only helm's stderr is kept for the failed-render message."""
+        recipe = self._dry_run("preflight")
+        error = next(line for line in recipe.splitlines() if "CHART_RENDER_ERROR=" in line)
+        assert 'CHART_RENDER_ERROR="$(helm template' in error
+        assert '2>&1 >/dev/null)"' in error
 
     def test_a_deploy_never_patches_a_namespace_that_exists(self):
         """Applying the Namespace needs patch on it; reading it is all `admin` in the namespace may do."""

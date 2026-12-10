@@ -38,7 +38,7 @@ for var in POSTGRES_PASSWORD XNAT_DATASOURCE_PASSWORD; do
     fail "$var" "not set"
   fi
   case "$value" in
-    xnat|password|admin|postgres|"<run-make-generate-xnat-credentials>")
+    xnat|password|admin|postgres|flip|"<run-make-generate-xnat-credentials>")
       fail "$var" "set to a weak default or placeholder value"
       ;;
   esac

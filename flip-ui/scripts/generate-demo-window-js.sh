@@ -48,7 +48,6 @@ fi
 cat <<EOF
 window.AWS_BASE_URL = "/api";
 window.AUTH_BACKEND = "cognito";
-window.AWS_REGION = "eu-west-2";
 window.AWS_USER_POOL_ID = "demo-user-pool";
 window.AWS_CLIENT_ID = "demo-client";
 window.KEYCLOAK_URL = "";

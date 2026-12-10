@@ -82,6 +82,11 @@ class ReleaseDispatchesTheBuilds(unittest.TestCase):
         loop_end = step.index("done")
         assert step.index("exit 1") > loop_end, "the failure exit must come after every dispatch was tried"
 
+    def test_release_notes_fill_the_acknowledgements(self) -> None:
+        """The template's Acknowledgements placeholder is replaced by the PR authors (FLIP#2307)."""
+        step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
+        assert "scripts/release/acknowledgements.py" in step
+
     def test_release_notes_start_from_the_previous_stable_release(self) -> None:
         """Release-candidate tags sort above their release (sort -V), so they must not be the notes' start."""
         step = step_block(code_text(RELEASE_WORKFLOW), "Prepare release notes")
@@ -760,10 +765,6 @@ class TerraformApplyTakesTheReleaseTag(unittest.TestCase):
         assert granted == {"contents": "read", "id-token": "write", "packages": "read", "actions": "read"}, granted
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FlipUtilsReleaseNotesCoverThePackageOnly(unittest.TestCase):
     """The flip-utils release lists the PRs that changed flip-utils/, not the platform's notes."""
 
@@ -838,3 +839,7 @@ class FlipUtilsReleaseNotesCoverThePackageOnly(unittest.TestCase):
         assert "flip-utils-release-notes.sh" in step_block(text, "Prepare release notes")
         assert "RELEASE_NOTES_TEMPLATE" not in text
         assert "--latest=false" in step_block(text, "Create GitHub Release")
+
+
+if __name__ == "__main__":
+    unittest.main()

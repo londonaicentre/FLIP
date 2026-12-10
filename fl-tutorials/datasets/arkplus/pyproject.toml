@@ -35,3 +35,5 @@ dev = [
 
 [tool.uv]
 package = false
+# 72h supply-chain cooldown; see CONTRIBUTING.md ("Dependency cooldown").
+exclude-newer = "3 days"

@@ -16,9 +16,13 @@ test_coverage_html_command = uv run pytest --tb=short --disable-warnings --cov=f
 lint_command = uv run ruff check . --fix
 mypy_command = uv run mypy . --ignore-missing-imports
 
-local_lint:
+local_lint: ## Ruff, on this host
 	$(lint_command)
-local_mypy:
+local_mypy: ## Mypy, on this host
 	$(mypy_command)
-local_test:
+local_test: ## Ruff, mypy, then pytest with an HTML coverage report
 	$(lint_command) && $(mypy_command) && $(test_coverage_html_command)
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

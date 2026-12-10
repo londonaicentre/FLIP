@@ -175,19 +175,18 @@ def test_base_stack_publishes_only_the_web_ui():
     assert published_ports() == ["${XNAT_WEB_PORT}:8080"]
 
 
-def test_real_pacs_overlay_publishes_the_receiver_in_host_mode_on_the_port_xnat_binds():
-    """Same number both sides of the mapping, bound on the node rather than through the routing mesh.
+def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():
+    """Same number both sides of the mapping, published straight from the host.
 
     FLIP retrieves by DQR: after the C-MOVE the PACS opens a new association back to XNAT to
     C-STORE the studies, and DQR matches that destination against a registered receiver by exact
-    AE title and port, so no host:container translation is possible on this leg. Host mode keeps the
-    PACS's own address, which the sender whitelist's AE@IP entries match (FLIP#1143): through the
-    mesh XNAT sees Swarm's ingress address for every sender.
+    AE title and port, so no host:container translation is possible on this leg. Published by
+    Docker on the host (not Swarm's routing mesh, since FLIP#2356), XNAT sees the PACS's own
+    address, which the sender whitelist's AE@IP entries match (FLIP#1143).
     """
     entry = re.search(r"^    ports:\n((?:      .*\n)+)", REAL_PACS_OVERLAY.read_text(), re.M)
     assert entry, "the overlay has no ports block"
-    fields = dict(re.findall(r"^\s*-?\s*(\w+):\s*(\S+)\s*$", entry.group(1), re.M))
-    assert fields == {"target": "${XNAT_PORT}", "published": "${XNAT_PORT}", "protocol": "tcp", "mode": "host"}
+    assert entry.group(1).strip() == '- "${XNAT_PORT}:${XNAT_PORT}"'
 
 
 @pytest.mark.parametrize(
@@ -217,6 +216,25 @@ def test_receiver_publication_reads_the_kit_file(tmp_path):
     kit_file.write_text("PACS_HOST=pacs.trust.nhs.uk\n")
     stack_files = make_vars("STACK_FILES", KIT_FILE=str(kit_file))["STACK_FILES"]
     assert "docker-compose-stack.real-pacs.yml" in stack_files
+
+
+def test_a_kit_files_additional_pacs_reach_the_deploy_unchanged(tmp_path):
+    """PACS_ADDITIONAL is JSON on a kit line; make must export it to ``docker stack deploy`` as written."""
+    value = '[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104,"label":"A PACS"}]'
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"PACS_ADDITIONAL={value}\n")
+    probe = tmp_path / "probe.mk"
+    probe.write_text("__probe:\n\t@printf '%s' \"$$PACS_ADDITIONAL\"\n")
+    result = subprocess.run(
+        ["make", "-f", "Makefile", "-f", str(probe), "__probe", f"KIT_FILE={kit_file}"],
+        cwd=XNAT_DIR,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == value
+    assert compose_environment()["PACS_ADDITIONAL"] == "${PACS_ADDITIONAL-}"
 
 
 def test_web_port_defaults_to_the_dicom_port():
@@ -509,22 +527,29 @@ def test_xnat_dir_owner_follows_the_kits_flip_uid():
     assert make_vars("XNAT_DIR_OWNER", FLIP_UID="4242")["XNAT_DIR_OWNER"] == "4242:4242"
 
 
-def test_nginx_update_rides_out_the_xnat_web_restart():
-    """An in-place upgrade updates xnat-web and xnat-nginx together (FLIP#1204).
+def test_every_xnat_service_restarts_with_docker():
+    """XNAT's services come back after a reboot or a Docker restart without anyone (FLIP#2356).
 
-    While xnat-web's task is replaced its name does not resolve, so the new nginx task exits with
-    `host not found in upstream "xnat-web"` until xnat-web is back. restart_policy retries it, but
-    Swarm's default update failure_action (pause) stops the update on the first failed start and
-    `docker stack deploy --detach=false` reports the upgrade as failed — found moving a stag trust
-    from :stag to v0.6.1-rc.1204. A first install never hits it (nothing is being replaced).
+    They are Compose services now, so the swarm restart policy they had is gone: ``restart:
+    unless-stopped`` is what brings them back, and what keeps retrying xnat-nginx while xnat-web,
+    its upstream, is not yet resolvable (FLIP#1204). Nothing may keep a swarm-only ``deploy`` key,
+    which Compose ignores.
     """
     text = COMPOSE.read_text()
-    block = re.search(r"^  xnat-nginx:\n((?:    .*\n|\n)*)", text, re.M)
-    assert block, "xnat-nginx service not found in docker-compose-stack.yml"
-    update_policy = r"^    deploy:\n(?:      .*\n)*?      update_config:\n        failure_action: continue\n"
-    assert re.search(update_policy, block.group(1), re.M), (
-        "xnat-nginx must set deploy.update_config.failure_action: continue"
-    )
+    services = re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)*)", text.split("\nnetworks:", 1)[0], re.M)
+    assert {name for name, _ in services} == {"xnat-web", "xnat-db", "xnat-nginx", "xnat-socket-proxy"}
+    for name, body in services:
+        assert re.search(r"^    restart: unless-stopped$", body, re.M), f"{name} has no restart policy"
+        assert not re.search(r"^      (replicas|restart_policy|placement|update_config):", body, re.M), name
+
+
+def test_the_trust_network_is_external_and_the_proxy_network_internal():
+    """XNAT joins the trust's own bridge network, made by the Makefile, and keeps its proxy to itself."""
+    networks = COMPOSE.read_text().split("\nnetworks:\n", 1)[1]
+    default = r"^  default:\n(?:    #.*\n)*    name: \$\{TRUST_NETWORK_NAME\}\n    external: true$"
+    assert re.search(default, networks, re.M)
+    assert re.search(r"^  socket-proxy:\n    internal: true$", networks, re.M)
+    assert "overlay" not in re.sub(r"#.*", "", networks)
 
 
 def test_xnat_runs_in_uk_local_time():

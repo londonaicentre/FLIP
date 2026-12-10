@@ -15,31 +15,15 @@
     <div class="flex flex-col w-full">
         <Transition name="fade" mode="out-in">
             <AiLoader v-if="!flStatus" class="py-8" />
-            <AiCard v-else class="w-full space-y-2">
+            <AiCard v-else class="w-full space-y-2" data-test="fl-nets-card">
                 <div class="relative p-4 overflow-hidden transition">
                     <div class="relative">
-                        <h3 class="flex items-center gap-4 mt-2 text-3xl font-semibold">
-                            <icon-ph-plugs-connected-duotone
-                                v-if="healthyPlatform"
-                                class="w-10 h-10 transition text-green-600 shrink-0"
-                            />
-                            <icon-ph-plugs-duotone
-                                v-else
-                                class="w-10 h-10 transition text-red-900 dark:text-red-400 shrink-0"
-                            />
-                            <span>
-                                The FL nets are <span
-                                    class="font-black underline transition decoration-4 decoration-solid underline-offset-8"
-                                    :class="[healthyPlatform ? 'decoration-green-600' : 'decoration-red-900 dark:decoration-red-400']"
-                                >
-                                    {{ healthyPlatform ? 'Healthy' : 'Unhealthy' }}
-                                </span>
-                            </span>
-                        </h3>
-                        <p class="max-w-8xl mt-6 mb-0 text-gray-500 dark:text-gray-300">
+                        <h2 class="mt-2 text-lg font-semibold text-gray-900 dark:text-gray-100">
+                            FL nets
+                        </h2>
+                        <p class="max-w-8xl mt-2 mb-0 text-gray-500 dark:text-gray-300">
                             Each NET represents an environment where a model can train. No training requests can be
-                            sent to a Trust if they are OFFLINE.<br>
-                            We currently have <span class="font-bold">{{ flStatus?.length }} nets</span> connected.
+                            sent to a Trust if they are OFFLINE.
                         </p>
                     </div>
                 </div>
@@ -53,18 +37,9 @@
                             class="relative w-full overflow-hidden border border-gray-300 rounded-lg shadow bg-gray-50 dark:bg-dark-surface dark:border-dark-border"
                         >
                             <div class="px-4 py-2 bg-white border-b border-gray-200 dark:border-dark-border dark:bg-dark-canvas">
-                                <div class="flex flex-wrap items-center justify-between -mt-2 -ml-4 sm:flex-nowrap">
-                                    <div class="mt-2 ml-4">
-                                        <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-300">
-                                            {{ net.name }}<span v-if="net.fl_backend"> ({{ formatBackend(net.fl_backend) }})</span>
-                                        </h3>
-                                    </div>
-                                    <div class="flex-shrink-0 mt-2 ml-4">
-                                        <AiButton small @click="setAndShowDetails(net.name)">
-                                            View details
-                                        </AiButton>
-                                    </div>
-                                </div>
+                                <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-300">
+                                    {{ net.name }}<span v-if="net.fl_backend"> ({{ formatBackend(net.fl_backend) }})</span>
+                                </h3>
                             </div>
                             <ul
                                 role="list"
@@ -158,43 +133,18 @@
                 </div>
             </AiCard>
         </Transition>
-
-        <AiCommand :open="showDetails" @close="hideDetails">
-            <Transition name="fade" mode="out-in">
-                <div v-if="detailsError" class="p-10">
-                    <AiAlert
-                        variant="error"
-                        text="We've been unable to load the detailed response for this net. Please check back later."
-                    />
-                </div>
-                <div v-else-if="!!details">
-                    <pre v-highlightjs><code class="json">{{ details }}</code></pre>
-                </div>
-                <div v-else class="h-40">
-                    <AiLoader inverted />
-                </div>
-            </Transition>
-        </AiCommand>
     </div>
 </template>
 
 <script setup lang="ts">
-// Theme for the lazily-highlighted JSON in the details modal — scoped to this
-// chunk now that highlight.js is no longer a global plugin (#716).
-import "@/assets/styles/highlightjs.css";
+import { computed } from "vue";
 
-import { computed, ref } from "vue";
-
-import AiAlert from "@/components/AiAlert/AiAlert.vue";
-import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
-import AiCommand from "@/components/AiCommand/AiCommand.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { useFLStatus } from "@/composables/useTrustPolls";
-import { getNetDetailedStatus, IFLStatusClients } from "@/services/fl-service";
+import { IFLStatusClients } from "@/services/fl-service";
 import { ITrustResponse } from "@/services/trust-service";
 import { jobModeLabel } from "@/utils/connection-health";
-import { vHighlightjs } from "@/utils/highlightJson";
 
 // The trust list the page already fetches: its fl-client heartbeat entry says how each trust runs a job (FLIP#1739).
 const props = defineProps<{ trusts?: ITrustResponse[] }>();
@@ -203,20 +153,8 @@ const props = defineProps<{ trusts?: ITrustResponse[] }>();
 const jobModes = computed(() =>
     new Map((props.trusts ?? []).map(t => [t.name, jobModeLabel(t.services?.["fl-client"]?.job_mode)])));
 
-const showDetails = ref(false);
-const details = ref<string | undefined>(undefined);
-const detailsError = ref<boolean>(false);
-
 const { data: flStatus } = useFLStatus();
 
-const hideDetails = () => {
-    showDetails.value = false;
-    setTimeout(() => {
-        details.value = undefined;
-        detailsError.value = false;
-
-    }, 500);
-};
 const sortedClients = (clients: IFLStatusClients[]): IFLStatusClients[] =>
     [...(clients ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 
@@ -225,24 +163,5 @@ const isNotInRun = (client: IFLStatusClients) => client.status === "NOT_IN_RUN";
 
 const formatBackend = (backend: "nvflare" | "flower") =>
     backend === "nvflare" ? "FLARE" : "Flower";
-
-const setAndShowDetails = async (netName: string) => {
-    showDetails.value = true;
-
-    try {
-        const detailedResponse = await getNetDetailedStatus(`/fl/${netName}/status`);
-        details.value = JSON.stringify(detailedResponse, null, 2);
-    }
-    catch {
-        detailsError.value = true;
-    }
-
-};
-
-// A net the hub reports offline arrives with clients=[], so checking clients alone is vacuously
-// true for it; the net's own flag has to count too.
-const healthyPlatform = computed(() =>
-    flStatus?.value?.every(net =>
-        net.online !== false && net.clients.every(client => client.online || isNotInRun(client))));
 
 </script>

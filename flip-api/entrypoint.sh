@@ -13,8 +13,7 @@
 #
 
 
-# Receive the DEBUG and ENV from the environment variable
-DEBUG=${DEBUG:-false}
+# Receive ENV from the environment variable
 ENV=${ENV:-development}
 
 # UV_NO_SYNC=1 and PYTHONPATH=/app/src are image ENV (see the Dockerfile): the
@@ -23,14 +22,12 @@ ENV=${ENV:-development}
 
 echo "🚀 Starting flip-api entrypoint script..."
 echo "🌍 Environment: $ENV"
-echo "🐛 Debug mode: $DEBUG"
 
 if [ "$ENV" = "production" ] || [ "$ENV" = "staging" ]; then
     fast_api_cmd="-m fastapi run ./src/flip_api/main.py --host 0.0.0.0 --port 8000"
 else
     fast_api_cmd="-m fastapi dev ./src/flip_api/main.py --host 0.0.0.0 --port 8000 --reload"
 fi
-debug_cmd="-Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5678 --wait-for-client"
 
 # Ping the Postgres database to check if it's up, no login is needed to this check
 >&2 echo "Waiting for Postgres to be available..."
@@ -55,10 +52,4 @@ if ! uv run python src/flip_api/db/seed/seed_essential_data.py; then
 fi
 
 >&2 echo "Seeding database complete - starting FastAPI server"
-if [ "$DEBUG" = "true" ]; then
-    echo "🚨 Starting API in debug mode... 🐛"
-    exec uv run python ${debug_cmd} ${fast_api_cmd}
-else
-    echo "🚢 Starting API in normal mode... "
-    exec uv run python ${fast_api_cmd}
-fi
+exec uv run python ${fast_api_cmd}

@@ -19,7 +19,7 @@ min-clients / import-path / offline-apps / catalogue guards, ruff. Hand-maintain
 | Where | When |
 |-------|------|
 | `fl-tutorials/flower/sim-tutorial.sh` `case` block (+ the `RUN_CONFIG` line for evaluation) | Every Flower tutorial (mandatory, tested) |
-| `fl-tutorials/Makefile` `DATASET_TARGETS`, `DATASET_TEST_PROJECTS` | New dataset target / dataset test project |
+| `fl-tutorials/Makefile` `DATASET_TARGETS`, `DATASET_TEST_PROJECTS`, and a line in its `help` (researcher verbs) or `help-data` (publishing steps) | New dataset target / dataset test project (the help line is tested) |
 | `fl-tutorials/datasets/Makefile` + `datasets/README.md` | New dataset |
 | `fl-tutorials/tests/tutorial_apps.py` `DICOM_APPS` | App reads 2-D DICOM through MONAI `LoadImaged` |
 | `fl-tutorials/tests/test_nifti_orientation.py` `NIFTI_APPS` | App loads 3-D NIfTI through MONAI `LoadImaged` (each top-level transform factory; tested) |

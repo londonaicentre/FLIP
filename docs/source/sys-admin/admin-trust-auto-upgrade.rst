@@ -65,17 +65,19 @@ Three rules hold in both states:
   GitHub". A Trust cannot be upgraded past a hub that has not moved yet.
 - **A running training job is never interrupted.** The agent only starts when no job that involves this Trust is
   running. If the Trust is busy it waits and tries again on the next hourly check.
-- **Only forward, only to a stable release.** The target is a stable ``vX.Y.Z``, never a release candidate, and
-  the agent refuses a target older than what the Trust already runs, so rolling the hub back does not walk the
-  Trusts back with it. A Trust running a build that is not a release (a ``sha-`` build deployed by hand) is
-  never moved: its age cannot be compared, so an operator puts it on a release once, by hand.
+- **Only forward, only to a stable release.** The target is a stable ``vX.Y.Z`` (on the staging channel, also a
+  staging candidate; see `Staging candidates`_), and the agent refuses a target older than what the Trust already
+  runs, so rolling the hub back does not walk the Trusts back with it. A Trust running a build that is not a release
+  (a ``sha-`` build deployed by hand) is never moved: its age cannot be compared, so an operator puts it on a release
+  once, by hand.
 
 Choosing the target
 ===================
 
 By default the target is the release the hub itself runs. The hub operator can name a different one with
-``AUTO_UPGRADE_TARGET_RELEASE`` (a stable ``vX.Y.Z``) in the hub's environment, or, on AWS, the GitHub
-environment variable of the same name, which Terraform passes to flip-api. Use it to:
+``AUTO_UPGRADE_TARGET_RELEASE`` (a stable ``vX.Y.Z``, or on staging a candidate ``vX.Y.Z-dev.N``) in the hub's
+environment, or, on AWS, the GitHub environment variable of the same name, which Terraform passes to flip-api. Use it
+to:
 
 - **Test on staging first.** A staging hub runs ``sha-`` builds, which name no release, so without this setting
   automatic upgrades never act there. Set it to the release under test so staging Trusts exercise the upgrade
@@ -83,7 +85,8 @@ environment variable of the same name, which Terraform passes to flip-api. Use i
 - **Hold a release back.** On production, pin the target to the current release while a new hub release beds in,
   then clear it.
 
-A value that is not a stable release tag stops flip-api from starting, rather than being ignored.
+A value that is neither a stable ``vX.Y.Z`` nor a staging candidate ``vX.Y.Z-dev.N`` stops flip-api from starting,
+rather than being ignored.
 
 Staging candidates
 ==================
@@ -326,7 +329,7 @@ agent CronJob, so it uses the same image, identity and rules, and prints its log
    make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx> DRY_RUN=1   # what it would do, changes nothing
    make -C trust/deploy/helm upgrade-agent-tick KUBE_CONTEXT=<ctx>             # the check, upgrading if due
 
-The dry run prints the decision, for example ``SKIP: a job holds this Trust`` or
+The dry run prints the decision, for example ``SKIP: a job holds this trust`` or
 ``UPGRADE: v1.2.0 -> v1.3.0``. Without it the check claims the upgrade and applies it exactly as the hourly one
 would, so a running training job or a closed maintenance window still holds it back.
 

@@ -58,6 +58,7 @@ The cohort query is the SQL that picks your patients and data at each Trust, fro
 and click **Create Cohort Query**, enter your SQL and click **Run on all trusts**. Each Trust runs it on its own
 data and reports back.
 
+- Every query must select ``person_id`` or ``accession_id``, which each Trust counts patients by.
 - An imaging project's query must select ``accession_id``, which FLIP uses to fetch each study's images.
 - Select your labels as columns where they exist in OMOP. The X-ray tutorial's ``query.sql`` selects its labels this
   way, so it needs no enrichment step.
@@ -107,7 +108,8 @@ describes the ``flip`` package your app uses to read the cohort and images.
       make -C fl-tutorials run-tutorial TUTORIAL=xray_classification                    # NVIDIA FLARE
       make -C fl-tutorials run-tutorial TUTORIAL=xray_classification FL_BACKEND=flower  # Flower
 
-   See the :gh:`tutorials README <fl-tutorials/README.md>` for requirements.
+   ``make -C fl-tutorials help`` lists every tutorial command and the dataset each tutorial needs. See the
+   :gh:`tutorials README <fl-tutorials/README.md>` for requirements.
 
 If your own model needs labels that are not in OMOP, such as segmentation masks, upload them into each Trust's XNAT
 now: see :ref:`data-enrichment`.

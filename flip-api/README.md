@@ -103,7 +103,7 @@ These scheduler and task-queue settings have `config.py` defaults that should be
 | `MAX_TASK_RESULT_LENGTH` | `10_000_000` (characters) | Max size of a task result payload |
 | `PROJECT_REIMPORT_RATE` | `60` (minutes) | How often to reimport studies for a given project |
 | `MAX_REIMPORT_COUNT` | `5` | Max reimport attempts before a project's imaging import stops retrying |
-| `SCHEDULE_RUN_JOBS_EXECUTION` | `true` | Whether the scheduler registers the FL job-pickup pass (`run_jobs_scheduled_task`) and the FL job watchdog (`watch_fl_jobs_scheduled_task`). Only those two jobs are gated: the fl-api keep-alive, imaging reimport, stale-task recovery and malware-scan reconcile jobs are registered regardless |
+| `SCHEDULE_RUN_JOBS_EXECUTION` | `true` | Whether the scheduler registers the FL job-pickup pass (`run_jobs_scheduled_task`) and the FL job watchdog (`watch_fl_jobs_scheduled_task`). Only those two jobs are gated: the fl-api keep-alive, imaging reimport, stale-task recovery, malware-scan reconcile, staged trust-key expiry and daily access-request summary jobs are registered regardless |
 | `SCHEDULER_RUN_JOBS_RATE` | `1` (minute) | How often the scheduler's FL job-pickup pass runs |
 | `SCHEDULER_FL_JOB_WATCHDOG_RATE` | `1` (minute) | How often the scheduler checks each running FL job against its net's FL API |
 | `FL_JOB_WATCHDOG_STRIKES` | `3` | Consecutive checks a job must look ended or lost on its backend before its model is set to `ERROR` and the net freed |

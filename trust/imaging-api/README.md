@@ -22,7 +22,7 @@ The **imaging-api** is a Trust-side service that manages imaging data operations
 interfaces with [XNAT](https://www.xnat.org/) for imaging project management and [Orthanc](https://www.orthanc-server.com/)
 as the mock PACS source. It is called by the [trust-api](../trust-api/) and, through the [`flip` package](../../flip-utils/flip/), by the FL clients (see [Authentication](#authentication)).
 
-Tested with `XNAT version 1.10.2.1` (DQR 3.1.0, Container Service 3.9.0).
+Tested with `XNAT version 1.10.3` (DQR 3.1.0, Container Service 3.9.0).
 
 ## Role in the FLIP Platform
 
@@ -159,10 +159,14 @@ The study UID and accession number remain required for import.
 
 There is no PACS id to configure:
 
-- **Query:** sends no `pacsId`, so DQR runs it against the PACS XNAT flags as its default query/retrieve PACS. That is the one registration `configure-xnat.sh` keeps, with that flag set.
+- **Query:** sends no `pacsId`, so DQR runs it against the PACS XNAT flags as its default query/retrieve PACS. `configure-xnat.sh` sets that flag on the kit's default PACS alone.
 - **Import:** DQR does not default the same way, so each import reads that PACS's id from `GET /xapi/pacs?queryable=true` (one call per import, never cached). It fails, naming what XNAT reported, when no PACS or more than one is flagged.
 - **Import run:** checks that PACS once before its C-FINDs. Without it, the run logs that message and stops, rather than every query failing 404 and the run ending "No studies found to import".
-- **`GET /imaging/ping_pacs`** without an id pings the same PACS, resolved the same way on every call.
+- **`GET /imaging/ping_pacs`** without an id pings the same PACS, resolved the same way on every call. Its
+  `registered` field lists every queryable PACS XNAT holds (`pacsId`, `aeTitle`, `default`) without pinging them;
+  the other fields are the default PACS's. XNAT's echo of a PACS it cannot reach takes minutes, so a caller pings
+  each of the others by id, `GET /imaging/ping_pacs/{id}`. A trust with more than one PACS declares the others in
+  `PACS_ADDITIONAL` (FLIP#2015); nothing is retrieved from them.
 
 To fix a missing PACS: re-run XNAT's configure step to restore a missing flag. A PACS disabled in DQR's admin page has to be re-enabled there.
 
@@ -171,7 +175,7 @@ Example DQR import request (imaging-api fills `pacsId` from `GET /xapi/pacs?quer
 ```json
 {
   "pacsId": 1,
-  "aeTitle": "XNAT",
+  "aeTitle": "FLIP_XNAT",
   "port": 8104,
   "projectId": "b83294b0-4ff8-4629-bfb3-4cb587e87756",
   "forceImport": true,
@@ -376,6 +380,10 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Validated as inbound auth on every router except `/health`, and forwarded outbound on calls to data-access-api `/cohort/accession-ids`. |
 
+`DCM2NIIX_IMAGE`, `CONVERT_POLL_SECONDS`, `CONVERT_TIMEOUT_SECONDS` and `REIMPORT_STUDIES_ENABLED` run at
+their code defaults on a deployed trust: no compose file, Helm template or Snowflake spec passes them into
+the container, so a kit-file line for them has no effect.
+
 ## Two XNAT identities
 
 imaging-api talks to XNAT as a site administrator for provisioning, and as a per-project account for data (FLIP#2011):
@@ -414,18 +422,16 @@ what the two routes need and what they must not reach, and exits non-zero if any
 
 ## Authentication
 
-imaging-api exposes privileged XNAT operations via a service account. To prevent any container on the trust Docker network — or any operator with SSM port-forward access — from acting as that service account, every router except `/health` requires callers to send `TRUST_INTERNAL_SERVICE_KEY` in the configured header. imaging-api compares the header against its own copy of the same per-trust key with a constant-time compare.
+imaging-api exposes privileged XNAT operations via a service account. To prevent any container on the trust Docker network — or any operator with SSM port-forward access — from acting as that service account, every router except `/health` requires a key in the configured header, compared in constant time, and which key depends on the caller:
 
-Direct callers in this repo: trust-api. The fl-client container calls imaging-api indirectly via
-the [`flip` Python package](../../flip-utils/flip/)
-(consumed by both FLARE and Flower fl-client / fl-server images) —
-`flip.get_by_accession_number(...)` and friends read `TRUST_INTERNAL_SERVICE_KEY` from
-`os.environ` and add the header to every HTTP request. User training code (`client_app.py`,
-`server_app.py`, tutorials) doesn't see the header.
+- **trust-api** sends `TRUST_INTERNAL_SERVICE_KEY`. It opens the projects, users, imaging (PACS) and retrieval routers, and nothing else.
+- **The fl-client** runs researcher code, so it never holds that key. It gets `TRUST_FL_CLIENT_KEY`, the SHA-256 of `flip-fl-client:<TRUST_INTERNAL_SERVICE_KEY>` (derived by `trust/Makefile` and the Helm chart; imaging-api derives it from its own copy with `fl_client_key()`), which opens only the `/download` and `/upload` routers: a job's image download and upload, and `GET /download/project/{hub project id}`, which tells the NVFLARE job launcher the XNAT project this trust holds for a hub project (`xnat_project_id`) and whether XNAT has archived a session in it (`archived`). That one is answered as the project's data account, so it is a 404 for a project the trust does not hold.
+
+The fl-client calls imaging-api through the [`flip` Python package](../../flip-utils/flip/) (consumed by both FLARE and Flower fl-client / fl-server images): `flip.get_by_accession_number(...)` and friends read `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` — in the fl-client, the derived key — and add the header to every request. User training code (`client_app.py`, `server_app.py`, tutorials) doesn't see the header.
 
 imaging-api is also a *sender*: it forwards the same key on every call to data-access-api `/cohort/accession-ids`, whose `/cohort` router runs the same auth check.
 
-Each trust has a distinct key. A trust's `TRUST_INTERNAL_SERVICE_KEY` is minted by `register_trust` (`make -C deploy/aws register-trusts KIT=<CODE> HUB=<hub>` on a deployed hub, `make register-trusts` in dev) and written into that trust's kit file (`trust/.env.<CODE>.<env>`), which `trust/Makefile` `-include`s so every trust-internal container inherits it.
+Each trust has a distinct key. A trust's `TRUST_INTERNAL_SERVICE_KEY` is minted by `register_trust` (`make -C deploy/aws register-trusts KIT=<CODE> HUB=<hub>` on a deployed hub, `make register-trusts` in dev) and written into that trust's kit file (`trust/.env.<CODE>.<env>`), which `trust/Makefile` `-include`s. The fl-client gets only the key derived from it.
 
 For more on the threat model, see
 [Trust-internal service authentication](../../docs/source/security.rst#trust-internal-service-authentication).

@@ -35,7 +35,7 @@
 
 resource "aws_acm_certificate" "flip" {
   count             = var.manage_dns ? 1 : 0
-  domain_name       = var.flip_alb_subdomain
+  domain_name       = var.hub_domain
   validation_method = "DNS"
 
   lifecycle {

@@ -7,6 +7,7 @@ built on the templates in `fl-apps/`; the images they run on are built from
 | Path | Purpose |
 |------|---------|
 | `nvflare/image_*` | FLARE imaging tutorials — all Client-API apps |
+| `nvflare/image_inference/totalsegmentator_inference` | FLARE-only tutorial of the `inference` job type: TotalSegmentator on CT, masks stored on each scan. No checkpoint and no labels. Runs in the flip-utils environment with the `segmentation` extra, on weights staged by `make download-weights` |
 | `nvflare/tabular_classification` | FLARE tabular (OMOP-only) EHR risk-prediction tutorial |
 | `nvflare/tabular_causal_discovery` | FLARE tabular (OMOP-only) biomarker causal-discovery tutorial: bootstrapped FCI federated through the ordinary FedAvg job (`federated_fci.py` — pooled sufficient statistics, or FedPC-style layer voting); the cohort is real ADNI data the user obtains under their own licence and converts with `datasets/ad_biomarkers/make_adni_cohort.py` (`convert-adni-cohort`) — ADNI is access-controlled, so the repo ships the converter, never rows |
 | `flower/{image_classification/xray_classification,image_segmentation/{3d_spleen_segmentation,3d_prostate_segmentation},image_evaluation/3d_spleen_segmentation_evaluation}` | Flower imaging tutorials (prostate: nnU-Net-planned DynUNet on PI-CAI, three scans per study, masks as enrichment — `prepare-prostate-local-data` for the simulator) |
@@ -37,6 +38,7 @@ with the `full` ML extra (needs a GPU; per-tutorial `make export` builds the ful
 GPU). From the repo root:
 
 ```bash
+make -C fl-tutorials help                                # researcher verbs; help-data: the trust-data publishing steps
 make -C fl-tutorials list-tutorials
 make -C fl-tutorials download-xray-data                  # xray dataset (HF); spleen: download-spleen-data
 make -C fl-tutorials download-arkplus-finetuning-data    # Ark+ TRAIN splits (HF, ~6.3 GB): arkplus_fine_tuning
@@ -51,8 +53,8 @@ the simulator, and `sim-tutorial` is an alias for `run-tutorial`. On Flower that
 a local SuperLink flwr starts itself (`flower/sim-tutorial.sh`: no SuperLink container, no
 SuperNodes, no fl-api, no Docker). On both backends the FL images, the fl-api submit path and
 SuperNode registration are exercised by `make e2e_smoke` on the dev stack (FLIP#1435);
-`fl-services/flower`'s `make up` / `make submit` runs the Flower containers by hand. The app code is identical either way — site identity comes from
-`context.node_config`'s `partition-id`, falling back to the `SUPERNODE_NAME` a container sets
+`fl-services/flower`'s `make up` / `make submit` runs the Flower containers by hand. The app code is identical either way — site identity is the
+`SUPERNODE_NAME` a container sets, falling back to `context.node_config`'s `partition-id`
 (`flip.flower.identity`). Under `LOCAL_DEV` both paths hand every client the same
 `DEV_DATAFRAME`, so `partition_cohort` slices it per site; deployed, each trust's
 data-access-api already serves its own cohort and no partitioning happens. The one thing the
@@ -88,7 +90,10 @@ run the stack on them with `make up DOCKER_FL_REGISTRY= DOCKER_FL_TAG=dev`.
 The tutorials' mock OMOP data is generated in-tree, per dataset, under `fl-tutorials/datasets/`
 (FLIP#1092). Each project is reproducible without root from a pinned published metadata table and
 verified against the published export by one shared gate
-(`datasets/utils/verify_omop_tables.py --project <name>`):
+(`datasets/utils/verify_omop_tables.py --project <name>`). `make -C fl-tutorials help-data` lists every
+step below. Every target `fl-tutorials/Makefile` forwards is listed by `help` or `help-data`, and each
+tutorial Makefile's `##`-described targets by its own `make help`; `tests/test_fl_tutorials_make_targets.py`
+fails on one that is not (FLIP#2319):
 
 ```bash
 make -C fl-tutorials reproduce-spleen-omop          # fetch -> build -> verify, chained
@@ -121,7 +126,7 @@ as a seedable project: its metadata table is built from the downloaded DICOMs an
 is published with three required tags filled (`prepare-arkplus-dicom`), and `source_trust` is the
 dataset's own site (`site1` → 1, `site2` → 2), a non-IID split by design — see `datasets/arkplus/README.md`.
 
-See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for all three chains, the shared
+See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for every chain, the shared
 contract in `datasets/utils/`, and the `download-<dataset>-msd-raw` regeneration-path first step.
 
 ## End-to-end on the platform

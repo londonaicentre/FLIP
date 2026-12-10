@@ -30,7 +30,7 @@ from data_access_api.services.cohort_snapshot import (
     SnapshotUnreadable,
     normalised_query_hash,
 )
-from tests.conftest import AUTH_HEADERS, WRITE_AUTH_HEADERS
+from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS, auth_headers_for
 
 client = TestClient(app)
 
@@ -103,7 +103,7 @@ def test_dataframe_runs_the_query_of_record_and_ignores_client_sql(
     mock_get_records.return_value = live
 
     body = {**sample_dataframe_query, "query": "SELECT * FROM omop.person; DROP TABLE omop.person"}
-    response = client.post("/cohort/dataframe", json=body, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=body, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == live.to_dict(orient="list")
@@ -132,7 +132,7 @@ def test_dataframe_cannot_grow_past_the_frozen_membership(
         }
     )
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == {"person_id": [1, 2], "accession_id": ["A1", "A2"], "label": [0, 1]}
@@ -158,7 +158,7 @@ def test_dataframe_serves_a_members_row_whose_other_frozen_column_is_null(
         }
     )
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["label"] == [0, 1, 0]
@@ -180,7 +180,7 @@ def test_dataframe_cohort_that_froze_no_accession_value_admits_no_new_study(
         {"person_id": [1, 1, 2], "accession_id": [None, "A9", None], "label": [0, 1, 1]}
     )
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["label"] == [0, 1]
@@ -241,7 +241,7 @@ def test_dataframe_matches_ids_across_int_and_float_dtypes(
     mock_get_snapshot.return_value = _snapshot(person_ids=["7", "8"], subject_count=2)
     mock_get_records.return_value = pd.DataFrame({"person_id": [7.0, 8.0, None], "label": [0, 1, 1]})
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["person_id"] == [7.0, 8.0]
@@ -261,7 +261,7 @@ def test_dataframe_that_shrinks_below_the_floor_is_refused(
     mock_get_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"])
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2], "label": [0, 1]})
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 403
     assert response.json()["detail"] == _BELOW_THRESHOLD_DETAIL
@@ -280,7 +280,7 @@ def test_dataframe_gates_on_distinct_subjects_not_rows(
     mock_get_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"])
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3] * 4})
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 403
     assert response.json()["detail"] == _BELOW_THRESHOLD_DETAIL
@@ -299,7 +299,7 @@ def test_dataframe_releases_nothing_when_the_query_no_longer_projects_a_frozen_c
     mock_get_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"])
     mock_get_records.return_value = pd.DataFrame({"label": [0, 1, 0]})
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 403
     assert response.json()["detail"] == _BELOW_THRESHOLD_DETAIL
@@ -317,7 +317,7 @@ def test_row_level_routes_refuse_projects_without_a_snapshot(
     mock_decrypt.return_value = "my_project"
     mock_get_snapshot.return_value = None
 
-    response = client.post(path, json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post(path, json=sample_dataframe_query, headers=auth_headers_for(path))
 
     assert response.status_code == 403
     assert response.json()["detail"] == _NO_SNAPSHOT_DETAIL
@@ -495,7 +495,7 @@ def test_a_membership_freezing_no_id_column_releases_nothing(
     mock_get_snapshot.return_value = unfrozen
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3], "label": [0, 1, 0]})
 
-    response = client.post(path, json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post(path, json=sample_dataframe_query, headers=auth_headers_for(path))
 
     assert response.status_code == status
     assert response.json() == body
@@ -523,7 +523,7 @@ def test_dataframe_query_failure_is_category_only(
     mock_get_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"])
     mock_get_records.side_effect = failure
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == status
     assert response.json()["detail"] == detail
@@ -544,7 +544,7 @@ def test_dataframe_uncountable_cohort_is_refused_as_below_threshold(
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3]})
     mock_count.side_effect = RuntimeError("image_occurrence unavailable")
 
-    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=AUTH_HEADERS)
+    response = client.post("/cohort/dataframe", json=sample_dataframe_query, headers=FL_CLIENT_HEADERS)
 
     assert response.status_code == 403
     assert response.json()["detail"] == _BELOW_THRESHOLD_DETAIL
@@ -572,7 +572,7 @@ def test_create_snapshot_freezes_ids_and_the_query_of_record(
     )
     mock_save_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"], accession_ids=["A1", "A2", "A3", "A4"])
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     payload = response.json()
@@ -607,7 +607,7 @@ def test_create_snapshot_tolerates_a_duplicated_id_column(
     mock_get_records.return_value = pd.DataFrame([[1, 25, 1], [2, 30, 2]], columns=["person_id", "age", "person_id"])
     mock_save_snapshot.return_value = _snapshot(person_ids=["1", "2"], subject_count=2)
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     assert mock_save_snapshot.call_args.kwargs["person_ids"] == ["1", "2"]
@@ -627,7 +627,7 @@ def test_create_snapshot_below_threshold_persists_nothing(
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
     mock_get_records.return_value = pd.DataFrame({"person_id": [1], "accession_id": ["A1"]})
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 403
     assert response.json()["detail"] == _BELOW_THRESHOLD_DETAIL
@@ -649,7 +649,7 @@ def test_create_snapshot_oversize_returns_413_without_detail_leakage(
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3], "accession_id": ["A1", "A2", "A3"]})
     mock_save_snapshot.side_effect = SnapshotTooLarge("snapshot is 999 bytes, over the 10-byte limit")
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 413
     assert "byte" not in response.json()["detail"]  # category-only, no internals
@@ -670,7 +670,7 @@ def test_create_snapshot_store_write_failure_is_a_category_only_500(
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3]})
     mock_save_snapshot.side_effect = PermissionError("[Errno 13] Permission denied: '/snapshots/.tmp-x'")
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Snapshot persistence failed."
@@ -690,7 +690,7 @@ def test_create_snapshot_keeps_an_existing_membership(
     mock_decrypt.return_value = PROJECT_UUID
     mock_load_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"])
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["row_count"] == 3
@@ -713,7 +713,7 @@ def test_create_snapshot_with_a_different_query_keeps_the_frozen_one_and_warns(
 
     body = {**sample_dataframe_query, "query": "SELECT person_id FROM omop.person"}
     with caplog.at_level("WARNING"):
-        response = client.post("/cohort/snapshot", json=body, headers=WRITE_AUTH_HEADERS)
+        response = client.post("/cohort/snapshot", json=body, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["query_hash"] == normalised_query_hash(FROZEN_QUERY)
@@ -734,9 +734,7 @@ def test_create_snapshot_ignores_a_replace_flag(
     mock_decrypt.return_value = PROJECT_UUID
     mock_load_snapshot.return_value = _snapshot(person_ids=["1", "2", "3"])
 
-    response = client.post(
-        "/cohort/snapshot", json={**sample_dataframe_query, "replace": True}, headers=WRITE_AUTH_HEADERS
-    )
+    response = client.post("/cohort/snapshot", json={**sample_dataframe_query, "replace": True}, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["row_count"] == 3
@@ -768,7 +766,7 @@ def test_create_snapshot_counts_subjects_uncached(
     mock_get_records.return_value = pd.DataFrame({"accession_id": ["A1", "A2", "A3"]})
     mock_save_snapshot.return_value = _snapshot(accession_ids=["A1", "A2", "A3"])
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     assert mock_count.call_args.kwargs == {"use_cache": False}
@@ -787,7 +785,7 @@ def test_create_snapshot_never_writes_over_an_unreadable_record(
     mock_snapshot_enabled.return_value = True
     mock_decrypt.return_value = PROJECT_UUID
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Cohort snapshot store read failed."}
@@ -818,7 +816,7 @@ def test_create_snapshot_that_loses_a_race_returns_the_winners_facts(
     mock_load_snapshot.side_effect = [None, _snapshot(person_ids=["1", "2", "3"])]
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3, 4]})
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     assert response.json()["row_count"] == 3
@@ -827,7 +825,7 @@ def test_create_snapshot_that_loses_a_race_returns_the_winners_facts(
 @patch("data_access_api.routers.cohort.snapshot_enabled")
 def test_create_snapshot_store_disabled_returns_503(mock_snapshot_enabled):
     mock_snapshot_enabled.return_value = False
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
     assert response.status_code == 503
 
 
@@ -846,7 +844,7 @@ def test_create_snapshot_non_uuid_project_id_returns_400(
     mock_get_records.return_value = pd.DataFrame({"person_id": [1, 2, 3], "accession_id": ["A1", "A2", "A3"]})
     mock_save_snapshot.side_effect = ValueError("project_id must be a UUID")
 
-    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=WRITE_AUTH_HEADERS)
+    response = client.post("/cohort/snapshot", json=sample_dataframe_query, headers=AUTH_HEADERS)
 
     assert response.status_code == 400
 
@@ -857,14 +855,12 @@ def test_delete_snapshot_route_is_idempotent(mock_decrypt, mock_delete_snapshot)
     mock_decrypt.return_value = "8b2e9d6e-5a53-4f2e-9c37-2c8f4f0f2d11"
     mock_delete_snapshot.side_effect = [True, False]
 
-    first = client.post("/cohort/snapshot/delete", json={"encrypted_project_id": "enc"}, headers=WRITE_AUTH_HEADERS)
-    second = client.post("/cohort/snapshot/delete", json={"encrypted_project_id": "enc"}, headers=WRITE_AUTH_HEADERS)
+    first = client.post("/cohort/snapshot/delete", json={"encrypted_project_id": "enc"}, headers=AUTH_HEADERS)
+    second = client.post("/cohort/snapshot/delete", json={"encrypted_project_id": "enc"}, headers=AUTH_HEADERS)
 
     assert first.json() == {"deleted": True}
     assert second.json() == {"deleted": False}
 
 
-# (Auth coverage for the snapshot routes lives in test_cohort.py: the parametrised
-# missing-key / wrong-key tests cover the trust-internal gate alongside every other
-# /cohort route, and the cohort-admin tests cover the extra AES-possession gate the
-# WRITE routes carry — a valid trust-internal key without the proof is refused 403.)
+# (Auth coverage for the snapshot routes lives in test_cohort.py: the missing-key / wrong-key
+# tests cover every /cohort route, and the per-caller tests refuse the fl-client's key here.)

@@ -22,6 +22,7 @@ import torch
 from data_utils import Lesion, LesionDict, get_labels_from_radiology_row, get_lesion_label
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from flip.training import skip_degenerate_batch
 from loss_and_metrics import compute_precision_recall_f1, get_bce_loss
 from models import get_model
@@ -78,9 +79,8 @@ def load_config() -> dict:
 
 
 def build_datalist(
-    flip: FLIP,
+    fetcher: StudyFetcher,
     dataframe: pd.DataFrame,
-    project_id: str,
     lesions: LesionDict,
     value_to_numerical: dict,
     normal_key: str,
@@ -89,9 +89,8 @@ def build_datalist(
     Iterate the cohort dataframe and return MONAI-compatible image items.
 
     Args:
-        flip (FLIP): The FLIP client instance.
+        fetcher (StudyFetcher): Fetches each study, skipping and counting those imaging-api has no images for.
         dataframe (pd.DataFrame): The cohort dataframe containing accession IDs and labels.
-        project_id (str): The FLIP project ID.
         lesions (LesionDict): The dictionary of lesions to extract labels for.
         value_to_numerical (dict): Mapping of label values to numerical representations.
         normal_key (str): The key in the dataframe that represents normal cases.
@@ -112,12 +111,8 @@ def build_datalist(
         # Extract the pathology labels for this accession ID from the dataframe row
         pathology_dict = get_labels_from_radiology_row(row, lesions, value_to_numerical, normal_key)
 
-        try:
-            accession_folder_path = flip.get_by_accession_number(
-                project_id, accession_id, resource_type=[ResourceType.DICOM]
-            )
-        except Exception as err:
-            logger.info("⚠️ Could not fetch images for accession_id=%s: %s", accession_id, err)
+        accession_folder_path = fetcher.fetch(accession_id)
+        if accession_folder_path is None:
             continue
 
         # get all images in the accession folder that match the pattern "*.dcm"
@@ -134,6 +129,7 @@ def build_datalist(
             item.update(pathology_dict)
             datalist.append(item)
 
+    fetcher.check()
     logger.info("Dataset ready: %d images", len(datalist))
     return datalist
 
@@ -405,9 +401,8 @@ def main() -> None:
     if "accession_id" not in dataframe.columns:
         raise ValueError("The dataframe must contain 'accession_id' column.")
 
-    datalist = build_datalist(
-        flip, dataframe, args.project_id, lesions, config["value_to_numerical"], config["NORMAL_KEY"]
-    )
+    fetcher = StudyFetcher(flip, args.project_id, [ResourceType.DICOM], config.get("MIN_FETCHED_FRACTION"))
+    datalist = build_datalist(fetcher, dataframe, lesions, config["value_to_numerical"], config["NORMAL_KEY"])
     train_items, val_items, test_items = split_datalist(datalist, config["VAL_SPLIT"], config["TEST_SPLIT"])
 
     num_workers = int(config.get("DATALOADER_WORKERS", 4))  # as in Ark+; persistent across rounds (FLIP#1434)
@@ -466,6 +461,10 @@ def main() -> None:
                 writer=writer,
                 global_round=global_round,
             )
+
+            # How much of this site's cohort the round trained on, plotted per site on the hub.
+            for label, count in fetcher.metrics(training_samples=len(train_items)).items():
+                writer.add_scalar(label, count)
 
             # Send back DIFF (matches the original weight-update behaviour used with FullModelShareableGenerator).
             new_state = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}

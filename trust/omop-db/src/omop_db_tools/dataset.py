@@ -33,9 +33,18 @@ Standing up N trusts is a deterministic split of that single dataset:
 
 Every canonical table carries ``person_id``, so partitioning by person preserves
 referential integrity across tables without re-keying.
+
+A tag can be moved, so a fetch does not trust it: ``trust/.data_manifest.json`` names the commit the
+pinned tag was published at and the sha256 of every file under it. A fetch at the pinned version
+resolves at that commit, and a file whose bytes do not match is refused before it is written. Any
+other revision is refused unless ``TRUST_DATA_UNPINNED=1`` says to fetch it unchecked: the omop-db
+Makefile sets it when ``HF_TRUST_DATA_REVISION`` is overridden (``main``, to try content not yet
+tagged).
 """
 
 import argparse
+import hashlib
+import json
 import os
 import urllib.error
 import urllib.request
@@ -74,6 +83,52 @@ SOURCE_TRUST_COLUMN = "source_trust"
 TEXT_COLUMNS = {"accession_id": str, "person_source_value": str}
 
 HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
+
+DATA_MANIFEST_ENV = "TRUST_DATA_MANIFEST"
+UNPINNED_ENV = "TRUST_DATA_UNPINNED"
+# trust/.data_manifest.json in a checkout. The Kubernetes seed Job installs only this package, so it
+# names its copy in TRUST_DATA_MANIFEST.
+CHECKOUT_MANIFEST = Path(__file__).resolve().parents[3] / ".data_manifest.json"
+
+
+def load_manifest(path: Path | None = None) -> dict:
+    """The dataset manifest: ``path``, else ``$TRUST_DATA_MANIFEST``, else the checkout's."""
+    path = path or Path(os.environ.get(DATA_MANIFEST_ENV) or CHECKOUT_MANIFEST)
+    if not path.is_file():
+        raise FileNotFoundError(f"no dataset manifest at {path}: set {DATA_MANIFEST_ENV} to trust/.data_manifest.json")
+    return json.loads(path.read_text())
+
+
+def pin(revision: str, manifest: dict) -> tuple[str, dict[str, str] | None]:
+    """The revision to fetch at and the sha256 each file must have; None for another revision allowed unchecked.
+
+    Raises:
+        RuntimeError: If ``revision`` is not the pinned one and ``TRUST_DATA_UNPINNED`` is not 1.
+    """
+    if revision in (manifest["version"], manifest["commit"]):
+        return manifest["commit"], manifest["sha256"]
+    if os.environ.get(UNPINNED_ENV) != "1":
+        raise RuntimeError(
+            f"revision {revision} is not the pinned version {manifest['version']} (trust/.data_manifest.json), "
+            f"so its files cannot be checked; set {UNPINNED_ENV}=1 to fetch it unchecked"
+        )
+    print(f"⚠️  revision {revision} is not the pinned version {manifest['version']}: its files are not checked")
+    return revision, None
+
+
+def check_sha256(path_in_repo: str, content: bytes, expected: dict[str, str] | None) -> None:
+    """Refuse ``content`` unless it is the file the manifest pins at ``path_in_repo`` (no check when unpinned).
+
+    Raises:
+        RuntimeError: If the manifest has no such file, or its sha256 differs.
+    """
+    if expected is None:
+        return
+    if path_in_repo not in expected:
+        raise RuntimeError(f"{path_in_repo} is not in the dataset manifest, so it cannot be checked")
+    actual = hashlib.sha256(content).hexdigest()
+    if actual != expected[path_in_repo]:
+        raise RuntimeError(f"{path_in_repo}: sha256 {actual} is not the pinned {expected[path_in_repo]}")
 
 
 def canonical_table_url(revision: str, project: str, table: str, repo: str = HF_TRUST_DATA_REPO) -> str:
@@ -213,6 +268,7 @@ def fetch_canonical(
     dest_dir: Path,
     projects: list[str] | None = None,
     repo: str = HF_TRUST_DATA_REPO,
+    manifest: dict | None = None,
 ) -> None:
     """Download the canonical dataset at one revision (anonymous HTTPS, no credentials).
 
@@ -221,17 +277,21 @@ def fetch_canonical(
         dest_dir (Path): Output directory for the canonical <project>/<table>.csv files.
         projects (list[str] | None): Projects to fetch; defaults to DEFAULT_PROJECTS.
         repo (str): Hugging Face dataset id.
+        manifest (dict | None): The dataset manifest; defaults to ``load_manifest()``.
     """
+    revision, expected = pin(revision, manifest or load_manifest())
     for project in projects or DEFAULT_PROJECTS:
         out_dir = dest_dir / project
         out_dir.mkdir(parents=True, exist_ok=True)
         for table in CANONICAL_TABLES:
             url = canonical_table_url(revision, project, table, repo)
+            path_in_repo = f"omop-csv/{project}/{table}.csv"
             try:
                 with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310
                     content = response.read()
             except urllib.error.HTTPError as error:
-                if error.code == 404 and table in OPTIONAL_TABLES:
+                pinned = expected is not None and path_in_repo in expected
+                if error.code == 404 and table in OPTIONAL_TABLES and not pinned:
                     print(f"⚠️  Optional table not in dataset, skipping: {project}/{table}")
                     continue
                 raise RuntimeError(
@@ -241,6 +301,7 @@ def fetch_canonical(
                 raise RuntimeError(
                     f"{url} returned HTML, not CSV — check base_url (Hugging Face needs /resolve/, not /blob/)"
                 )
+            check_sha256(path_in_repo, content, expected)
             (out_dir / f"{table}.csv").write_bytes(content)
             print(f"⬇️  {project}/{table}.csv ({len(content)} bytes)")
 
@@ -269,9 +330,17 @@ def main(argv: list[str] | None = None) -> None:
     fetch_parser.add_argument("--projects", nargs="+", default=None, help="Projects to fetch (default: all).")
     fetch_parser.add_argument("--repo", default=HF_TRUST_DATA_REPO, help="Hugging Face dataset id.")
 
+    verify_parser = subparsers.add_parser("verify", help="Check one downloaded dataset file against the manifest.")
+    verify_parser.add_argument("--revision", required=True, help="The revision the file was fetched at.")
+    verify_parser.add_argument("--path-in-repo", required=True, help="Its path in the dataset, e.g. omop-vocab/x.zip")
+    verify_parser.add_argument("file", type=Path)
+
     args = parser.parse_args(argv)
     if args.command == "build":
         build_canonical(args.trust_dirs, args.dest, args.projects)
+    elif args.command == "verify":
+        _, expected = pin(args.revision, load_manifest())
+        check_sha256(args.path_in_repo, args.file.read_bytes(), expected)
     else:
         fetch_canonical(args.revision, args.dest, args.projects, args.repo)
 

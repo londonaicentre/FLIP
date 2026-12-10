@@ -12,15 +12,14 @@
  */
 
 /**
- * AWS Cognito provider over aws-amplify v6 — the stag/prod backend.
+ * AWS Cognito provider over Amplify v6 (`@aws-amplify/auth`) — the stag/prod backend.
  *
- * This is the ONLY module in src/ that imports `aws-amplify`. Every Amplify
+ * This is the ONLY module in src/ that imports `@aws-amplify/*`. Every Amplify
  * quirk the app has learned the hard way (the post-signIn token race, the
  * UserAlreadyAuthenticated retry, the MFA-preference write after enrolment)
  * lives here, behind the neutral `AuthProvider` contract.
  */
 
-import { Amplify } from "aws-amplify";
 import { confirmResetPassword,
     confirmSignIn,
     fetchAuthSession,
@@ -31,8 +30,9 @@ import { confirmResetPassword,
     signIn,
     signOut,
     updateMFAPreference,
-    verifyTOTPSetup } from "aws-amplify/auth";
-import { Hub } from "aws-amplify/utils";
+    verifyTOTPSetup } from "@aws-amplify/auth";
+import { cognitoCredentialsProvider, cognitoUserPoolsTokenProvider } from "@aws-amplify/auth/cognito";
+import { Amplify, defaultStorage, Hub } from "@aws-amplify/core";
 
 import { AuthCapabilities,
     AuthError,
@@ -120,6 +120,29 @@ const recordTotpPreference = async (): Promise<void> => {
     }
 };
 
+// A pool id is "<region>_<id>", and Amplify takes the region from it. Checked
+// at boot because Amplify accepts a malformed or empty id silently: the app
+// looks signed out and the real error only appears at the first signIn().
+const USER_POOL_ID = /^[a-z]{2}(-[a-z]+)+-\d+_[0-9A-Za-z]+$/;
+
+export function readCognitoConfig(): { userPoolId: string; userPoolClientId: string } {
+    const userPoolId = (window.AWS_USER_POOL_ID ?? "").trim();
+    const userPoolClientId = (window.AWS_CLIENT_ID ?? "").trim();
+    if (!USER_POOL_ID.test(userPoolId) || !userPoolClientId) {
+        throw new Error(
+            `AUTH_BACKEND is cognito but js/window.js has AWS_USER_POOL_ID "${userPoolId}" and ` +
+            `AWS_CLIENT_ID "${userPoolClientId}"; the pool id must look like eu-west-2_AbC123 and the client id ` +
+            "must be set. Set AWS_COGNITO_USER_POOL_ID and AWS_COGNITO_APP_CLIENT_ID in the hub env file and " +
+            "regenerate window.js (scripts/generate-window-js.sh)."
+        );
+    }
+
+    return {
+        userPoolId,
+        userPoolClientId
+    };
+}
+
 export class CognitoAuthProvider implements AuthProvider {
     readonly backend = "cognito" as const;
 
@@ -136,25 +159,35 @@ export class CognitoAuthProvider implements AuthProvider {
     // the TOTP setup URI mid-challenge (before any user identity is readable).
     private pendingUsername: string | null = null;
 
+    // Set while signOut runs. Its token refresh can fail and fire
+    // `tokenRefresh_failure`; that must not reach onSessionExpired, which
+    // would replace the sign-out's own outcome with "session expired".
+    private signingOut = false;
+
     // Read Cognito config at runtime from window.* (populated by
     // public/js/window.js in dev and dist/js/window.js in prod — both
-    // loaded synchronously before main.ts). The generator reads from
-    // AWS_COGNITO_USER_POOL_ID / AWS_COGNITO_APP_CLIENT_ID / AWS_REGION,
-    // matching the rest of the stack; no VITE_AWS_* duplication.
+    // loaded synchronously before main.ts). Amplify reads the region from the
+    // pool id, so window.js carries none.
+    //
+    // Amplify.configure installs only the providers passed in its second
+    // argument. Without the Cognito token provider fetchAuthSession() returns
+    // no tokens, and the provider needs the pool config (setAuthConfig) to
+    // store them after signIn; it keeps them in localStorage (defaultStorage).
+    // The credentials provider returns nothing while the config has no identity
+    // pool; it is passed so that adding one needs no change here.
     configure(): void {
-        // Built as a value first: `region` is not in Amplify v6's typed
-        // Cognito config (the pool id carries it) but has always been passed
-        // here, and an inline literal would fail the excess-property check.
-        const authConfig = {
-            Auth: {
-                Cognito: {
-                    region: window.AWS_REGION || "eu-west-2",
-                    userPoolId: window.AWS_USER_POOL_ID,
-                    userPoolClientId: window.AWS_CLIENT_ID
+        const authConfig = { Cognito: readCognitoConfig() };
+        cognitoUserPoolsTokenProvider.setAuthConfig(authConfig);
+        cognitoUserPoolsTokenProvider.setKeyValueStorage(defaultStorage);
+        Amplify.configure(
+            { Auth: authConfig },
+            {
+                Auth: {
+                    tokenProvider: cognitoUserPoolsTokenProvider,
+                    credentialsProvider: cognitoCredentialsProvider
                 }
             }
-        };
-        Amplify.configure(authConfig);
+        );
     }
 
     // `opts.totp` is not used: Cognito never takes a TOTP with the password,
@@ -278,9 +311,9 @@ export class CognitoAuthProvider implements AuthProvider {
 
     // Only a session with a real access token counts. `fetchAuthSession`
     // can return a session object (e.g. with a stale challenge string)
-    // without tokens and without throwing; treating that as "signed in"
-    // is what used to make "Back to log in" from mid-challenge pages
-    // bounce straight back to the challenge page via the router guard.
+    // without tokens and without throwing; counting that as "signed in"
+    // would send "Back to log in" from a mid-challenge page straight back
+    // to the challenge page via the router guard.
     async hasSession(): Promise<boolean> {
         try {
             const session = await fetchAuthSession();
@@ -291,36 +324,72 @@ export class CognitoAuthProvider implements AuthProvider {
         }
     }
 
-    // global:true calls Cognito's GlobalSignOut, which invalidates
-    // all tokens (including the refresh token) for this user session.
+    // A global sign-out revokes every token of the user (refresh tokens
+    // included) through Cognito's GlobalSignOut. Amplify's own global
+    // sign-out swallows every GlobalSignOut error, so the call is made here
+    // and its failure reported; Amplify then clears the local tokens whether
+    // or not the revocation worked.
     async signOut(opts?: { global?: boolean }): Promise<void> {
+        this.signingOut = true;
         try {
-            await signOut({ global: opts?.global ?? false });
-        } catch (error) {
-            // NotAuthorizedException means the tokens were already invalid
-            // (revoked elsewhere, e.g. by an admin MFA reset) — the session
-            // had ended before we asked. Anything else is a real failure
-            // the store must warn about.
-            if ((error as { name?: string }).name === "NotAuthorizedException") {
-                throw new AuthError("SESSION_ALREADY_ENDED", (error as Error).message, { cause: error });
-            }
-            throw error;
+            await this.revokeThenClear(opts?.global ?? false);
+        } finally {
+            this.signingOut = false;
         }
     }
 
-    async resetPassword(email: string): Promise<void> {
-        await resetPassword({
-            username: email,
-            options: { clientMetadata: { source: "web-app" } }
+    private async revokeThenClear(global: boolean): Promise<void> {
+        try {
+            if (global) {
+                await this.revokeAllSessions();
+            }
+        } finally {
+            await signOut({ global: false });
+        }
+    }
+
+    // GlobalSignOut needs no SigV4: the access token is the credential.
+    // fetchAuthSession refreshes an expired access token first; a session it
+    // cannot refresh (refresh token rejected) has already ended.
+    private async revokeAllSessions(): Promise<void> {
+        const accessToken = (await fetchAuthSession()).tokens?.accessToken?.toString();
+        if (!accessToken) {
+            throw new AuthError("SESSION_ALREADY_ENDED", "No Cognito session to sign out of.");
+        }
+        const region = readCognitoConfig().userPoolId.split("_")[0];
+        const response = await fetch(`https://cognito-idp.${region}.amazonaws.com/`, {
+            method: "POST",
+            cache: "no-store",
+            headers: {
+                "Content-Type": "application/x-amz-json-1.1",
+                "X-Amz-Target": "AWSCognitoIdentityProviderService.GlobalSignOut"
+            },
+            body: JSON.stringify({ AccessToken: accessToken })
         });
+        if (response.ok) {
+            return;
+        }
+        const body = (await response.json().catch(() => ({}))) as { __type?: string; message?: string };
+        // `__type` may carry a namespace ("...#NotAuthorizedException").
+        const type = (body.__type ?? "").split("#").pop() ?? "";
+        const message = body.message ?? `HTTP ${response.status}`;
+        if (type === "NotAuthorizedException") {
+            // The tokens were already invalid (revoked elsewhere, e.g. by an
+            // admin MFA reset): the session had ended before we asked.
+            throw new AuthError("SESSION_ALREADY_ENDED", message);
+        }
+        throw new Error(`Cognito GlobalSignOut failed (HTTP ${response.status}${type ? ` ${type}` : ""}): ${message}`);
+    }
+
+    async resetPassword(email: string): Promise<void> {
+        await resetPassword({ username: email });
     }
 
     async confirmResetPassword(args: { email: string; code: string; newPassword: string }): Promise<void> {
         await confirmResetPassword({
             username: args.email,
             confirmationCode: args.code,
-            newPassword: args.newPassword,
-            options: { clientMetadata: { source: "web-app" } }
+            newPassword: args.newPassword
         });
     }
 
@@ -328,7 +397,7 @@ export class CognitoAuthProvider implements AuthProvider {
     // the refresh token — the production "your session has expired" signal.
     onSessionExpired(cb: () => void): () => void {
         return Hub.listen("auth", (data: { payload: { event: string } }) => {
-            if (data.payload.event === "tokenRefresh_failure") {
+            if (data.payload.event === "tokenRefresh_failure" && !this.signingOut) {
                 cb();
             }
         });
@@ -336,9 +405,8 @@ export class CognitoAuthProvider implements AuthProvider {
 
     // Map Amplify's `nextStep.signInStep` onto the neutral steps. A step this
     // app does not implement (SMS / email OTP, custom challenges) — or a
-    // "not signed in, no step" response — is an error, not a silent no-op:
-    // leaving the user on the login form with no feedback was the old
-    // behaviour and it read as "nothing happened".
+    // "not signed in, no step" response — is an error, not a silent no-op
+    // that would leave the user on the login form with no feedback.
     private async mapSignInOutput(out: AmplifySignInOutput): Promise<SignInResult> {
         const step = out.nextStep?.signInStep;
         switch (step) {

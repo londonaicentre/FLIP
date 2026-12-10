@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -110,6 +111,55 @@ class FlipReleaseBuildArg(unittest.TestCase):
                 assert "ENV FLIP_RELEASE=${FLIP_RELEASE}" in text, dockerfile
 
 
+class FlipApiBothArchitectures(unittest.TestCase):
+    """flip-api is the one image of these the hub runs, so its tags cover amd64 and arm64 (FLIP#2199)."""
+
+    def test_the_publish_job_alone_writes_the_tags_from_both_legs(self) -> None:
+        build, publish = code_text(WORKFLOWS / "docker_build_flip_api.yml").split("\n  publish:\n")
+        assert re.findall(r"docker push (.*)", build) == ['"$REGISTRY/$IMAGE_NAME:$ARCH_TAG"'], build
+        assert "needs: build-and-push" in publish, publish
+        assert "DOCKER_TAGS: ${{ needs.build-and-push.outputs.tags }}" in publish, publish
+        assert '"$REGISTRY/$IMAGE_NAME:$BUILD_TAG-amd64" "$REGISTRY/$IMAGE_NAME:$BUILD_TAG-arm64"' in publish, publish
+
+
+FL_API_DOCKERFILES = ["fl-services/nvflare/fl-api-base/Dockerfile", "fl-services/flower/fl-api-flower/Dockerfile"]
+
+
+class ApiImagesCarryNoDevGroup(unittest.TestCase):
+    """The API images hold no dev-group package (FLIP#2276). Development pulls the image that deploys and runs
+    ruff, mypy and pytest from the host venv, so there is one image per API and no ``-dev`` image."""
+
+    def test_the_one_stage_installs_the_runtime_dependencies_alone(self) -> None:
+        for dockerfile in API_WORKFLOWS.values():
+            text = code_text(GITHUB_DIR.parent / dockerfile)
+            with self.subTest(dockerfile=dockerfile):
+                assert len(re.findall(r"^FROM ", text, re.M)) == 1, dockerfile
+                assert re.findall(r"\buv sync\b.*", text) == ["uv sync --locked --no-dev"], dockerfile
+                # Otherwise `uv run` at start would sync the dev group into the image.
+                assert re.search(r"^ENV .*\bUV_NO_SYNC=1\b", text, re.M), dockerfile
+
+    def test_the_fl_api_images_install_no_dev_group(self) -> None:
+        for dockerfile in FL_API_DOCKERFILES:
+            path = GITHUB_DIR.parent / dockerfile
+            text = code_text(path)
+            with self.subTest(dockerfile=dockerfile):
+                syncs = re.findall(r"\buv sync\b.*", text)
+                assert syncs, dockerfile
+                assert all("--no-dev" in line for line in syncs), syncs
+                if "uv run" in (path.parent / "entrypoint.sh").read_text():
+                    assert re.search(r"^ENV .*\bUV_NO_SYNC=1\b", text, re.M), dockerfile
+
+    def test_no_dev_image_is_named(self) -> None:
+        found = subprocess.run(
+            ["git", "grep", "-n", "-w", "-E", "(flip|trust|imaging|data-access)-api-dev"],
+            cwd=GITHUB_DIR.parent,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert found.returncode == 1, found.stdout + found.stderr
+
+
 class XnatBuildTriggers(unittest.TestCase):
     """The XNAT images publish only after "Trust - XNAT CI" passes (FLIP#880), so its push filter is
     their path filter: an input it misses would never be rebuilt."""
@@ -191,7 +241,7 @@ class XnatBuildTriggers(unittest.TestCase):
         A dispatch still republishes it (a base-image rebuild changes no source), and a failed registry
         lookup must fail the step: read as an absent tag, it would republish the pinned tag.
         """
-        for image in ("dcm2niix", "export_mask"):
+        for image in ("dcm2niix", "export_mask", "nifti_to_seg"):
             push = step_block(code_text(WORKFLOWS / f"docker_build_xnat_{image}.yml"), "Push Docker image")
             with self.subTest(image=image):
                 assert "context-$(git rev-parse HEAD:./)" in push, image

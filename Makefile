@@ -12,7 +12,7 @@
 
 .PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
 		check-onprem-trust \
-		restart restart-fl restart-no-trust tests debug create-networks remove-networks recreate-networks \
+		restart restart-fl restart-no-trust tests create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
@@ -27,7 +27,7 @@
 # name the AWS Makefile and register-trusts.sh use; KIT= finds a kit under its
 # pre-FLIP#1479 name too (env_mode.mk's kit_file). The hub env-file check runs for every
 # goal but the on-prem trust verbs, which read only the trust's kit.
-READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust check-onprem-trust deploy-trust-k8s undeploy-trust-k8s,$(MAKECMDGOALS)),yes)
+READS_HUB_ENV_FILE := $(if $(MAKECMDGOALS),$(filter-out help help-dev up-onprem-trust down-onprem-trust upgrade-onprem-trust onboard-onprem-trust check-onprem-trust deploy-trust-k8s undeploy-trust-k8s,$(MAKECMDGOALS)),yes)
 include deploy/env_mode.mk
 MAIN_ENV_FILE=$(ENV_FILE_NAME)
 
@@ -114,7 +114,6 @@ FRESH_FL_API_KEY = FL_API_KEY="$(call read_key_env,FL_API_KEY)" \
 	$(if $(IS_DEPLOYED),,$(foreach name,KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_ADMIN_CLIENT_SECRET,$(name)="$(call read_key_env,$(name))"))
 # The Flower hub's two secrets are re-read the same way (generate-flower-hub-secrets).
 FRESH_FLOWER_HUB_SECRETS = $(foreach name,FLOWER_SUPEREXEC_SECRET FLOWER_SUPERVISOR_KEY,$(name)="$(call read_key_env,$(name))")
-DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMMAND) -f deploy/compose/compose.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the `up` targets.
 #
@@ -254,12 +253,12 @@ up-trusts: create-networks
 	@echo "🔑 Registering trusts and writing kit files (hub must already be up)..."
 	$(MAKE) register-trusts
 	@echo "🚢 Starting Trust services (each trust brings up its own XNAT)..."
-	$(MAKE) DEBUG=$(DEBUG) -C trust up
+	$(MAKE) -C trust up
 	@echo "✅ Trust services started successfully!"
 
 up-trust-ec2: create-networks
 	@echo "🚢 Starting Trust services..."
-	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
+	$(MAKE) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
 	@echo "✅ Trust services started successfully!"
 
 central-hub: _check-compose-project-owner generate-keycloak-secrets create-networks-centralhub _ensure-object-store-dir
@@ -276,7 +275,7 @@ central-hub: _check-compose-project-owner generate-keycloak-secrets create-netwo
 up-onprem-trust:
 	@[ -n "$(KIT)" ] || (echo "❌ KIT=<CODE> is required: the name in trust/.env.<CODE>.prod (e.g. KIT=GSTT)"; exit 1)
 	@$(MAKE) onboard-onprem-trust KIT=$(KIT) ONBOARD_ARGS=--gate
-	$(MAKE) DEBUG=$(DEBUG) -C trust up-trust KIT=$(KIT) HUB=$(or $(HUB),prod)
+	$(MAKE) -C trust up-trust KIT=$(KIT) HUB=$(or $(HUB),prod)
 	@$(MAKE) --no-print-directory check-onprem-trust KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 # Upgrade twin of up-onprem-trust (FLIP#1204): the same readiness-checklist gate, then
@@ -324,7 +323,7 @@ down-onprem-trust:
 #     the trust on the prod hub (Add-Trust modal mints the 5 Kit credentials,
 #     admin pastes into trust/.env.<KIT>.prod), running `make sync-trust-kit`
 #     to populate the Hub-shared block in it, running
-#     `make package-onprem-trust-kit` to tarball the populated env file
+#     `make -C deploy/aws package-onprem-trust-kit` to tarball the populated env file
 #     plus the operator's slice of the FL participant kit S3 bucket.
 #   - Operator owns: extracting the tarball, copying the .env.<KIT>.prod in,
 #     setting FL_KIT_DIR + Host-local profile, running `make up-onprem-trust`.
@@ -376,8 +375,15 @@ clean-object-store: _check-compose-project-owner
 	${DOCKER_COMMAND} rm -sf object-store
 	rm -rf "$(OBJECT_STORE_DIR)"
 
-# Clean Docker resources
+# Clean Docker resources: this stack's containers and locally built images, then `docker system prune -f`,
+# which removes every stopped container, unused network and dangling image on the HOST, FLIP's or not
+# (volumes are left alone). Asks first; YES=1 skips the question.
 clean: _check-compose-project-owner
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
+		echo "This removes the FLIP stack and its built images, then runs 'docker system prune -f',"; \
+		echo "which prunes the WHOLE host: every stopped container, unused network and dangling image."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
 	${DOCKER_COMMAND} down --rmi local && \
 	docker system prune -f
 
@@ -435,9 +441,9 @@ restart-fl: _check-compose-project-owner _ensure-fl-jobs-dir _ensure-object-stor
 # takes flip-db down too. --no-recreate leaves running dependencies as they are and starts a
 # stopped one, waiting on its depends_on condition; a pulled dependency image is not applied.
 restart-no-trust: _check-compose-project-owner _ensure-object-store-dir
-	@echo "🔄 Recreating flip-api (DEBUG='$(DEBUG)')..."
+	@echo "🔄 Recreating flip-api..."
 	${DOCKER_COMMAND} rm -fsv flip-api
-	DEBUG=$(DEBUG) ${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
+	${DOCKER_COMMAND} up -d --no-recreate $(UP_PULL_FLAGS) flip-api
 # Runs the script directly; `make -C deploy/aws lint` runs it too, with
 # terraform fmt and tflint. Both are credential-free and need no deploy env file.
 checkov-lint:
@@ -492,16 +498,6 @@ tests:
 	$(MAKE) -C flip-ui e2e_test
 	$(MAKE) -C flip-api test
 
-debug-all: _check-compose-project-owner
-	@echo "🚨 Starting debug mode by overriding the DEBUG environment variable..."
-	DEBUG=true $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d
-	$(MAKE) -C trust debug
-debug-off-all: _check-compose-project-owner
-	@echo "🚨 Stopping debug mode by removing the DEBUG environment variable override..."
-	$(MAKE) -C flip-api delete_testing_projects
-	DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d
-	$(MAKE) -C trust debug-off
-
 # Hub-shared network names all follow `$(INSTANCE_PREFIX)deploy_<name>`, where `deploy_` names
 # the hub compose project that owns them — the same string compose would generate itself if it
 # still created them, rather than looked them up `external:` (FLIP#957).
@@ -521,41 +517,7 @@ remove-networks:
 	@echo "✅ All networks removed!"
 
 recreate-networks: remove-networks create-networks
-	@echo "🔄 All networks recreated for swarm deployment!"
-	@echo "ℹ️  Trust networks now use overlay driver for swarm compatibility"
-
-# Add a parameterized debug command
-debug: _check-compose-project-owner
-	@if [ -z "$(SERVICE)" ]; then \
-		echo "❌ Usage: make debug SERVICE=<service-name>"; \
-		echo "   Available services: data-access-api, imaging-api, trust-api, flip-api, fl-api-net-1"; \
-		exit 1; \
-	fi
-	@echo "🚨 Starting debug mode for $(SERVICE)..."
-	@case "$(SERVICE)" in \
-		data-access-api|imaging-api|trust-api) \
-			DEBUG=true $(MAKE) -C trust debug-$(SERVICE) ;; \
-		flip-api|fl-api-net-1) \
-			DEBUG=true $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
-		*) \
-			echo "❌ Unknown service: $(SERVICE)"; exit 1 ;; \
-	esac
-
-debug-off: _check-compose-project-owner
-	@if [ -z "$(SERVICE)" ]; then \
-		echo "❌ Usage: make debug-off SERVICE=<service-name>"; \
-		exit 1; \
-	fi
-	@echo "🚨 Stopping debug mode for $(SERVICE)..."
-	@case "$(SERVICE)" in \
-		data-access-api|imaging-api|trust-api) \
-			DEBUG=false $(MAKE) -C trust debug-$(SERVICE)-off ;; \
-		flip-api|fl-api-net-1) \
-			DEBUG=false $(DEBUG_OVERRIDE_COMPOSE_COMMAND) up --remove-orphans -d $(SERVICE) ;; \
-		*) \
-			echo "❌ Unknown service: $(SERVICE)"; exit 1 ;; \
-	esac
-	@echo "✅ Debug mode for $(SERVICE) stopped successfully!"
+	@echo "🔄 All networks recreated!"
 
 .PHONY: print-docker-tag
 print-docker-tag:  ## Print the current DOCKER_TAG value
@@ -612,7 +574,7 @@ release-main-check: _release-tag
 	@python3 scripts/release/main_check.py --tag "$(TAG)" $(if $(PR),--pr "$(PR)") $(if $(OWED),--owed "$(OWED)")
 
 # Python projects managed by uv; each has its own pyproject.toml + uv.lock.
-UV_PROJECTS := . flip-api docs trust/trust-api trust/imaging-api trust/data-access-api trust/omop-db trust/xnat/tests trust/xnat/export-mask deploy/aws flip-utils fl-services/flower/fl-api-flower fl-services/nvflare/fl-api-base
+UV_PROJECTS := . flip-api docs trust/trust-api trust/imaging-api trust/data-access-api trust/omop-db trust/xnat/tests trust/xnat/export-mask trust/xnat/nifti-to-seg deploy/aws flip-utils fl-services/flower/fl-api-flower fl-services/nvflare/fl-api-base fl-tutorials/datasets/arkplus
 
 # Regenerate every uv.lock so it matches its pyproject.toml. Run after changing
 # dependencies in any service, or to refresh all lockfiles in one pass.
@@ -824,6 +786,7 @@ sync-trust-kits:
 
 # ---------------------------------------------------------------------------
 # The everyday verbs only; each tree's own Makefile and AGENTS.md hold the rest.
+.PHONY: help help-dev
 help: ## Show the everyday commands
 	@echo "FLIP: everyday commands (run from the repo root)"
 	@echo ""
@@ -831,7 +794,7 @@ help: ## Show the everyday commands
 	@echo "  make up [BUILD=true]            start everything (BUILD=true rebuilds from local source)"
 	@echo "  make down                       stop everything"
 	@echo "  make restart                    stop, then start"
-	@echo "  make unit_test                  unit tests of every service"
+	@echo "  make unit_test                  unit tests of the hub and trust services"
 	@echo "  make e2e_smoke                  one project end to end against the running stack"
 	@echo ""
 	@echo "A trust on this host with Docker Compose (KIT=<CODE>, the <CODE> in trust/.env.<CODE>.prod; HUB=stag for staging):"
@@ -845,7 +808,64 @@ help: ## Show the everyday commands
 	@echo "A trust on Kubernetes:"
 	@echo "  make deploy-trust-k8s KIT=<CODE> HUB=<env>        install or update the flip-trust chart"
 	@echo ""
-	@echo "More: make -C trust help | make -C trust/deploy/helm help | make -C deploy/aws help HUB=<env>"
+	@echo "Tutorials and their datasets, in the simulator (no stack needed):"
+	@echo "  make -C fl-tutorials help                         list, download data for, and run the tutorials"
+	@echo ""
+	@echo "More: make help-dev (developers) | make -C trust help | make -C trust/deploy/helm help"
+	@echo "      make -C deploy/aws help HUB=<env>"
+
+# Every other root verb, for a platform developer: tests/test_makefile.py fails on a root target in neither help.
+help-dev: ## Show every other root command, for platform developers
+	@echo "FLIP: the developer's root commands (make help has the everyday ones)"
+	@echo ""
+	@echo "Development stack:"
+	@echo "  make up-no-trust | up-trusts               start the hub only | the trusts only (hub already up)"
+	@echo "  make central-hub                           flip-api and its database, no UI"
+	@echo "  make restart-no-trust                      recreate flip-api alone"
+	@echo "  make restart-fl                            recreate the FL clients, flip-api, FL APIs and servers"
+	@echo "  make ui | ui-off                           start | stop the UI container"
+	@echo "  make up-pgadmin                            start pgAdmin"
+	@echo "  make reset-keycloak                        recreate the dev identity provider from flip-realm.json"
+	@echo "  make build | build-fl                      build hub and trust images (--no-cache) | the FL images at :dev"
+	@echo "  make create-networks | remove-networks | recreate-networks"
+	@echo "                                             the Docker networks (create-networks-centralhub: the hub's)"
+	@echo "  make print-docker-tag                      print the resolved DOCKER_TAG"
+	@echo "  make clean-object-store                    empty the dev object store (./object-store/)"
+	@echo "  make clean                                 remove the stack and its built images, then"
+	@echo "                                             docker system prune -f, which prunes the WHOLE host"
+	@echo "  make up-trust-ec2 KIT=<CODE> HUB=<env>     start one trust on an EC2 host"
+	@echo ""
+	@echo "Trusts and secrets on the local hub (KIT=<CODE>):"
+	@echo "  make register-trusts | register-trust KIT= every dev trust (run by make up) | one, from its kit file"
+	@echo "  make rotate-trust-keys KIT=                reissue one trust's api and internal-service keys"
+	@echo "  make new-trust TRUST_CODE= TRUST_NAME= HUB= scaffold a new trust kit"
+	@echo "  make sync-trust-kit KIT= | sync-trust-kits refresh the hub-shared block of one kit | every kit"
+	@echo "  make generate-xnat-credentials KIT=        mint the XNAT passwords into a kit (FORCE=1 rotates the stack ones)"
+	@echo "  make generate-fl-api-key | generate-flower-hub-secrets | generate-keycloak-secrets"
+	@echo "                                             mint the hub's secrets into the env file (run by make up;"
+	@echo "                                             FORCE=1 rotates)"
+	@echo "  make undeploy-trust-k8s                    remove the trust Helm release (helm uninstall)"
+	@echo ""
+	@echo "Tests and checks:"
+	@echo "  make integration_test                      flip-api and trust integration tests"
+	@echo "  make tests                                 flip-ui unit + e2e tests, then the flip-api suite"
+	@echo "  make e2e_smoke_ehr | e2e_smoke_causal      the smoke on the EHR | causal-discovery tutorial"
+	@echo "  make checkov-lint | tflint-lint            static lints of deploy/aws (credential-free)"
+	@echo "  make lock                                  regenerate every uv.lock from its pyproject.toml"
+	@echo "  make check-aws-access                      the AWS CLI is installed and credentials resolve"
+	@echo ""
+	@echo "Demo (docs/developer and flip-api/AGENTS.md):"
+	@echo "  make demo-video | demo-users               record the demo video | provision its Cognito users"
+	@echo "  make seed-demo-projects                    a catalogue of projects in honest lifecycle states"
+	@echo "  make capture-demo-project EXTRA_ARGS=\"--project-id <uuid> --slug <name>\"   public-demo fixtures"
+	@echo ""
+	@echo "Release (TAG=vX.Y.Z; docs/developer/releasing.md):"
+	@echo "  make release-prepare | release-instance | release-preflight | release-verify | release-gates"
+	@echo "  make release-record | release-main-check"
+	@echo ""
+	@echo "Images and diagrams:"
+	@echo "  make mirror-images                         copy a trust's third-party images into the GHCR mirror"
+	@echo "  make aws-diagram                           re-render the Central Hub AWS diagrams"
 
 # Kubernetes Helm chart targets
 # ---------------------------------------------------------------------------

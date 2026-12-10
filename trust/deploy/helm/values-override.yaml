@@ -14,7 +14,6 @@ trustApi:
     CENTRAL_HUB_API_URL: "https://stag.flip.aicentre.co.uk/api"
 awsRegion: eu-west-2
 flBackend: nvflare
-uploadedFederatedDataBucket: "s3://${FLIP_FL_RESULTS_BUCKET_NAME}/results"
 omopDb:
   # The node directory holding the staged core vocabulary (make stage-vocab, FLIP#923),
   # from the kit's OMOP_VOCAB_DIR. Chart default is empty; without this the release

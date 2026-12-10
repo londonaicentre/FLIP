@@ -694,6 +694,11 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     return aligned
 
 
+def fl_client_key(internal_key: str) -> str:
+    """The fl-client's key, derived as templates/secrets.yaml and the services' fl_client_key() do."""
+    return hashlib.sha256(f"flip-fl-client:{internal_key}".encode()).hexdigest()
+
+
 def build_secret_entries(kit: dict[str, str]) -> dict[str, str]:
     """Pick the per-trust secret keys the kit carries with real values."""
     entries: dict[str, str] = {}
@@ -999,7 +1004,12 @@ def main(
         )
         if ns_present:
             print("🔐 Patching per-trust secrets into the Kubernetes Secret…")
-            patch_k8s_secret(secret_name, namespace, entries, release_name)
+            # A rotated trust-internal key must reach the fl-client's derived key in the same
+            # patch; the chart renders the same value, so the next upgrade agrees with it.
+            cluster_entries = dict(entries)
+            if "trust-internal-service-key" in entries:
+                cluster_entries["trust-fl-client-key"] = fl_client_key(entries["trust-internal-service-key"])
+            patch_k8s_secret(secret_name, namespace, cluster_entries, release_name)
             # Keep the chart's own view of these keys identical, or the next Helm 4
             # `upgrade` conflicts on them (server-side apply) — see align_values_secrets.
             try:

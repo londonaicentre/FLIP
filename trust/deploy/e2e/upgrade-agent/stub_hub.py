@@ -62,14 +62,14 @@ class Hub(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
-    def log_message(self, fmt, *args):  # noqa: D102
+    def log_message(self, fmt: str, *args: object) -> None:  # noqa: D102
         sys.stdout.write(
             f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {self.command} {self.path} "
             f"auth={'ok' if self._authed() else 'MISSING/WRONG'} -> {args[1] if len(args) > 1 else ''}\n"
         )
         sys.stdout.flush()
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self) -> None:  # noqa: N802
         if self.path == "/_state":
             return self._send(200, {"policy": POLICY, "reports": REPORTS})
         if not self._authed():
@@ -80,7 +80,7 @@ class Hub(BaseHTTPRequestHandler):
             return self._send(200, POLICY)
         return self._send(404, {"detail": "not in the stub"})
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self) -> None:  # noqa: N802
         if self.path == "/_policy":
             POLICY.update(self._body())
             return self._send(200, POLICY)

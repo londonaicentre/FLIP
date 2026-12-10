@@ -244,7 +244,7 @@ LZA_KEYS = (
     "LZA_VPC_NAME",
     "MANAGE_DNS",
     "NETWORKING_INGRESS_CIDRS",
-    "ALB_SUBDOMAIN",
+    "HUB_DOMAIN",
     "NLB_SUBDOMAIN",
 )
 
@@ -386,7 +386,7 @@ class TestBuild:
             "LZA_VPC_NAME": "AWSAccelerator-vpc",
             "MANAGE_DNS": "false",  # no certificate in state
             "NETWORKING_INGRESS_CIDRS": '["10.12.0.0/24"]',  # the rule's sources less the VPC's own
-            "ALB_SUBDOMAIN": "app.flip.example",
+            "HUB_DOMAIN": "app.flip.example",
             "NLB_SUBDOMAIN": "fl.flip.example",
         }
 

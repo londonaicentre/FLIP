@@ -39,3 +39,11 @@ class XnatProjectNotFound(XnatError):
     has not pulled this project" (a legitimate per-server skip) apart from "this Trust is
     unreachable or rejected us" (a fault that must fail the run).
     """
+
+
+class TooFewStudiesError(RuntimeError):
+    """Raised when too few of a site's cohort studies could be fetched to train on (FLIP#677).
+
+    Its message carries counts only, never an accession id: Flower forwards a client's exception text to the
+    Central Hub.
+    """

@@ -33,7 +33,8 @@ Two rules apply throughout:
 
    **Never use the first-install commands to move a live site.** ``make up-onprem-trust``, ``make -C trust
    up-trust``, ``restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` **wipe
-   the XNAT archive**. Use only the upgrade commands below.
+   the XNAT archive**. On a site whose XNAT holds data they stop before touching anything; ``RESET_XNAT=1`` is the
+   deliberate wipe. Use only the upgrade commands below.
 
 .. list-table:: Upgrade command per deployment shape
    :header-rows: 1
@@ -108,8 +109,8 @@ trust host, with no FL job running:
    make -C trust down-fl-clients-kit KIT=<CODE> HUB=prod   # so the FL client remounts the new FL files
 
 ``install-kit`` asks for the file's passphrase, then replaces the Hub-shared block and the FL files and keeps the rest
-of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the image tags move only with the upgrade
-command in step 4, which also recreates the containers on the new values.
+of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the upgrade command in step 4 sets them,
+and recreates the containers on the new values.
 
 On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
 KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
@@ -123,12 +124,19 @@ step 4's upgrade applies the rest.
    any window set in XNAT's DQR admin page. A window that crosses midnight (``19:00``–``07:00``) is refused: use
    ``19:00``–``24:00`` plus ``00:00``–``07:00``, or whole days.
 
+.. important::
+
+   **A site whose firewall passes container traffic only from named ranges** sets ``TRUST_NETWORK_SUBNET`` in the
+   kit (for example ``172.31.0.0/16``) and has the firewall allow that range, before upgrading to the first release
+   that runs the trust on a bridge network (FLIP#2356). That upgrade recreates the trust's network, and without the
+   setting Docker picks the range itself, usually one from its default pool.
+
 Step 3 — Move your FLIP checkout to the release
 ===============================================
 
 *Who: site operator*
 
-The compose files, Makefiles, XNAT stack files and the upgrade command itself come from your git checkout, not from the
+The compose files, Makefiles, XNAT's compose files and the upgrade command itself come from your git checkout, not from the
 images. The checkout must be at the same tag as the images you are about to run.
 
 .. code-block:: shell
@@ -197,12 +205,20 @@ playbook; see :ref:`onprem-operator-access`):
        checkout's compose files (see the note below).
    * - ``ALLOW_CHECKOUT_DRIFT=1``
      - Skip the checkout-at-tag check. Only for testing a branch that is not a release.
+   * - ``SKIP_GPU_CHECK=1``
+     - Upgrade even though this host's ``nvidia-smi`` fails (see *Check the GPU driver* below). The new FL client will
+       likely not start: reboot instead when you can.
 
 **What the upgrade does**, in order. Every check runs before anything changes; if one fails, nothing was changed.
 
 #. **Readiness checklist**, the same gate as the first install. Its *Hub-shared block current* row compares your
    kit's encryption key with the hub's and warns when the kit pins a release behind the hub. A just-refreshed kit
    passes with a warning that trust-api still runs the old key; the upgrade recreates it.
+#. **Check the GPU driver**, for a kit with ``NUM_AVAILABLE_GPUS`` above 0 on the host Docker runs on (a local
+   socket or loopback address): ``nvidia-smi`` must answer. After an NVIDIA update without a reboot it fails with
+   ``Driver/library version mismatch``, and no new GPU container can start, so the upgrade stops and names the reboot
+   to do. ``SKIP_GPU_CHECK=1`` skips the check. An EC2 node upgraded from its Terraform root is not checked: reboot it
+   after an NVIDIA update.
 #. **Pick the target**: ``TAG=``, else the hub's reported version, and print ``site <current> → target <release>``.
    A hub deployed by CI reports a ``sha-`` build; from a checkout at that commit's release tag, the release tag is
    targeted instead (same code).
@@ -216,21 +232,36 @@ playbook; see :ref:`onprem-operator-access`):
 #. **Create XNAT's prearchive folder** (``$XNAT_DATA_DIR/xnat-data/prearchive/``) as xnat-web's uid if the site
    lacks it. Older releases kept XNAT's prearchive inside the container, so sessions waiting there when you first
    upgrade from one of them are lost.
-#. **Pull and recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on
-   their bind mounts.
-#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
-   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
-   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
-   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>``.
-#. **Upgrade XNAT in place**:
+#. **Pull** the new images.
+#. **Back up XNAT** while it runs:
 
    - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
      dump the upgrade stops before touching XNAT. An upgrade before this release made ``backups/`` as root; the first
      upgrade after it stops there and prints the one-time ``chown`` to run as root;
    - when the release moves ``xnat-db`` to a newer PostgreSQL major (12 to 16 with FLIP#1812), stop ``xnat-web`` and
      dump the ``xnat`` database beside the running cluster. The new ``xnat-db`` restores it into a fresh cluster on its
-     first start, before XNAT can connect, and leaves the old cluster where it was;
-   - redeploy the XNAT stack on the new image (XNAT migrates its own schema on boot);
+     first start, before XNAT can connect, and leaves the old cluster where it was.
+#. **Move the trust to its current layout**, on a node installed before FLIP#2356. Such a node runs XNAT as a Docker
+   Swarm stack on a swarm overlay network, and after a Docker restart (a reboot, an unattended containerd update) its
+   containers could fail to come back. Its names also carry the FL kit slot (``trust<N>``, ``xnat<N>``,
+   ``deploy_trust-network-<N>``); they become ``flip-trust``, ``flip-xnat`` and ``flip-trust-network``. The upgrade
+   removes the XNAT stack and the trust's containers, replaces the overlay with a bridge network (on the kit's
+   ``TRUST_NETWORK_SUBNET`` when set), copies the Loki and Grafana volumes to the new names (the old ones stay until you
+   remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container outside the trust still attached to the overlay
+   stops the upgrade before anything is stopped, named: disconnect it (``docker network disconnect``) and run the
+   upgrade again. If the step fails after stopping XNAT, run the same upgrade again with ``XNAT_PREPARED=1``: XNAT was
+   backed up just before, and with XNAT down the backup cannot run again. On a node already on a bridge this step does
+   nothing.
+#. **Recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on their
+   bind mounts.
+#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
+   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
+   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
+   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>
+   HUB=prod``.
+#. **Upgrade XNAT in place**:
+
+   - recreate XNAT's services (Compose project ``flip-xnat``) on the new images (XNAT migrates its own schema on boot);
    - re-apply XNAT's configuration: DICOM receiver, DQR lockdown, PACS registration, PACS availability schedule (from
      the kit, see step 2), Container Service backend and the dcm2niix command.
 #. **Check the node** (``make check-onprem-trust``). On a site with the sample data loaded it sends one sample study
@@ -298,8 +329,8 @@ The upgrade never re-seeds data and never resets XNAT.
      - Upgrade completed.
      - Verify (step 5).
    * - 1
-     - The readiness checklist failed.
-     - Fix the rows marked as failing and re-run.
+     - The readiness checklist failed, or the GPU driver check did.
+     - Fix the rows marked as failing, or what the GPU check prints, and re-run.
    * - 2
      - No usable target: the hub did not report a release, the kit has no hub URL, or ``FL_TAG`` is not an image tag.
      - Pass ``TAG=vX.Y.Z`` from the release page.
@@ -465,7 +496,8 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
 
 It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
 on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
-first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive.
+first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a node whose XNAT holds
+data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
 
 .. _upgrade-rolling-back:
 
@@ -504,8 +536,8 @@ pairing at all: those images predate the read-only client kit (FLIP#1570) that t
 .. warning::
 
    **XNAT schema migrations are forward-only.** To roll back across an XNAT version change, stop the stack, restore the
-   dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data`` volume, and
-   redeploy at the old tag.
+   dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data``
+   directory, and redeploy at the old tag.
 
 ****************
 The admin's part
@@ -526,7 +558,7 @@ until it is re-keyed. On the admin workstation:
 
       cd deploy/aws
       uv run --no-project --with boto3 python scripts/reconcile_ci_env.py \
-          --env prod --compare ../../../.env.prod
+          --env prod --compare ../../.env.prod
 
 #. **Refresh every local kit's Hub-shared block** from the reconciled env file.
 
@@ -627,8 +659,9 @@ What can go wrong
    command as that user and re-run.
 
 ``No running …_xnat-db to back up`` / ``The XNAT database dump failed or is incomplete``
-   The upgrade never migrates XNAT without a complete dump. Check the stack with ``docker stack ps <stack>`` and re-run.
-   Nothing was upgraded.
+   The upgrade never migrates XNAT without a complete dump. Check it with ``docker compose -p flip-xnat ps`` and re-run.
+   Nothing was upgraded. The exception is a re-run after the move to a bridge network stopped partway (it says so):
+   XNAT was backed up before it stopped, so add ``XNAT_PREPARED=1`` to the same command.
 
 ``XNAT bind-mount sources … are not all owned by 1001:1001``
    Sites installed before XNAT ran as non-root have a root-owned archive that the new image cannot read. Run the
@@ -637,9 +670,9 @@ What can go wrong
 ``[fl-client-init] cannot write …/local`` after an upgrade
    The kit's ``local/`` directory, or files the old root-running FL client left in it, are owned by root. ``chown``
    them to the kit directory's owner (uid 1000), then re-run the step with ``make -C trust up-fl-clients-kit
-   KIT=<CODE>``, which starts ``fl-client-init`` before the clients. A plain restart of the client does not re-run
-   it, and the client refuses to start on a missing render. ``fl-client-init`` does every write into the kit; the
-   client itself mounts ``local/`` and ``startup/`` read-only (FLIP#1570). On Kubernetes the message is in
+   KIT=<CODE> HUB=prod``, which starts ``fl-client-init`` before the clients. A plain restart of the client does not
+   re-run it, and the client refuses to start on a missing render. ``fl-client-init`` does every write into the kit;
+   the client itself mounts ``local/`` and ``startup/`` read-only (FLIP#1570). On Kubernetes the message is in
    ``kubectl logs <fl-client pod> -c fl-client-init``, and the pod retries the step itself.
 
 .. seealso::

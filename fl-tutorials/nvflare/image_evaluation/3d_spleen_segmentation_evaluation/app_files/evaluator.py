@@ -33,6 +33,7 @@ import nvflare.client as flare
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from models import get_model
 from monai.data import DataLoader, Dataset, decollate_batch
 from monai.metrics import DiceMetric, HausdorffDistanceMetric, MeanIoU, SurfaceDiceMetric
@@ -77,7 +78,7 @@ def load_config() -> dict:
         return json.load(f)
 
 
-def build_datalist(flip: FLIP, dataframe, project_id: str) -> list[dict]:
+def build_datalist(fetcher: StudyFetcher, dataframe) -> list[dict]:
     """Return MONAI-compatible {image, label} items for every matched input/label pair in the cohort.
 
     Evaluation-only: every matched image/label pair in this client's cohort is scored (no held-out split).
@@ -86,12 +87,8 @@ def build_datalist(flip: FLIP, dataframe, project_id: str) -> list[dict]:
     images_found = 0
 
     for accession_id in tqdm(dataframe["accession_id"], desc="Preparing dataset", unit="accession"):
-        try:
-            accession_folder_path = flip.get_by_accession_number(
-                project_id, accession_id, resource_type=[ResourceType.NIFTI]
-            )
-        except Exception as err:
-            logger.info("⚠️ Could not fetch images for accession_id=%s: %s", accession_id, err)
+        accession_folder_path = fetcher.fetch(accession_id)
+        if accession_folder_path is None:
             continue
 
         # get all images in the accession folder that match the pattern "input_*.nii.gz"
@@ -129,6 +126,7 @@ def build_datalist(flip: FLIP, dataframe, project_id: str) -> list[dict]:
 
             datalist.append({"image": str(img), "label": seg})
 
+    fetcher.check()
     logger.info("Dataset ready: %d image/label pairs - evaluating all of them.", len(datalist))
 
     # Fail here rather than letting an empty dataset surface downstream as torch's opaque
@@ -207,7 +205,8 @@ def main() -> None:
     if "accession_id" not in dataframe.columns:
         raise ValueError("The dataframe must contain an 'accession_id' column.")
 
-    datalist = build_datalist(flip, dataframe, args.project_id)
+    fetcher = StudyFetcher(flip, args.project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
+    datalist = build_datalist(fetcher, dataframe)
     num_workers = int(config.get("DATALOADER_WORKERS", 4))  # as in Ark+; persistent across rounds (FLIP#1434)
     loader = DataLoader(
         Dataset(datalist, transform=get_eval_transforms()),

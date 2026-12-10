@@ -377,7 +377,6 @@ def build_gates(
             check=True,
         ).stdout.split()
         problems = [f"container {n} remains" for n in left]
-        problems += [f"service {s['Name']} remains" for s in verify_mod.services(instance)]
         for line in problems:
             print(f"  ✗ {line}")
         return problems

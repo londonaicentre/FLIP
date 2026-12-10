@@ -14,6 +14,7 @@
 import useSWRV from "swrv";
 import { computed } from "vue";
 
+import { apiPath } from "@/services/api-path";
 import { getOMOPResults } from "@/services/cohort-query-service";
 import { useProjectStore } from "@/store/project";
 
@@ -32,6 +33,7 @@ interface IResultsShape {
     trustRecordCounts?: Record<string, number>;
     trustErrors?: Record<string, string>;
     trustSuppressed?: string[];
+    trustFailed?: string[];
 }
 
 /**
@@ -43,7 +45,7 @@ export function useCohortResults() {
     const projectStore = useProjectStore();
 
     const { data } = useSWRV(
-        () => projectStore.project?.query?.id ? `/cohort/${projectStore.project.query.id}` : "",
+        () => projectStore.project?.query?.id ? apiPath`/cohort/${projectStore.project.query.id}` : "",
         getOMOPResults,
         {
             errorRetryInterval: 1_000,
@@ -75,9 +77,13 @@ export function useCohortResults() {
     // responded successfully, so the exact count (which may be zero) is hidden. See #519.
     const perTrustSuppressed = computed<Set<string>>(() => new Set(shape.value?.trustSuppressed ?? []));
 
+    // Trust ids whose task failed without a result: the trust could not run the query at all (#1699).
+    const perTrustFailed = computed<Set<string>>(() => new Set(shape.value?.trustFailed ?? []));
+
     return {
         perTrustCounts,
         perTrustErrors,
-        perTrustSuppressed
+        perTrustSuppressed,
+        perTrustFailed
     };
 }

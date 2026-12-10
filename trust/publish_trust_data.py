@@ -39,11 +39,18 @@ Usage (from ``trust/``; ``make publish-trust-data`` wraps it)::
         --card README.md --dry-run
 
 Needs ``hf auth login`` with write access to the dataset. Then bump ``trust/.data_version``.
+
+Publishing also writes ``trust/.data_manifest.json``: the tag's commit and the sha256 of every file a trust
+fetches at it. The seeders fetch at that commit, so a moved tag is not followed, and refuse a file whose bytes
+differ before it is loaded. Commit it with the ``.data_version`` bump.
+``--manifest-only`` writes it for a tag already published.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import sys
@@ -60,6 +67,9 @@ HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-da
 VERSIONED_RE = re.compile(r"_\d{8}(?=\.tar(?:\.gz)?$)")
 # The shape every published version has had, and what trust/.data_version is expected to hold.
 TAG_RE = re.compile(r"\d{8}")
+# What a trust fetches: the manifest pins these, not the dataset card or the retired volume snapshots.
+FETCHED_PREFIXES = ("omop-csv/", "omop-vocab/", "dicom/")
+MANIFEST_FILE = Path(__file__).resolve().parent / ".data_manifest.json"
 
 
 def path_in_repo(local: Path, kind: str) -> str:
@@ -178,8 +188,38 @@ def publish(api: HfApi, version: str, operations: list[CommitOperation], repo: s
             f"   Re-run this same command to finish it: the Hub treats unchanged files as a no-op,\n"
             f"   so it re-commits cheaply and then tags."
         ) from exc
-    print(f"✅ commit {info.oid} tagged {version}. Now set trust/.data_version to {version}.")
+    print(f"✅ commit {info.oid} tagged {version}.")
     return info.oid
+
+
+def build_manifest(api: HfApi, repo: str, version: str, commit: str) -> dict:
+    """The commit and the sha256 of every fetched file at it, the form ``trust/.data_manifest.json`` holds.
+
+    A file in Git LFS carries its sha256 in the tree listing; any other is downloaded and hashed.
+    """
+    sha256 = {}
+    for entry in api.list_repo_tree(repo, revision=commit, recursive=True, repo_type="dataset"):
+        if not entry.path.startswith(FETCHED_PREFIXES) or not hasattr(entry, "size"):
+            continue  # not fetched by a trust, or a folder
+        if entry.lfs is not None:
+            sha256[entry.path] = entry.lfs.sha256
+        else:
+            local = api.hf_hub_download(repo, entry.path, revision=commit, repo_type="dataset")
+            sha256[entry.path] = hashlib.sha256(Path(local).read_bytes()).hexdigest()
+    return {"version": version, "commit": commit, "sha256": dict(sorted(sha256.items()))}
+
+
+def write_manifest(api: HfApi, repo: str, version: str, commit: str | None = None) -> None:
+    """Write ``trust/.data_manifest.json`` for ``version``, at ``commit`` or the commit its tag names."""
+    if commit is None:
+        tags = {ref.name: ref.target_commit for ref in api.list_repo_refs(repo, repo_type="dataset").tags}
+        if version not in tags:
+            raise SystemExit(f"❌ no tag {version} on {repo}")
+        commit = tags[version]
+    manifest = build_manifest(api, repo, version, commit)
+    MANIFEST_FILE.write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"✅ {MANIFEST_FILE.name}: {len(manifest['sha256'])} file(s) at {commit}.")
+    print(f"   Now set trust/.data_version to {version} and commit both files.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,7 +238,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=HF_TRUST_DATA_REPO)
     parser.add_argument("--dry-run", action="store_true", help="list the operations; upload and tag nothing")
     parser.add_argument("--allow-any-tag", action="store_true", help="publish a --version that is not a YYYYMMDD date")
+    parser.add_argument(
+        "--manifest-only", action="store_true", help="publish nothing; write trust/.data_manifest.json for the tag"
+    )
     args = parser.parse_args(argv)
+
+    if args.manifest_only:
+        write_manifest(HfApi(), args.repo, args.version)
+        return 0
 
     # A filename carrying a version is refused outright (VERSIONED_RE), so the tag — the half that
     # cannot be corrected by re-uploading — should be at least as strict. A typo like 2026101 would
@@ -207,7 +254,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"❌ a data version is YYYYMMDD, got {args.version!r} — pass --allow-any-tag to override")
 
     operations = build_operations(args.omop_csv, args.dicom, args.card, args.delete)
-    publish(HfApi(), args.version, operations, args.repo, args.dry_run)
+    api = HfApi()
+    commit = publish(api, args.version, operations, args.repo, args.dry_run)
+    if commit is not None:
+        write_manifest(api, args.repo, args.version, commit)
     return 0
 
 

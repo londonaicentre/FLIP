@@ -69,7 +69,7 @@ The template ships the dev ports, so a prod-pointed trust on a developer laptop 
 1. **Operator workstation** — The machine where you run the commands (typically your laptop). It needs:
    - Python 3.13+ and [UV](https://docs.astral.sh/uv/guides/install-python/)
    - Ansible (installed via `uv sync` in `deploy/aws/`)
-   - Terraform outputs available (you must have run `make init` + `make apply` in `deploy/aws/` first)
+   - The hub's env file (`.env.<stag|prod>`), which the `deploy/aws/` Makefile reads at load
    - SSH access to the trust host (if provisioning remotely)
 
 2. **Trust host** — An Ubuntu 22.04+ machine (physical or VM) with:
@@ -77,7 +77,7 @@ The template ships the dev ports, so a prod-pointed trust on a developer laptop 
    - SSH access from the operator workstation (if remote), or local access
    - Internet connectivity (to pull Docker images and packages)
 
-3. **AWS Central Hub deployed** — The Central Hub must be running in AWS (required for Terraform outputs and the FL participant kits in S3). See [`deploy/aws/`](../../../deploy/aws/README.md).
+3. **AWS Central Hub deployed** — The Central Hub must be running in AWS (required for the FL participant kits in S3). See [`deploy/aws/`](../../../deploy/aws/README.md).
 
 ## Quick Start
 
@@ -95,7 +95,7 @@ into a container and chroot in), so docker commands and `make -C trust up-trust`
 must be run via `sudo`:
 
 ```bash
-cd ../../..
+cd ../..
 sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>
 ```
 
@@ -203,7 +203,7 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
    [Running docker on the trust host](#running-docker-on-the-trust-host):
 
    ```bash
-   cd ../../..   # back to the repo root from deploy/aws
+   cd ../..   # back to the repo root from deploy/aws
    sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>   # the trust code you registered
    ```
 
@@ -253,13 +253,13 @@ cannot pass on, so a site outside the AI Centre loads its own Athena export ("St
 
 ```bash
 cd deploy/aws
-uv run ansible-galaxy install -r ../../../trust/deploy/ansible/requirements.yml
+uv run ansible-galaxy install -r ../../trust/deploy/ansible/requirements.yml
 
 uv run ansible-playbook \
   -i <trust-host-ip>, \
   -u ubuntu \
   --private-key ~/.ssh/trust_key \
-  ../../../trust/deploy/ansible/onprem.yml
+  ../../trust/deploy/ansible/onprem.yml
 ```
 
 ### `requirements.yml`

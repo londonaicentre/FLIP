@@ -19,21 +19,25 @@ Gaussian noise **on the SuperNode**, so the fl-server only ever receives a priva
 Unlike the FLARE filter — percentile sparsification with no noise — this is a real
 (epsilon, delta) mechanism.
 
-The maths is Flower's own (``get_norm``, ``clip_inputs_inplace`` and ``add_gaussian_noise_inplace``
-from ``flwr.supercore.differential_privacy``), and the noise scale is the formula used by
-``flwr.clientapp.mod.LocalDpMod``. Two things are added on top of instantiating ``LocalDpMod``
-directly:
+The mechanism is Flower's own ``flwr.clientapp.mod.LocalDpMod``. This module wraps it to add:
 
 * **A config toggle.** Mods are constructed at import time, before ``run_config`` exists, so a bare
   ``LocalDpMod(...)`` bakes its parameters into the module source. Reading them from
   ``context.run_config`` on each call gives the same ergonomics as the FLARE filter's ``off``
   flag: DP-on and DP-off runs use an identical app, with no component added or removed.
-* **Integer buffers are passed through untouched.** Flower's ``clip_inputs_inplace`` scales each
-  array in place by a float, which raises ``UFuncTypeError`` on an integer array the moment
-  clipping actually engages. Real models hit this: MONAI's ``DenseNet121`` state dict carries 121
-  int64 ``num_batches_tracked`` BatchNorm counters, and the spleen ``UNet`` (``norm="batch"``)
-  carries its own. Those counters are step counts rather than learned parameters, so only the
-  floating-point arrays are clipped and noised.
+* **Fail-closed checks and a clipping report.** A non-finite update or one equal to the global
+  model is not released, and the pre-clip norm is logged with a warning when clipping scales the
+  update below a tenth (#1754).
+* **Failures the hub sees.** A reply ``LocalDpMod`` cannot privatise raises here instead of
+  becoming ``LocalDpMod``'s own error reply. That reply answers the app's reply rather than the
+  ServerApp's message, so a deployed SuperNode rejects it ("Unexpected source node ID") and the
+  round waits out its timeout without hearing of the failure. A raised exception leaves the
+  ClientApp as Flower's own error reply, addressed to the ServerApp, which reports it to the hub.
+
+The update must carry floating-point arrays only: ``LocalDpMod`` raises on an integer array such
+as BatchNorm's ``num_batches_tracked`` (flwr >= 1.45). Send and load model state with
+``flip.flower.model_state``, which keeps those counters on the site. A reply that still carries
+them, as one built from the full ``state_dict`` does, has them dropped before the update leaves.
 
 Usage — training only, mirroring the scope of the FLARE filter::
 
@@ -58,15 +62,12 @@ from logging import INFO, WARNING
 from typing import Any
 
 import numpy as np
-from flwr.app import Array, ArrayRecord, Context, Message
+from flwr.app import ArrayRecord, Context, Message
+from flwr.clientapp.mod import LocalDpMod
 from flwr.clientapp.typing import ClientAppCallable
 from flwr.common import MessageType
 from flwr.common.logger import log
-from flwr.supercore.differential_privacy import (
-    add_gaussian_noise_inplace,
-    clip_inputs_inplace,
-    get_norm,
-)
+from flwr.supercore.differential_privacy import get_norm
 
 __all__ = ["LocalDpConfig", "flip_local_dp_mod"]
 
@@ -170,8 +171,10 @@ class LocalDpConfig:
 def flip_local_dp_mod(msg: Message, context: Context, call_next: ClientAppCallable) -> Message:
     """Clip and noise the local model update before it leaves the SuperNode.
 
-    Runs the app, then privatises the floating-point arrays of its reply in place of the raw
-    update. Non-training messages, disabled configs and error replies all pass straight through.
+    Builds Flower's ``LocalDpMod`` from the run config and runs the app through it. Non-training
+    messages, disabled configs and error replies all pass straight through. A reply that is not
+    exactly one ArrayRecord with the global model's keys raises, so a malformed update is never
+    released and the failure reaches the hub.
 
     Args:
         msg (Message): The message received from the ServerApp, carrying the global arrays.
@@ -182,10 +185,9 @@ def flip_local_dp_mod(msg: Message, context: Context, call_next: ClientAppCallab
         Message: The reply, with its update clipped and noised unless DP was skipped.
 
     Raises:
-        ValueError: If the DP parameters are invalid, the update is non-finite or unchanged from the
-            global model, or the messages do not carry exactly one ArrayRecord with matching keys.
-            Failing loudly is deliberate — silently skipping the mechanism would release a raw update
-            from the trust.
+        ValueError: If the DP parameters are invalid, the reply does not carry exactly one
+            ArrayRecord with the global model's keys, or the update is non-finite, unchanged from
+            the global model or carries a non-floating array.
     """
     # ``@app.train(mods=[...])`` already scopes this to training, but the guard makes the scope
     # structural for an app that instead registers the mod on the whole ClientApp: only training
@@ -209,62 +211,63 @@ def flip_local_dp_mod(msg: Message, context: Context, call_next: ClientAppCallab
             CONFIG_SENSITIVITY,
         )
 
-    # Read the global arrays before running the app so a malformed message fails before a training
-    # epoch is spent on it. The record is materialised to numpy only after the reply arrives, so
-    # the two copies of the model do not coexist for the whole of training.
-    _, global_record = _single_array_record(msg, "message from the ServerApp")
-
-    reply = call_next(msg, context)
-    if reply.has_error():
+    def checked_call_next(message: Message, ctx: Context) -> Message:
+        reply = call_next(message, ctx)
+        if not reply.has_error():
+            _check_and_report(message, reply, config)
         return reply
 
-    reply_key, reply_record = _single_array_record(reply, "reply from the ClientApp")
-    reply_keys = list(reply_record.keys())
-    if list(global_record.keys()) != reply_keys:
+    mod = LocalDpMod(config.clipping_norm, config.sensitivity, config.epsilon, config.delta)
+    return mod(msg, context, checked_call_next)
+
+
+def _check_and_report(msg: Message, reply: Message, config: LocalDpConfig) -> None:
+    """Refuse an update ``LocalDpMod`` cannot privatise, and log how hard clipping will bite.
+
+    Runs between the app and ``LocalDpMod``'s clip, and raises for every reply ``LocalDpMod`` would
+    turn into an error reply, because that reply cannot be routed (see the module docstring).
+
+    Args:
+        msg (Message): The message from the ServerApp; ``LocalDpMod`` has checked it carries one
+            ArrayRecord.
+        reply (Message): The app's reply, not an error.
+        config (LocalDpConfig): This run's DP parameters.
+
+    Raises:
+        ValueError: If the reply does not carry exactly one ArrayRecord, its keys differ from the
+            global model's, it carries a non-floating array, or its norm is non-finite or zero.
+    """
+    if len(reply.content.array_records) != 1:
         raise ValueError(
-            "FLIP local DP requires the reply's ArrayRecord to carry the same keys, in the same "
-            "order, as the one sent by the ServerApp; the update cannot be aligned to the global "
-            "model otherwise, so it is not being released."
+            "FLIP local DP: the reply must carry exactly one ArrayRecord, the model update; it carries "
+            f"{len(reply.content.array_records)}."
+        )
+    global_record = next(iter(msg.content.array_records.values()))
+    reply_name, reply_record = next(iter(reply.content.array_records.items()))
+    reply_record = _keep_integer_buffers_on_site(global_record, reply_record)
+    reply.content[reply_name] = reply_record
+    if list(global_record.keys()) != list(reply_record.keys()):
+        missing = [k for k in global_record if k not in reply_record]
+        unexpected = [k for k in reply_record if k not in global_record]
+        raise ValueError(
+            "FLIP local DP: the update must carry the global model's keys, in the same order (missing "
+            f"{missing}, unexpected {unexpected}). Send it with flip.flower.model_state.exchange_arrays."
         )
 
-    global_arrays = global_record.to_numpy_ndarrays()
-    # keep_input=False drops each serialized entry as it materialises (hence reply_keys above):
-    # reply_record is replaced wholesale below, so keeping its buffered bytes alongside the numpy
-    # copies would only double the update's peak memory. The incoming msg's record is left intact —
-    # it belongs to the framework.
-    reply_arrays = reply_record.to_numpy_ndarrays(keep_input=False)
-
-    # Integer entries (BatchNorm's num_batches_tracked and friends) are step counters, not learned
-    # parameters. They are excluded because Flower's in-place float scaling cannot write back into
-    # an integer array once clipping engages. Any OTHER non-float dtype (bool masks, complex
-    # weights, ...) has no counter precedent — it may carry learned values, so passing it through
-    # would be a silent unprivatised release: fail loudly instead. (Integer-quantised weights would
-    # also pass the integer test; dtype alone cannot tell them from counters — see the docs.)
-    float_indices: list[int] = []
-    unclassifiable: dict[str, str] = {}
-    for i, array in enumerate(reply_arrays):
-        if np.issubdtype(array.dtype, np.floating):
-            float_indices.append(i)
-        elif not np.issubdtype(array.dtype, np.integer):
-            unclassifiable[reply_keys[i]] = str(array.dtype)
-    if unclassifiable:
+    updates = reply_record.to_numpy_ndarrays()
+    non_float_keys = [
+        k for k, a in zip(reply_record.keys(), updates, strict=True) if not np.issubdtype(a.dtype, np.floating)
+    ]
+    if non_float_keys:
         raise ValueError(
-            "FLIP local DP privatises floating-point arrays and passes through integer step "
-            f"counters, but the update carries arrays it cannot classify ({unclassifiable}); "
-            "they may hold learned values, so the update is not being released."
+            f"FLIP local DP: the update carries non-floating arrays ({non_float_keys}), which clipping and "
+            "noise cannot privatise. Send model state with flip.flower.model_state.exchange_arrays, which "
+            "keeps integer buffers such as num_batches_tracked on the site."
         )
-    if not float_indices:
-        raise ValueError(
-            "FLIP local DP found no floating-point arrays in the update, so there is nothing it "
-            "can privatise; the update is not being released."
-        )
-
-    updates = [reply_arrays[i] for i in float_indices]
-    baselines = [global_arrays[i] for i in float_indices]
-    # Flower's compute_clip_model_update, unrolled so the norm its clip decides on can be reported.
-    deltas = [np.subtract(u, b) for u, b in zip(updates, baselines, strict=True)]
-    pre_clip_norm = get_norm(deltas)
-    # min(1, C/nan) is 1, so a NaN would release every other array unclipped.
+    pre_clip_norm = get_norm(
+        [np.subtract(u, b) for u, b in zip(updates, global_record.to_numpy_ndarrays(), strict=True)]
+    )
+    # min(1, C/nan) is 1, so LocalDpMod would release a NaN update unclipped.
     if not math.isfinite(pre_clip_norm):
         raise ValueError(
             f"FLIP local DP: the update's L2 norm is non-finite ({pre_clip_norm}): training diverged, so the "
@@ -276,25 +279,14 @@ def flip_local_dp_mod(msg: Message, context: Context, call_next: ClientAppCallab
             "data? Nothing is being released."
         )
     scale = min(1.0, config.clipping_norm / pre_clip_norm)
-    clip_inputs_inplace(deltas, config.clipping_norm)
-    clipped = [b + d for b, d in zip(baselines, deltas, strict=True)]
-    add_gaussian_noise_inplace(clipped, config.noise_stddev)
-    for index, array in zip(float_indices, clipped, strict=True):
-        reply_arrays[index] = array
-
-    reply.content[reply_key] = ArrayRecord(
-        dict(zip(reply_keys, (Array(np.asarray(v)) for v in reply_arrays), strict=True))
-    )
     log(
         INFO,
-        "FLIP local DP: update pre-clip L2 norm %.4f clipped to %.4f (scaled by %.4f) and Gaussian noise of "
-        "stddev %.3e added across %d array(s); %d integer array(s) passed through.",
+        "FLIP local DP: update pre-clip L2 norm %.4f clipped to %.4f (scaled by %.4f); Gaussian noise of "
+        "stddev %.3e added.",
         pre_clip_norm,
         config.clipping_norm,
         scale,
         config.noise_stddev,
-        len(float_indices),
-        len(reply_arrays) - len(float_indices),
     )
     if scale < OVER_CLIPPING_SCALE:
         # A smaller learning rate in disguise: the run looks healthy and learns nothing (#1754).
@@ -304,30 +296,39 @@ def flip_local_dp_mod(msg: Message, context: Context, call_next: ClientAppCallab
             scale,
             CONFIG_CLIPPING_NORM,
         )
-    return reply
 
 
-def _single_array_record(message: Message, description: str) -> tuple[str, ArrayRecord]:
-    """Return the message's one and only ArrayRecord, with the key it is stored under.
+def _keep_integer_buffers_on_site(global_record: ArrayRecord, reply_record: ArrayRecord) -> ArrayRecord:
+    """The reply without the non-floating entries the global model does not carry.
+
+    The ServerApp sends floating-point state only (``flip.flower.model_state``). An app written
+    before that, which replies with the full ``state_dict``, also returns BatchNorm's
+    ``num_batches_tracked`` counters. Leaving them out of the reply keeps them on the site, as
+    ``exchange_arrays`` does, so that app runs without being uploaded again.
 
     Args:
-        message (Message): The message to read.
-        description (str): How to name the message in the error, e.g. "reply from the ClientApp".
+        global_record (ArrayRecord): The arrays the ServerApp sent.
+        reply_record (ArrayRecord): The app's update. It is not changed: the app may hold the same
+            record elsewhere, in ``context.state`` say.
 
     Returns:
-        tuple[str, ArrayRecord]: The record's key and the record itself.
-
-    Raises:
-        ValueError: If the message does not carry exactly one ArrayRecord.
+        ArrayRecord: ``reply_record`` itself when nothing is left out, else a copy without those entries.
     """
-    records = message.content.array_records
-    if len(records) != 1:
-        raise ValueError(
-            f"FLIP local DP expects exactly one ArrayRecord in the {description}, found "
-            f"{len(records)}. It cannot tell which one holds the model, so the update is not "
-            "being released."
-        )
-    return next(iter(records.items()))
+    local_only = [
+        key
+        for key, array in reply_record.items()
+        if key not in global_record and not np.issubdtype(array.numpy().dtype, np.floating)
+    ]
+    if not local_only:
+        return reply_record
+    log(
+        INFO,
+        "FLIP local DP: %d non-floating entries the global model does not carry (%s, ...) stay on the site; "
+        "send the update with flip.flower.model_state.exchange_arrays.",
+        len(local_only),
+        local_only[0],
+    )
+    return ArrayRecord({key: array for key, array in reply_record.items() if key not in local_only})
 
 
 def _config_bool(run_config: Mapping[str, Any], key: str, default: bool) -> bool:

@@ -1108,7 +1108,7 @@ def test_45_fl_kit_contents_warn_when_the_client_cannot_enter_the_mount_root() -
 
 
 def test_46_swarm_worker_fails_naming_the_manager() -> None:
-    """`docker stack deploy` (up-xnat) needs a swarm manager, so an active worker is not a PASS."""
+    """XNAT's Container Service creates swarm services, which needs a manager, so an active worker is not a PASS."""
     print("▶ Docker swarm: active manager PASS, active worker FAIL naming the manager")
 
     def state(stdout: str) -> str:
@@ -1332,6 +1332,20 @@ def test_61_an_empty_trust_local_password_is_not_a_rotated_one() -> None:
     absent = {key: value for key, value in rotated.items() if key != "GRAFANA_ADMIN_PASSWORD"}
     check = mod.check_unrotated_passwords(absent, True, repo_root, "SITE", "trust/.env.SITE.prod")
     _assert(check.status == mod.Status.PASS, "a key the kit does not carry is not counted", str(check))
+
+
+def test_61b_the_xnat_passwords_the_template_used_to_ship_are_unrotated() -> None:
+    """The template now holds the mint placeholder (FLIP#1413); a kit from before still carries admin/flip."""
+    print("\n[61b] Trust-local passwords: the former XNAT template values are unrotated")
+    repo_root = SCRIPTS_DIR.parents[2]
+    rotated = {key: "rotated-secret" for key in mod.TRUST_LOCAL_PASSWORD_KEYS}  # pragma: allowlist secret
+    for key, old in (("XNAT_ADMIN_PASSWORD", "admin"), ("XNAT_SERVICE_PASSWORD", "flip")):
+        check = mod.check_unrotated_passwords({**rotated, key: old}, True, repo_root, "SITE", "trust/.env.SITE.prod")
+        _assert(check.status == mod.Status.FAIL, f"{key}={old} fails a deployed kit", str(check))
+        _assert(any(key in hint for hint in check.hints), f"the hint names {key}", str(check))
+    placeholder = {**rotated, "XNAT_ADMIN_PASSWORD": "<run-make-generate-xnat-credentials>"}
+    check = mod.check_unrotated_passwords(placeholder, True, repo_root, "SITE", "trust/.env.SITE.prod")
+    _assert(check.status == mod.Status.FAIL, "the placeholder itself fails a deployed kit", str(check))
 
 
 def test_54_hub_shared_allows_the_other_backends_kit_date_empty() -> None:
@@ -1633,6 +1647,7 @@ def main() -> None:
     test_59_standalone_ready_also_names_the_upgrade()
     test_60_log_level_passes_only_the_named_quiet_levels()
     test_61_an_empty_trust_local_password_is_not_a_rotated_one()
+    test_61b_the_xnat_passwords_the_template_used_to_ship_are_unrotated()
     test_62_flip_data_root_holds_every_store_the_kit_does_not_name()
     test_63_a_data_root_never_strands_a_store_or_is_shared()
     test_64_a_data_dir_below_a_closed_directory_names_it()

@@ -167,14 +167,8 @@ def main() -> int:
 
     # Check Python files
     print("🐍 PYTHON FILES")
-    all_passed &= check_file_exists("update_ssm_ssh_config.py", "SSH config script")
-    all_passed &= check_python_syntax("update_ssm_ssh_config.py", "SSH config script")
-
     all_passed &= check_file_exists("check_status.py", "Status checker")
     all_passed &= check_python_syntax("check_status.py", "Status checker")
-
-    all_passed &= check_file_exists("tests/test_update_ssm_ssh_config.py", "Unit tests")
-    all_passed &= check_python_syntax("tests/test_update_ssm_ssh_config.py", "Unit tests")
     print()
 
     # Check Terraform files
@@ -187,16 +181,10 @@ def main() -> int:
     print("   ℹ️  user_data is inlined in Terraform resources — no standalone template files to validate")
     print()
 
-    # Check Ansible files
-    print("🤖 ANSIBLE FILES")
-    all_passed &= check_file_exists("bastion.yml", "Ansible playbook")
-    print()
-
     # Check Makefile targets
     print("🎯 MAKEFILE TARGETS")
-    all_passed &= check_makefile_target("ssh-config", "SSH config generation")
     all_passed &= check_makefile_target("check-ssm-ready", "SSM prerequisites check")
-    all_passed &= check_makefile_target("ansible-init", "Ansible provisioning")
+    all_passed &= check_makefile_target("bastion-shell", "Bastion shell over Session Manager")
     all_passed &= check_makefile_target("deploy-centralhub", "Central Hub deployment")
     all_passed &= check_makefile_target("full-deploy", "Full deployment")
     print()
@@ -204,14 +192,9 @@ def main() -> int:
     # Check Makefile dependencies
     print("🔗 MAKEFILE DEPENDENCIES")
     all_passed &= check_makefile_dependency(
-        "ssh-config",
+        "bastion-shell",
         "check-ssm-ready",
-        "ssh-config depends on check-ssm-ready",
-    )
-    all_passed &= check_makefile_dependency_absent(
-        "deploy-centralhub",
-        "ssh-config",
-        "deploy-centralhub does not depend on the SSM bastion",
+        "bastion-shell depends on check-ssm-ready",
     )
     all_passed &= check_makefile_dependency(
         "full-deploy",

@@ -42,7 +42,7 @@ make full-deploy HUB=stag
 
 ### 1.2 Resource already exists in AWS but not in state
 
-**Symptom**: `terraform apply` fails with "already exists" for resources like CloudWatch log groups, SSH key pairs, Route53 records, or VPC endpoints.
+**Symptom**: `terraform apply` fails with "already exists" for resources like CloudWatch log groups, Route53 records, or VPC endpoints.
 
 **Root cause**: Resources were created by a previous deployment (or a different Terraform state) and are orphaned in AWS.
 
@@ -52,9 +52,6 @@ make full-deploy HUB=stag
 # CloudWatch log groups
 terraform import aws_cloudwatch_log_group.ecs_flip_api /ecs/flip-api
 
-# SSH key pair
-terraform import aws_key_pair.flip_keypair flip-keypair
-
 # Route53 record (format: ZONEID_RECORDNAME_TYPE)
 terraform import aws_route53_record.fl_server_nlb Z0477233CC4IIHRHLWJS_fl.stag.flip.aicentre.co.uk_A
 
@@ -63,48 +60,7 @@ aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=<vpc-id>" "Name=ser
 terraform import aws_vpc_endpoint.s3 <vpc-endpoint-id>
 ```
 
-If the existing resource has a mismatched attribute (e.g., different public key for the key pair), delete it in AWS first, then re-apply.
-
----
-
-### 1.3 Ansible `community.general.terraform` fails on S3 backend
-
-**Symptom**: `make ansible-init` fails with `Missing required argument on backend.tf` even after `terraform init`.
-
-**Root cause**: The `community.general.terraform` Ansible module always runs `terraform validate` before `terraform init`, and the S3 backend in `backend.tf` has no `bucket` or `region` (they are passed at init time via `-backend-config`).
-
-**Fix**: The `bastion.yml` playbook (then `site.yml`) has been updated to use raw `terraform init` + `terraform output -json` instead of the module. If you encounter this on other branches:
-
-```yaml
-- name: initialize Terraform backend
-  command: >
-    terraform init
-    -backend-config="bucket={{ lookup('env', 'FLIP_TFSTATE_BUCKET_NAME') }}"
-    -backend-config="region={{ lookup('env', 'AWS_REGION') }}"
-    -reconfigure
-  args:
-    chdir: ./
-  changed_when: false
-
-- name: extract Terraform outputs
-  command: terraform output -json
-  args:
-    chdir: ./
-  register: tf_out
-  changed_when: false
-```
-
----
-
-### 1.6 ALB returns 502 / NLB shows unhealthy targets after ECS cutover
-
-**Symptom**: After bringing ECS Fargate up alongside the legacy EC2 stack, the ALB still returns 502 for `/api/*` and the NLB target group shows the legacy EC2 target as unhealthy. Trust-side fl-client cannot reach fl-server. trust-api heartbeats may also return 401 because they hit the legacy flip-api whose secret hashes are stale.
-
-**Root cause**: The ALB listener rule and NLB TCP listener still forward to the EC2-instance target groups. Adding ECS services without `load_balancer` blocks does not register the task ENI IPs anywhere — the LBs keep routing to the now-stopped EC2 containers.
-
-**Fix** (already in place on `develop`): in `main.tf`, ECS task IPs are registered to dedicated `target_type = "ip"` target groups (`ecs_flip_api`, `ecs_fl_server_tcp`) and the listener rules / default actions point at them. The `ecs_services.tf` services include `load_balancer` blocks so each running task auto-registers. The legacy module-managed `ec2-instance-fl-server-tcp` target group is removed from the NLB module config so it stops registering an unhealthy EC2 target.
-
-If you regress this: confirm the ALB listener rule's `target_group_arn` is `aws_lb_target_group.ecs_flip_api.arn` and the NLB TCP listener default action targets `aws_lb_target_group.ecs_fl_server_tcp.arn`. `target_type = "ip"` is mandatory for awsvpc Fargate — `instance` will not register.
+If the existing resource has a mismatched attribute, delete it in AWS first, then re-apply.
 
 ---
 
@@ -273,9 +229,8 @@ The bastion has `psql` installed and its security group is allowed to reach RDS 
 
 ```bash
 cd deploy/aws
-make ssh-config HUB=stag
 terraform output -raw DbEndpoint
-ssh flip
+make bastion-shell HUB=stag
 
 # On the bastion; substitute the endpoint printed above and the non-secret
 # POSTGRES_USER / POSTGRES_DB values from .env.stag.

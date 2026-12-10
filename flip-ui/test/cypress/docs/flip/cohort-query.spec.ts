@@ -25,7 +25,7 @@ describe("docs: cohort query", () => {
         // wraps that payload in a stringified `body` envelope, so the success
         // branch would throw and surface an error snackbar instead. Mock the
         // shape the app actually consumes (ICohortQueryResponse).
-        cy.intercept("POST", "/step/cohort", {
+        cy.intercept("POST", "/cohort", {
             statusCode: 200,
             body: {
                 trust: [

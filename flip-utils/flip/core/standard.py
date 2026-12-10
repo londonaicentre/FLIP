@@ -14,7 +14,7 @@
 Standard FLIP Implementation.
 
 This module contains the production and development implementations of FLIP
-for the standard, evaluation, and fed_opt job types.
+for the standard, evaluation, fed_opt and inference job types.
 """
 
 import atexit
@@ -36,8 +36,9 @@ import requests
 from pydantic import ValidationError
 from requests import HTTPError
 
-from flip.constants.flip_constants import XNAT_ARCHIVE_DIR, FlipConstants, ModelStatus, ResourceType
+from flip.constants.flip_constants import MASK_RESOURCE, XNAT_ARCHIVE_DIR, FlipConstants, ModelStatus, ResourceType
 from flip.core.base import FLIPBase
+from flip.core.masks import NiftiImage, check_mask_name, labels_json
 from flip.exceptions import ResultsUploadError
 from flip.schemas import DEFAULT_X_AXIS_LABEL, FLLogEvent, TrainingLog, TrainingMetrics
 from flip.utils.utils import Utils
@@ -406,10 +407,10 @@ class FLIPStandardProd(FLIPBase):
                 streamed.append(resource)
                 continue
             if not response.ok:
-                raise HTTPError(
-                    f"imaging-api could not lay out {accession_id}: {response.status_code} {response.text[:200]}",
-                    response=response,
-                )
+                # The study and imaging-api's reason stay in the trust's log: Flower forwards a client's exception
+                # text to the hub.
+                self.logger.error(f"imaging-api could not lay out {accession_id}: {response.text[:200]}")
+                raise HTTPError(f"imaging-api could not lay out a study: {response.status_code}", response=response)
             for file in response.json()["files"]:
                 link = _under(_study_dir(), file["path"])
                 target = _under(Path(XNAT_ARCHIVE_DIR), file["archive"])
@@ -862,6 +863,33 @@ class FLIPStandardDev(FLIPBase):
             scan_id,
             resource_id,
             exist_ok,
+        )
+
+    @override
+    def add_mask(
+        self,
+        project_id: str,
+        accession_id: str,
+        scan_id: str,
+        mask: NiftiImage,
+        name: str,
+        labels: dict[int, str | dict[str, Any]],
+        resource_id: str = MASK_RESOURCE,
+    ) -> None:
+        """Check the labels and keep the mask under DEV_MASKS_DIR when it is set - nothing is uploaded."""
+        check_mask_name(name)
+        labels_json(labels)
+        if FlipConstants.DEV_MASKS_DIR:
+            folder = Path(FlipConstants.DEV_MASKS_DIR) / accession_id
+            folder.mkdir(parents=True, exist_ok=True)
+            mask.to_filename(str(folder / name))
+        self.logger.info(
+            "[DEV] Mask → %s with %s label(s) to accession=%s scan=%s resource=%s",
+            name,
+            len(labels),
+            accession_id,
+            scan_id,
+            resource_id,
         )
 
     @override

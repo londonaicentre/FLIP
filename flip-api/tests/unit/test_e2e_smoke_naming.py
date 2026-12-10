@@ -171,8 +171,8 @@ def test_project_has_imaging_fails_loudly_without_the_field():
 
 
 def test_create_project_posts_no_imaging():
-    # create project → save cohort query → submit it to the trusts
-    posts = [_response(201, {"id": "proj-1"}), _response(200, {"query_id": "q-1"}), _response(202, {})]
+    # create project → save the cohort query and submit it to the trusts
+    posts = [_response(201, {"id": "proj-1"}), _response(201, {"queryId": "q-1"})]
     with patch("tests.e2e_smoke._post", side_effect=posts) as mock_post:
         result = create_project_with_query(MagicMock(), {}, "n", "SELECT 1", has_imaging=False, description="d")
 

@@ -65,7 +65,7 @@ def apply_defaults(kit: Path) -> None:
 
 
 class FlipKitBuilder(Builder):
-    def build(self, project: Project, ctx: ProvisionContext):
+    def build(self, project: Project, ctx: ProvisionContext) -> None:
         server = project.get_server()
         for site in ([server] if server else []) + project.get_clients():
             apply_defaults(Path(ctx.get_ws_dir(site)))

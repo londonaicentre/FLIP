@@ -385,40 +385,6 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
         raise DatabaseError("Error getting net by model ID") from e
 
 
-def get_net_by_name(name: str, session: Session) -> INetDetails | None:
-    """
-    Get information for a net by name
-
-    Args:
-        name (str): Name of the net
-        session (Session): SQLModel session
-
-    Returns:
-        INetDetails | None: Details of the net or None if not found
-
-    Raises:
-        DatabaseError: If the query fails at the DB layer.
-    """
-    logger.info(f"Getting {name} info from db...")
-
-    try:
-        statement = select(FLNets.endpoint, FLNets.name, FLNets.fl_backend).where(FLNets.name == name)
-        result = session.exec(statement).first()
-
-        logger.info(f"Query result: {result}")
-
-        if not result:
-            logger.error(f"{name} could not be found")
-            return None
-
-        endpoint, net_name, fl_backend = result
-        return INetDetails(endpoint=endpoint, name=net_name, fl_backend=cast("FLBackend", fl_backend))
-
-    except SQLAlchemyError as e:
-        logger.error(f"Database error while getting net by name: {e}")
-        raise DatabaseError("Database error while getting net by name") from e
-
-
 def get_net_by_id(net_id: UUID, session: Session) -> INetDetails | None:
     """
     Get information for a net by its id.

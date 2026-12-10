@@ -26,8 +26,8 @@ PLAN_GPU_MEMORY_GB ?= 24
 PLAN_PROCESSES ?= 8
 PLAN_OUT := configs
 
-.PHONY: plan
-plan:
+.PHONY: plan help
+plan: ## nnU-Net planning over every site at once; the plan is copied into app/ (see README)
 	@for site in $(PLAN_SITES); do [ -d "$$site" ] || { echo "❌ site folder missing: $$site (run make -C fl-tutorials partition-prostate-data)"; exit 1; }; done
 	@mkdir -p $(PLAN_OUT)
 	uv run --group planning python calculate_dataset_fingerprint_segmentation.py \
@@ -35,3 +35,6 @@ plan:
 		--num-processes $(PLAN_PROCESSES) --gpu-memory-GB $(PLAN_GPU_MEMORY_GB)
 	@cp $(PLAN_OUT)/nnUNetPlans_segmentation.json app/nnUNetPlans_segmentation.json
 	@echo "✅ plan written to app/nnUNetPlans_segmentation.json — commit it, and record the sites/date in README.md"
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

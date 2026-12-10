@@ -136,6 +136,12 @@ imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you
 
 .. important::
 
+   **Every query must select** ``person_id`` **or** ``accession_id``. Each Trust counts the distinct patients in your
+   cohort from one of these columns before it reports anything. A query whose SELECT list names neither is rejected
+   when you submit it, and the message tells you which column to add. A query that selects ``*`` from tables with
+   neither column cannot be checked in advance: each Trust shows it as **suppressed**, as it does a cohort below
+   its privacy threshold.
+
    **Imaging projects must select** ``accession_id``. This column of ``image_occurrence`` identifies the DICOM study;
    XNAT uses it to retrieve the images from PACS. If an imaging project's query names its columns explicitly and leaves
    out ``accession_id``, the query is rejected when you submit it, and the message tells you how to fix it.
@@ -159,7 +165,8 @@ Create a cohort query
        WHERE year_of_birth < 1980
 
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
-4. View the results from each Trust as they come back.
+4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
+   ask your FLIP administrator to check that Trust, then run the query again.
 
 .. figure:: ../assets/generated/gifs/flip/cohort-query.gif
    :width: 600

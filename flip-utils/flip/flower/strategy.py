@@ -13,11 +13,11 @@
 """FLIP's Flower base strategy — FedAvg plus Central Hub telemetry.
 
 ``FlipFedAvg`` is the durable home for everything a FLIP Flower server app
-reports to the hub: the RUNNING status, per-client metric and
-exception forwarding (``flip.flower.metrics``), and the typed round events
-(``flip.flower.progress``). App templates subclass it and keep only their
-app-specific behaviour; the telemetry evolves here, in flip-utils, without
-touching uploaded apps.
+reports to the hub: the RUNNING status (and ERROR when no training round
+aggregated), per-client metric and exception forwarding (``flip.flower.metrics``),
+and the typed round events (``flip.flower.progress``). App templates subclass it
+and keep only their app-specific behaviour; the telemetry evolves here, in
+flip-utils, without touching uploaded apps.
 
 Round events attach to the phase the strategy actually runs: training rounds
 emit around configure_train/aggregate_train; an evaluation-only strategy
@@ -30,7 +30,7 @@ Keep logic in the helpers; this class is wiring.
 """
 
 from collections.abc import Iterable, Mapping
-from logging import INFO
+from logging import ERROR, INFO
 from typing import Any, cast
 
 from flwr.app import ArrayRecord, Message, MetricRecord, UserConfigValue
@@ -160,14 +160,32 @@ class FlipFedAvg(FedAvg):
         # All logic (and its tests) live in flip.flower.progress; this class only
         # wires the FedAvg hooks to it.
         self._telemetry = RoundTelemetry()
+        # Rounds that sent train tasks, and rounds whose aggregate_train produced arrays.
+        self._train_rounds_dispatched = 0
+        self._train_rounds_aggregated = 0
 
     def start(self, grid: Grid, initial_arrays: ArrayRecord, num_rounds: int = 3, *args: Any, **kwargs: Any) -> Result:
-        """Capture the round total and mark the run as executing on the hub."""
+        """Mark the run as executing on the hub, run the rounds, and fail a run that trained nothing.
+
+        Raises:
+            RuntimeError: If training rounds were dispatched but none aggregated a model. flwr then
+                returns the initial arrays as the result, so the run is set to ERROR on the hub
+                rather than letting the caller save and upload an untrained model.
+        """
         # *args keeps FedAvg's optional params (timeout, …) passable positionally — a
         # kwargs-only override silently breaks such callers.
         self.num_rounds = num_rounds
         self.flip.update_status(self.model_id, ModelStatus.RUNNING)
-        return super().start(grid, initial_arrays, num_rounds, *args, **kwargs)
+        result = super().start(grid, initial_arrays, num_rounds, *args, **kwargs)
+        if self._train_rounds_dispatched and not self._train_rounds_aggregated:
+            message = (
+                f"No training round aggregated a model: in all {self._train_rounds_dispatched} training round(s) "
+                "every site's reply was an error or never arrived, so the result would be the untrained initial model."
+            )
+            log(ERROR, message)
+            self.flip.update_status(self.model_id, ModelStatus.ERROR)
+            raise RuntimeError(message)
+        return result
 
     def configure_train(
         self, server_round: int, arrays: ArrayRecord, config: ConfigRecord, grid: Grid
@@ -176,6 +194,7 @@ class FlipFedAvg(FedAvg):
         messages = list(super().configure_train(server_round, arrays, config, grid))
         self._telemetry.record_dispatch("train", {msg.metadata.dst_node_id for msg in messages})
         if messages:
+            self._train_rounds_dispatched += 1
             report_round_started(self.flip, self.model_id, server_round, self.num_rounds)
         return messages
 
@@ -187,6 +206,8 @@ class FlipFedAvg(FedAvg):
         returned = self._telemetry.forward_replies(replies, "train", server_round, self.model_id, self.flip)
 
         result = super().aggregate_train(server_round, replies)
+        if result[0] is not None:
+            self._train_rounds_aggregated += 1
         if self._telemetry.dispatched_count("train"):
             report_round_aggregated(
                 self.flip, self.model_id, server_round, returned, self._telemetry.dispatched_count("train")

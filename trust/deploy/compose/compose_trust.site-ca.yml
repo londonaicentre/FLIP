@@ -1,0 +1,31 @@
+# Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Site CA overlay, for a site whose proxy re-signs HTTPS with the site's own CA. Applied by
+# trust/Makefile only when the kit sets SITE_CA_BUNDLE (see SITE_CA_OVERRIDE), in development
+# and production alike. trust-api is the one container that calls the hub, so it alone gets
+# the host's CA bundle; the FL connection is not inspected and keeps the kit's own CA.
+#
+# The mount is in the long form because a source that is missing then fails the start. The
+# short form would create a directory at that path and trust-api would verify against nothing.
+
+services:
+
+  trust-api:
+    environment:
+      # Replaces the CA list in the image, so the bundle must also hold the public CAs. A host's does.
+      SSL_CERT_FILE: /etc/ssl/certs/site-ca-bundle.crt
+    volumes:
+      - type: bind
+        source: ${SITE_CA_BUNDLE}
+        target: /etc/ssl/certs/site-ca-bundle.crt
+        read_only: true

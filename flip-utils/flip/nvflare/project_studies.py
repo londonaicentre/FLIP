@@ -91,7 +91,7 @@ def _streams(project: str, reason: str) -> None:
 
 
 def _get(path: str) -> Any:
-    """GET an imaging-api route with the trust-internal key and return its JSON."""
+    """GET an imaging-api route with the fl-client's key and return its JSON."""
     url = str(FlipConstants.IMAGING_API_URL).rstrip("/")
     headers = {FlipConstants.TRUST_INTERNAL_SERVICE_KEY_HEADER: FlipConstants.TRUST_INTERNAL_SERVICE_KEY}
     response = requests.get(f"{url}{path}", headers=headers, timeout=_REQUEST_TIMEOUT)
@@ -99,37 +99,43 @@ def _get(path: str) -> Any:
     return response.json()
 
 
-def xnat_project_id(project: str) -> str | None:
-    """The XNAT project imaging-api created for the hub project when this trust approved it; None if there is none.
+def _xnat_project(project: str) -> tuple[str, bool] | None:
+    """The hub project's XNAT project and whether it holds an archived session, from imaging-api; None if none.
 
     None as well when imaging-api cannot say, and each None says why on stderr: a pod with no mount streams, which
     keeps it to its own project's approved studies.
     """
     try:
-        ids: list[str] = [p["ID"] for p in _get("/projects/") if p.get("secondary_ID") == project]
-    except (requests.RequestException, KeyError, TypeError, AttributeError) as e:
+        found = _get(f"/download/project/{project}")
+        xnat_id, archived = found["xnat_project_id"], bool(found["archived"])
+    except requests.HTTPError as e:
+        if getattr(e.response, "status_code", None) == 404:
+            _streams(project, "as XNAT holds no project for it (a tabular project, or not approved at this trust)")
+        else:
+            _streams(project, f"as imaging-api could not name its XNAT project ({type(e).__name__}: {e})")
+        return None
+    except (requests.RequestException, KeyError, TypeError, AttributeError, ValueError) as e:
         _streams(project, f"as imaging-api could not name its XNAT project ({type(e).__name__}: {e})")
         return None
-    if not ids:
-        _streams(project, "as XNAT holds no project for it (a tabular project, or not approved at this trust)")
-        return None
     # FLIP names its XNAT projects with a UUID; anything else is not used as a folder name here.
-    if len(ids) != 1 or not is_project(ids[0]):
-        _streams(project, f"as more than one XNAT project, or one not named with a UUID, claims it: {ids}")
+    if not is_project(xnat_id):
+        _streams(project, f"as its XNAT project is not named with a UUID: {xnat_id!r}")
         return None
-    return ids[0]
+    return xnat_id, archived
+
+
+def xnat_project_id(project: str) -> str | None:
+    """The XNAT project imaging-api created for the hub project when this trust approved it; None if there is none."""
+    found = _xnat_project(project)
+    return found[0] if found else None
 
 
 def xnat_project(project: str) -> str | None:
     """The XNAT project holding the hub project's sessions, from imaging-api; None until it has archived one."""
-    xnat_id = xnat_project_id(project)
-    if xnat_id is None:
+    found = _xnat_project(project)
+    if found is None:
         return None
-    try:
-        archived = bool(_get(f"/projects/{xnat_id}/experiments"))
-    except (requests.RequestException, TypeError, AttributeError) as e:
-        _streams(project, f"as imaging-api could not list its XNAT sessions ({type(e).__name__}: {e})")
-        return None
+    xnat_id, archived = found
     if not archived:
         _streams(project, "as XNAT has archived nothing for it yet: its jobs mount the archive once it has")
         return None

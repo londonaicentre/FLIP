@@ -36,7 +36,8 @@ Roles
      - Read-only access to the projects they have been added to.
    * - ``trust admin``
      - Everything a ``researcher`` can do, plus approving or declining projects for **one trust**, chosen when the
-       role is assigned (see :ref:`assigning-a-trust-admin`), and downloading that trust's kit.
+       role is assigned (see :ref:`assigning-a-trust-admin`), downloading that trust's kit and setting its automatic
+       upgrades.
 
 Researchers
 ===========
@@ -112,6 +113,11 @@ Permissions
      - No
      - Yes
    * - Download a trust's kit and issue it new keys
+     - Yes
+     - No
+     - No
+     - For their own trust
+   * - Set a trust's automatic upgrades
      - Yes
      - No
      - No

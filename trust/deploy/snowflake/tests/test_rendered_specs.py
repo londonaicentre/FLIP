@@ -55,7 +55,7 @@ EXPECTED_SECRETS = {
     "trust-api": {"TRUST_API_KEY", "TRUST_INTERNAL_SERVICE_KEY", "AES_KEY_BASE64"},
     "data-access-api": {"TRUST_INTERNAL_SERVICE_KEY", "AES_KEY_BASE64"},
     "imaging-api": {"TRUST_INTERNAL_SERVICE_KEY", "AES_KEY_BASE64", "XNAT_SERVICE_PASSWORD"},
-    "fl-client-net-1": {"TRUST_INTERNAL_SERVICE_KEY"},
+    "fl-client-net-1": {"TRUST_FL_CLIENT_KEY"},
     "xnat-web": {"XNAT_ADMIN_PASSWORD", "XNAT_SERVICE_PASSWORD", "XNAT_DB_PASSWORD"},
     "xnat-db": {"XNAT_DB_ADMIN_PASSWORD", "XNAT_DB_PASSWORD"},
     "orthanc": {"ORTHANC_REGISTERED_USERS"},
@@ -113,12 +113,8 @@ def test_secrets_are_object_references_not_literals(specs: dict) -> None:
 
 
 def test_fl_client_holds_no_aes_key(specs: dict) -> None:
-    """The cohort-admin gate (FLIP#857) only holds while the client cannot prove the key.
-
-    Researcher training code runs inside the fl-client as the same user as the client,
-    so a mapped AES_KEY_BASE64 would let it rewrite or delete a project's approved
-    cohort through data-access-api's snapshot routes.
-    """
+    """Researcher training code runs inside the fl-client as the same user as the client,
+    so it holds no key that opens anything beyond its job's routes (FLIP#857)."""
     env_and_secrets = repr(specs["fl-client-net-1"])
     assert "AES_KEY_BASE64" not in env_and_secrets
 
@@ -723,6 +719,22 @@ def test_the_pacs_availability_days_default_is_configure_xnats(kit: dict) -> Non
     for rendered in spec_templates.build_all({**kit, "PACS_AVAILABILITY_DAYS": days}, "GSTT"):
         if rendered.name in ("xnat-web", "xnat-configure"):
             assert rendered.spec["spec"]["containers"][0]["env"]["PACS_AVAILABILITY_DAYS"] == days
+
+
+def test_additional_pacs_reach_configure_xnat_as_the_kit_wrote_them(kit: dict, tmp_path: Path) -> None:
+    """PACS_ADDITIONAL is JSON (FLIP#2015): the rendered YAML must hand the script the same text."""
+    import yaml
+
+    render(kit, "GSTT", "stag", tmp_path, digests={})
+    for name in ("xnat-web", "xnat-configure"):
+        spec = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
+        assert spec["spec"]["containers"][0]["env"]["PACS_ADDITIONAL"] == "", name
+
+    more = '[{"name":"hospital","aeTitle":"HOSPITAL_PACS","host":"pacs.example.org","qrPort":104,"label":"A: PACS"}]'
+    render({**kit, "PACS_ADDITIONAL": more}, "GSTT", "stag", tmp_path, digests={})
+    for name in ("xnat-web", "xnat-configure"):
+        spec = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
+        assert spec["spec"]["containers"][0]["env"]["PACS_ADDITIONAL"] == more, name
 
 
 def _lock(tmp_path: Path, code: str = "GSTT", env: str = "stag", **tags: str) -> Path:

@@ -63,10 +63,8 @@ def test_register_user_creates_user_in_pool_and_writes_audit(client: TestClient,
             "roles": [str(RoleRef.RESEARCHER.value)],
         },
     )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    # ``IUserResponse`` aliases ``user_id`` to ``userId`` on serialisation.
-    new_user_id = UUID(body.get("userId") or body["user_id"])
+    assert response.status_code == 201, response.text
+    new_user_id = UUID(response.json()["user_id"])
 
     cognito = boto3.client("cognito-idp")
     pool_users = cognito.list_users(UserPoolId=cognito_user_pool["pool_id"])["Users"]

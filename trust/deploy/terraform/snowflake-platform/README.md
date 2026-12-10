@@ -27,7 +27,7 @@ It is applied **rarely**, by a **person** user with **MFA** holding `ACCOUNTADMI
 [`../snowflake`](../snowflake/README.md), the workload root, applied as `FLIP_<CODE>_DEPLOY_USER`
 with key-pair auth.
 
-The six `FLIP_<CODE>_*` roles and the deploy `SERVICE` user are **not** created here. They come
+The seven `FLIP_<CODE>_*` roles and the deploy `SERVICE` user are **not** created here. They come
 first, from [`../snowflake-identity`](../snowflake-identity/README.md), applied by whoever
 administers users in the account. This root only names them. The three roots keep **separate
 state**: that is the point of the split. A routine apply cannot touch a role, a user, an account
@@ -40,7 +40,7 @@ grant or an account policy, because none of those objects is in its state file.
 | Applied by | the account's user administrator | person user, MFA | `FLIP_<CODE>_DEPLOY_USER` (`TYPE = SERVICE`, key pair) |
 | Role | `USERADMIN` (or `ACCOUNTADMIN`) | `ACCOUNTADMIN`, or the role that owns objects (`SYSADMIN`) | `FLIP_<CODE>_DEPLOY` |
 | Frequency | once | rarely, by hand | every deploy |
-| Creates | the six roles, their hierarchy, the deploy user | account grants, EAI, account policies, event table, resource monitor, the trust warehouse (monitor attached) | database, schemas, compute pools, image repository, stages, nightly task, grants on those objects |
+| Creates | the seven roles, their hierarchy, the deploy user | account grants, EAI, account policies, event table, resource monitor, the trust warehouse (monitor attached) | database, schemas, compute pools, image repository, stages, nightly task, grants on those objects |
 | State | `terraform-identity.<env>.tfstate` | `terraform-platform.<env>.tfstate` | `terraform.<env>.tfstate` |
 | In CI | static checks only | static checks only | static checks only |
 
@@ -111,7 +111,7 @@ Everything a trust on Snowflake can be watched with lives in `FLIP_PLATFORM.OBS`
 | ----- | ----- | ------------------------------------- |
 | Event table `FLIP_EVENTS` + the `EVENT_TABLE` account parameter | `observability.tf` | Setting an account parameter needs `ACCOUNTADMIN`, and a table in `FLIP_TRUST_<CODE>` would go with a workload `make destroy` |
 | Views over the event table (`V_EVENTS`, `V_SERVICE_STATUS`, `V_SERVICE_RESTARTS`, `V_RECENT_ERRORS`, `V_FL_CLIENT_LOGS`) | `observability_views.tf` | They sit beside the table they read, and a workload destroy leaves them standing |
-| Cost views (`V_COMPUTE_POOL_COST`, `V_WAREHOUSE_COST`) | `observability_views.tf` | A view runs with its **owner's** rights, so a view over `SNOWFLAKE.ACCOUNT_USAGE` can only be owned by a role holding `IMPORTED PRIVILEGES` on database `SNOWFLAKE`. The deploy role holds four account privileges and that is not one of them |
+| Cost views (`V_COMPUTE_POOL_COST`, `V_WAREHOUSE_COST`) | `observability_views.tf` | A view runs with its **owner's** rights, so a view over `SNOWFLAKE.ACCOUNT_USAGE` can only be owned by a role holding `IMPORTED PRIVILEGES` on database `SNOWFLAKE`. The deploy role holds three account privileges and that is not one of them |
 | Retention | `observability.tf`, task `FLIP_PLATFORM_PRUNE_EVENTS` | Platform-owned, so the deploy key can neither lengthen the window nor switch it off |
 | Dashboard | [`dashboards/`](dashboards/) | Snowsight has no API and no provider resource, so the dashboard is in-repo as the SQL of its tiles |
 
@@ -284,7 +284,7 @@ ALTER ACCOUNT SET PREVENT_UNLOAD_TO_INLINE_URL = TRUE;  -- as ACCOUNTADMIN; appl
 `make -C trust/deploy/snowflake selftest` prints a `SELFTEST WARN` line while it is off. A warning
 does not fail the self-test.
 
-## Migrating an account bootstrapped with FLIP_<CODE>_ADMIN
+## Migrating an account bootstrapped with `FLIP_<CODE>_ADMIN`
 
 Earlier drafts of #1581 bootstrapped a single `FLIP_<CODE>_ADMIN` role holding `CREATE ROLE`,
 `CREATE USER`, `CREATE INTEGRATION`, `CREATE NETWORK POLICY` and `BIND SERVICE ENDPOINT WITH GRANT
@@ -362,6 +362,6 @@ Snowflake credential exists in CI, and this tier is never applied there by desig
   service with an endpoint and its own authentication, and a decision about who may reach that
   endpoint. The Snowsight dashboard here is the no-new-attack-surface answer and stays useful
   either way. Tracked under epic #1589.
-- **Preview resources.** The network rule, the external access integration and the
-  password/session/network policy attachments are still preview features in the 2.x provider and
-  are enabled explicitly in `providers.tf`.
+- **Preview resources.** The external access integration and the account password and network
+  policy attachments are still preview features in the 2.x provider and are enabled explicitly in
+  `providers.tf`.

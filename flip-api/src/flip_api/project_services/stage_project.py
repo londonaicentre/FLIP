@@ -152,17 +152,19 @@ def stage_project_endpoint(
             ),
         )
 
-    # (4) Empty cohort: trust replied successfully but with 0 records — either a
-    # genuine zero match or a privacy-suppressed below-threshold count (#519).
-    # Either way there's no cohort to build an imaging project against, so the
-    # trust isn't stage-eligible.
+    # (4) Empty cohort: trust replied successfully but with 0 records — a genuine
+    # zero match, a privacy-suppressed below-threshold count (#519), or a cohort
+    # the trust could not count because its result has neither person_id nor
+    # accession_id (FLIP#1219). The trust reports all three alike, so the message
+    # names all three. Either way the trust isn't stage-eligible.
     empty_cohort_trust_ids = [tid for tid in payload.trusts if tid in empty_trust_ids]
     if empty_cohort_trust_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                f"Trusts {empty_cohort_trust_ids} returned no cohort records (zero or privacy-suppressed) "
-                f"for project {project_id} and cannot be staged."
+                f"Trusts {empty_cohort_trust_ids} returned no cohort records for project {project_id} and "
+                "cannot be staged: the cohort is empty or below the trust's privacy threshold, or the query "
+                "returns neither a person_id nor an accession_id column, so it cannot be counted."
             ),
         )
 

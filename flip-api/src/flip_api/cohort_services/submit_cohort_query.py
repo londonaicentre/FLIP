@@ -15,7 +15,7 @@ from uuid import UUID
 
 import sqlglot
 import sqlglot.expressions
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlglot.errors import SqlglotError
 from sqlmodel import Session, select
 
@@ -24,7 +24,7 @@ from flip_api.auth.dependencies import verify_token
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Queries, Trust, TrustTask
 from flip_api.domain.schemas.cohort import (
-    SubmitCohortQuery,
+    CohortQueryInput,
     SubmitCohortQueryBody,
     SubmitCohortQueryOutput,
     TrustDetails,
@@ -32,10 +32,9 @@ from flip_api.domain.schemas.cohort import (
 from flip_api.domain.schemas.status import ProjectStatus, TaskType
 from flip_api.utils.encryption import PROJECT_ID_CONTEXT, encrypt
 from flip_api.utils.logger import logger
-from flip_api.utils.project_manager import get_project_by_id, has_project_status
+from flip_api.utils.project_manager import get_project_by_id
 
 router = APIRouter(prefix="/cohort", tags=["cohort_services"])
-
 
 # Reject pathologically large queries before the parser allocates an AST. Kept
 # equal to the trust-side MAX_QUERY_LENGTH so the hub does not accept a query
@@ -127,6 +126,14 @@ def validate_query(query: str) -> sqlglot.expressions.Expression:
 # if the trust ever changes how it derives accession ids, this fast-feedback check goes stale and
 # must follow. The trust stays authoritative either way, so staleness costs feedback, not safety.
 ACCESSION_ID_COLUMN = "accession_id"
+# The columns the trust counts a cohort's distinct subjects from (``count_distinct_subjects`` in
+# trust/data-access-api/data_access_api/services/cohort.py). A cohort exposing neither cannot be
+# counted, so the trust refuses it as an invalid query and never approves it.
+SUBJECT_ID_COLUMN = "person_id"
+MISSING_SUBJECT_COLUMN_DETAIL = (
+    "The cohort query must return a person_id column, or an accession_id column for an imaging "
+    "cohort, so each trust can count the patients it covers. Add one to the SELECT list."
+)
 MISSING_ACCESSION_ID_DETAIL = (
     "This project includes imaging, so its cohort query must return an accession_id column. "
     "Add it to the SELECT list, or create the project with 'Includes imaging data' turned off "
@@ -148,6 +155,47 @@ def _output_identifier(projection: sqlglot.expressions.Expression) -> sqlglot.ex
         column_name = projection.this
         return column_name if isinstance(column_name, sqlglot.expressions.Identifier) else None
     return None
+
+
+def _projection_lacks(statement: sqlglot.expressions.Expression, columns: frozenset[str]) -> bool:
+    """Whether the statement's outermost SELECT list is fully explicit and names none of ``columns``.
+
+    See :func:`projection_lacks_accession_id` for what counts as provable.
+    """
+    node = statement.unnest()
+    # A set operation takes its output names from its left-most SELECT: follow ``this`` down the left
+    # spine (a breadth-first find would reach the right-hand branch of a nested UNION first).
+    while isinstance(node, sqlglot.expressions.SetOperation):
+        node = node.this.unnest()
+    if not isinstance(node, sqlglot.expressions.Select):
+        return False
+    for projection in node.expressions:
+        if projection.find(sqlglot.expressions.Star):
+            return False
+        identifier = _output_identifier(projection)
+        if identifier is None:
+            return False
+        name = identifier.name if identifier.quoted else identifier.name.lower()
+        if name in columns:
+            return False
+    return True
+
+
+def projection_lacks_subject_column(statement: sqlglot.expressions.Expression) -> bool:
+    """Whether the statement's outermost SELECT list is fully explicit and names neither subject column.
+
+    Fast-feedback companion to :func:`validate_query` for *every* project (FLIP#1219): the trust counts
+    a cohort's distinct subjects from ``person_id`` or ``accession_id`` and refuses, as an invalid
+    query, one whose explicit SELECT list has neither. Catching it here answers before the fan-out.
+    What this cannot prove passes through, exactly as in :func:`projection_lacks_accession_id`.
+
+    Args:
+        statement (sqlglot.expressions.Expression): The parsed statement :func:`validate_query` returned.
+
+    Returns:
+        bool: True only when the outermost SELECT list is explicit and provably has neither column.
+    """
+    return _projection_lacks(statement, frozenset({SUBJECT_ID_COLUMN, ACCESSION_ID_COLUMN}))
 
 
 def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> bool:
@@ -173,49 +221,35 @@ def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> 
         bool: True only when the outermost SELECT list is explicit and provably has no
         ``accession_id`` output column.
     """
-    node = statement.unnest()
-    # A set operation takes its output names from its left-most SELECT: follow ``this`` down the left
-    # spine (a breadth-first find would reach the right-hand branch of a nested UNION first).
-    while isinstance(node, sqlglot.expressions.SetOperation):
-        node = node.this.unnest()
-    if not isinstance(node, sqlglot.expressions.Select):
-        return False
-    for projection in node.expressions:
-        if projection.find(sqlglot.expressions.Star):
-            return False
-        identifier = _output_identifier(projection)
-        if identifier is None:
-            return False
-        name = identifier.name if identifier.quoted else identifier.name.lower()
-        if name == ACCESSION_ID_COLUMN:
-            return False
-    return True
+    return _projection_lacks(statement, frozenset({ACCESSION_ID_COLUMN}))
 
 
-@router.post("/submit", response_model=SubmitCohortQueryOutput)
+@router.post("", response_model=SubmitCohortQueryOutput, status_code=status.HTTP_201_CREATED)
 def submit_cohort_query(
-    request: Request,
-    cohort_query: SubmitCohortQuery = Body(...),
+    cohort_query: CohortQueryInput,
     db: Session = Depends(get_session),
     user_id: UUID = Depends(verify_token),
 ) -> SubmitCohortQueryOutput:
     """
-    Submit a cohort query to all available trusts.
+    Save a cohort query on an unstaged project and queue it for every trust.
+
+    The query is saved before it is checked, so one the hub refuses to dispatch is still the project's saved query.
 
     Args:
-        request (Request): HTTP request object.
-        cohort_query (SubmitCohortQuery): Query details payload.
+        cohort_query (flip_api.domain.schemas.cohort.CohortQueryInput): The query, its name and its project.
         db (Session): Database session.
         user_id (UUID): ID of the authenticated user.
 
     Returns:
-        SubmitCohortQueryOutput: The result of the submission to each trust
+        SubmitCohortQueryOutput: The saved query's ID and the result of the submission to each trust
 
     Raises:
-        HTTPException: If the query is over length, unparseable, not exactly one statement, or not
-        SELECT-shaped (see `validate_query`); if an imaging project's explicit SELECT list names no
-        `accession_id` column (see `projection_lacks_accession_id`); if no trusts are found; or if
-        there is an error communicating with the trusts.
+        HTTPException: If the user may not modify the project; if the project does not exist or is not
+        UNSTAGED; if the query is over length, unparseable, not exactly one statement, or not SELECT-shaped
+        (see `validate_query`); if an imaging project's explicit SELECT list names no `accession_id` column
+        (see `projection_lacks_accession_id`); if any project's explicit SELECT list names neither `person_id`
+        nor `accession_id` (see `projection_lacks_subject_column`); if no trusts are found; or if there is an
+        error queuing the trusts' tasks.
     """
     try:
         if not can_modify_project(user_id, cohort_query.project_id, db):
@@ -224,43 +258,30 @@ def submit_cohort_query(
                 detail=f"User with ID: {user_id} is not allowed to modify this project",
             )
 
-        # The client-supplied query_id is only trusted once it is proven to belong to the project
-        # the caller was just authorised on. Scoping the lookup by project_id is what stops a
-        # caller authorised on project A from dispatching — and overwriting the queried-trust set
-        # of — a Queries row owned by project B, whose members then read the resulting stats.
-        query_row = db.exec(
-            select(Queries)
-            .where(Queries.id == cohort_query.query_id)
-            .where(Queries.project_id == cohort_query.project_id)
-        ).first()
-        if query_row is None:
-            logger.warning(
-                "Cohort submit refused: query_id %s is not a query of project %s (user %s).",
-                cohort_query.query_id,
-                cohort_query.project_id,
-                user_id,
-            )
-            raise HTTPException(status_code=404, detail="Cohort query not found for this project.")
+        project = get_project_by_id(cohort_query.project_id, db)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
 
-        # The same gate save_cohort_query enforces: once a project is staged or approved its cohort
-        # of record is frozen, so it must not be re-dispatched to the trusts either.
-        if not has_project_status(cohort_query.project_id, ProjectStatus.UNSTAGED, db):
+        # Once a project is staged or approved its cohort of record is frozen: no new query is saved
+        # against it and none is dispatched to the trusts.
+        if project.status != ProjectStatus.UNSTAGED.value:
             raise HTTPException(
                 status_code=400,
                 detail="Unable to run the cohort query as the project has been staged/approved",
             )
 
-        # Dispatch the SQL of record rather than the request body. Queries.query is what the UI
-        # renders, what project approval is granted against, and what the audit trail says was
-        # asked of patient data — shipping the body lets those diverge silently. Substituting
-        # rather than rejecting on mismatch keeps a client that round-trips the text with
-        # incidental whitespace working; the divergence is logged either way.
-        if cohort_query.query != query_row.query:
-            logger.info(
-                "Cohort submit: request body query differs from the persisted query for %s; "
-                "dispatching the persisted query.",
-                cohort_query.query_id,
-            )
+        # Queries.query is what the UI renders, what project approval is granted against, and what
+        # the audit trail says was asked of patient data, so the trusts are sent this row's SQL.
+        query_row = Queries(
+            name=cohort_query.name,
+            query=cohort_query.query,
+            project_id=cohort_query.project_id,
+            created_by=user_id,
+        )
+        db.add(query_row)
+        db.commit()
+        db.refresh(query_row)
+        logger.info(f"Saved cohort query {query_row.id}")
 
         # Fast-feedback validity pre-check only — the trust is the authority on
         # query safety. See validate_query's docstring for why this is
@@ -275,13 +296,11 @@ def submit_cohort_query(
 
         # Imaging projects need an accession_id output column (the trusts' accession-ids route
         # selects it by name). Fast feedback only — see projection_lacks_accession_id.
-        project = get_project_by_id(cohort_query.project_id, db)
-        if project is None:
-            # can_modify_project proved the project exists, so only a soft-delete racing this request
-            # lands here: refuse, rather than dispatch a deleted project's cohort to every trust.
-            raise HTTPException(status_code=404, detail="Project not found.")
         if project.has_imaging and projection_lacks_accession_id(parsed_query):
             raise HTTPException(status_code=400, detail=MISSING_ACCESSION_ID_DETAIL)
+        # Every project needs a subject column, or no trust can count its cohort (FLIP#1219).
+        if projection_lacks_subject_column(parsed_query):
+            raise HTTPException(status_code=400, detail=MISSING_SUBJECT_COLUMN_DETAIL)
 
         # Query database for trusts
         statement = select(Trust)

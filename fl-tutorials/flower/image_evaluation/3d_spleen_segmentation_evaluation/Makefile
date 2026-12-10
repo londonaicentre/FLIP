@@ -19,8 +19,8 @@ include ./.env.app
 export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ./.env.app)
 endif
 
-.PHONY: run shell down clean
-download-checkpoints:
+.PHONY: download-checkpoints help
+download-checkpoints: ## Download the evaluation checkpoint into app/, where the ServerApp reads it
 	@mkdir -p "$(APP_DIR)"
 	@set -e; \
 	ckpt="$(notdir $(MODEL_CHECKPOINT_URL))"; \
@@ -32,3 +32,6 @@ download-checkpoints:
 	else \
 		echo "Checkpoint file $$ckpt already exists, skipping download."; \
 	fi
+
+help: ## List this tutorial's targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

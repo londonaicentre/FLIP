@@ -10,6 +10,7 @@
 # limitations under the License.
 #
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -32,7 +33,11 @@ def is_served():
         yield is_served
 
 
-@pytest.mark.parametrize("path", [route.path for route in router.routes])  # type: ignore[attr-defined]
+# Every route that reads a study is a POST; the one GET names a project and reads none.
+@pytest.mark.parametrize(
+    "path",
+    [route.path for route in router.routes if "POST" in route.methods],  # type: ignore[attr-defined]
+)
 def test_every_download_route_refuses_an_accession_that_left_the_approved_cohort(client, is_served, path):
     """A 404 before anything is read (FLIP#1860)."""
     is_served.return_value = False
@@ -268,3 +273,64 @@ def test_download_images_xnat_genuine_404_returns_404_not_500(client):
     assert "Resource not found" in body
     assert "No DICOM data in XNAT" in body
     assert "Trust-side storage error" not in body
+
+
+# --- GET /download/project/{id}: the launcher's lookup, on the fl-client's key ---
+
+
+def test_project_archive_names_the_xnat_project_as_that_projects_data_account(client):
+    project = SimpleNamespace(ID="xnat-1")
+    with (
+        patch("imaging_api.routers.download.get_project_from_central_hub_project_id", return_value=project) as find,
+        patch("imaging_api.routers.download.get_experiments", return_value=[object()]) as experiments,
+    ):
+        response = client.get("/download/project/hub-1")
+
+    assert response.status_code == 200
+    assert response.json() == {"xnat_project_id": "xnat-1", "archived": True}
+    headers = {"Cookie": "JSESSIONID=data-hub-1"}  # never the service account: it sees every project
+    find.assert_called_once_with("hub-1", headers)
+    experiments.assert_called_once_with("xnat-1", headers)
+
+
+def test_project_archive_says_when_nothing_is_archived_yet(client):
+    with (
+        patch(
+            "imaging_api.routers.download.get_project_from_central_hub_project_id",
+            return_value=SimpleNamespace(ID="xnat-1"),
+        ),
+        patch("imaging_api.routers.download.get_experiments", return_value=[]),
+    ):
+        assert client.get("/download/project/hub-1").json() == {"xnat_project_id": "xnat-1", "archived": False}
+
+
+@pytest.mark.parametrize(("error", "status"), [(NotFoundError("no project"), 404), (RuntimeError("two match"), 500)])
+def test_project_archive_maps_a_project_xnat_does_not_hold_or_cannot_name(client, error, status):
+    with patch("imaging_api.routers.download.get_project_from_central_hub_project_id", side_effect=error):
+        response = client.get("/download/project/hub-1")
+    assert response.status_code == status
+    assert "two match" not in response.text  # XNAT's own words stay in the log
+
+
+def test_project_archive_takes_the_fl_clients_key_and_refuses_the_trust_internal_one():
+    from fastapi.testclient import TestClient
+
+    from imaging_api.config import get_settings
+    from imaging_api.main import app
+    from imaging_api.utils.internal_auth import fl_client_key
+
+    app.dependency_overrides.clear()  # the real authenticators
+    settings = get_settings()
+    header = settings.TRUST_INTERNAL_SERVICE_KEY_HEADER
+    with (
+        patch.object(settings, "TRUST_INTERNAL_SERVICE_KEY", "k"),
+        patch(
+            "imaging_api.routers.download.get_project_from_central_hub_project_id",
+            return_value=SimpleNamespace(ID="xnat-1"),
+        ),
+        patch("imaging_api.routers.download.get_experiments", return_value=[]),
+    ):
+        http = TestClient(app)
+        assert http.get("/download/project/hub-1", headers={header: fl_client_key("k")}).status_code == 200
+        assert http.get("/download/project/hub-1", headers={header: "k"}).status_code == 401
+        assert http.get("/projects/", headers={header: fl_client_key("k")}).status_code == 401

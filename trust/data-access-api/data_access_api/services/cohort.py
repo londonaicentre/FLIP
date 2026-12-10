@@ -117,6 +117,15 @@ MAX_QUERY_LENGTH = 10_240  # 10 KiB
 SUBJECT_ID_COLUMN = "person_id"
 ACCESSION_ID_COLUMN = "accession_id"
 
+# The answer to a cohort that exposes neither column. It describes the query's shape and never its
+# contents, so unlike a below-threshold refusal it is safe to be specific: it cannot be used as a
+# membership oracle, and the researcher needs to know which column to add.
+UNCOUNTABLE_SUBJECTS_DETAIL = (
+    "Cohort query must expose the subjects it covers so the disclosure threshold can be applied "
+    "per subject: add a person_id column to the SELECT list, or an accession_id column for an "
+    "imaging cohort."
+)
+
 # Top-level statement shapes that count as SELECT-like for the cohort API. This is an
 # allowlist and must stay one — never add ``exp.Command``, sqlglot's catch-all for syntax it
 # does not model (``EXPLAIN`` lands there, as does anything a future sqlglot stops
@@ -956,6 +965,49 @@ def _database_error(backend: OmopBackend, orig: BaseException | None, query: str
     return HTTPException(status_code=400, detail=f"The {kind} does not exist.")
 
 
+def require_subject_column(query: str) -> None:
+    """Refuse, as an invalid query, a query whose SELECT list provably exposes no subject column.
+
+    Such a cohort can never be counted per subject, so ``get_statistics`` would suppress it whatever
+    it matched and ``/cohort/snapshot`` would refuse it. Saying so up front tells the researcher what
+    to fix instead of reporting a privacy refusal (FLIP#1219). The decision reads the query text
+    alone, before anything runs, so it cannot depend on the rows; that is what makes it safe to mark
+    as the validator's refusal and relay.
+
+    Only an outermost SELECT list made entirely of aliases and bare column references is judged (a
+    set operation takes its names from its left-most SELECT). A star, or an item Postgres names
+    itself (a cast, a function call, a scalar subquery), passes through, and the suppression in
+    ``get_statistics`` stays the backstop. Names are compared as Postgres resolves them: unquoted
+    identifiers fold to lower case, quoted ones are kept as written, as the result frame's columns are.
+
+    Args:
+        query (str): The cohort query, already accepted by ``validate_query``.
+
+    Raises:
+        HTTPException: 400 marked ``invalid_query`` when no output column can be a subject column.
+    """
+    node = sqlglot.parse_one(query, read=SOURCE_DIALECT).unnest()
+    while isinstance(node, exp.SetOperation):
+        node = node.this.unnest()
+    if not isinstance(node, exp.Select):
+        return
+    for projection in node.expressions:
+        if projection.find(exp.Star):
+            return
+        if isinstance(projection, exp.Alias):
+            identifier = projection.args.get("alias")
+        elif isinstance(projection, exp.Column):
+            identifier = projection.this
+        else:
+            return
+        if not isinstance(identifier, exp.Identifier):
+            return
+        name = identifier.name if identifier.quoted else identifier.name.lower()
+        if name in (SUBJECT_ID_COLUMN, ACCESSION_ID_COLUMN):
+            return
+    raise _invalid_query(UNCOUNTABLE_SUBJECTS_DETAIL)
+
+
 def count_distinct_subjects(df: pd.DataFrame, use_cache: bool = True) -> int | None:
     """Returns how many distinct people a cohort covers, or None when that cannot be established.
 
@@ -1322,11 +1374,11 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
     #519, security review). The ``suppressed`` flag only tells the hub/UI to render a
     "below-threshold" chip instead of a bare 0; it does not reveal which 0s were genuine.
     Suppression is intentional rather than an HTTPException: the response shape stays uniform
-    whatever the reason a count fell short, so the reason cannot be read off it. (Historically a
-    raise here also left the per-trust UI stuck on "running"; trust-api now reports handler
-    errors to the hub, so that is no longer the constraint.) A cohort whose subjects cannot be
-    established is suppressed the same way, which the researcher currently sees as a privacy
-    refusal rather than a query-shape problem — FLIP#1219 tracks telling them why.
+    whatever the reason a count fell short, so the reason cannot be read off it. A cohort whose
+    subjects cannot be established is suppressed the same way. The route refuses beforehand, from
+    the text alone, a query whose SELECT list provably has no subject column
+    (``require_subject_column``, FLIP#1219), so what reaches this backstop is a projection the text
+    could not judge (a star, a cast, a function) or a count that failed.
 
     Args:
         df (pd.DataFrame): Query results dataframe.
@@ -1346,13 +1398,12 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
     threshold = max(threshold, get_settings().COHORT_QUERY_THRESHOLD)
 
     # The floor is on people, not rows (see count_distinct_subjects). A cohort whose subjects
-    # cannot be established is suppressed rather than rejected, for two reasons that still hold:
-    # an unestablished count is no safer than a small one, and the response shape must not vary
-    # with the cause of a shortfall, or the shape itself tells the caller why. (Not because a
-    # raise would strand the UI: trust-api reports handler errors to the hub, so a 400 here would
-    # surface as an error state. Giving the researcher that diagnosis is FLIP#1219.) The same
-    # applies when the count cannot be taken at all — a failed lookup is suppressed, never a 500,
-    # on a route that undertakes to answer.
+    # cannot be established is suppressed rather than rejected: an unestablished count is no safer
+    # than a small one, and this frame is the query's result, so a refusal decided here would vary
+    # with the data. (Which columns survive the route's all-null drop depends on the rows.) The
+    # shape-only refusal is require_subject_column, before the query runs. The same applies when
+    # the count cannot be taken at all — a failed lookup is suppressed, never a 500, on a route
+    # that undertakes to answer.
     try:
         subject_count = count_distinct_subjects(df)
     except Exception as e:

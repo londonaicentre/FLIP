@@ -15,8 +15,8 @@ looks up the account's GitHub OIDC provider, and keeps its own state.
 
 | Object | Purpose |
 | --- | --- |
-| `AICentre-FLIPTerraformPlanRole` | Assumed by PR plans (staging only) and the nightly drift run. `ReadOnlyAccess` for configuration, explicit Denies on reading the account's data (S3 objects outside the state bucket, other parameters' values, log contents, messages, items) and on every write to the state bucket, plus a read grant on the one secret a plan refreshes |
-| `AICentre-FLIPTerraformApplyRole` | Assumed only by `terraform_apply.yml` pushed to the environment's branch. The AWS services the FLIP root uses and no others (`apply_service_prefixes`), in this region and `us-east-1`; IAM write only on the FLIP root's own named roles and instance profiles, under the boundary below and a managed-policy allowlist; Denies on the CI roles and the boundary itself |
+| `AICentre-FLIPTerraformPlanRole` | Assumed by PR plans (staging only) and the nightly drift run. `ReadOnlyAccess` for configuration, explicit Denies on reading the account's data (S3 objects outside the state bucket, other parameters' values, log contents, messages, items) and on every write to the state bucket, plus a read grant on the secrets a plan refreshes (`FLIP_API`, and `flower-hub` on a Flower estate) |
+| `AICentre-FLIPTerraformApplyRole` | Assumed only by `terraform_apply.yml` pushed to the environment's branch (and, on staging, `staging_lifecycle.yml` there). The AWS services the FLIP root uses and no others (`apply_service_prefixes`), in this region and `us-east-1`; IAM write only on the FLIP root's own named roles and instance profiles, under the boundary below and a managed-policy allowlist; Denies on the CI roles and the boundary itself |
 | `AICentre-FLIPTerraformBoundary` | The permissions boundary every role the FLIP root creates carries (`iam_permissions_boundary_name` in `../variables.tf`). Set `create_permissions_boundary = false` to use one your platform already deploys instead |
 | The state bucket | Versioned, public access blocked, SSE-S3 by default (`state_bucket_sse_algorithm = "aws:kms"` for the AWS-managed key), a TLS-only bucket policy, bounded version history, `prevent_destroy`, and server access logging when `state_access_log_bucket` names a target |
 
@@ -108,7 +108,8 @@ PR-triggered run reports `@refs/pull/<n>/merge`, never `@refs/heads/<branch>`.
 So:
 
 - the apply role requires **exactly** `…/terraform_apply.yml@refs/heads/main`
-  (prod) or `@refs/heads/develop` (stag) — a PR editing the apply workflow is
+  (prod) or `@refs/heads/develop` (stag; staging also trusts the power workflow,
+  `…/staging_lifecycle.yml@refs/heads/develop`) — a PR editing the apply workflow is
   denied, which is what makes automatic apply on merge safe to switch on;
 - the plan role accepts exactly two shapes, and only the ones a run can actually
   present:
@@ -140,13 +141,14 @@ branch, before it makes any AWS call, so admitting the default branch would hand
 the production secrets to every workflow merged to develop. `aws-stag` must stay
 open so PRs can plan; that exposure is recorded in the [AWS README](../README.md).
 
-## The plan role reads one secret, on purpose
+## The plan role reads the hub's secrets, on purpose
 
 `ReadOnlyAccess` withholds `secretsmanager:GetSecretValue` — AWS excludes it
 because it returns secret material. `terraform plan` nonetheless refreshes
-`module.flip_api_secret`'s `aws_secretsmanager_secret_version`, so without an
-explicit grant every plan fails with `AccessDeniedException` before emitting any
-diff. `plan_read_flip_api_secret` grants it, scoped to that one secret.
+`module.flip_api_secret`'s `aws_secretsmanager_secret_version` (and, on a Flower
+estate, `module.flower_hub_secret`'s), so without an explicit grant every plan
+fails with `AccessDeniedException` before emitting any diff.
+`plan_read_flip_api_secret` grants it, scoped to those two secrets.
 
 The secret is encrypted with the FLIP application CMK, so the read also needs
 `kms:Decrypt` — without it `GetSecretValue` still fails, with the much less
@@ -155,11 +157,11 @@ condition rather than by ARN: resolving `alias/flip-app-key` here would make thi
 bootstrap fail to apply until the FLIP root exists, and the ordering runs the other
 way — in a new account these roles must exist before CI can apply anything. The
 effective boundary is the intersection of the two statements: decrypt only
-through Secrets Manager in this region, and only `FLIP_API` is readable.
+through Secrets Manager in this region, and only `FLIP_API` and `flower-hub` are readable.
 
 It does not widen what the role can see: planning requires reading the state
-object, and state already stores the same `AES_KEY_BASE64` and internal service
-key in clear. The role still cannot write anything.
+object, and state already stores the same `AES_KEY_BASE64` and `FL_API_KEY` (and
+the Flower secret's two generated values) in clear. The role still cannot write anything.
 
 ## What bounds the apply role
 
@@ -174,7 +176,7 @@ explained in [`iam_apply.tf`](../modules/terraform_ci_bootstrap/iam_apply.tf):
 2. **IAM write on FLIP's own roles only** (`apply_iam`). Every role-writing verb —
    create, put or attach a policy, tag, delete, pass, re-trust — is scoped to the
    roles the FLIP root owns, by literal name (`managed_role_names`), and the
-   instance-profile verbs to its two profiles. Creating a role or granting it a
+   instance-profile verbs to its named profiles (`managed_instance_profile_names`). Creating a role or granting it a
    policy also requires the permissions boundary, and `iam:AttachRolePolicy` is
    limited to the three AWS-managed policies the FLIP root attaches. Two Denies
    stop an apply re-trusting or re-permitting either CI role, or rewriting the
@@ -185,7 +187,8 @@ explained in [`iam_apply.tf`](../modules/terraform_ci_bootstrap/iam_apply.tf):
 apply can change the trust policy of one of FLIP's named roles, and so hand what
 that role holds to another principal. The control for that is the one that
 authorises the apply at all: review on the environment's branch, plus the trust
-policy pinning `job_workflow_ref` to `terraform_apply.yml` at that branch.
+policy pinning `job_workflow_ref` to `terraform_apply.yml` (on staging also
+`staging_lifecycle.yml`) at that branch.
 
 **Adding to the FLIP root** follows the order in [Changing it](#changing-it): update the module first, apply it here, then merge the FLIP change that needs it.
 

@@ -141,7 +141,7 @@ services:
   # It prints each slot's node id: fl-api here has no node -> trust map, so its client status
   # lists no trust, and these lines are where to look.
   register-keys:
-    image: flwr/base:1.43.0-py3.13-ubuntu24.04
+    image: flwr/base:1.45.0-py3.13-ubuntu24.04
     volumes:
       - ${FLOWER_TLS_CERTS_DIR:-./provision/creds/net-1/certificates}:/certs:ro
       - ${FLOWER_SUPERNODE_KEYS_DIR:-./provision/creds/net-1/keys}:/keys:ro

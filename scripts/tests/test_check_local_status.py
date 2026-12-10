@@ -40,6 +40,7 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import check_local_status  # noqa: E402
 from check_local_status import (  # noqa: E402
     TrustKit,
     compose_project,
@@ -219,6 +220,8 @@ def test_parse_compose_containers() -> None:
         f"got {parsed['fl-api-net-1'].name!r}",
     )
     _assert(parsed["flip-api"].running, "'Up ...' -> running")
+    paused = parse_compose_containers("xnat-web\tflip-xnat-xnat-web-1\tUp 2 hours (Paused)")
+    _assert(not paused["xnat-web"].running, "'Up ... (Paused)' -> not running")
     _assert(not parsed["fl-server-net-2"].running, "'Exited ...' -> not running")
 
     # A container started outside compose carries no service label; keying an empty string would
@@ -246,6 +249,28 @@ def test_a_completed_governance_extract_is_not_an_unexpected_exit() -> None:
     _assert("trust1-fl-client-init-1" not in names, "a completed kit render is expected", str(names))
     _assert("trust2-fl-client-init-1" in names, "a failed kit render is reported", str(names))
     _assert("deploy-fl-server-net-2-1" in names, "any other exit is reported", str(names))
+
+
+def test_discover_compose_containers_tells_a_failed_listing_from_an_empty_project() -> None:
+    """A docker that cannot list is not a project with no containers; one-off `compose run`s are left out."""
+    calls = []
+    real = check_local_status.run_command
+
+    def fake(result):
+        def run(args, timeout=30):
+            calls.append(args)
+            return result
+
+        return run
+
+    try:
+        check_local_status.run_command = fake((False, "Cannot connect to the Docker daemon"))
+        _assert(check_local_status.discover_compose_containers("flip-xnat") is None, "failed listing -> None")
+        check_local_status.run_command = fake((True, ""))
+        _assert(check_local_status.discover_compose_containers("flip-xnat") == {}, "empty project -> {}")
+    finally:
+        check_local_status.run_command = real
+    _assert("label=com.docker.compose.oneoff=False" in calls[0], "one-off containers filtered out", str(calls[0]))
 
 
 def main() -> None:

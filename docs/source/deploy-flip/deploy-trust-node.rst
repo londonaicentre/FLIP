@@ -64,8 +64,8 @@ Onboarding is split between two people. Neither needs access to the other's mach
      - The trust's host or cluster; no AWS access
      - Installs the kit, starts the node, loads the OMOP vocabulary.
 
-On a Docker Compose host the site's Trust Admin downloads the kit from the FLIP UI instead of receiving it from the
-FLIP admin (:ref:`onboarding-kit-from-ui`). Kubernetes, AWS EC2 and Azure nodes still receive it from the FLIP admin.
+The site's Trust Admin can instead download the kit from the FLIP UI, on every platform
+(:ref:`onboarding-kit-from-ui`).
 
 .. _deploy-trust-node-order:
 
@@ -79,8 +79,8 @@ kit exists only once the hub knows the trust.
    can be made ready before the trust is registered, and the readiness command on a Docker Compose host changes
    nothing, so it can run before the kit arrives.
 #. **Register** (FLIP admin). The trust is added to the hub and given an FL slot.
-#. **Get the kit** (Trust Admin or FLIP admin). On a Docker Compose host the site's Trust Admin downloads it from
-   the FLIP UI; on every other platform the FLIP admin sends it.
+#. **Get the kit** (Trust Admin or FLIP admin). The site's Trust Admin downloads it from the FLIP UI, or the FLIP
+   admin sends it.
 #. **Tell the FLIP team your outbound address** (trust operator), so the hub's FL endpoint admits the node. Do it
    before the install: on a Docker Compose host the node does not start while the FL endpoint drops its address.
 #. **Install** (trust operator). Check out the release the hub runs, put the kit in place and start the node, on the
@@ -108,8 +108,7 @@ Steps 2 to 7 are the runbook on :doc:`onboarding-a-trust`.
    - which hub the node joins (production or staging) and the release it runs, which is the version you check out;
    - the FL framework of the hub's network (NVIDIA FLARE or Flower): the kit carries it, and it decides what your
      firewall must allow (:ref:`deploy-trust-node-network`);
-   - the kit: downloaded by your Trust Admin from the FLIP UI on a Docker Compose host, sent by the FLIP admin on
-     every other platform;
+   - the kit: downloaded by your Trust Admin from the FLIP UI, or sent by the FLIP admin;
    - for a pilot on shared synthetic data, your ``TRUST_INDEX`` and the pilot's ``NUM_TRUSTS``
      (:doc:`onboarding-a-trust`, "A pilot on synthetic data").
 
@@ -273,7 +272,7 @@ different load balancers, so allow both. This is everything a node connects out 
 
 .. tip::
 
-   On a Docker Compose host, ``make onboard-onprem-trust KIT=<CODE>`` probes the first four rows from the host
+   On a Docker Compose host, ``make onboard-onprem-trust KIT=<CODE>`` probes the first three rows from the host
    itself once the kit file is in place, and prints the host:port and the failure (DNS, refused, timed out, HTTP
    status) for each one it cannot reach. That output is the evidence to hand your network team. It says only
    "reachable from this host": a firewall that filters one direction answers the probe while blocking nothing.

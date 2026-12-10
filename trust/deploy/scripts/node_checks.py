@@ -25,8 +25,11 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from typing import Protocol
 
+import gpu_driver
 import trust_checks
 from trust_checks import Check, failed, passed, skipped, verdict
 
@@ -62,13 +65,25 @@ ROWS = (
     "orthanc requires auth",
     "xnat c-store",
     "dcm2niix conversion",
+    "gpu driver",
     "fl client running",
     "hub heartbeat",
     "declared endpoints reachable",
+    "clock matches hub",
     "undeclared destinations blocked",
     "fl client isolated",
     "no configuration drift",
 )
+# A Flower hub accepts a SuperNode's signed timestamp only from CLOCK_AHEAD_LIMIT seconds ahead of its own clock to
+# CLOCK_BEHIND_LIMIT behind, and refuses any other without telling the trust why (FLIP#2466). flwr 1.45,
+# superlink/routers/fleet/node_auth.py: SYSTEM_TIME_TOLERANCE, and TIMESTAMP_TOLERANCE (300) added to it.
+CLOCK_AHEAD_LIMIT = 5
+CLOCK_BEHIND_LIMIT = 305
+# Behind by more than this, nothing is keeping the node's clock: a warning, well before Flower's limit.
+CLOCK_BEHIND_WARN = 60
+# How far the hub's clock can be past the Date header it sends: the header is in whole seconds, and uvicorn, which
+# serves flip-api, renews it once a second rather than per answer.
+CLOCK_DATE_LAG = 2
 DRIFT_REFS = ("SATRE 5.5.01", "SATRE 2.4.03", "SATRE 2.4.04")
 # Two well-known hosts no trust node has a reason to reach, tried on 443 to see what the node's network lets out.
 # A sample: a node that blocks both may still allow others. test_trust_endpoints.py keeps them off the declared list.
@@ -91,9 +106,18 @@ LIMITS = {
         "Of FLIP's endpoint list (trust/deploy/endpoints.toml), only the hub API and the FL server were asked. The "
         "image registry is the onboarding checklist's row; the first-install and provisioning rows are not checked.",
     ),
+    "clock matches hub": (
+        "The clock compared was the trust-api container's, which is its node's, with the hub API's, to about a "
+        "second. The FL server's own clock was not read, nor that of another node the FL client may run on.",
+    ),
     "undeclared destinations blocked": (
         f"Outbound access was sampled, not proven: {' and '.join(UNDECLARED)} on port 443, from trust-api and the FL "
         "client. Other hosts, ports and containers were not tried.",
+    ),
+    "gpu driver": (
+        "Only nvidia-smi was run, on the machine the check ran on; no GPU container was started, so the container "
+        "toolkit and, on Kubernetes, the device plugin were not tried. On a cluster with more than one GPU node, the "
+        "others were not asked.",
     ),
     "fl client isolated": (
         "Isolation was tried from the FL client's container to the ports its row names, at the time of the run. "
@@ -172,6 +196,24 @@ def ask(target, proxied):
 
 asked = json.loads(sys.stdin.readlines()[-1])
 print(json.dumps({t: ask(t, asked["proxied"]) for t in asked["targets"]}))
+"""
+# Run inside a container: the container's clock just before and just after it asked the URL on stdin, and the Date
+# and Age headers of the answer, if it is a 2xx from flip-api's /health. Anything else exits non-zero, with the
+# reason on stderr: a proxy's own page would carry the proxy's clock.
+CLOCK = r"""
+import json, sys, time, urllib.request
+
+before = time.time()
+with urllib.request.urlopen(sys.stdin.read().strip(), timeout=8) as answer:
+    after = time.time()
+    headers, body = answer.headers, answer.read(4096)
+try:
+    healthy = json.loads(body)["status"] == "ok"
+except Exception:
+    healthy = False
+if not healthy:
+    sys.exit(f"not the health answer of the hub: {body[:100]!r}")
+print(json.dumps({"before": before, "after": after, "date": headers["Date"], "age": headers["Age"]}))
 """
 
 
@@ -385,6 +427,77 @@ def check_declared_reachable(node: Node, backend: str, fl_enabled: bool) -> Chec
     if problems:
         return failed(name, "; ".join(problems))
     return passed(name, ", ".join(found) + " answered")
+
+
+def check_clock(node: Node) -> Check:
+    """The node's clock agrees with the hub's, read from the Date header of the hub's /health (FLIP#2466).
+
+    Asked from trust-api, the container that calls the hub: a container keeps its node's clock. The reading is a
+    range, not a point: the node's clock was somewhere between the moments it sent and received, and the hub's up to
+    CLOCK_DATE_LAG seconds past its Date. The row fails only when the whole range is past one of Flower's limits,
+    passes only when none of it is past the ahead limit, and warns in between. It fails on NVFLARE too: NVFLARE ignores
+    the clock, but the hub can move the node to a Flower net without the node changing.
+    """
+    name = "clock matches hub"
+    api = node.pod("trust-api")
+    if not api:
+        return failed(name, "no running trust-api container")
+    ok, hub = node.exec(api, "printenv CENTRAL_HUB_API_URL")
+    url = f"{hub.strip()}/health"
+    if not ok or not url.startswith("http"):
+        raise RuntimeError(f"could not read the hub's URL in {api}: {hub.strip() or 'CENTRAL_HUB_API_URL is unset'}")
+    ok, out = node.exec(api, f"python3 -c {shlex.quote(CLOCK)}", stdin=url)
+    try:
+        read = json.loads(out.strip().splitlines()[-1]) if ok else {}
+        date = parsedate_to_datetime(read["date"])
+        # An asctime Date carries no zone; HTTP dates are all GMT.
+        date = date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+        # A cache that served the answer says in Age how long ago the hub made it.
+        hub_clock = date.timestamp() + int(read["age"] or 0)
+        least, most = read["before"] - hub_clock - CLOCK_DATE_LAG, read["after"] - hub_clock
+    except (json.JSONDecodeError, IndexError, KeyError, TypeError, ValueError) as error:
+        # The reason is the last thing the container said (a Python traceback's last line), not kubectl's own trailer.
+        lines = [line for line in out.splitlines() if line.strip() and not line.startswith("command terminated")]
+        said = lines[-1].strip()[-200:] if lines else "no answer"
+        raise RuntimeError(f"could not read the hub's clock from {api} at {url}: {said}") from error
+    hints = (
+        "Synchronise the node's clock (chrony or systemd-timesyncd, with a time server the node can reach). On the "
+        'node, `timedatectl` says "System clock synchronized: yes" when it is',
+    )
+    reading = f"{(least + most) / 2:+.1f} s (±{(most - least) / 2:.1f} s) from the hub's clock"
+    if least > CLOCK_AHEAD_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"the node's clock is {least:.1f} to {most:.1f} s ahead of the hub's. A Flower hub refuses a trust more "
+            f"than {CLOCK_AHEAD_LIMIT} s ahead and does not tell it why: its FL client only logs that it is waiting "
+            "for the SuperLink",
+            hints=hints,
+        )
+    if -most > CLOCK_BEHIND_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"the node's clock is {-most:.1f} to {-least:.1f} s behind the hub's. A Flower hub refuses a trust more "
+            f"than {CLOCK_BEHIND_LIMIT} s behind and does not tell it why",
+            hints=hints,
+        )
+    if most > CLOCK_AHEAD_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            f"{reading}: it may be more than the {CLOCK_AHEAD_LIMIT} s ahead a Flower hub allows",
+            hints=hints,
+        )
+    if -(least + most) / 2 > CLOCK_BEHIND_WARN:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            f"{reading}: behind by more than {CLOCK_BEHIND_WARN} s, so nothing is keeping the node's clock. A Flower "
+            f"hub refuses a trust more than {CLOCK_BEHIND_LIMIT} s behind",
+            hints=hints,
+        )
+    return passed(name, reading)
 
 
 def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
@@ -807,6 +920,18 @@ def _convert(
     return passed(name, f"a {instances}-instance series converted to {nifti[0]} in {elapsed}s")
 
 
+def check_gpu_driver(ask: Callable[[], tuple[bool | None, str]] = gpu_driver.nvml) -> Check:
+    """nvidia-smi answers on this host: a driver update without a reboot stops every new GPU container (FLIP#2309).
+
+    Asked only for a node that asks for a GPU, so a host without nvidia-smi is a warning, not a skip."""
+    ok, detail = ask()
+    if ok is None:
+        return Check("gpu driver", trust_checks.Status.WARN, f"{detail}, though the node asks for a GPU")
+    if ok:
+        return passed("gpu driver", f"nvidia-smi answers: {detail}")
+    return failed("gpu driver", gpu_driver.explain(detail))
+
+
 def check_fl_client(node: Node, settle_seconds: int, sleep: Callable[[float], None] = time.sleep) -> Check:
     """The FL client stays up. One look proves nothing (a crash-looping pod is briefly Running),
     so sample twice a settle period apart: running both times, no restart in between."""
@@ -841,14 +966,19 @@ def run_checks(
     find_drift: Callable[[], Check] | None = None,
     conversion_timeout: int = 600,
     fl_settle_seconds: int = 45,
+    no_gpu: str = "the platform did not ask for it",
+    gpu: Callable[[], Check] | None = None,
 ) -> list[Check]:
     """Every row of :data:`ROWS`, in order, printing each as it lands.
 
     ``ready`` is the platform's own answer to "is every service up". ``no_omop`` and ``no_orthanc`` say why the node
     holds no sample data, and skip the rows that need it. ``no_study`` says why no study may be sent at all (a site
     holding real data), and skips the C-STORE and the conversion whatever Orthanc holds. ``no_hub`` says why the node
-    is not expected to reach a hub (a hubless self-test). ``find_drift`` is the platform's comparison of the running
-    node with what it was deployed from; without one the row is skipped.
+    is not expected to reach a hub (a hubless self-test). ``no_gpu`` says why this machine's NVIDIA driver says nothing
+    about the node's FL client (it asks for no GPU, or the node is another machine) and skips the GPU row; ``gpu``
+    replaces that row's check.
+    ``find_drift`` is the platform's comparison of the running node with what it was deployed from; without one the
+    row is skipped.
     """
     checks: list[Check] = []
 
@@ -898,13 +1028,19 @@ def run_checks(
 
         attempt("dcm2niix conversion", conversion)
     if fl_enabled:
+        if no_gpu:
+            skip("gpu driver", no_gpu)
+        else:
+            attempt("gpu driver", gpu or check_gpu_driver)
         attempt("fl client running", lambda: check_fl_client(node, fl_settle_seconds))
     if no_hub:
         skip("hub heartbeat", no_hub)
         skip("declared endpoints reachable", no_hub)
+        skip("clock matches hub", no_hub)
     else:
         attempt("hub heartbeat", lambda: check_hub_heartbeat(node, hub_wait_seconds))
         attempt("declared endpoints reachable", lambda: check_declared_reachable(node, backend, fl_enabled))
+        attempt("clock matches hub", lambda: check_clock(node))
     attempt("undeclared destinations blocked", lambda: check_undeclared_blocked(node, fl_enabled))
     if fl_enabled:
         attempt("fl client isolated", lambda: check_fl_client_isolated(node))

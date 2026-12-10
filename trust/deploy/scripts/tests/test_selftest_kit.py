@@ -95,6 +95,11 @@ def main() -> int:
     _assert(bool(text) and not left_over, "no <run-make-…> placeholder left", "\n".join(left_over))
     kv = _kv(out) if out.exists() else {}
 
+    print("xnat_account_passwords_minted")
+    # The self-test XNAT listens on the node host; the template's old admin/flip logins were public (FLIP#1413).
+    admin, service = kv.get("XNAT_ADMIN_PASSWORD", ""), kv.get("XNAT_SERVICE_PASSWORD", "")
+    _assert(len(admin) >= 24 and len(service) >= 24 and admin != service, "own XNAT admin and service passwords")
+
     print("identity_and_slot")
     _assert(kv.get("TRUST_CODE") == "SELFTEST", "TRUST_CODE=SELFTEST")
     _assert(kv.get("FL_KIT_SLOT") == "Trust_1" and kv.get("FL_KIT_SLOT_NUMBER") == "1", "slot Trust_1 / 1")

@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm AS development
+FROM python:3.13-slim-bookworm
 
 # Build identity (FLIP#1204): CI passes the release tag (v<X.Y.Z>) or the sha-<short7>
 # tag it is publishing; /health reports it so Connection Status names the build a site
@@ -38,18 +38,22 @@ RUN chown -R ${UNAME}:${UNAME} /app
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 USER ${UNAME}
-RUN uv sync --locked
+# The runtime dependencies only. No image carries the dev group, the one development pulls
+# included: tests, linters and type checks run from the host venv (FLIP#2276).
+RUN uv sync --locked --no-dev
 
 # Add fastapi executable to path
 ENV PATH="/app/.venv/bin:$PATH"
+# The venv baked above is the whole environment: `uv run` (the entrypoint, and the commands the
+# compose files and the chart give) must never sync it at start, which would install the dev
+# group from the network into a venv the runtime uid may not own.
+ENV UV_NO_SYNC=1
 
 # Expose the application port
 EXPOSE 8000
 
-# Run FastAPI application using uvicorn via uv
-CMD ["/app/entrypoint.sh"]
-
-FROM development AS production
 COPY --chown=${UNAME}:${UNAME} . .
 RUN chmod +x /app/entrypoint.sh
+
+# Run FastAPI application using uvicorn via uv
 CMD ["/app/entrypoint.sh"]

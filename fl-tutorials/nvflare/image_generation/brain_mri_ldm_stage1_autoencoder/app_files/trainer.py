@@ -36,6 +36,7 @@ import pandas as pd
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.studies import StudyFetcher
 from medicalnet_perceptual import MedicalNetPerceptualLoss, verify_backbone
 from modality import modality_of
 from models import get_model
@@ -287,9 +288,11 @@ class AutoencoderTrainer:
 
         # Data
         self.flip = FLIP()
+        self.fetcher = StudyFetcher(self.flip, project_id, [ResourceType.NIFTI], config.get("MIN_FETCHED_FRACTION"))
         self.site_name = flare.get_site_name()
         train_items, val_items = self.build_datalist(self.flip.get_dataframe(project_id=project_id, query=query))
         train_items = split_for_site(train_items, self.site_name)
+        self.training_samples = len(train_items)
         workers = int(config.get("DATALOADER_WORKERS", 4))  # as in Ark+ (FLIP#1434)
         self.train_loader = DataLoader(
             Dataset(train_items, transform=get_brain_mri_transforms()),
@@ -313,12 +316,8 @@ class AutoencoderTrainer:
         modalities = self.config["MODALITIES"]
         by_accession: dict[str, list[dict]] = {}
         for accession_id in dataframe["accession_id"]:
-            try:
-                accession_folder_path = self.flip.get_by_accession_number(
-                    self.project_id, accession_id, resource_type=[ResourceType.NIFTI]
-                )
-            except Exception as err:
-                logger.info(f"Could not get image data folder path for {accession_id}: {err}")
+            accession_folder_path = self.fetcher.fetch(accession_id)
+            if accession_folder_path is None:
                 continue
 
             items = []
@@ -337,6 +336,7 @@ class AutoencoderTrainer:
             if items:
                 by_accession[str(accession_id)] = items
 
+        self.fetcher.check()
         found = sum(len(items) for items in by_accession.values())
         logger.info(f"Found {found} volume(s) across {len(by_accession)} accession(s), modalities {modalities}.")
         if not by_accession:
@@ -467,6 +467,9 @@ class AutoencoderTrainer:
             writer.add_scalar("Validation SSIM@epoch", val_ssim, global_step=step)
             save_triplanar(first_batch, "reconstruction", self.config, site_name=self.site_name, step=step)
 
+        # How much of this site's cohort the task trains on, plotted per site on the hub.
+        for label, count in self.fetcher.metrics(training_samples=self.training_samples).items():
+            writer.add_scalar(label, count)
         return self.epochs * len(self.train_loader)
 
 

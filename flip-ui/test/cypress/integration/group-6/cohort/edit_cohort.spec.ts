@@ -29,7 +29,7 @@ describe("Edit Cohort Query Page", () => {
         cy.intercept("GET", "/projects/" + validProjectWithQuery.id, { fixture: "project/getProjectWithQueryNotApprovedUnstaged" })
             .as("getProject");
         cy.visit(`/project/${validProjectWithQuery.id}/cohort-query`);
-        cy.intercept("POST", "/step/cohort", { fixture: "cohort/cohortQueryResponseOMOPEdit" })
+        cy.intercept("POST", "/cohort", { fixture: "cohort/cohortQueryResponseOMOPEdit" })
             .as("submitCohortQuery");
         cy.intercept("GET", "cohort/*", { fixture: "cohort/cohortQueryResultsOmopEdit" })
             .as("cohortResults");

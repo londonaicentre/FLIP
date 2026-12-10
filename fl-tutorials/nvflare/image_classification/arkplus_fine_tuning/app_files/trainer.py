@@ -38,6 +38,7 @@ from data_utils import (
     build_datalist,
     get_lesion_label,
     get_xray_transforms,
+    study_fetcher,
 )
 from loss_and_metrics import compute_precision_recall_f1, get_bce_loss
 from models import get_model
@@ -451,12 +452,14 @@ def main() -> None:
     # flare.init() must precede any other flare.* call (e.g. get_site_name()); data loads once, after init.
     flare.init()
     site_name = flare.get_site_name()
+    fetcher = study_fetcher(args.project_id, config)
     train_dict, val_dict = build_datalist(
         config=config,
         site_name=site_name,
         project_id=args.project_id,
         query=load_query(),
         logger=logger,
+        fetcher=fetcher,
     )
     train_loader = DataLoader(
         Dataset(train_dict, transform=get_xray_transforms()),
@@ -495,6 +498,10 @@ def main() -> None:
             global_round = input_model.current_round or 0
 
             n_iterations = local_train(state, train_loader, val_loader, epochs, validate_every, writer, global_round)
+
+            # How much of this site's cohort the round trained on, plotted per site on the hub.
+            for label, count in fetcher.metrics(training_samples=len(train_dict)).items():
+                writer.add_scalar(label, count)
 
             # Send back DIFF (matches the legacy get_model_weights_diff behaviour used with the
             # FullModelShareableGenerator).

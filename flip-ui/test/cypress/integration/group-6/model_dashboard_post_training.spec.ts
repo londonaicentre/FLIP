@@ -37,7 +37,7 @@ describe("Model Dashboard - Post Training", () => {
     });
 
     it("offers 'Abort job' while the model is queued (INITIATED) and aborts on click", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelPostTrainingInitiatedStatus" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelPostTrainingInitiatedStatus" })
             .as("getModel");
 
         cy.intercept("POST", `/fl/stop/${modelId}`, { statusCode: 200 })
@@ -61,7 +61,7 @@ describe("Model Dashboard - Post Training", () => {
     });
 
     it("does not allow the user to stop training once the model is in a terminal state", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelPostTrainingError" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelPostTrainingError" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -76,7 +76,7 @@ describe("Model Dashboard - Post Training", () => {
 
 
     it("allows the user to stop training once it has the status of 'PREPARED'", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelPostTrainingPreparedStatus" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelPostTrainingPreparedStatus" })
             .as("getModel");
 
         cy.intercept("POST", `/fl/stop/${modelId}`, { statusCode: 200 })

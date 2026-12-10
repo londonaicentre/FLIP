@@ -14,6 +14,7 @@ import re
 import urllib.parse
 
 import requests
+from pydantic import ValidationError
 
 from imaging_api.routers.schemas import CentralHubUser, CreatedUser, CreateUser, User
 from imaging_api.utils.encryption import XNAT_SETUP_PATH_CONTEXT, encrypt
@@ -37,7 +38,9 @@ def get_xnat_users(headers: dict[str, str]) -> list[User]:
         headers (dict[str, str]): XNAT authentication headers.
 
     Returns:
-        list[imaging_api.routers.schemas.User]: List of XNAT users.
+        list[imaging_api.routers.schemas.User]: The XNAT users whose profile reads as a ``User``. A profile
+        that does not (XNAT stores e-mail addresses ``EmailStr`` refuses) is left out and logged, so one
+        account cannot fail every lookup that goes through this listing.
 
     Raises:
         Exception: If XNAT returns a non-200 response.
@@ -46,7 +49,15 @@ def get_xnat_users(headers: dict[str, str]) -> list[User]:
     if response.status_code != 200:
         raise Exception(f"Error: Getting XNAT users failed: {response.status_code} - {response.text}")
 
-    return [User(**user) for user in response.json()]
+    users = []
+    for profile in response.json():
+        try:
+            users.append(User(**profile))
+        except ValidationError as e:
+            # Field names only: the values are the account's personal details.
+            fields = sorted({str(error["loc"][0]) for error in e.errors() if error["loc"]})
+            logger.warning(f"Skipping XNAT user {profile.get('username')!r}: invalid {', '.join(fields)}")
+    return users
 
 
 def to_create_imaging_user(user: CentralHubUser, headers: dict[str, str]) -> CreateUser:

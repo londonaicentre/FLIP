@@ -40,10 +40,12 @@ from data_access_api.routers.schema import (
 from data_access_api.services.cohort import (
     ACCESSION_ID_COLUMN,
     SUBJECT_ID_COLUMN,
+    UNCOUNTABLE_SUBJECTS_DETAIL,
     count_distinct_subjects,
     get_records,
     get_statistics,
     keep_imaging_accessions,
+    require_subject_column,
     validate_query,
 )
 from data_access_api.services.cohort_snapshot import (
@@ -59,7 +61,7 @@ from data_access_api.services.cohort_snapshot import (
     snapshot_enabled,
 )
 from data_access_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
-from data_access_api.utils.internal_auth import authenticate_cohort_admin, authenticate_internal_service
+from data_access_api.utils.internal_auth import authenticate_fl_client, authenticate_internal_service
 from data_access_api.utils.logger import logger
 
 # Returned instead of row-level data when a cohort is smaller than
@@ -74,16 +76,6 @@ _BELOW_THRESHOLD_DETAIL = "Cohort is too small for row-level data to be released
 # (FLIP#857); there is no path that serves a caller's own SQL. Deliberately
 # generic: it must not reveal whether the project exists.
 _NO_SNAPSHOT_DETAIL = "No approved cohort snapshot exists for this project."
-
-# Returned when a cohort's subject count cannot be established from its own projection. This
-# reports the SHAPE of the query and never anything about the data behind it, so unlike
-# _BELOW_THRESHOLD_DETAIL it is safe to be specific: it cannot be used as a membership oracle,
-# and a researcher needs to know exactly which column to add.
-_UNCOUNTABLE_SUBJECTS_DETAIL = (
-    "Cohort query must expose the subjects it covers so the disclosure threshold can be applied "
-    "per subject: add a person_id column to the SELECT list, or an accession_id column for an "
-    "imaging cohort."
-)
 
 
 def _evaluate(action: str, project_id: str | None) -> Decision:
@@ -167,25 +159,12 @@ def _project_id_for_policy(encrypted_project_id: str) -> str | None:
     return _open_project_id(encrypted_project_id)
 
 
-# Two routers under the same /cohort prefix, split by privilege (FLIP#857).
-#
-# read_router — the two row-level serve routes, gated on the trust-internal key alone: every
-# trust-internal service (trust-api, imaging-api, fl-client) legitimately reads here, and the
-# routes serve only the approved, project-scoped, threshold-gated cohort. The statistics route
-# sits on this router too but carries cohort-admin as a dependency of its own (see below).
-#
-# write_router — the routes that DEFINE/destroy the frozen membership the row-level routes then
-# serve. Gated on the trust-internal key AND cohort-admin (proof of possessing AES_KEY_BASE64),
-# so a caller must be both a trust-internal service and one of the two trusted to define cohorts.
-# fl-client holds the trust-internal key but no AES key, so it can read its cohort but never
-# rewrite or delete it. The dependency order matters: trust-internal runs first, so a caller
-# without it gets 401 before the cohort-admin check ever runs (which returns 403).
-read_router = APIRouter(prefix="/cohort", tags=["Cohort"], dependencies=[Depends(authenticate_internal_service)])
-write_router = APIRouter(
-    prefix="/cohort",
-    tags=["Cohort"],
-    dependencies=[Depends(authenticate_internal_service), Depends(authenticate_cohort_admin)],
-)
+# Two routers under the same /cohort prefix, split by caller. fl_client_router serves the job its
+# training data and takes the fl-client's key; router takes the trust-internal key, which the
+# fl-client never holds, so researcher code can neither query live OMOP aggregates nor define
+# or destroy a project's frozen cohort (utils/internal_auth.py).
+router = APIRouter(prefix="/cohort", tags=["Cohort"], dependencies=[Depends(authenticate_internal_service)])
+fl_client_router = APIRouter(prefix="/cohort", tags=["Cohort"], dependencies=[Depends(authenticate_fl_client)])
 
 
 def _require_snapshot(project_id: str) -> Snapshot:
@@ -328,13 +307,7 @@ def _count_subjects_or_zero(df: pd.DataFrame, project_id: str) -> int:
         return 0
 
 
-# Statistics is the one route that runs SQL the caller supplies, on live OMOP, before any
-# approval. Only trust-api calls it, relaying a hub task, so it requires cohort-admin as the
-# snapshot routes do: job code in the fl-client holds the trust-internal key and no AES key, and
-# has no use for this route (it reads /cohort/dataframe and, through imaging-api,
-# /cohort/accession-ids). Declared on the route so it runs after the router's trust-internal
-# check: 401 without the key, 403 with the key alone.
-@read_router.post("", response_model=StatisticsResponse, dependencies=[Depends(authenticate_cohort_admin)])
+@router.post("", response_model=StatisticsResponse)
 def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     """
     Receives a cohort query and returns the aggregated statistics.
@@ -346,12 +319,12 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     Below-threshold results are privacy-suppressed: any count below the threshold —
     including a genuine zero — comes back as a normal ``StatisticsResponse`` with
     ``record_count=0``, empty ``data`` and ``suppressed=True``, *not* an HTTP error.
-    The threshold counts distinct subjects, and a cohort whose subjects cannot be established
-    is suppressed the same way, so the response shape never varies with the cause of a
-    shortfall (FLIP#1219 tracks giving the researcher that diagnosis another way). A true
-    zero and a small below-threshold count are deliberately indistinguishable so the response
-    can't reveal that >=1 patient matched; the ``suppressed`` flag only tells the hub/UI to
-    show a "below-threshold" chip rather than a bare 0 (issue #519).
+    The threshold counts distinct subjects. A query whose SELECT list provably exposes neither
+    ``person_id`` nor ``accession_id`` is refused from its text before it runs, as an invalid query
+    naming the column to add (FLIP#1219); any other cohort whose subjects cannot be established is
+    suppressed like a small one. A true zero and a small below-threshold count are deliberately
+    indistinguishable so the response can't reveal that >=1 patient matched; the ``suppressed``
+    flag only tells the hub/UI to show a "below-threshold" chip rather than a bare 0 (issue #519).
 
     Args:
         query_input (data_access_api.routers.schema.CohortQueryInput): The input data for the cohort query.
@@ -361,13 +334,15 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         when the count is below ``COHORT_QUERY_THRESHOLD``.
 
     Raises:
-        HTTPException: If there is an error during the execution of the query.
+        HTTPException: 400 if the query is invalid or its SELECT list exposes no subject column, or
+            if there is an error during the execution of the query.
     """
     logger.info("Received cohort query")
 
     # Judged before the policy, so an invalid query is refused the same way whether or not a
-    # rule covers this project (see _evaluate).
+    # rule covers this project (see _evaluate). So is a query that can never be counted per subject.
     safe_query = validate_query(query_input.query)
+    require_subject_column(query_input.query)
 
     # The project id is only opened when a configured policy could actually use it. With no
     # policy this route must behave exactly as before, and decrypting unconditionally would
@@ -423,7 +398,7 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     return results
 
 
-@read_router.post("/dataframe")
+@fl_client_router.post("/dataframe")
 def get_dataframe(query_input: DataframeQuery) -> dict[str, list[Any]]:
     """
     Serves the project's approved cohort in a DataFrame-like structure (column-oriented dict).
@@ -487,7 +462,7 @@ def get_dataframe(query_input: DataframeQuery) -> dict[str, list[Any]]:
     return df.to_dict(orient="list")
 
 
-@read_router.post("/accession-ids", response_model=AccessionIdsResponse)
+@router.post("/accession-ids", response_model=AccessionIdsResponse)
 def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
     """
     Returns the approved cohort's accession IDs that are still imaging studies in OMOP.
@@ -562,18 +537,17 @@ def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
     return AccessionIdsResponse(accession_ids=accession_ids)
 
 
-@write_router.post("/snapshot", response_model=SnapshotResponse)
+@router.post("/snapshot", response_model=SnapshotResponse)
 def create_snapshot(query_input: SnapshotCreateRequest) -> SnapshotResponse:
     """
     Runs the cohort ONCE and freezes its membership as this project's approved cohort (FLIP#857).
 
     Called by trust-api when the hub approves a project. It defines the cohort everyone then
-    trains on, so it sits on the ``write_router`` and requires cohort-admin authorisation
-    (proof of possessing ``AES_KEY_BASE64``) in addition to the trust-internal key — fl-client
-    holds the latter but not the former, so researcher code cannot reach here. What is stored is
-    the query of record and the ``person_id`` / ``accession_id`` values it returned — no
-    clinical values. From that point the row-level routes run only the stored query, restricted
-    to those ids, so the membership can shrink but never grow; the members' records are read live.
+    trains on, so it takes the trust-internal key, which the fl-client never holds: researcher
+    code cannot reach here. What is stored is the query of record and the ``person_id`` /
+    ``accession_id`` values it returned — no clinical values. From that point the row-level
+    routes run only the stored query, restricted to those ids, so the membership can shrink but
+    never grow; the members' records are read live.
 
     Freezing is once per project: when a membership already exists the route returns its facts
     without running the query again. A snapshot the hub re-queues — because its result never
@@ -644,7 +618,7 @@ def create_snapshot(query_input: SnapshotCreateRequest) -> SnapshotResponse:
             f"Refusing to snapshot project {project_id}: cohort exposes neither person_id nor "
             "accession_id, so its subject count cannot be established"
         )
-        raise HTTPException(status_code=400, detail=_UNCOUNTABLE_SUBJECTS_DETAIL)
+        raise HTTPException(status_code=400, detail=UNCOUNTABLE_SUBJECTS_DETAIL)
     _check_threshold(project_id, subject_count, decision.effective_threshold)
 
     try:
@@ -713,7 +687,7 @@ def _snapshot_response(snapshot: Snapshot) -> SnapshotResponse:
     )
 
 
-@write_router.post("/snapshot/delete")
+@router.post("/snapshot/delete")
 def remove_snapshot(query_input: SnapshotDeleteRequest) -> dict[str, bool]:
     """
     Removes a project's frozen cohort membership. Idempotent.

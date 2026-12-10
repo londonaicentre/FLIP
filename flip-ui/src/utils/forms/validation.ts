@@ -24,6 +24,11 @@ export const passwordValidation = string()
     .matches(/(\d)/, "Your password must contain a number")
     .min(8, "Your password must be at least 8 characters");
 
+// Sign-in only requires a password: whether it is correct, and whether it is
+// strong enough, is the identity provider's call. The strength rules above are
+// for choosing a new password.
+export const signInPasswordValidation = string().required("A password is required");
+
 export const emailValidation = string()
     .required("An email address is required")
     .email("Please enter a valid email address");

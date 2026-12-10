@@ -13,13 +13,15 @@
 
 """Spleen Segmentation: Data loading and transform functions (training-only)."""
 
+import json
 from logging import INFO
 from pathlib import Path
 
 import nibabel as nib
-import numpy as np
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
+from flip.studies import StudyFetcher
 from flwr.common import log
 from tqdm import tqdm
 
@@ -34,12 +36,21 @@ class FLIP_BASE:
 
         # --- Core FLIP object ---
         self.flip = FLIP()
+        # MIN_FETCHED_FRACTION in app/config.json, if set, overrides flip.studies' default floor.
+        config = json.loads((Path(__file__).parent / "config.json").read_text())
+        self.min_fetched_fraction = config.get("MIN_FETCHED_FRACTION")
+        self.fetcher: StudyFetcher | None = None
 
     def get_image_and_label_list(self, _val_split: float, _test_split: float, is_test: bool = False):
         """
         Returns train, val, and test lists of dicts.
 
         Each dict contains the path to an image and its corresponding label.
+
+        Every accession's split is fixed before anything is fetched, by patient
+        (``flip.flower.identity.cohort_splits``); an accession that cannot be used is dropped
+        from its own split. Splitting the items that survived the fetch would let one skipped study
+        move other cases, and a test case could be trained on (FLIP#1407).
 
         Args:
             _val_split (float): Fraction of the dataset to use for validation.
@@ -54,21 +65,15 @@ class FLIP_BASE:
                 val_datalist (list): List of dicts containing image and label paths for the validation set.
         """
 
-        datalist = []
+        split_of = cohort_splits(self.dataframe, _val_split, _test_split, seed=SEED)
+        datalists: dict[str, list[dict[str, str]]] = {name: [] for name in SPLIT_NAMES}
+        usable: set[str] = set()
+        self.fetcher = StudyFetcher(self.flip, self.project_id, [ResourceType.NIFTI], self.min_fetched_fraction)
         images_found = 0
-        # loop over each accession id in the train set
-        for accession_id in tqdm(self.dataframe["accession_id"], desc="Preparing dataset", unit="accession"):
-            try:
-                accession_folder_path = self.flip.get_by_accession_number(
-                    self.project_id,
-                    accession_id,
-                    resource_type=[
-                        ResourceType.NIFTI,
-                        # ResourceType.SEGMENTATION,
-                    ],
-                )
-            except Exception as err:
-                log(INFO, "⚠️ Could not fetch images for accession_id=%s: %s", accession_id, err)
+        # loop over each accession id of the cohort, once: a study named on several rows is one case
+        for accession_id in tqdm(self.dataframe["accession_id"].unique(), desc="Preparing dataset", unit="accession"):
+            accession_folder_path = self.fetcher.fetch(accession_id)
+            if accession_folder_path is None:
                 continue
 
             log(INFO, str(accession_folder_path))
@@ -108,35 +113,33 @@ class FLIP_BASE:
                     )
                     continue
 
-                datalist.append({"image": str(img), "label": seg})
+                datalists[split_of[accession_key(accession_id)]].append({"image": str(img), "label": seg})
+                usable.add(accession_key(accession_id))
 
-        log(INFO, "Dataset ready: %d image/label pairs", len(datalist))
+        self.fetcher.check()
+        skipped = {
+            name: sum(1 for accession, split in split_of.items() if split == name and accession not in usable)
+            for name in SPLIT_NAMES
+        }
+        log(
+            INFO,
+            "Dataset ready: %d image/label pairs (%s); skipped accessions: %s",
+            sum(len(pairs) for pairs in datalists.values()),
+            ", ".join(f"{name}={len(datalists[name])}" for name in SPLIT_NAMES),
+            ", ".join(f"{name}={skipped[name]}" for name in SPLIT_NAMES),
+        )
 
         # Fail here rather than letting an empty dataset surface downstream as torch's opaque
         # "num_samples should be a positive integer value, but got num_samples=0".
-        if not datalist:
+        if not usable:
             raise RuntimeError(
                 f"No image/label pairs found: {images_found} input_*.nii.gz image(s) across "
-                f"{len(self.dataframe['accession_id'])} accession(s), none with a matching label_*.nii.gz. "
+                f"{self.dataframe['accession_id'].nunique()} accession(s), none with a matching label_*.nii.gz. "
                 "Supervised training needs a label beside each image in XNAT — was the data-enrichment step "
                 "run, and did it run after DICOM-to-NIfTI conversion? See the Data Enrichment user guide."
             )
 
-        # Calculate split indices
-        n_total = len(datalist)
-        n_test = int(_test_split * n_total)
-        n_val = int(_val_split * n_total)
-        n_train = n_total - n_val - n_test
-
-        # Shuffle datalist for random split
-        rng = np.random.default_rng(seed=SEED)
-        rng.shuffle(datalist)
-
-        train_datalist = datalist[:n_train]
-        val_datalist = datalist[n_train : n_train + n_val]
-        test_datalist = datalist[n_train + n_val :]
-
         if is_test:
-            return test_datalist
+            return datalists["test"]
 
-        return train_datalist, val_datalist
+        return datalists["train"], datalists["val"]

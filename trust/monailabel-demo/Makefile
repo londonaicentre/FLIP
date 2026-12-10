@@ -17,8 +17,9 @@
 
 include ../../deploy/env_mode.mk
 
-KIT ?= GSTT
-KIT_FILE := $(if $(wildcard ../.env.$(KIT).$(ENV)),../.env.$(KIT).$(ENV),../.env.$(KIT))
+# The trust whose XNAT holds the session: required by demo-video, which reads its kit file.
+KIT ?=
+KIT_FILE := $(if $(strip $(KIT)),$(call kit_file,../,$(KIT)))
 -include $(KIT_FILE)
 
 IMAGE := flip-monailabel-demo:1.63.0
@@ -27,6 +28,7 @@ OUT_DIR ?= $(CURDIR)/out
 # The password reaches the container through the environment, never the command line.
 demo-video: export XNAT_PASSWORD = $(XNAT_ADMIN_PASSWORD)
 demo-video: ## Record the demo on XNAT_EXPERIMENT=<session ID> (one CT scan) of trust KIT=<CODE>
+	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> is required: the trust whose XNAT holds the session"; exit 1; }
 	@[ -n "$(XNAT_EXPERIMENT)" ] || { echo "❌ XNAT_EXPERIMENT=<session ID> is required: a CT session with exactly one scan"; exit 1; }
 	@[ -n "$(XNAT_PASSWORD)" ] || { echo "❌ no XNAT_ADMIN_PASSWORD from $(KIT_FILE)"; exit 1; }
 	docker build -q -t $(IMAGE) .

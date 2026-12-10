@@ -16,7 +16,7 @@ from torch import nn
 
 # -------------------------------------------------
 # Function to store model path for FLIP
-def get_model():
+def get_model() -> "DenseNet":
     return DenseNet()
 
 

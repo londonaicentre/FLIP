@@ -16,7 +16,7 @@
 
 import { validProject, validProjectWithQuery } from "../../common";
 
-// What the page posts to /step/cohort for the query these tests type.
+// What the page posts to /cohort for the query these tests type.
 const expectedCohortQueryBody = {
     name: validProject.name + ": Cohort Query",
     query: "select * from somewhere",
@@ -30,7 +30,7 @@ describe("Cohort Query Page - OMOP", () => {
 
     beforeEach(() => {
         cy.restoreLocalStorage();
-        cy.intercept("POST", "/step/cohort", { fixture: "cohort/cohortQueryResponseOMOP" })
+        cy.intercept("POST", "/cohort", { fixture: "cohort/cohortQueryResponseOMOP" })
             .as("submitCohortQuery");
         cy.intercept("GET", "cohort/*",
             { fixture: "cohort/cohortQueryResultsOmop" })
@@ -63,7 +63,7 @@ describe("Cohort Query Page - OMOP", () => {
     });
 
     it("Should show an error message when a trust does not respond with a 200", () => {
-        cy.intercept("POST", "/step/cohort", { fixture: "cohort/invalidCohortQueryResponseOMOP" })
+        cy.intercept("POST", "/cohort", { fixture: "cohort/invalidCohortQueryResponseOMOP" })
             .as("invalidSubmitCohortQuery");
 
         cy.getBySel("cohort-query").first().type("select * from somewhere");

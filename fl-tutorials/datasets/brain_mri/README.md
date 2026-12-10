@@ -60,8 +60,8 @@ After publishing, `make -C trust seed-omop KIT=<CODE> PROJECTS=brain_mri_project
 To drive the platform end to end (cohort query → Orthanc → XNAT → dcm2niix), run the smoke test from the repo root. Use `query.sql` in this directory as the cohort and any FLARE app as the model files:
 
 ```bash
-make e2e_smoke MODEL_FILES_DIR=../fl-tutorials/nvflare/image_generation/brain_mri_ldm_stage1_autoencoder/app_files \
-  QUERY_FILE=../fl-tutorials/datasets/brain_mri/query.sql EXTRA_ARGS="--trusts GSTT --abort-midway --image-pull-timeout 3600"
+make e2e_smoke MODEL_FILES_DIR=fl-tutorials/nvflare/image_generation/brain_mri_ldm_stage1_autoencoder/app_files \
+  QUERY_FILE=fl-tutorials/datasets/brain_mri/query.sql EXTRA_ARGS="--trusts GSTT --abort-midway --image-pull-timeout 3600"
 ```
 
 Each pulled session ends with four scans, `scans/<1–4>-unknown/`, each carrying one `input_…nii.gz` in its

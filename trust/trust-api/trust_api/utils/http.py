@@ -95,9 +95,9 @@ async def make_request(
     params = params or {}
     headers = dict(headers or {})  # copy so we don't mutate callers
 
-    # Log names only, never values: the headers carry the trust-internal key, the hub API key and
-    # the cohort-admin proof, and at DEBUG this line reaches Loki, which the FL client can read
-    # (FLIP-SR-050). The body can carry the same proof, so it is logged by shape, not content.
+    # Log names only, never values: the headers carry the trust-internal key and the hub API key,
+    # and at DEBUG this line reaches Loki, which the FL client can read (FLIP-SR-050). The body
+    # can carry secrets too, so it is logged by shape, not content.
     logger.debug(
         "Making %s request to %s (header names: %s, param names: %s, body keys: %s)",
         method,

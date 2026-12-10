@@ -22,7 +22,7 @@ describe("docs: approve project", () => {
         cy.login();
         cy.intercept("GET", "/projects/*/image/status", { fixture: "project/getProjectStatus" });
         cy.intercept("GET", "/projects/" + projectId, { fixture: "project/getStagedProjectOneTrust" }).as("getProject");
-        cy.intercept("POST", `/step/project/${projectId}/approve`, {
+        cy.intercept("POST", `/projects/${projectId}/approve`, {
             statusCode: 200,
             body: { projectStatus: "APPROVED" }
         }).as("approveProject");

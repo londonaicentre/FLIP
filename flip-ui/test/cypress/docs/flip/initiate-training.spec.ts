@@ -22,7 +22,7 @@ describe("docs: initiate training", () => {
 
         cy.login();
         cy.intercept("GET", "/projects/" + projectId, { fixture: "project/getProjectWithQuery" });
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" }).as("getModel");
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" }).as("getModel");
         cy.intercept("GET", `/model/${modelId}/logs`, []).as("getLogs");
         cy.intercept("GET", `/model/${modelId}/metrics`, []).as("getMetrics");
         cy.intercept("GET", `/files/model/${modelId}/config.json`, {

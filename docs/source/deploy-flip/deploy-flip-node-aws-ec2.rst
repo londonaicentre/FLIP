@@ -54,7 +54,7 @@ Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop
 .. figure:: ../assets/generated/trust-node-aws-ec2-host.png
    :align: center
    :alt: On the node: the trust stack under Docker Compose (trust-api, the FL client, imaging-api,
-         data-access-api, the OMOP database and Orthanc), XNAT as a swarm stack (xnat-web and its database), and
+         data-access-api, the OMOP database and Orthanc), XNAT as its own Compose project (xnat-web and its database), and
          the observability stack (Alloy, Loki, Grafana). trust-api polls the hub over HTTPS, the FL client
          connects to the hub's FL endpoint over TLS, and the host pulls images from GHCR and the
          seed data from Hugging Face.
@@ -299,7 +299,7 @@ Not yet supported
 *****************
 
 - **The node self-test before join** (``selftest_node.sh`` over SSM, as the Azure node runs it through Run
-  Command) and **the running-stack check after join** (FLIP#1449) are not yet available for EC2 nodes.
+  Command) is not yet available for EC2 nodes. The running-stack check after join is ``make check-node``.
 - **GPU hosts**: provisioning installs no NVIDIA driver. On an image that ships one (a GPU AMI) it holds
   the driver and kernel through the package upgrade, registers the NVIDIA runtime with Docker and checks a
   container can see the GPU (the ``flip_gpu_host`` role; it does nothing on a host without ``nvidia-smi``).

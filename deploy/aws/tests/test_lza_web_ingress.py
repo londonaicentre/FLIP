@@ -20,7 +20,7 @@ assigned via subnet_mapping, so the networking side registers them once; there i
 ALB (its IPs rotate and needed a target-sync Lambda). Nothing in the runtime suites can
 see this wiring, so the invariants are asserted over the ``.tf`` source:
 
-* the internal NLB carries a ``web-listener`` on ``var.ALB_HTTPS_PORT`` forwarding
+* the internal NLB carries a ``web-listener`` on ``var.WEB_LISTENER_PORT`` forwarding
   to the flip-api target group, which is TCP and health-checked on ``/api/health``;
 * that listener is TLS (FLIP#1797), with a policy that keeps TLS 1.2 and, without a
   zone, the certificate the platform issues into the account;
@@ -48,7 +48,7 @@ EXPECTED_ECS_TARGET_GROUP = "aws_lb_target_group.ecs_flip_api.arn"
 def test_internal_nlb_has_web_listener_on_https_port():
     nlb = strip_comments(hcl_block(FL_INGRESS_LZA_TF, 'module "fl_server_internal_nlb"'))
     listener = hcl_block(nlb, '"web-listener"')
-    assert re.search(r"port\s*=\s*var\.ALB_HTTPS_PORT", listener)
+    assert re.search(r"port\s*=\s*var\.WEB_LISTENER_PORT", listener)
     assert EXPECTED_ECS_TARGET_GROUP in listener
 
 
@@ -66,7 +66,7 @@ def test_web_listener_certificate_is_looked_up_only_without_a_zone():
     """On LZA the platform issues the certificate; with a zone this stack issues its own."""
     lookup = strip_comments(hcl_block(FL_INGRESS_LZA_TF, 'data "aws_acm_certificate" "web_listener"'))
     assert re.search(r"count\s*=\s*var\.manage_dns \? 0 : 1", lookup)
-    assert re.search(r"domain\s*=\s*var\.flip_alb_subdomain", lookup)
+    assert re.search(r"domain\s*=\s*var\.hub_domain", lookup)
     assert re.search(r'statuses\s*=\s*\["ISSUED"\]', lookup)
     assert re.search(
         r"web_listener_certificate_arn\s*=\s*var\.manage_dns \? one\(aws_acm_certificate\.flip\[\*\]\.arn\)"
@@ -102,7 +102,7 @@ def test_no_alb_or_public_nlb_comes_back():
 
 def test_nlb_security_group_admits_web_port_from_networking_ingress():
     sg = strip_comments(hcl_block(FL_INGRESS_LZA_TF, 'module "fl_internal_nlb_security_group"'))
-    assert re.search(r"port\s*=\s*var\.ALB_HTTPS_PORT", sg)
+    assert re.search(r"port\s*=\s*var\.WEB_LISTENER_PORT", sg)
     rules = re.findall(r"cidr_blocks\s*=\s*var\.networking_ingress_cidrs\s*$", sg, re.MULTILINE)
     assert len(rules) == 2, "both the FL and the web rule admit the relay path"
 

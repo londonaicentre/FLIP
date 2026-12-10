@@ -60,6 +60,8 @@ from flip_api.db.models.user_models import RoleRef, UserRole
 from flip_api.db.seed.permissions import seed_permissions
 from flip_api.db.seed.role_permissions import seed_role_permissions
 from flip_api.db.seed.roles import seed_roles
+from flip_api.domain.interfaces.trust import ICreateImagingProject
+from flip_api.domain.schemas.users import CognitoUser
 from flip_api.main import app
 
 # flip-api/alembic.ini, resolved relative to this file (tests/integration/conftest.py).
@@ -447,6 +449,19 @@ def admin_user(session: Session) -> UUID:
     session.add(UserRole(user_id=user_id, role_id=RoleRef.ADMIN.value))
     session.commit()
     return user_id
+
+
+def imaging_payload(project_id: UUID, trust_id: UUID, *member_emails: str) -> str:
+    """The payload of a CREATE_IMAGING task, as the hub queues it, listing ``member_emails`` as the project's users.
+
+    The hub mails only the members listed here, whatever the trust's result names.
+    """
+    return ICreateImagingProject(
+        project_id=project_id,
+        trust_id=trust_id,
+        project_name="ICU project",
+        users=[CognitoUser(id=uuid4(), email=email) for email in member_emails],
+    ).model_dump_json()
 
 
 def override_verify_token_as(user_id: UUID) -> None:

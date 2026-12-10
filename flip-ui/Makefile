@@ -33,22 +33,27 @@ include ../deploy/instance.mk
 # a second stack, running these one-shots against the default stack's project (FLIP#957).
 docker_command = docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
 
-unit_test:
-	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-test flip-ui npm run test:unit:update
-shell:
+# --build: the image holds node_modules, so a changed package-lock.json must reach it before the tests run.
+unit_test: ## The Vitest unit tests, in the flip-ui container; rewrites changed snapshots (test:unit:update)
+	$(docker_command) run --build --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-test flip-ui npm run test:unit:update
+shell: ## A shell in a fresh flip-ui container
 	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-shell flip-ui sh
-npm-install:
+npm-install: ## npm install inside the flip-ui container (the host's node_modules are separate)
 	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-npm-install flip-ui npm install
 
 # Cypress runs on the host (matching CI), not inside the dev container — Chrome
 # needs to be available locally. Requires Node >=20.19 and `npm install` to have
 # been run on the host.
-e2e_test:
+e2e_test: ## Cypress end-to-end tests on this host (needs .env.e2e, Node >=20.19 and Chrome)
 	@test -f .env.e2e || { \
 		echo "ERROR: flip-ui/.env.e2e is missing." >&2; \
-		echo "Cypress needs it for Vite + dotenv. See flip-ui/README.md → Testing → End-to-end tests for the dummy values to use locally." >&2; \
+		echo "It holds the variables this target exports for Vite and the window.js generator. See flip-ui/README.md → Testing → End-to-end tests for the dummy values to use locally." >&2; \
 		exit 1; \
 	}
-	@# `pretest:start` runs scripts/generate-window-js.sh which reads VITE_*
-	@# from the shell env (NOT the .env file). Source the file to export them.
+	@# `pretest:start` runs scripts/generate-window-js.sh, which reads its
+	@# variables from the shell env (NOT the .env file). Source the file to export them.
 	set -a && . ./.env.e2e && set +a && npm run test:ci:docker
+
+help: ## List this Makefile's described targets
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | \
+		awk 'BEGIN {FS = ":.*## "}; {printf "  make %-32s %s\n", $$1, $$2}'

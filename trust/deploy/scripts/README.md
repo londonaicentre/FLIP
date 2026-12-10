@@ -65,6 +65,11 @@ a re-run.
   `FLIP_DATA_ROOT=/opt/flip/<CODE>-<hub>` with its per-store lines commented out, so every store lands under
   that one directory (FLIP#2113); an existing kit file keeps its store lines (the root moves no data). An update kit leaves the
   trust's keys alone; on an installed trust `DOCKER_TAG` / `DOCKER_FL_TAG` are left to the upgrade.
+- **`rotate_internal_service_key.py`** (`make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>`) —
+  writes a fresh `TRUST_INTERNAL_SERVICE_KEY` into a Docker Compose trust's kit file (FLIP#1714), keeping every
+  other line and the `0600` mode; it refuses a kit with no live key line. The hub neither stores nor checks this
+  key, so no hub call is needed. A Helm, AKS or Snowflake site rotates with the hub's `make rotate-trust-keys`
+  instead, since its kit is a copy of the hub operator's.
 - **`onboard_onprem_trust.py`** (`make onboard-onprem-trust KIT=<CODE>`) — a readiness checklist
   for an on-prem trust host, run as a precheck by `up-onprem-trust`. It also writes the checklist
   as a report under `CHECKS_OUT` (default `build/checks/` at the repo root), which closes with what a
@@ -112,10 +117,11 @@ a re-run.
 
 - **`node_checks.py`** — the checks of a running trust node, written once for every platform
   (FLIP#1449): services ready, FL kit delivered, the three APIs healthy, OMOP and Orthanc hold
-  data, Orthanc requires auth, a C-STORE reaches XNAT, dcm2niix converts a series, the FL client stays
-  up, the hub heartbeat, and the two egress rows (FLIP#2077): the hub API and FL server answer
+  data, Orthanc requires auth, a C-STORE reaches XNAT, dcm2niix converts a series, the host's NVIDIA
+  driver answers (a GPU trust checked on its own host, FLIP#2309), the FL client stays up, the hub heartbeat, and the two egress rows (FLIP#2077): the hub API and FL server answer
   from the containers that use them, and a sample of destinations no trust needs does not (one
-  that answers is a warning for the site's IT team, never a failure). A third row is a failure: the
+  that answers is a warning for the site's IT team, never a failure). Between them, the node's clock is
+  compared with the hub's (FLIP#2466): a Flower hub refuses a trust more than 5 s ahead. A third row is a failure: the
   FL client, which runs the researcher's code, must connect to imaging-api and to none of Orthanc,
   XNAT and the OMOP database (FLIP-SR-102). The last row is drift
   (FLIP#2078): what differs between the running node and what it was deployed from, found by
@@ -125,6 +131,10 @@ a re-run.
   inside a container the node already runs,
   through a small interface (`Node`). `ROWS` is the list both platforms report, held by a test on
   each side.
+- **`gpu_driver.py`** — whether `nvidia-smi` answers on this host (FLIP#2309): the upgrade verbs'
+  guard (`upgrade-trust`, `upgrade-trust-k8s`; `SKIP_GPU_CHECK=1` skips it) and the self-tests'
+  `gpu driver` row. It asks only when the trust runs here (a local Docker socket or a loopback API
+  server) and asks for a GPU.
 - **`check_node.py`** (`make -C trust check-node KIT=<CODE>`, or `make check-onprem-trust
   KIT=<CODE>` from the repo root) — the Compose answer to that interface, through `docker`. It
   checks the stack that is running and starts no service; `up-onprem-trust` and
@@ -134,7 +144,14 @@ a re-run.
   `trust/deploy/helm/scripts/selftest_k8s.py`.
 - **`selftest_node.sh`** (`make -C trust selftest-node FL_BACKEND=<backend>`) — the trust-node
   self-test. It runs on the node itself, needs no hub ("hubless"): it brings a throwaway stack up
-  on a generated kit, runs `check_node.py` against it, and tears it down. JSON + markdown report
+  on a generated kit, runs `check_node.py` against it, and tears it down. JSON, markdown and HTML report
   (FLIP#1390, FLIP#1406).
 - **`selftest_kit.py`** — called by `selftest_node.sh` to write a hubless kit file for the
   self-test: a hub URL under `.invalid`, fresh random keys, slot `Trust_1`.
+
+## Governance
+
+- **`reload_governance.sh`** (`make -C trust reload-governance KIT=<CODE>`) — re-applies the
+  governance document (FLIP#1259): refuses FL client images too old for it, recreates the services
+  that read it without pulling, and checks that data-access-api reports the hash of the document
+  that was validated. The target validates the document and resolves the services first.

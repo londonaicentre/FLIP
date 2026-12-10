@@ -41,7 +41,6 @@ ENV_VAR_MAP = {
     "LOG_LEVEL": ("logLevel", False),
     "ENV": ("environment", False),
     "FL_BACKEND": ("flBackend", False),
-    "UPLOADED_FEDERATED_DATA_BUCKET": ("uploadedFederatedDataBucket", False),
     # FL_KIT_DIR is not mapped: build_values always renders flClient.kitHostPath (kit_host_path).
     "OMOP_VOCAB_DIR": ("omopDb.vocabLoad.hostPath", False),
     "TRUST_DATA_VERSION": ("trustData.version", False),

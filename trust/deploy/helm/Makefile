@@ -163,6 +163,27 @@ DEPLOY_HELM_DRIVER := $(if $(AUTO_UPGRADE_ON),configmap,secret)
 ifneq ($(AUTO_UPGRADE_ON),)
 export HELM_DRIVER := configmap
 endif
+# The targets that read the live release, and undeploy, are usually run with no kit, so nothing above says which
+# driver recorded it: ask the cluster (FLIP#2475). Only when every goal is one of them and no HELM_DRIVER came
+# from the command line or the environment: a deploy runs helm with the driver it was told, and preflight refuses
+# one that cannot see the live release. The answer is the driver, then `half-migrated` for a release in both
+# stores, and `unreadable` when a store could not be read (the script says why). undeploy stops on either word.
+# With AUTO_UPGRADE the driver stays configmap and the answer only feeds that check. With no record HELM_DRIVER
+# stays unset and helm reports it.
+RELEASE_READ_GOALS := selftest status list failing-hooks smoke-cstore xnat-init undeploy down undeploy-trust-k8s
+ifneq ($(MAKECMDGOALS),)
+ifeq ($(filter-out $(RELEASE_READ_GOALS),$(MAKECMDGOALS)),)
+ifeq ($(filter command environment,$(firstword $(origin HELM_DRIVER))),)
+RELEASE_RECORD := $(shell python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) \
+	--namespace $(NAMESPACE) --kubectl "$(KUBECTL)" --print-driver || echo unreadable)
+ifeq ($(AUTO_UPGRADE_ON),)
+ifneq ($(filter secret configmap,$(firstword $(RELEASE_RECORD))),)
+export HELM_DRIVER := $(firstword $(RELEASE_RECORD))
+endif
+endif
+endif
+endif
+endif
 
 # Determine which values files to pass
 VALUES_OPTS := $(if $(strip $(VALUES_FILE)),-f $(VALUES_FILE))
@@ -234,7 +255,8 @@ endif
 # either makes the kit file say the mounted path or passes KIT_MOVED=1 here and at the next deploy.
 ifneq ($(and $(filter stage-kit,$(MAKECMDGOALS)),$(KUBE_CONTEXT)),)
 ifeq ($(KIT_MOVED),)
-RELEASE_KIT_PATH := $(shell $(HELM) get values $(RELEASE_NAME) --namespace $(NAMESPACE) -o json 2>/dev/null \
+# HELM_DRIVER is passed by hand: make before 4.4 does not hand an exported variable to $(shell).
+RELEASE_KIT_PATH := $(shell $(if $(HELM_DRIVER),HELM_DRIVER=$(HELM_DRIVER) )$(HELM) get values $(RELEASE_NAME) --namespace $(NAMESPACE) -o json 2>/dev/null \
 	| python3 $(CHART_DIR)/scripts/check_kit_path.py --print-mounted)
 ifneq ($(if $(RELEASE_KIT_PATH),$(filter-out $(KIT_PATH),$(RELEASE_KIT_PATH))),)
 $(error ❌  release $(RELEASE_NAME) mounts its kit at $(RELEASE_KIT_PATH), and the kit file puts it at $(KIT_PATH) (fl-kit/ under FLIP_DATA_ROOT, else FL_KIT_DIR): make $(KIT_FILE) say $(RELEASE_KIT_PATH) to re-stage it in place, or pass KIT_MOVED=1 here and at the next deploy to move it)
@@ -252,8 +274,33 @@ endif
 
 .PHONY: install-kit restart-fl-clients sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
+# help prints every `## ` description, grouped by what the operator is doing; an alias is named on its
+# target's line (HELP_ALIASES). tests/test_help.py fails on a described target that is in no group.
+HELP_INSTALL := preflight deploy-trust-k8s deploy deploy-release xnat-init
+HELP_KIT_AND_DATA := install-kit stage-kit kit-secret sync-kit sync-kit-override patch-kit-secrets restart-fl-clients \
+	download-vocab stage-vocab reseed sync-project-studies
+HELP_CHECK := status selftest smoke-cstore failing-hooks list
+HELP_UPGRADE := upgrade-trust-k8s xnat-db-remove-old-cluster
+HELP_REMOVE := undeploy
+HELP_AUTO_UPGRADE := apply-trust-secret migrate-release-driver upgrade-agent-tick
+HELP_CHART := lint template template-all-backends template-egress-variants dry-run validate test update-deps clean help
+HELP_ALIASES := deploy=up undeploy=down,undeploy-trust-k8s
+
+help_group = @printf '\n%s\n' '$(1)'; for t in $(2); do \
+	d=$$(grep -hE "^$$t:.*\#\# " $(MAKEFILE_LIST) | head -1 | sed 's/^[^\#]*\#\# //'); \
+	a=$$(echo " $(HELP_ALIASES) " | sed -n "s/.* $$t=\([^ ]*\) .*/\1/p" | sed 's/,/, /g'); \
+	printf '  %-36s %s\n' "$$t$${a:+ ($$a)}" "$$d"; \
+	done
+
 help: ## Display this help
-	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-25s\033[0m %s\n", $$1, $$2}'
+	@echo "FLIP trust node on Kubernetes: make -C trust/deploy/helm <verb> KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx>"
+	$(call help_group,Install:,$(HELP_INSTALL))
+	$(call help_group,Kit and data:,$(HELP_KIT_AND_DATA))
+	$(call help_group,Check:,$(HELP_CHECK))
+	$(call help_group,Upgrade:,$(HELP_UPGRADE))
+	$(call help_group,Remove:,$(HELP_REMOVE))
+	$(call help_group,Auto-upgrade (AUTO_UPGRADE=1, or K8S_AUTO_UPGRADE=true in the kit):,$(HELP_AUTO_UPGRADE))
+	$(call help_group,Chart development (no cluster needed):,$(HELP_CHART))
 
 lint: ## Lint the Helm chart
 	$(HELM) lint $(CHART_DIR)
@@ -288,6 +335,7 @@ preflight: ## Check all prerequisites before deploying (tools, cluster, files, k
 		--set secrets.create=true --set autoUpgrade.enabled=false --show-only templates/secrets.yaml 2>/dev/null \
 		| sed -n 's/^  name: //p' | head -n 1)" \
 	 CHART_KINDS="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>/dev/null | sed -n 's/^kind: //p' | sort -u | tr '\n' ' ')" \
+	 CHART_RENDER_ERROR="$$($(HELM) template $(RELEASE_NAME) $(CHART_DIR) --namespace $(NAMESPACE) $(VALUES_OPTS) 2>&1 >/dev/null)" \
 	 bash $(CHART_DIR)/scripts/preflight.sh
 	@python3 $(CHART_DIR)/scripts/release_driver.py --release $(RELEASE_NAME) --namespace $(NAMESPACE) \
 		--kubectl "$(KUBECTL)" --deploy-driver $(DEPLOY_HELM_DRIVER)
@@ -352,57 +400,57 @@ restart-fl-clients: ## Restart the FL clients so they read a kit staged again (e
 	$(KUBECTL) rollout restart deployment -n $(NAMESPACE) -l $(FL_CLIENT_SELECTOR)
 	$(KUBECTL) rollout status deployment -n $(NAMESPACE) -l $(FL_CLIENT_SELECTOR) --timeout=$(HELM_TIMEOUT)
 
+# The chart never fetches the kit — a trust holds no FLIP AWS credentials, and the
+# kit arrives out-of-band (trust/README.md). This copies an already-obtained kit
+# from KIT_SRC onto the node at the path the chart mounts (flClient.kitHostPath).
+#
+#   make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=~/kits/Trust_2 KUBE_CONTEXT=kind-flip-kch
+#
+# The destination is the kit file's path for it (pass KIT=<CODE>): fl-kit/ under its
+# FLIP_DATA_ROOT, else its FL_KIT_DIR, which `make sync-kit` renders as flClient.kitHostPath;
+# without KIT it is /opt/flip/fl-kit.
+# KIT_SRC contents are the slot's own kit: for FLARE local/ startup/ transfer/,
+# for Flower certificates/ and keys/ holding THIS slot's credential only. That
+# shape is also how the owning uid is chosen (KIT_UID above) — no FL_BACKEND
+# needed; a kit with neither or both shapes is refused before anything is copied.
+# scripts/stage-to-node.sh does the copy (FLIP#1958): on a kind node with docker exec/cp, on
+# any other node (k3s, a VM) through a short-lived root pod pinned to it, with the kit path as a
+# hostPath and kubectl cp. A namespace under Pod Security "baseline" refuses that pod and the
+# chart's own kit hostPath alike: use the kit Secret route there (flClient.kit.source=secret,
+# `make kit-secret`).
+#
+# The path's previous contents are replaced, not merged, for the same reason the EC2 play
+# wipes before its sync: re-staging after a kit-date bump, a backend switch, or a corrected
+# over-broad sync would otherwise leave credentials that should no longer be on the node.
+# The mounted subdirectories are created and the whole kit is made private to KIT_UID.
+#
+# With several nodes, NODE=<name> is required: the node the FL client runs on, which is
+# imaging-api's unless flClient.affinity says otherwise. One node needs no NODE.
 stage-kit: ## Place this trust's FL participant kit onto the node (run BEFORE deploy)
-	## The chart never fetches the kit — a trust holds no FLIP AWS credentials, and the
-	## kit arrives out-of-band (trust/README.md). This copies an already-obtained kit
-	## from KIT_SRC onto the node at the path the chart mounts (flClient.kitHostPath).
-	##
-	##   make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=~/kits/Trust_2 KUBE_CONTEXT=kind-flip-kch
-	##
-	## The destination is the kit file's path for it (pass KIT=<CODE>): fl-kit/ under its
-	## FLIP_DATA_ROOT, else its FL_KIT_DIR, which `make sync-kit` renders as flClient.kitHostPath;
-	## without KIT it is /opt/flip/fl-kit.
-	## KIT_SRC contents are the slot's own kit: for FLARE local/ startup/ transfer/,
-	## for Flower certificates/ and keys/ holding THIS slot's credential only. That
-	## shape is also how the owning uid is chosen (KIT_UID above) — no FL_BACKEND
-	## needed; a kit with neither or both shapes is refused before anything is copied.
-	## scripts/stage-to-node.sh does the copy (FLIP#1958): on a kind node with docker exec/cp, on
-	## any other node (k3s, a VM) through a short-lived root pod pinned to it, with the kit path as a
-	## hostPath and kubectl cp. A namespace under Pod Security "baseline" refuses that pod and the
-	## chart's own kit hostPath alike: use the kit Secret route there (flClient.kit.source=secret,
-	## `make kit-secret`).
-	##
-	## The path's previous contents are replaced, not merged, for the same reason the EC2 play
-	## wipes before its sync: re-staging after a kit-date bump, a backend switch, or a corrected
-	## over-broad sync would otherwise leave credentials that should no longer be on the node.
-	## The mounted subdirectories are created and the whole kit is made private to KIT_UID.
-	##
-	## With several nodes, NODE=<name> is required: the node the FL client runs on, which is
-	## imaging-api's unless flClient.affinity says otherwise. One node needs no NODE.
 	@[ -n "$(KUBE_CONTEXT)" ] || (echo "❌  KUBE_CONTEXT is required — this writes to a node's filesystem, and defaulting to kubectl's current context ($$(kubectl config current-context 2>/dev/null || echo none)) would stage into whichever cluster that happens to be. e.g. KUBE_CONTEXT=kind-flip-kch"; exit 1)
 	@echo "📦 Staging $(KIT_SRC) ($(KIT_BACKEND) kit, owner uid $(KIT_UID)) → [$(KUBE_CONTEXT)] $(KIT_PATH)"
 	NAMESPACE=$(NAMESPACE) $(CHART_DIR)/scripts/stage-to-node.sh --context "$(KUBE_CONTEXT)" \
 	  --src "$(KIT_SRC)" --dest "$(KIT_PATH)" --subdirs "$(KIT_SUBDIRS)" --owner $(KIT_UID) $(if $(NODE),--node "$(NODE)")
 	@echo "✅ Kit staged at $(KIT_PATH), the path a deploy$(if $(KIT), of $(KIT)) mounts."
 
+# For operators with access to the bucket (FLIP#923); everyone else exports the same
+# folder from OHDSI Athena (trust/omop-db/README.md). Runs on this host, never in the
+# cluster. VOCAB_S3_BUCKET overrides the bucket.
 download-vocab: ## Download the OMOP core vocabulary from the AI Centre bucket to this host (your AWS CLI profile)
-	## For operators with access to the bucket (FLIP#923); everyone else exports the same
-	## folder from OHDSI Athena (trust/omop-db/README.md). Runs on this host, never in the
-	## cluster. VOCAB_S3_BUCKET overrides the bucket.
 	$(MAKE) -C $(REPO_ROOT)/trust/omop-db fetch-vocab-core VOCAB_CORE_BUNDLE=$(VOCAB_BUNDLE) $(if $(VOCAB_S3_BUCKET),VOCAB_S3_BUCKET=$(VOCAB_S3_BUCKET))
 	@echo "✅ Next: make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=$(REPO_ROOT)/trust/omop-db/data/$(VOCAB_BUNDLE) KUBE_CONTEXT=<ctx>"
 
+# Like stage-kit, through scripts/stage-to-node.sh (kind: docker cp; any other node: a pod):
+#
+#   make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder with CONCEPT.csv, ...> KUBE_CONTEXT=<context>
+#
+# With several nodes, name one with NODE=<name> and pin the load Job there
+# (omopDb.vocabLoad.nodeSelector). It is read only for the first load. World-readable, as
+# the loader runs as the image user.
+#
+# VOCAB_DEST is emptied first: a copy merges, so a narrower re-stage would otherwise leave
+# the previous bundle's table files beside the new ones for the loader to read.
 stage-vocab: ## Place the unpacked OMOP core vocabulary onto the node (omopDb.vocabLoad.hostPath; run BEFORE deploy)
-	## Like stage-kit, through scripts/stage-to-node.sh (kind: docker cp; any other node: a pod):
-	##
-	##   make stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder with CONCEPT.csv, ...> KUBE_CONTEXT=<context>
-	##
-	## With several nodes, name one with NODE=<name> and pin the load Job there
-	## (omopDb.vocabLoad.nodeSelector). It is read only for the first load. World-readable, as
-	## the loader runs as the image user.
-	##
-	## VOCAB_DEST is emptied first: a copy merges, so a narrower re-stage would otherwise leave
-	## the previous bundle's table files beside the new ones for the loader to read.
 	@[ -n "$(KUBE_CONTEXT)" ] || (echo "❌  KUBE_CONTEXT is required — this writes to a node's filesystem. e.g. KUBE_CONTEXT=kind-flip-kch"; exit 1)
 	@echo "📦 Staging $(VOCAB_DIR) → [$(KUBE_CONTEXT)] $(VOCAB_DEST)"
 	NAMESPACE=$(NAMESPACE) $(CHART_DIR)/scripts/stage-to-node.sh --context "$(KUBE_CONTEXT)" \
@@ -464,6 +512,16 @@ failing-hooks: ## Name the post-upgrade hooks that did not succeed on the curren
 
 # Asks first: nothing else stands between a mistyped context and a removed trust. YES=1 is for scripts.
 undeploy: ## Remove the Helm release from the cluster (asks first; YES=1 skips the question)
+	@[ -z "$(filter half-migrated,$(RELEASE_RECORD))" ] || { \
+		echo "❌ $(RELEASE_NAME) is recorded in both Secrets and ConfigMaps (an unfinished driver migration):"; \
+		echo "   helm would uninstall through one record and leave the other. Finish it (make migrate-release-driver"; \
+		echo "   CONFIRM=1), or pass HELM_DRIVER=secret or HELM_DRIVER=configmap to uninstall through that record."; \
+		echo "Nothing removed."; exit 1; }
+	@[ -z "$(filter unreadable,$(RELEASE_RECORD))" ] || { \
+		echo "❌ could not read both Helm stores for $(RELEASE_NAME) (see above), so a release recorded in both"; \
+		echo "   would not be noticed. Fix the access, or pass HELM_DRIVER=secret or HELM_DRIVER=configmap to"; \
+		echo "   uninstall through that record."; \
+		echo "Nothing removed."; exit 1; }
 	@[ "$(YES)" = 1 ] || { \
 		printf "This removes release '%s' from namespace '%s' on context '%s'. Type yes to continue: " \
 			"$(RELEASE_NAME)" "$(NAMESPACE)" "$(or $(KUBE_CONTEXT),$(shell kubectl config current-context 2>/dev/null))"; \
@@ -506,17 +564,17 @@ endif
 undeploy-trust-k8s: undeploy ## Remove trust services from K8s (alias for undeploy)
 	@true
 
+# `make status` checks XNAT lists every plugin and answers its DQR route; this drives
+# the path those plugins are on. Both are needed: every plugin can load while the
+# importer is broken, and a C-ECHO can pass while every store aborts.
+# Requires a seeded Orthanc (it stores an instance the PACS already holds).
+# Exit 2 from the script is INCONCLUSIVE — the only evidence was a prearchive object's
+# arrival time while received.log exists and gained no line. Not a pass, and not enough
+# to fail a deploy on, so it is surfaced as a loud warning and this target still exits 0.
+# 1 (a real failure) and 0 (a pass) are passed straight through.
+# With pacs.storeSenders set XNAT refuses a store from the trust's own Orthanc (FLIP#1143),
+# so the smoke is skipped, saying why, rather than reported as a broken receiver.
 smoke-cstore: ## Send a real C-STORE through the PACS and verify XNAT received it (FLIP#1228)
-	## `make status` checks XNAT lists every plugin and answers its DQR route; this drives
-	## the path those plugins are on. Both are needed: every plugin can load while the
-	## importer is broken, and a C-ECHO can pass while every store aborts.
-	## Requires a seeded Orthanc (it stores an instance the PACS already holds).
-	## Exit 2 from the script is INCONCLUSIVE — the only evidence was a prearchive object's
-	## arrival time while received.log exists and gained no line. Not a pass, and not enough
-	## to fail a deploy on, so it is surfaced as a loud warning and this target still exits 0.
-	## 1 (a real failure) and 0 (a pass) are passed straight through.
-	## With pacs.storeSenders set XNAT refuses a store from the trust's own Orthanc (FLIP#1143),
-	## so the smoke is skipped, saying why, rather than reported as a broken receiver.
 	@senders=$$($(HELM) get values $(RELEASE_NAME) -n $(NAMESPACE) --all -o json 2>/dev/null \
 		| python3 $(CHART_DIR)/scripts/store_senders.py 2>/dev/null); \
 	if [ -n "$$senders" ]; then \
@@ -549,6 +607,11 @@ smoke-cstore: ## Send a real C-STORE through the PACS and verify XNAT received i
 upgrade-trust-k8s: ## Move a deployed trust to a release tag (data-safe helm upgrade)
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> is required"; exit 1; }
 	@[ -f "$(CHART_DIR)/k8s-trust-$(KIT).yaml" ] || { echo "❌ $(CHART_DIR)/k8s-trust-$(KIT).yaml not found — run make sync-kit KIT=$(KIT) first"; exit 1; }
+	@# A driver update without a reboot stops every new GPU pod (FLIP#2309). Asked only when the kubeconfig's API server
+	@# is a loopback address (k3s on the node) and the live release asks for a GPU, or its values cannot be read;
+	@# SKIP_GPU_CHECK=1 skips it.
+	@uv run --no-config $(REPO_ROOT)/trust/deploy/scripts/gpu_driver.py --kube $(if $(KUBE_CONTEXT),--kube-context $(KUBE_CONTEXT)) \
+	  --namespace $(NAMESPACE) --release $(RELEASE_NAME) --helm $(HELM_BIN) $(if $(filter 1 true,$(SKIP_GPU_CHECK)),--skip)
 	uv run --no-config $(REPO_ROOT)/trust/deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
 	$(MAKE) _upgrade-trust-k8s-apply KIT=$(KIT) HUB=$(HUB)
 
@@ -598,10 +661,10 @@ xnat-db-remove-old-cluster: ## List the PostgreSQL cluster an xnat-db major upgr
 # The node checks every trust shape runs (trust/deploy/scripts/node_checks.py) against a deployed
 # release (FLIP#1390): services ready, FL kit, API health, OMOP/Orthanc seeded, Orthanc auth, a real
 # C-STORE, a dcm2niix conversion (FLIP#1448), FL client steady. Needs no hub, unless HUB_CHECK=1 asks
-# for the hub heartbeat too.
+# for the hub rows too (heartbeat, endpoints, clock).
 # Writes selftest-k8s-<backend>-<stamp>.{json,md} under SELFTEST_OUT; exits non-zero on a failure.
 SELFTEST_OUT ?= $(REPO_ROOT)/build/selftest
-selftest: ## Run the trust self-test against the deployed release and write a report (HUB_CHECK=1: also its hub heartbeat)
+selftest: ## Run the trust self-test against the deployed release and write a report (HUB_CHECK=1: also the hub rows: heartbeat, endpoints, clock)
 	python3 $(CHART_DIR)/scripts/selftest_k8s.py --namespace $(NAMESPACE) --release $(RELEASE_NAME) \
 		$(if $(KUBE_CONTEXT),--context $(KUBE_CONTEXT)) --out $(SELFTEST_OUT) $(if $(filter 1 true,$(HUB_CHECK)),--hub)
 
@@ -786,31 +849,14 @@ sync-kit-override: ## Regenerate the k8s-trust-<KIT>.yaml override from the kit 
 		--no-apply-secret \
 		--no-next-step
 
+# The patch, then a restart of what reads the trust's keys from the Secret: the three APIs every
+# run, an FL client only when the key it was last restarted with has changed, since a restart ends
+# its in-flight FL job (FLIP#2047). How it tells, and what it waits on: scripts/patch-kit-secrets.sh.
 patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Secret WITHOUT overwriting the override YAML (safe after helm upgrade)
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make patch-kit-secrets KIT=<CODE> HUB=<env>  (the <CODE> in trust/.env.<CODE>.<env>)"; exit 1)
-	@# The three APIs restart on every run. The FL clients read the trust-internal service key and its
-	@# header name from the same Secret, but a restart ends an in-flight FL job and this target runs
-	@# on every deploy-trust-k8s, so a client restarts only when the Secret no longer holds what it
-	@# was last restarted with (FLIP#2047). That is a sha256 of the two entries, kept as an annotation
-	@# on the client's Deployment (its own metadata: on the pod template it would roll the pods, and
-	@# Helm does not template it, so an upgrade leaves it). It holds whichever verb patched the
-	@# Secret: sync-kit patches it and restarts nothing. A client with nothing recorded yet restarts
-	@# only if this run changed the Secret. "pending" is written before a restart, so a run that
-	@# failed there is repaired by the next. A Secret that cannot be read stops the target; only
-	@# NotFound, before the patch, is "no Secret yet". The entries are only ever piped into the hash.
-	@# Deployments are listed as <component>=<name>=<ready replicas>=<recorded>; one the release does
-	@# not render is not restarted, and a client that was not ready is not waited on: awaiting its
-	@# kit or a free GPU it stays Pending, and the wait could only time out (scripts/rollout_wait.py).
-	@# No trust API at all means the wrong release or namespace, whose Secret the patch just created.
-	@secret=$(RELEASE_NAME)-flip-trust-secrets; mark=flip/internal-service-key-sha256; \
-	fingerprint() { \
-		v=$$($(KUBECTL) get secret $$secret -n $(NAMESPACE) --ignore-not-found \
-			-o jsonpath='{.data.trust-internal-service-key}:{.data.trust-internal-service-key-header}') || return 1; \
-		[ -n "$$v" ] || return 0; \
-		printf '%s' "$$v" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'; \
-	}; \
-	before=$$(fingerprint) || { echo "❌  could not read $$secret — nothing patched or restarted."; exit 1; }; \
-	uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
+	@RELEASE_NAME=$(RELEASE_NAME) NAMESPACE=$(NAMESPACE) KUBECTL="$(KUBECTL)" \
+		$(CHART_DIR)/scripts/patch-kit-secrets.sh \
+		uv run --no-config $(CHART_DIR)/sync_k8s_kit.py \
 		--kit $(KIT) \
 		--env $(ENV) \
 		--kit-file $(KIT_FILE) \
@@ -820,40 +866,7 @@ patch-kit-secrets: ## Patch per-trust secrets from kit file into the cluster Sec
 		--output-dir $(CHART_DIR) \
 		$(if $(NO_VOCAB_LOAD),--no-vocab-load) \
 		$(KUBE_CONTEXT_ARG) \
-		--no-write-override || exit 1; \
-	now=$$(fingerprint) && [ -n "$$now" ] || { echo "❌  could not read $$secret after the patch — nothing restarted."; exit 1; }; \
-	deployments=$$($(KUBECTL) get deployment -n $(NAMESPACE) -l app.kubernetes.io/instance=$(RELEASE_NAME) \
-		-o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/component}={.metadata.name}={.status.readyReplicas}={.metadata.annotations.flip/internal-service-key-sha256}{" "}{end}') || exit 1; \
-	apis=; clients=; record=; wait=; \
-	for d in $$deployments; do \
-		component=$${d%%=*}; d=$${d#*=}; name=$${d%%=*}; d=$${d#*=}; ready=$${d%%=*}; recorded=$${d#*=}; \
-		case "$$component" in \
-		trust-api|data-access-api|imaging-api) apis="$$apis $$name"; wait="$$wait $$name" ;; \
-		fl-client) \
-			if [ "$$recorded" = "$$now" ] || { [ -z "$$recorded" ] && [ "$$before" = "$$now" ]; }; then \
-				echo "ⓘ  $$name: internal service key unchanged: FL client left running"; \
-				[ -n "$$recorded" ] || record="$$record $$name"; \
-			else \
-				echo "🔄 $$name: internal service key changed: restarting the FL client"; \
-				clients="$$clients $$name"; \
-				case "$$ready" in ""|0) ;; *) wait="$$wait $$name" ;; esac; \
-			fi ;; \
-		esac; \
-	done; \
-	[ -n "$$apis" ] || { echo "❌  no trust API Deployment for release $(RELEASE_NAME) in $(NAMESPACE) — pass RELEASE_NAME/NAMESPACE."; exit 1; }; \
-	for name in $$apis; do \
-		$(KUBECTL) rollout restart deployment/$$name -n $(NAMESPACE) || exit 1; \
-	done; \
-	for name in $$clients; do \
-		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark=pending > /dev/null \
-		&& $(KUBECTL) rollout restart deployment/$$name -n $(NAMESPACE) || exit 1; \
-	done; \
-	for name in $$clients $$record; do \
-		$(KUBECTL) annotate deployment/$$name -n $(NAMESPACE) --overwrite $$mark=$$now > /dev/null || exit 1; \
-	done; \
-	for name in $$wait; do \
-		$(KUBECTL) rollout status deployment/$$name -n $(NAMESPACE) --timeout=120s || exit 1; \
-	done
+		--no-write-override
 
 # Registration is done ONCE on the hub, not here:
 #   make new-trust TRUST_CODE=<KIT> TRUST_NAME="..."

@@ -181,6 +181,31 @@ describe("PerTrustResponse", () => {
 
         expect(t2.text()).toContain("suppressed");
         expect(t2.text()).not.toContain("running");
+        // The tooltip names both causes a trust suppresses for (FLIP#1219).
+        const chipTitle = t2.find("[title*='privacy threshold']").attributes("title");
+        expect(chipTitle).toContain("person_id");
+        expect(chipTitle).toContain("accession_id");
+    });
+
+    it("shows the trust's reason, not a suppressed chip, for a query with no subject column", async () => {
+        // The trust refuses such a query for its shape (FLIP#1219), and the hub keeps the reason.
+        const reason = "Invalid query: Cohort query must expose the subjects it covers so the disclosure "
+            + "threshold can be applied per subject: add a person_id column to the SELECT list, or an "
+            + "accession_id column for an imaging cohort.";
+        const data = {
+            recordCount: 0,
+            trustsResults: [],
+            trustRecordCounts: {},
+            trustErrors: { "trust-1": reason }
+        };
+        const wrapper = mountPerTrustResponse({ data });
+        await nextTick();
+        await flushPromises();
+
+        const t1 = rowFor(wrapper, "T1")!;
+        expect(t1.text()).toContain("add a person_id column");
+        expect(t1.text()).not.toContain("suppressed");
+        expect(t1.find("[title^='Invalid query']").exists()).toBe(true);
     });
 
     it("falls back to per-field aggregation when trustRecordCounts is absent (back-compat)", async () => {
@@ -282,6 +307,31 @@ describe("PerTrustResponse", () => {
         expect(t2.html()).toContain("bg-red-600");
 
         expect(t3.text()).toContain("running");
+    });
+
+    it("shows a 'failed' chip for a trust whose task failed without posting a result", async () => {
+        // trust-1 answered, trust-2's task failed (e.g. it could not decrypt the request), trust-3 still running.
+        const data = {
+            recordCount: 5,
+            trustsResults: [],
+            trustRecordCounts: { "trust-1": 5 },
+            trustErrors: {},
+            trustFailed: ["trust-2"]
+        };
+        const wrapper = mountPerTrustResponse({ data });
+        await nextTick();
+        await flushPromises();
+
+        const t2 = rowFor(wrapper, "T2")!;
+        expect(t2.text()).toContain("failed");
+        expect(t2.text()).toContain("This trust could not run the query");
+        expect(t2.text()).not.toContain("running");
+        expect(t2.html()).toContain("bg-red-600");
+
+        expect(rowFor(wrapper, "T1")!.text()).toContain("5");
+        expect(rowFor(wrapper, "T3")!.text()).toContain("running");
+        // A failed trust has returned: only trust-3 is still in flight.
+        expect(wrapper.text()).toContain("2 / 3 returned");
     });
 
     it("hides trusts that joined after the cohort query ran (not in queriedTrustIds)", async () => {

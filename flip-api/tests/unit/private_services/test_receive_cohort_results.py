@@ -301,6 +301,7 @@ class TestInvalidQueryReason:
         read_db.exec.side_effect = [
             MagicMock(first=MagicMock(return_value="query-id")),
             MagicMock(first=MagicMock(return_value=stats_row.stats)),
+            MagicMock(all=MagicMock(return_value=[])),
         ]
         with patch("flip_api.cohort_services.get_cohort_query_results.can_access_cohort_query", return_value=True):
             response = get_cohort_query_results(query_id=uuid.uuid4(), db=read_db, user_id=uuid.uuid4())

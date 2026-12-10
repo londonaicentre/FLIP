@@ -41,3 +41,10 @@ Imported by `preprocess_checkpoints.py`, not by the FLARE app.
 These functions strip the `module.` and `ark_model.` key prefixes, remap
 timm downsample layer keys, and filter out computed buffers. Together they
 convert a raw Ark+ checkpoint into a state dict that loads with `strict=True`.
+
+### `package_overhead_bundle.sh`
+
+The steps of `make package-overhead-bundle` (and the end of `make reproduce-overhead`): packs the last simulator
+run's round metrics, workspace logs, `config.json`, `.env.app` and host information into
+`arkplus_sim_experiment_<host>_<stamp>.zip` (`.tar.gz` when `zip` is not installed) in the tutorial directory. Run
+it through make, which sets the environment it reads.

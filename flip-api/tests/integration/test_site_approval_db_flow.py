@@ -38,7 +38,7 @@ from flip_api.domain.schemas.status import (
     TrustApprovalStatus,
     TrustIntersectStatus,
 )
-from flip_api.project_services.approve_project import approve_project_endpoint
+from flip_api.project_services.approve_project import record_project_decisions
 from flip_api.trusts_services.start_project_imaging_creation import start_project_imaging_creation
 
 
@@ -93,7 +93,7 @@ def _add(session, *rows):
 
 def _refused(session, project, payload, user_id) -> int:
     with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(project.id, payload, user_id, session)
+        record_project_decisions(project.id, payload, user_id, session)
     return exc_info.value.status_code
 
 
@@ -107,7 +107,7 @@ def test_hub_admin_decides_a_trust_with_no_trust_admin(session, staged_project):
     project = staged_project["project"]
     first, _second = staged_project["trusts"]
 
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
 
     row = _decisions(session, project)[first.id]
     assert (row.status, row.decided_as, row.decided_by) == (TrustApprovalStatus.APPROVED, DecisionMaker.HUB, admin_id)
@@ -129,7 +129,7 @@ def test_trust_admin_decides_their_trust_as_site(session, staged_project):
     _add(session, _grant(trust_admin, RoleRef.TRUST_ADMIN, trust_id=site_trust.id))
     project = staged_project["project"]
 
-    approve_project_endpoint(project.id, _payload([site_trust]), trust_admin, session)
+    record_project_decisions(project.id, _payload([site_trust]), trust_admin, session)
 
     row = _decisions(session, project)[site_trust.id]
     assert (row.status, row.decided_as, row.decided_by) == (
@@ -145,7 +145,7 @@ def test_trust_admin_declines_their_trust_as_site(session, staged_project):
     _add(session, _grant(trust_admin, RoleRef.TRUST_ADMIN, trust_id=site_trust.id))
     project = staged_project["project"]
 
-    approve_project_endpoint(project.id, _payload([], declined=[site_trust]), trust_admin, session)
+    record_project_decisions(project.id, _payload([], declined=[site_trust]), trust_admin, session)
 
     row = _decisions(session, project)[site_trust.id]
     assert (row.status, row.decided_as) == (TrustApprovalStatus.DECLINED, DecisionMaker.SITE)
@@ -192,7 +192,7 @@ def test_admin_who_is_trust_admin_decides_as_site(session, staged_project):
     _add(session, _grant(admin_id, RoleRef.ADMIN), _grant(admin_id, RoleRef.TRUST_ADMIN, trust_id=a.id))
     project = staged_project["project"]
 
-    approve_project_endpoint(project.id, _payload([a], declined=[b]), admin_id, session)
+    record_project_decisions(project.id, _payload([a], declined=[b]), admin_id, session)
 
     decisions = _decisions(session, project)
     assert decisions[a.id].decided_as == DecisionMaker.SITE
@@ -209,7 +209,7 @@ def test_removing_last_trust_admin_hands_decision_back_to_hub(session, staged_pr
 
     session.delete(grant)
     session.commit()
-    approve_project_endpoint(project.id, _payload([site_trust]), admin_id, session)
+    record_project_decisions(project.id, _payload([site_trust]), admin_id, session)
 
     assert _decisions(session, project)[site_trust.id].decided_as == DecisionMaker.HUB
 
@@ -228,11 +228,11 @@ def test_each_trust_admin_decides_in_their_own_time(session, staged_project):
     )
     project = staged_project["project"]
 
-    assert [t.id for t in approve_project_endpoint(project.id, _payload([first]), first_admin, session)] == [first.id]
+    assert [t.id for t in record_project_decisions(project.id, _payload([first]), first_admin, session)] == [first.id]
     session.refresh(project)
     assert project.status == ProjectStatus.APPROVED
 
-    assert [t.id for t in approve_project_endpoint(project.id, _payload([second]), second_admin, session)] == [
+    assert [t.id for t in record_project_decisions(project.id, _payload([second]), second_admin, session)] == [
         second.id
     ]
     decisions = _decisions(session, project)
@@ -277,7 +277,7 @@ def test_project_is_approved_as_soon_as_one_trust_approves(session, staged_proje
     project = staged_project["project"]
     first, second = staged_project["trusts"]
 
-    activated = approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    activated = record_project_decisions(project.id, _payload([first]), admin_id, session)
 
     assert [t.id for t in activated] == [first.id]
     session.refresh(project)
@@ -290,7 +290,7 @@ def test_a_declined_trust_alone_leaves_the_project_staged(session, staged_projec
     project = staged_project["project"]
     first, _second = staged_project["trusts"]
 
-    assert approve_project_endpoint(project.id, _payload([], declined=[first]), admin_id, session) == []
+    assert record_project_decisions(project.id, _payload([], declined=[first]), admin_id, session) == []
 
     session.refresh(project)
     assert project.status == ProjectStatus.STAGED
@@ -300,9 +300,9 @@ def test_late_approval_activates_only_the_new_trust(session, staged_project):
     admin_id = _hub_admin(session)
     project = staged_project["project"]
     first, second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
 
-    activated = approve_project_endpoint(project.id, _payload([second]), admin_id, session)
+    activated = record_project_decisions(project.id, _payload([second]), admin_id, session)
 
     assert [t.id for t in activated] == [second.id]
 
@@ -311,9 +311,9 @@ def test_late_decline_is_recorded_and_activates_nothing(session, staged_project)
     admin_id = _hub_admin(session)
     project = staged_project["project"]
     first, second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
 
-    assert approve_project_endpoint(project.id, _payload([], declined=[second]), admin_id, session) == []
+    assert record_project_decisions(project.id, _payload([], declined=[second]), admin_id, session) == []
     assert _decisions(session, project)[second.id].status == TrustApprovalStatus.DECLINED
 
 
@@ -322,16 +322,16 @@ def test_resent_approval_after_project_approved_activates_nothing(session, stage
     admin_id = _hub_admin(session)
     project = staged_project["project"]
     first, _second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
 
-    assert approve_project_endpoint(project.id, _payload([first]), admin_id, session) == []
+    assert record_project_decisions(project.id, _payload([first]), admin_id, session) == []
 
 
 def test_a_final_decision_cannot_change_once_the_project_is_approved(session, staged_project):
     admin_id = _hub_admin(session)
     project = staged_project["project"]
     first, _second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
 
     assert _refused(session, project, _payload([], declined=[first]), admin_id) == 400
     assert _decisions(session, project)[first.id].status == TrustApprovalStatus.APPROVED
@@ -341,7 +341,7 @@ def test_late_trust_joins_existing_models(session, staged_project, model_factory
     admin_id = _hub_admin(session)
     project = staged_project["project"]
     first, second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
     # A model created after approval is linked by save_model to the trusts approved then — `first` only.
     model = model_factory.build(project_id=project.id, deleted=False)
     session.add(model)
@@ -349,7 +349,7 @@ def test_late_trust_joins_existing_models(session, staged_project, model_factory
     session.add(ModelTrustIntersect(model_id=model.id, trust_id=first.id, status=TrustIntersectStatus.PENDING))
     session.commit()
 
-    approve_project_endpoint(project.id, _payload([second]), admin_id, session)
+    record_project_decisions(project.id, _payload([second]), admin_id, session)
 
     links = session.exec(select(ModelTrustIntersect).where(ModelTrustIntersect.model_id == model.id)).all()
     assert {link.trust_id: link.status for link in links} == {
@@ -412,7 +412,7 @@ async def test_imaging_cannot_start_at_a_trust_that_declined(session, staged_pro
     _add(session, _grant(admin_id, RoleRef.ADMIN))
     project = staged_project["project"]
     first, second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first], declined=[second]), admin_id, session)
+    record_project_decisions(project.id, _payload([first], declined=[second]), admin_id, session)
 
     with pytest.raises(HTTPException) as exc_info:
         await _start_imaging(session, project, second, admin_id, no_directory_users)
@@ -427,7 +427,7 @@ async def test_imaging_starts_at_a_trust_that_approved(session, staged_project, 
     _add(session, _grant(admin_id, RoleRef.ADMIN))
     project = staged_project["project"]
     first, _second = staged_project["trusts"]
-    approve_project_endpoint(project.id, _payload([first]), admin_id, session)
+    record_project_decisions(project.id, _payload([first]), admin_id, session)
 
     await _start_imaging(session, project, first, admin_id, no_directory_users)
 

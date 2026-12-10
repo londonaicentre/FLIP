@@ -253,7 +253,8 @@ yours needs more. Settle them before the node is built:
   carries HTTPS. A trust that dials another port needs the ``ssl`` application allowed on it, or an application
   override.
 - **Is outbound TLS decrypted?** Then the FL endpoint needs an exemption. The FL client accepts only the hub's
-  own certificate, so a re-signed connection fails its check.
+  own certificate, so a re-signed connection fails its check. The hub's HTTPS can stay inspected on a Docker
+  Compose host: the kit names the host's CA bundle (``SITE_CA_BUNDLE``, :ref:`onprem-forward-proxy`).
 - **Can rules name a host, or only an address?** The FL endpoint has a fixed address, so either works; give both.
 - **Can the node resolve public names?** Some enclaves have no public DNS. The node then needs a hosts entry for the
   hub and the FL endpoint.
@@ -281,8 +282,8 @@ If the first is reset (``errno=104``, no certificate) and the second returns a c
 only on 443. Keep the kit's default FL port, 443. Once the address is admitted, the check on
 :ref:`deploy-trust-node-network` tests the FL endpoint itself.
 
-On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe every destination
-from the host and list what it cannot reach.
+On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe the hub, the FL
+endpoint and the image registries from the host and list what it cannot reach.
 
 .. _readiness-hardware:
 

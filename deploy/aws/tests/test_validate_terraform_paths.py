@@ -62,8 +62,6 @@ BY_HAND = {
         ".github/workflows/terraform_apply.yml",
         ".github/workflows/terraform_drift.yml",
     ),
-    # test_providers_forwarding.py runs make there.
-    "deploy/providers/AWS": ("deploy/providers/AWS/GNUmakefile",),
     # test_fl_kit_upload_dry_run.py runs make in each backend's directory, by the backend's name.
     "fl-services": ("fl-services/nvflare/Makefile", "fl-services/flower/Makefile"),
     "fl-services/flower": ("fl-services/flower/Makefile",),

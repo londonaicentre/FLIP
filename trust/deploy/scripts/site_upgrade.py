@@ -45,8 +45,8 @@ Everything that decides *what* to move to happens here, before any container is 
    site pulls must exist at that tag in the registry (``docker manifest inspect``, so a tag
    that was only ever built for *some* images — every ``sha-`` tag, since each image's CI
    build is path-filtered — is refused before the kit is rewritten, rather than failing
-   half-way through ``compose pull`` or, worse, letting ``docker stack deploy`` stop a running
-   XNAT task for an image that cannot be pulled); and last, the operator confirms the printed
+   half-way through ``compose pull`` or, worse, after XNAT's ``compose up`` stopped a running
+   container for an image that cannot be pulled); and last, the operator confirms the printed
    ``site vA → target vB`` unless ``--yes``.
 3. **Pin.** ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` in the kit's Hub-shared block are rewritten
    in place, so the kit always records what is installed. The Makefile then re-includes the

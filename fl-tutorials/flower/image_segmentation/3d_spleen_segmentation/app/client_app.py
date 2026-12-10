@@ -24,8 +24,9 @@ from logging import INFO
 
 import torch
 from flip.flower.identity import check_splits_are_populated, client_identity, partition_cohort, partition_count
+from flip.flower.model_state import exchange_arrays, load_exchange_arrays
 from flip.flower.privacy import flip_local_dp_mod
-from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
+from flwr.app import ConfigRecord, Context, Message, MetricRecord, RecordDict
 from flwr.clientapp import ClientApp
 from flwr.common import log
 from monai.data import DataLoader, Dataset
@@ -56,20 +57,17 @@ def _build_flip_utils(context: Context) -> FLIP_BASE:
 def _load_global_model(msg: Message, device: torch.device) -> torch.nn.Module:
     """Build the model and load the received global weights onto device."""
     model = get_model()
-    # strict=True (default) — server and client build get_model() from the same
-    # factory, so any missing/unexpected key means the wire format has drifted
-    # from the architecture; better to fail than train with random weights in
-    # mismatched layers.
-    model.load_state_dict(state_dict=msg.content["arrays"].to_torch_state_dict())
+    # Floating-point state only, so this site keeps its own integer buffers. A missing float entry
+    # or an unexpected key means server and client built different architectures: fail the round.
+    load_exchange_arrays(model, msg.content["arrays"])
     return model.to(device)
 
 
 # The DP mod clips the update to `dp-clipping-norm` and adds Gaussian noise calibrated to
 # (dp-epsilon, dp-delta) before the reply leaves the SuperNode — see pyproject.toml's
 # [tool.flwr.app.config]. It is applied to @app.train only; @app.evaluate below is untouched.
-# The UNet is built with norm="batch", so its int64 `num_batches_tracked` counters pass through
-# unprivatised; the mod excludes them because clipping cannot write a float scale back into an
-# int array.
+# The UNet is built with norm="batch"; its int64 `num_batches_tracked` counters are never sent
+# (flip.flower.model_state), so the update the mod sees is all floating point.
 @app.train(mods=[flip_local_dp_mod])
 def train(msg: Message, context: Context) -> Message:
     """Train the model on local data (no evaluation)."""
@@ -174,7 +172,7 @@ def train(msg: Message, context: Context) -> Message:
     avg_val_dice = sum(dice["val"]) / len(dice["val"]) if dice["val"] else -1
 
     # Construct and return the reply Message
-    model_record = ArrayRecord(model.state_dict())
+    model_record = exchange_arrays(model)
 
     site_config = ConfigRecord({"site": client_name})
     metrics = {
@@ -184,6 +182,8 @@ def train(msg: Message, context: Context) -> Message:
         "num-examples": len(train_loader.dataset),
         "num-iterations": len(train_loader) * local_epochs,
         **per_epoch_metrics,
+        # How much of this site's cohort the round trained on, plotted per site on the hub.
+        **flip_utils.fetcher.metrics(training_samples=len(train_datalist)),
     }
     metric_record = MetricRecord(metrics)
     content = RecordDict({"arrays": model_record, "metrics": metric_record, "config": site_config})

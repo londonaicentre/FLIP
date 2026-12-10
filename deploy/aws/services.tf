@@ -79,16 +79,20 @@ module "flip_fl_results_bucket" {
   kms_key_arn           = aws_kms_key.flip_app_key.arn
   logging_target_bucket = local.access_logs_bucket_name
   mfa_delete_protection = true
-  depends_on            = [aws_s3_bucket_acl.flip_access_logs]
+  # No noncurrent-version expiry: results cannot be regenerated without
+  # re-running the job, and an expiry would let a plain DeleteObject remove
+  # them for good once the window passed, with no MFA.
+  depends_on = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 module "flip_app_bundles_bucket" {
   source      = "./modules/flip_s3_bucket"
   bucket_name = var.FLIP_APP_BUNDLES_BUCKET_NAME
   # No CORS: flip-api is the only consumer and reaches the bucket via boto3.
-  logging_target_bucket = local.access_logs_bucket_name
-  kms_key_arn           = aws_kms_key.flip_app_key.arn
-  depends_on            = [aws_s3_bucket_acl.flip_access_logs]
+  logging_target_bucket              = local.access_logs_bucket_name
+  kms_key_arn                        = aws_kms_key.flip_app_key.arn
+  noncurrent_version_expiration_days = 30
+  depends_on                         = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 ############################
@@ -108,6 +112,8 @@ module "flip_demo_bucket" {
   bucket_name           = var.FLIP_DEMO_BUCKET_NAME
   logging_target_bucket = local.access_logs_bucket_name
   sse_algorithm         = "AES256"
+
+  noncurrent_version_expiration_days = 30
 
   extra_bucket_policy_statements_json = jsonencode([{
     Sid       = "AllowCloudFrontOACDemo"
@@ -184,6 +190,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "aicentre_bucket" {
     }
   }
 
+  # Versioning is on, so each replaced or deleted object would otherwise keep
+  # its previous version for ever.
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.aicentre_bucket]
 }
 
@@ -243,7 +262,7 @@ module "cognito" {
   # Hostname stamped into invite emails; derived from local.ui_origin
   # (cloudfront.tf) so a zone-less bring-up (FLIP#749) sends the reachable
   # CloudFront default domain rather than a dead subdomain. Identical to
-  # var.flip_alb_subdomain whenever DNS is managed.
+  # var.hub_domain whenever DNS is managed.
   sign_in_hostname = trimprefix(local.ui_origin, "https://")
   # Managed Login (v2) blocks PrivateLink access to cognito-idp, and the LZA
   # account's ONLY path to Cognito is the central interface endpoint -- flip-api
@@ -286,16 +305,16 @@ module "cognito" {
   # registers the localhost origins (deploy/keycloak/flip-realm.json).
   #
   # The one origin is local.ui_origin (cloudfront.tf) rather than a literal
-  # "https://${var.flip_alb_subdomain}": the two are the same string wherever DNS
+  # "https://${var.hub_domain}": the two are the same string wherever DNS
   # is managed, and while it is not (FLIP#749) the local resolves to the edge
   # distribution's domain, which is the browser origin there. It is the same value fed to the S3 bucket CORS
   # rules above, so the two allowlists cannot drift apart.
   callback_urls = [local.ui_origin]
 
   # Not read by flip-api; only Cognito's hosted UI would honour these as
-  # post-logout redirect targets, and allowed_oauth_flows_user_pool_client is
-  # unset (provider default false), so the hosted UI is not enabled for this
-  # client. Kept non-empty and localhost-free so the stag/prod client advertises
+  # post-logout redirect targets, and the module sets
+  # allowed_oauth_flows_user_pool_client = false, so the hosted UI is not enabled
+  # for this client. Kept non-empty and localhost-free so the stag/prod client advertises
   # no redirect target that isn't a real FLIP origin. logout_urls is Optional in
   # the provider schema and need not mirror callback_urls.
   logout_urls = [local.ui_origin]

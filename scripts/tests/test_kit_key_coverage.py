@@ -83,8 +83,8 @@ READERS = {
 }
 
 HOST_PORTS = (
-    "OMOP_DB_PORT PACS_UI_PORT XNAT_WEB_PORT TRUST_DEBUG_PORT IMAGING_DEBUG_PORT DATA_ACCESS_DEBUG_PORT "
-    "GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT IMAGING_API_PORT TRUST_API_PORT TRUST_BIND_ADDRESS"
+    "OMOP_DB_PORT PACS_UI_PORT XNAT_WEB_PORT GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT IMAGING_API_PORT "
+    "TRUST_API_PORT TRUST_BIND_ADDRESS"
 )
 MONAI_LABEL = (
     "MONAI_LABEL MONAI_LABEL_PORT MONAI_LABEL_MODELS MONAI_LABEL_PROJECTS MONAI_LABEL_PUBLIC_URL "
@@ -104,10 +104,7 @@ COMPOSE_BOTH = {
     "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
 }
 NOT_APPLICABLE = {
-    "compose (prod)": {
-        **COMPOSE_BOTH,
-        "debugger port; development compose only": "TRUST_DEBUG_PORT IMAGING_DEBUG_PORT DATA_ACCESS_DEBUG_PORT",
-    },
+    "compose (prod)": COMPOSE_BOTH,
     "compose (development)": {
         **COMPOSE_BOTH,
         "it dials the local hub and FL server": (
@@ -127,13 +124,17 @@ NOT_APPLICABLE = {
         "set as a chart value, the kit line is not read": (
             "OMOP_POSTGRES_USER OMOP_POSTGRES_DB DATA_ACCESS_POSTGRES_USER XNAT_ADMIN_USER XNAT_PORT XNAT_AETITLE "
             "PACS_HOST PACS_AETITLE PACS_QR_PORT PACS_LABEL PACS_SUPPORTS_EXTENDED_NEGOTIATIONS PACS_STORE_SENDERS "
+            "PACS_ADDITIONAL "
             "PACS_AVAILABILITY_DAYS PACS_AVAILABILITY_START PACS_AVAILABILITY_END PACS_THREADS "
             "PACS_UTILIZATION_PERCENT DQR_MAX_PACS_REQUEST_ATTEMPTS DQR_RETRY_WAIT_SECONDS POLL_INTERVAL_SECONDS "
             "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
         ),
         "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
+        "Compose only for now: the converter pod's route to XNAT on Kubernetes is unchecked (#1945)": "NIFTI_TO_SEG",
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",
+        "not wired (#2316, Compose only so far)": "SITE_CA_BUNDLE",
+        "Docker network range; the cluster's network plugin assigns pod addresses": "TRUST_NETWORK_SUBNET",
         "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
     },
     "snowflake": {
@@ -157,6 +158,9 @@ NOT_APPLICABLE = {
         "SPCS injects it into every container": "SNOWFLAKE_ACCOUNT SNOWFLAKE_HOST",
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",
         "MONAI Label is not deployed on SPCS": MONAI_LABEL,
+        "Compose only for now: nifti_to_seg is not registered on SPCS (#1945)": "NIFTI_TO_SEG",
+        "host file; SPCS egress passes no site proxy": "SITE_CA_BUNDLE",
+        "Docker network range; SPCS assigns its own": "TRUST_NETWORK_SUBNET",
         "Helm only": "K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
         "kit uploaded by make sync-kit, not fetched by date": "FLOWER_KIT_DATE FLARE_KIT_DATE",
         "not wired (#2047 N2)": "FL_SITE_PRIVACY_POLICY FL_SITE_PRIVACY_PERCENTILE FL_SITE_PRIVACY_GAMMA FL_LOG_LEVEL",

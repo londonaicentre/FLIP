@@ -22,10 +22,10 @@ from imaging_api.routers.schemas import UploadDataRequest
 from imaging_api.services.data_account import data_headers
 from imaging_api.services.upload import stage_uploads, upload_data_to_xnat
 from imaging_api.utils.exceptions import AlreadyExistsError, NotFoundError
-from imaging_api.utils.internal_auth import authenticate_internal_service
+from imaging_api.utils.internal_auth import authenticate_fl_client
 
 # Create router
-router = APIRouter(prefix="/upload", tags=["Upload"], dependencies=[Depends(authenticate_internal_service)])
+router = APIRouter(prefix="/upload", tags=["Upload"], dependencies=[Depends(authenticate_fl_client)])
 
 # No route here takes XNAT headers as a dependency (FLIP#2011): each signs its XNAT requests as the data account
 # of the project it was asked for (data_headers), a Member of that project alone, never as the site administrator.

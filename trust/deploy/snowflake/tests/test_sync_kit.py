@@ -176,6 +176,16 @@ def test_secrets_are_owned_by_the_deploy_role_and_read_by_the_service_role(kit: 
         assert f"GRANT READ ON SECRET {names.secret(entry)} TO ROLE {names.service_role};" in sql
 
 
+def test_the_fl_role_reads_its_own_secret_and_loses_any_other(kit: dict) -> None:
+    """The FL client runs researcher code. A trust synced before the fl-client had its own key holds a
+    READ grant on the trust-internal key, which only a REVOKE takes away."""
+    names = sync.Names(CODE)
+    sql = sync.secret_statements(names, kit)
+    granted = {s for s in sql if s.startswith("GRANT") and s.endswith(f"TO ROLE {names.fl_role};")}
+    assert granted == {f"GRANT READ ON SECRET {names.secret('TRUST_FL_CLIENT_KEY')} TO ROLE {names.fl_role};"}
+    assert f"REVOKE READ ON SECRET {names.secret('TRUST_INTERNAL_SERVICE_KEY')} FROM ROLE {names.fl_role};" in sql
+
+
 def test_secret_objects_follow_the_naming_contract(kit: dict) -> None:
     statements = sync.secret_statements(sync.Names(CODE), kit)
     for secret in sync.SECRETS:
@@ -287,6 +297,14 @@ def test_orthanc_users_are_composed_from_the_kit() -> None:
     derived = sync.with_derived_secrets(kit, sync.is_placeholder)
     assert json.loads(derived["ORTHANC_REGISTERED_USERS"]) == {"flip": "s3cret-value"}  # pragma: allowlist secret
     assert "ORTHANC_REGISTERED_USERS" not in sync.with_derived_secrets({"ORTHANC_PASSWORD": ""}, sync.is_placeholder)
+
+
+def test_the_fl_client_key_is_derived_as_the_services_expect() -> None:
+    """Pinned with fl_client_key() in imaging-api / data-access-api, trust/Makefile and the Helm chart."""
+    derived = sync.with_derived_secrets({"TRUST_INTERNAL_SERVICE_KEY": "abc-123_x"}, sync.is_placeholder)
+    pinned = "a388d819a22203daba57bef3eaa6fbd4abb10a6a720f7630a91756672adce472"  # pragma: allowlist secret
+    assert derived["TRUST_FL_CLIENT_KEY"] == pinned
+    assert "TRUST_FL_CLIENT_KEY" not in sync.with_derived_secrets({}, sync.is_placeholder)
 
 
 def test_an_unset_orthanc_password_leaves_the_user_map_absent(kit: dict) -> None:

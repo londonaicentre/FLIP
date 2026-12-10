@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -208,6 +209,129 @@ def partition_cohort(
     return dataframe[buckets == index].reset_index(drop=True)
 
 
+SPLIT_NAMES = ("train", "val", "test")
+
+
+def assign_splits(
+    accession_ids: Iterable[object],
+    val_split: float,
+    test_split: float,
+    seed: int = 42,
+) -> dict[str, str]:
+    """Give every accession of a cohort its train / val / test split, before anything is fetched.
+
+    The split is a function of the cohort and the seed alone. Ids are ranked by a hash of
+    ``seed:id`` and sliced, so a datalist built from this map keeps every case in its split when
+    some other accession fails to fetch in one call and not the next (FLIP#1407). Splitting the
+    cases that *survived* a fetch does not have that property: one timeout reorders the rest, and a
+    test case can be trained on.
+
+    Ranking, rather than an independent bucket per id, keeps the counts exact
+    (``int(fraction * n)``), which a site holding a handful of cases needs for every split to be
+    populated. The price is that the counts follow the cohort's size: when an id leaves the cohort
+    the boundaries shift, and removing one id can move a test case into validation and up to two
+    validation cases into training. A cohort changes within a run only when a patient opts out
+    between two rounds.
+
+    Args:
+        accession_ids: The ids to split: accessions, or patients when a patient's studies must stay
+            together. Duplicates and order do not matter; each id is compared as ``str``.
+        val_split: Validation fraction, ``0 <= val_split``.
+        test_split: Test fraction, ``0 <= test_split`` and ``val_split + test_split < 1``.
+        seed: Changes the ranking, so a different seed is a different split.
+
+    Returns:
+        dict[str, str]: ``str(id)`` to ``"train"``, ``"val"`` or ``"test"``.
+
+    Raises:
+        ValueError: If the fractions are negative or leave nothing for training.
+    """
+    if val_split < 0 or test_split < 0 or val_split + test_split >= 1.0:
+        raise ValueError(
+            "Invalid split configuration: val_split and test_split must be >= 0 and "
+            f"val_split + test_split must be < 1.0 (got val_split={val_split!r}, test_split={test_split!r})"
+        )
+    # Python's built-in hash() is salted per interpreter, so it would rank differently in train()
+    # and in evaluate() whenever they run in different processes.
+    ranked = sorted(
+        {str(accession_id) for accession_id in accession_ids},
+        key=lambda accession_id: hashlib.sha256(f"{seed}:{accession_id}".encode()).digest(),
+    )
+    n_test = int(test_split * len(ranked))
+    n_val = int(val_split * len(ranked))
+    splits = dict.fromkeys(ranked, "train")
+    splits.update(dict.fromkeys(ranked[:n_test], "test"))
+    splits.update(dict.fromkeys(ranked[n_test : n_test + n_val], "val"))
+    return splits
+
+
+def accession_key(value: object) -> str:
+    """A cohort id as text, as :func:`cohort_splits` keys it.
+
+    ``12`` and ``12.0`` are one id: a NULL elsewhere in the column turns it to floats, and the id
+    must not change when that row leaves the cohort.
+
+    Args:
+        value: An ``accession_id`` or ``person_id`` cell.
+
+    Returns:
+        str: The id as text, an integer-valued float written as the integer.
+    """
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value)
+
+
+def _split_units(rows: pd.DataFrame) -> dict[str, str]:
+    """Each accession's split unit: its patient, or the accession itself where it has none.
+
+    The prefix keeps a patient id and an accession id apart. An accession listed under several
+    patients goes with the smallest id, so row order does not matter.
+
+    Args:
+        rows: The cohort's rows that have an ``accession_id``.
+
+    Returns:
+        dict[str, str]: Accession id (as text) to the name of its unit.
+    """
+    persons = rows["person_id"] if "person_id" in rows.columns else [None] * len(rows)
+    patient_of: dict[str, str] = {}
+    units: dict[str, str] = {}
+    for accession_id, person_id in zip(rows["accession_id"], persons, strict=True):
+        accession = accession_key(accession_id)
+        units.setdefault(accession, f"accession:{accession}")
+        if not pd.isna(person_id):
+            patient_of[accession] = min(accession_key(person_id), patient_of.get(accession, accession_key(person_id)))
+            units[accession] = f"person:{patient_of[accession]}"
+    return units
+
+
+def cohort_splits(dataframe: pd.DataFrame, val_split: float, test_split: float, seed: int = 42) -> dict[str, str]:
+    """Give every accession of a site's cohort its split, by patient, before anything is fetched.
+
+    Accessions are grouped by ``person_id`` where the cohort has one, so one patient's studies never
+    sit on both sides of a split; an accession with no patient is placed on its own. The fractions
+    are then fractions of patients, split as :func:`assign_splits` does.
+
+    Args:
+        dataframe: The site's cohort; needs ``accession_id``. Rows with no accession id are ignored.
+        val_split: Validation fraction, as :func:`assign_splits`.
+        test_split: Test fraction, as :func:`assign_splits`.
+        seed: As :func:`assign_splits`.
+
+    Returns:
+        dict[str, str]: Accession id, as text, to ``"train"``, ``"val"`` or ``"test"``. An
+        integer-valued float id is keyed as the integer (``"12"``, not ``"12.0"``): look an id up with
+        :func:`accession_key`.
+
+    Raises:
+        ValueError: If the fractions are negative or leave nothing for training.
+    """
+    unit_of = _split_units(dataframe[dataframe["accession_id"].notna()])
+    split_of_unit = assign_splits(set(unit_of.values()), val_split, test_split, seed=seed)
+    return {accession_id: split_of_unit[unit] for accession_id, unit in unit_of.items()}
+
+
 def check_splits_are_populated(
     splits: dict[str, int],
     cohort_rows: int,
@@ -239,7 +363,8 @@ def check_splits_are_populated(
     )
     raise ValueError(
         f"{client_name}: split {', '.join(empty)} is empty ({detail}) from {cohort_rows} row(s)"
-        f"{partitioned}. The cohort is too small to split this many ways — download more cases, "
-        "or reduce the number of sites. Left alone this surfaces much later as Flower's "
+        f"{partitioned}. The cohort is too small to split this many ways (by patient), or every study of "
+        "that split was skipped (see the skipped accessions logged before this) — download more "
+        "cases, or reduce the number of sites. Left alone this surfaces much later as Flower's "
         "InconsistentMessageReplies, which does not name the cause."
     )

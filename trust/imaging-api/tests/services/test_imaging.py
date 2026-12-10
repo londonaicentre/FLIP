@@ -679,3 +679,75 @@ def test_pacs_urls_are_unchanged_and_take_an_integer_id(sent_xnat_requests):
         ("GET", requests.Request("GET", f"{xnat}/xapi/pacs", params={"queryable": "true"}).prepare().url),
         ("GET", requests.Request("GET", f"{xnat}/xapi/pacs/3/status").prepare().url),
     ]
+
+
+# --- More than one PACS registered (FLIP#2015) ---------------------------------------
+
+
+@patch("imaging_api.services.imaging.requests.post")
+@patch("imaging_api.services.imaging.get_project")
+def test_import_with_two_registered_pacs_uses_the_default_and_pings_no_other(mock_get_project, mock_post, headers):
+    """A second registration changes nothing for a retrieval: it names the default and leaves the other alone."""
+    xnat = _FakeXnat([_pacs(7, "ORTHANC", default=False), _pacs(9, "HOSPITAL_PACS")])
+    mock_post.return_value = _queued(9)
+
+    with patch("imaging_api.services.imaging.requests.get", side_effect=xnat.get):
+        assert resolve_default_pacs_id(headers) == 9
+        queue_image_import_request(_import_request(), headers)
+
+    assert xnat.pinged == [9]
+    assert mock_post.call_args.kwargs["json"]["pacsId"] == 9
+
+
+def test_ping_registered_pacs_lists_every_registered_pacs_and_pings_only_the_default(headers):
+    """The status stays the default's, as callers read it; each registration is listed beside it, not pinged."""
+    xnat = _FakeXnat([_pacs(7, "ORTHANC", default=False), _pacs(9, "HOSPITAL_PACS")])
+
+    with patch("imaging_api.services.imaging.requests.get", side_effect=xnat.get):
+        status = ping_registered_pacs(headers)
+
+    assert (status.pacs_id, status.successful) == (9, True)
+    assert xnat.pinged == [9]
+    assert len(xnat.listing_queries) == 1
+    assert status.model_dump(by_alias=True)["registered"] == [
+        {"pacsId": 7, "aeTitle": "ORTHANC", "default": False},
+        {"pacsId": 9, "aeTitle": "HOSPITAL_PACS", "default": True},
+    ]
+
+
+def test_ping_registered_pacs_with_one_pacs_lists_only_the_default(headers):
+    xnat = _FakeXnat([_pacs(7, "ORTHANC")])
+
+    with patch("imaging_api.services.imaging.requests.get", side_effect=xnat.get):
+        status = ping_registered_pacs(headers)
+
+    assert xnat.pinged == [7]
+    assert status.model_dump(by_alias=True)["registered"] == [{"pacsId": 7, "aeTitle": "ORTHANC", "default": True}]
+
+
+def test_ping_registered_pacs_is_not_held_back_by_a_pacs_that_does_not_answer(headers):
+    """XNAT's echo of a PACS it cannot reach takes minutes, so only the default is pinged here (FLIP#2015)."""
+    xnat = _FakeXnat([_pacs(7, "ORTHANC", default=False), _pacs(9, "HOSPITAL_PACS")])
+
+    def get(url: str, **kwargs: Any) -> MagicMock:
+        if url.endswith("/xapi/pacs/7/status"):
+            raise requests.exceptions.ReadTimeout("XNAT is still waiting on the echo")
+        return xnat.get(url, **kwargs)
+
+    with patch("imaging_api.services.imaging.requests.get", side_effect=get):
+        status = ping_registered_pacs(headers)
+
+    assert status.successful is True
+    assert status.registered is not None
+    assert [(p.pacs_id, p.default) for p in status.registered] == [(7, False), (9, True)]
+
+
+def test_ping_registered_pacs_leaves_out_a_registration_with_no_usable_id(headers):
+    xnat = _FakeXnat([{"aeTitle": "NO_ID", "defaultQueryRetrievePacs": False}, _pacs(9, "HOSPITAL_PACS")])
+
+    with patch("imaging_api.services.imaging.requests.get", side_effect=xnat.get):
+        status = ping_registered_pacs(headers)
+
+    assert xnat.pinged == [9]
+    assert status.registered is not None
+    assert [p.pacs_id for p in status.registered] == [9]

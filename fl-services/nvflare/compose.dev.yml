@@ -78,7 +78,6 @@ services:
       - USER=flip
       - LOGNAME=flip
       - FL_ADMIN_DIRECTORY=/app/admin
-      - DEBUG=${DEBUG}
       - LOG_LEVEL=${LOG_LEVEL}
       - FL_API_KEY=${FL_API_KEY}
       # Serves the FL API's route map (/docs, /redoc, /openapi.json), which is off anywhere else.
@@ -88,7 +87,6 @@ services:
       # empty-allow-list warning at startup. Every hub deployment sets it — see deploy/compose/compose.*.yml.
     ports:
       - "${FL_API_PORT}:8000"
-      - "127.0.0.1:${FL_API_DEBUG_PORT:-5679}:5679"
     volumes:
       # Provisioned secrets from provision/workspace-dev/ (gitignored)
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/flip-fl-api-net-${NET_NUMBER}/local:/app/admin/local
@@ -98,8 +96,6 @@ services:
       - ./provision/workspace-dev/net-${NET_NUMBER}/services/flip-fl-api-net-${NET_NUMBER}/transfer:/app/admin/transfer
       # Static code from fl-services/ (tracked in git)
       - ../../fl-services/nvflare/fl-api-base/fl_api:/app/fl_api
-      - ../../fl-services/nvflare/fl-api-base/tests:/app/tests
-      - ../../fl-services/nvflare/fl-api-base/.vscode:/app/.vscode
     command: ["/bin/bash", "/opt/flip/entrypoint.sh"]
 
   # Every write into the clients' kits, once, before they start (FLIP#1570), so the clients mount local/
@@ -155,6 +151,8 @@ services:
       dockerfile: Dockerfile
       args:
         BASE_REF: ${BASE_REF:-flare-fl-base:${DOCKER_FL_TAG:-dev}}
+        # The client syncs the segmentation extra on top of the base, so it takes the base's switch.
+        LOCAL_DEV: ${LOCAL_DEV:-false}
     environment:
       # Identity for the overridden uid -- see fl-server above.
       - HOME=/home/flip
@@ -191,6 +189,8 @@ services:
       dockerfile: Dockerfile
       args:
         BASE_REF: ${BASE_REF:-flare-fl-base:${DOCKER_FL_TAG:-dev}}
+        # The client syncs the segmentation extra on top of the base, so it takes the base's switch.
+        LOCAL_DEV: ${LOCAL_DEV:-false}
     environment:
       # Identity for the overridden uid -- see fl-server above.
       - HOME=/home/flip

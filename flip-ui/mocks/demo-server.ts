@@ -51,7 +51,7 @@ interface Tables {
     imageStatusByProject: Record<string, unknown>;
     cohortByQuery: Record<string, unknown>;
     snapshotsByProject: Record<string, unknown>;
-    stepByModel: Record<string, unknown>;
+    modelById: Record<string, unknown>;
     metricsByModel: Record<string, unknown>;
     logsByModel: Record<string, unknown>;
     filesByModel: Record<string, unknown>;
@@ -59,7 +59,7 @@ interface Tables {
     projectCount: (siteId: string) => number;
 }
 
-type Step = { creationTimestamp?: string };
+type ModelDetail = { creationTimestamp?: string };
 /** Projects approving a site: a site's `project_count` describes the exhibit, not the platform. */
 export const projectCountFor = (siteId: string, projects: readonly DemoProject[]): number =>
     projects.filter(demo => (demo.project as Project).approvedTrusts.some(trust => trust.id === siteId)).length;
@@ -72,7 +72,7 @@ const buildTables = (projects: readonly DemoProject[]): Tables => {
         imageStatusByProject: {},
         cohortByQuery: {},
         snapshotsByProject: {},
-        stepByModel: {},
+        modelById: {},
         metricsByModel: {},
         logsByModel: {},
         filesByModel: {},
@@ -87,7 +87,7 @@ const buildTables = (projects: readonly DemoProject[]): Tables => {
         tables.snapshotsByProject[project.id] = demo.cohortSnapshots;
         if (demo.imageStatus !== undefined) tables.imageStatusByProject[project.id] = demo.imageStatus;
         for (const [modelId, fixtures] of Object.entries(demo.modelFixtures)) {
-            tables.stepByModel[modelId] = fixtures.step;
+            tables.modelById[modelId] = fixtures.model;
             tables.metricsByModel[modelId] = fixtures.metrics;
             tables.logsByModel[modelId] = fixtures.logs;
             tables.filesByModel[modelId] = fixtures.files;
@@ -109,10 +109,10 @@ const byParam = (table: Record<string, unknown>, key?: string): Response => {
  *
  * Connection Status derives its state from `Date.now() - last_heartbeat`
  * (see utils/connection-health.ts), so serving a captured timestamp verbatim
- * made the public exhibit report the whole federation OFFLINE with "N incidents
- * need attention" — worsening by a day for every day the snapshot stayed up,
- * and contradicting /trust/health, which the app header reads as online
- * (FLIP#794 review). Only the clock-relative field is generated, because it is
+ * would make the public exhibit report the whole federation OFFLINE with "N
+ * incidents need attention" — worsening by a day for every day the snapshot
+ * stays up, and contradicting /trust/health, which the app header reads as
+ * online. Only the clock-relative field is generated, because it is
  * the only field whose meaning depends on when it is read. `project_count` is
  * the number of registered projects approving the site.
  */
@@ -160,9 +160,9 @@ const allProjects = (tables: Tables, query: Record<string, unknown>): unknown =>
  * rather than captured separately — one register, one source of truth.
  *
  * Models is a `canAccess: true` top-level nav item, so an unauthenticated
- * visitor lands on it directly; with no route registered it rendered the
+ * visitor lands on it directly; with no route registered it would render the
  * generic "Something went wrong" error over a permanent spinner on the public
- * exhibit (FLIP#794 review). The shape is IModelsPage (services/model-service.ts):
+ * exhibit. The shape is IModelsPage (services/model-service.ts):
  * a paginated IModelSummary list plus the per-status totals the status filter sums.
  * Like the real route, `search` and `project` narrow both the list and the counts,
  * while `status` narrows only the list, so the status filter keeps its counts when one is selected.
@@ -188,8 +188,8 @@ const allModels = (tables: Tables, query: Record<string, unknown>): unknown => {
                 ownerId: model.owner_id,
                 ownerName: DEMO_USER.name,
                 trusts: runTrusts,
-                // The hub sends it; the captured model rows don't, so read it off the step.
-                creationTimestamp: (tables.stepByModel[String(model.id)] as Step | undefined)?.creationTimestamp
+                // The hub sends it; the captured model rows don't, so read it off the model's own fixture.
+                creationTimestamp: (tables.modelById[String(model.id)] as ModelDetail | undefined)?.creationTimestamp
             }));
         })
         .filter(model => !search
@@ -216,8 +216,8 @@ const allModels = (tables: Tables, query: Record<string, unknown>): unknown => {
  * FL network status for the Connection Status page's nets card.
  *
  * Derived from the roster so the client names match the sites shown
- * everywhere else. Without these routes the card span never resolved and sat on
- * its spinner for every visitor (FLIP#794 review). `lastConnected` is
+ * everywhere else. Without this route the card span never resolves and sits on
+ * its spinner for every visitor. `lastConnected` is
  * generated at request time for the same reason as `liveTrusts` above.
  */
 const flNets = (): unknown => [{
@@ -247,7 +247,6 @@ export function makeDemoServer(options: { timing?: number; projects?: readonly D
             this.get(`${BASE}/trust/health`, () => new Response(200, undefined, trustHealth() as never));
             this.get(`${BASE}/trust`, () => new Response(200, undefined, liveTrusts(tables) as never));
             this.get(`${BASE}/fl/status`, () => new Response(200, undefined, flNets() as never));
-            this.get(`${BASE}/fl/:netName/status`, () => new Response(200, undefined, flNets() as never));
             this.get(`${BASE}/site/details`, () => new Response(200, undefined, siteDetails));
             this.get(`${BASE}/users/me/mfa/status`, () => new Response(200, undefined, {
                 enabled: true,
@@ -277,8 +276,8 @@ export function makeDemoServer(options: { timing?: number; projects?: readonly D
                 status: "APPROVED"
             })) as never));
 
-            this.post(`${BASE}/step/model/:modelId`, (_schema, request) =>
-                byParam(tables.stepByModel, request.params.modelId));
+            this.get(`${BASE}/model/:modelId`, (_schema, request) =>
+                byParam(tables.modelById, request.params.modelId));
             this.get(`${BASE}/model/job-types`, () => new Response(200, undefined, jobTypes));
             this.get(`${BASE}/model/:modelId/metrics`, (_schema, request) =>
                 byParam(tables.metricsByModel, request.params.modelId));

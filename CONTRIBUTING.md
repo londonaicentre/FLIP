@@ -139,8 +139,8 @@ above it) and the root `AGENTS.md` is skipped — you lose the repo's main instr
 
 ### Python environment management
 
-FLIP uses [UV](https://docs.astral.sh/uv) for all Python services. Each service has a `pyproject.toml` and a
-`.python-version` file in its root directory.
+FLIP uses [UV](https://docs.astral.sh/uv) for all Python services. Each service has a `pyproject.toml` in its root
+directory, and takes its Python version from the nearest `.python-version` file: its own, or the repository root's.
 
 To install dependencies for a service:
 
@@ -206,19 +206,21 @@ In development (`HUB` unset), `make up` **pulls** the repo-built service images
 instead of building them — each carries `image:` + `pull_policy: always` in the dev
 compose, and your local `src/` is bind-mounted on top, so editing a `.py` still
 hot-reloads against the pulled image. Startup is fast and matches the published
-`:stag` artifact's environment.
+`:stag` artifact's environment. That image carries no dev dependencies, so ruff, mypy and pytest run
+from each service's own venv on your host (`uv sync` in the service directory, then `make test`).
 
 ```bash
 make up                # pull GHCR images (default; requires `docker login ghcr.io`)
 make up BUILD=true     # rebuild the repo-built services from local source instead
 make help              # the hub and trust commands, grouped; `make -C trust help` for the trust verbs
+make help-dev          # every other root command, for platform developers
 ```
 
 Use `BUILD=true` when you've changed **dependencies** (`uv.lock`/`pyproject.toml`),
 system packages, or a `Dockerfile` — those live in the image layer, so a plain
 `make up` (which pulls) won't pick them up. `flip-ui` always builds locally (it has
 no GHCR image). `BUILD=true` also builds `omop-db` and the XNAT images (the latter
-deployed at the local-only `:dev` tag, so the swarm cannot swap them for the registry's;
+deployed at the local-only `:dev` tag, so a local build is never mistaken for the registry's;
 a second stack on the same host passes its own with `XNAT_TAG=<tag>`).
 Stag/prod (`HUB=stag|prod`) are unaffected: they run the prod
 compose with baked images and no bind-mounts.
@@ -364,7 +366,7 @@ services:
       context: ../path/to/service
       dockerfile: Dockerfile
     ports:
-      - "8080:8080"
+      - "${HUB_BIND_ADDRESS:-127.0.0.1}:8080:8080"
     volumes:
       - ../path/to/service:/app
     depends_on:
@@ -389,6 +391,6 @@ new-service/
 Optionally add Makefile shortcuts at the repository root:
 
 ```makefile
-new-service:
-    docker compose --project-directory deploy -f deploy/compose/compose.development.yml up -d new-service
+new-service: _check-compose-project-owner
+	$(DOCKER_COMMAND) up -d new-service
 ```

@@ -224,7 +224,12 @@ if [ "$CLUSTER_OK" = "true" ]; then
             || MISSING_KINDS="${MISSING_KINDS:+$MISSING_KINDS, }${kind}"
     done
     if [ -z "${CHART_KINDS:-}" ]; then
-        fail "The chart does not render with these values — run 'make template' to see why"
+        fail "The chart does not render with these values"
+        # CHART_RENDER_ERROR is helm's stderr from the Makefile's render: the error, never the rendered manifests.
+        [ -z "${CHART_RENDER_ERROR:-}" ] || printf '%s\n' "$CHART_RENDER_ERROR" | sed '/^$/d; s/^/      /'
+        # A deploy that names a kit renders with its override file, which a plain `make template` leaves out.
+        hint "Render it again: make -C trust/deploy/helm template${KIT:+ KIT=$KIT}${HUB:+ HUB=$HUB}${OVERRIDES_FILE:+ OVERRIDES_FILE=$OVERRIDES_FILE}"
+        hint "(with any VALUES_FILE, PLATFORM_VALUES or TAG this run was given)"
     elif [ -z "$MISSING_KINDS" ]; then
         pass "RBAC: can create every kind the chart renders in '${NAMESPACE}'"
     else

@@ -166,8 +166,9 @@ The script reports the checkpoint's structure, then loads it strictly into ``get
 
 .. note::
 
-   Aggregation turns integer ``num_batches_tracked`` buffers into floats. Strict loading casts them back, so it is
-   unaffected — but if you read the raw dictionary yourself, do not assume dtypes survive aggregation.
+   FLARE's aggregation turns integer ``num_batches_tracked`` buffers into floats. Strict loading casts them back, so
+   it is unaffected — but if you read the raw dictionary yourself, do not assume dtypes survive aggregation. Flower
+   apps never send those buffers, so their checkpoint carries the server model's own counters.
 
 
 .. _wrap-export-bundle:

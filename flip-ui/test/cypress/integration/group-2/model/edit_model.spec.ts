@@ -38,7 +38,7 @@ describe.skip("edit model", () => {
 
     describe("model has not began training - status is PENDING", () => {
         beforeEach(() => {
-            cy.intercept("POST", `/step/model/${validModel.id}`, { fixture: "model/getModel" })
+            cy.intercept("GET", `/model/${validModel.id}`, { fixture: "model/getModel" })
                 .as("getModel");
 
             cy.visit(`project/${validProject.id}/model/${validModel.id}`);
@@ -95,7 +95,7 @@ describe.skip("edit model", () => {
 
     describe("model which has began training - status is not PENDING", () => {
         beforeEach(() => {
-            cy.intercept("POST", `/step/model/${validModel.id}`, { fixture: "model/getModelPostTraining" })
+            cy.intercept("GET", `/model/${validModel.id}`, { fixture: "model/getModelPostTraining" })
                 .as("getModel");
 
             cy.visit(`project/${validProject.id}/model/${validModel.id}`);

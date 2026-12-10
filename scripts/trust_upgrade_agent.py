@@ -779,8 +779,8 @@ def verify(
     *,
     timeout_s: int = VERIFY_TIMEOUT_S,
     poll_s: int = VERIFY_POLL_S,
-    sleep=time.sleep,
-    now=time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, str]:
     """Poll /health until the site is up ON ``tag``. Returns (verified, what the last read said)."""
     budget = remaining_budget()

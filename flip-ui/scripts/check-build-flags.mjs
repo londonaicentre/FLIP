@@ -14,48 +14,21 @@
 
 // Wired into the `prebuild`, `prebuild:deploy` and `prebuild:demo` npm
 // hooks so it runs before every `npm run build*`, never before
-// `npm run dev`. Vite inlines `import.meta.env.VITE_LOCAL` /
-// `import.meta.env.VITE_DEMO` at build time and the surrounding
-// branches in src/utils/auth.ts and src/main.ts are
-// dead-code-eliminated when the flag is anything but "true" — so any
-// production-style build carrying either flag ships a bundle that
-// bypasses the Cognito session check on every guarded route and boots
-// a MirageJS mock instead of the real backend. The public demo build
-// is not exempt: `npm run build:demo` gets its flag from vite.config's
-// `define` for `--mode demo`, so VITE_DEMO must never be set in the
-// environment at all.
+// `npm run dev`. Vite inlines `import.meta.env.VITE_DEMO` and
+// `import.meta.env.VITE_E2E` at build time, and the branches they guard
+// in src/utils/auth.ts and src/main.ts survive only when the flag is
+// exactly "true" — so a production-style build carrying either flag
+// ships a bundle that bypasses the Cognito session check. The public
+// demo build is not exempt: `npm run build:demo` gets its flag from
+// vite.config's `define` for `--mode demo`, so VITE_DEMO must never be
+// set in the environment at all.
 
 import { pathToFileURL } from "node:url";
 
 /**
- * Returns a multi-line error message if the build should be blocked,
- * otherwise null. Exported so the unit test can pin the behaviour
- * without spawning a child process.
- *
- * @param {Record<string, string | undefined>} env
- * @returns {string | null}
- */
-export function checkViteLocal(env) {
-    if (env.VITE_LOCAL !== "true") return null;
-
-    return [
-        "Refusing to build flip-ui: VITE_LOCAL=true is set.",
-        "",
-        "VITE_LOCAL bypasses the Cognito session check in",
-        "src/utils/auth.ts and enables the MirageJS mock in src/main.ts.",
-        "Vite inlines this flag at build time, so any production-style",
-        "build with VITE_LOCAL=true ships an unauthenticated bundle.",
-        "",
-        "Unset VITE_LOCAL or set it to 'false' before running",
-        "'npm run build' or 'npm run build:deploy'. The flag is only",
-        "valid for 'npm run dev' against a mocked API."
-    ].join("\n");
-}
-
-/**
- * Message for a VITE_E2E misuse. Unlike VITE_LOCAL this flag has one
- * legitimate home — the Cypress dev server (`vite --mode e2e`, reading
- * .env.e2e) — so the caller decides legality from (mode, command) and
+ * Message for a VITE_E2E misuse. The flag has one legitimate home —
+ * the Cypress dev server (`vite --mode e2e`, taking it from
+ * the shell or .env.e2e) — so the caller decides legality from (mode, command) and
  * this only phrases the refusal.
  *
  * VITE_E2E arms the Cypress auth seam in src/utils/auth.ts, which takes
@@ -82,18 +55,19 @@ export function checkViteE2e(mode, command) {
         "key instead of Cognito. A browser without that fixture is never",
         "signed in, so every page refresh redirects to /auth/login.",
         "",
-        "The flag is valid only for the Cypress dev server, which loads",
-        "flip-ui/.env.e2e via 'npm run test:start' (vite --mode e2e).",
+        "The flag is valid only for the Cypress dev server ('npm run",
+        "test:start', vite --mode e2e), set for that run in the shell",
+        "or in flip-ui/.env.e2e.",
         "It must never appear in .env.development or in a built bundle."
     ].join("\n");
 }
 
 /**
- * Same contract as checkViteLocal, for the public-demo flag. VITE_DEMO
- * short-circuits the Cognito session check and boots the offline demo
- * MirageJS server (mocks/demo-server.ts) — an unauthenticated bundle,
- * exactly like VITE_LOCAL. The legitimate demo build never needs the
- * env var: `npm run build:demo` runs `vite build --mode demo`, and
+ * Returns a multi-line error message if the build should be blocked,
+ * otherwise null. VITE_DEMO short-circuits the Cognito session check and
+ * boots the offline demo MirageJS server (mocks/demo-server.ts) — an
+ * unauthenticated bundle. The legitimate demo build never needs the env
+ * var: `npm run build:demo` runs `vite build --mode demo`, and
  * vite.config.mts inlines the flag via `define` for that mode.
  *
  * @param {Record<string, string | undefined>} env
@@ -129,10 +103,9 @@ export function checkViteDemo(env) {
  */
 export function runCli(env, io) {
     // The prebuild hooks have no Vite mode, so an exported VITE_E2E here is
-    // unambiguously a shipping build — refuse it on the same axis as
-    // VITE_LOCAL. The mode-aware check lives in vite.config.mts.
-    const reason = checkViteLocal(env)
-        ?? checkViteDemo(env)
+    // unambiguously a shipping build. The mode-aware check lives in
+    // vite.config.mts.
+    const reason = checkViteDemo(env)
         ?? (env.VITE_E2E === "true" ? checkViteE2e() : null);
     if (reason) {
         io.error(reason);

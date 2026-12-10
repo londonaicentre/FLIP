@@ -14,10 +14,10 @@
 
 """Static guard: an EC2 host launched from a floating AMI must ignore changes to ``ami`` (FLIP#1281).
 
-The hosts read their image from Canonical's ``.../stable/current/.../ami-id`` SSM parameter, which
-moves with every Ubuntu release, and ``ami`` forces replacement. Without ``ignore_changes = [ami]``
-each new image replaces the host on the next apply — an unattended one in CI included — leaving it
-unprovisioned (``bastion.yml`` is not re-run). A deliberate replacement still launches from the current image, because
+The hosts read their image from a public ``/aws/service/...`` SSM parameter, which moves with every
+release of the image, and ``ami`` forces replacement. Without ``ignore_changes = [ami]``
+each new image replaces the host on the next apply, an unattended one in CI included. A deliberate
+replacement still launches from the current image, because
 ``ignore_changes`` suppresses updates, not the value used on create.
 
 Every ``aws_instance`` whose ``ami`` comes from an ``aws_ssm_parameter`` is discovered from source
@@ -75,5 +75,5 @@ def test_discovery_finds_the_known_hosts() -> None:
 def test_floating_ami_instance_ignores_ami(path: str, name: str, body: str) -> None:
     assert "ami" in _ignored_attributes(body), (
         f'{path}: aws_instance "{name}" reads a floating AMI but does not carry '
-        "lifecycle { ignore_changes = [ami] }, so every new Canonical image replaces it on the next apply"
+        "lifecycle { ignore_changes = [ami] }, so every new image replaces it on the next apply"
     )

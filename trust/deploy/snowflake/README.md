@@ -16,7 +16,7 @@ Tracking issue: FLIP#1582, part of the epic FLIP#1589.
 
 | Concern | Owner |
 |---|---|
-| Roles, warehouse, compute pools, database, schemas, stages, image repository, network rules | Terraform root `trust/deploy/terraform/snowflake/` (FLIP#1581) |
+| Roles, warehouse, compute pools, database, schemas, stages, image repository, network rules | The Terraform roots `trust/deploy/terraform/snowflake-identity/`, `snowflake-platform/` and `snowflake/` (FLIP#1581) |
 | Images, SECRET values, service specifications, the services themselves | This directory |
 | Object names both of the above use | [`naming.py`](naming.py), from the written contract |
 
@@ -35,7 +35,7 @@ trust's kit file, and never pass through Terraform variables or state.
 | `mirror_images.py` | GHCR to the account image repository, linux/amd64, digests recorded in `images.lock.json` |
 | `sync_snowflake_kit.py` | SECRET objects, the FL kit onto the `FL_KIT` stage, the governance document onto `GOVERNANCE`. The twin of `helm/sync_k8s_kit.py` |
 | `spcs_sql.py` | Emits the deploy SQL (`up`/`down`/`suspend`/`status`/`selftest`), and runs the one-shot jobs (`run-job`/`job-status`); the Makefile pipes it |
-| `scripts/` | What the one-shot job services run: `xnat-configure-spcs.sh`, `seed-orthanc-spcs.sh`, `smoke-cstore-spcs.sh`. Repo files so they can be read and reviewed on their own; `render_specs.py` inlines each into its spec |
+| `scripts/` | What the one-shot job services run: `xnat-configure-spcs.sh`, `seed-orthanc-spcs.sh`, `smoke-cstore-spcs.sh`, `selftest-spcs.sh`. Repo files so they can be read and reviewed on their own; `render_specs.py` inlines each into its spec |
 | `tests/` | The guards. No Snowflake account, no credentials, no network |
 
 `rendered/` and `images.lock.json` are generated and gitignored.
@@ -106,7 +106,7 @@ One SPCS service per container. All endpoints `public: false`.
 | `trust-api` | none | TRUST_API_KEY, TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `data-access-api` | stages COHORT_SNAPSHOTS, GOVERNANCE (read-only) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64 | HTTP 8000 |
 | `imaging-api` | stage IMAGES (all nets) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64, XNAT_SERVICE_PASSWORD | HTTP 8000 |
-| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_INTERNAL_SERVICE_KEY only | none |
+| `fl-client-net-<N>` | stage IMAGES `net-<N>/` only, stage FL_KIT `net-<N>/` read-only | TRUST_FL_CLIENT_KEY only (handed to the client as `TRUST_INTERNAL_SERVICE_KEY`) | none |
 | `xnat-web` | stages XNAT_ARCHIVE, CONVERTER_IO | XNAT_ADMIN_PASSWORD, XNAT_SERVICE_PASSWORD, XNAT_DB_PASSWORD | HTTP 8080, **TCP `XNAT_PORT`** |
 | `xnat-db` | block volume | XNAT_DB_ADMIN_PASSWORD, XNAT_DB_PASSWORD | TCP 5432 |
 | `orthanc` | block volume | ORTHANC_REGISTERED_USERS (composed by sync-kit) | HTTP 8042, **TCP 4242** |
@@ -139,10 +139,11 @@ service, schema and database names, so Compose's `http://imaging-api:8000` resol
 nowhere. Every inter-service URL (`IMAGING_API_URL`, `DATA_ACCESS_API_URL`, `XNAT_URL`,
 `PACS_HOST`, the XNAT JDBC URL) is built by `naming.Names.dns`.
 
-**The fl-client gets the trust-internal key and nothing else.** Researcher training code
-runs inside the fl-client as the same user as the client. A mapped `AES_KEY_BASE64` would
-let it pass data-access-api's cohort-admin gate and rewrite or delete a project's approved
-cohort (FLIP#857, `trust/AGENTS.md`). Its images mount is sliced to `net-<N>/` for the
+**The fl-client gets the derived fl-client key and nothing else.** Researcher training code
+runs inside the fl-client as the same user as the client. `sync-kit` stores
+`TRUST_FL_CLIENT_KEY`, derived from the kit's trust-internal key as `trust/Makefile` derives
+it, and the fl-client's spec maps only that, which opens its job's routes and not the ones
+that rewrite or delete a project's approved cohort (FLIP#857, `trust/AGENTS.md`). Its images mount is sliced to `net-<N>/` for the
 same reason the Compose client's bind mount is: imaging-api's returned paths live under
 `<IMAGES_DIR>/<NET_ID>/`, and the whole tree would be every other net's cached studies.
 
@@ -310,7 +311,7 @@ auth, except the service creates in `make up`. `FLIP_<CODE>_ADMIN` is **retired*
 | FL client services | `FLIP_<CODE>_FL` | created as that role, with no query warehouse |
 | dcm2niix jobs | `FLIP_<CODE>_CONVERTER` | started only by `CALL APP.CONVERT_SCAN` (Terraform workload root) |
 | Secrets (`sync-kit`) | `FLIP_<CODE>_DEPLOY` | `READ` to `FLIP_<CODE>_SVC`; the trust-internal key also to `FLIP_<CODE>_FL` |
-| Database, schemas, warehouse, pools, repository, stages | `FLIP_<CODE>_DEPLOY` | per the Terraform workload root |
+| Database, schemas, pools, repository, stages | `FLIP_<CODE>_DEPLOY` | per the Terraform workload root |
 
 **Why services are owned by the services role (FLIP#1578).** A service's OAuth token
 (`/snowflake/session/token`) carries the role that owns the service, and SPCS refuses
@@ -341,8 +342,9 @@ Terraform root: `CREATE DATABASE`, `CREATE COMPUTE POOL`, `EXECUTE TASK`. It has
 directory issues all work through **ownership**: an owner may grant privileges on its own
 objects without `MANAGE GRANTS`.
 
-Attaching `FLIP_<CODE>_HUB_EAI` to a service is deliberately **not** done here: hub egress
-is tracked by FLIP#1586, and the integration itself is created by the break-glass root.
+When the kit sets `HUB_EGRESS=true`, `make up` attaches `FLIP_<CODE>_HUB_EAI` to the two services that leave the
+account; by default it attaches nothing (see [Egress](#egress-the-one-integration-a-trust-may-attach)). The
+integration itself is created by the break-glass root.
 
 A kit that carries no value for a secret leaves that secret untouched and says so. That
 is not an error: a trust running no XNAT has no XNAT passwords, and nothing maps them.

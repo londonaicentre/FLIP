@@ -106,6 +106,12 @@ TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
     "XNAT_SERVICE_PASSWORD",
     "GRAFANA_ADMIN_PASSWORD",
 )
+# What trust/.env.example held before it took the mint placeholder (FLIP#1413): a kit scaffolded
+# from it may still carry them, and they no longer match the template.
+FORMER_TEMPLATE_PASSWORDS = {
+    "XNAT_ADMIN_PASSWORD": "admin",  # pragma: allowlist secret
+    "XNAT_SERVICE_PASSWORD": "flip",  # pragma: allowlist secret
+}
 
 # ─────────────────────────────────────────────────────────────────────
 # Output helpers
@@ -180,7 +186,7 @@ def is_filled(value: str | None) -> bool:
 
 def docker_swarm_state() -> str:
     """Return the local docker swarm state (`active`, `inactive`, etc.), `worker` for an active node that is
-    not a manager (`docker stack deploy` needs one), `permission-denied`, or `unavailable`."""
+    not a manager (XNAT's Container Service needs one for its job services), `permission-denied`, or `unavailable`."""
     try:
         result = subprocess.run(
             ["docker", "info", "--format", "{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}"],
@@ -281,7 +287,8 @@ def check_swarm() -> Check:
         return Check(
             "Docker swarm",
             Status.FAIL,
-            "active, but this node is a swarm worker: the XNAT stack deploy needs a manager",
+            "active, but this node is a swarm worker: XNAT's Container Service creates its jobs as swarm"
+            " services, which needs a manager",
             hints=["Run the trust on a swarm manager, or ask the swarm admin: docker node promote <this node>"],
         )
     if state == "unavailable":
@@ -294,7 +301,7 @@ def check_swarm() -> Check:
     return Check(
         "Docker swarm",
         Status.FAIL,
-        f"{state} (overlay networks require swarm mode)",
+        f"{state} (XNAT's Container Service runs its jobs, dcm2niix among them, as swarm services)",
         hints=["One-off host setup: docker swarm init"],
     )
 
@@ -1058,7 +1065,8 @@ def check_unrotated_passwords(
     unchanged = [
         key
         for key in TRUST_LOCAL_PASSWORD_KEYS
-        if key in kit_vars and (not kit_vars[key] or kit_vars[key] == template_vars.get(key))
+        if key in kit_vars
+        and (not kit_vars[key] or kit_vars[key] in (template_vars.get(key), FORMER_TEMPLATE_PASSWORDS.get(key)))
     ]
     if not unchanged:
         return Check("Trust-local passwords", Status.PASS, "all rotated from template defaults")
@@ -1701,7 +1709,7 @@ def main() -> None:
         help="Running as the gate of a make verb (up-onprem-trust, upgrade-onprem-trust): on READY, "
         "let it continue rather than suggest a command.",
     )
-    parser.add_argument("--out", type=Path, help="Also write the checklist as a JSON and markdown report here.")
+    parser.add_argument("--out", type=Path, help="Also write the checklist as a JSON, markdown and HTML report here.")
     args = parser.parse_args()
 
     # The governance and site-privacy checks run stdlib tomllib under this interpreter.

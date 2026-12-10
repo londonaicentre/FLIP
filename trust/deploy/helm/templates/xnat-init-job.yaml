@@ -151,6 +151,9 @@ spec:
             # A list is joined: a YAML list renders as "[a b]", one entry no sender matches.
             - name: PACS_STORE_SENDERS
               value: {{ if kindIs "slice" .Values.pacs.storeSenders }}{{ join "," .Values.pacs.storeSenders | quote }}{{ else }}{{ .Values.pacs.storeSenders | quote }}{{ end }}
+            # The PACS registered beside the default one above, as the JSON list the script reads.
+            - name: PACS_ADDITIONAL
+              value: {{ .Values.pacs.additional | default list | toJson | quote }}
             # Throttle: a production PACS may refuse further associations after a certain volume.
             - name: PACS_AVAILABILITY_DAYS
               value: {{ .Values.pacs.availability.days | quote }}

@@ -141,6 +141,20 @@ def test_get_xnat_users_admin_missing_last_modified(mock_get, headers):
 
 
 @patch("imaging_api.services.users.requests.get")
+def test_get_xnat_users_skips_a_profile_it_cannot_read(mock_get, headers, caplog):
+    """XNAT accepts e-mail addresses EmailStr refuses. One such account must not fail the listing, which
+    every e-mail lookup goes through."""
+    odd = {**_SAMPLE_USER_DICT, "username": "odd", "id": 99, "email": "odd@localhost"}
+    mock_get.return_value = MagicMock(status_code=200, json=MagicMock(return_value=[odd, _SAMPLE_USER_DICT]))
+
+    users = get_xnat_users(headers)
+
+    assert [user.username for user in users] == ["alice"]
+    assert "'odd'" in caplog.text
+    assert "odd@localhost" not in caplog.text
+
+
+@patch("imaging_api.services.users.requests.get")
 def test_get_xnat_users_failure(mock_get, headers):
     # An error page is not JSON: the status is checked first, so the error names it.
     mock_get.return_value = MagicMock(status_code=500, text="Server Error")

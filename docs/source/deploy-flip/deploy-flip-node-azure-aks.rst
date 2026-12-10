@@ -150,7 +150,9 @@ Operate and remove
 - ``make stop`` stops the cluster so its node stops billing. ``make start`` starts it again and admits your current IP
   to the API server.
 - After your IP changes, ``make allow-ip`` admits the new one.
-- ``make deploy KIT=<CODE> HUB=<env>`` redeploys or upgrades from the installed kit.
+- ``make deploy KIT=<CODE> HUB=<env>`` redeploys from the installed kit. To move the trust to a release, check out its
+  tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> KUBE_CONTEXT=flipaz-aks`` from the
+  repo root (:doc:`/sys-admin/admin-upgrading-sites`); the overlays the kit file records still apply.
 - ``make destroy`` (with the same ``SUBNET_ID``) removes the cluster and its network, and keeps the bootstrap layer.
 - ``make destroy-bootstrap``, run in ``trust/deploy/terraform/azure``, removes the bootstrap layer. It refuses while the
   cluster or a VM exists.

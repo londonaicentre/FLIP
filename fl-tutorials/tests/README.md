@@ -30,8 +30,8 @@ make -C fl-tutorials pytest-datasets   # dataset-tooling suites only (tests/data
 make -C fl-tutorials lint              # ruff only
 ```
 
-CI runs the same commands on every pull request touching `fl-tutorials/**`, `fl-apps/flower/**`
-or the flip-utils source/environment, and on pushes to main/develop
+CI runs the same commands on every pull request touching `fl-tutorials/**`, `fl-apps/**`,
+`scripts/check_tutorial_sync.sh` or the flip-utils source/environment, and on pushes to main/develop
 (`.github/workflows/fl-tutorials-tests.yml`), for both backends.
 
 ## Layout
@@ -83,7 +83,7 @@ never runs on an FL image — it has no business pulling `pandera`/`sqlglot` (ne
 the OMOP tables that tooling generates) into flip-utils' runtime environment.
 
 Those tests run against **each dataset's own uv project**, one pytest invocation per project
-(`DATASET_TEST_PROJECTS` in `fl-tutorials/Makefile`, currently `spleen cxr synthea brain_mri prostate ad_biomarkers`), each declaring
+(`DATASET_TEST_PROJECTS` in `fl-tutorials/Makefile`, currently `spleen cxr synthea brain_mri prostate ad_biomarkers arkplus`), each declaring
 what that dataset's tooling actually needs. `make -C fl-tutorials pytest-datasets` runs them all.
 
 The split is not just tidiness: it is the only thing in CI that checks a dataset's
@@ -122,7 +122,8 @@ radiographs while the model was being fed the transpose.
 
 The environment is **flip-utils'** (`flip-utils[nvflare,flower,full]` — monai, pydicom, torch, timm, sklearn),
 plus its `diffusion` group (matplotlib) for the image-generation tutorials' local plotting helpers,
-which no FL image carries. It is a superset of either FL image: each installs only its own backend
+which only the FLARE client image carries (through TotalSegmentator). It is a superset of either FL
+image: each installs only its own backend
 (`flip-utils[nvflare,full]` or `flip-utils[flower,full]`), so this suite does not catch a tutorial
 app importing the other backend; `flip-utils/tests/unit/test_backend_extras.py` checks per backend
 that `flip` itself does not. There is deliberately no `pyproject.toml`
@@ -163,7 +164,7 @@ reconstructed here, so the test asserts on the shipped code. The table also cove
 | `test_the_library_flag_only_works_when_sourced` | `SIM_TUTORIAL_LIB=1` exported into a real run is refused, not a silent successful no-op. |
 | `test_each_checkout_keeps_its_own_flwr_home` | The script exports `FLWR_HOME` under the checkout, whatever was set before, and git ignores it: shared, the local SuperLink's database lets another checkout's SuperLink on another port run this checkout's job (#2069). |
 | `test_the_arkplus_tutorials_declare_their_gpu_need` / `test_a_shipped_meta_json_has_the_shape_the_fl_api_accepts` | The three Ark+ tutorials declare their GPU need in their own `app_files/meta.json` (`resource_spec["@default"]`) rather than relying on a hub-wide default (FLIP#70), and every shipped FLARE `meta.json` (tutorials and fl-apps templates) holds only what the fl-api accepts — a malformed one would otherwise be refused only when training starts. |
-| `test_every_flower_tutorial_has_a_simulator_data_mapping` | Every `fl-tutorials/flower/<tutorial>/app` is named in the script's data-mapping `case`. |
+| `test_every_flower_tutorial_has_a_simulator_data_mapping` | Every `fl-tutorials/flower/<category>/<name>/app` is named in the script's data-mapping `case`. |
 | `test_main_flow_*` | The script end to end against the fakes (`flwr run` faked too, `pgrep` shimmed away from real processes, a synthetic `SIM_DATA_ROOT`): a completed run passes and the EHR mapping exports exactly `DEV_DATAFRAME` (no images dir); a failed run, a failed submission (`flwr run` non-zero) and a missing run id each fail with the right status. |
 | `test_app_loads_checkpoints_weights_only` (in `test_offline_apps.py`) | Every `torch.load` in a shipped app dir passes `weights_only=True` explicitly — an implicit default or `weights_only=False` unpickles arbitrary objects from the checkpoint. Host-side `process_tools/` conversions are outside the walked app dirs and stay exempt. |
 | `test_the_no_vocab_query_hands_the_app_the_same_cohort` (in `test_xray_no_vocab_query.py`) | The x-ray tutorials' `query_novocab.sql` (for a trust deployed with the Helm chart's `NO_VOCAB_LOAD=1`) returns the same studies, findings and `person_id`s as `query.sql`, both run in SQLite against one synthetic OMOP database: with the vocabulary for `query.sql`, without it for the copy. Its neighbours pin that `query.sql` really is empty without a vocabulary, that the two backends ship the same copy, and that the fixture covers Yes, No and an unrecorded answer for every finding. |

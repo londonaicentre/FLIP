@@ -22,8 +22,9 @@ Deploy components at the trust level:
 * OMOP Database ([omop-db](omop-db))
 * XNAT ([xnat](xnat))
 * Observability ([observability](observability)) — Grafana (host `GRAFANA_PORT` on loopback unless `TRUST_BIND_ADDRESS` says otherwise, container 3000),
-  Loki (host `LOKI_PORT`, container 3100) and an Alloy log collector (internal only, no published
-  port). Each trust runs its own; logs never leave the trust.
+  Loki (host `LOKI_PORT` on loopback always, container 3100) and an Alloy log collector (no published
+  port). The three share a network of their own, and Alloy collects only this trust's containers.
+  Each trust runs its own; logs never leave the trust.
 
 See also the dedicated README files under each folder.
 
@@ -255,16 +256,26 @@ and Orthanc together, because a tag describes the whole dataset state. Every con
 duplicated as a second directory or a suffixed filename. `HF_TRUST_DATA_REVISION` overrides the
 tag everywhere (`main` to work against files uploaded but not tagged yet; a sha to freeze one).
 
+A tag can be moved, so the seeders do not trust one: [`.data_manifest.json`](.data_manifest.json) beside
+the pin names the commit the tag was published at and the sha256 of every file under `omop-csv/`,
+`omop-vocab/` and `dicom/`. At the pinned version the OMOP tables and the DICOM sets are fetched at that
+commit and the DICOM vocabulary at the tag, and each is refused if its bytes differ, before it is loaded.
+Any other revision is refused unless `TRUST_DATA_UNPINNED=1` says to fetch it unchecked, which the
+omop-db and Orthanc Makefiles set when `HF_TRUST_DATA_REVISION` is overridden. (The spleen label
+uploader, a developer tool, still reads at the tag unchecked.) Publishing writes the manifest; commit it
+with the `.data_version` bump (`uv run publish_trust_data.py --version <tag> --manifest-only` writes it
+for a tag already published).
+
 Publishing a new version needs `hf auth login` with write access to the dataset. It is one commit
 that replaces exactly the artefacts that changed, plus one tag. An existing tag is never moved, so a published version means one set of bytes for good. The
 commit and the tag are separate calls to the Hub: if the second fails, the bytes sit on `main` with
 nothing pinning them and no consumer resolving them — re-run the same command to finish it.
 
 ```sh
-uv run orthanc/publish_dicom.py --project … --revision main --out orthanc/dist/dicom/<project>.tar.gz
+uv run orthanc/publish_dicom.py --project … --source … --revision main --out orthanc/dist/dicom/<project>.tar.gz
 make publish-trust-data VERSION=20261001 DRY_RUN=1 \
   OMOP_CSV=omop-db/data/canonical DICOM=orthanc/dist/dicom/<project>.tar.gz [CARD=…]
-make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001
+make publish-trust-data VERSION=20261001 …            # for real; then set .data_version to 20261001 and commit .data_manifest.json
 make publish-trust-data VERSION=20261001 OMOP_CSV=… DELETE=dicom/spleen_project.tar.gz   # retire a re-hosted set
 ```
 
@@ -371,6 +382,9 @@ delete by the *new* ids and leave the old rows beside them:
 make -C trust unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911   # the cut the trust holds
 make -C fl-tutorials seed-spleen KIT=GSTT                                              # the new cut, from the local tree
 ```
+
+`unseed` asks nothing. `DRY_RUN=1` counts what the PACS half would remove and skips the OMOP half, which has no dry
+run; `make -C trust unseed-omop` without `DRY_RUN` removes the rows.
 
 `seed-omop CLEAN=all` is the blunt alternative (every project's rows go first); `populate` on the
 build stack is the same loader with that mode.
@@ -482,8 +496,13 @@ Two things to know:
 - **It is registered only when `MONAI_LABEL=true`.** `make xnat-configure` gates it (see
   `xnat-configure-export-mask` in `trust/xnat/Makefile`), so a trust without MONAI Label gets
   neither the converter command nor the subscription. **If you enable MONAI Label on a trust
-  that was already up, re-run `make -C trust/xnat xnat-configure KIT=<CODE>`** (or bring XNAT
-  up again) — otherwise the annotation UI works but masks are never converted.
+  that was already up, re-run `xnat-configure`** — otherwise the annotation UI works but masks
+  are never converted. On a deployed trust that is
+  `make -C trust/xnat xnat-configure KIT=<CODE> HUB=<env> XNAT_PROJECT=flip-xnat` (without
+  `HUB=` the trust's kit is not read, so `MONAI_LABEL` stays false and the step is skipped), and
+  `upgrade-trust` re-runs it too. In development it is
+  `make -C trust/xnat xnat-configure KIT=<CODE> XNAT_PROJECT=xnat<N>`, `<N>` the trust's FL kit
+  slot number.
 - **The converter is FLIP-built:** `ghcr.io/londonaicentre/xnat-export-mask:<version>`, from
   [`xnat/export-mask/`](xnat/export-mask/), pinned by an immutable version tag in
   `export_mask_command.json`. It runs on the trust network with the XNAT credentials the
@@ -650,4 +669,4 @@ make -C data-access-api integration_test
 
 The seed data lives in [`trust-api/tests/integration/fixtures/omop_seed.sql`](trust-api/tests/integration/fixtures/omop_seed.sql) and follows the MI-CDM shape — `image_occurrence` joined to `concept` for modality lookups. Counts there match the assertions in `test_cohort_query.py` and `test_cohort_endpoint.py` (24 patients, 20 of them with imaging; 32 image occurrences). When adjusting the seed, update both. The trust-api side mocks nothing on the HTTP boundary — the only stub is an in-process HTTP server that catches the trust-api → flip-api callback (the hub leg is deliberately out of scope, see issue #369).
 
-Both Make targets are also wired into CI via dedicated jobs in `test_trust_trust_api.yml` and `test_trust_data_access_api.yml`.
+Both suites also run in CI, in dedicated jobs in `test_trust_trust_api.yml` and `test_trust_data_access_api.yml`, which run the Make targets' steps one by one rather than the targets themselves.
