@@ -152,7 +152,7 @@ def _env_file(tmp_path: Path, **changes: str | None) -> Path:
 
 
 @pytest.mark.parametrize("hub", ["", "stag", "prod"])
-@pytest.mark.parametrize("goal", ["lint", "fmt-check", "tflint-lint", "checkov-lint", "help", "trigger-builds"])
+@pytest.mark.parametrize("goal", ["lint", "fmt-check", "tflint-lint", "checkov-lint", "test", "help", "trigger-builds"])
 def test_a_static_goal_needs_no_env_file(goal: str, hub: str, tmp_path: Path) -> None:
     result = _make_dry_run(goal, f"HUB={hub}", tmp_path=tmp_path)
     assert result.returncode == 0, result.stderr
