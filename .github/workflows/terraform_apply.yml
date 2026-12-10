@@ -693,11 +693,12 @@ jobs:
   # The counts the gate needed to see at 0. Terraform no longer owns them
   # (ecs_services.tf, ignore_changes = [desired_count]), so this is what brings
   # the services back after an apply: the "no manual steps" half of the start
-  # path.
+  # path. always(): without it the skipped FL quiescence wait upstream skips this
+  # job too (FLIP#2451).
   restore-staging-services:
     name: Restore the staging ECS services
     needs: [apply]
-    if: github.ref_name != 'main' && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true' && vars.TF_STAG_DISABLED != 'true'
+    if: always() && github.ref_name != 'main' && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true' && vars.TF_STAG_DISABLED != 'true'
     uses: ./.github/workflows/staging_lifecycle.yml
     permissions:
       contents: read
@@ -727,7 +728,7 @@ jobs:
   staging-end-to-end:
     name: End to end check against staging
     needs: [apply, restore-staging-services]
-    if: github.ref_name != 'main' && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true' && vars.TF_STAG_DISABLED != 'true'
+    if: always() && github.ref_name != 'main' && needs.apply.result == 'success' && needs.apply.outputs.applied == 'true' && vars.TF_STAG_DISABLED != 'true'
     runs-on: ubuntu-latest
     # Required, not cosmetic. LZA_WEB_EDGE_DOMAIN is an aws-stag environment
     # variable, not a repository one, so a job with no environment reads it as
