@@ -126,6 +126,9 @@ export type AuthErrorCode =
     // user is NOT MFA-enabled despite a clean code check. The store treats this
     // differently from a wrong code (secret consumed, state reset).
     | "MFA_PREFERENCE_FAILED"
+    // The identity provider rejected the app itself (client id, realm), so no
+    // credentials can work; the message says what to fix.
+    | "MISCONFIGURED"
     | "UNSUPPORTED";
 
 /**
