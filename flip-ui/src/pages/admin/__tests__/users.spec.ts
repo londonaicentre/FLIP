@@ -111,8 +111,6 @@ vi.mock("@/router", () => ({
     default: { push: vi.fn() }
 }));
 
-vi.mock("@/utils/route-validator", () => ({ canAccessRoute: vi.fn().mockResolvedValue(true) }));
-
 const stubs = {
     AiButton: {
         inheritAttrs: false,
@@ -138,7 +136,7 @@ const stubs = {
     },
     RegisterUserModal: {
         name: "RegisterUserModal",
-        props: ["dialog"],
+        props: ["dialog", "trusts"],
         emits: ["close-modal", "on-success"],
         template: "<div data-test='register-user-modal' :data-dialog='dialog' />"
     },
@@ -146,7 +144,10 @@ const stubs = {
         props: ["roleName", "suffix", "dense"],
         template: "<span data-test='role-badge'>{{ roleName }}{{ suffix ? ' · ' + suffix : '' }}</span>"
     },
-    UserAvatar: { template: "<div data-test='user-avatar' />" }
+    UserAvatar: {
+        props: ["roleName"],
+        template: "<div data-test='user-avatar' :data-role='roleName' />"
+    }
 };
 
 const USERS: IUser[] = [
@@ -189,8 +190,15 @@ const ROLES = [
     }
 ];
 
-function mountPage(options: { users?: IUser[]; roles?: typeof ROLES; totalRecords?: number } = {}) {
-    const { users = USERS, roles = ROLES, totalRecords = users.length } = options;
+interface IMountOptions {
+    users?: IUser[];
+    roles?: typeof ROLES;
+    totalRecords?: number;
+    permissions?: string[];
+}
+
+function mountPage(options: IMountOptions = {}) {
+    const { users = USERS, roles = ROLES, totalRecords = users.length, permissions = ["CanManageUsers"] } = options;
     userPage.value = {
         data: users,
         totalPages: 1,
@@ -205,7 +213,7 @@ function mountPage(options: { users?: IUser[]; roles?: typeof ROLES; totalRecord
             plugins: [createTestingPinia({
                 createSpy: vi.fn,
                 stubActions: false,
-                initialState: { auth: { user: { permissions: ["CanManageUsers"] } } }
+                initialState: { auth: { user: { permissions } } }
             })],
             stubs
         }
@@ -249,10 +257,35 @@ afterEach(() => {
 });
 
 describe("admin/users", () => {
+    describe("route guard", () => {
+        it("sends a user without CanManageUsers to Projects", async () => {
+            mountPage({ permissions: [] });
+            await flushPromises();
+
+            expect(mockRouteChangeViewProjects).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps a user with CanManageUsers on the page", async () => {
+            mountPage();
+            await flushPromises();
+
+            expect(mockRouteChangeViewProjects).not.toHaveBeenCalled();
+        });
+    });
+
     it("renders a row per user once data lands", async () => {
         const wrapper = mountPage();
         await nextTick();
         expect(wrapper.findAll("[data-test='user']")).toHaveLength(2);
+    });
+
+    it("gives each row an avatar and a badge for the user's role", async () => {
+        const wrapper = mountPage();
+        await nextTick();
+
+        const rows = wrapper.findAll("[data-test='user']");
+        expect(rows.map(r => r.find("[data-test='user-avatar']").attributes("data-role"))).toEqual(["Admin", "Data Scientist"]);
+        expect(rows.map(r => r.find("[data-test='role-badge']").text())).toEqual(["Admin", "Data Scientist"]);
     });
 
     it("selecting a user reveals the editor pane", async () => {
@@ -270,6 +303,29 @@ describe("admin/users", () => {
         await wrapper.find("[data-test='user-search']").setValue("bob");
         expect(wrapper.findAll("[data-test='user']")).toHaveLength(1);
         expect(wrapper.text()).toContain("Bob");
+    });
+
+    it.each([
+        ["email", "bob@example"],
+        ["organisation", "org b"],
+        ["role", "data scientist"]
+    ])("search also matches the %s", async (_field, query) => {
+        const wrapper = mountPage();
+        await nextTick();
+        await wrapper.find("[data-test='user-search']").setValue(query);
+
+        const rows = wrapper.findAll("[data-test='user']");
+        expect(rows).toHaveLength(1);
+        expect(rows[0].text()).toContain("Bob");
+    });
+
+    it("says so when no user matches the search", async () => {
+        const wrapper = mountPage();
+        await nextTick();
+        await wrapper.find("[data-test='user-search']").setValue("no-such-user");
+
+        expect(wrapper.findAll("[data-test='user']")).toHaveLength(0);
+        expect(wrapper.text()).toContain("No users match your search.");
     });
 
     it("countSummary changes shape between paginated, searched, and empty pages", async () => {
@@ -292,6 +348,14 @@ describe("admin/users", () => {
         };
         await nextTick();
         expect(wrapper.find("[data-test='user-count']").text()).toBe("0 of 42");
+    });
+
+    it("counts from the rows on hand when the page carries no paging totals", async () => {
+        const wrapper = mountPage();
+        userPage.value = { data: USERS } as IUserPage;
+        await nextTick();
+
+        expect(wrapper.find("[data-test='user-count']").text()).toBe("1–2 of 2");
     });
 
     it("editing the name flips the dirty flag and unlocks Save User", async () => {
@@ -394,9 +458,15 @@ describe("admin/users", () => {
 
         expect(mockUpdateUserRoles).toHaveBeenCalledWith("u1", ["r-data"], null);
         expect(mockUpdateUserProfile).not.toHaveBeenCalled();
+        expect(mockSnackbarSuccess).toHaveBeenCalledWith({
+            text: "The user has been updated.",
+            title: "User updated"
+        });
+        // A saved record is clean again, so Save locks.
+        expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeDefined();
     });
 
-    it("surfaces an error snackbar when saveUser rejects", async () => {
+    it("surfaces an error snackbar and keeps the edit unsaved when saveUser rejects", async () => {
         mockUpdateUserProfile.mockRejectedValue(new Error("boom"));
         const wrapper = mountPage();
         await nextTick();
@@ -406,6 +476,9 @@ describe("admin/users", () => {
         await flushPromises();
 
         expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Update failed" }));
+        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
+        // The record stays dirty, so the operator can retry.
+        expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeUndefined();
     });
 
     it("disable button opens the confirm modal; confirming calls updateUserDisabledState and shows success", async () => {
@@ -629,8 +702,7 @@ describe("admin/users", () => {
     });
 
     it("resetPassword reports a failure as a failure instead of a success", async () => {
-        // The success snackbar used to fire before the reset had even been
-        // attempted, so a rejected reset read as done.
+        // The success snackbar waits for the reset to resolve, so a rejected reset never reads as done.
         mockResetUserPassword.mockRejectedValue(new Error("LimitExceededException"));
         const wrapper = mountPage();
         await nextTick();
@@ -666,6 +738,21 @@ describe("admin/users", () => {
         expect(disabledBtn.attributes("data-tooltip")).toBe("Not available with this sign-in backend");
     });
 
+    it("Reset MFA button opens its confirmation dialog and resets nothing until confirmed", async () => {
+        const wrapper = mountPage();
+        await nextTick();
+        expect(wrapper.find("[data-test='reset-mfa-btn']").exists()).toBe(false);
+        await wrapper.findAll("[data-test='user']")[0].trigger("click");
+
+        const mfaModal = () => wrapper.findAllComponents({ name: "AiConfirmModal" })
+            .find(c => c.props("confirmationText")?.includes("Reset this user's MFA"))!;
+        expect(mfaModal().props("dialog")).toBe(false);
+
+        await wrapper.find("[data-test='reset-mfa-btn']").trigger("click");
+        expect(mfaModal().props("dialog")).toBe(true);
+        expect(mockResetUserMfa).not.toHaveBeenCalled();
+    });
+
     it("resetMfa success shows the success snackbar", async () => {
         mockResetUserMfa.mockResolvedValue(undefined);
         const wrapper = mountPage();
@@ -693,6 +780,7 @@ describe("admin/users", () => {
         await flushPromises();
 
         expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "MFA reset failed" }));
+        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
     });
 
     it("register-user button opens RegisterUserModal", async () => {
@@ -702,6 +790,14 @@ describe("admin/users", () => {
         expect(modal.props("dialog")).toBe(false);
         await wrapper.find("[data-test='register-user-btn']").trigger("click");
         expect(modal.props("dialog")).toBe(true);
+    });
+
+    it("hands RegisterUserModal an empty trust list until the trusts load", async () => {
+        trustsPage.value = undefined;
+        const wrapper = mountPage();
+        await nextTick();
+
+        expect(wrapper.findComponent({ name: "RegisterUserModal" }).props("trusts")).toEqual([]);
     });
 
     it("RegisterUserModal on-success mutates the user list", async () => {

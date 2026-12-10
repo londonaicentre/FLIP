@@ -27,7 +27,8 @@ const owner = {
     isDisabled: false
 };
 
-function mountProjectUsers(props: Record<string, unknown> = {}) {
+// Pass `{ AiButton: false, AiInput: false, Form: false }` as stubOverrides to render the real form.
+function mountProjectUsers(props: Record<string, unknown> = {}, stubOverrides: Record<string, false> = {}) {
     // Cast: some tests omit `users` to exercise the `withDefaults` fallback,
     // which TypeScript can't model.
     return mount(ProjectUsers, {
@@ -70,7 +71,8 @@ function mountProjectUsers(props: Record<string, unknown> = {}) {
                     name: "Form",
                     emits: ["submit"],
                     template: "<form><slot /></form>"
-                }
+                },
+                ...stubOverrides
             }
         }
     });
@@ -115,7 +117,7 @@ describe("ProjectUsers — the list", () => {
     });
 
     test("lists the signed-in user like any other member", () => {
-        // The pinia user is "current-user"; the list no longer hides whoever is viewing.
+        // The pinia user is "current-user": the viewer is listed and removable like any member.
         const wrapper = mountProjectUsers({
             users: [owner, {
                 id: "current-user",
@@ -140,6 +142,22 @@ describe("ProjectUsers — the list", () => {
         await wrapper.find("[data-test=remove-user-0-project-btn]").trigger("click");
 
         expect(wrapper.emitted("updatedUsers")?.at(-1)?.[0]).toEqual([owner]);
+    });
+});
+
+describe("ProjectUsers — add-user form", () => {
+    test("enables the Add button only once an address has been entered", async () => {
+        const wrapper = mountProjectUsers({ users: [] }, {
+            AiButton: false,
+            AiInput: false,
+            Form: false
+        });
+        const addButton = wrapper.find("[data-test=add-user-project-btn]");
+        expect(addButton.attributes("disabled")).toBeDefined();
+
+        await wrapper.find("[data-test=add-user-project-input]").setValue("new@e.com");
+
+        expect(addButton.attributes("disabled")).toBeUndefined();
     });
 });
 

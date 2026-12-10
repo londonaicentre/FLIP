@@ -11,17 +11,15 @@
  * limitations under the License.
  */
 
-
-
 import { mount } from "@vue/test-utils";
-import { createPinia } from "pinia";
+import { describe, expect, test } from "vitest";
 
 import AiFooter from "../AiFooter.vue";
 
 describe("Ai Footer", () => {
-    test("Renders Component", () => {
-        const comp = mount(AiFooter, { global: { plugins: [createPinia()] } });
+    test("renders its slot content", () => {
+        const comp = mount(AiFooter, { slots: { default: "<button>Save</button>" } });
 
-        expect(comp.element).toMatchSnapshot();
+        expect(comp.find("button").text()).toBe("Save");
     });
 });

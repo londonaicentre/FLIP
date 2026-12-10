@@ -15,6 +15,7 @@
 
 
 import { flushPromises, mount } from "@vue/test-utils";
+import { describe, expect, test, vi } from "vitest";
 
 import AiConfirmModal from "../AiConfirmModal.vue";
 
@@ -41,10 +42,44 @@ describe("Ai ConfirmModal", () => {
         };
     }
 
-    test("Renders Component", () => {
-        const comp = mount(AiConfirmModal);
+    test("shows the dialog only while `dialog` is true", async () => {
+        // The real transitions, so `dialog` decides what renders.
+        const comp = mount(AiConfirmModal, {
+            props: {
+                dialog: false,
+                continueAction: () => {},
+                confirmationText: "Delete this model?"
+            },
+            global: {
+                renderStubDefaultSlot: true,
+                stubs: {
+                    TransitionRoot: false,
+                    TransitionChild: false
+                }
+            }
+        });
+        expect(comp.text()).not.toContain("Delete this model?");
 
-        expect(comp.element).toMatchSnapshot();
+        await comp.setProps({ dialog: true });
+        expect(comp.text()).toContain("Delete this model?");
+
+        // The leave transition ends on a timer before the dialog unmounts.
+        await comp.setProps({ dialog: false });
+        await vi.waitFor(() => expect(comp.text()).not.toContain("Delete this model?"));
+    });
+
+    test("emits closeModal(false) from the Close button", async () => {
+        const comp = mount(AiConfirmModal, {
+            global: { renderStubDefaultSlot: true },
+            props: {
+                dialog: true,
+                continueAction: () => {}
+            }
+        });
+
+        await comp.find("[data-test=close-modal-btn]").trigger("click");
+
+        expect(comp.emitted("closeModal")).toEqual([[false]]);
     });
 
     describe("schema (exposed via defineExpose)", () => {

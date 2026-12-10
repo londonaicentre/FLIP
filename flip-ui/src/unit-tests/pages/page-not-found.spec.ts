@@ -90,10 +90,4 @@ describe("Page Not Found", () => {
         expect(link.text()).toBe("Contact the service desk");
         expect(link.attributes("href")).toBe("mailto:aicentreflip@gmail.com");
     });
-
-    it("renders the component successfully", () => {
-        const component = mountPage();
-
-        expect(component.element).toMatchSnapshot();
-    });
 });
