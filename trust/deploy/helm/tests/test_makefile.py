@@ -561,8 +561,7 @@ def test_undeploy_goes_through_the_record_the_operator_names(tmp_path):
 
 def test_stage_kit_reads_the_mounted_kit_path_with_the_auto_upgrade_driver(tmp_path):
     """Its `helm get values` runs in $(shell), which make before 4.4 does not hand an exported HELM_DRIVER."""
-    kit = tmp_path / "kit.env"
-    kit.write_text("FLIP_DATA_ROOT=/data/flip/ABC-stag\nK8S_AUTO_UPGRADE=true\n")
+    kit = _kit(tmp_path, "K8S_AUTO_UPGRADE=true")
     (tmp_path / "src" / "startup").mkdir(parents=True)
     args = ["KIT=ABC", "HUB=stag", f"KIT_FILE={kit}", f"KIT_SRC={tmp_path / 'src'}", "KUBE_CONTEXT=c"]
     _, calls = _driver_make(tmp_path, "configmap", "-n", "stage-kit", *args)

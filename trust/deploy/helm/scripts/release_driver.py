@@ -150,7 +150,7 @@ def print_driver(release: str, namespace: str, kubectl: str = "kubectl") -> int:
     and the release was not found in the other.
     """
     holders, unreadable = [], False
-    for driver, kind in ((SECRET, "secrets"), (CONFIGMAP, "configmaps")):
+    for kind in ("secrets", "configmaps"):
         try:
             names = _kubectl_names(kubectl, ["get", kind, "-n", namespace, "-l", "owner=helm", "--request-timeout=15s"])
         except (subprocess.CalledProcessError, OSError) as exc:
@@ -159,7 +159,7 @@ def print_driver(release: str, namespace: str, kubectl: str = "kubectl") -> int:
             print(f"could not read the Helm release records in {kind}: {why}", file=sys.stderr)
             continue
         if release in release_names(names, kind):
-            holders.append(driver)
+            holders.append(kind[:-1])  # Helm names each driver after the kind it stores in
     if not holders:
         return 2 if unreadable else 0
     if len(holders) == 2:
