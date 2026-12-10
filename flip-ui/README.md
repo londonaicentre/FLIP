@@ -138,7 +138,7 @@ copy to keep in sync.
 | `KEYCLOAK_PUBLIC_URL` | Base URL of Keycloak as the **browser** reaches it, e.g. `http://localhost:8081` (required when `AUTH_BACKEND=keycloak`; emitted as `window.KEYCLOAK_URL`) |
 | `KEYCLOAK_REALM` | Keycloak realm (required when `AUTH_BACKEND=keycloak`) |
 | `KEYCLOAK_CLIENT_ID` | Keycloak public client the UI signs in with (required when `AUTH_BACKEND=keycloak`) |
-| `CENTRAL_HUB_API_URL` | Full base URL of the flip-api backend, including `/api` |
+| `CENTRAL_HUB_API_URL` | Full base URL of the flip-api backend, including `/api` (required) |
 | `BLACKLISTED_MODEL_FILES` | Comma-separated file names to reject in model uploads |
 | `VITE_DEMO` | Selects the public demo bundle (bypasses Cognito, offline Mirage API). **Never set this in the environment — see warning below**; it is inlined automatically by `npm run build:demo` / `npm run demo` (`--mode demo`). |
 
@@ -240,23 +240,26 @@ not by feature: it only balances the CI matrix shards. To add a spec, put it in 
 
 #### Run the full suite locally
 
-Set `VITE_E2E` in the shell for this run (or in `.env.e2e`), never in `.env.development`. It arms the Cypress auth
+Set `VITE_E2E` for this run only (on the command line, as below, or in `.env.e2e`), never in `.env.development`
+or exported into your shell. It arms the Cypress auth
 seam in `src/utils/auth.ts`, which takes the signed-in user from the `cypress.auth.user` localStorage key instead of
 Cognito. Vite also loads `.env.development` for `npm run dev` and `make ui`, so the flag there would send every
 page refresh to /auth/login while your real Cognito tokens sit unused. `vite.config.mts` refuses to start with
 the flag set in any mode but `e2e`, so a misplaced flag fails loudly.
 
-The other values are dummies (the suite mocks Cognito and the API) and must be in the shell environment, as in CI:
+The other values are dummies (the suite mocks Cognito and the API) and must be in the process environment, as in CI:
 the `pretest:start` hook writes `public/js/window.js` from the shell, not from an env file. `CENTRAL_HUB_API_URL`
 has no `/api` because the spec intercepts are path-only (`/projects/*`).
 
 ```bash
 cd flip-ui
 npm install
-export VITE_E2E=true CENTRAL_HUB_API_URL=http://localhost:8080 AUTH_BACKEND=cognito \
+# env scopes the variables to this one command: an exported VITE_E2E would make a later
+# `npm run dev` or `npm run build` in the same shell refuse to start.
+env VITE_E2E=true CENTRAL_HUB_API_URL=http://localhost:8080 AUTH_BACKEND=cognito \
     AWS_COGNITO_USER_POOL_ID=eu-west-2_DUMMY1234 AWS_COGNITO_APP_CLIENT_ID=dummyclientid1234567890ab \
-    BLACKLISTED_MODEL_FILES=flip.py,server_app.py
-npm run test:ci            # boots the dev server on :4173 and runs cypress
+    BLACKLISTED_MODEL_FILES=flip.py,server_app.py \
+    npm run test:ci        # boots the dev server on :4173 and runs cypress
 ```
 
 `make e2e_test` does the same from a `.env.e2e` holding those variables, one `NAME=value` per line, and runs

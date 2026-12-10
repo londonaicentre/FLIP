@@ -21,7 +21,7 @@ export default defineConfig(({ mode, command }) => {
     const env = loadEnv(mode, process.cwd());
 
     // VITE_E2E is legal only for the Cypress dev server (`vite --mode e2e`,
-    // reading .env.e2e); checkViteE2e explains the stake. Refusing on
+    // taking it from the shell or .env.e2e); checkViteE2e explains the stake. Refusing on
     // `command === "build"` as well as on a mode mismatch matters — the mode
     // check alone still lets `vite build --mode e2e` inline the Cypress auth
     // seam into a shippable dist/.

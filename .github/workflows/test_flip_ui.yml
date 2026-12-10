@@ -117,10 +117,9 @@ jobs:
     timeout-minutes: 30
     # Export Cognito + API config to every step. flip-ui/scripts/generate-
     # window-js.sh (run via the `pretest:start` npm hook before vite boots)
-    # reads these from the shell env and emits `public/js/window.js`. Without
-    # the Cognito ids it exits; without CENTRAL_HUB_API_URL it falls back to
-    # `http://localhost:8080/api`, and the spec intercepts (path-only, no
-    # `/api` prefix) silently miss every request. The dev server
+    # reads these from the shell env and emits `public/js/window.js`. It
+    # refuses to run without CENTRAL_HUB_API_URL or the Cognito ids, so the
+    # dev server never starts. The dev server
     # (`vite --mode e2e`) takes VITE_E2E from this env too.
     #
     # CENTRAL_HUB_API_URL deliberately omits the `/api` segment used in

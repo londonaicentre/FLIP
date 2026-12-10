@@ -27,8 +27,8 @@ import { pathToFileURL } from "node:url";
 
 /**
  * Message for a VITE_E2E misuse. The flag has one legitimate home —
- * the Cypress dev server (`vite --mode e2e`, reading
- * .env.e2e) — so the caller decides legality from (mode, command) and
+ * the Cypress dev server (`vite --mode e2e`, taking it from
+ * the shell or .env.e2e) — so the caller decides legality from (mode, command) and
  * this only phrases the refusal.
  *
  * VITE_E2E arms the Cypress auth seam in src/utils/auth.ts, which takes
@@ -55,8 +55,9 @@ export function checkViteE2e(mode, command) {
         "key instead of Cognito. A browser without that fixture is never",
         "signed in, so every page refresh redirects to /auth/login.",
         "",
-        "The flag is valid only for the Cypress dev server, which loads",
-        "flip-ui/.env.e2e via 'npm run test:start' (vite --mode e2e).",
+        "The flag is valid only for the Cypress dev server ('npm run",
+        "test:start', vite --mode e2e), set for that run in the shell",
+        "or in flip-ui/.env.e2e.",
         "It must never appear in .env.development or in a built bundle."
     ].join("\n");
 }
