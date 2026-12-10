@@ -96,7 +96,7 @@ import { onBeforeMount, ref } from "vue";
 import { object } from "yup";
 
 import { keycloakResetCredentialsUrl } from "@/auth/keycloak-provider";
-import { AccountActionRequiredError, SignInStep } from "@/auth/provider";
+import { AccountActionRequiredError, AuthError, SignInStep } from "@/auth/provider";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiInput from "@/components/AiInput/AiInput.vue";
 import { routeChange } from "@/router";
@@ -190,6 +190,11 @@ const submit = async (v: unknown): Promise<void> => {
                     window.open(actionUrl, "_blank", "noopener,noreferrer");
                 }
             }, 60_000);
+        } else if (e instanceof AuthError && e.code === "MISCONFIGURED") {
+            Snackbar.error({
+                title: "Sign-in is misconfigured",
+                text: e.message
+            });
         } else {
             Snackbar.show({
                 type: "error",

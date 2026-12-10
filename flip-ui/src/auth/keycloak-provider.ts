@@ -278,8 +278,17 @@ export class KeycloakAuthProvider implements AuthProvider {
             // completes it in Keycloak's own UI.
             return new AccountActionRequiredError(keycloakAccountUrl(this.cfg), description);
         }
-        if (error === "invalid_grant" || error === "unauthorized_client" || error === "invalid_client") {
+        if (error === "invalid_grant") {
             return new AuthError("INVALID_CREDENTIALS", description || error);
+        }
+        if (error === "unauthorized_client" || error === "invalid_client") {
+            // Keycloak refused the client, not the user: no password works.
+            return new AuthError(
+                "MISCONFIGURED",
+                `Keycloak refused the client "${this.cfg.clientId}" (${error}${description ? `: ${description}` : ""}). ` +
+                "KEYCLOAK_CLIENT_ID must name a public client of the realm with Direct Access Grants enabled; " +
+                "see deploy/keycloak/flip-realm.json and run make reset-keycloak after editing it."
+            );
         }
 
         return new Error(
@@ -400,8 +409,6 @@ export class KeycloakAuthProvider implements AuthProvider {
     }
 
     async signOut(): Promise<void> {
-        // Read synchronously, before the first await: AuthLayout's "Back to
-        // log in" clears localStorage right after calling us without waiting.
         const session = this.readSession();
         if (session === null) {
             return;
