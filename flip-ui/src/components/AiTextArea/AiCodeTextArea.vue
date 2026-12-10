@@ -69,9 +69,8 @@
 
 <script lang="ts" setup>
 import "codemirror/mode/sql/sql.js";
-// The dark theme ships with this chunk too — the old app-wide @import in
-// main.css was dropped by #716, which left dark mode on an unstyled white
-// editor. The palette follows the cohort-query design handoff's CQEditor.
+// The dark theme ships with this chunk, so dark mode never shows an unstyled
+// white editor. The palette follows the cohort-query design handoff's CQEditor.
 import "@/assets/styles/codemirror-flip-dark.css";
 
 // Imported here rather than registered app-wide in main.ts so CodeMirror

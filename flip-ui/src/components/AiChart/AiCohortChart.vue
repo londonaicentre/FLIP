@@ -148,8 +148,8 @@ onMounted(() => {
                     right: 24,
                     // Clears only the title band.
                     top: 32,
-                    // The old "25%" reserved room for the removed slider bar and the
-                    // removed duplicate x-axis title.
+                    // Room for the tick labels only: there is no zoom slider or x-axis
+                    // name below the plot.
                     bottom: 24,
                     containLabel: true
                 },

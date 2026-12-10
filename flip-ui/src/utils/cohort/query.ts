@@ -15,14 +15,12 @@
 
 
 /*
- * There is deliberately no client-side SQL denylist here.
+ * There is deliberately no client-side SQL denylist here. A keyword regex
+ * refuses legitimate SQL (the standard `SUBSTRING()` function, for one) while
+ * stopping nothing an attacker would do, and a copy of the trust's policy here
+ * would drift from it.
  *
- * This module used to export `containsForbiddenCommands`, a keyword regex that
- * duplicated one the hub also carried. It blocked every legitimate use of the
- * standard `SUBSTRING()` function while stopping nothing an attacker would do,
- * and being a third copy of one policy it was guaranteed to drift.
- *
- * The layering is now: this form validates only that a query was entered; the
+ * The layering: this form validates only that a query was entered; the
  * hub runs a parser-based validity pre-check and answers synchronously before
  * fanning the query out, so malformed SQL still fails fast; and the trust's
  * data-access-api is the authority that decides what may actually run. See

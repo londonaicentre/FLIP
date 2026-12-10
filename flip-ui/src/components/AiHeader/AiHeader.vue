@@ -169,10 +169,8 @@ import useNavigation from "@/composables/navigation";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
 
 export interface IAIHeaderProps {
-    // Kept for backwards-compat with callers that still pass `:title`. The
-    // page itself owns its title now (rendered inside the page body), so this
-    // prop is read but not displayed — removing it later is a separate clean-up
-    // touching every layout that mounts AiHeader.
+    // Accepted but not displayed: the page owns its title (rendered inside the
+    // page body). Every layout that mounts AiHeader still passes `:title`.
     title: string;
     currentPage: string;
     isDark: boolean;
