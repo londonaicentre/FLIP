@@ -48,8 +48,14 @@ describe("apiPath", () => {
         expect(apiPath`/files/model/${"m-1"}/${"R&D #1.zip"}`).toBe("/files/model/m-1/R%26D%20%231.zip");
     });
 
-    it("refuses an empty value rather than requesting the parent path", () => {
-        expect(() => apiPath`/model/${""}`).toThrow("apiPath: empty value in /model/{}");
+    it.each(["", ".", ".."])("refuses %j, which would request the current or parent path", (value) => {
+        expect(() => apiPath`/fl/stop/${value}`)
+            .toThrow(`apiPath: "${value}" is not a path segment in /fl/stop/{}`);
+    });
+
+    it("keeps dots that are part of a segment", () => {
+        expect(requested(apiPath`/files/model/${"m-1"}/${"...config.json"}`).path)
+            .toBe("/api/files/model/m-1/...config.json");
     });
 });
 
