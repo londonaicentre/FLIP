@@ -126,8 +126,9 @@ const isWebUrl = (url: string): boolean => {
 const startDownload = (url: string) => {
     const a = document.createElement("a");
     a.href = url;
-    // A hint only: browsers ignore `download` on a cross-origin link such as a presigned URL. The tab stays
-    // on the app because the results are zips the object store serves as application/octet-stream.
+    // A hint only: browsers ignore `download` on a cross-origin link such as a presigned URL. The hub presigns
+    // each URL with an attachment Content-Disposition, which is what makes the browser save the file rather than
+    // open it.
     a.setAttribute("download", "");
     document.body.appendChild(a);
     a.click();
