@@ -1282,7 +1282,7 @@ interface IRadialNode {
 
 // The pulse band is one spoke long and slides from a spoke's length behind the hub
 // to a spoke's length past the trust: along hub->trust the gradient's start moves
-// -1 -> 1 and its end 0 -> 2, as the old bounding-box gradient did along x.
+// -1 -> 1 and its end 0 -> 2.
 function pulseSweep(node: { x: number; y: number }) {
     const at = (from: number, to: number, t: number) => from + (to - from) * t;
     const sweep = (from: number, to: number, t0: number, t1: number) => `${at(from, to, t0)};${at(from, to, t1)}`;
