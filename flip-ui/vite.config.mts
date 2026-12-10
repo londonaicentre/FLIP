@@ -79,14 +79,7 @@ export default defineConfig(({ mode, command }) => {
     return {
         plugins: [
             progress(),
-            vue(
-                {
-                    template:
-                    {
-                        compilerOptions:
-                            { isCustomElement: (tag) => tag.startsWith("amplify-") }
-                    }
-                }),
+            vue(),
             Inspector(),
             // FLIP#748: under vitest, swap unplugin-icons for a synchronous stub of the
             // whole ~icons/* namespace — the real plugin's async icon modules race spec
@@ -166,7 +159,7 @@ export default defineConfig(({ mode, command }) => {
                 output: {
                     manualChunks: (id) => {
                         if (id.includes("/node_modules/vue/") || id.includes("/node_modules/vue-router/")) return "app";
-                        if (id.includes("/node_modules/aws-amplify/")) return "aws";
+                        if (/\/node_modules\/(@aws-amplify|@aws-crypto|@aws-sdk|@smithy)\//.test(id)) return "aws";
                         // echarts (+ its zrender renderer) is only used by the
                         // authenticated metrics/cohort charts. Keep it in its own
                         // chunk so the login route — which needs vee-validate, also

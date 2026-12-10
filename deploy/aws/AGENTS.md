@@ -2,7 +2,7 @@
 
 ## Layout
 
-- `deploy/aws/` — Terraform/OpenTofu IaC for the hub only (no trust since #1438), plus the bastion play bastion.yml.
+- `deploy/aws/` — Terraform/OpenTofu IaC for the hub only (no trust since #1438).
 
 ## Terraform Files
 
@@ -64,7 +64,7 @@ make register-trusts KIT=<CODE> HUB=<stag|prod>  # Register CODE-named trust kit
 make deploy-ui                                # Manual fallback: build + publish UI via scripts/publish-ui.sh (no invalidation, the edge distribution is the networking account's). CI publishes after every apply (FLIP#1186)
 make deploy-demo                              # Manual fallback: build + publish the public demo to its own bucket (FLIP_DEMO_BUCKET_NAME) via the same script, FLIP#2012. CI publishes it after every apply too
 make status                                   # Health checks
-make ssh-config                               # Generate SSH config with SSM ProxyCommand
+make bastion-shell                            # Shell on the SSM bastion (Session Manager; it has no SSH key pair and configures itself at first boot)
 make provision-local-trust                     # Provision an on-prem trust host (run ON the host)
 make package-onprem-trust-kit KIT=<CODE> [KIT_FILE=<path>]  # Tarball a filled-in kit (trust/.env.<CODE>.<hub>, or the one at KIT_FILE) + the FL kit slice of its FL_KIT_SLOT for an on-prem operator
 make delete-trust NAME=<name>                 # Hard-delete a trust on the hub (frees the slot)

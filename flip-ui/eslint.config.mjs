@@ -173,18 +173,20 @@ export default defineConfigWithVueTs(
     {
         // Auth-seam guard (FLIP#919). The UI's authentication is behind
         // `src/auth` (an `AuthProvider` per identity backend, selected from
-        // `window.AUTH_BACKEND`); `aws-amplify` is the Cognito provider's
+        // `window.AUTH_BACKEND`); `@aws-amplify/*` is the Cognito provider's
         // private dependency. A second importer would tie the app back to
         // Cognito and silently break the Keycloak dev stack, so only the
-        // Cognito provider — and its own spec — may reach the SDK.
+        // Cognito provider — and its own specs — may reach the SDK. The plain
+        // `aws-amplify` patterns stay so the umbrella package cannot come back
+        // around the guard.
         name: "flip-ui/no-amplify-outside-provider",
         files: ["src/**/*.ts", "src/**/*.vue"],
-        ignores: ["src/auth/cognito-provider.ts", "src/auth/__tests__/cognito-provider.spec.ts"],
+        ignores: ["src/auth/cognito-provider.ts", "src/auth/__tests__/cognito-provider*.spec.ts"],
         rules: {
             "no-restricted-imports": ["error", {
                 patterns: [{
                     group: ["aws-amplify", "aws-amplify/*", "@aws-amplify/*"],
-                    message: "aws-amplify is the Cognito provider's private dependency — go through "
+                    message: "@aws-amplify/* is the Cognito provider's private dependency — go through "
                         + "getAuthProvider() from src/auth (FLIP#919).",
                 }],
             }],

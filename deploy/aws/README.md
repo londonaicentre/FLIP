@@ -41,11 +41,11 @@ In every model, trusts poll the Central Hub for tasks over HTTPS. All communicat
 > - [Deploy a trust on-prem](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-flip-node-on-prem.html)
 >
 > Sections the manual now covers keep their heading here (other files link to them) and point to it. The
-> full-stack deploy, SSH over SSM, status and destroy stay documented here.
+> full-stack deploy, Session Manager access, status and destroy stay documented here.
 
 ## Prerequisites
 
-Tools, environment files, AWS profiles, the SSH key and the GHCR login:
+Tools, environment files, AWS profiles and the GHCR login:
 [Deploy the Central Hub → Prerequisites](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#prerequisites).
 
 ### Required AWS Permissions
@@ -74,14 +74,13 @@ This command executes the following steps in order:
 4. **`plan`**: Generate and review the initial Terraform execution plan
 5. **`apply`**: Apply infrastructure changes
 6. **`update-env`**: Refresh the root environment file with Terraform outputs
-7. **`ssh-config`**: Update `~/.ssh/config` with SSM-managed EC2 instance IDs
-8. **`ansible-init`**: Patch the Central Hub bastion and install `psql` on it
-9. **`deploy-centralhub`**: Deploy the Central Hub ECS Fargate services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower `fl-serverapp-net-1`) at the tip of the env's branch via new task-definition revisions (see [Central Hub deploys and rollback](#central-hub-deploys-and-rollback-immutable-sha-tags)) and sync the UI to S3
-10. **`register-trusts`**: Register every locally-present trust kit file (none yet is fine) (`trust/.env.<CODE>.<hub>`) on the running hub and write its credentials back, with the hub-shared block from the local `.env.<hub>` (see [Registering trusts against the ECS hub](#registering-trusts-against-the-ecs-hub))
-11. **`status`**: Run comprehensive health checks
+7. **`deploy-centralhub`**: Deploy the Central Hub ECS Fargate services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower `fl-serverapp-net-1`) at the tip of the env's branch via new task-definition revisions (see [Central Hub deploys and rollback](#central-hub-deploys-and-rollback-immutable-sha-tags)) and sync the UI to S3
+8. **`register-trusts`**: Register every locally-present trust kit file (none yet is fine) (`trust/.env.<CODE>.<hub>`) on the running hub and write its credentials back, with the hub-shared block from the local `.env.<hub>` (see [Registering trusts against the ECS hub](#registering-trusts-against-the-ecs-hub))
+9. **`status`**: Run comprehensive health checks
 
-To provision only the minimal Central Hub bastion after a targeted Terraform
-change, run `make provision-bastion HUB=stag|prod`.
+The Central Hub bastion needs no step of its own: it installs `psql` at first boot (cloud-init, from the `user_data`
+in `main.tf`). It runs Amazon Linux, whose packages come from S3, so this works in a VPC with no route to the internet.
+It is patched by replacing it: a new bastion launches from the current image.
 
 ### Joining trusts
 
@@ -175,7 +174,7 @@ The UI is served from S3 by the networking account's edge CloudFront at the cano
 
 **The UI ships with the apply (FLIP#1186).** Once `terraform_apply.yml` has applied a push to `develop` or `main`, its `ui` job runs [`publish_ui.yml`](../../.github/workflows/publish_ui.yml), which publishes flip-ui from the same commit to that environment's bucket. A held or failed apply publishes nothing, so the UI never reaches users ahead of the API it calls; the approved apply publishes it. The workflow has two jobs:
 
-- **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL`, `AWS_REGION` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
+- **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
 - **`publish`** assumes `TF_UI_PUBLISH_ROLE_ARN` and runs `scripts/publish-ui.sh` against `FLIP_UI_BUCKET_NAME`. That role is the bootstrap module's `AICentre-FLIPUiPublishRole` (set `ui_bucket_name` on the module): it can list the bucket and write its objects, and nothing else. Afterwards the job reads `js/window.js` back through the site to confirm the new build is being served. While `TF_UI_PUBLISH_ROLE_ARN` is unset the job only warns.
 
 If the `ui` job fails, re-run it from the apply run once the cause is fixed, or publish from a laptop with `make deploy-ui HUB=stag|prod`, which is also the rollback: run it from the previous release's checkout. There is no invalidation, since the distribution is in another account: `index.html` is served `no-cache` and the hashed assets as immutable. Both paths run `scripts/publish-ui.sh`, which syncs `dist/` to the bucket **root** with `--delete`, so nothing a build no longer carries stays behind, the demo that used to live under `demo/` included (below).
@@ -270,16 +269,10 @@ make apply
 # 6. Refresh the root env file with Terraform outputs (the two Cognito IDs)
 make update-env
 
-# 7. Configure SSH access
-make ssh-config
-
-# 8. Configure the SSM bastion with Ansible
-make ansible-init
-
-# 9. Deploy the Central Hub
+# 7. Deploy the Central Hub
 make deploy-centralhub
 
-# 10. Register every locally-present trust kit file on the hub and write its credentials back
+# 8. Register every locally-present trust kit file on the hub and write its credentials back
 make register-trusts
 
 # 11. Check status
@@ -781,7 +774,7 @@ make destroy HUB=<stag|prod>
 
 **What gets destroyed:**
 
-- Central Hub SSM bastion instance, its key pair, instance profile and IAM role
+- Central Hub SSM bastion instance, its instance profile and IAM role
 - RDS database, after a final snapshot in `prod` (refused while deletion protection is on, see
   [RDS lifecycle](#rds-lifecycle-stag-vs-prod)), and its parameter and subnet groups
 - The bastion, RDS and ALB security groups (the VPC and subnets are the platform's)
@@ -825,7 +818,6 @@ This validates:
 - ✅ Cognito User Pool configuration
 - ✅ ECS services on Fargate
 - ✅ HTTP endpoint availability
-- ✅ SSH connectivity
 - ✅ CloudWatch Logs configuration
 
 The hub checks only itself; a trust is checked from its own node (`make -C trust selftest-node`, or
@@ -989,8 +981,7 @@ and CI does not duplicate it. Each workflow:
 1. composes the hub's env file from GitHub environment secrets and variables
    (`scripts/compose-ci-env.sh`) — `.env.stag` or `.env.prod`, selected by the
    `TF_HUB` variable,
-2. writes `~/.ssh/host-aws.pub` from SSM (see below),
-3. runs `make print-tf-env >> "$GITHUB_ENV"` to hand the resolved `TF_VAR_*` to
+2. runs `make print-tf-env >> "$GITHUB_ENV"` to hand the resolved `TF_VAR_*` to
    Terraform.
 
 **The contract this creates: changing an environment value now means changing it
@@ -1181,38 +1172,16 @@ unconditionally or behind a `?=` default, so an absent key arrives at Terraform 
 
 Do not trust a recovered value you have not seen a plan agree with.
 
-Planning **staging** from a laptop needs staging's EC2 public key. The two
-accounts hold different keypairs, the Terraform keypair reads the one path
-`~/.ssh/host-aws.pub`, and `public_key` is ForceNew — so whichever account your
-local file does not match plans a keypair replacement that ripples into the
-bastion. CI is unaffected (each workflow writes the file from its own account's
-`/flip/ci/host_aws_public_key`). To reproduce that locally without touching your
-`~/.ssh`:
-
-```bash
-aws ssm get-parameter --name /flip/ci/host_aws_public_key --profile stag \
-  --query Parameter.Value --output text > /tmp/stagkey/host-aws.pub
-AWS_PROFILE=stag LOCK=false make plan HUB=stag \
-  TF_VAR_flip_keypair=/tmp/stagkey/host-aws
-```
-
 ### One-time setup
 
 ```bash
-# 1. Nothing to publish by hand: /flip/ci/host_aws_public_key, the EC2 keypair
-#    public key CI writes to ~/.ssh before planning, is declared in
-#    parameter_store.tf and created by the main root's own apply. Where the
-#    parameter already exists (an account seeded out of band, or a re-apply),
-#    `overwrite = true` adopts it on the first apply, rewriting the bytes CI has
-#    just read from it — a no-op.
-
-# 2. The CI roles, the boundary and the state bucket come from
+# 1. The CI roles, the boundary and the state bucket come from
 #    modules/terraform_ci_bootstrap; the OIDC provider from the account's own
 #    baseline IaC. In an account of your own, apply ci/
 #    (see ci/README.md); in AI Centre's LZA accounts the platform repository,
 #    aicentre-lza-iac, applies it and there is nothing to run here.
 
-# 3. Create and populate the two GitHub environments. Run --dry-run first.
+# 2. Create and populate the two GitHub environments. Run --dry-run first.
 #    Reads the secret-vs-variable split out of terraform_plan.yml, so it cannot
 #    disagree with what the workflows dereference. Before writing anything it
 #    checks, under the estate's profile, that the env file's state bucket is in that
@@ -1237,10 +1206,9 @@ Two layers move when FLIP's CI is pointed at a different AWS account, and only t
 second is a GitHub change:
 
 1. **Per-account AWS bootstrap.** The GitHub OIDC provider, the plan and apply
-   roles, the permissions boundary, the state bucket, the ECR pull-through cache
-   and the `/flip/ci/host_aws_public_key` parameter are resources *in the target
-   account*. The first four are the platform repository's (`aicentre-lza-iac`,
-   through `modules/terraform_ci_bootstrap`), the parameter is the main root's.
+   roles, the permissions boundary, the state bucket and the ECR pull-through cache
+   are resources *in the target account*. The first four are the platform repository's
+   (`aicentre-lza-iac`, through `modules/terraform_ci_bootstrap`).
    Until the roles exist the workflows have an ARN to assume and nothing to
    assume it with — `AssumeRole` fails before Terraform starts.
 2. **The GitHub environment's values.** Repointing rewrites `TF_PLAN_ROLE_ARN`,
@@ -1279,15 +1247,7 @@ Run these in order **per account**, from a laptop authenticated to that account:
 #    rather than FLIP's. Nothing to run here — but it comes first: the roles are what
 #    CI assumes, and the bucket holds the main root's state.
 
-# 2. /flip/ci/host_aws_public_key — the EC2 keypair public key CI reproduces byte
-#    for byte — is declared in parameter_store.tf, so the first laptop apply of the
-#    main root in this account creates it. CI cannot plan until it exists, so that
-#    apply comes before the environment is repointed. The keypair itself must
-#    come from THIS account's key: a laptop file that has drifted, or that belongs
-#    to the old account, plans a keypair replacement that ripples into the
-#    bastion, and the parameter would then publish the wrong key.
-
-# 3. The GitHub environment: verifies the account first (the env file's state
+# 2. The GitHub environment: verifies the account first (the env file's state
 #    bucket is in it; both roles exist and trust aws-stag / aws-prod and the hub's
 #    branch; the boundary exists) and stops before any GitHub write if not. Then it
 #    creates the environment if absent, sets TF_HUB and the two role ARNs read from
@@ -1602,8 +1562,7 @@ only when:
   repositories, outside this root's state, so a bad main-state apply cannot lock CI
   out of the apply that would fix it; a broken role is fixed there.
 - **The change must not go through CI at all** — the targeted one-offs the repoint
-  runbook calls for, such as creating `/flip/ci/host_aws_public_key` in a new LZA
-  account before CI can plan there.
+  runbook calls for.
 
 Two more pipeline-level escapes:
 
@@ -1714,7 +1673,7 @@ The platform supports a cloud-only setup (Central Hub + Trust nodes on AWS) or a
    - `fl-api-net-1` (Federated Learning API for Network 1) — internal-only, reachable via Cloud Map `flip.local`
    - `fl-server-net-1` (Federated Learning Server for Network 1) — fronted by the internal NLB's FL listener
 
-3. **Central Hub SSM bastion** (`aws_instance.ec2_instance`, t3.micro, 10 GB root volume, **private subnet**): Intentional minimal host for ad-hoc `psql` and network diagnostics. It runs no application containers, has no inbound security-group rules, and is reachable only through SSM Session Manager / SSH-over-SSM.
+3. **Central Hub SSM bastion** (`aws_instance.ec2_instance`, t3.micro, 10 GB root volume, **private subnet**): Intentional minimal host for ad-hoc `psql` and network diagnostics. It runs no application containers, has no inbound security-group rules, and is reachable only through SSM Session Manager. It has no key pair, so nobody can log in over SSH.
 
 4. **Trust nodes** (not this root, FLIP#1438): trust-api, imaging-api, data-access-api, the FL client, XNAT, Orthanc
    and the OMOP database, deployed from [`trust/deploy/`](../../trust/deploy/README.md) — on AWS from
@@ -1820,7 +1779,8 @@ coexist safely.
 
 ### Remote Access via SSM Session Manager
 
-Port 22 is **not** open in any security group: SSH is tunnelled through the SSM agent on each instance.
+Port 22 is **not** open in any security group, and the bastion has no SSH key pair. A shell on it is a Session
+Manager session, authorised by your AWS identity alone.
 
 **Prerequisites**
 
@@ -1854,39 +1814,15 @@ Port 22 is **not** open in any security group: SSH is tunnelled through the SSM 
   session-manager-plugin --version  # Should output version >= 1.2.319.0
   ```
 
-- SSH key at `~/.ssh/host-aws` (see [Deploy the Central Hub → Prerequisites](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#prerequisites))
-
-**Updating `~/.ssh/config`**
-
-After `terraform apply`, run:
-
-```bash
-make ssh-config HUB=<stag|prod>
-```
-
-This calls `update_ssm_ssh_config.py`, which reads the bastion's instance ID from Terraform outputs and writes a `Host flip` block like the following into `~/.ssh/config`:
-
-```text
-# Managed by FLIP - SSH over SSM Session Manager
-Host flip
-    HostName i-0123456789abcdef0
-    User ubuntu
-    IdentitiesOnly yes
-    IdentityFile ~/.ssh/host-aws
-    StrictHostKeyChecking accept-new
-    ProxyCommand aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p' --region eu-west-2 --profile <your-profile>
-    ControlMaster auto
-    ControlPath ~/.ssh/cm-flip-%r@%h:%p
-    ControlPersist 10m
-```
-
 **Connecting**
 
 ```bash
-ssh flip        # Central Hub SSM bastion
+make bastion-shell HUB=<stag|prod>   # aws ssm start-session on the bastion's instance ID, read from Terraform outputs
 ```
 
-The alias resolves through the SSM tunnel — no public IP or open port 22 is needed. If your AWS session has expired, re-run `aws sso login --profile $AWS_PROFILE` before connecting.
+No public IP or open port is needed. If your AWS session has expired, re-run `aws sso login --profile $AWS_PROFILE`
+before connecting. `psql` is installed: see "Connect to RDS through the Central Hub bastion" in
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 **Troubleshooting SSM Access**
 
@@ -1895,22 +1831,17 @@ The alias resolves through the SSM tunnel — no public IP or open port 22 is ne
 | `Unable to locate credentials` | `aws sts get-caller-identity` returns error | Run `aws sso login --profile $AWS_PROFILE` to refresh session |
 | `SessionManagerPlugin not found` | `command -v session-manager-plugin` returns nothing | Install plugin: `brew install session-manager-plugin` (macOS) or see prerequisites above |
 | `[ERROR] SessionManagerPlugin is not installed` | Session manager plugin is missing or outdated | Upgrade plugin: `brew upgrade session-manager-plugin` or download latest version |
-| `InvalidInstanceID.NotFound` | SSH attempts to connect but fails | Verify instance exists: `terraform output Ec2InstanceId` |
+| `InvalidInstanceID.NotFound` | The session fails to start | Verify instance exists: `terraform output Ec2InstanceId` |
 | `AccessDeniedException` | `aws ssm start-session` returns access denied | Check EC2 instance IAM role has `ssm:StartSession` and `ec2messages:*` permissions (Terraform should have created this) |
-| `Connection timeout` (hanging) | SSM tunnel hangs without error | Check `aws ssm describe-instance-information` reports the instance as `Online`, verify the instance is running, and confirm its subnet reaches the estate's central SSM endpoints. No inbound SSH rule is required. |
+| `Connection timeout` (hanging) | SSM tunnel hangs without error | Check `aws ssm describe-instance-information` reports the instance as `Online`, verify the instance is running, and confirm its subnet reaches the estate's central SSM endpoints. No inbound rule is required. |
 | `Unable to connect to SSM endpoint` | Connection fails immediately | Verify AWS_REGION matches deployment region: `echo $AWS_REGION` should match `eu-west-2` (or your region) |
-| `Bad ProxyCommand` in ~/.ssh/config | SSH config syntax error | Re-generate config: `make ssh-config HUB=<stag\|prod>` and verify it looks like the example above |
 
 **Testing Connectivity**
 
 ```bash
-# Test SSM session directly (before trying SSH)
 aws ssm start-session --target $(terraform output -raw Ec2InstanceId)
 
 # Should open an interactive shell. Run `uname -a` to verify connectivity, then `exit`.
-
-# Then test SSH
-ssh flip  # Should connect via SSM tunnel
 ```
 
 ---

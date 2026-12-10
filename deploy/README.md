@@ -102,9 +102,7 @@ FLIP uses AWS RDS PostgreSQL. The minimum supported version is PostgreSQL 15; th
 
 ### Prerequisites
 
-The workstation prerequisites for a hub deploy — the GHCR login (a `read:packages` token), AWS CLI SSO, the
-`~/.ssh/host-aws` key pair Terraform uploads as the bastion's key pair (`TF_VAR_flip_keypair` customises
-it), the AWS profile aliases — are in
+The workstation prerequisites for a hub deploy — the GHCR login (a `read:packages` token), AWS CLI SSO, the AWS profile aliases — are in
 [Deploy the Central Hub → Prerequisites](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#prerequisites).
 
 ### Final configuration

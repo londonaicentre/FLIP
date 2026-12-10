@@ -60,7 +60,6 @@ services:
       - KEYCLOAK_PUBLIC_URL=http://localhost:${KEYCLOAK_PORT:-8180}
       - KEYCLOAK_REALM=${KEYCLOAK_REALM:-flip}
       - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-flip-ui}
-      - AWS_REGION=${AWS_REGION}
       - BLACKLISTED_MODEL_FILES=${BLACKLISTED_MODEL_FILES}
     security_opt:
       - no-new-privileges:true

@@ -108,12 +108,11 @@ jobs:
           AWS_COGNITO_USER_POOL_ID: ${{ vars.AWS_COGNITO_USER_POOL_ID }}
           AWS_COGNITO_APP_CLIENT_ID: ${{ vars.AWS_COGNITO_APP_CLIENT_ID }}
           CENTRAL_HUB_API_URL: ${{ vars.CENTRAL_HUB_API_URL }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
           missing=""
-          for key in AWS_COGNITO_USER_POOL_ID AWS_COGNITO_APP_CLIENT_ID CENTRAL_HUB_API_URL AWS_REGION; do
+          for key in AWS_COGNITO_USER_POOL_ID AWS_COGNITO_APP_CLIENT_ID CENTRAL_HUB_API_URL; do
             [[ -n "${!key}" ]] || missing="${missing} ${key}"
           done
           [[ -z "${missing}" ]] ||
@@ -131,7 +130,6 @@ jobs:
           AWS_COGNITO_USER_POOL_ID: ${{ vars.AWS_COGNITO_USER_POOL_ID }}
           AWS_COGNITO_APP_CLIENT_ID: ${{ vars.AWS_COGNITO_APP_CLIENT_ID }}
           CENTRAL_HUB_API_URL: ${{ vars.CENTRAL_HUB_API_URL }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
           BLACKLISTED_MODEL_FILES: ${{ vars.BLACKLISTED_MODEL_FILES }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GIT_SHA: ${{ github.sha }}

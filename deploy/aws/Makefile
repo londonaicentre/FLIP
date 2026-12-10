@@ -111,7 +111,6 @@ KIT_FILE := $(call kit_file,$(REPO_ROOT)/trust/,$(KIT))
 endif
 KIT_FILE_LABEL := $(patsubst $(REPO_ROOT)/%,%,$(KIT_FILE))
 $(if $(KIT),$(call kit_hint,$(KIT_FILE_LABEL)))
-export TF_VAR_flip_keypair=~/.ssh/host-aws
 export TF_VAR_flip_user_pool_name=flip-user-pool
 export TF_VAR_flip_cognito_client=flip-cognito-client
 export TF_VAR_FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME=${FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME}
@@ -284,8 +283,6 @@ check-ssm-ready: ## Verify SSM Session Manager prerequisites are installed
 	@echo "🔍 Checking SSM Session Manager prerequisites..."
 	@command -v aws >/dev/null 2>&1 || { echo "❌ AWS CLI not found. Install: brew install awscli or apt-get install awscli"; exit 1; }
 	@session-manager-plugin --version >/dev/null 2>&1 || { echo "❌ Session Manager plugin not found. Install: brew install session-manager-plugin (macOS) or see README.md"; exit 1; }
-	@ssh-add -l >/dev/null 2>&1 || echo "⚠️  SSH agent has no keys (this is OK, SSM uses AWS credentials instead)"
-	@[ -f ~/.ssh/host-aws ] || { echo "⚠️  SSH key ~/.ssh/host-aws not found (will be needed for Ansible)"; }
 	@echo "✅ SSM prerequisites verified!"
 
 prettier: ## Format Terraform files. YAML files are formatted by the prettier pre-commit hook.
@@ -407,30 +404,14 @@ apply: ## Apply Terraform configuration to update AWS infrastructure (with envir
 	@echo "🛠️ Applying Terraform configuration..."
 	@$(_TF) apply plan.tfplan
 
-.PHONY: ssh-config
-ssh-config: check-ssm-ready ## Update local .ssh/config for flip contexts (requires SSM plugin)
-	@echo "⚙️  Configure .ssh/config for flip context..."
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; AWS_PROFILE=${AWS_PROFILE} terraform output
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; AWS_PROFILE=${AWS_PROFILE} uv run ./update_ssm_ssh_config.py --aws-profile ${AWS_PROFILE}
-	@echo "✅ .ssh/config updated!"
+.PHONY: bastion-shell
+bastion-shell: check-ssm-ready ## Open a shell on the Central Hub SSM bastion (Session Manager; no SSH key)
+	@$(_AWS_ENV) aws ssm start-session --target "$$($(_TF) output -raw Ec2InstanceId)"
 
 .PHONY: update-env
 update-env: ## Update environment file with Terraform outputs
 	@echo "🔄 Updating environment file with infrastructure values..."
 	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; uv run ./update_env.py $(MAIN_ENV_FILE)
-
-.PHONY: ansible-init
-ansible-init: ## Configure the Central Hub SSM bastion: package upgrades, then the PostgreSQL client (retry if SSM drops)
-	@echo "☁️🔗 Configure the Central Hub SSM bastion"
-	@uv sync
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; uv run ansible-playbook bastion.yml
-
-.PHONY: provision-bastion
-provision-bastion: ssh-config ## Install the minimal operator tooling on the Central Hub SSM bastion only
-	@echo "🔧 Provisioning the Central Hub SSM bastion..."
-	@uv sync
-	@uv run ansible-playbook bastion.yml --tags bastion --limit localhost,flip
-	@echo "✅ Central Hub SSM bastion provisioned."
 
 .PHONY: deploy-centralhub
 # Immutable deploy (FLIP#751): new task-definition revisions at TAG (default: the env branch tip's
@@ -539,7 +520,7 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 	@echo ""
 	@echo "🗑️  DESTROYING:"
 	@echo "   • RDS database (PostgreSQL) — $(if $(filter prod,$(ENV_CLASS)),after a final snapshot (flip-database-final-<UTC time>),no final snapshot on $(ENV_CLASS))"
-	@echo "   • The SSM bastion EC2, its key pair and instance role"
+	@echo "   • The SSM bastion EC2 and its instance role"
 	@echo "   • Security groups"
 	@echo "   • SES email templates"
 	@echo ""
@@ -552,16 +533,14 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 # help prints every `## ` description, grouped, from the HELP_* lists. HELP_CHANGES are the verbs that change the
 # hub HUB names (on HUB=prod, production), marked with a `!`. tests/test_help.py fails on a described target in no
 # group.
-HELP_SIGN_IN := aws-login github-login check-ssm-ready ssh-config
+HELP_SIGN_IN := aws-login github-login check-ssm-ready bastion-shell
 HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env plan-cert apply-cert destroy-cert \
 	destroy full-deploy
 HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
 HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
-HELP_BASTION := ansible-init provision-bastion
 HELP_CHECKS := lint fmt-check tflint-lint checkov-lint prettier help
 HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
-	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits \
-	ansible-init provision-bastion
+	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits
 
 help_group = @printf '\n%s\n' '$(1)'; for t in $(2); do \
 	d=$$(grep -hE "^$$t:.*\#\# " $(MAKEFILE_LIST) | head -1 | sed 's/^[^\#]*\#\# *//'); \
@@ -576,7 +555,6 @@ help: ## Show this help message
 	$(call help_group,Terraform:,$(HELP_TERRAFORM))
 	$(call help_group,Images and services:,$(HELP_DEPLOY))
 	$(call help_group,Trusts and FL kits:,$(HELP_TRUSTS))
-	$(call help_group,SSM bastion:,$(HELP_BASTION))
 	$(call help_group,Checks (lint and its parts need no credentials):,$(HELP_CHECKS))
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
@@ -642,13 +620,12 @@ delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; c
 # 1. login + init: auth and Terraform init
 # 2. plan+apply: provision the hub's AWS infrastructure (ECS, RDS, bastion, secrets)
 # 3. update-env: refresh .env with Terraform outputs (the two Cognito IDs)
-# 4. ssh-config + ansible-init: configure the SSM bastion
-# 5. deploy-centralhub: deploy Central Hub ECS services at the env branch tip (new task-def revisions) + publish the UI
-# 6. register-trusts: register every live trust/.env.*.<env> kit present (none yet is fine)
-# 7. status: verify
+# 4. deploy-centralhub: deploy Central Hub ECS services at the env branch tip (new task-def revisions) + publish the UI
+# 5. register-trusts: register every live trust/.env.*.<env> kit present (none yet is fine)
+# 6. status: verify
 # Each trust then joins with its kit, from its own shape under trust/deploy/ (on-prem, Helm,
 # trust/deploy/terraform/aws/{ec2,eks}, trust/deploy/terraform/azure), FLIP#1438:
 #   1. make new-trust TRUST_CODE=<CODE> ... HUB=$(HUB) && make register-trusts KIT=<CODE> HUB=$(HUB)
 #   2. make package-onprem-trust-kit KIT=<CODE> HUB=$(HUB), and hand the tarball to its operator
 full-deploy: ## Full AWS deployment of the Central Hub; trusts deploy from trust/deploy/ (honours HUB)
-full-deploy: github-login aws-login init plan apply update-env ssh-config ansible-init deploy-centralhub register-trusts status
+full-deploy: github-login aws-login init plan apply update-env deploy-centralhub register-trusts status

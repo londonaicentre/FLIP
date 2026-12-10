@@ -119,7 +119,6 @@ class PublishUi(unittest.TestCase):
             "ENVIRONMENT": "aws-stag",
             "AWS_COGNITO_USER_POOL_ID": "eu-west-2_x",
             "AWS_COGNITO_APP_CLIENT_ID": "x",
-            "AWS_REGION": "eu-west-2",
         }
         for url, ok in [
             ("https://stag.example.org/api", True),

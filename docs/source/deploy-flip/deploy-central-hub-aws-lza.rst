@@ -460,19 +460,6 @@ The Makefile refuses to run when ``AWS_PROFILE`` does not match ``HUB``, and nee
 
 .. note::
 
-   A laptop ``plan`` reads the EC2 key pair's public key from ``~/.ssh/host-aws.pub``. If yours is not this
-   account's key, the plan replaces the key pair and, with it, the bastion. CI uses the copy in Parameter Store
-   instead; to plan with it locally:
-
-   .. code-block:: shell
-
-      mkdir -p /tmp/lzakey
-      aws ssm get-parameter --name /flip/ci/host_aws_public_key --profile <profile> \
-        --query Parameter.Value --output text > /tmp/lzakey/host-aws.pub
-      LOCK=false make plan TF_VAR_flip_keypair=/tmp/lzakey/host-aws
-
-.. note::
-
    - ``make full-deploy``, ``make status`` and ``make destroy`` have not been tested on an LZA estate.
    - CI publishes the UI after each successful apply, so ``deploy-ui`` is only needed when that publish fails or
      the UI must be rolled back. It does not invalidate a CloudFront cache, because the edge distribution is in

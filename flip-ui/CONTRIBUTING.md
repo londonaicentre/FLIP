@@ -54,7 +54,6 @@ Configure the backend URL via `.env.development`:
 ```dotenv
 AWS_COGNITO_USER_POOL_ID="<A_VALID_COGNITO_USER_POOL>"
 AWS_COGNITO_APP_CLIENT_ID="<A_VALID_COGNITO_CLIENT_ID>"
-AWS_REGION="eu-west-2"
 CENTRAL_HUB_API_URL="http://localhost:8000/api"
 VITE_LOCAL=false
 ```
