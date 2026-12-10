@@ -129,6 +129,11 @@ locals {
   # either alone would 400 every bundle download.
   s3_regional_endpoint_host = "s3.${var.AWS_REGION}.amazonaws.com"
 
+  # The Cognito hosts the SPA calls (CSP connect-src in cloudfront.tf). The pool
+  # is made by the default aws provider, so it lives in var.AWS_REGION.
+  cognito_idp_host      = "cognito-idp.${var.AWS_REGION}.amazonaws.com"
+  cognito_identity_host = "cognito-identity.${var.AWS_REGION}.amazonaws.com"
+
   ecs_task_env = {
     flip_api = merge(local.enforce_mfa_env, local.auto_upgrade_target_env, {
       ENV        = "production"
