@@ -44,7 +44,7 @@ vi.mock("@/router", () => ({
 }));
 
 // The store's transitive `@/auth` import would otherwise load the real
-// Cognito provider (and aws-amplify with it); the layout never reaches the
+// Cognito provider (and @aws-amplify/auth with it); the layout never reaches the
 // provider directly — it goes through the store's `abandonSignIn` action.
 vi.mock("@/auth", async () => {
     const { makeMockAuthProvider } = await import("@/auth/__tests__/mock-provider");

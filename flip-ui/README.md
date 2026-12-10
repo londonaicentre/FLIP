@@ -133,7 +133,6 @@ copy to keep in sync.
 | `AUTH_BACKEND` | Identity provider the hub runs: `cognito` (default when unset — stag/prod) or `keycloak` (the dev stack). Must match flip-api's `AUTH_BACKEND`. |
 | `AWS_COGNITO_USER_POOL_ID` | Cognito User Pool ID (required when `AUTH_BACKEND=cognito`) |
 | `AWS_COGNITO_APP_CLIENT_ID` | Cognito App Client ID (required when `AUTH_BACKEND=cognito`) |
-| `AWS_REGION` | AWS region hosting the pool (default `eu-west-2`) |
 | `KEYCLOAK_PUBLIC_URL` | Base URL of Keycloak as the **browser** reaches it, e.g. `http://localhost:8081` (required when `AUTH_BACKEND=keycloak`; emitted as `window.KEYCLOAK_URL`) |
 | `KEYCLOAK_REALM` | Keycloak realm (required when `AUTH_BACKEND=keycloak`) |
 | `KEYCLOAK_CLIENT_ID` | Keycloak public client the UI signs in with (required when `AUTH_BACKEND=keycloak`) |
@@ -147,7 +146,7 @@ interceptor and auth pages speak only the `AuthProvider` contract in `src/auth/p
 picks the implementation once at boot from `window.AUTH_BACKEND`.
 
 - **Cognito** (`src/auth/cognito-provider.ts`, stag/prod) — [AWS Cognito](https://docs.aws.amazon.com/cognito/) through
-  `aws-amplify`, the only file allowed to import it (enforced by the `flip-ui/no-amplify-outside-provider` ESLint block).
+  `@aws-amplify/auth` (and `@aws-amplify/core`), the only file allowed to import it (enforced by the `flip-ui/no-amplify-outside-provider` ESLint block).
   A valid Cognito User Pool and Client ID are required for a production deployment. Every capability is on: temporary-
   password change, TOTP challenge and in-app enrolment, code-by-email password reset, admin-triggered reset, global
   sign-out.
@@ -256,7 +255,6 @@ VITE_E2E=true
 CENTRAL_HUB_API_URL=http://localhost:8080
 AWS_COGNITO_USER_POOL_ID=eu-west-2_DUMMY1234
 AWS_COGNITO_APP_CLIENT_ID=dummyclientid1234567890ab
-AWS_REGION=eu-west-2
 BLACKLISTED_MODEL_FILES=flip.py,server_app.py
 EOF
 npm run test:ci            # boots the dev server on :4173 and runs cypress

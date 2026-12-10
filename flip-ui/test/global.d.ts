@@ -54,7 +54,8 @@ declare namespace Cypress {
             options?: Partial<Loggable & Timeoutable & Withinable & Shadow>
         ): Chainable<JQuery<HTMLElement>>,
         /**
-         * Login in to AWS Cognito via Amplify Auth API bypassing UI.
+         * Sign in without the identity provider: writes a fixture user to localStorage
+         * for the route guard (see test/cypress/support/cognito.ts).
          *
          * Accepts either an options object or, for the legacy call sites that
          * predate it, a bare username string — matching the implementation in

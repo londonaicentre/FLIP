@@ -16,7 +16,7 @@
  *
  * Everything above this seam — the Pinia auth store, the router guard, the
  * axios interceptor and the auth pages — speaks only these types. The two
- * implementations (`cognito-provider.ts` over aws-amplify for stag/prod,
+ * implementations (`cognito-provider.ts` over @aws-amplify/auth for stag/prod,
  * `keycloak-provider.ts` over the OIDC password grant for the dev stack) are
  * selected once at boot from `window.AUTH_BACKEND` by `./index.ts`.
  *

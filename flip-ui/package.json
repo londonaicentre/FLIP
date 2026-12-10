@@ -43,9 +43,10 @@
         "docs:gifs": "bash scripts/videos-to-gifs.sh"
     },
     "dependencies": {
+        "@aws-amplify/auth": "^6.19.1",
+        "@aws-amplify/core": "^6.16.1",
         "@headlessui/vue": "^1.7.0",
         "@vueuse/core": "^8.7.5",
-        "aws-amplify": "^6.15.3",
         "axios": "^1.20.0",
         "codemirror": "^5.65.19",
         "codemirror-editor-vue3": "^2.1.7",
