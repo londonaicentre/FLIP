@@ -26,15 +26,6 @@ vi.mock("@/router", () => ({
     routeChange: { gotoLogin: (...args: unknown[]) => mockGotoLogin(...args) }
 }));
 
-vi.mock("vue-router", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("vue-router")>();
-
-    return {
-        ...actual,
-        useRoute: () => ({ params: {} })
-    };
-});
-
 const mockSnackbarShow = vi.fn();
 const mockSnackbarSuccess = vi.fn();
 
@@ -68,7 +59,7 @@ function mountChangePassword(): VueWrapper {
                     emits: ["submit"]
                 },
                 AiInput: {
-                    template: "<input />",
+                    template: "<input :value=\"initialValue\" />",
                     props: ["name", "type", "label", "preIcon", "initialValue"]
                 },
                 AiAlert: { template: "<div />" },
@@ -122,6 +113,26 @@ describe("change-password page", () => {
 
         expect(useErrorStore().hasError).toBe(true);
         expect(wrapper.find("[data-test='requestCode-btn']").exists()).toBe(true);
+    });
+
+    test("prefills the email from history state, not the URL", async () => {
+        window.history.replaceState({ email: "prefill@e.com" }, "");
+        try {
+            const wrapper = mountChangePassword();
+            await flushPromises();
+
+            expect((wrapper.find("[data-test='email']").element as HTMLInputElement).value).toBe("prefill@e.com");
+            expect(window.location.href).not.toContain("prefill");
+        } finally {
+            window.history.replaceState(null, "");
+        }
+    });
+
+    test("leaves the email empty without history state", async () => {
+        const wrapper = mountChangePassword();
+        await flushPromises();
+
+        expect((wrapper.find("[data-test='email']").element as HTMLInputElement).value).toBe("");
     });
 
     test("switches between the two forms with 'I have a code' and 'I need a code'", async () => {
