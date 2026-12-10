@@ -8,6 +8,12 @@ JSON configs required.
 The training code is adapted from the MONAI spleen example:
 <https://github.com/Project-MONAI/tutorials/blob/main/3d_segmentation/spleen_segmentation_3d.ipynb>
 
+![One CT slice, the same slice with its reference spleen mask, and with the mask the trained model predicts](docs/ct_reference_and_prediction.png)
+
+*The task: outline the spleen on a CT scan. One slice, its reference mask, and the mask a trained model predicts.
+The picture is from a run of the [Flower version](../../../flower/image_segmentation/3d_spleen_segmentation/README.md#expected-performance)
+of this tutorial, which trains the same network on the same data; its README says how it was made.*
+
 ## At a glance
 
 | Item | Value |

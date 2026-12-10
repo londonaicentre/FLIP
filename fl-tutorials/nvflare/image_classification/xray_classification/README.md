@@ -4,6 +4,13 @@ This tutorial trains a DenseNet-121 classifier of X-Ray pathologies (Effusion, E
 **FLARE Client API** (`nvflare.client`). The job is defined entirely in Python via
 `FlipFedAvgRecipe` — no hand-written JSON configs required.
 
+![Six chest radiographs, each with its reference finding and the model's scores for effusion and for edema](docs/radiographs_and_predictions.png)
+
+*The task: say whether a chest radiograph shows effusion, edema or neither. Six test radiographs, each with
+its reference finding and a trained model's score for both findings. The picture is from a run of the
+[Flower version](../../../flower/image_classification/xray_classification/README.md#expected-performance)
+of this tutorial, which trains the same network on the same data; its README says how it was made.*
+
 ## At a glance
 
 | Item | Value |

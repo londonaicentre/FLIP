@@ -18,6 +18,11 @@ It scores every X-ray against the lesions named in `app/config.json` (Effusion +
 with "Lungs in normal arrangement" as a negative override) using a MONAI DenseNet121 trained with
 multi-label BCE.
 
+![Six chest radiographs, each with its reference finding and the model's scores for effusion and for edema](docs/radiographs_and_predictions.png)
+
+*The task: say whether a chest radiograph shows effusion, edema or neither. Six test radiographs, each with
+its reference finding and a trained model's score for both findings.*
+
 The model trains from scratch (`pretrained=False`) because an FL app must never download at run
 time (FLIP#1206). On a platform-managed estate the FL server has no internet route, nor does a
 trust host behind an NHS firewall, and a run-time fetch bypasses the scanned upload path. The
@@ -49,6 +54,8 @@ xray_classification/
 ├── query_novocab.sql          # Same cohort for a trust without the OMOP vocabulary (picked automatically when HUB is unset)
 ├── pyproject.toml             # Dependency manifest + run config for local `flwr run`; ignored on upload (base bundle wins)
 ├── README.md
+├── docs/                      # the figure above, and the script that draws it
+├── Makefile                   # make prediction-figure: redraw the figure from a run's weights
 └── app/
     ├── __init__.py
     ├── config.json            # Per-tutorial hyperparameters (LOCAL_ROUNDS, splits, LESIONS, ...)
@@ -143,6 +150,39 @@ on the local-sim path, so the recorded CSV omits it.
 
 DICOMs land in `DEV_IMAGES_DIR` keyed by accession number. With `LOCAL_DEV=true`,
 `flip.get_by_accession_number(..., resource_type=[ResourceType.DICOM])` reads them directly.
+
+## Expected performance
+
+The figure and the numbers here are from one 10-round run in the simulator on the reference dataset, two
+sites (102 / 33 / 33 and 80 / 26 / 26 radiographs for training, validation and test):
+
+```bash
+bash fl-tutorials/flower/sim-tutorial.sh xray_classification --run-config 'num-server-rounds=10'
+```
+
+- The run's `test_f1-score` went 0.51, 0.68, 0.82, 0.91, 1.00 over the first five rounds and was 0.99 after
+  round 10. The default is 3 rounds (`pyproject.toml`).
+- Counted over the 59 test radiographs with a finding called present at a score of 0.5 or more, the
+  best-round weights find all 16 effusion and all 19 edema cases and raise one false effusion: 58 of 59
+  right. The run's own F1 is a mean over batches and sites, so the two need not agree.
+- The run picks its best round by `test_f1-score` (`best-model-metric`), so these numbers are helped by the
+  test radiographs.
+- The six panels are the first two test radiographs with effusion, with edema and with neither, in
+  accession order, not picked for their scores.
+- On a development stack the same app does worse: every healthy study in the trusts' `cxr_project` tables
+  is stored as "normal lungs: No" (FLIP#2425), so the model sees no clean negative example there.
+
+To redraw the figure and print the counts, run in this folder:
+
+```bash
+make prediction-figure WEIGHTS=<path to a simulator run's best_FL_global_model.pt>
+```
+
+A simulator run leaves that file under `fl-services/flower/runs/`. The radiographs are from `cxr_project`,
+which [`fl-tutorials/datasets/README.md`](../../../datasets/README.md) records as the output of a generative
+model, not patients' images.
+
+There is no reference training curve yet.
 
 ## Hyperparameters
 
