@@ -245,6 +245,7 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
     assert_failure_in_feed(session, model_id, message)
     logged.assert_any_call("FL API request failed: %s", upstream_error)
     assert all("private" not in str(call) for call in logged.call_args_list)
-    dequeue.assert_called_once_with(model_id, session)
+    # A job the FL server could not be asked about is left as it was, so a retried Stop finds it.
+    assert dequeue.called == (failed_path == "/abort_job")
     update_status.assert_not_called()
     release.assert_not_called()

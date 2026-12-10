@@ -65,9 +65,11 @@ def delete_model_endpoint(
 
     # Try to delete model
     try:
-        delete_model(model_id, user_id, db)
-
+        # Aborted first, as when a project is deleted: if the abort fails, the model is not yet
+        # deleted and the request can be sent again.
         abort_model_training(model_id, db)
+
+        delete_model(model_id, user_id, db)
 
     except SQLAlchemyError:
         error_message = "Database error occurred during model deletion."

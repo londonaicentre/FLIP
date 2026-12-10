@@ -131,6 +131,9 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> list[JobStatus]:
     """
     Sets the job status to DELETED for all jobs associated with the given model ID.
 
+    A finished job is removed too, which ends its callback credential (``auth.job_callback.reporting_jobs``). It
+    keeps the time it finished.
+
     Args:
         model_id (UUID): The model ID whose jobs are to be removed.
         session (Session): SQLModel session.
@@ -153,7 +156,7 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> list[JobStatus]:
         removed = [job.status for job in jobs]
         for job in jobs:
             job.status = JobStatus.DELETED
-            job.completed = datetime.utcnow()
+            job.completed = job.completed or datetime.utcnow()
 
         session.commit()
         logger.info("Set job(s) as deleted")
@@ -349,7 +352,10 @@ def release_scheduler_for_model(model_id: UUID, session: Session) -> int:
 
 def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
     """
-    Get information for a net by model ID.
+    Get information for the net a model's newest pinned job is on.
+
+    A net stays pinned to the last job it ran until it takes another, so a model started more than once can have
+    an old job pinned to one net and its current job to another.
 
     Args:
         model_id (UUID): The model ID.
@@ -369,6 +375,7 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
             .join(FLScheduler)
             .join(FLJob)
             .where(FLJob.model_id == model_id)
+            .order_by(cast(Column, FLJob.created).desc())
             .limit(1)
         )
         result = session.exec(statement).first()
