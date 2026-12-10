@@ -61,10 +61,10 @@ export default defineConfig(({ mode, command }) => {
             // teardown and fail all-green runs (see test/iconStubPlugin.ts).
             mode === "test"
                 ? iconStubPlugin()
-                : Icons({
-                    compiler: "vue3",
-                    autoInstall: true
-                }),
+                // Each icon set is its own @iconify-json/* devDependency. No
+                // autoInstall: an unknown set or a typo fails the build instead
+                // of running `npm install` mid-build.
+                : Icons({ compiler: "vue3" }),
             Components({
                 dts: false,
                 resolvers: IconsResolver({ prefix: "icon" })
