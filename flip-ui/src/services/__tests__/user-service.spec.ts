@@ -22,7 +22,6 @@ import {     deleteUser,
     registerUser,
     resetUserMfa,
     resetUserPassword,
-    revokeToken,
     submitAccessRequest,
     updateAccessRequestStatus,
     updateUserDisabledState,
@@ -325,13 +324,27 @@ describe("user-service", () => {
         });
     });
 
-    describe("revokeToken", () => {
-        it("PUTs to /users/revoke/{refreshToken}", async () => {
-            vi.mocked(_http.put).mockResolvedValue({ data: undefined } as never);
+    describe("a crafted id stays one path segment", () => {
+        const crafted = "../projects?x=1";
+        const encoded = "..%2Fprojects%3Fx%3D1";
 
-            await revokeToken("rt-abc");
+        it.each([
+            ["getUserPermissions", "get", `/users/${encoded}/permissions`, () => getUserPermissions(crafted)],
+            ["updateUserRoles", "post", `/users/${encoded}/roles`, () => updateUserRoles(crafted, [])],
+            ["updateUserDisabledState", "put", `/users/${encoded}`,
+                () => updateUserDisabledState(crafted, { disabled: true })],
+            ["deleteUser", "delete", `/users/${encoded}`, () => deleteUser(crafted)],
+            ["updateUserProfile", "put", `/users/${encoded}`, () => updateUserProfile(crafted, {} as never)],
+            ["resetUserMfa", "post", `/users/${encoded}/mfa/reset`, () => resetUserMfa(crafted)],
+            ["resetUserPassword", "post", `/users/${encoded}/password/reset`, () => resetUserPassword(crafted)],
+            ["updateAccessRequestStatus", "patch", `/users/access/${encoded}`,
+                () => updateAccessRequestStatus(crafted, "APPROVED" as never)]
+        ] as const)("%s sends %s %s", async (_name, method, url, call) => {
+            vi.mocked(_http[method]).mockResolvedValue({ data: {} } as never);
 
-            expect(_http.put).toHaveBeenCalledWith("/users/revoke/rt-abc");
+            await call().catch(() => undefined);
+
+            expect(vi.mocked(_http[method]).mock.calls[0][0]).toBe(url);
         });
     });
 

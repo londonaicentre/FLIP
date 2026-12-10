@@ -441,7 +441,7 @@ def test_get_presigned_url_passes_response_content_disposition(s3_client_with_mo
 
 
 def test_get_presigned_url_omits_response_content_disposition_when_not_given(s3_client_with_mock_boto):
-    """A caller that doesn't need a filename override (e.g. federated results) must not
+    """A caller that doesn't need a filename override (e.g. the fl-api's bundle fetch) must not
     have the param injected at all.
     """
     s3, boto_instance = s3_client_with_mock_boto
