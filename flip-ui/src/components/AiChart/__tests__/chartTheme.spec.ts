@@ -65,11 +65,11 @@ describe("chartTheme", () => {
         expect(dark.axisLine).toBe(darkTokens["border-strong"]);
         expect(light.axisLabel).toBe("#6B7280"); // gray-500 — 4.8:1 on white
 
-        // The off-token fills/inks Lighthouse + dark-mode review flagged must not resurface.
-        const legacyHexes = ["#111827", "#282A36", "#4A5462", "#ccc"];
+        // Chart chrome comes from the design tokens: these off-token fills/inks must not appear.
+        const offTokenHexes = ["#111827", "#282A36", "#4A5462", "#ccc"];
         for (const chrome of [light, dark]) {
             for (const value of Object.values(chrome)) {
-                expect(legacyHexes).not.toContain(value);
+                expect(offTokenHexes).not.toContain(value);
             }
         }
     });

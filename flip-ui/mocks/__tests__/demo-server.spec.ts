@@ -145,8 +145,8 @@ describe("makeDemoServer route coverage", () => {
     });
 
     it.each(DEMO_PROJECTS.flatMap(d => modelIdsOf(d)))("answers model dashboard routes for model %s", async (modelId) => {
-        const resStep = await client.post(`/step/model/${modelId}`);
-        expect(resStep.status, "/step/model").toBe(200);
+        const resModel = await client.get(`/model/${modelId}`);
+        expect(resModel.status, "/model").toBe(200);
 
         const getRoutes = [
             `/model/${modelId}/metrics`,
@@ -212,12 +212,10 @@ describe("makeDemoServer route coverage", () => {
         expect(searched.data.totalRecords).toBeLessThan(all.data.totalRecords);
     });
 
-    it("answers the FL network status routes behind the Connection Status nets card", async () => {
-        for (const path of ["/fl/status", "/fl/net-1/status"]) {
-            const res = await client.get(path);
-            expect(res.status, path).toBe(200);
-            expect(res.data.length, path).toBeGreaterThan(0);
-        }
+    it("answers the FL network status route behind the Connection Status nets card", async () => {
+        const res = await client.get("/fl/status");
+        expect(res.status).toBe(200);
+        expect(res.data.length).toBeGreaterThan(0);
     });
 
     it("serves trust heartbeats relative to now, not the capture date", async () => {
@@ -271,7 +269,6 @@ describe("makeDemoServer route coverage", () => {
 
     it("serves no download URL and no denied string on any route", async () => {
         const gets = ["/trust", "/trust/health", "/fl/status", "/projects", "/models", "/models/projects", "/site/details"];
-        const posts: string[] = [];
         for (const demo of DEMO_PROJECTS) {
             const proj = projectOf(demo);
             gets.push(
@@ -282,8 +279,8 @@ describe("makeDemoServer route coverage", () => {
             );
             if (demo.imageStatus !== undefined) gets.push(`/projects/${proj.id}/image/status`);
             for (const modelId of modelIdsOf(demo)) {
-                posts.push(`/step/model/${modelId}`);
                 gets.push(
+                    `/model/${modelId}`,
                     `/model/${modelId}/metrics`,
                     `/model/${modelId}/logs`,
                     `/files/model/${modelId}/files/list`,
@@ -293,10 +290,7 @@ describe("makeDemoServer route coverage", () => {
                 );
             }
         }
-        const responses = [
-            ...await Promise.all(gets.map(async path => [path, await client.get(path)] as const)),
-            ...await Promise.all(posts.map(async path => [path, await client.post(path)] as const))
-        ];
+        const responses = await Promise.all(gets.map(async path => [path, await client.get(path)] as const));
         for (const [path, res] of responses) {
             expect(res.status, path).toBe(200);
             expect(() => assertClean(res.data, path), path).not.toThrow();
@@ -338,7 +332,7 @@ describe("makeDemoServer route coverage", () => {
     // Mirage's `environment: "production"` logs every intercepted request and
     // its FULL response body to the console, which on a public exhibit means
     // the browser console dumps the register — internal OMOP cohort SQL and
-    // all — to any visitor with devtools open (FLIP#794 review).
+    // all — to any visitor with devtools open.
     //
     // Asserted on behaviour, not on the config object: `logging: false` passed
     // to createServer is silently discarded by miragejs 0.1.48 (see the comment
@@ -373,7 +367,7 @@ describe("makeDemoServer route coverage", () => {
 // Fixture-level invariants over every registered project, as the server
 // serves it: a cohort names only roster sites, and names them the way the
 // roster does (an aggregate freezes the trust name as of its aggregation day;
-// the scrub rewrites it — FLIP#794 review rules 5 and 7).
+// the scrub rewrites it).
 describe("every registered project names only roster sites, consistently", () => {
     const roster = new Map(DEMO_SITES.map(site => [site.id, site.name]));
 

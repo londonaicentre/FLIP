@@ -167,22 +167,30 @@ resource "aws_cognito_user_pool_client" "client" {
   # the wire. ALLOW_ADMIN_USER_PASSWORD_AUTH is retained because it is an
   # AWS-IAM-gated server-side flow (not browser-reachable) used by the
   # admin-auth fallback in flip-api integration tests.
-  # Reference for the SRP / USER_AUTH / OAuth flows enumerated below:
+  # ALLOW_USER_AUTH is absent for the same reason as ALLOW_USER_PASSWORD_AUTH:
+  # its PASSWORD challenge takes the plaintext password from any client that
+  # holds the public client ID. ALLOW_CUSTOM_AUTH is absent because the pool
+  # has no custom-auth Lambda triggers.
+  # Reference for the flows enumerated below:
   # https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-authentication-flow.html
   explicit_auth_flows = [
-    "ALLOW_USER_AUTH",
     "ALLOW_USER_SRP_AUTH",
     "ALLOW_ADMIN_USER_PASSWORD_AUTH",
-    "ALLOW_CUSTOM_AUTH",
     "ALLOW_REFRESH_TOKEN_AUTH"
   ]
   prevent_user_existence_errors = "ENABLED"
 
-  allowed_oauth_flows          = ["code", "implicit"]
-  allowed_oauth_scopes         = ["email", "openid", "profile"]
-  callback_urls                = var.callback_urls
-  logout_urls                  = var.logout_urls
-  supported_identity_providers = ["COGNITO"]
+  # OAuth is off for this client: the UI signs in through the SDK (SRP above),
+  # never through the hosted UI's /oauth2 endpoints. The three sets are empty
+  # rather than omitted because the provider keeps an omitted Optional+Computed
+  # attribute at its stored value. callback_urls stays: flip-api reads it as the
+  # browser CORS allowlist (see the module call in ../../services.tf).
+  allowed_oauth_flows_user_pool_client = false
+  allowed_oauth_flows                  = []
+  allowed_oauth_scopes                 = []
+  supported_identity_providers         = []
+  callback_urls                        = var.callback_urls
+  logout_urls                          = var.logout_urls
 
   lifecycle {
     prevent_destroy = true

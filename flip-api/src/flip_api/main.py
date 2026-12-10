@@ -22,7 +22,6 @@ from slowapi.errors import RateLimitExceeded
 from flip_api.auth.identity import build_identity_provider
 from flip_api.cohort_services import (
     get_cohort_query_results,
-    save_cohort_query,
     submit_cohort_query,
 )
 from flip_api.config import get_settings
@@ -36,7 +35,6 @@ from flip_api.file_services import (
     uploaded_file,
 )
 from flip_api.fl_services import (
-    get_net_status,
     get_quiesce_status,
     get_status,
     initiate_training,
@@ -49,6 +47,7 @@ from flip_api.model_services import (
     get_job_types,
     get_metrics,
     retrieve_logs_for_model,
+    retrieve_model,
     retrieve_trusts_in_model,
     save_model,
 )
@@ -78,12 +77,6 @@ from flip_api.project_services import (
 from flip_api.role_services import get_roles
 from flip_api.scheduler.apscheduler_runner import start_scheduler
 from flip_api.site_services import details
-from flip_api.step_functions_services import (
-    approve_project_step_function,
-    cohort_query_step_function,
-    register_user_step_function,
-    retrieve_model_step_function,
-)
 from flip_api.trusts_services import (
     admin_create_trust,
     get_trust_decisions,
@@ -187,7 +180,6 @@ app.add_middleware(SecurityHeadersMiddleware)
 ROUTERS: tuple[APIRouter, ...] = (
     # Cohort services
     get_cohort_query_results.router,
-    save_cohort_query.router,
     submit_cohort_query.router,
     # File services
     delete_file.router,
@@ -198,7 +190,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     retrieve_uploaded_file_info.router,
     uploaded_file.router,
     # FL services
-    get_net_status.router,
     get_quiesce_status.router,
     get_status.router,
     initiate_training.router,
@@ -211,6 +202,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_all_models.router,
     get_metrics.router,
     retrieve_logs_for_model.router,
+    retrieve_model.router,
     retrieve_trusts_in_model.router,
     save_model.router,
     # Private services
@@ -238,11 +230,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_roles.router,
     # Site services
     details.router,
-    # Step functions services
-    approve_project_step_function.router,
-    cohort_query_step_function.router,
-    register_user_step_function.router,
-    retrieve_model_step_function.router,
     # Trust services
     admin_create_trust.router,
     get_trust_decisions.router,

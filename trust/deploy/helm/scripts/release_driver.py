@@ -25,6 +25,9 @@ site has no idea why. This is the read-only answer, run before pointing an agent
 It reads both storage locations, prints what it found, and exits non-zero when the answer is
 "Nothing this agent can see". It writes nothing: rewriting a release record is a step for a
 disposable cluster, not something a report script should do to a live site holding a trust's data.
+
+The chart Makefile uses two other modes: ``--deploy-driver`` says whether a deploy with that driver
+is safe (preflight), and ``--print-driver`` prints only the driver to export as ``HELM_DRIVER``.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from collections.abc import Callable, Iterable
 
 PREFIX = "sh.helm.release.v1."
 SECRET, CONFIGMAP, NONE = "secret", "configmap", "none"
+HALF_MIGRATED, UNREADABLE = "half-migrated", "unreadable"
 
 
 def release_names(objects: Iterable[dict], kind: str) -> dict[str, int]:
@@ -136,6 +140,40 @@ def deploy_refusal(release: str, driver: str, in_secrets: dict[str, int], in_con
     )
 
 
+def print_driver(release: str, namespace: str, kubectl: str = "kubectl") -> int:
+    """Print the ``HELM_DRIVER`` that sees ``release``, for the Makefile's kit-less targets.
+
+    One word, then ``half-migrated`` when both stores hold the release; nothing when neither does.
+    Each store is read on its own, because an operator of an auto-upgrade trust may hold no
+    ``secrets`` verb: a release found in the store that could be read is still the answer, followed
+    by ``unreadable`` because the other store may hold it too. Exit 2 when a store could not be read
+    and the release was not found in the other.
+    """
+    holders, unreadable = [], False
+    for kind in ("secrets", "configmaps"):
+        try:
+            names = _kubectl_names(kubectl, ["get", kind, "-n", namespace, "-l", "owner=helm", "--request-timeout=15s"])
+        except (subprocess.CalledProcessError, OSError) as exc:
+            unreadable = True
+            why = (getattr(exc, "stderr", "") or str(exc)).strip()
+            print(f"could not read the Helm release records in {kind}: {why}", file=sys.stderr)
+            continue
+        if release in release_names(names, kind):
+            holders.append(kind[:-1])  # Helm names each driver after the kind it stores in
+    if not holders:
+        return 2 if unreadable else 0
+    if len(holders) == 2:
+        print(
+            f"{release} is recorded in both Secrets and ConfigMaps (an unfinished driver migration): "
+            "reading the ConfigMap record",
+            file=sys.stderr,
+        )
+        print(CONFIGMAP, HALF_MIGRATED)
+    else:
+        print(holders[0], *([UNREADABLE] if unreadable else []))
+    return 0
+
+
 def main(argv: list[str] | None = None, run: Callable[..., tuple[str, str]] = report) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--release", default="flip-trust")
@@ -146,7 +184,16 @@ def main(argv: list[str] | None = None, run: Callable[..., tuple[str, str]] = re
         choices=(SECRET, CONFIGMAP),
         help="check that a deploy with this driver is safe instead of reporting; exit 1 with the reason if not",
     )
+    parser.add_argument(
+        "--print-driver",
+        action="store_true",
+        help="for the Makefile: print the HELM_DRIVER that sees the release, then 'half-migrated' when both "
+        "stores hold it or 'unreadable' when one could not be read; nothing when there is none",
+    )
     args = parser.parse_args(argv)
+
+    if args.print_driver:
+        return print_driver(args.release, args.namespace, args.kubectl)
 
     if args.deploy_driver:
         try:

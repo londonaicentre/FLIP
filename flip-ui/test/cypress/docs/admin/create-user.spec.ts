@@ -21,7 +21,7 @@ describe("docs: create user", () => {
         cy.intercept("GET", "/users/**/permissions", { fixture: "user/getPermissions" });
         cy.intercept("GET", "/users?pageNumber=1&pageSize=20", { fixture: "user/getUsers" });
         cy.intercept("GET", "/roles", { fixture: "user/getRoles" });
-        cy.intercept("POST", "step/users", { fixture: "user/postRegisterUser" }).as("registerUser");
+        cy.intercept("POST", "/users", { fixture: "user/postRegisterUser" }).as("registerUser");
 
         cy.visit("/admin/users");
         cy.demoPause();

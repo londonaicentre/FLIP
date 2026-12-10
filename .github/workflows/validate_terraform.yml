@@ -255,8 +255,7 @@ jobs:
         uses: ./.github/actions/install-graphviz
 
       - name: Run AWS deploy test suite
-        working-directory: deploy/aws
-        run: uv run --no-project --with pytest --with jinja2 --with click --with diagrams --with pyyaml pytest tests/ -v
+        run: make -C deploy/aws test PYTEST_ARGS=-v
 
   # Static checkov security lint (FLIP#1052 + the FLIP#1058 triage): a curated
   # check list over the whole AWS tree — IAM policy content (overly-broad

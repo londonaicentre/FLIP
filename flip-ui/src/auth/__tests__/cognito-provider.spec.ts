@@ -11,29 +11,33 @@
  * limitations under the License.
  */
 
-import { Amplify } from "aws-amplify";
 import { confirmResetPassword,
     confirmSignIn,
     fetchAuthSession,
-    fetchUserAttributes,
-    getCurrentUser,
     resetPassword,
     setUpTOTP,
     signIn,
     signOut,
     updateMFAPreference,
-    verifyTOTPSetup } from "aws-amplify/auth";
-import { Hub } from "aws-amplify/utils";
+    verifyTOTPSetup } from "@aws-amplify/auth";
+import { Amplify } from "@aws-amplify/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CognitoAuthProvider } from "@/auth/cognito-provider";
+import { CognitoAuthProvider, readCognitoConfig } from "@/auth/cognito-provider";
 import { AuthError, SignInStep } from "@/auth/provider";
 
 // Amplify auth functions are all called via named imports; mock every symbol
 // the provider touches. Individual tests re-arm these via
 // vi.mocked(fn).mockResolvedValue(...) / mockRejectedValue(...).
-vi.mock("aws-amplify", () => ({ Amplify: { configure: vi.fn() } }));
-vi.mock("aws-amplify/auth", () => ({
+vi.mock("@aws-amplify/core", () => ({
+    Amplify: { configure: vi.fn() },
+    Hub: {
+        listen: vi.fn(),
+        dispatch: vi.fn()
+    },
+    defaultStorage: {}
+}));
+vi.mock("@aws-amplify/auth", () => ({
     confirmResetPassword: vi.fn(),
     confirmSignIn: vi.fn(),
     fetchAuthSession: vi.fn(),
@@ -46,11 +50,12 @@ vi.mock("aws-amplify/auth", () => ({
     updateMFAPreference: vi.fn(),
     verifyTOTPSetup: vi.fn()
 }));
-vi.mock("aws-amplify/utils", () => ({
-    Hub: {
-        listen: vi.fn(),
-        dispatch: vi.fn()
-    }
+vi.mock("@aws-amplify/auth/cognito", () => ({
+    cognitoUserPoolsTokenProvider: {
+        setAuthConfig: vi.fn(),
+        setKeyValueStorage: vi.fn()
+    },
+    cognitoCredentialsProvider: {}
 }));
 
 // env.d.ts declares the window.AWS_* keys as required strings; the specs
@@ -69,15 +74,12 @@ describe("CognitoAuthProvider", () => {
         vi.mocked(signIn).mockReset();
         vi.mocked(confirmSignIn).mockReset();
         vi.mocked(signOut).mockReset();
-        vi.mocked(getCurrentUser).mockReset();
-        vi.mocked(fetchUserAttributes).mockReset();
         vi.mocked(setUpTOTP).mockReset();
         vi.mocked(verifyTOTPSetup).mockReset();
         vi.mocked(updateMFAPreference).mockReset();
         vi.mocked(resetPassword).mockReset();
         vi.mocked(confirmResetPassword).mockReset();
         vi.mocked(fetchAuthSession).mockReset();
-        vi.mocked(Hub.listen).mockReset();
         // Default: tokens are visible immediately so waitForSessionTokens
         // resolves without triggering the forceRefresh fallback. Tests that
         // exercise the race re-arm this with mockResolvedValueOnce.
@@ -85,7 +87,6 @@ describe("CognitoAuthProvider", () => {
     });
 
     afterEach(() => {
-        delete win.AWS_REGION;
         delete win.AWS_USER_POOL_ID;
         delete win.AWS_CLIENT_ID;
     });
@@ -104,32 +105,30 @@ describe("CognitoAuthProvider", () => {
         });
     });
 
+    // What configure() hands Amplify, and that tokens come back, is covered
+    // against the real modules in cognito-provider.wiring.spec.ts.
     describe("configure", () => {
-        it("configures Amplify from the window.AWS_* runtime values", () => {
-            win.AWS_REGION = "eu-west-1";
-            win.AWS_USER_POOL_ID = "eu-west-1_POOL";
-            win.AWS_CLIENT_ID = "client-1";
+        it.each([
+            ["an empty pool id", "", "client-1"],
+            ["a pool id with no region", "POOL", "client-1"],
+            ["a client id in the pool slot", "4abcdefghijklmnopqrstuvwx", "client-1"], // pragma: allowlist secret
+            ["an empty client id", "eu-west-2_POOL", "  "]
+        ])("refuses %s before Amplify sees it", (_case, poolId, clientId) => {
+            win.AWS_USER_POOL_ID = poolId;
+            win.AWS_CLIENT_ID = clientId;
 
-            provider.configure();
-
-            expect(Amplify.configure).toHaveBeenCalledWith({
-                Auth: {
-                    Cognito: {
-                        region: "eu-west-1",
-                        userPoolId: "eu-west-1_POOL",
-                        userPoolClientId: "client-1"
-                    }
-                }
-            });
+            expect(() => provider.configure()).toThrow(/regenerate window\.js/);
+            expect(Amplify.configure).not.toHaveBeenCalled();
         });
 
-        it("defaults the region to eu-west-2 when unset", () => {
-            win.AWS_USER_POOL_ID = "p";
-            win.AWS_CLIENT_ID = "c";
+        it("trims the ids and accepts a multi-part region", () => {
+            win.AWS_USER_POOL_ID = " us-gov-west-1_AbC123 ";
+            win.AWS_CLIENT_ID = " client-1 ";
 
-            provider.configure();
-
-            expect(vi.mocked(Amplify.configure).mock.calls[0][0]).toMatchObject({ Auth: { Cognito: { region: "eu-west-2" } } });
+            expect(readCognitoConfig()).toEqual({
+                userPoolId: "us-gov-west-1_AbC123",
+                userPoolClientId: "client-1"
+            });
         });
     });
 
@@ -544,41 +543,6 @@ describe("CognitoAuthProvider", () => {
         });
     });
 
-    describe("getUser", () => {
-        it("combines getCurrentUser with the user attributes", async () => {
-            vi.mocked(getCurrentUser).mockResolvedValue({
-                username: "u",
-                userId: "id"
-            } as never);
-            vi.mocked(fetchUserAttributes).mockResolvedValue({
-                sub: "s",
-                email: "e@f.com"
-            } as never);
-
-            await expect(provider.getUser()).resolves.toEqual({
-                sub: "s",
-                email: "e@f.com",
-                username: "u"
-            });
-        });
-
-        it("falls back to userId when the sub attribute is missing", async () => {
-            vi.mocked(getCurrentUser).mockResolvedValue({
-                username: "u",
-                userId: "id"
-            } as never);
-            vi.mocked(fetchUserAttributes).mockResolvedValue({ email: "e@f.com" } as never);
-
-            await expect(provider.getUser()).resolves.toMatchObject({ sub: "id" });
-        });
-
-        it("propagates Amplify's rejection when signed out", async () => {
-            vi.mocked(getCurrentUser).mockRejectedValue(new Error("The user is not authenticated"));
-
-            await expect(provider.getUser()).rejects.toThrow("not authenticated");
-        });
-    });
-
     describe("hasSession", () => {
         it("is true only when the session carries an access token", async () => {
             vi.mocked(fetchAuthSession).mockResolvedValueOnce(session("tok"));
@@ -597,53 +561,16 @@ describe("CognitoAuthProvider", () => {
         });
     });
 
-    describe("signOut", () => {
-        it("calls Cognito's GlobalSignOut when asked for a global sign-out", async () => {
-            vi.mocked(signOut).mockResolvedValue(undefined as never);
-
-            await expect(provider.signOut({ global: true })).resolves.toBeUndefined();
-            expect(signOut).toHaveBeenCalledWith({ global: true });
-        });
-
-        it("signs out locally only by default", async () => {
-            vi.mocked(signOut).mockResolvedValue(undefined as never);
-
-            await provider.signOut();
-            expect(signOut).toHaveBeenCalledWith({ global: false });
-        });
-
-        it("maps NotAuthorizedException (tokens already invalid) to SESSION_ALREADY_ENDED", async () => {
-            const revoked = Object.assign(new Error("Access Token has been revoked"), { name: "NotAuthorizedException" });
-            vi.mocked(signOut).mockRejectedValue(revoked);
-
-            const err = await provider.signOut({ global: true }).catch((e: unknown) => e);
-
-            expect(err).toBeInstanceOf(AuthError);
-            expect((err as AuthError).code).toBe("SESSION_ALREADY_ENDED");
-            expect((err as AuthError).cause).toBe(revoked);
-        });
-
-        it("passes any other failure through", async () => {
-            const network = new Error("network");
-            vi.mocked(signOut).mockRejectedValue(network);
-
-            await expect(provider.signOut({ global: true })).rejects.toBe(network);
-        });
-    });
-
     describe("password reset", () => {
-        it("resetPassword proxies to Amplify with web-app client metadata", async () => {
+        it("resetPassword proxies to Amplify", async () => {
             vi.mocked(resetPassword).mockResolvedValue({ isPasswordReset: false } as never);
 
             await expect(provider.resetPassword("u@e.com")).resolves.toBeUndefined();
 
-            expect(resetPassword).toHaveBeenCalledWith({
-                username: "u@e.com",
-                options: { clientMetadata: { source: "web-app" } }
-            });
+            expect(resetPassword).toHaveBeenCalledWith({ username: "u@e.com" });
         });
 
-        it("confirmResetPassword proxies to Amplify with web-app client metadata", async () => {
+        it("confirmResetPassword proxies to Amplify", async () => {
             vi.mocked(confirmResetPassword).mockResolvedValue(undefined as never);
 
             await provider.confirmResetPassword({
@@ -655,31 +582,8 @@ describe("CognitoAuthProvider", () => {
             expect(confirmResetPassword).toHaveBeenCalledWith({
                 username: "u@e.com",
                 confirmationCode: "123456",
-                newPassword: "new-pw!",  // pragma: allowlist secret
-                options: { clientMetadata: { source: "web-app" } }
+                newPassword: "new-pw!"  // pragma: allowlist secret
             });
-        });
-    });
-
-    describe("onSessionExpired", () => {
-        it("listens on Amplify's auth Hub channel and forwards tokenRefresh_failure only", () => {
-            const cb = vi.fn();
-            const stop = vi.fn();
-            vi.mocked(Hub.listen).mockReturnValue(stop as never);
-
-            const unsubscribe = provider.onSessionExpired(cb);
-
-            expect(Hub.listen).toHaveBeenCalledWith("auth", expect.any(Function));
-            const listener = vi.mocked(Hub.listen).mock.calls[0][1] as (data: { payload: { event: string } }) => void;
-
-            listener({ payload: { event: "signedIn" } });
-            expect(cb).not.toHaveBeenCalled();
-
-            listener({ payload: { event: "tokenRefresh_failure" } });
-            expect(cb).toHaveBeenCalledTimes(1);
-
-            unsubscribe();
-            expect(stop).toHaveBeenCalledTimes(1);
         });
     });
 });

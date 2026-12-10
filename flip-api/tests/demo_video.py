@@ -796,7 +796,7 @@ def record_segments(
         if others:
             body = {"trusts": [t["id"] for t in others]}
             e2e_smoke._ensure_ok(
-                e2e_smoke._post(client, f"/step/project/{project_id}/approve", body, headers), "approve other trusts"
+                e2e_smoke._post(client, f"/projects/{project_id}/approve", body, headers), "approve other trusts"
             )
             _log(f"✅ Approved off camera at {[t['name'] for t in others]}")
     elif args.from_segment <= 2:

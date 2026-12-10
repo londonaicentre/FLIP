@@ -174,7 +174,7 @@ The UI is served from S3 by the networking account's edge CloudFront at the cano
 
 **The UI ships with the apply (FLIP#1186).** Once `terraform_apply.yml` has applied a push to `develop` or `main`, its `ui` job runs [`publish_ui.yml`](../../.github/workflows/publish_ui.yml), which publishes flip-ui from the same commit to that environment's bucket. A held or failed apply publishes nothing, so the UI never reaches users ahead of the API it calls; the approved apply publishes it. The workflow has two jobs:
 
-- **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL`, `AWS_REGION` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
+- **`build`** runs `npm ci && npm run build:deploy` with no AWS credentials and no secrets, because `npm ci` runs third-party install scripts. `window.js` is generated from the environment's variables `AWS_COGNITO_USER_POOL_ID`, `AWS_COGNITO_APP_CLIENT_ID`, `CENTRAL_HUB_API_URL` and `BLACKLISTED_MODEL_FILES`. These values are public: every browser receives them. `RELEASE_VERSION` is the release tag, or `sha-<short7>`. When the two Cognito variables no longer match `terraform output` after an apply, the run's `ui-cognito-ids` job fails and the UI is not published: set them to Terraform's values (the apply job makes the comparison, and its log names the variable that differs), then on `develop` re-run all jobs of the newest apply run. Not an older run: a re-run applies its own commit, so it would roll the environment back, while every later run fails the same check until the variables are fixed. On `main` the apply job refuses a re-run, so dispatch `terraform_apply.yml` on `main` with `release_tag` set to the release `main` is at; without `release_tag` it pins the commit's `sha-` images over that release. Both unset, as on a new environment, is a warning.
 - **`publish`** assumes `TF_UI_PUBLISH_ROLE_ARN` and runs `scripts/publish-ui.sh` against `FLIP_UI_BUCKET_NAME`. That role is the bootstrap module's `AICentre-FLIPUiPublishRole` (set `ui_bucket_name` on the module): it can list the bucket and write its objects, and nothing else. Afterwards the job reads `js/window.js` back through the site to confirm the new build is being served. While `TF_UI_PUBLISH_ROLE_ARN` is unset the job only warns.
 
 If the `ui` job fails, re-run it from the apply run once the cause is fixed, or publish from a laptop with `make deploy-ui HUB=stag|prod`, which is also the rollback: run it from the previous release's checkout. There is no invalidation, since the distribution is in another account: `index.html` is served `no-cache` and the hashed assets as immutable. Both paths run `scripts/publish-ui.sh`, which syncs `dist/` to the bucket **root** with `--delete`, so nothing a build no longer carries stays behind, the demo that used to live under `demo/` included (below).
@@ -309,7 +309,8 @@ Flower `fl-serverapp-net-1`) by **immutable image tag + task-definition revision
    repointed at it. If the repoint fails, the just-registered revision is deregistered again so the `max()` tracking
    in `ecs_services.tf` cannot adopt a never-deployed revision, and any services already repointed in the same run
    are listed so a partial deploy is visible. A release apply's `repo:v<X.Y.Z>@sha256:…` reference has its digest
-   stripped before the swap; a digest-only reference is refused.
+   stripped before the swap; a digest-only reference is refused. So is a tag with no arm64 build, for a service
+   whose task definition runs on ARM64: every image built before FLIP#2199 (v0.17.1 and earlier) is amd64 only.
 
 `make rollback-centralhub` repoints each service at its previous ACTIVE revision, then **deregisters the revision
 it rolled away from** (it stays describable for forensics). The deregistration is what makes the rollback durable:
@@ -755,7 +756,7 @@ deploy/aws/
 ```
 
 The Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower
-`fl-serverapp-net-1`) run on **ECS Fargate**. `aws_instance.ec2_instance` is an intentional minimum-viable SSM
+`fl-serverapp-net-1`) run on **ECS Fargate**, on ARM64 (Graviton) capacity (FLIP#2199). `aws_instance.ec2_instance` is an intentional minimum-viable SSM
 bastion for ad-hoc PostgreSQL and network diagnostics: it runs no application containers, has no inbound security-group
 rules, and carries only the SSM managed IAM policy. The internal NLB's web and FL-server listeners
 forward to ECS Fargate `target_type=ip` target groups

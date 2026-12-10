@@ -382,7 +382,7 @@ describe("Project page (/project/[id]/index.vue)", () => {
             const wrapper = await saveDecisions();
 
             expect(approveProject).toHaveBeenCalledWith(
-                "/step/project/p-123/approve",
+                "/projects/p-123/approve",
                 {
                     approved: ["t1"],
                     declined: ["t2"]

@@ -529,23 +529,6 @@ def test_get_net_by_model_id_not_found(fake_session, model_id):
         fl_scheduler_service.get_net_by_model_id(model_id, fake_session)
 
 
-def test_get_net_by_name(fake_session):
-    fake_session.exec.return_value.first.return_value = ("endpoint", "net-name", FLBackend.FLOWER)
-
-    result = fl_scheduler_service.get_net_by_name("net-name", fake_session)
-
-    assert isinstance(result, INetDetails)
-    assert result.name == "net-name"
-    assert result.fl_backend == FLBackend.FLOWER
-
-
-def test_get_net_by_name_not_found(fake_session):
-    fake_session.exec.return_value.first.return_value = None
-
-    result = fl_scheduler_service.get_net_by_name("net-missing", fake_session)
-    assert result is None
-
-
 def test_get_nets(fake_session):
     fake_session.exec.return_value.all.return_value = [
         ("endpoint", "net1", FLBackend.NVFLARE),
@@ -1271,7 +1254,6 @@ def test_check_for_queued_jobs_ignores_an_expired_lease(fake_session, scheduler_
         ("revert_scheduler_pickup", uuid4(), "Error reverting scheduler pickup", True),
         ("update_fl_scheduler", uuid4(), "Error updating FL scheduler", True),
         ("get_net_by_model_id", uuid4(), "Error getting net by model ID", False),
-        ("get_net_by_name", "net-1", "Database error while getting net by name", False),
         ("get_required_training_details", uuid4(), "Error getting required training details", False),
     ],
 )

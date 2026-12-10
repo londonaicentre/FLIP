@@ -27,10 +27,9 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 | `user_services/` | Register, authenticate, update/delete users, roles, permissions |
 | `project_services/` | Project CRUD, approval workflows |
 | `model_services/` | ML model management, metrics, logs, approvals |
-| `fl_services/` | FL training initiation, status, stop, per-net/quiesce status, job scheduling |
+| `fl_services/` | FL training initiation, status, stop, quiesce status, job scheduling |
 | `trusts_services/` | Trust registration, health checks, imaging creation, kit download (`trust_kit.py`: `GET`/`POST /trust/{trust_id}/kit`, `POST /trust/{trust_id}/kit/rotate`, FLIP#1852) |
 | `cohort_services/` | Cohort query submission, results retrieval |
-| `step_functions_services/` | Step function orchestration (register user, approve, cohort, retrieve model) |
 | `file_services/` | S3 model-file upload/download, plus the scan-and-promote pipeline (`services/malware_scan_service.py`) that gates the `uploaded/` → `scanned/` quarantine boundary (#52) |
 | `private_services/` | Trust-to-hub internal endpoints (tasks, cohort results) and the FL server's callbacks (logs, metrics, status, results upload) |
 | `site_services/` | Site configuration, details |
@@ -42,7 +41,7 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 
 ```bash
 make test          # ruff + mypy + pytest (unit + integration)
-make unit_test     # ruff + mypy + pytest unit + step function tests
+make unit_test     # ruff + mypy + the unit tests
 make integration_test  # ruff + mypy + the integration tests (a throwaway Postgres via Testcontainers)
 make local_test    # Tests without Docker (same suite as unit_test)
 make lint          # ruff check --fix (this host's venv)
@@ -68,7 +67,7 @@ make backfill_cohort_snapshots # queue PERSIST_COHORT for approved projects with
 - DB schema is owned by **Alembic** (`db/migrations/`), not `SQLModel.metadata.create_all`. The entrypoint runs `alembic upgrade head` before seeding at boot (fail-fast). Every schema-affecting change to `db/models/*.py` must ship a revision — the integration drift guard (`tests/integration/test_migrations.py`) enforces it. Native-PG-enum gotcha: `ALTER TYPE … ADD VALUE` needs `op.get_context().autocommit_block()`, and downgrades dropping an enum-typed table must `DROP TYPE`.
 - pytest + factory_boy for test data. Fixtures in `conftest.py`.
 - Ruff config (`[tool.ruff.lint]`, `preview = true`): line-length 120, select I/F/E/W/PT + UP006/UP007/UP035/UP042/UP045 (`UP042` enforces `StrEnum` over the legacy `(str, Enum)` pattern).
-- All tests in `tests/unit/`, `tests/integration/` and `tests/step_functions_services/` (run with the unit tests).
+- All tests in `tests/unit/` and `tests/integration/`.
 
 - Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates through RDS Proxy with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
 

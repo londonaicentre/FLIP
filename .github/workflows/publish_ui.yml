@@ -100,20 +100,19 @@ jobs:
           cache: npm
           cache-dependency-path: flip-ui/package-lock.json
 
-      # generate-window-js.sh falls back to localhost for an unset API URL, which
-      # would publish a UI that talks to nothing. Fail here instead.
+      # generate-window-js.sh refuses an unset value too; checking here fails
+      # before the build and also holds the URL to the /api suffix.
       - name: Check the window.js inputs
         if: steps.role.outputs.set == 'true'
         env:
           AWS_COGNITO_USER_POOL_ID: ${{ vars.AWS_COGNITO_USER_POOL_ID }}
           AWS_COGNITO_APP_CLIENT_ID: ${{ vars.AWS_COGNITO_APP_CLIENT_ID }}
           CENTRAL_HUB_API_URL: ${{ vars.CENTRAL_HUB_API_URL }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
           missing=""
-          for key in AWS_COGNITO_USER_POOL_ID AWS_COGNITO_APP_CLIENT_ID CENTRAL_HUB_API_URL AWS_REGION; do
+          for key in AWS_COGNITO_USER_POOL_ID AWS_COGNITO_APP_CLIENT_ID CENTRAL_HUB_API_URL; do
             [[ -n "${!key}" ]] || missing="${missing} ${key}"
           done
           [[ -z "${missing}" ]] ||
@@ -131,7 +130,6 @@ jobs:
           AWS_COGNITO_USER_POOL_ID: ${{ vars.AWS_COGNITO_USER_POOL_ID }}
           AWS_COGNITO_APP_CLIENT_ID: ${{ vars.AWS_COGNITO_APP_CLIENT_ID }}
           CENTRAL_HUB_API_URL: ${{ vars.CENTRAL_HUB_API_URL }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
           BLACKLISTED_MODEL_FILES: ${{ vars.BLACKLISTED_MODEL_FILES }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GIT_SHA: ${{ github.sha }}

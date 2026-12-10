@@ -11,17 +11,32 @@
  * limitations under the License.
  */
 
-
-
-
 import { mount } from "@vue/test-utils";
+import { describe, expect, test } from "vitest";
 
 import AiLabel from "../AiLabel.vue";
 
 describe("Ai Label", () => {
-    test("Renders Component", () => {
-        const comp = mount(AiLabel);
+    test("renders its text between the preText and postText slots", () => {
+        const comp = mount(AiLabel, {
+            props: { text: "Running" },
+            slots: {
+                preText: "<i>before</i>",
+                postText: "<b>after</b>"
+            }
+        });
 
-        expect(comp.element).toMatchSnapshot();
+        expect(comp.text().replace(/\s+/g, " ")).toBe("before Running after");
+    });
+
+    test.each(["info", "success", "error"] as const)("styles the %s variant", (variant) => {
+        const comp = mount(AiLabel, {
+            props: {
+                text: "Status",
+                [variant]: true
+            }
+        });
+
+        expect(comp.classes()).toContain(`label-${variant}`);
     });
 });

@@ -536,7 +536,7 @@ describe("My Trust", () => {
         await wrapper.find("[data-test='confirm-modal-btn']").trigger("click");
         await flushPromises();
 
-        expect(mockApproveProject).toHaveBeenCalledWith("/step/project/p1/approve", {
+        expect(mockApproveProject).toHaveBeenCalledWith("/projects/p1/approve", {
             approved: ["dta"],
             declined: []
         });
@@ -579,7 +579,7 @@ describe("My Trust", () => {
         await wrapper.find("[data-test='confirm-modal-btn']").trigger("click");
         await flushPromises();
 
-        expect(mockApproveProject).toHaveBeenCalledWith("/step/project/p1/approve", {
+        expect(mockApproveProject).toHaveBeenCalledWith("/projects/p1/approve", {
             approved: [],
             declined: ["dta"]
         });

@@ -21,7 +21,7 @@ export default defineConfig(({ mode, command }) => {
     const env = loadEnv(mode, process.cwd());
 
     // VITE_E2E is legal only for the Cypress dev server (`vite --mode e2e`,
-    // reading .env.e2e); checkViteE2e explains the stake. Refusing on
+    // taking it from the shell or .env.e2e); checkViteE2e explains the stake. Refusing on
     // `command === "build"` as well as on a mode mismatch matters — the mode
     // check alone still lets `vite build --mode e2e` inline the Cypress auth
     // seam into a shippable dist/.
@@ -34,24 +34,9 @@ export default defineConfig(({ mode, command }) => {
     // dist-demo/ (where `vite preview` serves it), so dist/ never carries it.
     const isDemo = mode === "demo";
 
-    // Belt-and-braces guard for `vite build` invoked directly (bypassing
-    // the npm prebuild hook in package.json). Vite inlines VITE_LOCAL at
-    // build time and the auth-bypass branch in src/utils/auth.ts is then
-    // dead-code-eliminated only when the flag is anything but "true" —
-    // shipping a build with VITE_LOCAL=true would yield an unauthenticated
-    // bundle. The dev server (`vite` / `command === "serve"`) is
-    // unaffected, since that's the legitimate use of the flag.
-    if (command === "build" && env.VITE_LOCAL === "true") {
-        throw new Error(
-            "Refusing to build flip-ui: VITE_LOCAL=true is set. " +
-            "VITE_LOCAL bypasses Cognito auth and enables the MirageJS mock; " +
-            "it must never be inlined into a production build. Unset it or " +
-            "set it to 'false' before running `vite build`."
-        );
-    }
-
-    // Same stakes for the public-demo flag: VITE_DEMO bypasses Cognito auth
-    // and swaps the real API for the offline demo Mirage server
+    // Guard for `vite build` invoked directly, bypassing the npm prebuild hook
+    // (scripts/check-build-flags.mjs). VITE_DEMO bypasses Cognito auth and
+    // swaps the real API for the offline demo Mirage server
     // (mocks/demo-server.ts). The only supported way to set it is
     // `--mode demo`, where the `define` below inlines it deterministically —
     // so any build where it arrives through the environment instead is a
@@ -66,37 +51,20 @@ export default defineConfig(({ mode, command }) => {
         );
     }
 
-    const envWithProcessPrefix = Object.entries(env).reduce(
-        (prev, [key, val]) => {
-            return {
-                ...prev,
-                ["process.env." + key]: `"${val}"`
-            };
-        },
-        {}
-    );
-
     return {
         plugins: [
             progress(),
-            vue(
-                {
-                    template:
-                    {
-                        compilerOptions:
-                            { isCustomElement: (tag) => tag.startsWith("amplify-") }
-                    }
-                }),
+            vue(),
             Inspector(),
             // FLIP#748: under vitest, swap unplugin-icons for a synchronous stub of the
             // whole ~icons/* namespace — the real plugin's async icon modules race spec
             // teardown and fail all-green runs (see test/iconStubPlugin.ts).
             mode === "test"
                 ? iconStubPlugin()
-                : Icons({
-                    compiler: "vue3",
-                    autoInstall: true
-                }),
+                // Each icon set is its own @iconify-json/* devDependency. No
+                // autoInstall: an unknown set or a typo fails the build instead
+                // of running `npm install` mid-build.
+                : Icons({ compiler: "vue3" }),
             Components({
                 dts: false,
                 resolvers: IconsResolver({ prefix: "icon" })
@@ -111,12 +79,7 @@ export default defineConfig(({ mode, command }) => {
             Layouts({ defaultLayout: "MainLayout" })
         ],
         server: {
-            open: true,
-            host: true,
-            allowedHosts: [
-                "app.flip.aicentre.co.uk",
-                "stag.flip.aicentre.co.uk"
-            ]
+            host: true
         },
         resolve: {
             alias: [
@@ -127,29 +90,18 @@ export default defineConfig(({ mode, command }) => {
                 {
                     find: "@test",
                     replacement: path.resolve(__dirname, "./test")
-                },
-                {
-                    find: "./runtimeConfig",
-                    replacement: "./runtimeConfig.browser"
                 }
             ]
         },
         define: {
-            ...envWithProcessPrefix,
-            // Inline the demo flag deterministically in EVERY build, independent of
-            // .env-file / process-env resolution quirks — not just under
-            // `--mode demo`.
-            //
-            // Defining only the demo side is what leaked the recorded register into
-            // the public production bundle (FLIP#794 review). With no .env file
-            // supplying VITE_DEMO, a non-demo build left `import.meta.env.VITE_DEMO`
-            // as a runtime property lookup on the env object. Rolldown cannot fold a
-            // property access, so `if (import.meta.env.VITE_DEMO === "true")` stayed
-            // live, mocks/demo-server.ts stayed reachable, and all 24 recorded
-            // fixtures — production Cognito subs, OMOP cohort SQL, the full trust
-            // roster — shipped inside the entry chunk served to every anonymous
-            // visitor. Inlining the literal "false" here folds the branch and drops
-            // the whole module graph behind it.
+            // Inline the demo flag as a literal in EVERY build, not just under
+            // `--mode demo`. Without a define, a build with no VITE_DEMO in its env
+            // leaves `import.meta.env.VITE_DEMO` as a property lookup that rolldown
+            // cannot fold, so the demo branch in src/main.ts would stay live and
+            // ship mocks/demo-server.ts with its recorded fixtures (production
+            // Cognito subs, OMOP cohort SQL, the trust roster) in the public entry
+            // chunk. The literal "false" folds that branch and drops the module
+            // graph behind it.
             //
             // The gate must also be written as the in-module literal at each use
             // site (see src/main.ts, src/App.vue): a const re-exported from another
@@ -166,7 +118,7 @@ export default defineConfig(({ mode, command }) => {
                 output: {
                     manualChunks: (id) => {
                         if (id.includes("/node_modules/vue/") || id.includes("/node_modules/vue-router/")) return "app";
-                        if (id.includes("/node_modules/aws-amplify/")) return "aws";
+                        if (/\/node_modules\/(@aws-amplify|@aws-crypto|@smithy)\//.test(id)) return "aws";
                         // echarts (+ its zrender renderer) is only used by the
                         // authenticated metrics/cohort charts. Keep it in its own
                         // chunk so the login route — which needs vee-validate, also
@@ -188,10 +140,8 @@ export default defineConfig(({ mode, command }) => {
         // surfaces as an unhandled rejection from the app ("Failed to fetch
         // dynamically imported module: .../src/pages/admin/users.vue"), which fails
         // the spec; the docs-GIF run records with retries: 0, so it fails the
-        // workflow outright. A cold CI cache discovered five batches late
-        // (date-fns, underscore, the codemirror pair, jszip + mime, the highlight.js
-        // pair) and two of them reloaded. Anything imported below a page or an
-        // auto-registered component belongs here.
+        // workflow outright. Anything imported below a page or an auto-registered
+        // component belongs here.
         optimizeDeps: {
             include: [
                 "echarts/charts",
@@ -205,15 +155,10 @@ export default defineConfig(({ mode, command }) => {
                 "@headlessui/vue",
                 "vee-validate",
                 "yup",
-                "uuid",
                 "codemirror-editor-vue3",
                 "codemirror/mode/sql/sql.js",
-                "date-fns",
-                "highlight.js/lib/core",
-                "highlight.js/lib/languages/json",
                 "jszip",
-                "mime",
-                "underscore"
+                "mime"
             ]
         },
         test: {

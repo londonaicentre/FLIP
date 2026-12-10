@@ -128,8 +128,8 @@ describe("docs: connection status", () => {
             }
         });
 
-        // FL nets card: one healthy net whose two clients are both online, so the
-        // card renders "The FL nets are Healthy" with green client check marks.
+        // FL nets card: one net whose two clients are both online, so the card
+        // renders green client check marks.
         cy.intercept("GET", "**/fl/status", {
             statusCode: 200,
             body: [
@@ -188,8 +188,8 @@ describe("docs: connection status", () => {
         cy.getBySel("view-toggle-list").demoClick();
         cy.demoPause();
 
-        cy.contains("The FL nets are").scrollIntoView();
-        cy.contains("Healthy").should("be.visible");
+        cy.getBySel("fl-nets-card").scrollIntoView();
+        cy.getBySel("fl-nets-card").contains("net-1").should("be.visible");
         cy.demoPause(1200);
     });
 });

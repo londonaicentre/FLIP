@@ -358,7 +358,7 @@ describe("CohortQuery", () => {
 
             await vi.waitFor(() => expect(mockSendQuery).toHaveBeenCalled());
 
-            expect(mockSendQuery).toHaveBeenCalledWith("/step/cohort", {
+            expect(mockSendQuery).toHaveBeenCalledWith("/cohort", {
                 query: "SELECT * FROM patients",
                 name: "Test Project: Cohort Query",
                 projectId: "test-project-id"

@@ -40,7 +40,7 @@ from tests.integration.utils import admin_authentication
 
 MODEL_KINDS: list[tuple[str, str, str]] = [
     # (fixture kind, method, path template)
-    ("step", "POST", "/step/model/{model_id}"),
+    ("model", "GET", "/model/{model_id}"),
     ("config", "GET", "/files/model/{model_id}/config.json"),
     ("metrics", "GET", "/model/{model_id}/metrics"),
     ("logs", "GET", "/model/{model_id}/logs"),
@@ -60,16 +60,9 @@ def authenticate() -> dict[str, str]:
     return admin_authentication()
 
 
-def _request(client: requests.Session, method: str, path: str, headers: dict[str, str]) -> requests.Response:
-    url = f"{constants.BASE_URL}{path}"
-    if method == "POST":
-        return client.post(url, headers=headers, timeout=60)
-    return client.get(url, headers=headers, timeout=60)
-
-
 def _fetch(client: requests.Session, method: str, path: str, headers: dict[str, str], *, optional: bool = False) -> Any:
     """Return the JSON body, ``None`` for a 404 on an optional endpoint, and raise on anything else."""
-    response = _request(client, method, path, headers)
+    response = client.get(f"{constants.BASE_URL}{path}", headers=headers, timeout=60)
     if optional and response.status_code == 404:
         return None
     if response.status_code != 200:
@@ -135,19 +128,19 @@ def capture(client: requests.Session, headers: dict[str, str], project_id: str, 
     if image_status is not None:
         written.append(_write(out_dir, "image_status", image_status))
 
-    steps: list[Any] = []
+    details: list[Any] = []
     for n, model in enumerate(models["data"], start=1):
         for kind, method, template in MODEL_KINDS:
             path = template.format(model_id=model["id"])
             payload = _fetch(client, method, path, headers)
             if kind == "config":
                 payload = _file_body(client, payload, path)
-            if kind == "step":
-                steps.append(payload)
+            if kind == "model":
+                details.append(payload)
             written.append(_write(out_dir, f"m{n}_{kind}", payload))
 
     _log(f"📦 {len(written)} fixtures written to {out_dir}")
-    named = _trusts_named(project, *steps)
+    named = _trusts_named(project, *details)
     # Trusts that only answered the cohort query appear by id alone; capture.json must map them too.
     by_id_only = {
         str(trust_id)

@@ -115,17 +115,6 @@ class OMOPDbResult(BaseModel):
     stats: str
 
 
-# Additional models from the first part of the file
-class SubmitCohortQuery(BaseModel):
-    """Model for submitting a cohort query."""
-
-    authenticationToken: str = Field(..., description="This is passed across to the trusts for authentication")
-    query: str
-    name: str
-    project_id: UUID
-    query_id: UUID
-
-
 class SubmitCohortQueryBody(BaseModel):
     """Model for the body of a cohort query submission."""
 
@@ -165,10 +154,3 @@ class CohortQueryInput(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-
-
-class SubmitCohortQueryInput(CohortQueryInput):
-    """Input model for submitting a cohort query with authentication token."""
-
-    authenticationToken: str
-    query_id: UUID

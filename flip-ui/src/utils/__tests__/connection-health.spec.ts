@@ -449,6 +449,14 @@ describe("fl-client rows and the trust's state", () => {
         expect(deriveTrustState(withClient(), NOW, nets)).toBe("online");
     });
 
+    it("leaves a trust the current run does not include online, its client on that net unknown", () => {
+        const nets = [net("net-1", "NOT_IN_RUN")];
+
+        expect(flClientRows(withClient(), nets).map(r => r.status)).toEqual(["unknown"]);
+        expect(deriveTrustState(withClient(), NOW, nets)).toBe("online");
+        expect(deriveTrust(withClient(), NOW, nets)._failing).toEqual([]);
+    });
+
     it("keeps an offline trust offline, its caption trust-api alone", () => {
         const derived = deriveTrust(withClient({ last_heartbeat: secondsAgo(301) }), NOW, [net("net-1", "no_reply")]);
 

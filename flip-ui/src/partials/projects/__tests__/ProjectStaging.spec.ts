@@ -185,3 +185,26 @@ describe("ProjectStaging — fill-height layout contract", () => {
         expect(alert.classes()).toContain("shrink-0");
     });
 });
+
+describe("ProjectStaging — trust selection schema", () => {
+    const schema = () =>
+        (mountStaging([trustA.id]).vm as unknown as { schema: { validate: (v: unknown) => Promise<unknown> } }).schema;
+
+    // yup 1.x no longer JSON-parses a string given to array(), so the schema's
+    // transform now turns a lone trust id into a one-trust selection.
+    it("stages a single trust handed through as a bare id", async () => {
+        await expect(schema().validate({ trusts: trustA.id })).resolves.toEqual({ trusts: [trustA.id] });
+    });
+
+    it("stages the selected trusts", async () => {
+        const selection = { trusts: [trustA.id, trustB.id] };
+
+        await expect(schema().validate(selection)).resolves.toEqual(selection);
+    });
+
+    it.each([[[]], [undefined]])("rejects %j as no trust selected", async (trusts) => {
+        await expect(schema().validate({ trusts })).rejects.toThrow(
+            "You must select a minimum of one trust when staging."
+        );
+    });
+});

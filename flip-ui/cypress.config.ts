@@ -34,8 +34,7 @@ export default defineConfig({
     // 8s is enough for cy.wait("@alias") to absorb the Vue + SWRV mount
     // chain even under load (Vite HMR connection, Pinia hydration, layout
     // SWRV resolving the project before the inner component fires its
-    // own fetch). The historical 2s value was tight and timed out under
-    // CI's slower-than-local cold start.
+    // own fetch) and CI's slower-than-local cold start, where 2s times out.
     requestTimeout: 8000,
     defaultCommandTimeout: 5000,
     retries: {

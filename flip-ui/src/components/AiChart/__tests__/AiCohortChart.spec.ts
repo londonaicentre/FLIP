@@ -153,7 +153,7 @@ describe("AiCohortChart", () => {
     it("titles the chart above the plot only, not again under the x axis", async () => {
         const opts = await firstOption();
         expect(opts.title.text).toBeTruthy();
-        // The same string used to repeat as the x-axis name below the plot.
+        // The title must not repeat as the x-axis name below the plot.
         expect(opts.xAxis.name).toBeUndefined();
     });
 
@@ -235,10 +235,10 @@ describe("AiCohortChart", () => {
         // on-demand box-zoom feature on top (covered by the zoom test above).
         expect(opts.toolbox).toMatchObject(chartToolbox(false));
 
-        // The off-token fills/inks flagged in the dark-mode review must not resurface.
+        // Chart chrome comes from the design tokens: these off-token fills/inks must not appear.
         const flattened = JSON.stringify(opts);
-        for (const legacyHex of ["#111827", "#282A36", "#4A5462"]) {
-            expect(flattened).not.toContain(legacyHex);
+        for (const offTokenHex of ["#111827", "#282A36", "#4A5462"]) {
+            expect(flattened).not.toContain(offTokenHex);
         }
     });
 });

@@ -120,7 +120,8 @@ a re-run.
   data, Orthanc requires auth, a C-STORE reaches XNAT, dcm2niix converts a series, the host's NVIDIA
   driver answers (a GPU trust checked on its own host, FLIP#2309), the FL client stays up, the hub heartbeat, and the two egress rows (FLIP#2077): the hub API and FL server answer
   from the containers that use them, and a sample of destinations no trust needs does not (one
-  that answers is a warning for the site's IT team, never a failure). A third row is a failure: the
+  that answers is a warning for the site's IT team, never a failure). Between them, the node's clock is
+  compared with the hub's (FLIP#2466): a Flower hub refuses a trust more than 5 s ahead. A third row is a failure: the
   FL client, which runs the researcher's code, must connect to imaging-api and to none of Orthanc,
   XNAT and the OMOP database (FLIP-SR-102). The last row is drift
   (FLIP#2078): what differs between the running node and what it was deployed from, found by

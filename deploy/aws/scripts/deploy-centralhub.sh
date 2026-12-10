@@ -64,7 +64,7 @@ base_ref() {
   printf '%s' "$_base"
 }
 verify_image() {
-  _svc="$1"; _img="$2"
+  _svc="$1"; _img="$2"; _arch="$3"
   case "$_img" in
   ghcr.io/*)
     repo=${_img#ghcr.io/}; repo=${repo%:*}
@@ -79,7 +79,19 @@ verify_image() {
     status=$(curl -sSI -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
       -H "Accept: $accept" "https://ghcr.io/v2/$repo/manifests/$TAG") || status=000
     case "$status" in
-    200) echo "   ✓ $_svc: $_img verified in GHCR";;
+    200)
+      # A task definition registers whatever its image holds, and an ARM64 task then fails to
+      # start an amd64-only image. Images built before FLIP#2199 are amd64 only.
+      if [ "$_arch" = "ARM64" ]; then
+        curl -fsSL -H "Authorization: Bearer $token" -H "Accept: $accept" \
+          "https://ghcr.io/v2/$repo/manifests/$TAG" |
+          jq -e '[.manifests[]?.platform.architecture] | index("arm64")' >/dev/null || {
+          echo "❌ $_img has no arm64 build, and $_svc runs on ARM64 Fargate."
+          echo "   Images built before FLIP#2199 are amd64 only. To return to what ran before this"
+          echo "   deploy, use 'make rollback-centralhub'. Nothing has been deployed."
+          exit 1; }
+      fi
+      echo "   ✓ $_svc: $_img verified in GHCR";;
     404)
       case "$_svc" in
         flip-api) wf=docker_build_flip_api.yml; is_fl=false;;
@@ -144,13 +156,14 @@ for service in ${CENTRALHUB_ECS_SERVICES}; do
   [ -n "$image" ] || { echo "❌ $service: no container named '$service' in $current_td"; exit 1; }
   base_image=$(base_ref "$image" "$service") || exit 1
   new_image="${base_image%:*}:$TAG"
-  verify_image "$service" "$new_image"
+  arch=$(printf '%s' "$td_json" | jq -r '.taskDefinition.runtimePlatform.cpuArchitecture // "X86_64"')
+  verify_image "$service" "$new_image" "$arch"
   for sidecar in fleet-proxy runtime-proxy; do
     proxy=$(printf '%s' "$td_json" | jq -r --arg name "$sidecar" \
       '.taskDefinition.containerDefinitions[] | select(.name == $name).image')
     if [ -n "$proxy" ]; then
       proxy_base=$(base_ref "$proxy" "$service $sidecar") || exit 1
-      verify_image "$service" "${proxy_base%:*}:$TAG"
+      verify_image "$service" "${proxy_base%:*}:$TAG" "$arch"
     fi
   done
 done
