@@ -27,6 +27,11 @@ vi.mock("virtual:generated-pages", () => {
                 component: page
             },
             {
+                name: "auth-Login",
+                path: "/auth/login",
+                component: page
+            },
+            {
                 name: "Page Not Found",
                 path: "/:PageNotFound(.*)*",
                 component: page
@@ -136,6 +141,27 @@ describe("malformed route ids", () => {
         await router.push("/project/..%2F..%2Fusers%2Fabc%3Fx%3D1");
 
         expect(router.currentRoute.value.params.projectId).toBeUndefined();
+    });
+
+    it("sends a signed-out visitor to Login without ever resolving the project page", async () => {
+        // The real authCheck redirects every guarded route to Login while signed out.
+        vi.mocked(authCheck).mockImplementation(async (to, _from, next) => {
+            if (to.path === "/auth/login") next();
+            else next({ path: "/auth/login" });
+        });
+        vi.mocked(authCheck).mockClear();
+        try {
+            await router.push("/project/..%2F..%2Fusers?x=1#h");
+
+            expect(router.currentRoute.value.name).toBe("auth-Login");
+            const checked = vi.mocked(authCheck).mock.calls.map(([to]) => to.name);
+            expect(checked).not.toContain("Project");
+            expect(checked).toContain("Page Not Found");
+        } finally {
+            vi.mocked(authCheck).mockImplementation(async (_to, _from, next) => {
+                next?.();
+            });
+        }
     });
 
     it.each([
