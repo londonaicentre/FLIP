@@ -145,8 +145,8 @@ describe("makeDemoServer route coverage", () => {
     });
 
     it.each(DEMO_PROJECTS.flatMap(d => modelIdsOf(d)))("answers model dashboard routes for model %s", async (modelId) => {
-        const resStep = await client.get(`/model/${modelId}`);
-        expect(resStep.status, "/model").toBe(200);
+        const resModel = await client.get(`/model/${modelId}`);
+        expect(resModel.status, "/model").toBe(200);
 
         const getRoutes = [
             `/model/${modelId}/metrics`,
