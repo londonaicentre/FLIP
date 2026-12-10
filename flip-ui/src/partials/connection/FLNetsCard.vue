@@ -15,31 +15,15 @@
     <div class="flex flex-col w-full">
         <Transition name="fade" mode="out-in">
             <AiLoader v-if="!flStatus" class="py-8" />
-            <AiCard v-else class="w-full space-y-2">
+            <AiCard v-else class="w-full space-y-2" data-test="fl-nets-card">
                 <div class="relative p-4 overflow-hidden transition">
                     <div class="relative">
-                        <h3 class="flex items-center gap-4 mt-2 text-3xl font-semibold">
-                            <icon-ph-plugs-connected-duotone
-                                v-if="healthyPlatform"
-                                class="w-10 h-10 transition text-green-600 shrink-0"
-                            />
-                            <icon-ph-plugs-duotone
-                                v-else
-                                class="w-10 h-10 transition text-red-900 dark:text-red-400 shrink-0"
-                            />
-                            <span>
-                                The FL nets are <span
-                                    class="font-black underline transition decoration-4 decoration-solid underline-offset-8"
-                                    :class="[healthyPlatform ? 'decoration-green-600' : 'decoration-red-900 dark:decoration-red-400']"
-                                >
-                                    {{ healthyPlatform ? 'Healthy' : 'Unhealthy' }}
-                                </span>
-                            </span>
-                        </h3>
-                        <p class="max-w-8xl mt-6 mb-0 text-gray-500 dark:text-gray-300">
+                        <h2 class="mt-2 text-lg font-semibold text-gray-900 dark:text-gray-100">
+                            FL nets
+                        </h2>
+                        <p class="max-w-8xl mt-2 mb-0 text-gray-500 dark:text-gray-300">
                             Each NET represents an environment where a model can train. No training requests can be
-                            sent to a Trust if they are OFFLINE.<br>
-                            We currently have <span class="font-bold">{{ flStatus?.length }} nets</span> connected.
+                            sent to a Trust if they are OFFLINE.
                         </p>
                     </div>
                 </div>
@@ -251,11 +235,5 @@ const setAndShowDetails = async (netName: string) => {
         }
     }
 };
-
-// A net the hub reports offline arrives with clients=[], so checking clients alone is vacuously
-// true for it; the net's own flag has to count too.
-const healthyPlatform = computed(() =>
-    flStatus?.value?.every(net =>
-        net.online !== false && net.clients.every(client => client.online || isNotInRun(client))));
 
 </script>

@@ -472,23 +472,12 @@ describe("FLNetsCard", () => {
         clients: []
     });
 
-    describe("platform health heading", () => {
-        const heading = (wrapper: ReturnType<typeof mountFLNetsCard>) => wrapper.find("h3").text();
-
-        it("reads Healthy when every net is online and every client is online", () => {
-            mockSwrvData.value = [onlineNet()];
-            const wrapper = mountFLNetsCard();
-            expect(heading(wrapper)).toContain("Healthy");
-            expect(heading(wrapper)).not.toContain("Unhealthy");
-        });
-
-        it("reads Unhealthy when the hub reports a net offline, even though it lists no clients", () => {
-            // An offline net arrives as online=false with clients=[]; an every() over an empty
-            // client list is vacuously true, which used to render a down net as Healthy.
-            mockSwrvData.value = [onlineNet(), offlineNet()];
-            const wrapper = mountFLNetsCard();
-            expect(heading(wrapper)).toContain("Unhealthy");
-        });
+    it("gives no platform verdict and no net count, whatever the nets report", () => {
+        mockSwrvData.value = [onlineNet(), offlineNet()];
+        const text = mountFLNetsCard().text();
+        expect(text).not.toContain("Healthy");
+        expect(text).not.toContain("Unhealthy");
+        expect(text).not.toContain("nets connected");
     });
 
     const netWithNotInRunClient = (): IFLStatus => ({
@@ -515,13 +504,6 @@ describe("FLNetsCard", () => {
         const labels = wrapper.findAll("[data-test='client-not-in-run']");
         expect(labels.length).toBe(1);
         expect(labels[0].text()).toBe("Not in this run");
-    });
-
-    it("a NOT_IN_RUN client does not mark the net unhealthy", () => {
-        mockSwrvData.value = [netWithNotInRunClient()];
-        const wrapper = mountFLNetsCard();
-        expect(wrapper.find("h3").text()).toContain("Healthy");
-        expect(wrapper.find("h3").text()).not.toContain("Unhealthy");
     });
 
     it("explains an offline net in its own box instead of rendering it empty", () => {
