@@ -2135,24 +2135,45 @@ def test_abort_model_training_pre_pickup_net_not_found_frees_net(
 
 @pytest.mark.parametrize("removed", [[], [JobStatus.COMPLETED]], ids=["no-job", "finished-job"])
 @patch("flip_api.model_services.services.model_service.add_log")
-def test_abort_model_training_without_a_queued_or_running_job_is_quiet(
+def test_abort_model_training_finished_model_adds_no_activity(
     mock_add_log,
     removed,
     model_id,
     fake_session,
     abort_mocks,
 ):
-    # Deleting a project aborts each of its models, most of them long finished: no net lookup,
-    # no "aborted before start" activity line, only the idempotent scheduler release.
+    # Deleting a project aborts each of its models, most of them long finished and with no net
+    # pinned: the scheduler release still runs, but the activity gains no "aborted" line.
     abort_mocks.remove.return_value = removed
+    abort_mocks.job_id.return_value = "job-1"
+    abort_mocks.net.side_effect = NotFoundError(f"Net not found for model ID: {model_id}")
 
     fl_service.abort_model_training(model_id, fake_session)
 
     abort_mocks.release.assert_called_once_with(model_id, fake_session)
-    abort_mocks.job_id.assert_not_called()
-    abort_mocks.net.assert_not_called()
     abort_mocks.abort.assert_not_called()
     mock_add_log.assert_not_called()
+
+
+@patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
+def test_abort_model_training_retry_after_failed_abort_still_reaches_the_server(
+    mock_extract_current_job_data,
+    model_id,
+    fake_session,
+    abort_mocks,
+):
+    # The first Stop dequeued the job, then its abort request failed. The job is DELETED, so there
+    # is nothing left to dequeue, but its net is still pinned: the retry must still abort it.
+    abort_mocks.remove.return_value = []
+    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
+    abort_mocks.server.return_value = {"status": "started"}
+    mock_extract_current_job_data.return_value = IJobMetaData(job_id="job123", status="RUNNING")
+    fake_session.get.return_value = MagicMock(project_id=None)
+
+    fl_service.abort_model_training(model_id, fake_session)
+
+    abort_mocks.abort.assert_called_once_with("http://fl-api-endpoint", "job123", study=None)
 
 
 @patch("flip_api.model_services.services.model_service.add_log")

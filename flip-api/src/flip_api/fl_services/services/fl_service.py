@@ -1564,15 +1564,9 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     from flip_api.fl_services.services import fl_scheduler_service
     from flip_api.model_services.services.model_service import add_log
 
+    # Always remove the job from the queue. The FL server is still asked below whenever a net is
+    # pinned, even with nothing left to dequeue, so a Stop retried after a failed abort reaches it.
     removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
-    if not any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
-        # No queued or running job (the model finished, failed or never started), as when a
-        # project is deleted: nothing to abort and nothing to note in the model's activity.
-        released = fl_scheduler_service.release_scheduler_for_model(model_id, session)
-        logger.info(
-            f"Model {model_id} has no queued or running job; nothing to abort (released {released} scheduler(s))."
-        )
-        return
 
     try:
         fl_backend_job_id = get_fl_backend_job_id_by_model_id(model_id, session)
@@ -1594,7 +1588,9 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
             f"Model {model_id} not currently running training; removed from queue "
             f"(released {released} scheduler(s)). Reason: {e}"
         )
-        add_log(model_id, "Training job aborted before start; training slot released.", session)
+        # A finished or failed model (as when its project is deleted) had nothing queued to abort.
+        if any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
+            add_log(model_id, "Training job aborted before start; training slot released.", session)
         return
 
     # The job runs in its project's NVFLARE study, and the FL API sees it only through that study's session.
