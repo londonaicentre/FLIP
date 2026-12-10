@@ -41,8 +41,8 @@ const MIRAGE_MESSAGE = "Mirage must not be statically imported from production s
 
 // No static Mirage in production source (FLIP#1041). miragejs is a `dependency` (build:demo ships it), so
 // the dependency-scoping rule cannot flag it, and a static import puts Mirage, Pretender and all of lodash
-// in the production entry chunk. Both mock servers stay behind a dynamic import() inside their folded
-// branch (see bootstrap() in src/main.ts); the rule ignores dynamic imports, so those stay legal.
+// in the production entry chunk. The demo mock server stays behind a dynamic import() inside its folded
+// branch (see bootstrap() in src/main.ts); the rule ignores dynamic imports, so that stays legal.
 // scripts/assert-no-demo-artefacts.mjs backstops this at the artefact level, where a fold failure (which
 // no source lint can see) would land.
 const MIRAGE = {
@@ -57,14 +57,14 @@ const MIRAGE = {
 // build). The exception is scoped to that file, so every other src/ file importing anything under mocks/
 // is still an error. It cannot be narrowed inside MIRAGE: these are gitignore-style patterns, where
 // excluding mocks/demo also excludes its contents and "!" cannot re-include a file whose parent directory
-// is excluded. The mock servers stay barred, so the exception cannot grow into one.
+// is excluded. The demo mock server stays barred, so the exception cannot grow into one.
 const MOCK_SERVERS = {
     group: ["miragejs", "miragejs/*", "pretender", "pretender/*", "**/mocks/demo-server"],
     message: MIRAGE_MESSAGE,
 };
 
 // no-restricted-imports does not see import() expressions, so wherever the Amplify group applies its
-// dynamic imports are barred too. Mirage's dynamic import() stays legal: it is how the mock servers load.
+// dynamic imports are barred too. Mirage's dynamic import() stays legal: it is how the demo mock server loads.
 const AMPLIFY_DYNAMIC_IMPORTS = [
     "ImportExpression[source.value=/^@?aws-amplify/]",
     "ImportExpression[source.quasis.0.value.raw=/^@?aws-amplify/]",

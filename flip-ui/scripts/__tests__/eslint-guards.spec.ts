@@ -104,7 +104,7 @@ describe("the static Mirage guard (FLIP#1041)", () => {
         expect(await importErrors(DEMO_BANNER, staticImport("../../mocks/demo/capture-window"))).toEqual([]);
     });
 
-    it("allows the mock servers' dynamic import()", async () => {
+    it("allows the demo mock server's dynamic import()", async () => {
         expect(await importErrors("src/main.ts", dynamicImport("../mocks/demo-server"))).toEqual([]);
     });
 });
