@@ -592,7 +592,7 @@ export async function getModelProjectOptions(url: string): Promise<IModelProject
 }
 
 export async function getModel(url: string): Promise<IModelDashboard> {
-    const response = await _http.post<IModelDashboard>(url);
+    const response = await _http.get<IModelDashboard>(url);
 
     return response.data;
 }

@@ -21,9 +21,8 @@ from slowapi.errors import RateLimitExceeded
 
 from flip_api.auth.identity import build_identity_provider
 from flip_api.cohort_services import (
+    cohort_query_workflow,
     get_cohort_query_results,
-    save_cohort_query,
-    submit_cohort_query,
 )
 from flip_api.config import get_settings
 from flip_api.file_services import (
@@ -49,6 +48,7 @@ from flip_api.model_services import (
     get_job_types,
     get_metrics,
     retrieve_logs_for_model,
+    retrieve_model_workflow,
     retrieve_trusts_in_model,
     save_model,
 )
@@ -61,7 +61,7 @@ from flip_api.private_services import (
     trust_tasks,
 )
 from flip_api.project_services import (
-    approve_project,
+    approve_project_workflow,
     create_project,
     delete_project,
     edit_project,
@@ -78,12 +78,6 @@ from flip_api.project_services import (
 from flip_api.role_services import get_roles
 from flip_api.scheduler.apscheduler_runner import start_scheduler
 from flip_api.site_services import details
-from flip_api.step_functions_services import (
-    approve_project_step_function,
-    cohort_query_step_function,
-    register_user_step_function,
-    retrieve_model_step_function,
-)
 from flip_api.trusts_services import (
     admin_create_trust,
     get_trust_decisions,
@@ -99,7 +93,7 @@ from flip_api.user_services import (
     get_user,
     get_users,
     mfa_status,
-    register_user,
+    register_user_workflow,
     reset_user_mfa,
     reset_user_password,
     retrieve_user_permissions,
@@ -186,9 +180,8 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 ROUTERS: tuple[APIRouter, ...] = (
     # Cohort services
+    cohort_query_workflow.router,
     get_cohort_query_results.router,
-    save_cohort_query.router,
-    submit_cohort_query.router,
     # File services
     delete_file.router,
     download_file.router,
@@ -211,6 +204,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_all_models.router,
     get_metrics.router,
     retrieve_logs_for_model.router,
+    retrieve_model_workflow.router,
     retrieve_trusts_in_model.router,
     save_model.router,
     # Private services
@@ -221,7 +215,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     save_training_metrics.router,
     trust_tasks.router,
     # Project services
-    approve_project.router,
+    approve_project_workflow.router,
     create_project.router,
     delete_project.router,
     edit_project.router,
@@ -238,11 +232,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_roles.router,
     # Site services
     details.router,
-    # Step functions services
-    approve_project_step_function.router,
-    cohort_query_step_function.router,
-    register_user_step_function.router,
-    retrieve_model_step_function.router,
     # Trust services
     admin_create_trust.router,
     get_trust_decisions.router,
@@ -257,7 +246,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_user.router,
     get_users.router,
     mfa_status.router,
-    register_user.router,
+    register_user_workflow.router,
     reset_user_mfa.router,
     reset_user_password.router,
     retrieve_user_permissions.router,

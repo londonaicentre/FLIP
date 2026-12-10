@@ -471,7 +471,7 @@ const confirmDecision = async () => {
     const trustId = selectedId.value;
     submitting.value = true;
     try {
-        const response = await approveProject(apiPath`/step/project/${decision.projectId}/approve`, {
+        const response = await approveProject(apiPath`/projects/${decision.projectId}/approve`, {
             approved: approve ? [trustId] : [],
             declined: approve ? [] : [trustId]
         });

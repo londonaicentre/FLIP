@@ -28,7 +28,7 @@ from flip_api.trusts_services.start_project_imaging_creation import queue_cohort
 from flip_api.utils.logger import logger
 from flip_api.utils.project_manager import get_project_by_id
 
-router = APIRouter(prefix="/step", tags=["step_functions_services"])
+router = APIRouter(prefix="/projects", tags=["project_services"])
 
 
 async def process_trust(
@@ -87,8 +87,8 @@ def freeze_trust_cohort(project_id: UUID, trust: ITrust, db: Session) -> dict[st
         }
 
 
-@router.post("/project/{project_id}/approve", response_model=dict[str, Any])
-async def approve_project_step_function_endpoint(
+@router.post("/{project_id}/approve", response_model=dict[str, Any])
+async def approve_project_workflow(
     project_id: UUID,
     body: ApproveProjectBodyPayload,
     request: Request,
@@ -102,8 +102,6 @@ async def approve_project_step_function_endpoint(
     unless the project was created without imaging (``has_imaging=False``, FLIP#1071), in which case the imaging
     stage is skipped. Every trust it activates freezes the approved cohort either way (FLIP#857). Decisions that
     activate no trust dispatch nothing.
-
-    This mimics the AWS Step Functions workflow defined in approveProject.yml
 
     Args:
         project_id (UUID): The ID of the project to approve.

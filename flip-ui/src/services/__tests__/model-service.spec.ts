@@ -239,17 +239,13 @@ describe("model-service", () => {
             expect(result).toEqual(body);
         });
 
-        it("getModel POSTs to the URL (cohort query is server-side, not idempotent)", async () => {
-            // Loading a model dashboard re-runs the cohort query against
-            // current trust data, so the backend exposes it as POST even
-            // though the UI semantically just "fetches" the model. Test
-            // pins the verb to prevent an accidental switch to GET.
-            vi.mocked(_http.post).mockResolvedValue({ data: { modelId: "m-1" } } as never);
+        it("getModel GETs the URL", async () => {
+            vi.mocked(_http.get).mockResolvedValue({ data: { modelId: "m-1" } } as never);
 
-            await getModel("/model/m-1/dashboard");
+            await getModel("/model/m-1");
 
-            expect(_http.post).toHaveBeenCalledWith("/model/m-1/dashboard");
-            expect(_http.get).not.toHaveBeenCalled();
+            expect(_http.get).toHaveBeenCalledWith("/model/m-1");
+            expect(_http.post).not.toHaveBeenCalled();
         });
 
         it("getModelFileStatus GETs the URL", async () => {

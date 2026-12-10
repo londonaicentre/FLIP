@@ -95,7 +95,7 @@ def parse_files_from_result(files: Any, model_id: UUID) -> list[UploadedFiles]:
     return parsed_files
 
 
-# Not a route: /step/model/{model_id} in step_functions_services calls it.
+# Not a route: GET /model/{model_id} in retrieve_model_workflow calls it.
 def retrieve_model(
     model_id: UUID = Path(..., title="Model ID"),
     db: Session = Depends(get_session),

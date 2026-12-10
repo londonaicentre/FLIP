@@ -27,11 +27,11 @@ from flip_api.domain.schemas.cohort import (
 from flip_api.utils.logger import logger
 from flip_api.utils.project_manager import get_project_by_id
 
-router = APIRouter(prefix="/step", tags=["step_functions_services"])
+router = APIRouter(prefix="/cohort", tags=["cohort_services"])
 
 
-@router.post("/cohort", response_model=SubmitCohortQueryOutput, status_code=status.HTTP_201_CREATED)
-def cohort_query_step_function_endpoint(
+@router.post("", response_model=SubmitCohortQueryOutput, status_code=status.HTTP_201_CREATED)
+def cohort_query_workflow(
     request: Request,
     cohort_query: CohortQueryInput,
     db: Session = Depends(get_session),
@@ -42,8 +42,6 @@ def cohort_query_step_function_endpoint(
     1. Validate the project exists.
     2. Save the cohort query.
     3. Submit the cohort query.
-
-    This mimics the AWS Step Functions workflow defined in cohortQuery.yml
 
     Args:
         request (Request): The FastAPI request object.

@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-"""Integration coverage of the model-page ``trusts`` field (POST /api/step/model/{id}).
+"""Integration coverage of the model-page ``trusts`` field (GET /api/model/{id}).
 
 ``retrieve_model`` reports the run's trusts from the **latest FL job's**
 ``fl_job_trust`` roster via a scalar subquery (order by ``created`` desc, limit
@@ -34,7 +34,7 @@ from tests.integration.test_all_models_endpoint import (
     _dispatch_run,
 )
 
-STEP_MODEL_URL = "/api/step/model"
+MODEL_URL = "/api/model"
 
 
 def test_model_page_reports_only_the_latest_jobs_roster(
@@ -62,7 +62,7 @@ def test_model_page_reports_only_the_latest_jobs_roster(
     session.commit()
 
     override_verify_token_as(user_id)
-    response = client.post(f"{STEP_MODEL_URL}/{model.id}")
+    response = client.get(f"{MODEL_URL}/{model.id}")
 
     assert response.status_code == 200
     assert {t["code"] for t in response.json()["trusts"]} == {"GSTT", "KCH"}
@@ -78,7 +78,7 @@ def test_undispatched_model_page_reports_no_trusts(
     _approve_trust_for_model(session, model_id=model.id, trust_id=approved.id)
 
     override_verify_token_as(user_id)
-    response = client.post(f"{STEP_MODEL_URL}/{model.id}")
+    response = client.get(f"{MODEL_URL}/{model.id}")
 
     assert response.status_code == 200
     assert response.json()["trusts"] == []

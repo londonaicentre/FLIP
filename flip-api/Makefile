@@ -36,7 +36,7 @@ service_name = flip-api
 lint_command = uv run ruff check . --fix
 test_args = --tb=short --disable-warnings --cov=src/ --cov-report=term-missing
 test_coverage_html_command = uv run pytest $(test_args) --cov-report=html --cov-report=xml:coverage.xml
-test_coverage_html_command_unit = uv run pytest ./tests/unit ./tests/step_functions_services $(test_args) --cov-report=html:htmlcov-unit --cov-report=xml:coverage-unit.xml
+test_coverage_html_command_unit = uv run pytest ./tests/unit $(test_args) --cov-report=html:htmlcov-unit --cov-report=xml:coverage-unit.xml
 test_coverage_html_command_integration = uv run pytest ./tests/integration $(test_args) --cov-report=html:htmlcov-integration --cov-report=xml:coverage-integration.xml
 # -p is explicit rather than inherited: compose would otherwise derive the project from the
 # directory of the first -f file (always deploy/), pinning every instance to `deploy` and, on

@@ -81,7 +81,7 @@ describe("Manage Users as Administrator", () => {
         cy.getBySel("email-field").type("test.person@kcl.ac.uk");
         cy.getBySel("role-select").click();
         cy.getBySel("role-select-option").contains("Researcher").click();
-        cy.intercept("POST", "step/users", { fixture: "user/postRegisterUser" }).as("registerUser");
+        cy.intercept("POST", "/users", { fixture: "user/postRegisterUser" }).as("registerUser");
         cy.getBySel("register-user-confirm-btn").click();
 
         cy.wait("@registerUser")
@@ -104,8 +104,8 @@ describe("Manage Users as Administrator", () => {
         cy.getBySel("email-field").type("test.person@kcl.ac.uk");
         cy.getBySel("role-select").click();
         cy.getBySel("role-select-option").contains("Researcher").click();
-        // step function returns 200 with empty response body if user registration fails
-        cy.intercept("POST", "step/users", {}).as("registerUser");
+        // a 200 with an empty response body if user registration fails
+        cy.intercept("POST", "/users", {}).as("registerUser");
         cy.getBySel("register-user-confirm-btn").click();
 
         cy.contains("User not registered").should("be.visible");

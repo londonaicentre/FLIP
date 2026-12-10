@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, status
+from fastapi import Body, Depends, HTTPException, Path, status
 from sqlmodel import Session
 
 from flip_api.auth.dependencies import verify_token
@@ -31,15 +31,7 @@ from flip_api.project_services.services.project_services import (
 from flip_api.trusts_services.services.trust import get_trusts
 from flip_api.utils.logger import logger
 
-router = APIRouter(prefix="/projects", tags=["project_services"])
 
-
-@router.post(
-    "/{project_id}/approve",
-    summary="Record trust decisions on a project; it is approved as soon as one trust approves.",
-    response_model=list[ITrust],
-    status_code=status.HTTP_200_OK,
-)
 def approve_project_endpoint(
     project_id: UUID = Path(..., description="The ID of the project to decide on."),
     payload: ApproveProjectBodyPayload = Body(

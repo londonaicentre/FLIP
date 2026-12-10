@@ -66,9 +66,6 @@ A FastAPI application serving everything under ``/api``. Its route groups map on
        routes, for the Trust's Trust Admin and hub admins: ``GET /trust/{trust_id}/kit`` (download status),
        ``POST /trust/{trust_id}/kit`` (download; the first one creates the Trust's keys) and
        ``POST /trust/{trust_id}/kit/rotate`` (issue new keys and download).
-   * - ``/step``
-     - Multi-step workflows the UI drives: approve a project and start imaging at its Trusts, submit a cohort
-       query to them, register a user, and retrieve a model.
    * - ``/tasks`` and callbacks
      - The endpoints Trusts and FL servers call — see `Talking to the Trusts`_ and `Callbacks from the FL server`_.
 
