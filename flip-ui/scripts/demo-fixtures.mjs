@@ -105,7 +105,7 @@ export function assertClean(payload, where, extraDenied = []) {
 }
 
 /**
- * Scrub one project's files ({ "project.json": ..., "m1_step.json": ..., ... }) onto
+ * Scrub one project's files ({ "project.json": ..., "m1_model.json": ..., ... }) onto
  * the demo world. Pure: returns new objects.
  */
 export function scrubFiles(files, trustMap) {
@@ -134,7 +134,7 @@ export function scrubFiles(files, trustMap) {
     };
     for (const trust of files["project.json"]?.approvedTrusts ?? []) learn(trust);
     for (const [name, body] of Object.entries(files)) {
-        if (/^m\d+_step\.json$/.test(name)) for (const trust of body?.trusts ?? []) learn(trust);
+        if (/^m\d+_model\.json$/.test(name)) for (const trust of body?.trusts ?? []) learn(trust);
     }
     // Captured trusts named only in the cohort (non-participants) are known by id alone.
     for (const id of Object.keys(trustMap)) if (!dropped.has(id)) learn({ id });
