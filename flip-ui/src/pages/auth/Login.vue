@@ -102,6 +102,7 @@ import AiInput from "@/components/AiInput/AiInput.vue";
 import { routeChange } from "@/router";
 import { useAuthStore } from "@/store/auth";
 import { emailValidation, signInPasswordValidation } from "@/utils/forms/validation";
+import { discardLeftoverSession } from "@/utils/session-teardown";
 import { Snackbar } from "@/utils/snackbar";
 import AccountOutline from "~icons/mdi/account-outline";
 import LockOutline from "~icons/mdi/lock-outline";
@@ -119,12 +120,13 @@ const loginLoader = ref(false);
 const externalResetUrl = authStore.capabilities.forgotPassword ? "" : keycloakResetCredentialsUrl();
 
 onBeforeMount(async () => {
-    // Only redirect to /projects if the user has a real session. The
-    // provider's `hasSession` answers false for a stale challenge-only
-    // session — the previous `routeChange.viewProjects()` on any
-    // non-throwing session read was what made "Back to log in" from
-    // mid-challenge pages bounce straight back to the challenge page via
-    // the router guard.
+    // Tokens a timed-out sign-out left behind would otherwise count as a
+    // live session below.
+    discardLeftoverSession();
+    // Only a real session redirects to /projects. The provider's
+    // `hasSession` answers false for a stale challenge-only session, so
+    // "Back to log in" from a mid-challenge page stays here instead of
+    // bouncing back to the challenge via the router guard.
     try {
         if (await authStore.hasSession()) {
             routeChange.viewProjects();

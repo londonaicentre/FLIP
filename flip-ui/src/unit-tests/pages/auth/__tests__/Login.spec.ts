@@ -20,6 +20,7 @@ import { AccountActionRequiredError, AuthError, SignInResult, SignInStep } from 
 import Login from "@/pages/auth/Login.vue";
 import { getMfaStatus, getUserPermissions } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
+import { SIGNED_OUT_KEY } from "@/utils/session-teardown";
 
 // Router is imported at module-scope by the page, so it has to be mocked
 // before any Login import resolves. The spies here let us assert which
@@ -177,6 +178,19 @@ describe("Login page", () => {
             await flushPromises();
 
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
+        });
+
+        test("clears tokens a timed-out sign-out left behind before asking for a session", async () => {
+            sessionStorage.setItem(SIGNED_OUT_KEY, "1");
+            localStorage.setItem("CognitoIdentityServiceProvider.c.u.accessToken", "late");
+            auth.hasSession.mockImplementation(async () => localStorage.length > 0);
+
+            mountLogin();
+            await flushPromises();
+
+            expect(localStorage.length).toBe(0);
+            expect(mockViewProjects).not.toHaveBeenCalled();
+            sessionStorage.clear();
         });
 
         test("stays on /auth/login when there is no session (mid-challenge or signed out)", async () => {

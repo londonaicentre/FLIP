@@ -11,10 +11,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { leaveToLogin,
+import { discardLeftoverSession,
+    leaveToLogin,
     LOGIN_PATH,
     POST_SIGNOUT_NOTICE_KEY,
     replayPostSignOutNotice,
+    SIGNED_OUT_KEY,
     stashPostSignOutNotice,
     takePostSignOutNotice } from "@/utils/session-teardown";
 import { Snackbar } from "@/utils/snackbar";
@@ -66,6 +68,40 @@ describe("session-teardown", () => {
                     value: original
                 });
             }
+        });
+    });
+
+    describe("discardLeftoverSession", () => {
+        afterEach(() => {
+            window.localStorage.clear();
+        });
+
+        it("clears localStorage once on the first load after leaveToLogin", () => {
+            vi.stubGlobal("location", { assign: vi.fn() });
+            try {
+                leaveToLogin();
+            } finally {
+                vi.unstubAllGlobals();
+            }
+            // A refresh that finished after the sign-out cleared storage.
+            window.localStorage.setItem("CognitoIdentityServiceProvider.c.u.accessToken", "late");
+
+            discardLeftoverSession();
+            expect(window.localStorage.length).toBe(0);
+            expect(window.sessionStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+
+            // One-shot: a later sign-in in the same tab keeps its tokens.
+            window.localStorage.setItem("CognitoIdentityServiceProvider.c.u.accessToken", "new");
+            discardLeftoverSession();
+            expect(window.localStorage.getItem("CognitoIdentityServiceProvider.c.u.accessToken")).toBe("new");
+        });
+
+        it("leaves localStorage alone on a load that no sign-out led to", () => {
+            window.localStorage.setItem("CognitoIdentityServiceProvider.c.u.accessToken", "live");
+
+            discardLeftoverSession();
+
+            expect(window.localStorage.getItem("CognitoIdentityServiceProvider.c.u.accessToken")).toBe("live");
         });
     });
 

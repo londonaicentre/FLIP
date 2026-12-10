@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { makeMockAuthProvider, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { SignInStep } from "@/auth/provider";
 import AuthLayout from "@/layouts/AuthLayout.vue";
-import { ABANDON_SIGN_IN_TIMEOUT_MS, useAuthStore } from "@/store/auth";
+import { SIGN_OUT_TIMEOUT_MS, useAuthStore } from "@/store/auth";
 import { LOGIN_PATH } from "@/utils/session-teardown";
 
 // The layout uses useRoute() to pick the current page — mock it per test so
@@ -171,7 +171,7 @@ describe("AuthLayout — Back to log in button", () => {
         expect(assign).not.toHaveBeenCalled();
         expect(wrapper.find("[data-test='back-to-login']").attributes("disabled")).toBeDefined();
 
-        await vi.advanceTimersByTimeAsync(ABANDON_SIGN_IN_TIMEOUT_MS);
+        await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
 
         expect(localStorage.getItem(STORED_TOKEN)).toBeNull();
         expect(assign).toHaveBeenCalledWith(LOGIN_PATH);

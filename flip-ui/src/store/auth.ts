@@ -81,9 +81,11 @@ type AuthState = {
     mfaRequired: boolean | null;
 };
 
-// How long "Back to log in" waits for the provider's sign-out before the page
-// is torn down anyway.
-export const ABANDON_SIGN_IN_TIMEOUT_MS = 3000;
+// How long a sign-out waits for the provider before the page is torn down
+// anyway. A Cognito global sign-out is up to three requests (refresh,
+// GlobalSignOut, RevokeToken). Tokens a timed-out sign-out leaves behind are
+// cleared by the login page (utils/session-teardown.ts).
+export const SIGN_OUT_TIMEOUT_MS = 5000;
 
 const SIGN_OUT_INCOMPLETE = {
     type: "error",
@@ -383,7 +385,10 @@ export const useAuthStore = defineStore("auth", {
                 // A global sign-out revokes every session of the user
                 // server-side (Cognito's GlobalSignOut, refresh token
                 // included) where the backend supports it.
-                await provider.signOut({ global: provider.capabilities.globalSignOut });
+                await withTimeout(
+                    provider.signOut({ global: provider.capabilities.globalSignOut }),
+                    SIGN_OUT_TIMEOUT_MS
+                );
             } catch (error) {
                 // Local state is wiped regardless so the user can't keep
                 // using the app from this tab. But the server-side
@@ -427,23 +432,25 @@ export const useAuthStore = defineStore("auth", {
         // challenge-only session has nothing to revoke and is cleared
         // locally. The wait is bounded because the provider's sign-out can
         // hang on a challenge-only session, and the caller tears the page
-        // down next regardless. A failed revocation of a full session is
-        // reported on the login page, as for signOut.
+        // down next regardless. A failed revocation of a session that may
+        // have been full is reported on the login page, as for signOut.
         async abandonSignIn(): Promise<void> {
             const provider = getAuthProvider();
-            let hadSession = false;
+            // Stays undefined when the provider never answers: hasSession
+            // only hangs on a token refresh, so there were tokens to revoke.
+            let hadSession: boolean | undefined;
             const signOut = (async () => {
                 hadSession = await provider.hasSession();
                 await provider.signOut({ global: hadSession });
             })();
             try {
-                await withTimeout(signOut, ABANDON_SIGN_IN_TIMEOUT_MS);
+                await withTimeout(signOut, SIGN_OUT_TIMEOUT_MS);
             } catch (e) {
                 if (e instanceof AuthError && e.code === "SESSION_ALREADY_ENDED") {
                     return;
                 }
                 console.warn("Sign-out of the abandoned sign-in failed:", errorSummary(e));
-                if (hadSession) {
+                if (hadSession !== false) {
                     stashPostSignOutNotice(SIGN_OUT_INCOMPLETE);
                 }
             }

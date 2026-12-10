@@ -16,7 +16,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { makeMockAuthProvider, NO_CAPABILITIES, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { AuthError, SignInStep } from "@/auth/provider";
 import { getMfaStatus, getUserPermissions } from "@/services/user-service";
-import { ABANDON_SIGN_IN_TIMEOUT_MS, useAuthStore } from "@/store/auth";
+import { SIGN_OUT_TIMEOUT_MS, useAuthStore } from "@/store/auth";
 import { LOGIN_PATH, POST_SIGNOUT_NOTICE_KEY } from "@/utils/session-teardown";
 import { Snackbar } from "@/utils/snackbar";
 
@@ -819,6 +819,22 @@ describe("authStore", () => {
             consoleSpy.mockRestore();
         });
 
+        it("gives up on a sign-out that hangs, reports it incomplete and still leaves", async () => {
+            vi.useFakeTimers();
+            auth.signOut.mockReturnValue(new Promise<void>(() => {}));
+            const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+            const signedOut = store.signOut();
+            await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
+            await signedOut;
+
+            expect(navigations).toEqual([{
+                path: LOGIN_PATH,
+                notice: expect.objectContaining({ title: "Sign-out incomplete" })
+            }]);
+            consoleSpy.mockRestore();
+        });
+
         it("does NOT warn on SESSION_ALREADY_ENDED via the interceptor", async () => {
             // The api.ts 401 interceptor calls signOut({ viaInterceptor: true })
             // with already-invalid tokens; the provider reports the session
@@ -914,6 +930,22 @@ describe("authStore", () => {
             warn.mockRestore();
         });
 
+        it.each([
+            ["hangs", () => new Promise<boolean>(() => {})],
+            ["fails", () => Promise.reject(new Error("refresh failed"))]
+        ])("treats a session check that %s as a session that may still be live", async (_case, answer) => {
+            vi.useFakeTimers();
+            auth.hasSession.mockImplementation(answer);
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const abandoned = store.abandonSignIn();
+            await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
+            await abandoned;
+
+            expect(JSON.parse(sessionStorage.getItem(POST_SIGNOUT_NOTICE_KEY) ?? "null")).toMatchObject({ title: "Sign-out incomplete" });
+            warn.mockRestore();
+        });
+
         it("stops waiting for a sign-out that hangs", async () => {
             vi.useFakeTimers();
             auth.hasSession.mockResolvedValue(true);
@@ -921,7 +953,7 @@ describe("authStore", () => {
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
             const abandoned = store.abandonSignIn();
-            await vi.advanceTimersByTimeAsync(ABANDON_SIGN_IN_TIMEOUT_MS);
+            await vi.advanceTimersByTimeAsync(SIGN_OUT_TIMEOUT_MS);
 
             await expect(abandoned).resolves.toBeUndefined();
             // A revocation that never finished is not known to have happened.

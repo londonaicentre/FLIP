@@ -36,6 +36,7 @@ import type { ISnackbar } from "@/components/AiSnackbar/notify";
 import { Snackbar } from "./snackbar";
 
 export const POST_SIGNOUT_NOTICE_KEY = "flip:post-signout-notice";
+export const SIGNED_OUT_KEY = "flip:signed-out";
 export const LOGIN_PATH = "/auth/login";
 
 /** The subset of a snackbar that survives a reload: no callbacks, nothing non-serialisable. */
@@ -99,7 +100,31 @@ export const replayPostSignOutNotice = (): boolean => {
 /**
  * Discard the running SPA and load the login page fresh. Not a router push: the point is
  * that no in-memory state survives. Callers that have a notice for the user stash it first.
+ * The page is marked as signed out for {@link discardLeftoverSession}.
  */
 export const leaveToLogin = (): void => {
+    try {
+        window.sessionStorage.setItem(SIGNED_OUT_KEY, "1");
+    } catch {
+        // no-op: as for the notice, storage must never block the teardown
+    }
     window.location.assign(LOGIN_PATH);
+};
+
+/**
+ * Clear what the left session may still have in localStorage. A sign-out that timed out
+ * leaves its tokens there, and a token refresh still running when the page was discarded
+ * can write them back after it was cleared. Called by the login page before it asks the
+ * provider for a session; one-shot, so a later sign-in in the same tab is untouched.
+ */
+export const discardLeftoverSession = (): void => {
+    try {
+        if (window.sessionStorage.getItem(SIGNED_OUT_KEY) === null) {
+            return;
+        }
+        window.sessionStorage.removeItem(SIGNED_OUT_KEY);
+        window.localStorage.clear();
+    } catch {
+        // no-op: storage that cannot be read holds no session either
+    }
 };
