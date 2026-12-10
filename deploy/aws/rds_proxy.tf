@@ -16,6 +16,11 @@
 # RDS Proxy + IAM database authentication
 ############################
 #
+# flip-api no longer connects through the proxy: it goes straight to the instance
+# as its own database role (db_app_role.tf, FLIP#2456), and its task role may no
+# longer connect through here. The proxy is removed in a change of its own, so the
+# apply that moves flip-api does not cut the connections of the task it replaces.
+#
 # Why this exists (FLIP#556): flip-api used to read the RDS master password
 # from Secrets Manager once at boot and bake it into the SQLAlchemy engine URL.
 # The RDS-managed master secret (`rds!db-…`) auto-rotates on AWS's schedule, so
@@ -36,13 +41,6 @@
 # `aws/secretsmanager` KMS key; the proxy's role needs to decrypt it.
 data "aws_kms_alias" "secretsmanager" {
   name = "alias/aws/secretsmanager"
-}
-
-locals {
-  # The `rds-db:connect` IAM ARN (iam_ecs.tf) needs the proxy's resource id
-  # (prx-…), which `aws_db_proxy` does not expose as its own attribute — pull it
-  # off the end of the ARN (arn:aws:rds:<region>:<account>:db-proxy:prx-…).
-  rds_proxy_resource_id = element(split(":", aws_db_proxy.flip_db.arn), 6)
 }
 
 ############################
@@ -89,8 +87,7 @@ resource "aws_security_group_rule" "rds_proxy_egress_rds" {
   security_group_id        = aws_security_group.rds_proxy.id
 }
 
-# Let the proxy's connections into RDS. This is flip-api's only path to the
-# database — the direct ECS→RDS ingress rule was removed (see main.tf).
+# Let the proxy's connections into RDS.
 resource "aws_security_group_rule" "rds_ingress_proxy" {
   type                     = "ingress"
   from_port                = 5432

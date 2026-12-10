@@ -25,11 +25,12 @@ from sqlmodel import Session, create_engine
 from flip_api.config import get_settings
 from flip_api.db.db_auth_logger import logger
 
-# RDS Proxy drops idle client connections after `idle_client_timeout` (1800s by
-# default — see deploy/aws/rds_proxy.tf). Recycle pooled connections
-# comfortably below that so we never hand out a connection the proxy has already
-# closed; pool_pre_ping is the belt-and-braces liveness check on top.
+# Recycle pooled connections so none is kept open indefinitely; pool_pre_ping is
+# the liveness check on top.
 _POOL_RECYCLE_SECONDS = 1500
+
+# The RDS certificate authorities, added to the image by the Dockerfile.
+_RDS_CA_BUNDLE = "/etc/ssl/certs/rds-global-bundle.pem"
 
 # Lazily-created, reused RDS client for minting IAM auth tokens. boto3 clients
 # are not free to construct (service-model load), and the do_connect hook can
@@ -109,23 +110,25 @@ def _do_connect_listener(_dialect: object, _conn_rec: object, _cargs: object, cp
 def _build_engine() -> Engine:
     """Build the SQLAlchemy engine for the active environment.
 
-    Production authenticates to Postgres through RDS Proxy with a per-connection
-    IAM token (passwordless URL + a ``do_connect`` hook), so the app holds no
-    static credential and RDS secret rotation is a non-event (FLIP#556). Dev
+    Production authenticates to the RDS instance with a per-connection IAM token
+    (passwordless URL + a ``do_connect`` hook), as flip-api's own database role
+    (``db/app_role.sql``), so the app holds no static credential and RDS secret
+    rotation is a non-event (FLIP#556). Dev
     uses the static ``POSTGRES_PASSWORD`` from the environment.
     """
     stt = get_settings()
 
     if stt.ENV == "production":
         # No static password in the URL — the do_connect hook supplies a
-        # short-lived IAM token per connection. IAM auth mandates TLS.
+        # short-lived IAM token per connection. verify-full: the token goes only
+        # to a server that proves it is DB_HOST with an RDS certificate.
         db_url = f"postgresql+psycopg2://{stt.POSTGRES_USER}@{stt.DB_HOST}:{stt.DB_PORT}/{stt.POSTGRES_DB}"
         engine = create_engine(
             db_url,
             echo=False,
             pool_pre_ping=True,
             pool_recycle=_POOL_RECYCLE_SECONDS,
-            connect_args={"sslmode": "require"},
+            connect_args={"sslmode": "verify-full", "sslrootcert": _RDS_CA_BUNDLE},
         )
         event.listen(engine, "do_connect", _do_connect_listener)
         return engine

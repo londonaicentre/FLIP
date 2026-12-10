@@ -62,6 +62,7 @@ CONTAINERS = {
     ("fl_server_net_1", "runtime-proxy"): {"flower": "fl-services/flower/fleet-proxy/Dockerfile"},
     ("fl_serverapp_net_1", "fl-serverapp-net-1"): {"flower": SUPERLINK},
     ("efs_provision", "provision-efs-certs"): dict.fromkeys(BACKENDS, EFS_ACCESS_POINT_USER),
+    ("db_app_role", "db-app-role"): dict.fromkeys(BACKENDS, "flip-api/Dockerfile"),
 }
 
 

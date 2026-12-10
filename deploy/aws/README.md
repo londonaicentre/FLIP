@@ -740,7 +740,8 @@ deploy/aws/
 ├── locals.tf                   # Shared locals
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
-├── rds_proxy.tf                # RDS Proxy + IAM DB auth
+├── db_app_role.tf              # flip-api's own database roles and the one-shot task that creates them
+├── rds_proxy.tf                # RDS Proxy: unused since FLIP#2456, removed in a follow-up
 ├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories
 ├── s3_logging.tf               # S3 server-access-log bucket for every FLIP application bucket
@@ -1755,7 +1756,7 @@ Ports referenced internally only (no internet-facing ingress; reached only from 
 
 - **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks; on Flower also the `ecs-fl-serverapp` SG) reach it.
 - **8000** — `fl-api-net-1` ECS task port (`local.api_container_port`). Cloud Map internal only; no LB and no external ingress.
-- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG and the RDS Proxy SG; the proxy admits the `flip-api` ECS task SG.
+- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG, the `flip-api` ECS task SG and, until it is removed, the RDS Proxy SG.
 - **Trust API** — no inbound port needed; trusts poll the hub outbound.
 
 ### Security-group egress

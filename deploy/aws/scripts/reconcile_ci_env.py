@@ -324,7 +324,10 @@ def build(env: str, profile: str, region: str, bucket: str, cluster: str) -> tup
         "HUB_DOMAIN": oac_name.removeprefix("flip-ui-") if oac_name.startswith("flip-ui-") else "",
         "NLB_SUBDOMAIN": st.output("FlServerEndpoint"),
         "POSTGRES_DB": api_env.get("POSTGRES_DB", ""),
-        "POSTGRES_USER": api_env.get("POSTGRES_USER", ""),
+        # The RDS master username, which is what Terraform does with this variable. flip-api's
+        # own POSTGRES_USER is its database role (db_app_role.tf), and feeding that back would
+        # plan a replacement of the database.
+        "POSTGRES_USER": st.module_attrs("module.flip_db", "aws_db_instance", "this").get("username", ""),
         "FL_SERVER_PORT": first_port(fl_server),
         "TRUST_API_KEY_HEADER": api_env.get("TRUST_API_KEY_HEADER", ""),
         "FL_BACKEND": api_env.get("FL_BACKEND", ""),

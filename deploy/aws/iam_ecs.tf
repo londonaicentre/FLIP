@@ -75,6 +75,25 @@ data "aws_iam_policy_document" "ecs_task_execution_secrets" {
     }
   }
 
+  # The RDS master user's credentials, for the one-shot task that makes flip-api's
+  # database role (db_app_role.tf). No long-running task definition references them.
+  statement {
+    sid       = "ReadDbMasterSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [module.flip_db.db_instance_master_user_secret_arn]
+  }
+
+  statement {
+    sid       = "DecryptDbMasterSecret"
+    actions   = ["kms:Decrypt"]
+    resources = [data.aws_kms_alias.secretsmanager.target_key_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["secretsmanager.${var.AWS_REGION}.amazonaws.com"]
+    }
+  }
+
   statement {
     sid     = "ReadFlipSsmParameters"
     actions = ["ssm:GetParameters", "ssm:GetParameter"]
@@ -177,16 +196,16 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
     resources = ["*"]
   }
 
-  # Mint IAM auth tokens to connect through RDS Proxy (FLIP#556). Scoped to the
-  # one proxy + the single DB user flip-api connects as — the proxy itself uses
-  # the master secret to reach RDS, so no static DB password lives in the app.
+  # Mint IAM auth tokens to connect to the RDS instance as flip-api's own database
+  # role and no other (db_app_role.tf, FLIP#2456).
   statement {
-    sid     = "RdsProxyIamConnect"
+    sid     = "RdsIamConnect"
     actions = ["rds-db:connect"]
     resources = [
-      "arn:aws:rds-db:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:dbuser:${local.rds_proxy_resource_id}/${var.POSTGRES_USER}",
+      "arn:aws:rds-db:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:dbuser:${module.flip_db.db_instance_resource_id}/${local.db_app_user}",
     ]
   }
+
 
   statement {
     sid = "CognitoUserPool"

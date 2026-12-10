@@ -150,7 +150,7 @@ Restoring the hub
 
 The hub database
    AWS restores a snapshot, or a point in time within the last 7 days, into a **new** DB instance. FLIP has no
-   runbook for putting that instance behind the hub (flip-api reaches the database through RDS Proxy, and Terraform
+   runbook for putting that instance behind the hub (flip-api is given the instance's address by Terraform, which
    manages the instance by its name), so plan the cut-over with the AWS documentation. Restore onto the release that
    wrote the backup or a later one: flip-api upgrades the schema when it starts, but cannot move it backward.
 
