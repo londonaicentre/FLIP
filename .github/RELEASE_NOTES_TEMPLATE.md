@@ -114,14 +114,24 @@
 
 Tutorial suite, on a GPU host:
 
-- [ ] FLARE — `make -C fl-tutorials run-all-tutorials`
-- [ ] Flower — `make -C fl-tutorials run-all-tutorials FL_BACKEND=flower`
-- [ ] Host and date recorded: —, —
+- [x] FLARE — `make -C fl-tutorials run-all-tutorials`
+- [x] Flower — `make -C fl-tutorials run-all-tutorials FL_BACKEND=flower`
+- [x] Host and date recorded: NVIDIA GeForce RTX 5090 workstation, 10 December 2026
+
+FLARE: all 12 tutorials passed in 8 min 37 s — xray_classification 53 s, 3d_spleen_segmentation_evaluation 38 s, arkplus_fine_tuning 2 min 0 s, arkplus_baseline_classification_evaluation 35 s, arkplus_multimodel_classification_evaluation 58 s, brain_mri_ldm_stage1_autoencoder 1 min 24 s, brain_mri_ldm_stage2_diffusion 53 s, totalsegmentator_inference 2 min 18 s, xray_diffusion 4 min 4 s, biomarker_causal_discovery 30 s, 3d_spleen_segmentation 2 min 5 s, ehr_risk_prediction 34 s.
+Flower: all 6 tutorials passed in 3 min 24 s — xray_classification 34 s, 3d_spleen_segmentation_evaluation 27 s, 3d_prostate_segmentation 45 s, 3d_spleen_segmentation 49 s, biomarker_causal_discovery 21 s, ehr_risk_prediction 27 s.
 
 Full-platform smoke test, against a running deployment:
 
-- [ ] FLARE — `make e2e_smoke`
-- [ ] Flower — `make e2e_smoke FL_BACKEND=flower`
+- [x] FLARE — `make e2e_smoke`
+- [x] Flower — `make e2e_smoke FL_BACKEND=flower`
+
+Run at `d4a77d42f` on an isolated instance (`rel0180`) built from that commit — every repo-built image at `:rel0180`, checked by `make release-verify` — started from empty state: FLARE reached RESULTS_UPLOADED in 8 min 35 s; Flower reached RESULTS_UPLOADED in 5 min 39 s.
+
+At the same commit: `make unit_test` passed, `make integration_test` passed.
+
+Environment: Docker 29.9.3, Compose 5.7.1, NVIDIA driver 580.196.07, uv 0.13.10, Python 3.12.3; the instance's trusts ran as the operator (`FLIP_UID`).
+Tutorial data (fingerprint of each dataset's file names and sizes): ad_biomarkers present, arkplus `626254234e21`, brain_mri `0aa26210ea11`, prostate `d6e0e32b5d19`, spleen `0fc48aebe174`, synthea `ba73edd197c2`, totalsegmentator `94a2d3194544`, weights `9f7039321ac1`, xrays_mini_300 `063512017121`.
 
 ## :file_folder: PRs merged in this release
 
