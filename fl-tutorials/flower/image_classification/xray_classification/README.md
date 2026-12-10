@@ -178,9 +178,13 @@ To redraw the figure and print the counts, run in this folder:
 make prediction-figure WEIGHTS=<path to a simulator run's best_FL_global_model.pt>
 ```
 
-A simulator run leaves that file under `fl-services/flower/runs/`. The radiographs are from `cxr_project`,
-which [`fl-tutorials/datasets/README.md`](../../../datasets/README.md) records as the output of a generative
-model, not patients' images.
+A simulator run leaves that file under `fl-services/flower/runs/`.
+
+The radiographs are not patients' images. They are from `cxr_project`, which
+[`fl-tutorials/datasets/README.md`](../../../datasets/README.md) records as the output of a generative model:
+they were sampled from MONAI's chest X-ray latent diffusion bundle
+([`cxr_image_synthesis_latent_diffusion_model`](https://github.com/Project-MONAI/GenerativeModels/tree/main/model-zoo/models/cxr_image_synthesis_latent_diffusion_model),
+Apache 2.0), which was trained on [MIMIC-CXR](https://physionet.org/content/mimic-cxr-jpg/2.0.0/).
 
 There is no reference training curve yet.
 
