@@ -475,9 +475,31 @@ describe("admin/users", () => {
         await wrapper.find("[data-test='save-user-btn']").trigger("click");
         await flushPromises();
 
-        expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Update failed" }));
+        expect(mockSnackbarError).toHaveBeenCalledWith({
+            text: "The user could not be updated, please try again.",
+            title: "Update failed"
+        });
         expect(mockSnackbarSuccess).not.toHaveBeenCalled();
         // The record stays dirty, so the operator can retry.
+        expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeUndefined();
+    });
+
+    it("surfaces an error snackbar and keeps the role change unsaved when updateUserRoles rejects", async () => {
+        mockUpdateUserRoles.mockRejectedValue(new Error("API error"));
+        const wrapper = mountPage();
+        await nextTick();
+        await wrapper.findAll("[data-test='user']")[0].trigger("click");
+        await wrapper.find("[data-test='select-data-scientist-role'] input[type='radio']").setValue(true);
+        await wrapper.find("[data-test='save-user-btn']").trigger("click");
+        await flushPromises();
+
+        expect(mockUpdateUserRoles).toHaveBeenCalledWith("u1", ["r-data"], null);
+        expect(mockSnackbarError).toHaveBeenCalledWith({
+            text: "The user could not be updated, please try again.",
+            title: "Update failed"
+        });
+        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
+        expect(mutateUsers).not.toHaveBeenCalled();
         expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeUndefined();
     });
 

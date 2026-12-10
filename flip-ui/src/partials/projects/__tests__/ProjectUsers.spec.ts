@@ -146,12 +146,23 @@ describe("ProjectUsers — the list", () => {
 });
 
 describe("ProjectUsers — add-user form", () => {
-    test("enables the Add button only once an address has been entered", async () => {
+    const ACCESS_NOTICE = "Any users added below will be granted access to this project.";
+
+    test("tells the editor that added users get access to the project", () => {
+        expect(mountProjectUsers({ users: [] }).text()).toContain(ACCESS_NOTICE);
+        expect(mountProjectUsers({
+            users: [],
+            readonly: true
+        }).text()).not.toContain(ACCESS_NOTICE);
+    });
+
+    test("marks the address optional and enables the Add button only once one has been entered", async () => {
         const wrapper = mountProjectUsers({ users: [] }, {
             AiButton: false,
             AiInput: false,
             Form: false
         });
+        expect(wrapper.find("[data-test=add-user-optional-text]").text()).toBe("Optional");
         const addButton = wrapper.find("[data-test=add-user-project-btn]");
         expect(addButton.attributes("disabled")).toBeDefined();
 
