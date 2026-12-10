@@ -131,7 +131,7 @@ describe("mfa-setup page", () => {
         setActivePinia(createPinia());
         auth = makeMockAuthProvider();
         auth.setUpTotp.mockResolvedValue({
-            sharedSecret: "FRESH",
+            sharedSecret: "FRESH", // pragma: allowlist secret
             setupUri: "otpauth://totp/FLIP:u@e.com?secret=FRESH"
         });
         auth.confirmTotpSetup.mockResolvedValue({ step: SignInStep.DONE });

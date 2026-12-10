@@ -151,7 +151,7 @@ describe("new-password page", () => {
             auth.confirmNewPassword.mockResolvedValueOnce({
                 step: SignInStep.TOTP_SETUP,
                 totpSetup: {
-                    sharedSecret: "SECRET",
+                    sharedSecret: "SECRET", // pragma: allowlist secret
                     setupUri: "otpauth://totp/FLIP?secret=SECRET"
                 }
             });

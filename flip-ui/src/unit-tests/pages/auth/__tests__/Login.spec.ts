@@ -234,7 +234,7 @@ describe("Login page", () => {
             const wrapper = mountLogin();
             await flushPromises();
             const totpSetup = {
-                sharedSecret: "SECRET",
+                sharedSecret: "SECRET", // pragma: allowlist secret
                 setupUri: "otpauth://totp/FLIP:user@example.com?secret=SECRET"
             };
 
