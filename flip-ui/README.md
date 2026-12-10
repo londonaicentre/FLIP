@@ -147,7 +147,8 @@ interceptor and auth pages speak only the `AuthProvider` contract in `src/auth/p
 picks the implementation once at boot from `window.AUTH_BACKEND`.
 
 - **Cognito** (`src/auth/cognito-provider.ts`, stag/prod) — [AWS Cognito](https://docs.aws.amazon.com/cognito/) through
-  `@aws-amplify/auth` (and `@aws-amplify/core`), the only file allowed to import it (enforced by the `flip-ui/no-amplify-outside-provider` ESLint block).
+  `@aws-amplify/auth` (and `@aws-amplify/core`), the only source file allowed to import it, besides its own specs
+  (`src/auth/__tests__/cognito-provider*.spec.ts`). The `flip-ui/restricted-imports/*` ESLint blocks enforce this.
   A valid Cognito User Pool and Client ID are required for a production deployment. Every capability is on: temporary-
   password change, TOTP challenge and in-app enrolment, code-by-email password reset, admin-triggered reset, global
   sign-out.
@@ -206,8 +207,8 @@ Two traps when auditing this by hand:
   import drags Mirage, Pretender and lodash (~230 modules) into every production entry chunk. See the comment
   above `bootstrap()`. This is enforced twice, because
   `miragejs` is a legitimate `dependency` (the demo bundle ships it) and so invisible to the scoping rule
-  above: the `flip-ui/no-static-mirage` block in [`eslint.config.mjs`](eslint.config.mjs) fails `npm run
-  lint` on any static import of `miragejs`/`pretender`/the demo mock server from `src/` (dynamic `import()`
+  above: the `flip-ui/restricted-imports/*` blocks in [`eslint.config.mjs`](eslint.config.mjs) fail `npm run
+  lint` on any static import of `miragejs`/`pretender`/the demo mock server from non-test `src/` code (dynamic `import()`
   stays legal), and [`scripts/assert-no-demo-artefacts.mjs`](scripts/assert-no-demo-artefacts.mjs) carries
   Mirage/Pretender sentinels so the built artefact is checked too — the only guard that also catches a
   folded branch that stops folding.

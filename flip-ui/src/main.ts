@@ -44,10 +44,10 @@ const isDemoBuild = import.meta.env.VITE_DEMO === "true";
  * Configure the identity provider, or in the demo install the mock API, then
  * mount the app.
  *
- * The identity provider must not be configured in the demo: it would bind the
- * demo to the REAL Cognito pool/client (same localStorage namespace on a
- * same-origin deployment), so the demo's own Sign Out would issue a global
- * sign-out against a genuine signed-in session in the same browser. The
+ * The demo must configure no identity provider. Configured, it would bind the
+ * demo to the REAL Cognito pool/client, and the demo's own Sign Out would issue
+ * a global sign-out. With none configured, that Sign Out cannot reach a real
+ * session, even if the demo were ever served from the hub's origin. The
  * backend is chosen from window.AUTH_BACKEND (src/auth/index.ts); its
  * session-expiry signal is wired to the same teardown the router guard and the
  * 401 interceptor use.
@@ -70,8 +70,9 @@ const isDemoBuild = import.meta.env.VITE_DEMO === "true";
  * non-demo build the whole branch folds away, leaving no `await` before the
  * mount, so production boot stays synchronous.
  *
- * Both halves are enforced: the `flip-ui/no-static-mirage` ESLint block rejects
- * a static import of the demo server (or miragejs/pretender) from src/, and
+ * Both halves are enforced: the `flip-ui/restricted-imports/*` ESLint blocks
+ * reject a static import of the demo server (or miragejs/pretender) from
+ * non-test src/ code, and
  * `assert-no-demo-artefacts` (npm postbuild:deploy) backstops it at the
  * artefact level — it inspects the built output, not the source, so it also
  * catches a branch that stops folding.

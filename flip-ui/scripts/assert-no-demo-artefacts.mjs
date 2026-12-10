@@ -22,8 +22,8 @@
  * whose environment was entirely clean, because the branch guarding it was a
  * cross-module const that rolldown could not fold away (FLIP#794 review). Only
  * an output check catches that class of regression. The Mirage sentinels guard
- * the same class for the demo mock server itself: the `flip-ui/no-static-mirage`
- * lint block stops a static re-import at source, but only this check would see
+ * the same class for the demo mock server itself: the `flip-ui/restricted-imports/*`
+ * lint blocks stop a static re-import at source, but only this check would see
  * a folded branch that stops folding.
  *
  * Runs from `postbuild:deploy`, i.e. on exactly the build `make deploy-ui`
@@ -187,8 +187,8 @@ export function runCli(argv, io) {
             + "Cause is almost always a mock branch guarded by a value rolldown cannot fold at\n"
             + "build time — gate on the `import.meta.env.VITE_DEMO === \"true\"` literal in\n"
             + "the same module, never on a const imported from another one — or a\n"
-            + "static import of a mock server, which the flip-ui/no-static-mirage lint block\n"
-            + "flags at source. See src/main.ts.\n"
+            + "static import of a mock server, which the flip-ui/restricted-imports/* lint\n"
+            + "blocks flag at source. See src/main.ts.\n"
         );
         io.exit(1);
 
