@@ -85,6 +85,7 @@ import useSWRV from "swrv";
 import { useRoute } from "vue-router";
 
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
+import { apiPath } from "@/services/api-path";
 import { getLogsForModel } from "@/services/model-service";
 import { getOrderedLogs, getShortDateFromString } from "@/utils/helpers";
 
@@ -94,10 +95,10 @@ interface ITimelineProps {
 
 const props = defineProps<ITimelineProps>();
 
-const params = useRoute().params;
+const modelId = String(useRoute().params.modelId);
 
 const { data: logs, isValidating } = useSWRV(
-    `/model/${params.modelId}/logs`,
+    apiPath`/model/${modelId}/logs`,
     getLogsForModel,
     {
         refreshInterval: props.complete ? 0 : 5_000,

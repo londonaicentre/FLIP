@@ -515,6 +515,18 @@ describe("Projects Page", () => {
         expect(capturedKey?.()).toContain("search=cancer");
     });
 
+    test("a search term with URL syntax stays one search value", async () => {
+        vi.useFakeTimers();
+        setProject(makeProject("STAGED", []));
+        const wrapper = mountPage();
+
+        await wrapper.find("[data-test='project-search']").setValue("R&D #1");
+        await vi.advanceTimersByTimeAsync(500);
+
+        const query = new URL(`https://hub.example${capturedKey?.()}`).searchParams;
+        expect(query.get("search")).toBe("R&D #1");
+    });
+
     test("trust chips truncate stripped names longer than 16 chars to 14 + ellipsis", async () => {
         setProject(makeProject("STAGED", [
             // Stripping leaves "Very Long Hospital Name Here" — 28 chars → truncated.

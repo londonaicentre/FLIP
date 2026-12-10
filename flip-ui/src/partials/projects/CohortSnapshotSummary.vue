@@ -95,6 +95,7 @@ import { computed } from "vue";
 import { useRoute } from "vue-router";
 
 import useErrorHandler from "@/composables/useErrorHandler";
+import { apiPath } from "@/services/api-path";
 import { getCohortSnapshots, ICohortSnapshot } from "@/services/project-service";
 
 interface ICohortSnapshotSummaryProps {
@@ -113,7 +114,7 @@ const { data, error } = useSWRV(
             return "";
         }
 
-        return `/projects/${route.params.projectId}/cohort-snapshots`;
+        return apiPath`/projects/${String(route.params.projectId)}/cohort-snapshots`;
     },
     getCohortSnapshots,
     {
