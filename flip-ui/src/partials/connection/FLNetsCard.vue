@@ -168,7 +168,7 @@
                     />
                 </div>
                 <div v-else-if="!!details">
-                    <pre v-highlightjs><code class="json">{{ details }}</code></pre>
+                    <pre :key="details" v-highlightjs><code class="json">{{ details }}</code></pre>
                 </div>
                 <div v-else class="h-40">
                     <AiLoader inverted />
@@ -209,12 +209,17 @@ const detailsError = ref<boolean>(false);
 
 const { data: flStatus } = useFLStatus();
 
+// The net whose details the flyout is showing, so a late answer for another net is dropped.
+let shownNet: string | null = null;
+let clearDetailsTimer: ReturnType<typeof setTimeout> | undefined;
+
 const hideDetails = () => {
     showDetails.value = false;
-    setTimeout(() => {
+    shownNet = null;
+    // Clear what the flyout shows once its leave transition has run.
+    clearDetailsTimer = setTimeout(() => {
         details.value = undefined;
         detailsError.value = false;
-
     }, 500);
 };
 const sortedClients = (clients: IFLStatusClients[]): IFLStatusClients[] =>
@@ -227,16 +232,24 @@ const formatBackend = (backend: "nvflare" | "flower") =>
     backend === "nvflare" ? "FLARE" : "Flower";
 
 const setAndShowDetails = async (netName: string) => {
+    // A net opened within 500 ms of closing the last one cancels that close's pending clear.
+    clearTimeout(clearDetailsTimer);
+    details.value = undefined;
+    detailsError.value = false;
+    shownNet = netName;
     showDetails.value = true;
 
     try {
         const detailedResponse = await getNetDetailedStatus(apiPath`/fl/${netName}/status`);
-        details.value = JSON.stringify(detailedResponse, null, 2);
+        if (shownNet === netName) {
+            details.value = JSON.stringify(detailedResponse, null, 2);
+        }
     }
     catch {
-        detailsError.value = true;
+        if (shownNet === netName) {
+            detailsError.value = true;
+        }
     }
-
 };
 
 // A net the hub reports offline arrives with clients=[], so checking clients alone is vacuously
