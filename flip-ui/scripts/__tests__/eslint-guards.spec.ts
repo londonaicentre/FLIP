@@ -90,12 +90,14 @@ describe("the static Mirage guard (FLIP#1041)", () => {
     it.each([
         ["src/main.ts", "miragejs"],
         ["src/store/probe.ts", "pretender"],
-        ["src/store/probe.ts", "../../mocks/demo-server"],
         ["src/store/probe.ts", "../../mocks/demo/capture-window"],
         ["src/components/Probe/AiProbe.vue", "miragejs"],
         [COGNITO_PROVIDER, "miragejs"],
         [DEMO_BANNER, "miragejs"],
-        [DEMO_BANNER, "../../mocks/demo-server"]
+        [DEMO_BANNER, "../../mocks/demo-server"],
+        [DEMO_BANNER, "../../mocks/demo-server.ts"],
+        [DEMO_BANNER, "../../mocks/demo/registry"],
+        [DEMO_BANNER, "../../mocks/demo/roster.json"]
     ])("refuses %s importing %s", async (filePath, specifier) => {
         expect(await importErrors(filePath, staticImport(specifier))).toEqual([expect.stringMatching(MIRAGE)]);
     });

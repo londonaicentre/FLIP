@@ -57,9 +57,14 @@ const MIRAGE = {
 // build). The exception is scoped to that file, so every other src/ file importing anything under mocks/
 // is still an error. It cannot be narrowed inside MIRAGE: these are gitignore-style patterns, where
 // excluding mocks/demo also excludes its contents and "!" cannot re-include a file whose parent directory
-// is excluded. The demo mock server stays barred, so the exception cannot grow into one.
+// is excluded. MOCK_SERVERS bars the files under mocks/ and mocks/demo/ rather than the directories, so the one
+// file can be let back in: the demo mock server, the roster and every other demo module stay barred, and
+// the exception cannot grow into one.
 const MOCK_SERVERS = {
-    group: ["miragejs", "miragejs/*", "pretender", "pretender/*", "**/mocks/demo-server"],
+    group: [
+        "miragejs", "miragejs/*", "pretender", "pretender/*",
+        "**/mocks/demo-server*", "**/mocks/__tests__/**", "**/mocks/demo/**", "!**/mocks/demo/capture-window",
+    ],
     message: MIRAGE_MESSAGE,
 };
 
