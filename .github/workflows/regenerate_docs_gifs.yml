@@ -71,7 +71,6 @@ jobs:
       AUTH_BACKEND: "cognito"
       AWS_COGNITO_USER_POOL_ID: "eu-west-2_DUMMY1234"
       AWS_COGNITO_APP_CLIENT_ID: "dummyclientid1234567890ab"
-      AWS_REGION: "eu-west-2"
       BLACKLISTED_MODEL_FILES: "flip.py,server_app.py"
     steps:
       - name: Checkout code
@@ -105,7 +104,6 @@ jobs:
           AUTH_BACKEND=cognito
           AWS_COGNITO_USER_POOL_ID=eu-west-2_DUMMY1234
           AWS_COGNITO_APP_CLIENT_ID=dummyclientid1234567890ab
-          AWS_REGION=eu-west-2
           BLACKLISTED_MODEL_FILES=flip.py,server_app.py
           ENV
 

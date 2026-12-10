@@ -152,12 +152,30 @@ DICOMs land in `DEV_IMAGES_DIR` keyed by accession number. With `LOCAL_DEV=true`
 |----------------------|---------|---------|
 | `LOCAL_ROUNDS`       | 3       | Local epochs per global round |
 | `LR_START` / `LR_END`| 1e-3 / 1e-4 | ExponentialLR sweep across the local round, restarted every round (the FLARE twin decays once over the whole job) |
-| `VAL_SPLIT`          | 0.2     | Validation fraction |
-| `TEST_SPLIT`         | 0.2     | Test fraction (used by `@app.evaluate`) |
+| `VAL_SPLIT`          | 0.2     | Validation fraction of the site's patients |
+| `TEST_SPLIT`         | 0.2     | Test fraction of the site's patients (used by `@app.evaluate`) |
 | `BATCH_SIZE`         | 8       | DataLoader batch size |
 | `LESIONS`            | Effusion / Edema / "Lungs in normal arrangement" | Multi-label heads + the normal-override column |
 | `value_to_numerical` | {0:"No",1:"Yes"} | Maps dataframe string values to binary labels |
 | `VALIDATE_EVERY`     | 1       | Not read by the app: it validates after every epoch |
+
+**A study that cannot be fetched moves no other case.** The loader is rebuilt on every round and
+again for evaluation, so `flip.flower.identity.cohort_splits` decides each study's split from the
+cohort alone, before any image is fetched:
+
+- The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
+  patient's studies land in one split. `VAL_SPLIT` and `TEST_SPLIT` are fractions of patients.
+- A study that cannot be used is dropped from its own split and logged with a count per split.
+
+The split follows the cohort. If the cohort itself changes between two rounds (a patient opting
+out drops out of the next fetch), one test case can move to validation and up to two validation
+cases to training. Start a run once the image pull has finished, so that the studies a site can
+use are the same on every round.
+
+The loader reads the cohort row by row, because each row carries its own labels. A study the cohort
+lists on several rows is therefore loaded once per row, each time with that row's labels: its images
+are repeated in its split and counted that many times in the site's number of examples. Write the
+cohort query so it returns one row per study.
 
 ## Best-model selection
 

@@ -293,9 +293,9 @@ module "cognito" {
   callback_urls = [local.ui_origin]
 
   # Not read by flip-api; only Cognito's hosted UI would honour these as
-  # post-logout redirect targets, and allowed_oauth_flows_user_pool_client is
-  # unset (provider default false), so the hosted UI is not enabled for this
-  # client. Kept non-empty and localhost-free so the stag/prod client advertises
+  # post-logout redirect targets, and the module sets
+  # allowed_oauth_flows_user_pool_client = false, so the hosted UI is not enabled
+  # for this client. Kept non-empty and localhost-free so the stag/prod client advertises
   # no redirect target that isn't a real FLIP origin. logout_urls is Optional in
   # the provider schema and need not mirror callback_urls.
   logout_urls = [local.ui_origin]
