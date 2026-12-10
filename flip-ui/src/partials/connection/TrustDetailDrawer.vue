@@ -57,6 +57,7 @@
                                 class="flex-1"
                                 :trust="displayTrust"
                                 :hub-version="hubVersion"
+                                :hub-xnat-version="hubXnatVersion"
                             >
                                 <template #title="{ trustName }">
                                     <DialogTitle
@@ -106,6 +107,8 @@ const props = defineProps<{
     // or on a hub built before it reported one. Only FLIP-built containers are compared
     // against it, and only when both sides carry an image tag — see TrustDetailCard.
     hubVersion?: string | null;
+    // The XNAT the hub's release ships (FLIP#2481), which the card compares the trust's XNAT against.
+    hubXnatVersion?: string | null;
 }>();
 
 const emit = defineEmits<{ close: [] }>();

@@ -18,6 +18,10 @@ FROM python:3.13-slim-bookworm
 ARG FLIP_RELEASE=""
 ENV FLIP_RELEASE=${FLIP_RELEASE}
 LABEL org.opencontainers.image.version=${FLIP_RELEASE}
+# The XNAT version trust/xnat/.env pins at the same commit, which /api/health reports so
+# Connection Status can flag a trust on another XNAT (FLIP#2481). Empty for a local build.
+ARG XNAT_VERSION=""
+ENV XNAT_VERSION=${XNAT_VERSION}
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \

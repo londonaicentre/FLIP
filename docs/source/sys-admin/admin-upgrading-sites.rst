@@ -384,7 +384,8 @@ The hub fields are ``null`` until the next accepted heartbeat (a few seconds), a
 Run ``make onboard-onprem-trust KIT=<CODE>`` to see every checklist row again.
 
 On the hub, the FLIP admin sees the same versions in *Connection Status → trust drawer*. Any container still on another
-build shows an amber ``≠ hub`` pill.
+build shows an amber ``≠ hub`` pill. So does an XNAT other than the one the hub's release ships, which is what a kit that
+pins ``XNAT_TAG`` keeps after an upgrade.
 
 Kubernetes
 ==========

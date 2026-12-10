@@ -111,6 +111,24 @@ class FlipReleaseBuildArg(unittest.TestCase):
                 assert "ENV FLIP_RELEASE=${FLIP_RELEASE}" in text, dockerfile
 
 
+class FlipApiBakesTheShippedXnatVersion(unittest.TestCase):
+    """If flip-api loses XNAT_VERSION, /health stops naming the XNAT its release ships and Connection Status
+    stops flagging a trust on another XNAT (FLIP#2481) — nothing else would notice."""
+
+    def test_the_workflow_reads_the_pin_and_passes_it(self) -> None:
+        text = code_text(WORKFLOWS / "docker_build_flip_api.yml")
+        assert "grep -E '^XNAT_VERSION=' ../trust/xnat/.env" in text, text
+        assert '--build-arg XNAT_VERSION="$XNAT_VERSION"' in text, text
+
+    def test_the_dockerfile_bakes_it(self) -> None:
+        text = (GITHUB_DIR.parent / "flip-api/Dockerfile").read_text()
+        assert 'ARG XNAT_VERSION=""' in text
+        assert "ENV XNAT_VERSION=${XNAT_VERSION}" in text
+
+    def test_a_bump_republishes_flip_api(self) -> None:
+        assert '"trust/xnat/.env"' in code_text(WORKFLOWS / "test_flip_api.yml")
+
+
 class FlipApiBothArchitectures(unittest.TestCase):
     """flip-api is the one image of these the hub runs, so its tags cover amd64 and arm64 (FLIP#2199)."""
 

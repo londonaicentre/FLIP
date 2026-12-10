@@ -69,8 +69,9 @@ A FastAPI application serving everything under ``/api``. Its route groups map on
    * - ``/tasks`` and callbacks
      - The endpoints Trusts and FL servers call — see `Talking to the Trusts`_ and `Callbacks from the FL server`_.
 
-``GET /api/health`` is unauthenticated and reports the hub's release. Interactive API docs (``/api/docs``) are
-served in local development only; staging and production turn them off.
+``GET /api/health`` is unauthenticated and reports the hub's release (``version``) and the XNAT version that release
+ships (``xnat_version``). Interactive API docs (``/api/docs``) are served in local development only; staging and
+production turn them off.
 
 FL nets, hub side
 =================

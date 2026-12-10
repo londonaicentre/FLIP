@@ -103,11 +103,11 @@
                     <p data-test="container-meta" class="font-mono text-xs text-gray-500 dark:text-gray-300 mt-1.5">
                         <span>{{ svc.version ?? "—" }}</span>
                         <span
-                            v-if="driftsFromHub(svc)"
+                            v-if="expectedVersion(svc)"
                             data-test="version-drift"
                             class="ml-1.5 px-1.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-                            :title="`This container runs ${svc.version}; the hub runs ${hubVersion}. Move the site with: make upgrade-onprem-trust KIT=<CODE>`"
-                        >≠ hub {{ hubVersion }}</span>
+                            :title="driftTitle(svc)"
+                        >≠ hub {{ expectedVersion(svc) }}</span>
                         <span class="mx-2 text-gray-300 dark:text-gray-600">·</span>
                         <span
                             class="font-semibold"
@@ -188,13 +188,32 @@ const props = defineProps<{
     // The release the hub runs (FLIP#1204); null until known or on a hub built before it reported one. Only
     // FLIP-built containers are compared against it, and only when both sides carry an image tag — see driftsFromHub.
     hubVersion?: string | null;
+    // The XNAT the hub's release ships (FLIP#2481); null until known or on a hub that does not report one.
+    hubXnatVersion?: string | null;
 }>();
 
-// A FLIP-built container on a different build than the hub. XNAT versions its own way
-// (upstream 1.10.0), OMOP/DICOM carry none, and a pyproject number (0.3.0) is shared by
-// different builds — none of those can say "behind", so none is ever flagged.
-const driftsFromHub = (svc: IDerivedService): boolean =>
-    isImageTag(props.hubVersion) && isImageTag(svc.version) && svc.version !== props.hubVersion;
+// The version the hub expects of a container that runs another, else null (no chip). A FLIP-built container is
+// compared against the hub's build, and only when both are image tags: a pyproject number (0.3.0) is shared by
+// different builds. XNAT reports its upstream version (1.10.3), so it is compared against the XNAT the hub's
+// release ships. OMOP/DICOM carry no version and are never flagged.
+const expectedVersion = (svc: IDerivedService): string | null => {
+    if (svc.key === "xnat") {
+        return props.hubXnatVersion && svc.version && svc.version !== props.hubXnatVersion
+            ? props.hubXnatVersion
+            : null;
+    }
+
+    return isImageTag(props.hubVersion) && isImageTag(svc.version) && svc.version !== props.hubVersion
+        ? props.hubVersion
+        : null;
+};
+
+const driftTitle = (svc: IDerivedService): string =>
+    svc.key === "xnat"
+        ? `This XNAT runs ${svc.version}; the hub's release ships XNAT ${props.hubXnatVersion}. `
+            + "Move the site with: make upgrade-onprem-trust KIT=<CODE> (a kit that pins XNAT_TAG stays on its pin)"
+        : `This container runs ${svc.version}; the hub runs ${props.hubVersion}. `
+            + "Move the site with: make upgrade-onprem-trust KIT=<CODE>";
 
 const CHIP_LABELS: Record<ServiceStatus, string> = {
     healthy: "Healthy",

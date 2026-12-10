@@ -29,6 +29,8 @@ on:
       # test_trust_kit.py installs a kit it built with the trust host's installer (FLIP#1852).
       - "trust/deploy/scripts/*.py"
       - "trust/.env.example"
+      # The image bakes the XNAT version pinned here, so a bump republishes flip-api (FLIP#2481).
+      - "trust/xnat/.env"
   pull_request:
     branches: [main, develop]
 
@@ -60,6 +62,7 @@ jobs:
         deploy/instance.mk
         trust/deploy/scripts/*.py
         trust/.env.example
+        trust/xnat/.env
 
   flip-api:
     needs: changes

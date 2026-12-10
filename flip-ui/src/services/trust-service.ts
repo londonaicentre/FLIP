@@ -150,6 +150,8 @@ export interface IHubHealth {
     // The build the hub runs — the CI-baked image tag (v<X.Y.Z> or sha-<short7>), or the
     // pyproject version for a hub built before FLIP#1204. Absent on older hubs.
     version?: string;
+    // The XNAT version the hub's release ships (FLIP#2481). Absent on older hubs and local builds.
+    xnat_version?: string;
 }
 
 // The hub's own unauthenticated /health. Connection Status shows its `version` beside

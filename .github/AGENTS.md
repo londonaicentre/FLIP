@@ -134,6 +134,10 @@ images only as `:build-<run id>-<arch>`, a tag nothing resolves. The `publish` j
 both legs, so a failed leg publishes no tag. A pull picks the host's own architecture.
 `.github/tests/workflows/test_fl_docker_build.py` and `test_docker_build.py` pin this shape.
 
+flip-api also bakes `XNAT_VERSION`, read from `trust/xnat/.env`, so `/api/health` names the XNAT its release ships
+and Connection Status flags a trust on another (FLIP#2481). That file is on `test_flip_api.yml`'s paths, so an
+XNAT bump republishes flip-api.
+
 A branch ruleset restricting creation of `stag`, `prod`, `latest`, `dev`, `sha-*` and `v[0-9]*` is the control that stops a dispatched branch build publishing a tag a deploy resolves; `release-pypi.yml` publishes only when `github.ref` is `refs/heads/main`.
 
 Branch pushes do NOT build images. If you pin a branch-named tag in a compose file for prod testing,

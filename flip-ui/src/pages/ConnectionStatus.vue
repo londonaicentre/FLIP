@@ -810,6 +810,7 @@
         :trust="selectedTrust"
         :show="!!selectedTrust"
         :hub-version="hubVersion"
+        :hub-xnat-version="hubXnatVersion"
         @close="selectedTrustId = null"
     />
 </template>
@@ -823,7 +824,7 @@ import { useRouter } from "vue-router";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
-import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
+import { useFLStatus, useHubVersion, useHubXnatVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
 import AddTrustModal from "@/partials/trusts/AddTrustModal.vue";
@@ -862,6 +863,7 @@ const { data: trusts } = useTrustStatuses();
 const { data: flNets } = useFLStatus();
 // What the header shows and what the drawer flags trust versions against.
 const hubVersion = useHubVersion();
+const hubXnatVersion = useHubXnatVersion();
 
 // The fleet's upgrade state (one admin-only call, not one per row). A Trust Admin has no fleet to see —
 // the API refuses them — so ask only when the page is showing the fleet column to an admin, and treat
