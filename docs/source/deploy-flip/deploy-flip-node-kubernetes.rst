@@ -100,6 +100,10 @@ Cluster
 =======
 
 - **Kubernetes 1.28 or newer** (EKS, AKS or on-prem).
+- **Synchronised clocks on every node**: ``chrony`` or ``systemd-timesyncd`` with a time server the node can reach,
+  so that ``timedatectl`` on the node shows ``System clock synchronized: yes``. A Flower hub refuses a trust whose
+  clock is more than **5 seconds** ahead of its own, and the FL client's log does not say why
+  (:ref:`ts-fl-clock-ahead`).
 - **A default StorageClass.** Without one, every PersistentVolumeClaim stays ``Pending``. Default sizes are below;
   change any with ``<block>.persistence.size`` and pick a class with ``<block>.persistence.storageClassName``.
 - **A CNI that enforces NetworkPolicy** (Calico, Cilium, Antrea and similar). On one that ignores them, such as
@@ -575,6 +579,12 @@ shares, the same one as the VM node self-test, against the deployed release:
    * - declared endpoints reachable
      - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
        (through the pod's proxy on Flower, as the client's own traffic goes).
+   * - clock matches hub
+     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, compared with the hub's, read
+       from the ``Date`` header of the hub's ``/health`` answer to within about a second. A Flower hub refuses a trust
+       more than 5 seconds ahead or 305 behind (:ref:`ts-fl-clock-ahead`), so either fails the row. A reading too
+       close to the 5 second limit to tell, or more than 60 seconds behind, is a **warning**. On a cluster with
+       several nodes, the FL client's node is not asked if it is another one.
    * - undeclared destinations blocked
      - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
        FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your

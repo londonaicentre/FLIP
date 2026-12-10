@@ -503,7 +503,7 @@ def run_checks(
         no_orthanc=no_orthanc,
         no_study=no_study,
         no_gpu=no_gpu,
-        no_hub="" if hub else "not asked for: --hub checks the heartbeat of a release joined to a hub",
+        no_hub="" if hub else "not asked for: --hub checks the hub rows (heartbeat, endpoints, clock)",
         find_drift=lambda: check_drift(cluster),
         conversion_timeout=conversion_timeout,
         fl_settle_seconds=fl_settle_seconds,

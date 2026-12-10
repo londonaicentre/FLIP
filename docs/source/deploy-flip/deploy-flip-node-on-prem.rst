@@ -30,6 +30,9 @@ host itself needs:
   22.04 until its first release after May 2027, when Canonical's standard support for 22.04 ends. The readiness
   checklist's *Host OS* row warns on 22.04 until then.
 - **Internet access**, to pull Docker images and packages.
+- **A synchronised clock**: ``chrony`` or ``systemd-timesyncd`` with a time server the host can reach, so that
+  ``timedatectl`` shows ``System clock synchronized: yes``. A Flower hub refuses a node whose clock is more than
+  **5 seconds** ahead of its own, and the node's log does not say why (:ref:`ts-fl-clock-ahead`).
 - **Docker in swarm mode, as a manager** (XNAT's Container Service runs its jobs as swarm services; details under
   `Access the operator needs`_).
   The readiness checklist tells you if it is missing; the one-off fix is ``docker swarm init``.
@@ -410,7 +413,9 @@ It checks, in this order:
   hold data, Orthanc refuses a request without credentials, a study sent from Orthanc reaches XNAT and is converted,
   and the FL client stays up.
 - **The node has joined its hub.** trust-api's heartbeat has reached the hub, and the hub API and the FL server
-  answer from the containers that use them.
+  answer from the containers that use them. The node's clock is compared with the hub's: more than 5 seconds ahead
+  or 305 behind fails the check, and a reading too close to the 5 second limit to tell, or more than 60 seconds
+  behind, is a ⚠️ row.
 - **What the network lets out.** It tries two hosts no trust needs (``example.com``, ``www.wikipedia.org``) from
   inside the stack. One that answers is a ⚠️ row naming it, for your network and governance teams, and never fails
   the check. It is a sample of two hosts, not a proof.
