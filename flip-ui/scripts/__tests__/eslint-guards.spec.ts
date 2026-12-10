@@ -11,28 +11,40 @@
  * limitations under the License.
  */
 
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 
-import { ESLint } from "eslint";
+import { ESLint, type Linter } from "eslint";
 
-// Lints a probe import as if it sat at each path, through the real eslint.config.mjs, so a config change
-// that stops a guard applying to a file (such as a later block replacing a rule's options) fails here.
-const eslint = new ESLint({ cwd: path.resolve(__dirname, "../..") });
+// Runs the import guards through the real eslint.config.mjs, so a config change that stops a guard
+// applying to a file (such as a later block replacing a rule's options) fails here: the probes lint
+// imports as if they sat at a path, and the sweep checks the resolved config of every tracked src/ file.
+const ROOT = path.resolve(__dirname, "../..");
+const eslint = new ESLint({ cwd: ROOT });
 
 const AMPLIFY = /FLIP#919/;
 const MIRAGE = /Mirage must not be statically imported/;
 
-async function importErrors(filePath: string, specifier: string): Promise<string[]> {
-    const importLine = `import "${specifier}";\n`;
-    const code = filePath.endsWith(".vue") ? `<script setup lang="ts">\n${importLine}</script>\n` : importLine;
+const COGNITO_PROVIDER = "src/auth/cognito-provider.ts";
+const COGNITO_PROVIDER_SPECS = [
+    "src/auth/__tests__/cognito-provider.spec.ts",
+    "src/auth/__tests__/cognito-provider.wiring.spec.ts"
+];
+const DEMO_BANNER = "src/demo/DemoBanner.vue";
+
+async function importErrors(filePath: string, statement: string): Promise<string[]> {
+    const code = filePath.endsWith(".vue") ? `<script setup lang="ts">\n${statement}\n</script>\n` : `${statement}\n`;
     const [result] = await eslint.lintText(code, { filePath });
     const fatal = result.messages.filter((message) => message.fatal);
     if (fatal.length > 0) throw new Error(`${filePath} did not parse: ${fatal[0].message}`);
 
     return result.messages
-        .filter((message) => message.ruleId === "no-restricted-imports")
+        .filter((message) => message.ruleId === "no-restricted-imports" || message.ruleId === "no-restricted-syntax")
         .map((message) => message.message);
 }
+
+const staticImport = (specifier: string) => `import "${specifier}";`;
+const dynamicImport = (specifier: string) => `void import("${specifier}");`;
 
 describe("the Amplify guard (FLIP#919)", () => {
     it.each([
@@ -41,20 +53,36 @@ describe("the Amplify guard (FLIP#919)", () => {
         ["src/store/probe.ts", "aws-amplify"],
         ["src/main.ts", "@aws-amplify/core"],
         ["src/components/Probe/AiProbe.vue", "@aws-amplify/auth"],
-        ["src/demo/DemoBanner.vue", "@aws-amplify/core"],
+        [DEMO_BANNER, "@aws-amplify/core"],
         ["src/store/__tests__/probe.spec.ts", "@aws-amplify/core"],
-        ["src/unit-tests/pages/probe.spec.ts", "@aws-amplify/auth"]
+        ["src/unit-tests/pages/probe.spec.ts", "@aws-amplify/auth"],
+        ["src/auth/__tests__/cognito-provider-probe.spec.ts", "@aws-amplify/auth"]
     ])("refuses %s importing %s", async (filePath, specifier) => {
-        expect(await importErrors(filePath, specifier)).toEqual([expect.stringMatching(AMPLIFY)]);
+        expect(await importErrors(filePath, staticImport(specifier))).toEqual([expect.stringMatching(AMPLIFY)]);
     });
 
     it.each([
-        ["src/auth/cognito-provider.ts", "@aws-amplify/core"],
-        ["src/auth/cognito-provider.ts", "@aws-amplify/auth"],
-        ["src/auth/__tests__/cognito-provider.spec.ts", "@aws-amplify/auth"],
-        ["src/auth/__tests__/cognito-provider.wiring.spec.ts", "@aws-amplify/core"]
-    ])("allows %s importing %s", async (filePath, specifier) => {
-        expect(await importErrors(filePath, specifier)).toEqual([]);
+        ["src/store/probe.ts", "@aws-amplify/auth"],
+        ["src/store/probe.ts", "aws-amplify"],
+        ["src/pages/probe.vue", "@aws-amplify/core"],
+        [DEMO_BANNER, "@aws-amplify/auth"],
+        ["src/store/__tests__/probe.spec.ts", "@aws-amplify/core"]
+    ])("refuses %s dynamically importing %s", async (filePath, specifier) => {
+        expect(await importErrors(filePath, dynamicImport(specifier))).toEqual([expect.stringMatching(AMPLIFY)]);
+    });
+
+    it("refuses a dynamic import written as a template literal", async () => {
+        expect(await importErrors("src/store/probe.ts", "void import(`@aws-amplify/auth`);"))
+            .toEqual([expect.stringMatching(AMPLIFY)]);
+    });
+
+    it.each([
+        [COGNITO_PROVIDER, staticImport("@aws-amplify/core")],
+        [COGNITO_PROVIDER, staticImport("@aws-amplify/auth")],
+        [COGNITO_PROVIDER, dynamicImport("@aws-amplify/auth")],
+        ...COGNITO_PROVIDER_SPECS.map((spec) => [spec, staticImport("@aws-amplify/auth")])
+    ])("allows %s: %s", async (filePath, statement) => {
+        expect(await importErrors(filePath, statement)).toEqual([]);
     });
 });
 
@@ -65,14 +93,73 @@ describe("the static Mirage guard (FLIP#1041)", () => {
         ["src/store/probe.ts", "../../mocks/server"],
         ["src/store/probe.ts", "../../mocks/demo/capture-window"],
         ["src/components/Probe/AiProbe.vue", "miragejs"],
-        ["src/auth/cognito-provider.ts", "miragejs"],
-        ["src/demo/DemoBanner.vue", "miragejs"],
-        ["src/demo/DemoBanner.vue", "../../mocks/demo-server"]
+        [COGNITO_PROVIDER, "miragejs"],
+        [DEMO_BANNER, "miragejs"],
+        [DEMO_BANNER, "../../mocks/demo-server"]
     ])("refuses %s importing %s", async (filePath, specifier) => {
-        expect(await importErrors(filePath, specifier)).toEqual([expect.stringMatching(MIRAGE)]);
+        expect(await importErrors(filePath, staticImport(specifier))).toEqual([expect.stringMatching(MIRAGE)]);
     });
 
     it("allows DemoBanner.vue its capture-window constants", async () => {
-        expect(await importErrors("src/demo/DemoBanner.vue", "../../mocks/demo/capture-window")).toEqual([]);
+        expect(await importErrors(DEMO_BANNER, staticImport("../../mocks/demo/capture-window"))).toEqual([]);
+    });
+
+    it("allows the mock servers' dynamic import()", async () => {
+        expect(await importErrors("src/main.ts", dynamicImport("../mocks/demo-server"))).toEqual([]);
+    });
+});
+
+describe("every tracked src/ file", () => {
+    interface Guards { amplify: boolean, dynamicAmplify: boolean, mirage: boolean }
+
+    async function guardsFor(file: string): Promise<Guards> {
+        const config: Linter.Config = await eslint.calculateConfigForFile(file);
+        const imports = config.rules?.["no-restricted-imports"];
+        const syntax = config.rules?.["no-restricted-syntax"];
+        const groups: string[][] = Array.isArray(imports)
+            ? (imports[1] as { patterns: { group: string[] }[] }).patterns.map((pattern) => pattern.group)
+            : [];
+        const selectors: string[] = Array.isArray(syntax)
+            ? syntax.slice(1).map((entry) => (entry as { selector: string }).selector)
+            : [];
+
+        return {
+            amplify: groups.some((group) => group.includes("@aws-amplify/*")),
+            dynamicAmplify: selectors.some((selector) => selector.includes("aws-amplify")),
+            mirage: groups.some((group) => group.includes("**/mocks/**"))
+        };
+    }
+
+    const isSpec = (file: string) => /\.spec\.ts$|\/__tests__\/|^src\/unit-tests\//.test(file);
+    const files = execFileSync("git", ["ls-files", "--", "src/*.ts", "src/*.vue"], {
+        cwd: ROOT,
+        encoding: "utf8"
+    })
+        .split("\n")
+        .filter(Boolean);
+
+    it("finds the source tree", () => {
+        expect(files.length).toBeGreaterThan(100);
+        expect(files).toContain(COGNITO_PROVIDER);
+        expect(files).toContain(DEMO_BANNER);
+    });
+
+    it("bars Amplify, static and dynamic, everywhere but the Cognito provider and its specs", async () => {
+        const unguarded: string[] = [];
+        for (const file of files) {
+            if (file === COGNITO_PROVIDER || COGNITO_PROVIDER_SPECS.includes(file)) continue;
+            const guards = await guardsFor(file);
+            if (!guards.amplify || !guards.dynamicAmplify) unguarded.push(file);
+        }
+        expect(unguarded).toEqual([]);
+    });
+
+    it("bars static Mirage in all production source but DemoBanner.vue", async () => {
+        const unguarded: string[] = [];
+        for (const file of files) {
+            if (isSpec(file) || file === DEMO_BANNER) continue;
+            if (!(await guardsFor(file)).mirage) unguarded.push(file);
+        }
+        expect(unguarded).toEqual([]);
     });
 });

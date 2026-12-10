@@ -19,7 +19,10 @@ import pluginVue from "eslint-plugin-vue";
 
 const TEST_FILES = ["src/**/*.spec.ts", "src/**/__tests__/**", "src/unit-tests/**"];
 const COGNITO_PROVIDER = "src/auth/cognito-provider.ts";
-const COGNITO_PROVIDER_SPECS = ["src/auth/__tests__/cognito-provider*.spec.ts"];
+const COGNITO_PROVIDER_SPECS = [
+    "src/auth/__tests__/cognito-provider.spec.ts",
+    "src/auth/__tests__/cognito-provider.wiring.spec.ts",
+];
 const DEMO_BANNER = "src/demo/DemoBanner.vue";
 
 // Auth seam (FLIP#919). The UI's authentication is behind src/auth (an AuthProvider per identity backend,
@@ -60,7 +63,17 @@ const MOCK_SERVERS = {
     message: MIRAGE_MESSAGE,
 };
 
-const restrictImports = (...patterns) => ({ "no-restricted-imports": ["error", { patterns }] });
+// no-restricted-imports does not see import() expressions, so wherever the Amplify group applies its
+// dynamic imports are barred too. Mirage's dynamic import() stays legal: it is how the mock servers load.
+const AMPLIFY_DYNAMIC_IMPORTS = [
+    "ImportExpression[source.value=/^@?aws-amplify/]",
+    "ImportExpression[source.quasis.0.value.raw=/^@?aws-amplify/]",
+].map((selector) => ({ selector, message: AMPLIFY.message }));
+
+const restrictImports = (...groups) => ({
+    "no-restricted-imports": ["error", { patterns: groups }],
+    ...(groups.includes(AMPLIFY) && { "no-restricted-syntax": ["error", ...AMPLIFY_DYNAMIC_IMPORTS] }),
+});
 
 export default defineConfigWithVueTs(
     {
