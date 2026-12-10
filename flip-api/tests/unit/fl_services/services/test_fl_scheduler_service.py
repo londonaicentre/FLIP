@@ -441,7 +441,7 @@ def test_remove_job_not_found(fake_session):
 
 
 def test_remove_job_from_queue(fake_session, model_id):
-    job = MagicMock(status=JobStatus.QUEUED)
+    job = MagicMock(status=JobStatus.QUEUED, completed=None)
     fake_session.exec.return_value.all.return_value = [job]
 
     # Patched so its batch commit doesn't skew the count asserted below;
@@ -453,6 +453,19 @@ def test_remove_job_from_queue(fake_session, model_id):
     assert job.status == JobStatus.DELETED
     assert job.completed is not None
     fake_session.commit.assert_called_once()
+
+
+def test_remove_job_from_queue_keeps_when_a_finished_job_finished(fake_session, model_id):
+    finished = datetime(2026, 1, 2, 3, 4, 5)
+    job = MagicMock(status=JobStatus.COMPLETED, completed=finished)
+    fake_session.exec.return_value.all.return_value = [job]
+
+    with patch.object(fl_scheduler_service, "log_queue_positions"):
+        removed = fl_scheduler_service.remove_job_from_queue(model_id, fake_session)
+
+    assert removed == [JobStatus.COMPLETED]
+    assert job.status == JobStatus.DELETED
+    assert job.completed == finished
 
 
 def test_remove_job_from_queue_no_jobs(fake_session, model_id):

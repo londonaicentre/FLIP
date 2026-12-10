@@ -20,6 +20,7 @@ after ``remove_job_from_queue``).
 """
 
 from datetime import datetime, timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -28,7 +29,7 @@ from sqlmodel import select
 from flip_api.db.models.main_models import FLJob, FLLogs, FLNets, FLScheduler, Model
 from flip_api.domain.schemas.status import JobStatus, ModelStatus, NetStatus, ProjectStatus
 from flip_api.domain.schemas.types import FLBackend
-from flip_api.fl_services.services.fl_scheduler_service import release_scheduler_for_model
+from flip_api.fl_services.services.fl_scheduler_service import get_net_by_model_id, release_scheduler_for_model
 from flip_api.fl_services.services.fl_service import abort_model_training, get_fl_backend_job_id_by_model_id
 
 
@@ -208,6 +209,93 @@ def test_abort_finished_model_leaves_no_activity(session, scheduled_pre_running_
     assert job is not None
     assert job.status == JobStatus.DELETED
     assert not session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
+
+
+def test_abort_finished_model_with_its_fl_server_down(session, scheduled_pre_running_job):
+    """A finished job's net stays pinned to it; deleting the model does not need that net's FL server.
+
+    The job is removed, which ends its callback credential, and keeps the time it finished.
+    """
+    ctx = scheduled_pre_running_job
+    finished = datetime(2026, 1, 2, 3, 4, 5)
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert scheduler is not None
+    job.status = JobStatus.COMPLETED
+    job.completed = finished
+    job.fl_backend_job_id = "finished-backend-job-id"
+    scheduler.status = NetStatus.AVAILABLE
+    session.commit()
+
+    with patch("flip_api.fl_services.services.fl_service.fetch_server_status", return_value=None):
+        abort_model_training(ctx["model"].id, session)
+
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    assert job is not None
+    assert job.status == JobStatus.DELETED
+    assert job.completed == finished
+    assert not session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
+
+
+def test_failed_abort_leaves_the_running_job_for_a_retry(session, scheduled_pre_running_job):
+    """A Stop that cannot reach the FL server changes nothing, so the retry still aborts the job."""
+    ctx = scheduled_pre_running_job
+    job = session.get(FLJob, ctx["job"].id)
+    assert job is not None
+    job.fl_backend_job_id = "running-backend-job-id"
+    session.commit()
+    svc = "flip_api.fl_services.services.fl_service"
+
+    with (
+        patch(f"{svc}.fetch_server_status", return_value=None),
+        pytest.raises(ValueError, match="FL Server not running"),
+    ):
+        abort_model_training(ctx["model"].id, session)
+
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert job.status == JobStatus.IN_PROGRESS
+    assert scheduler is not None
+    assert scheduler.status == NetStatus.BUSY
+    assert scheduler.job_id == job.id
+
+    with (
+        patch(f"{svc}.fetch_server_status", return_value={"status": "started"}),
+        patch(f"{svc}.extract_current_job_data", return_value=object()),
+        patch(f"{svc}.abort_job") as abort,
+    ):
+        abort_model_training(ctx["model"].id, session)
+
+    abort.assert_called_once_with(ctx["net"].endpoint, "running-backend-job-id", study=str(ctx["project"].id))
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert job.status == JobStatus.DELETED
+    assert scheduler is not None
+    assert scheduler.status == NetStatus.AVAILABLE
+
+
+def test_net_lookup_returns_the_newest_jobs_net(session, scheduled_pre_running_job):
+    """A model started twice can have an old job still pinned to another net: the current job's net wins."""
+    ctx = scheduled_pre_running_job
+    old_net = FLNets(name=f"net-{uuid4()}", endpoint=f"http://fl-api-{uuid4()}:5000", fl_backend=FLBackend.NVFLARE)
+    session.add(old_net)
+    old_job = FLJob(
+        model_id=ctx["model"].id,
+        status=JobStatus.COMPLETED,
+        created=datetime.utcnow() - timedelta(minutes=5),
+    )
+    session.add(old_job)
+    session.flush()
+    session.add(FLScheduler(net_id=old_net.id, status=NetStatus.AVAILABLE, job_id=old_job.id))
+    session.commit()
+
+    assert get_net_by_model_id(ctx["model"].id, session).name == ctx["net"].name
 
 
 def test_abort_stopped_model_ignores_late_results_upload(session, scheduled_pre_running_job):

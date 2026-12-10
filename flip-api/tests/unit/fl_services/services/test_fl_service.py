@@ -2200,6 +2200,7 @@ def test_abort_model_training_db_error_propagates(
     # A DB failure during the dequeue means the abort did NOT happen: it must propagate, not be
     # treated as the pre-running window (which would release the net and report success while
     # the job is still queued).
+    abort_mocks.job_id.side_effect = ValueError("No FL backend job ID found")
     abort_mocks.remove.side_effect = DatabaseError("Error removing job from queue")
 
     with pytest.raises(DatabaseError, match="Error removing job from queue"):
@@ -2229,6 +2230,42 @@ def test_abort_model_training_raises_when_server_not_running(
     abort_mocks.abort.assert_not_called()
     # The abort was never delivered, so the net must NOT be released — the job may still be live.
     abort_mocks.release.assert_not_called()
+    # Nor is the job dequeued: a retried Stop must find it, and its net, as they were.
+    abort_mocks.remove.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("server_status", "job_list"),
+    [(None, None), ({"status": "started"}, httpx.ConnectError("unreachable"))],
+    ids=["server-down", "job-list-unreachable"],
+)
+@patch("flip_api.fl_services.services.fl_service.record_fl_api_failure")
+@patch("flip_api.fl_services.services.fl_service.has_active_fl_job", return_value=False)
+@patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
+def test_abort_model_training_finished_job_does_not_need_the_server(
+    mock_extract_current_job_data,
+    mock_has_active_fl_job,
+    mock_record_fl_api_failure,
+    server_status,
+    job_list,
+    model_id,
+    fake_session,
+    abort_mocks,
+):
+    # A finished job's net stays pinned to it until the net takes another job. Deleting such a
+    # model while that net's FL server is down still succeeds, and still removes the job.
+    abort_mocks.remove.return_value = [JobStatus.COMPLETED]
+    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
+    abort_mocks.server.return_value = server_status
+    mock_extract_current_job_data.side_effect = job_list
+
+    fl_service.abort_model_training(model_id, fake_session)
+
+    abort_mocks.remove.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.abort.assert_not_called()
+    mock_record_fl_api_failure.assert_not_called()
 
 
 # --- local base-file helper + local-directory bundling edge cases (FLIP#724) ----------------------

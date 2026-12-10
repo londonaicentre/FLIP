@@ -464,9 +464,9 @@ def get_fl_backend_job_id_by_model_id(model_id: UUID, session: Session) -> str:
 
     A re-queued model (STOPPED → INITIATED, #787) keeps its earlier DELETED job rows, so the
     lookup reads only the newest job by ``created`` — the current training attempt (mirrors
-    ``update_fl_scheduler``). Deliberately no status filter: ``abort_model_training`` calls this
-    right after the dequeue flipped the current job to DELETED, and that job's backend id is
-    exactly the one to abort.
+    ``update_fl_scheduler``). Deliberately no status filter: a Stop retried after its abort request
+    failed finds the current job already DELETED, and that job's backend id is exactly the one to
+    abort.
 
     Args:
         model_id (UUID): The ID of the model
@@ -1552,21 +1552,19 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
 
     Raises:
         ValueError: If the FL server is not running, or if its job list is malformed or shows
-            the job more than once.
+            the job more than once. The job is then left as it was. Not raised for a job that
+            had already finished.
         DatabaseError: If the dequeue or a scheduler lookup fails at the DB layer — surfaced
             rather than swallowed, so a failed abort is never reported as a success.
         httpx.HTTPStatusError: If an FL API job-list or abort request fails. The error
-            is recorded in the model activity feed before it is re-raised.
+            is recorded in the model activity feed before it is re-raised. A failed job-list
+            request leaves the job as it was, and is not raised for a job that had already finished.
     """
     logger.debug(f"Checking if model {model_id} is currently running...")
 
     # Imported locally to avoid the fl_service -> model_service -> fl_scheduler_service cycle.
     from flip_api.fl_services.services import fl_scheduler_service
     from flip_api.model_services.services.model_service import add_log
-
-    # Always remove the job from the queue. Whether the FL server is asked below depends only on a
-    # net still pinned to one of the model's jobs, not on what was dequeued here.
-    removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
 
     try:
         fl_backend_job_id = get_fl_backend_job_id_by_model_id(model_id, session)
@@ -1577,12 +1575,13 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         logger.info(f"Net info for model {model_id}: endpoint={net_endpoint}, name={net_name}")
 
     except (NotFoundError, ValueError) as e:
-        # Pre-running window (#787): the job was dequeued but was never submitted to the
-        # fl-server (fl_backend_job_id still NULL → ValueError) or no net is pinned to it yet
-        # (NotFoundError), so there is nothing to abort — but the net may already be BUSY with
-        # this job's pickup. Release it now rather than leaving it to the stale-BUSY watchdog on
-        # the next scheduler tick. Deliberately narrow: a DatabaseError here means the dequeue
-        # or lookup itself failed, and must surface as an error — not as a successful abort.
+        # Pre-running window (#787): the job was never submitted to the fl-server
+        # (fl_backend_job_id still NULL → ValueError) or no net is pinned to it yet (NotFoundError),
+        # so there is nothing to abort — but the net may already be BUSY with this job's pickup.
+        # Release it now rather than leaving it to the stale-BUSY watchdog on the next scheduler
+        # tick. Deliberately narrow: a DatabaseError here means the dequeue or lookup itself
+        # failed, and must surface as an error — not as a successful abort.
+        removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
         released = fl_scheduler_service.release_scheduler_for_model(model_id, session)
         logger.info(
             f"Model {model_id} not currently running training; removed from queue "
@@ -1597,22 +1596,30 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     model = session.get(Model, model_id)
     study = str(model.project_id) if model is not None and model.project_id is not None else None
 
-    server_status = fetch_server_status(net_endpoint)
-    logger.debug(f"Server status: {server_status}")
+    # The FL server is asked what it is running before anything is dequeued. If it cannot say, the
+    # job stays as it was, so a retried Stop finds it and its net again.
+    try:
+        server_status = fetch_server_status(net_endpoint)
+        logger.debug(f"Server status: {server_status}")
+        if not server_status:
+            raise ValueError(f"FL Server not running for {model_id=}. Server status: {server_status}")
+        current_job = extract_current_job_data(net_endpoint, fl_backend_job_id, study=study)
+    except (ValueError, httpx.HTTPError) as error:
+        if has_active_fl_job(model_id, session):
+            if isinstance(error, httpx.HTTPStatusError):
+                record_fl_api_failure(model_id, error, session)
+            raise
+        # No job of the model is queued or in progress: its job had finished, and the net is free
+        # though still pinned to it. The server is asked only in case the run outlived its job, so
+        # not reaching it does not fail the request.
+        logger.warning(f"Could not ask the FL server on {net_name} about the finished job of model {model_id}: {error}")
+        current_job = None
 
-    if not server_status:  # or server_status.status != FLStatus.SUCCESS.value:
-        error_msg = f"FL Server not running for {model_id=}. Server status: {server_status}"
-        logger.error(error_msg)
-        raise ValueError(error_msg)
+    # Removed before the abort request, so that the run's last reports are refused.
+    fl_scheduler_service.remove_job_from_queue(model_id, session)
 
     # If the model's job is neither running nor waiting to start, it has already ended — abort is an
-    # idempotent no-op. The jobs were just dequeued above, so free the net promptly instead of
-    # leaving it to the stale-BUSY watchdog.
-    try:
-        current_job = extract_current_job_data(net_endpoint, fl_backend_job_id, study=study)
-    except httpx.HTTPStatusError as error:
-        record_fl_api_failure(model_id, error, session)
-        raise
+    # idempotent no-op. Free the net promptly instead of leaving it to the stale-BUSY watchdog.
     if current_job is None:
         fl_scheduler_service.release_scheduler_for_model(model_id, session)
         logger.info(
