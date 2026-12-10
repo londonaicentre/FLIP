@@ -55,6 +55,11 @@ def _owned(kind, name, **writers):
 _ENV = 'f:spec/f:template/f:spec/f:containers/k:{"name":"trust-api"}/f:env/k:{"name":"%s"}/f:value'
 
 
+def _clock(now, age=None, date="Thu, 01 Jan 1970 00:16:40 GMT"):
+    """What node_checks.CLOCK prints in a container whose clock reads `now`, for a hub answer dated 1000 s."""
+    return json.dumps({"before": now - 0.1, "after": now + 0.1, "date": date, "age": age})
+
+
 class FakeCluster:
     """Answers the questions selftest_k8s asks of a cluster, from canned values."""
 
@@ -91,6 +96,7 @@ class FakeCluster:
         self.health = '{"status":"ok","version":"sha-1"}'
         self.hub_url = "https://hub.example/api"
         self.fl_target = "fl.hub.example:8002"
+        self.hub_clock = _clock(1000.7)  # what the CLOCK script prints in trust-api; None: the hub did not answer
         self.unreachable = {"https://example.com/", "https://www.wikipedia.org/"}  # what the node's network blocks
         self.answers = {}  # a target that answers something other than "reached"
         self.diff = (0, "")  # kubectl diff of the release's manifest: exit code and output
@@ -166,6 +172,10 @@ class FakeCluster:
             return True, json.dumps({t: self.answers.get(t, answer) for t, answer in answers.items()})
         if script == "printenv CENTRAL_HUB_API_URL":
             return True, self.hub_url
+        if "time.time()" in script:  # the clock read: the hub's /health arrives on stdin
+            if self.hub_clock is None:
+                return False, "urllib.error.URLError: <urlopen error timed out>"
+            return True, self.hub_clock
         if script.startswith("cat ") and "fed_client.json" in script:
             return True, json.dumps({"servers": [{"service": {"target": self.fl_target}}]})
         if "/proc/1/cmdline" in script:
@@ -1049,6 +1059,110 @@ def test_the_heartbeat_is_checked_only_when_asked_for():
     asked = {c.name: c for c in selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)}
     assert asked["hub heartbeat"].status.value == "pass"
     assert asked["declared endpoints reachable"].status.value == "pass"
+
+
+# ── clock (FLIP#2466) ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("hub_clock", "status", "says"),
+    [
+        (_clock(1000.7), "pass", "+0.2 s from the hub's clock"),
+        (_clock(1005.4), "pass", "+4.9 s from the hub's clock"),
+        (_clock(1005.7), "fail", "5.2 s ahead of the hub's"),
+        (_clock(1046.5), "fail", "46.0 s ahead of the hub's. A Flower hub refuses a trust more than 5 s ahead"),
+        (_clock(950.5), "pass", "-50.0 s from the hub's clock"),
+        (_clock(910.5), "warn", "90.0 s behind the hub's. A Flower hub refuses a trust more than 305 s behind"),
+        (_clock(1046.7, age="46"), "pass", "+0.2 s from the hub's clock"),
+    ],
+    ids=["in step", "under the limit", "over the limit", "the incident", "behind", "far behind", "a cached answer"],
+)
+def test_the_nodes_clock_is_compared_with_the_hubs(hub_clock, status, says):
+    """A Flower hub refuses a trust more than 5 s ahead of it and says nothing to the trust (FLIP#2466)."""
+    check = selftest.node_checks.check_clock(FakeCluster(hub_clock=hub_clock))
+    assert check.status.value == status, check
+    assert says in check.detail
+    # A warning never fails the run, and a clock that is off says how to put it right.
+    assert check.ok == (status != "fail")
+    assert any("timedatectl" in hint for hint in check.hints) == (status != "pass")
+
+
+def test_the_clock_is_read_in_trust_api_against_the_hubs_health():
+    cluster = FakeCluster()
+    selftest.node_checks.check_clock(cluster)
+    assert [(pod, stdin) for pod, script, stdin in cluster.exec_log if "time.time()" in script] == [
+        ("trust-api-0", "https://hub.example/api/health")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("hub_clock", "says"),
+    [
+        (None, "urlopen error timed out"),
+        (_clock(1000.7, date=None), '"date": null'),
+        (_clock(1000.7, date="yesterday"), "yesterday"),
+        ("", "no answer"),
+    ],
+    ids=["the hub does not answer", "no Date header", "a Date that is not one", "nothing printed"],
+)
+def test_a_hub_clock_that_cannot_be_read_could_not_run(hub_clock, says):
+    """Nothing was learned about the node's clock, which is neither a pass nor a failure."""
+    cluster = FakeCluster(hub_clock=hub_clock)
+    check = selftest.trust_checks.run("clock matches hub", lambda: selftest.node_checks.check_clock(cluster))
+    assert check.status.value == "error", check
+    assert "could not read the hub's clock from trust-api-0" in check.detail
+    assert says in check.detail
+
+
+def test_the_clock_is_compared_only_on_a_release_joined_to_a_hub():
+    assert _checks(_values(), smoke=lambda: (0, "ok", ""))["clock matches hub"].status.value == "skipped"
+    cluster = FakeCluster(hub_clock=_clock(1046.5), health='{"status":"ok","hub_key_match":true}')
+    checks = selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)
+    assert {c.name: c.status.value for c in checks}["clock matches hub"] == "fail"
+    assert selftest.trust_checks.exit_code(checks) == 1
+    assert any("trust-api container's" in line for line in selftest.node_checks.not_covered(checks))
+
+
+def test_the_clock_script_prints_its_own_clock_and_the_answers_headers():
+    """The script itself, run here against a local server: a 2xx answer is read, any other is not."""
+    import http.server
+    import os
+    import threading
+    from email.utils import parsedate_to_datetime
+
+    class Hub(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/api/health" else 503)  # send_response adds the Date header
+            self.send_header("Age", "7")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Hub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(path):
+        return subprocess.run(
+            [sys.executable, "-c", selftest.node_checks.CLOCK],
+            input=f"http://127.0.0.1:{server.server_port}{path}\n",
+            capture_output=True,
+            text=True,
+            env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
+        )
+
+    try:
+        answered, refused = ask("/api/health"), ask("/down")
+    finally:
+        server.shutdown()
+        server.server_close()
+    read = json.loads(answered.stdout)
+    assert read["before"] <= read["after"]
+    assert read["age"] == "7"
+    assert abs(parsedate_to_datetime(read["date"]).timestamp() - read["after"]) < 5
+    assert refused.returncode != 0
+    assert "HTTP Error 503" in refused.stderr
 
 
 # ── egress (FLIP#2077) ──────────────────────────────────────────────────────────────

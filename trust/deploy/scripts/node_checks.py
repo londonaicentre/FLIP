@@ -25,6 +25,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import replace
+from email.utils import parsedate_to_datetime
 from typing import Protocol
 
 import gpu_driver
@@ -67,10 +68,18 @@ ROWS = (
     "fl client running",
     "hub heartbeat",
     "declared endpoints reachable",
+    "clock matches hub",
     "undeclared destinations blocked",
     "fl client isolated",
     "no configuration drift",
 )
+# A Flower hub accepts a SuperNode's signed timestamp only from CLOCK_AHEAD_LIMIT seconds ahead of its own clock to
+# CLOCK_BEHIND_LIMIT behind (flwr's SYSTEM_TIME_TOLERANCE, and its TIMESTAMP_TOLERANCE of 300 added to that), and
+# refuses any other without telling the trust why (FLIP#2466).
+CLOCK_AHEAD_LIMIT = 5
+CLOCK_BEHIND_LIMIT = 305
+# Behind by this much, nothing is keeping the node's clock: a warning before it reaches the limit.
+CLOCK_BEHIND_WARN = 60
 DRIFT_REFS = ("SATRE 5.5.01", "SATRE 2.4.03", "SATRE 2.4.04")
 # Two well-known hosts no trust node has a reason to reach, tried on 443 to see what the node's network lets out.
 # A sample: a node that blocks both may still allow others. test_trust_endpoints.py keeps them off the declared list.
@@ -92,6 +101,10 @@ LIMITS = {
     "declared endpoints reachable": (
         "Of FLIP's endpoint list (trust/deploy/endpoints.toml), only the hub API and the FL server were asked. The "
         "image registry is the onboarding checklist's row; the first-install and provisioning rows are not checked.",
+    ),
+    "clock matches hub": (
+        "The clock compared was the trust-api container's, which is its node's, with the hub API's, to about a "
+        "second. The FL server's own clock was not read, nor that of another node the FL client may run on.",
     ),
     "undeclared destinations blocked": (
         f"Outbound access was sampled, not proven: {' and '.join(UNDECLARED)} on port 443, from trust-api and the FL "
@@ -179,6 +192,17 @@ def ask(target, proxied):
 
 asked = json.loads(sys.stdin.readlines()[-1])
 print(json.dumps({t: ask(t, asked["proxied"]) for t in asked["targets"]}))
+"""
+# Run inside a container: the container's clock just before and just after it asked the URL on stdin, and the Date
+# and Age headers of the 2xx answer. Anything else exits non-zero, with the reason on stderr.
+CLOCK = r"""
+import json, sys, time, urllib.request
+
+before = time.time()
+with urllib.request.urlopen(sys.stdin.read().strip(), timeout=8) as answer:
+    after = time.time()
+    headers = answer.headers
+print(json.dumps({"before": before, "after": after, "date": headers["Date"], "age": headers["Age"]}))
 """
 
 
@@ -392,6 +416,56 @@ def check_declared_reachable(node: Node, backend: str, fl_enabled: bool) -> Chec
     if problems:
         return failed(name, "; ".join(problems))
     return passed(name, ", ".join(found) + " answered")
+
+
+def check_clock(node: Node) -> Check:
+    """The node's clock agrees with the hub's, read from the Date header of the hub's /health (FLIP#2466).
+
+    Asked from trust-api, the container that calls the hub: a container keeps its node's clock. A node more than
+    CLOCK_AHEAD_LIMIT seconds ahead fails whatever its backend: NVFLARE does not look at the clock, and the hub
+    chooses the backend. A node behind is a warning, since Flower allows CLOCK_BEHIND_LIMIT seconds of that.
+    """
+    name = "clock matches hub"
+    api = node.pod("trust-api")
+    if not api:
+        return failed(name, "no running trust-api container")
+    ok, hub = node.exec(api, "printenv CENTRAL_HUB_API_URL")
+    if ok:
+        ok, out = node.exec(api, f"python3 -c {shlex.quote(CLOCK)}", stdin=f"{hub.strip()}/health")
+    else:
+        out = "trust-api has no CENTRAL_HUB_API_URL"
+    try:
+        read = json.loads(out.strip().splitlines()[-1]) if ok else {}
+        # Date is when the answer was made; a cache that served it says in Age how long ago that was.
+        hub_clock = parsedate_to_datetime(read["date"]).timestamp() + int(read["age"] or 0)
+        # Date is in whole seconds, so the hub's clock was half a second past it on average.
+        ahead = (read["before"] + read["after"]) / 2 - hub_clock - 0.5
+    except (json.JSONDecodeError, IndexError, KeyError, TypeError, ValueError) as error:
+        # The reason is the end of what the container said: a Python traceback's last line names it.
+        said = " ".join(out.split())[-200:] or "no answer"
+        raise RuntimeError(f"could not read the hub's clock from {api}: {said}") from error
+    hints = (
+        "Synchronise the node's clock (chrony or systemd-timesyncd, with a time server the node can reach). On the "
+        'node, `timedatectl` says "System clock synchronized: yes" when it is',
+    )
+    if ahead > CLOCK_AHEAD_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"the node's clock is {ahead:.1f} s ahead of the hub's. A Flower hub refuses a trust more than "
+            f"{CLOCK_AHEAD_LIMIT} s ahead and does not tell it why: its FL client only logs that it is waiting for "
+            "the SuperLink",
+            hints=hints,
+        )
+    if -ahead > CLOCK_BEHIND_WARN:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            f"the node's clock is {-ahead:.1f} s behind the hub's. A Flower hub refuses a trust more than "
+            f"{CLOCK_BEHIND_LIMIT} s behind",
+            hints=hints,
+        )
+    return passed(name, f"{ahead:+.1f} s from the hub's clock, read to about a second")
 
 
 def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
@@ -930,9 +1004,11 @@ def run_checks(
     if no_hub:
         skip("hub heartbeat", no_hub)
         skip("declared endpoints reachable", no_hub)
+        skip("clock matches hub", no_hub)
     else:
         attempt("hub heartbeat", lambda: check_hub_heartbeat(node, hub_wait_seconds))
         attempt("declared endpoints reachable", lambda: check_declared_reachable(node, backend, fl_enabled))
+        attempt("clock matches hub", lambda: check_clock(node))
     attempt("undeclared destinations blocked", lambda: check_undeclared_blocked(node, fl_enabled))
     if fl_enabled:
         attempt("fl client isolated", lambda: check_fl_client_isolated(node))

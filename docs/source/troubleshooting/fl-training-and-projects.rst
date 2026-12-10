@@ -217,3 +217,21 @@ reconnects on its own, retrying every 10 seconds.
   .. code-block:: shell
 
      aws logs tail /ecs/fl-server-net-1 --since 10m --profile <aws-profile> | grep -E 'Client|Re-activate'
+
+.. _ts-fl-clock-ahead:
+
+On Flower, a Trust never joins and its FL client logs ``waiting for the SuperLink (exit 0)``
+============================================================================================
+
+*Who: trust operator*
+
+The FL client's container is running and the Trust is online on **Connection Status**. Its log shows
+``SuperNode terminated gracefully`` and then ``supernode: waiting for the SuperLink (exit 0)``.
+
+**Cause.** One cause is the node's clock. Flower signs every request from a Trust with the time, and the hub accepts
+it only from 5 seconds ahead of its own clock to 305 seconds behind. It does not tell the Trust why it refused.
+NVIDIA FLARE does not check the time, so a node can run on it for months with a clock that is wrong.
+
+**Fix.** Run the node check, which compares the node's clock with the hub's in its *clock matches hub* row
+(:ref:`deploy-trust-node-checks`; on Kubernetes add ``HUB_CHECK=1``). If the row fails, repair time synchronisation
+on the node: ``timedatectl`` shows ``System clock synchronized: yes`` when it works.
