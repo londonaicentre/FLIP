@@ -107,7 +107,7 @@
                             data-test="version-drift"
                             class="ml-1.5 px-1.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
                             :title="driftTitle(svc)"
-                        >≠ hub {{ expectedVersion(svc) }}</span>
+                        >{{ driftLabel(svc) }}</span>
                         <span class="mx-2 text-gray-300 dark:text-gray-600">·</span>
                         <span
                             class="font-semibold"
@@ -208,9 +208,13 @@ const expectedVersion = (svc: IDerivedService): string | null => {
         : null;
 };
 
+// The hub runs no XNAT, so that pill names what the release expects rather than "hub".
+const driftLabel = (svc: IDerivedService): string =>
+    svc.key === "xnat" ? `≠ expected ${props.hubXnatVersion}` : `≠ hub ${props.hubVersion}`;
+
 const driftTitle = (svc: IDerivedService): string =>
     svc.key === "xnat"
-        ? `This XNAT runs ${svc.version}; the hub's release ships XNAT ${props.hubXnatVersion}. `
+        ? `This XNAT runs ${svc.version}; ${props.hubVersion ? `release ${props.hubVersion}` : "the hub's release"} ships XNAT ${props.hubXnatVersion}. `
             + "Move the site with: make upgrade-onprem-trust KIT=<CODE> (a kit that pins XNAT_TAG stays on its pin)"
         : `This container runs ${svc.version}; the hub runs ${props.hubVersion}. `
             + "Move the site with: make upgrade-onprem-trust KIT=<CODE>";

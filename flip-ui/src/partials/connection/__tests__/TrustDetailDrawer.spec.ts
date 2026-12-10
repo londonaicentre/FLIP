@@ -231,8 +231,8 @@ describe("TrustDetailDrawer", () => {
         const xnat = qa("[data-test='container-row']")[3];
         const pill = xnat.querySelector("[data-test='version-drift']");
 
-        expect(pill?.textContent?.trim()).toBe("≠ hub 1.10.3");
-        expect(pill?.getAttribute("title")).toContain("This XNAT runs 1.10.2.1; the hub's release ships XNAT 1.10.3");
+        expect(pill?.textContent?.trim()).toBe("≠ expected 1.10.3");  // the hub runs no XNAT, so not "≠ hub"
+        expect(pill?.getAttribute("title")).toContain("This XNAT runs 1.10.2.1; release v0.18.0 ships XNAT 1.10.3");
     });
 
     it("leaves XNAT unflagged when it matches, or when either version is unknown", async () => {
