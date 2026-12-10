@@ -43,15 +43,60 @@ resource "aws_security_group_rule" "rds_ingress_flip_api" {
   }
 }
 
+# This task's own execution role, so that no other task definition can be given the
+# RDS master user's credentials: the shared execution role (iam_ecs.tf) cannot read them.
+resource "aws_iam_role" "db_app_role_execution" {
+  name                 = "ecs-db-app-role-execution-role"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = local.iam_permissions_boundary_arn
+}
+
+resource "aws_iam_role_policy_attachment" "db_app_role_execution_managed" {
+  role       = aws_iam_role.db_app_role_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+# An apply runs this task before it rolls flip-api, so it is often the first to pull a new image tag.
+resource "aws_iam_role_policy" "db_app_role_execution_ecr_pull_through" {
+  name   = "flip-db-app-role-execution-ecr-pull-through"
+  role   = aws_iam_role.db_app_role_execution.id
+  policy = data.aws_iam_policy_document.ecs_task_execution_ecr_pull_through.json
+}
+
+data "aws_iam_policy_document" "db_app_role_execution_secret" {
+  statement {
+    sid       = "ReadDbMasterSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [module.flip_db.db_instance_master_user_secret_arn]
+  }
+
+  statement {
+    sid       = "DecryptDbMasterSecret"
+    actions   = ["kms:Decrypt"]
+    resources = [data.aws_kms_alias.secretsmanager.target_key_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["secretsmanager.${var.AWS_REGION}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "db_app_role_execution_secret" {
+  name   = "flip-db-app-role-execution-secret"
+  role   = aws_iam_role.db_app_role_execution.id
+  policy = data.aws_iam_policy_document.db_app_role_execution_secret.json
+}
+
 resource "aws_ecs_task_definition" "db_app_role" {
   family                   = "flip-db-app-role"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   cpu                      = "256"
   memory                   = "512"
-  # No task role: psql calls no AWS API. The execution role injects the master
-  # user's credentials from the RDS-managed secret (iam_ecs.tf).
-  execution_role_arn = aws_iam_role.ecs_task_execution.arn
+  # No task role: psql calls no AWS API. The task's own execution role injects the
+  # master user's credentials from the RDS-managed secret.
+  execution_role_arn = aws_iam_role.db_app_role_execution.arn
 
   runtime_platform {
     cpu_architecture        = "ARM64"
@@ -121,6 +166,8 @@ resource "null_resource" "db_app_role" {
 
   depends_on = [
     aws_security_group_rule.rds_ingress_flip_api,
-    aws_iam_role_policy.ecs_task_execution_secrets,
+    aws_iam_role_policy_attachment.db_app_role_execution_managed,
+    aws_iam_role_policy.db_app_role_execution_ecr_pull_through,
+    aws_iam_role_policy.db_app_role_execution_secret,
   ]
 }

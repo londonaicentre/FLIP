@@ -165,6 +165,8 @@ variable "managed_role_names" {
     # Flower estates only (#2162)
     "ecs-fl-serverapp-task-role",
     "ecs-fl-kit-provision-task-role",
+    # db_app_role.tf
+    "ecs-db-app-role-execution-role",
     # rds_proxy.tf
     "flip-rds-proxy-role",
     # main.tf, via terraform-aws-modules/iam//modules/iam-assumable-role
