@@ -29,10 +29,8 @@ const app = createApp(App);
 const pinia = createPinia();
 app.use(pinia);
 
-// Cypress E2E uses its own `cy.intercept` network layer; running MirageJS
-// alongside it produces racing handlers. The VITE_E2E gate is build-time
-// (Vite inlines it), so non-E2E bundles never ship this branch and there's
-// no runtime-flippable bypass to worry about.
+// Build-time flag (Vite inlines it), so non-E2E bundles never ship the
+// branch that exposes the store to Cypress.
 const isE2E = import.meta.env.VITE_E2E === "true";
 
 // The literal `import.meta.env.VITE_DEMO`, NOT the cross-module `IS_DEMO`
@@ -42,40 +40,29 @@ const isE2E = import.meta.env.VITE_E2E === "true";
 // imported from another module does not propagate far enough for that fold.
 const isDemoBuild = import.meta.env.VITE_DEMO === "true";
 
-// The identity provider must not be configured in the demo: it would bind
-// the demo to the REAL Cognito pool/client (same localStorage namespace on a
-// same-origin deployment), so the demo's own Sign Out would issue a global
-// sign-out against a genuine signed-in session in the same browser
-// (FLIP#794 review). The backend is chosen from window.AUTH_BACKEND
-// (src/auth/index.ts); its session-expiry signal is wired to the same
-// teardown the router guard and the 401 interceptor use.
-if (!isDemoBuild) {
-    const authProvider = getAuthProvider();
-    authProvider.configure();
-    authProvider.onSessionExpired(handleSessionExpired);
-}
-
 /**
- * Install the mock API layer (if this build has one) and mount the app.
+ * Configure the identity provider, or in the demo install the mock API, then
+ * mount the app.
+ *
+ * The identity provider must not be configured in the demo: it would bind the
+ * demo to the REAL Cognito pool/client (same localStorage namespace on a
+ * same-origin deployment), so the demo's own Sign Out would issue a global
+ * sign-out against a genuine signed-in session in the same browser. The
+ * backend is chosen from window.AUTH_BACKEND (src/auth/index.ts); its
+ * session-expiry signal is wired to the same teardown the router guard and the
+ * 401 interceptor use.
  *
  * The demo server is loaded through a DYNAMIC import inside the folded branch,
  * and that is a security control rather than a load-time optimisation. A static
  * `import { makeDemoServer } from "../mocks/demo-server"` is NOT dropped from a
  * production build even once this branch folds: demo-server.ts builds its
- * lookup tables at module scope with computed keys, which rolldown must treat
- * as side-effecting, so it keeps the module — and with it all 24 recorded
- * fixtures: production Cognito subs, the internal OMOP cohort SQL, the full
- * trust roster, every one of them readable by an anonymous `curl` of the public
- * entry chunk, whether or not the demo was ever deployed (FLIP#794 review).
+ * lookup tables at module scope with computed keys, and miragejs patches
+ * Error.prototype at module scope, so rolldown must treat both as side-effecting
+ * and keeps them — and with them Mirage, Pretender and all the recorded
+ * fixtures (production Cognito subs, the internal OMOP cohort SQL, the full
+ * trust roster), readable by an anonymous `curl` of the public entry chunk.
  * Behind a dynamic import the reference disappears with the branch, so no
  * fixture chunk is emitted at all.
- *
- * `mocks/server` (the VITE_LOCAL dev mock) is loaded the same way, for the same
- * reason. It was a static import until FLIP#1041: the VITE_LOCAL branch folded
- * correctly, but miragejs patches Error.prototype at module scope, so rolldown
- * kept the module anyway and shipped ~230 modules — Mirage, Pretender,
- * route-recognizer, inflected and all of lodash — in the production entry
- * chunk of every build. Neither mock server may be imported statically here.
  *
  * Mounting waits for that install: Mirage patches XHR globally when it is
  * constructed, and the app issues its first requests during mount. Mounting
@@ -84,7 +71,7 @@ if (!isDemoBuild) {
  * mount, so production boot stays synchronous.
  *
  * Both halves are enforced: the `flip-ui/no-static-mirage` ESLint block rejects
- * a static import of either mock server (or miragejs/pretender) from src/, and
+ * a static import of the demo server (or miragejs/pretender) from src/, and
  * `assert-no-demo-artefacts` (npm postbuild:deploy) backstops it at the
  * artefact level — it inspects the built output, not the source, so it also
  * catches a branch that stops folding.
@@ -101,10 +88,10 @@ async function bootstrap(): Promise<void> {
         makeDemoServer();
         await seedDemoAuth();
     }
-    else if (import.meta.env.VITE_LOCAL === "true" && !isE2E) {
-        console.info("Running locally, will use mocked API.");
-        const { makeServer } = await import("../mocks/server");
-        makeServer();
+    else {
+        const authProvider = getAuthProvider();
+        authProvider.configure();
+        authProvider.onSessionExpired(handleSessionExpired);
     }
 
     if (isE2E) {

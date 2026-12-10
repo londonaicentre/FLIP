@@ -16,11 +16,10 @@
 
 import "../../support/commands";
 import "../../support/globalIntercepts";
-import "cypress-file-upload";
 import "cypress-localstorage-commands";
 import "./demoCursor";
 
-// Cypress 14 headless captures the whole runner window (command-log sidebar,
+// Cypress headless captures the whole runner window (command-log sidebar,
 // URL bar, AUT iframe) into the recorded mp4 rather than the AUT viewport only.
 // This injects CSS into the runner document to hide the command-log sidebar so
 // the AUT iframe takes most of the recording. The residual dark bezel + URL bar

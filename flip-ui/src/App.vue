@@ -63,8 +63,8 @@ onMounted(replayPostSignOutNotice);
 
 // All three endpoints need a session, so fetch nothing until there is a user: a null
 // key fetches nothing, and swrv fetches once the key appears. Otherwise the signed-out
-// login page logs a 401 per endpoint (FLIP#702). VITE_LOCAL has no sign-in at all.
-const signedIn = computed(() => import.meta.env.VITE_LOCAL === "true" || !!authStore.user);
+// login page logs a 401 per endpoint (FLIP#702).
+const signedIn = computed(() => !!authStore.user);
 
 const { data: health } = useSWRV(
     () => (signedIn.value ? "/trust/health" : null),

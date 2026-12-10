@@ -46,11 +46,11 @@ npm-install: ## npm install inside the flip-ui container (the host's node_module
 e2e_test: ## Cypress end-to-end tests on this host (needs .env.e2e, Node >=20.19 and Chrome)
 	@test -f .env.e2e || { \
 		echo "ERROR: flip-ui/.env.e2e is missing." >&2; \
-		echo "Cypress needs it for Vite + dotenv. See flip-ui/README.md → Testing → End-to-end tests for the dummy values to use locally." >&2; \
+		echo "It holds the variables this target exports for Vite and the window.js generator. See flip-ui/README.md → Testing → End-to-end tests for the dummy values to use locally." >&2; \
 		exit 1; \
 	}
-	@# `pretest:start` runs scripts/generate-window-js.sh which reads VITE_*
-	@# from the shell env (NOT the .env file). Source the file to export them.
+	@# `pretest:start` runs scripts/generate-window-js.sh, which reads its
+	@# variables from the shell env (NOT the .env file). Source the file to export them.
 	set -a && . ./.env.e2e && set +a && npm run test:ci:docker
 
 help: ## List this Makefile's described targets

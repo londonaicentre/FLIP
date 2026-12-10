@@ -97,7 +97,7 @@ describe("authCheck", () => {
         vi.mocked(Snackbar.error).mockReset();
         vi.mocked(leaveToLogin).mockReset();
         vi.mocked(stashPostSignOutNotice).mockReset();
-        // Reset env each time — some tests touch VITE_LOCAL.
+        // Reset env each time — some tests stub build flags.
         vi.unstubAllEnvs();
     });
 
@@ -111,14 +111,16 @@ describe("authCheck", () => {
         expect(provider.hasSession).not.toHaveBeenCalled();
     });
 
-    it("bypasses auth check when VITE_LOCAL=true", async () => {
+    it("still sends a visitor with no session to login when a stale VITE_LOCAL=true is set", async () => {
+        // Only VITE_DEMO and VITE_E2E change the guard. A VITE_LOCAL left in an
+        // old env file must not open a guarded route.
         vi.stubEnv("VITE_LOCAL", "true");
+        provider.hasSession.mockResolvedValue(false);
         const { next, calls } = makeNext();
 
         await authCheck(route("/projects") as never, route("/") as never, next as never);
 
-        expect(calls).toEqual([undefined]);
-        expect(provider.hasSession).not.toHaveBeenCalled();
+        expect(calls).toEqual(["/auth/login"]);
     });
 
     it("redirects to /auth/login when the provider has no session", async () => {

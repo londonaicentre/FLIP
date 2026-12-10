@@ -77,10 +77,6 @@ export const authCheck = async (
             return next();
         }
 
-        if (import.meta.env.VITE_LOCAL === "true") {
-            return next();
-        }
-
         // Public demo build (VITE_DEMO): no identity provider, every
         // route open. Safe because the demo bundle talks only to the
         // in-browser Mirage server (mocks/demo-server.ts), which has no
@@ -212,16 +208,14 @@ export const isUserUnconfirmedCheck = async (
     return authStore.signInStep === SignInStep.NEW_PASSWORD_REQUIRED;
 };
 
-export const apiGateway = "CentralHubAPIGateway";
-
 let tokenRefreshTimeout = 0;
 
 // Routes where a session-expiry signal or background 401 must NOT force
 // the user to log in. Two classes of page:
 //   1. No session exists yet — login, new-password (pre-auth challenge),
-//      change-password (forgot-password flow), access-request. Amplify
-//      emits `tokenRefresh_failure` periodically on these because there
-//      are no tokens to refresh; forwarding that to gotoLogin would
+//      change-password (forgot-password flow), access-request. A provider
+//      can report a failed refresh here because there are no tokens to
+//      refresh; tearing down to the login page via leaveToLogin would
 //      interrupt the user mid-form (e.g. filling in a reset code).
 //   2. Mid-challenge flows — mfa-setup, mfa-verify. A yank to login
 //      would lose challenge state or interrupt TOTP enrolment.

@@ -107,17 +107,6 @@ describe("App hub polling (FLIP#702)", () => {
         expect(getSiteDetails).toHaveBeenCalledTimes(1);
         wrapper.unmount();
     });
-
-    it("fetches with no user on a VITE_LOCAL build", async () => {
-        vi.stubEnv("VITE_LOCAL", "true");
-        const wrapper = mountApp();
-        await flushPromises();
-
-        expect(getHealth).toHaveBeenCalledTimes(1);
-        expect(getTrusts).toHaveBeenCalledTimes(1);
-        expect(getSiteDetails).toHaveBeenCalledTimes(1);
-        wrapper.unmount();
-    });
 });
 
 describe("App root", () => {

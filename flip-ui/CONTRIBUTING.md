@@ -55,21 +55,12 @@ Configure the backend URL via `.env.development`:
 AWS_COGNITO_USER_POOL_ID="<A_VALID_COGNITO_USER_POOL>"
 AWS_COGNITO_APP_CLIENT_ID="<A_VALID_COGNITO_CLIENT_ID>"
 CENTRAL_HUB_API_URL="http://localhost:8000/api"
-VITE_LOCAL=false
 ```
 
 These are the same names the backend services read — no `VITE_AWS_*` duplication.
 
-Set `VITE_LOCAL=true` to enable local mock mode (bypasses Cognito authentication, useful for UI development without
-a running backend).
-
-> **`VITE_LOCAL=true` must never appear in CI or any production-style build.** Vite inlines the flag at build time,
-> so a bundle built with it short-circuits the Cognito session check in
-> [`src/utils/auth.ts`](src/utils/auth.ts) and enables the MirageJS mock in [`src/main.ts`](src/main.ts) — every
-> guarded route becomes reachable without authentication. `npm run build` and `npm run build:deploy` will refuse
-> to start when `VITE_LOCAL=true` is set in the environment (see
-> [`scripts/check-build-flags.mjs`](scripts/check-build-flags.mjs)). The Cypress / unit-test CI workflows already
-> set `VITE_LOCAL=false`; do not change that. Use the flag only with `npm run dev`.
+To work on the UI without a running backend, use the public demo (`npm run demo`, see the README): an offline,
+read-only copy of the app on a mocked API.
 
 ### Build for production
 

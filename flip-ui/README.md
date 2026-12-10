@@ -87,7 +87,9 @@ npm run demo-fixtures -- check          # every fixture file is clean (also run 
 [`scripts/demo-fixtures.mjs`](scripts/demo-fixtures.mjs) maps trusts, recomputes counts, replaces
 every identity with the demo user, re-keys captured ids, drops the SQL licence header, and refuses a
 production name, a URL, an IP address or a foreign e-mail. `npm run build:demo` runs the same check
-over the built bundle.
+over the built bundle, then checks that it carries every sentinel
+[`scripts/assert-no-demo-artefacts.mjs`](scripts/assert-no-demo-artefacts.mjs) looks for in a deploy build, so a
+sentinel that no longer matches what the demo emits fails there.
 
 ```bash
 npm run demo          # dev server at http://localhost:4174/ (base "/")
@@ -138,7 +140,6 @@ copy to keep in sync.
 | `KEYCLOAK_CLIENT_ID` | Keycloak public client the UI signs in with (required when `AUTH_BACKEND=keycloak`) |
 | `CENTRAL_HUB_API_URL` | Full base URL of the flip-api backend, including `/api` |
 | `BLACKLISTED_MODEL_FILES` | Comma-separated file names to reject in model uploads |
-| `VITE_LOCAL` | Set to `true` for local mock mode (bypasses Cognito). **Local dev only — see warning below.** |
 | `VITE_DEMO` | Selects the public demo bundle (bypasses Cognito, offline Mirage API). **Never set this in the environment — see warning below**; it is inlined automatically by `npm run build:demo` / `npm run demo` (`--mode demo`). |
 
 Authentication sits behind a provider seam ([`src/auth/`](src/auth/), FLIP#919): the store, router guard, axios
@@ -159,13 +160,12 @@ picks the implementation once at boot from `window.AUTH_BACKEND`.
   offered honestly. The pages link out to the Keycloak console instead ("Forgot password?" on the login page), and an
   account with a pending required action gets a "Finish setting up your account in Keycloak" notice with a link.
 
-> **`VITE_LOCAL=true` and `VITE_DEMO=true` must never reach a production build.** Both flags are inlined by Vite at
-> build time and short-circuit the Cognito session check in [`src/utils/auth.ts`](src/utils/auth.ts) plus enable a
-> MirageJS mock in [`src/main.ts`](src/main.ts) — so a build carrying either ships an unauthenticated app. Every
-> `npm run build*` therefore refuses to proceed if either flag is set to `true` in the environment (enforced by
-> [`scripts/check-build-flags.mjs`](scripts/check-build-flags.mjs) and a belt-and-braces check in
-> [`vite.config.mts`](vite.config.mts)). Use `VITE_LOCAL` only with `npm run dev` against a mocked API, and never
-> set `VITE_DEMO` at all — the demo build gets it from `--mode demo`. Keep both out of CI and deploy environments.
+> **`VITE_DEMO=true` must never reach a production build.** Vite inlines the flag at build time; it short-circuits
+> the Cognito session check in [`src/utils/auth.ts`](src/utils/auth.ts) and boots the demo MirageJS server from
+> [`src/main.ts`](src/main.ts), so a build carrying it ships an unauthenticated app. Every `npm run build*` therefore
+> refuses to proceed if it is set to `true` in the environment (enforced by
+> [`scripts/check-build-flags.mjs`](scripts/check-build-flags.mjs) and a second check in
+> [`vite.config.mts`](vite.config.mts)). Never set `VITE_DEMO` at all — the demo build gets it from `--mode demo`.
 
 ### Dependency scoping
 
@@ -200,14 +200,14 @@ Two traps when auditing this by hand:
   no static import. Test files also live under `src/` (most under `__tests__/` directories, plus two flat
   `*.spec.ts` and the `src/unit-tests/` tree), and their imports — `vitest`, `@vue/test-utils`,
   `@pinia/testing` — are genuinely dev-only.
-- **A static import of a side-effecting module is never dropped, even from a branch that folds.** Neither
-  mock server may be imported statically from [`src/main.ts`](src/main.ts); both are loaded through dynamic
-  `import()` inside their own folded branch: miragejs patches `Error.prototype` at module scope, so a static
+- **A static import of a side-effecting module is never dropped, even from a branch that folds.** The demo
+  mock server may not be imported statically from [`src/main.ts`](src/main.ts); it is loaded through a dynamic
+  `import()` inside its folded branch: miragejs patches `Error.prototype` at module scope, so a static
   import drags Mirage, Pretender and lodash (~230 modules) into every production entry chunk. See the comment
   above `bootstrap()`. This is enforced twice, because
   `miragejs` is a legitimate `dependency` (the demo bundle ships it) and so invisible to the scoping rule
   above: the `flip-ui/no-static-mirage` block in [`eslint.config.mjs`](eslint.config.mjs) fails `npm run
-  lint` on any static import of `miragejs`/`pretender`/the mock servers from `src/` (dynamic `import()`
+  lint` on any static import of `miragejs`/`pretender`/the demo mock server from `src/` (dynamic `import()`
   stays legal), and [`scripts/assert-no-demo-artefacts.mjs`](scripts/assert-no-demo-artefacts.mjs) carries
   Mirage/Pretender sentinels so the built artefact is checked too — the only guard that also catches a
   folded branch that stops folding.
@@ -239,36 +239,37 @@ not by feature: it only balances the CI matrix shards. To add a spec, put it in 
 
 #### Run the full suite locally
 
-Write the flag to `.env.e2e`, never `.env.development`. `VITE_E2E` arms the Cypress auth seam in
-`src/utils/auth.ts`, which takes the signed-in user from the `cypress.auth.user` localStorage key instead of
+Set `VITE_E2E` in the shell for this run (or in `.env.e2e`), never in `.env.development`. It arms the Cypress auth
+seam in `src/utils/auth.ts`, which takes the signed-in user from the `cypress.auth.user` localStorage key instead of
 Cognito. Vite also loads `.env.development` for `npm run dev` and `make ui`, so the flag there would send every
 page refresh to /auth/login while your real Cognito tokens sit unused. `vite.config.mts` refuses to start with
-the flag set in any mode but `e2e`, so a misplaced file fails loudly.
+the flag set in any mode but `e2e`, so a misplaced flag fails loudly.
+
+The other values are dummies (the suite mocks Cognito and the API) and must be in the shell environment, as in CI:
+the `pretest:start` hook writes `public/js/window.js` from the shell, not from an env file. `CENTRAL_HUB_API_URL`
+has no `/api` because the spec intercepts are path-only (`/projects/*`).
 
 ```bash
 cd flip-ui
 npm install
-# One-shot env file with dummy values (the suite mocks Cognito and the API). Match CI.
-cat > .env.e2e <<'EOF'
-VITE_LOCAL=false
-VITE_E2E=true
-CENTRAL_HUB_API_URL=http://localhost:8080
-AWS_COGNITO_USER_POOL_ID=eu-west-2_DUMMY1234
-AWS_COGNITO_APP_CLIENT_ID=dummyclientid1234567890ab
-BLACKLISTED_MODEL_FILES=flip.py,server_app.py
-EOF
+export VITE_E2E=true CENTRAL_HUB_API_URL=http://localhost:8080 AUTH_BACKEND=cognito \
+    AWS_COGNITO_USER_POOL_ID=eu-west-2_DUMMY1234 AWS_COGNITO_APP_CLIENT_ID=dummyclientid1234567890ab \
+    BLACKLISTED_MODEL_FILES=flip.py,server_app.py
 npm run test:ci            # boots the dev server on :4173 and runs cypress
 ```
 
+`make e2e_test` does the same from a `.env.e2e` holding those variables, one `NAME=value` per line, and runs
+Cypress from its Docker image.
+
 `test:ci` uses `start-server-and-test` to start the Vite dev server (`npm run test:start`, plain HTTP on
-`http://localhost:4173`, `--mode e2e` so it reads `.env.e2e`) and then runs `cypress run --browser chrome`
+`http://localhost:4173`, `--mode e2e`) and then runs `cypress run --browser chrome`
 against it. The non-privileged port `4173` avoids the need to run with `sudo` on Linux/macOS and matches the
 port used in CI.
 
 To open the Cypress GUI for interactive debugging:
 
 ```bash
-npm run test:start &       # in one shell — leave running
+npm run test:start &       # in one shell, with the variables above exported — leave running
 npx cypress open           # in another — pick a spec
 ```
 
@@ -319,7 +320,7 @@ The Cypress suite runs on every PR and on push to `develop` / `main` via the `cy
 
 - Uses `cypress-io/github-action@v7`, which caches the Cypress binary and `node_modules` between runs.
 - Fans out across the six spec groups via a `strategy.matrix.group` so wall-clock time stays short.
-- Boots the Vite dev server with the same `.env.e2e` stub shown above.
+- Boots the Vite dev server with the same variables shown above, set in the job's `env:` block.
 - On failure, uploads `test/cypress/screenshots` as an artefact (`cypress-screenshots-<group>`, retained 7 days).
 
 Running the suite against the **real** backend stack is out of scope for the in-repo CI. Anything in this suite
