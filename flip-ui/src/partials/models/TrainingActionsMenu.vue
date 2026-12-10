@@ -126,7 +126,8 @@ const isWebUrl = (url: string): boolean => {
 const startDownload = (url: string) => {
     const a = document.createElement("a");
     a.href = url;
-    // A download, not a navigation away from the app; the object store names the file.
+    // A hint only: browsers ignore `download` on a cross-origin link such as a presigned URL. The tab stays
+    // on the app because the results are zips the object store serves as application/octet-stream.
     a.setAttribute("download", "");
     document.body.appendChild(a);
     a.click();
