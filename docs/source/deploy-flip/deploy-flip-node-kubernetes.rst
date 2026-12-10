@@ -172,6 +172,12 @@ README's "NVFLARE job pods" section.
 With job pods, each project's job gets its NVFLARE study entry (its job image, and the mount of its own studies) when
 it starts at this trust: there is nothing to run after an approval or an upgrade.
 
+Job pods are NVFLARE only, and the chart refuses them with ``flBackend: flower``. Before a trust that uses them
+switches to Flower (``FL_BACKEND=flower`` in its kit), give the GPU to the client in the values file that turns them on
+(usually the one its kit names in ``K8S_PLATFORM_VALUES``): ``flClient.nvflare.jobPods.enabled: false``, with
+``flClient.gpu.enabled: true`` and ``flClient.gpu.count: 1`` as above. Otherwise ``upgrade-trust-k8s`` stops at the
+preflight, which prints the chart's error.
+
 Extra network egress
 ====================
 
