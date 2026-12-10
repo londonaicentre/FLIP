@@ -64,8 +64,9 @@ jobs:
       cancel-in-progress: true
     outputs:
       version: ${{ steps.version.outputs.version }}
+    # The dev server (`vite --mode e2e`) takes VITE_E2E from this env, and
+    # generate-window-js.sh (the pretest:start hook) writes window.js from the rest.
     env:
-      VITE_LOCAL: "false"
       VITE_E2E: "true"
       CENTRAL_HUB_API_URL: "http://localhost:8080"
       AUTH_BACKEND: "cognito"
@@ -92,20 +93,6 @@ jobs:
 
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      - name: Stub flip-ui/.env.e2e for Cypress
-        # `.env.e2e`, not `.env.development` — see flip-ui/README.md → Testing.
-        working-directory: ./flip-ui
-        run: |
-          cat > .env.e2e <<'ENV'
-          VITE_LOCAL=false
-          VITE_E2E=true
-          CENTRAL_HUB_API_URL=http://localhost:8080
-          AUTH_BACKEND=cognito
-          AWS_COGNITO_USER_POOL_ID=eu-west-2_DUMMY1234
-          AWS_COGNITO_APP_CLIENT_ID=dummyclientid1234567890ab
-          BLACKLISTED_MODEL_FILES=flip.py,server_app.py
-          ENV
 
       - name: Record docs demo specs
         uses: cypress-io/github-action@v7

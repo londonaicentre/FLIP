@@ -56,8 +56,8 @@ export default defineConfig({
             // iframe to render at ~62% scale (780px wide) inside the captured
             // frame — every GIF then has to be upscaled in ffmpeg, smearing text.
             // Bump the Chrome window so the AUT iframe gets enough room to render
-            // 1:1 at viewport size; ffmpeg in scripts/videos-to-gifs.sh now does
-            // a clean downsample to 1200px instead of an upsample.
+            // 1:1 at viewport size, so ffmpeg in scripts/videos-to-gifs.sh does a
+            // clean downsample to 1200px rather than an upsample.
             on("before:browser:launch", (browser, launchOptions) => {
                 if (browser.family === "chromium") {
                     const sized = launchOptions.args.filter(

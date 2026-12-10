@@ -109,10 +109,10 @@ const byParam = (table: Record<string, unknown>, key?: string): Response => {
  *
  * Connection Status derives its state from `Date.now() - last_heartbeat`
  * (see utils/connection-health.ts), so serving a captured timestamp verbatim
- * made the public exhibit report the whole federation OFFLINE with "N incidents
- * need attention" — worsening by a day for every day the snapshot stayed up,
- * and contradicting /trust/health, which the app header reads as online
- * (FLIP#794 review). Only the clock-relative field is generated, because it is
+ * would make the public exhibit report the whole federation OFFLINE with "N
+ * incidents need attention" — worsening by a day for every day the snapshot
+ * stays up, and contradicting /trust/health, which the app header reads as
+ * online. Only the clock-relative field is generated, because it is
  * the only field whose meaning depends on when it is read. `project_count` is
  * the number of registered projects approving the site.
  */
@@ -160,9 +160,9 @@ const allProjects = (tables: Tables, query: Record<string, unknown>): unknown =>
  * rather than captured separately — one register, one source of truth.
  *
  * Models is a `canAccess: true` top-level nav item, so an unauthenticated
- * visitor lands on it directly; with no route registered it rendered the
+ * visitor lands on it directly; with no route registered it would render the
  * generic "Something went wrong" error over a permanent spinner on the public
- * exhibit (FLIP#794 review). The shape is IModelsPage (services/model-service.ts):
+ * exhibit. The shape is IModelsPage (services/model-service.ts):
  * a paginated IModelSummary list plus the per-status totals the status filter sums.
  * Like the real route, `search` and `project` narrow both the list and the counts,
  * while `status` narrows only the list, so the status filter keeps its counts when one is selected.
@@ -216,8 +216,8 @@ const allModels = (tables: Tables, query: Record<string, unknown>): unknown => {
  * FL network status for the Connection Status page's nets card.
  *
  * Derived from the roster so the client names match the sites shown
- * everywhere else. Without these routes the card span never resolved and sat on
- * its spinner for every visitor (FLIP#794 review). `lastConnected` is
+ * everywhere else. Without these routes the card span never resolves and sits on
+ * its spinner for every visitor. `lastConnected` is
  * generated at request time for the same reason as `liveTrusts` above.
  */
 const flNets = (): unknown => [{
