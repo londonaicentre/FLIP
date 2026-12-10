@@ -23,7 +23,7 @@ include ../env_mode.mk
 # deploy env files can run them. Any other goal, alone or beside these, keeps every guard (FLIP#1440).
 # `override`, and trusting MAKECMDGOALS only when make set it, keep the switch out of reach of the
 # command line, MAKEFLAGS and the environment: one variable must not turn off the account guard.
-override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help trigger-builds
+override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint test help trigger-builds
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
 # Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
@@ -297,6 +297,13 @@ fmt-check: ## terraform fmt -check over this tree (CI's fmt step)
 tflint-lint: ## Static tflint lint (terraform recommended preset + AWS ruleset, .tflint.hcl) — no credentials needed
 	bash scripts/tflint_lint.sh
 
+# The packages are named here, not synced from pyproject.toml: its dev group pulls ansible-core and
+# pyqt5, which the suite does not use. diagrams is imported when test_architecture_diagram.py is collected.
+PYTEST_ARGS ?= -q
+.PHONY: test
+test: ## The pytest suite under tests/ (static checks on templates, scripts and Terraform source) — no env file or credentials needed
+	uv run --no-project --with pytest --with jinja2 --with click --with diagrams --with pyyaml pytest tests/ $(PYTEST_ARGS)
+
 .PHONY: checkov-lint
 checkov-lint: ## Static checkov security lint (IAM policy content + promoted posture checks) over this Terraform tree — no credentials or init needed (FLIP#1052, FLIP#1058)
 	bash scripts/checkov_lint.sh
@@ -538,7 +545,7 @@ HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env p
 	destroy full-deploy
 HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
 HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
-HELP_CHECKS := lint fmt-check tflint-lint checkov-lint prettier help
+HELP_CHECKS := lint fmt-check tflint-lint checkov-lint test prettier help
 HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
 	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits
 
@@ -555,7 +562,7 @@ help: ## Show this help message
 	$(call help_group,Terraform:,$(HELP_TERRAFORM))
 	$(call help_group,Images and services:,$(HELP_DEPLOY))
 	$(call help_group,Trusts and FL kits:,$(HELP_TRUSTS))
-	$(call help_group,Checks (lint and its parts need no credentials):,$(HELP_CHECKS))
+	$(call help_group,Checks (lint, its parts and test need no credentials):,$(HELP_CHECKS))
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 
