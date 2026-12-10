@@ -140,10 +140,8 @@ export default defineConfig(({ mode, command }) => {
         // surfaces as an unhandled rejection from the app ("Failed to fetch
         // dynamically imported module: .../src/pages/admin/users.vue"), which fails
         // the spec; the docs-GIF run records with retries: 0, so it fails the
-        // workflow outright. A cold CI cache discovered five batches late
-        // (date-fns, underscore, the codemirror pair, jszip + mime, the highlight.js
-        // pair) and two of them reloaded. Anything imported below a page or an
-        // auto-registered component belongs here.
+        // workflow outright. Anything imported below a page or an auto-registered
+        // component belongs here.
         optimizeDeps: {
             include: [
                 "echarts/charts",
@@ -157,15 +155,12 @@ export default defineConfig(({ mode, command }) => {
                 "@headlessui/vue",
                 "vee-validate",
                 "yup",
-                "uuid",
                 "codemirror-editor-vue3",
                 "codemirror/mode/sql/sql.js",
-                "date-fns",
                 "highlight.js/lib/core",
                 "highlight.js/lib/languages/json",
                 "jszip",
-                "mime",
-                "underscore"
+                "mime"
             ]
         },
         test: {

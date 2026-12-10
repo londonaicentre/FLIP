@@ -14,8 +14,6 @@
 
 
 
-import { format } from "date-fns";
-
 import { ILog } from "@/services/model-service";
 
 /**
@@ -38,9 +36,36 @@ export const formatBytes = (bytes: number, decimals = 2): string => {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + " " + sizes[i];
 };
 
-export const getShortDateFromString = (dateString: string): string => {
-    return format(new Date(dateString), "dd/MM/yyyy, HH:mm:ss");
-};
+const shortDateFormat = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+});
+
+/** "dd/MM/yyyy, HH:mm:ss" in the browser's time zone. Throws a RangeError on an unparseable date. */
+export const getShortDateFromString = (dateString: string): string => shortDateFormat.format(new Date(dateString));
+
+/**
+ * A copy of `items` ordered by `key`: stable, compared with `<` and `>` (so strings sort by code unit, not
+ * locale: "Z" before "a"), with undefined keys last.
+ */
+export const sortByKey = <K extends PropertyKey, T extends { [P in K]?: string | number }>(
+    items: readonly T[],
+    key: K
+): T[] =>
+    [...items].sort((a, b) => {
+        const left = a[key];
+        const right = b[key];
+        if (left === right) return 0;
+        if (left === undefined) return 1;
+        if (right === undefined) return -1;
+
+        return left > right ? 1 : left < right ? -1 : 0;
+    });
 
 /**
  * Epoch milliseconds of an API timestamp, or null when missing/unparseable.

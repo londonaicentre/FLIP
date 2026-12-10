@@ -316,7 +316,6 @@
 
 <script setup lang="ts">
 import useSWRV from "swrv";
-import { sortBy } from "underscore";
 import { computed, watch } from "vue";
 import { useRoute } from "vue-router";
 
@@ -325,6 +324,7 @@ import AiSkeleton from "@/components/AiSkeleton/AiSkeleton.vue";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { getImagingProjectsStatus, IImagingProjectStatus } from "@/services/project-service";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
+import { sortByKey } from "@/utils/helpers";
 
 import CohortSnapshotSummary from "./CohortSnapshotSummary.vue";
 
@@ -367,12 +367,7 @@ watch(() => route.params.projectId, () => {
     data.value = undefined;
 }, { flush: "sync" });
 
-const sortedData = computed(() =>
-    sortBy(
-        data.value ?? [],
-        "trustName"
-    )
-);
+const sortedData = computed(() => sortByKey(data.value ?? [], "trustName"));
 
 const overview = computed<IImagingProjectOverview>(() => {
     const statuses = data.value ?? [];
