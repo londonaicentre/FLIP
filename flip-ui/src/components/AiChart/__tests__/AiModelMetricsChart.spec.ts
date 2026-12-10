@@ -150,7 +150,7 @@ describe("AiModelMetricsChart", () => {
         expect(opts.toolbox.top).toBe(0);
         expect(opts.toolbox.padding).toBe(0);
         expect(opts.toolbox.top + opts.toolbox.padding + 15).toBeLessThanOrEqual(opts.grid.top);
-        // The legend still floats vertically centred on the right edge, with a
+        // The legend floats vertically centred on the right edge, with a
         // translucent backing so it stays legible over the series lines.
         expect(opts.legend.right).toBe(12);
         expect(opts.legend.top).toBe("middle");

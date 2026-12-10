@@ -17,12 +17,12 @@
 /*
  * There is deliberately no client-side SQL denylist here. A keyword regex
  * refuses legitimate SQL (the standard `SUBSTRING()` function, for one) while
- * stopping nothing an attacker would do, and a copy of the trust's policy here
- * would drift from it.
+ * stopping nothing an attacker would do, and any client-side re-implementation
+ * of the trust's validation would drift from it.
  *
  * The layering: this form validates only that a query was entered; the
  * hub runs a parser-based validity pre-check and answers synchronously before
- * fanning the query out, so malformed SQL still fails fast; and the trust's
+ * fanning the query out, so malformed SQL fails fast; and the trust's
  * data-access-api is the authority that decides what may actually run. See
  * `trust/data-access-api/README.md#cohort-query-validation`.
  */

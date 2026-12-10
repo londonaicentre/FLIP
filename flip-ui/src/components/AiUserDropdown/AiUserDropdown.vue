@@ -85,10 +85,10 @@
                 </div>
                 <!-- Account actions are hidden in the public demo: it holds no
                      session of its own, so neither does anything useful. Sign Out
-                     must never run there: it issues a GlobalSignOut and its failure
-                     path clears the origin's storage, which reaches no real session
-                     only while the demo keeps its own origin (FLIP#2012) and no
-                     identity provider. src/main.ts leaves the identity provider
+                     must never run there: on Cognito it issues a GlobalSignOut, and
+                     its failure path clears the origin's storage. Both are harmless
+                     only while the demo keeps its own origin (FLIP#2012) and
+                     configures no identity provider; src/main.ts leaves it
                      unconfigured in demo builds (FLIP#794). -->
                 <div v-if="!IS_DEMO" class="px-1 py-1">
                     <MenuItem v-slot="{ active }">
