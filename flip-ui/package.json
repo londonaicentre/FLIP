@@ -50,7 +50,7 @@
         "codemirror": "^5.65.19",
         "codemirror-editor-vue3": "^2.1.7",
         "echarts": "^6.1.0",
-        "highlight.js": "^10.7.3",
+        "highlight.js": "^11.12.0",
         "jszip": "^3.10.1",
         "mime": "^2.5.2",
         "miragejs": "^0.1.42",
