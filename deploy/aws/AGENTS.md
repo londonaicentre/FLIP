@@ -18,7 +18,6 @@
 | `fl_ingress_lza.tf` | Ingress (FLIP#749 WP3, ported from the #829 e2e harness): internal FL NLB with static per-subnet IPs + its SG, the `:443` web listener for the networking-account relay path, and the `/flip/networking/*` edge-handoff SSM params |
 | `services.tf` | S3 buckets, Cognito |
 | `db_app_role.tf` | flip-api's own database roles (`flip_api` to log in, `flip_owner` to own the schema): the one-shot ECS task that creates them and hands over the schema (`flip-api/src/flip_api/db/app_role.sql`, run through `scripts/run-ecs-task.sh`), and the flip-api → RDS ingress rule (FLIP#2456) |
-| `rds_proxy.tf` | RDS Proxy (proxy, IAM role/policy, SG). Unused since FLIP#2456 (flip-api's task role can no longer connect through it); removed in a follow-up |
 | `ecs.tf` | ECS cluster, capacity providers, ECS CloudWatch log groups (the target groups live in `main.tf`, the NLB in `fl_ingress_lza.tf`) |
 | `ecs_services.tf` | ECS Fargate services (flip-api, FL services) |
 | `ecs_tasks.tf` | ECS task definitions for Central Hub services (flip-api + FL) |

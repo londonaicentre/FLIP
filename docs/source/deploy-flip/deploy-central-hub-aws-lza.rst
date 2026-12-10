@@ -84,7 +84,7 @@ port 22 is never open.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-data.png
    :align: center
-   :alt: The four Fargate services with EFS and RDS Proxy in the app subnets and RDS PostgreSQL in the
+   :alt: The four Fargate services with EFS in the app subnets and RDS PostgreSQL in the
          isolated data subnets of the accelerator-provisioned VPC; central interface endpoints in the
          networking account; six S3 buckets; and Cognito, KMS, CloudWatch Logs, SES, Parameter Store,
          Secrets Manager and an ACM certificate as regional services.
@@ -124,7 +124,7 @@ What the root does not create
      - The accelerator-provisioned VPC and every ``app`` and ``data`` subnet, by Name tag (``LZA_VPC_NAME``).
        Subnets the platform team adds later appear on the next plan.
    * - **Creates**
-     - ECS Fargate, RDS and RDS Proxy, EFS, Cloud Map, Cognito, S3 with the hub's KMS key, Secrets Manager,
+     - ECS Fargate, RDS, EFS, Cloud Map, Cognito, S3 with the hub's KMS key, Secrets Manager,
        Parameter Store and SES.
 
 Fronting ``flip-api`` with an NLB rather than an ALB has two consequences:

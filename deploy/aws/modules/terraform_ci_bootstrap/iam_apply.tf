@@ -121,7 +121,7 @@ resource "aws_iam_role_policy" "apply_services" {
 # at all: review on the environment's branch, and the trust policy pinning
 # job_workflow_ref to terraform_apply.yml at that branch.
 data "aws_iam_policy_document" "apply_iam" {
-  # checkov:skip=CKV_AWS_109:IAM write is the point of this document — the FLIP root owns the ECS task/execution, RDS proxy, Lambda and EC2 roles, so an apply cannot run without it; every write verb is scoped to those roles by name
+  # checkov:skip=CKV_AWS_109:IAM write is the point of this document — the FLIP root owns the ECS task/execution, RDS monitoring and EC2 roles, so an apply cannot run without it; every write verb is scoped to those roles by name
   # checkov:skip=CKV_AWS_110:the role-mutation verbs are escalation primitives by nature; every one of them is scoped to the literally-named roles in var.managed_role_names, and the granting ones also to the boundary
   # checkov:skip=CKV_AWS_356:the "*" statements are IAM reads for refresh and service-linked-role creation; every write is scoped to named roles or instance profiles
   # No managed policy grants the IAM read verbs any more. Terraform refreshes

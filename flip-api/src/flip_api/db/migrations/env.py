@@ -21,7 +21,7 @@ database URL + secret handling as the application:
   ``config.attributes["connection"]`` (the integration suite points this at its
   Testcontainers Postgres). When none is supplied — the CLI / entrypoint path —
   we fall back to ``flip_api.db.database.get_engine()``, which already
-  encapsulates the prod RDS-Proxy IAM auth (a per-connection token minted by a
+  encapsulates the prod RDS IAM auth (a per-connection token minted by a
   ``do_connect`` hook) and the dev env-var URL.
 """
 
@@ -121,7 +121,7 @@ def run_migrations_online() -> None:
         return
 
     # Only reached without an injected connection: get_engine() builds flip-api's
-    # prod engine machinery (boto3 + the RDS-Proxy IAM do_connect hook) on first
+    # prod engine machinery (boto3 + the RDS IAM do_connect hook) on first
     # call, so the injected-connection path never constructs it — a supplied
     # Connection already carries its own credentials.
     from flip_api.db.database import get_engine

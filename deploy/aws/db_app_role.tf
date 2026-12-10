@@ -63,6 +63,11 @@ resource "aws_iam_role_policy" "db_app_role_execution_ecr_pull_through" {
   policy = data.aws_iam_policy_document.ecs_task_execution_ecr_pull_through.json
 }
 
+# The RDS-managed master secret is encrypted with the AWS-managed `aws/secretsmanager` key.
+data "aws_kms_alias" "secretsmanager" {
+  name = "alias/aws/secretsmanager"
+}
+
 data "aws_iam_policy_document" "db_app_role_execution_secret" {
   statement {
     sid       = "ReadDbMasterSecret"

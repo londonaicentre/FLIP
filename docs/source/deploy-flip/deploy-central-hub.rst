@@ -51,7 +51,7 @@ Cost Explorer reports for your account.
    * - What bills to the workload account
      - Roughly
      - Notes
-   * - ECS Fargate (three tasks), RDS and RDS Proxy, EFS, the internal NLB, CloudWatch, GuardDuty and Security Hub;
+   * - ECS Fargate (three tasks), RDS, EFS, the internal NLB, CloudWatch, GuardDuty and Security Hub;
        the NAT gateway, endpoints, CloudFront and WAF are the estate's
      - $400 a month
      - Plus a share of the **platform layer**: Transit Gateway attachments, the central

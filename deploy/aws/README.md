@@ -568,7 +568,7 @@ its own account-scoped values (state bucket, `flip-lza-stag-*` bucket namespace,
 `TF_VAR_` exports in the env file (listed in the operator manual) are estate-wide values shared by both (one ingress
 VPC, one LogArchive bucket), except the two edge ones, which stay empty until a staging edge exists. Each
 LZA environment is its **own workload account** — never co-tenant two environments in one account: the stack's
-resource names (`flip-cluster`, `flip-api`, `flip-database-proxy`, the `/flip/networking/*` handoff params) are
+resource names (`flip-cluster`, `flip-api`, `flip-database`, the `/flip/networking/*` handoff params) are
 fixed per account by design.
 
 **Profile and permissions boundary.** The `prod` / `stag` profile is a short local alias for the workload account's `FLIPAdminAccess` permission set. `TF_VAR_iam_permissions_boundary_name` defaults to **`AICentre-WorkloadRoleBoundary`**, the platform's boundary ([londonaicentre/lza#51](https://github.com/londonaicentre/lza/pull/51)), which the accelerator deploys to every workload account. An LZA SCP denies creating a role, or attaching or writing a policy onto one, unless the role carries it, so no other value works there. An env file that sets the variable itself wins: `?=` only supplies the default ([FLIP#1280](https://github.com/londonaicentre/FLIP/issues/1280)).
@@ -583,7 +583,7 @@ Terraform:
   override the name via `LZA_VPC_NAME`). Subnet lookups match ALL `-app-*` / `-data-*` hits, so subnets the platform
   team adds later — as the second AZ's were — appear on the next plan with no code change;
 - **places by connectivity need**: RDS instances go to the isolated **data** subnets (local routes only — nothing
-  there can reach TGW/endpoints, and RDS doesn't need to); ECS tasks, the internal NLB, the RDS Proxy, EFS mount
+  there can reach TGW/endpoints, and RDS doesn't need to); ECS tasks, the internal NLB, EFS mount
   targets and the EC2 hosts go to the TGW-routed **app** subnets (they need the central endpoints / image pulls);
 - **has no in-account edge**: no IGW and VPC Block Public Access make an internet-facing load balancer impossible,
   and the `GRCLOUDFRONTVPCORIGIN` SCP denies CloudFront VPC origins by design (a VPC origin would dial a load
@@ -597,7 +597,7 @@ Terraform:
   none), and an NLB idle timeout of 350s rather than 60s. The organisation baseline (Control Tower org trail,
   GuardDuty, Security Hub and Config) stands in for the old security-group drift monitor.
 
-Everything else (ECS Fargate, RDS + Proxy, Cognito, S3 + CMK, Secrets Manager, SES, EFS, Cloud Map) is
+Everything else (ECS Fargate, RDS, Cognito, S3 + CMK, Secrets Manager, SES, EFS, Cloud Map) is
 FLIP-managed. A few resources only the self-contained mode used still stand, unused: the ALB security group and its
 `flip-api` ingress rule, and the in-account OAC, `spa_rewrite` function and CloudFront policies — left for a
 separate cleanup.
@@ -684,7 +684,7 @@ the 443 listener before its kit dials it.
 
 **Fresh-account trap: create a Secrets Manager secret before the first `plan`.** On a never-used account `make plan`
 fails at the very end with `Error: reading KMS Alias (alias/aws/secretsmanager): empty result`
-(`data.aws_kms_alias.secretsmanager`, `rds_proxy.tf`) even though the plan computed cleanly: AWS creates that
+(`data.aws_kms_alias.secretsmanager`, `db_app_role.tf`) even though the plan computed cleanly: AWS creates that
 managed key lazily, the first time the account uses Secrets Manager. Creating the ECR pull-through credential first
 fixes it; the procedure is in the manual's
 [Preparing a workload account](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub-aws-lza.html#deploy-central-hub-aws-lza-account). (Verified on the FLIPStaging bring-up,
@@ -741,7 +741,6 @@ deploy/aws/
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
 ├── db_app_role.tf              # flip-api's own database roles and the one-shot task that creates them
-├── rds_proxy.tf                # RDS Proxy: unused since FLIP#2456, removed in a follow-up
 ├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories
 ├── s3_logging.tf               # S3 server-access-log bucket for every FLIP application bucket
@@ -1451,7 +1450,7 @@ since any image-tag change updates the task definition.
 ### Replacing a security group ([FLIP#2093](https://github.com/londonaicentre/FLIP/issues/2093))
 
 AWS cannot change a security group's name, description or VPC in place, so Terraform replaces the group. A
-group with a network interface in it (an ECS task, an EFS mount target, the RDS Proxy, a load balancer) cannot be
+group with a network interface in it (an ECS task, an EFS mount target, a load balancer) cannot be
 deleted. Under a fixed `name`, Terraform deletes first: the group's rules go, then the delete fails with
 `DependencyViolation` after 15 minutes, and whatever the group admitted stays cut off. v0.16.0's production apply
 failed this way on `ecs_fl_api`, and flip-api could not reach the FL API until the apply was finished by hand.
@@ -1719,7 +1718,7 @@ commit a re-render whose only change is the graphviz that made it.
 - **Route53**: a private hosted zone resolving the FL server's bare name to the internal NLB for fl-api's FLARE admin kit; the public records live in the networking account.
 - **EFS**: Shared file systems and access points used by the FL services for workspace volumes (configs, certs, transfer dir). Mount targets live in the **app subnets**.
 - **Cloud Map (Service Discovery)**: Private DNS namespace `flip.local` used for ECS task-to-task resolution (e.g. `fl-api-net-1.flip.local`).
-- **RDS**: PostgreSQL 17 managed database (Terraform default, see `var.postgres_version`), in the **data subnets**. Subnet group + security group ingress restricted to the Central Hub bastion SG and the RDS Proxy SG (`flip-api` reaches the database through the proxy).
+- **RDS**: PostgreSQL 17 managed database (Terraform default, see `var.postgres_version`), in the **data subnets**. Subnet group + security group ingress restricted to the Central Hub bastion SG and the `flip-api` task SG (`flip-api` connects straight to the instance with IAM auth).
 - **CloudWatch**: Logging and monitoring for ECS tasks. The minimal Central Hub bastion does not run the CloudWatch agent.
 - **Secrets Manager**: Secure storage for API secrets and database credentials (`FLIP_API` secret).
 - **SSM Parameter Store**: Configuration values read by ECS tasks at startup — bucket URIs, internal service URL.
@@ -1732,7 +1731,6 @@ commit a re-render whose only change is the graphviz that made it.
 | Internal NLB | **App** | One static private IP per subnet (`.251`), registered once by the edge |
 | Central Hub SSM bastion (`aws_instance.ec2_instance`) | **App** | t3.micro, 10 GB; no inbound rules or app workloads; `psql` + SSM only |
 | ECS Fargate tasks (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, Flower's `fl-serverapp-net-1`) | **App** | `assign_public_ip = false`, awsvpc ENIs |
-| RDS Proxy | **App** | |
 | RDS (PostgreSQL) | **Data** | Local routes only |
 | EFS mount targets | **App** | One per AZ |
 
@@ -1756,7 +1754,7 @@ Ports referenced internally only (no internet-facing ingress; reached only from 
 
 - **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks; on Flower also the `ecs-fl-serverapp` SG) reach it.
 - **8000** — `fl-api-net-1` ECS task port (`local.api_container_port`). Cloud Map internal only; no LB and no external ingress.
-- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG, the `flip-api` ECS task SG and, until it is removed, the RDS Proxy SG.
+- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG, and the `flip-api` ECS task SG.
 - **Trust API** — no inbound port needed; trusts poll the hub outbound.
 
 ### Security-group egress
