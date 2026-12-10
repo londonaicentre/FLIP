@@ -14,8 +14,8 @@
 
 # Refuse a Terraform plan that replaces a security group in a way that cannot work (FLIP#2093).
 #
-# A group with a network interface in it (an ECS task, an EFS mount target, the RDS Proxy, a
-# load balancer) cannot be deleted. Terraform replaces a group in one of two orders:
+# A group with a network interface in it (an ECS task, an EFS mount target, a load
+# balancer) cannot be deleted. Terraform replaces a group in one of two orders:
 #
 #   delete first   the old group's rules go, then its delete fails with DependencyViolation
 #                  after 15 minutes. Whatever the group admitted is cut off until someone

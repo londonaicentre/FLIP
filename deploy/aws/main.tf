@@ -112,7 +112,7 @@ module "rds_security_group" {
   tags               = { FlipSG = "true" }
 }
 
-# flip-api's own ingress rule is in db_app_role.tf; the proxy's in rds_proxy.tf.
+# flip-api's own ingress rule is in db_app_role.tf.
 
 ############################
 # RDS PostgreSQL Database
@@ -121,7 +121,7 @@ module "rds_security_group" {
 resource "aws_db_subnet_group" "flip_db_subnet_group" {
   name = "flip-db-subnet-group"
   # Data subnets: on the LZA network these are the fully-isolated (local-routes
-  # only) subnets — RDS never initiates outbound traffic, and the proxy /
+  # only) subnets — RDS never initiates outbound traffic, and flip-api and the
   # bastion reach it over intra-VPC routing (see network_lza.tf).
   subnet_ids = local.data_subnet_ids
 }
@@ -463,11 +463,6 @@ output "DbEndpoint" {
 output "DbSecretArn" {
   description = "RDS Database Secret ARN"
   value       = module.flip_db.db_instance_master_user_secret_arn
-}
-
-output "DbProxyEndpoint" {
-  description = "RDS Proxy endpoint (flip-api connects here with IAM auth)"
-  value       = aws_db_proxy.flip_db.endpoint
 }
 
 output "CognitoUserPoolId" {

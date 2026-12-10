@@ -121,7 +121,6 @@ variable "managed_role_names" {
     "ecs-fl-serverapp-task-role",
     "ecs-fl-kit-provision-task-role",
     "ecs-db-app-role-execution-role",
-    "flip-rds-proxy-role",
     "ec2-role",
     "flip-rds-monitoring-role",
   ]

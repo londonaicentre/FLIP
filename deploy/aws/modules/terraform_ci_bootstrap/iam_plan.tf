@@ -209,7 +209,7 @@ data "aws_iam_policy_document" "plan_read_flip_api_secret" {
   # exists, and the ordering runs the other way: in a new account — the LZA
   # migration in FLIP#749 — these roles have to exist before CI can apply
   # anything. So it is scoped by condition instead, the same kms:ViaService
-  # pattern ../../rds_proxy.tf uses for the RDS master-secret key.
+  # pattern ../../db_app_role.tf uses for the RDS master-secret key.
   #
   # The effective boundary is the intersection with the statement above: this
   # role can only decrypt through Secrets Manager in this region, and the only
