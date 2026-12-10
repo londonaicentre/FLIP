@@ -79,16 +79,20 @@ module "flip_fl_results_bucket" {
   kms_key_arn           = aws_kms_key.flip_app_key.arn
   logging_target_bucket = local.access_logs_bucket_name
   mfa_delete_protection = true
-  depends_on            = [aws_s3_bucket_acl.flip_access_logs]
+  # No noncurrent-version expiry: results cannot be regenerated without
+  # re-running the job, and an expiry would let a plain DeleteObject remove
+  # them for good once the window passed, with no MFA.
+  depends_on = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 module "flip_app_bundles_bucket" {
   source      = "./modules/flip_s3_bucket"
   bucket_name = var.FLIP_APP_BUNDLES_BUCKET_NAME
   # No CORS: flip-api is the only consumer and reaches the bucket via boto3.
-  logging_target_bucket = local.access_logs_bucket_name
-  kms_key_arn           = aws_kms_key.flip_app_key.arn
-  depends_on            = [aws_s3_bucket_acl.flip_access_logs]
+  logging_target_bucket              = local.access_logs_bucket_name
+  kms_key_arn                        = aws_kms_key.flip_app_key.arn
+  noncurrent_version_expiration_days = 30
+  depends_on                         = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 ############################
@@ -108,6 +112,8 @@ module "flip_demo_bucket" {
   bucket_name           = var.FLIP_DEMO_BUCKET_NAME
   logging_target_bucket = local.access_logs_bucket_name
   sse_algorithm         = "AES256"
+
+  noncurrent_version_expiration_days = 30
 
   extra_bucket_policy_statements_json = jsonencode([{
     Sid       = "AllowCloudFrontOACDemo"
@@ -181,6 +187,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "aicentre_bucket" {
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
+    }
+  }
+
+  # Versioning is on, so each replaced or deleted object would otherwise keep
+  # its previous version for ever.
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
     }
   }
 

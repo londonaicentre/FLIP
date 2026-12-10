@@ -135,8 +135,9 @@ module "flip_db" {
   engine                           = "postgres"
   engine_version                   = var.postgres_version
   auto_minor_version_upgrade       = true
-  instance_class                   = "db.t3.micro"
+  instance_class                   = "db.t4g.micro"
   allocated_storage                = 20
+  storage_type                     = "gp3"
   username                         = var.POSTGRES_USER
   db_name                          = var.POSTGRES_DB
   db_subnet_group_name             = aws_db_subnet_group.flip_db_subnet_group.name

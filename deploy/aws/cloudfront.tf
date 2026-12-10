@@ -80,6 +80,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "flip_ui" {
     }
   }
 
+  # Versioning is on, so each replaced or deleted object would otherwise keep
+  # its previous version for ever.
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.flip_ui]
 }
 
