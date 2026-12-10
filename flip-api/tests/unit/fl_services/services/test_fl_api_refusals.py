@@ -23,7 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from flip_api.db.models.main_models import FLJob, FLLogs
 from flip_api.domain.interfaces.fl import INetDetails, IRequiredTrainingInformation
-from flip_api.domain.schemas.status import ModelStatus
+from flip_api.domain.schemas.status import JobStatus, ModelStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services.services import fl_scheduler_service, fl_service
 from flip_api.fl_services.stop_training import stop_training
@@ -220,7 +220,7 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
     with (
         patch.object(httpx.Client, "request", side_effect=respond),
         patch.object(fl_scheduler_service, "get_net_by_model_id", return_value=net),
-        patch.object(fl_scheduler_service, "remove_job_from_queue") as dequeue,
+        patch.object(fl_scheduler_service, "remove_job_from_queue", return_value=[JobStatus.IN_PROGRESS]) as dequeue,
         patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
         patch.object(fl_service, "get_fl_backend_job_id_by_model_id", return_value="job-1"),
         patch("flip_api.fl_services.stop_training.can_modify_model", return_value=True),

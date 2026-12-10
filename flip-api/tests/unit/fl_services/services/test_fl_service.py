@@ -82,6 +82,8 @@ def abort_mocks():
         patch(f"{sch}.remove_job_from_queue") as remove,
         patch(f"{sch}.release_scheduler_for_model") as release,
     ):
+        # The model has a job in flight unless a test says otherwise.
+        remove.return_value = [JobStatus.IN_PROGRESS]
         yield SimpleNamespace(job_id=job_id, server=server, abort=abort, net=net, remove=remove, release=release)
 
 
@@ -2131,6 +2133,63 @@ def test_abort_model_training_pre_pickup_net_not_found_frees_net(
     abort_mocks.abort.assert_not_called()
 
 
+@pytest.mark.parametrize("removed", [[], [JobStatus.COMPLETED]], ids=["no-job", "finished-job"])
+@patch("flip_api.model_services.services.model_service.add_log")
+def test_abort_model_training_finished_model_adds_no_activity(
+    mock_add_log,
+    removed,
+    model_id,
+    fake_session,
+    abort_mocks,
+):
+    # Deleting a project aborts each of its models, most of them long finished and with no net
+    # pinned: the scheduler release still runs, but the activity gains no "aborted" line.
+    abort_mocks.remove.return_value = removed
+    abort_mocks.job_id.return_value = "job-1"
+    abort_mocks.net.side_effect = NotFoundError(f"Net not found for model ID: {model_id}")
+
+    fl_service.abort_model_training(model_id, fake_session)
+
+    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.abort.assert_not_called()
+    mock_add_log.assert_not_called()
+
+
+@patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
+def test_abort_model_training_retry_after_failed_abort_still_reaches_the_server(
+    mock_extract_current_job_data,
+    model_id,
+    fake_session,
+    abort_mocks,
+):
+    # The first Stop dequeued the job, then its abort request failed. The job is DELETED, so there
+    # is nothing left to dequeue, but its net is still pinned: the retry must still abort it.
+    abort_mocks.remove.return_value = []
+    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
+    abort_mocks.server.return_value = {"status": "started"}
+    mock_extract_current_job_data.return_value = IJobMetaData(job_id="job123", status="RUNNING")
+    fake_session.get.return_value = MagicMock(project_id=None)
+
+    fl_service.abort_model_training(model_id, fake_session)
+
+    abort_mocks.abort.assert_called_once_with("http://fl-api-endpoint", "job123", study=None)
+
+
+@patch("flip_api.model_services.services.model_service.add_log")
+def test_abort_model_training_queued_job_notes_the_abort(mock_add_log, model_id, fake_session, abort_mocks):
+    # A job still waiting in the queue has no backend job yet: it is dropped and the activity says so.
+    abort_mocks.remove.return_value = [JobStatus.QUEUED]
+    abort_mocks.job_id.side_effect = ValueError("No FL backend job ID found")
+
+    fl_service.abort_model_training(model_id, fake_session)
+
+    mock_add_log.assert_called_once_with(
+        model_id, "Training job aborted before start; training slot released.", fake_session
+    )
+    abort_mocks.abort.assert_not_called()
+
+
 @patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
 def test_abort_model_training_db_error_propagates(
     mock_extract_current_job_data,
@@ -2966,6 +3025,7 @@ def test_abort_model_training_uses_the_models_project_study(
     model_id,
     fake_session,
 ):
+    mock_remove.return_value = [JobStatus.IN_PROGRESS]
     mock_get_fl_backend_job_id_by_model_id.return_value = "job123"
     mock_get_net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     mock_fetch_server_status.return_value = {"status": "running"}

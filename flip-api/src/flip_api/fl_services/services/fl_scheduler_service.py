@@ -127,7 +127,7 @@ def requeue_job(job_id: UUID, session: Session) -> bool:
     return result.rowcount == 1  # type: ignore[attr-defined]
 
 
-def remove_job_from_queue(model_id: UUID, session: Session) -> None:
+def remove_job_from_queue(model_id: UUID, session: Session) -> list[JobStatus]:
     """
     Sets the job status to DELETED for all jobs associated with the given model ID.
 
@@ -136,7 +136,7 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> None:
         session (Session): SQLModel session.
 
     Returns:
-        None
+        list[JobStatus]: The status each removed job had, empty when the model had no active job.
 
     Raises:
         DatabaseError: If the update fails at the DB layer.
@@ -148,8 +148,9 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> None:
 
         if not jobs:
             logger.warning(f"No active job found for model id: {model_id}")
-            return
+            return []
 
+        removed = [job.status for job in jobs]
         for job in jobs:
             job.status = JobStatus.DELETED
             job.completed = datetime.utcnow()
@@ -159,6 +160,7 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> None:
 
         # Deleting a queued job re-ranks everything behind it.
         log_queue_positions(session)
+        return removed
 
     except SQLAlchemyError as e:
         session.rollback()
@@ -372,7 +374,8 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
         result = session.exec(statement).first()
 
         if not result or not result[0]:
-            logger.error(f"Net not found for model ID: {model_id}")
+            # Not logged here: a model with no net is the normal case for an abort, and the
+            # training start that treats it as a failure logs the exception itself.
             raise NotFoundError(f"Net not found for model ID: {model_id}")
 
         endpoint, name, fl_backend = result

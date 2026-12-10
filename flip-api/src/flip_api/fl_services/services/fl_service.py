@@ -1564,10 +1564,11 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     from flip_api.fl_services.services import fl_scheduler_service
     from flip_api.model_services.services.model_service import add_log
 
-    try:
-        # Always try to remove the job from queue
-        fl_scheduler_service.remove_job_from_queue(model_id, session)
+    # Always remove the job from the queue. Whether the FL server is asked below depends only on a
+    # net still pinned to one of the model's jobs, not on what was dequeued here.
+    removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
 
+    try:
         fl_backend_job_id = get_fl_backend_job_id_by_model_id(model_id, session)
         net_details = fl_scheduler_service.get_net_by_model_id(model_id, session)
         net_endpoint = net_details.endpoint
@@ -1587,7 +1588,9 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
             f"Model {model_id} not currently running training; removed from queue "
             f"(released {released} scheduler(s)). Reason: {e}"
         )
-        add_log(model_id, "Training job aborted before start; training slot released.", session)
+        # A finished or failed model (as when its project is deleted) had nothing queued to abort.
+        if any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
+            add_log(model_id, "Training job aborted before start; training slot released.", session)
         return
 
     # The job runs in its project's NVFLARE study, and the FL API sees it only through that study's session.
