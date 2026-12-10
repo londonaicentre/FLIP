@@ -1564,10 +1564,17 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     from flip_api.fl_services.services import fl_scheduler_service
     from flip_api.model_services.services.model_service import add_log
 
-    try:
-        # Always try to remove the job from queue
-        fl_scheduler_service.remove_job_from_queue(model_id, session)
+    removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
+    if not any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
+        # No queued or running job (the model finished, failed or never started), as when a
+        # project is deleted: nothing to abort and nothing to note in the model's activity.
+        released = fl_scheduler_service.release_scheduler_for_model(model_id, session)
+        logger.info(
+            f"Model {model_id} has no queued or running job; nothing to abort (released {released} scheduler(s))."
+        )
+        return
 
+    try:
         fl_backend_job_id = get_fl_backend_job_id_by_model_id(model_id, session)
         net_details = fl_scheduler_service.get_net_by_model_id(model_id, session)
         net_endpoint = net_details.endpoint

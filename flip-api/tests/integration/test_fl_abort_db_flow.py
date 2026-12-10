@@ -23,8 +23,9 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from sqlmodel import select
 
-from flip_api.db.models.main_models import FLJob, FLNets, FLScheduler, Model
+from flip_api.db.models.main_models import FLJob, FLLogs, FLNets, FLScheduler, Model
 from flip_api.domain.schemas.status import JobStatus, ModelStatus, NetStatus, ProjectStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services.services.fl_scheduler_service import release_scheduler_for_model
@@ -181,6 +182,32 @@ def test_backend_job_id_lookup_returns_newest_job(session, scheduled_pre_running
     session.commit()
 
     assert get_fl_backend_job_id_by_model_id(ctx["model"].id, session) == "current-backend-job-id"
+
+
+def test_abort_finished_model_leaves_no_activity(session, scheduled_pre_running_job):
+    """Deleting a project aborts each finished model: its job is removed, nothing is logged.
+
+    A finished job's net is released and unpinned, so the old abort path found no net, logged
+    "Net not found" at ERROR and told the model's activity its training was aborted before start.
+    """
+    ctx = scheduled_pre_running_job
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert scheduler is not None
+    job.status = JobStatus.COMPLETED
+    job.fl_backend_job_id = "finished-backend-job-id"
+    scheduler.status = NetStatus.AVAILABLE
+    scheduler.job_id = None
+    session.commit()
+
+    abort_model_training(ctx["model"].id, session)
+
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    assert job is not None
+    assert job.status == JobStatus.DELETED
+    assert not session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
 
 
 def test_abort_stopped_model_ignores_late_results_upload(session, scheduled_pre_running_job):
