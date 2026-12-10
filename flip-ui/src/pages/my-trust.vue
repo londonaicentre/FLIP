@@ -194,7 +194,6 @@
             :trust="showHealth ? derivedTrust : null"
             :show="showHealth && !!derivedTrust"
             :hub-version="hubVersion"
-            :hub-xnat-version="hubXnatVersion"
             @close="showHealth = false"
         />
 
@@ -228,7 +227,7 @@ import { useRoute } from "vue-router";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import { usePermissions } from "@/composables/usePermissions";
-import { useFLStatus, useHubVersion, useHubXnatVersion, useTrustStatuses } from "@/composables/useTrustPolls";
+import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
 import TrustKitSection from "@/partials/connection/TrustKitSection.vue";
 import TrustAutoUpgradeCard from "@/partials/trusts/TrustAutoUpgradeCard.vue";
@@ -266,7 +265,6 @@ onBeforeMount(() => {
 // Same key and cadence as Connection Status, so the two pages share one poll.
 const { data: trusts } = useTrustStatuses();
 const hubVersion = useHubVersion();
-const hubXnatVersion = useHubXnatVersion();
 
 // The trust on show: one a hub admin picked (or Add Trust sent them to, ?trust=), else the caller's own, else the
 // first listed.

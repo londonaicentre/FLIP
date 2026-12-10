@@ -32,10 +32,6 @@ _PYPROJECT_PATH = Path(__file__).resolve().parents[3] / "pyproject.toml"
 # or the sha-<short7> tag the build pushed. Empty in a local build.
 _RELEASE_ENV = "FLIP_RELEASE"
 
-# Also baked by CI: the XNAT version the trust stack of this same commit ships
-# (trust/xnat/.env). Empty in a local build.
-_XNAT_VERSION_ENV = "XNAT_VERSION"
-
 
 @lru_cache(maxsize=1)
 def service_version() -> str | None:
@@ -65,15 +61,3 @@ def build_identity() -> str | None:
         ``[project].version``, else None.
     """
     return os.environ.get(_RELEASE_ENV) or service_version()
-
-
-def shipped_xnat_version() -> str | None:
-    """Name the XNAT version the trust stack of this build ships (FLIP#2481).
-
-    XNAT reports its own upstream version rather than a FLIP image tag, so Connection
-    Status compares a trust's XNAT against this instead of against ``build_identity``.
-
-    Returns:
-        str | None: The CI-baked ``XNAT_VERSION``, or None when the image carries none.
-    """
-    return os.environ.get(_XNAT_VERSION_ENV) or None

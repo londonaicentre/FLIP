@@ -48,7 +48,7 @@ import httpx
 from trust_api.config import get_settings
 from trust_api.services.task_handlers import trust_internal_headers
 from trust_api.utils.logger import logger
-from trust_api.utils.version import build_identity
+from trust_api.utils.version import build_identity, shipped_xnat_version
 
 DATA_ACCESS_API_URL = get_settings().DATA_ACCESS_API_URL
 IMAGING_API_URL = get_settings().IMAGING_API_URL
@@ -267,10 +267,16 @@ async def _probe_xnat(client: httpx.AsyncClient) -> dict:
     Args:
         client (httpx.AsyncClient): HTTP client for making requests.
 
+    The entry also carries ``expected_version``, the XNAT this trust's release ships, so Connection
+    Status can flag an XNAT the site has held back (FLIP#2481). Left out when the image names none.
+
     Returns:
         dict: Wire-shaped entry.
     """
-    return await _probe_health_endpoint(client, f"{XNAT_URL}/xapi/siteConfig/buildInfo", alive_statuses=(401, 403))
+    entry = await _probe_health_endpoint(client, f"{XNAT_URL}/xapi/siteConfig/buildInfo", alive_statuses=(401, 403))
+    if expected := shipped_xnat_version():
+        entry["expected_version"] = expected[:_MAX_VERSION_CHARS]
+    return entry
 
 
 async def _probe_dicom(client: httpx.AsyncClient) -> dict:

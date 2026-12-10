@@ -30,7 +30,9 @@ The trust-api acts as the local orchestrator at each Trust:
 2. **Imaging projects** — creates projects in XNAT via [imaging-api](../imaging-api/) when a FLIP project is approved
 3. **Service health** — a background collector probes the trust stack every `HEALTH_COLLECT_INTERVAL_SECONDS` and attaches the snapshot to the heartbeat. The hub shows it in the per-container drawer of the Connection Status page. What is probed:
    - imaging-api and data-access-api: their `/health` endpoints
-   - XNAT: its anonymous `buildInfo` endpoint
+   - XNAT: its anonymous `buildInfo` endpoint. The entry also carries `expected_version`, the XNAT this release
+     ships (`XNAT_VERSION` from `trust/xnat/.env`, baked into the image by CI), so the drawer can flag an XNAT the
+     site has held back
    - PACS connector: indirectly, through imaging-api's `ping_pacs` DIMSE echo. `dicom` is the default PACS; a
      PACS registered beside it (`PACS_ADDITIONAL`) is pinged by id after it, all of them at once, and reported as
      `dicom-<XNAT id>`: `down` when its echo fails or does not answer within the probe timeout. It never changes

@@ -101,6 +101,8 @@ export interface IDerivedService extends Omit<IServiceDefinition, "key"> {
     key: ServiceKey;
     status: ServiceStatus;
     version: string | null;
+    // What the trust's release ships, where the service versions itself upstream (XNAT); else null.
+    expected_version: string | null;
     response_ms: number | null;
 }
 
@@ -176,6 +178,7 @@ export const deriveServices = (t: ITrustResponse, nowMs: number = Date.now()): I
                 ...def,
                 status: trustApiStatus(t, nowMs),
                 version: t.services?.["trust-api"]?.version ?? null,
+                expected_version: null,
                 response_ms: null
             };
         }
@@ -185,6 +188,7 @@ export const deriveServices = (t: ITrustResponse, nowMs: number = Date.now()): I
             ...def,
             status: entry ? payloadStatus(entry) : "unknown",
             version: entry?.version ?? null,
+            expected_version: entry?.expected_version ?? null,
             response_ms: entry?.response_ms ?? null
         };
     });

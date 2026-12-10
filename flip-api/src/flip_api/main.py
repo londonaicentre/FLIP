@@ -101,7 +101,7 @@ from flip_api.user_services import (
 )
 from flip_api.utils.rate_limiter import limiter
 from flip_api.utils.security_headers import SecurityHeadersMiddleware
-from flip_api.utils.version import build_identity, shipped_xnat_version
+from flip_api.utils.version import build_identity
 
 # Module-level holder for the CORS allowlist. Populated from the identity provider at app
 # startup (see `lifespan`). CORSMiddleware stores this list by reference and reads it
@@ -286,17 +286,10 @@ def health_check() -> dict[str, str]:
     ``make upgrade-onprem-trust`` reads it to pick the release the site should run, so it
     stays on this unauthenticated route, which every trust host can already reach.
 
-    ``xnat_version`` is the XNAT this build's trust stack ships, which Connection Status
-    compares each trust's XNAT against (FLIP#2481). Absent when the image carries none.
-
     Returns:
-        dict[str, str]: ``{"status": "ok", "message": "flip is running", "version": "<build>"}``,
-        plus ``"xnat_version"`` when known.
+        dict[str, str]: ``{"status": "ok", "message": "flip is running", "version": "<build>"}``.
     """
-    body = {"status": "ok", "message": "flip is running", "version": build_identity() or "unknown"}
-    if xnat_version := shipped_xnat_version():
-        body["xnat_version"] = xnat_version
-    return body
+    return {"status": "ok", "message": "flip is running", "version": build_identity() or "unknown"}
 
 
 def main() -> None:

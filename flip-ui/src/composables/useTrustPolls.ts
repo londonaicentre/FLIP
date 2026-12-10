@@ -42,27 +42,17 @@ export const useTrustStatuses = () => useSWRV<ITrustResponse[]>(
     }
 );
 
-// The hub's /health. Changes only on a hub deploy, so a slow poll is plenty; the two readers below share its key.
-const useHubHealth = () => useSWRV<IHubHealth>(
-    "hub-health",
-    getHubHealth,
-    {
-        dedupingInterval: 30_000,
-        shouldRetryOnError: false,
-        refreshInterval: 60_000
-    }
-);
-
-// The hub's own build (FLIP#1204).
+// The hub's own build (FLIP#1204). Changes only on a hub deploy, so a slow poll is plenty.
 export const useHubVersion = (): ComputedRef<string | null> => {
-    const { data: hubHealth } = useHubHealth();
+    const { data: hubHealth } = useSWRV<IHubHealth>(
+        "hub-health",
+        getHubHealth,
+        {
+            dedupingInterval: 30_000,
+            shouldRetryOnError: false,
+            refreshInterval: 60_000
+        }
+    );
 
     return computed(() => hubHealth.value?.version ?? null);
-};
-
-// The XNAT the hub's release ships (FLIP#2481).
-export const useHubXnatVersion = (): ComputedRef<string | null> => {
-    const { data: hubHealth } = useHubHealth();
-
-    return computed(() => hubHealth.value?.xnat_version ?? null);
 };

@@ -306,6 +306,10 @@ class ServiceHealthEntry(BaseModel):
     job_mode: str | None = Field(
         default=None, max_length=16, pattern=r"^[a-z0-9-]+$", exclude_if=lambda mode: mode is None
     )
+    # The version the trust's own release ships, beside the one the service reports. The trust sends it on the XNAT
+    # entry only, which versions itself upstream rather than by FLIP image tag; left out of the stored entry when
+    # absent (FLIP#2481).
+    expected_version: str | None = Field(default=None, max_length=64, exclude_if=lambda version: version is None)
 
 
 # Roster keys are the trust collector's wire contract; the hub stays roster-agnostic

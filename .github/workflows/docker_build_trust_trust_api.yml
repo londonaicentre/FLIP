@@ -174,8 +174,12 @@ jobs:
           for tag in "${TAG_ARRAY[@]}"; do
             TAG_FLAGS+=("-t" "$tag")
           done
+          # XNAT_VERSION is read from trust/xnat/.env, the pin the XNAT image build reads too, so the
+          # heartbeat names the XNAT this release ships (FLIP#2481).
+          XNAT_VERSION="$(grep -E '^XNAT_VERSION=' ../xnat/.env | cut -d= -f2 || true)"
+          [[ -n "$XNAT_VERSION" ]] || { echo "::error::XNAT_VERSION not set in trust/xnat/.env"; exit 1; }
           # shellcheck disable=SC2086
-          docker build --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS "${TAG_FLAGS[@]}" .
+          docker build --build-arg FLIP_RELEASE="$FLIP_RELEASE" --build-arg XNAT_VERSION="$XNAT_VERSION" $BUILD_ARGS "${TAG_FLAGS[@]}" .
 
       - name: Push Docker image
         env:

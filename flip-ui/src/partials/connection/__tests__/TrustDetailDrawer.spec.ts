@@ -99,12 +99,7 @@ const qa = (sel: string): HTMLElement[] => Array.from(document.body.querySelecto
 
 let wrapper: VueWrapper | null = null;
 
-const mountDrawer = async (
-    trust: ITrustResponse | null,
-    show = true,
-    hubVersion: string | null = null,
-    hubXnatVersion: string | null = null
-) => {
+const mountDrawer = async (trust: ITrustResponse | null, show = true, hubVersion: string | null = null) => {
     wrapper = mount(TrustDetailDrawer, {
         attachTo: document.body,
         global: {
@@ -124,8 +119,7 @@ const mountDrawer = async (
             // so the spec exercises the same shape production uses.
             trust: trust ? deriveTrust(trust) : null,
             show,
-            hubVersion,
-            hubXnatVersion
+            hubVersion
         }
     });
     await flushPromises();
@@ -223,34 +217,30 @@ describe("TrustDetailDrawer", () => {
         expect(drift(rows[3])).toBeNull();                                  // XNAT is not on a FLIP tag
     });
 
-    it("flags an XNAT other than the one the hub's release ships (FLIP#2481)", async () => {
-        // XNAT reports its upstream version, so it is held to the XNAT the hub's release ships, not the hub's tag.
+    it("flags an XNAT other than the one the trust's own release ships (FLIP#2481)", async () => {
+        // XNAT versions itself upstream, so the trust reports what its release ships beside what XNAT reports; the
+        // hub's build plays no part (the hub runs no XNAT).
         const trust = degradedTrust();
         trust.services!.xnat.version = "1.10.2.1";
-        await mountDrawer(trust, true, "v0.18.0", "1.10.3");
-        const xnat = qa("[data-test='container-row']")[3];
-        const pill = xnat.querySelector("[data-test='version-drift']");
+        trust.services!.xnat.expected_version = "1.10.3";
+        await mountDrawer(trust, true, "v0.18.0");
+        const pill = qa("[data-test='container-row']")[3].querySelector("[data-test='version-drift']");
 
-        expect(pill?.textContent?.trim()).toBe("≠ expected 1.10.3");  // the hub runs no XNAT, so not "≠ hub"
-        expect(pill?.getAttribute("title")).toContain("This XNAT runs 1.10.2.1; release v0.18.0 ships XNAT 1.10.3");
+        expect(pill?.textContent?.trim()).toBe("≠ release 1.10.3");
+        expect(pill?.getAttribute("title")).toContain(
+            "This XNAT runs 1.10.2.1; the FLIP release this site runs ships XNAT 1.10.3"
+        );
     });
 
-    it("leaves XNAT unflagged when it matches, or when either version is unknown", async () => {
-        const matching = degradedTrust();
-        matching.services!.xnat.version = "1.10.3";
-        await mountDrawer(matching, true, "v0.18.0", "1.10.3");
-        expect(qa("[data-test='version-drift']")).toHaveLength(0);
-
-        wrapper?.unmount();
-        document.body.replaceChildren();
-        await mountDrawer(degradedTrust(), true, "v0.18.0", null);  // an older hub reports no XNAT version
-        expect(qa("[data-test='version-drift']")).toHaveLength(0);
-
-        wrapper?.unmount();
-        document.body.replaceChildren();
-        const versionless = degradedTrust();
-        versionless.services!.xnat.version = null;  // buildInfo answered 401/403
-        await mountDrawer(versionless, true, "v0.18.0", "1.10.3");
+    it.each([
+        ["it matches", "1.10.3", "1.10.3"],
+        ["an older trust-api reports no expected version", "1.10.2.1", undefined],
+        ["XNAT reports no version (buildInfo answered 401/403)", null, "1.10.3"]
+    ])("leaves XNAT unflagged when %s", async (_why, version, expected) => {
+        const trust = degradedTrust();
+        trust.services!.xnat.version = version;
+        trust.services!.xnat.expected_version = expected;
+        await mountDrawer(trust, true, "v0.18.0");
         expect(qa("[data-test='version-drift']")).toHaveLength(0);
     });
 

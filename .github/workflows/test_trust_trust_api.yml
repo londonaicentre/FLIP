@@ -26,6 +26,8 @@ on:
       # which trust_api/config.py reads as its env_file and trust-api/Makefile
       # includes+exports.
       - ".env.development.example"
+      # The image bakes the XNAT version pinned here, so a bump republishes trust-api (FLIP#2481).
+      - "trust/xnat/.env"
   pull_request:
     branches: [main, develop]
 
@@ -57,6 +59,7 @@ jobs:
         .github/workflows/test_trust_trust_api.yml
         .github/actions/setup-trust-test-env/**
         .env.development.example
+        trust/xnat/.env
 
   trust-api:
     needs: changes

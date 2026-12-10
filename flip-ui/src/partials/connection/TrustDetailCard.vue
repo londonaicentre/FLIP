@@ -188,18 +188,17 @@ const props = defineProps<{
     // The release the hub runs (FLIP#1204); null until known or on a hub built before it reported one. Only
     // FLIP-built containers are compared against it, and only when both sides carry an image tag — see driftsFromHub.
     hubVersion?: string | null;
-    // The XNAT the hub's release ships (FLIP#2481); null until known or on a hub that does not report one.
-    hubXnatVersion?: string | null;
 }>();
 
-// The version the hub expects of a container that runs another, else null (no chip). A FLIP-built container is
-// compared against the hub's build, and only when both are image tags: a pyproject number (0.3.0) is shared by
-// different builds. XNAT reports its upstream version (1.10.3), so it is compared against the XNAT the hub's
-// release ships. OMOP/DICOM carry no version and are never flagged.
+// The version a container should run when it runs another, else null (no pill). XNAT versions itself upstream
+// (1.10.3), so it is held to what the trust's own release ships, which the trust reports beside it: a site behind
+// the hub already shows on its FLIP rows, and this catches one on the current release that held XNAT back. A FLIP-built
+// container is held to the hub's build, and only when both are image tags: a pyproject number (0.3.0) is shared by
+// different builds. OMOP/DICOM carry no version and are never flagged.
 const expectedVersion = (svc: IDerivedService): string | null => {
     if (svc.key === "xnat") {
-        return props.hubXnatVersion && svc.version && svc.version !== props.hubXnatVersion
-            ? props.hubXnatVersion
+        return svc.expected_version && svc.version && svc.version !== svc.expected_version
+            ? svc.expected_version
             : null;
     }
 
@@ -208,14 +207,13 @@ const expectedVersion = (svc: IDerivedService): string | null => {
         : null;
 };
 
-// The hub runs no XNAT, so that pill names what the release expects rather than "hub".
 const driftLabel = (svc: IDerivedService): string =>
-    svc.key === "xnat" ? `≠ expected ${props.hubXnatVersion}` : `≠ hub ${props.hubVersion}`;
+    svc.key === "xnat" ? `≠ release ${svc.expected_version}` : `≠ hub ${props.hubVersion}`;
 
 const driftTitle = (svc: IDerivedService): string =>
     svc.key === "xnat"
-        ? `This XNAT runs ${svc.version}; ${props.hubVersion ? `release ${props.hubVersion}` : "the hub's release"} ships XNAT ${props.hubXnatVersion}. `
-            + "Move the site with: make upgrade-onprem-trust KIT=<CODE> (a kit that pins XNAT_TAG stays on its pin)"
+        ? `This XNAT runs ${svc.version}; the FLIP release this site runs ships XNAT ${svc.expected_version}. `
+            + "A kit that pins XNAT_TAG (xnat.image.pin on Kubernetes) holds it back."
         : `This container runs ${svc.version}; the hub runs ${props.hubVersion}. `
             + "Move the site with: make upgrade-onprem-trust KIT=<CODE>";
 

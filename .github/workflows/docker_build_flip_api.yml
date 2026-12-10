@@ -187,12 +187,8 @@ jobs:
           # named build context so the Dockerfile can COPY --from=fl_apps the base FL templates
           # into the image (FLIP#724). The working directory is ./flip-api, so ../fl-apps resolves
           # to the repo-root fl-apps/.
-          # XNAT_VERSION is read from trust/xnat/.env, the pin the XNAT image build reads too, so
-          # /health names the XNAT this commit's trust stack ships (FLIP#2481).
-          XNAT_VERSION="$(grep -E '^XNAT_VERSION=' ../trust/xnat/.env | cut -d= -f2 || true)"
-          [[ -n "$XNAT_VERSION" ]] || { echo "::error::XNAT_VERSION not set in trust/xnat/.env"; exit 1; }
           # shellcheck disable=SC2086
-          docker build --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" --build-arg XNAT_VERSION="$XNAT_VERSION" $BUILD_ARGS -t "$REGISTRY/$IMAGE_NAME:$ARCH_TAG" .
+          docker build --build-context fl_apps=../fl-apps --build-arg FLIP_RELEASE="$FLIP_RELEASE" $BUILD_ARGS -t "$REGISTRY/$IMAGE_NAME:$ARCH_TAG" .
 
       - name: Push Docker image
         run: docker push "$REGISTRY/$IMAGE_NAME:$ARCH_TAG"

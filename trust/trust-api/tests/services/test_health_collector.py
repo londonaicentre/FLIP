@@ -232,6 +232,27 @@ async def test_probe_xnat_healthy_parses_build_version():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [_response(200, {"version": "1.10.2.1"}), _response(502)])
+async def test_probe_xnat_names_the_xnat_this_release_ships(monkeypatch, reply):
+    """The entry carries the baked XNAT_VERSION beside what XNAT reports, so Connection Status can flag a site that
+    holds XNAT back; a down XNAT still says what it should be running (FLIP#2481)."""
+    monkeypatch.setenv("XNAT_VERSION", "1.10.3")
+    mock_client = AsyncMock()
+    mock_client.get.return_value = reply
+
+    assert (await _probe_xnat(mock_client))["expected_version"] == "1.10.3"
+
+
+@pytest.mark.asyncio
+async def test_probe_xnat_leaves_out_an_unknown_expected_version(monkeypatch):
+    monkeypatch.delenv("XNAT_VERSION", raising=False)
+    mock_client = AsyncMock()
+    mock_client.get.return_value = _response(200, {"version": "1.10.3"})
+
+    assert "expected_version" not in await _probe_xnat(mock_client)
+
+
+@pytest.mark.asyncio
 async def test_probe_xnat_unauthorized_is_alive_without_version():
     """A 401/403 proves the servlet answered — treat as alive, just version-less
     (defensive against a future XNAT locking buildInfo behind auth)."""

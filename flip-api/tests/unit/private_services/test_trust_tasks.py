@@ -435,6 +435,25 @@ def test_heartbeat_stores_the_fl_client_job_mode_and_leaves_other_entries_as_sen
     app.dependency_overrides.pop(get_session, None)
 
 
+def test_heartbeat_stores_the_xnat_expected_version_and_leaves_other_entries_as_sent(mock_auth, mock_trust):
+    """The XNAT entry's expected_version (what the trust's release ships) is stored; entries without one are stored
+    exactly as sent, with no null key added (FLIP#2481)."""
+    body = _snapshot_body()
+    body["services"]["xnat"]["expected_version"] = "1.10.3"
+    mock_db = MagicMock()
+    app.dependency_overrides[get_session] = lambda: mock_db
+
+    response = client.post("/api/trust/heartbeat", json=body)
+
+    assert response.status_code == 200
+    assert mock_trust.services_health["xnat"]["expected_version"] == "1.10.3"
+    assert {k: v for k, v in mock_trust.services_health.items() if k != "xnat"} == {
+        k: v for k, v in _snapshot_body()["services"].items() if k != "xnat"
+    }
+
+    app.dependency_overrides.pop(get_session, None)
+
+
 @pytest.mark.parametrize(
     ("mutate", "reason"),
     [
@@ -446,6 +465,7 @@ def test_heartbeat_stores_the_fl_client_job_mode_and_leaves_other_entries_as_sen
         (lambda b: b["services"].update({"Bad_Key!": {"status": "healthy"}}), "key with invalid characters"),
         (lambda b: b["services"].update({"k" * 33: {"status": "healthy"}}), "key over 32 chars"),
         (lambda b: b["services"]["xnat"].update(version="v" * 65), "version over 64 chars"),
+        (lambda b: b["services"]["xnat"].update(expected_version="v" * 65), "expected_version over 64 chars"),
         (lambda b: b["services"]["xnat"].update(response_ms=-1), "negative response_ms"),
         (lambda b: b["services"]["xnat"].update(response_ms=1_000_001), "response_ms over cap"),
         (lambda b: b["services"]["xnat"].update(job_mode="m" * 17), "job_mode over 16 chars"),
