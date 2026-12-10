@@ -111,7 +111,11 @@ def test_retrieve_federated_results_endpoint_calls_function(override_dependencie
         assert response.status_code == 200
         assert response.json() == expected_output
         # The browser downloads the results, so the URL is signed for the public endpoint (FLIP#1291).
-        mock_s3.get_presigned_url.assert_called_once_with("model-id/file1.csv", audience=PresignAudience.BROWSER)
+        mock_s3.get_presigned_url.assert_called_once_with(
+            "model-id/file1.csv",
+            audience=PresignAudience.BROWSER,
+            response_content_disposition="attachment; filename=\"file1.csv\"; filename*=UTF-8''file1.csv",
+        )
 
 
 class TestRetrieveFederatedResults:
@@ -129,6 +133,23 @@ class TestRetrieveFederatedResults:
             assert len(result) == 2
             assert result[0] == "https://test-bucket.s3.amazonaws.com/model-id/file1.csv"
             assert result[1] == "https://test-bucket.s3.amazonaws.com/model-id/file2.csv"
+
+    def test_presigns_every_file_as_attachment(
+        self, mock_db_session, s3_mock, mocked_settings, sample_model_id, user_id
+    ):
+        """Each listed object is presigned with an attachment disposition named after its own file."""
+        s3_mock.list_objects.return_value = [
+            f"s3://mock-bucket-uploaded/uploaded_federated_data/{sample_model_id}/results_1.zip",
+            f"s3://mock-bucket-uploaded/uploaded_federated_data/{sample_model_id}/results_2.zip",
+        ]
+        with patch("flip_api.file_services.retrieve_federated_results.can_access_model", return_value=True):
+            retrieve_federated_results(model_id=sample_model_id, db=mock_db_session, user_id=user_id)
+
+        dispositions = [c.kwargs["response_content_disposition"] for c in s3_mock.get_presigned_url.call_args_list]
+        assert dispositions == [
+            "attachment; filename=\"results_1.zip\"; filename*=UTF-8''results_1.zip",
+            "attachment; filename=\"results_2.zip\"; filename*=UTF-8''results_2.zip",
+        ]
 
     def test_access_denied(self, mock_db_session, mocked_settings, sample_model_id, user_id):
         """Test handling of unauthorized access to model."""

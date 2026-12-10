@@ -131,10 +131,10 @@ onMounted(() => {
                         // Clears the toolbox's 15px icons sitting above the plot, and no more.
                         top: 28,
                         // Just enough for the x-axis name at nameGap 20. Every pixel here
-                        // is taken off the plotted area, which is fixed overhead the box's
-                        // aspect ratio never sees: at a phone's 208px-tall box, the old
-                        // 24/64 pair left barely half of it for the lines themselves.
-                        // Below this pair the name rides up over the tick labels.
+                        // is taken off the plotted area, as fixed overhead the box's aspect
+                        // ratio never sees: in a phone's 208px-tall box, a 24/64 margin pair
+                        // would leave the lines barely half of it. Below this pair the name
+                        // rides up over the tick labels.
                         bottom: 36,
                         containLabel: true
                     },

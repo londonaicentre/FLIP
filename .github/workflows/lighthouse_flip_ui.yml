@@ -76,8 +76,6 @@ jobs:
       # realm registers it as a flip-ui redirect URI — which doubles as flip-api's
       # CORS allowlist and Keycloak's web origins.
       UI_PORT: "4173"
-      # Never build the auth-bypassing bundle (checked by prebuild:deploy).
-      VITE_LOCAL: "false"
 
     steps:
       - name: Checkout code
@@ -144,17 +142,6 @@ jobs:
         env:
           CYPRESS_INSTALL_BINARY: "0"
         run: npm ci
-
-      - name: Stub flip-ui/.env.development
-        # Vite's loadEnv reads this file for import.meta.env at build time.
-        # No E2E test seams — we want a production-representative bundle, not
-        # the auth-bypassing E2E build.
-        run: |
-          cat > .env.development <<'EOF'
-          VITE_LOCAL=false
-          CENTRAL_HUB_API_URL=http://localhost:8080/api
-          AUTH_BACKEND=keycloak
-          EOF
 
       - name: Build production bundle
         # build:deploy = `vite build` (no vue-tsc; test_flip_ui.yml runs the

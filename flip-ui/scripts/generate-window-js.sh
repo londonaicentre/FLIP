@@ -39,17 +39,24 @@ case "${RAW_AUTH_BACKEND}" in
     ;;
 esac
 
-# Single source of truth: the canonical backend-style names used
-# across the rest of the stack (.env.*, compose files, the flip-api
-# container). Vite-specific duplicates used to exist but drifted out
-# of sync on the deploy path and left the bundle with `userPoolId:
-# undefined` at build time — now we read the canonical names directly
-# and the UI picks them up at runtime via window.js.
+# The canonical names used across the rest of the stack (.env.*, compose
+# files, the flip-api container), read at runtime from window.js rather than
+# baked into the bundle, so one build serves every environment.
 RAW_USER_POOL_ID="${AWS_COGNITO_USER_POOL_ID:-}"
 RAW_CLIENT_ID="${AWS_COGNITO_APP_CLIENT_ID:-}"
 RAW_KEYCLOAK_URL="${KEYCLOAK_PUBLIC_URL:-}"
 RAW_KEYCLOAK_REALM="${KEYCLOAK_REALM:-}"
 RAW_KEYCLOAK_CLIENT_ID="${KEYCLOAK_CLIENT_ID:-}"
+RAW_API_URL="${CENTRAL_HUB_API_URL:-}"
+
+# Without it the UI signs in and then fails on every API call. The compose
+# stack and every CI job set it; there is no default that is right anywhere.
+if [ -z "${RAW_API_URL}" ]; then
+  echo "generate-window-js: ERROR — CENTRAL_HUB_API_URL is not set." >&2
+  echo "  Set it to flip-api's public base URL, with /api (e.g. https://<hub>/api), in" >&2
+  echo "  .env.development (local dev) or .env.stag / .env.prod (make deploy-ui)." >&2
+  exit 1
+fi
 
 # The selected backend's ids are required; the other backend's are emitted
 # empty so a stale value can never be picked up by mistake. Empty Cognito
@@ -84,7 +91,7 @@ else
   RAW_CLIENT_ID=""
 fi
 
-AWS_BASE_URL=$(json_str "${CENTRAL_HUB_API_URL:-http://localhost:8080/api}")
+AWS_BASE_URL=$(json_str "${RAW_API_URL}")
 AUTH_BACKEND_JS=$(json_str "${RAW_AUTH_BACKEND}")
 USER_POOL_ID=$(json_str "${RAW_USER_POOL_ID}")
 CLIENT_ID=$(json_str "${RAW_CLIENT_ID}")

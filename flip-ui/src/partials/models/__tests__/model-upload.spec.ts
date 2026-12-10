@@ -20,24 +20,6 @@ import ModelUpload from "@/partials/models/ModelUpload.vue";
 import { ModelUploadModal } from "@/partials/models/selectors";
 import { useAuthStore } from "@/store/auth";
 
-// The component uses route.params.modelId inside uploadFile. Reactive
-// object shared by both uses so tests can flip the id mid-run.
-const mockRoute = {
-    params: {
-        modelId: "model-under-test",
-        projectId: "project-1"
-    } as Record<string, string>
-};
-
-vi.mock("vue-router", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("vue-router")>();
-
-    return {
-        ...actual,
-        useRoute: () => mockRoute
-    };
-});
-
 // Service stubs — we don't want the tests to reach the real axios client.
 const mockCreatePreSignedUrl = vi.fn();
 const mockUploadFileService = vi.fn();
@@ -223,10 +205,6 @@ describe("ModelUpload", () => {
         mockGetModelFileDownloadUrl.mockReset();
         mockSnackbarSuccess.mockReset();
         mockSnackbarError.mockReset();
-        mockRoute.params = {
-            modelId: "model-under-test",
-            projectId: "project-1"
-        };
         // Default: no blacklist. Individual tests re-arm as needed.
         (window as unknown as { BLACKLISTED_MODEL_FILES?: string }).BLACKLISTED_MODEL_FILES = "";
     });
@@ -578,8 +556,8 @@ describe("ModelUpload", () => {
             });
             await flushPromises();
 
-            // `canUpload && COMPLETED || ERROR` used to expose the destructive
-            // action to viewers / after training locked the model.
+            // Delete is destructive: a viewer, or anyone once training has
+            // locked the model, never sees it, whatever the file's status.
             expect(wrapper.find("button[aria-label='Delete model.py']").exists()).toBe(false);
         });
 
@@ -665,7 +643,7 @@ describe("ModelUpload", () => {
             );
             await flushPromises();
 
-            // Parent now passes the completed file back via props.files —
+            // The parent passes the completed file back via props.files —
             // this is the real-world "server confirmed the file" update.
             await wrapper.setProps({
                 files: [
@@ -781,6 +759,23 @@ describe("ModelUpload", () => {
             );
         });
 
+        test("registers a file whose name holds URL syntax under its own path segment", async () => {
+            mockCreatePreSignedUrl.mockResolvedValue(policyFor());
+            mockUploadFileService.mockResolvedValue(undefined);
+            mockProcessScannedFile.mockResolvedValue(undefined);
+
+            const wrapper = mountModelUpload();
+            wrapper.findComponent({ name: "FileUpload" }).vm.$emit(
+                "new-files",
+                makeFileList([makeFile("R&D #1?.py")])
+            );
+            await flushPromises();
+
+            expect(mockProcessScannedFile).toHaveBeenCalledWith(
+                "/files/process-scanned-file/model-under-test/R%26D%20%231%3F.py"
+            );
+        });
+
         test("shows the file as SCANNING once registered", async () => {
             mockCreatePreSignedUrl.mockResolvedValue(policyFor());
             mockUploadFileService.mockResolvedValue(undefined);
@@ -798,8 +793,7 @@ describe("ModelUpload", () => {
 
         test("emits 'uploaded' as soon as the batch is registered", async () => {
             // The server-side scan outcome arrives via the parent's polling,
-            // so there is nothing to wait for here — the old fixed delay only
-            // deferred the first refresh.
+            // so there is nothing to wait for before the first refresh.
             mockCreatePreSignedUrl.mockResolvedValue(policyFor());
             mockUploadFileService.mockResolvedValue(undefined);
             mockProcessScannedFile.mockResolvedValue(undefined);
@@ -937,6 +931,31 @@ describe("ModelUpload", () => {
                 "/files/model/model-under-test/model.py"
             );
             expect(wrapper.emitted("deletedFile")).toBeTruthy();
+        });
+
+        test("a failed delete keeps the file, says so and closes the confirmation", async () => {
+            mockDeleteModelFile.mockRejectedValue(new Error("boom"));
+            const files: FileInfo[] = [
+                {
+                    id: "1",
+                    name: "model #2.py",
+                    size: 1024,
+                    status: FileUploadStatus.COMPLETED
+                }
+            ];
+            const wrapper = mountModelUpload({ files });
+            await flushPromises();
+
+            await wrapper.findAll("li button")[1].trigger("click");
+            await flushPromises();
+            await wrapper.find("[data-test='confirm-modal-continue']").trigger("click");
+            await flushPromises();
+
+            expect(mockDeleteModelFile).toHaveBeenCalledWith("/files/model/model-under-test/model%20%232.py");
+            expect(wrapper.emitted("deletedFile")).toBeFalsy();
+            expect(wrapper.text()).toContain("model #2.py");
+            expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Unable to delete file" }));
+            expect(wrapper.find("[data-test='confirm-modal']").attributes("data-open")).toBe("false");
         });
     });
 
@@ -1076,7 +1095,8 @@ describe("ModelUpload", () => {
             // The zip blob got an object URL and the <a> click was triggered.
             expect(createObjectURLSpy).toHaveBeenCalled();
             expect(clickSpy).toHaveBeenCalled();
-            expect(revokeObjectURLSpy).toHaveBeenCalledWith("blob:zip-fake");
+            // The download starts after the click, so the URL is not revoked in the same tick.
+            expect(revokeObjectURLSpy).not.toHaveBeenCalled();
 
             createObjectURLSpy.mockRestore();
             revokeObjectURLSpy.mockRestore();

@@ -83,7 +83,7 @@
             <slot />
         </div>
 
-        <!-- MOBILE MENU (popover panel, unchanged behavior) -->
+        <!-- MOBILE MENU (popover panel) -->
         <TransitionRoot as="template" :show="open">
             <div class="xl:hidden">
                 <TransitionChild
@@ -169,10 +169,8 @@ import useNavigation from "@/composables/navigation";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
 
 export interface IAIHeaderProps {
-    // Kept for backwards-compat with callers that still pass `:title`. The
-    // page itself owns its title now (rendered inside the page body), so this
-    // prop is read but not displayed — removing it later is a separate clean-up
-    // touching every layout that mounts AiHeader.
+    // Accepted but not displayed: the page owns its title (rendered inside the
+    // page body). MainLayout.vue passes it.
     title: string;
     currentPage: string;
     isDark: boolean;

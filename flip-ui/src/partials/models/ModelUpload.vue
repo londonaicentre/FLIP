@@ -215,7 +215,6 @@
 <script lang="ts" setup>
 import JSZip from "jszip";
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
 
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
@@ -224,6 +223,7 @@ import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import { usePermissions } from "@/composables/usePermissions";
 import { IS_DEMO } from "@/demo/bootstrap";
 import { BanditFinding, FileInfo, FileUploadStatus } from "@/interfaces/model/types";
+import { apiPath } from "@/services/api-path";
 import { deleteModelFile,
     downloadModelFile,
     getModelFileDownloadUrl,
@@ -231,6 +231,7 @@ import { deleteModelFile,
 import { JobType } from "@/services/model-service";
 import { createPreSignedUrl, FileTooLargeError, uploadFile as uploadFileService } from "@/utils/file";
 import { formatBytes, getRandomId } from "@/utils/helpers";
+import { saveBlob } from "@/utils/save-blob";
 import { Snackbar } from "@/utils/snackbar";
 
 import FileUpload from "./FileUpload.vue";
@@ -257,7 +258,6 @@ const props = withDefaults(defineProps<IModelUploadProps>(), {
 const emits = defineEmits(["uploaded", "deletedFile"]);
 
 const { isViewer } = usePermissions();
-const route = useRoute();
 const internalFiles = ref<FileInfo[]>([]);
 const uploadingFiles = ref<FileInfo[]>([]);
 const filesAreUploading = ref<boolean>(false);
@@ -428,7 +428,7 @@ const uploadFile = async (fileList: FileList) => {
             const policy = await createPreSignedUrl(
                 file,
                 "/files/preSignedUrl/model",
-                route.params["modelId"].toString()
+                props.modelId
             );
 
             if (!policy) {
@@ -461,11 +461,7 @@ const uploadFile = async (fileList: FileList) => {
             // server-side and its outcome (COMPLETED / INFECTED / ERROR) reaches
             // us through the parent's model polling — there is nothing to wait
             // for here.
-            const modelId = route.params["modelId"].toString();
-
-            await processScannedFile(
-                `/files/process-scanned-file/${modelId}/${file.name}`
-            );
+            await processScannedFile(apiPath`/files/process-scanned-file/${props.modelId}/${file.name}`);
 
         } catch (error) {
             const erroredFile = uploadingFiles.value.find((uploadingFile) => uploadingFile.name === file.name);
@@ -520,12 +516,23 @@ const confirmDeleteFile = (name: string) => {
 };
 
 const deleteFile = async () => {
+    const name = fileToDelete.value;
+    if (!name) return;
+
     deletingFile.value = true;
-    await deleteModelFile(`/files/model/${props.modelId}/${fileToDelete.value}`);
-    internalFiles.value = [...internalFiles.value.filter(f => f.name !== fileToDelete.value)];
-    emits("deletedFile");
-    deletingFile.value = false;
-    closeFileDeletion();
+    try {
+        await deleteModelFile(apiPath`/files/model/${props.modelId}/${name}`);
+        internalFiles.value = [...internalFiles.value.filter(f => f.name !== name)];
+        emits("deletedFile");
+    } catch {
+        Snackbar.error({
+            title: "Unable to delete file",
+            text: `${name} has not been deleted. Please try again.`
+        });
+    } finally {
+        deletingFile.value = false;
+        closeFileDeletion();
+    }
 };
 
 const closeFileDeletion = () => {
@@ -552,20 +559,12 @@ const downloadAllAsZip = async () => {
         for (let i = 0; i < all.length; i += DOWNLOAD_ALL_CONCURRENCY) {
             const batch = all.slice(i, i + DOWNLOAD_ALL_CONCURRENCY);
             await Promise.all(batch.map(async file => {
-                const path = `/files/model/${props.modelId}/${encodeURIComponent(file.name)}`;
+                const path = apiPath`/files/model/${props.modelId}/${file.name}`;
                 const blob = await downloadModelFile(path);
                 zip.file(file.name, blob);
             }));
         }
-        const archive = await zip.generateAsync({ type: "blob" });
-        const url = URL.createObjectURL(archive);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `model-${props.modelId}-files.zip`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+        saveBlob(await zip.generateAsync({ type: "blob" }), `model-${props.modelId}-files.zip`);
     } catch {
         Snackbar.error({
             title: "Download failed",
@@ -580,7 +579,7 @@ const downloadFile = async (fileName: string) => {
     downloadingFile.value = fileName;
 
     try {
-        const path = `/files/model/${props.modelId}/${encodeURIComponent(fileName)}`;
+        const path = apiPath`/files/model/${props.modelId}/${fileName}`;
         const { url } = await getModelFileDownloadUrl(path);
 
         // Navigate straight to the presigned URL rather than fetching into a
