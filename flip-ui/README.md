@@ -36,7 +36,7 @@ Open `http://localhost:<UI_PORT>` (plain HTTP), with `UI_PORT` set in
 [`.env.development.example`](../.env.development.example).
 
 Sign-in only works on a port the local Keycloak realm registers as a browser origin. The realm registers
-`http://localhost:<UI_PORT>` for whatever `UI_PORT` the env file sets, plus 44350–44359, so the shipped `443`
+`http://localhost:<UI_PORT>` for whatever `UI_PORT` the env file sets, plus 44350–44359, so the shipped `44350`
 and any other free port work. See [deploy/keycloak/README.md](../deploy/keycloak/README.md).
 
 ### Staging and production (AWS)
