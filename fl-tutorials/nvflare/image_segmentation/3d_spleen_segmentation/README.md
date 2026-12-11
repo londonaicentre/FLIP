@@ -219,7 +219,7 @@ Trust (space-separated) instead. With neither, the upload goes to the single ser
 whole mapping to every Trust is safe: an accession exists at exactly one site, and the others report
 it as "no matching scan".
 
-The accession-to-case mapping is fetched at run time from the public `aicentreflip/trust-data` dataset
+The accession-to-case mapping is fetched at run time from the public `londonaicentre/trust-data` dataset
 (the same mock data the Trusts are seeded from), so nothing needs to be checked in. It is cached beside
 the labels directory, so a re-run needs no network. It is read at the data-version tag pinned in
 `trust/.data_version`; set `HF_TRUST_DATA_REVISION=<sha|main>` to read another revision.

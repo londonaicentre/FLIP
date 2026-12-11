@@ -517,7 +517,7 @@ class TestFetchSourceTables:
             fetch_source_tables(self.BASE_URL, cache_dir)
 
         assert isinstance(excinfo.value.__cause__, OSError)
-        assert "huggingface.co/datasets/aicentreflip/trust-data" in str(excinfo.value)
+        assert "huggingface.co/datasets/londonaicentre/trust-data" in str(excinfo.value)
         assert not (cache_dir / "person.csv").exists()
 
     @pytest.mark.parametrize("table", SOURCE_TABLES)

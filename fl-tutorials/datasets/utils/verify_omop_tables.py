@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pandas as pd
 
-HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
+HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "londonaicentre/trust-data")
 # Published tables are read at omop-csv/<project>/ on the data-version TAG the pin names. That is the
 # FLIP#1101 layout — one copy of every table, a data version being a git tag on the dataset — and it
 # is the convention for new code here.

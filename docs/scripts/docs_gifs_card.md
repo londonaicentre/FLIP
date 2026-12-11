@@ -83,9 +83,9 @@ Everything is public and read anonymously. Resolve the ref (a tag, a branch, or 
 read everything at that commit, so a recording published meanwhile cannot mix two sets:
 
 ```text
-https://huggingface.co/api/datasets/aicentreflip/docs-gifs/revision/<ref>       -> {"sha": "<commit>", ...}
-https://huggingface.co/datasets/aicentreflip/docs-gifs/resolve/<commit>/manifest.json
-https://huggingface.co/datasets/aicentreflip/docs-gifs/resolve/<commit>/<category>/<name>.gif
+https://huggingface.co/api/datasets/londonaicentre/docs-gifs/revision/<ref>       -> {"sha": "<commit>", ...}
+https://huggingface.co/datasets/londonaicentre/docs-gifs/resolve/<commit>/manifest.json
+https://huggingface.co/datasets/londonaicentre/docs-gifs/resolve/<commit>/<category>/<name>.gif
 ```
 
 The FLIP docs build does exactly this (`docs/scripts/fetch_docs_gifs.py`, run from `docs/source/conf.py`).

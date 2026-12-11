@@ -72,7 +72,7 @@ from typing import IO
 import pydicom
 import requests
 
-HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
+HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "londonaicentre/trust-data")
 
 DEFAULT_PROJECTS = ["cxr_project"]
 # The one pin for the whole trust dataset — a git tag on the HF dataset. The OMOP side reads the

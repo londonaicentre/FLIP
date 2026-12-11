@@ -175,7 +175,7 @@ make seed-orthanc KIT=GSTT PROJECTS=brain_mri_project DICOM_SOURCE=/abs/dicom TA
 make unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911  # take a project OUT (rows by its person ids, studies by its accessions, as those tables name them) — the move off a re-cut project; other projects untouched
 make unseed KIT=GSTT PROJECTS=… DRY_RUN=1  # counts the PACS half and skips the OMOP half, which has no dry run
 make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot wrapped round the two partitions (slot 3 gets 1), which is a convention, not an invariant (see README "Which partition a trust is seeded with")
-make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on aicentreflip/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc) and commit the trust/.data_manifest.json it writes. DELETE= retires a file from main (earlier tags keep it)
+make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on londonaicentre/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc) and commit the trust/.data_manifest.json it writes. DELETE= retires a file from main (earlier tags keep it)
 make test-trust-data-tools  # publisher + Makefile pytest (tests/, ensure-seeded among them) + ruff, and shellcheck over seed_trust.sh
 make check-governance KIT=GSTT   # Validate the trust's governance document — both halves, on the host's Python (no project sync), starts nothing
 make omop-db-roles KIT=GSTT      # Re-apply the OMOP read-only role's grants in the RUNNING omop-db from the script its image ships; upgrade-trust runs it after the recreate (the postgres entrypoint only runs it at first initdb)
@@ -351,7 +351,7 @@ make -C trust remove-stray-studies KIT=BDMS PROJECTS=arkplus_project DRY_RUN=1  
 **Trust data has one path — seeding (FLIP#1101/#1187).** `make up` starts each trust's omop-db and
 Orthanc on empty volumes and then seeds them from the published canonical tables at the version
 pinned in `trust/.data_version` — the one pin for OMOP and Orthanc together, a data version being a
-git tag on `aicentreflip/trust-data`. Only an empty store is seeded, so a pin bump is an explicit
+git tag on `londonaicentre/trust-data`. Only an empty store is seeded, so a pin bump is an explicit
 re-seed (the release checklist names it).
 
 **Trust data has one path: seeding (FLIP#1101/#1187).** `make up` starts each trust's omop-db and
@@ -408,7 +408,7 @@ then loads on its own (`make -C trust/omop-db load-dicom-vocab` with the kit's `
 service needs it at run time (data-access-api's modality chart LEFT JOINs `omop.concept`), only OMOP rows that
 reference DICOM attribute concepts.
 
-**One copy of every artefact; a data version is a git tag.** `aicentreflip/trust-data` holds each
+**One copy of every artefact; a data version is a git tag.** `londonaicentre/trust-data` holds each
 file once, at an unversioned path on `main` (`omop-csv/<project>/`, `dicom/<project>.tar.gz`). A data
 version is a tag on that dataset, and `trust/.data_version` is the ONE pin, for OMOP and Orthanc
 together: every consumer (`omop_db_tools.dataset`, `seed_orthanc.py`, the

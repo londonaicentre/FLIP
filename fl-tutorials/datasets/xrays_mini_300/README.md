@@ -13,7 +13,7 @@ limitations under the License.
 
 # xrays_mini_300
 
-Reference chest X-ray dataset behind the `xray_classification` tutorial, used by both the NVIDIA FLARE and Flower versions. Sourced from the `xrays_mini_300/` subtree of the Hugging Face dataset `aicentreflip/flip-fl-base-test-data`.
+Reference chest X-ray dataset behind the `xray_classification` tutorial, used by both the NVIDIA FLARE and Flower versions. Sourced from the `xrays_mini_300/` subtree of the Hugging Face dataset `londonaicentre/tutorials-xray-classification`.
 
 Download it from the repository root (the target is in the fl-tutorials Makefile; see [`../README.md`](../README.md)):
 

@@ -124,7 +124,7 @@ cause. (Older app copies die with torch's opaque `num_samples=0` instead.)
 **between the image pull and training**, with `FLIP_PROJECT_ID` exported. Since FLIP#776 the spleen uploader is
 in-tree at `fl-tutorials/datasets/spleen/upload_spleen_labels_to_xnat.py` (the shared dataset-tooling tree)
 — **no private repo required**. It resolves each trust's XNAT project by `secondary_ID == <FLIP project_id>`,
-fetches the accession→MSD-case mapping at run time from the public `aicentreflip/trust-data` dataset
+fetches the accession→MSD-case mapping at run time from the public `londonaicentre/trust-data` dataset
 (`omop-csv/spleen_project/image_occurrence.csv` at the pinned data-version tag, which also carries `source_trust`), and writes each
 label into the scan's existing `NIFTI` resource, renaming `input_` → `label_`. The XNAT protocol work lives in
 `flip.xnat` (`flip-utils/flip/xnat/`), also exposed as the `flip-xnat` CLI.

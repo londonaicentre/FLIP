@@ -109,7 +109,7 @@ For a real model we ran 2 rounds of 300 epochs on Ark+ (about 1.9k images per si
 rate decaying over the first 200 epochs and sample images saved every 25. The samples looked like
 chest X-rays from about epoch 150, much like the ones at the top. The run took 5 h 05 min on one
 RTX 5090. It is published in
-[`aicentreflip/tutorials-xray-diffusion`](https://huggingface.co/aicentreflip/tutorials-xray-diffusion). The settings:
+[`londonaicentre/tutorials-xray-diffusion`](https://huggingface.co/londonaicentre/tutorials-xray-diffusion). The settings:
 
 ```json
 "GLOBAL_ROUNDS": 2,

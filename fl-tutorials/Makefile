@@ -102,7 +102,7 @@ help:
 
 help-data:
 	@echo "Trust-data publishing (make -C fl-tutorials <verb>): each project's OMOP tables and DICOM set, as"
-	@echo "published to aicentreflip/trust-data at the version trust/.data_version pins."
+	@echo "published to londonaicentre/trust-data at the version trust/.data_version pins."
 	@echo ""
 	@echo "Check the published tables still come out of the converters (no image download). reproduce-<d>-omop"
 	@echo "runs fetch-<d>-metadata-table, build-<d>-omop-tables, verify-<d>-omop-tables in turn; each runs alone too:"

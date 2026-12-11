@@ -232,7 +232,7 @@ The plaintext keys aren't recoverable — only the hash is on disk. If you didn'
 
 All mock trust data — the canonical OMOP tables and the per-project DICOM sets — comes from one
 public Hugging Face dataset,
-[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data), which
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data), which
 holds **exactly one copy of every artefact at an unversioned path**, one pair per project:
 
 ```

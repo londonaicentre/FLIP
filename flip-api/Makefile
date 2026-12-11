@@ -201,7 +201,7 @@ capture_demo_project: ## Capture a project as public-demo fixtures: EXTRA_ARGS="
 # Prereqs: the MSD labels downloaded locally (`make -C fl-tutorials download-spleen-data
 # NUM_CASES=41`) and XNAT credentials in the environment (XNAT_USER / XNAT_PASS, or XNAT_HOST too
 # when not using SPLEEN_XNAT_URLS). The accession-to-case mapping is fetched at run time from the
-# public aicentreflip/trust-data dataset, so no private repo is required (FLIP#776).
+# public londonaicentre/trust-data dataset, so no private repo is required (FLIP#776).
 # Absolute paths: the command runs with cwd=SPLEEN_ENRICHMENT_CWD (the shared dataset-tooling
 # dir, two levels below the repo root), so relative paths written from flip-api/ would not
 # resolve there.

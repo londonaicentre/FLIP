@@ -62,12 +62,12 @@ for why the plan is pooled and the measured per-center figures.
 
 | Dataset | Source | Output under `fl-tutorials/data/` | Consumed by |
 | --- | --- | --- | --- |
-| xray | HF `aicentreflip/flip-fl-base-test-data` | `xrays_mini_300/{accession-resources/, dataframe.csv}` | xray_classification (both backends); image_generation/xray_diffusion (smoke only) |
+| xray | HF `londonaicentre/tutorials-xray-classification` | `xrays_mini_300/{accession-resources/, dataframe.csv}` | xray_classification (both backends); image_generation/xray_diffusion (smoke only) |
 | spleen | MSD Task09_Spleen (`NUM_CASES`, default 10) | `spleen/{images/, dataframe.csv}` | 3d_spleen_segmentation + evaluation (**both backends**); enrichment labels |
-| spleen checkpoint | HF `aicentreflip/flip-fl-base-test-data` | `model_checkpoints/model.pt` | 3d_spleen_segmentation_evaluation |
+| spleen checkpoint | HF `londonaicentre/tutorials-evaluation-3d-seg-model` | `model_checkpoints/model.pt` | 3d_spleen_segmentation_evaluation |
 | brain_mri | MSD Task01_BrainTumour (`download-brain-mri-msd-raw`, 7.6 GB; `NUM_CASES` for the simulator layout) | `Task01_BrainTumour/`, `brain_mri/{images/, dataframe.csv, dicom/, source/, canonical/}` | image_generation/brain_mri_ldm_stage1_autoencoder + image_generation/brain_mri_ldm_stage2_diffusion (3-D, 96³, four MR sequences); the mock trust data via `seed-brain-mri` |
-| arkplus | HF `aicentreflip/tutorials-arkplus-cxr-classification` | `arkplus/site{1,2}[,_holdoff]/` | the three Ark+ tutorials and image_generation/xray_diffusion (FLARE); the mock trust data via `seed-arkplus` |
-| synthea | Synthea in OMOP, 29,028 synthetic persons (`omop-csv/synthea_ehr_project` on `aicentreflip/trust-data`) | `synthea/{dataframe.csv, sites.csv, site{1,2}/dataframe.csv}` | ehr_risk_prediction (both backends); on the platform the same data goes into each trust's OMOP via `make -C trust load-synthea-ehr` |
+| arkplus | HF `londonaicentre/tutorials-arkplus-cxr-classification` | `arkplus/site{1,2}[,_holdoff]/` | the three Ark+ tutorials and image_generation/xray_diffusion (FLARE); the mock trust data via `seed-arkplus` |
+| synthea | Synthea in OMOP, 29,028 synthetic persons (`omop-csv/synthea_ehr_project` on `londonaicentre/trust-data`) | `synthea/{dataframe.csv, sites.csv, site{1,2}/dataframe.csv}` | ehr_risk_prediction (both backends); on the platform the same data goes into each trust's OMOP via `make -C trust load-synthea-ehr` |
 | ad_biomarkers | the user's own ADNI download (access-controlled; `convert-adni-cohort ADNI_DIR=`, no download target) | `ad_biomarkers/{dataframe.csv, site{1,2}/dataframe.csv, cohort_summary.json}` | biomarker_causal_discovery (both backends); `make -C trust load-adni-cohort` seeds a local trust from it |
 | prostate | Zenodo PI-CAI + `picai_labels` (GitHub) | `prostate/{images/, labels/, zonal_labels/, clinical_information/, dicom/, nifti/, sites/<CENTER>/}` | 3d_prostate_segmentation (Flower) |
 | weights | the Hugging Face hub; the raw Ark+ checkpoint from its authors' Dropbox (full sha256 checked; `weights/fetch_weights.py` lists them) | `weights/<hash-named filename>` (flat, e.g. `medicalnet_resnet50_23datasets-ff48a622.pth`) | autoencoder via its own `make weights`, which converts the file into `app_files/` to be uploaded with the app — FL apps never download at run time (FLIP#1206); the stage-2 diffusion tutorial's `make prepare-checkpoint` (the published autoencoder); the three Ark+ tutorials convert the raw Ark+ checkpoint in place (`make download-raw-checkpoint`, `make prepare-checkpoint`) |
@@ -178,7 +178,7 @@ All share one contract in [`utils/`](utils/) and one verification gate.
 ### Where the DICOMs live (FLIP#1221)
 
 MSD Task09_Spleen and Task01_BrainTumour are open data, so FLIP does not re-host DICOMs cut from
-them. What `aicentreflip/trust-data` carries for those two projects is **the OMOP tables and the
+them. What `londonaicentre/trust-data` carries for those two projects is **the OMOP tables and the
 metadata table they were built from** (`omop-csv/<project>/`, `omop-csv/<project>/source/`); the
 DICOM set is regenerated on demand from the MSD archive by a deterministic converter
 (`utils/dicom_writer.py` — every UID, date and identity a pure function of the case id, so two
@@ -286,7 +286,7 @@ members only), along with the DICOM write and the metadata extraction, because t
 not come from a public dataset the way MSD spleen does.
 
 So the provenance chain recorded here starts at the DICOM metadata table, published beside its
-outputs at `omop-csv/cxr_project/source/dicom_metadata.csv` on `aicentreflip/trust-data`, read at
+outputs at `omop-csv/cxr_project/source/dicom_metadata.csv` on `londonaicentre/trust-data`, read at
 the pinned data-version tag.
 There is no regeneration path to offer and no root needed:
 
@@ -348,7 +348,7 @@ Three shape differences from spleen and cxr, each inherited from what the datase
 `person_id` is PI-CAI's numeric `patient_id` (five digits), clear of the nine-digit NHS-number
 prefixes of spleen/cxr and of Synthea's band. PI-CAI is **CC BY-NC 4.0** (images and labels),
 which the dataset card records — the prostate-derived content is the one non-commercial part of
-`aicentreflip/trust-data`.
+`londonaicentre/trust-data`.
 
 ### The shared contract
 

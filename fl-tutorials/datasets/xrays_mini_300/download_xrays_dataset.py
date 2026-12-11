@@ -15,8 +15,11 @@ import shutil
 
 from huggingface_hub import snapshot_download
 
-REPO_ID = "aicentreflip/flip-fl-base-test-data"
-# The repo's internal layout nests the dataset under a folder matching the repo's own name.
+REPO_ID = "londonaicentre/tutorials-xray-classification"
+# Pinned to a commit, so a later push to the dataset's main cannot change what the tutorial trains on.
+REVISION = "bed4df8ef7cb56ce486fe4d8436a84e005e9b9e5"
+# The dataset nests its files under the repo's former name, flip-fl-base-test-data, which releases before the
+# rename still read.
 REPO_SUBDIR = "flip-fl-base-test-data/xrays_mini_300"
 
 
@@ -33,6 +36,7 @@ def download_xrays_dataset(cache_dir: str, output_dir: str, repo_id: str = REPO_
     snapshot_download(
         repo_id=repo_id,
         repo_type="dataset",
+        revision=REVISION,
         local_dir=cache_dir,
         allow_patterns=[f"{REPO_SUBDIR}/*"],
     )

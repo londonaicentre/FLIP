@@ -16,7 +16,7 @@ This is the populate side of the EHR risk-prediction tutorial
 ``query.sql`` reads ``omop.person`` / ``omop.condition_occurrence`` / ``omop.visit_occurrence``,
 but the shipped mock OMOP carries no condition rows at all — so without this loader the cohort
 query returns nothing. Here we download six OMOP CDM tables of a fully synthetic 29,028-person
-Synthea cohort from ``aicentreflip/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
+Synthea cohort from ``londonaicentre/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
 anonymous HTTPS, about 120 MB: the extract the tutorial's query reads, not a whole CDM) and append
 this trust's share into a **running** trust database, the same seed-once model as
 ``load_core_vocab.sh``.
@@ -57,9 +57,9 @@ from sqlalchemy import Connection, Engine, create_engine, text
 
 from omop_db_tools.config import get_settings
 
-# The tutorial's extract of a 29,028-person Synthea cohort on aicentreflip/trust-data. The Makefile
+# The tutorial's extract of a 29,028-person Synthea cohort on londonaicentre/trust-data. The Makefile
 # passes the URL at the data version trust/.data_version pins; this default is the same tree on main.
-DEFAULT_BASE_URL = "https://huggingface.co/datasets/aicentreflip/trust-data/resolve/main/omop-csv/synthea_ehr_project"
+DEFAULT_BASE_URL = "https://huggingface.co/datasets/londonaicentre/trust-data/resolve/main/omop-csv/synthea_ehr_project"
 SOURCE_TABLES = ("person", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 # Columns the derivation reads: upstream schema drift must fail loudly here, not surface as an
@@ -138,7 +138,7 @@ def fetch_source_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFram
                 path.unlink(missing_ok=True)
                 raise SystemExit(
                     f"❌ Could not download {url}: {err}\n"
-                    "   Is that data version tagged on https://huggingface.co/datasets/aicentreflip/trust-data ?"
+                    "   Is that data version tagged on https://huggingface.co/datasets/londonaicentre/trust-data ?"
                 ) from err
         frame = pd.read_csv(path, dtype=_SOURCE_VALUE_DTYPES, low_memory=False)
         missing = [column for column in REQUIRED_SOURCE_COLUMNS[table] if column not in frame.columns]

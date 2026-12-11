@@ -29,7 +29,7 @@ use.
 ## Using the database (dev trust stacks)
 
 The mock data for the dev trusts is the canonical per-project tables published to the public
-Hugging Face dataset [`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data)
+Hugging Face dataset [`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data)
 (`omop-csv/<project>/`), fetched anonymously over HTTPS — no AWS CLI or credentials required.
 `make -C trust up-trust` starts the container on an empty data dir — the image's init scripts create
 the schema and the `data_analyst_reader` role (the compose file passes `DATA_ACCESS_POSTGRES_PASSWORD`
@@ -123,7 +123,7 @@ rows**. The EHR risk-prediction tutorial
 runs a cohort query over person demographics, conditions, visits, observations, measurements and
 deaths, so it needs those tables populated. `load-synthea-ehr` fetches a fully synthetic
 29,028-person Synthea cohort from
-[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data)
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data)
 (`omop-csv/synthea_ehr_project` at the pinned data version; anonymous HTTPS, no credentials,
 ~120 MB, downloaded at run time and cached under `data/synthea-ehr/`, never committed — remove a
 cache from before data version `20261211`, which holds another cohort) and appends each trust's `person_id`-modulo slice into a

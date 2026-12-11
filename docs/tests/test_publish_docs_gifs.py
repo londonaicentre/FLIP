@@ -199,7 +199,7 @@ class TestPublish:
     def publish(self, publisher, tree, api, branch="main", *, new_branch=False, dry_run=False):
         ops = self.ops(publisher, tree)
         return publisher.publish(
-            api, VERSION, ops, "aicentreflip/docs-gifs", branch, new_branch=new_branch, dry_run=dry_run
+            api, VERSION, ops, "londonaicentre/docs-gifs", branch, new_branch=new_branch, dry_run=dry_run
         )
 
     def test_one_commit_on_the_branch_and_nothing_else(self, publisher, tree, capsys):
@@ -207,7 +207,7 @@ class TestPublish:
         assert self.publish(publisher, tree, api) == "sha-1"
         assert [commit["branch"] for commit in api.commits] == ["main"]
         assert api.created_branches == []
-        assert "https://huggingface.co/datasets/aicentreflip/docs-gifs/tree/main" in capsys.readouterr().out
+        assert "https://huggingface.co/datasets/londonaicentre/docs-gifs/tree/main" in capsys.readouterr().out
 
     def test_a_new_branch_is_cut_from_main_before_the_commit(self, publisher, tree):
         api = FakeApi()
