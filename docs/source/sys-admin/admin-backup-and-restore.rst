@@ -331,7 +331,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
    **Do not delete a trust on the hub and register it again to give it new credentials**
    (``make -C deploy/aws delete-trust NAME=<trust-name> HUB=<env>``). Deleting a
    trust also deletes its records on the hub: its task queue, project and model links, FL job participation, metrics
-   and logs, cohort results, cohort snapshot and imaging status, and user roles scoped to it.
+   and logs, cohort results, cohort snapshot and imaging status, and user roles scoped to it. It also retires the
+   trust's FL slot for good, so the hub needs a free one for the new registration.
 
 ************************
 Trust node on Kubernetes

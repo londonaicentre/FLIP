@@ -89,3 +89,23 @@ def test_session_error_is_500(client, mock_session, method, attr, path):
     resp = client.request(method, path)
     assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert "boom" in resp.text
+
+
+# ---------------------------------------------------------------------
+# disable_client
+# ---------------------------------------------------------------------
+
+
+def test_disable_client_passes_the_name_to_the_fl_server(client, mock_session):
+    resp = client.post("/disable_client/Trust_3")
+
+    assert resp.status_code == status.HTTP_204_NO_CONTENT
+    mock_session.disable_client.assert_called_once_with("Trust_3")
+
+
+@pytest.mark.parametrize("name", ["Trust 3", "Trust_3;shutdown", "a" * 65, "@ALL"])
+def test_disable_client_refuses_a_name_that_is_not_a_slot_name(client, mock_session, name):
+    resp = client.post(f"/disable_client/{name}")
+
+    assert resp.status_code == 422
+    mock_session.disable_client.assert_not_called()

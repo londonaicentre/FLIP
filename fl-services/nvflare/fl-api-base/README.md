@@ -63,6 +63,7 @@ These are the only endpoints the API serves besides `/` and `/health/`: the Hub 
 | `/abort_job/{job_id}` | DELETE | Abort a job, running or still waiting to be scheduled (FLARE marks a waiting one `FINISHED:ABORTED`). |
 | `/check_server_status` | GET | FLARE server status. |
 | `/check_client_status` | GET | Per-client status; `?targets=<name>` (repeatable) to filter, otherwise all clients. |
+| `/disable_client/{client_name}` | POST | Make the FL server refuse a client name (the FL kit slot of a deleted trust). The server forgets it when replaced, so the Hub repeats it before each job. |
 
 All of these wrap `FLIP_Session` except `upload_app`, which only stages files and config.
 

@@ -12,8 +12,8 @@
 
 """Hard-delete a single trust on the hub (deploy-time CLI).
 
-Removes the trust row entirely so the slot can be UI-re-registered cleanly
-(name free, FL kit slot free, no archived row left behind). Handles the
+Removes the trust row entirely so the name can be registered again (no archived
+row left behind) and retires the trust's FL kit slot. Handles the
 trust.id FK landscape explicitly — the schema has eleven tables that reference
 trust.id and none of them declare ON DELETE CASCADE, so a naive
 ``session.delete(trust)`` would fail with a foreign-key violation. This
@@ -25,7 +25,7 @@ flip_api.db.models.user_models)::
 
     | Table                    | FK field                  | Strategy        |
     |--------------------------|---------------------------|-----------------|
-    | fl_kit_slot              | assigned_to_trust_id      | NULL the FK     |
+    | fl_kit_slot              | assigned_to_trust_id      | NULL + retire   |
     | fl_job_trust             | trust_id (PK part)        | DELETE rows     |
     | fl_metrics               | trust (NOT NULL)          | DELETE rows     |
     | fl_logs                  | trust (nullable)          | DELETE rows     |
@@ -40,15 +40,16 @@ flip_api.db.models.user_models)::
 For the nullable FKs we could either NULL or DELETE — DELETE makes the
 intent clearer (a metric/log/result tied to a now-gone trust serves no
 purpose and would orphan stats in the UI). The fl_kit_slot row is the
-exception: NULL'ing reclaims the slot for future registrations, which is
-the whole point of the delete.
+exception: it is kept, unassigned and retired. The slot's FL kit was issued
+once and the deleted trust may still hold a copy, so no later trust is given
+that slot (FLIP#2550); ``add-fl-kits`` makes a new one.
 
 Contract:
 
 - **stdout** — a single JSON object:
 
   - ``status: "deleted"`` — hard-delete succeeded. Includes ``trust_id``,
-    ``name``, ``freed_fl_kit_slot``, and a ``dependent_rows_deleted`` dict
+    ``name``, ``retired_fl_kit_slot``, and a ``dependent_rows_deleted`` dict
     summarising the cascade.
   - ``status: "not_found"`` — no trust with that name; nothing to do.
     Includes ``name``.
@@ -64,6 +65,7 @@ ECS task (mirrors the ``register-trusts.sh`` pattern). For local dev:
 
 import argparse
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlmodel import Session, delete, select
@@ -85,6 +87,7 @@ from flip_api.db.models.main_models import (
 )
 from flip_api.db.models.user_models import UserRole
 from flip_api.domain.schemas.actions import TrustAuditAction
+from flip_api.fl_services.services.fl_service import disable_retired_clients
 from flip_api.trusts_services.utils.audit_helper import audit_trust_action
 from flip_api.utils.logger import logger
 
@@ -125,16 +128,15 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
     trust_id = trust.id
     trust_name = trust.name
 
-    # NULL the FL kit slot first so the row can be reclaimed by a future
-    # registration. Done before the dependent-rows pass so a partial run
-    # doesn't leave the slot stuck assigned to a half-deleted trust.
-    freed_slot: str | None = None
+    # Unassign and retire the FL kit slot: registration never claims a retired slot.
+    retired_slot: str | None = None
     slot = session.exec(select(FLKitSlot).where(FLKitSlot.assigned_to_trust_id == trust_id)).first()
     if slot is not None:
         slot.assigned_to_trust_id = None
         slot.assigned_at = None
+        slot.retired_at = datetime.now(timezone.utc)
         session.add(slot)
-        freed_slot = slot.slot_name
+        retired_slot = slot.slot_name
 
     # Delete dependent rows table-by-table. SQLAlchemy's bulk `delete()`
     # is one statement per table — faster than a row-by-row session.delete()
@@ -174,18 +176,21 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
     # path where invalidation matters.
     trust_key_cache.invalidate()
 
+    if retired_slot is not None:
+        disable_retired_clients(session)
+
     logger.info(
-        "Hard-deleted trust %r (id=%s) — freed FL kit slot %r, dependent rows: %s.",
+        "Hard-deleted trust %r (id=%s) — retired FL kit slot %r, dependent rows: %s.",
         trust_name,
         trust_id,
-        freed_slot,
+        retired_slot,
         deleted_counts,
     )
     return {
         "status": "deleted",
         "trust_id": str(trust_id),
         "name": trust_name,
-        "freed_fl_kit_slot": freed_slot,
+        "retired_fl_kit_slot": retired_slot,
         "dependent_rows_deleted": deleted_counts,
     }
 

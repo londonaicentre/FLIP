@@ -76,6 +76,31 @@ def test_exhausted_pool_raises_and_commits_nothing(mock_resolve, session):
     assert slots[0].assigned_to_trust_id is not None
 
 
+@patch("flip_api.scripts.delete_trust.disable_retired_clients")
+@patch("flip_api.trusts_services.services.register_trust.resolve_fl_kit_slot_names")
+def test_a_deleted_trusts_slot_is_retired_and_never_claimed_again(mock_resolve, mock_disable, session):
+    """The slot's FL kit was issued to the deleted trust, so the next trust gets a higher slot, or none (#2550)."""
+    from flip_api.scripts.delete_trust import delete_one_trust
+
+    mock_resolve.return_value = ["Trust_711", "Trust_712"]
+    first = register_trust(name="Leaving Trust", code="LVT", region=None, session=session)
+    assert first.fl_kit_slot.slot_name == "Trust_711"
+
+    assert delete_one_trust("Leaving Trust", session)["retired_fl_kit_slot"] == "Trust_711"
+
+    session.expire_all()
+    retired = session.exec(select(FLKitSlot).where(FLKitSlot.slot_name == "Trust_711")).one()
+    assert retired.assigned_to_trust_id is None
+    assert retired.retired_at is not None
+
+    second = register_trust(name="Joining Trust", code="JNT", region=None, session=session)
+    assert second.fl_kit_slot.slot_name == "Trust_712"
+
+    with pytest.raises(NoFreeKitSlotError, match="No FL kit slots available"):
+        register_trust(name="Third Trust", code="TRD", region=None, session=session)
+    session.rollback()
+
+
 @patch("flip_api.trusts_services.services.register_trust.resolve_fl_kit_slot_names")
 def test_free_slot_the_source_no_longer_names_is_not_claimed(mock_resolve, session):
     """A kit withdrawn after its row was seeded (deleted from S3, say) is not handed out,

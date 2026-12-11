@@ -314,6 +314,10 @@ restart. Every complete kit in S3 can be claimed, so delete a kit there rather t
 handed out; a trust that already holds that slot keeps it. On Flower, delete only the private key: the public key
 keeps the number from being used again, and the hub's log then lists that slot as not claimable.
 
+Deleting a trust (``make -C deploy/aws delete-trust``) retires its slot. The slot's FL kit was issued to that trust,
+which may still hold a copy, so the hub never gives the slot to another trust and each deletion uses one up. On
+NVFLARE the hub also tells the FL server to refuse the retired name.
+
 .. warning::
 
    If a run stops part-way, it prints what it uploaded. A kit that is not complete on every net is never
@@ -422,6 +426,11 @@ Two more things to plan for:
   caveat: Postgres applies ``XNAT_DATASOURCE_*`` only at the first initdb of the ``xnat-db`` volume, so a rotated value
   must also be applied to the live database. See ``make generate-xnat-credentials FORCE=1`` and the
   ``ALTER ROLE`` commands it prints.
+- **The FL kit does not rotate with it.** The trust keeps its slot, and with it the same NVFLARE client key or Flower
+  SuperNode key, which stays valid. If that key was exposed too, the only way to give the trust a new one today is
+  to delete the trust and register it again: the deletion retires the slot and the new registration takes one that
+  has never been issued. That also deletes the trust's records on the hub (:ref:`admin-backup-and-restore`), so
+  do it only for an FL key known to be exposed.
 
 Rotating a trust that has no FL kit slot fails rather than minting keys the trust could not use: reclaiming a slot
 is a separate operation.
