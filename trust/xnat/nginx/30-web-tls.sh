@@ -10,26 +10,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# The XNAT web UI's certificate (FLIP#2524), run by the nginx image's entrypoint before nginx starts.
+# The certificate of the trust's web UIs (FLIP#2524, #2549), run by the nginx image's entrypoint before
+# nginx starts. Every listener of 40-web-proxy-listeners.sh serves it.
 #
-# /etc/nginx/tls is the trust's XNAT tls/ folder. A site's own certificate is copied in as tls.crt and
-# tls.key by `make -C trust/xnat xnat-tls` from the kit's XNAT_TLS_CERT_FILE/XNAT_TLS_KEY_FILE, which
-# also removes self-signed.names; it is used as it is. With none, this makes a CA for the trust (ca.crt,
-# to install on clinicians' machines) and a server certificate it signs for localhost, 127.0.0.1 and
-# XNAT_TLS_HOSTNAMES. A CA rather than one self-signed certificate: Python 3.13 verifies with
-# VERIFY_X509_STRICT, which refuses a self-signed server certificate as its own trust anchor.
+# /etc/nginx/tls is the XNAT tree's tls/ folder on Compose, a volume of its own on Kubernetes. A site's own
+# certificate is in it as tls.crt and tls.key, with no self-signed.names, and is used as it is: on Compose
+# `make -C trust/xnat web-tls` copies it from the kit's WEB_TLS_CERT_FILE/WEB_TLS_KEY_FILE, on Kubernetes
+# it is the Secret webProxy.tls.existingSecret. With none, this makes a CA for the trust (ca.crt, to install
+# on clinicians' machines) and a server certificate it signs for localhost, 127.0.0.1 and WEB_TLS_HOSTNAMES.
+# A CA rather than one self-signed certificate: Python 3.13 verifies with VERIFY_X509_STRICT, which refuses
+# a self-signed server certificate as its own trust anchor.
 #
-# The CA is name-constrained to those names, so the machines that trust it accept it for XNAT and
-# nothing else, and its key, beside nginx's, is worth no more than the server key. So a change to the
-# names makes a new CA, which clinicians must install again; the server certificate is re-issued under
+# The CA is name-constrained to those names, so the machines that trust it accept it for this trust's web
+# UIs and nothing else, and its key, beside nginx's, is worth no more than the server key. So a change to
+# the names makes a new CA, which clinicians must install again; the server certificate is re-issued under
 # the same CA when it is 30 days from expiry.
 set -eu
 
 dir=/etc/nginx/tls
-log() { echo "30-xnat-tls.sh: $*"; }
+log() { echo "30-web-tls.sh: $*"; }
 remind() {
-	log "WARNING: $1 Give clinicians its CA, xnat-data/tls/ca.crt in the XNAT data dir,"
-	log "         or set XNAT_TLS_CERT_FILE and XNAT_TLS_KEY_FILE in the kit to the site's own."
+	log "WARNING: $1 Give clinicians its CA, ca.crt in this folder (xnat-data/tls/ on Compose),"
+	log "         or set WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE in the kit to the site's own."
 }
 
 if [ -f "$dir/tls.crt" ] && [ -f "$dir/tls.key" ] && [ ! -f "$dir/self-signed.names" ]; then
@@ -38,7 +40,7 @@ if [ -f "$dir/tls.crt" ] && [ -f "$dir/tls.key" ] && [ ! -f "$dir/self-signed.na
 fi
 [ -w "$dir" ] || { log "ERROR: $dir is not writable by uid $(id -u); nginx has no certificate"; exit 1; }
 
-names="$({ printf 'localhost\n127.0.0.1\n'; printf '%s\n' "${XNAT_TLS_HOSTNAMES:-}" | tr ',[:blank:]' '\n'; } \
+names="$({ printf 'localhost\n127.0.0.1\n'; printf '%s\n' "${WEB_TLS_HOSTNAMES:-}" | tr ',[:blank:]' '\n'; } \
 	| grep -v '^$' | sort -u | tr '\n' ',' | sed 's/,$//')"
 # Each name as an X.509 general name: an IPv4 address, else a DNS name. $1 is the suffix an address
 # takes (its mask, in a name constraint), $2 the prefix every name takes.
@@ -63,7 +65,7 @@ umask 077
 if ! $same_names || [ ! -f "$dir/ca.key" ] || [ ! -f "$dir/ca.crt" ]; then
 	[ -f "$dir/ca.crt" ] && log "WARNING: the names changed (now $names): a new CA replaces the one clinicians installed."
 	openssl req -x509 -new -newkey rsa:3072 -nodes -sha256 -days 3650 \
-		-subj "/O=FLIP/CN=FLIP XNAT CA $(date -u +%Y%m%d%H%M%S)" \
+		-subj "/O=FLIP/CN=FLIP trust web CA $(date -u +%Y%m%d%H%M%S)" \
 		-addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
 		-addext "keyUsage=critical,keyCertSign,cRLSign" \
 		-addext "nameConstraints=critical,$(general_names /255.255.255.255 'permitted;')" \
@@ -81,7 +83,7 @@ subjectAltName=$(general_names '' '')
 subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid
 EOF
-openssl req -new -newkey rsa:2048 -nodes -subj "/O=FLIP/CN=FLIP XNAT" -keyout "$work/tls.key" -out "$work/tls.csr" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj "/O=FLIP/CN=FLIP trust web UIs" -keyout "$work/tls.key" -out "$work/tls.csr" 2>/dev/null
 openssl x509 -req -sha256 -days 825 -in "$work/tls.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" \
 	-CAcreateserial -CAserial "$work/ca.srl" -extfile "$work/ext.cnf" -out "$work/tls.crt" 2>/dev/null
 cat "$work/tls.crt" "$dir/ca.crt" > "$dir/tls.crt"

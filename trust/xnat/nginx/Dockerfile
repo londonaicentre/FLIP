@@ -13,19 +13,17 @@
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}
 
-# openssl: 30-xnat-tls.sh makes the self-signed certificate when the site gives none (FLIP#2524).
+# The trust's web proxy (FLIP#2549). openssl: 30-web-tls.sh makes the certificate when the site gives none.
 RUN apk add --no-cache openssl
 
-# Copy your custom nginx.conf into the correct location
-# This will overwrite the nginx.conf included in the base image
 COPY custom-nginx.conf /etc/nginx/nginx.conf
-# Run by the base image's entrypoint before nginx starts.
-COPY --chmod=755 30-xnat-tls.sh /docker-entrypoint.d/30-xnat-tls.sh
+# Run by the base image's entrypoint, in this order, before nginx starts.
+COPY --chmod=755 30-web-tls.sh 40-web-proxy-listeners.sh /docker-entrypoint.d/
 
 # Fix permissions while still root: cache dirs and the pid file are created
 # by the base image owned by root; the nginx user needs write access to them.
-# Compose runs the image as the kit's FLIP_UID instead and writes only under /tmp
-# (custom-nginx.conf); the Helm chart runs it as nginx with its own nginx.conf.
+# Compose runs the image as the kit's FLIP_UID instead; either way it writes only under /tmp
+# (custom-nginx.conf).
 RUN chmod 644 /etc/nginx/nginx.conf \
     && chown -R nginx:nginx /var/cache/nginx /var/log/nginx \
     && touch /run/nginx.pid \

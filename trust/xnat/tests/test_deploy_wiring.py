@@ -176,16 +176,19 @@ def test_base_stack_publishes_only_the_web_ui():
     assert published_ports() == ["127.0.0.1:${XNAT_LOOPBACK_PORT}:8080", "${XNAT_WEB_PORT}:8443"]
 
 
-def test_web_ui_is_https_only_and_its_cookies_are_secure():
-    """xnat-nginx serves only TLS, turns plain HTTP on its port into a redirect, and marks Tomcat's cookies Secure.
+def test_web_uis_are_https_only_and_their_cookies_are_secure():
+    """web-proxy's listeners serve only TLS, redirect plain HTTP on their port, and mark the apps' cookies Secure.
 
-    Tomcat sees plain HTTP behind the proxy, so it sets no Secure flag itself; without one, a browser
-    sends the session cookie in the clear with a plain-http request, before the redirect (FLIP#2524).
+    The apps see plain HTTP behind the proxy, so they set no Secure flag themselves; without one, a browser
+    sends the session cookie in the clear with a plain-http request, before the redirect (FLIP#2524). The
+    listeners are generated (FLIP#2549); test_web_proxy_image.py runs them.
     """
     conf = re.sub(r"#.*", "", (XNAT_DIR / "nginx" / "custom-nginx.conf").read_text())
-    assert re.findall(r"^\s*listen\s+([^;]+);", conf, re.MULTILINE) == ["8443 ssl"]
-    assert re.search(r"error_page\s+497\s+=301\s+https://", conf)
-    assert re.search(r"proxy_cookie_flags\s+~\s+secure\s*;", conf)
+    listeners = (XNAT_DIR / "nginx" / "40-web-proxy-listeners.sh").read_text()
+    assert not re.search(r"^\s*listen\s", conf, re.MULTILINE), "nginx.conf listens outside the generated listeners"
+    assert re.findall(r"^\s*listen\s+([^;]+);", listeners, re.MULTILINE) == ["$2 ssl"]
+    assert re.search(r"error_page\s+497\s+=301\s+https://", listeners)
+    assert re.search(r"proxy_cookie_flags\s+~\s+secure\s*;", listeners)
 
 
 def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():
