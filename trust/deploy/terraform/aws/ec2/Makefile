@@ -308,7 +308,7 @@ deploy: ## First install: networks, seed with the stack down, then start the tru
 	@# A first install: a node whose XNAT holds data is refused before it is stopped (FLIP#2286); upgrade moves it.
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust xnat-first-install-guard KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
-	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB) 2>/dev/null || true
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB)
 	$(MAKE) seed KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust up-trust-ec2 KIT=$(KIT) HUB=$(HUB)
 	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"

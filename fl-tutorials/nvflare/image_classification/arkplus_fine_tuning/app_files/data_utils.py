@@ -450,21 +450,8 @@ def _dicoms_for_accession(
         # Local test-data path used by make test-xrays-standard and the SITE{N}_*/DEV_* env (simulator only).
         root_path = images_dir or os.environ.get("DEV_IMAGES_DIR")
         if root_path:
-            root = Path(root_path)
-            candidates = []
-            # Try accession subfolder first, then recursive match. This is flexible for mini test data.
-            for p in [root / str(accession_id), root / f"{accession_id}"]:
-                if p.exists():
-                    candidates.extend(p.rglob("*.dcm"))
-            if not candidates and root.exists():
-                candidates.extend(root.rglob(f"*{accession_id}*.dcm"))
-            if not candidates and root.exists():
-                # Fall back to all DICOMs only if there are very few. This avoids total failure on
-                # slightly different mini-data layouts.
-                all_dicoms = list(root.rglob("*.dcm"))
-                if len(all_dicoms) <= 500:
-                    candidates = all_dicoms
-            return sorted(set(candidates))
+            # Each study's DICOMs sit in a folder named after its accession id: <root_path>/<accession_id>/.
+            return sorted((Path(root_path) / str(accession_id)).rglob("*.dcm"))
         return []
 
     # Real FLIP client path (LOCAL_DEV=false): fetch DICOMs from the trust imaging-api; a study it has no

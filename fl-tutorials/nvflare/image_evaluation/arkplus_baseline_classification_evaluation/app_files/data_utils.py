@@ -364,15 +364,8 @@ def _dicoms_for_accession(
         # Local test-data path used by SITE{N}_IMAGES_DIR / DEV_IMAGES_DIR (simulator only).
         root_path = images_dir or os.environ.get("DEV_IMAGES_DIR")
         if root_path:
-            root = Path(root_path)
-            accession_dir = root / str(accession_id)
-            candidates = list(accession_dir.rglob("*.dcm")) if accession_dir.exists() else []
-            if not candidates and root.exists():
-                candidates = list(root.rglob(f"*{accession_id}*.dcm"))
-                if not candidates:
-                    all_dicoms = list(root.rglob("*.dcm"))
-                    candidates = all_dicoms if len(all_dicoms) <= 500 else []
-            return sorted(set(candidates))
+            # Each study's DICOMs sit in a folder named after its accession id: <root_path>/<accession_id>/.
+            return sorted((Path(root_path) / str(accession_id)).rglob("*.dcm"))
         return []
 
     # Real FLIP client path (LOCAL_DEV=false): fetch DICOMs from the trust imaging-api; a study it has no

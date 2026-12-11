@@ -53,14 +53,6 @@ export interface ITrustResponse {
     services_updated_at?: string | null;
 }
 
-// Bootstrap / picker list. Errors are intentionally swallowed → []: a trust-list
-// failure is not actionable for the user (the surrounding forms already handle
-// "no trusts available" by disabling submit), and throwing would bubble up to a
-// generic SWRV error overlay with no recovery path.
-export async function getTrusts(): Promise<ITrustResponse[]> {
-    return getTrustStatuses().catch(() => []);
-}
-
 /** A trust's latest cohort-query answer for a project, as its Trust Admin sees it (FLIP#1258). */
 export interface ITrustCohortCount {
     recordCount: number | null;

@@ -62,7 +62,8 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
-        args: ['--maxkb=1000']
+        # --enforce-all: also check files that are not newly added, as every file is in a CI run.
+        args: ['--maxkb=1000', '--enforce-all']
       - id: check-merge-conflict
       - id: check-yaml
         exclude: '^\.github/workflows/|^trust/deploy/helm/templates/'

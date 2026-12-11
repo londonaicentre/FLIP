@@ -16,17 +16,18 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuthStore } from "@/store/auth";
+import { useTrustStore } from "@/store/trusts";
 
 import App from "../App.vue";
 
-const { getHealth, getTrusts, getSiteDetails } = vi.hoisted(() => ({
+const { getHealth, getTrustStatuses, getSiteDetails } = vi.hoisted(() => ({
     getHealth: vi.fn(),
-    getTrusts: vi.fn(),
+    getTrustStatuses: vi.fn(),
     getSiteDetails: vi.fn()
 }));
 
 vi.mock("@/services/health-service", () => ({ getHealth }));
-vi.mock("@/services/trust-service", () => ({ getTrusts }));
+vi.mock("@/services/trust-service", () => ({ getTrustStatuses }));
 vi.mock("@/services/site-service", () => ({ getSiteDetails }));
 vi.mock("@/utils/session-teardown", () => ({ replayPostSignOutNotice: vi.fn() }));
 
@@ -59,7 +60,7 @@ describe("App hub polling (FLIP#702)", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         getHealth.mockReset().mockResolvedValue([]);
-        getTrusts.mockReset().mockResolvedValue([]);
+        getTrustStatuses.mockReset().mockResolvedValue([]);
         getSiteDetails.mockReset().mockResolvedValue({ banner: null });
     });
 
@@ -73,7 +74,7 @@ describe("App hub polling (FLIP#702)", () => {
         await flushPromises();
 
         expect(getHealth).not.toHaveBeenCalled();
-        expect(getTrusts).not.toHaveBeenCalled();
+        expect(getTrustStatuses).not.toHaveBeenCalled();
         expect(getSiteDetails).not.toHaveBeenCalled();
         wrapper.unmount();
     });
@@ -81,13 +82,13 @@ describe("App hub polling (FLIP#702)", () => {
     it("fetches once a user is signed in", async () => {
         const wrapper = mountApp();
         await flushPromises();
-        expect(getTrusts).not.toHaveBeenCalled();
+        expect(getTrustStatuses).not.toHaveBeenCalled();
 
         useAuthStore().user = user;
         await flushPromises();
 
         expect(getHealth).toHaveBeenCalledTimes(1);
-        expect(getTrusts).toHaveBeenCalledTimes(1);
+        expect(getTrustStatuses).toHaveBeenCalledTimes(1);
         expect(getSiteDetails).toHaveBeenCalledTimes(1);
         wrapper.unmount();
     });
@@ -103,8 +104,53 @@ describe("App hub polling (FLIP#702)", () => {
         await vi.advanceTimersByTimeAsync(60_000);
 
         expect(getHealth).toHaveBeenCalledTimes(1);
-        expect(getTrusts).toHaveBeenCalledTimes(1);
+        expect(getTrustStatuses).toHaveBeenCalledTimes(1);
         expect(getSiteDetails).toHaveBeenCalledTimes(1);
+        wrapper.unmount();
+    });
+
+    it("keeps the last trust list in the store when a poll fails", async () => {
+        const trusts = [{
+            id: "t1",
+            name: "Trust_1"
+        }];
+        getTrustStatuses.mockResolvedValueOnce(trusts).mockRejectedValue(new Error("Request failed with status code 500"));
+        const wrapper = mountApp();
+        useAuthStore().user = user;
+        await flushPromises();
+        expect(useTrustStore().trusts).toEqual(trusts);
+
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        expect(getTrustStatuses).toHaveBeenCalledTimes(2);
+        expect(useTrustStore().trusts).toEqual(trusts);
+        wrapper.unmount();
+    });
+
+    it("keeps polling the trust list through failures, and takes the next list that arrives", async () => {
+        const later = [{
+            id: "t1",
+            name: "Trust_1"
+        }, {
+            id: "t2",
+            name: "Trust_2"
+        }];
+        getTrustStatuses.mockResolvedValueOnce([{
+            id: "t1",
+            name: "Trust_1"
+        }])
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockResolvedValue(later);
+        const wrapper = mountApp();
+        useAuthStore().user = user;
+        await flushPromises();
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(useTrustStore().trusts).toEqual(later);
         wrapper.unmount();
     });
 });

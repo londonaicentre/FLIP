@@ -119,7 +119,8 @@ Then run it as in [How to run](#how-to-run).
 [`aicentreflip/tutorials-arkplus-cxr-classification`](https://huggingface.co/datasets/aicentreflip/tutorials-arkplus-cxr-classification)
 and normalises them into `fl-tutorials/data/arkplus/site{1,2}/` (gitignored), matching this
 tutorial's `.env.app` defaults (`SITE{1,2}_IMAGES_DIR` / `SITE{1,2}_DATAFRAME`). To use your own data
-instead, point the per-site `.env.app` values at it.
+instead, point the per-site `.env.app` values at it, with each study's DICOMs in a folder named after its
+accession id (`<images dir>/<accession_id>/*.dcm`). A study with no folder there has no images.
 
 Running the simulator requires a GPU.
 

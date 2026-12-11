@@ -256,4 +256,3 @@ command and mounts. Stage volumes cannot be mounted read-only, so the job mounts
 archive subpath and writes under `CONVERTER_IO/<project>/<session>/<scan>`; imaging-api registers
 the output in XNAT over REST. `CALL APP.CONVERT_STATUS(...)` returns the job's SPCS status JSON
 (`[]` before it exists).
-

@@ -48,7 +48,9 @@ a re-run.
   written only on a new registration and never clobbered on an idempotent re-run; metadata
   (`EXPECTED_TRUST_ID` / `FL_KIT_SLOT` / `FL_KIT_SLOT_NUMBER`) and the Hub-shared block are
   upserted unconditionally, the latter under a sentinel header added once on first write. Writes
-  every kit file `0600`.
+  every kit file `0600`. Its `read_kit` is also the one Python kit-file reader: the scripts here, the
+  Helm chart's `sync_k8s_kit.py` and `generate_values.py`, and the Snowflake scripts all read a line as
+  compose does, dropping one matching pair of quotes around the value and keeping any other quote.
 - **`distribute_trust_kits.py`** — writes a trust kit file from `register_trust`'s JSON output. It reads one kit (a JSON object or a one-element array) on stdin and writes it to `--target PATH` (required). Callers:
   - the dev `register-trust` Makefile pipe (`--target trust/.env.<CODE>.<env>`);
   - `deploy/aws/scripts/register-trusts.sh`, for stag/prod.

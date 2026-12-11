@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING
 
 from flip.constants.flip_constants import ResourceType
 from flip.monai.overlay import ImagingBinding
+from flip.studies import StudyFetcher
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -73,7 +74,7 @@ class DatalistReport:
     """Why accessions and images were dropped. Logged, and quoted in :class:`DatalistError`."""
 
     accessions: int = 0
-    fetch_failed: int = 0
+    fetch_failed: int = 0  # accessions imaging-api has no images for (404)
     images_found: int = 0
     missing_sibling: dict[str, int] = field(default_factory=dict)
     unreadable: int = 0
@@ -86,7 +87,7 @@ class DatalistReport:
         missing = ", ".join(f"no {k} for {n}" for k, n in sorted(self.missing_sibling.items()) if n)
         parts = [
             f"{self.items} item(s) from {self.images_found} image(s) across {self.accessions} accession(s)",
-            f"{self.fetch_failed} accession(s) failed to download" if self.fetch_failed else "",
+            f"imaging-api had no images for {self.fetch_failed} accession(s)" if self.fetch_failed else "",
             missing,
             f"{self.unreadable} unreadable" if self.unreadable else "",
             f"{self.wrong_ndim} wrong dimensionality" if self.wrong_ndim else "",
@@ -189,6 +190,10 @@ def build_datalist(
 ) -> tuple[list[dict[str, str]], DatalistReport]:
     """Walk every accession in the cohort and return the QC-passing datalist items.
 
+    Each study is fetched through :class:`~flip.studies.StudyFetcher`: one imaging-api has no images for (404)
+    is skipped and counted in ``fetch_failed``, and any other error is raised, because it is about the site
+    rather than the study and training on what is left would hide it.
+
     Args:
         flip: The FLIP client (``FLIP()``), used for ``get_by_accession_number``.
         project_id: The FLIP project id.
@@ -202,6 +207,8 @@ def build_datalist(
     Raises:
         DatalistError: If the resource is not supported in v0.1, the cohort has no ``accession_id``
             column, or no item survives. The message carries the report.
+        requests.RequestException: Any failure fetching a study other than imaging-api's 404 for it. A
+            non-HTTP error from the fetch, such as a full disk, is raised as it is.
     """
     if binding.resource not in SUPPORTED_RESOURCES:
         raise DatalistError(
@@ -212,6 +219,7 @@ def build_datalist(
         raise DatalistError("the cohort dataframe has no 'accession_id' column; the imaging join needs it")
 
     report = DatalistReport(missing_sibling={k: 0 for k in binding.keys if k != IMAGE_KEY})
+    fetcher = StudyFetcher(flip, project_id, binding.resource)
     items: list[dict[str, str]] = []
     image_pattern = binding.keys[IMAGE_KEY].pattern
 
@@ -220,14 +228,12 @@ def build_datalist(
     # sent to imaging-api as the string "None"/"nan".
     for accession_id in dataframe["accession_id"].dropna().astype(str).unique():
         report.accessions += 1
-        try:
-            folder = flip.get_by_accession_number(project_id, str(accession_id), resource_type=binding.resource)
-        except Exception as err:  # one bad accession must not end the run; it is counted instead
-            logger.info("Could not fetch images for accession_id=%s: %s", accession_id, err)
+        folder = fetcher.fetch(accession_id)
+        if folder is None:
             report.fetch_failed += 1
             continue
 
-        for image in sorted(Path(folder).rglob(image_pattern)):
+        for image in sorted(folder.rglob(image_pattern)):
             if not image.is_file():
                 continue
             report.images_found += 1

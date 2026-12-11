@@ -89,6 +89,7 @@
 import { computed } from "vue";
 
 import { IStep } from "@/interfaces/steps";
+import { shortDate } from "@/utils/trust-decisions";
 
 interface ILifecycleTrackProps {
     steps: IStep[];
@@ -126,17 +127,11 @@ const stepTextClass = (idx: number): string => {
     return "text-gray-500 dark:text-gray-300";
 };
 
-const formatStageDate = (iso: string): string => new Date(iso).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric"
-});
-
 const stageSubLabel = (idx: number): string => {
     const step = props.steps[idx];
     if (step.error && !step.completed) return "error";
     if (step.stopped && !step.completed) return "stopped";
-    if (step.date) return formatStageDate(step.date);
+    if (step.date) return shortDate(step.date);
     if (isCurrent(idx)) return "in progress";
     if (step.completed) return "done";
 

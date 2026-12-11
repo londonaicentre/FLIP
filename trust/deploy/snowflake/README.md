@@ -31,7 +31,7 @@ trust's kit file, and never pass through Terraform variables or state.
 | `spec_templates.py` | One specification template per service. The compose files are the source of truth for env, ports and volumes; this is their SPCS translation |
 | `render_specs.py` | Reads the kit, writes `rendered/<CODE>.<env>/<service>.yaml` plus `manifest.json` |
 | `yaml_min.py` | A small YAML emitter, so the renderer stays stdlib-only |
-| `kitfile.py` | Kit-file parsing, shared by the renderer and the kit sync |
+| `kitfile.py` | The kit file's path and env token, shared by the renderer and the kit sync; it reads the kit with `trust/deploy/scripts/trust_kit_lib.read_kit`, as every Python kit reader does |
 | `mirror_images.py` | GHCR to the account image repository, linux/amd64, digests recorded in `images.lock.json` |
 | `sync_snowflake_kit.py` | SECRET objects, the FL kit onto the `FL_KIT` stage, the governance document onto `GOVERNANCE`. The twin of `helm/sync_k8s_kit.py` |
 | `spcs_sql.py` | Emits the deploy SQL (`up`/`down`/`suspend`/`status`/`selftest`), and runs the one-shot jobs (`run-job`/`job-status`); the Makefile pipes it |

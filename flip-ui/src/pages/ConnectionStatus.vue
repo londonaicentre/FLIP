@@ -845,6 +845,7 @@ import { deriveTrust,
     SERVICE_DOT_CLASSES,
     STATE_LABELS,
     TrustState } from "@/utils/connection-health";
+import { apiTimestampMs } from "@/utils/helpers";
 
 const authStore = useAuthStore();
 const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
@@ -1052,9 +1053,12 @@ const sortDir = ref<SortDir>("asc");
 
 const jobCount = (t: ITrustResponse): number => (t.jobs_in_progress ?? 0) + (t.jobs_queued ?? 0);
 
-// Heartbeat age in seconds; null heartbeat = oldest (Infinity).
-const heartbeatAge = (t: ITrustResponse): number =>
-    t.last_heartbeat ? (Date.now() - new Date(t.last_heartbeat).getTime()) / 1000 : Infinity;
+// Heartbeat age in seconds; a missing or unparseable heartbeat = oldest (Infinity).
+const heartbeatAge = (t: ITrustResponse): number => {
+    const beatMs = apiTimestampMs(t.last_heartbeat);
+
+    return beatMs === null ? Infinity : (Date.now() - beatMs) / 1000;
+};
 
 const SORT_COMPARATORS: Record<SortKey, (a: IRenderedTrust, b: IRenderedTrust) => number> = {
     severity: (a, b) => STATE_RANK[a._state] - STATE_RANK[b._state] || a.name.localeCompare(b.name),

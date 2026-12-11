@@ -22,7 +22,7 @@ Usage (from the repo root):
       --env-file trust/.env.<CODE>.<env> \\
       --output-dir trust/deploy/helm
 
-No third-party dependencies (stdlib only).
+No third-party dependencies (stdlib only, like trust/deploy/scripts/trust_kit_lib.py, which reads the kit).
 """
 
 import argparse
@@ -31,6 +31,10 @@ import os
 import re
 import sys
 from typing import Any
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "scripts"))
+
+import trust_kit_lib  # noqa: E402 — the one Python reader of a kit file
 
 # Map of env-var name -> (YAML path as dotted key, is_sensitive)
 ENV_VAR_MAP = {
@@ -131,21 +135,11 @@ def deep_set(d: dict[str, Any], key_path: str, value: Any) -> None:
 
 
 def parse_env_file(path: str) -> dict[str, str]:
-    """Parse a simple KEY=VALUE env file, skipping comments and blanks."""
-    env: dict[str, str] = {}
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); empty, with a warning, if absent."""
     if not os.path.isfile(path):
         print("WARNING: Env file not found: {}".format(path), file=sys.stderr)
-        return env
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            env[key.strip()] = val.strip().strip("\"'")
-    return env
+        return {}
+    return trust_kit_lib.read_kit(path)
 
 
 def build_values(env: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
@@ -230,6 +224,9 @@ def write_yaml(data: Any, path: str, permissions: int = 0o644) -> None:
     """Write a YAML file using the stdlib serializer with given file permissions."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, permissions)
+    # os.open applies the mode only to a file it creates, and an existing one keeps its own: a 0644
+    # values-secrets.yaml would stay world-readable. Set it before any content is written.
+    os.fchmod(fd, permissions)
     with os.fdopen(fd, "w") as f:
         f.write(yaml_dump(data))
         f.write("\n")

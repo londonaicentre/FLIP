@@ -344,6 +344,34 @@ def test_upload_app_cleans_existing_directories(client, upload_dir, mock_request
     assert (job_dir / "pyproject.toml").exists()
 
 
+def test_upload_app_fails_when_the_previous_upload_cannot_be_removed(
+    client, upload_dir, mock_requests_get, monkeypatch
+):
+    """A previous upload that cannot be deleted stops the upload, rather than being merged into the new one."""
+    model_id = str(uuid4())
+    job_dir = upload_dir / model_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "planted.py").write_text("old")
+
+    def rmtree_refused(path, ignore_errors=False):
+        if not ignore_errors:
+            raise PermissionError(f"cannot remove {path}")
+
+    monkeypatch.setattr("fl_api.utils.upload.shutil.rmtree", rmtree_refused)
+    mock_requests_get({f"https://example.com/{model_id}/pyproject.toml": _PYPROJECT})
+    body = UploadAppRequest(
+        project_id="project-123",
+        cohort_query="*",
+        trusts=["trust1"],
+        bundle_urls=[f"https://example.com/{model_id}/pyproject.toml"],
+    )
+
+    with pytest.raises(PermissionError):
+        client.post(f"/upload_app/{model_id}", json=body.model_dump())
+
+    assert not (job_dir / "pyproject.toml").exists()
+
+
 def test_upload_app_rejects_non_uuid_model_id(client, upload_dir):
     """A non-UUID model_id is rejected by FastAPI's UUID path-param validation (422)."""
     body = UploadAppRequest(project_id="p", cohort_query="*", trusts=["t"], bundle_urls=[])
