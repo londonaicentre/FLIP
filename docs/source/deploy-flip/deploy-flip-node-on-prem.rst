@@ -471,14 +471,14 @@ Every trust container is named ``flip-trust-<service>-1``, and XNAT's ``flip-xna
        proxy's certificates do not pass Python 3.13's strict X.509 checks: that is for the proxy's owner to fix.
    * - ``Connection timed out`` (FL)
      - Is a host or network firewall blocking outbound traffic on the FL port (the kit's ``FL_EDGE_PORT_OVERRIDE``,
-       else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``; 443 for production, 8003 for staging)? Has the FLIP team
+       else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``; 8002 on production, or 443 on its 443 listener; 8003 on
+       staging)? Has the FLIP team
        admitted the node's public address?
    * - Connection reset after the TLS hello (FL)
      - An application-aware firewall rejecting TLS on a non-default port, not a closed port. Confirm with the
-       ``openssl`` check on :ref:`deploy-trust-node-network`. Dial 443, the production default: the kit's hub-shared
-       block must carry ``FL_EDGE_PORT=443`` (ask the FLIP team to refresh an older kit) and no
-       ``FL_EDGE_PORT_OVERRIDE``. A trust that must dial another port needs the network team to allow the ``ssl``
-       application on it.
+       ``openssl`` check on :ref:`deploy-trust-node-network`. Use production's 443 listener: ask the FLIP team to
+       admit the node's address on it, and set ``FL_EDGE_PORT_OVERRIDE=443`` in the kit file. Otherwise the network
+       team must allow the ``ssl`` application on the kit's FL port.
    * - Ansible ``Permission denied``
      - Does the user have ``sudo``? Is ``ANSIBLE_BECOME_PASS`` exported in the same shell (see `Provision the host with
        Ansible`_)? If the playbook targets a remote host, is the SSH key correct?

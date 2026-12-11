@@ -238,8 +238,12 @@ execute:
   way.
 - **Small results suppressed.** A cohort with fewer distinct patients than
   ``COHORT_QUERY_THRESHOLD`` is suppressed whole. A genuine zero is deliberately
-  indistinguishable from a small suppressed cohort, so a response cannot reveal that a
-  handful of patients matched the query. Above the threshold, the trust releases the
+  indistinguishable from a small suppressed cohort, so one response cannot reveal that a
+  handful of patients matched the query. Two responses can: the counts and breakdowns of
+  two queries that differ by a few patients can be subtracted. Cohort queries return
+  statistics before any trust has approved the project, and their number is not limited.
+  A trust can restrict ``cohort.statistics`` per project in its governance document
+  (:ref:`trust-governance-document`). Above the threshold, the trust releases the
   record count and the age, sex and modality breakdowns, which group small categories.
   It computes those breakdowns with its own fixed queries, and releases no figure, and
   no name, taken from a column of the researcher's result. The threshold is the trust's

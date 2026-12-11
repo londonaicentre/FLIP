@@ -137,6 +137,12 @@ its credentials. A trust whose small-numbers policy demands a higher minimum sim
 raises its own floor. Trusts need not agree on a shared value, and the Central Hub cannot
 lower it, because the suppression runs on the trust's own deployment, next to the data.
 
+**The floor protects one response at a time.** The statistics of two cohort queries that
+differ by a few patients can be subtracted to learn about those patients. Cohort queries
+return statistics before any trust has approved the project, and their number is not
+limited. A trust can restrict statistics per project in its governance document (see
+:ref:`trust-governance-document`).
+
 **What enters a trust** is the work to be done: an approved project, a cohort query, and
 the researcher's model application, which runs at the trust beside the data. Approving a
 project also gives its members accounts on the trust's XNAT, to view the project's
@@ -872,7 +878,9 @@ of FLIP's strongest governance material.
        - a trust-set minimum group size below which cohort results are suppressed;
        - validated read-only cohort queries;
        - row-level egress gated on the trust's own deployment.
-     - —
+     - Comparing the statistics of two similar cohort queries can reveal a few patients'
+       attributes, and the number of queries is not limited. A trust can restrict
+       statistics per project in its governance document.
    * - **E4.a** Managing records
      - Shared
      - The retention position is stated plainly in *Retention and deletion* above:

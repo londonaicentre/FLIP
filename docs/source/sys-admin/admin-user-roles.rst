@@ -58,9 +58,9 @@ Researchers
 Viewers
 =======
 
-Viewers can see project details, cohort query results, model metrics and training results, and download model
-results. They cannot create or edit projects, run or save cohort queries, create or edit models, upload model files
-or start training.
+Viewers can see project details, cohort query results, model metrics and training results. They cannot download
+model results or model files, create or edit projects, run or save cohort queries, create or edit models, upload
+model files or start training.
 
 Viewers hold no permissions of their own. Their access comes from **project membership**: being added to a project by
 its owner or an admin.

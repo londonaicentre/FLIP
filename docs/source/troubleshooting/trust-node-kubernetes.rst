@@ -1146,10 +1146,10 @@ nothing read back once the TLS handshake starts.
 cluster changes it. Confirm with the ``openssl`` check on :ref:`deploy-trust-node-network`, from a pod or the admin
 host.
 
-**Fix.** Dial 443, the production default: the kit's hub-shared block must carry ``FL_EDGE_PORT=443`` (ask the FLIP
-team to refresh an older kit) and no ``FL_EDGE_PORT_OVERRIDE``. Then redeploy with
-``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>``. A trust that must dial another port needs the
-network team to allow the ``ssl`` application to the FL endpoint on it.
+**Fix.** Use production's 443 listener: ask the FLIP team to admit the trust's address on it, set
+``FL_EDGE_PORT_OVERRIDE=443`` in the kit file, then redeploy with
+``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>``. Otherwise the network team must allow the
+``ssl`` application to the FL endpoint on the kit's FL port.
 
 **********
 Governance

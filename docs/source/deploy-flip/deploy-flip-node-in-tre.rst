@@ -330,9 +330,11 @@ Networking
 Settle the questions on :ref:`readiness-network` first. Then allow the outbound connections
 in :ref:`deploy-trust-node-network`. No inbound connections are needed.
 
-The FL connection goes direct, not through an inspecting proxy (see below). If the TRE's firewall can
-allow it direct on 8002 but not on 443, the production default, set ``FL_EDGE_PORT_OVERRIDE=8002`` in the
-kit file; hub tooling never overwrites that key.
+The FL connection goes direct, not through an inspecting proxy (see below). Production kits dial 8002. If
+the TRE's firewall passes TLS only on 443, the FLIP team admits the node's address on production's 443
+listener and the kit file sets ``FL_EDGE_PORT_OVERRIDE=443``. If it opens 8002 and not 443, set
+``FL_EDGE_PORT_OVERRIDE=8002``, so the node stays on 8002 if the hub's default moves. Hub tooling never
+overwrites that key.
 
 The hub's HTTPS can go through a proxy that inspects it. Such a proxy re-signs each response with a
 certificate from the institution's own CA, which the TRE host trusts and a container does not. On a Docker
@@ -383,8 +385,8 @@ reading AzureTRE v0.29.1 (September 2026) and cover what differs from the requir
   Docker from cloud-init on Ubuntu 22.04; a workspace service of its own is the longer-lived option. FLIP's Azure
   VM Terraform (:doc:`deploy-flip-node-azure`) does not drop in, because it creates its own network and kit drop.
 - **Open the FL port at both layers.** A workspace's network security group allows outbound internet traffic on
-  443 only. That covers the production FL port (443); any other (8003 on staging, or an ``FL_EDGE_PORT_OVERRIDE``)
-  needs an outbound NSG rule. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
+  443 only. The FL port (8002 on production, 8003 on staging) needs an outbound NSG rule, unless the node dials
+  production's 443 listener. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
   that rule names the FL endpoint's fixed IP addresses, not its hostname.
 - **Allow the HTTPS hosts in the firewall.** Add the 443 hosts from :ref:`deploy-trust-node-network` as rules in
   the template's ``pipeline`` section (AzureTRE's
