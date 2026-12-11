@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build build-fl clean clean-object-store up down up-no-trust up-trusts central-hub \
+.PHONY: build build-fl clean clean-object-store reset up down up-no-trust up-trusts central-hub \
 		check-onprem-trust \
 		restart restart-fl restart-no-trust tests create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
@@ -72,6 +72,7 @@ endif
 
 include deploy/fl_backend.mk
 include deploy/instance.mk
+include deploy/portable.mk
 
 # Host gid for group_add on FL containers reading host-provisioned 640 certs/keys (dev).
 export DOCKER_GID := $(shell id -g)
@@ -186,6 +187,13 @@ build-fl:
 	@$(MAKE) -C fl-services/$(FL_BACKEND) build LOCAL_DEV=$(LOCAL_DEV)
 	@echo "✅ FL :$(FL_BUILD_TAG) images built. Run them with: make up DOCKER_FL_REGISTRY= DOCKER_FL_TAG=$(FL_BUILD_TAG)"
 
+# The dev UI container runs as root with flip-ui/ bind-mounted (FLIP#2493). Docker would create
+# the mount point of its node_modules volume there root-owned, and the predev hook's redirect
+# into public/js/window.js would do the same. Docker mounts over a directory that exists and a
+# redirect keeps the owner of a file that does, so making both first keeps them yours. Only what
+# is missing is made: a running UI is using both.
+ensure_ui_paths = $(if $(IS_DEPLOYED),,@mkdir -p flip-ui/node_modules flip-ui/public/js && { [ -e flip-ui/public/js/window.js ] || : > flip-ui/public/js/window.js; })
+
 # Run all services
 # Pull/build behaviour is governed by $(UP_PULL_FLAGS): pulls fresh FL images
 # when DOCKER_FL_REGISTRY is set, builds from source on BUILD=true, no-op otherwise.
@@ -193,6 +201,7 @@ up: _check-compose-project-owner _check-env-placeholders generate-fl-api-key gen
 	@echo "🚢 Starting all services..."
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
+	$(ensure_ui_paths)
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
 	@echo "🔑 Registering trusts and writing kit files..."
 	$(MAKE) register-trusts
@@ -279,6 +288,7 @@ _check-env-placeholders:
 up-no-trust: _check-compose-project-owner _check-env-placeholders generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
+	$(ensure_ui_paths)
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
 
 up-trusts: create-networks
@@ -419,6 +429,28 @@ clean: _check-compose-project-owner
 	${DOCKER_COMMAND} down --rmi local && \
 	docker system prune -f
 
+# Return the development stack to a fresh clone's data (FLIP#2493): stop the hub and the trusts
+# and delete what they stored, so the next `make up` starts as a first one does. Deleted: the
+# stack's containers and volumes, the object store, the FL jobs directory and each trust's OMOP,
+# PACS, XNAT, image and cohort snapshot directories (trust reset-data). Kept: the configuration
+# (the env file, the trust kits, the FL kits) and the downloaded caches. Unlike `clean` it prunes
+# nothing outside this stack, and it needs no sudo. Asks first; YES=1 skips the question.
+reset: _check-compose-project-owner generate-keycloak-secrets
+	$(if $(or $(filter /,$(FL_JOBS_DIR)),$(filter $(FL_JOBS_DIR)/%,$(MAKEFILE_DIR))),$(error FL_JOBS_DIR=$(FL_JOBS_DIR) is the checkout or holds it; make reset deletes FL_JOBS_DIR))
+	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ make reset deletes the development stack's data; HUB=$(HUB) is a deployed hub." >&2; exit 1; }
+	@[ -n "$(filter-out 0 false no,$(YES))" ] || { \
+		echo "This stops the FLIP stack and DELETES its data: the hub's object store and FL jobs, and"; \
+		echo "every trust's OMOP, PACS, XNAT and image data. $(MAIN_ENV_FILE) and the kits stay."; \
+		printf "Type yes to continue: "; \
+		read answer; [ "$$answer" = yes ] || { echo "Nothing removed."; exit 1; }; }
+	$(MAKE) -C trust reset-data
+	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --volumes --remove-orphans
+	$(if $(FLIP_INSTANCE),@$(MAKE) --no-print-directory remove-networks)
+	$(call remove_trees,"$(OBJECT_STORE_DIR)" "$(FL_JOBS_DIR)")
+	@# An older UI container left these two root-owned: the empty mount point and the generated config.
+	@rmdir flip-ui/node_modules 2>/dev/null; rm -f flip-ui/public/js/window.js
+	@echo "✅ Stopped, and its data deleted: the next 'make up' starts afresh."
+
 # Stop all services and remove the containers
 restart: down up
 
@@ -513,6 +545,7 @@ endif
 ui: _check-compose-project-owner
 ifeq ($(IS_DEPLOYED),)
 	@echo "🚀 Starting UI..."
+	$(ensure_ui_paths)
 	$(DOCKER_COMMAND) up --remove-orphans -d flip-ui
 else
 	@echo "ℹ️  flip-ui is served from S3 + CloudFront when HUB=$(HUB); no container to start."
@@ -842,6 +875,7 @@ help: ## Show the everyday commands
 	@echo "  make up [BUILD=true]            start everything (BUILD=true rebuilds from local source)"
 	@echo "  make down                       stop everything"
 	@echo "  make restart                    stop, then start"
+	@echo "  make reset                      stop everything and delete its data, keeping your env file and kits"
 	@echo "  make unit_test                  unit tests of the hub and trust services"
 	@echo "  make e2e_smoke                  one project end to end against the running stack"
 	@echo ""

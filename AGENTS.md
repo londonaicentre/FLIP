@@ -92,6 +92,7 @@ make generate-flower-hub-secrets  # Mint FLOWER_SUPEREXEC_SECRET + FLOWER_SUPERV
 make generate-dev-secrets  # Fill the dev env file's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders (run by a first `make up`; never replaces a set value)
 make clean                 # Remove the stack and its built images, then prune the whole host (asks first; YES=1 skips)
 make clean-object-store    # Empty the dev object store (stop RustFS, remove ./object-store/)
+make reset                 # Stop the dev stack and delete its data, hub and trusts, keeping the env file and kits; no sudo (asks first; YES=1 skips)
 make recreate-networks     # Remove + recreate all networks (every one a bridge, the trust networks included)
 make central-hub           # Start flip-api + database (no UI)
 make print-docker-tag      # Print the resolved DOCKER_TAG value
