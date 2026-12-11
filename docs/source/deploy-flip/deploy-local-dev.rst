@@ -64,14 +64,11 @@ Prerequisites
   runs its jobs as Swarm services), plus the NVIDIA Container Toolkit on GPU hosts.
 - GNU Make, ``jq``, ``curl``, and `uv <https://docs.astral.sh/uv/>`_ (minimum
   version in ``CONTRIBUTING.md``).
-- A GitHub account with read access to the FLIP packages on GitHub Container
-  Registry (``ghcr.io/londonaicentre``). Without it, use ``make up BUILD=true``
-  to build every image locally.
 - Optional, AI Centre team only, and only for the vocabulary in Step 7: the
   `AWS CLI v2 <https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html>`_
   and an AWS IAM Identity Center user in the ``FLIPDeveloper`` group (Step 3).
   Nothing else in this guide uses it.
-- Free host ports for the hub (``UI_PORT``, default ``443``; ``8080`` API, ``5432`` database, ``8180``
+- Free host ports for the hub (``UI_PORT``, default ``44350``; ``8080`` API, ``5432`` database, ``8180``
   Keycloak, ``9000``/``9001`` object store) and for the two Trusts (their ports
   are listed in ``trust/.env.GSTT.development.example`` and
   ``trust/.env.KCH.development.example``).
@@ -91,8 +88,7 @@ The full history is about 1.4 GB. To run FLIP rather than work on it, add
 ``--depth 1`` to the clone: under 20 MB.
 
 Run every command below from the repository root, as your own user (never
-with ``sudo`` — the containers run with your UID). ``make up`` asks for your
-password itself at one point (Step 6), so run it in an interactive terminal.
+with ``sudo`` — the containers run with your UID).
 
 ************************************
 Step 2 — Create the environment file
@@ -114,8 +110,9 @@ placeholders:
    * - Variable
      - What to set
    * - ``UI_PORT``
-     - The host port for the UI. The default ``443`` works; set another free
-       port (e.g. ``44350``) if 443 is taken or you run a second stack.
+     - The host port for the UI. The default ``44350`` works; set another free
+       port above 1023 if it is taken or you run a second stack (ssh cannot
+       forward a lower one without root, Step 8).
    * - ``POSTGRES_PASSWORD``
      - Any password for the local hub database.
    * - ``ADMIN_USER_PASSWORD``
@@ -196,19 +193,14 @@ That route needs no AWS account either.
 The containers never see your AWS credentials; only the host-side download
 steps use them.
 
-*************************************
-Step 4 — Log in to the image registry
-*************************************
+*********************************
+Step 4 — Pull or build the images
+*********************************
 
-``make up`` pulls the published images from GHCR. Create a GitHub personal
-access token with the ``read:packages`` scope, put it in ``GHCR_PAT`` and log in once:
-
-.. code-block:: bash
-
-   echo "$GHCR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
-
-Without GHCR access, add ``BUILD=true`` to the ``make up`` command in Step 6
-to build the images from your checkout instead (slower).
+``make up`` pulls the published images from GitHub Container Registry
+(``ghcr.io/londonaicentre``). They are public, so there is nothing to log in
+to. To build them from your checkout instead (slower), add ``BUILD=true`` to
+the ``make up`` command in Step 6.
 
 *************************************************
 Step 5 — Prepare Docker, XNAT and the FL networks
@@ -271,13 +263,13 @@ loaded into Orthanc. Later runs skip anything already seeded.
 
 .. note::
 
-   Before each Trust's XNAT starts, ``make up`` resets its data directory,
-   which XNAT's container owns as UID 1001. That step runs ``sudo`` itself, so
-   expect a **password prompt** (usually just one: sudo remembers it for the
-   second Trust). Answer it in the terminal; do not
-   rerun the whole command as ``sudo make up``, which leaves root-owned files
-   behind (see `Troubleshooting`_). From a script, CI job or any shell without a
-   terminal it fails with ``sudo: A terminal is required to authenticate``.
+   Before each Trust's XNAT starts, ``make up`` resets its data directory. When
+   it first creates the Trusts' kit files it writes your user and group ids into
+   them (``FLIP_UID`` and ``FLIP_GID``), so the Trusts' containers run as you
+   and the reset needs no password. With passwordless sudo the containers keep
+   their images' own users instead, as a site runs them. Do not run the whole
+   command as ``sudo make up``, which leaves root-owned files behind (see
+   `Troubleshooting`_).
 
 The two Trusts run side by side on one host as separate Compose projects,
 ``trust1`` (GSTT) and ``trust2`` (KCH), each with its own network, data
@@ -337,7 +329,7 @@ privacy-threshold problem but is the missing vocabulary.
 Step 8 — Sign in and check
 **************************
 
-- UI: ``http://localhost:<UI_PORT>``
+- UI: ``http://localhost:44350`` (your ``UI_PORT``; plain ``http``)
 - API docs: ``http://localhost:8080/api/docs``
 - Keycloak console: ``http://localhost:8180/admin`` (user ``admin``, password
   ``KEYCLOAK_ADMIN_PASSWORD`` from ``.env.development``, which ``make up`` generates)
@@ -444,7 +436,8 @@ Troubleshooting
    Run ``make -C fl-services/nvflare provision-2-nets`` (Step 5).
 
 Image pulls fail with ``denied`` or ``unauthorized``
-   Log in to GHCR (Step 4), or use ``make up BUILD=true``.
+   Docker is sending a stale ``ghcr.io`` login, which GHCR refuses even for
+   public images. Run ``docker logout ghcr.io``, or use ``make up BUILD=true``.
 
 ``make up`` stops at the first Trust's XNAT (``xnat-plugins-check``)
    The XNAT plugin cache is missing or older than
@@ -463,9 +456,19 @@ The UI loads but sign-in fails
    that ``UI_PORT`` is the port in the address bar and that nothing else is
    using port ``8180``.
 
-``make up`` stops with ``sudo: A terminal is required to authenticate``
-   The XNAT reset needs your password (Step 6). Run ``make up`` again in an
-   interactive terminal; the hub and anything already seeded are skipped.
+``make up`` asks for a sudo password, or stops with ``sudo: a terminal is required …``
+   Your kit files predate ``FLIP_UID`` and ``FLIP_GID`` (Step 6), so the XNAT
+   reset needs root. sudo-rs words the error ``A terminal is required to
+   authenticate``. To run the Trusts as you from now on, hand yourself their
+   data once and add your ids to both kits:
+
+   .. code-block:: bash
+
+      make down
+      cd trust
+      sudo chown -R "$(id -u):$(id -g)" omop-db/volumes orthanc/orthanc-storage-trust* xnat/xnat-data-*
+      printf 'FLIP_UID=%s\nFLIP_GID=%s\n' "$(id -u)" "$(id -g)" | tee -a .env.GSTT.development .env.KCH.development
+      cd .. && make up
 
 Cohort queries return no records
    If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). An

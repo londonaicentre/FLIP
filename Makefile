@@ -689,6 +689,9 @@ _check-revoke-old:
 # already-registered name is skipped, credentials preserved), then writes the
 # minted credentials + assigned FL kit slot + hub-shared block back into the
 # kit. The hub keeps no trust list — the kit files ARE the list.
+# A seeded kit runs its trust as the operator (FLIP_UID/FLIP_GID, FLIP#1731) unless they have
+# passwordless sudo, the rule scripts/release/instance.py applies: every `make up` resets the dev
+# XNAT, which otherwise needs root (FLIP#2487). `-k` ignores a password typed minutes ago.
 register-trust: AWS_TARGET := register-trusts
 register-trust: _check-compose-project-owner _refuse-deployed-hub _wait-for-hub
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> required (e.g. KIT=GSTT)"; exit 1; }
@@ -696,6 +699,10 @@ register-trust: _check-compose-project-owner _refuse-deployed-hub _wait-for-hub
 	  if [ ! -f "$$kit" ]; then \
 	    [ -f "$$ex" ] || { echo "❌ Neither $$kit nor $$ex exists — run 'make new-trust TRUST_CODE=$(KIT) TRUST_NAME=...' first."; exit 1; }; \
 	    cp "$$ex" "$$kit"; chmod 600 "$$kit"; echo "📋 Seeded $$kit from $$(basename "$$ex")"; \
+	    if [ "$$(id -u)" != 0 ] && ! sudo -k -n true 2>/dev/null; then \
+	      printf '\n# The trust runs as you, so make up needs no sudo (FLIP#2487)\nFLIP_UID=%s\nFLIP_GID=%s\n' "$$(id -u)" "$$(id -g)" >> "$$kit"; \
+	      echo "   👤 Its containers run as you (uid $$(id -u)): no sudo password needed"; \
+	    fi; \
 	  fi; \
 	  name="$$(sed -n 's/^TRUST_NAME=//p' "$$kit" | head -1)"; \
 	  code="$$(sed -n 's/^TRUST_CODE=//p' "$$kit" | head -1)"; \

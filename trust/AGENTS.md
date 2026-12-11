@@ -94,8 +94,7 @@ exists + has the expected files), then `make up-onprem-trust KIT=<CODE>` (both d
 Both need only Docker socket access plus bind-mount dirs owned by the container uids (the
 on-prem guide's "Access the operator needs", FLIP#1723); nothing in the Makefiles calls sudo. A
 host provisioned by the on-prem playbook deliberately leaves the login user out of the docker
-group (root-equivalent), so there the operator prefixes `sudo -E` (`-E` preserves `$HOME` so
-root's docker reuses the operator's GHCR login); the checklist then prints the same prefix for
+group (root-equivalent), so there the operator prefixes `sudo -E`; the checklist then prints the same prefix for
 the next step (`SUDO_USER` set). Setting a bind mount's owner to a container's uid needs root,
 so bring-up only checks it: a non-root operator needs `make -C trust prepare-host-dirs KIT=<CODE>`
 run once, as root, by whoever prepares the host (it creates every mount source with its owner and
@@ -106,7 +105,9 @@ DOCKER_CONTEXT (EC2) still prepares the membership store through the remote daem
 writer runs as them (prod compose `user: "${FLIP_UID:-<image uid>}:${FLIP_GID:-<image gid>}"`,
 the same defaults as `deploy/portable.mk`'s `API_UID`/`ORTHANC_UID`/`XNAT_CONTAINER_UID`, which
 the ownership guards read), so the operator's own `mkdir` is enough and `xnat-reset` provisions the
-XNAT tree itself, as in development. xnat-db alone keeps its
+XNAT tree itself, as in development. The root `register-trust` writes the operator's ids into every
+development kit it seeds, unless they have passwordless sudo, so the dev XNAT reset that every
+`make up` runs needs no password (FLIP#2487). xnat-db alone keeps its
 root entrypoint (every existing site's database is uid 70's, the image's `postgres`, and it re-owns its data dir to it), so
 `xnat-prepare-dirs` creates but never re-owns `xnat-db-data` (on a live site `xnat-web-dirs`, run by
 `upgrade-trust` and `upgrade-xnat`, creates the xnat-web mount sources an older install lacks), and XNAT's Container Service jobs run as
