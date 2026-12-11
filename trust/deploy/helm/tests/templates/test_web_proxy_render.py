@@ -126,7 +126,7 @@ def test_a_site_certificate_comes_from_its_secret():
     docs = _render("webProxy.tls.existingSecret=site-web-tls")
 
     assert not _of(docs, "PersistentVolumeClaim")
-    assert _tls_volume(docs)["secret"]["secretName"] == "site-web-tls"
+    assert _tls_volume(docs)["secret"]["secretName"] == "site-web-tls"  # pragma: allowlist secret
 
 
 def test_hostnames_reach_the_certificate_script():
