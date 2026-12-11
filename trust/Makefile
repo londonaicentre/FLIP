@@ -531,7 +531,7 @@ help: ## Show a trust operator's commands
 	@echo ""
 	@echo "Data (make -C trust <verb> KIT= HUB=):"
 	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
-	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo "  load-synthea-ehr [TRUST_INDEX=<i> NUM_TRUSTS=<n>]            load this site's share of the Synthea health records"
 	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
 	@echo "                                                               (DRY_RUN=1: counts the PACS half, skips OMOP)"
 	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"
@@ -1261,10 +1261,9 @@ endif
 # SOURCE_TRUST (the slot, wrapped round the NUM_TRUSTS halves, unless given) as the Synthea half.
 # Slots 1 and 3 then load the same people, so a pilot names both: TRUST_INDEX=<i> NUM_TRUSTS=<n>.
 # Refused where the kit turns the sample data off, as the seed verbs are (FLIP#2107):
+#   make -C trust load-synthea-ehr KIT=GSTT            # the dev stack (and KIT=KCH)
 #   make -C trust load-synthea-ehr KIT=BDMS HUB=prod
-# Without KIT, a dev trust by its index + published OMOP port, as before:
-#   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-#   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+# Without KIT it takes TRUST_INDEX= and OMOP_DB_PORT= for an omop-db that has no kit.
 load-synthea-ehr:
 	$(if $(KIT),$(refuse_seed_when_off))
 	$(if $(and $(KIT),$(if $(TRUST_INDEX),,1)),$(note_shared_partition))

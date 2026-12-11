@@ -84,9 +84,11 @@ Step 1 — Clone the project
 
 .. code-block:: bash
 
-   git clone https://github.com/londonaicentre/FLIP.git
+   git clone --branch develop https://github.com/londonaicentre/FLIP.git
    cd FLIP
-   git checkout develop
+
+The full history is about 1.4 GB. To run FLIP rather than work on it, add
+``--depth 1`` to the clone: under 20 MB.
 
 Run every command below from the repository root, as your own user (never
 with ``sudo`` — the containers run with your UID). ``make up`` asks for your
@@ -462,11 +464,9 @@ The UI loads but sign-in fails
    interactive terminal; the hub and anything already seeded are skipped.
 
 Cohort queries return no records
-   If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). If
-   you loaded data or vocabulary after first running the query, restart the
-   data-access APIs (``docker restart trust1-data-access-api-1
-   trust2-data-access-api-1``): each caches a query's result, zero rows
-   included, and logs a cached zero with the same privacy-suppression wording.
+   If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). An
+   empty or suppressed answer is never cached, so a query run before you loaded
+   the data or vocabulary sees it at once.
 
 ``permission denied`` on ``object-store/`` or ``jobs/``
    A container created the directory as root, usually after a plain

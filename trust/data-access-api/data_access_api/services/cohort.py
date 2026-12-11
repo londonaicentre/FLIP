@@ -100,9 +100,7 @@ def _warn_if_vocabulary_missing() -> None:
         "(omop.concept_ancestor is empty). Cohort queries resolve concept sets through the "
         "vocabulary, so every query on this trust will match nothing until it is loaded. "
         "The licensed core vocabulary is loaded separately from the trust-data seed — run: "
-        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>. "
-        "Restart this service afterwards: query results are cached, so the 0-row answer would "
-        "otherwise be replayed."
+        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>."
     )
 
 
@@ -1421,11 +1419,13 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         # zero and a small (1..threshold-1) count return identically (record_count=0,
         # suppressed=True) so the response can't reveal that >=1 patient matched.
         # Distinguishing them would leak membership/existence (issue #519, security review).
-        logger.info(
-            f"Query returned {record_count} records covering {subject_count} subject(s) "
-            f"(< {threshold}); returning privacy-suppressed 0-count response"
-        )
-        if record_count == 0:
+        if record_count:
+            logger.info(
+                f"Query returned {record_count} records covering {subject_count} subject(s) "
+                f"(< {threshold}); returning privacy-suppressed 0-count response"
+            )
+        else:
+            logger.info("Query returned no records; returning the 0-count response")
             # Trust-side only, and deliberately AFTER the response has been decided — this
             # cannot and must not change what goes on the wire (see above). It exists because
             # the honest refusal is, by design, indistinguishable and therefore undiagnosable:

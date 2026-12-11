@@ -58,7 +58,7 @@ help:
 	@echo "FLIP tutorials in the simulator, on this machine (from the repo root; no FLIP stack needed)"
 	@echo "FL_BACKEND=nvflare by default, or FL_BACKEND=flower."
 	@echo ""
-	@echo "Run a tutorial (download its dataset first; most need a GPU):"
+	@echo "Run a tutorial (download its dataset first; the imaging ones need a GPU, the tabular ones run on a CPU):"
 	@echo "  make -C fl-tutorials list-tutorials [FL_BACKEND=flower]          the tutorials of one backend"
 	@echo "  make -C fl-tutorials run-tutorial TUTORIAL=<name> [FL_BACKEND=]  run one (sim-tutorial: the same)"
 	@echo "  make -C fl-tutorials run-all-tutorials [FL_BACKEND=]             run every one; stops at a failure"

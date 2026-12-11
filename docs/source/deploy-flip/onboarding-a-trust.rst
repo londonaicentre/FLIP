@@ -307,7 +307,8 @@ allow that redistribution.
 #. **Check it.** With the same variables, ``./files/load_core_vocab.sh --check`` loads nothing and exits 0 once every
    table is loaded.
 
-#. **If a cohort query ran before the load,** restart data-access-api so it drops its cached (empty) results:
+#. **If a cohort query returned patients before the load,** restart data-access-api so it drops that cached answer
+   (an empty or suppressed answer is never cached):
 
    .. list-table::
       :header-rows: 1
