@@ -33,20 +33,18 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /uvx /bin/
 WORKDIR /app
 
 # Create a non-root user so the FL server and client containers never run as root
-# (GHSA-8465). The identity is FIXED at flip/1000/1000 and is deliberately no
-# longer wired from the building developer's environment (FLIP#1171): a published
+# (GHSA-8465). The identity is FIXED at flip/1000/1000 and deliberately not
+# wired from the building developer's environment (FLIP#1171): a published
 # image is always `flip`, so the compose files can name /home/flip literally and a
 # locally-built :dev image is identical in identity to CI's :stag. Baking the host
-# developer's identity instead made the two diverge, and the dev composes — which
-# reuse it as runtime config (HOME, the ~/.aws mount path) — then failed three
-# separate ways on any host whose developer is not uid 1000: the bind-mounted kit
-# dirs, $HOME, and the AWS SSO cache. Runtime identity is now decoupled: the dev
-# composes pass `user: "${UID}:1000"`, so the process runs as the *host* user (which
-# owns the bind mounts and the 0600 SSO token) while keeping this image's gid.
-# The args are kept, rather than hardcoded below, so the values still appear once
-# at the top and an out-of-tree build can still override them; nothing in-tree does.
-# 1000 also matches the ubuntu uid that EC2/on-prem trust hosts stage kits as, which
-# is why it was chosen — see deploy/aws/efs.tf.
+# developer's identity instead would make the two diverge, because the dev composes
+# reuse it as runtime config (HOME). Runtime identity is separate: the dev composes
+# pass `user: "${UID}:1000"`, so the process runs as the *host* user (which owns the
+# bind mounts) while keeping this image's gid.
+# The args are kept, rather than hardcoded below, so the values appear once
+# at the top and an out-of-tree build can override them; nothing in-tree does.
+# 1000 is chosen because it matches the ubuntu uid that EC2/on-prem trust hosts
+# stage kits as — see deploy/aws/efs.tf.
 # USER is NOT set here — derived images (fl-server, fl-client) switch after their
 # own COPY/RUN.
 ARG UID=1000
