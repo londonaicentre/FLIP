@@ -17,9 +17,8 @@ Provides:
 - ``_build_arkplus_raw(config)`` — build an ArkSwinTransformer from a config dict (also used by
   ``process_tools/preprocess_checkpoints.py``).
 
-Unlike the legacy executor tutorial, there is no ``model_paths`` dict: the Client-API server locator
-(``EvaluationModelLocator``) loads the uploaded checkpoint directly and broadcasts the weights over the
-``validate`` task, so only a single-model getter is needed here.
+Only a single-model getter is needed: the Client-API server locator (``EvaluationModelLocator``) loads the
+uploaded checkpoint directly and broadcasts the weights over the ``validate`` task.
 """
 
 from __future__ import annotations

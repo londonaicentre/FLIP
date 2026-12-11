@@ -157,7 +157,6 @@ DICOMs land in `DEV_IMAGES_DIR` keyed by accession number. With `LOCAL_DEV=true`
 | `BATCH_SIZE`         | 8       | DataLoader batch size |
 | `LESIONS`            | Effusion / Edema / "Lungs in normal arrangement" | Multi-label heads + the normal-override column |
 | `value_to_numerical` | {0:"No",1:"Yes"} | Maps dataframe string values to binary labels |
-| `VALIDATE_EVERY`     | 1       | Not read by the app: it validates after every epoch |
 
 **A study that cannot be fetched moves no other case.** The loader is rebuilt on every round and
 again for evaluation, so `flip.flower.identity.cohort_splits` decides each study's split from the

@@ -64,6 +64,7 @@ grew out of — see [Reference (standalone) trainer](#reference-standalone-train
 │   └── config.toml                         # platform run-config overrides (rounds, lr, best-model)
 ├── calculate_dataset_fingerprint_segmentation.py   # nnU-Net fingerprint + planner (host-side, needs nnunetv2)
 ├── nnunet_train.py, nnunet_infer.py, network.py    # REFERENCE ONLY: the standalone trainer the app was ported from
+├── nnunet_helpers.py                       # REFERENCE ONLY: their logging, seeding and inference helpers
 ├── Makefile                                # make plan
 ├── pyproject.toml                          # flwr app config for the simulator (+ `planning` dependency group)
 ├── query.sql                               # the cohort: every PI-CAI MRI series, with ISUP / csPCa / PI-RADS
@@ -256,8 +257,8 @@ norm has only floating-point tensors, so every array is privatised.
 
 ## Reference (standalone) trainer
 
-`nnunet_train.py`, `nnunet_infer.py` and `network.py` stay at the tutorial root as the standalone
-(non-federated) trainer this app was ported from. They are not runnable on the platform — they need
+`nnunet_train.py`, `nnunet_infer.py`, `network.py` and `nnunet_helpers.py` stay at the tutorial root as the
+standalone (non-federated) trainer this app was ported from. They are not runnable on the platform — they need
 `nnunetv2` and read site folders rather than a FLIP cohort.
 
 | standalone | federated app |
@@ -269,4 +270,4 @@ norm has only floating-point tensors, so every array is privatised.
 | SGD + `PolynomialLR` over `epochs` | `task.build_optimizer`, `task.build_scheduler` (decay spans `rounds × local-epochs`) |
 | `train_helpers.train_seg` | unchanged, minus the GPU-only assumptions |
 | `EarlyStopping` | none — best-model selection on the server takes its place |
-| `nnunet_infer.py` / `inference_func` | `task.evaluate_func` (sliding window, per-volume Dice) |
+| `nnunet_infer.py` / `nnunet_helpers.inference_func` | `task.evaluate_func` (sliding window, per-volume Dice) |
