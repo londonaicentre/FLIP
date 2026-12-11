@@ -224,6 +224,9 @@ def write_yaml(data: Any, path: str, permissions: int = 0o644) -> None:
     """Write a YAML file using the stdlib serializer with given file permissions."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, permissions)
+    # os.open applies the mode only to a file it creates, and an existing one keeps its own: a 0644
+    # values-secrets.yaml would stay world-readable. Set it before any content is written.
+    os.fchmod(fd, permissions)
     with os.fdopen(fd, "w") as f:
         f.write(yaml_dump(data))
         f.write("\n")

@@ -68,7 +68,6 @@ import importlib.util
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -557,12 +556,12 @@ def _write_atomically(path: Path, text: str) -> None:
     deploy would roll out pods with no trust credentials.
 
     The temp file is created in the same directory (``os.replace`` is only atomic within a
-    filesystem) with mode 0600, carries over the original's mode, and is fsynced before the
-    rename so the rename cannot land ahead of the data. The parent directory is fsynced
-    after the rename too, so the rename itself survives a power loss rather than leaving the
-    old file behind while the operator has been told the realign is done.
+    filesystem) with mode 0600, so the file ends 0600 whatever mode it had before: it holds
+    the trust's credentials, like the 0600 file ``generate_values.py`` writes. It is
+    fsynced before the rename so the rename cannot land ahead of the data. The parent
+    directory is fsynced after the rename too, so the rename itself survives a power loss
+    rather than leaving the old file behind while the operator has been told the realign is done.
     """
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -571,7 +570,6 @@ def _write_atomically(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -614,7 +612,7 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     Keeping the generated values file in step with what we just patched means helm's apply
     is a no-op on those fields, so SSA raises nothing, the kit stays the single source of
     truth, and no redeploy can revert a key. Only the slots the kit owns are touched; every
-    other slot, comment and the file's 0600 mode are preserved.
+    other slot and comment is preserved, and the file is left 0600.
 
     Args:
         path: Path to ``values-secrets.yaml``. A missing file is not an error — the chart
@@ -683,7 +681,7 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     _verify_realigned(path, text, entries)
 
     if aligned:
-        # Replace in one step, preserving the file's 0600 mode; never widen it.
+        # Replace in one step, as a 0600 file.
         _write_atomically(path, text)
     return aligned
 

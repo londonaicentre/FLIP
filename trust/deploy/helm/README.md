@@ -165,8 +165,8 @@ revision instead of overwriting live trust credentials — so the chart tooling 
 disagreement rather than silencing it: `sync-kit` and `patch-kit-secrets` realign the
 matching `values-secrets.yaml` slots with exactly what they patched, which makes helm's
 apply a no-op on those fields. Nothing else in the file is touched (the hand-filled XNAT /
-Orthanc slots, the comments and the `0600` mode all survive), and the kit remains the single
-source of truth for the per-trust keys.
+Orthanc slots and the comments survive), a file it rewrites is left `0600` whatever its mode
+was, and the kit remains the single source of truth for the per-trust keys.
 
 The realign is **verified by parsing, not by matching lines**: after the in-place edit the
 result is `yaml.safe_load`ed and compared with the values just patched, and a key that
