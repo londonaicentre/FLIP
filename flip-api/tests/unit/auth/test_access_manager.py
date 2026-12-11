@@ -24,6 +24,7 @@ from flip_api.auth.access_manager import (
     authenticate_trust,
     can_access_project,
     can_contribute_to_project,
+    can_download_model_results,
     can_modify_model,
     can_modify_project,
 )
@@ -688,3 +689,46 @@ class TestCanModifyModel:
             result = can_modify_model(user_id, model_id, db)
 
         assert result is False
+
+
+class TestCanDownloadModelResults:
+    """can_contribute_to_project applied to the model's project (FLIP#2505)."""
+
+    def test_admin_allowed_without_a_lookup(self):
+        """An Admin passes before any query, so a missing model still reaches the route's 404."""
+        db = MagicMock(spec=Session)
+
+        with patch(PATCH_HAS_PERMISSIONS, return_value=True):
+            result = can_download_model_results(uuid4(), uuid4(), db)
+
+        assert result is True
+        db.exec.assert_not_called()
+
+    def test_returns_false_when_model_not_found(self):
+        db = MagicMock(spec=Session)
+        db.exec.return_value.first.return_value = None
+
+        with (
+            patch(PATCH_HAS_PERMISSIONS, return_value=False),
+            patch(PATCH_CAN_CONTRIBUTE_TO_PROJECT) as mock_contrib,
+        ):
+            result = can_download_model_results(uuid4(), uuid4(), db)
+
+        assert result is False
+        mock_contrib.assert_not_called()
+
+    @pytest.mark.parametrize("can_contribute", [True, False])
+    def test_defers_to_can_contribute_to_project_on_the_models_project(self, can_contribute):
+        user_id = uuid4()
+        project_id = uuid4()
+        db = MagicMock(spec=Session)
+        db.exec.return_value.first.return_value = project_id
+
+        with (
+            patch(PATCH_HAS_PERMISSIONS, return_value=False),
+            patch(PATCH_CAN_CONTRIBUTE_TO_PROJECT, return_value=can_contribute) as mock_contrib,
+        ):
+            result = can_download_model_results(user_id, uuid4(), db)
+
+        assert result is can_contribute
+        mock_contrib.assert_called_once_with(user_id, project_id, db)

@@ -222,6 +222,37 @@ def can_modify_model(user_id: UUID, model_id: UUID, db: Session) -> bool:
     return can_contribute_to_project(user_id, model.project_id, db)
 
 
+def can_download_model_results(user_id: UUID, model_id: UUID, db: Session) -> bool:
+    """
+    Check if a user can download the results a model's runs uploaded.
+
+    The rule of :func:`can_contribute_to_project`, applied to the model's project: Admins
+    (``CAN_MANAGE_PROJECTS``), the project owner, and members who hold the Researcher role. A Viewer
+    member is refused, as the UI hides the download from them, though :func:`can_access_model` still
+    lets them read the model, its metrics and its logs. The owner is not re-checked against their
+    current role, as in :func:`can_modify_project`.
+
+    Args:
+        user_id (UUID): ID of the user
+        model_id (UUID): ID of the model
+        db (Session): Database session
+
+    Returns:
+        bool: True if the user can download the model's results, False otherwise
+    """
+    logger.debug(f"Checking if user: {user_id} can download the results of model: {model_id}")
+
+    # Before the lookup, so an Admin asking for a missing model gets the route's 404, not a 403.
+    if has_permissions(user_id, [PermissionRef.CAN_MANAGE_PROJECTS], db):
+        return True
+
+    project_id = db.exec(select(Model.project_id).where(Model.id == model_id)).first()
+    if project_id is None:
+        return False
+
+    return can_contribute_to_project(user_id, project_id, db)
+
+
 def can_access_model(user_id: UUID, model_id: UUID, db: Session) -> bool:
     """
     Check if a user has access to a specific model.
