@@ -71,6 +71,14 @@ Three rules hold in both states:
   (a ``sha-`` build deployed by hand) is never moved: its age cannot be compared, so an operator puts it on a release
   once, by hand.
 
+.. warning::
+
+   **The agent moves only the Helm release.** The kit file (its ``DOCKER_TAG``) and the operator's checkout stay on
+   the old release, so a later ``deploy-trust-k8s`` (or ``make deploy`` on EKS or AKS) would put the Trust back on
+   it, possibly across an XNAT migration that cannot be undone. After an automatic upgrade, before any other deploy,
+   check out the new release's tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env>``
+   once: it pins the kit to the release the Trust already runs, and re-applies that release.
+
 Choosing the target
 ===================
 

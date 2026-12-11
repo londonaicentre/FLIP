@@ -316,7 +316,8 @@ needed), picks the participating trusts and starts training.
 **2.** FLIP queues the job until one of its training networks (*FL nets*) is free.
 
 **3–4.** The hub combines the uploaded code with FLIP's app template and hands it to the FL server of the free net.
-Each trust's FL client is already connected out to that server and receives the code over that connection.
+Each picked trust's FL client is already connected out to that server and receives the code over that connection;
+the other trusts on the net receive nothing, on both FL backends.
 
 **5–6.** The code asks ``data-access-api`` for its data and gets OMOP rows for the frozen cohort, read fresh each time.
 
@@ -324,11 +325,6 @@ Each trust's FL client is already connected out to that server and receives the 
 that net, and gives the code its path.
 
 **10–11.** The code can also send derived files, such as processed images, back to the XNAT project for later runs.
-
-.. note::
-
-   **On Flower, every trust connected to the net takes part**, not only the ones picked at step 1. NVIDIA FLARE sends
-   the job to the picked trusts only.
 
 .. seealso::
 

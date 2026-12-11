@@ -20,7 +20,10 @@ Reads a .env file and generates:
 Usage (from the repo root):
   python3 trust/deploy/helm/scripts/generate_values.py \\
       --env-file trust/.env.<CODE>.<env> \\
-      --output-dir trust/deploy/helm
+      --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
+
+values-override.yaml goes to the gitignored build/: the chart's own copy is tracked, and the deploy does not read
+the generated one.
 
 No third-party dependencies (stdlib only).
 """

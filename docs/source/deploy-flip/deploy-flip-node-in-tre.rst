@@ -123,10 +123,41 @@ Two communication pathways connect the FLIP node to the Central Hub (hosted on A
 
 Both pathways use **outbound-only** connections; the next section explains how.
 
-.. figure:: ../assets/tre/TRE_FLIP_diagram_steps.png
-   :align: center
+.. mermaid::
+   :caption: A FLIP node in a TRE. Data comes in only through the TRE's own ingress; the node opens every connection
+             to the hub.
+   :alt: The Trust's data team sends a DAC-approved, anonymised project extract through the TRE's ingress process
+         into an OMOP database and a PACS inside the TRE. Inside the TRE, the FLIP node's data-access-api reads the
+         OMOP database and XNAT retrieves images from the PACS. trust-api polls the hub's flip-api over HTTPS 443, and
+         the FL client connects out to the FL server over TLS. Nothing connects in to the TRE.
 
-   FLIP TRE deployment: outbound-only connections from the FLIP node to the Central Hub.
+   flowchart LR
+       SRC[(Trust EHR<br/>and PACS)] -- "DAC-approved extract,<br/>anonymised" --> AIR
+       subgraph TRE["TRE boundary"]
+           direction TB
+           AIR[TRE ingress<br/>process] --> O[(OMOP:<br/>project subset)]
+           AIR --> P[(PACS:<br/>project subset)]
+           subgraph NODE["FLIP node"]
+               direction TB
+               TA[trust-api]
+               DA[data-access-api]
+               X[XNAT]
+               FC[FL client]
+           end
+           DA --> O
+           X -- "C-FIND / C-MOVE" --> P
+       end
+       subgraph HUB["Central Hub"]
+           direction TB
+           API[flip-api]
+           FLS[FL server]
+       end
+       TA -- "HTTPS 443: polls for work" --> API
+       FC -- "TLS: model updates<br/>and metrics" --> FLS
+
+       style HUB fill:#F8EAF2,stroke:#61366E,color:#61366E
+       style TRE fill:#EAEDF2,stroke:#2C3E6B,color:#2C3E6B
+       style NODE fill:#FFFFFF,stroke:#2C3E6B,color:#2C3E6B
 
 Communication: outbound-only design
 -----------------------------------
@@ -285,6 +316,13 @@ on a host without ``uv``. There, upgrade by hand: check out the release tag, set
 ``DOCKER_FL_TAG`` in the kit, and pull and recreate the services with ``docker compose`` and the same
 compose files and project name the bring-up used. XNAT's in-place upgrade (``make -C trust/xnat
 upgrade-xnat``) needs only ``make`` and Docker.
+
+Sample data
+-----------
+
+Set ``TRUST_DATA_SEED=false`` in the kit file before the node's first start. Otherwise the node fetches FLIP's
+synthetic patients from outside the TRE when it first starts, and loads them into its OMOP database and PACS, where
+they answer cohort queries beside the project's extract.
 
 Networking
 ----------
@@ -477,8 +515,9 @@ and one of them does nothing until you turn it on.
    * - Model updates, FLARE backend
      - Every round
      - Each update is reduced before it leaves the node: a share of the values is discarded
-       rather than transmitted. FLIP applies this itself, and the researcher's uploaded code
-       cannot switch it off or weaken it.
+       rather than transmitted. FLIP applies this itself, and a job's settings cannot switch it
+       off or weaken it. The job's own code runs beside the filter, though, so reviewing that
+       code before approval remains the control on what the code does.
      - FLIP, on every training job
    * - Model updates, Flower backend
      - Every round
@@ -490,8 +529,9 @@ and one of them does nothing until you turn it on.
      - Every round
      - **The control you own.** On the FLARE backend a trust can apply its own reduction to
        every update leaving its node. It is set in the configuration file the trust holds
-       locally, no submitted job can override or weaken it, and a node whose setting is
-       invalid refuses to start rather than sending updates unprotected.
+       locally, a job's settings cannot override or weaken it (the job's code is a matter for
+       review, as above), and a node whose setting is invalid refuses to start rather than
+       sending updates unprotected.
      - You -- **inactive until enabled**
    * - Cohort results
      - On each query
@@ -500,8 +540,10 @@ and one of them does nothing until you turn it on.
      - You, in your node's configuration
    * - All of the above
      - Continuously
-     - The channel is mutually authenticated and outbound-only. FLIP nodes deliberately hold
-       no Central Hub credentials, so a compromised node yields no access to the platform.
+     - The channel is mutually authenticated and outbound-only. The FL client, which runs the
+       researcher's code, holds no Central Hub credentials. The node's trust service holds one
+       key that works for this trust alone, and a new key can be issued at any time, which
+       cuts off the old one.
      - FLIP
 
 .. admonition:: If you permit training, enable your own site control

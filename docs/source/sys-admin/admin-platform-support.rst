@@ -19,11 +19,34 @@ PACS return leg, is on the site's own network (see `Firewall rules`_ below).
 
    :ref:`security` explains why FLIP is built this way and the wider controls around it.
 
-.. figure:: ../assets/support/flip_architecture-flip_network_architecture.png
-   :align: center
-   :alt: FLIP network architecture diagram: trust nodes connecting outbound to the Central Hub.
+.. mermaid::
+   :caption: FLIP's network paths. The trust opens every connection to the hub; the PACS return leg stays on the
+             site's network.
+   :alt: In the trust's network, trust-api polls flip-api over HTTPS 443 through the hub's CloudFront and load
+         balancer, and the FL client connects to the FL server over TLS through the hub's network load balancer.
+         The node pulls its images from ghcr.io over HTTPS 443. XNAT queries the local PACS, and the PACS sends the
+         images back to XNAT on the site's network.
 
-   FLIP network architecture.
+   flowchart LR
+       subgraph SITE["Trust network"]
+           direction TB
+           TA[trust-api]
+           FC[FL client]
+           X[XNAT] -- "DICOM query/retrieve" --> P[(Local PACS)]
+           P -- "C-STORE return leg<br/>(the one inbound rule)" --> X
+       end
+       subgraph HUB["Central Hub (AWS)"]
+           direction TB
+           EDGE[CloudFront and<br/>load balancer] --> API[flip-api]
+           NLB[Network load<br/>balancer] --> FLS[FL server]
+       end
+       REG[(ghcr.io)]
+       TA -- "HTTPS 443: task polling" --> EDGE
+       FC -- "TLS: FL edge port" --> NLB
+       SITE -. "HTTPS 443: image pulls" .-> REG
+
+       style HUB fill:#F8EAF2,stroke:#61366E,color:#61366E
+       style SITE fill:#EAEDF2,stroke:#2C3E6B,color:#2C3E6B
 
 .. _site-to-site-vpn:
 

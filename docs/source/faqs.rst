@@ -14,10 +14,12 @@ For researchers
 **************************
 
 Can patient data leave the Trust?
-   No. Images are held in the Trust's own XNAT and cohort queries run against the Trust's own OMOP database; neither
-   is copied to the Central Hub. What leaves a Trust is aggregate cohort statistics, model updates (which pass
-   through a privacy filter first) and task status. A Trust that approves a project is also approving the trained
-   model's release to the research team. See :ref:`governance-and-compliance`.
+   Not through FLIP. Images are held in the Trust's own XNAT and cohort queries run against the Trust's own OMOP
+   database; neither is copied to the Central Hub. What leaves a Trust is aggregate cohort statistics, model updates,
+   the metrics and error text of training jobs, and task status (the full list is in
+   :ref:`Governance and compliance <what-leaves-a-trust>`). The researcher's code runs beside the data, which is
+   why each Trust approves each project. A Trust that approves a project is also approving the trained model's
+   release to the research team.
 
 Why does a Trust show no count for my cohort?
    Each Trust suppresses results below its own disclosure threshold (``COHORT_QUERY_THRESHOLD``, default 10). A

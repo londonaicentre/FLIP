@@ -23,6 +23,12 @@ Problems on a trust node deployed with the ``flip-trust`` Helm chart
 them. ``make -C …`` commands run from the repo root on the deployment host; ``<admin-pass>`` is the password of
 FLIP's XNAT administrator, ``flipAdmin`` (``xnat-admin-password`` in the chart's secrets).
 
+**Helm's release record.** A trust deployed with automatic upgrades
+(:doc:`../sys-admin/admin-trust-auto-upgrade`) keeps its release in ConfigMaps, not Secrets. A plain ``helm list``,
+``helm status`` or ``helm history`` then reports no release, although it is there. The ``make -C
+trust/deploy/helm`` verbs find it either way; where this page runs ``helm`` itself, put ``HELM_DRIVER=configmap``
+in front on such a trust.
+
 .. contents:: On this page
    :local:
    :depth: 2
@@ -37,7 +43,7 @@ Quick checks, in order
 
    # 1. Pods and the release
    kubectl get pods -n flip-trust
-   helm list -n flip-trust
+   make -C trust/deploy/helm list
 
    # 2. The chart's own checks: release status, XNAT plugins, smoke tests
    make -C trust/deploy/helm status
@@ -82,9 +88,10 @@ preflight now refuses that install before Helm runs.
 
 .. code-block:: shell
 
-   helm status trust-release -n flip-trust          # STATUS: pending-install
+   make -C trust/deploy/helm status                 # STATUS: pending-install
    make -C trust/deploy/helm undeploy               # remove the half-made release (asks first)
-   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> --output-dir trust/deploy/helm
+   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> \
+     --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
    make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
 
 Removing a release whose pods never started (``kubectl get pods`` shows only ``CreateContainerConfigError``) loses
@@ -231,6 +238,7 @@ than its kit file names stops before it changes anything and prints the line to 
 
 .. code-block:: shell
 
+   # On a trust with automatic upgrades, put HELM_DRIVER=configmap in front of each helm command
    helm history trust-release -n flip-trust | tail -3
    helm get values trust-release -n flip-trust --revision <previous> | grep kitHostPath
    helm get values trust-release -n flip-trust | grep kitHostPath
@@ -1196,7 +1204,8 @@ The file in the pod is the policy actually enforced.
    * - ``[governance]`` line says ``no policy configured``
      - The release has no document. One set with ``--set-file`` is dropped by the next ``deploy-trust-k8s`` or
        ``upgrade-trust-k8s``: set ``ACCESS_POLICY_FILE`` in the kit and deploy through those targets.
-       ``helm get values trust-release -n flip-trust`` shows what the release holds.
+       ``helm get values trust-release -n flip-trust`` shows what the release holds (with ``HELM_DRIVER=configmap``
+       in front on a trust with automatic upgrades).
    * - No ``[governance]`` line at all
      - The image predates governance support and ignores the document. Move the trust to a release that has it.
    * - The line's ``sha256=`` differs from the ConfigMap's

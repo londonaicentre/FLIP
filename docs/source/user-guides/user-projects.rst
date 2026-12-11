@@ -24,6 +24,15 @@ Projects and cohort queries
 A **project** groups the people, the cohort and the models of one piece of work. This page covers the project from
 creation to the point where the Trusts have approved it and imaging is arriving at each Trust.
 
+Who can do what on a project:
+
+- The **owner**, who created it, or a FLIP administrator edits it, runs and changes its cohort query, stages it and
+  deletes it.
+- **Members** the owner added open it and, with the ``researcher`` role, add and train their own models.
+- Once the project is **staged**, its details, members and cohort query are locked. A FLIP administrator can
+  un-stage it, but only until the first Trust approves. After that it cannot be changed: a different cohort or set of
+  members needs a new project.
+
 .. contents:: On this page
    :local:
    :depth: 1
@@ -90,8 +99,8 @@ Edit a project
 
 .. note::
 
-   You can edit a project until it is staged for approval. After that, ask your FLIP administrator to **un-stage** it
-   so you can edit it again.
+   You can edit a project until it is staged for approval. After that, your FLIP administrator can **un-stage** it so
+   you can edit it again, but only until the first Trust approves it. From then on the project cannot be changed.
 
 ****************
 Delete a project
@@ -187,8 +196,8 @@ Each Trust parses and checks the query itself, rather than matching keywords, so
 Edit a cohort query
 ===================
 
-You can change and re-run the query, for example after a timeout, until the project is staged. After that, ask your
-FLIP administrator to un-stage the project first (see :ref:`stage-project`).
+You can change and re-run the query, for example after a timeout, until the project is staged. After that, your FLIP
+administrator can un-stage the project, until the first Trust approves it (see :ref:`stage-project`).
 
 1. On the project page, click **View Query**.
 2. Change the query and run it again, as in :ref:`create-cohort-query`.
@@ -213,8 +222,9 @@ Staging asks the Trusts to approve your project. You can stage once the project 
 
 .. warning::
 
-   Staging **locks** the project details and cohort query. To change them afterwards, ask your FLIP administrator to
-   un-stage the project.
+   Staging **locks** the project details, members and cohort query. Until the first Trust approves, your FLIP
+   administrator can un-stage the project so you can change them. Once a Trust has approved, they cannot be changed:
+   a different cohort or set of members needs a new project.
 
 .. _project-approval:
 

@@ -78,8 +78,10 @@ Within that estate:
   resources rather than wildcards. Compromise of one component therefore grants nothing
   beyond that component's own function.
 - **Private by default.** Compute runs in private subnets with no public IP addresses.
-- **Encryption under managed keys.** S3 storage, RDS, and EBS volumes are encrypted,
-  under a customer-managed KMS key where the data is FLIP's own.
+- **Encryption at rest.** S3, RDS, EFS and EBS storage is encrypted. The buckets that hold
+  model files, results and app bundles, and the hub's secrets, use a customer-managed KMS
+  key. The database, the shared file system (FL kits and server checkpoints) and the
+  volumes use AWS-managed keys.
 - **No standing database credential.** The production database is reached through RDS
   Proxy using a short-lived IAM authentication token minted per connection. There is no
   long-lived password to leak or rotate.
@@ -338,16 +340,23 @@ information governance panel would misstate it.
 Data in transit and at rest
 ***************************
 
-**All traffic is encrypted in transit.** Every connection between a trust and the Central
-Hub runs over HTTPS, outbound from the trust only. On top of that transport encryption,
-task payloads are themselves encrypted before they are handed to the transport. So the
-payload body is never carried in the clear inside an established session.
+**Traffic between a trust and the Central Hub is encrypted in transit.** Every connection
+between them is TLS-encrypted, and outbound from the trust only. On top of that transport
+encryption, task payloads are themselves encrypted before they are handed to the transport.
+So the payload body is never carried in the clear inside an established session.
+
+**Traffic inside a trust, and inside the hub's network, is not.** Between a trust's own
+services, from its FL client to them, and from its PACS to XNAT, traffic is plain HTTP or
+DICOM on the trust's host or cluster network. On the hub, the internal load balancer
+forwards to flip-api over plain TCP inside the hub's private network. Both rely on those
+networks being private.
 
 **The payload layer is authenticated encryption (AES-256-GCM), checked end to end.** TLS
 terminates at CloudFront and again at the load balancer in front of the hub, so transport
 integrity is only ever hop by hop. The payload's authentication tag, by contrast, is
-verified by the receiving service itself. That includes the leg from an FL client to the
-trust's own services, which has no TLS at all.
+verified by the receiving service itself. On the leg from an FL client to the trust's own
+services, which has no TLS, only the project token the hub sealed is encrypted: the
+request and the rows that come back are not.
 
 - A payload altered at any hop or boundary fails decryption outright rather than
   yielding altered content.

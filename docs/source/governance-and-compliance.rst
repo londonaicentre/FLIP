@@ -20,8 +20,9 @@ data**:
 - No project uses a trust's data until that trust has agreed to take part in it.
 - A trust can decline any individual project without leaving the federation and without
   affecting any other participant.
-- The controls that decide what may leave a trust run on the trust's own infrastructure,
-  alongside the data they protect.
+- The checks on what a query or a training job may read run on the trust's own
+  infrastructure, alongside the data they protect. Which projects run at a trust is the
+  trust's decision, recorded on the Central Hub (see below).
 
 .. contents:: On this page
    :local:
@@ -54,9 +55,8 @@ imported, and never trained on.
 
 The declining trust will still have answered the project's cohort query, because that
 query runs at every registered trust when it is submitted, before staging. It returns
-only the aggregate statistics described below. On Flower,
-every trust connected to the training network still receives and runs the researcher's
-code, including one that declined, but its trust services refuse that code any data.
+only the aggregate statistics described below. Training and evaluation jobs are sent only
+to trusts that approved the project.
 
 Three consequences matter for information governance:
 
@@ -86,16 +86,28 @@ Data residency and what actually moves
 trust's own XNAT instance. Cohort queries execute against the trust's own OMOP database.
 Neither is copied to the Central Hub.
 
-**What leaves a trust** is limited to:
+.. _what-leaves-a-trust:
+
+**What leaves a trust.** This is the one list of what a trust sends out; other pages link
+here.
 
 - aggregate cohort statistics, suppressed whole when the cohort has fewer patients than
   a minimum group size. Above it, the trust releases the record count and the age, sex
   and modality breakdowns, which group small categories. No figure is released per
   column of the query's result;
-- model updates produced during federated training. On FLARE these always pass through
-  a privacy filter before transmission; on Flower, only if the researcher's code enables
-  one;
+- model updates produced during federated training, one per trust per round. On FLARE
+  these always pass through a privacy filter before transmission; on Flower, only if the
+  researcher's code enables one;
+- training and evaluation metrics, as the researcher's code defines them, which the
+  Central Hub shows per trust;
+- the error text of a training or evaluation job that fails at the trust, which the hub
+  shows in the model's logs;
 - operational telemetry such as task status.
+
+This list holds for code that does what it declares. The researcher's code runs at the
+trust beside the data it was given, so what it could send elsewhere depends on the node's
+outbound access, which the trust's own firewall controls (see :ref:`security`). Review of
+the uploaded code before approval is the control on what it does.
 
 **Model updates carry a residual disclosure risk.** They are parameter values, not
 patient records. But a trained model can, in adverse cases,
@@ -106,8 +118,10 @@ away. The mitigations are:
 - a privacy filter on updates before they leave the trust: always applied on FLARE,
   where a trust can also enforce its own, and opt-in on Flower, where the researcher's
   code must enable it (see :ref:`fl-update-privacy`);
-- aggregation, so the model a researcher receives combines all participating trusts and
-  no single trust's update is exposed to them;
+- aggregation, so the model a researcher receives combines all participating trusts.
+  Aggregation runs in the hub's FL server, which holds each trust's update, and part of
+  the researcher's uploaded code runs there too, so this also rests on review of that
+  code;
 - the structural control: a trust's data is released for training only for a project
   it has individually approved.
 
@@ -123,9 +137,12 @@ its credentials. A trust whose small-numbers policy demands a higher minimum sim
 raises its own floor. Trusts need not agree on a shared value, and the Central Hub cannot
 lower it, because the suppression runs on the trust's own deployment, next to the data.
 
-**What enters a trust** is the definition of work to be done, and nothing else: an
-approved project, a cohort query, and the model application to train. The hub cannot
-read into a trust. Trusts poll outbound and the hub has no route back in.
+**What enters a trust** is the work to be done: an approved project, a cohort query, and
+the researcher's model application, which runs at the trust beside the data. Approving a
+project also gives its members accounts on the trust's XNAT, to view the project's
+imaging (see :ref:`receiving-xnat-credentials`). The hub cannot open a connection into a
+trust: trusts poll outbound and the hub has no route back in. It can send code that runs
+there, within the trust's data controls, which is why each trust approves each project.
 
 The controls that constrain a cohort query before it runs, and the suppression threshold
 applied to its results, are described under :ref:`security`.
@@ -147,7 +164,11 @@ A site-to-site VPN can be provisioned on request where a trust's policy calls fo
 network-layer separation as well.
 
 The practical governance point: **a trust does not have to rely on the Central Hub's
-access controls** to be confident its systems are unreachable. There is no path.
+access controls** to be confident its network cannot be reached from outside. There is no
+inbound path. What runs inside it is decided by the trust's approval of each project, and
+the trust can set its own limits on top in its governance document, which can deny a
+project row-level data or imaging whatever the hub sends (see
+:ref:`trust-governance-document`).
 
 See :ref:`security` for the detail, and :ref:`deploy-trust-node-network` for the outbound
 ports a trust host needs.
@@ -639,10 +660,11 @@ Objective B — Protecting against cyber attacks and data breaches
      - —
    * - **B3.b** Data in transit
      - Hub + Node
-     - Encrypted transport throughout, with an additional authenticated (AES-256-GCM)
-       payload-encryption layer; TLS between federated learning participants, which
-       authenticate each other.
-     - —
+     - Encrypted transport between each trust and the hub, with an additional authenticated
+       (AES-256-GCM) payload-encryption layer; TLS between federated learning participants,
+       which authenticate each other.
+     - Traffic inside a trust's own network and inside the hub's private network is not
+       encrypted, and relies on those networks being private (see :ref:`security`).
    * - **B3.c** Stored data
      - Hub + Node
      - Patient data at rest stays on the trust's own infrastructure; hub-side storage is
@@ -828,8 +850,7 @@ of FLIP's strongest governance material.
        organisations involved (see *Data protection roles* above). The per-project
        approval gate, recorded on the Central Hub, is where a trust's position takes
        effect. A trust that has not approved a project is never pulled from at row level,
-       imported from, or trained on for it. On Flower its FL client may still run the
-       project's code, but is refused the data.
+       imported from, or trained on for it, and is sent none of its training jobs.
      - —
    * - **E2.c** National data opt-out policy
      - Node

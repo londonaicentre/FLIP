@@ -24,11 +24,43 @@ FLIP has two parts:
    the Trust's imaging archive, its :term:`OMOP` database and its GPUs. Training and evaluation happen there, on the
    Trust's own data, and **only model updates leave**.
 
-.. figure:: ../assets/support/flip_architecture-flip_architecture.png
-   :align: center
-   :alt: The Central Hub in the cloud and a FLIP node inside each Trust's network.
+.. mermaid::
+   :caption: FLIP architecture. The FLIP node is the secure enclave, and it opens both connections to the hub.
+   :alt: The Central Hub holds flip-ui, flip-api, its database, object storage, the identity provider, and an FL API
+         and FL server per net. Inside the Trust's network, the FLIP node holds trust-api, data-access-api,
+         imaging-api, OMOP, XNAT and an FL client per net; XNAT retrieves images from the Trust's PACS. trust-api
+         polls flip-api over HTTPS and each FL client connects out to its FL server. Nothing connects in to the Trust.
 
-   FLIP architecture.
+   flowchart LR
+       R([Researcher]) --> UI
+       subgraph HUB["Central Hub (cloud)"]
+           direction TB
+           UI[flip-ui] --> API[flip-api]
+           API --- DB[(PostgreSQL)]
+           API --- OBJ[(Object storage)]
+           API --- IDP[Identity provider]
+           API --> FLS[FL API and FL server<br/>one pair per net]
+       end
+       subgraph TRUST["Trust's network"]
+           direction TB
+           subgraph NODE["FLIP node"]
+               direction TB
+               TA[trust-api] --> DA[data-access-api]
+               TA --> IA[imaging-api]
+               IA --> DA
+               DA --> O[(OMOP)]
+               IA --> X[(XNAT)]
+               FC[FL client<br/>one per net] --> DA
+               FC --> IA
+           end
+           X <-- DICOM --> P[(PACS)]
+       end
+       TA -- "HTTPS: polls for work" --> API
+       FC -- "TLS: model updates" --> FLS
+
+       style HUB fill:#F8EAF2,stroke:#61366E,color:#61366E
+       style TRUST fill:#EAEDF2,stroke:#2C3E6B,color:#2C3E6B
+       style NODE fill:#FFFFFF,stroke:#2C3E6B,color:#2C3E6B
 
 **All connections are outbound from the Trust.** The hub never connects in to a Trust: ``trust-api`` polls the hub
 for work over HTTPS, and each FL client opens its own connection to its FL server. A Trust needs no inbound firewall

@@ -155,6 +155,12 @@ Then, on the site's side:
 Join the hub
 ************
 
+.. important::
+
+   ``join`` deploys straight away, and the chart loads FLIP's synthetic patients into the OMOP database unless the kit
+   says ``TRUST_DATA_SEED=false``. For a trust that will hold real patient data, ask the hub admin to add that line to
+   the kit file before packaging the tarball: a kit downloaded from the UI is deployed as it comes.
+
 .. code-block:: bash
 
    make join     TARBALL=flip-trust-kit-<slot>-<date>.tar.gz KIT=$KIT HUB=$HUB   # MOCK_PACS=1 on a test node
