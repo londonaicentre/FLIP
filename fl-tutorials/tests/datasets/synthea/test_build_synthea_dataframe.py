@@ -29,6 +29,7 @@ the last-measurement rule and the label.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sqlite3
 import sys
@@ -294,3 +295,34 @@ def test_write_outputs_writes_the_chosen_split(build: ModuleType, tables: dict[s
     assert sorted(pd.read_csv(tmp_path / "site1" / "dataframe.csv")["person_id"]) == [2, 7]
     assert sorted(pd.read_csv(tmp_path / "site2" / "dataframe.csv")["person_id"]) == [1]
     assert list(pd.read_csv(tmp_path / "sites.csv").columns) == ["person_id", *build.SPLIT_COLUMNS.values()]
+
+
+def _cache(tables: dict[str, pd.DataFrame], cache_dir: Path) -> None:
+    cache_dir.mkdir()
+    for name, frame in tables.items():
+        frame.to_csv(cache_dir / f"{name}.csv", index=False)
+
+
+def test_fetch_tables_refuses_a_cached_table_the_manifest_does_not_pin(
+    build: ModuleType, tables: dict[str, pd.DataFrame], tmp_path: Path
+):
+    """A cache left by an older data version holds another cohort; it must not be read as this one."""
+    cache_dir = tmp_path / "raw"
+    _cache(tables, cache_dir)
+    pinned = {
+        f"{build.PATH_IN_DATASET}/{name}.csv": hashlib.sha256((cache_dir / f"{name}.csv").read_bytes()).hexdigest()
+        for name in build.TABLES
+    }
+
+    assert set(build.fetch_tables("unused", cache_dir, pinned)) == set(build.TABLES)
+
+    pinned[f"{build.PATH_IN_DATASET}/person.csv"] = "0" * 64
+    with pytest.raises(SystemExit, match=r"person\.csv is not the file data version"):
+        build.fetch_tables("unused", cache_dir, pinned)
+
+
+def test_the_manifest_pins_every_table_at_the_default_source(build: ModuleType):
+    """The default download is checked: the checkout's manifest carries a sha256 for each table."""
+    pinned = build.pinned_sha256(build.DEFAULT_BASE_URL)
+    assert {f"{build.PATH_IN_DATASET}/{name}.csv" for name in build.TABLES} <= set(pinned)
+    assert build.pinned_sha256("file:///elsewhere") == {}
