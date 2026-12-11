@@ -165,7 +165,8 @@ only read. Editing, staging or deleting the project itself stays with the owner 
 .. warning::
 
    **A role change does not remove project ownership.** A user who created a project keeps write access to it
-   (editing, staging, deleting, submitting cohort queries) even after being demoted to Viewer. Demotion only stops
+   (editing, staging, deleting, submitting cohort queries) and can still download its models' results and files
+   through the API, even after being demoted to Viewer. Demotion only stops
    them creating new projects, writing to projects they do not own, and adding members to their own projects.
 
    A project cannot be moved to another owner. To remove a former owner's access, disable their account (their

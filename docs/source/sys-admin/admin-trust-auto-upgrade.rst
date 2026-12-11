@@ -76,8 +76,10 @@ Three rules hold in both states:
    **The agent moves only the Helm release.** The kit file (its ``DOCKER_TAG``) and the operator's checkout stay on
    the old release, so a later ``deploy-trust-k8s`` (or ``make deploy`` on EKS or AKS) would put the Trust back on
    it, possibly across an XNAT migration that cannot be undone. After an automatic upgrade, before any other deploy,
-   check out the new release's tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env>``
-   once: it pins the kit to the release the Trust already runs, and re-applies that release.
+   check out the new release's tag and run
+   ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=<the release the Trust runs>`` once: it
+   pins the kit to that release, and re-applies it. Without ``TAG`` the target is the hub's release, which differs
+   from the Trust's when the hub sets ``AUTO_UPGRADE_TARGET_RELEASE``.
 
 Choosing the target
 ===================

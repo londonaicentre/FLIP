@@ -221,9 +221,10 @@ number:
    both with the data and PACS teams first.
 
 **Sample data or your own: decide before the first start.** A node loads FLIP's synthetic patients into its OMOP
-database (and, on Docker Compose, its PACS) at first start, unless its kit says ``TRUST_DATA_SEED=false``. Those
-patients would then sit beside your own data and answer every project's cohort queries. A trust that will hold real
-data adds ``TRUST_DATA_SEED=false`` to its kit file before the first start; a test or pilot trust leaves it unset.
+database (and its PACS, on Docker Compose or with Kubernetes' mock-PACS overlay) at first start, unless its kit says
+``TRUST_DATA_SEED=false``. Those patients would then sit beside your own data and answer every project's cohort
+queries. A trust that will hold real data adds ``TRUST_DATA_SEED=false`` to its kit file before the first start; a
+test or pilot trust leaves it unset.
 
 Central Hub
 ===========

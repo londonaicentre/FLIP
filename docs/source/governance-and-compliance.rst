@@ -144,9 +144,9 @@ limited. A trust can restrict statistics per project in its governance document 
 :ref:`trust-governance-document`).
 
 **What enters a trust** is the work to be done: an approved project, a cohort query, and
-the researcher's model application, which runs at the trust beside the data. Approving a
-project also gives its members accounts on the trust's XNAT, to view the project's
-imaging (see :ref:`receiving-xnat-credentials`). The hub cannot open a connection into a
+the researcher's model application, which runs at the trust beside the data. Approving an
+imaging project also gives its members accounts on the trust's XNAT, to view the
+project's imaging (see :ref:`receiving-xnat-credentials`). The hub cannot open a connection into a
 trust: trusts poll outbound and the hub has no route back in. It can send code that runs
 there, within the trust's data controls, which is why each trust approves each project.
 
