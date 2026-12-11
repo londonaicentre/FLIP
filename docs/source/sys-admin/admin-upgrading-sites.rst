@@ -657,10 +657,22 @@ What can go wrong
    free port up to 65535 that differs from the other two, then re-run. Nothing was changed.
 
 XNAT's web UI answers only ``https://`` after the upgrade
-   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``XNAT_TLS_CERT_FILE`` in the kit
+   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``WEB_TLS_CERT_FILE`` in the kit
    the certificate is self-signed, so browsers warn until the trust's CA, ``xnat-data/tls/ca.crt`` under the kit's
-   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE`` to a
-   certificate from your trust's CA and upgrade again.
+   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``WEB_TLS_CERT_FILE`` and ``WEB_TLS_KEY_FILE`` to a
+   certificate from your trust's CA and upgrade again. Since FLIP#2549 Orthanc's UI on ``PACS_UI_PORT``, and MONAI
+   Label on ``MONAI_LABEL_PORT``, are ``https://`` too, under the same certificate; Orthanc's own plain HTTP is on the
+   host's loopback only, at ``PACS_LOOPBACK_PORT``.
+
+``XNAT_TLS_CERT_FILE is now WEB_TLS_CERT_FILE (FLIP#2549)`` (or ``_KEY_FILE``, ``_HOSTNAMES``)
+   The proxy that serves XNAT's web UI now serves Orthanc's and MONAI Label's too, so its kit keys were renamed. Rename
+   the key in the kit file the message names, keeping its value, then re-run. Nothing was changed.
+
+``xnat.nginx is now webProxy (FLIP#2549)``, or a ``monailabel`` key "is now" or "is gone"
+   On Kubernetes the proxy's values moved to ``webProxy``, and MONAI Label is reached through it rather than on its own
+   NodePort. Move the keys in the site's values file as the message says, then upgrade again. A Service of
+   ``xnat-web``, ``orthanc`` or ``monailabel`` set to anything but ``ClusterIP`` is refused the same way: expose
+   ``webProxy.listeners.<name>`` instead (the chart README, "Opening the trust web UIs").
 
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,

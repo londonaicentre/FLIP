@@ -482,7 +482,7 @@ Available services:
 | `orthanc` | DICOM PACS server | Yes |
 | `xnat.web` | XNAT Tomcat web application | Yes |
 | `xnat.db` | XNAT PostgreSQL database | Yes |
-| `xnat.nginx` | XNAT reverse proxy | No |
+| `webProxy` | HTTPS proxy for the web UIs: XNAT, Orthanc, MONAI Label | Yes (the generated CA) |
 | `observability.loki` | Log aggregation | Yes |
 | `observability.alloy` | Log collection agent | No (DaemonSet) |
 | `observability.grafana` | Metrics dashboard | Yes |
@@ -495,9 +495,13 @@ Off by default — needs an NVIDIA GPU node and a ~10.4 GB image. Enable with:
 ```yaml
 monailabel:
   enabled: true
-  publicUrl: "http://<node-ip>:30030"   # REQUIRED: the clinician's BROWSER calls this —
-                                        # XNAT stores it and never proxies it
-  allowedIngressCIDRs: ["10.0.0.0/8"]   # REQUIRED with networkPolicies.enabled: who may reach it
+  publicUrl: "https://<node-ip>:30445"  # REQUIRED: web-proxy's address for it, as the clinician's
+                                        # BROWSER reaches it; XNAT stores it and never proxies it
+webProxy:
+  listeners:
+    monailabel:
+      service: {type: NodePort, nodePort: 30445}
+      allowedCIDRs: ["10.0.0.0/8"]      # who may reach it
 ```
 
 Chart-specific notes (the full operational guide, including the stock-viewer quirks, is
@@ -506,17 +510,12 @@ Chart-specific notes (the full operational guide, including the stock-viewer qui
 - Reads DICOM straight off xnat-web's archive PVC (read-only `archive` subPath). With the
   default `ReadWriteOnce` storage the pod is pinned to xnat-web's node
   (`coScheduleWithXnat: true`); only set it `false` on an RWX storage class.
-- Exposed as a `NodePort` (default `30030`) so the browser can reach it. When
-  `service.allowExternalIngress` and `networkPolicies.enabled` are set, a NetworkPolicy opens
-  the **pod** port (`monailabel.port`, default `8030`) through the namespace's default-deny
-  ingress — NodePort traffic is DNAT'd to the pod port before policy evaluation, so that is
-  the port the rule names, not `30030`.
-- **`monailabel.allowedIngressCIDRs` scopes that policy, and the render fails while it is
-  empty.** The API behind it is unauthenticated (`monailabel.authEnable` is upstream's own
-  switch and needs an OAuth realm FLIP does not run) and holds the XNAT service-account
-  credentials, so the chart does not open it to every source by default. List the subnets
-  your clinicians browse from, e.g. `["10.0.0.0/8"]`; `["0.0.0.0/0"]` opens it to every
-  source as a written decision.
+- Its Service stays `ClusterIP`: browsers reach it only through web-proxy's `monailabel` listener,
+  over HTTPS (see [Opening the trust web UIs](#opening-the-trust-web-uis)). The OHIF viewer is served
+  over HTTPS, so a plain-`http://` `publicUrl` is blocked by the browser as mixed content.
+- The API is unauthenticated (`monailabel.authEnable` is upstream's own switch and needs an OAuth
+  realm FLIP does not run) and holds the XNAT service-account credentials, so the listener's
+  `allowedCIDRs` is required once it is exposed: list the subnets your clinicians browse from.
 - Pretrained weights (incl. the ~900 MB SAM checkpoint) persist in the
   `<release>-flip-trust-monailabel-models` PVC; first start on a cold volume takes minutes (the startup
   probe allows 30).
@@ -1023,39 +1022,65 @@ the same way by its next deploy.
   XNAT credentials changes. With `AUTO_UPGRADE` the Secret is outside the release, and the deploy passes
   the hash as `secrets.xnatCredentialsChecksum`.
 
-### Opening the XNAT web console
+### Opening the trust web UIs
 
-The console has no address outside the cluster: its Service is `ClusterIP` and ingress is default-deny (see
-[Security Model](#security-model)). An operator who needs it for a check opens it through a port-forward, which
-lasts only while the command runs and changes nothing in the cluster.
+Browsers reach XNAT, Orthanc's UI and MONAI Label only through web-proxy (FLIP#2549): one HTTPS listener per UI,
+each behind a Service of its own (`web-proxy-xnat`, `web-proxy-orthanc`, `web-proxy-monailabel`). The apps' own
+Services stay `ClusterIP`, and the chart refuses to render otherwise: their ports are plain HTTP, and MONAI
+Label's API is also unauthenticated. Plain `http://` to a listener is redirected to `https://`, keeping the path
+and query, so XNAT's emailed links work either way.
 
-On the host that has the kubeconfig, forward a local port to XNAT's own Service:
-
-```bash
-kubectl -n <ns> port-forward svc/xnat-web 18081:8080
-```
-
-and open `http://localhost:18081/` in a browser on that host. `8080` is the Service's port, `xnat.web.service.port`;
-use that value if the release changes it.
-
-If the browser runs on another machine, such as a workstation that reaches the cluster only through an admin
-host, add an SSH local forward from it, with the same port number at both ends:
+**The certificate.** Unless the site gives its own, the proxy makes one under a CA of its own on first start, for
+`localhost`, `127.0.0.1` and `webProxy.tls.hostnames`, and keeps both on the `<release>-flip-trust-web-proxy-tls`
+PVC. The CA is name-constrained to those names, and it changes only when they do. Install it on the clinicians'
+machines:
 
 ```bash
-ssh -L 18081:127.0.0.1:18081 <user>@<admin-host>
+kubectl -n <ns> exec deploy/<release>-flip-trust-web-proxy -- cat /etc/nginx/tls/ca.crt > flip-trust-web-ca.crt
 ```
 
-and open `http://localhost:18081/` there. A graphical SSH client's "local port forwarding" takes the same four
-values (local port 18081, destination `127.0.0.1:18081`, the admin host, your user).
+The PVC is kept on `helm rollback` and `helm uninstall` (`helm.sh/resource-policy: keep`), so the CA clinicians
+installed survives both. A site with its own certificate puts it in a `kubernetes.io/tls` Secret and sets
+`webProxy.tls.existingSecret` to its name.
 
-Forward `svc/xnat-web`, not the `svc/xnat-nginx` proxy. Through the proxy XNAT's redirects lose the port
-(`http://127.0.0.1:18080/` redirects to `http://127.0.0.1/app/template/Login.vm`), so the browser would have to
-use port 80, which a workstation often cannot bind.
+**For an operator's check**, nothing needs exposing. On the host that has the kubeconfig:
 
-Sign in with a personal XNAT account, not `flipAdmin`.
+```bash
+kubectl -n <ns> port-forward svc/web-proxy-xnat 18443:443
+```
 
-This is for an operator's occasional check. Giving clinical users the console is a different change: a deliberate
-exposure with TLS, an allowed source range and an account process, agreed with the site.
+and open `https://localhost:18443/` (Orthanc: `svc/web-proxy-orthanc 18444:8444`). If the browser runs on
+another machine, such as a workstation that reaches the cluster only through an admin host, add an SSH local
+forward from it, with the same port number at both ends:
+
+```bash
+ssh -L 18443:127.0.0.1:18443 <user>@<admin-host>
+```
+
+A graphical SSH client's "local port forwarding" takes the same four values. Sign in with a personal XNAT
+account, not `flipAdmin`.
+
+**For clinicians**, expose a listener on a fixed node port, admitted from their ranges only:
+
+```yaml
+webProxy:
+  tls:
+    hostnames: ["<node name or address clinicians type>"]
+  listeners:
+    xnat:
+      service: {type: NodePort, nodePort: 30069}
+      allowedCIDRs: ["<clinicians' range>"]
+    orthanc:
+      service: {type: NodePort, nodePort: 30040}
+      allowedCIDRs: ["<clinicians' range>"]
+```
+
+Each exposed listener gets a NetworkPolicy admitting `allowedCIDRs` on that listener's port alone, and its
+Service keeps the browser's address (`externalTrafficPolicy: Local`), so only the proxy's node answers. The proxy
+runs beside xnat-web (`webProxy.coScheduleWithXnat`), so every UI and the DICOM receiver share that node's
+address. The render fails when an exposed listener has no `allowedCIDRs`, lists the literal `0.0.0.0/0`, or is a
+`NodePort` without a fixed `nodePort`. `LoadBalancer` works too, with `service.annotations` choosing the load
+balancer (an internal one on AKS).
 
 ### xnat-db roles and credential rotation
 

@@ -48,7 +48,7 @@ compose, with local `src/` bind-mounted on top so live reload still runs your
 working copy. Pass `BUILD=true` (e.g. `make up BUILD=true`) to rebuild from source
 instead — required after a dependency (`uv.lock`/`pyproject.toml`) or Dockerfile
 change, since those live in the image layer, not the mounted `src/`. It also builds the
-XNAT images (`xnat-web`, `xnat-db`, `xnat-nginx`, via `make -C trust/xnat build`, which fetches
+XNAT images (`xnat-web`, `xnat-db`, `web-proxy`, via `make -C trust/xnat build`, which fetches
 the WAR and plugins) and deploys them at the unpublished `:dev` tag, so a local build is never mistaken for the registry's
 `:stag`, built from another commit. Tags are
 daemon-wide, so a second stack on the host (a release check) passes its own: `XNAT_TAG=<tag>` on

@@ -33,7 +33,8 @@ MONAI Label, the viewer, the export and the converter on that trust.
   ROI collection on it. Sessions differ: one may need a single click, another three.
 - Run it **on the trust host**. The browser runs in a container on the host network and reaches
   XNAT and MONAI Label the way a browser on that host would; MONAI Label's registered URL must
-  resolve from there (the default `http://localhost:8030` does).
+  resolve from there. Since FLIP#2549 that URL is web-proxy's `https://localhost:8030`, under the
+  trust's own CA, which the recorder's browser does not trust yet: recording needs that fixed first.
 
 ## Usage
 

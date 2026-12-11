@@ -68,9 +68,12 @@ What gets deployed
    * - ``orthanc``
      - DICOM PACS (mocked)
      - Yes
-   * - ``xnat.web``, ``xnat.db``, ``xnat.nginx``
-     - XNAT, its database and its reverse proxy
-     - Yes (web, db)
+   * - ``xnat.web``, ``xnat.db``
+     - XNAT and its database
+     - Yes
+   * - ``webProxy``
+     - The HTTPS proxy in front of the web UIs: XNAT, Orthanc and MONAI Label
+     - Yes (the generated CA)
    * - ``observability.loki``, ``.alloy``, ``.grafana``
      - Log storage, log collection (a DaemonSet) and dashboards
      - Yes (Loki, Grafana)
@@ -777,8 +780,28 @@ Connect a real PACS
 By default XNAT retrieves from the chart's mocked Orthanc over the cluster network. For the trust's own PACS, set
 ``pacs.host``, ``pacs.aeTitle`` and ``pacs.qrPort``, expose the DICOM receiver with ``xnat.web.dicomService.type``
 (``NodePort`` with ``xnat.web.dicomNodePort``, or ``LoadBalancer``), and open both directions in
-``networkPolicies``. The chart refuses to render a real PACS without both the egress and the ingress rule, and keeps
-the XNAT web console on ``ClusterIP``; reach it with ``kubectl port-forward``.
+``networkPolicies``. The chart refuses to render a real PACS without both the egress and the ingress rule.
+
+Give clinicians the web UIs
+===========================
+
+Browsers reach XNAT, Orthanc's UI and MONAI Label only through ``web-proxy``, over HTTPS. Its listeners have no
+address outside the cluster by default, and the apps' own Services must stay ``ClusterIP``. An operator reaches a UI
+with ``kubectl port-forward svc/web-proxy-xnat 18443:443``. To give clinicians a UI, expose its listener on a fixed
+node port with the ranges they browse from, and name the address they type, so the certificate covers it:
+
+.. code-block:: yaml
+
+   webProxy:
+     tls:
+       hostnames: ["<node name or address>"]
+     listeners:
+       xnat:
+         service: {type: NodePort, nodePort: 30069}
+         allowedCIDRs: ["<clinicians' range>"]
+
+Unless ``webProxy.tls.existingSecret`` names the site's certificate, the proxy makes one under a CA of its own, to
+install on the clinicians' machines. The chart README, "Opening the trust web UIs", has the command that prints it.
 
 .. seealso::
 

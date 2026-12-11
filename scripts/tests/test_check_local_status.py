@@ -139,7 +139,7 @@ def test_orthanc_loopback_port_is_the_ui_port_plus_10000_unless_set() -> None:
 
 
 def test_finds_the_self_signed_ca_where_the_makefile_puts_the_tree() -> None:
-    """The HTTPS check verifies with the trust's CA when xnat-nginx made the certificate (FLIP#2524)."""
+    """The HTTPS check verifies with the trust's CA when web-proxy made the certificate (FLIP#2524)."""
     trust = _trust_dir()
     _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", FL_KIT_SLOT_NUMBER=1, XNAT_WEB_PORT=8105)
     _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", XNAT_WEB_PORT=8107, XNAT_DATA_DIR="./kch-xnat")
