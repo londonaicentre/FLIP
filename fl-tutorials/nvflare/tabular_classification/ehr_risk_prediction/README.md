@@ -139,10 +139,15 @@ imaging tutorials. On a split containing only one class, AUROC is undefined: it 
 ## Expected performance
 
 On the reference Synthea cohort, the aggregated global model reaches roughly **0.87–0.99 held-out
-AUROC** after the default 5 rounds (mean 0.94 over five seeds, simulator, 2 sites; prediabetes is a
-strong, early predictor in Synthea's disease modules). Model capacity and training length matter
-here: the shipped config (hidden layer of 32, 8 local epochs × 5 global rounds, LR 0.02 → 0.001) was
-tuned for this — a narrower 16-unit layer or a single epoch/round plateaus markedly lower.
+AUROC** after the default 5 rounds (mean 0.94 over five seeds, simulator, 2 sites). Model capacity
+and training length matter here: the shipped config (hidden layer of 32, 8 local epochs × 5 global
+rounds, LR 0.02 → 0.001) was tuned for this — a narrower 16-unit layer or a single epoch/round
+plateaus markedly lower.
+
+**Read this number as a check that the pipeline trains, not as a measure of diabetes risk.** Most of
+it comes from the cohort's observation window, not from the risk factors (see
+[Honest caveats](#honest-caveats-what-a-rigorous-study-would-add)). The range is wide because each
+site's held-out split holds about 7 positive persons.
 
 The learning-rate decay restarts every global round: each round runs `LR_START` → `LR_END` over its
 `LOCAL_ROUNDS` local epochs, the same schedule as the Flower twin. The Adam optimizer is kept across
@@ -194,12 +199,32 @@ from there via `load_query()`.
 
 ## Honest caveats (what a rigorous study would add)
 
-This is a teaching example, not a validated clinical model. Two things a real patient-level
-prediction study would address:
+This is a teaching example, not a validated clinical model. What a real patient-level prediction
+study would address (FLIP#2517 tracks the redesign):
 
-- **Observation window.** Never-diagnosed persons contribute their whole history, while positives
-  have a truncated pre-diagnosis window — a rigorous design would define a per-person **index date**
-  and a fixed time-at-risk window (see the OHDSI patient-level-prediction literature).
+- **Observation window — this is where the score comes from.** Never-diagnosed persons contribute
+  their whole history, while positives have a truncated pre-diagnosis window. The export keeps about
+  ten years of visits (2009 to early 2019) and the median first diagnosis is in 1997, so a positive
+  person has about 5 prior visits and a negative person about 28. Logistic regression on the same
+  nine features (pooled cohort, 5-fold cross-validation) measures:
+
+  | Features | AUROC |
+  | --- | --- |
+  | All nine | 0.93 |
+  | `n_prior_visits` alone (fewer visits = positive) | 0.94 |
+  | Without `n_prior_visits` and `n_prior_conditions` | 0.80 |
+  | The five condition flags and `is_female` | 0.57 |
+
+  Prediabetes does not predict the label here: 17 % of positives carry it before diagnosis against
+  27 % of negatives. A rigorous design would define a per-person **index date**, a fixed look-back
+  window for features and a fixed time-at-risk window for the outcome (see the OHDSI
+  patient-level-prediction literature). A landmark at 1 January 2011 leaves 10 later diagnoses among
+  750 adults at risk, so that design needs a larger cohort than this export.
+- **The sites are one population.** The two sites are a `person_id` modulo split, so a model trained
+  on one site alone scores the same as the federated one. The run shows the federated pipeline
+  working, not a gain from federation.
+- **Not an at-risk cohort.** Children are included (147 persons under 18), and `age` is taken in 2023,
+  not at diagnosis.
 - **No lab/vital values.** The 1k Synthea-OMOP export carries no numeric measurements
   (`value_as_number` is empty throughout), which is why the features are condition-history flags
   rather than HbA1c/BMI values.
