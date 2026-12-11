@@ -24,6 +24,8 @@ see this wiring, so the invariants are asserted over the ``.tf`` source:
   to the flip-api target group, which is TCP and health-checked on ``/api/health``;
 * that listener is TLS (FLIP#1797), with a policy that keeps TLS 1.2 and, without a
   zone, the certificate the platform issues into the account;
+* every TLS policy in the stack offers post-quantum key exchange, and on stag the NLB logs
+  the key exchange of each TLS connection (FLIP#2519);
 * the flip-api ECS service registers with that target group;
 * no ALB module or listener rule comes back;
 * the SSM handoff no longer publishes an ALB DNS name (the networking relay must
@@ -57,8 +59,20 @@ def test_web_listener_is_tls_whatever_manage_dns_says():
     listener = hcl_block(nlb, '"web-listener"')
     assert re.search(r'protocol\s*=\s*"TLS"', listener)
     assert re.search(r"certificate_arn\s*=\s*local\.web_listener_certificate_arn", listener)
-    # The edge's VPC origin offers TLS 1.2, so a TLS 1.3-only policy would fail every handshake.
+    # The edge's VPC origin may offer only TLS 1.2, so a TLS 1.3-only policy could fail every handshake.
     assert re.search(r'ssl_policy\s*=\s*"ELBSecurityPolicy-TLS13-1-2-[^"]+"', listener)
+
+
+def test_every_tls_policy_offers_post_quantum_key_exchange():
+    """A recorded session must not be readable by a future quantum computer (FLIP#2519).
+
+    Only the key exchange is at risk from harvest now, decrypt later, and only the ELB policies named
+    -PQ- offer the hybrid X25519MLKEM768 on TLS 1.3, preferring it; a client without it gets X25519.
+    """
+    policies = re.findall(r'ssl_policy\s*=\s*"([^"]+)"', strip_comments(ALL_TF))
+    assert policies, "no ssl_policy found: the TLS listeners moved, so this guard no longer sees them"
+    classical = [policy for policy in policies if "-PQ-" not in policy]
+    assert not classical, f"TLS policies without post-quantum key exchange: {classical}"
 
 
 def test_web_listener_certificate_is_looked_up_only_without_a_zone():
@@ -120,3 +134,18 @@ def test_ssm_handoff_publishes_nlb_dns_not_alb_dns():
     assert "/flip/networking/alb_dns_name" not in stripped
     assert "/flip/networking/web_nlb_dns_name" in stripped
     assert 'resource "aws_security_group_rule" "alb_ingress_web_from_networking"' not in stripped
+
+
+def test_nlb_access_logs_are_on_for_stag_only():
+    """They record CloudFront's key exchange with the web-listener (FLIP#2519); prod keeps them off.
+
+    The bucket is read off the bucket policy, so the policy that lets the NLB write is applied first.
+    """
+    logging_tf = strip_comments((AWS_PROVIDER_DIR / "s3_logging.tf").read_text())
+    assert re.search(r'nlb_access_logs\s*=\s*var\.environment == "stag"', logging_tf)
+    nlb = strip_comments(hcl_block(FL_INGRESS_LZA_TF, 'module "fl_server_internal_nlb"'))
+    assert re.search(r"access_logs\s*=\s*local\.nlb_access_logs \?", nlb)
+    assert "bucket = aws_s3_bucket_policy.flip_access_logs_https_only.bucket" in nlb
+    policy = hcl_block(logging_tf, 'resource "aws_s3_bucket_policy" "flip_access_logs_https_only"')
+    assert re.search(r"local\.nlb_access_logs \? \[", policy), "the delivery statements are not stag-only"
+    assert "/${local.nlb_access_logs_prefix}/AWSLogs/${data.aws_caller_identity.current.account_id}/*" in policy
