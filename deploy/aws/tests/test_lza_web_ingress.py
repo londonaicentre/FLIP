@@ -24,7 +24,8 @@ see this wiring, so the invariants are asserted over the ``.tf`` source:
   to the flip-api target group, which is TCP and health-checked on ``/api/health``;
 * that listener is TLS (FLIP#1797), with a policy that keeps TLS 1.2 and, without a
   zone, the certificate the platform issues into the account;
-* every TLS policy in the stack offers post-quantum key exchange (FLIP#2519);
+* every TLS policy in the stack offers post-quantum key exchange, and on stag the NLB logs
+  the key exchange of each TLS connection (FLIP#2519);
 * the flip-api ECS service registers with that target group;
 * no ALB module or listener rule comes back;
 * the SSM handoff no longer publishes an ALB DNS name (the networking relay must
@@ -159,3 +160,18 @@ def test_each_ungated_address_moves_from_its_old_index():
             r"moved\s*\{\s*from\s*=\s*" + re.escape(address) + r"\[0\]\s*to\s*=\s*" + re.escape(address) + r"\s*\}",
             stripped,
         ), address
+
+
+def test_nlb_access_logs_are_on_for_stag_only():
+    """They record CloudFront's key exchange with the web-listener (FLIP#2519); prod keeps them off.
+
+    The bucket is read off the bucket policy, so the policy that lets the NLB write is applied first.
+    """
+    logging_tf = strip_comments((AWS_PROVIDER_DIR / "s3_logging.tf").read_text())
+    assert re.search(r'nlb_access_logs\s*=\s*var\.environment == "stag"', logging_tf)
+    nlb = strip_comments(hcl_block(FL_INGRESS_LZA_TF, 'module "fl_server_internal_nlb"'))
+    assert re.search(r"access_logs\s*=\s*local\.nlb_access_logs \?", nlb)
+    assert "bucket = aws_s3_bucket_policy.flip_access_logs_https_only.bucket" in nlb
+    policy = hcl_block(logging_tf, 'resource "aws_s3_bucket_policy" "flip_access_logs_https_only"')
+    assert re.search(r"local\.nlb_access_logs \? \[", policy), "the delivery statements are not stag-only"
+    assert "/${local.nlb_access_logs_prefix}/AWSLogs/${data.aws_caller_identity.current.account_id}/*" in policy
