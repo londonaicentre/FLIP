@@ -35,7 +35,7 @@ import useThemeColorMeta from "@/composables/useThemeColorMeta";
 import DemoBanner from "./demo/DemoBanner.vue";
 import { getHealth } from "./services/health-service";
 import { getSiteDetails } from "./services/site-service";
-import { getTrusts } from "./services/trust-service";
+import { getTrustStatuses } from "./services/trust-service";
 import { useAuthStore } from "./store/auth";
 import { useHealthcheckStore } from "./store/healthcheck";
 import { useSiteDetailsStore } from "./store/siteDetailsStore";
@@ -77,9 +77,10 @@ const { data: health } = useSWRV(
         errorRetryCount: 3
     });
 
+// A failed poll rejects, and swrv keeps the last list it fetched: one error does not empty the trust store.
 const { data: trusts } = useSWRV(
     () => (signedIn.value ? "/trust" : null),
-    getTrusts,
+    getTrustStatuses,
     {
         refreshInterval: 5_000,
         dedupingInterval: 5_000,
