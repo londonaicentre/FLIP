@@ -19,7 +19,7 @@ site, different diagnosis rates, age bands), train:
     federated  both sites, weights averaged after every round
     centralised  one model on the two training splits put together (what federation stands in for)
 
-and score every model on the two sites' held-out splits put together. The table has every model
+and score every model on the two sites' held-out splits put together, and on each site's own. The table has every model
 and cut; the figure draws the ROC curves of the shipped model under the two cuts where the arms
 separate. The splits are the app's own
 (``split_frame``: a pure function of ``person_id`` and the seed), so all three arms hold out the same
@@ -72,6 +72,14 @@ SPLITS = {
     "size": "Large / small site",
     "outcome": "More / fewer diagnosed",
     "age": "Younger / older",
+}
+# What each cut's two sites are called where a site is named on its own
+SITE_NAMES = {
+    "person_id_modulo": ("First half", "Second half"),
+    "region": ("Larger counties", "Smaller counties"),
+    "size": ("Large site", "Small site"),
+    "outcome": ("More diagnosed", "Fewer diagnosed"),
+    "age": ("Younger", "Older"),
 }
 REFERENCE_SPLIT = "person_id_modulo"  # the split the two models are compared on
 DRAWN_SPLITS = ("size", "age")  # the splits whose ROC curves the figure draws; the table has all five
@@ -154,12 +162,17 @@ def _predict(model: torch.nn.Module, loader: DataLoader) -> tuple[np.ndarray, np
 
 
 def _score(model: torch.nn.Module, config: dict, tests: list[pd.DataFrame], stats: list[dict]) -> dict:
-    """AUROC and ROC of one model over the two sites' held-out persons put together."""
+    """AUROC and ROC of one model over the two sites' held-out persons put together, and AUROC at each site."""
     per_site = [_predict(model, _loader(config, test, s, False)) for test, s in zip(tests, stats, strict=True)]
     labels = np.concatenate([y for y, _ in per_site])
     probabilities = np.concatenate([p for _, p in per_site])
     fpr, tpr, _ = roc_curve(labels, probabilities)
-    return {"auroc": roc_auc_score(labels, probabilities), "tpr": np.interp(FPR_GRID, fpr, tpr)}
+    return {
+        "auroc": roc_auc_score(labels, probabilities),
+        "tpr": np.interp(FPR_GRID, fpr, tpr),
+        # On each site's own held-out persons; undefined when a small site's split holds one class only.
+        "auroc_at": [roc_auc_score(y, p) if len(set(y)) == 2 else np.nan for y, p in per_site],
+    }
 
 
 def run_once(config: dict, frame: pd.DataFrame, site_index: np.ndarray, model_name: str) -> dict[str, dict]:
@@ -281,6 +294,23 @@ def table(results: dict, sizes: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
+def site_table(results: dict, model: str) -> str:
+    """What a site gets on its own held-out persons from each model: the clinician's question."""
+    lines = [
+        "| Site | Its own model | The other site's model | Federated | Centralised |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for split in SPLITS:
+        for site, name in enumerate(SITE_NAMES[split]):
+            keys = (f"site{site + 1}", f"site{2 - site}", "federated", "centralised")
+            aurocs = [[run["auroc_at"][site] for run in results[model][split][key]] for key in keys]
+            cells = [f"{np.nanmean(a):.3f} ± {np.nanstd(a):.3f}" for a in aurocs]
+            best = max(cell[:5] for cell in cells)
+            cells = [f"**{cell}**" if cell.startswith(best) else cell for cell in cells]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, default=FL_TUTORIALS_DIR / "data" / "synthea")
@@ -312,6 +342,8 @@ def main() -> None:
                 print(f"seed {seeded['SEED']} {split:17s} {model:8s} {scores}", flush=True)
     draw(results, sizes, args.seeds, config.get("MODEL", "mlp"), args.output)
     print(f"\n✅ {args.output}\n\n{table(results, sizes)}")
+    for model in MODELS:
+        print(f"\n{NAMES[model]}, on each site's own held-out persons:\n\n{site_table(results, model)}")
 
 
 if __name__ == "__main__":

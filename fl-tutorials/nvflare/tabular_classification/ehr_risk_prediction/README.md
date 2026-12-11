@@ -195,7 +195,41 @@ What the comparison shows:
   standardised age means a different age at each site. Federated statistics would close part of
   that gap; the tutorial keeps per-site scaling for simplicity.
 
-The figure and table come from `make comparison-figure` in this directory (about 15 minutes on a
+### Does a site do better on its own patients?
+
+The table above scores every model on both sites' held-out persons together. A site asks a
+narrower question: on *my* patients, is the federated model better than the one I can train alone?
+The MLP on each site's own held-out persons (same runs, the highest of each row in bold):
+
+| Site | Its own model | The other site's model | Federated | Centralised |
+| --- | --- | --- | --- | --- |
+| First half | 0.686 ± 0.023 | 0.700 ± 0.022 | **0.708 ± 0.024** | 0.707 ± 0.022 |
+| Second half | 0.711 ± 0.035 | 0.716 ± 0.033 | **0.734 ± 0.025** | **0.734 ± 0.029** |
+| Larger counties | 0.708 ± 0.033 | 0.684 ± 0.037 | **0.723 ± 0.027** | 0.712 ± 0.029 |
+| Smaller counties | 0.690 ± 0.028 | 0.707 ± 0.026 | **0.718 ± 0.029** | 0.716 ± 0.031 |
+| Large site | 0.711 ± 0.019 | 0.618 ± 0.044 | 0.708 ± 0.016 | **0.712 ± 0.018** |
+| Small site | 0.637 ± 0.083 | 0.778 ± 0.056 | **0.784 ± 0.060** | **0.784 ± 0.054** |
+| More diagnosed | 0.717 ± 0.020 | 0.703 ± 0.018 | **0.731 ± 0.018** | 0.726 ± 0.019 |
+| Fewer diagnosed | 0.685 ± 0.040 | 0.679 ± 0.026 | **0.702 ± 0.030** | 0.700 ± 0.030 |
+| Younger | 0.663 ± 0.045 | 0.509 ± 0.041 | 0.634 ± 0.047 | **0.680 ± 0.050** |
+| Older | 0.697 ± 0.017 | 0.597 ± 0.033 | 0.685 ± 0.028 | **0.704 ± 0.017** |
+
+- **A small site gains a lot** (0.64 → 0.78), and the gain comes from the large site's data.
+- **A large or mid-sized site gains little on its own patients**: nothing for the large site
+  beside a small one, 0.01 to 0.03 at sites of about 8,000 persons.
+- **When the sites' populations differ strongly, a site's own model is the better one for its own
+  patients** (younger / older: 0.66 against 0.63 federated at the younger site, 0.70 against 0.69
+  at the older). The federated model is the only one that works at both: each site's own model
+  drops to 0.51 to 0.60 on the other site's patients.
+- Logistic regression shows the same pattern with smaller gains (small site 0.68 → 0.75; younger
+  site 0.71 own against 0.67 federated). `make comparison-figure` prints its table too.
+
+The small site's row rests on about 320 held-out persons and 8 diagnosed per seed, hence its wide
+spread. So the honest answer to "will federation improve my site's score?" is: clearly, if the site
+is small or the outcome is rare there; marginally, if the site already has plenty of data; and what
+a large site gains is a model that holds up beyond its own patients.
+
+The figure and tables come from `make comparison-figure` in this directory (about 15 minutes on a
 laptop CPU). It trains with the app's own modules and hyperparameters and averages weights as the
 FedAvg recipe does, outside the simulator; the simulator run above is the check that the two agree.
 
