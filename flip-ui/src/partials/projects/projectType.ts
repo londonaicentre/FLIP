@@ -16,6 +16,9 @@ import { IProject } from "@/services/project-service";
 export const IMAGING_LABEL = "Imaging + OMOP";
 export const OMOP_ONLY_LABEL = "OMOP only";
 
+// One word per kind, for the projects list's Type column.
+export const projectTypeWord = (hasImaging: boolean): string => (hasImaging ? "Imaging" : "Tabular");
+
 // The hub's `projectType=` wire vocabulary (`ProjectType` in flip-api), and the list's Type
 // segmented filter on top of it — "all" is UI-only and sends no query parameter.
 export type ProjectTypeParam = "imaging" | "omop_only";
