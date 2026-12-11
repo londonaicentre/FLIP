@@ -9,8 +9,9 @@ orchestrated by the FL framework (Flower or NVIDIA FLARE).
 
 **Start with** :doc:`working-with-flip-apps/choosing-an-fl-framework`: your app is written for one framework, and
 the FLIP deployment you train on decides which. Then follow the matching guide to adapt your app, and, once a model
-is trained, :doc:`working-with-flip-apps/wrap-model-for-deployment` to wrap it for clinical deployment. A model that
-learns from health records alone, with no images, can start from :doc:`working-with-flip-apps/health-records-quickstart`.
+is trained, :doc:`working-with-flip-apps/wrap-model-for-deployment` to wrap it for clinical deployment. A model
+that learns from health records alone, with no images, can start from
+:doc:`working-with-flip-apps/health-records-quickstart`.
 
 For reference: :doc:`working-with-flip-apps/flip-utils-package` covers the ``flip`` Python package your app calls,
 and :doc:`working-with-flip-apps/map-toolchain-reference` covers the deployment packaging toolchain.

@@ -42,7 +42,8 @@ the root of the repository:
    make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction FL_BACKEND=flower   # Flower
 
 The data is the public synthetic `Synthea dataset in OMOP format <https://registry.opendata.aws/synthea-omop/>`__, so
-there is nothing to apply for. Each run takes a minute or two and ends with the global model's held-out AUROC.
+there is nothing to apply for. Each run takes a minute or two and ends with the model's AUROC on each site's
+held-out test split.
 
 This is where you change the model. The app reads its cohort with ``flip.get_dataframe``, one row per person, so
 the same code later runs unchanged at each Trust.
@@ -56,21 +57,12 @@ condition records, so load the same Synthea data into each, once:
 
 .. code-block:: shell
 
-   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+   make -C trust load-synthea-ehr KIT=GSTT
+   make -C trust load-synthea-ehr KIT=KCH
 
-Each load takes a few seconds and gives the Trust its own half of the dataset. The ports are those in the Trusts'
-kit files (``OMOP_DB_PORT`` in ``trust/.env.GSTT.development`` and ``trust/.env.KCH.development``); use those if
-you changed them.
-
-If you ran a cohort query against a Trust before loading it, restart its data-access API, which keeps a query's
-result, empty ones included:
-
-.. code-block:: shell
-
-   docker restart trust1-data-access-api-1 trust2-data-access-api-1
-
-The names are the default stack's; with ``FLIP_INSTANCE`` set they carry its prefix, and ``docker ps`` lists them.
+Each load takes a few seconds and gives the Trust its own half of the dataset, reading the database's port and
+credentials from the Trust's kit file. A cohort query you ran before loading sees the records at once: a Trust keeps
+no empty answer.
 
 On a real Trust you skip this step: ``query.sql`` runs against the Trust's own records unchanged.
 
@@ -100,8 +92,8 @@ Sign in at ``http://localhost:<UI_PORT>`` and follow :doc:`../user-guides/gettin
 - Use the tutorial's ``query.sql`` as the cohort query. It returns one row per person, with ``person_id``, the
   features and the label.
 - Upload the tutorial's ``app_files/`` (NVIDIA FLARE) or ``app/`` folder (Flower) as the model files, with job type
-  ``standard``. There is no data enrichment, but you still switch on **Dataset enriched** to confirm the data is
-  ready before you start training.
+  ``standard``. There is no data enrichment, but you still switch on **Data ready** to confirm the data is ready
+  before you start training.
 
 **********
 Where next

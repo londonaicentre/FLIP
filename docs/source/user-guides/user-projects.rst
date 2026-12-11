@@ -156,8 +156,8 @@ Create a cohort query
 
 The query must return a column each Trust can count patients by:
 
-- **Imaging project**: ``accession_id``, which FLIP also uses to fetch each study's images. A query without it is
-  refused when you run it.
+- **Imaging project**: ``accession_id``, which FLIP also uses to fetch each study's images. A query that names its
+  columns and leaves it out is refused when you submit it.
 - **Health-records project** (created with **Includes imaging data** turned off): ``person_id``, with one row per
   person and your features and labels as columns. Your app receives these rows as they are.
 

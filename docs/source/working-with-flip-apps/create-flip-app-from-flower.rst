@@ -302,8 +302,8 @@ ClientApp: fetching the FLIP DataFrame
 ****************************************
 
 On the client side, fetch the cohort DataFrame at the start of each training round with ``flip.get_dataframe``. The
-call runs the project's saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with the columns your SQL
-``SELECT`` returns. Which identifier it must include depends on the project:
+call runs the project's saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with
+the columns your SQL ``SELECT`` returns. Which identifier it must include depends on the project:
 
 - **Imaging project**: ``accession_id``, one row per study, which you then use to fetch the images (below). The
   X-ray tutorial's ``query.sql`` returns its OMOP labels beside it this way.
