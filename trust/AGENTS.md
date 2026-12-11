@@ -155,6 +155,7 @@ make up                        # Start the shipped dev trust stacks (GSTT + KCH)
 make down                      # Stop all trusts
 make up-trust KIT=GSTT         # Start one trust stack (also brings up its XNAT)
 make down-trust KIT=GSTT       # Stop one trust stack
+make reset-data               # Dev only, run by the root `make reset`: stop every trust with its volumes and delete its OMOP, PACS, XNAT, image and snapshot dirs, without sudo (remove_trees in deploy/portable.mk; kits kept)
 make onboard-onprem-trust KIT=<CODE> HUB=<env>  # Read-only readiness check using this Makefile's resolved KIT_FILE; root on-prem wrappers default HUB=prod
 make install-kit FILE=<path> [HUB=stag] [KIT=<CODE>] [DELETE=1]  # Install a kit downloaded from the FLIP UI: creates or updates trust/.env.<CODE>.<hub> (CODE from the kit, checked against KIT when given; HUB defaults to prod) and stages the FL files in its FL_KIT_DIR; prompts for the passphrase. FL_KIT_OUT=<dir> writes the FL files there instead, for a platform that stages them itself (FLIP#2300)
 make restart-trust KIT=GSTT    # Restart one trust stack (down + up-trust — first-install semantics, resets XNAT; on a deployed trust whose XNAT holds data it refuses unless RESET_XNAT=1, FLIP#2286)

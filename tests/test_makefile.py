@@ -368,6 +368,135 @@ class CleanAsks(unittest.TestCase):
                 assert calls[-1] == "CALLED docker system prune -f", calls
 
 
+# The data directories the scratch kit names, by kit key, plus the two the hub keeps.
+TRUST_DATA_KEYS = ("OMOP_DATA_DIR", "ORTHANC_STORAGE_DIR", "XNAT_DATA_DIR", "BASE_IMAGES_DOWNLOAD_DIR")
+
+
+class ResetDeletesTheStacksData(unittest.TestCase):
+    """`make reset` stops the dev stack and deletes what it stored, hub and trusts, with no sudo (FLIP#2493)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.dirs = {key: self.tmp / key.lower() for key in (*TRUST_DATA_KEYS, "SNAPSHOTS", "STORE", "JOBS")}
+        for path in self.dirs.values():
+            path.mkdir()
+            (path / "data").write_text("x")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "docker").write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+        (bin_dir / "uv").write_text("#!/bin/sh\n")  # generate-keycloak-secrets, which `down` runs too
+        for stub in bin_dir.iterdir():
+            stub.chmod(0o755)
+        self.path = f"{bin_dir}:{os.environ['PATH']}"
+
+    def kit(self, **overrides: str) -> str:
+        kit = DRY_RUN_KIT
+        for key in TRUST_DATA_KEYS:
+            kit = re.sub(rf"^{key}=.*$", f"{key}={overrides.get(key, self.dirs[key])}", kit, count=1, flags=re.M)
+        return kit + f"COHORT_SNAPSHOT_STORAGE_DIR={self.dirs['SNAPSHOTS']}\n"
+
+    def reset(self, *extra: str, answer: str = "", hub: str = "", kit: str | None = None) -> tuple[int, str, list[str]]:
+        result = run_target(
+            "reset",
+            f"OBJECT_STORE_DIR={self.dirs['STORE']}",
+            f"FL_JOBS_DIR={self.dirs['JOBS']}",
+            *extra,
+            subdir=".",
+            hub=hub,
+            kit=kit or self.kit(),
+            stdin=answer,
+            env={"PATH": self.path},
+        )
+        calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+        return result.returncode, result.stdout + result.stderr, calls
+
+    def left(self) -> list[str]:
+        return sorted(key for key, path in self.dirs.items() if path.exists())
+
+    def test_anything_but_yes_deletes_nothing(self):
+        for answer in ("", "no\n", "Y\n"):
+            with self.subTest(answer=answer):
+                code, out, calls = self.reset(answer=answer)
+                assert code != 0, out
+                assert "Nothing removed." in out, out
+                assert calls == [], calls
+                assert self.left() == sorted(self.dirs), out
+
+    def test_yes_stops_every_project_with_its_volumes_and_deletes_the_data(self):
+        code, out, calls = self.reset("YES=1")
+        assert code == 0, out
+        assert self.left() == [], out
+        downs = [call for call in calls if " down " in call or call.endswith(" down")]
+        assert all("--volumes" in call for call in downs), downs
+        trust, xnat, hub = downs  # the trust, its XNAT, then the hub
+        assert " -p trust9 down " in trust, trust
+        assert " -p xnat9 down " in xnat, xnat
+        assert hub.startswith("CALLED docker compose -p deploy "), hub
+
+    def test_a_deployed_hub_is_refused(self):
+        code, out, calls = self.reset("YES=1", hub="stag")
+        assert code != 0, out
+        assert "deployed hub" in out, out
+        assert calls == [], calls
+        assert self.left() == sorted(self.dirs), out
+
+    def test_a_data_dir_holding_the_checkout_is_refused_before_the_hub_is_touched(self):
+        code, out, calls = self.reset("YES=1", kit=self.kit(OMOP_DATA_DIR=".."))
+        assert code != 0, out
+        assert "the checkout is in it" in out, out
+        assert not any(call.startswith("CALLED docker compose -p deploy ") for call in calls), calls
+        assert {"STORE", "JOBS"} <= set(self.left()), out
+
+    def test_data_another_stacks_container_mounts_is_refused(self):
+        # A second FLIP_INSTANCE in this checkout shares the kits' data directories: its reset must not
+        # delete the data the default stack's still-running OMOP database holds.
+        (self.tmp / "bin" / "docker").write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  "ps -aq") echo c1 ;;  # the guard\'s list of every container\n'
+            "  ps*) ;;\n"
+            f'  inspect*) echo "/trust1-omop-db-1 {self.dirs["OMOP_DATA_DIR"]}/db_data" ;;\n'
+            '  *) echo "CALLED docker $*" ;;\n'
+            "esac\n"
+        )
+        code, out, _ = self.reset("YES=1")
+        assert code != 0, out
+        assert "container /trust1-omop-db-1 mounts it" in out, out
+        assert "OMOP_DATA_DIR" in self.left(), out
+
+
+class UiPathsAreMadeFirst(unittest.TestCase):
+    """The dev UI runs as root on a bind mount, so make creates what it writes there first (FLIP#2493)."""
+
+    def test_the_paths_are_made_before_the_ui_starts(self):
+        for target in ("ui", "up-no-trust"):
+            with self.subTest(target=target):
+                result = run_target(target, "ALLOW_FOREIGN_PROJECT=1", subdir=".", hub="", dry=True)
+                lines = result.stdout.splitlines()
+                mkdir = "mkdir -p flip-ui/node_modules flip-ui/public/js"
+                made = next(i for i, line in enumerate(lines) if mkdir in line)
+                started = next(i for i, line in enumerate(lines) if " up --remove-orphans -d" in line)
+                assert made < started, result.stdout
+                assert ": > flip-ui/public/js/window.js" in lines[made], lines[made]
+
+    def test_the_ui_one_shots_make_them_first(self):
+        # The same root container runs the unit tests (from `make unit_test`), a shell and npm install.
+        for target in ("unit_test", "shell", "npm-install"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    ["make", "-n", "-C", str(REPO / "flip-ui"), target], capture_output=True, text=True, timeout=60
+                )
+                lines = result.stdout.splitlines()
+                made = next(i for i, line in enumerate(lines) if "mkdir -p node_modules public/js coverage" in line)
+                ran = next(i for i, line in enumerate(lines) if " run " in line and " flip-ui " in line)
+                assert made < ran, result.stdout
+
+    def test_a_deployed_hub_makes_none(self):
+        result = run_target("up-no-trust", "ALLOW_FOREIGN_PROJECT=1", subdir=".", hub="stag", dry=True)
+        assert "flip-ui/node_modules" not in result.stdout, result.stdout
+
+
 class EveryRootVerbIsInAHelp(unittest.TestCase):
     """A root target is listed by `make help` or `make help-dev` (FLIP#2322); `_`-prefixed ones are internal."""
 
@@ -1004,6 +1133,7 @@ OWNER_GUARDED_TARGETS = {
     "down",
     "clean",
     "clean-object-store",
+    "reset",
     "restart-fl",
     "restart-no-trust",
     "ui",
@@ -1123,6 +1253,10 @@ def compose_targets(makefile: str) -> set[str]:
     return targets
 
 
+#: The fragments the root Makefile includes, which a scratch copy of it needs beside it.
+HUB_FRAGMENTS = ("deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk", "deploy/portable.mk")
+
+
 class HubProjectOwnerGuard(unittest.TestCase):
     """Targets that drive the hub compose project refuse one another checkout created (FLIP#1227)."""
 
@@ -1131,7 +1265,7 @@ class HubProjectOwnerGuard(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         self.root = base / "checkout"
-        for rel in ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk"):
+        for rel in ("Makefile", *HUB_FRAGMENTS):
             target = self.root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / rel, target)
@@ -1398,7 +1532,7 @@ class FlipApiEnvFile(unittest.TestCase):
         assert self.env_file("prod", env={"MAIN_ENV_FILE": ".env.b.development"}) == ".env.b.development"
 
 
-HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")
+HUB_MAKEFILES = ("Makefile", *HUB_FRAGMENTS)
 
 
 # What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.
