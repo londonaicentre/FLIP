@@ -975,7 +975,7 @@ webProxy:
   tls:
     # The names and addresses clinicians type, for the certificate the proxy makes under its own
     # name-constrained CA. Fetch the CA for their browsers with
-    #   kubectl -n <namespace> exec deploy/<release>-flip-trust-web-proxy -- cat /etc/nginx/tls/ca.crt
+    # the command in the chart README, "Opening the trust web UIs".
     hostnames: []
     # A kubernetes.io/tls Secret holding the site's own certificate (tls.crt, tls.key), used instead.
     existingSecret: ""

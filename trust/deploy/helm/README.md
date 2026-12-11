@@ -1036,7 +1036,8 @@ PVC. The CA is name-constrained to those names, and it changes only when they do
 machines:
 
 ```bash
-kubectl -n <ns> exec deploy/<release>-flip-trust-web-proxy -- cat /etc/nginx/tls/ca.crt > flip-trust-web-ca.crt
+pod=$(kubectl -n <ns> get pod -l app.kubernetes.io/component=web-proxy -o name)
+kubectl -n <ns> exec "$pod" -- cat /etc/nginx/tls/ca.crt > flip-trust-web-ca.crt
 ```
 
 The PVC is kept on `helm rollback` and `helm uninstall` (`helm.sh/resource-policy: keep`), so the CA clinicians

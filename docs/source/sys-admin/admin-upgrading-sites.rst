@@ -679,7 +679,7 @@ XNAT's web UI answers only ``https://`` after the upgrade
    the release you are upgrading to, or remove it, then re-run. Nothing was changed. On Kubernetes the same pin,
    ``xnat.image.pin``, leaves the web-proxy pod unable to pull its image: raise or remove it and upgrade again.
 
-``MONAI_LABEL_PUBLIC_URL is http://… , but web-proxy serves MONAI Label over https``
+``MONAI_LABEL_PUBLIC_URL is http://…, but web-proxy serves MONAI Label over https``
    Since FLIP#2549 ``MONAI_LABEL_PORT`` is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label.
    Change the kit's value to the ``https://`` address the message prints, then re-run. Nothing was changed. On
    Kubernetes, ``monailabel.publicUrl`` is refused the same way: set it to web-proxy's address,
