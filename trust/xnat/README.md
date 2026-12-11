@@ -324,7 +324,7 @@ registration, dcm2niix command). The repo-root `make up` follows the same path a
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's
 HTTP status and response body (see `trust/xnat/xnat/config/configure-xnat-<stack>.log` on the host that ran the
 bring-up — the log is written host-side), instead of silently skipping
-that step. The three configuration scripts share that request handling from one file,
+that step. The configuration scripts share that request handling from one file,
 `xnat/config/xnat-lib.sh`, which also keeps credentials and payloads out of the log. Configuration waits up to 15 minutes for an authenticated DQR plugin endpoint, rather than treating the
 earlier Tomcat login page as proof that plugins are ready. When `make` configures XNAT (the
 `xnat-configure` recipe), that wait also checks XNAT loaded every plugin its jars declare

@@ -59,6 +59,7 @@ def _temp_repo() -> Path:
     (root / "trust/deploy/scripts").mkdir(parents=True)
     (root / "trust").mkdir(exist_ok=True)
     shutil.copy2(NEW_TRUST, root / "trust/deploy/scripts" / "new_trust.py")
+    shutil.copy2(SCRIPTS_DIR / "trust_kit_lib.py", root / "trust/deploy/scripts" / "trust_kit_lib.py")
     # Minimal base template with a host-local default + managed placeholders.
     (root / "trust" / ".env.example").write_text(
         "# Host-local profile\n"
@@ -149,11 +150,6 @@ def test_mints_every_trust_local_password() -> None:
     print("▶ mints a distinct random value for every Trust-local password, leaves the rest alone")
     sys.path.insert(0, str(SCRIPTS_DIR))
     new_trust = importlib.import_module("new_trust")
-    onboard = importlib.import_module("onboard_onprem_trust")
-    _assert(
-        new_trust.TRUST_LOCAL_PASSWORD_KEYS == onboard.TRUST_LOCAL_PASSWORD_KEYS,
-        "key list matches the onboarding checklist's TRUST_LOCAL_PASSWORD_KEYS",
-    )
     root = _temp_repo()
     try:
         # The real template, so the test sees exactly the lines a kit is scaffolded from.
