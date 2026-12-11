@@ -258,18 +258,16 @@ Key flags (all optional, sensible defaults):
 ```
 
 For (3), stage the finetuned checkpoint produced by (2) into the multimodel `app_files/` as
-`arkplus_finetuned_weights.pt` (referenced by `models.arkplus_finetuned.checkpoint` in the
-multimodel `config.json`, alongside the pretrained `arkplus_pretrained_weights.pt`). **Unwrap it
-first:** the finetuning run's downloadable result is `FL_global_model.pt`, a *wrapped*
-`OrderedDict({'model': <state_dict>, 'train_conf': …})`, but the evaluation job loads a **bare**
-state dict — extract the inner `state_dict` and re-save:
+`arkplus_finetuned_weights.safetensors` (referenced by `models.arkplus_finetuned.checkpoint` in the
+multimodel `config.json`, alongside the pretrained `arkplus_pretrained_weights.pt`). The finetuning
+run's downloadable result is `FL_global_model.pt`; point `FINETUNED_CHECKPOINT` at it and `make
+prepare-checkpoint` converts it, or convert it yourself:
 
 ```python
-import torch
-# weights_only=True: FL_global_model.pt is only tensors + a plain config dict, so load it safely
-# (avoids unpickling arbitrary objects).
-ck = torch.load("FL_global_model.pt", map_location="cpu", weights_only=True)   # from the finetune results zip
-torch.save(ck["model"], "arkplus_finetuned_weights.pt")                        # 333-tensor bare state_dict; omni_heads.0 = (5, 1376)
+from flip.export.checkpoint import load_checkpoint, save_safetensors
+
+# load_checkpoint reads the .pt weights-only; save_safetensors keeps its train_conf in the file's metadata.
+save_safetensors(load_checkpoint("FL_global_model.pt"), "arkplus_finetuned_weights.safetensors")
 ```
 
 The keys must match the eval model (`arkplus_singlehead`, `NUM_CLASSES_LIST: [5]`); a wrapped dict or

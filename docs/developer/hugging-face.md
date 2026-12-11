@@ -28,8 +28,8 @@ Space `londonaicentre/README`.
 | `tutorials-xray-classification` | dataset | the `xray_classification` tutorials (`make -C fl-tutorials download-xray-data`), pinned to a commit |
 | `tutorials-arkplus-cxr-classification` | dataset | the Ark+ tutorials, pinned to a commit in `download_arkplus_dataset.py` |
 | `docs-gifs` | dataset | every docs build (`docs/scripts/fetch_docs_gifs.py`); written by CI, see below |
-| `tutorials-evaluation-3d-seg-model` | model | the spleen evaluation tutorials, pinned to a commit in their `.env.app` and `download_spleen_checkpoint.py` |
-| `tutorials-arkplus-cxr-finetuned` | model | the Ark+ multimodel evaluation tutorial, pinned to a commit in its `Makefile` |
+| `tutorials-evaluation-3d-seg-model` | model | the spleen evaluation tutorials (`model.safetensors`), pinned to a commit in their `.env.app` and `download_spleen_checkpoint.py` |
+| `tutorials-arkplus-cxr-finetuned` | model | the Ark+ multimodel evaluation tutorial (`model.safetensors`), pinned to a commit in its `Makefile` |
 | `tutorials-xray-diffusion` | model | nothing at run time: the X-ray diffusion tutorial's README links its trained model |
 | `tutorials-brain-mri-latent-diffusion` | model | the brain MRI diffusion tutorials, sha256-checked by `fl-tutorials/datasets/weights/fetch_weights.py` |
 
@@ -37,9 +37,9 @@ What a trust downloads, and the model checkpoints the tutorials start from, are 
 checksum, so a push to the repo's `main` cannot change what an existing release fetches: publish a new version under
 a new tag (or commit) and move the pin in the same pull request.
 
-The two tutorial checkpoints are published as `model.safetensors` beside `model.pt`. The tutorials still read
-`model.pt`, with `torch.load(..., weights_only=True)`, because the evaluation apps' loaders read only PyTorch files
-(FLIP#2547).
+Publish model weights as `.safetensors`, which loading cannot run code from. The evaluation loaders read either
+format (`flip.export.checkpoint.load_checkpoint`, FLIP#2547), and the tutorials read `model.safetensors`. The two
+tutorial checkpoint repos keep their `model.pt` for releases up to v0.18, which read it.
 
 `tutorials-xray-classification` was `flip-fl-base-test-data` until December 2026. Its files still sit under a
 `flip-fl-base-test-data/` folder, and it keeps a copy of the spleen checkpoint in `checkpoints/`, because releases up to

@@ -28,9 +28,9 @@ endif
 
 PROCESSED_CHECKPOINT := $(APP_DIR)/app_files/arkplus_pretrained_weights.pt
 # Multimodel-only: a second, fine-tuned model is evaluated alongside the foundation model.
-FINETUNED_DEST := $(APP_DIR)/app_files/arkplus_finetuned_weights.pt
+FINETUNED_DEST := $(APP_DIR)/app_files/arkplus_finetuned_weights.safetensors
 # Pinned to a commit of the model repo, so a later push to its main cannot change what this tutorial evaluates.
-DEFAULT_FINETUNED_URL := https://huggingface.co/londonaicentre/tutorials-arkplus-cxr-finetuned/resolve/d6b1364335cbeb3446be78bb04974fd3c051b76a/model.pt
+DEFAULT_FINETUNED_URL := https://huggingface.co/londonaicentre/tutorials-arkplus-cxr-finetuned/resolve/78c8d5a5321bd79457462fe71c4a2e6c324044f1/model.safetensors
 
 # Resolve a (possibly empty) path against this app folder: absolute paths are kept, relative paths are
 # taken relative to the app directory, and empty stays empty. This lets .env.app (or a `make VAR=...`
@@ -75,8 +75,8 @@ download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, in
 	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
 
 # --- Checkpoint preprocessing ---
-# The evaluation app needs two clean `.pt` checkpoints in app_files/: the foundation model
-# (arkplus_pretrained_weights.pt) and the fine-tuned model (arkplus_finetuned_weights.pt). Only the
+# The evaluation app needs two checkpoints in app_files/: the foundation model
+# (arkplus_pretrained_weights.pt) and the fine-tuned model (arkplus_finetuned_weights.safetensors). Only the
 # server-side locator reads them — it broadcasts each as a named validate task; clients score the
 # broadcast weights and never open the files. Each step is a no-op if its checkpoint already exists.
 # The steps are fl-tutorials/datasets/weights/prepare_arkplus_checkpoint.sh, shared by the three Ark+ tutorials.

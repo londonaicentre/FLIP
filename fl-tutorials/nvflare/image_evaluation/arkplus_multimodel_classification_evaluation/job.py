@@ -18,7 +18,7 @@ execution modes:
     Writes the complete FLARE job to ``<path>/flip_evaluation/``, including ``meta.json`` (carrying
     ``custom_props.model_id`` for lazy resolution), ``app/config/`` (server + client configs), and
     ``app/custom/`` (the bundled ``flip/`` package plus the staged user app files, including the
-    ``arkplus_pretrained_weights.pt`` / ``arkplus_finetuned_weights.pt`` checkpoints the server-side
+    ``arkplus_pretrained_weights.pt`` / ``arkplus_finetuned_weights.safetensors`` checkpoints the server-side
     locator loads). This is the primary, fully-local-verifiable path — no GPU or data required.
 
 *SimEnv* (default, no flags):
@@ -63,7 +63,7 @@ from nvflare.recipe import SimEnv  # noqa: E402
 
 
 def stage_app_files(job: FedJob) -> None:
-    """Bundle ``app_files/`` into the job — code + config to every site, ``.pt`` checkpoints for the server.
+    """Bundle ``app_files/`` into the job — code + config to every site, checkpoints for the server.
 
     The recipe wires only the FLARE components; the user-supplied app files (``evaluator.py``,
     ``models.py``, ``config.json``, the Ark+ model code) must be added to the job explicitly so they land
@@ -87,7 +87,7 @@ def stage_app_files(job: FedJob) -> None:
         if src.name == "meta.json":
             continue
         job.add_file_to_server(str(src))
-        if src.suffix != ".pt":
+        if src.suffix not in (".pt", ".safetensors"):
             job.add_file_to_clients(str(src))
 
 

@@ -8,4 +8,4 @@
 
 # Checkpoint file to evaluate, relative to flip-job-dir. On the platform the app is bundled
 # into fl-apps/flower/evaluation, whose pyproject.toml names only a placeholder.
-checkpoint = "model.pt"
+checkpoint = "model.safetensors"

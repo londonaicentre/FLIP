@@ -19,9 +19,9 @@ import shutil
 from logging import ERROR, INFO
 from pathlib import Path
 
-import torch
 from flip import FLIP
 from flip.constants.flip_constants import ModelStatus
+from flip.export.checkpoint import load_checkpoint, state_dict_from
 from flip.flower.strategy import min_clients_from_run_config
 from flwr.app import ArrayRecord, Context
 from flwr.common import log
@@ -72,7 +72,8 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
 
     model = get_model()
     # Load to CPU: the SuperLink runs CPU-only and only repacks the weights for distribution to SuperNodes.
-    state_dict = torch.load(checkpoint_file, map_location="cpu", weights_only=True)
+    # A .safetensors checkpoint, or a PyTorch one loaded weights-only, of either checkpoint shape.
+    state_dict = state_dict_from(load_checkpoint(checkpoint_file))
     # strict=True (default) — a missing/unexpected key means the on-disk checkpoint
     # doesn't match get_model()'s architecture, and the eval would otherwise run
     # with the mismatched layers still at random init and report a plausible-but-

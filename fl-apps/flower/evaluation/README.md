@@ -72,8 +72,9 @@ The required files (see [`required_files.json`](./required_files.json)) are:
 - `models.py` — defines the model; `models.get_model` is what `server_app.py` instantiates before
   loading the checkpoint's weights into it.
 
-The model checkpoint itself (e.g. `model.pt`) is uploaded alongside these and staged into the app
-directory by the FL API; its filename is supplied per run via the `checkpoint` run-config key.
+The model checkpoint itself is uploaded alongside these and staged into the app directory by the FL
+API; its filename is supplied per run via the `checkpoint` run-config key. Prefer `.safetensors`, which
+loading cannot run code from; a PyTorch file (`.pt`) is loaded weights-only.
 
 `app/server_app.py`, `app/strategy.py` and `pyproject.toml` ship with the template, and an upload
 cannot replace them:
@@ -125,7 +126,7 @@ make -C flip-api e2e_smoke_spleen_evaluation FL_BACKEND=flower
 **The Flower containers by hand:**
 
 ```bash
-make -C fl-tutorials/flower/image_evaluation/3d_spleen_segmentation_evaluation download-checkpoints  # fetch model.pt
+make -C fl-tutorials/flower/image_evaluation/3d_spleen_segmentation_evaluation download-checkpoints  # fetch model.safetensors
 make -C fl-services/flower build   # build the fl-base / superlink / supernode images
 make -C fl-services/flower up      # start fl-api, superlink, supernode-1, supernode-2
 make -C fl-services/flower submit APP=3d_spleen_segmentation_evaluation
