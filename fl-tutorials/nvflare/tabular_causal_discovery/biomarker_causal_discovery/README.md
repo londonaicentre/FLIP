@@ -46,20 +46,7 @@ On FLIP each trust holds its own participants. A constraint-based algorithm need
 the data — conditional-independence (CI) tests — so federating it is a question of where the test
 runs and what crosses the wire. This tutorial implements two answers, selectable in `config.json`:
 
-```mermaid
-flowchart LR
-    subgraph pooled["FEDERATION = pooled_statistics (default, 2 rounds)"]
-        direction LR
-        A1[site, round 1: one mean vector +<br/>one second-moment matrix of its rows,<br/>weight = its n] -->|FedAvg = size-weighted mean| S1[pooled statistics<br/>= centralised correlation]
-        S1 --> B1[every site, round 2: parametric bootstrap<br/>of the pooled correlation, full FCI on each draw,<br/>identical PAGs; statistics zeroed]
-    end
-    subgraph vote["FEDERATION = layer_voting (FedPC, L+1 rounds)"]
-        direction LR
-        A2[site: CI tests with conditioning<br/>sets of size ℓ on its own rows,<br/>send 0/1 skeleton + sepset marks<br/>weight = 1] -->|FedAvg = share of sites| S2[vote fraction per edge;<br/>any site's sepset survives]
-        S2 -->|"ℓ ← ℓ + 1, threshold at VOTE_RATIO"| A2
-        S2 --> B2[last round: every site orients<br/>the voted skeleton with FCI's rules]
-    end
-```
+![The two federation modes. pooled_statistics: each site sends one mean vector and one second-moment matrix of its rows, FedAvg pools them into the centralised correlation, and in round 2 every site bootstraps it and runs full FCI on each draw. layer_voting: each site sends 0/1 skeleton and sepset marks from CI tests of conditioning-set size ℓ, the server keeps the vote fraction per edge, ℓ grows each round, and in the last round every site orients the voted skeleton](docs/federation_modes.svg)
 
 **`pooled_statistics`** is the pooled-test idea of FedC²SL (Wang et al., 2023) specialised to
 Fisher's z, whose test needs nothing but second moments and a sample size. Each site sends **one**

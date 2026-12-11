@@ -59,8 +59,9 @@ out. Concretely:
   sentences (the Ark+ fine-tune's "full model at round 0, then only the head is averaged"). Labels in
   plain words, never class names,
   which mean nothing to a researcher and go stale at the next rename. An evaluation-only job gets
-  none — "the server sends the model, each trust scores it" is a sentence. A Mermaid block renders
-  on GitHub without an asset; the generic job-type figure already lives in the docs
+  none — "the server sends the model, each trust scores it" is a sentence. Draw it as a FLIP-themed
+  SVG in the tutorial's `docs/`, from `docs/scripts/figures.py`, never as a Mermaid block
+  (`docs/AGENTS.md`, "Figures"). The generic job-type figure already lives in the docs
   (`docs/source/assets/fl/job_types.svg`), so do not redraw that.
 - Link the **demo video** (below) once it has a published home.
 

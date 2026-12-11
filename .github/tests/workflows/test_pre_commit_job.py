@@ -38,7 +38,14 @@ def pre_commit_lines() -> list[str]:
 class PreCommitJobEnforcesItsHooks(unittest.TestCase):
     def test_it_runs_the_hooks(self) -> None:
         hooks = [line.split()[2] for line in pre_commit_lines()]
-        assert hooks == ["check-added-large-files", "check-yaml", "detect-secrets", "end-of-file-fixer", "prettier"]
+        assert hooks == [
+            "check-added-large-files",
+            "check-yaml",
+            "detect-secrets",
+            "end-of-file-fixer",
+            "prettier",
+            "no-mermaid",
+        ]
 
     def test_no_hook_failure_is_discarded(self) -> None:
         for line in pre_commit_lines():
