@@ -271,10 +271,10 @@ def table(results: dict, sizes: dict[str, str]) -> str:
     ]
     for split, name in SPLITS.items():
         for model in MODELS[::-1]:
-            cells = []
-            for key in KEYS:
-                aurocs = [run["auroc"] for run in results[model][split][key]]
-                cells.append(f"{np.mean(aurocs):.3f} ± {np.std(aurocs):.3f}")
+            aurocs = [[run["auroc"] for run in results[model][split][key]] for key in KEYS]
+            cells = [f"{np.mean(a):.3f} ± {np.std(a):.3f}" for a in aurocs]
+            best = max(cell[:5] for cell in cells)  # the row's highest mean, as printed, in bold
+            cells = [f"**{cell}**" if cell.startswith(best) else cell for cell in cells]
             lines.append(f"| {name} | {sizes[split]} | {NAMES[model]} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
