@@ -405,6 +405,10 @@ subjects.
 - An empty cohort and one below the Trust's privacy threshold are reported the
   same way, as suppressed.
 
+For a model that learns from health records alone, with no images, load the
+synthetic records into both Trusts and run ``make e2e_smoke_ehr`` instead:
+:doc:`../working-with-flip-apps/health-records-quickstart`.
+
 **************
 Day-to-day use
 **************

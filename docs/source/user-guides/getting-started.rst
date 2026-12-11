@@ -17,7 +17,8 @@ Your first FLIP project
 
 This page takes a new researcher from no account to a trained model, one step at a time. Each step is short and links
 to the full instructions. The X-ray classification tutorial is used as the example app, because it ships for both FL
-frameworks and needs no data enrichment.
+frameworks and needs no data enrichment. If your model learns from health records alone, with no images, follow
+:doc:`../working-with-flip-apps/health-records-quickstart` alongside this page.
 
 .. contents:: Steps
    :local:

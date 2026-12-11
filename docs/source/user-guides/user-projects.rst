@@ -154,8 +154,15 @@ imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you
 Create a cohort query
 =====================
 
+The query must return a column each Trust can count patients by:
+
+- **Imaging project**: ``accession_id``, which FLIP also uses to fetch each study's images. A query that names its
+  columns and leaves it out is refused when you submit it.
+- **Health-records project** (created with **Includes imaging data** turned off): ``person_id``, with one row per
+  person and your features and labels as columns. Your app receives these rows as they are.
+
 1. On the project page, click **Create Cohort Query** in the **Cohort Query** card on the left.
-2. Enter the query in SQL, for example:
+2. Enter the query in SQL. For an imaging project, for example:
 
    .. code-block:: sql
 
@@ -163,6 +170,22 @@ Create a cohort query
        JOIN omop.image_occurrence r ON r.person_id = p.person_id
        JOIN omop.concept c ON p.gender_concept_id = c.concept_id
        WHERE year_of_birth < 1980
+
+   For a health-records project, for example, one row per person born before 1980 with a flag for a recorded type 2
+   diabetes diagnosis (SNOMED ``44054006``):
+
+   .. code-block:: sql
+
+       SELECT p.person_id,
+              2023 - p.year_of_birth AS age,
+              CASE WHEN EXISTS (
+                  SELECT 1 FROM omop.condition_occurrence co
+                  WHERE co.person_id = p.person_id AND co.condition_source_value = '44054006'
+              ) THEN 1 ELSE 0 END AS label_t2dm
+       FROM omop.person p
+       WHERE p.year_of_birth < 1980
+
+   The type 2 diabetes tutorial's ``query.sql`` (:ref:`health-records-quickstart`) is a full example.
 
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
 4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
