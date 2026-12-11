@@ -74,7 +74,7 @@ host is still a swarm manager: XNAT's Container Service launches its jobs (dcm2n
 one-shot swarm services, so Swarm's memory reservation queues a bulk import's jobs (FLIP#2356).
 
 ```bash
-docker swarm init                          # Initialize Swarm mode (once per host, for XNAT's Container Service)
+docker swarm init                          # Swarm mode, for XNAT's Container Service (a development `make up` runs it when inactive)
 docker network rm deploy_trust-network-1   # Remove trust network
 docker network rm deploy_trust-network-2   # Remove trust network
 make create-networks                       # Create all networks

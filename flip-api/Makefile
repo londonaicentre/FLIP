@@ -306,6 +306,8 @@ generate-flower-hub-secrets: ## Mint the Flower hub secrets into ENV_FILE (FORCE
 	uv run python -m flip_api.scripts.generate_flower_hub_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 generate-keycloak-secrets: ## Mint the dev Keycloak secrets into ENV_FILE (FORCE=1 rotates)
 	uv run python -m flip_api.scripts.generate_keycloak_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
+generate-dev-secrets: ## Fill the dev hub's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders in ENV_FILE
+	uv run python -m flip_api.scripts.generate_dev_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE))
 generate-xnat-credentials: ## Mint the XNAT passwords into ENV_FILE (FORCE=1 rotates the stack ones)
 	uv run python -m flip_api.scripts.generate_xnat_credentials $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 
