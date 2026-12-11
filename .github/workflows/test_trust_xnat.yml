@@ -12,7 +12,7 @@
 
 name: Trust - XNAT CI
 
-# The XNAT image builds (docker_build_xnat_*.yml) publish only after this workflow passes on
+# The XNAT image builds (docker_build_xnat_*.yml, docker_build_web_proxy.yml) publish only after this workflow passes on
 # main/develop (FLIP#880), so it triggers on every input of those images: all of trust/xnat/ and the
 # build workflows themselves. A build input added outside trust/xnat/ belongs here too.
 # The other paths are files outside trust/xnat/ that the suite asserts on, so a change to one never
@@ -51,6 +51,7 @@ on:
       - "trust/deploy/ansible/onprem.yml"
       - "trust/deploy/ansible/roles/**"
       - ".github/workflows/docker_build_xnat_*.yml"
+      - ".github/workflows/docker_build_web_proxy.yml"
       - ".github/workflows/test_trust_xnat.yml"
   pull_request:
     branches: [main, develop]
@@ -81,6 +82,7 @@ on:
       - "trust/deploy/ansible/onprem.yml"
       - "trust/deploy/ansible/roles/**"
       - ".github/workflows/docker_build_xnat_*.yml"
+      - ".github/workflows/docker_build_web_proxy.yml"
       - ".github/workflows/test_trust_xnat.yml"
 
 permissions:
@@ -113,6 +115,12 @@ jobs:
 
       - name: Run XNAT tests
         run: make unit_test
+
+      # Builds the web-proxy image and runs it against a stub app (FLIP#2549); skipped in the step above.
+      - name: Run the web-proxy image tests
+        env:
+          WEB_PROXY_IMAGE_TESTS: "1"
+        run: uv run pytest -p no:xdist --tb=short test_web_proxy_image.py
 
   # Backstop for the xnat-dcm2niix-pin-sync pre-commit hook, for commits made without pre-commit
   # installed. Kept a separate job (no Python, no uv) because it is a two-second grep and must stay

@@ -208,16 +208,16 @@ class XnatBuildTriggers(unittest.TestCase):
         a workflow publishing another PostgreSQL major would skip the dump the image then needs.
         """
         env = (GITHUB_DIR.parent / "trust/xnat/.env").read_text()
-        for image, arg in (("db", "PG_VERSION"), ("nginx", "NGINX_VERSION")):
+        for image, arg in (("xnat_db", "PG_VERSION"), ("web_proxy", "NGINX_VERSION")):
             local = re.search(rf"^{arg}=(\S+)$", env, re.M)
-            published = re.search(rf"--build-arg {arg}=(\S+)", code_text(WORKFLOWS / f"docker_build_xnat_{image}.yml"))
+            published = re.search(rf"--build-arg {arg}=(\S+)", code_text(WORKFLOWS / f"docker_build_{image}.yml"))
             with self.subTest(image=image):
                 assert local, arg
                 assert published, image
                 assert local[1] == published[1], (local[1], published[1])
 
     def test_nginx_images_share_one_release(self) -> None:
-        """A security bump of xnat-nginx alone once left the Flower fleet proxy on an older nginx."""
+        """A security bump of the XNAT proxy alone once left the Flower fleet proxy on an older nginx."""
         env = (GITHUB_DIR.parent / "trust/xnat/.env").read_text()
         proxy = (GITHUB_DIR.parent / "fl-services/flower/fleet-proxy/Dockerfile").read_text()
         xnat = re.search(r"^NGINX_VERSION=([\d.]+)-", env, re.M)
