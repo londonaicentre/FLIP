@@ -15,7 +15,7 @@ ARG BASE_REF=ghcr.io/londonaicentre/flare-fl-base:latest
 
 # TotalSegmentator's weights (FLIP#1945), downloaded in a stage of their own so that only the
 # directory reaches the image.
-FROM python:3.13-slim-bookworm AS totalseg-weights
+FROM python:3.13-slim-trixie AS totalseg-weights
 
 # The version whose task-to-weights table decides what `-t` fetches; keep it at flip-utils' lock.
 ARG TOTALSEG_VERSION=2.18.0
