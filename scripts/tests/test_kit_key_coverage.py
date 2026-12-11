@@ -55,9 +55,10 @@ MAKE_USE = r"\$[({]KEY[)}]|\$\$\{?KEY(?![A-Za-z0-9_])|\^KEY="
 QUOTED = r'"KEY"'
 # The text is joined, so `\s*` spans a call that wraps after `kit.get(`.
 KIT_LOOKUP = r'\bkit(?:\.get\(\s*|\[)"KEY"'
-# The XNAT stack file and the two Makefiles serve the deployed and the development trust alike.
+# The XNAT stack files and the two Makefiles serve the deployed and the development trust alike.
 COMPOSE_SHARED = (
     ("trust/xnat/docker-compose-stack.yml", COMPOSE_VAR),
+    ("trust/xnat/docker-compose-stack.monailabel.yml", COMPOSE_VAR),
     ("trust/Makefile", MAKE_USE),
     ("trust/xnat/Makefile", MAKE_USE),
 )
@@ -83,7 +84,8 @@ READERS = {
 }
 
 HOST_PORTS = (
-    "OMOP_DB_PORT PACS_UI_PORT XNAT_WEB_PORT XNAT_LOOPBACK_PORT GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT "
+    "OMOP_DB_PORT PACS_UI_PORT PACS_LOOPBACK_PORT PACS_UI_BIND_HOST XNAT_WEB_PORT XNAT_LOOPBACK_PORT "
+    "GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT "
     "IMAGING_API_PORT TRUST_API_PORT TRUST_BIND_ADDRESS"
 )
 WEB_TLS = "WEB_TLS_CERT_FILE WEB_TLS_KEY_FILE WEB_TLS_HOSTNAMES"

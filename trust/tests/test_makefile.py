@@ -609,7 +609,7 @@ class EnsureSeeded(unittest.TestCase):
         own = "ps -q -f label=com.docker.compose.project=flip-trust -f label=com.docker.compose.service=omop-db"
         assert own in asked
         assert "exec cid psql -U site_user -d site_db -tAc SELECT 1 FROM omop.image_occurrence LIMIT 1" in asked
-        assert "-u o:p http://127.0.0.1:8099/statistics" in asked, asked
+        assert "-u o:p http://127.0.0.1:18099/statistics" in asked, asked  # Orthanc's loopback port (FLIP#2549)
         assert self.OMOP_SEED in out, out
         assert self.PACS_SEED in out, out
         assert "CLEAR=" not in _command(out, self.PACS_SEED), "an empty PACS has nothing to clear"
@@ -1236,6 +1236,23 @@ class DownUnregisteredKitTests(unittest.TestCase):
         out = dry_run("down-trust")
         assert "-p flip-trust down --remove-orphans" in out, out
         assert "down-xnat" in out, out
+
+
+class OrthancLoopbackPort(unittest.TestCase):
+    """Orthanc's plain HTTP sits on the host's loopback at PACS_LOOPBACK_PORT, PACS_UI_PORT + 10000 unless the
+    kit sets it: PACS_UI_PORT is web-proxy's HTTPS listener, which is not up before the XNAT stack (FLIP#2549)."""
+
+    def test_wait_pacs_asks_the_loopback_port(self):
+        out = dry_run("wait-pacs")
+        assert "http://127.0.0.1:18099/system" in out, out
+
+    def test_the_kit_can_name_the_loopback_port(self):
+        out = dry_run("wait-pacs", kit=KIT + "PACS_LOOPBACK_PORT=28099\n")
+        assert "http://127.0.0.1:28099/system" in out, out
+
+    def test_seeding_is_given_the_loopback_port(self):
+        out = dry_run("seed-orthanc", "PROJECTS=p")
+        assert "PACS_LOOPBACK_PORT=18099" in out, out
 
 
 if __name__ == "__main__":

@@ -188,6 +188,36 @@ def service_block(name: str, compose: Path = COMPOSE) -> str:
     return match.group(1)
 
 
+def service_ports(name: str, compose: Path) -> list[str]:
+    """One service's ``ports:`` entries in a compose file."""
+    block = service_block(name, compose)
+    ports = re.search(r"^    ports:\n((?:      .*\n)+)", block, re.M)
+    if not ports:
+        return []
+    lines = [line.strip() for line in ports.group(1).splitlines() if line.strip().startswith("-")]
+    return [re.sub(r'^-\s*"?(.*?)"?$', r"\1", line) for line in lines]
+
+
+@pytest.mark.parametrize("compose", TRUST_COMPOSES, ids=lambda path: path.name)
+def test_orthanc_http_is_loopback_only(compose):
+    """Orthanc's own HTTP is for seeding and the host's tools; browsers get its UI from web-proxy (FLIP#2549).
+
+    Never TRUST_BIND_ADDRESS: that also puts Grafana, OMOP and the trust APIs on the network.
+    """
+    assert service_ports("orthanc", compose) == ["127.0.0.1:${PACS_LOOPBACK_PORT}:8042"]
+
+
+@pytest.mark.parametrize("env", ["development", "prod"])
+def test_monailabel_publishes_nothing_itself(env):
+    """Its browser port is web-proxy's (docker-compose-stack.monailabel.yml), over https (FLIP#2549)."""
+    overlay = TRUST_DIR / "deploy" / "compose" / f"compose_trust.{env}.monailabel.yml"
+    assert service_ports("monailabel", overlay) == []
+    url = re.search(r"- MONAI_LABEL_PUBLIC_URL=(\S+)", service_block("monailabel", overlay))
+    assert url, overlay.name
+    if env == "development":
+        assert url.group(1) == "${MONAI_LABEL_PUBLIC_URL:-https://localhost:${MONAI_LABEL_PORT:-8030}}"
+
+
 def test_web_proxy_fronts_xnat_and_orthanc():
     """web-proxy reaches the apps over the trust network by name, looked up per request (FLIP#2549).
 
