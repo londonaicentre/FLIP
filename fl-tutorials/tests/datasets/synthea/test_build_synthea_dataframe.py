@@ -22,8 +22,9 @@ schema-qualified names (attached here as ``omop``), ``MAX(CASE …)``, ``COUNT(D
 dates — so SQLite is a faithful stand-in and no service is needed.
 
 The fixture persons are chosen to exercise each rule the docstring of ``derive_features`` states:
-pre-diagnosis filtering of both conditions and visits, condition-only cohort inclusion, each
-risk-factor flag, the two counts, and the label.
+the four at-risk conditions (adult, alive, undiagnosed at the index date, seen in the look-back
+window), both window boundaries, each risk-factor flag and where it is read from, the two counts,
+the last-measurement rule and the label.
 """
 
 from __future__ import annotations
@@ -59,98 +60,133 @@ def build() -> ModuleType:
 
 
 # ---------------------------------------------------------------------------------------------
-# Fixture persons. Codes are the SNOMED strings the script and the query both match on.
-#   1  diagnosed T2DM in 2015; history before AND after the diagnosis, only the "before" counts
-#   2  never diagnosed; whole history counts (hypertension, hyperlipidemia, 3 visits)
-#   3  history-free: a visit but no condition row -> excluded by the condition-only inclusion
-#   4  diagnosed T2DM with nothing before it: label 1, every flag 0, both counts 0
-#   5  never diagnosed, one condition that is no risk factor: flags 0, n_prior_conditions 1
+# Fixture persons. Index date 2016-01-01, look-back from 2011-01-01, follow-up to 2026-01-01.
+#   1  diagnosed in follow-up (label 1); prediabetes from before the look-back still flags;
+#      obesity recorded as an observation; the last of two look-back HbA1c readings is kept
+#   2  never diagnosed; the older hypertension code; two BMI readings on one day (the larger wins);
+#      a blood-pressure row with no value is skipped
+#   3  seen only before the look-back window -> not under observation, excluded
+#   4  diagnosed before the index date -> not at risk, excluded
+#   5  aged 16 at the index date -> excluded
+#   6  died before the index date -> excluded
+#   7  diagnosed after follow-up ends (label 0); obesity recorded as a condition; a visit on the
+#      first day of the look-back counts, one on the index date does not; dies in follow-up, stays
 # ---------------------------------------------------------------------------------------------
 T2DM = "44054006"
 PREDIABETES = "15777000"
 OBESITY = "162864005"
 SEVERE_OBESITY = "408512008"
-HYPERTENSION = "38341003"
+HYPERTENSION_2019_EXPORT = "38341003"
 HYPERLIPIDEMIA = "55822004"
 UNRELATED = "195967001"  # asthma: recorded, but not one of the flagged risk factors
+BMI, HBA1C, SYSTOLIC_BP = "39156-5", "4548-4", "8480-6"
 
 
 @pytest.fixture
 def tables() -> dict[str, pd.DataFrame]:
     person = pd.DataFrame(
         {
-            "person_id": [1, 2, 3, 4, 5],
-            "gender_concept_id": [8532, 8507, 8532, 8507, 8532],
-            "year_of_birth": [1960, 1985, 1990, 1970, 2000],
+            "person_id": [1, 2, 3, 4, 5, 6, 7],
+            "gender_concept_id": [8532, 8507, 8532, 8507, 8532, 8507, 8532],
+            "year_of_birth": [1960, 1985, 1990, 1970, 2000, 1950, 1970],
         }
     )
     condition = pd.DataFrame(
         [
-            # person 1: pre-dx prediabetes + obesity (twice: distinct-count must not double count),
-            # the diagnosis itself, then post-dx hypertension that must NOT count.
-            (1, PREDIABETES, "2010-05-01"),
-            (1, OBESITY, "2012-01-01"),
-            (1, OBESITY, "2013-01-01"),
-            (1, T2DM, "2015-06-30"),
-            (1, HYPERTENSION, "2016-01-01"),
-            (1, SEVERE_OBESITY, "2015-06-30"),  # same day as the diagnosis: strictly-before excludes it
-            # person 2: never diagnosed, everything counts.
-            (2, HYPERTENSION, "2018-03-03"),
-            (2, HYPERLIPIDEMIA, "2019-04-04"),
-            # person 4: the diagnosis is the first and only condition.
-            (4, T2DM, "2020-01-01"),
-            # person 5: one unflagged condition.
-            (5, UNRELATED, "2021-02-02"),
+            (1, PREDIABETES, "2010-05-01"),  # before the look-back: flags, but is not counted
+            (1, UNRELATED, "2012-01-01"),
+            (1, UNRELATED, "2013-01-01"),  # same code twice: the distinct count must not double count
+            (1, T2DM, "2018-06-30"),
+            (2, HYPERTENSION_2019_EXPORT, "2014-03-03"),
+            (2, HYPERLIPIDEMIA, "2015-04-04"),
+            (4, T2DM, "2012-01-01"),
+            (5, PREDIABETES, "2014-01-01"),
+            (6, HYPERLIPIDEMIA, "2013-01-01"),
+            (7, SEVERE_OBESITY, "2009-02-02"),
+            (7, UNRELATED, "2016-01-01"),  # on the index date: strictly-before excludes it
+            (7, T2DM, "2026-03-01"),  # after follow-up ends
         ],
         columns=["person_id", "condition_source_value", "condition_start_date"],
     )
     visit = pd.DataFrame(
         [
-            (1, "2011-01-01"),
-            (1, "2014-12-31"),
-            (1, "2015-06-30"),  # diagnosis day: excluded
-            (1, "2017-01-01"),  # post-dx: excluded
-            (2, "2018-01-01"),
-            (2, "2019-01-01"),
-            (2, "2020-01-01"),
-            (3, "2019-05-05"),  # person 3 has visits but no conditions
-            (4, "2021-01-01"),  # post-dx only
+            (1, "2011-06-01"),
+            (1, "2015-12-31"),
+            (1, "2017-01-01"),  # after the index date: not counted
+            (2, "2012-01-01"),
+            (2, "2013-01-01"),
+            (2, "2014-01-01"),
+            (3, "2010-12-31"),  # the day before the look-back opens
+            (4, "2014-01-01"),
+            (5, "2014-01-01"),
+            (6, "2013-01-01"),
+            (7, "2011-01-01"),  # first day of the look-back: counted
+            (7, "2016-01-01"),  # the index date itself: not counted
         ],
         columns=["person_id", "visit_start_date"],
     )
-    return {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+    observation = pd.DataFrame(
+        [
+            (1, OBESITY, "2013-07-07"),
+            (2, OBESITY, "2016-02-02"),  # recorded after the index date: no flag
+        ],
+        columns=["person_id", "observation_source_value", "observation_date"],
+    )
+    measurement = pd.DataFrame(
+        [
+            (1, HBA1C, "2013-01-01", 5.9),
+            (1, HBA1C, "2015-01-01", 6.2),  # the last look-back reading
+            (1, HBA1C, "2017-01-01", 7.0),  # after the index date
+            (2, BMI, "2014-05-05", 27.0),
+            (2, BMI, "2014-05-05", 28.5),
+            (2, SYSTOLIC_BP, "2012-02-02", 130.0),
+            (2, SYSTOLIC_BP, "2015-02-02", None),  # a later row with no value does not hide the reading
+            (7, BMI, "2010-01-01", 41.0),  # before the look-back
+        ],
+        columns=["person_id", "measurement_source_value", "measurement_date", "value_as_number"],
+    )
+    death = pd.DataFrame([(6, "2015-06-06"), (7, "2020-01-01")], columns=["person_id", "death_date"])
+    return {
+        "person": person,
+        "condition_occurrence": condition,
+        "visit_occurrence": visit,
+        "observation": observation,
+        "measurement": measurement,
+        "death": death,
+    }
 
 
+NA = float("nan")
 EXPECTED = pd.DataFrame(
     [
-        # person_id, age, is_female, prediab, obesity, severe, htn, lipid, n_cond, n_visits, label
-        (1, 63, 1, 1, 1, 0, 0, 0, 2, 2, 1),
-        (2, 38, 0, 0, 0, 0, 1, 1, 2, 3, 0),
-        (4, 53, 0, 0, 0, 0, 0, 0, 0, 0, 1),
-        (5, 23, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+        # person_id, age, is_female, prediab, htn, lipid, obesity, n_cond, n_visits, bmi, hba1c, sbp, label
+        (1, 56, 1, 1, 0, 0, 1, 1, 2, NA, 6.2, NA, 1),
+        (2, 31, 0, 0, 1, 1, 0, 2, 3, 28.5, NA, 130.0, 0),
+        (7, 46, 1, 0, 0, 0, 1, 0, 1, NA, NA, NA, 0),
     ],
     columns=[
         "person_id",
         "age",
         "is_female",
         "has_prediabetes",
-        "has_obesity",
-        "has_severe_obesity",
         "has_hypertension",
         "has_hyperlipidemia",
-        "n_prior_conditions",
-        "n_prior_visits",
+        "has_obesity",
+        "n_conditions_lookback",
+        "n_visits_lookback",
+        "bmi",
+        "hba1c",
+        "systolic_bp",
         "label_t2dm",
     ],
 )
 
 
 def _normalised(frame: pd.DataFrame) -> pd.DataFrame:
-    """Same rows in a comparable shape: ordered by person_id, every column as int64."""
+    """Same rows in a comparable shape: ordered by person_id, every column as float64 (a missing
+    measurement is NaN on both sides)."""
     out = frame.sort_values("person_id").reset_index(drop=True)
-    for column in out.columns:
-        out[column] = out[column].astype("int64")
-    return out
+    return out.astype("float64")
 
 
 def _run_query_on_sqlite(query_file: Path, tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -173,7 +209,7 @@ def test_derive_features_matches_the_stated_rules(build: ModuleType, tables: dic
     frame = build.derive_features(tables)
 
     assert list(frame.columns) == list(EXPECTED.columns)
-    assert 3 not in set(frame["person_id"]), "a person with visits but no condition row must be excluded"
+    assert set(frame["person_id"]) == {1, 2, 7}, "only persons at risk on the index date belong to the cohort"
     pd.testing.assert_frame_equal(_normalised(frame), _normalised(EXPECTED))
 
 
@@ -205,9 +241,20 @@ def test_write_outputs_splits_sites_by_person_id_modulo(
     everyone = pd.read_csv(tmp_path / "dataframe.csv")
     site1 = pd.read_csv(tmp_path / "site1" / "dataframe.csv")
     site2 = pd.read_csv(tmp_path / "site2" / "dataframe.csv")
-    assert sorted(everyone["person_id"]) == [1, 2, 4, 5]
-    assert sorted(site1["person_id"]) == [2, 4]
-    assert sorted(site2["person_id"]) == [1, 5]
+    assert sorted(everyone["person_id"]) == [1, 2, 7]
+    assert sorted(site1["person_id"]) == [2]
+    assert sorted(site2["person_id"]) == [1, 7]
     assert list(site1.columns) == list(everyone.columns) == list(EXPECTED.columns)
     # Too few positives per site to train on: the build says so rather than leaving it to the AUROC.
     assert "positives" in capsys.readouterr().err
+
+
+def test_write_outputs_can_split_sites_by_age(build: ModuleType, tables: dict[str, pd.DataFrame], tmp_path: Path):
+    """--split-by age: equal-sized age bands, youngest first, so the sites' populations differ."""
+    frame = build.derive_features(tables)
+    build.write_outputs(frame, tmp_path, num_sites=2, split_by="age")
+
+    site1 = pd.read_csv(tmp_path / "site1" / "dataframe.csv")
+    site2 = pd.read_csv(tmp_path / "site2" / "dataframe.csv")
+    assert sorted(site1["person_id"]) == [2, 7]  # aged 31 and 46
+    assert sorted(site2["person_id"]) == [1]  # aged 56
