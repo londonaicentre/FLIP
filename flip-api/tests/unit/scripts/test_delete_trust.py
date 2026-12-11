@@ -19,13 +19,20 @@ splitting them across two files would just add ceremony.
 
 import json
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
 from flip_api.db.models.main_models import FLKitSlot, Trust
 from flip_api.scripts.delete_trust import _DEPENDENT_TABLES, delete_one_trust
+
+
+@pytest.fixture(autouse=True)
+def disable_retired_clients():
+    """The call to the FL servers, which has its own tests (test_fl_service.py)."""
+    with patch("flip_api.scripts.delete_trust.disable_retired_clients", return_value=[]) as mock:
+        yield mock
 
 
 def _make_trust(name: str = "GSTT") -> Trust:
@@ -93,7 +100,26 @@ def test_delete_one_trust_strips_whitespace_before_lookup():
     assert result["name"] == "GSTT"
 
 
-def test_delete_one_trust_happy_path_cascades_dependents_and_frees_slot():
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ({"return_value": ["http://fl-api-net-2:8000"]}, ["http://fl-api-net-2:8000"]),
+        ({"side_effect": RuntimeError("boom")}, ["unknown"]),
+    ],
+)
+def test_delete_one_trust_reports_fl_servers_that_were_not_told(disable_retired_clients, outcome, expected):
+    """The trust is deleted whatever the FL servers answer, and the result names those not told."""
+    disable_retired_clients.configure_mock(**outcome)
+    trust = _make_trust("GSTT")
+    slot = FLKitSlot(slot_name="Trust_007", slot_number=7, assigned_to_trust_id=trust.id)
+
+    result = delete_one_trust("GSTT", _make_session(trust=trust, slot=slot))
+
+    assert result["status"] == "deleted"
+    assert result["fl_servers_not_updated"] == expected
+
+
+def test_delete_one_trust_happy_path_cascades_dependents_and_retires_slot(disable_retired_clients):
     """End-to-end: trust found + slot found + every dependent table cleared +
     trust row deleted + session committed.
     """
@@ -113,18 +139,22 @@ def test_delete_one_trust_happy_path_cascades_dependents_and_frees_slot():
     assert result["status"] == "deleted"
     assert result["trust_id"] == str(trust.id)
     assert result["name"] == "GSTT"
-    assert result["freed_fl_kit_slot"] == "Trust_007"
+    assert result["retired_fl_kit_slot"] == "Trust_007"
+    assert result["fl_servers_not_updated"] == []
 
     # One row per dependent table; the script reports its `__tablename__`.
     counts = result["dependent_rows_deleted"]
     for model, _ in _DEPENDENT_TABLES:
         assert counts[model.__tablename__] == 3
 
-    # The slot's FK + timestamp are cleared in-place and re-added to the
-    # session so they get persisted on commit.
+    # The slot is unassigned and retired in-place and re-added to the
+    # session so it gets persisted on commit.
     assert slot.assigned_to_trust_id is None
     assert slot.assigned_at is None
+    assert slot.retired_at is not None
     session.add.assert_any_call(slot)
+    # The FL servers are told once the delete has committed.
+    disable_retired_clients.assert_called_once_with(session)
 
     # One bulk `execute(delete(...))` per dependent table.
     assert session.execute.call_count == len(_DEPENDENT_TABLES)
@@ -172,7 +202,7 @@ def test_delete_one_trust_clears_trust_scoped_role_grants():
 
 def test_delete_one_trust_proceeds_when_no_slot_is_assigned():
     """A trust without an FL kit slot assignment still gets cleanly removed —
-    `freed_fl_kit_slot` is None in the returned payload.
+    `retired_fl_kit_slot` is None in the returned payload.
     """
     from flip_api.db.models.main_models import FLKitSlot as _FLKitSlot
     from flip_api.db.models.main_models import TrustsAudit
@@ -183,7 +213,7 @@ def test_delete_one_trust_proceeds_when_no_slot_is_assigned():
     result = delete_one_trust("ORPHAN", session)
 
     assert result["status"] == "deleted"
-    assert result["freed_fl_kit_slot"] is None
+    assert result["retired_fl_kit_slot"] is None
     # The only `session.add` call is the TrustsAudit row — no slot to mutate.
     for call in session.add.call_args_list:
         added = call.args[0]
@@ -233,7 +263,7 @@ def _patch_session(monkeypatch):
 @pytest.mark.parametrize(
     ("name", "outcome"),
     [
-        ("GSTT", {"status": "deleted", "freed_fl_kit_slot": "Trust_001"}),
+        ("GSTT", {"status": "deleted", "retired_fl_kit_slot": "Trust_001"}),
         ("Ghost", {"status": "not_found"}),
     ],
     ids=["deleted", "not_found"],

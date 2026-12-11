@@ -25,7 +25,7 @@ from sqlmodel import Session, col, select
 from flip_api.auth.job_callback import hash_job_credential
 from flip_api.config import get_settings
 from flip_api.db.database import get_engine
-from flip_api.db.models.main_models import FLJob, Model, Trust
+from flip_api.db.models.main_models import FLJob, FLKitSlot, FLNets, Model, Trust
 from flip_api.domain.interfaces.fl import (
     DEFAULT_JOB_TYPE,
     IClientStatus,
@@ -724,6 +724,48 @@ def unavailable_clients(clients: list[str], endpoint: str) -> list[str]:
         return []
     logger.info(f"Client status: {client_statuses}")
     return [client for client in clients if not is_client_available(client, client_statuses)]
+
+
+def disable_retired_clients(session: Session, endpoint: str | None = None) -> list[str]:
+    """Have the NVFLARE FL servers refuse the FL kit slots of deleted trusts (FLIP#2550).
+
+    A retired slot already resolves to no trust on the hub, so this only stops its kit from connecting, and a
+    failure is logged and never raised. The FL server forgets the names when it is replaced, which is why this
+    runs before each submission as well as at each deletion. Flower has no equivalent: a retired slot's
+    SuperNode can still connect to an idle SuperLink, but a run's SuperLink is given only the keys of the
+    slots taking part.
+
+    Args:
+        session (Session): The database session.
+        endpoint (str | None): The FL API of one NVFLARE net, or None for every NVFLARE net.
+
+    Returns:
+        list[str]: The FL API endpoints that did not accept every retired name.
+    """
+    names = session.exec(select(FLKitSlot.slot_name).where(col(FLKitSlot.retired_at).is_not(None))).all()
+    if not names:
+        return []
+    endpoints = (
+        [endpoint]
+        if endpoint
+        else session.exec(select(FLNets.endpoint).where(col(FLNets.fl_backend) == FLBackend.NVFLARE)).all()
+    )
+    failed: list[str] = []
+    for net_endpoint in endpoints:
+        try:
+            for name in names:
+                try:
+                    http_post(f"{net_endpoint}/disable_client/{name}")
+                except httpx.HTTPStatusError as e:
+                    # This name was refused; the others may still be accepted.
+                    logger.error(f"Could not disable retired FL client {name} at {net_endpoint}: {e}")
+                    if net_endpoint not in failed:
+                        failed.append(net_endpoint)
+        except httpx.RequestError as e:
+            # The FL API cannot be reached, so the remaining names would fail the same way.
+            logger.error(f"Could not disable retired FL clients at {net_endpoint}: {e}")
+            failed.append(net_endpoint)
+    return failed
 
 
 def abort_job(endpoint: str, job_id: str, study: str | None = None) -> dict:

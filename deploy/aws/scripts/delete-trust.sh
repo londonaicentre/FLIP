@@ -18,8 +18,8 @@
 #
 # Required env: NAME (the trust slot to delete; must match trust.name
 # exactly). The Python script removes the trust row entirely and cascades
-# through the nine tables holding trust.id FKs (NULL'ing the fl_kit_slot
-# FK to free the slot, deleting dependent rows from the other eight) —
+# through the nine tables holding trust.id FKs (unassigning and retiring
+# its fl_kit_slot, deleting dependent rows from the other eight) —
 # see flip_api/scripts/delete_trust.py for the full contract.
 
 set -eo pipefail
@@ -99,10 +99,14 @@ fi
 status="$(echo "$result_json" | jq -r '.status')"
 case "$status" in
     deleted)
-        freed_slot="$(echo "$result_json" | jq -r '.freed_fl_kit_slot')"
+        retired_slot="$(echo "$result_json" | jq -r '.retired_fl_kit_slot')"
         # Compact one-line summary of which dependent tables got cleaned and how many rows.
         cascade="$(echo "$result_json" | jq -r '.dependent_rows_deleted | to_entries | map("\(.key)=\(.value)") | join(", ")')"
-        log_success "Deleted trust '$NAME' → freed FL kit slot '$freed_slot' + cascaded ($cascade)."
+        not_updated="$(echo "$result_json" | jq -r '(.fl_servers_not_updated // []) | join(", ")')"
+        if [ -n "$not_updated" ]; then
+            log_warn "The FL server was not told to refuse '$retired_slot' ($not_updated). The hub tries again before each job on that net; until then the slot's old kit can still connect."
+        fi
+        log_success "Deleted trust '$NAME' → retired FL kit slot '$retired_slot' (never handed out again; add-fl-kits makes a new one) + cascaded ($cascade)."
         ;;
     not_found)
         log_warn "Trust '$NAME' not found on the hub — nothing to delete."

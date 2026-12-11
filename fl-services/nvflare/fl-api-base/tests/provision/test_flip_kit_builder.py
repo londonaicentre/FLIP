@@ -37,8 +37,17 @@ POLICY = json.loads((PROVISION_DIR / "authorization.json").read_text())
 PROJECT_FILES = sorted(PROVISION_DIR.glob("net-*_project_*.yml"))
 
 # What the fl-api sends (fl_api/routers/jobs.py through nvflare's Session): submit_job (with custom code,
-# so byoc too), list_jobs, get_job_meta after submit and abort, check_status for server and clients.
-FL_API_RIGHTS = {AC.SUBMIT_JOB, "byoc", AC.LIST_JOBS, AC.GET_JOB_META, AC.CHECK_STATUS, AC.ABORT_JOB}
+# so byoc too), list_jobs, get_job_meta after submit and abort, check_status for server and clients, and
+# disable_client (routers/system.py) for the slot of a deleted trust: the one command of the operate category.
+FL_API_RIGHTS = {
+    AC.SUBMIT_JOB,
+    "byoc",
+    AC.LIST_JOBS,
+    AC.GET_JOB_META,
+    AC.CHECK_STATUS,
+    AC.ABORT_JOB,
+    AC.DISABLE_CLIENT,
+}
 # Every admin command NVFLARE names, outside the view category (read-only status, granted as a category) and
 # the fl-api's own set: shell commands, job download/clone/delete, site operations, the commands NVFLARE
 # authorizes by name with no category (clone_job, download_job_components, get_job_log, app_command, ...) and

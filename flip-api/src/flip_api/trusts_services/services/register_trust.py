@@ -100,7 +100,7 @@ class RegisteredTrust:
 
 
 def _claim_free_slot(session: Session, slot_names: list[str]) -> FLKitSlot | None:
-    """Lock and return the lowest-numbered unassigned FL kit slot among ``slot_names``, if any.
+    """Lock and return the lowest-numbered FL kit slot among ``slot_names`` that no trust holds or has held, if any.
 
     SKIP LOCKED so two concurrent registrations never collide on the same row.
 
@@ -109,12 +109,16 @@ def _claim_free_slot(session: Session, slot_names: list[str]) -> FLKitSlot | Non
         slot_names (list[str]): The slots the slot source names now.
 
     Returns:
-        FLKitSlot | None: The claimed (row-locked) slot, or ``None`` when none of
-        ``slot_names`` is unassigned.
+        FLKitSlot | None: The claimed (row-locked) slot, or ``None`` when every one of
+        ``slot_names`` is assigned or retired.
     """
     return session.exec(
         select(FLKitSlot)
-        .where(col(FLKitSlot.assigned_to_trust_id).is_(None), col(FLKitSlot.slot_name).in_(slot_names))
+        .where(
+            col(FLKitSlot.assigned_to_trust_id).is_(None),
+            col(FLKitSlot.retired_at).is_(None),
+            col(FLKitSlot.slot_name).in_(slot_names),
+        )
         .order_by(col(FLKitSlot.slot_number).asc())
         .limit(1)
         .with_for_update(skip_locked=True)

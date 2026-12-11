@@ -39,6 +39,13 @@ def fake_session():
     return MagicMock()
 
 
+@pytest.fixture(autouse=True)
+def disable_retired_clients():
+    """The call to the FL server before a submission, which has its own tests (test_fl_service.py)."""
+    with patch.object(fl_scheduler_service, "disable_retired_clients") as mock:
+        yield mock
+
+
 @pytest.fixture
 def model_id():
     return uuid4()
@@ -88,7 +95,9 @@ def test_prepare_and_start_training_success(fake_session, model_id, fl_job_id):
 
 
 @pytest.mark.parametrize("fl_backend", [FLBackend.NVFLARE, FLBackend.FLOWER])
-def test_prepare_and_start_training_submits_despite_an_offline_trust(fake_session, model_id, fl_job_id, fl_backend):
+def test_prepare_and_start_training_submits_despite_an_offline_trust(
+    fake_session, model_id, fl_job_id, fl_backend, disable_retired_clients
+):
     """An offline trust is logged on the model by its hub name and the job is still submitted (#1133)."""
     fake_session.exec.return_value.one_or_none.return_value = JobStatus.IN_PROGRESS
     # The slot lookup, then the hub names of the offline slots.
@@ -118,6 +127,11 @@ def test_prepare_and_start_training_submits_despite_an_offline_trust(fake_sessio
     assert mock_start.call_args.kwargs["clients"] == ["Trust_1", "Trust_2"]
     # The submit's wait and parameters are the net's backend's.
     assert mock_start.call_args.kwargs["fl_backend"] == fl_backend
+    # Only an NVFLARE server is told to refuse the slots of deleted trusts (#2550).
+    if fl_backend == FLBackend.NVFLARE:
+        disable_retired_clients.assert_called_once_with(fake_session, "endpoint")
+    else:
+        disable_retired_clients.assert_not_called()
     mock_log.assert_called_with(
         model_id, fl_scheduler_service.offline_trusts_message(["KCH"], "net-1", fl_backend), fake_session
     )

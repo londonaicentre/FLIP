@@ -612,12 +612,12 @@ package-onprem-trust-kit: ## Tarball trust/.env.<KIT>.<env> + FL kit slice for a
 
 .PHONY: delete-trust
 # Runs flip_api.scripts.delete_trust as a one-off ECS task. Removes the trust row
-# entirely, NULLs its fl_kit_slot.assigned_to_trust_id, and deletes rows from the
+# entirely, retires its fl_kit_slot (never claimed again, FLIP#2550), and deletes rows from the
 # eight tables holding non-cascading trust.id FKs (trust_task, fl_metrics, fl_logs,
 # fl_job_trust, model_trust_intersect, project_trust_intersect, query_result,
-# xnat_project_status). Operator can then UI-add a new trust with the freed name.
+# xnat_project_status). Operator can then UI-add a new trust with the freed name, on a new slot.
 # Required: NAME=<trust-name> matching trust.name exactly.
-delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; cascades through dependent tables)
+delete-trust: ## Hard-delete a trust on the hub (frees the name, retires its FL kit slot; cascades through dependent tables)
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)
 	@NAME="$(NAME)" bash scripts/delete-trust.sh
 
