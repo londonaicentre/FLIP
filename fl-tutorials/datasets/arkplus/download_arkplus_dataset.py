@@ -15,6 +15,9 @@ import shutil
 
 from huggingface_hub import snapshot_download
 
+# Pinned to a commit, so a later push to the dataset's main cannot change what the tutorials train and evaluate on.
+REVISION = "60d3590caff5d9e070d5a3039e78399db4f79dc7"
+
 
 def download_arkplus_splits(
     repo_id: str, cache_dir: str, output_dir: str, sites: list[str], write_marker: bool
@@ -35,6 +38,7 @@ def download_arkplus_splits(
     snapshot_download(
         repo_id=repo_id,
         repo_type="dataset",
+        revision=REVISION,
         local_dir=cache_dir,
         allow_patterns=[f"{site}/*" for site in sites],
     )

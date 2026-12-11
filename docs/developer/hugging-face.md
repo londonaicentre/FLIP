@@ -26,7 +26,7 @@ Space `londonaicentre/README`.
 |---|---|---|
 | `trust-data` | dataset | trust seeding (`trust/seed_trust.sh`, the Helm chart, the Ansible role), pinned by the date tag in `trust/.data_version` |
 | `tutorials-xray-classification` | dataset | the `xray_classification` tutorials (`make -C fl-tutorials download-xray-data`), pinned to a commit |
-| `tutorials-arkplus-cxr-classification` | dataset | the Ark+ tutorials |
+| `tutorials-arkplus-cxr-classification` | dataset | the Ark+ tutorials, pinned to a commit in `download_arkplus_dataset.py` |
 | `docs-gifs` | dataset | every docs build (`docs/scripts/fetch_docs_gifs.py`); written by CI, see below |
 | `tutorials-evaluation-3d-seg-model` | model | the spleen evaluation tutorials, pinned to a commit in their `.env.app` and `download_spleen_checkpoint.py` |
 | `tutorials-arkplus-cxr-finetuned` | model | the Ark+ multimodel evaluation tutorial, pinned to a commit in its `Makefile` |
@@ -35,8 +35,11 @@ Space `londonaicentre/README`.
 
 What a trust downloads, and the model checkpoints the tutorials start from, are pinned by a tag, a commit or a
 checksum, so a push to the repo's `main` cannot change what an existing release fetches: publish a new version under
-a new tag (or commit) and move the pin in the same pull request. The Ark+ data (`tutorials-arkplus-cxr-classification`)
-is not pinned yet and follows `main`.
+a new tag (or commit) and move the pin in the same pull request.
+
+The two tutorial checkpoints are published as `model.safetensors` beside `model.pt`. The tutorials still read
+`model.pt`, with `torch.load(..., weights_only=True)`, because the evaluation apps' loaders read only PyTorch files
+(FLIP#2547).
 
 `tutorials-xray-classification` was `flip-fl-base-test-data` until December 2026. Its files still sit under a
 `flip-fl-base-test-data/` folder, and it keeps a copy of the spleen checkpoint in `checkpoints/`, because releases up to
