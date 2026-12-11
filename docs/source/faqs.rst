@@ -14,10 +14,12 @@ For researchers
 **************************
 
 Can patient data leave the Trust?
-   No. Images are held in the Trust's own XNAT and cohort queries run against the Trust's own OMOP database; neither
-   is copied to the Central Hub. What leaves a Trust is aggregate cohort statistics, model updates (which pass
-   through a privacy filter first) and task status. A Trust that approves a project is also approving the trained
-   model's release to the research team. See :ref:`governance-and-compliance`.
+   Not through FLIP. Images are held in the Trust's own XNAT and cohort queries run against the Trust's own OMOP
+   database; neither is copied to the Central Hub. What leaves a Trust is aggregate cohort statistics, model updates,
+   the metrics and error text of training jobs, and task status (the full list is in
+   :ref:`Governance and compliance <what-leaves-a-trust>`). The researcher's code runs beside the data, which is
+   why each Trust approves each project. A Trust that approves a project is also approving the trained model's
+   release to the research team.
 
 Why does a Trust show no count for my cohort?
    Each Trust suppresses results below its own disclosure threshold (``COHORT_QUERY_THRESHOLD``, default 10). A
@@ -55,8 +57,8 @@ Can I test my app before uploading it?
 
 Where do training results go, and who can download them?
    At the end of training the FL server uploads the results to the Central Hub, and **Download Results** on the
-   model page gives them as a ``.zip``. The project's members can download them, viewers included; nothing is
-   written back to a Trust. See :ref:`view-results` and :doc:`sys-admin/admin-user-roles`.
+   model page gives them as a ``.zip``. The project's owner and its members with the ``researcher`` role can
+   download them, and so can FLIP admins; viewers cannot. Nothing is written back to a Trust. See :ref:`view-results` and :doc:`sys-admin/admin-user-roles`.
 
 **************************
 For Trust staff
@@ -84,9 +86,10 @@ Does the hub need inbound access to the Trust?
    Trust's network. See :ref:`deploy-trust-node-network`.
 
 Which port does the federated-learning connection use?
-   443 on the production hub, like everything else. The FL client connects out to the hub's separate FL endpoint
-   over TLS. Some NHS perimeter firewalls reset TLS on any other port, so 443 needs only the usual outbound rule.
-   The endpoint also listens on 8002 for trusts set up before. The traffic is not gRPC: NVIDIA FLARE carries a
+   8002 on the production hub, and 8003 on staging. The FL client connects out to the hub's separate FL endpoint
+   over TLS. Some NHS perimeter firewalls reset TLS on any port but 443, so production also listens on 443 for
+   those trusts: the FLIP team admits the trust's address there and its kit is set to dial 443. The traffic is not
+   gRPC: NVIDIA FLARE carries a
    WebSocket inside mutual TLS, and Flower carries HTTPS. Two things still differ from ordinary web traffic:
 
    - a firewall that decrypts outbound TLS must exempt the endpoint, because the client accepts only the hub's own
@@ -96,7 +99,8 @@ Which port does the federated-learning connection use?
    :ref:`readiness-network` has the questions to ask.
 
 Does a Trust need a site-to-site VPN?
-   Usually not. Everything FLIP does, the federated-learning connection included, is outbound TLS on 443. A VPN is
+   Usually not. Everything FLIP does is outbound TLS: the hub on 443, and the federated-learning connection on the
+   kit's FL port (see the question above). A VPN is
    available where site policy forbids internet egress for the Trust's traffic to the hub. It then carries both the
    federated-learning connection and the Trust API's polling. See :ref:`site-to-site-vpn`.
 

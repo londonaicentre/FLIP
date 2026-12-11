@@ -175,13 +175,8 @@ describe("Model Dashboard - Pre Training", () => {
         });
     });
 
-    // The "displays correct cohort query value and results" test that lived
-    // here drove a view-results-btn click on the model dashboard. The page
-    // redesign moved the cohort-query card (with view-results-btn) onto the
-    // project route — QueryDetails.vue is no longer mounted on /model/<id>.
-    // Cohort-query UI behavior is covered by the cohort specs (group-6 cohort/
-    // and the QueryResultCharts vitest suite), so the test was dropped rather
-    // than ported to the project page.
+    // The cohort-query card is on the project route, not /model/<id>: the cohort
+    // specs (group-6 cohort/) and the QueryResultCharts vitest suite cover it.
 });
 
 describe("Model Dashboard - Pre Training with only one approved trust", () => {

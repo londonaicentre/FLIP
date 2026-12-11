@@ -293,7 +293,7 @@ def get_scan_xsi_types_from_experiment_response(experiment_response: dict[str, A
             for scan in child["items"]
         }
     except Exception as e:
-        raise Exception(f"Failed to parse XNAT experiment data JSON: {str(e)}")
+        raise Exception(f"Failed to parse XNAT experiment data JSON: {str(e)}") from e
 
 
 def xnat_kept_existing_file(response: requests.Response) -> bool:

@@ -823,6 +823,7 @@ import { useRouter } from "vue-router";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
+import { usePermissions } from "@/composables/usePermissions";
 import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
@@ -834,7 +835,6 @@ import { AutoUpgradeBlocker,
     IAutoUpgrade,
     IAutoUpgradeFleetRow,
     ITrustResponse } from "@/services/trust-service";
-import { useAuthStore } from "@/store/auth";
 import { deriveTrust,
     deriveTrustState,
     flClientLabel,
@@ -845,9 +845,9 @@ import { deriveTrust,
     SERVICE_DOT_CLASSES,
     STATE_LABELS,
     TrustState } from "@/utils/connection-health";
+import { apiTimestampMs } from "@/utils/helpers";
 
-const authStore = useAuthStore();
-const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
+const { isAdmin } = usePermissions();
 const router = useRouter();
 
 const showAddTrustModal = ref(false);
@@ -1052,9 +1052,12 @@ const sortDir = ref<SortDir>("asc");
 
 const jobCount = (t: ITrustResponse): number => (t.jobs_in_progress ?? 0) + (t.jobs_queued ?? 0);
 
-// Heartbeat age in seconds; null heartbeat = oldest (Infinity).
-const heartbeatAge = (t: ITrustResponse): number =>
-    t.last_heartbeat ? (Date.now() - new Date(t.last_heartbeat).getTime()) / 1000 : Infinity;
+// Heartbeat age in seconds; a missing or unparseable heartbeat = oldest (Infinity).
+const heartbeatAge = (t: ITrustResponse): number => {
+    const beatMs = apiTimestampMs(t.last_heartbeat);
+
+    return beatMs === null ? Infinity : (Date.now() - beatMs) / 1000;
+};
 
 const SORT_COMPARATORS: Record<SortKey, (a: IRenderedTrust, b: IRenderedTrust) => number> = {
     severity: (a, b) => STATE_RANK[a._state] - STATE_RANK[b._state] || a.name.localeCompare(b.name),

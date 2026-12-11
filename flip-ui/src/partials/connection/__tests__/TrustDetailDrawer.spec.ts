@@ -236,8 +236,8 @@ describe("TrustDetailDrawer", () => {
         const rows = qa("[data-test='container-row']");
         const icon = (row: HTMLElement) => row.querySelector("svg");
 
-        // The icons are MDI outline throughout — XNAT carries mdi:radiology-box-outline,
-        // and MDI has no duotone style, so no row can stay on the old Phosphor duotone set.
+        // The icons are MDI outline throughout: XNAT carries mdi:radiology-box-outline,
+        // and MDI has no duotone style, so no row may use a Phosphor duotone icon.
         expect(icon(rows[0])?.getAttribute("data-icon")).toBe("mdi:power-plug-outline");
         expect(icon(rows[0])?.classList).toContain("text-emerald-600");
         expect(icon(rows[3])?.getAttribute("data-icon")).toBe("mdi:radiology-box-outline");

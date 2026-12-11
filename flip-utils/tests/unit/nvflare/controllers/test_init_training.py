@@ -18,7 +18,7 @@ from flip.nvflare.controllers.init_training import InitTraining
 
 
 class TestInitTraining:
-    @patch("flip.nvflare.controllers.init_training.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     def test_control_flow_success(self, mock_task):
         """Test successful control_flow"""
         model_id = "123e4567-e89b-12d3-a456-426614174000"
@@ -39,7 +39,7 @@ class TestInitTraining:
         # The cleanup must reach every client, not just the first to reply.
         assert controller.broadcast_and_wait.call_args.kwargs["min_responses"] == 0
 
-    @patch("flip.nvflare.controllers.init_training.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     def test_control_flow_with_abort_signal(self, mock_task):
         """Test control_flow with abort signal"""
         model_id = "123e4567-e89b-12d3-a456-426614174000"
@@ -89,7 +89,7 @@ class TestInitTraining:
         controller._accept_cleanup_result.assert_called_once_with(client_name="client1", result=result, fl_ctx=fl_ctx)
         assert client_task.result is None
 
-    def test_set_init_training_status_panics_when_the_event_fails(self):
+    def test_set_init_status_panics_when_the_event_fails(self):
         """A failure announcing the start is logged and panics the run"""
         controller = InitTraining(model_id="123e4567-e89b-12d3-a456-426614174000")
         controller.log_info = MagicMock()
@@ -99,12 +99,12 @@ class TestInitTraining:
 
         fl_ctx = MagicMock()
 
-        controller._set_init_training_status(fl_ctx)
+        controller._set_init_status(fl_ctx)
 
         controller.log_error.assert_called_once_with(fl_ctx, "hub unreachable")
         controller.system_panic.assert_called_once_with("hub unreachable", fl_ctx)
 
-    @patch("flip.nvflare.controllers.init_training.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     def test_control_flow_panics_when_the_cleanup_broadcast_fails(self, mock_task):
         """An exception in the control flow is logged and panics the run instead of escaping"""
         controller = InitTraining(model_id="123e4567-e89b-12d3-a456-426614174000")

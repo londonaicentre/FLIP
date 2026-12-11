@@ -1,5 +1,6 @@
 {
   "job_type": "standard",
+  "MODEL": "mlp",
   "LOCAL_ROUNDS": 8,
   "GLOBAL_ROUNDS": 5,
   "LR_START": 0.02,
@@ -14,12 +15,14 @@
     "age",
     "is_female",
     "has_prediabetes",
-    "has_obesity",
-    "has_severe_obesity",
     "has_hypertension",
     "has_hyperlipidemia",
-    "n_prior_conditions",
-    "n_prior_visits"
+    "has_obesity",
+    "n_conditions_lookback",
+    "n_visits_lookback",
+    "bmi",
+    "hba1c",
+    "systolic_bp"
   ],
   "LABEL_COLUMN": "label_t2dm"
 }

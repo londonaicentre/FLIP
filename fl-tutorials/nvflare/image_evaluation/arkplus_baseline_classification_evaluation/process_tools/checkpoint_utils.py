@@ -27,18 +27,16 @@ from torch import nn
 logger = logging.getLogger(__name__)
 
 
-def load_arkplus_state_dict(model: nn.Module, raw_state_dict: dict, arkplus_config: dict) -> nn.Module:
+def load_arkplus_state_dict(model: nn.Module, raw_state_dict: dict) -> nn.Module:
     """Load *raw_state_dict* (from checkpoint) into *model*.
 
     Handles ``module.`` and ``ark_model.`` prefix stripping,
     ``layers.X.downsample.`` remapping (timm version differences),
-    and ``attn_mask`` / ``omni_heads.*`` filtering.
+    and ``attn_mask`` filtering.
     """
-    load_backbone_only = bool(arkplus_config.get("LOAD_BACKBONE_ONLY", False))
-
     state_dict = _strip_key_prefix(raw_state_dict)
     state_dict = _remap_downsample_keys(state_dict, model)
-    state_dict = _filter_state_dict(model, state_dict, load_backbone_only)
+    state_dict = _filter_state_dict(model, state_dict)
 
     msg = model.load_state_dict(state_dict, strict=False)
     n_missing = len(msg.missing_keys)
@@ -92,16 +90,13 @@ def _remap_downsample_keys(state_dict: dict, model: nn.Module) -> dict:
     return remapped
 
 
-def _filter_state_dict(model: nn.Module, state_dict: dict, load_backbone_only: bool) -> dict:
-    """Keep only compatible tensors (matching shape, skip attn_mask / heads)."""
+def _filter_state_dict(model: nn.Module, state_dict: dict) -> dict:
+    """Keep only compatible tensors (matching shape, skip attn_mask)."""
     model_state = model.state_dict()
     compatible = {}
     skipped = []
     for key, value in state_dict.items():
         if "attn_mask" in key:
-            skipped.append(key)
-            continue
-        if load_backbone_only and key.startswith("omni_heads."):
             skipped.append(key)
             continue
         if key not in model_state:

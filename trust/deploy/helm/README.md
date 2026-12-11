@@ -48,7 +48,7 @@ make sync-trust-kit KIT=<CODE> HUB=<env>
 
 # Cluster side (trust operator)
 python3 trust/deploy/helm/scripts/generate_values.py \
-  --env-file trust/.env.<CODE>.<env> --output-dir trust/deploy/helm
+  --env-file trust/.env.<CODE>.<env> --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
 make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
 make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<vocabulary folder> KUBE_CONTEXT=<ctx>  # "OMOP core vocabulary"
 make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
@@ -165,8 +165,8 @@ revision instead of overwriting live trust credentials — so the chart tooling 
 disagreement rather than silencing it: `sync-kit` and `patch-kit-secrets` realign the
 matching `values-secrets.yaml` slots with exactly what they patched, which makes helm's
 apply a no-op on those fields. Nothing else in the file is touched (the hand-filled XNAT /
-Orthanc slots, the comments and the `0600` mode all survive), and the kit remains the single
-source of truth for the per-trust keys.
+Orthanc slots and the comments survive), a file it rewrites is left `0600` whatever its mode
+was, and the kit remains the single source of truth for the per-trust keys.
 
 The realign is **verified by parsing, not by matching lines**: after the in-place edit the
 result is `yaml.safe_load`ed and compared with the values just patched, and a key that
@@ -246,7 +246,7 @@ from `dicom.log` and the container log alike. See
 | `imagePullSecrets` | `[]` | Registry credentials for private images |
 | `namespace.create` | `false` | Whether the chart creates the namespace (with the `podSecurity.*` labels). `make deploy` creates it with kubectl instead, without those labels |
 | `namespace.name` | `""` | Namespace name (defaults to release namespace) |
-| `trustData.version` | `20261125` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
+| `trustData.version` | `20261211` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
 | `trustData.hfRepo` | `aicentreflip/trust-data` | The dataset the seed fetches from |
 | `trustData.seed.enabled` | `true` | Run the `trust-seed` post-install/post-upgrade hook (FLIP#1187): this trust's slice of `projects` into omop-db and, with `orthanc` on, Orthanc — each only while it is empty (no imaging row, no study; FLIP#2111), so an upgrade of a seeded trust loads nothing. `sync-kit` sets it `false` from the kit's `TRUST_DATA_SEED=false`, for a trust with real data (FLIP#1687), and any Makefile render or deploy naming that `KIT` passes `--set trustData.seed.enabled=false` |
 | `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |

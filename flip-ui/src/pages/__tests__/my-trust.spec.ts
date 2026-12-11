@@ -367,6 +367,7 @@ describe("My Trust", () => {
         kitStatusRef.value = kit;
         autoUpgradeRef.value = upgrade
             ? {
+                agentSeen: true,
                 targetRelease: "v1.3.0",
                 currentRelease: "v1.2.0",
                 windowStart: null,
@@ -639,6 +640,7 @@ describe("My Trust", () => {
     describe("automatic upgrades", () => {
         const autoUpgrade = (overrides: Partial<IAutoUpgrade> = {}): IAutoUpgrade => ({
             enabled: true,
+            agentSeen: true,
             targetRelease: "v1.3.0",
             currentRelease: "v1.2.0",
             windowStart: null,
@@ -778,6 +780,45 @@ describe("My Trust", () => {
             expect(wrapper.find("[data-test='auto-upgrade-failure-detail']").text()).toBe("xnat-web did not become healthy");
         });
 
+        describe("a Trust no upgrade agent has checked in for (FLIP#2515)", () => {
+            it("is not offered the switch or the window, and is told an operator upgrades it", async () => {
+                autoUpgradeRef.value = autoUpgrade({
+                    enabled: false,
+                    agentSeen: false,
+                    blockers: []
+                });
+                const wrapper = mountPage();
+                await nextTick();
+
+                expect(wrapper.find("[data-test='auto-upgrade-switch']").attributes("disabled")).toBeDefined();
+                expect(wrapper.find("[data-test='auto-upgrade-window-start']").exists()).toBe(false);
+                expect(wrapper.find("[data-test='auto-upgrade-summary']").text()).toContain("no upgrade agent");
+                const status = wrapper.find("[data-test='auto-upgrade-status']").text();
+                expect(status).toContain("An operator upgrades it by hand.");
+                expect(status).not.toContain("Turn automatic upgrades on");
+
+                await wrapper.find("[data-test='auto-upgrade-switch']").trigger("click");
+                await flushPromises();
+                expect(mockUpdateAutoUpgrade).not.toHaveBeenCalled();
+            });
+
+            it("can still be switched off when the switch is already on", async () => {
+                autoUpgradeRef.value = autoUpgrade({
+                    agentSeen: false,
+                    blockers: ["AGENT_OFFLINE"]
+                });
+                mockUpdateAutoUpgrade.mockResolvedValue({});
+                const wrapper = mountPage();
+                await nextTick();
+
+                expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("has ever checked in");
+
+                await wrapper.find("[data-test='auto-upgrade-switch']").trigger("click");
+                await flushPromises();
+                expect(mockUpdateAutoUpgrade).toHaveBeenCalledWith("dta", expect.objectContaining({ enabled: false }));
+            });
+        });
+
         it("saves the switch at once, keeping the saved window", async () => {
             autoUpgradeRef.value = autoUpgrade({
                 windowStart: "01:00",
@@ -838,8 +879,8 @@ describe("My Trust", () => {
         });
 
         it("says so when the setting could not be loaded for any other reason", async () => {
-            // A 403 (an admin without the permission), a 500 and a network blip all used to make the
-            // card vanish silently, which reads as "this Trust has no such setting".
+            // A 403 (an admin without the permission), a 500 or a network blip must not make the
+            // card vanish silently, which would read as "this Trust has no such setting".
             autoUpgradeRef.value = undefined;
             autoUpgradeErrorRef.value = {
                 isAxiosError: true,

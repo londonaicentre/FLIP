@@ -539,6 +539,16 @@ pairing at all: those images predate the read-only client kit (FLIP#1570) that t
    dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data``
    directory, and redeploy at the old tag.
 
+**On Kubernetes**, check out the previous release's tag (the chart comes from the checkout) and run:
+
+.. code-block:: shell
+
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> TAG=vX.Y.Z FORCE=1
+
+FLIP takes no XNAT database dump on Kubernetes, except before a move to a newer PostgreSQL major version. To be able
+to roll back across an XNAT version change, snapshot the volumes with your cluster's tooling before the upgrade
+(:ref:`admin-backup-and-restore`), and restore the XNAT database volume before redeploying at the old tag.
+
 ****************
 The admin's part
 ****************
@@ -640,6 +650,17 @@ What can go wrong
 ``XNAT_WEB_PORT (…) and XNAT_PORT (…) must differ``
    A kit written before FLIP#993 sets only ``XNAT_PORT``, which was then the web UI's port and is now the DICOM
    receiver's. Add ``XNAT_WEB_PORT`` to the kit with a free port for the web UI, then re-run. Nothing was changed.
+
+``xnat-web's loopback port for KIT=… is '…'`` or ``XNAT_LOOPBACK_PORT (…) must differ``
+   Since FLIP#2524 the XNAT web UI on ``XNAT_WEB_PORT`` is HTTPS, and xnat-web keeps plain HTTP only on the host's
+   loopback, at ``XNAT_WEB_PORT`` + 10000 unless the kit sets ``XNAT_LOOPBACK_PORT``. Set ``XNAT_LOOPBACK_PORT`` to a
+   free port up to 65535 that differs from the other two, then re-run. Nothing was changed.
+
+XNAT's web UI answers only ``https://`` after the upgrade
+   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``XNAT_TLS_CERT_FILE`` in the kit
+   the certificate is self-signed, so browsers warn until the trust's CA, ``xnat-data/tls/ca.crt`` under the kit's
+   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE`` to a
+   certificate from your trust's CA and upgrade again.
 
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,

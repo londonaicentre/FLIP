@@ -111,6 +111,8 @@ FLIP_UID_COMPOSE_GLOBS = {
 # omop-db's is root: its entrypoint re-owns the data dir, then drops to postgres. xnat-db is absent on
 # purpose: every existing site's database is uid 70's, so it keeps the root entrypoint, which re-owns
 # it, under FLIP_UID too.
+# xnat-nginx writes the certificate it makes into the XNAT tree's tls/ (FLIP#2524), so it takes the
+# tree's owner, xnat-web's 1001, rather than its image's nginx (101), which could not write it.
 BIND_MOUNT_WRITERS = {
     ("compose_trust.prod.yml", "omop-db"): "0:0",
     ("compose_trust.prod.yml", "orthanc"): "999:999",
@@ -123,11 +125,13 @@ BIND_MOUNT_WRITERS = {
     ("compose_trust.development.yml", "omop-db"): "0:0",
     ("compose_trust.development.yml", "orthanc"): "999:999",
     ("docker-compose-stack.yml", "xnat-web"): "1001:1001",
+    ("docker-compose-stack.yml", "xnat-nginx"): "1001:1001",
 }
 # What each image changes so a uid it does not know can run it (FLIP#1731): the line that does it.
 FOREIGN_UID_IMAGE_FIXES = {
     "trust/orthanc/Dockerfile": ("chmod 666 /etc/hostid", "/usr/share/orthanc/plugins/"),
     "trust/xnat/xnat/Dockerfile": ("chmod 1777", "${XNAT_HOME}/config", "${XNAT_ROOT}/prearchive"),
+    "trust/xnat/nginx/custom-nginx.conf": ("pid /tmp/nginx.pid;", "client_body_temp_path /tmp/"),
     "fl-services/nvflare/fl-base/Dockerfile": ("chmod 1777 /app",),
     "fl-services/nvflare/fl-client/fl-client/entrypoint.sh": ("id -un", "export HOME=/tmp USER=flip LOGNAME=flip"),
     "fl-services/nvflare/fl-client/fl-client/init.sh": ("id -un", "export HOME=/tmp USER=flip LOGNAME=flip"),

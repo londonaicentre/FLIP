@@ -36,13 +36,13 @@ Production hand-off to the FLIP-API works through the same recipe via :meth:`exp
 
     recipe = FlipFedAvgRecipe(num_rounds=10, min_clients=3, train_script="trainer.py")
     recipe.export("/tmp/xray_job")
-    # FLIP-API picks up the job folder, writes meta.json['custom_props']['model_id']
-    # with the real UUID, and submits to the FLARE cluster.
+    # FLIP-API picks up the job folder, writes the real UUID into the app's config.json
+    # (FLIP_MODEL_ID), and submits to the FLARE cluster.
 
-The FLIP components no longer take ``model_id`` at construction — they resolve it lazily
-from ``meta.json['custom_props']['model_id']`` via :func:`flip.nvflare.runtime.get_flip_model_id`
-on the first event/task that needs it. The recipe writes that key into ``meta.json``
-automatically so SimEnv/PocEnv runs work out of the box.
+The recipe builds the FLIP components without a ``model_id``: they resolve it lazily, on the first
+event/task that needs it, via :func:`flip.nvflare.runtime.get_flip_model_id`, which reads the app's
+``config.json`` ``FLIP_MODEL_ID`` before ``meta.json['custom_props']['model_id']``. The recipe writes
+the ``meta.json`` key automatically so SimEnv/PocEnv runs work out of the box.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ from flip.nvflare.recipes.base import FlipRecipe
 from flip.nvflare.runtime import FLIP_CUSTOM_PROPS_KEY, FLIP_MODEL_ID_KEY
 
 # Default UUID used by SimEnv/PocEnv runs when the caller doesn't pass one. Pinned so dev runs
-# are reproducible. Production runs override this via meta.json['custom_props']['model_id'].
+# are reproducible. Production runs override this via the app's config.json (FLIP_MODEL_ID).
 _DEV_MODEL_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -249,8 +249,7 @@ class FlipFedAvgRecipe(FlipRecipe):
         # Server: persistence and aggregation primitives. InitialCheckpointPTModelPersistor seeds the
         # round-0 global model from a server-side SERVER_CHECKPOINT (frozen-backbone finetuning); with no
         # SERVER_CHECKPOINT declared it is a drop-in for the stock PTFileModelPersistor. model_id is
-        # resolved lazily from meta.json custom_props at runtime (like the other FLIP components), so it
-        # is not passed as a component arg.
+        # resolved lazily at runtime (like the other FLIP components), so it is not passed as a component arg.
         persistor_id = job.to_server(
             InitialCheckpointPTModelPersistor(model={"path": "models.get_model"}),
             id="persistor",
@@ -390,8 +389,8 @@ class FlipFedAvgRecipe(FlipRecipe):
 
         Produces ``<job_dir>/<job_name>/{meta.json, app/config/, app/custom/}`` —
         the same structure FLARE's admin client uploads to the cluster. The FLIP-API
-        consumes this directory, optionally rewrites ``meta.json['custom_props']`` with
-        the real model_id at submit time, and forwards the job to the fl-server stack.
+        consumes this directory, writes the real model_id into the app's ``config.json``
+        at submit time, and forwards the job to the fl-server stack.
         """
         self.job.export_job(str(job_dir))
         self._write_client_config_params(Path(job_dir))

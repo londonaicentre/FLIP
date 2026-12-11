@@ -441,8 +441,8 @@ describe("ProjectApproval", () => {
             const approved = wrapper.find("[data-test=trust-status-chip-0]");
             expect(approved.text()).toContain("Approved");
             expect(approved.attributes("data-status")).toBe("APPROVED");
-            // toLocaleDateString({ day: "numeric", month: "short" }) for 26 May 2026 → "May 26" (en-US).
-            expect(wrapper.find("[data-test=trust-decision-0]").text()).toMatch(/Approved by Ada Approver · .*May/);
+            // shortDate (en-GB) of 10:00 UTC, the same calendar day in every time zone from UTC-10 to UTC+13.
+            expect(wrapper.find("[data-test=trust-decision-0]").text()).toBe("Approved by Ada Approver · 26 May 2026");
             expect(approved.attributes("title")).toContain("Kings College Hospital approved by Ada Approver on");
 
             const declined = wrapper.find("[data-test=trust-status-chip-1]");

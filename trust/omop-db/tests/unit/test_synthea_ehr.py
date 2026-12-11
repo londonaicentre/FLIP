@@ -37,6 +37,9 @@ from omop_db_tools.synthea_ehr import (
     SYNTHEA_SOURCE_VALUE_PREFIX,
     _trust_person_ids,
     build_condition_rows,
+    build_death_rows,
+    build_measurement_rows,
+    build_observation_rows,
     build_person_rows,
     build_visit_rows,
     fetch_source_tables,
@@ -182,6 +185,80 @@ def test_visit_end_date_defaults_to_start_when_column_absent():
     assert str(rows.loc[0, "visit_end_date"]) == "2020-05-05"
 
 
+@pytest.fixture
+def observation() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "person_id": [1, 3],
+            "observation_source_value": ["162864005", "408512008"],
+            "observation_date": ["2013-07-07", "2014-08-08"],
+        }
+    )
+
+
+@pytest.fixture
+def measurement() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "person_id": [1, 1, 2],
+            "measurement_source_value": ["4548-4", "39156-5", "8480-6"],
+            "measurement_date": ["2013-01-01", "2014-01-01", "2015-01-01"],
+            "value_as_number": [6.2, 31.5, 128.0],
+        }
+    )
+
+
+@pytest.fixture
+def death() -> pd.DataFrame:
+    return pd.DataFrame({"person_id": [4], "death_date": ["2020-01-01"]})
+
+
+@pytest.fixture
+def source_tables(
+    person: pd.DataFrame,
+    condition: pd.DataFrame,
+    visit: pd.DataFrame,
+    observation: pd.DataFrame,
+    measurement: pd.DataFrame,
+    death: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    return {
+        "person": person,
+        "condition_occurrence": condition,
+        "visit_occurrence": visit,
+        "observation": observation,
+        "measurement": measurement,
+        "death": death,
+    }
+
+
+def test_build_observation_rows_keeps_the_code_and_offsets_ids(observation: pd.DataFrame):
+    rows = build_observation_rows(observation, {1})
+
+    assert rows["person_id"].tolist() == [1 + PERSON_ID_OFFSET]
+    assert rows["observation_id"].tolist() == [1 + PERSON_ID_OFFSET]
+    assert rows["observation_source_value"].tolist() == ["162864005"]
+    assert rows["observation_concept_id"].tolist() == [0]
+    assert rows["observation_type_concept_id"].tolist() == [0]
+
+
+def test_build_measurement_rows_keeps_the_code_and_the_value(measurement: pd.DataFrame):
+    rows = build_measurement_rows(measurement, {1})
+
+    assert rows["person_id"].tolist() == [1 + PERSON_ID_OFFSET] * 2
+    assert rows["measurement_id"].tolist() == [1 + PERSON_ID_OFFSET, 2 + PERSON_ID_OFFSET]
+    assert rows["measurement_source_value"].tolist() == ["4548-4", "39156-5"]
+    assert rows["value_as_number"].tolist() == [6.2, 31.5]
+    assert rows["measurement_concept_id"].tolist() == [0, 0]
+
+
+def test_build_death_rows_offsets_the_person(death: pd.DataFrame):
+    assert build_death_rows(death, {1, 2}).empty
+    rows = build_death_rows(death, {4})
+    assert rows["person_id"].tolist() == [4 + PERSON_ID_OFFSET]
+    assert [str(day) for day in rows["death_date"]] == ["2020-01-01"]
+
+
 class TestCleanReservedBandProvenance:
     """Regression test for the id-band delete bug.
 
@@ -232,6 +309,21 @@ class TestCleanReservedBandProvenance:
                     "visit_end_date TEXT, visit_type_concept_id INTEGER)"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE TABLE omop.observation (observation_id INTEGER PRIMARY KEY, person_id INTEGER, "
+                    "observation_concept_id INTEGER, observation_date TEXT, observation_type_concept_id INTEGER, "
+                    "observation_source_value TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE omop.measurement (measurement_id INTEGER PRIMARY KEY, person_id INTEGER, "
+                    "measurement_concept_id INTEGER, measurement_date TEXT, measurement_type_concept_id INTEGER, "
+                    "value_as_number REAL, measurement_source_value TEXT)"
+                )
+            )
+            conn.execute(text("CREATE TABLE omop.death (person_id INTEGER, death_date TEXT)"))
             # An imaging-cohort person (real NHS-number-derived id, no "synthea-" provenance marker)
             # with a visit row — exactly what fpk_image_occurrence_person_id's ON DELETE CASCADE
             # stands in for here.
@@ -254,9 +346,9 @@ class TestCleanReservedBandProvenance:
         return engine
 
     def test_imaging_person_in_old_danger_zone_survives_load_and_reload(
-        self, engine, person: pd.DataFrame, condition: pd.DataFrame, visit: pd.DataFrame
+        self, engine, person: pd.DataFrame, source_tables: dict[str, pd.DataFrame]
     ):
-        tables = {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+        tables = source_tables
 
         load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
         load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)  # reload must stay idempotent
@@ -274,9 +366,9 @@ class TestCleanReservedBandProvenance:
         assert surviving_visit, "the imaging person's visit_occurrence row was cascaded away"
 
     def test_synthea_rows_are_still_replaced_not_duplicated_on_reload(
-        self, engine, person: pd.DataFrame, condition: pd.DataFrame, visit: pd.DataFrame
+        self, engine, person: pd.DataFrame, source_tables: dict[str, pd.DataFrame]
     ):
-        tables = {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+        tables = source_tables
 
         first_count = load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
         second_count = load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
@@ -295,15 +387,16 @@ class TestCleanReservedBandProvenance:
         person: pd.DataFrame,
         condition: pd.DataFrame,
         visit: pd.DataFrame,
+        source_tables: dict[str, pd.DataFrame],
         monkeypatch: pytest.MonkeyPatch,
     ):
-        """The clean and the three inserts are one transaction: a failure part-way leaves the DB as it was.
+        """The clean and the inserts are one transaction: a failure part-way leaves the DB as it was.
 
         Committed separately, a reload that dies on its second insert would leave the previous Synthea
         rows deleted and only the new person rows present — a cohort query then finds persons with no
         conditions, i.e. an empty cohort, although the command exited non-zero.
         """
-        tables = {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+        tables = source_tables
         load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
 
         def poisoned_visit_rows(*args, **kwargs) -> pd.DataFrame:
@@ -343,11 +436,6 @@ class TestCleanReservedBandProvenance:
 # ---------------------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def source_tables(person: pd.DataFrame, condition: pd.DataFrame, visit: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    return {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
-
-
 def _write_cache(cache_dir: Path, tables: dict[str, pd.DataFrame]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     for name, frame in tables.items():
@@ -373,7 +461,7 @@ class _FakeResponse:
 
 
 class TestFetchSourceTables:
-    BASE_URL = "https://example.test/synthea1k"
+    BASE_URL = "https://example.test/synthea_ehr_project"
 
     def test_reuses_cached_csvs_without_touching_the_network(
         self, tmp_path: Path, source_tables: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch
@@ -412,7 +500,7 @@ class TestFetchSourceTables:
 
         tables = fetch_source_tables(self.BASE_URL, cache_dir)
 
-        assert requested == [f"{self.BASE_URL}/condition_occurrence.csv", f"{self.BASE_URL}/visit_occurrence.csv"]
+        assert requested == [f"{self.BASE_URL}/{table}.csv" for table in SOURCE_TABLES if table != "person"]
         assert {path.name for path in cache_dir.iterdir()} == {f"{table}.csv" for table in SOURCE_TABLES}
         assert set(tables) == set(SOURCE_TABLES)
         assert list(tables["visit_occurrence"]["person_id"]) == [1, 2, 4]
@@ -429,7 +517,7 @@ class TestFetchSourceTables:
             fetch_source_tables(self.BASE_URL, cache_dir)
 
         assert isinstance(excinfo.value.__cause__, OSError)
-        assert "registry.opendata.aws/synthea-omop" in str(excinfo.value)
+        assert "huggingface.co/datasets/aicentreflip/trust-data" in str(excinfo.value)
         assert not (cache_dir / "person.csv").exists()
 
     @pytest.mark.parametrize("table", SOURCE_TABLES)

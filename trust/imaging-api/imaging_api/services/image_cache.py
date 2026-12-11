@@ -195,7 +195,7 @@ def clear_resource(accession_dir_abs: str, assessor_type: str, resource_type: st
     """
     _validate_component("assessor_type", assessor_type)
     _validate_component("resource_type", resource_type)
-    folder = os.path.join(accession_dir_abs, f"{assessor_type.lower()}s")
+    folder = os.path.join(accession_dir_abs, f"{assessor_type}s")
     if resource_type.upper() == "ALL":
         sentinels = glob.glob(
             os.path.join(glob.escape(accession_dir_abs), f"{SENTINEL_PREFIX}{glob.escape(assessor_type)}-*")

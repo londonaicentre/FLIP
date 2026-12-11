@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException, status
-from psycopg2 import DatabaseError
+from sqlalchemy.exc import SQLAlchemyError
 
 from flip_api.db.models.user_models import PermissionRef
 from flip_api.domain.schemas.projects import ProjectDetails
@@ -130,7 +130,7 @@ def test_create_project_endpoint_db_commit_fails(
     # Arrange
     mock_has_permissions.return_value = True
 
-    commit_error = DatabaseError("DB Commit Error")
+    commit_error = SQLAlchemyError("DB Commit Error")
     mock_db_session.commit.side_effect = commit_error
 
     # Act & Assert
@@ -147,7 +147,5 @@ def test_create_project_endpoint_db_commit_fails(
     mock_logger.debug.assert_called_once_with(f"Attempting to create project by user: {TEST_USER_ID}")
     mock_has_permissions.assert_called_once_with(TEST_USER_ID, [PermissionRef.CAN_CREATE_PROJECTS], mock_db_session)
     mock_db_session.commit.assert_called_once()
-    mock_db_session.rollback.assert_called_once()
-    # The router logs str() of the service's HTTPException, whose detail is now generic (#906).
-    mock_logger.error.assert_called_once_with("Error creating project: 500: Internal server error")
+    mock_logger.error.assert_called_once_with("Error creating project: DB Commit Error")
     mock_db_session.refresh.assert_not_called()

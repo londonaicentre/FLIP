@@ -14,7 +14,8 @@
 <!-- The Trust Admin's auto-upgrade control, a section of My Trust's settings panel (FLIP#2182): the on/off switch,
      the optional maintenance window, the release the trust runs against the one the hub runs, why a pending upgrade
      has not started, and the last attempt. The page owns the fetch and the save; this section only edits a draft of
-     the settings and emits it. -->
+     the settings and emits it. A Trust no upgrade agent has ever checked in for (Docker Compose, or a chart
+     without the agent) cannot upgrade itself, so it is not offered the switch or the window (FLIP#2515). -->
 <template>
     <section data-test="auto-upgrade-card" aria-labelledby="auto-upgrade-heading">
         <div class="flex items-start justify-between gap-4">
@@ -23,20 +24,18 @@
                     Automatic upgrades
                 </h3>
                 <p data-test="auto-upgrade-summary" class="mt-1 text-note text-gray-600 dark:text-gray-300">
-                    {{ draft.enabled
-                        ? "On. This Trust moves to the hub's release by itself when no training is running on it."
-                        : "Off. An operator upgrades this Trust by hand." }}
+                    {{ summary }}
                 </p>
             </div>
             <Switch
                 :model-value="draft.enabled"
-                :disabled="saving"
+                :disabled="saving || unavailable"
                 data-test="auto-upgrade-switch"
                 aria-label="Automatic upgrades"
                 class="relative inline-flex items-center h-6 transition-colors rounded-full shrink-0 w-11 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:ring-offset-dark-canvas"
                 :class="[
                     draft.enabled ? 'bg-primary-600 dark:bg-primary-400' : 'bg-gray-300 dark:bg-dark-raised',
-                    saving && 'opacity-60 cursor-not-allowed'
+                    (saving || unavailable) && 'opacity-60 cursor-not-allowed'
                 ]"
                 @update:model-value="toggle"
             >
@@ -121,7 +120,7 @@
         </p>
 
         <!-- Maintenance window -->
-        <fieldset class="pt-4 mt-5 border-t border-gray-200 dark:border-dark-border" :disabled="saving">
+        <fieldset v-if="!unavailable" class="pt-4 mt-5 border-t border-gray-200 dark:border-dark-border" :disabled="saving">
             <legend class="sr-only">
                 Maintenance window
             </legend>
@@ -208,6 +207,17 @@ const fromServer = (a: IAutoUpgrade): IAutoUpgradeSettings => ({
 
 const draft = reactive<IAutoUpgradeSettings>(fromServer(props.autoUpgrade));
 
+// No agent has ever asked the hub for this Trust's policy, so nothing in the Trust would act on the switch.
+const noAgent = computed(() => !props.autoUpgrade.agentSeen);
+// A switch that is already on stays usable, so it can be switched off.
+const unavailable = computed(() => noAgent.value && !draft.enabled);
+const summary = computed(() => {
+    if (draft.enabled) return "On. This Trust moves to the hub's release by itself when no training is running on it.";
+    if (noAgent.value) return "Not available. This Trust has no upgrade agent, so an operator upgrades it by hand.";
+
+    return "Off. An operator upgrades this Trust by hand.";
+});
+
 // A fresh answer from the hub replaces the draft — but swrv hands back a new object on every
 // revalidation (every 30s, and on window focus), so resetting unconditionally wipes a half-typed
 // window mid-edit. Reset only when the server's values actually moved, or when there is nothing
@@ -262,6 +272,7 @@ const BLOCKER_TEXT: Record<AutoUpgradeBlocker, string> = {
     SITE_UNHEALTHY: "This Trust is not healthy, so the upgrade is holding off until it is. See the status above.",
     AGENT_OFFLINE: "The upgrade agent in the Trust's cluster has not checked in recently."
 };
+const NO_AGENT_TEXT = "No upgrade agent has ever checked in for this Trust, so nothing will upgrade it. Switch this off unless the agent is being installed.";
 // The agent's detail is appended to the one blocker it belongs to, so an admin reading
 // "not healthy" also sees which check failed rather than having to ask the site operator.
 const DETAILED: AutoUpgradeBlocker[] = ["SITE_UNHEALTHY"];
@@ -269,7 +280,7 @@ const blockerTexts = computed(() => {
     const a = props.autoUpgrade;
 
     return (a.state === "PENDING" ? a.blockers : []).map(b => {
-        const text = BLOCKER_TEXT[b] ?? b;
+        const text = b === "AGENT_OFFLINE" && noAgent.value ? NO_AGENT_TEXT : BLOCKER_TEXT[b] ?? b;
 
         return a.blockerDetail && DETAILED.includes(b) ? `${text} (${a.blockerDetail})` : text;
     });
@@ -318,7 +329,7 @@ const statusView = computed<IStatusView>(() => {
         key: "behind",
         icon: "⚠",
         classes: AMBER,
-        text: `This Trust is behind the hub (${a.targetRelease ?? "newer release"}). Turn automatic upgrades on, or upgrade it by hand.`
+        text: `This Trust is behind the hub (${a.targetRelease ?? "newer release"}). ${noAgent.value ? "An operator upgrades it by hand." : "Turn automatic upgrades on, or upgrade it by hand."}`
     };
 
     return {

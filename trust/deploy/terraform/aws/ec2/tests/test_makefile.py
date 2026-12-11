@@ -461,7 +461,13 @@ def test_destroy_names_the_account_and_stops_without_a_typed_yes(kit, tmp_path):
 def test_deploy_only_tolerates_an_existing_swarm(kit):
     out = make("deploy", kit).stdout
     assert "already part of a swarm" in out
-    assert "swarm init 2>/dev/null ||" not in out, "a blanket fallback hides an unreachable daemon"
+    assert not re.search(r"swarm init[^|\n]*2>/dev/null \|\|", out), "a blanket fallback hides an unreachable daemon"
+
+
+def test_deploy_inits_the_swarm_on_the_nodes_loopback(kit):
+    """--advertise-addr 127.0.0.1 alone still listens on every interface; --listen-addr moves 2377 and 7946 (#2506)."""
+    out = make("deploy", kit).stdout
+    assert "swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 2>&1" in out
 
 
 def test_an_unset_aws_profile_is_not_exported(kit):
@@ -486,6 +492,7 @@ def test_deploy_seeds_between_stopping_and_starting_the_stack(kit):
 
     down, seed, up = first("down-trust-ec2"), first(" seed KIT=TEST"), first("up-trust-ec2")
     assert down < seed < up, f"deploy order is down={down}, seed={seed}, up={up}"
+    assert "||" not in lines[down], "a failed stop, or the kit-slot refusal, must stop deploy before the seed"
     assert any("create-trust-network KIT=TEST" in line for line in lines), "the kit's own slot network"
     assert all("DOCKER_CONTEXT=flip-stag-test" in lines[i] for i in (down, up))
 

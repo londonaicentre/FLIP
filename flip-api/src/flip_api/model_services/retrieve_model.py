@@ -201,7 +201,7 @@ def retrieve_model(
         ).scalar_subquery()
         trust_rows = db.exec(
             select(Trust.id, Trust.name, Trust.code)
-            .join(FLJobTrust, col(FLJobTrust.trust_id) == Trust.id)  # type: ignore[arg-type]
+            .join(FLJobTrust, col(FLJobTrust.trust_id) == Trust.id)
             .where(col(FLJobTrust.fl_job_id) == latest_job_id)
         ).all()
         trusts = [ITrustSummary(id=trust_id, name=name, code=code) for trust_id, name, code in trust_rows]

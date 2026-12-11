@@ -456,23 +456,19 @@ Condition rows for the EHR tutorial
 
 The seeded data carries the imaging cohorts (persons, visits, ``image_occurrence``) but **no**
 ``condition_occurrence`` rows, so any query that filters on a diagnosis returns nothing on a fresh dev Trust.
-The EHR risk-prediction tutorial adds them with a separate step. It downloads the public 1k-person
-Synthea-in-OMOP dataset from the AWS Open Data Registry (anonymous) and appends this Trust's slice.
+The EHR risk-prediction tutorial adds them with a separate step. It downloads a synthetic 29,028-person
+Synthea cohort from the ``aicentreflip/trust-data`` dataset on Hugging Face (anonymous, about 120 MB) and
+appends this Trust's slice.
 
-Run it once per Trust, with the stack up:
-
-.. code-block:: shell
-
-   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # Trust_1 (GSTT)
-   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # Trust_2 (KCH)
-
-On a site's own Trust, name its kit instead. The loader then logs in with the kit's OMOP credentials, takes
-the Trust's half from its slot (or ``SOURCE_TRUST=``, as the seed does), and refuses a Trust whose kit sets
-``TRUST_DATA_SEED=false``:
+Run it once per Trust, with the stack up, naming the Trust's kit. The loader logs in with the kit's OMOP
+credentials, takes the Trust's half from its slot (or ``SOURCE_TRUST=``, as the seed does), and refuses a
+Trust whose kit sets ``TRUST_DATA_SEED=false``:
 
 .. code-block:: shell
 
-   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod
+   make -C trust load-synthea-ehr KIT=GSTT          # the dev stack's two Trusts
+   make -C trust load-synthea-ehr KIT=KCH
+   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod   # a site's own Trust
 
 - Each Trust gets a disjoint slice by ``person_id``, so the federated run sees genuinely partitioned cohorts.
 - The loader is safe to re-run: it tags its rows in ``person_source_value`` and replaces only those, leaving the
@@ -529,8 +525,8 @@ With the bundle in place, load it:
 
    To diagnose it, do not count ``omop.concept`` (it holds the DICOM vocabulary either way). The empty table is
    ``omop.concept_ancestor``. When a cohort comes back empty, the Data Access API checks it and logs an error
-   naming this cause and the command to fix it. After loading, restart the Trust's data-access-api: it caches
-   query results and would otherwise replay the empty answer.
+   naming this cause and the command to fix it. The empty answer is not cached, so the query works as soon
+   as the vocabulary is loaded.
 
    The spleen query still works on an unseeded stack: it filters on a concept id but never joins
    ``omop.concept``.

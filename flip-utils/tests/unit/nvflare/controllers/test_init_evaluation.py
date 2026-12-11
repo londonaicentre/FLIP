@@ -21,7 +21,7 @@ from flip.nvflare.controllers.init_evaluation import InitEvaluation
 
 
 class TestInitEvaluation:
-    @patch("flip.nvflare.controllers.init_evaluation.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     @patch("flip.nvflare.controllers.init_evaluation.json.load")
     @patch("builtins.open", create=True)
     @patch("flip.nvflare.controllers.init_evaluation.os.path.isfile")
@@ -50,7 +50,7 @@ class TestInitEvaluation:
         # The cleanup must reach every client, not just the first to reply.
         assert controller.broadcast_and_wait.call_args.kwargs["min_responses"] == 0
 
-    @patch("flip.nvflare.controllers.init_evaluation.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     @patch("flip.nvflare.controllers.init_evaluation.json.load")
     @patch("builtins.open", create=True)
     @patch("flip.nvflare.controllers.init_evaluation.os.path.isfile")
@@ -109,7 +109,7 @@ class TestInitEvaluation:
         controller._accept_cleanup_result.assert_called_once_with(client_name="client1", result=result, fl_ctx=fl_ctx)
         assert client_task.result is None
 
-    def test_set_init_evaluation_status_panics_when_the_event_fails(self):
+    def test_set_init_status_panics_when_the_event_fails(self):
         """A failure announcing the start is logged and panics the run"""
         controller = InitEvaluation(model_id="123e4567-e89b-12d3-a456-426614174000")
         controller.log_info = MagicMock()
@@ -119,12 +119,12 @@ class TestInitEvaluation:
 
         fl_ctx = MagicMock()
 
-        controller._set_init_evaluation_status(fl_ctx)
+        controller._set_init_status(fl_ctx)
 
         controller.log_error.assert_called_once_with(fl_ctx, "hub unreachable")
         controller.system_panic.assert_called_once_with("hub unreachable", fl_ctx)
 
-    @patch("flip.nvflare.controllers.init_evaluation.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     def test_control_flow_panics_when_the_cleanup_broadcast_fails(self, mock_task):
         """An exception in the control flow is logged and panics the run instead of escaping"""
         controller = InitEvaluation(model_id="123e4567-e89b-12d3-a456-426614174000")
@@ -158,32 +158,45 @@ class TestInitEvaluation:
         fl_ctx.get_engine.return_value.get_workspace.return_value.get_app_dir.return_value = str(tmp_path)
         abort_signal = MagicMock()
         abort_signal.triggered = False
+        # As on the server, where the runner answers a panic by triggering the run's abort signal.
+        controller.system_panic.side_effect = lambda *args, **kwargs: setattr(abort_signal, "triggered", True)
 
-        with patch("flip.nvflare.controllers.init_evaluation.Task"):
+        with patch("flip.nvflare.controllers.init_job.Task"):
             controller.control_flow(abort_signal, fl_ctx)
         return controller
 
-    def test_control_flow_missing_config_is_reported_and_panics(self, tmp_path):
-        """A job without config.json is named in the log and the run panics"""
+    def _assert_panicked_and_stopped(self, controller, reason):
+        """One deliberate panic naming ``reason``; no END_RUN or ABORTED of its own and no task after the cleanup"""
+        controller.system_panic.assert_called_once()
+        assert reason in controller.system_panic.call_args.args[0]
+        controller.log_exception.assert_not_called()
+        assert [call.args[0] for call in controller.fire_event.call_args_list] == [FlipEvents.TASK_INITIATED]
+        controller.broadcast_and_wait.assert_called_once()
+
+    def test_control_flow_missing_config_panics(self, tmp_path):
+        """A job without config.json panics the run, naming the file it looked for"""
         controller = self._run_control_flow_with_config(tmp_path, None)
 
-        assert "config.json is a mandatory file" in controller.log_error.call_args.args[1]
-        controller.system_panic.assert_called_once()
+        self._assert_panicked_and_stopped(
+            controller, f"config.json is a mandatory file at: {tmp_path / 'custom' / 'config.json'}"
+        )
 
-    def test_control_flow_config_without_models_is_reported_and_panics(self, tmp_path):
-        """A config.json with no models key is named in the log and the run panics"""
+    def test_control_flow_config_without_models_panics(self, tmp_path):
+        """A config.json with no models key panics the run, naming the key"""
         controller = self._run_control_flow_with_config(tmp_path, {"other": 1})
 
-        assert "a models key has to be present" in controller.log_error.call_args.args[1]
-        controller.system_panic.assert_called_once()
+        self._assert_panicked_and_stopped(controller, "a models key has to be present in config.json")
 
-    def test_control_flow_model_without_path_ends_the_run(self, tmp_path):
-        """A model entry missing 'checkpoint' or 'path' is named in the log and ends the run"""
-        controller = self._run_control_flow_with_config(tmp_path, {"models": {"model1": {"checkpoint": "ckpt1"}}})
+    def test_control_flow_model_without_path_panics(self, tmp_path):
+        """A model entry missing 'checkpoint' or 'path' panics the run once, naming the first such entry.
 
-        assert "Issue found in model: model1" in controller.log_error.call_args.args[1]
-        assert EventType.END_RUN in [call.args[0] for call in controller.fire_event.call_args_list]
-        controller.system_panic.assert_not_called()
+        END_RUN is the engine's to fire: fired here, it would upload and delete the run directory while the
+        evaluation workflow still needs it.
+        """
+        config = {"models": {"model1": {"checkpoint": "ckpt1"}, "model2": {"path": "/path/to/model"}}}
+        controller = self._run_control_flow_with_config(tmp_path, config)
+
+        self._assert_panicked_and_stopped(controller, "Issue found in model: model1.")
 
     def test_control_flow_accepts_a_model_entry_with_no_checkpoint(self, tmp_path):
         """An empty entry names a model whose weights are already at the trusts"""

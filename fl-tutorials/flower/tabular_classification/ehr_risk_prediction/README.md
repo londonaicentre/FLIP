@@ -90,9 +90,15 @@ round rather than pinning "best" to a degenerate split.
 
 ## Expected performance
 
-On the reference Synthea cohort the aggregated global model reaches roughly **0.85–0.92 held-out
-AUROC** after the default 5 rounds. The shipped config (hidden 32, 8 local epochs × 5 rounds,
-LR 0.02 → 0.001) was tuned for this; a narrower layer or fewer rounds plateaus lower.
+On the reference Synthea cohort the aggregated global model reaches about **0.75 held-out AUROC**
+after the default 5 rounds (0.747 to 0.759 across the rounds of one simulator run, with local
+differential privacy on). `config.json`'s `MODEL` key switches between the MLP and logistic
+regression; the two score the same on this cohort.
+
+![ROC curves: logistic regression against the MLP trained federated, then the MLP trained at each site alone, federated and centralised when one site is small and when the sites differ in age](../../../nvflare/tabular_classification/ehr_risk_prediction/docs/model_comparison.png)
+
+The comparison behind the figure, and what it shows, is in the
+[FLARE README](../../../nvflare/tabular_classification/ehr_risk_prediction/README.md#expected-performance).
 
 The learning-rate decay restarts every round: `client_app.py` builds the optimizer and scheduler
 inside `train()`, so each round runs `LR_START` → `LR_END` over its `LOCAL_ROUNDS` local epochs. The
@@ -131,8 +137,8 @@ bash fl-tutorials/flower/sim-tutorial.sh ehr_risk_prediction --run-config "dp-en
 
 ## Data
 
-Same Synthea-in-OMOP source as the FLARE tutorial (AWS Open Data Registry, anonymous HTTPS, ~5 MB,
-fetched at run time, never committed).
+Same synthetic Synthea cohort as the FLARE tutorial (`aicentreflip/trust-data` on Hugging Face,
+anonymous HTTPS, ~120 MB, fetched at run time, never committed).
 
 - **Local run** derives the CSV both SuperNodes mount:
   ```bash
@@ -141,8 +147,8 @@ fetched at run time, never committed).
 - **On the platform / dev stack**, load the same data into each trust's OMOP once (the shipped mock
   OMOP has no condition rows):
   ```bash
-  make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-  make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+  make -C trust load-synthea-ehr KIT=GSTT
+  make -C trust load-synthea-ehr KIT=KCH
   ```
   A trust on Kubernetes publishes no host port — use the port-forward form in
   [`trust/deploy/helm/README.md`](../../../../trust/deploy/helm/README.md)

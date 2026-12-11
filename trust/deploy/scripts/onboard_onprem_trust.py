@@ -67,8 +67,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import site_upgrade  # noqa: E402 — resolves a CI-deployed hub's sha build to this checkout's release
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
 import trust_endpoints  # noqa: E402 — the one list of what a trust node connects out to
-import trust_kit_lib  # noqa: E402 — the one Python reader of TRUST_DATA_SEED
+import trust_kit_lib  # noqa: E402 — the one Python reader of a kit file and of its TRUST_DATA_SEED
 from trust_checks import Check, Status  # noqa: E402
+from trust_kit_lib import TRUST_LOCAL_PASSWORD_KEYS  # noqa: E402
 
 WIDTH = 71
 
@@ -85,27 +86,6 @@ _HUB_SHARED_OPTIONAL: frozenset[str] = frozenset({"FL_EDGE_PORT"})
 # test). A key added there becomes REQUIRED here for every existing kit; if older kits can lack it and readers
 # fall back, add it to _HUB_SHARED_OPTIONAL in the same change.
 HUB_SHARED_KEYS: tuple[str, ...] = tuple(k for k in trust_kit_lib.HUB_SHARED_KEYS if k not in _HUB_SHARED_OPTIONAL)
-KIT_CRED_KEYS: tuple[str, ...] = (
-    "TRUST_API_KEY",
-    "TRUST_INTERNAL_SERVICE_KEY",
-    "FL_KIT_SLOT",
-    "FL_KIT_SLOT_NUMBER",
-    "EXPECTED_TRUST_ID",
-)
-
-# Trust-local credentials the operator must rotate for a real on-prem
-# deployment. Used by the soft-warning check that flags any password still
-# matching the .example template verbatim. Usernames are deliberately
-# excluded — service-account usernames legitimately stay as their template
-# defaults (XNAT depends on `flipServiceAccount` etc.).
-TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
-    "ORTHANC_PASSWORD",
-    "OMOP_POSTGRES_PASSWORD",
-    "DATA_ACCESS_POSTGRES_PASSWORD",
-    "XNAT_ADMIN_PASSWORD",
-    "XNAT_SERVICE_PASSWORD",
-    "GRAFANA_ADMIN_PASSWORD",
-)
 # What trust/.env.example held before it took the mint placeholder (FLIP#1413): a kit scaffolded
 # from it may still carry them, and they no longer match the template.
 FORMER_TEMPLATE_PASSWORDS = {
@@ -157,21 +137,8 @@ def render_check(c: Check, label_width: int) -> None:
 
 
 def read_kit_vars(kit_file: Path) -> dict[str, str]:
-    """Parse trust/.env.<KIT> into a dict of KEY → value. Empty dict if absent.
-
-    Comment + blank lines pass through; the first `=` splits each line. Trailing
-    `=` chars in values (e.g. base64 padding) are preserved.
-    """
-    if not kit_file.is_file():
-        return {}
-    out: dict[str, str] = {}
-    for raw in kit_file.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        out[key.strip()] = value
-    return out
+    """trust/.env.<KIT> as every Python reader reads it (`trust_kit_lib.read_kit`). Empty dict if absent."""
+    return trust_kit_lib.read_kit(kit_file) if kit_file.is_file() else {}
 
 
 def is_filled(value: str | None) -> bool:
@@ -204,6 +171,44 @@ def docker_swarm_state() -> str:
     if state == "active" and manager != "true":
         return "worker"
     return state or "inactive"
+
+
+# The swarm's manager port and its gossip port. Its third, 4789/udp (VXLAN), the kernel binds on every
+# interface whenever it is open, whatever the init flags, so it is the host firewall's to keep shut.
+SWARM_TCP_PORTS = (2377, 7946)
+SWARM_INIT = "docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377"
+
+
+def _proc_net_address(hex_address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """An address as /proc/net/tcp{,6} writes it: 32-bit words in host (little-endian) byte order."""
+    raw = bytes.fromhex(hex_address)
+    host_order = b"".join(raw[i : i + 4][::-1] for i in range(0, len(raw), 4))
+    return ipaddress.ip_address(host_order)
+
+
+def swarm_listeners_off_loopback(proc_net: Path = Path("/proc/net")) -> list[str]:
+    """`address:port` of every TCP listener on a swarm port that is not bound to loopback.
+
+    Docker reports the address a node advertises, not the one it listens on, and `--advertise-addr 127.0.0.1`
+    alone still listens on every interface, so the host's sockets are read instead. Empty without /proc.
+    """
+    found = set()
+    for table in ("tcp", "tcp6"):
+        try:
+            lines = (proc_net / table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 4 or fields[3] != "0A":  # 0A is LISTEN
+                continue
+            hex_address, _, hex_port = fields[1].partition(":")
+            port = int(hex_port, 16)
+            address = _proc_net_address(hex_address)
+            mapped = getattr(address, "ipv4_mapped", None)
+            if port in SWARM_TCP_PORTS and not (mapped or address).is_loopback:
+                found.add(f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}")
+    return sorted(found)
 
 
 def detect_host_gpu_count() -> int | None:
@@ -270,6 +275,20 @@ def check_host_os() -> Check:
 def check_swarm() -> Check:
     state = docker_swarm_state()
     if state == "active":
+        exposed = swarm_listeners_off_loopback()
+        if exposed:
+            return Check(
+                "Docker swarm",
+                Status.WARN,
+                f"active, but listening beyond loopback on {', '.join(exposed)}",
+                hints=[
+                    "Only this host's XNAT uses the swarm, through the Docker socket. With no Container Service job"
+                    f" running (docker service ls lists none), re-create it: docker swarm leave --force && {SWARM_INIT}"
+                    " — 'Swarm on loopback' in the on-prem deployment guide says what leaving removes.",
+                    "A swarm shared with other hosts must stay reachable by them: admit 2377/tcp and 7946/tcp+udp"
+                    " from those hosts only.",
+                ],
+            )
         return Check("Docker swarm", Status.PASS, "active on this host")
     if state == "permission-denied":
         return Check(
@@ -296,13 +315,13 @@ def check_swarm() -> Check:
             "Docker swarm",
             Status.FAIL,
             "docker not reachable (daemon down or not installed)",
-            hints=["Install Docker, start the daemon, then run: docker swarm init"],
+            hints=[f"Install Docker, start the daemon, then run: {SWARM_INIT}"],
         )
     return Check(
         "Docker swarm",
         Status.FAIL,
         f"{state} (XNAT's Container Service runs its jobs, dcm2niix among them, as swarm services)",
-        hints=["One-off host setup: docker swarm init"],
+        hints=[f"One-off host setup: {SWARM_INIT}"],
     )
 
 
@@ -614,7 +633,9 @@ def check_kit_credentials(kit_vars: dict[str, str], kit_present: bool, kit: str,
     kit_path = kit_path or f"trust/.env.{kit}"
     if not kit_present:
         return Check("Kit credentials (5 keys)", Status.PENDING, "pending — needs kit file")
-    missing = [k for k in KIT_CRED_KEYS if not is_filled(kit_vars.get(k))]
+    missing = [
+        k for k in (*trust_kit_lib.CREDENTIAL_KEYS, *trust_kit_lib.METADATA_KEYS) if not is_filled(kit_vars.get(k))
+    ]
     if not missing:
         return Check("Kit credentials (5 keys)", Status.PASS, "populated")
     return Check(
@@ -1608,6 +1629,10 @@ LIMITS: dict[str, tuple[str, ...]] = {
     ),
     "DICOM sender whitelist": (
         "The DICOM sender list was read from the kit file. The running receiver was not asked what it accepts.",
+    ),
+    "Docker swarm": (
+        "Only the swarm's TCP listeners on 2377 and 7946 were read. 4789/udp, which the kernel binds on every "
+        "interface, and the host's firewall were not checked.",
     ),
     "OMOP data dir": (_DATA_DIRS,),
     "Orthanc storage dir": (_DATA_DIRS,),

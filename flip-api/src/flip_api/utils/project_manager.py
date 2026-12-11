@@ -17,7 +17,6 @@ from sqlmodel import Session
 from flip_api.db.models.main_models import (
     Projects,
 )
-from flip_api.domain.schemas.status import ProjectStatus
 from flip_api.utils.logger import logger
 
 
@@ -45,26 +44,3 @@ def get_project_by_id(project_id: UUID, db: Session) -> Projects | None:
         return None
 
     return project
-
-
-def has_project_status(project_id: UUID, status: ProjectStatus, db: Session) -> bool:
-    """
-    Check if a project has the specified status
-
-    Args:
-        project_id (UUID): The ID of the project to check
-        status (ProjectStatus): The status to check against the project
-        db (Session): The database session to use for the query
-
-    Returns:
-        bool: True if the project has the specified status, False otherwise
-    """
-    logger.info(f"Checking project status for project ID: {project_id} with status: {status.value}")
-
-    project = db.get(Projects, project_id)
-
-    if not project:
-        logger.error(f"Project {project_id} not found.")
-        return False
-
-    return project.status == status.value

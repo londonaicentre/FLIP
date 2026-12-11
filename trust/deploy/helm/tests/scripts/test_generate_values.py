@@ -20,6 +20,8 @@ falling back and the other dropping the key.
 
 import importlib.util
 import json
+import stat
+import sys
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "generate_values.py"
@@ -152,3 +154,18 @@ def test_kit_host_path_is_under_the_data_root_whatever_fl_kit_dir_says():
     kit = {k: v for k, v in _KIT.items() if k != "FL_KIT_DIR"}
     assert kit_host_path({**kit, "FLIP_DATA_ROOT": "/data/flip/ABC-prod/"}) == "/data/flip/ABC-prod/fl-kit"
     assert kit_host_path({**_KIT, "FLIP_DATA_ROOT": "/data/flip/ABC-prod"}) == "/data/flip/ABC-prod/fl-kit"
+
+
+def test_an_existing_world_readable_secrets_file_is_left_0600(tmp_path, monkeypatch):
+    """os.open's mode reaches only a file it creates, and the secrets file is usually there already."""
+    kit = tmp_path / ".env.SITE.prod"
+    kit.write_text("TRUST_API_KEY=live-api\nAES_KEY_BASE64=live-aes\n")  # pragma: allowlist secret
+    secrets = tmp_path / "values-secrets.yaml"
+    secrets.write_text("secrets:\n  data: {}\n")
+    secrets.chmod(0o644)
+    monkeypatch.setattr(sys, "argv", ["generate_values.py", "--env-file", str(kit), "--output-dir", str(tmp_path)])
+
+    generate_values.main()
+
+    assert stat.S_IMODE(secrets.stat().st_mode) == 0o600
+    assert "trust-api-key: live-api" in secrets.read_text()

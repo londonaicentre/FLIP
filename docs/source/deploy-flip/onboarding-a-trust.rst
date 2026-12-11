@@ -111,6 +111,10 @@ Download the kit from the FLIP UI
    kit's ``FL_KIT_DIR`` (``/opt/flip/fl-kit`` unless you change it). They need ``openssl`` and ``uv``. A relative
    ``FILE`` is read from ``trust/`` on a Docker Compose host. Use ``HUB=stag`` for the staging hub, and add
    ``DELETE=1`` to delete the download once it is installed.
+#. *Trust operator:* decide before the node's first start whether it takes FLIP's sample data (Step 8). A trust
+   that will hold its own data adds ``TRUST_DATA_SEED=false`` to ``trust/.env.<CODE>.prod`` now. On AKS, EKS and an
+   Azure VM the downloaded kit goes to the node as it is, so for real data use the hub admin's route (Steps 1–4),
+   with the line added before the kit is packaged.
 #. *Trust operator:* send the node's public egress IP to the FLIP admin, who must admit it at the FL endpoint
    (:ref:`deploy-trust-node-network`). Then continue on your platform's page: step 3 of
    :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or :doc:`deploy-flip-node-kubernetes` from the
@@ -226,9 +230,14 @@ Step 5 — Install on your platform
 
 *Who: trust operator*
 
-First send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Then
-follow your platform's page, and come back here for step 6:
+**Decide first: FLIP's sample data, or your own.** A node loads FLIP's synthetic patients at its first start unless
+its kit says ``TRUST_DATA_SEED=false``, and they would then answer cohort queries beside the trust's own data. A trust
+that will hold its own data (Step 8) adds that line to the kit file before following its platform page. On AKS, EKS
+and an Azure VM, ``join`` starts the node straight from the kit, so the line goes in before the kit is packaged.
+
+Then send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Follow
+your platform's page, and come back here for step 6:
 
 - **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
 - **Existing Kubernetes cluster**: :doc:`deploy-flip-node-kubernetes`
@@ -307,7 +316,8 @@ allow that redistribution.
 #. **Check it.** With the same variables, ``./files/load_core_vocab.sh --check`` loads nothing and exits 0 once every
    table is loaded.
 
-#. **If a cohort query ran before the load,** restart data-access-api so it drops its cached (empty) results:
+#. **If a cohort query returned patients before the load,** restart data-access-api so it drops that cached answer
+   (an empty or suppressed answer is never cached):
 
    .. list-table::
       :header-rows: 1
@@ -349,8 +359,8 @@ Step 8 — Load the trust's data
 *Who: trust operator with the trust's data team, after the vocabulary*
 
 A node installed with FLIP's sample data (the default) already answers cohort queries, on synthetic patients. A
-trust that will hold its own data sets ``TRUST_DATA_SEED=false`` in the kit before the first start, and loads its
-own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
+trust that will hold its own data has set ``TRUST_DATA_SEED=false`` in the kit before the first start (Step 5), and
+loads its own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
 
 What the node's database expects
 ================================
@@ -466,8 +476,9 @@ data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward abov
      OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
      OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
 
-It loads ``person``, ``condition_occurrence`` and ``visit_occurrence``, needs ``uv`` and access to PyPI and to
-``synthea-omop.s3.amazonaws.com``, and is safe to run again. Restart data-access-api afterwards.
+It loads ``person``, ``condition_occurrence``, ``visit_occurrence``, ``observation``, ``measurement`` and
+``death`` (about 120 MB to download, and a minute or two to load), needs ``uv`` and access to PyPI and to
+``huggingface.co``, and is safe to run again. Restart data-access-api afterwards.
 
 The trust is now onboarded. The sections below are for later.
 

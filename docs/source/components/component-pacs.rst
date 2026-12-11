@@ -245,7 +245,8 @@ Compose deployment, or in the Helm values for Kubernetes. The PACS team supplies
      - empty: any sender
    * - ``XNAT_WEB_PORT``
      - none (Compose only)
-     - Host-published port for XNAT's web UI and REST API. Unrelated to DICOM, but it must differ from
+     - Host-published port for XNAT's web UI and REST API, over HTTPS (the site's certificate from
+       ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE``, else a self-signed one). Unrelated to DICOM, but it must differ from
        ``XNAT_PORT`` because a real PACS's receiver is host-published too. The deploy refuses a collision, with
        the mocked PACS as well
      - none; every kit must set it (``8105`` in the kit template)

@@ -113,7 +113,7 @@ through `FLIP_UTILS_DIR`:
 uv run --no-project --with ./flip-utils python fl-tutorials/datasets/spleen/upload_spleen_labels_to_xnat.py \
   --flip-project-id "$FLIP_PROJECT_ID" \
   --labels-dir fl-tutorials/data/spleen/images \
-  --xnat-url http://127.0.0.1:8105 --xnat-url http://127.0.0.1:8107 \
+  --xnat-url http://127.0.0.1:18105 --xnat-url http://127.0.0.1:18107 \
   --xnat-user "$XNAT_USER" --xnat-password "$XNAT_PASS" \
   --dry-run
 ```

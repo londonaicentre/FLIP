@@ -44,9 +44,8 @@ class EvaluationJsonGenerator(ValidationJsonGenerator):
     - ``GlobalModelEval`` (the ``evaluation`` job type) sends one ``validate`` task per
       (model, client) and sets ``AppConstants.MODEL_OWNER``, so results nest under it. Keying on
       the client alone would let each model's metrics overwrite the previous model's (FLIP#754).
-    - The retired legacy ``ModelEval`` controller (deleted with the Executor syntax) sent every
-      model in one task and set no ``MODEL_OWNER``; the evaluator returned its own model-keyed
-      dict, stored as-is — the no-``MODEL_OWNER`` branch stays for that stored-results shape.
+    - A controller that sets no ``MODEL_OWNER`` sends every model in one task, and the evaluator
+      returns its own model-keyed dict, which is stored as-is.
 
     **Failures.** The eval controller fires ``VALIDATION_RESULT_RECEIVED`` *before* it inspects the
     result's return code, so a failed or aborted task arrives here carrying no DXO. Each such task is
@@ -162,8 +161,8 @@ class EvaluationJsonGenerator(ValidationJsonGenerator):
 
         try:
             # The return code must be read before the DXO conversion: an aborted task carries no DXO,
-            # so from_shareable() raises on it, and that exception used to be the only trace the
-            # failure ever left (FLIP#754).
+            # so from_shareable() raises on it, and that exception would be the only trace the
+            # failure left (FLIP#754).
             return_code = eval_results.get_return_code()
             if return_code != ReturnCode.OK:
                 self._record_failure(fl_ctx, model_owner, data_client, return_code)

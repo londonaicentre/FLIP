@@ -41,8 +41,7 @@ def reimport_imaging_project_studies(db: Session) -> None:
     logger.info(f"Reimport queries: {reimport_queries}")
 
     if not reimport_queries:
-        # NOTE The old repo raised an HTTPException if no projects with unimported studies were found. This has been
-        # relaxed to a warning log instead, as it is not an error condition if there are no projects.
+        # Not an error: having no projects with unimported studies is a normal state, so it is only logged.
         logger.warning("No projects with unimported studies were found.")
         return
 

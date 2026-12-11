@@ -23,11 +23,8 @@ tutorial app is FedOpt-compatible as-is.
 
 Optimizer defaults follow stock FLARE FedOpt (``fedopt_ctl`` / the official ``FedOptRecipe``):
 server SGD at ``lr=1.0`` with ``momentum=0.6`` and no LR scheduler. The ``device="cpu"`` default
-is FLIP's own (stock defaults to cuda-if-available; the hub's fl-server has no GPU). The retired
-hand-written template wired server Adam — its README cited ``lr=0.5``, though the config's ``lr``
-was an unsubstituted ``{lr}`` placeholder — but its aggregation never actually ran due to the
-ScatterAndGather guard bug fixed alongside this recipe, and once live an Adam step at that scale
-destroys the global model in one round, so it was not carried forward.
+is FLIP's own (stock defaults to cuda-if-available; the hub's fl-server has no GPU). Server Adam is
+not the default: an Adam step at ``lr=0.5`` destroys the global model in one round.
 """
 
 from __future__ import annotations

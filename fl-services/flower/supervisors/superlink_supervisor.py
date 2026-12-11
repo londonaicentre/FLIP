@@ -56,8 +56,6 @@ Only ``FLOWER_SUPERVISOR_DISABLED=1`` runs the SuperLink unsupervised, and then 
 the SuperLink image's Python, beside flwr: the standard library, and flwr's own ``cryptography`` to load keys.
 """
 
-import base64
-import binascii
 import hmac
 import json
 import os
@@ -77,13 +75,9 @@ from typing import Any
 
 from _process import stop_group
 from _secret import write_secret_file
-
-try:  # flwr depends on cryptography, so it is in the SuperLink image
-    from cryptography.exceptions import UnsupportedAlgorithm
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
-except ImportError:  # the key's form alone is checked
-    serialization = None  # type: ignore[assignment]
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 
 KEY_ENV = "FLOWER_SUPERVISOR_KEY"
 SECRET_ENV = "FLOWER_SUPEREXEC_SECRET"  # pragma: allowlist secret
@@ -166,29 +160,13 @@ def check_key_file(path: Path) -> None:
     fields = text.split()
     if len(fields) < 2 or fields[0] not in KEY_TYPES:
         raise ValueError(f"{path.name} is not an OpenSSH ECDSA public key ({', '.join(KEY_TYPES)})")
-    try:
-        blob = base64.b64decode(fields[1], validate=True)
-    except binascii.Error as e:
-        raise ValueError(f"{path.name} does not hold a base64 key: {e}") from e
-    # The blob opens with its own key type, length-prefixed; a key labelled with another curve is refused.
-    name = fields[0].encode()
-    if blob[:4] != len(name).to_bytes(4, "big") or blob[4 : 4 + len(name)] != name:
-        raise ValueError(f"{path.name} holds a key that is not the {fields[0]} key it is labelled as")
-    if serialization is None:
-        return
-    # Loaded as flwr loads it, so a truncated or corrupt key is refused too.
+    # Loaded as flwr loads it, so a key that is truncated, corrupt or labelled with another curve is refused.
     try:
         key = serialization.load_ssh_public_key(text.encode())
     except (ValueError, UnsupportedAlgorithm) as e:
         raise ValueError(f"{path.name} does not hold a key that loads: {e}") from e
     if not isinstance(key, EllipticCurvePublicKey):
         raise ValueError(f"{path.name} does not hold an EC public key")
-
-
-def warn_if_keys_checked_by_form() -> None:
-    """Say at start-up when ``cryptography`` cannot be imported, so key files are checked by their form alone."""
-    if serialization is None:
-        log("WARNING: cryptography cannot be imported, so key files are checked by their form alone")
 
 
 def every_slot(keys_dir: Path) -> list[str]:
@@ -534,7 +512,6 @@ def main(argv: list[str]) -> None:
             f"superlink-supervisor: the SuperLink must keep its state in memory (no --database, or --database "
             f"{IN_MEMORY_DATABASE}), so that a reset starts a lifetime with no run and no key"
         )
-    warn_if_keys_checked_by_form()
     superlink, flwr = shutil.which("flower-superlink"), shutil.which("flwr")
     if superlink is None or flwr is None:
         sys.exit("superlink-supervisor: flower-superlink and flwr must both be on PATH")
