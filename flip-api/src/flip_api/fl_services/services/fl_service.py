@@ -752,7 +752,7 @@ def disable_retired_clients(session: Session, endpoint: str | None = None) -> No
                 http_post(f"{net_endpoint}/disable_client/{name}")
         except httpx.HTTPError as e:
             # The remaining names would fail the same way; the next submission tries again.
-            logger.warning(f"Could not disable retired FL clients at {net_endpoint}: {e}")
+            logger.error(f"Could not disable retired FL clients at {net_endpoint}: {e}")
 
 
 def abort_job(endpoint: str, job_id: str, study: str | None = None) -> dict:
