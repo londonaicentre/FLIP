@@ -52,7 +52,9 @@ XNAT_CONTAINER_GID := $(or $(FLIP_GID),1001)
 # quoted path. The operator deletes what they can; a tree a container's uid owns (a kit without
 # FLIP_UID leaves Orthanc's storage to uid 999, mode 700; the FL servers write the jobs directory
 # as their image's uid 1000) goes from a throwaway container instead.
-# /, the home directory and the checkout or any directory holding it are refused.
+# /, the home directory and the checkout or any directory holding it are refused, and so is a path
+# any container still mounts: the caller has removed its own stack's, so such a container is another
+# stack's (a second FLIP_INSTANCE in this checkout shares the kits' data directories and jobs/).
 define remove_trees
 	@top="$$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"; \
 	for d in $(1); do \
@@ -62,6 +64,11 @@ define remove_trees
 	  d="$${parent%/}/$$name"; \
 	  case "$$top/" in "$$d"/*) echo "❌ not deleting $$d: the checkout is in it" >&2; exit 1;; esac; \
 	  [ "$$d" != "$$HOME" ] || { echo "❌ not deleting $$d: it is your home directory" >&2; exit 1; }; \
+	  ids="$$(docker ps -aq 2>/dev/null)"; \
+	  user="$$([ -z "$$ids" ] || docker inspect --format '{{$$n := .Name}}{{range .Mounts}}{{$$n}} {{println .Source}}{{end}}' \
+	    $$ids 2>/dev/null | while read -r n m; do case "$$m/" in ("$$d"/*) echo "$$n"; break;; esac; done)"; \
+	  [ -z "$$user" ] || { echo "❌ not deleting $$d: container $$user mounts it. Another stack uses this data;" >&2; \
+	    echo "   stop it first, or reset from that stack." >&2; exit 1; }; \
 	  rm -rf "$$d" 2>/dev/null || \
 	    docker run --rm -v "$$parent":/parent $(HOST_TOOLS_IMAGE) rm -rf "/parent/$$name" || exit 1; \
 	  echo "🗑️  Deleted $$d"; \

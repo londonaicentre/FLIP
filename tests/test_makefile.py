@@ -448,6 +448,23 @@ class ResetDeletesTheStacksData(unittest.TestCase):
         assert not any(call.startswith("CALLED docker compose -p deploy ") for call in calls), calls
         assert {"STORE", "JOBS"} <= set(self.left()), out
 
+    def test_data_another_stacks_container_mounts_is_refused(self):
+        # A second FLIP_INSTANCE in this checkout shares the kits' data directories: its reset must not
+        # delete the data the default stack's still-running OMOP database holds.
+        (self.tmp / "bin" / "docker").write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  "ps -aq") echo c1 ;;  # the guard\'s list of every container\n'
+            "  ps*) ;;\n"
+            f'  inspect*) echo "/trust1-omop-db-1 {self.dirs["OMOP_DATA_DIR"]}/db_data" ;;\n'
+            '  *) echo "CALLED docker $*" ;;\n'
+            "esac\n"
+        )
+        code, out, _ = self.reset("YES=1")
+        assert code != 0, out
+        assert "container /trust1-omop-db-1 mounts it" in out, out
+        assert "OMOP_DATA_DIR" in self.left(), out
+
 
 class UiPathsAreMadeFirst(unittest.TestCase):
     """The dev UI runs as root on a bind mount, so make creates what it writes there first (FLIP#2493)."""
@@ -462,6 +479,18 @@ class UiPathsAreMadeFirst(unittest.TestCase):
                 started = next(i for i, line in enumerate(lines) if " up --remove-orphans -d" in line)
                 assert made < started, result.stdout
                 assert ": > flip-ui/public/js/window.js" in lines[made], lines[made]
+
+    def test_the_ui_one_shots_make_them_first(self):
+        # The same root container runs the unit tests (from `make unit_test`), a shell and npm install.
+        for target in ("unit_test", "shell", "npm-install"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    ["make", "-n", "-C", str(REPO / "flip-ui"), target], capture_output=True, text=True, timeout=60
+                )
+                lines = result.stdout.splitlines()
+                made = next(i for i, line in enumerate(lines) if "mkdir -p node_modules public/js coverage" in line)
+                ran = next(i for i, line in enumerate(lines) if " run " in line and " flip-ui " in line)
+                assert made < ran, result.stdout
 
     def test_a_deployed_hub_makes_none(self):
         result = run_target("up-no-trust", "ALLOW_FOREIGN_PROJECT=1", subdir=".", hub="stag", dry=True)
