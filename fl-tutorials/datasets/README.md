@@ -120,7 +120,9 @@ script imports, like the others):
   published Synthea cohort and derive the EHR risk-prediction tutorial's feature dataframe: one row
   per adult at risk on the index date, labelled with a first type-2-diabetes diagnosis in follow-up,
   plus `site1/`/`site2/` `person_id`-modulo splits and `sites.csv` (every person's site under each
-  `--split-by` choice). Its feature logic mirrors the tutorial's
+  `--split-by` choice). Each downloaded table is checked against the sha256 `trust/.data_manifest.json`
+  pins. [`synthea/conversion/`](synthea/conversion/README.md) records how the cohort was generated and
+  converted. Its feature logic mirrors the tutorial's
   `query.sql` (the OMOP SQL a deployed run sends to each trust) — change one and change the other
   (see the [EHR tutorial README](../nvflare/tabular_classification/ehr_risk_prediction/README.md)).
   `tests/datasets/synthea/` keeps the two honest: it runs the actual `query.sql` on SQLite over the
