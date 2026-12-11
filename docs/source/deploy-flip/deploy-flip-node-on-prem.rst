@@ -383,7 +383,8 @@ the admin manages them.
    * - ``PACS_UI_PORT`` and ``PACS_UI_BIND_HOST``
      - Orthanc's web UI, over HTTPS under the same certificate as XNAT's. Published on the host's loopback unless
        ``PACS_UI_BIND_HOST`` names the interface clinicians browse from. Orthanc's own plain HTTP stays on the
-       loopback, on ``PACS_LOOPBACK_PORT`` (``PACS_UI_PORT`` + 10000 unless set).
+       loopback, on ``PACS_LOOPBACK_PORT`` (``PACS_UI_PORT`` + 10000 unless set). Clinicians' access also needs a
+       rule in the trust's firewall (:ref:`deploy-trust-node-internal-rules`).
      - No
    * - Other host ports, e.g. ``OMOP_DB_PORT``, ``TRUST_API_PORT``, ``GRAFANA_PORT``
      - The stack publishes these on the host's loopback interface only (``TRUST_BIND_ADDRESS``, default

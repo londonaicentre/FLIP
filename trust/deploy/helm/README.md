@@ -1083,6 +1083,10 @@ address. The render fails when an exposed listener has no `allowedCIDRs`, lists 
 `NodePort` without a fixed `nodePort`. `LoadBalancer` works too, with `service.annotations` choosing the load
 balancer (an internal one on AKS).
 
+The trust's own firewall must also let those ranges reach the node on that port. The rules a site requests inside
+its network, the PACS's included, are listed in
+[Rules inside the trust's network](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-trust-node.html#deploy-trust-node-internal-rules).
+
 ### xnat-db roles and credential rotation
 
 xnat-db runs two Postgres roles, mirroring the Compose deployment: the `postgres`

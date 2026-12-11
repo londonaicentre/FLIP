@@ -218,7 +218,7 @@ idle.
   address and port, as for any other modality or workstation. "What the PACS team must register" on
   :doc:`../components/component-pacs` lists exactly what.
 - ☐ **One network rule inside the trust** lets the PACS send images to the node. This is the only inbound rule FLIP
-  needs anywhere, and it is internal to the trust's network.
+  requires, and it is internal to the trust's network.
 - ☐ **A retrieval window is agreed.** Image pulls run on a schedule set in the node so they never compete with
   clinical use.
 - ☐ **The PACS holds exactly one study per accession number**, and matches the value exactly. Duplicates and loose
@@ -243,6 +243,9 @@ have been tested behind a deny-everything firewall, is on :ref:`deploy-trust-nod
 - ☐ **Outbound access to the container registries and package sources** the node installs and updates from, as
   listed on :ref:`deploy-trust-node-network`. A trust with no route to the registries needs a mirror; see
   :doc:`deploy-flip-node-in-tre`.
+- ☐ **Optional: clinicians' access to the node's web pages.** For clinicians to open XNAT, its viewer or the links in
+  its emails from their own machines, one rule inside the trust from their network to the node, on the ports
+  listed in :ref:`deploy-trust-node-internal-rules`. Internal only, never from the internet.
 - ☐ **A secure channel to receive the kit.** The kit is a small file holding the trust's keys and must not travel by
   plain email.
 - ☐ **The FLIP team has the trust's outbound address.** The hub identifies a trust by its certificates and API key,

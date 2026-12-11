@@ -270,8 +270,8 @@ Network requirements
 ====================
 
 **No inbound port forwarding from the internet is needed.** trust-api polls the hub, and the FL client connects out
-to the FL server. The one exception is retrieval from the trust's own PACS, which needs a rule inside the trust's
-network (see :doc:`../components/component-pacs`).
+to the FL server. Inside the trust's network the node needs rules to and from its PACS, and, if clinicians are to
+use its web pages, from their machines: see `Rules inside the trust's network`_.
 
 On a Docker Compose host, XNAT's Container Service needs a swarm, whose ports stay on loopback when it is initialised
 as in :ref:`onprem-swarm-loopback`. The one port no flag moves is 4789/udp (VXLAN), which the kernel binds on every
@@ -395,3 +395,49 @@ first boot (:doc:`deploy-flip-node-azure`), AKS (:doc:`deploy-flip-node-azure-ak
 A trust whose OMOP lives in Snowflake rather than on the node needs one further outbound destination, HTTPS 443
 to ``<account>.snowflakecomputing.com``, and its egress proxy configured for the connector if it has one. Still
 no inbound rule. See :ref:`omop-backends`.
+
+.. _deploy-trust-node-internal-rules:
+
+Rules inside the trust's network
+================================
+
+The table above is everything the node reaches outside the trust. Inside it, the node also talks to the PACS, and
+clinicians may open its web pages. None of these rules opens anything to the internet. On Kubernetes, the chart's
+NetworkPolicies are a second lock: each rule also needs its entry in the site's values, given below.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 24 14 38
+
+   * - Connection
+     - Port
+     - When needed
+     - Detail
+   * - Node → the PACS's query/retrieve port
+     - The PACS's DICOM port
+     - Imaging
+     - C-ECHO, C-FIND and C-MOVE by accession number. Kubernetes: ``networkPolicies.allowedEgressCIDRsWithPorts``.
+   * - PACS → the node's DICOM receiver (XNAT)
+     - ``XNAT_PORT`` on Compose (8104 by default); ``xnat.web.dicomNodePort`` on Kubernetes
+     - Imaging
+     - The PACS sends the retrieved studies back on a connection of its own. Without this rule queries succeed and
+       retrievals time out. Kubernetes: ``networkPolicies.allowedIngressCIDRsWithPorts``, on the pod's port. A
+       vendor-managed PACS may also need its supplier to open its own firewall
+       (:doc:`../components/component-pacs`).
+   * - Clinicians' machines → the node's web pages
+     - XNAT: ``XNAT_WEB_PORT`` on Compose, ``webProxy.listeners.xnat.service.nodePort`` on Kubernetes. Orthanc's
+       UI: ``PACS_UI_PORT``, or the ``orthanc`` listener's. MONAI Label: ``MONAI_LABEL_PORT``, or the
+       ``monailabel`` listener's
+     - Optional
+     - Only for clinicians to use XNAT and its viewer (including the links in XNAT's emails), Orthanc's UI or
+       MONAI Label from their own machines. HTTPS through ``web-proxy``. Scope the rule to the ranges they browse
+       from; on Kubernetes list the same ranges in the listener's ``allowedCIDRs``. On Compose, XNAT's port is
+       published on every interface of the host, Orthanc's and MONAI Label's only on ``PACS_UI_BIND_HOST`` and
+       ``MONAI_LABEL_BIND_HOST``.
+   * - Modalities → Orthanc's DICOM port
+     - 4242, or ``orthanc.dicomService.nodePort``
+     - Optional, Kubernetes
+     - Only when the chart's Orthanc receives from devices outside the cluster (``orthanc.dicomService``). List
+       their ranges on port 4242 in ``networkPolicies.allowedIngressCIDRsWithPorts``.
+
+On a Compose host the host's own firewall must also keep 4789/udp closed to the network (see above).
