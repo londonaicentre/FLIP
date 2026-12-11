@@ -175,7 +175,7 @@ cd flip-api && uv run python -m tests.e2e_smoke \
 `$`-escape survives it — `$$` lands empty and `$$$$` injects the recipe shell's PID. Pass the id literally
 there. The in-Makefile targets handle this for you. `e2e_smoke_spleen` and `e2e_smoke_spleen_evaluation`
 upload the tutorial matching `FL_BACKEND` (FLARE's `app_files/` by default, Flower's `app/` with
-`FL_BACKEND=flower`, FLIP#1695); the evaluation app dir must hold `model.pt` from that tutorial's
+`FL_BACKEND=flower`, FLIP#1695); the evaluation app dir must hold `model.safetensors` from that tutorial's
 `make download-checkpoints`. The enrichment step itself is backend-agnostic and runs out of the
 shared `fl-tutorials/datasets/spleen/` tree either way.)
 
