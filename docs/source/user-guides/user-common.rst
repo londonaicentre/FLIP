@@ -14,7 +14,8 @@ across the Trusts and collecting the results. New to FLIP? Start with :doc:`gett
 
 What you can do depends on your role (see :ref:`rbac-roles`). Each user has one of these roles:
 
-- ``researcher`` — everything described in these pages.
+- ``researcher`` — everything described in these pages, on the projects you own. On a project someone else owns and
+  added you to, you add and train models; its owner edits it, runs its cohort query and stages it.
 - ``viewer`` — read-only access to the projects you are assigned to. You cannot create projects, run queries, upload
   files or start training.
 - ``admin`` — everything a researcher can do, plus un-staging projects and approving projects at every Trust that has

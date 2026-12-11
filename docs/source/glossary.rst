@@ -98,7 +98,7 @@ Glossary
     Secure enclave
       The FLIP node at a partner trust: dedicated storage and compute inside the trust's firewall, holding that
       trust's imaging and OMOP data and running the FL client that trains on it. Patient data stays within the
-      enclave; only model updates and aggregate cohort statistics leave. See :doc:`overview`.
+      enclave. What does leave is listed in :ref:`Governance and compliance <what-leaves-a-trust>`.
 
     TRE
       Trusted Research Environment: a governed, access-controlled analysis environment holding an approved subset of

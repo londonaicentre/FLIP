@@ -17,15 +17,12 @@ What FLIP guarantees
   infrastructure. Neither is copied to the Central Hub.
 - **Each Trust approves each project.** A project uses a Trust's data only after that Trust has approved that
   specific project. A Trust can decline one project and keep taking part in others.
-- **Nothing reaches into a Trust.** The Trust's node fetches its work from the Central Hub over outbound HTTPS.
-  Neither the internet nor the hub can open a connection into the Trust.
+- **No connection reaches into a Trust.** The Trust's node fetches its work from the Central Hub over outbound
+  HTTPS. Neither the internet nor the hub can open a connection into the Trust.
 
-**What leaves a Trust** is limited to:
-
-- aggregate cohort statistics, hidden when below the Trust's own minimum group size;
-- model updates, privacy-filtered before they are sent (on FLARE; on Flower only when the researcher's code
-  enables it);
-- operational status.
+**What leaves a Trust**: aggregate cohort statistics, hidden below the Trust's own minimum group size; model updates;
+the metrics and error text of training and evaluation jobs; and operational status. The full list, and what it
+assumes about the researcher's code, is in :ref:`Governance and compliance <what-leaves-a-trust>`.
 
 The trained model is the project's deliverable and goes to the research team. A Trust that approves a project is
 also agreeing to that release.

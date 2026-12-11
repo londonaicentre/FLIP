@@ -237,8 +237,9 @@ into the trust. The firewall must allow a short list of outbound destinations. T
 have been tested behind a deny-everything firewall, is on :ref:`deploy-trust-node-network`.
 
 - ☐ **Outbound HTTPS to the Central Hub**, and to the hub's separate federated-learning endpoint. The addresses and
-  port come with the trust's kit. On the production hub both are TLS on port 443, so the usual "outbound 443" rule
-  covers them. The federated-learning connection must also be exempt from TLS inspection.
+  port come with the trust's kit. The hub is HTTPS on port 443. The federated-learning endpoint is TLS on port 8002
+  on production (8003 on staging), or on 443 for a site whose firewall passes TLS only on 443 (see below). The
+  federated-learning connection must also be exempt from TLS inspection.
 - ☐ **Outbound access to the container registries and package sources** the node installs and updates from, as
   listed on :ref:`deploy-trust-node-network`. A trust with no route to the registries needs a mirror; see
   :doc:`deploy-flip-node-in-tre`.
@@ -261,8 +262,8 @@ yours needs more. Settle them before the node is built:
   route for this traffic needs a site-to-site VPN (:ref:`site-to-site-vpn`).
 - **Does the firewall classify traffic by application?** Palo Alto, Fortinet and Check Point devices do. A rule that
   allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection
-  opens, the TLS handshake starts, and the connection is reset with nothing read back. The FL endpoint listens on
-  443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
+  opens, the TLS handshake starts, and the connection is reset with nothing read back. The production FL endpoint
+  also listens on 443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
   carries HTTPS. A trust that dials another port needs the ``ssl`` application allowed on it, or an application
   override.
 - **Is outbound TLS decrypted?** Then the FL endpoint needs an exemption. The FL client accepts only the hub's
@@ -276,8 +277,8 @@ yours needs more. Settle them before the node is built:
 
 The request itself, in a form a firewall team can copy:
 
-   From the FLIP node to the FL endpoint host, at its fixed address, TCP 443,
-   TLS, exempt from decryption.
+   From the FLIP node to the FL endpoint host, at its fixed address, TCP 8002
+   (or 443, see below), TLS, exempt from decryption.
 
 .. _readiness-fl-port-check:
 
@@ -292,7 +293,8 @@ added yours. These two commands use public test servers instead, and can run fro
    openssl s_client -connect badssl.com:443 </dev/null              # TLS on 443
 
 If the first is reset (``errno=104``, no certificate) and the second returns a certificate, the firewall passes TLS
-only on 443. Keep the kit's default FL port, 443. Once the address is admitted, the check on
+only on 443. Tell the FLIP team: they admit the trust's address on production's 443 listener, and the kit file
+sets ``FL_EDGE_PORT_OVERRIDE=443``. Once the address is admitted, the check on
 :ref:`deploy-trust-node-network` tests the FL endpoint itself.
 
 On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe the hub, the FL

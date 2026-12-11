@@ -42,7 +42,8 @@ Step 2 — Create a project
 *************************
 
 On the Projects page, click **Create project** and give it a name and description. Add the colleagues who will work
-with you.
+with you now: members cannot be changed once the project is staged. Only you, as its owner, run the cohort query and
+stage the project; your colleagues add and train models.
 
 Decide now whether the project **includes imaging data**: you cannot change it later. The X-ray tutorial uses images,
 so leave it on, and turn **Convert DICOMs to NIfTI** off, because the tutorial app reads DICOM only.

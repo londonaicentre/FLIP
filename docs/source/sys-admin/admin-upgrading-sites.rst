@@ -539,6 +539,16 @@ pairing at all: those images predate the read-only client kit (FLIP#1570) that t
    dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data``
    directory, and redeploy at the old tag.
 
+**On Kubernetes**, check out the previous release's tag (the chart comes from the checkout) and run:
+
+.. code-block:: shell
+
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> TAG=vX.Y.Z FORCE=1
+
+FLIP takes no XNAT database dump on Kubernetes, except before a move to a newer PostgreSQL major version. To be able
+to roll back across an XNAT version change, snapshot the volumes with your cluster's tooling before the upgrade
+(:ref:`admin-backup-and-restore`), and restore the XNAT database volume before redeploying at the old tag.
+
 ****************
 The admin's part
 ****************

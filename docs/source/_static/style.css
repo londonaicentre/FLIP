@@ -478,6 +478,7 @@ footer hr { display: none; }
     max-width: 100%;
 }
 .rst-content .mermaid-container > pre {
+    flex: 1 1 auto;  /* fill the column: the diagram's width: 100% needs a definite width to resolve against */
     min-width: 0;  /* a flex item otherwise grows to its content and widens the page */
     overflow-x: auto;
 }

@@ -302,9 +302,11 @@ The kit holds the per-trust keys. The chart's other secrets (OMOP, XNAT, Orthanc
 
    python3 trust/deploy/helm/scripts/generate_values.py \
      --env-file trust/.env.<CODE>.<env> \
-     --output-dir trust/deploy/helm
+     --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
 
-This writes ``trust/deploy/helm/values-secrets.yaml`` (mode ``0600``). It builds ``orthanc-registered-users`` from
+This writes ``trust/deploy/helm/values-secrets.yaml`` (mode ``0600``). The other file it writes,
+``values-override.yaml``, goes to the gitignored ``build/``: the deploy does not read it, and the chart's own copy is
+tracked, so writing over it would stop the next upgrade's ``git checkout``. It builds ``orthanc-registered-users`` from
 the kit's ``ORTHANC_USERNAME`` and ``ORTHANC_PASSWORD``, as Compose does; Orthanc will not start without it.
 
 .. warning::
@@ -846,6 +848,18 @@ What survives is the namespace, the FL kit staged on the node, and the StatefulS
 XNAT database and Loki. A later deploy therefore comes back with the OMOP and XNAT databases but an empty PACS and
 an empty XNAT archive, so the XNAT database points at files that no longer exist. Delete those StatefulSet volume
 claims yourself for a clean slate.
+
+Two Secrets also survive, because FLIP applies them with ``kubectl`` rather than through the release. Delete them when
+the trust leaves FLIP:
+
+- ``trust-release-flip-trust-fl-kit``, when the kit is held in a Secret (``flClient.kit.source=secret``): the FL
+  kit, with the trust's FL private key.
+- ``trust-release-flip-trust-secrets``, on a trust with automatic upgrades: every password of the node and its hub
+  API key.
+
+.. code-block:: shell
+
+   kubectl delete secret -n flip-trust trust-release-flip-trust-fl-kit trust-release-flip-trust-secrets
 
 ***************
 Troubleshooting

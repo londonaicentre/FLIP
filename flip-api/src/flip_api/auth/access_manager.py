@@ -117,8 +117,9 @@ def can_modify_project(user_id: UUID, project_id: UUID, db: Session) -> bool:
     Ownership is deliberately NOT re-checked against the owner's current role: a user who created a
     project keeps project-level writes (edit / stage / delete, and cohort-submit via
     ``submit_cohort_query``) even if later demoted to Viewer. Ownership is the authority here, not the
-    active role. This is an accepted gap — to fully revoke an owner's access, transfer ownership or
-    delete the project. See the Viewer role notes in ``docs/source/sys-admin/admin-user-roles.rst``.
+    active role. This is an accepted gap — ownership cannot be transferred, so to fully revoke an owner's
+    access, disable their account or delete the project. See the Viewer role notes in
+    ``docs/source/sys-admin/admin-user-roles.rst``.
 
     Args:
         user_id (UUID): ID of the user
