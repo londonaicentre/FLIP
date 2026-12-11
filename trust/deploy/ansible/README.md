@@ -100,9 +100,7 @@ sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>
 ```
 
 Use the trust code you registered, whose kit file is `trust/.env.<CODE>.<stag|prod>`.
-`-E` is load-bearing: it preserves `$HOME`, so root's docker client reuses your
-`~/.docker/config.json` GHCR login for the image pulls — a plain `sudo` looks in
-`/root/.docker` and the pulls fail. (`HUB` needs no preserving: it is a make argument.)
+The images are public, so the pulls need no GHCR login. (`HUB` needs no preserving: it is a make argument.)
 Any direct `docker`, `docker compose`, or
 `docker swarm` invocations on the trust host should likewise be prefixed with `sudo`.
 

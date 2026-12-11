@@ -64,9 +64,6 @@ Prerequisites
   runs its jobs as Swarm services), plus the NVIDIA Container Toolkit on GPU hosts.
 - GNU Make, ``jq``, ``curl``, and `uv <https://docs.astral.sh/uv/>`_ (minimum
   version in ``CONTRIBUTING.md``).
-- A GitHub account with read access to the FLIP packages on GitHub Container
-  Registry (``ghcr.io/londonaicentre``). Without it, use ``make up BUILD=true``
-  to build every image locally.
 - Optional, AI Centre team only, and only for the vocabulary in Step 7: the
   `AWS CLI v2 <https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html>`_
   and an AWS IAM Identity Center user in the ``FLIPDeveloper`` group (Step 3).
@@ -194,19 +191,14 @@ That route needs no AWS account either.
 The containers never see your AWS credentials; only the host-side download
 steps use them.
 
-*************************************
-Step 4 — Log in to the image registry
-*************************************
+*********************************
+Step 4 — Pull or build the images
+*********************************
 
-``make up`` pulls the published images from GHCR. Create a GitHub personal
-access token with the ``read:packages`` scope, put it in ``GHCR_PAT`` and log in once:
-
-.. code-block:: bash
-
-   echo "$GHCR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
-
-Without GHCR access, add ``BUILD=true`` to the ``make up`` command in Step 6
-to build the images from your checkout instead (slower).
+``make up`` pulls the published images from GitHub Container Registry
+(``ghcr.io/londonaicentre``). They are public, so there is nothing to log in
+to. To build them from your checkout instead (slower), add ``BUILD=true`` to
+the ``make up`` command in Step 6.
 
 *************************************************
 Step 5 — Prepare Docker, XNAT and the FL networks
@@ -438,7 +430,8 @@ Troubleshooting
    Run ``make -C fl-services/nvflare provision-2-nets`` (Step 5).
 
 Image pulls fail with ``denied`` or ``unauthorized``
-   Log in to GHCR (Step 4), or use ``make up BUILD=true``.
+   Docker is sending a stale ``ghcr.io`` login, which GHCR refuses even for
+   public images. Run ``docker logout ghcr.io``, or use ``make up BUILD=true``.
 
 ``make up`` stops at the first Trust's XNAT (``xnat-plugins-check``)
    The XNAT plugin cache is missing or older than
