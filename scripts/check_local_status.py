@@ -38,6 +38,7 @@ import argparse
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import urllib.request
@@ -167,13 +168,16 @@ def run_command(args: list[str], timeout: int = 30) -> tuple[bool, str]:
         return False, str(error_output)
 
 
-def check_http_endpoint(url: str, name: str, expected_status: int | list[int] = 200) -> bool:
+def check_http_endpoint(
+    url: str, name: str, expected_status: int | list[int] = 200, cafile: Path | None = None
+) -> bool:
     """Check HTTP endpoint availability.
 
     Args:
         url: URL to check
         name: Endpoint name for logging
         expected_status: Expected HTTP status code(s). Can be a single int or list of ints.
+        cafile: For an https URL, the CA to verify its certificate with instead of the system's.
 
     Returns:
         True if endpoint is accessible, False otherwise
@@ -185,7 +189,8 @@ def check_http_endpoint(url: str, name: str, expected_status: int | list[int] = 
 
     try:
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=10) as response:
+        context = ssl.create_default_context(cafile=str(cafile)) if cafile else None
+        with urllib.request.urlopen(req, timeout=10, context=context) as response:
             if response.status in valid_statuses:
                 print_status("PASS", f"{name} is responding (HTTP {response.status})")
                 return True
@@ -369,10 +374,14 @@ class TrustKit:
         name (str): TRUST_NAME for display; falls back to the CODE when absent.
         slot_number (int | None): Assigned FL kit slot number (FL_KIT_SLOT_NUMBER).
             Drives the XNAT project name (xnat<N>) and which trust exposes host APIs.
-        xnat_web_port (str | None): Host port for the trust's XNAT web UI. Read from
-            XNAT_WEB_PORT, falling back to XNAT_PORT — the same precedence trust/xnat/Makefile
+        xnat_web_port (str | None): Host port for the trust's XNAT web UI, HTTPS (FLIP#2524). Read
+            from XNAT_WEB_PORT, falling back to XNAT_PORT — the same precedence trust/xnat/Makefile
             applies. Those were one variable until FLIP#993 split the DICOM listener off; a kit
             that sets only XNAT_PORT still publishes the web UI there.
+        xnat_loopback_port (str | None): xnat-web's plain-HTTP port on the host's loopback:
+            XNAT_LOOPBACK_PORT, else the web port + 10000, as trust/xnat/Makefile derives it.
+        xnat_ca_file (Path | None): The CA of the trust's self-signed XNAT certificate, when
+            xnat-nginx made one; None when the site gave its own (verified with the system's CAs).
         pacs_ui_port (str | None): Host port for the trust's Orthanc PACS UI.
         trust_api_port (str | None): Host port for trust-api (slot-1 trust only).
         imaging_api_port (str | None): Host port for imaging-api (slot-1 trust only).
@@ -383,10 +392,37 @@ class TrustKit:
     name: str
     slot_number: int | None
     xnat_web_port: str | None
+    xnat_loopback_port: str | None
+    xnat_ca_file: Path | None
     pacs_ui_port: str | None
     trust_api_port: str | None
     imaging_api_port: str | None
     data_access_api_port: str | None
+
+
+def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], slot_number: int | None) -> Path | None:
+    """The CA of a trust's self-signed XNAT certificate, or None when it has none here (FLIP#2524).
+
+    The XNAT tree is found as trust/xnat/Makefile finds it in development: the kit's XNAT_DATA_DIR
+    (relative to trust/xnat/), else xnat/ under FLIP_DATA_ROOT, else trust/xnat/xnat-data-trust<slot>.
+    xnat-nginx keeps the CA in its tls/ folder only when it made the certificate itself.
+
+    Args:
+        trust_dir (Path): The trust/ directory holding the kit files.
+        env_vars (dict[str, str]): The kit's values.
+        slot_number (int | None): The kit's FL_KIT_SLOT_NUMBER.
+
+    Returns:
+        Path | None: tls/ca.crt of the trust's XNAT tree, if xnat-nginx made one there.
+    """
+    if env_vars.get("XNAT_DATA_DIR"):
+        root = trust_dir / "xnat" / env_vars["XNAT_DATA_DIR"]
+    elif env_vars.get("FLIP_DATA_ROOT"):
+        root = Path(env_vars["FLIP_DATA_ROOT"]) / "xnat"
+    else:
+        root = trust_dir / "xnat" / f"xnat-data-trust{slot_number if slot_number is not None else ''}"
+    ca = root / "xnat-data" / "tls" / "ca.crt"
+    return ca if ca.is_file() else None
 
 
 def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
@@ -428,12 +464,16 @@ def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
         except ValueError:
             slot_number = None
 
+        web_port = env_vars.get("XNAT_WEB_PORT") or env_vars.get("XNAT_PORT")
         kits.append(
             TrustKit(
                 code=code,
                 name=env_vars.get("TRUST_NAME") or code,
                 slot_number=slot_number,
-                xnat_web_port=env_vars.get("XNAT_WEB_PORT") or env_vars.get("XNAT_PORT"),
+                xnat_web_port=web_port,
+                xnat_loopback_port=env_vars.get("XNAT_LOOPBACK_PORT")
+                or (str(int(web_port) + 10000) if web_port and web_port.isdigit() else None),
+                xnat_ca_file=xnat_ca_file(trust_dir, env_vars, slot_number),
                 pacs_ui_port=env_vars.get("PACS_UI_PORT"),
                 trust_api_port=env_vars.get("TRUST_API_PORT"),
                 imaging_api_port=env_vars.get("IMAGING_API_PORT"),
@@ -808,8 +848,12 @@ def main(
             slot = f" slot {kit.slot_number}" if kit.slot_number else ""
             # 127.0.0.1 (not localhost) avoids IPv6 routing issues with Docker Swarm.
             if kit.xnat_web_port:
-                xnat_url = f"http://127.0.0.1:{kit.xnat_web_port}"
-                check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} Web UI", [200, 302])
+                # HTTPS (FLIP#2524), verified with the trust's own CA when xnat-nginx made the certificate.
+                xnat_url = f"https://127.0.0.1:{kit.xnat_web_port}"
+                check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} Web UI", [200, 302], cafile=kit.xnat_ca_file)
+            if kit.xnat_loopback_port:
+                xnat_url = f"http://127.0.0.1:{kit.xnat_loopback_port}"
+                check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} xnat-web (loopback)", [200, 302])
             if kit.pacs_ui_port:
                 pacs_url = f"http://localhost:{kit.pacs_ui_port}"
                 # Auth is always enforced (FLIP-PT-091): a 200 without

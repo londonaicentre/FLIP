@@ -371,7 +371,15 @@ the admin manages them.
    * - ``XNAT_PORT`` and ``XNAT_WEB_PORT``
      - XNAT's DICOM receiver port and its web UI port. The web UI is published on the host, and so is the
        receiver when ``PACS_HOST`` names a real PACS, so they **must differ** (shipped defaults: 8104 and 8105).
+       The web UI is HTTPS.
      - Yes
+   * - ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE``
+     - The XNAT web UI's certificate (the full chain, leaf first) and its private key, as paths on the host,
+       from your trust's certificate authority. Without them the node makes a self-signed certificate under a
+       CA of its own on first start, and browsers warn until that CA is installed on clinicians' machines: it
+       is ``xnat-data/tls/ca.crt`` under the XNAT data directory. Set ``XNAT_TLS_HOSTNAMES`` to the host's name
+       or address as clinicians type it (comma-separated), so the self-signed certificate covers it.
+     - Recommended
    * - Other host ports, e.g. ``OMOP_DB_PORT``, ``TRUST_API_PORT``, ``GRAFANA_PORT``
      - The stack publishes these on the host's loopback interface only (``TRUST_BIND_ADDRESS``, default
        ``127.0.0.1``), so reach Grafana, Orthanc or the database over an SSH tunnel. Change any that clash
