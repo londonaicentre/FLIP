@@ -126,6 +126,33 @@ describe("App hub polling (FLIP#702)", () => {
         expect(useTrustStore().trusts).toEqual(trusts);
         wrapper.unmount();
     });
+
+    it("keeps polling the trust list through failures, and takes the next list that arrives", async () => {
+        const later = [{
+            id: "t1",
+            name: "Trust_1"
+        }, {
+            id: "t2",
+            name: "Trust_2"
+        }];
+        getTrustStatuses.mockResolvedValueOnce([{
+            id: "t1",
+            name: "Trust_1"
+        }])
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockResolvedValue(later);
+        const wrapper = mountApp();
+        useAuthStore().user = user;
+        await flushPromises();
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(useTrustStore().trusts).toEqual(later);
+        wrapper.unmount();
+    });
 });
 
 describe("App root", () => {
