@@ -770,7 +770,8 @@ orthanc:
     port: 8042
     # Stays ClusterIP: browsers reach Orthanc's UI through web-proxy (webProxy.listeners.orthanc).
     type: ClusterIP
-  # Orthanc's DICOM port (4242) for modalities outside the cluster: NodePort or LoadBalancer renders
+  # Orthanc's DICOM port (4242) for systems outside the cluster that send it studies, where a site keeps
+  # Orthanc as a drop-off point: NodePort or LoadBalancer renders
   # an orthanc-dicom Service carrying it alone, with the source ranges admitted by
   # networkPolicies.allowedIngressCIDRsWithPorts (port 4242).
   dicomService:
@@ -988,7 +989,7 @@ webProxy:
       service:
         type: ClusterIP
         port: 443
-        # A fixed port for NodePort, e.g. 30069; empty lets Kubernetes pick.
+        # A fixed port for NodePort, e.g. 30443; empty lets Kubernetes pick.
         nodePort: ""
         annotations: {}
       # Who may browse to the listener once exposed; required then, and never 0.0.0.0/0.

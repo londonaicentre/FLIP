@@ -1069,10 +1069,10 @@ webProxy:
     hostnames: ["<node name or address clinicians type>"]
   listeners:
     xnat:
-      service: {type: NodePort, nodePort: 30069}
+      service: {type: NodePort, nodePort: 30443}
       allowedCIDRs: ["<clinicians' range>"]
     orthanc:
-      service: {type: NodePort, nodePort: 30040}
+      service: {type: NodePort, nodePort: 30444}
       allowedCIDRs: ["<clinicians' range>"]
 ```
 

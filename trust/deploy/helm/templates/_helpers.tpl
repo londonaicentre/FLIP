@@ -413,7 +413,7 @@ A browser reaches the trust web UIs only through web-proxy, and only from the ra
 {{- end }}
 {{- end }}
 {{- /* Orthanc answers C-FIND and C-MOVE to XNAT's AE title from any caller, so its DICOM port opens
-only to the modality ranges listed for 4242. */}}
+only to the senders' addresses listed for 4242. */}}
 {{- if and .Values.orthanc.enabled (ne .Values.orthanc.dicomService.type "ClusterIP") }}
 {{- $ranges := list }}
 {{- range .Values.networkPolicies.allowedIngressCIDRsWithPorts }}
@@ -422,15 +422,15 @@ only to the modality ranges listed for 4242. */}}
 {{- end }}
 {{- end }}
 {{- if not $ranges }}
-{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242: list the modalities' ranges there. Orthanc answers queries for XNAT's AE title from any caller." .Values.orthanc.dicomService.type) }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242: list the addresses of the systems that send it studies there. Orthanc answers queries for XNAT's AE title from any caller." .Values.orthanc.dicomService.type) }}
 {{- end }}
 {{- range $ranges }}
 {{- if eq (trim .) "0.0.0.0/0" }}
-{{- fail "networkPolicies.allowedIngressCIDRsWithPorts contains 0.0.0.0/0 on port 4242, which opens Orthanc's DICOM port to every source. Scope it to the modalities' ranges. (This matches the literal 0.0.0.0/0 only.)" }}
+{{- fail "networkPolicies.allowedIngressCIDRsWithPorts contains 0.0.0.0/0 on port 4242, which opens Orthanc's DICOM port to every source. Scope it to the senders' addresses. (This matches the literal 0.0.0.0/0 only.)" }}
 {{- end }}
 {{- end }}
 {{- if and (eq .Values.orthanc.dicomService.type "NodePort") (not .Values.orthanc.dicomService.nodePort) }}
-{{- fail "orthanc.dicomService.type is NodePort but orthanc.dicomService.nodePort is unset, so Kubernetes would pick a port at random, and the modalities need a fixed one to dial." }}
+{{- fail "orthanc.dicomService.type is NodePort but orthanc.dicomService.nodePort is unset, so Kubernetes would pick a port at random, and the senders need a fixed one to dial." }}
 {{- end }}
 {{- end }}
 {{- if and .Values.monailabel.enabled .Values.monailabel.publicUrl (not (hasPrefix "https://" .Values.monailabel.publicUrl)) }}

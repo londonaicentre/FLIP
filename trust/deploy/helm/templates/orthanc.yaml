@@ -55,7 +55,8 @@ spec:
     app.kubernetes.io/component: orthanc
 {{- if ne .Values.orthanc.dicomService.type "ClusterIP" }}
 ---
-# Orthanc's DICOM port for modalities outside the cluster, on a Service of its own so its exposure
+# Orthanc's DICOM port for systems outside the cluster that send it studies (a site that keeps Orthanc
+# as a drop-off point), on a Service of its own so its exposure
 # never also exposes the HTTP API (8042, the UI's: browsers reach that through web-proxy, FLIP#2549).
 # In-cluster DICOM, XNAT's included, keeps using the orthanc Service above.
 apiVersion: v1
@@ -75,7 +76,7 @@ metadata:
   {{- end }}
 spec:
   type: {{ .Values.orthanc.dicomService.type }}
-  # Keep the modality's address, so networkPolicies.allowedIngressCIDRsWithPorts can match it.
+  # Keep the sender's address, so networkPolicies.allowedIngressCIDRsWithPorts can match it.
   externalTrafficPolicy: Local
   ports:
     - port: 4242

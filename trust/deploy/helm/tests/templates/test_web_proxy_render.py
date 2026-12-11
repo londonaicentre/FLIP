@@ -138,13 +138,13 @@ def test_hostnames_reach_the_certificate_script():
 def test_an_exposed_listener_keeps_its_node_port_and_the_client_address():
     docs = _render(
         "webProxy.listeners.xnat.service.type=NodePort",
-        "webProxy.listeners.xnat.service.nodePort=30069",
+        "webProxy.listeners.xnat.service.nodePort=30443",
         "webProxy.listeners.xnat.allowedCIDRs={10.1.0.0/16}",
     )
     (xnat,) = [s for s in _of(docs, "Service") if s["metadata"]["name"] == "web-proxy-xnat"]
 
     assert xnat["spec"]["type"] == "NodePort"
-    assert xnat["spec"]["ports"][0]["nodePort"] == 30069
+    assert xnat["spec"]["ports"][0]["nodePort"] == 30443
     # The NetworkPolicy matches the browser's address, which SNAT would replace with the node's.
     assert xnat["spec"]["externalTrafficPolicy"] == "Local"
 

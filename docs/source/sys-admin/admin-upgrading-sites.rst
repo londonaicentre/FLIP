@@ -696,7 +696,7 @@ XNAT's web UI answers only ``https://`` after the upgrade
    ``webProxy.listeners.<name>`` instead (the chart README, "Opening the trust web UIs").
 
 ``orthanc.dicomService.type is … but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242``
-   Orthanc's DICOM port, opened to modalities outside the cluster, must list their ranges: add an
+   Orthanc's DICOM port, opened to systems outside the cluster that send it studies, must list their addresses: add an
    ``allowedIngressCIDRsWithPorts`` entry on port 4242 (never ``0.0.0.0/0``) and, for a ``NodePort``, set
    ``orthanc.dicomService.nodePort``. Then upgrade again.
 

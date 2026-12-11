@@ -434,10 +434,13 @@ NetworkPolicies are a second lock: each rule also needs its entry in the site's 
        from; on Kubernetes list the same ranges in the listener's ``allowedCIDRs``. On Compose, XNAT's port is
        published on every interface of the host, Orthanc's and MONAI Label's only on ``PACS_UI_BIND_HOST`` and
        ``MONAI_LABEL_BIND_HOST``.
-   * - Modalities → Orthanc's DICOM port
+   * - A system sending studies → the node's Orthanc
      - 4242, or ``orthanc.dicomService.nodePort``
      - Optional, Kubernetes
-     - Only when the chart's Orthanc receives from devices outside the cluster (``orthanc.dicomService``). List
-       their ranges on port 4242 in ``networkPolicies.allowedIngressCIDRsWithPorts``.
+     - The node's Orthanc is itself optional: it is the stand-in PACS that holds the sample data, and a site with
+       a real PACS can turn it off (``orthanc.enabled``). This rule is only for a site that keeps it as a drop-off
+       point, where another system sends it studies for XNAT to retrieve, instead of XNAT querying the PACS
+       itself. Expose it with ``orthanc.dicomService`` and list the senders'
+       addresses on port 4242 in ``networkPolicies.allowedIngressCIDRsWithPorts``.
 
 On a Compose host the host's own firewall must also keep 4789/udp closed to the network (see above).

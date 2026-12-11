@@ -797,7 +797,7 @@ node port with the ranges they browse from, and name the address they type, so t
        hostnames: ["<node name or address>"]
      listeners:
        xnat:
-         service: {type: NodePort, nodePort: 30069}
+         service: {type: NodePort, nodePort: 30443}
          allowedCIDRs: ["<clinicians' range>"]
 
 Unless ``webProxy.tls.existingSecret`` names the site's certificate, the proxy makes one under a CA of its own, to
