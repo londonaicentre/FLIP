@@ -201,8 +201,8 @@ networks, volumes and images stay. Do it only:
    docker swarm leave --force
    docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
 
-The new swarm starts from Docker's defaults. FLIP sets no other ``swarm init`` option, but if the site's first init
-did (``--default-addr-pool``, ``--data-path-port``, ``--autolock``), give it again on the second line.
+The new swarm starts from Docker's defaults. FLIP sets no other option when it creates one, but if the site's first
+init gave one (``--default-addr-pool``, ``--data-path-port``, ``--autolock``), give it again on the second line.
 
 Then run the readiness checklist again (``make onboard-onprem-trust KIT=<CODE>``): its *Docker swarm* row passes
 without a warning.
