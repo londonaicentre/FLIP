@@ -19,5 +19,9 @@ class DatabaseError(Exception):
     """Raised for database interaction issues."""
 
 
+class FLServerDownError(ValueError):
+    """Raised when a net's FL API reports no FL server status: the server is down or cannot be reached."""
+
+
 class JobAbortedError(Exception):
     """Raised when a queued FL job was aborted (DELETED) before submission to the fl-server."""
