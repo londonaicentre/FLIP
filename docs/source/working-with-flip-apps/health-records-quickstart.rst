@@ -37,12 +37,13 @@ the root of the repository:
 
 .. code-block:: shell
 
-   make -C fl-tutorials download-synthea-data                                         # once, about 5 MB
+   make -C fl-tutorials download-synthea-data                                         # once, about 120 MB
    make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction                     # NVIDIA FLARE
    make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction FL_BACKEND=flower   # Flower
 
-The data is the public synthetic `Synthea dataset in OMOP format <https://registry.opendata.aws/synthea-omop/>`__, so
-there is nothing to apply for. Each run takes a minute or two and ends with the model's AUROC on each site's
+The data is a fully synthetic `Synthea <https://github.com/synthetichealth/synthea>`__ cohort in OMOP format,
+published on `Hugging Face <https://huggingface.co/datasets/aicentreflip/trust-data>`__, so there is nothing to
+apply for. Each run takes a minute or two and ends with the model's AUROC on each site's
 held-out test split.
 
 This is where you change the model. The app reads its cohort with ``flip.get_dataframe``, one row per person, so

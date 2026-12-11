@@ -1,6 +1,6 @@
 {
-  "version": "20261125",
-  "commit": "b6856b7eb7481b623e35941a9056ec254909d3e4",
+  "version": "20261211",
+  "commit": "003bfed99608ac867f6c4d8806e961789b25a5a2",
   "sha256": {
     "dicom/arkplus_project.tar.gz": "9c5269895715b55e56966389fc2b09a5689fad00cf650fb40bf4755ed8760146",
     "dicom/cxr_project.tar.gz": "35197ac679ad49b7ddeecfc864b16a2f67d1f72b43dc484cbcd868cb0aa6946e",
@@ -47,6 +47,13 @@
     "omop-csv/spleen_project/procedure_occurrence.csv": "6eac8f4094ced80a08e576550d2e3dc4b01351bc29894354a8b780056bc3ee31",
     "omop-csv/spleen_project/source/dicom_metadata.csv": "cf4415fd545c5cdf8f29516d0e71c09f8423f5fe5a848cc55dd1f57837dbc9d8",
     "omop-csv/spleen_project/visit_occurrence.csv": "78347c79475381089dd53cf7a08d8ae9187923a3978d183e4395743445e1da96",
+    "omop-csv/synthea_ehr_project/condition_occurrence.csv": "26f766bd300161e15e4f2d64345f96abd3c0582a28e5ca0afb5d7eefd30b45ad",
+    "omop-csv/synthea_ehr_project/death.csv": "f0ac8790dd399a7cecbac5e30b34c746c9ec7c2d5017aa94c178ab57aece1695",
+    "omop-csv/synthea_ehr_project/location.csv": "e9f98f892a879eedfb1b265af15c2bcca51aedb64b6af68f419291c2fd7ffd33",
+    "omop-csv/synthea_ehr_project/measurement.csv": "65d3ae8da7629d57267911f939e2591031d3a0212c7e4550495a861063e05941",
+    "omop-csv/synthea_ehr_project/observation.csv": "3edb498c6eb9803d25c3cb6838ea1022457a87041644f0396ee85a8c17f9d6f2",
+    "omop-csv/synthea_ehr_project/person.csv": "540c23b3597a23f47ca1ee15092724081afe6bc97e881dbc262103dfcdf9b26e",
+    "omop-csv/synthea_ehr_project/visit_occurrence.csv": "ea546700885672452b92782474a053f7ee19e034d4f53d2a172831351c71f584",
     "omop-vocab/vocab_dicom_paulnagy_20260109.zip": "f6b35e15ffd8646ede2699e284f495f638e87f07b877783b9aebb7c2cf64ae82"
   }
 }

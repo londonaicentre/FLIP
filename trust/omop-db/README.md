@@ -120,11 +120,13 @@ On its first start on an empty data dir the container runs the image's init scri
 The shipped mock OMOP is built from the imaging projects and carries **no `condition_occurrence`
 rows**. The EHR risk-prediction tutorial
 ([`fl-tutorials/{nvflare,flower}/tabular_classification/ehr_risk_prediction`](../../fl-tutorials))
-runs a cohort query over person demographics + condition/visit history, so it needs those tables
-populated. `load-synthea-ehr` fetches the fully synthetic 1k-person
-[Synthea-in-OMOP dataset](https://registry.opendata.aws/synthea-omop/) from the AWS Open Data
-Registry (anonymous HTTPS, no credentials, ~5 MB, downloaded at run time and cached under
-`data/synthea-ehr/`, never committed) and appends each trust's `person_id`-modulo slice into a
+runs a cohort query over person demographics, conditions, visits, observations, measurements and
+deaths, so it needs those tables populated. `load-synthea-ehr` fetches a fully synthetic
+29,028-person Synthea cohort from
+[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data)
+(`omop-csv/synthea_ehr_project` at the pinned data version; anonymous HTTPS, no credentials,
+~120 MB, downloaded at run time and cached under `data/synthea-ehr/`, never committed — remove a
+cache from before data version `20261211`, which holds another cohort) and appends each trust's `person_id`-modulo slice into a
 **running** trust database — once per trust, the same shape as `load-omop-vocab`:
 
 ```sh

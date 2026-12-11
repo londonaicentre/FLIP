@@ -39,7 +39,7 @@ make -C fl-tutorials download-brain-mri-data NUM_CASES=10  # MSD Task01 brain MR
 make -C fl-tutorials download-arkplus-finetuning-data  # large (~6.3 GB)
 make -C fl-tutorials download-arkplus-eval-data        # (~1.6 GB)
 # EHR (Synthea)
-make -C fl-tutorials download-synthea-data             # EHR tabular dataset (~5 MB, backend-agnostic)
+make -C fl-tutorials download-synthea-data             # EHR tabular dataset (~120 MB, backend-agnostic)
 # pretrained weights
 make -C fl-tutorials download-weights ARCH=medicalnet_resnet50   # a pretrained backbone a tutorial ships beside its app
 # prostate
@@ -67,7 +67,7 @@ for why the plan is pooled and the measured per-center figures.
 | spleen checkpoint | HF `aicentreflip/flip-fl-base-test-data` | `model_checkpoints/model.pt` | 3d_spleen_segmentation_evaluation |
 | brain_mri | MSD Task01_BrainTumour (`download-brain-mri-msd-raw`, 7.6 GB; `NUM_CASES` for the simulator layout) | `Task01_BrainTumour/`, `brain_mri/{images/, dataframe.csv, dicom/, source/, canonical/}` | image_generation/brain_mri_ldm_stage1_autoencoder + image_generation/brain_mri_ldm_stage2_diffusion (3-D, 96³, four MR sequences); the mock trust data via `seed-brain-mri` |
 | arkplus | HF `aicentreflip/tutorials-arkplus-cxr-classification` | `arkplus/site{1,2}[,_holdoff]/` | the three Ark+ tutorials and image_generation/xray_diffusion (FLARE); the mock trust data via `seed-arkplus` |
-| synthea | Synthea-in-OMOP, 1k persons (AWS Open Data Registry) | `synthea/{dataframe.csv, site{1,2}/dataframe.csv}` | ehr_risk_prediction (both backends); on the platform the same data goes into each trust's OMOP via `make -C trust load-synthea-ehr` |
+| synthea | Synthea in OMOP, 29,028 synthetic persons (`omop-csv/synthea_ehr_project` on `aicentreflip/trust-data`) | `synthea/{dataframe.csv, sites.csv, site{1,2}/dataframe.csv}` | ehr_risk_prediction (both backends); on the platform the same data goes into each trust's OMOP via `make -C trust load-synthea-ehr` |
 | ad_biomarkers | the user's own ADNI download (access-controlled; `convert-adni-cohort ADNI_DIR=`, no download target) | `ad_biomarkers/{dataframe.csv, site{1,2}/dataframe.csv, cohort_summary.json}` | biomarker_causal_discovery (both backends); `make -C trust load-adni-cohort` seeds a local trust from it |
 | prostate | Zenodo PI-CAI + `picai_labels` (GitHub) | `prostate/{images/, labels/, zonal_labels/, clinical_information/, dicom/, nifti/, sites/<CENTER>/}` | 3d_prostate_segmentation (Flower) |
 | weights | the Hugging Face hub; the raw Ark+ checkpoint from its authors' Dropbox (full sha256 checked; `weights/fetch_weights.py` lists them) | `weights/<hash-named filename>` (flat, e.g. `medicalnet_resnet50_23datasets-ff48a622.pth`) | autoencoder via its own `make weights`, which converts the file into `app_files/` to be uploaded with the app — FL apps never download at run time (FLIP#1206); the stage-2 diffusion tutorial's `make prepare-checkpoint` (the published autoencoder); the three Ark+ tutorials convert the raw Ark+ checkpoint in place (`make download-raw-checkpoint`, `make prepare-checkpoint`) |
@@ -115,10 +115,12 @@ its `arkplus_project` trust-data chain; see [`arkplus/README.md`](arkplus/README
 (pandas only — the project exists so its tests run in an environment declaring exactly what the
 script imports, like the others):
 
-- `build_synthea_dataframe.py` — fetch three OMOP tables (`person`, `condition_occurrence`,
-  `visit_occurrence`) of the public Synthea-in-OMOP dataset and derive the EHR risk-prediction
-  tutorial's feature dataframe: one row per person labelled with first type-2-diabetes diagnosis,
-  plus `site1/`/`site2/` `person_id`-modulo splits. Its feature logic mirrors the tutorial's
+- `build_synthea_dataframe.py` — fetch seven OMOP tables (`person`, `location`,
+  `condition_occurrence`, `visit_occurrence`, `observation`, `measurement`, `death`) of the
+  published Synthea cohort and derive the EHR risk-prediction tutorial's feature dataframe: one row
+  per adult at risk on the index date, labelled with a first type-2-diabetes diagnosis in follow-up,
+  plus `site1/`/`site2/` `person_id`-modulo splits and `sites.csv` (every person's site under each
+  `--split-by` choice). Its feature logic mirrors the tutorial's
   `query.sql` (the OMOP SQL a deployed run sends to each trust) — change one and change the other
   (see the [EHR tutorial README](../nvflare/tabular_classification/ehr_risk_prediction/README.md)).
   `tests/datasets/synthea/` keeps the two honest: it runs the actual `query.sql` on SQLite over the

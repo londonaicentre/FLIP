@@ -32,7 +32,7 @@ endif
 NUM_ROUNDS ?= 5
 N_CLIENTS ?= 2
 
-.PHONY: run export sim clean help
+.PHONY: run export sim comparison-figure clean help
 
 # --- Tutorial-harness entrypoint ---
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app
@@ -65,6 +65,14 @@ sim: ## Run the job in the FLARE simulator (CPU is enough; needs the Synthea dat
 	$(UV_RUN) python job.py \
 		--n_clients $(N_CLIENTS) \
 		--num_rounds $(NUM_ROUNDS)
+
+# --- README figure ---
+# Trains both models (config.json's MODEL values) each site alone, federated and centralised,
+# over SEEDS seeds, with the app's own modules; writes docs/model_comparison.png and prints the
+# README's table. CPU, about 15 minutes at the default 10 seeds.
+SEEDS ?= 10
+comparison-figure: ## Redraw docs/model_comparison.png and print its table (CPU, ~15 min; needs the Synthea dataset)
+	$(UV_RUN) python docs/make_comparison_figure.py --seeds $(SEEDS)
 
 clean: ## Remove ./fl_job
 	rm -rf ./fl_job

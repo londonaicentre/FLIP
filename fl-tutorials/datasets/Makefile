@@ -150,15 +150,16 @@ download-arkplus-eval-data:
 		--label hold-out \
 		--next-step "make -C fl-tutorials run-tutorial TUTORIAL=arkplus_baseline_classification_evaluation (or arkplus_multimodel_classification_evaluation)"
 
-# Derive the EHR risk-prediction tutorial's tabular dataset (data/synthea/, gitignored) from three
-# OMOP tables of the public 1k-person Synthea dataset (AWS Open Data Registry, anonymous HTTPS,
-# ~5 MB): one feature row per person plus site1/site2 person_id-modulo splits. Backend-agnostic,
+# Derive the EHR risk-prediction tutorial's tabular dataset (data/synthea/, gitignored) from seven
+# OMOP tables of a synthetic 29,028-person Synthea cohort (aicentreflip/trust-data at the pinned
+# data version, anonymous HTTPS, ~120 MB): one feature row per person at risk, site1/site2
+# person_id-modulo splits, and sites.csv with every other way to cut the sites. Backend-agnostic,
 # no FL_BACKEND variant — the FLARE .env.app reads the site splits, the Flower stack mounts
 # dataframe.csv. Idempotent; the raw tables are cached under data/synthea/.synthea-raw/. Needs
 # only pandas, so it runs outside any project venv. On the platform the same data is loaded into
 # each trust's OMOP with `make -C trust load-synthea-ehr` (see the tutorial README).
 download-synthea-data:
-	@echo "⬇️  Downloading Synthea-in-OMOP tabular dataset (AWS Open Data Registry)..."
+	@echo "⬇️  Downloading the Synthea health-records tables (aicentreflip/trust-data, ~120 MB)..."
 	@$(SYNTHEA_UV) python synthea/build_synthea_dataframe.py --output-dir $(DATA_DIR)/synthea
 	@echo "✅ Synthea data ready at $(abspath $(DATA_DIR))/synthea/ — make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction"
 
