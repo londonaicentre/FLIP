@@ -645,7 +645,11 @@ def main(
             if success and "active" in swarm_info.lower():
                 print_status("PASS", "Docker Swarm mode is active (XNAT's Container Service runs its jobs on it)")
             else:
-                print_status("FAIL", "Docker Swarm mode is not active: XNAT cannot run dcm2niix (docker swarm init)")
+                print_status(
+                    "FAIL",
+                    "Docker Swarm mode is not active: XNAT cannot run dcm2niix"
+                    " (docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377)",
+                )
 
             # trust/Makefile names the project from the kit's FL_KIT_SLOT_NUMBER.
             for project in sorted({f"{INSTANCE_PREFIX}xnat{k.slot_number}" for k in trust_kits if k.slot_number}):

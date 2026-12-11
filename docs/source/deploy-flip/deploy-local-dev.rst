@@ -241,7 +241,9 @@ it creates ``.env.development`` with its secrets (Step 2), provisions the two
 local federated-learning networks (their participant kits go to the gitignored
 ``fl-services/nvflare/provision/workspace-dev/``), downloads the Trusts' XNAT
 plugins (Step 5) and turns on Docker Swarm mode, where XNAT's Container Service
-runs its jobs.
+runs its jobs, with its ports on loopback only. A host already in a swarm keeps
+it as it is: to move one that listens on every interface, see
+:ref:`onprem-swarm-loopback`.
 
 Then, in order, it generates the FL API key, creates the Docker networks
 and the object-store buckets, starts the hub, registers GSTT and KCH with it

@@ -71,10 +71,15 @@ the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
 Each trust's network is a bridge, shared by the trust's services and its XNAT, which runs as its own Compose project:
 `deploy_trust-network-<N>` and `xnat<N>` in development, `flip-trust-network` and `flip-xnat` on a deployed host. The
 host is still a swarm manager: XNAT's Container Service launches its jobs (dcm2niix, MONAI Label conversions) as
-one-shot swarm services, so Swarm's memory reservation queues a bulk import's jobs (FLIP#2356).
+one-shot swarm services, so Swarm's memory reservation queues a bulk import's jobs (FLIP#2356). Nothing joins that
+swarm from another host, so it is initialised on loopback: 2377/tcp and 7946/tcp+udp then listen on 127.0.0.1 only,
+where `--advertise-addr 127.0.0.1` alone still leaves both on every interface. 4789/udp (VXLAN), whenever open, is on
+every interface whatever the flags, so the host firewall must not admit it. An existing host at v0.18.0 or later moves
+with `docker swarm leave --force` and the init below, once `docker service ls` lists no job; leaving also drops the
+swarm's overlay networks, secrets and configs, none of which a trust uses since FLIP#2356 (FLIP#2506).
 
 ```bash
-docker swarm init                          # Swarm mode, for XNAT's Container Service (a development `make up` runs it when inactive)
+docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377  # Once per host, for XNAT's Container Service (a development `make up` runs it when inactive)
 docker network rm deploy_trust-network-1   # Remove trust network
 docker network rm deploy_trust-network-2   # Remove trust network
 make create-networks                       # Create all networks

@@ -193,6 +193,44 @@ def docker_swarm_state() -> str:
     return state or "inactive"
 
 
+# The swarm's manager port and its gossip port. Its third, 4789/udp (VXLAN), the kernel binds on every
+# interface whenever it is open, whatever the init flags, so it is the host firewall's to keep shut.
+SWARM_TCP_PORTS = (2377, 7946)
+SWARM_INIT = "docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377"
+
+
+def _proc_net_address(hex_address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """An address as /proc/net/tcp{,6} writes it: 32-bit words in host (little-endian) byte order."""
+    raw = bytes.fromhex(hex_address)
+    host_order = b"".join(raw[i : i + 4][::-1] for i in range(0, len(raw), 4))
+    return ipaddress.ip_address(host_order)
+
+
+def swarm_listeners_off_loopback(proc_net: Path = Path("/proc/net")) -> list[str]:
+    """`address:port` of every TCP listener on a swarm port that is not bound to loopback.
+
+    Docker reports the address a node advertises, not the one it listens on, and `--advertise-addr 127.0.0.1`
+    alone still listens on every interface, so the host's sockets are read instead. Empty without /proc.
+    """
+    found = set()
+    for table in ("tcp", "tcp6"):
+        try:
+            lines = (proc_net / table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 4 or fields[3] != "0A":  # 0A is LISTEN
+                continue
+            hex_address, _, hex_port = fields[1].partition(":")
+            port = int(hex_port, 16)
+            address = _proc_net_address(hex_address)
+            mapped = getattr(address, "ipv4_mapped", None)
+            if port in SWARM_TCP_PORTS and not (mapped or address).is_loopback:
+                found.add(f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}")
+    return sorted(found)
+
+
 def detect_host_gpu_count() -> int | None:
     """Best-effort count of NVIDIA GPUs visible to this host. None when undetectable.
 
@@ -257,6 +295,20 @@ def check_host_os() -> Check:
 def check_swarm() -> Check:
     state = docker_swarm_state()
     if state == "active":
+        exposed = swarm_listeners_off_loopback()
+        if exposed:
+            return Check(
+                "Docker swarm",
+                Status.WARN,
+                f"active, but listening beyond loopback on {', '.join(exposed)}",
+                hints=[
+                    "Only this host's XNAT uses the swarm, through the Docker socket. With no Container Service job"
+                    f" running (docker service ls lists none), re-create it: docker swarm leave --force && {SWARM_INIT}"
+                    " — 'Swarm on loopback' in the on-prem deployment guide says what leaving removes.",
+                    "A swarm shared with other hosts must stay reachable by them: admit 2377/tcp and 7946/tcp+udp"
+                    " from those hosts only.",
+                ],
+            )
         return Check("Docker swarm", Status.PASS, "active on this host")
     if state == "permission-denied":
         return Check(
@@ -283,13 +335,13 @@ def check_swarm() -> Check:
             "Docker swarm",
             Status.FAIL,
             "docker not reachable (daemon down or not installed)",
-            hints=["Install Docker, start the daemon, then run: docker swarm init"],
+            hints=[f"Install Docker, start the daemon, then run: {SWARM_INIT}"],
         )
     return Check(
         "Docker swarm",
         Status.FAIL,
         f"{state} (XNAT's Container Service runs its jobs, dcm2niix among them, as swarm services)",
-        hints=["One-off host setup: docker swarm init"],
+        hints=[f"One-off host setup: {SWARM_INIT}"],
     )
 
 
@@ -1595,6 +1647,10 @@ LIMITS: dict[str, tuple[str, ...]] = {
     ),
     "DICOM sender whitelist": (
         "The DICOM sender list was read from the kit file. The running receiver was not asked what it accepts.",
+    ),
+    "Docker swarm": (
+        "Only the swarm's TCP listeners on 2377 and 7946 were read. 4789/udp, which the kernel binds on every "
+        "interface, and the host's firewall were not checked.",
     ),
     "OMOP data dir": (_DATA_DIRS,),
     "Orthanc storage dir": (_DATA_DIRS,),
