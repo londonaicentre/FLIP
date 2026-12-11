@@ -53,13 +53,11 @@ and must never be copied into a test workflow.
 
 For local development, developers should:
 
-1. Copy `.env.development.example` to `.env.development`:
+1. Run `make up`: its first run copies `.env.development.example` to `.env.development` and generates the
+   placeholder secrets (`POSTGRES_PASSWORD`, `AES_KEY_BASE64`, `ADMIN_USER_PASSWORD`) with
+   `make generate-dev-secrets`
 
-   ```bash
-   cp .env.development.example .env.development
-   ```
-
-2. Update the placeholder values with their own credentials (`openssl rand -base64 32` for `AES_KEY_BASE64`)
+2. Set any other value they need in `.env.development`; `make up` refuses a file that still holds a `<placeholder>`
 
 3. **Never commit `.env.development`** (it's in `.gitignore`)
 

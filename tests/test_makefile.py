@@ -1545,5 +1545,147 @@ class FirstUpFlApiKey(unittest.TestCase):
             assert re.search(rf"^{name}=$", example, re.M), f"the example's {name} must be empty"
 
 
+DEV_SECRETS = ("POSTGRES_PASSWORD", "AES_KEY_BASE64", "ADMIN_USER_PASSWORD")
+
+
+class FirstRun(unittest.TestCase):
+    """A first `make up` makes the env file it needs, and a placeholder left in one stops it (FLIP#2492).
+
+    Real generators behind a stub `uv`, a stub `docker` recording what compose was handed.
+    """
+
+    def up(self, env_text: str | None, *extra: str, main_env_file: str = ".env.development"):
+        """`make up-no-trust` in a scratch checkout: the result, compose's env (None if it never ran), the file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = base / "checkout"
+            for rel in (*HUB_MAKEFILES, "flip-api/Makefile", ".env.development.example"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(REPO / rel, root / rel)
+            env_file = root / main_env_file
+            if env_text is not None:
+                env_file.write_text(env_text)
+            bin_dir = base / "bin"
+            bin_dir.mkdir()
+            seen = base / "compose-env.json"
+            (bin_dir / "uv").write_text(  # `uv run python -m <module> <args>` -> the real module
+                f"#!{sys.executable}\nimport runpy, sys\n"
+                f"sys.path.insert(0, {str(REPO / 'flip-api' / 'src')!r})\n"
+                "sys.argv = sys.argv[sys.argv.index('-m') + 1:]\n"
+                "runpy.run_module(sys.argv[0], run_name='__main__')\n"
+            )
+            (bin_dir / "docker").write_text(
+                f"#!{sys.executable}\nimport json, os, sys\n"
+                "if 'compose' in sys.argv and 'up' in sys.argv:\n"
+                f"    json.dump({{k: os.environ.get(k) for k in {DEV_SECRETS!r}}}, open({str(seen)!r}, 'w'))\n"
+            )
+            for stub in bin_dir.iterdir():
+                stub.chmod(0o755)
+            excluded = {"MAKEFLAGS", "PROD", "HUB", "FLIP_INSTANCE", "FORCE", "ENV_FILE", *GENERATED, *DEV_SECRETS}
+            env = {key: value for key, value in os.environ.items() if key not in excluded}
+            env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+            skipped = ("create-networks", "_ensure-fl-jobs-dir", "_ensure-object-store-dir", "_check-fl-provisioned")
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-C", str(root), "up-no-trust", f"MAIN_ENV_FILE={main_env_file}"]
+                + list(extra)
+                + [f"--old-file={name}" for name in skipped],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            compose = json.loads(seen.read_text()) if seen.exists() else None
+            text = env_file.read_text() if env_file.exists() else None
+            return result, compose, text
+
+    @staticmethod
+    def last_values(text: str) -> dict[str, str]:
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+
+    def test_first_up_makes_the_env_file_and_starts_on_it(self):
+        result, compose, text = self.up(None)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "First run: creating .env.development" in result.stdout
+        values = self.last_values(text)
+        for name in DEV_SECRETS:
+            with self.subTest(name=name):
+                assert values[name]
+                assert not values[name].startswith("<"), values[name]
+                # make started again on the new file, so compose got the generated values, not placeholders.
+                assert compose[name] == values[name]
+
+    def test_a_second_instances_file_is_never_made(self):
+        result, compose, text = self.up(None, main_env_file=".env.b.development")
+        assert text is None
+        assert compose is None
+
+    def test_a_placeholder_stops_up_naming_the_key(self):
+        result, compose, _ = self.up("FL_API_KEY=k\nAES_KEY_BASE64=<key>\nPOSTGRES_PASSWORD=<pw>\nOTHER=fine\n")
+        assert result.returncode != 0
+        assert "placeholder for: AES_KEY_BASE64 POSTGRES_PASSWORD" in result.stdout, result.stdout
+        assert "make generate-dev-secrets" in result.stdout
+        assert compose is None
+
+    def test_a_value_after_the_placeholder_is_the_one_checked(self):
+        # As CI writes it: the copied example's placeholder, then the real value appended.
+        result, compose, _ = self.up("FL_API_KEY=k\nAES_KEY_BASE64=<key>\nAES_KEY_BASE64=real\n")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert compose is not None
+
+    def test_an_existing_env_file_is_left_as_it_is(self):
+        result, _, text = self.up("FL_API_KEY=k\nPOSTGRES_PASSWORD=mine\n")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert self.last_values(text)["POSTGRES_PASSWORD"] == "mine"
+        assert "AES_KEY_BASE64" not in text
+
+
+class FirstRunProvisionsFl(unittest.TestCase):
+    """In development the FL check provisions a missing net before checking (FLIP#2492)."""
+
+    def check(self, provision_missing: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "scripts").mkdir()
+            shutil.copy(REPO / "scripts/check-fl-provisioned.sh", root / "scripts")
+            workspace = root / "ws"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            calls = root / "make-calls"
+            # A stub `make` that records the call and writes the marker the check looks for.
+            (bin_dir / "make").write_text(
+                f"#!{sys.executable}\nimport pathlib, sys\n"
+                f"open({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                "n = [a for a in sys.argv if a.startswith('NET_NUMBER=')][0].split('=')[1]\n"
+                f"p = pathlib.Path({str(workspace)!r}) / f'net-{{n}}' / 'certificates' / 'ca.crt'\n"
+                "p.parent.mkdir(parents=True, exist_ok=True); p.write_text('')\n"
+            )
+            (bin_dir / "make").chmod(0o755)
+            (workspace / "net-1" / "certificates").mkdir(parents=True)
+            (workspace / "net-1" / "certificates" / "ca.crt").write_text("")
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "FL_BACKEND": "flower",
+                "NET_ENDPOINTS": '{"net-1": "a", "net-2": "b"}',
+                "FL_PROVISIONED_DIR": str(workspace),
+                "FL_PROVISION_MISSING": provision_missing,
+            }
+            result = subprocess.run(
+                ["bash", "scripts/check-fl-provisioned.sh"], cwd=root, env=env, capture_output=True, text=True
+            )
+            return result, calls.read_text() if calls.exists() else ""
+
+    def test_development_provisions_only_the_missing_net(self):
+        result, calls = self.check("1")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert calls.splitlines() == ["--no-print-directory -C fl-services/flower provision NET_NUMBER=2"]
+
+    def test_elsewhere_a_missing_net_still_fails(self):
+        result, calls = self.check("")
+        assert result.returncode != 0
+        assert "net(s): net-2" in result.stderr
+        assert calls == ""
+
+
 if __name__ == "__main__":
     main()

@@ -14,6 +14,7 @@
 		check-onprem-trust \
 		restart restart-fl restart-no-trust tests create-networks remove-networks recreate-networks \
 		check-aws-access generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets generate-xnat-credentials _check-compose-project-owner \
+		generate-dev-secrets _check-env-placeholders \
 		register-trust register-trusts rotate-trust-keys new-trust _wait-for-hub _refuse-deployed-hub _check-revoke-old integration_test \
 		sync-trust-kit sync-trust-kits lock checkov-lint tflint-lint mirror-images aws-diagram \
 		deploy-trust-k8s undeploy-trust-k8s help \
@@ -55,6 +56,20 @@ $(if $(strip $(LZA_VPC_NAME)),,$(error $(MAIN_ENV_FILE) sets no LZA_VPC_NAME: it
 endif
 endif
 
+# A first `make up` in development makes the env file from the example and generates its secrets (FLIP#2492).
+# Including a missing file that a rule can make has make run the rule and start again, so this same run reads
+# the values. Only the default file and the goals that start the hub: a second instance's file
+# (MAIN_ENV_FILE=...) needs its own ports and FLIP_INSTANCE, which the example cannot know.
+ifeq ($(IS_DEPLOYED)$(wildcard $(MAIN_ENV_FILE))$(filter-out .env.development,$(MAIN_ENV_FILE)),)
+ifneq ($(filter up up-no-trust central-hub,$(MAKECMDGOALS)),)
+include $(MAIN_ENV_FILE)
+$(MAIN_ENV_FILE):
+	@echo "📝 First run: creating $@ from .env.development.example"
+	@cp .env.development.example $@
+	@$(MAKE) --no-print-directory generate-dev-secrets
+endif
+endif
+
 include deploy/fl_backend.mk
 include deploy/instance.mk
 
@@ -78,6 +93,9 @@ FL_BACKEND_COMPOSE_FILE := deploy/compose/compose.$(__DCKR_SUFFIX).$(FL_BACKEND)
 # any .env value; only the command line outranks it) to absolute paths against the repo
 # root — see abs_or_relative_to in deploy/fl_backend.mk.
 MAKEFILE_DIR := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
+# In development `make up` provisions a missing FL net (FLIP#2492), into the backend's own workspace, which is
+# where its provision target writes. A directory given on the command line is the caller's to fill.
+FL_PROVISION_MISSING := $(if $(IS_DEPLOYED)$(filter command line,$(origin FL_PROVISIONED_DIR)),,1)
 override FL_PROVISIONED_DIR := $(call abs_or_relative_to,$(FL_PROVISIONED_DIR),$(MAKEFILE_DIR))
 override FL_JOBS_DIR := $(call abs_or_relative_to,$(FL_JOBS_DIR),$(MAKEFILE_DIR))
 # The dev object store's data directory (FLIP#1291), bind-mounted into the RustFS
@@ -171,7 +189,7 @@ build-fl:
 # Run all services
 # Pull/build behaviour is governed by $(UP_PULL_FLAGS): pulls fresh FL images
 # when DOCKER_FL_REGISTRY is set, builds from source on BUILD=true, no-op otherwise.
-up: _check-compose-project-owner generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
+up: _check-compose-project-owner _check-env-placeholders generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting all services..."
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
@@ -209,12 +227,13 @@ _ensure-fl-jobs-dir:
 
 # Fail fast when the selected backend's per-net credentials are missing (FLARE startup kits,
 # Flower TLS certs) — delegated to scripts/check-fl-provisioned.sh (see that script for the
-# why/how). Net IDs come from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir).
+# why/how). In development it first provisions a missing net (FL_PROVISION_MISSING). Net IDs come
+# from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir).
 # In development it also checks that the FLARE FL API can read its
 # admin key through the host group (FL_API_KEY_GID, FLIP#1384).
 _check-fl-provisioned:
 	@FL_BACKEND='$(FL_BACKEND)' NET_ENDPOINTS='$(NET_ENDPOINTS)' FL_PROVISIONED_DIR='$(FL_PROVISIONED_DIR)' \
-		FL_API_KEY_GID='$(if $(filter development,$(ENV)),$(DOCKER_GID))' scripts/check-fl-provisioned.sh
+		FL_PROVISION_MISSING='$(FL_PROVISION_MISSING)' FL_API_KEY_GID='$(if $(filter development,$(ENV)),$(DOCKER_GID))' scripts/check-fl-provisioned.sh
 
 # Refuse to drive the hub compose project when another checkout created its containers
 # (FLIP#1227). Compose project names are global to the Docker daemon and this one is
@@ -243,8 +262,20 @@ _check-compose-project-owner:
 		exit 1; \
 	fi
 
+# Refuse an env file that still holds one of the example's <placeholders> (FLIP#2492): flip-api starts on one
+# and fails later, at first use (AES_KEY_BASE64 with `Incorrect padding` when a trust first calls). Each key's
+# last assignment is the one checked, as make and compose use the last.
+_check-env-placeholders:
+	@keys=$$(awk '/^[A-Za-z_][A-Za-z0-9_]*=/ { i = index($$0, "="); v[substr($$0, 1, i - 1)] = substr($$0, i + 1) } \
+		END { for (k in v) if (v[k] ~ /^<.*>[[:space:]]*$$/) print k }' '$(KEY_ENV_FILE)' | sort | tr '\n' ' '); \
+	[ -z "$$keys" ] || { \
+		echo "❌ $(MAIN_ENV_FILE) still has the example's placeholder for: $$keys"; \
+		echo "   Set them. In development, make generate-dev-secrets fills POSTGRES_PASSWORD, AES_KEY_BASE64"; \
+		echo "   and ADMIN_USER_PASSWORD."; \
+		exit 1; }
+
 # Minimal $(MAKE) up
-up-no-trust: _check-compose-project-owner generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
+up-no-trust: _check-compose-project-owner _check-env-placeholders generate-fl-api-key generate-flower-hub-secrets generate-keycloak-secrets create-networks _ensure-fl-jobs-dir _ensure-object-store-dir _check-fl-provisioned
 	@echo "🚢 Starting central hub API services..."
 	@echo "🧠 FL_BACKEND=$(FL_BACKEND) ($(FL_BACKEND_COMPOSE_FILE))"
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} up --remove-orphans -d $(UP_PULL_FLAGS)
@@ -261,7 +292,7 @@ up-trust-ec2: create-networks
 	$(MAKE) -C trust up-trust-ec2 KIT=$(KIT) HUB=${HUB}
 	@echo "✅ Trust services started successfully!"
 
-central-hub: _check-compose-project-owner generate-keycloak-secrets create-networks-centralhub _ensure-object-store-dir
+central-hub: _check-compose-project-owner _check-env-placeholders generate-keycloak-secrets create-networks-centralhub _ensure-object-store-dir
 	$(MAKE) -C flip-api up
 
 # On-prem operator flow — start a trust on the local host pointing at a
@@ -660,6 +691,15 @@ else
 	@:
 endif
 
+# The development hub's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD, which the example leaves as
+# placeholders: each is generated only while missing, empty or a placeholder. A first `make up` runs it.
+generate-dev-secrets:
+ifeq ($(IS_DEPLOYED),)
+	$(MAKE) -C flip-api generate-dev-secrets ENV_FILE=$(KEY_ENV_FILE)
+else
+	@echo "❌ generate-dev-secrets is for the development hub; HUB=$(HUB) keeps its secrets elsewhere"; exit 1
+endif
+
 # Poll flip-api /api/health before registering. The entrypoint seeds the DB —
 # including the FL kit-slot pool that register_trust claims from — *before* the
 # API answers, so a healthy /api/health is a safe "seed complete" signal.
@@ -851,6 +891,7 @@ help-dev: ## Show every other root command, for platform developers
 	@echo "  make generate-fl-api-key | generate-flower-hub-secrets | generate-keycloak-secrets"
 	@echo "                                             mint the hub's secrets into the env file (run by make up;"
 	@echo "                                             FORCE=1 rotates)"
+	@echo "  make generate-dev-secrets                  fill the dev env file's placeholder secrets (run by a first make up)"
 	@echo "  make undeploy-trust-k8s                    remove the trust Helm release (helm uninstall)"
 	@echo ""
 	@echo "Tests and checks:"
