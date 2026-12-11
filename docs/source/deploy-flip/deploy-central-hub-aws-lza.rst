@@ -197,7 +197,10 @@ these requirements is the platform team's choice.
      - Cache responses.
    * - **FL**
      - Pass TCP through to the FL port (``/flip/networking/fl_port``). Where the sites' addresses are known,
-       admit only them.
+       admit only them. For the hub's admins to
+       :ref:`admit a site themselves <deploy-central-hub-admit-trust-address>`, admit the entries of a prefix
+       list named ``flip-fl-trust-addresses``, created in the workload account and shared with the account that
+       holds the edge.
      - Terminate or inspect TLS, at the edge or at a central firewall, or put an application load balancer or a
        CDN on the path. Each node checks the FL server's certificate against its kit, and NVFLARE nodes also
        present their own.
@@ -316,10 +319,11 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
   used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` before v0.18: a Terraform goal stops until an env
   file that still uses the old name is renamed, and the GitHub environment needs a ``HUB_DOMAIN`` variable.
 - **Production:** the edge serves production FL traffic on 8002, and on 443 for trusts whose perimeter firewall
-  resets TLS on other ports. Each listener admits only the trust addresses declared for it. While ``FL_EDGE_PORT``
-  is unset, production kits dial 8002, and a trust admitted on 443 sets ``FL_EDGE_PORT_OVERRIDE=443`` in its kit
+  resets TLS on other ports. Both listeners admit only the addresses in
+  :ref:`the hub's trust list <deploy-central-hub-admit-trust-address>`. While ``FL_EDGE_PORT``
+  is unset, production kits dial 8002, and a trust that needs 443 sets ``FL_EDGE_PORT_OVERRIDE=443`` in its kit
   file. Setting ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment makes 443 every
-  kit's port. Do that only once every production trust either has its address on the 443 listener or pins
+  kit's port. Do that only once every production trust either can reach 443 from its network or pins
   ``FL_EDGE_PORT_OVERRIDE=8002`` (a trust on a site-to-site VPN, :ref:`site-to-site-vpn`, or one whose firewall
   opens only 8002): a trust with neither loses its FL connection.
 - **Staging only:** the edge serves staging FL traffic on port 8003, while the staging FL server still listens on

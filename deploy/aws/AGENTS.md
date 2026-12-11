@@ -68,6 +68,9 @@ make bastion-shell                            # Shell on the SSM bastion (Sessio
 make provision-local-trust                     # Provision an on-prem trust host (run ON the host)
 make package-onprem-trust-kit KIT=<CODE> [KIT_FILE=<path>]  # Tarball a filled-in kit (trust/.env.<CODE>.<hub>, or the one at KIT_FILE) + the FL kit slice of its FL_KIT_SLOT for an on-prem operator
 make delete-trust NAME=<name>                 # Hard-delete a trust on the hub (frees the slot)
+make admit-trust-address CIDR=<address> SITE=<CODE> HUB=<stag|prod>  # Admit a trust's egress address at the FL endpoint: an entry in the hub account's `flip-fl-trust-addresses` prefix list, which the platform's Terraform (aicentre-lza-iac) creates and names in the edge's security group. No PR, no apply (FLIP#2538). Refuses a non-public address or a range wider than /24, since nothing in AWS checks the list's contents
+make trust-addresses HUB=<stag|prod>         # List the admitted addresses and how full the list is
+make remove-trust-address CIDR=<address> HUB=<stag|prod>  # Withdraw one
 make add-fl-kits N=<n> HUB=<stag|prod>       # Mint N more claimable FL kit slots (both backends; the hub reads complete kits or SuperNode key pairs from S3, so no Terraform; Flower copies the new public keys to EFS with `aws ecs run-task`, then redeploys fl-api, whose start-up reset registers them with the SuperLink — see README)
 make destroy                                  # Selective destroy (preserves Cognito, Secrets, S3)
 make aws-login                                # AWS SSO login

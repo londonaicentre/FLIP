@@ -543,10 +543,12 @@ HELP_SIGN_IN := aws-login github-login check-ssm-ready bastion-shell
 HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env plan-cert apply-cert destroy-cert \
 	destroy full-deploy
 HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
-HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
+HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust \
+	admit-trust-address trust-addresses remove-trust-address
 HELP_CHECKS := lint fmt-check tflint-lint checkov-lint test prettier help
 HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
-	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits
+	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits \
+	admit-trust-address remove-trust-address
 
 help_group = @printf '\n%s\n' '$(1)'; for t in $(2); do \
 	d=$$(grep -hE "^$$t:.*\#\# " $(MAKEFILE_LIST) | head -1 | sed 's/^[^\#]*\#\# *//'); \
@@ -620,6 +622,28 @@ package-onprem-trust-kit: ## Tarball trust/.env.<KIT>.<env> + FL kit slice for a
 delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; cascades through dependent tables)
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)
 	@NAME="$(NAME)" bash scripts/delete-trust.sh
+
+# The hub's edge admits FL connections only from the addresses in the hub account's
+# `flip-fl-trust-addresses` prefix list, which the platform's Terraform (aicentre-lza-iac) creates
+# and names in the edge load balancer's security group. These three edit its entries: no pull
+# request and no apply, and a change takes effect in seconds (FLIP#2538).
+#   CIDR=<address or range>  the address the site's FL traffic leaves from (a bare address is a /32)
+#   SITE=<label>             the trust code, or one label for a site whose trusts share an address
+_FL_TRUST_ADDRESSES := $(_AWS_ENV) uv run --no-project python scripts/fl_trust_addresses.py
+
+.PHONY: admit-trust-address
+admit-trust-address: ## Admit a trust's egress address at the FL endpoint (CIDR=<address> SITE=<trust code>)
+	@[ -n "$(CIDR)" ] && [ -n "$(SITE)" ] || { echo "❌ CIDR and SITE are required, e.g. make admit-trust-address CIDR=198.51.100.7 SITE=KCL HUB=$(HUB)"; exit 1; }
+	@$(_FL_TRUST_ADDRESSES) admit --cidr='$(CIDR)' --site='$(SITE)'
+
+.PHONY: trust-addresses
+trust-addresses: ## List the addresses the FL endpoint admits trusts from
+	@$(_FL_TRUST_ADDRESSES) list
+
+.PHONY: remove-trust-address
+remove-trust-address: ## Stop admitting an address at the FL endpoint (CIDR=<address>)
+	@[ -n "$(CIDR)" ] || { echo "❌ CIDR is required, e.g. make remove-trust-address CIDR=198.51.100.7 HUB=$(HUB)"; exit 1; }
+	@$(_FL_TRUST_ADDRESSES) remove --cidr='$(CIDR)'
 
 .PHONY: full-deploy
 # Step order:
