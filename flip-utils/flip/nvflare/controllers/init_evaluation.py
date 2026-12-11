@@ -16,7 +16,6 @@ import traceback
 
 from nvflare.apis.client import Client
 from nvflare.apis.controller_spec import ClientTask, Task
-from nvflare.apis.event_type import EventType
 from nvflare.apis.fl_constant import ReturnCode
 from nvflare.apis.fl_context import FLContext
 from nvflare.apis.impl.controller import Controller
@@ -106,26 +105,29 @@ class InitEvaluation(Controller):
             app_root = engine.get_workspace().get_app_dir(job_id)
             config_path = os.path.join(app_root, "custom", "config.json")
 
+            # A bad config panics the run, which stops it before the evaluation workflow. The END_RUN the engine
+            # fires once at the end then uploads the results and reports the error to the hub.
             if not os.path.isfile(config_path):
-                self.log_error(fl_ctx, f"config.json is a mandatory file at: {config_path}")
+                self.system_panic(f"config.json is a mandatory file at: {config_path}. InitEvaluation exiting.", fl_ctx)
+                return
             with open(config_path, "r") as file:
                 config = json.load(file)
             if "models" not in config.keys():
-                self.log_error(
-                    fl_ctx,
+                self.system_panic(
                     "In the evaluation pipeline, a models key has to be present in config.json, "
-                    "mapping the models to their checkpoint and path.",
+                    "mapping the models to their checkpoint and path. InitEvaluation exiting.",
+                    fl_ctx,
                 )
+                return
             for key, model_info in config["models"].items():
                 # An empty entry names a model whose weights are already at the trusts (FLIP#1945).
                 if model_info and ("checkpoint" not in model_info or "path" not in model_info):
-                    self.log_error(
+                    self.system_panic(
+                        "Each model in config.json must have 'checkpoint' and 'path' keys, or be empty. "
+                        f"Issue found in model: {key}. InitEvaluation exiting.",
                         fl_ctx,
-                        "Each model in config.json must have 'checkpoint' and 'path' keys, or be empty."
-                        f"Issue found in model: {key}.",
                     )
-
-                    self.fire_event(EventType.END_RUN, fl_ctx)
+                    return
 
             if self._check_abort_signal(fl_ctx, abort_signal):
                 return
