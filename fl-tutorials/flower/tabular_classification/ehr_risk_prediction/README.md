@@ -141,8 +141,8 @@ fetched at run time, never committed).
 - **On the platform / dev stack**, load the same data into each trust's OMOP once (the shipped mock
   OMOP has no condition rows):
   ```bash
-  make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-  make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+  make -C trust load-synthea-ehr KIT=GSTT
+  make -C trust load-synthea-ehr KIT=KCH
   ```
   A trust on Kubernetes publishes no host port — use the port-forward form in
   [`trust/deploy/helm/README.md`](../../../../trust/deploy/helm/README.md)

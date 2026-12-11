@@ -16,7 +16,7 @@ This is a **tabular / EHR-only** example. The imaging tutorials pull DICOM into 
 | Imaging | off |
 | Cohort query | `query.sql` |
 | Dataset (simulator) | `make -C fl-tutorials download-synthea-data` |
-| Dataset (dev stack) | `make -C trust load-synthea-ehr TRUST_INDEX=<1\|2> OMOP_DB_PORT=<5434\|5436>` |
+| Dataset (dev stack) | `make -C trust load-synthea-ehr KIT=GSTT` and `KIT=KCH` |
 | Simulator | `make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction` (CPU) |
 
 ---
@@ -76,8 +76,8 @@ no `condition_occurrence` rows**, so before running the tutorial on the dev stac
 Synthea data into each trust's OMOP once:
 
 ```bash
-make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+make -C trust load-synthea-ehr KIT=GSTT
+make -C trust load-synthea-ehr KIT=KCH
 ```
 
 Details: [`trust/omop-db/README.md`](../../../../trust/omop-db/README.md), "Tutorial cohorts: Synthea EHR and ADNI".

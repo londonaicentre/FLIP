@@ -201,6 +201,17 @@ def test_ensure_user_and_role_skips_missing_user(mock_logger, mock_session, idp)
     mock_logger.warning.assert_called_once()
 
 
+@patch("flip_api.db.seed.main_users.logger")
+def test_a_missing_demo_user_is_noted_not_warned_of(mock_logger, mock_session, idp):
+    """The demo identities are optional: only create_demo_users.py makes them, so a fresh stack lacks them."""
+    idp.get_user.side_effect = UserNotFoundError("Not found")
+
+    ensure_user_and_role(idp, DEMO_ADMIN_EMAIL, RoleRef.ADMIN, mock_session, "Demo Admin", "Example Org")
+
+    mock_logger.warning.assert_not_called()
+    mock_logger.info.assert_called_once()
+
+
 def test_ensure_user_and_role_reraises_other_provider_errors(mock_session, idp):
     """Only ``UserNotFoundError`` is a skip; any other provider failure is the caller's to handle."""
     idp.get_user.side_effect = IdentityProviderError("identity-provider failure")

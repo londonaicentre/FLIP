@@ -84,9 +84,11 @@ Step 1 — Clone the project
 
 .. code-block:: bash
 
-   git clone https://github.com/londonaicentre/FLIP.git
+   git clone --branch develop https://github.com/londonaicentre/FLIP.git
    cd FLIP
-   git checkout develop
+
+The full history is about 1.4 GB. To run FLIP rather than work on it, add
+``--depth 1`` to the clone: under 20 MB.
 
 Run every command below from the repository root, as your own user (never
 with ``sudo`` — the containers run with your UID). ``make up`` asks for your

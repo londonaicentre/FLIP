@@ -137,8 +137,13 @@ def test_an_entry_another_process_deletes_mid_wipe_is_not_an_error(constants, pr
 def test_without_a_project_id_the_start_of_a_job_deletes_every_project(constants, project_id, tmp_path):
     project_id.return_value = None
     study = _study(tmp_path, PROJECT)
+    cleanup = _cleanup()
 
-    assert _run(FlipTasks.INIT_TRAINING).get_return_code() == ReturnCode.OK
+    assert cleanup.execute(FlipTasks.INIT_TRAINING, MagicMock(), _fl_ctx(), MagicMock()).get_return_code() == (
+        ReturnCode.OK
+    )
+
+    cleanup.log_warning.assert_called_once()
 
     assert list((tmp_path / "images" / "net-1").iterdir()) == []
     assert not study.exists()
@@ -194,6 +199,25 @@ def test_dev_mode_deletes_nothing(project_id, tmp_path, monkeypatch):
 
     cleanup.log_error.assert_not_called()
     assert job_dir.exists()
+    assert study.exists()
+
+
+@pytest.mark.parametrize(("local_dev", "transport"), [(True, "mount"), (False, "api")])
+def test_a_missing_project_id_is_not_warned_of_where_no_image_is_deleted(
+    constants, project_id, tmp_path, local_dev, transport
+):
+    """The simulator runs in dev mode, and a job pod leaves the cache to imaging-api: neither deletes a thing."""
+    constants.LOCAL_DEV = local_dev
+    constants.IMAGES_TRANSPORT = transport
+    project_id.return_value = None
+    study = _study(tmp_path, PROJECT)
+    cleanup = _cleanup()
+
+    assert cleanup.execute(FlipTasks.INIT_TRAINING, MagicMock(), _fl_ctx(), MagicMock()).get_return_code() == (
+        ReturnCode.OK
+    )
+
+    cleanup.log_warning.assert_not_called()
     assert study.exists()
 
 
