@@ -64,7 +64,7 @@ for why the plan is pooled and the measured per-center figures.
 | --- | --- | --- | --- |
 | xray | HF `londonaicentre/tutorials-xray-classification` | `xrays_mini_300/{accession-resources/, dataframe.csv}` | xray_classification (both backends); image_generation/xray_diffusion (smoke only) |
 | spleen | MSD Task09_Spleen (`NUM_CASES`, default 10) | `spleen/{images/, dataframe.csv}` | 3d_spleen_segmentation + evaluation (**both backends**); enrichment labels |
-| spleen checkpoint | HF `londonaicentre/tutorials-evaluation-3d-seg-model` | `model_checkpoints/model.pt` | 3d_spleen_segmentation_evaluation |
+| spleen checkpoint | HF `londonaicentre/tutorials-evaluation-3d-seg-model` | `model_checkpoints/model.safetensors` | 3d_spleen_segmentation_evaluation |
 | brain_mri | MSD Task01_BrainTumour (`download-brain-mri-msd-raw`, 7.6 GB; `NUM_CASES` for the simulator layout) | `Task01_BrainTumour/`, `brain_mri/{images/, dataframe.csv, dicom/, source/, canonical/}` | image_generation/brain_mri_ldm_stage1_autoencoder + image_generation/brain_mri_ldm_stage2_diffusion (3-D, 96³, four MR sequences); the mock trust data via `seed-brain-mri` |
 | arkplus | HF `londonaicentre/tutorials-arkplus-cxr-classification` | `arkplus/site{1,2}[,_holdoff]/` | the three Ark+ tutorials and image_generation/xray_diffusion (FLARE); the mock trust data via `seed-arkplus` |
 | synthea | Synthea in OMOP, 29,028 synthetic persons (`omop-csv/synthea_ehr_project` on `londonaicentre/trust-data`) | `synthea/{dataframe.csv, sites.csv, site{1,2}/dataframe.csv}` | ehr_risk_prediction (both backends); on the platform the same data goes into each trust's OMOP via `make -C trust load-synthea-ehr` |

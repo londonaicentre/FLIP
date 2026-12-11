@@ -18,7 +18,7 @@ execution modes:
     Writes the complete FLARE job to ``<path>/flip_evaluation/``, including ``meta.json`` (carrying
     ``custom_props.model_id`` for lazy resolution), ``app/config/`` (server + client configs), and
     ``app/custom/`` (the bundled ``flip/`` package plus the staged user app files, including the
-    ``arkplus_pretrained_weights.pt`` / ``arkplus_finetuned_weights.pt`` checkpoints the server-side
+    ``arkplus_pretrained_weights.pt`` / ``arkplus_finetuned_weights.safetensors`` checkpoints the server-side
     locator loads). This is the primary, fully-local-verifiable path — no GPU or data required.
 
 *SimEnv* (default, no flags):

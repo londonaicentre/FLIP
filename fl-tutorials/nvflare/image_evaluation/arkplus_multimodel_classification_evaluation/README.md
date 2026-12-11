@@ -110,10 +110,10 @@ PROJECTS=arkplus_project`; see [`datasets/arkplus/README.md`](../../../datasets/
 
 ## Checkpoint setup
 
-The app evaluates two models, so it needs two clean `.pt` checkpoints in `app_files/`: the foundation
-model `arkplus_pretrained_weights.pt` and the fine-tuned model `arkplus_finetuned_weights.pt`. Both are
-loaded **server-side** by `EvaluationModelLocator` and broadcast as weights; no client ever opens a
-`.pt` (see *Scope* above). `make run`/`make export` prepare both automatically (they run
+The app evaluates two models, so it needs two checkpoints in `app_files/`: the foundation model
+`arkplus_pretrained_weights.pt` and the fine-tuned model `arkplus_finetuned_weights.safetensors`. Both
+are loaded **server-side** by `EvaluationModelLocator` and broadcast as weights; no client ever opens a
+checkpoint file (see *Scope* above). `make run`/`make export` prepare both automatically (they run
 `prepare-checkpoint` first).
 
 ### Foundation model (arkplus_pretrained)
@@ -148,7 +148,9 @@ The zero-shot Ark+ checkpoint is produced from the raw Ark6 training output
 The fine-tuned checkpoint is downloaded automatically from
 [`londonaicentre/tutorials-arkplus-cxr-finetuned`](https://huggingface.co/londonaicentre/tutorials-arkplus-cxr-finetuned)
 on Hugging Face by `make run`/`make export` if not already present — no manual steps required. To use
-your own, set `FINETUNED_CHECKPOINT` in `.env.app` to a URL or a local (absolute) path.
+your own, set `FINETUNED_CHECKPOINT` in `.env.app` to a URL or a local (absolute) path. A `.safetensors`
+file is used as it is; anything else, such as a fine-tuning run's `FL_global_model.pt`, is loaded
+weights-only and converted to `arkplus_finetuned_weights.safetensors`.
 
 ## App configuration
 

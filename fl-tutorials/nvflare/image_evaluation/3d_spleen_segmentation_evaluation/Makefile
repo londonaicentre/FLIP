@@ -48,7 +48,7 @@ run: download-checkpoints sim ## Download the checkpoint, then run in the simula
 
 # --- Export job config (no GPU needed) ---
 # Builds a complete FLARE job under ./fl_job/flip_evaluation/ including meta.json, app/config/, and
-# app/custom/ (bundled flip/ package + staged app_files/ incl. the model.pt checkpoint).
+# app/custom/ (bundled flip/ package + staged app_files/ incl. the model.safetensors checkpoint).
 export: download-checkpoints ## Write the FLARE job to ./fl_job without running it (no GPU needed)
 	$(UV_RUN) python job.py \
 		--export \

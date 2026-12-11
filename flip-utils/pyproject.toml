@@ -103,6 +103,9 @@ full = [
     "pydicom>=3.0.2",
     # scikit-learn and timm are NOT MONAI extras, so declare them directly
     # for FL apps that import them.
+    # flip.export.checkpoint reads and writes .safetensors checkpoints (FLIP#2547). NVFLARE depends on
+    # it too, but a Flower image has no NVFLARE.
+    "safetensors>=0.7.0",
     "scikit-learn>=1.5.0",
     "timm>=1.0.0",
     # Pin torch>=2.15,<2.16 so the FLARE and Flower images run the same torch. Its cu132 build

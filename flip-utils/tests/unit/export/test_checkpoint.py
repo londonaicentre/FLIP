@@ -18,8 +18,9 @@ from pathlib import Path
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
-from flip.export.checkpoint import describe_checkpoint, state_dict_from
+from flip.export.checkpoint import describe_checkpoint, load_checkpoint, save_safetensors, state_dict_from
 
 persistence_format = pytest.importorskip("nvflare.app_opt.pt.model_persistence_format_manager")
 
@@ -43,3 +44,33 @@ def test_reads_like_flare(name: str):
     assert facts.is_persistence_format == (manager.PERSISTENCE_KEY_MODEL in data)
     assert facts.train_conf == manager.train_conf
     assert facts.meta_props == manager.meta
+
+
+@pytest.mark.parametrize("name", CHECKPOINTS)
+def test_safetensors_round_trips_either_shape(name: str, tmp_path: Path):
+    """``save_safetensors`` then ``load_checkpoint`` gives back the checkpoint, persistence blocks included."""
+    data = CHECKPOINTS[name]
+    path = tmp_path / "model.safetensors"
+    save_safetensors(data, path)
+
+    loaded = load_checkpoint(path)
+
+    assert loaded.keys() == data.keys()
+    assert state_dict_from(loaded).keys() == WEIGHTS.keys()
+    for key, tensor in WEIGHTS.items():
+        assert torch.equal(state_dict_from(loaded)[key], tensor)
+    for block in ("train_conf", "meta_props"):
+        assert loaded.get(block) == data.get(block)
+
+
+def test_safetensors_metadata_that_is_not_a_persistence_block_leaves_a_bare_state_dict(tmp_path: Path):
+    """A file written elsewhere (here, with the provenance keys the Hugging Face copies carry) loads bare."""
+    path = tmp_path / "model.safetensors"
+    save_file(dict(WEIGHTS), path, metadata={"format": "pt", "source": "org/repo@abc/model.pt"})
+
+    assert load_checkpoint(path).keys() == WEIGHTS.keys()
+
+
+def test_save_safetensors_refuses_a_state_dict_holding_more_than_tensors(tmp_path: Path):
+    with pytest.raises(TypeError, match="tensors only"):
+        save_safetensors({"layer.weight": torch.ones(1), "step": 3}, tmp_path / "model.safetensors")

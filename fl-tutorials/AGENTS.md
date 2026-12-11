@@ -61,7 +61,7 @@ data-access-api already serves its own cohort and no partitioning happens. The o
 Flower simulator supplies in place of fl-api's submit step is the evaluation tutorial's
 checkpoint: `sim-tutorial.sh` passes `--run-config` pointing `flip-job-dir` at
 `fl-tutorials/data/model_checkpoints` (fetched by `download-spleen-checkpoint`, part of
-`download-spleen-data`) and `checkpoint` at `model.pt`, so
+`download-spleen-data`) and `checkpoint` at `model.safetensors`, so
 `make -C fl-tutorials sim-tutorial TUTORIAL=3d_spleen_segmentation_evaluation FL_BACKEND=flower`
 runs unchanged app code too. The wrapper's exit status is the **run's** — it reads the run id off
 the stream and asks the SuperLink (`flwr ls`) for the terminal status, because `flwr run --stream`
