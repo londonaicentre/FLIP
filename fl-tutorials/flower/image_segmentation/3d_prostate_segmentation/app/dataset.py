@@ -233,8 +233,9 @@ class PicaiDataset(monai.data.Dataset):
             data = self.transform(data)
 
         if self.patch_iter is not None:
-            # The patch grid is lossy on its own: inference_func has to put the patches back
-            # together before scoring, or every metric is per-patch instead of per-volume.
+            # The patch grid is lossy on its own: nnunet_helpers.inference_func (beside nnunet_infer.py)
+            # has to put the patches back together before scoring, or every metric is per-patch instead of
+            # per-volume.
             img_shape, mask_shape = tuple(data[IMAGE_KEY].shape), tuple(data["mask"].shape)
             return [
                 {

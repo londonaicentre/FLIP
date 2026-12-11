@@ -579,7 +579,7 @@ def get_all_models_service(
     access_join = and_(col(ProjectUserAccess.project_id) == Projects.id, ProjectUserAccess.user_id == user_id)
 
     rows_query = (
-        select(Model, Projects.name, profile_display_name())  # type: ignore[call-overload]
+        select(Model, Projects.name, profile_display_name())
         .join(Projects, col(Model.project_id) == Projects.id)
         .outerjoin(ProjectUserAccess, access_join)
         .outerjoin(UserProfile, col(UserProfile.user_id) == Model.owner_id)
@@ -656,7 +656,7 @@ def get_models_project_options_service(session: Session, user_id: UUID | None) -
     access_join = and_(col(ProjectUserAccess.project_id) == Projects.id, ProjectUserAccess.user_id == user_id)
 
     query = (
-        select(Projects.id, Projects.name, Projects.status)  # type: ignore[call-overload]
+        select(Projects.id, Projects.name, Projects.status)
         .outerjoin(ProjectUserAccess, access_join)
         .where(and_(*conditions))
         .distinct()

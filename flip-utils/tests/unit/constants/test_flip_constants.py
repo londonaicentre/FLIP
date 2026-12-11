@@ -23,7 +23,6 @@ from flip.constants.flip_constants import (
     DevSettings,
     FlipConstants,
     FlipEvents,
-    FlipMetricsLabel,
     FlipTasks,
     ModelStatus,
     ProdSettings,
@@ -171,7 +170,6 @@ class TestFlipEvents:
         assert FlipEvents.RESULTS_UPLOAD_STARTED == "_results_upload_started"
         assert FlipEvents.RESULTS_UPLOAD_COMPLETED == "_results_upload_completed"
         assert FlipEvents.SEND_RESULT == "_send_result"
-        assert FlipEvents.LOG_EXCEPTION == "_log_exception"
         assert FlipEvents.ABORTED == "_aborted"
 
     def test_flip_events_are_strings(self):
@@ -185,8 +183,11 @@ class TestFlipEvents:
     ("enum", "values", "count"),
     [
         (ResourceType, {"DICOM": "DICOM", "NIFTI": "NIFTI", "SEGMENTATION": "SEG", "ALL": "ALL"}, 4),
-        # 5 members: includes the evaluation-specific tasks
-        (FlipTasks, {"INIT_TRAINING": "init_training", "POST_VALIDATION": "post_validation", "CLEANUP": "cleanup"}, 5),
+        (
+            FlipTasks,
+            {"INIT_TRAINING": "init_training", "POST_VALIDATION": "post_validation", "INIT_TASK": "init_task"},
+            3,
+        ),
         (
             ModelStatus,
             {
@@ -201,13 +202,8 @@ class TestFlipEvents:
             },
             8,
         ),
-        (
-            FlipMetricsLabel,
-            {"LOSS_FUNCTION": "LOSS_FUNCTION", "DL_RESULT": "DL_RESULT", "AVERAGE_SCORE": "AVERAGE_SCORE"},
-            3,
-        ),
     ],
-    ids=["ResourceType", "FlipTasks", "ModelStatus", "FlipMetricsLabel"],
+    ids=["ResourceType", "FlipTasks", "ModelStatus"],
 )
 def test_string_enum_values_and_members(enum, values, count):
     """Each string enum has the expected values and member count, and its members are strings."""

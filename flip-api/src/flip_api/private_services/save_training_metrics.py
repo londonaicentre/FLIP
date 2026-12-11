@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.job_callback import authorise_job_callback
@@ -34,7 +34,6 @@ router = APIRouter(tags=["private_services"])
 def save_training_metrics_endpoint(
     model_id: UUID,
     training_metrics: TrainingMetrics,
-    request: Request,
     db: Session = Depends(get_session),
     _: None = Depends(authorise_job_callback),
 ) -> None:
@@ -48,7 +47,6 @@ def save_training_metrics_endpoint(
     Args:
         model_id (UUID): The unique identifier for the model.
         training_metrics (TrainingMetrics): The training metrics to be saved.
-        request (Request): The FastAPI request object, used for logging and context.
         db (Session): Database session dependency.
 
     Returns:

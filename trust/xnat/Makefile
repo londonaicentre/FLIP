@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build up down up-xnat down-xnat upgrade-xnat xnat-tls xnat-backup xnat-backup-writable xnat-shell xnat-stack-down clean \
+.PHONY: build up down up-xnat down-xnat upgrade-xnat xnat-tls xnat-backup xnat-backup-writable xnat-shell xnat-stack-down reset-data-xnat clean \
 	xnat-upgrade-prepare xnat-db-migrate-dump xnat-db-drop-unused-dump xnat-db-remove-old-cluster \
 	xnat-war-download xnat-plugins-download xnat-plugins-check xnat-reset xnat-first-install-guard xnat-configure \
 	xnat-configure-export-mask xnat-configure-nifti-to-seg xnat-prepare-dirs xnat-web-dirs xnat-check-ports \
@@ -676,12 +676,13 @@ xnat-shell:
 # Remove one XNAT and BLOCK until all its containers are gone: its Compose project, and the
 # swarm stack of the same name it was deployed as before FLIP#2356. `docker stack rm` is
 # asynchronous; callers that then delete the bind-mounted host directories (see `xnat-reset`)
-# must wait for the containers to release those mounts first.
-# Usage: $(MAKE) xnat-stack-down STACK=<project-name>
+# must wait for the containers to release those mounts first. VOLUMES=1 removes the project's
+# volumes too (reset-data-xnat).
+# Usage: $(MAKE) xnat-stack-down STACK=<project-name> [VOLUMES=1]
 xnat-stack-down:
 	@[ -n "$(STACK)" ] || (echo "❌ STACK is required"; exit 1)
 	@echo "🧹 Removing XNAT $(STACK) if present..."
-	@docker compose -p $(STACK) down 2>/dev/null || true
+	@docker compose -p $(STACK) down$(if $(VOLUMES), --volumes) 2>/dev/null || true
 	@if docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx '$(STACK)'; then docker stack rm $(STACK); fi
 	@elapsed=0; \
 	while [ -n "$$(docker ps -aq --filter label=com.docker.stack.namespace=$(STACK) 2>/dev/null)$$(docker ps -aq --filter label=com.docker.compose.project=$(STACK) 2>/dev/null)" ]; do \
@@ -692,6 +693,14 @@ xnat-stack-down:
 		sleep 2; elapsed=$$((elapsed + 2)); \
 	done
 	@echo "✅ $(STACK) fully removed."
+
+# The XNAT half of `make -C trust reset-data` (FLIP#2493): remove this kit's XNAT with its
+# volumes, then delete its data directory. Development only; the next `up` re-creates it.
+reset-data-xnat:
+	$(require_kit)
+	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ reset-data-xnat deletes XNAT's data and is for development trusts only." >&2; exit 1; }
+	$(MAKE) xnat-stack-down STACK=$(XNAT_STACK) VOLUMES=1
+	$(call remove_trees,"$(XNAT_DATA_DIR)")
 
 # Stop every kit's XNAT stack, then `docker system prune -f`, which removes every stopped container,
 # unused network and dangling image on the HOST, FLIP's or not (volumes are left alone). Asks first, before

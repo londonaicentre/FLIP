@@ -823,6 +823,7 @@ import { useRouter } from "vue-router";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
+import { usePermissions } from "@/composables/usePermissions";
 import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
@@ -834,7 +835,6 @@ import { AutoUpgradeBlocker,
     IAutoUpgrade,
     IAutoUpgradeFleetRow,
     ITrustResponse } from "@/services/trust-service";
-import { useAuthStore } from "@/store/auth";
 import { deriveTrust,
     deriveTrustState,
     flClientLabel,
@@ -847,8 +847,7 @@ import { deriveTrust,
     TrustState } from "@/utils/connection-health";
 import { apiTimestampMs } from "@/utils/helpers";
 
-const authStore = useAuthStore();
-const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
+const { isAdmin } = usePermissions();
 const router = useRouter();
 
 const showAddTrustModal = ref(false);

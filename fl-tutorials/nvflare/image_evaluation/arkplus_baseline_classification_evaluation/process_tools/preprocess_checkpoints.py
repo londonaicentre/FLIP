@@ -73,7 +73,7 @@ def preprocess(src: Path, dst: Path, config_key: str) -> None:
     state_dict = proc["extract"](ckpt)
 
     print("  Processing weights ...")
-    load_arkplus_state_dict(model, state_dict, {"LOAD_BACKBONE_ONLY": False})
+    load_arkplus_state_dict(model, state_dict)
 
     torch.save(model.state_dict(), str(dst))
     n = len(torch.load(str(dst), map_location="cpu", weights_only=True))

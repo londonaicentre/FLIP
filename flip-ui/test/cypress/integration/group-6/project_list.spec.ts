@@ -69,9 +69,8 @@ describe("project list", () => {
 
             cy.wait("@getProjects");
 
-            // The list redesign turned each row into a router-link itself —
-            // there's no separate "View Project" button anymore. Click the
-            // row to navigate (project-list-item-0 is the first row).
+            // Each row is a router-link itself, with no separate "View Project"
+            // button. Click the row to navigate (project-list-item-0 is the first row).
             cy.getBySel("project-list-item-0").click();
 
             cy.url().should("include", `/project/${projects.data[0].id}`);
@@ -145,7 +144,7 @@ describe("project list", () => {
                 code,
                 status
             });
-        // The rows vary in exactly what used to size the `auto` tracks: trust count,
+        // The rows vary in exactly what would size `auto` tracks: trust count,
         // next-action text and cohort figure. Newest first, so the STAGED row is row 0
         // under the default "created" sort.
         const project = (day: number, fields: Record<string, unknown>) => ({

@@ -46,7 +46,7 @@ def leaver(session, fake_idp):
 
 
 def _delete(session, user_id, admin_id, idp):
-    return delete_user(user_id, None, session, admin_id, idp=idp)
+    return delete_user(user_id, session, admin_id, idp=idp)
 
 
 def test_refused_while_the_user_owns_a_live_project(session, project_factory, leaver, admin_id, fake_idp):

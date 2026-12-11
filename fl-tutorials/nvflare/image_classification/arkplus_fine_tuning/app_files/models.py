@@ -163,9 +163,7 @@ def get_model() -> nn.Module:
         )
     except Exception as exc:
         raise RuntimeError(
-            "Failed to build the real Ark+ FedArk model. This commonly means the "
-            "runtime is missing Ark+ dependencies such as `timm`. Add them to the "
-            "root flip-fl-base pyproject/uv environment or set "
-            "ARKPLUS.REQUIRE_ARKPLUS_IMPORT=false only for a non-Ark smoke test. "
+            "Failed to build the Ark+ model. This commonly means the runtime is missing an "
+            "Ark+ dependency such as `timm`, which flip-utils' `full` extra provides. "
             f"Original error: {exc!r}"
         ) from exc

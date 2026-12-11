@@ -252,7 +252,7 @@ def test_upload_app_refusal_keeps_the_previous_bundle(client, upload_dir, mock_r
 def test_upload_app_places_checkpoint_in_job_dir(client, upload_dir, mock_requests_get):
     """Checkpoint files are downloaded into the job dir alongside the sources.
 
-    They are no longer routed to a separate volume: the evaluation ServerApp reads
+    They are not routed to a separate volume: the evaluation ServerApp reads
     them from the job dir via the injected flip-job-dir run-config value.
     """
     model_id = str(uuid4())

@@ -25,9 +25,8 @@ class FLIP_Session(Session):
 
     There is deliberately **no** ``__init__`` override. The base already stores everything this
     subclass needs (``username``, ``startup_path``, ``secure_mode``, ``_debug``, ``_study``), so an
-    override could only re-stash them under private aliases — which is what it used to do, at the
-    cost of dropping the base's ``study`` parameter and flipping the ``secure_mode`` default from
-    ``True`` to ``False`` (FLIP#1032).
+    override could only re-stash them under private aliases, at the risk of dropping the base's
+    ``study`` parameter or changing its ``secure_mode`` default of ``True`` (FLIP#1032).
 
     **Rule for anything added here: never narrow a base signature.** Python dispatches to this
     class, so a parameter the base accepts and this class does not is a ``TypeError`` at whichever
@@ -190,17 +189,3 @@ class FLIP_Session(Session):
             job_info=[JobInfoModel(job_id=j.job_id, app_name=j.app_name) for j in info.job_info],
         )
         return system_info
-
-    def get_connected_client_list(self) -> list[ClientInfoModel]:
-        """
-        Get a list of the connected clients, as FLIP's serialisable schema.
-
-        Delegates to the base rather than re-implementing its body, so a future upstream change to
-        how "connected" is derived is inherited rather than silently diverging here. The override
-        exists only to re-declare the return type, now that ``get_system_info`` above yields FLIP
-        models. Same duck-typing caveat as that method.
-
-        Returns:
-            List[ClientInfoModel]: a list of ClientInfoModel objects containing name, last connect time, and status.
-        """
-        return super().get_connected_client_list()

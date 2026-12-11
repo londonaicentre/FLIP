@@ -68,8 +68,8 @@ describe("Model Dashboard - Post Training", () => {
         cy.wait("@getModel");
 
         cy.getBySel("initiate-training-btn").should("not.exist");
-        // TrainingActionsMenu now exposes stop-training-btn / download-results-btn
-        // directly — the old "user-btn" dropdown wrapper is gone.
+        // TrainingActionsMenu exposes stop-training-btn / download-results-btn
+        // directly, with no dropdown wrapper.
         cy.getBySel("download-results-btn").should("exist");
         cy.getBySel("stop-training-btn").should("not.exist");
     });
@@ -88,8 +88,8 @@ describe("Model Dashboard - Post Training", () => {
         // After training has started the Initiate button isn't even rendered —
         // it's gated on isTrainingPending() (model.status === "PENDING").
         cy.getBySel("initiate-training-btn").should("not.exist");
-        // TrainingActionsMenu now exposes stop-training-btn / download-results-btn
-        // directly — the old "user-btn" dropdown wrapper is gone.
+        // TrainingActionsMenu exposes stop-training-btn / download-results-btn
+        // directly, with no dropdown wrapper.
         cy.getBySel("stop-training-btn").should("be.visible").click();
         cy.getBySel("confirm-modal-btn").click();
 

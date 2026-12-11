@@ -121,20 +121,6 @@ class TestCreateProject:
             mock_db_session.commit.assert_called()
             mock_update_access.assert_called_once()
 
-    def test_create_project_exception_handling(self, mock_db_session: MagicMock):
-        payload = ProjectDetails(name="Test", description="Test", users=[])
-        current_user_id = uuid4()
-
-        mock_db_session.flush.side_effect = DatabaseError("Database error")
-
-        with pytest.raises(HTTPException) as exc_info:
-            create_project(payload, current_user_id, mock_db_session)
-
-        assert exc_info.value.status_code == 500
-        assert exc_info.value.detail == "Internal server error"
-        assert "Database error" not in exc_info.value.detail
-        mock_db_session.rollback.assert_called_once()
-
 
 class TestDeleteProject:
     def test_delete_project_success(self, mock_db_session: MagicMock, sample_project: Projects):

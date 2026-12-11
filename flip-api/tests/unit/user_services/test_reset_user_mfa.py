@@ -38,7 +38,7 @@ def token_id():
     return str(uuid.uuid4())
 
 
-def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_permission_denied(fake_idp, mock_db, user_id, token_id):
     """Caller without CAN_MANAGE_USERS gets 403."""
     with (
         patch("flip_api.user_services.reset_user_mfa.has_permissions") as mock_has_permissions,
@@ -47,7 +47,7 @@ def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
         mock_has_permissions.return_value = False
 
         with pytest.raises(HTTPException) as exc_info:
-            reset_mfa_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_mfa_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
         assert f"User with ID: {token_id} was unable to manage users" in exc_info.value.detail
@@ -57,7 +57,7 @@ def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
         fake_idp.reset_mfa.assert_not_called()
 
 
-def test_user_not_found(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_user_not_found(fake_idp, mock_db, user_id, token_id):
     """Target user missing from the identity provider bubbles get_username's 404 and skips the reset call."""
     fake_idp.get_username.side_effect = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -68,7 +68,7 @@ def test_user_not_found(fake_idp, mock_request, mock_db, user_id, token_id):
         mock_has_permissions.return_value = True
 
         with pytest.raises(HTTPException) as exc_info:
-            reset_mfa_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_mfa_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
         assert f"User with ID {user_id} is not registered." in exc_info.value.detail
@@ -77,14 +77,14 @@ def test_user_not_found(fake_idp, mock_request, mock_db, user_id, token_id):
         mock_db.add.assert_not_called()
 
 
-def test_mfa_reset_successfully(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_mfa_reset_successfully(fake_idp, mock_db, user_id, token_id):
     """Happy path: provider-side MFA is cleared, an audit row is written, endpoint returns empty dict."""
     fake_idp.get_username.return_value = USERNAME
 
     with patch("flip_api.user_services.reset_user_mfa.has_permissions") as mock_has_permissions:
         mock_has_permissions.return_value = True
 
-        result = reset_mfa_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+        result = reset_mfa_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert result == {}
         fake_idp.get_username.assert_called_once_with(user_id)
@@ -100,7 +100,7 @@ def test_mfa_reset_successfully(fake_idp, mock_request, mock_db, user_id, token_
         mock_db.commit.assert_called_once()
 
 
-def test_audit_commit_failure_after_mfa_reset_surfaces_500(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_audit_commit_failure_after_mfa_reset_surfaces_500(fake_idp, mock_db, user_id, token_id):
     """Provider-side MFA was cleared; the audit-row write then failed.
 
     The user-visible state already changed, so swallowing the error would
@@ -117,7 +117,7 @@ def test_audit_commit_failure_after_mfa_reset_surfaces_500(fake_idp, mock_reques
         mock_has_permissions.return_value = True
 
         with pytest.raises(HTTPException) as exc_info:
-            reset_mfa_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_mfa_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         # User-visible detail does NOT echo SQLAlchemy text.
@@ -128,7 +128,7 @@ def test_audit_commit_failure_after_mfa_reset_surfaces_500(fake_idp, mock_reques
         mock_logger.exception.assert_called()
 
 
-def test_internal_server_error(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_internal_server_error(fake_idp, mock_db, user_id, token_id):
     """Unexpected errors from the identity provider bubble up as HTTP 500."""
     fake_idp.get_username.return_value = USERNAME
     fake_idp.reset_mfa.side_effect = Exception("boom")
@@ -140,7 +140,7 @@ def test_internal_server_error(fake_idp, mock_request, mock_db, user_id, token_i
         mock_has_permissions.return_value = True
 
         with pytest.raises(HTTPException) as exc_info:
-            reset_mfa_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_mfa_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert exc_info.value.detail == "Failed to reset user MFA"

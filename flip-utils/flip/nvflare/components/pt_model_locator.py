@@ -26,9 +26,7 @@ from flip.constants import FlipConstants, FlipMetaKey, PTConstants
 from flip.nvflare.runtime import get_flip_model_id
 
 
-class _AppModelLocator(ModelLocator):
-    """The constructor and model name shared by the two locators below."""
-
+class PTModelLocator(ModelLocator):
     def __init__(
         self, exclude_vars: list[str] | None = None, model: torch.nn.Module | dict[str, Any] | None = None
     ) -> None:
@@ -52,8 +50,6 @@ class _AppModelLocator(ModelLocator):
     def get_model_names(self, fl_ctx: FLContext) -> list[str]:
         return [PTConstants.PTServerName]
 
-
-class PTModelLocator(_AppModelLocator):
     def locate_model(self, model_name: str, fl_ctx: FLContext) -> DXO | None:
         if model_name == PTConstants.PTServerName:
             try:
@@ -94,64 +90,13 @@ class PTModelLocator(_AppModelLocator):
             return None
 
 
-class InitialPTModelLocator(_AppModelLocator):
-    def locate_model(self, model_name: str, fl_ctx: FLContext) -> DXO | None:
-        # We look for existing models
-        self.log_info(fl_ctx, f"Trying to locate the model {model_name}")
-        if model_name == PTConstants.PTServerName:
-            try:
-                server_run_dir = fl_ctx.get_engine().get_workspace().get_app_dir(fl_ctx.get_job_id())
-                model_path = os.path.join(server_run_dir, PTConstants.PTFileModelName)
-                self.log_info(fl_ctx, model_path)
-                if not os.path.exists(model_path):
-                    self.log_info(fl_ctx, f"Model does not exist at {model_path}")
-                    return None
-
-                # Load the torch model
-                device = "cuda" if torch.cuda.is_available() else "cpu"
-                data = torch.load(
-                    model_path,
-                    map_location=device,
-                    weights_only=True,
-                )
-
-                # Setup the persistence manager.
-                if self.model:
-                    default_train_conf = {"train": {"model": type(self.model).__name__}}
-                    self.log_info(fl_ctx, f"Default train conf: {default_train_conf}")
-                else:
-                    default_train_conf = None
-
-                # Use persistence manager to get learnable
-                try:
-                    persistence_manager = PTModelPersistenceFormatManager(data, default_train_conf=default_train_conf)
-                    ml = persistence_manager.to_model_learnable(exclude_vars=None)
-                except RuntimeError:
-                    self.log_info(fl_ctx, f"Could not load the weights from {model_path} into the model. ")
-                    return None
-
-                return ml
-            except Exception as e:
-                self.log_error(fl_ctx, f"Error in retrieving {model_name}: {e}", fire_event=False)
-                return None
-        else:
-            self.log_error(
-                fl_ctx,
-                f"PTModelLocator doesn't recognize name: {model_name}",
-                fire_event=False,
-            )
-            return None
-
-
 class EvaluationModelLocator(ModelLocator):
     """Locate uploaded checkpoint(s) for Client-API evaluation under the *standard* ModelLocator interface.
 
-    Unlike the retired legacy locator (``EvaluationPTModelLocator``, deleted with the Executor
-    syntax) — which returned a single ``DataKind.COLLECTION`` DXO for the equally retired
-    ``ModelEval`` controller — this exposes the stock ``get_model_names`` + ``locate_model(model_name,
-    fl_ctx)`` contract so it drives FLARE's stock ``CrossSiteModelEval`` validate
-    workflow directly. Each model named in ``config.json['models']`` becomes one ``DataKind.WEIGHTS`` DXO that
-    the server broadcasts to clients as a single ``FLModel`` for the Client-API ``is_evaluate()`` path.
+    It exposes the stock ``get_model_names`` + ``locate_model(model_name, fl_ctx)`` contract, so FLARE's
+    stock ``GlobalModelEval`` validate workflow drives it directly. Each model named in
+    ``config.json['models']`` becomes one ``DataKind.WEIGHTS`` DXO that the server broadcasts to clients
+    as a single ``FLModel`` for the Client-API ``is_evaluate()`` path.
 
     The checkpoints are loaded server-side only — from the app's ``custom/`` directory when bundled
     (simulator / legacy bundling), else from the FL API's de-bundled staging volume at

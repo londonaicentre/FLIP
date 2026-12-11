@@ -70,9 +70,8 @@
 #   * probes `:${RELEASE_TAG}` instead of the sha tag, and
 #   * DIES if it is absent, rather than falling back. Absence is a real fault
 #     here (the caller only sets RELEASE_TAG once the release builds concluded),
-#     and the old fallbacks would silently leave production on the *previous*
-#     release with a green run — a worse failure than the cosmetic one this
-#     fixes.
+#     and a fallback would silently leave production on the *previous* release
+#     with a green run.
 #   * pins the DIGEST the release tag currently resolves to, as
 #     `v<X.Y.Z>@sha256:…`, not the bare tag. `:v<X.Y.Z>` is republished by
 #     design (a release re-run rebuilds and re-pushes it), and ECS pulls at task
@@ -219,8 +218,8 @@ if [[ "${CATCH_UP}" == "true" ]]; then
 fi
 
 # Unset and empty mean the same thing — the dispatch input is an empty string on
-# an ordinary push-triggered run, and that must take the pre-FLIP#1283 path
-# rather than probe `:` .
+# an ordinary push-triggered run, and that must take the sha-tag path rather
+# than probe `:` .
 RELEASE_TAG="${RELEASE_TAG:-}"
 if [[ -n "${RELEASE_TAG}" ]]; then
     # Validated here rather than at the probe so a typo is a named error instead
@@ -606,7 +605,7 @@ resolve() {
 
     # Reaching here means ECS positively reported the service MISSING (or a
     # deployed reference with no tag in it). Every error path above is fatal, so
-    # this can no longer be reached by an AWS call that merely failed.
+    # this cannot be reached by an AWS call that merely failed.
     log "   no running ${service} to read a tag from — first apply into this account."
     log "   falling back to the configured tag: ${fallback}"
     RESOLVED_TAG="${fallback}"

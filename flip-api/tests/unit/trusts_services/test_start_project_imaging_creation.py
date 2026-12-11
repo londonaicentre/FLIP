@@ -45,13 +45,6 @@ user_encrypted_setup_path = "encrypted_setup_path"
 
 # Helper mock functions
 @pytest.fixture
-def mock_request():
-    request = MagicMock()
-    request.state.user.sub = user_id
-    return request
-
-
-@pytest.fixture
 def mock_get_session():
     with mock.patch("flip_api.trusts_services.start_project_imaging_creation.get_session") as mock_get_session:
         mock_get_session.return_value = MagicMock()
@@ -124,13 +117,12 @@ def mock_list_users(fake_idp):
 
 # Test case for permission failure
 @pytest.mark.asyncio
-async def test_permission_failure(mock_request, mock_get_session, mock_has_permissions, fake_idp):
+async def test_permission_failure(mock_get_session, mock_has_permissions, fake_idp):
     # Simulate permission denial
     mock_has_permissions.return_value = None
 
     with pytest.raises(HTTPException) as exc_info:
         await start_project_imaging_creation(
-            request=mock_request,
             project_id=project_id,
             trust=trust_example,
             db=mock_get_session,
@@ -144,13 +136,12 @@ async def test_permission_failure(mock_request, mock_get_session, mock_has_permi
 
 # Test case for project not found
 @pytest.mark.asyncio
-async def test_project_not_found(mock_request, mock_get_session, mock_has_permissions, mock_get_project, fake_idp):
+async def test_project_not_found(mock_get_session, mock_has_permissions, mock_get_project, fake_idp):
     # Simulate project not found
     mock_get_project.return_value = None
 
     with pytest.raises(HTTPException) as exc_info:
         await start_project_imaging_creation(
-            request=mock_request,
             project_id=project_id,
             trust=trust_example,
             db=mock_get_session,
@@ -168,7 +159,6 @@ async def test_project_not_found(mock_request, mock_get_session, mock_has_permis
 # Test case for successful imaging project creation (now queues a task)
 @pytest.mark.asyncio
 async def test_successful_imaging_creation(
-    mock_request,
     mock_get_session,
     mock_has_permissions,
     mock_get_project,
@@ -177,7 +167,6 @@ async def test_successful_imaging_creation(
     fake_idp,
 ):
     response = await start_project_imaging_creation(
-        request=mock_request,
         project_id=project_id,
         trust=trust_example,
         db=mock_get_session,
@@ -212,7 +201,6 @@ async def test_successful_imaging_creation(
 
 @pytest.mark.asyncio
 async def test_queue_imaging_creation_does_not_check_the_caller(
-    mock_request,
     mock_get_session,
     mock_has_permissions,
     mock_get_project,
@@ -222,7 +210,7 @@ async def test_queue_imaging_creation_does_not_check_the_caller(
 ):
     """The approval fan-out's entry point: a trust approved by an earlier call is queued whoever completes approval."""
     response = await queue_imaging_creation(
-        request=mock_request, project_id=project_id, trust=trust_example, db=mock_get_session, idp=fake_idp
+        project_id=project_id, trust=trust_example, db=mock_get_session, idp=fake_idp
     )
 
     assert response["success"] == "Imaging project creation task queued successfully"
@@ -233,7 +221,6 @@ async def test_queue_imaging_creation_does_not_check_the_caller(
 
 @pytest.mark.asyncio
 async def test_a_late_trust_freezes_its_own_cohort_before_its_imaging(
-    mock_request,
     mock_get_session,
     mock_get_project,
     mock_get_approved_trusts,
@@ -249,9 +236,7 @@ async def test_a_late_trust_freezes_its_own_cohort_before_its_imaging(
     late_trust = ITrust(id=uuid.uuid4(), name="Late Trust")
     mock_get_approved_trusts.return_value = [trust_example, late_trust]
 
-    await queue_imaging_creation(
-        request=mock_request, project_id=project_id, trust=late_trust, db=mock_get_session, idp=mock_list_users
-    )
+    await queue_imaging_creation(project_id=project_id, trust=late_trust, db=mock_get_session, idp=mock_list_users)
 
     persist_task, imaging_task = [call.args[0] for call in mock_get_session.add.call_args_list]
     assert (persist_task.task_type, imaging_task.task_type) == (TaskType.PERSIST_COHORT, TaskType.CREATE_IMAGING)
@@ -269,7 +254,6 @@ async def test_a_late_trust_freezes_its_own_cohort_before_its_imaging(
 # Test case for DB error during task creation
 @pytest.mark.asyncio
 async def test_db_error_during_task_creation(
-    mock_request,
     mock_get_session,
     mock_has_permissions,
     mock_get_project,
@@ -281,7 +265,6 @@ async def test_db_error_during_task_creation(
 
     with pytest.raises(HTTPException) as exc_info:
         await start_project_imaging_creation(
-            request=mock_request,
             project_id=project_id,
             trust=trust_example,
             db=mock_get_session,
@@ -297,7 +280,6 @@ async def test_db_error_during_task_creation(
 # Test case for dicom_to_nifti=False being included in the queued task payload
 @pytest.mark.asyncio
 async def test_dicom_to_nifti_false_forwarded_to_trust(
-    mock_request,
     mock_get_session,
     mock_has_permissions,
     mock_get_project,
@@ -309,7 +291,6 @@ async def test_dicom_to_nifti_false_forwarded_to_trust(
     mock_get_project.return_value.dicom_to_nifti = False
 
     await start_project_imaging_creation(
-        request=mock_request,
         project_id=project_id,
         trust=trust_example,
         db=mock_get_session,
@@ -327,7 +308,6 @@ async def test_dicom_to_nifti_false_forwarded_to_trust(
 
 @pytest.mark.asyncio
 async def test_project_without_imaging_is_refused_with_409(
-    mock_request,
     mock_get_session,
     mock_has_permissions,
     mock_get_project,
@@ -340,7 +320,6 @@ async def test_project_without_imaging_is_refused_with_409(
 
     with pytest.raises(HTTPException) as excinfo:
         await start_project_imaging_creation(
-            request=mock_request,
             project_id=project_id,
             trust=trust_example,
             db=mock_get_session,
@@ -359,7 +338,6 @@ async def test_project_without_imaging_is_refused_with_409(
     ids=["project not approved", "trust not approved"],
 )
 async def test_imaging_follows_the_trusts_approval(
-    mock_request,
     mock_get_session,
     mock_get_project,
     mock_get_approved_trusts,
@@ -372,9 +350,7 @@ async def test_imaging_follows_the_trusts_approval(
     mock_get_approved_trusts.return_value = approved_trusts
 
     with pytest.raises(HTTPException) as excinfo:
-        await queue_imaging_creation(
-            request=mock_request, project_id=project_id, trust=trust_example, db=mock_get_session, idp=fake_idp
-        )
+        await queue_imaging_creation(project_id=project_id, trust=trust_example, db=mock_get_session, idp=fake_idp)
 
     assert excinfo.value.status_code == 409
     mock_get_session.add.assert_not_called()
@@ -439,7 +415,6 @@ def test_queue_cohort_snapshot_refuses_a_project_without_a_query(mock_get_sessio
 
 @pytest.mark.asyncio
 async def test_imaging_is_not_queued_for_a_project_without_a_query(
-    mock_request,
     mock_get_session,
     mock_get_project,
     mock_get_users_with_access,
@@ -450,7 +425,7 @@ async def test_imaging_is_not_queued_for_a_project_without_a_query(
 
     with pytest.raises(HTTPException) as excinfo:
         await queue_imaging_creation(
-            request=mock_request, project_id=project_id, trust=trust_example, db=mock_get_session, idp=mock_list_users
+            project_id=project_id, trust=trust_example, db=mock_get_session, idp=mock_list_users
         )
 
     assert excinfo.value.status_code == 409

@@ -16,6 +16,9 @@ import { IProject } from "@/services/project-service";
 export const IMAGING_LABEL = "Imaging + OMOP";
 export const OMOP_ONLY_LABEL = "OMOP only";
 
+// One word per kind, for the projects list's Type column.
+export const projectTypeWord = (hasImaging: boolean): string => (hasImaging ? "Imaging" : "Tabular");
+
 // The hub's `projectType=` wire vocabulary (`ProjectType` in flip-api), and the list's Type
 // segmented filter on top of it — "all" is UI-only and sends no query parameter.
 export type ProjectTypeParam = "imaging" | "omop_only";
@@ -23,8 +26,8 @@ export type ProjectTypeFilter = "all" | ProjectTypeParam;
 // DOM ids (data-test hooks, option keys) for the same two kinds.
 export type ProjectTypeId = "imaging" | "omop-only";
 
-// `has_imaging` is absent on a hub predating the flag, which means imaging (the old behaviour), as
-// does a project that has not loaded yet. Every "absent means imaging" decision goes through here.
+// `has_imaging` is absent on a hub predating the flag, where every project has imaging, and on a project
+// that has not loaded yet: both mean imaging. Every "absent means imaging" decision goes through here.
 export const projectHasImaging = (project?: Pick<IProject, "has_imaging"> | null): boolean =>
     project?.has_imaging ?? true;
 

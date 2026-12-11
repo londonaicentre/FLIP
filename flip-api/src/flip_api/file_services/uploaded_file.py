@@ -21,7 +21,8 @@ from flip_api.auth.dependencies import verify_token
 from flip_api.config import get_settings
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import UploadedFiles
-from flip_api.domain.schemas.file import FileUploadStatus, SafeFileName
+from flip_api.domain.schemas.file import SafeFileName
+from flip_api.domain.schemas.status import FileUploadStatus
 from flip_api.file_services.services.malware_scan_service import reconcile_uploaded_file_in_background
 from flip_api.utils.logger import logger
 from flip_api.utils.s3_client import S3Client

@@ -164,6 +164,13 @@ module "fl_server_internal_nlb" {
 
   create_security_group = false
   security_groups       = [module.fl_internal_nlb_security_group.security_group.id]
+
+  # Stag only (s3_logging.tf). The bucket is read off the bucket policy so the policy that lets the
+  # NLB write is in place first: AWS checks it when logging is turned on.
+  access_logs = local.nlb_access_logs ? {
+    bucket = aws_s3_bucket_policy.flip_access_logs_https_only.bucket
+    prefix = local.nlb_access_logs_prefix
+  } : null
   # Security Hub ELB.6 (FLIP#1796). The networking account registers this NLB's static IPs, so a
   # change that would replace it fails the apply instead; turn this off first to replace or destroy it.
   enable_deletion_protection = true
@@ -183,9 +190,11 @@ module "fl_server_internal_nlb" {
     # Web leg (FLIP#749): CloudFront's relay dials this listener. TLS
     # (FLIP#1797): the relay passes it through, so the client is CloudFront's
     # VPC origin, which must be https-only (aicentre-lza-iac ingress_web.tf,
-    # origin_tls). The policy keeps TLS 1.2, which is what that origin is
-    # configured to offer. TLS ends here: the hop to the task stays HTTP, like
-    # fl-server's job callbacks on the same port.
+    # origin_tls). Its origin_ssl_protocols names a minimum, TLS 1.2, and
+    # CloudFront negotiates TLS 1.3 with an origin that offers it, so the policy
+    # offers both. A -PQ- policy (FLIP#2519): on TLS 1.3 it prefers the hybrid
+    # post-quantum key exchange X25519MLKEM768. TLS ends here: the hop to the
+    # task stays HTTP, like fl-server's job callbacks on the same port.
     "web-listener" = {
       port            = var.WEB_LISTENER_PORT
       protocol        = "TLS"
@@ -296,51 +305,4 @@ resource "aws_route53_record" "fl_server_bare_name_apex" {
   type    = "A"
   ttl     = 60
   records = local.lza_fl_nlb_private_ips
-}
-
-# FLIP#1479: unconditional now that LZA is the only network, so each address loses
-# its [0]. Safe to remove once both LZA states have been applied.
-moved {
-  from = module.fl_internal_nlb_security_group[0]
-  to   = module.fl_internal_nlb_security_group
-}
-
-moved {
-  from = aws_ssm_parameter.lza_fl_nlb_private_ips[0]
-  to   = aws_ssm_parameter.lza_fl_nlb_private_ips
-}
-
-moved {
-  from = aws_ssm_parameter.lza_fl_port[0]
-  to   = aws_ssm_parameter.lza_fl_port
-}
-
-moved {
-  from = aws_ssm_parameter.lza_web_nlb_dns_name[0]
-  to   = aws_ssm_parameter.lza_web_nlb_dns_name
-}
-
-moved {
-  from = aws_ssm_parameter.lza_web_port[0]
-  to   = aws_ssm_parameter.lza_web_port
-}
-
-moved {
-  from = aws_security_group_rule.ecs_fl_server_ingress_internal_nlb[0]
-  to   = aws_security_group_rule.ecs_fl_server_ingress_internal_nlb
-}
-
-moved {
-  from = aws_security_group_rule.ecs_flip_api_ingress_internal_nlb[0]
-  to   = aws_security_group_rule.ecs_flip_api_ingress_internal_nlb
-}
-
-moved {
-  from = aws_route53_zone.fl_server_bare_name[0]
-  to   = aws_route53_zone.fl_server_bare_name
-}
-
-moved {
-  from = aws_route53_record.fl_server_bare_name_apex[0]
-  to   = aws_route53_record.fl_server_bare_name_apex
 }

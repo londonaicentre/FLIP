@@ -114,9 +114,14 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
 
 **Prerequisites:**
 
-- Swarm mode, as a manager: `docker swarm init`. XNAT itself does not run on the swarm, but its Container Service
-  launches every job (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory
-  reservation is what queues a bulk import's jobs instead of starting them all at once.
+- Swarm mode, as a manager: `docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377` (a development
+  `make up` runs it when inactive). XNAT itself does not run on the swarm, but its Container Service launches every job
+  (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory reservation is what queues a bulk
+  import's jobs instead of starting them all at once. It does so through the local Docker socket and no other host
+  joins, so the swarm's ports (2377/tcp, 7946/tcp+udp) listen on loopback only; a plain `docker swarm init` opens them on
+  every interface. 4789/udp, whenever open, is on every interface whatever the flags, for the host firewall to keep
+  shut. Moving an existing host: "Swarm on loopback" in `docs/source/deploy-flip/deploy-flip-node-on-prem.rst`
+  (FLIP#2506).
 - The trust network is created by the Make targets (`create-xnat-network`, run by `up-xnat`), on the kit's
   `TRUST_NETWORK_SUBNET` when it sets one.
 
@@ -319,7 +324,7 @@ registration, dcm2niix command). The repo-root `make up` follows the same path a
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's
 HTTP status and response body (see `trust/xnat/xnat/config/configure-xnat-<stack>.log` on the host that ran the
 bring-up — the log is written host-side), instead of silently skipping
-that step. The three configuration scripts share that request handling from one file,
+that step. The configuration scripts share that request handling from one file,
 `xnat/config/xnat-lib.sh`, which also keeps credentials and payloads out of the log. Configuration waits up to 15 minutes for an authenticated DQR plugin endpoint, rather than treating the
 earlier Tomcat login page as proof that plugins are ready. When `make` configures XNAT (the
 `xnat-configure` recipe), that wait also checks XNAT loaded every plugin its jars declare
@@ -475,7 +480,8 @@ The XNAT WAR and plugins are third-party, public upstream downloads that FLIP do
 (`war` or `plugin`), its SHA-256 and its upstream URL. That one file serves every path that needs them:
 
 - **Development** bind-mounts the gitignored `xnat/plugins/` directory over the image's plugins, so a dev trust needs
-  that cache filled before its first start. Prepare it once, and again after a pull that changes the manifest:
+  that cache filled before its first start. `make up` fills it, and again after a pull that changes the manifest;
+  by hand:
 
   ```bash
   make -C trust prepare-artifacts                          # downloads from the upstream URLs

@@ -64,14 +64,11 @@ Prerequisites
   runs its jobs as Swarm services), plus the NVIDIA Container Toolkit on GPU hosts.
 - GNU Make, ``jq``, ``curl``, and `uv <https://docs.astral.sh/uv/>`_ (minimum
   version in ``CONTRIBUTING.md``).
-- A GitHub account with read access to the FLIP packages on GitHub Container
-  Registry (``ghcr.io/londonaicentre``). Without it, use ``make up BUILD=true``
-  to build every image locally.
 - Optional, AI Centre team only, and only for the vocabulary in Step 7: the
   `AWS CLI v2 <https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html>`_
   and an AWS IAM Identity Center user in the ``FLIPDeveloper`` group (Step 3).
   Nothing else in this guide uses it.
-- Free host ports for the hub (``UI_PORT``, default ``443``; ``8080`` API, ``5432`` database, ``8180``
+- Free host ports for the hub (``UI_PORT``, default ``44350``; ``8080`` API, ``5432`` database, ``8180``
   Keycloak, ``9000``/``9001`` object store) and for the two Trusts (their ports
   are listed in ``trust/.env.GSTT.development.example`` and
   ``trust/.env.KCH.development.example``).
@@ -91,21 +88,30 @@ The full history is about 1.4 GB. To run FLIP rather than work on it, add
 ``--depth 1`` to the clone: under 20 MB.
 
 Run every command below from the repository root, as your own user (never
-with ``sudo`` — the containers run with your UID). ``make up`` asks for your
-password itself at one point (Step 6), so run it in an interactive terminal.
+with ``sudo`` — the containers run with your UID).
 
 ************************************
 Step 2 — Create the environment file
 ************************************
 
-All hub settings live in one file, ``.env.development``. Start from the example:
+All hub settings live in one file, ``.env.development``. You do not have to
+create it: the first ``make up`` (Step 6) copies ``.env.development.example``
+and generates the three secrets it leaves as ``<placeholders>``:
+``POSTGRES_PASSWORD``, ``AES_KEY_BASE64`` and ``ADMIN_USER_PASSWORD``, the
+password you sign in with (read it from the file).
+
+To change a setting before the first run, create the file yourself, edit it,
+and let ``make up`` fill whatever placeholders are left. To fill them straight
+away instead, run ``make generate-dev-secrets``. A value you set is never
+replaced, and ``make up`` refuses a file that still holds a ``<placeholder>``,
+naming the key:
 
 .. code-block:: bash
 
    cp .env.development.example .env.development
 
-The example has safe defaults for almost everything. Replace these
-placeholders:
+The example has safe defaults for almost everything. The settings you are
+most likely to change:
 
 .. list-table::
    :header-rows: 1
@@ -114,21 +120,17 @@ placeholders:
    * - Variable
      - What to set
    * - ``UI_PORT``
-     - The host port for the UI. The default ``443`` works; set another free
-       port (e.g. ``44350``) if 443 is taken or you run a second stack.
-   * - ``POSTGRES_PASSWORD``
-     - Any password for the local hub database.
+     - The host port for the UI. The default ``44350`` works; set another free
+       port above 1023 if it is taken or you run a second stack (ssh cannot
+       forward a lower one without root, Step 8).
    * - ``ADMIN_USER_PASSWORD``
-     - The password you will sign in with (it is set on every built-in dev
+     - A sign-in password of your choosing (it is set on every built-in dev
        user in Keycloak). Do not use ``#`` or ``$`` in it: make cuts the
        value at ``#`` and expands ``$``. After changing it on a running stack,
        run ``make reset-keycloak``.
-   * - ``AES_KEY_BASE64``
-     - A new 32-byte key:
-       ``python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"``
 
-Leave these alone: ``FL_API_KEY``, ``FLOWER_SUPEREXEC_SECRET`` and ``FLOWER_SUPERVISOR_KEY`` (``make up``
-generates them), the Cognito and SES settings (staging and production only) and the object-store keys (defaults
+Leave these alone: ``POSTGRES_PASSWORD``, ``AES_KEY_BASE64``, ``FL_API_KEY``, ``FLOWER_SUPEREXEC_SECRET`` and
+``FLOWER_SUPERVISOR_KEY`` (``make up`` generates them), the Cognito and SES settings (staging and production only) and the object-store keys (defaults
 are in ``deploy/compose/compose.development.yml``).
 
 .. warning::
@@ -196,61 +198,35 @@ That route needs no AWS account either.
 The containers never see your AWS credentials; only the host-side download
 steps use them.
 
-*************************************
-Step 4 — Log in to the image registry
-*************************************
+*********************************
+Step 4 — Pull or build the images
+*********************************
 
-``make up`` pulls the published images from GHCR. Create a GitHub personal
-access token with the ``read:packages`` scope, put it in ``GHCR_PAT`` and log in once:
+``make up`` pulls the published images from GitHub Container Registry
+(``ghcr.io/londonaicentre``). They are public, so there is nothing to log in
+to. To build them from your checkout instead (slower), add ``BUILD=true`` to
+the ``make up`` command in Step 6.
 
-.. code-block:: bash
+*********************************************************
+Step 5 — (Offline hosts only) Fill the XNAT plugin cache
+*********************************************************
 
-   echo "$GHCR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
-
-Without GHCR access, add ``BUILD=true`` to the ``make up`` command in Step 6
-to build the images from your checkout instead (slower).
-
-*************************************************
-Step 5 — Prepare Docker, XNAT and the FL networks
-*************************************************
-
-Download the Trusts' XNAT plugins from their public upstream URLs (checksums
-pinned in ``trust/xnat/artifacts.manifest``). Do this once per checkout, and
-again after a pull that changes that manifest — ``make up`` only checks the
-cache and stops at the first Trust's XNAT if it is missing:
-
-.. code-block:: bash
-
-   make -C trust prepare-artifacts
-
-FLIP does not redistribute the XNAT WAR or its plugins.
+On its first run ``make up`` also downloads the Trusts' XNAT plugins from their
+public upstream URLs (Step 6). FLIP does not redistribute the XNAT WAR or its
+plugins:
 `trust/xnat/artifacts.manifest <https://github.com/londonaicentre/FLIP/blob/develop/trust/xnat/artifacts.manifest>`__
-lists each file with its upstream URL and SHA-256. If this host cannot reach
-those URLs (behind a hospital firewall, for example), download the ``plugin``
-files listed there on another machine, keeping their upstream file names, put
-them in one directory, and fill the cache from it. The same checksums are
-verified:
+lists each file with its upstream URL and SHA-256.
+
+Skip this step unless the host cannot reach those URLs (behind a hospital
+firewall, for example). Then download the ``plugin`` files listed there on
+another machine, keeping their upstream file names, put them in one directory,
+and fill the cache from it. The same checksums are verified:
 
 .. code-block:: bash
 
    make -C trust prepare-artifacts ARTIFACTS_DIR=/path/to/dir
 
-Once per Docker host, enable Swarm mode (if it is already active, Docker says
-so and you can move on):
-
-.. code-block:: bash
-
-   docker swarm init
-
-Then provision the two local federated-learning networks. ``make up`` does
-**not** do this for you, and the FL containers cannot start without it:
-
-.. code-block:: bash
-
-   make -C fl-services/nvflare provision-2-nets
-
-This writes the participant kits to the gitignored
-``fl-services/nvflare/provision/workspace-dev/``.
+Do the same after a pull that changes the manifest.
 
 ***************************
 Step 6 — Start the platform
@@ -260,7 +236,16 @@ Step 6 — Start the platform
 
    make up
 
-In order, this generates the FL API key, creates the Docker networks
+The first run also does the one-off setup, each part only if it is missing:
+it creates ``.env.development`` with its secrets (Step 2), provisions the two
+local federated-learning networks (their participant kits go to the gitignored
+``fl-services/nvflare/provision/workspace-dev/``), downloads the Trusts' XNAT
+plugins (Step 5) and turns on Docker Swarm mode, where XNAT's Container Service
+runs its jobs, with its ports on loopback only. A host already in a swarm keeps
+it as it is: to move one that listens on every interface, see
+:ref:`onprem-swarm-loopback`.
+
+Then, in order, it generates the FL API key, creates the Docker networks
 and the object-store buckets, starts the hub, registers GSTT and KCH with it
 and writes their kit files. Then, one Trust at a time, it starts the Trust
 stack, seeds it with the mock data pinned in ``trust/.data_version`` and starts
@@ -271,13 +256,13 @@ loaded into Orthanc. Later runs skip anything already seeded.
 
 .. note::
 
-   Before each Trust's XNAT starts, ``make up`` resets its data directory,
-   which XNAT's container owns as UID 1001. That step runs ``sudo`` itself, so
-   expect a **password prompt** (usually just one: sudo remembers it for the
-   second Trust). Answer it in the terminal; do not
-   rerun the whole command as ``sudo make up``, which leaves root-owned files
-   behind (see `Troubleshooting`_). From a script, CI job or any shell without a
-   terminal it fails with ``sudo: A terminal is required to authenticate``.
+   Before each Trust's XNAT starts, ``make up`` resets its data directory. When
+   it first creates the Trusts' kit files it writes your user and group ids into
+   them (``FLIP_UID`` and ``FLIP_GID``), so the Trusts' containers run as you
+   and the reset needs no password. With passwordless sudo the containers keep
+   their images' own users instead, as a site runs them. Do not run the whole
+   command as ``sudo make up``, which leaves root-owned files behind (see
+   `Troubleshooting`_).
 
 The two Trusts run side by side on one host as separate Compose projects,
 ``trust1`` (GSTT) and ``trust2`` (KCH), each with its own network, data
@@ -296,8 +281,7 @@ To start only part of the stack:
      - Keycloak, database, object store and flip-api. Runs in the
        foreground and holds the terminal; skips the FL kit check.
    * - ``make up-no-trust``
-     - The hub plus the FL API and FL servers. Still needs the FL networks
-       provisioned (Step 5).
+     - The hub plus the FL API and FL servers
    * - ``make up-trusts``
      - The Trusts only, against an already-running hub
 
@@ -337,7 +321,7 @@ privacy-threshold problem but is the missing vocabulary.
 Step 8 — Sign in and check
 **************************
 
-- UI: ``http://localhost:<UI_PORT>``
+- UI: ``http://localhost:44350`` (your ``UI_PORT``; plain ``http``)
 - API docs: ``http://localhost:8080/api/docs``
 - Keycloak console: ``http://localhost:8180/admin`` (user ``admin``, password
   ``KEYCLOAK_ADMIN_PASSWORD`` from ``.env.development``, which ``make up`` generates)
@@ -433,26 +417,36 @@ Day-to-day use
        source edits are bind-mounted and reload live (see
        `Running the stack <https://github.com/londonaicentre/FLIP/blob/develop/CONTRIBUTING.md#running-the-stack-pull-vs-build>`__).
    * - ``make up FL_BACKEND=flower``
-     - Use Flower instead of FLARE; provision it first with
-       ``make -C fl-services/flower provision NET_NUMBER=1`` (and ``2``). See
+     - Use Flower instead of FLARE (``make up`` provisions its networks too). See
        the `Flower service guide <https://github.com/londonaicentre/FLIP/blob/develop/fl-services/flower/README.md>`__.
    * - ``make clean-object-store``
      - Empty the local object store
+   * - ``make reset``
+     - Stop everything and delete its data, the Hub's and the Trusts', so the
+       next ``make up`` starts afresh. Your ``.env.development`` and the kits
+       stay. It asks first and needs no ``sudo``.
 
 ***************
 Troubleshooting
 ***************
 
 ``make up`` stops at the FL kit check
-   Run ``make -C fl-services/nvflare provision-2-nets`` (Step 5).
+   Its message names the missing net and the command that provisions it.
+   ``make up`` provisions a missing net itself, except into an
+   ``FL_PROVISIONED_DIR`` given on the command line, which is yours to fill.
+
+Deleting the clone, or ``git clean``, fails with ``Permission denied``
+   Some data directories belong to the containers' users. Run ``make reset``
+   first, which deletes them without ``sudo``.
 
 Image pulls fail with ``denied`` or ``unauthorized``
-   Log in to GHCR (Step 4), or use ``make up BUILD=true``.
+   Docker is sending a stale ``ghcr.io`` login, which GHCR refuses even for
+   public images. Run ``docker logout ghcr.io``, or use ``make up BUILD=true``.
 
-``make up`` stops at the first Trust's XNAT (``xnat-plugins-check``)
-   The XNAT plugin cache is missing or older than
-   ``trust/xnat/artifacts.manifest``. Run ``make -C trust prepare-artifacts``
-   (Step 5) and ``make up`` again.
+``make up`` stops downloading an XNAT plugin
+   The host cannot reach the plugin's upstream URL, or the file there no
+   longer matches the checksum in ``trust/xnat/artifacts.manifest``. Fill the
+   cache from a directory (Step 5) and run ``make up`` again.
 
 Uploading a model file fails with "Error uploading file"
    The browser cannot reach the object store on port ``9000``. This happens
@@ -466,9 +460,19 @@ The UI loads but sign-in fails
    that ``UI_PORT`` is the port in the address bar and that nothing else is
    using port ``8180``.
 
-``make up`` stops with ``sudo: A terminal is required to authenticate``
-   The XNAT reset needs your password (Step 6). Run ``make up`` again in an
-   interactive terminal; the hub and anything already seeded are skipped.
+``make up`` asks for a sudo password, or stops with ``sudo: a terminal is required …``
+   Your kit files predate ``FLIP_UID`` and ``FLIP_GID`` (Step 6), so the XNAT
+   reset needs root. sudo-rs words the error ``A terminal is required to
+   authenticate``. To run the Trusts as you from now on, hand yourself their
+   data once and add your ids to both kits:
+
+   .. code-block:: bash
+
+      make down
+      cd trust
+      sudo chown -R "$(id -u):$(id -g)" omop-db/volumes orthanc/orthanc-storage-trust* xnat/xnat-data-*
+      printf 'FLIP_UID=%s\nFLIP_GID=%s\n' "$(id -u)" "$(id -g)" | tee -a .env.GSTT.development .env.KCH.development
+      cd .. && make up
 
 Cohort queries return no records
    If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). An
