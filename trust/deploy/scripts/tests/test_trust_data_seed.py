@@ -75,13 +75,11 @@ def _verdict(value: str) -> bool | None:
     return {"true": True, "false": False}.get(value)
 
 
-def _python(line: str | None) -> bool | None:
-    kit: dict[str, str] = {}
-    for raw in (line or "").splitlines():  # read_kit_vars' shape: the last line wins
-        key, _, value = raw.partition("=")
-        kit[key] = value
+def _python(line: str | None, tmp: Path) -> bool | None:
+    kit_file = tmp / "kit.env"
+    kit_file.write_text((line or "") + "\n")
     try:
-        return trust_kit_lib.trust_data_seed(kit)
+        return trust_kit_lib.trust_data_seed(trust_kit_lib.read_kit(kit_file))
     except ValueError:
         return None
 
@@ -114,7 +112,7 @@ def main() -> int:
         tmp = Path(td)
         for line, expected in TABLE:
             included, sed = _make(line, tmp)
-            got = (_python(line), _verdict(included), _verdict(sed))
+            got = (_python(line, tmp), _verdict(included), _verdict(sed))
             _assert(
                 got == (expected, expected, expected),
                 f"{line!r} -> {expected}",

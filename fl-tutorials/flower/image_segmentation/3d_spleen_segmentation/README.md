@@ -308,7 +308,7 @@ export XNAT_USER=your-username
 export XNAT_PASS=your-password
 
 make -C fl-tutorials upload-spleen-labels FL_BACKEND=flower FLIP_PROJECT_ID=<project-uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 ```
 
 `DRY_RUN=1` reports what would happen without changing anything — do that first, then drop it to upload.
@@ -316,7 +316,7 @@ make -C fl-tutorials upload-spleen-labels FL_BACKEND=flower FLIP_PROJECT_ID=<pro
 One invocation covers every Trust in `XNAT_URLS`, with `XNAT_USER` / `XNAT_PASS` as the credentials;
 `XNAT_HOST` is the single-server fallback when no `XNAT_URLS` is given. List every Trust in the project: each Trust's XNAT holds only its own studies, and a Trust left without labels fails training.
 
-In the example, `XNAT_URLS` is the dev roster: GSTT on 8105 and KCH on 8107. These are the XNAT **web** ports. Ports 8104 and 8106 are the DICOM receivers and will not answer a REST call.
+In the example, `XNAT_URLS` is the dev roster: GSTT on 18105 and KCH on 18107. These are xnat-web's plain-HTTP ports on the host's loopback, each web port + 10000 (the web ports, 8105 and 8107, are HTTPS). Ports 8104 and 8106 are the DICOM receivers and will not answer a REST call.
 
 Enrichment is **backend-agnostic**: the labels live in XNAT, so a project enriched once can be trained by
 either backend. The upload script is a single copy in

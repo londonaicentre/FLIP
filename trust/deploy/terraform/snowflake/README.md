@@ -71,7 +71,7 @@ platform root and #1582 derive the same names from the same `trust_code`. With
 | Image repository | `FLIP_TRUST_GSTT.APP.IMAGES` | here |
 | Converter procedures | `FLIP_TRUST_GSTT.APP.CONVERT_SCAN`, `CONVERT_STATUS` (owned by `CONVERTER`) | here |
 
-`FLIP_<CODE>_ADMIN` is **retired**. An account bootstrapped with it needs the migration in the
+An account bootstrapped with a `FLIP_<CODE>_ADMIN` role needs the migration in the
 [platform README](../snowflake-platform/README.md#migrating-an-account-bootstrapped-with-flip_code_admin).
 
 ## Security posture
@@ -256,4 +256,3 @@ command and mounts. Stage volumes cannot be mounted read-only, so the job mounts
 archive subpath and writes under `CONVERTER_IO/<project>/<session>/<scan>`; imaging-api registers
 the output in XNAT over REST. `CALL APP.CONVERT_STATUS(...)` returns the job's SPCS status JSON
 (`[]` before it exists).
-

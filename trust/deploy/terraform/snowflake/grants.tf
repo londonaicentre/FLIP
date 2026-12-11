@@ -326,4 +326,3 @@ resource "snowflake_grant_privileges_to_account_role" "observer_pools" {
     replace_triggered_by = [terraform_data.pool_generation[each.key]]
   }
 }
-

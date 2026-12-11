@@ -233,8 +233,8 @@ def check_pacs(headers: dict[str, str], pacs_id: int) -> None:
         pacs_status = ping_pacs(pacs_id, headers)
     except NotFoundError:
         raise
-    except Exception:
-        raise Exception(f"Failed to ping PACS with ID '{pacs_id}'.")
+    except Exception as e:
+        raise Exception(f"Failed to ping PACS with ID '{pacs_id}': {e}") from e
     if not pacs_status.successful:
         raise Exception(f"PACS with ID '{pacs_id}' is not reachable.")
     if not pacs_status.enabled:

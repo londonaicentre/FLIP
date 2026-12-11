@@ -86,7 +86,7 @@ import { computed, ref, watch } from "vue";
 import AiChart from "@/components/AiChart/AiCohortChart.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { apiPath } from "@/services/api-path";
-import { getOMOPResults } from "@/services/cohort-query-service";
+import { getOMOPResults, IOmopCohortResults } from "@/services/cohort-query-service";
 import { useProjectStore } from "@/store/project";
 
 interface IProps {
@@ -97,7 +97,7 @@ withDefaults(defineProps<IProps>(), { submitting: false });
 
 const projectStore = useProjectStore();
 
-const results = ref();
+const results = ref<IOmopCohortResults | null>();
 
 // True when no trust posted a count or an error for the query.
 const noTrustAnswered = computed(() =>

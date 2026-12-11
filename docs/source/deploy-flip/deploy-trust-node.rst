@@ -220,6 +220,12 @@ number:
    The deployment checks neither system. A gap only shows up when the first project's imaging pull runs, so confirm
    both with the data and PACS teams first.
 
+**Sample data or your own: decide before the first start.** A node loads FLIP's synthetic patients into its OMOP
+database (and its PACS, on Docker Compose or with Kubernetes' mock-PACS overlay) at first start, unless its kit says
+``TRUST_DATA_SEED=false``. Those patients would then sit beside your own data and answer every project's cohort
+queries. A trust that will hold real data adds ``TRUST_DATA_SEED=false`` to its kit file before the first start; a
+test or pilot trust leaves it unset.
+
 Central Hub
 ===========
 
@@ -267,6 +273,10 @@ Network requirements
 to the FL server. The one exception is retrieval from the trust's own PACS, which needs a rule inside the trust's
 network (see :doc:`../components/component-pacs`).
 
+On a Docker Compose host, XNAT's Container Service needs a swarm, whose ports stay on loopback when it is initialised
+as in :ref:`onprem-swarm-loopback`. The one port no flag moves is 4789/udp (VXLAN), which the kernel binds on every
+interface whenever it is open: **the host firewall must not admit 4789/udp from the network.**
+
 The node must reach two **separate** hub endpoints, the API and the FL server. They have different hostnames behind
 different load balancers, so allow both. This is everything a node connects out to:
 
@@ -296,7 +306,8 @@ different load balancers, so allow both. This is everything a node connects out 
      - Task polling, heartbeats and results (HTTPS, API key)
      - Yes, Oct 2026
    * - The hub's FL endpoint, for example ``fl.app.flip.aicentre.co.uk``
-     - Your kit's FL port: 443 on production (8002 stays open for trusts set up before), 8003 on staging
+     - Your kit's FL port: 8002 on production, or 443 for a site whose firewall passes TLS only on 443 (below);
+       8003 on staging
      - Always
      - Federated training, over TLS. **Exempt it from TLS inspection**: a proxy that re-signs the traffic
        breaks the client's certificate check. It has a fixed IP, so a firewall that filters by name only in HTTP
@@ -339,7 +350,7 @@ Some hosts are not in the table, because no running node calls them. The host a 
 from needs ``github.com`` to clone the repository, and ``astral.sh`` with ``releases.astral.sh`` where ``uv`` is
 installed with its installer; where ``uv`` downloads its own Python, that comes from ``github.com`` too, redirected to
 ``release-assets.githubusercontent.com``. The pilot's Synthea loader (:doc:`onboarding-a-trust`) fetches from
-``synthea-omop.s3.amazonaws.com``. All are port 443.
+``huggingface.co`` and the hosts it redirects downloads to, as the seed does. All are port 443.
 
 *Measured* means a node ran behind a firewall that denied everything not listed: an Azure node in October 2026,
 and an EC2 node in the hub's own Landing Zone Accelerator account in November 2026, which installed from scratch and
@@ -366,13 +377,14 @@ Check it from the node, with the FL endpoint and port from the kit:
    openssl s_client -connect <FL endpoint>:<FL port> -servername <FL endpoint> </dev/null
 
 - A server certificate chain comes back: the path is open. On production
-  (``fl.app.flip.aicentre.co.uk:443``) it is ``CN = fl.app.flip.aicentre.co.uk``, issued by ``CN = net-1``. The
+  (``fl.app.flip.aicentre.co.uk``) it is ``CN = fl.app.flip.aicentre.co.uk``, issued by ``CN = net-1``. The
   handshake then fails for want of a client certificate, which is expected outside the kit.
 - ``Connection timed out`` or ``Connection refused``: a blocked port, no route, or an address the hub's FL edge has
   not admitted yet.
 - The connection is reset with nothing read back after the TLS hello: an application-aware firewall rejecting TLS
-  on a non-default port. Dial 443, the production default. A trust that must dial another port needs the network
-  team to allow the ``ssl`` application on it. The :ref:`pre-onboarding check <readiness-fl-port-check>` shows
+  on a non-default port. Production also listens on 443 for such a site: the FLIP team admits its address there,
+  and its kit file sets ``FL_EDGE_PORT_OVERRIDE=443``. Otherwise the network team must allow the ``ssl``
+  application on the kit's FL port. The :ref:`pre-onboarding check <readiness-fl-port-check>` shows
   whether a site's firewall does this, before its address is admitted.
 
 The deploy commands always pull, so the registries are needed in a TRE too (see :doc:`deploy-flip-node-in-tre`). Some

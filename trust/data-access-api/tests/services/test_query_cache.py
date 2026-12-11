@@ -21,6 +21,7 @@ from data_access_api.services.query_cache import (
     _cache,
     _make_cache_key,
     clear_cache,
+    forget_cached_result,
     get_cached_result,
     set_cached_result,
 )
@@ -202,6 +203,21 @@ class TestSetCachedResult:
 
         # Cache should never exceed configured max of 3
         assert len(_cache) == 3
+
+
+class TestForgetCachedResult:
+    def test_drops_only_that_query(self, cache_settings):
+        set_cached_result("SELECT 1", pd.DataFrame({"col": [1]}))
+        set_cached_result("SELECT 2", pd.DataFrame({"col": [2]}))
+
+        forget_cached_result("SELECT 1")
+
+        assert get_cached_result("SELECT 1") is None
+        assert list(get_cached_result("SELECT 2")["col"]) == [2]
+
+    def test_a_query_with_nothing_cached_is_no_error(self, cache_settings):
+        forget_cached_result("SELECT 1")
+        assert len(_cache) == 0
 
 
 class TestClearCache:

@@ -9,23 +9,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""Load the public Synthea-in-OMOP tabular cohort into a running trust OMOP database.
+"""Load the synthetic Synthea tabular cohort into a running trust OMOP database.
 
 This is the populate side of the EHR risk-prediction tutorial
 (``fl-tutorials/{nvflare,flower}/tabular_classification/ehr_risk_prediction``). That tutorial's
 ``query.sql`` reads ``omop.person`` / ``omop.condition_occurrence`` / ``omop.visit_occurrence``,
 but the shipped mock OMOP carries no condition rows at all — so without this loader the cohort
-query returns nothing. Here we download three OMOP CDM tables of the fully synthetic 1k-person
-Synthea dataset from the AWS Open Data Registry (https://registry.opendata.aws/synthea-omop/ —
-anonymous HTTPS, no credentials, ~5 MB total, static since 2023) and append them into a
-**running** trust database, the same seed-once model as ``load_core_vocab.sh``.
+query returns nothing. Here we download six OMOP CDM tables of a fully synthetic 29,028-person
+Synthea cohort from ``aicentreflip/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
+anonymous HTTPS, about 120 MB: the extract the tutorial's query reads, not a whole CDM) and append
+this trust's share into a **running** trust database, the same seed-once model as
+``load_core_vocab.sh``.
 
 Design notes:
 
 * **Coexistence with the imaging cohorts.** The mock OMOP already holds the imaging tutorials'
   persons (they carry visits but no conditions). Synthea ids are shifted by ``PERSON_ID_OFFSET`` so
   they never collide with an existing primary key at insert time, and the tutorial's ``query.sql``
-  selects only persons that have a condition — i.e. exactly the rows loaded here. **The id shift is
+  selects only persons with a condition recorded before its index date — which the imaging
+  cohorts' persons never have. **The id shift is
   not what makes reloading safe.** The imaging cohorts' ``person_id`` is not sequentially generated —
   it is derived from a real (effectively random) NHS number — so it scatters across the whole 9-digit
   space and a plain "delete every person_id above a threshold" band silently deletes a chunk of the
@@ -54,19 +56,31 @@ import pandas as pd
 from sqlalchemy import Connection, Engine, create_engine, text
 
 from omop_db_tools.config import get_settings
+from omop_db_tools.dataset import HF_TRUST_DATA_REPO, check_sha256, load_manifest, pin
 
-# The 1k-person split of the Synthea-in-OMOP dataset on the AWS Open Data Registry (uncompressed
-# CSVs; the larger synthea100k/synthea23m splits are LZO-compressed and far too big for a tutorial).
-DEFAULT_BASE_URL = "https://synthea-omop.s3.amazonaws.com/synthea1k"
-SOURCE_TABLES = ("person", "condition_occurrence", "visit_occurrence")
+# The tutorial's extract of a 29,028-person Synthea cohort: omop-csv/<PROJECT>/ on aicentreflip/trust-data.
+PROJECT = "synthea_ehr_project"
+SOURCE_TABLES = ("person", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 # Columns the derivation reads: upstream schema drift must fail loudly here, not surface as an
-# empty cohort. condition_source_value is read as a string so SNOMED codes keep their exact form.
+# empty cohort. The *_source_value columns are read as strings so SNOMED and LOINC codes keep their
+# exact form.
 REQUIRED_SOURCE_COLUMNS = {
     "person": ["person_id", "gender_concept_id", "year_of_birth", "birth_datetime"],
     "condition_occurrence": ["person_id", "condition_source_value", "condition_start_date"],
     "visit_occurrence": ["person_id", "visit_start_date"],
+    "observation": ["person_id", "observation_source_value", "observation_date"],
+    "measurement": ["person_id", "measurement_source_value", "measurement_date", "value_as_number"],
+    "death": ["person_id", "death_date"],
 }
+_SOURCE_VALUE_DTYPES = {
+    "condition_source_value": str,
+    "observation_source_value": str,
+    "measurement_source_value": str,
+}
+# Rows per INSERT statement. A trust's share is over a million rows; one statement per row takes
+# many minutes. Small enough that the widest table stays under SQLite's bound-parameter limit.
+_INSERT_CHUNK_ROWS = 5_000
 
 # Shift Synthea ids clear of the imaging cohorts' person_id range at INSERT time. This offset is
 # *not* what makes clean_reserved_band's delete safe (see that function and the module docstring) —
@@ -97,18 +111,23 @@ _STANDARD_GENDER_CONCEPT_IDS = (8507, 8532)
 _NO_MATCHING_CONCEPT_ID = 0
 
 
-def fetch_source_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
-    """Download (or reuse cached) the raw Synthea OMOP tables and validate their schema.
+def fetch_source_tables(
+    base_url: str, cache_dir: Path, expected: dict[str, str] | None = None
+) -> dict[str, pd.DataFrame]:
+    """Download (or reuse cached) the raw Synthea OMOP tables and validate their bytes and schema.
 
     Args:
         base_url (str): Base URL of the Synthea-OMOP CSV tables.
         cache_dir (Path): Where the raw CSVs are cached (never committed).
+        expected (dict[str, str] | None): The manifest's sha256 by path in the dataset; None loads
+            the tables unchecked.
 
     Returns:
-        dict[str, pd.DataFrame]: The three source tables keyed by name.
+        dict[str, pd.DataFrame]: The source tables keyed by name.
 
     Raises:
-        SystemExit: If a table cannot be downloaded or is missing an expected column.
+        SystemExit: If a table cannot be downloaded, is not the file the manifest pins, or is
+            missing an expected column.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     tables: dict[str, pd.DataFrame] = {}
@@ -124,10 +143,15 @@ def fetch_source_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFram
                 path.unlink(missing_ok=True)
                 raise SystemExit(
                     f"❌ Could not download {url}: {err}\n"
-                    "   The AWS Open Data Synthea-OMOP layout may have changed — see "
-                    "https://registry.opendata.aws/synthea-omop/"
+                    "   Is that data version tagged on https://huggingface.co/datasets/aicentreflip/trust-data ?"
                 ) from err
-        frame = pd.read_csv(path, dtype={"condition_source_value": str}, low_memory=False)
+        try:
+            check_sha256(f"omop-csv/{PROJECT}/{table}.csv", path.read_bytes(), expected)
+        except RuntimeError as err:
+            raise SystemExit(
+                f"❌ {path} is not the pinned file: {err}\n   Remove {cache_dir} and run again to download it afresh."
+            ) from err
+        frame = pd.read_csv(path, dtype=_SOURCE_VALUE_DTYPES, low_memory=False)
         missing = [column for column in REQUIRED_SOURCE_COLUMNS[table] if column not in frame.columns]
         if missing:
             raise SystemExit(f"❌ {path} is missing expected column(s) {missing} — upstream schema drift?")
@@ -197,6 +221,52 @@ def build_visit_rows(visit: pd.DataFrame, person_ids: set[int]) -> pd.DataFrame:
     )
 
 
+def build_observation_rows(observation: pd.DataFrame, person_ids: set[int]) -> pd.DataFrame:
+    """Project the Synthea observation table onto the OMOP columns, keeping the SNOMED source value."""
+    subset = observation[observation["person_id"].isin(person_ids)].reset_index(drop=True)
+    return pd.DataFrame(
+        {
+            "observation_id": subset.index.to_numpy() + 1 + PERSON_ID_OFFSET,
+            "person_id": subset["person_id"].astype(int) + PERSON_ID_OFFSET,
+            "observation_concept_id": _NO_MATCHING_CONCEPT_ID,
+            "observation_date": pd.to_datetime(subset["observation_date"]).dt.date,
+            "observation_type_concept_id": _NO_MATCHING_CONCEPT_ID,
+            "observation_source_value": subset["observation_source_value"].astype("string"),
+        }
+    )
+
+
+def build_measurement_rows(measurement: pd.DataFrame, person_ids: set[int]) -> pd.DataFrame:
+    """Project the Synthea measurement table onto the OMOP columns, keeping the LOINC code and the value."""
+    subset = measurement[measurement["person_id"].isin(person_ids)].reset_index(drop=True)
+    return pd.DataFrame(
+        {
+            "measurement_id": subset.index.to_numpy() + 1 + PERSON_ID_OFFSET,
+            "person_id": subset["person_id"].astype(int) + PERSON_ID_OFFSET,
+            "measurement_concept_id": _NO_MATCHING_CONCEPT_ID,
+            "measurement_date": pd.to_datetime(subset["measurement_date"]).dt.date,
+            "measurement_type_concept_id": _NO_MATCHING_CONCEPT_ID,
+            "value_as_number": subset["value_as_number"].astype(float),
+            "measurement_source_value": subset["measurement_source_value"].astype("string"),
+        }
+    )
+
+
+def build_death_rows(death: pd.DataFrame, person_ids: set[int]) -> pd.DataFrame:
+    """Project the Synthea death table onto the OMOP columns."""
+    subset = death[death["person_id"].isin(person_ids)]
+    return pd.DataFrame(
+        {
+            "person_id": subset["person_id"].astype(int) + PERSON_ID_OFFSET,
+            "death_date": pd.to_datetime(subset["death_date"]).dt.date,
+        }
+    )
+
+
+# The tables this loader writes besides person; each is cleared and filled by person_id.
+_CHILD_TABLES = ("visit_occurrence", "condition_occurrence", "observation", "measurement", "death")
+
+
 def clean_reserved_band(conn: Connection) -> None:
     """Delete any previously loaded Synthea rows, identified by provenance — makes reloads idempotent.
 
@@ -215,28 +285,25 @@ def clean_reserved_band(conn: Connection) -> None:
     their ``person_id`` belongs to a person this loader itself wrote, identified by the
     ``SYNTHEA_SOURCE_VALUE_PREFIX`` marker in ``person_source_value`` (set only by
     ``build_person_rows``). Child tables are scoped by joining back to those owned persons rather than
-    trusting their own id range, since nothing here can prove ``condition_occurrence_id`` /
-    ``visit_occurrence_id`` stay outside whatever range the imaging loader used for them. Child tables
+    trusting their own id range, since nothing here can prove a child table's ids stay outside
+    whatever range the imaging loader used for them. Child tables
     are cleared before ``person`` so the delete is safe whether or not FK constraints have been
     applied (``load-omop-vocab``).
     """
     marker = f"{SYNTHEA_SOURCE_VALUE_PREFIX}%"
     owned_persons_subquery = "SELECT person_id FROM omop.person WHERE person_source_value LIKE :marker"
-    conn.execute(
-        text(f"DELETE FROM omop.condition_occurrence WHERE person_id IN ({owned_persons_subquery})"),
-        {"marker": marker},
-    )
-    conn.execute(
-        text(f"DELETE FROM omop.visit_occurrence WHERE person_id IN ({owned_persons_subquery})"),
-        {"marker": marker},
-    )
+    for table in _CHILD_TABLES:
+        conn.execute(
+            text(f"DELETE FROM omop.{table} WHERE person_id IN ({owned_persons_subquery})"),
+            {"marker": marker},
+        )
     conn.execute(text("DELETE FROM omop.person WHERE person_source_value LIKE :marker"), {"marker": marker})
 
 
 def load_synthea_ehr(engine: Engine, tables: dict[str, pd.DataFrame], num_trusts: int, trust_index: int) -> int:
     """Load this trust's Synthea slice into the OMOP database. Returns the person count loaded.
 
-    One transaction: the provenance-scoped clean and all three inserts commit together or not at all
+    One transaction: the provenance-scoped clean and every insert commit together or not at all
     (the same shape as ``import_tables.load_project``). Each ``to_sql`` handed the engine instead would
     commit on its own, so a failure part-way — a constraint violation on the second table, an
     interrupted run — would leave the previous rows gone and only some of the new ones present: a
@@ -245,20 +312,33 @@ def load_synthea_ehr(engine: Engine, tables: dict[str, pd.DataFrame], num_trusts
     """
     person_ids = _trust_person_ids(tables["person"], num_trusts, trust_index)
     person_rows = build_person_rows(tables["person"], person_ids)
-    condition_rows = build_condition_rows(tables["condition_occurrence"], person_ids)
-    visit_rows = build_visit_rows(tables["visit_occurrence"], person_ids)
+    child_rows = {
+        "visit_occurrence": build_visit_rows(tables["visit_occurrence"], person_ids),
+        "condition_occurrence": build_condition_rows(tables["condition_occurrence"], person_ids),
+        "observation": build_observation_rows(tables["observation"], person_ids),
+        "measurement": build_measurement_rows(tables["measurement"], person_ids),
+        "death": build_death_rows(tables["death"], person_ids),
+    }
 
     with engine.begin() as conn:
         clean_reserved_band(conn)
         # person first (parents), then the child tables — correct whether or not FK constraints exist.
-        person_rows.to_sql("person", conn, if_exists="append", index=False, schema="omop")
-        visit_rows.to_sql("visit_occurrence", conn, if_exists="append", index=False, schema="omop")
-        condition_rows.to_sql("condition_occurrence", conn, if_exists="append", index=False, schema="omop")
+        for table, rows in {"person": person_rows, **child_rows}.items():
+            rows.to_sql(
+                table,
+                conn,
+                if_exists="append",
+                index=False,
+                schema="omop",
+                method="multi",
+                chunksize=_INSERT_CHUNK_ROWS,
+            )
 
-    positives = int(condition_rows["condition_source_value"].eq("44054006").sum())
+    positives = int(child_rows["condition_occurrence"]["condition_source_value"].eq("44054006").sum())
+    counts = ", ".join(f"{len(rows)} {table} rows" for table, rows in child_rows.items())
     print(
-        f"✅ trust {trust_index}/{num_trusts}: loaded {len(person_rows)} persons, "
-        f"{len(condition_rows)} conditions ({positives} type-2-diabetes), {len(visit_rows)} visits"
+        f"✅ trust {trust_index}/{num_trusts}: loaded {len(person_rows)} persons "
+        f"({positives} type-2-diabetes); {counts}"
     )
     return len(person_rows)
 
@@ -267,7 +347,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--trust-index", type=int, required=True, help="1-based index of this trust.")
     parser.add_argument("--num-trusts", type=int, default=2, help="Total number of trusts (person_id split).")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Base URL of the Synthea-OMOP CSV tables.")
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Data version of aicentreflip/trust-data to load (default: the one trust/.data_manifest.json pins).",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="Load the tables from this URL instead of the dataset; they are then not checked against the manifest.",
+    )
     parser.add_argument(
         "--cache-dir",
         type=Path,
@@ -282,7 +371,14 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     if args.num_trusts < 1 or not 1 <= args.trust_index <= args.num_trusts:
         raise SystemExit(f"❌ Need 1 <= --trust-index <= --num-trusts (got {args.trust_index}/{args.num_trusts})")
-    tables = fetch_source_tables(args.base_url, args.cache_dir)
+    if args.base_url:
+        print(f"⚠️  loading from {args.base_url}: these tables are not checked against the dataset manifest")
+        base_url, expected = args.base_url, None
+    else:
+        manifest = load_manifest()
+        commit, expected = pin(args.revision or manifest["version"], manifest)
+        base_url = f"https://huggingface.co/datasets/{HF_TRUST_DATA_REPO}/resolve/{commit}/omop-csv/{PROJECT}"
+    tables = fetch_source_tables(base_url, args.cache_dir, expected)
     engine = create_engine(get_settings().OMOP_DATABASE_URL.get_secret_value(), echo=False)
     load_synthea_ehr(engine, tables, args.num_trusts, args.trust_index)
     print("🎉 Synthea EHR cohort loaded — run the tutorial's query.sql to fetch it.")

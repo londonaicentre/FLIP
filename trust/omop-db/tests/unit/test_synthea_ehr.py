@@ -19,6 +19,7 @@ still no external service, so it stays a unit test. TestFetchSourceTables stubs 
 the CLI wiring with main's collaborators stubbed.
 """
 
+import hashlib
 import sqlite3
 import urllib.request
 from pathlib import Path
@@ -30,13 +31,16 @@ from sqlalchemy import create_engine, text
 
 from omop_db_tools import synthea_ehr
 from omop_db_tools.synthea_ehr import (
-    DEFAULT_BASE_URL,
     PERSON_ID_OFFSET,
+    PROJECT,
     REQUIRED_SOURCE_COLUMNS,
     SOURCE_TABLES,
     SYNTHEA_SOURCE_VALUE_PREFIX,
     _trust_person_ids,
     build_condition_rows,
+    build_death_rows,
+    build_measurement_rows,
+    build_observation_rows,
     build_person_rows,
     build_visit_rows,
     fetch_source_tables,
@@ -182,6 +186,80 @@ def test_visit_end_date_defaults_to_start_when_column_absent():
     assert str(rows.loc[0, "visit_end_date"]) == "2020-05-05"
 
 
+@pytest.fixture
+def observation() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "person_id": [1, 3],
+            "observation_source_value": ["162864005", "408512008"],
+            "observation_date": ["2013-07-07", "2014-08-08"],
+        }
+    )
+
+
+@pytest.fixture
+def measurement() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "person_id": [1, 1, 2],
+            "measurement_source_value": ["4548-4", "39156-5", "8480-6"],
+            "measurement_date": ["2013-01-01", "2014-01-01", "2015-01-01"],
+            "value_as_number": [6.2, 31.5, 128.0],
+        }
+    )
+
+
+@pytest.fixture
+def death() -> pd.DataFrame:
+    return pd.DataFrame({"person_id": [4], "death_date": ["2020-01-01"]})
+
+
+@pytest.fixture
+def source_tables(
+    person: pd.DataFrame,
+    condition: pd.DataFrame,
+    visit: pd.DataFrame,
+    observation: pd.DataFrame,
+    measurement: pd.DataFrame,
+    death: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    return {
+        "person": person,
+        "condition_occurrence": condition,
+        "visit_occurrence": visit,
+        "observation": observation,
+        "measurement": measurement,
+        "death": death,
+    }
+
+
+def test_build_observation_rows_keeps_the_code_and_offsets_ids(observation: pd.DataFrame):
+    rows = build_observation_rows(observation, {1})
+
+    assert rows["person_id"].tolist() == [1 + PERSON_ID_OFFSET]
+    assert rows["observation_id"].tolist() == [1 + PERSON_ID_OFFSET]
+    assert rows["observation_source_value"].tolist() == ["162864005"]
+    assert rows["observation_concept_id"].tolist() == [0]
+    assert rows["observation_type_concept_id"].tolist() == [0]
+
+
+def test_build_measurement_rows_keeps_the_code_and_the_value(measurement: pd.DataFrame):
+    rows = build_measurement_rows(measurement, {1})
+
+    assert rows["person_id"].tolist() == [1 + PERSON_ID_OFFSET] * 2
+    assert rows["measurement_id"].tolist() == [1 + PERSON_ID_OFFSET, 2 + PERSON_ID_OFFSET]
+    assert rows["measurement_source_value"].tolist() == ["4548-4", "39156-5"]
+    assert rows["value_as_number"].tolist() == [6.2, 31.5]
+    assert rows["measurement_concept_id"].tolist() == [0, 0]
+
+
+def test_build_death_rows_offsets_the_person(death: pd.DataFrame):
+    assert build_death_rows(death, {1, 2}).empty
+    rows = build_death_rows(death, {4})
+    assert rows["person_id"].tolist() == [4 + PERSON_ID_OFFSET]
+    assert [str(day) for day in rows["death_date"]] == ["2020-01-01"]
+
+
 class TestCleanReservedBandProvenance:
     """Regression test for the id-band delete bug.
 
@@ -232,6 +310,21 @@ class TestCleanReservedBandProvenance:
                     "visit_end_date TEXT, visit_type_concept_id INTEGER)"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE TABLE omop.observation (observation_id INTEGER PRIMARY KEY, person_id INTEGER, "
+                    "observation_concept_id INTEGER, observation_date TEXT, observation_type_concept_id INTEGER, "
+                    "observation_source_value TEXT)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE omop.measurement (measurement_id INTEGER PRIMARY KEY, person_id INTEGER, "
+                    "measurement_concept_id INTEGER, measurement_date TEXT, measurement_type_concept_id INTEGER, "
+                    "value_as_number REAL, measurement_source_value TEXT)"
+                )
+            )
+            conn.execute(text("CREATE TABLE omop.death (person_id INTEGER, death_date TEXT)"))
             # An imaging-cohort person (real NHS-number-derived id, no "synthea-" provenance marker)
             # with a visit row — exactly what fpk_image_occurrence_person_id's ON DELETE CASCADE
             # stands in for here.
@@ -254,9 +347,9 @@ class TestCleanReservedBandProvenance:
         return engine
 
     def test_imaging_person_in_old_danger_zone_survives_load_and_reload(
-        self, engine, person: pd.DataFrame, condition: pd.DataFrame, visit: pd.DataFrame
+        self, engine, person: pd.DataFrame, source_tables: dict[str, pd.DataFrame]
     ):
-        tables = {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+        tables = source_tables
 
         load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
         load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)  # reload must stay idempotent
@@ -274,9 +367,9 @@ class TestCleanReservedBandProvenance:
         assert surviving_visit, "the imaging person's visit_occurrence row was cascaded away"
 
     def test_synthea_rows_are_still_replaced_not_duplicated_on_reload(
-        self, engine, person: pd.DataFrame, condition: pd.DataFrame, visit: pd.DataFrame
+        self, engine, person: pd.DataFrame, source_tables: dict[str, pd.DataFrame]
     ):
-        tables = {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+        tables = source_tables
 
         first_count = load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
         second_count = load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
@@ -295,15 +388,16 @@ class TestCleanReservedBandProvenance:
         person: pd.DataFrame,
         condition: pd.DataFrame,
         visit: pd.DataFrame,
+        source_tables: dict[str, pd.DataFrame],
         monkeypatch: pytest.MonkeyPatch,
     ):
-        """The clean and the three inserts are one transaction: a failure part-way leaves the DB as it was.
+        """The clean and the inserts are one transaction: a failure part-way leaves the DB as it was.
 
         Committed separately, a reload that dies on its second insert would leave the previous Synthea
         rows deleted and only the new person rows present — a cohort query then finds persons with no
         conditions, i.e. an empty cohort, although the command exited non-zero.
         """
-        tables = {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
+        tables = source_tables
         load_synthea_ehr(engine, tables, num_trusts=1, trust_index=1)
 
         def poisoned_visit_rows(*args, **kwargs) -> pd.DataFrame:
@@ -343,11 +437,6 @@ class TestCleanReservedBandProvenance:
 # ---------------------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def source_tables(person: pd.DataFrame, condition: pd.DataFrame, visit: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    return {"person": person, "condition_occurrence": condition, "visit_occurrence": visit}
-
-
 def _write_cache(cache_dir: Path, tables: dict[str, pd.DataFrame]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     for name, frame in tables.items():
@@ -373,7 +462,7 @@ class _FakeResponse:
 
 
 class TestFetchSourceTables:
-    BASE_URL = "https://example.test/synthea1k"
+    BASE_URL = "https://example.test/synthea_ehr_project"
 
     def test_reuses_cached_csvs_without_touching_the_network(
         self, tmp_path: Path, source_tables: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch
@@ -412,10 +501,28 @@ class TestFetchSourceTables:
 
         tables = fetch_source_tables(self.BASE_URL, cache_dir)
 
-        assert requested == [f"{self.BASE_URL}/condition_occurrence.csv", f"{self.BASE_URL}/visit_occurrence.csv"]
+        assert requested == [f"{self.BASE_URL}/{table}.csv" for table in SOURCE_TABLES if table != "person"]
         assert {path.name for path in cache_dir.iterdir()} == {f"{table}.csv" for table in SOURCE_TABLES}
         assert set(tables) == set(SOURCE_TABLES)
         assert list(tables["visit_occurrence"]["person_id"]) == [1, 2, 4]
+
+    def test_cached_tables_are_checked_against_the_manifest(
+        self, tmp_path: Path, source_tables: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch
+    ):
+        """A cache from an older data version holds another cohort: it must not load as this one."""
+        cache_dir = tmp_path / "cache"
+        _write_cache(cache_dir, source_tables)
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("no download expected"))
+        pinned = {
+            f"omop-csv/{PROJECT}/{table}.csv": hashlib.sha256((cache_dir / f"{table}.csv").read_bytes()).hexdigest()
+            for table in SOURCE_TABLES
+        }
+
+        assert set(fetch_source_tables(self.BASE_URL, cache_dir, pinned)) == set(SOURCE_TABLES)
+
+        pinned[f"omop-csv/{PROJECT}/person.csv"] = "0" * 64
+        with pytest.raises(SystemExit, match=r"person\.csv is not the pinned file.*\n.*Remove .*cache"):
+            fetch_source_tables(self.BASE_URL, cache_dir, pinned)
 
     def test_download_failure_exits_loudly_and_leaves_no_partial_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -429,7 +536,7 @@ class TestFetchSourceTables:
             fetch_source_tables(self.BASE_URL, cache_dir)
 
         assert isinstance(excinfo.value.__cause__, OSError)
-        assert "registry.opendata.aws/synthea-omop" in str(excinfo.value)
+        assert "huggingface.co/datasets/aicentreflip/trust-data" in str(excinfo.value)
         assert not (cache_dir / "person.csv").exists()
 
     @pytest.mark.parametrize("table", SOURCE_TABLES)
@@ -456,7 +563,8 @@ class TestParseArgs:
         args = parse_args(["--trust-index", "1"])
         assert args.trust_index == 1
         assert args.num_trusts == 2
-        assert args.base_url == DEFAULT_BASE_URL
+        assert args.base_url is None  # the dataset at the pinned version, checked
+        assert args.revision is None
         assert args.cache_dir == Path("data/synthea-ehr")
 
     def test_overrides_are_typed(self, tmp_path: Path):
@@ -482,8 +590,8 @@ class TestMain:
         tables = {"person": pd.DataFrame({"person_id": [1]})}
         engine = object()
 
-        def fake_fetch(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
-            calls["fetch"] = (base_url, cache_dir)
+        def fake_fetch(base_url: str, cache_dir: Path, expected: dict[str, str] | None) -> dict[str, pd.DataFrame]:
+            calls["fetch"] = (base_url, cache_dir, expected)
             return tables
 
         class FakeSettings:
@@ -513,11 +621,37 @@ class TestMain:
             + ["--cache-dir", str(tmp_path)]
         )
 
-        assert calls["fetch"] == ("https://example.test/synthea", tmp_path)
+        assert calls["fetch"] == ("https://example.test/synthea", tmp_path, None)  # another source: unchecked
         # The engine gets the unwrapped connection string, never the SecretStr wrapper.
         assert calls["create_engine"] == ("postgresql://omop-host:5434/omop", False)
         assert calls["load"] == (engine, tables, 3, 2)
         assert "Synthea EHR cohort loaded" in capsys.readouterr().out
+
+    def test_without_a_url_it_fetches_at_the_pinned_commit_with_the_manifests_checksums(
+        self, wiring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        calls, _, _ = wiring
+        manifest = {"version": "20261211", "commit": "c" * 40, "sha256": {"omop-csv/x/person.csv": "ab"}}
+        monkeypatch.setattr(synthea_ehr, "load_manifest", lambda: manifest)
+
+        main(["--trust-index", "1", "--cache-dir", str(tmp_path)])
+
+        base_url, _, expected = calls["fetch"]
+        # The commit, not the tag: a moved tag is not followed.
+        assert (
+            base_url == f"https://huggingface.co/datasets/aicentreflip/trust-data/resolve/{'c' * 40}/omop-csv/{PROJECT}"
+        )
+        assert expected == manifest["sha256"]
+
+    def test_a_revision_the_manifest_does_not_pin_is_refused(self, wiring, monkeypatch: pytest.MonkeyPatch):
+        calls, _, _ = wiring
+        monkeypatch.delenv("TRUST_DATA_UNPINNED", raising=False)
+        monkeypatch.setattr(synthea_ehr, "load_manifest", lambda: {"version": "20261211", "commit": "c", "sha256": {}})
+
+        with pytest.raises(RuntimeError, match="not the pinned version"):
+            main(["--trust-index", "1", "--revision", "main"])
+
+        assert "fetch" not in calls
 
     @pytest.mark.parametrize(("trust_index", "num_trusts"), [(0, 2), (3, 2), (1, 0)])
     def test_rejects_an_out_of_range_trust_index_before_any_download(self, wiring, trust_index: int, num_trusts: int):

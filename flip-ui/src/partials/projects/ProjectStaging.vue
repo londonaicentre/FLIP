@@ -169,7 +169,7 @@ const trustsLoadedCount = ref<number>(0);
 const trustStore = useTrustStore();
 
 watch([trustStore, () => props.stageableTrustIds], () => {
-    const trusts = Array.isArray(trustStore.getTrusts) ? trustStore.getTrusts : [];
+    const trusts = trustStore.trusts;
     trustsLoadedCount.value = trusts.length;
 
     trustsToStage.value = [...filterByQueriedTrustIds(trusts, props.stageableTrustIds)]

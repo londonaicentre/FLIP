@@ -53,6 +53,7 @@ const trust = (overrides: Partial<ITrustResponse> = {}): ITrustResponse => ({
 
 const upgrade = (state: AutoUpgradeState, overrides: Partial<IAutoUpgrade> = {}): IAutoUpgrade => ({
     enabled: true,
+    agentSeen: true,
     targetRelease: "v0.17.0",
     currentRelease: "v0.16.2",
     windowStart: null,

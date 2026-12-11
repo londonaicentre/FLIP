@@ -33,11 +33,17 @@ include ../deploy/instance.mk
 # a second stack, running these one-shots against the default stack's project (FLIP#957).
 docker_command = docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
 
-unit_test: ## The Vitest unit tests, in the flip-ui container; rewrites changed snapshots (test:unit:update)
-	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-test flip-ui npm run test:unit:update
-shell: ## A shell in a fresh flip-ui container
+# The container runs as root on a bind mount of this directory, so what it writes here is made first, as you:
+# the node_modules mount point, the generated window.js and the coverage report (FLIP#2493).
+_ui-paths:
+	@mkdir -p node_modules public/js coverage && { [ -e public/js/window.js ] || : > public/js/window.js; }
+
+# --build: the image holds node_modules, so a changed package-lock.json must reach it before the tests run.
+unit_test: _ui-paths ## The Vitest unit tests, in the flip-ui container; rewrites changed snapshots (test:unit:update)
+	$(docker_command) run --build --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-test flip-ui npm run test:unit:update
+shell: _ui-paths ## A shell in a fresh flip-ui container
 	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-shell flip-ui sh
-npm-install: ## npm install inside the flip-ui container (the host's node_modules are separate)
+npm-install: _ui-paths ## npm install inside the flip-ui container (the host's node_modules are separate)
 	$(docker_command) run --rm --remove-orphans --name $(INSTANCE_PREFIX)flip-ui-npm-install flip-ui npm install
 
 # Cypress runs on the host (matching CI), not inside the dev container — Chrome

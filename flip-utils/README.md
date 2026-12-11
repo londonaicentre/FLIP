@@ -306,7 +306,8 @@ The [`../fl-services/nvflare/`](../fl-services/nvflare/README.md) directory cont
 
 ### Provisioning the 2 Networks
 
-Generate the certificates, keys, and configuration for the 2 FL networks:
+A development `make up` provisions any of the 2 FL networks that is missing. To generate the certificates, keys,
+and configuration for both yourself:
 
 ```bash
 make -C fl-services/nvflare provision-2-nets

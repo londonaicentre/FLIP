@@ -26,7 +26,7 @@ from typing import Any
 from pydantic import BaseModel, Field, model_validator
 
 # Default label naming the x-axis of an FL training-metric plot, applied when a metric is sent without
-# an explicit x-axis label (the historical behaviour: the x-axis is the FL global round). Mirrors
+# an explicit x-axis label (the x-axis is then the FL global round). Mirrors
 # flip-api's flip_api.utils.constants.DEFAULT_X_AXIS_LABEL — keep the two in sync (FLIP#148).
 DEFAULT_X_AXIS_LABEL = "Global Rounds"
 

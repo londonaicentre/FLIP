@@ -32,9 +32,7 @@
         "USE_MLP": false,
         "NUM_CLASSES_LIST": [14, 14, 14, 3, 6, 1],
         "HEAD_ID": 2,
-        "LOAD_BACKBONE_ONLY": false,
-        "USE_AMP": true,
-        "AMP_DTYPE": "float16"
+        "USE_AMP": true
       }
     },
     "arkplus_finetuned": {
@@ -47,9 +45,7 @@
         "USE_MLP": false,
         "NUM_CLASSES_LIST": [5],
         "HEAD_ID": 0,
-        "LOAD_BACKBONE_ONLY": false,
-        "USE_AMP": true,
-        "AMP_DTYPE": "float16"
+        "USE_AMP": true
       }
     }
   }

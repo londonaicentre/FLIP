@@ -143,6 +143,78 @@ def has_default_pacs(project_id: str, headers: dict[str, str]) -> bool:
     return True
 
 
+async def _queue_studies(project_id: str, accession_numbers: list[str], headers: dict[str, str]) -> bool:
+    """Finds each accession number's study on the PACS and queues the studies found for import into the project.
+
+    An accession number is skipped, and the rest queued, when its query fails, the PACS names no single study for
+    it, or it is not a valid XNAT session label.
+
+    Args:
+        project_id (str): The XNAT project to import into.
+        accession_numbers (list[str]): The accession numbers to import.
+        headers (dict[str, str]): XNAT authentication headers.
+
+    Returns:
+        bool: True if every study queued was QUEUED; False if XNAT has no default PACS, no study was found, or
+        any study failed to queue.
+    """
+    if not has_default_pacs(project_id, headers):
+        return False
+
+    studies_list: list[ImportStudy] = []
+
+    total = len(accession_numbers)
+    for idx, accession_number in enumerate(accession_numbers, 1):
+        logger.info(f"Querying PACS for accession number {idx}/{total}")
+
+        try:
+            # Off the event loop: one blocking PACS query per accession would otherwise stall every
+            # other request, /health included, for the whole cohort.
+            studies_found = await run_in_threadpool(query_by_accession_number, accession_number, headers)
+        except Exception as e:
+            logger.error(f"Unexpected error querying PACS for accession number {idx}/{total}: {e}")
+            continue
+
+        study = select_study_for_accession(accession_number, studies_found, f"{idx}/{total}")
+        if study is None:
+            continue
+
+        # The accession number is validated as a URL path segment here (#908). PACS
+        # accession numbers are DICOM SH values and may carry characters outside
+        # that rule, so treat a rejection like a failed query: skip this study and
+        # keep the rest of the batch. Letting it raise would abort the whole import
+        # from inside a background task, with nothing but a server-log traceback.
+        try:
+            import_study = ImportStudy(
+                studyInstanceUid=study.study_instance_uid,
+                accessionNumber=study.accession_number,
+            )
+        except ValidationError as e:
+            logger.error(
+                f"Skipping accession number {idx}/{total}: the PACS returned an accession number that "
+                f"is not a valid XNAT session label / URL path segment: {e}"
+            )
+            continue
+        studies_list.append(import_study)
+
+    # Check that we have at least one study to import
+    if not studies_list:
+        logger.warning(f"No studies found to import for project {project_id}")
+        return False
+
+    logger.info(f"Creating ImportStudyRequest with {len(studies_list)} studies to queue.")
+    import_request = ImportStudyRequest(projectId=project_id, studies=studies_list)
+    import_response = await run_in_threadpool(queue_image_import_request, import_request, headers)
+
+    # Check response gives all to QUEUED
+    if all(item.status == "QUEUED" for item in import_response):
+        logger.info("All studies queued successfully.")
+        return True
+    else:
+        logger.warning("Some studies failed to queue.")
+        return False
+
+
 async def retrieve_images_for_project(project_id: str, query: str, headers: XNATAuthHeaders) -> bool:
     """Queue the project's cohort for import; see ``_retrieve_images_for_project``."""
     with _retrieval_in_flight(project_id):
@@ -200,61 +272,7 @@ async def _retrieve_images_for_project(project_id: str, query: str, headers: XNA
         )
         return False
 
-    if not has_default_pacs(project_id, headers):
-        return False
-
-    studies_list: list[ImportStudy] = []
-
-    total_accessions = len(accession_ids)
-    for idx, accession_number in enumerate(accession_ids, 1):
-        logger.info(f"Querying PACS for accession number {idx}/{total_accessions}")
-
-        try:
-            # Off the event loop: one blocking PACS query per accession would otherwise stall every
-            # other request, /health included, for the whole cohort.
-            studies_found = await run_in_threadpool(query_by_accession_number, accession_number, headers)
-        except Exception as e:
-            logger.error(f"Unexpected error querying PACS for accession number {idx}/{total_accessions}: {e}")
-            continue
-
-        study = select_study_for_accession(accession_number, studies_found, f"{idx}/{total_accessions}")
-        if study is None:
-            continue
-
-        # The accession number is validated as a URL path segment here (#908). PACS
-        # accession numbers are DICOM SH values and may carry characters outside
-        # that rule, so treat a rejection like a failed query: skip this study and
-        # keep the rest of the batch. Letting it raise would abort the whole import
-        # from inside a background task, with nothing but a server-log traceback.
-        try:
-            import_study = ImportStudy(
-                studyInstanceUid=study.study_instance_uid,
-                accessionNumber=study.accession_number,
-            )
-        except ValidationError as e:
-            logger.error(
-                f"Skipping accession number {idx}/{total_accessions}: the PACS returned an accession number that "
-                f"is not a valid XNAT session label / URL path segment: {e}"
-            )
-            continue
-        studies_list.append(import_study)
-
-    # Check that we have at least one study to import
-    if not studies_list:
-        logger.warning(f"No studies found to import for project {project_id}")
-        return False
-
-    logger.info(f"Creating ImportStudyRequest with {len(studies_list)} studies to queue.")
-    import_request = ImportStudyRequest(projectId=project_id, studies=studies_list)
-    import_response = await run_in_threadpool(queue_image_import_request, import_request, headers)
-
-    # Check response gives all to QUEUED
-    if all(item.status == "QUEUED" for item in import_response):
-        logger.info("All studies queued successfully.")
-        return True
-    else:
-        logger.warning("Some studies failed to queue.")
-        return False
+    return await _queue_studies(project_id, accession_ids, headers)
 
 
 def _read_import_records(project_id: str, headers: dict[str, str]) -> _ImportRecords:
@@ -531,61 +549,4 @@ async def retry_retrieve_images_for_project(project_id: str, query: str, headers
         logger.info(f"Every failed study of project {project_id} was re-archived; none to pull again")
         return True
 
-    if not has_default_pacs(project_id, headers):
-        return False
-
-    # For each accession ID, find the study
-    studies_list: list[ImportStudy] = []
-
-    total_retries = len(failed_accession_numbers)
-    for idx, accession_number in enumerate(failed_accession_numbers, 1):
-        logger.info(f"Querying PACS for accession number {idx}/{total_retries}")
-
-        try:
-            # Off the event loop: one blocking PACS query per accession would otherwise stall every
-            # other request, /health included, for the whole cohort.
-            studies_found = await run_in_threadpool(query_by_accession_number, accession_number, headers)
-        except Exception as e:
-            logger.error(f"Unexpected error querying PACS for accession number {idx}/{total_retries}: {e}")
-            continue
-
-        study = select_study_for_accession(accession_number, studies_found, f"{idx}/{total_retries}")
-        if study is None:
-            continue
-
-        logger.info(f"Study found for accession number {idx}/{total_retries}")
-
-        # The accession number is validated as a URL path segment here (#908). PACS
-        # accession numbers are DICOM SH values and may carry characters outside
-        # that rule, so treat a rejection like a failed query: skip this study and
-        # keep the rest of the batch. Letting it raise would abort the whole import
-        # from inside a background task, with nothing but a server-log traceback.
-        try:
-            import_study = ImportStudy(
-                studyInstanceUid=study.study_instance_uid,
-                accessionNumber=study.accession_number,
-            )
-        except ValidationError as e:
-            logger.error(
-                f"Skipping accession number {idx}/{total_retries}: the PACS returned an accession number that "
-                f"is not a valid XNAT session label / URL path segment: {e}"
-            )
-            continue
-        studies_list.append(import_study)
-
-    # Check that we have at least one study to import
-    if not studies_list:
-        logger.warning(f"No studies found to import for project {project_id}")
-        return False
-
-    logger.info(f"Creating ImportStudyRequest with {len(studies_list)} studies to queue.")
-    import_request = ImportStudyRequest(projectId=project_id, studies=studies_list)
-    import_response = await run_in_threadpool(queue_image_import_request, import_request, headers)
-
-    # Check response gives all to QUEUED
-    if all(item.status == "QUEUED" for item in import_response):
-        logger.info("All studies queued successfully.")
-        return True
-    else:
-        logger.warning("Some studies failed to queue.")
-        return False
+    return await _queue_studies(project_id, failed_accession_numbers, headers)

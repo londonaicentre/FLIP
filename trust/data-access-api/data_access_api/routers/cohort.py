@@ -60,6 +60,7 @@ from data_access_api.services.cohort_snapshot import (
     save_snapshot,
     snapshot_enabled,
 )
+from data_access_api.services.query_cache import forget_cached_result
 from data_access_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
 from data_access_api.utils.internal_auth import authenticate_fl_client, authenticate_internal_service
 from data_access_api.utils.logger import logger
@@ -88,8 +89,8 @@ def _evaluate(action: str, project_id: str | None) -> Decision:
     configuration, and on the row-level routes into a row-count oracle.
 
     ``/cohort`` calls ``validate_query`` before this, so the query's shape is judged the same
-    whatever the policy says; deciding first made an invalid query a 400 when permitted and a
-    403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
+    whatever the policy says; deciding first would make an invalid query a 400 when permitted and
+    a 403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
     query of record, FLIP#857) and decide before reading the frozen membership, so a denied
     project's query never runs and a denial answers the same whether or not a membership exists.
     The one difference left is time: a denial answers without the query's round trip. That
@@ -393,6 +394,12 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         # The log names the class alone for the same reason.
         logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
+
+    if results.suppressed:
+        # A suppressed result is not kept, a zero and a small count alike. A cached zero would hide
+        # rows loaded since (a fresh trust's data, the EHR tutorial's Synthea rows) until a restart,
+        # and keeping one of the two would let a repeat's speed tell them apart (#519).
+        forget_cached_result(safe_query)
 
     logger.info("Cohort query returned results")
     return results

@@ -127,16 +127,19 @@ def requeue_job(job_id: UUID, session: Session) -> bool:
     return result.rowcount == 1  # type: ignore[attr-defined]
 
 
-def remove_job_from_queue(model_id: UUID, session: Session) -> None:
+def remove_job_from_queue(model_id: UUID, session: Session) -> list[JobStatus]:
     """
     Sets the job status to DELETED for all jobs associated with the given model ID.
+
+    A finished job is removed too, which ends its callback credential (``auth.job_callback.reporting_jobs``). It
+    keeps the time it finished.
 
     Args:
         model_id (UUID): The model ID whose jobs are to be removed.
         session (Session): SQLModel session.
 
     Returns:
-        None
+        list[JobStatus]: The status each removed job had, empty when the model had no active job.
 
     Raises:
         DatabaseError: If the update fails at the DB layer.
@@ -148,17 +151,19 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> None:
 
         if not jobs:
             logger.warning(f"No active job found for model id: {model_id}")
-            return
+            return []
 
+        removed = [job.status for job in jobs]
         for job in jobs:
             job.status = JobStatus.DELETED
-            job.completed = datetime.utcnow()
+            job.completed = job.completed or datetime.utcnow()
 
         session.commit()
         logger.info("Set job(s) as deleted")
 
         # Deleting a queued job re-ranks everything behind it.
         log_queue_positions(session)
+        return removed
 
     except SQLAlchemyError as e:
         session.rollback()
@@ -347,7 +352,10 @@ def release_scheduler_for_model(model_id: UUID, session: Session) -> int:
 
 def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
     """
-    Get information for a net by model ID.
+    Get information for the net a model's newest pinned job is on.
+
+    A net stays pinned to the last job it ran until it takes another, so a model started more than once can have
+    an old job pinned to one net and its current job to another.
 
     Args:
         model_id (UUID): The model ID.
@@ -367,12 +375,14 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
             .join(FLScheduler)
             .join(FLJob)
             .where(FLJob.model_id == model_id)
+            .order_by(cast(Column, FLJob.created).desc())
             .limit(1)
         )
         result = session.exec(statement).first()
 
         if not result or not result[0]:
-            logger.error(f"Net not found for model ID: {model_id}")
+            # Not logged here: a model with no net is the normal case for an abort, and the
+            # training start that treats it as a failure logs the exception itself.
             raise NotFoundError(f"Net not found for model ID: {model_id}")
 
         endpoint, name, fl_backend = result

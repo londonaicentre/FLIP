@@ -14,9 +14,10 @@
 
 # Fail fast when a backend's per-net credentials are missing, instead of letting the FL
 # containers crash-loop (FLARE's fl-server logs "start.sh: No such file or directory";
-# Flower's SuperLink dies on an absent TLS cert). Neither backend's credentials are created
-# by `make up` — they come from `make -C fl-services/<backend> provision...`. Net IDs come
-# from NET_ENDPOINTS (same source as _ensure-fl-jobs-dir).
+# Flower's SuperLink dies on an absent TLS cert). They come from
+# `make -C fl-services/<backend> provision NET_NUMBER=<N>`, which a development `make up` runs
+# for each missing net (FL_PROVISION_MISSING, FLIP#2492). Net IDs come from NET_ENDPOINTS (same
+# source as _ensure-fl-jobs-dir).
 #
 # Inputs (passed as environment variables by the Makefile):
 #   FL_BACKEND          nvflare | flower
@@ -24,6 +25,8 @@
 #   FL_PROVISIONED_DIR  per-backend credential root, derived in deploy/fl_backend.mk:
 #                         nvflare → <net>/services/fl-server-<net>/startup/start.sh
 #                         flower  → <net>/certificates/ca.crt
+#   FL_PROVISION_MISSING  1 to provision each missing net first (development, into the
+#                       backend's own workspace); unset elsewhere
 #   FL_API_KEY_GID      development only (unset elsewhere): the gid the FLARE FL API joins
 #                       (group_add), which must own and be able to read its admin client.key
 
@@ -73,15 +76,26 @@ if [ -z "${nets}" ]; then
     exit 1
 fi
 
-missing=""
-for net in ${nets}; do
-    marker="${FL_PROVISIONED_DIR}/${net}/$(printf '%s' "${marker_suffix}" | sed "s/NET/${net}/g")"
-    [ -f "${marker}" ] || missing="${missing} ${net}"
-done
+missing_nets() {
+    local net marker
+    for net in ${nets}; do
+        marker="${FL_PROVISIONED_DIR}/${net}/$(printf '%s' "${marker_suffix}" | sed "s/NET/${net}/g")"
+        [ -f "${marker}" ] || printf ' %s' "${net}"
+    done
+}
+
+missing=$(missing_nets)
+if [ -n "${missing}" ] && [ "${FL_PROVISION_MISSING:-}" = 1 ]; then
+    for net in ${missing}; do
+        echo "🔐 First run: provisioning FL ${net} (${FL_BACKEND})"
+        make --no-print-directory -C "fl-services/${FL_BACKEND}" provision NET_NUMBER="${net#net-}" >/dev/null
+    done
+    missing=$(missing_nets)
+fi
 
 if [ -n "${missing}" ]; then
     echo "❌ ${missing_desc} for net(s):${missing}" >&2
-    echo "   ${missing_hint} and are NOT created by 'make up'." >&2
+    echo "   ${missing_hint}." >&2
     echo "   Provision first:" >&2
     printf '%s\n' "${provision_cmds}" >&2
     echo "   See ${backend_readme}." >&2

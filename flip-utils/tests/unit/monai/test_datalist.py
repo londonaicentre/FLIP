@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pandas as pd
 import pytest
+import requests
 
 nib = pytest.importorskip("nibabel")
 
@@ -25,6 +26,7 @@ from flip.constants.flip_constants import ResourceType  # noqa: E402
 from flip.monai.datalist import DatalistError, build_datalist, pair_siblings, split_cohort, stem_of  # noqa: E402
 from flip.monai.overlay import ImagingBinding, OverlayError, parse_overlay  # noqa: E402
 from tests.unit.monai.test_overlay import VALID, _with  # noqa: E402
+from tests.unit.test_studies import _http_error  # noqa: E402
 
 
 def _binding(resource: str, **patterns: str) -> ImagingBinding:
@@ -154,7 +156,7 @@ def test_drops_are_counted_and_good_items_kept(tmp_path: Path):
     _nii(acc / "label_mis.nii.gz", shape=(8, 8, 5))
     (acc / "input_bad.nii.gz").write_bytes(b"not a nifti")
     (acc / "label_bad.nii.gz").write_bytes(b"not a nifti")
-    folders = {"ACC1": acc, "ACC2": ConnectionError("imaging-api down")}
+    folders = {"ACC1": acc, "ACC2": _http_error(404)}
 
     items, report = build_datalist(_flip(folders), "p", _cohort("ACC1", "ACC2"), SPLEEN)
 
@@ -165,6 +167,20 @@ def test_drops_are_counted_and_good_items_kept(tmp_path: Path):
     assert report.shape_mismatch == 1
     assert report.unreadable == 1
     assert report.images_found == 5
+
+
+@pytest.mark.parametrize(
+    "error",
+    [_http_error(500), _http_error(401), requests.ConnectionError("imaging-api down"), OSError(28, "disk full")],
+    ids=["5xx", "auth", "connection", "disk"],
+)
+def test_a_site_failure_raises_rather_than_shrinking_the_cohort(tmp_path: Path, error: Exception):
+    """Only a study imaging-api has no images for is skipped; any other error is about the site, not the study."""
+    folders = {"ACC1": _spleen_accession(tmp_path, "ACC1", ["a"]), "ACC2": error}
+
+    with pytest.raises(type(error)) as excinfo:
+        build_datalist(_flip(folders), "p", _cohort("ACC1", "ACC2"), SPLEEN)
+    assert excinfo.value is error
 
 
 def test_expected_ndim_none_skips_dimensionality(tmp_path: Path):
@@ -190,10 +206,10 @@ def test_empty_cohort_fails_loudly(tmp_path: Path):
         build_datalist(_flip({}), "p", _cohort(), SPLEEN)
 
 
-def test_every_fetch_failing_fails_loudly_without_the_enrichment_hint():
+def test_every_study_missing_fails_loudly_without_the_enrichment_hint():
     with pytest.raises(DatalistError) as excinfo:
-        build_datalist(_flip({"ACC1": RuntimeError("x")}), "p", _cohort("ACC1"), SPLEEN)
-    assert "1 accession(s) failed to download" in str(excinfo.value)
+        build_datalist(_flip({"ACC1": _http_error(404)}), "p", _cohort("ACC1"), SPLEEN)
+    assert "imaging-api had no images for 1 accession(s)" in str(excinfo.value)
     assert "enrichment" not in str(excinfo.value)
 
 

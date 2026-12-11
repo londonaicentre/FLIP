@@ -211,7 +211,8 @@ template, required files present, template files byte-identical), `test_flower_m
   clip-and-noise cannot be made one, so switch it off in both `pyproject.toml` and `config.toml`
   (the exception to §4's `dp-enabled = true`), refuse a run config that turns it back on, and say
   why. Say in the README which checks are app code and which the trust enforces. The README shows
-  the loop as a Mermaid block and an agreement table in place of a curve.
+  the loop as a figure (a FLIP-themed SVG, `docs/AGENTS.md` "Figures") and an agreement table in place of a
+  curve.
 - **Access-controlled dataset.** The dataset target is a converter from the licence holder's own
   download (`convert-adni-cohort ADNI_DIR=`) into the gitignored data root, refusing any output path
   git tracks; no rows, no synthetic stand-in, tests on invented tables of the same shape, and when the

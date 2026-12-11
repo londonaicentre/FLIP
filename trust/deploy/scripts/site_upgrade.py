@@ -177,15 +177,8 @@ def is_downgrade(current: str, target: str) -> bool:
 
 
 def read_kit(kit_file: Path) -> dict[str, str]:
-    """``KEY=value`` lines of the kit file (comments and blanks skipped; first ``=`` splits)."""
-    out: dict[str, str] = {}
-    for raw in kit_file.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        out[key.strip()] = value
-    return out
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); a missing one raises."""
+    return tkl.read_kit(kit_file)
 
 
 def fetch_hub_version(hub_url: str, timeout: float = _HUB_TIMEOUT_SECONDS) -> str | None:

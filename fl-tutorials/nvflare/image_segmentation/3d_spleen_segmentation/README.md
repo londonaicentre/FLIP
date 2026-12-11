@@ -210,7 +210,7 @@ export XNAT_USER=your-username
 export XNAT_PASS=your-password
 
 make -C fl-tutorials upload-spleen-labels FLIP_PROJECT_ID=<project-uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 ```
 
 `DRY_RUN=1` reports what would happen without changing anything — do that first, then drop it to
@@ -218,8 +218,9 @@ upload.
 
 **Enrich every Trust.** Each Trust's XNAT holds only its own studies, so the project is enriched
 only once all of them are; a Trust left without labels fails training at the zero-pairs guard. The
-`XNAT_URLS` list above is the dev roster — GSTT on 8105, KCH on 8107, the XNAT **web** ports; 8104
-and 8106 are the DICOM receivers and will not answer a REST call — and one invocation covers both. Where the Trusts need different logins, set `XNAT_CREDENTIALS_FILES` to one credentials file per
+`XNAT_URLS` list above is the dev roster — GSTT on 18105, KCH on 18107, xnat-web's plain-HTTP ports on
+the host's loopback (each web port + 10000; the web ports 8105 and 8107 are HTTPS); 8104 and 8106 are the
+DICOM receivers and will not answer a REST call — and one invocation covers both. Where the Trusts need different logins, set `XNAT_CREDENTIALS_FILES` to one credentials file per
 Trust (space-separated) instead. With neither, the upload goes to the single server in `XNAT_HOST`. Sending the
 whole mapping to every Trust is safe: an accession exists at exactly one site, and the others report
 it as "no matching scan".

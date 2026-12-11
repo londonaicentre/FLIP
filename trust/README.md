@@ -574,7 +574,7 @@ own settings, sending the host's public egress IP to the hub team, and `make onb
      first and the node check afterwards (`make -C trust up-trust KIT=<CODE> HUB=prod` is the verb it wraps,
      without either), as a user with
      Docker socket access (on a playbook-provisioned host: `sudo -E make …`, since
-     its login user has none; `-E` keeps `$HOME` so root's docker reuses your GHCR login)
+     its login user has none)
    - Laptop-against-prod: the same command, as yourself
 
    `HUB` names the hub you are joining, and with it the kit-file suffix the

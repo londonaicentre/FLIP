@@ -10,17 +10,9 @@
 # limitations under the License.
 #
 
-from typing import cast
-
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from nvflare.fuel.flare_api.api_spec import JobNotFound
-from starlette.exceptions import HTTPException as StarletteHTTPException
-
-
-def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    e = cast(StarletteHTTPException, exc)
-    return JSONResponse(status_code=e.status_code, content={"detail": e.detail})
 
 
 def value_error_handler(request: Request, exc: ValueError) -> JSONResponse:

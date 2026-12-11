@@ -315,10 +315,13 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
 - ``HUB_DOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
   used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` before v0.18: a Terraform goal stops until an env
   file that still uses the old name is renamed, and the GitHub environment needs a ``HUB_DOMAIN`` variable.
-- **Production:** the edge also serves production FL traffic on 443, which perimeter firewalls that reset TLS on
-  other ports let through. Set ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment so
-  kits dial it; 8002 stays open for trusts set up before, and for a trust that pins ``FL_EDGE_PORT_OVERRIDE=8002``
-  in its kit file (a site-to-site VPN, :ref:`site-to-site-vpn`).
+- **Production:** the edge serves production FL traffic on 8002, and on 443 for trusts whose perimeter firewall
+  resets TLS on other ports. Each listener admits only the trust addresses declared for it. While ``FL_EDGE_PORT``
+  is unset, production kits dial 8002, and a trust admitted on 443 sets ``FL_EDGE_PORT_OVERRIDE=443`` in its kit
+  file. Setting ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment makes 443 every
+  kit's port. Do that only once every production trust either has its address on the 443 listener or pins
+  ``FL_EDGE_PORT_OVERRIDE=8002`` (a trust on a site-to-site VPN, :ref:`site-to-site-vpn`, or one whose firewall
+  opens only 8002): a trust with neither loses its FL connection.
 - **Staging only:** the edge serves staging FL traffic on port 8003, while the staging FL server still listens on
   8002. Keep ``FL_SERVER_PORT=8002`` and set ``FL_EDGE_PORT=8003`` in ``.env.stag``; ``sync-trust-kit`` copies
   it into each kit and refuses to run on ``HUB=stag`` without it. Set the same value as the ``FL_EDGE_PORT``

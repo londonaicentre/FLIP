@@ -227,11 +227,10 @@ describe("ProjectStatus", () => {
         });
 
         it("renders the empty-state import bar for every card so the footer pins to the bottom", () => {
-            // Cards used to short-circuit the bar when importStatus was absent,
-            // which left "Awaiting creation" floating mid-card next to a tall
-            // sibling in the grid. Bar is now always rendered, with the
-            // "— / no imports yet" branch covering both incomplete-creation
-            // and completed-but-no-imports trusts.
+            // Without the bar when importStatus is absent, "Awaiting creation"
+            // would float mid-card next to a tall sibling in the grid. The bar
+            // always renders, with the "— / no imports yet" branch covering both
+            // incomplete-creation and completed-but-no-imports trusts.
             const wrapper = mountProjectStatus(true);
 
             expect(wrapper.find("[data-test=import-bar-trust-1]").exists()).toBe(true);
@@ -541,6 +540,14 @@ describe("ProjectStatus — XNAT import error states (FLIP#1022)", () => {
 
             expect(wrapper.find("[data-test=last-known-tag-trust-1]").text()).toBe("Last known");
             expect(wrapper.find("[data-test=import-count-trust-1]").text()).toMatch(/at \d{2}:\d{2}/);
+        });
+
+        it("reads the API's offset-less last-seen time as UTC, not browser-local time", () => {
+            // flip-api stores it without a time zone. 13:58 UTC is 14:58 in London in August.
+            mockSwrvData.value = [trustInState("unreachable", { lastSeenAt: "2026-08-21T13:58:00" })];
+            const wrapper = mountProjectStatus();
+
+            expect(wrapper.find("[data-test=import-count-trust-1]").text()).toContain("at 14:58");
         });
 
         it("omits the timestamp when the counts have never been confirmed", () => {

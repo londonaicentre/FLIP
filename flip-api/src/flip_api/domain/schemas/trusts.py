@@ -18,7 +18,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flip_api.domain.schemas.status import DecisionMaker
-from flip_api.domain.schemas.types import TrimStr
 
 # ---------------------------------------------------------------------------
 # Automatic upgrades (trust auto-upgrade)
@@ -68,10 +67,6 @@ class UpgradeBlocker(StrEnum):
 
 # The codes the agent may report: its own view of the site, never the hub's job/window findings.
 REPORTABLE_BLOCKERS = frozenset({UpgradeBlocker.SITE_UNHEALTHY})
-
-
-class UpdateTrustStatusSchema(BaseModel):
-    fl_client_endpoint: TrimStr = Field(..., description="'fl_client_endpoint' is required")
 
 
 def _check_timezone(name: str) -> str:
@@ -133,6 +128,10 @@ class AutoUpgradeView(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     enabled: bool
+    # Whether an upgrade agent has ever asked for this trust's policy. The hub does not record how a trust is
+    # deployed; a trust no agent has checked in for (Docker Compose, or a chart without the agent) cannot upgrade
+    # itself, so the UI does not offer it the switch.
+    agent_seen: bool = Field(default=False, alias="agentSeen")
     target_release: str | None = Field(default=None, alias="targetRelease")
     current_release: str | None = Field(default=None, alias="currentRelease")
     window_start: str | None = Field(default=None, alias="windowStart")

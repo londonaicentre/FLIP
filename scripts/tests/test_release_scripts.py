@@ -63,6 +63,8 @@ MINTED = {
     "AES_KEY_BASE64": "aes-SECRET",  # pragma: allowlist secret
     "ADMIN_USER_PASSWORD": "admin-SECRET",  # pragma: allowlist secret
     "FL_API_KEY": "flk-SECRET",  # pragma: allowlist secret
+    "KEYCLOAK_ADMIN_PASSWORD": "kc-admin-SECRET",  # pragma: allowlist secret
+    "KEYCLOAK_ADMIN_CLIENT_SECRET": "kc-client-SECRET",  # pragma: allowlist secret
 }
 
 
@@ -106,6 +108,9 @@ class Instance(unittest.TestCase):
 
         assert len(base64.b64decode(env["AES_KEY_BASE64"])) == 32
         assert len(env["FL_API_KEY"]) >= 32
+        # Compose refuses to run without them, and the unit gate runs before `make up` mints them.
+        assert len(env["KEYCLOAK_ADMIN_PASSWORD"]) >= 32
+        assert len(env["KEYCLOAK_ADMIN_CLIENT_SECRET"]) >= 32
 
     def test_unknown_placeholder_is_refused(self):
         refused(instance.hub_env, HUB_EXAMPLE + "\nNEW_SECRET=<fill-me>\n", "x", 10000, MINTED)
@@ -1084,6 +1089,10 @@ class Preflight(unittest.TestCase):
         names = {d.name for d in tutorials.tutorial_dirs()}
         assert names <= inputs.keys(), names - inputs.keys()
         assert preflight.dataset_of(next(iter(inputs["xray_classification"]))) == "xrays_mini_300"
+
+    def test_an_output_folder_under_data_is_not_a_required_input(self):
+        paths = preflight.tutorial_inputs()["totalsegmentator_inference"]
+        assert "masks" not in {p.name for p in paths}
 
     def test_the_access_controlled_datasets_come_from_the_simulator_script(self):
         assert preflight.access_controlled() == {"ad_biomarkers"}

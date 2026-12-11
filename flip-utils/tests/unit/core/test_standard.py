@@ -634,9 +634,10 @@ class TestFLIPStandardProdUpdateStatus:
                 },
                 False,
             ),
+            ({"side_effect": HTTPError("no response")}, False),
             ({"side_effect": ConnectionError("hub unreachable")}, False),
         ],
-        ids=["accepted", "http-error", "unreachable"],
+        ids=["accepted", "http-error", "http-error-without-response", "unreachable"],
     )
     def test_update_status_says_whether_the_hub_accepted_it(self, flip_prod, put, accepted):
         """A failed update is logged, not raised, so a caller that cannot lose it needs the answer to retry on."""
@@ -798,12 +799,11 @@ class TestFLIPStandardProdSendMetrics:
         failure = HTTPError("no response")
         with (
             patch("flip.core.standard.requests.post", side_effect=failure),
-            patch.object(flip_prod.logger, "error") as error,
             patch.object(flip_prod.logger, "exception") as logged,
         ):
             flip_prod.send_metrics("Trust_1", "550e8400-e29b-41d4-a716-446655440000", "loss", 0.5, 2)
-            assert "status code unknown" in error.call_args.args[0]
-            logged.assert_called_once_with(failure)
+            logged.assert_called_once()
+            assert logged.call_args.args[1:] == ("loss", "Trust_1", "550e8400-e29b-41d4-a716-446655440000")
 
     def test_schema_validation_failure_is_non_fatal(self, flip_prod):
         with patch("flip.core.standard.requests.post") as post, patch.object(flip_prod.logger, "warning") as warning:
@@ -951,7 +951,7 @@ class TestFLIPStandardProdCleanup:
         cleanup_dir = tmp_path / "to_cleanup"
 
         with patch("flip.core.standard.shutil.rmtree", side_effect=OSError("permission denied")) as mock_rmtree:
-            with pytest.raises(Exception, match="Failed to clean up path"):
+            with pytest.raises(OSError, match="permission denied"):
                 flip_prod.cleanup(cleanup_dir)
 
             mock_rmtree.assert_called_once_with(cleanup_dir)

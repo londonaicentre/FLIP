@@ -22,8 +22,12 @@ Each item links to the technical page behind it, so the engineer who installs th
 list.
 
 A tick means the item is done or formally agreed, not planned. The single hardest prerequisite is the first one in
-:ref:`readiness-clinical-data`: the trust's clinical records must already be in the OMOP Common Data Model, with
-imaging linked by accession number. Without that there is nothing for FLIP to query.
+:ref:`readiness-clinical-data`: the trust's clinical records must already be in the OMOP Common Data Model. Without
+that there is nothing for FLIP to query. Imaging projects also need each imaging study linked to the records by its
+accession number.
+
+A trust can join with health records alone, and take part in any project that uses no images. It then skips the
+imaging items: :ref:`readiness-health-records-only` lists what applies.
 
 .. contents:: On this page
    :local:
@@ -71,14 +75,15 @@ preparation, and it takes far longer than the install.
    * - 2
      - Prepare the clinical data
      - Data or informatics team
-     - Records are in OMOP with the imaging extension and the accession-number column filled; vocabulary licences
-       are in hand (:ref:`readiness-clinical-data`).
+     - Records are in OMOP and vocabulary licences are in hand. For imaging, the imaging extension and the
+       accession-number column are filled too (:ref:`readiness-clinical-data`).
      - Months for a trust new to OMOP; weeks for one that already runs it
    * - 3
      - Prepare imaging and network
      - PACS manager, network team
      - The PACS will serve FLIP's node by accession number, and the firewall allows the outbound destinations
-       (:ref:`readiness-imaging`, :ref:`readiness-network`).
+       (:ref:`readiness-imaging`, :ref:`readiness-network`). A trust with health records alone needs only the
+       firewall.
      - Weeks, through the trust's change process
    * - 4
      - Provide the host
@@ -95,8 +100,8 @@ preparation, and it takes far longer than the install.
    * - 6
      - First project
      - Trust Admin, researcher
-     - A researcher stages a project at the trust, the Trust Admin approves it, the first images are pulled and
-       the first training round runs.
+     - A researcher stages a project at the trust, the Trust Admin approves it, the first images are pulled (for
+       an imaging project) and the first training round runs.
      - Days
 
 Phases 2, 3 and 4 can run in parallel once phase 1 has decided to proceed. Phase 5 cannot start until phases 2 to 4
@@ -156,16 +161,10 @@ Clinical data
 FLIP asks every trust the same cohort question in the same language, and that language is the OMOP Common Data
 Model. A trust whose records are not in OMOP cannot answer any cohort query, so no project can use it.
 
+Every trust:
+
 - ☐ **The trust's clinical records are in an OMOP database.** OMOP CDM version 5.4, in PostgreSQL. FLIP reads it
   through a read-only account and writes nothing back. See :doc:`../components/component-omop-database`.
-- ☐ **The imaging extension is present.** The MI-CDM tables that describe imaging studies exist and are filled, so an
-  imaging study is a row a cohort query can find (:ref:`omop-micdm`).
-- ☐ **Every imaging row carries the study's accession number**, exactly as the PACS knows it. This column is FLIP's
-  own addition to the standard model, so a standard OMOP conversion does not create it; the data team adds and fills
-  it. It is the only link between a patient's records and their images. A row without it, or with a value the PACS
-  does not recognise, is a study FLIP can never pull, and nobody is told. :ref:`omop-accession-id` has the rules.
-- ☐ **Pseudonymisation is consistent on both sides.** Either records and images are both pseudonymised the same way,
-  or neither is. A mismatch breaks the link above.
 - ☐ **The conversion covers what researchers will ask for.** FLIP's own cohort queries use the person, condition,
   procedure, observation, visit and imaging tables. The more of the record and the more years the conversion
   covers, the more projects the trust can take part in. FLIP sets no minimum beyond the tables above.
@@ -187,6 +186,17 @@ Model. A trust whose records are not in OMOP cannot answer any cohort query, so 
 
   The list of vocabularies FLIP's queries need, and how to load them, are in step 7 of :doc:`onboarding-a-trust`.
 
+Only a trust that offers imaging, in addition:
+
+- ☐ **The imaging extension is present.** The MI-CDM tables that describe imaging studies exist and are filled, so an
+  imaging study is a row a cohort query can find (:ref:`omop-micdm`).
+- ☐ **Every imaging row carries the study's accession number**, exactly as the PACS knows it. This column is FLIP's
+  own addition to the standard model, so a standard OMOP conversion does not create it; the data team adds and fills
+  it. It is the only link between a patient's records and their images. A row without it, or with a value the PACS
+  does not recognise, is a study FLIP can never pull, and nobody is told. :ref:`omop-accession-id` has the rules.
+- ☐ **Pseudonymisation is consistent on both sides.** Either records and images are both pseudonymised the same way,
+  or neither is. A mismatch breaks the link above.
+
 .. _readiness-imaging:
 
 *******
@@ -198,6 +208,9 @@ Imaging
 The node contains an imaging archive (XNAT) that asks the trust's PACS for an approved project's studies by
 accession number, removes identifying fields from the image headers as they arrive, and stores the images for
 training. The PACS team has to let that happen.
+
+A trust with health records alone skips this section. Its node still installs the imaging archive, which stays
+idle.
 
 - ☐ **The PACS answers a study-level query by accession number.** Standard DICOM networking (C-FIND and C-MOVE).
   Every mainstream PACS does this; the question is whether the trust's configuration allows it for a new node.
@@ -224,8 +237,9 @@ into the trust. The firewall must allow a short list of outbound destinations. T
 have been tested behind a deny-everything firewall, is on :ref:`deploy-trust-node-network`.
 
 - ☐ **Outbound HTTPS to the Central Hub**, and to the hub's separate federated-learning endpoint. The addresses and
-  port come with the trust's kit. On the production hub both are TLS on port 443, so the usual "outbound 443" rule
-  covers them. The federated-learning connection must also be exempt from TLS inspection.
+  port come with the trust's kit. The hub is HTTPS on port 443. The federated-learning endpoint is TLS on port 8002
+  on production (8003 on staging), or on 443 for a site whose firewall passes TLS only on 443 (see below). The
+  federated-learning connection must also be exempt from TLS inspection.
 - ☐ **Outbound access to the container registries and package sources** the node installs and updates from, as
   listed on :ref:`deploy-trust-node-network`. A trust with no route to the registries needs a mirror; see
   :doc:`deploy-flip-node-in-tre`.
@@ -248,8 +262,8 @@ yours needs more. Settle them before the node is built:
   route for this traffic needs a site-to-site VPN (:ref:`site-to-site-vpn`).
 - **Does the firewall classify traffic by application?** Palo Alto, Fortinet and Check Point devices do. A rule that
   allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection
-  opens, the TLS handshake starts, and the connection is reset with nothing read back. The FL endpoint listens on
-  443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
+  opens, the TLS handshake starts, and the connection is reset with nothing read back. The production FL endpoint
+  also listens on 443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
   carries HTTPS. A trust that dials another port needs the ``ssl`` application allowed on it, or an application
   override.
 - **Is outbound TLS decrypted?** Then the FL endpoint needs an exemption. The FL client accepts only the hub's
@@ -263,8 +277,8 @@ yours needs more. Settle them before the node is built:
 
 The request itself, in a form a firewall team can copy:
 
-   From the FLIP node to the FL endpoint host, at its fixed address, TCP 443,
-   TLS, exempt from decryption.
+   From the FLIP node to the FL endpoint host, at its fixed address, TCP 8002
+   (or 443, see below), TLS, exempt from decryption.
 
 .. _readiness-fl-port-check:
 
@@ -279,7 +293,8 @@ added yours. These two commands use public test servers instead, and can run fro
    openssl s_client -connect badssl.com:443 </dev/null              # TLS on 443
 
 If the first is reset (``errno=104``, no certificate) and the second returns a certificate, the firewall passes TLS
-only on 443. Keep the kit's default FL port, 443. Once the address is admitted, the check on
+only on 443. Tell the FLIP team: they admit the trust's address on production's 443 listener, and the kit file
+sets ``FL_EDGE_PORT_OVERRIDE=443``. Once the address is admitted, the check on
 :ref:`deploy-trust-node-network` tests the FL endpoint itself.
 
 On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe the hub, the FL
@@ -315,12 +330,14 @@ How big the server must be depends on the kind of projects the trust wants to ta
      - FLIP's X-ray classification and fine-tuning examples; the fine-tuning example needs about 15 GB of free
        disk, of which the dataset is about 6 GB
    * - **3D imaging**: segmentation of CT or MRI volumes
-     - One GPU with 24 GB of memory or more
-     - FLIP's prostate segmentation example is planned for a 24 GB GPU; deeper configurations no longer fit
+     - One GPU with 16 GB of memory or more
+     - FLIP's prostate segmentation example peaks at about 12 GB of GPU memory per site, and its spleen segmentation
+       and TotalSegmentator examples at about 3 GB
    * - **Generative models**: diffusion models trained on the trust's images
-     - One GPU with 32 GB of memory, or more
-     - FLIP's brain MRI diffusion example used about 10 GB of GPU memory per site at the smallest batch size and
-       trained for 12 hours (autoencoder stage) plus 6 hours (diffusion stage) on a 32 GB workstation GPU
+     - One GPU with 24 GB of memory, or more
+     - FLIP's brain MRI diffusion example used about 10 GB of GPU memory per site at the smallest batch size and about
+       20 GB at the batch size its README recommends, and trained for 12 hours (autoencoder stage) plus 6 hours
+       (diffusion stage) on a 32 GB workstation GPU
 
 Whatever the tier:
 
@@ -344,6 +361,45 @@ Instead of a single server, a trust can use:
   (:doc:`deploy-flip-node-azure`) or AKS cluster (:doc:`deploy-flip-node-azure-aks`);
 - a Trusted Research Environment, where governance bars live access to the hospital systems. The node then runs
   inside the TRE against a project-specific extract that the TRE operator loads (:doc:`deploy-flip-node-in-tre`).
+
+.. _readiness-health-records-only:
+
+**********************************
+A trust with health records alone
+**********************************
+
+A trust whose records are in OMOP but which offers no imaging can join FLIP and take part in any project that uses
+no images, such as a risk-prediction model trained on coded diagnoses and visits. Researchers create such projects
+with imaging turned off.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Applies
+     - Notes
+   * - :ref:`readiness-governance`
+     - All of it. The records are patient data, whether or not images come with them.
+   * - :ref:`readiness-clinical-data`
+     - The items for every trust: the OMOP database, the conversion's coverage and the vocabularies.
+   * - :ref:`readiness-network`
+     - All of it. The node makes the same outbound connections.
+   * - :ref:`readiness-hardware`
+     - The health-record tier: no GPU is needed.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Does not apply
+     - Why
+   * - The imaging extension, the accession number and the pseudonymisation items in :ref:`readiness-clinical-data`
+     - They link records to images, and there are none.
+   * - :ref:`readiness-imaging`
+     - Nothing is pulled from the PACS. The node still installs its imaging archive, which stays idle.
+
+If the trust adds imaging later, the imaging items apply from then on, and it takes part in imaging projects only
+once they are ticked.
 
 .. _readiness-pilot:
 

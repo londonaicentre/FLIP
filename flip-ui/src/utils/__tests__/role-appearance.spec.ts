@@ -14,8 +14,8 @@
 import { ROLE_TONES, roleTone, roleToneName, userInitials } from "@/utils/role-appearance";
 
 describe("ROLE_TONES", () => {
-    it("defines the five handoff tones plus brand gold with fg/bg/ring hex values", () => {
-        expect(Object.keys(ROLE_TONES).sort()).toEqual(["gold", "gray", "magenta", "navy", "purple", "steel"]);
+    it("defines a tone per role with fg/bg/ring hex values", () => {
+        expect(Object.keys(ROLE_TONES).sort()).toEqual(["gold", "gray", "magenta", "steel"]);
         for (const tone of Object.values(ROLE_TONES)) {
             expect(tone.fg).toMatch(/^#[0-9A-F]{6}$/i);
             expect(tone.bg).toMatch(/^#[0-9A-F]{6}$/i);
@@ -40,9 +40,9 @@ describe("roleToneName", () => {
         });
     });
 
-    it("never hands an unknown role the Trust Admin gold", () => {
+    it("gives any other role name gray", () => {
         for (const name of ["Data Steward", "Manager", "Trust Liaison", "Auditor", "Guest"]) {
-            expect(roleToneName(name)).not.toBe("gold");
+            expect(roleToneName(name)).toBe("gray");
         }
     });
 
@@ -55,13 +55,6 @@ describe("roleToneName", () => {
         expect(roleToneName("")).toBe("gray");
         expect(roleToneName(undefined)).toBe("gray");
         expect(roleToneName(null)).toBe("gray");
-    });
-
-    it("assigns unknown roles a stable, deterministic tone", () => {
-        const first = roleToneName("Data Steward");
-        const second = roleToneName("Data Steward");
-        expect(first).toBe(second);
-        expect(Object.keys(ROLE_TONES)).toContain(first);
     });
 });
 

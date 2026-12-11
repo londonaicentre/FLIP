@@ -142,6 +142,12 @@ class TestView:
         v = self._view(_trust(auto_upgrade_enabled=False))
         assert (v.state, v.blockers) == ("PENDING", [])
 
+    def test_says_whether_an_agent_has_ever_checked_in(self):
+        # A trust no agent has asked for (Docker Compose, or a chart without it) is not offered the switch.
+        assert self._view(_trust(upgrade_agent_seen_at=None)).agent_seen is False
+        stale = datetime.utcnow() - timedelta(days=30)
+        assert self._view(_trust(upgrade_agent_seen_at=stale)).agent_seen is True
+
     def test_agent_offline_is_a_blocker_when_stale(self):
         v = self._view(_trust(auto_upgrade_enabled=True, upgrade_agent_seen_at=datetime.utcnow() - timedelta(hours=9)))
         assert "AGENT_OFFLINE" in v.blockers

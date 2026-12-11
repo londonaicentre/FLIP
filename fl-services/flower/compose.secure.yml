@@ -27,8 +27,6 @@ services:
     build:
       context: ../../
       dockerfile: fl-services/flower/fl-base/Dockerfile
-      args:
-        LOCAL_DEV: ${LOCAL_DEV:-false}
     profiles: ["build-only"]
 
   fl-api:
@@ -196,7 +194,7 @@ services:
       - superlink:9092
       - --auth-supernode-private-key
       - /keys/supernode_credentials_1
-      # flwr>=1.36 split the old --clientappio-api-address into --host/--port;
+      # flower-supernode takes its ClientAppIo API address as --host/--port;
       # host stays at flower-supernode's own 127.0.0.1 default (loopback-only,
       # never overridden in any FLIP env file).
       - --port
@@ -249,7 +247,7 @@ services:
       - superlink:9092
       - --auth-supernode-private-key
       - /keys/supernode_credentials_2
-      # flwr>=1.36 split the old --clientappio-api-address into --host/--port;
+      # flower-supernode takes its ClientAppIo API address as --host/--port;
       # host stays at flower-supernode's own 127.0.0.1 default (loopback-only,
       # never overridden in any FLIP env file).
       - --port
