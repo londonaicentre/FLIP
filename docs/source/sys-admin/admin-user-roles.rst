@@ -168,7 +168,8 @@ only read. Editing, staging or deleting the project itself stays with the owner 
    (editing, staging, deleting, submitting cohort queries) even after being demoted to Viewer. Demotion only stops
    them creating new projects, writing to projects they do not own, and adding members to their own projects.
 
-   To fully remove a former owner's access, transfer the project to another user or delete it.
+   A project cannot be moved to another owner. To remove a former owner's access, disable their account (their
+   projects stay, and admins can still manage them) or delete the project.
 
 .. _disable-or-delete-a-user:
 
@@ -208,8 +209,8 @@ disable, enable or delete your own account. Ask another admin to do it.
      - Not possible. Register the person again as a new user.
 
 The hub refuses a delete while the user still owns a project that is not deleted, or is a Trust Admin. The refusal
-names the projects and trusts. Transfer or delete those projects, or move the Trust Admin to another role, then delete
-the user.
+names the projects and trusts. Delete those projects, or move the Trust Admin to another role, then delete the user.
+A project cannot be moved to another owner, so to keep a user's projects, leave the account disabled instead.
 
 Each delete is written to the users audit trail, with the admin who made it and the user's name at the time.
 
