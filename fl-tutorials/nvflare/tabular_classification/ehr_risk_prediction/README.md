@@ -124,10 +124,17 @@ prevalence stay comparable.
 
 ## The model
 
-A one-hidden-layer MLP — `Linear(n_features, 32) → ReLU → Dropout(0.2) → Linear(32, 1)`, ~350
-parameters — effectively a small, regularised logistic regression with a non-linearity. Both backends
-build it from the same factory and exchange plain torch **state-dicts**, which is why the model is
-torch rather than scikit-learn.
+`config.json`'s `MODEL` key picks one of two models:
+
+| `MODEL` | Model | Parameters |
+| --- | --- | --- |
+| `mlp` (shipped) | `Linear(n_features, 32) → ReLU → Dropout(0.2) → Linear(32, 1)` | about 420 |
+| `logistic` | Logistic regression: `Linear(n_features, 1)` | 12 |
+
+Both are plain torch modules, so both backends build them from the same factory and exchange
+**state-dicts**, which is why the models are torch rather than scikit-learn. To compare the two on
+the platform, upload the app twice into one project, once with each value: both models then train
+on the same approved cohort.
 
 ## Metrics and best-model selection
 
@@ -138,11 +145,50 @@ imaging tutorials. On a split containing only one class, AUROC is undefined: it 
 
 ## Expected performance
 
-On the reference Synthea cohort, the aggregated global model reaches roughly **0.87–0.99 held-out
-AUROC** after the default 5 rounds (mean 0.94 over five seeds, simulator, 2 sites; prediabetes is a
-strong, early predictor in Synthea's disease modules). Model capacity and training length matter
-here: the shipped config (hidden layer of 32, 8 local epochs × 5 global rounds, LR 0.02 → 0.001) was
-tuned for this — a narrower 16-unit layer or a single epoch/round plateaus markedly lower.
+On the reference Synthea cohort (16,593 adults at risk, 578 diagnosed in follow-up) the aggregated
+global model reaches about **0.72 held-out AUROC** after the default 5 rounds, and between 0.68 and
+0.76 depending on the seed. A simulator run with the shipped seed gives 0.72 at site 1 and 0.77 at
+site 2, in about a minute on a laptop CPU. Each site's held-out split holds about 58 diagnosed
+persons, so two runs that differ by 0.02 are not different.
+
+![ROC curves: logistic regression against the MLP, and the MLP trained at each site alone, federated and on pooled data](docs/model_comparison.png)
+
+*Left: the two models `config.json`'s `MODEL` key offers, trained federated across two like-for-like
+sites. Right: the MLP trained three ways when one site holds the younger half of the cohort and the
+other the older half. Held-out persons of both sites together, mean and ± 1 SD over 10 seeds.*
+
+| Sites | Model | Trained | AUROC, both sites | Site 1 | Site 2 |
+| --- | --- | --- | --- | --- | --- |
+| like-for-like | Logistic regression | each site alone | 0.706 ± 0.021 | 0.705 ± 0.022 (own site) | 0.707 ± 0.022 (the other site) |
+| like-for-like | Logistic regression | federated | 0.709 ± 0.022 | 0.701 ± 0.029 | 0.718 ± 0.033 |
+| like-for-like | Logistic regression | pooled data | 0.708 ± 0.021 | 0.700 ± 0.029 | 0.717 ± 0.033 |
+| like-for-like | MLP | each site alone | 0.702 ± 0.017 | 0.699 ± 0.019 (own site) | 0.708 ± 0.018 (the other site) |
+| like-for-like | MLP | federated | 0.720 ± 0.019 | 0.708 ± 0.024 | 0.734 ± 0.025 |
+| like-for-like | MLP | pooled data | 0.719 ± 0.018 | 0.707 ± 0.022 | 0.734 ± 0.029 |
+| younger / older | Logistic regression | each site alone | 0.653 ± 0.018 | 0.709 ± 0.027 (own site) | 0.572 ± 0.022 (the other site) |
+| younger / older | Logistic regression | federated | 0.687 ± 0.019 | 0.669 ± 0.042 | 0.674 ± 0.031 |
+| younger / older | Logistic regression | pooled data | 0.709 ± 0.020 | 0.690 ± 0.041 | 0.684 ± 0.029 |
+| younger / older | MLP | each site alone | 0.628 ± 0.019 | 0.680 ± 0.026 (own site) | 0.553 ± 0.017 (the other site) |
+| younger / older | MLP | federated | 0.670 ± 0.013 | 0.634 ± 0.047 | 0.685 ± 0.028 |
+| younger / older | MLP | pooled data | 0.716 ± 0.015 | 0.680 ± 0.050 | 0.704 ± 0.017 |
+
+What the comparison shows:
+
+- **The two models score the same.** The MLP's 0.01 lead over logistic regression is inside the
+  spread between seeds. The signal in these eleven features is close to linear.
+- **Like-for-like sites gain little from federation.** A site with 8,000 persons already has enough
+  data, so its own model matches the federated and the pooled one.
+- **Sites that differ are where federation pays.** A model trained on the younger site alone scores
+  0.55 on the older site's persons. The federated model scores 0.67 across both, against 0.63 for a
+  site alone.
+- **Federated stays below pooled when the sites differ** (0.67 against 0.72). Each site standardises
+  its features with its own statistics, so the same standardised age means a different age at each
+  site. Federated statistics would close part of that gap; the tutorial keeps per-site scaling for
+  simplicity.
+
+The figure and table come from `make comparison-figure` in this directory (about 6 minutes on a
+laptop CPU). It trains with the app's own modules and hyperparameters and averages weights as the
+FedAvg recipe does, outside the simulator; the simulator run above is the check that the two agree.
 
 The learning-rate decay restarts every global round: each round runs `LR_START` → `LR_END` over its
 `LOCAL_ROUNDS` local epochs, the same schedule as the Flower twin. The Adam optimizer is kept across
