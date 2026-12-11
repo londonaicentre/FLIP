@@ -35,7 +35,8 @@ host itself needs:
   **5 seconds** ahead of its own, and the node's log does not say why (:ref:`ts-fl-clock-ahead`).
 - **Docker in swarm mode, as a manager** (XNAT's Container Service runs its jobs as swarm services; details under
   `Access the operator needs`_).
-  The readiness checklist tells you if it is missing; the one-off fix is ``docker swarm init``.
+  The readiness checklist tells you if it is missing; the one-off fix, which keeps the swarm's ports on loopback, is
+  ``docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377`` (`Swarm on loopback`_).
 - **A writable directory for FLIP**, default ``/opt/flip``, with the sub-directories the stack mounts. The
   :gh:`on-prem Ansible playbook <trust/deploy/ansible/onprem.yml>` creates them and shows the full list.
 - **For GPU training or evaluation:** an NVIDIA GPU on driver **580 or newer** (check *Driver Version* in
@@ -52,8 +53,9 @@ Access the operator needs
 
 No FLIP command on this page runs ``sudo`` itself. The account that runs them needs:
 
-- **Docker socket access**: ``docker ps`` works, and the daemon is in swarm mode as a manager (``docker swarm init``
-  once makes it one; a worker node cannot create the Container Service's swarm services). Socket access is root-equivalent on the host, so granting it is the host owner's decision, not FLIP's.
+- **Docker socket access**: ``docker ps`` works, and the daemon is in swarm mode as a manager (the init under
+  `Swarm on loopback`_ once makes it one; a worker node cannot create the Container Service's swarm services). Socket
+  access is root-equivalent on the host, so granting it is the host owner's decision, not FLIP's.
 - **Bind-mount directories owned by the uid of the container that writes them.** Two ways to get there:
 
   - **Run the containers as yourself.** Set ``FLIP_UID`` and ``FLIP_GID`` in the kit to your own ids (``id -u``,
@@ -153,6 +155,54 @@ How you run the commands on this page depends on the host:
 
 Rootless Docker is untested and not supported: its container uids map to subordinate ids of your account, so
 ``FLIP_UID`` would have to name container root, which has never been tested.
+
+.. _onprem-swarm-loopback:
+
+*****************
+Swarm on loopback
+*****************
+
+Only this host's XNAT uses the swarm: its Container Service creates each job as a swarm service through the local
+Docker socket, and no other host joins. So the swarm's ports stay on loopback:
+
+.. code-block:: shell
+
+   docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
+
+Its manager port (2377/tcp) and its gossip port (7946/tcp and udp) then listen on ``127.0.0.1`` only. A plain
+``docker swarm init``, or ``--advertise-addr 127.0.0.1`` without ``--listen-addr``, leaves both open on every
+interface. The readiness checklist's *Docker swarm* row warns when either listens beyond loopback.
+
+No flag moves 4789/udp, the VXLAN port of the swarm's overlay networks: whenever it is open, the kernel binds it on
+every interface (``--data-path-addr 127.0.0.1`` included). FLIP's jobs use no overlay network, but **the host firewall
+must not admit 4789/udp from the network**. To see what the swarm listens on:
+
+.. code-block:: shell
+
+   ss -lntu | grep -E ':(2377|7946|4789)\b'
+
+Move a host that is already in a swarm
+======================================
+
+``docker swarm update`` cannot change where a swarm listens, so a host initialised the old way leaves the swarm and
+initialises it again. Leaving deletes everything the swarm holds: its services (a Container Service job still running is lost),
+its overlay networks (``ingress`` included), its secrets and its configs. Containers outside the swarm, bridge
+networks, volumes and images stay. Do it only:
+
+- on a trust at release v0.18.0 or later. Before that (FLIP#2356) XNAT itself ran as a swarm stack on an overlay
+  network, which leaving would remove: upgrade first (:doc:`/sys-admin/admin-upgrading-sites`);
+- when ``docker service ls`` lists nothing, so no job is running, and ``docker network ls --filter driver=overlay``
+  lists ``ingress`` alone;
+- on a swarm that is this host's alone (``docker info --format '{{.Swarm.Nodes}}'`` prints ``1``). A swarm shared with
+  other hosts must stay reachable by them: admit 2377/tcp and 7946/tcp+udp from those hosts only.
+
+.. code-block:: shell
+
+   docker swarm leave --force
+   docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
+
+Then run the readiness checklist again (``make onboard-onprem-trust KIT=<CODE>``): its *Docker swarm* row passes
+without a warning.
 
 .. _onprem-forward-proxy:
 
@@ -394,10 +444,11 @@ Otherwise the host owner first runs ``make -C trust prepare-host-dirs KIT=<CODE>
    make up-onprem-trust KIT=<CODE>        # starts only if every check passes
 
 Both default to the production hub (``HUB=prod``); add ``HUB=stag`` for staging. The checklist prints a ✅ or ❌ for
-each precondition: the host's Ubuntu release (a warning only), the kit file, Docker swarm, the hub-shared settings
-and credentials being filled in, the hub API and the FL endpoint reachable from this host (the image registries too,
-as a warning), trust-local passwords, ``FL_KIT_DIR`` and the FL kit contents, and GPU capacity. Fix every ❌ row;
-``up-onprem-trust`` runs the same checks and will not start until they pass.
+each precondition: the host's Ubuntu release (a warning only), the kit file, Docker swarm (a warning when it listens
+beyond loopback), the hub-shared settings and credentials being filled in, the hub API and the FL endpoint reachable
+from this host (the image registries too, as a warning), trust-local passwords, ``FL_KIT_DIR`` and the FL kit
+contents, and GPU capacity. Fix every ❌ row; ``up-onprem-trust`` runs the same checks and will not start until they
+pass.
 
 .. _onprem-node-check:
 

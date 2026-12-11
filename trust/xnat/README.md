@@ -114,9 +114,14 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
 
 **Prerequisites:**
 
-- Swarm mode, as a manager: `docker swarm init` (a development `make up` runs it when inactive). XNAT itself does not run on the swarm, but its Container Service
-  launches every job (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory
-  reservation is what queues a bulk import's jobs instead of starting them all at once.
+- Swarm mode, as a manager: `docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377` (a development
+  `make up` runs it when inactive). XNAT itself does not run on the swarm, but its Container Service launches every job
+  (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory reservation is what queues a bulk
+  import's jobs instead of starting them all at once. It does so through the local Docker socket and no other host
+  joins, so the swarm's ports (2377/tcp, 7946/tcp+udp) listen on loopback only; a plain `docker swarm init` opens them on
+  every interface. 4789/udp, whenever open, is on every interface whatever the flags, for the host firewall to keep
+  shut. Moving an existing host: "Swarm on loopback" in `docs/source/deploy-flip/deploy-flip-node-on-prem.rst`
+  (FLIP#2506).
 - The trust network is created by the Make targets (`create-xnat-network`, run by `up-xnat`), on the kit's
   `TRUST_NETWORK_SUBNET` when it sets one.
 
