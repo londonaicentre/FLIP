@@ -116,7 +116,7 @@ make -C fl-tutorials download-brain-mri-msd-raw     # brain_mri: the same chain,
 chain from a public MSD download; their DICOM sets are **regenerated locally and never
 published** (MSD is open data) — the converters are deterministic (`datasets/utils/dicom_writer.py`,
 every UID and identity a function of the case id), so the regenerated tree reproduces byte-for-byte
-and only the OMOP tables + `source/dicom_metadata.csv` go to `aicentreflip/trust-data`; a trust is
+and only the OMOP tables + `source/dicom_metadata.csv` go to `londonaicentre/trust-data`; a trust is
 seeded from the local tree (`seed-<dataset> KIT=`, both halves local, which also lets a pull be proven
 before a data version is tagged). **cxr carries only the OMOP conversion** — the synthetic chest X-rays,
 their DICOM write and their metadata extraction live in the private `londonaicentre/xraycat` repo, so

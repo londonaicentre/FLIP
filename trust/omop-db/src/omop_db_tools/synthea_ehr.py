@@ -16,7 +16,7 @@ This is the populate side of the EHR risk-prediction tutorial
 ``query.sql`` reads ``omop.person`` / ``omop.condition_occurrence`` / ``omop.visit_occurrence``,
 but the shipped mock OMOP carries no condition rows at all — so without this loader the cohort
 query returns nothing. Here we download six OMOP CDM tables of a fully synthetic 29,028-person
-Synthea cohort from ``aicentreflip/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
+Synthea cohort from ``londonaicentre/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
 anonymous HTTPS, about 120 MB: the extract the tutorial's query reads, not a whole CDM) and append
 this trust's share into a **running** trust database, the same seed-once model as
 ``load_core_vocab.sh``.
@@ -58,7 +58,7 @@ from sqlalchemy import Connection, Engine, create_engine, text
 from omop_db_tools.config import get_settings
 from omop_db_tools.dataset import HF_TRUST_DATA_REPO, check_sha256, load_manifest, pin
 
-# The tutorial's extract of a 29,028-person Synthea cohort: omop-csv/<PROJECT>/ on aicentreflip/trust-data.
+# The tutorial's extract of a 29,028-person Synthea cohort: omop-csv/<PROJECT>/ on londonaicentre/trust-data.
 PROJECT = "synthea_ehr_project"
 SOURCE_TABLES = ("person", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
@@ -143,7 +143,7 @@ def fetch_source_tables(
                 path.unlink(missing_ok=True)
                 raise SystemExit(
                     f"❌ Could not download {url}: {err}\n"
-                    "   Is that data version tagged on https://huggingface.co/datasets/aicentreflip/trust-data ?"
+                    "   Is that data version tagged on https://huggingface.co/datasets/londonaicentre/trust-data ?"
                 ) from err
         try:
             check_sha256(f"omop-csv/{PROJECT}/{table}.csv", path.read_bytes(), expected)
@@ -350,7 +350,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--revision",
         default=None,
-        help="Data version of aicentreflip/trust-data to load (default: the one trust/.data_manifest.json pins).",
+        help="Data version of londonaicentre/trust-data to load (default: the one trust/.data_manifest.json pins).",
     )
     parser.add_argument(
         "--base-url",

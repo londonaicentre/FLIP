@@ -137,7 +137,7 @@ bash fl-tutorials/flower/sim-tutorial.sh ehr_risk_prediction --run-config "dp-en
 
 ## Data
 
-Same synthetic Synthea cohort as the FLARE tutorial (`aicentreflip/trust-data` on Hugging Face,
+Same synthetic Synthea cohort as the FLARE tutorial (`londonaicentre/trust-data` on Hugging Face,
 anonymous HTTPS, ~120 MB, fetched at run time, never committed).
 
 - **Local run** derives the CSV both SuperNodes mount:

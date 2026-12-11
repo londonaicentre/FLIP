@@ -248,7 +248,7 @@ def _render_generated_figures(app: Sphinx) -> None:
 
 # -- Documentation GIFs ------------------------------------------------------
 # The user-guide GIFs are not tracked in git (FLIP#1236): each Cypress recording from develop is published to the
-# public Hugging Face dataset aicentreflip/docs-gifs, each release tags the one it ships (FLIP#1547), and the hook
+# public Hugging Face dataset londonaicentre/docs-gifs, each release tags the one it ships (FLIP#1547), and the hook
 # below fetches the set this build calls for (a release's tag, a PR's own recording, else the newest) into
 # assets/generated/gifs/ (gitignored, wiped by `make clean`) before Sphinx reads the sources, verifying every file
 # against the published manifest. Needs outbound HTTPS to huggingface.co (and *.hf.co) and nothing else: the

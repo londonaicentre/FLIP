@@ -40,7 +40,7 @@ printed to the flip-api log, and model files, FL app bundles and results live
 in a local S3-compatible object store (RustFS, data under ``./object-store/``).
 The Trusts' XNAT WAR and plugins are public upstream downloads, and the mock
 patient data (OMOP rows and DICOM studies) comes anonymously from the public
-Hugging Face dataset ``aicentreflip/trust-data``. The walkthrough below,
+Hugging Face dataset ``londonaicentre/trust-data``. The walkthrough below,
 including the x-ray tutorial and ``make e2e_smoke``, runs with no AWS CLI
 installed and no credentials configured.
 

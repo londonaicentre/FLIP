@@ -30,9 +30,9 @@ DATA_DIR := ../data
 HF_CACHE := $(DATA_DIR)/.hf
 
 # Hugging Face dataset backing the xray tutorials and the spleen evaluation checkpoint.
-HF_TEST_DATA_REPO := aicentreflip/flip-fl-base-test-data
+XRAY_DATA_REPO := londonaicentre/tutorials-xray-classification
 # Hugging Face dataset backing the three Ark+ tutorials (site{1,2} train + hold-out splits).
-ARKPLUS_DATA_REPO := aicentreflip/tutorials-arkplus-cxr-classification
+ARKPLUS_DATA_REPO := londonaicentre/tutorials-arkplus-cxr-classification
 # Number of MSD spleen cases to download for the spleen tutorials (1-41).
 NUM_CASES ?= 10
 # A dry run for any DRY_RUN but 0, false or no (unset: a real run), as fl-services' kit uploads read it.
@@ -91,7 +91,7 @@ download-xray-data:
 	@uv run --no-project --with huggingface_hub python xrays_mini_300/download_xrays_dataset.py \
 		--cache-dir $(HF_CACHE) \
 		--output-dir $(DATA_DIR)/xrays_mini_300 \
-		--repo-id $(HF_TEST_DATA_REPO)
+		--repo-id $(XRAY_DATA_REPO)
 
 # A pretrained network a tutorial ships beside its code (FLIP#1206): downloaded ONCE here, with
 # torch.hub's own sha256-prefix check, into data/weights/<torchvision filename>. Keyed by
@@ -121,8 +121,7 @@ download-spleen-msd-data:
 download-spleen-checkpoint:
 	@uv run --no-project --with huggingface_hub python spleen/download_spleen_checkpoint.py \
 		--cache-dir $(HF_CACHE) \
-		--checkpoint-dir $(DATA_DIR)/model_checkpoints \
-		--repo-id $(HF_TEST_DATA_REPO)
+		--checkpoint-dir $(DATA_DIR)/model_checkpoints
 
 # Download the Ark+ chest X-ray TRAIN splits from Hugging Face and normalise them into the
 # layout arkplus_fine_tuning/.env.app expects (data/arkplus/site{1,2}/, gitignored).
@@ -151,7 +150,7 @@ download-arkplus-eval-data:
 		--next-step "make -C fl-tutorials run-tutorial TUTORIAL=arkplus_baseline_classification_evaluation (or arkplus_multimodel_classification_evaluation)"
 
 # Derive the EHR risk-prediction tutorial's tabular dataset (data/synthea/, gitignored) from seven
-# OMOP tables of a synthetic 29,028-person Synthea cohort (aicentreflip/trust-data at the pinned
+# OMOP tables of a synthetic 29,028-person Synthea cohort (londonaicentre/trust-data at the pinned
 # data version, anonymous HTTPS, ~120 MB): one feature row per person at risk, site1/site2
 # person_id-modulo splits, and sites.csv with every other way to cut the sites. Backend-agnostic,
 # no FL_BACKEND variant — the FLARE .env.app reads the site splits, the Flower stack mounts
@@ -159,7 +158,7 @@ download-arkplus-eval-data:
 # only pandas, so it runs outside any project venv. On the platform the same data is loaded into
 # each trust's OMOP with `make -C trust load-synthea-ehr` (see the tutorial README).
 download-synthea-data:
-	@echo "⬇️  Downloading the Synthea health-records tables (aicentreflip/trust-data, ~120 MB)..."
+	@echo "⬇️  Downloading the Synthea health-records tables (londonaicentre/trust-data, ~120 MB)..."
 	@$(SYNTHEA_UV) python synthea/build_synthea_dataframe.py --output-dir $(DATA_DIR)/synthea
 	@echo "✅ Synthea data ready at $(abspath $(DATA_DIR))/synthea/ — make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction"
 
@@ -295,11 +294,11 @@ upload-spleen-labels:
 #
 # Since FLIP#1221 the spleen DICOM set is NOT published either: MSD Task09 is open data, so like
 # brain_mri the set regenerates locally (dicom_output/<subject>/*.dcm) and only the OMOP tables and
-# source/dicom_metadata.csv go to aicentreflip/trust-data. build-spleen-canonical / verify-spleen-dicom /
+# source/dicom_metadata.csv go to londonaicentre/trust-data. build-spleen-canonical / verify-spleen-dicom /
 # seed-spleen are the same three steps brain_mri has, on the regenerated tree.
 SPLEEN_OMOP_UV := uv run --project datasets/spleen
 SPLEEN_DATA := data/spleen
-# The published tables are read at omop-csv/<project>/ on a data-version TAG on aicentreflip/trust-data
+# The published tables are read at omop-csv/<project>/ on a data-version TAG on londonaicentre/trust-data
 # — the FLIP#1101 layout, one copy of every table with the version as a git tag. The pre-#1101 copies
 # at omop-csv/<version>/<project>/ are still published but nothing in the repo reads them since
 # FLIP#1101; both forms resolve, and the versioned-path ones go once stag/prod have bumped. See the
@@ -307,7 +306,7 @@ SPLEEN_DATA := data/spleen
 # HF_TRUST_DATA_REVISION overrides; otherwise the pin in trust/.data_version, one tag for the
 # whole dataset.
 TRUST_DATA_REVISION ?= $(or $(HF_TRUST_DATA_REVISION),$(shell cat ../../trust/.data_version 2>/dev/null))
-HF_TRUST_DATA_BASE := https://huggingface.co/datasets/aicentreflip/trust-data/resolve/$(TRUST_DATA_REVISION)
+HF_TRUST_DATA_BASE := https://huggingface.co/datasets/londonaicentre/trust-data/resolve/$(TRUST_DATA_REVISION)
 SPLEEN_METADATA_URL := $(HF_TRUST_DATA_BASE)/omop-csv/spleen_project/source/dicom_metadata.csv
 
 # Reproducible path: fetch the canonical metadata table for the pinned data version.
@@ -430,7 +429,7 @@ reproduce-cxr-omop: fetch-cxr-metadata-table build-cxr-omop-tables verify-cxr-om
 # gate refuses to compare nothing).
 #
 # Unlike spleen, the DICOM set is NEVER published: only the OMOP tables and source/dicom_metadata.csv
-# go to aicentreflip/trust-data. The converter is deterministic (utils/dicom_writer.py: every UID and
+# go to londonaicentre/trust-data. The converter is deterministic (utils/dicom_writer.py: every UID and
 # identity a function of the MSD case id), so the set regenerates byte-for-byte from the MSD tar —
 # `make convert-brain-mri-to-dicom METADATA_TABLE=data/brain_mri/source/dicom_metadata.csv` after
 # fetch-brain-mri-metadata-table converts exactly the published cohort. Otherwise BRAIN_MRI_NUM_CASES

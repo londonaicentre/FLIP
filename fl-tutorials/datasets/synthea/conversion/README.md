@@ -13,7 +13,7 @@
 # How the Synthea cohort was made
 
 The health-records tutorial reads `omop-csv/synthea_ehr_project` on
-[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data). You do not
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data). You do not
 need anything here to run the tutorial: `make -C fl-tutorials download-synthea-data` downloads the
 published tables. This directory is the record of how they were produced, for whoever publishes the
 next version.

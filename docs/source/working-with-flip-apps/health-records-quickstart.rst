@@ -42,7 +42,7 @@ the root of the repository:
    make -C fl-tutorials run-tutorial TUTORIAL=ehr_risk_prediction FL_BACKEND=flower   # Flower
 
 The data is a fully synthetic `Synthea <https://github.com/synthetichealth/synthea>`__ cohort in OMOP format,
-published on `Hugging Face <https://huggingface.co/datasets/aicentreflip/trust-data>`__, so there is nothing to
+published on `Hugging Face <https://huggingface.co/datasets/londonaicentre/trust-data>`__, so there is nothing to
 apply for. Each run takes a minute or two and ends with the model's AUROC on each site's
 held-out test split.
 

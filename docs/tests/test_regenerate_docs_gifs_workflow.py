@@ -51,30 +51,35 @@ def test_the_workflow_and_both_jobs_are_read_only(workflow, jobs):
     """Nothing comes back to git: the recording is published to the dataset alone."""
     assert workflow["permissions"] == {"contents": "read"}
     assert jobs["record"]["permissions"] == {"contents": "read"}
-    assert jobs["publish"]["permissions"] == {"contents": "read"}
-    assert not mentions_secrets(jobs["record"]), "the recording job must run without any secret"
+    assert jobs["publish"]["permissions"] == {"contents": "read", "id-token": "write"}
+
+
+def test_no_secret_is_read(workflow):
+    """The dataset token comes from trusted publishing (an OIDC exchange), not from a stored secret."""
+    assert not mentions_secrets(workflow)
+    assert all("environment" not in job for job in workflow["jobs"].values())
 
 
 def test_the_dataset_token_reaches_exactly_one_step(workflow, jobs):
-    assert not mentions_secrets(workflow.get("env", {}))
-    for job in jobs.values():
-        assert not mentions_secrets(job.get("env", {}))
+    assert "HF_OIDC_RESOURCE" not in yaml.safe_dump(workflow.get("env", {}))
+    assert all("HF_OIDC_RESOURCE" not in yaml.safe_dump(job.get("env", {})) for job in jobs.values())
     holders = [
         step["name"]
         for job in jobs.values()
         for step in steps_of(job)
-        if "secrets.HF_TOKEN" in yaml.safe_dump(step.get("env", {}))
+        if "HF_OIDC_RESOURCE" in step.get("env", {}) or "hf auth token" in step.get("run", "")
     ]
     assert holders == ["Publish to the dataset"]
-    for job in jobs.values():
-        for step in steps_of(job):
-            assert not mentions_secrets(step.get("run", "")), f"{step['name']}: a secret expanded into a script"
-            assert not mentions_secrets(step.get("with", {})), f"{step['name']}: a secret handed to an action"
+    publish = next(step for step in steps_of(jobs["publish"]) if step["name"] == "Publish to the dataset")
+    assert publish["env"]["HF_OIDC_RESOURCE"] == "datasets/${{ env.DATASET }}"
+    assert "::add-mask::$HF_TOKEN" in publish["run"]
+    assert "GITHUB_ENV" not in publish["run"], "the token must not outlive its step"
 
 
 def test_the_verification_fetch_is_anonymous(jobs):
     verify = next(step for step in steps_of(jobs["publish"]) if step["name"].startswith("Verify"))
     assert "HF_TOKEN" not in verify.get("env", {})
+    assert "HF_OIDC_RESOURCE" not in verify.get("env", {})
 
 
 def test_only_develop_publishes_and_only_to_main(jobs):
