@@ -129,7 +129,9 @@ indexes intact, and the table is locked against readers until it commits:
   rows, so that tutorial's `query.sql` returns nothing until this loads the synthetic 29,028-person
   Synthea cohort (`omop-csv/synthea_ehr_project` on `aicentreflip/trust-data` at the pinned data
   version, anonymous HTTPS, ~120 MB, downloaded at run time, never committed; six tables: persons,
-  conditions, visits, observations, measurements, deaths) into a running DB. Synthea ids are
+  conditions, visits, observations, measurements, deaths) into a running DB, each file checked
+  against the manifest's sha256 like the seeders' (`SYNTHEA_EHR_BASE_URL=` loads from elsewhere,
+  unchecked). Synthea ids are
   shifted by `PERSON_ID_OFFSET` so they never collide
   with the imaging cohorts' keys at INSERT time (the per-trust split is taken on the raw id before
   the shift, and the raw id is kept in `person_source_value` — never re-derive a trust from a

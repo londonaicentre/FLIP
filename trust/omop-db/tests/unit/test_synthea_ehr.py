@@ -19,6 +19,7 @@ still no external service, so it stays a unit test. TestFetchSourceTables stubs 
 the CLI wiring with main's collaborators stubbed.
 """
 
+import hashlib
 import sqlite3
 import urllib.request
 from pathlib import Path
@@ -30,8 +31,8 @@ from sqlalchemy import create_engine, text
 
 from omop_db_tools import synthea_ehr
 from omop_db_tools.synthea_ehr import (
-    DEFAULT_BASE_URL,
     PERSON_ID_OFFSET,
+    PROJECT,
     REQUIRED_SOURCE_COLUMNS,
     SOURCE_TABLES,
     SYNTHEA_SOURCE_VALUE_PREFIX,
@@ -505,6 +506,24 @@ class TestFetchSourceTables:
         assert set(tables) == set(SOURCE_TABLES)
         assert list(tables["visit_occurrence"]["person_id"]) == [1, 2, 4]
 
+    def test_cached_tables_are_checked_against_the_manifest(
+        self, tmp_path: Path, source_tables: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch
+    ):
+        """A cache from an older data version holds another cohort: it must not load as this one."""
+        cache_dir = tmp_path / "cache"
+        _write_cache(cache_dir, source_tables)
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("no download expected"))
+        pinned = {
+            f"omop-csv/{PROJECT}/{table}.csv": hashlib.sha256((cache_dir / f"{table}.csv").read_bytes()).hexdigest()
+            for table in SOURCE_TABLES
+        }
+
+        assert set(fetch_source_tables(self.BASE_URL, cache_dir, pinned)) == set(SOURCE_TABLES)
+
+        pinned[f"omop-csv/{PROJECT}/person.csv"] = "0" * 64
+        with pytest.raises(SystemExit, match=r"person\.csv is not the pinned file.*\n.*Remove .*cache"):
+            fetch_source_tables(self.BASE_URL, cache_dir, pinned)
+
     def test_download_failure_exits_loudly_and_leaves_no_partial_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -544,7 +563,8 @@ class TestParseArgs:
         args = parse_args(["--trust-index", "1"])
         assert args.trust_index == 1
         assert args.num_trusts == 2
-        assert args.base_url == DEFAULT_BASE_URL
+        assert args.base_url is None  # the dataset at the pinned version, checked
+        assert args.revision is None
         assert args.cache_dir == Path("data/synthea-ehr")
 
     def test_overrides_are_typed(self, tmp_path: Path):
@@ -570,8 +590,8 @@ class TestMain:
         tables = {"person": pd.DataFrame({"person_id": [1]})}
         engine = object()
 
-        def fake_fetch(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
-            calls["fetch"] = (base_url, cache_dir)
+        def fake_fetch(base_url: str, cache_dir: Path, expected: dict[str, str] | None) -> dict[str, pd.DataFrame]:
+            calls["fetch"] = (base_url, cache_dir, expected)
             return tables
 
         class FakeSettings:
@@ -601,11 +621,37 @@ class TestMain:
             + ["--cache-dir", str(tmp_path)]
         )
 
-        assert calls["fetch"] == ("https://example.test/synthea", tmp_path)
+        assert calls["fetch"] == ("https://example.test/synthea", tmp_path, None)  # another source: unchecked
         # The engine gets the unwrapped connection string, never the SecretStr wrapper.
         assert calls["create_engine"] == ("postgresql://omop-host:5434/omop", False)
         assert calls["load"] == (engine, tables, 3, 2)
         assert "Synthea EHR cohort loaded" in capsys.readouterr().out
+
+    def test_without_a_url_it_fetches_at_the_pinned_commit_with_the_manifests_checksums(
+        self, wiring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        calls, _, _ = wiring
+        manifest = {"version": "20261211", "commit": "c" * 40, "sha256": {"omop-csv/x/person.csv": "ab"}}
+        monkeypatch.setattr(synthea_ehr, "load_manifest", lambda: manifest)
+
+        main(["--trust-index", "1", "--cache-dir", str(tmp_path)])
+
+        base_url, _, expected = calls["fetch"]
+        # The commit, not the tag: a moved tag is not followed.
+        assert (
+            base_url == f"https://huggingface.co/datasets/aicentreflip/trust-data/resolve/{'c' * 40}/omop-csv/{PROJECT}"
+        )
+        assert expected == manifest["sha256"]
+
+    def test_a_revision_the_manifest_does_not_pin_is_refused(self, wiring, monkeypatch: pytest.MonkeyPatch):
+        calls, _, _ = wiring
+        monkeypatch.delenv("TRUST_DATA_UNPINNED", raising=False)
+        monkeypatch.setattr(synthea_ehr, "load_manifest", lambda: {"version": "20261211", "commit": "c", "sha256": {}})
+
+        with pytest.raises(RuntimeError, match="not the pinned version"):
+            main(["--trust-index", "1", "--revision", "main"])
+
+        assert "fetch" not in calls
 
     @pytest.mark.parametrize(("trust_index", "num_trusts"), [(0, 2), (3, 2), (1, 0)])
     def test_rejects_an_out_of_range_trust_index_before_any_download(self, wiring, trust_index: int, num_trusts: int):

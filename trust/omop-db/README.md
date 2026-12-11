@@ -125,8 +125,9 @@ deaths, so it needs those tables populated. `load-synthea-ehr` fetches a fully s
 29,028-person Synthea cohort from
 [`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data)
 (`omop-csv/synthea_ehr_project` at the pinned data version; anonymous HTTPS, no credentials,
-~120 MB, downloaded at run time and cached under `data/synthea-ehr/`, never committed — remove a
-cache from before data version `20261211`, which holds another cohort) and appends each trust's `person_id`-modulo slice into a
+~120 MB, downloaded at run time and cached under `data/synthea-ehr/`, never committed; each table,
+downloaded or cached, is checked against the sha256 `trust/.data_manifest.json` pins, so a cache
+left by an older data version is refused with the directory to remove) and appends each trust's `person_id`-modulo slice into a
 **running** trust database — once per trust, the same shape as `load-omop-vocab`:
 
 ```sh
