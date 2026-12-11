@@ -93,7 +93,7 @@ round rather than pinning "best" to a degenerate split.
 On the reference Synthea cohort the aggregated global model reaches about **0.75 held-out AUROC**
 after the default 5 rounds (0.747 to 0.759 across the rounds of one simulator run, with local
 differential privacy on). `config.json`'s `MODEL` key switches between the MLP and logistic
-regression; the two score the same on this cohort.
+regression; the two score the same on this cohort (0.748 with `logistic` in the same simulator run).
 
 ![ROC curves: logistic regression against the MLP trained federated, then the MLP trained at each site alone, federated and centralised when one site is small and when the sites differ in age](../../../nvflare/tabular_classification/ehr_risk_prediction/docs/model_comparison.png)
 

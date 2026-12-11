@@ -86,22 +86,25 @@ load-dicom-vocab: fetch-vocab-dicom ## Load the DICOM vocabulary into a running 
 # (fl-tutorials/{nvflare,flower}/tabular_classification/ehr_risk_prediction). The shipped mock OMOP
 # carries no condition rows, so that tutorial's query.sql returns nothing until this runs. Downloads
 # ~120 MB from londonaicentre/trust-data at the pinned data version (anonymous HTTPS, cached under
-# data/synthea-ehr/, never committed; a cache from before data version 20261211 holds another
-# cohort, so remove it) and appends a per-trust person_id-modulo slice (ids shifted clear of the imaging
+# data/synthea-ehr/, never committed; every table is checked against the manifest's sha256, which
+# refuses a cache left by an older data version) and appends a per-trust person_id-modulo slice (ids shifted clear of the imaging
 # cohorts' person_id range at insert time). Idempotent: reloads delete by provenance
 # (person_source_value, never by id range — see synthea_ehr.py's clean_reserved_band), so an imaging
 # cohort person is never at risk regardless of where its id falls. Run once per trust, giving that
 # trust's index + published port (same shape as load-omop-vocab):
 #   make load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
 #   make load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
-SYNTHEA_EHR_BASE_URL ?= https://huggingface.co/datasets/londonaicentre/trust-data/resolve/$(HF_TRUST_DATA_REVISION)/omop-csv/synthea_ehr_project
+# Unset: the dataset at the pinned version, each file checked against trust/.data_manifest.json.
+# Set: tables at another URL, loaded unchecked.
+SYNTHEA_EHR_BASE_URL ?=
 SYNTHEA_EHR_CACHE_DIR ?= data/synthea-ehr
 TRUST_INDEX ?= 1
 
 load-synthea-ehr: ## Load this trust's share of the Synthea health records: TRUST_INDEX= NUM_TRUSTS=
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.synthea_ehr \
 		--trust-index $(TRUST_INDEX) --num-trusts $(NUM_TRUSTS) \
-		--base-url $(SYNTHEA_EHR_BASE_URL) --cache-dir $(SYNTHEA_EHR_CACHE_DIR)
+		--revision $(HF_TRUST_DATA_REVISION) $(if $(SYNTHEA_EHR_BASE_URL),--base-url $(SYNTHEA_EHR_BASE_URL)) \
+		--cache-dir $(SYNTHEA_EHR_CACHE_DIR)
 
 # Load a licence holder's converted ADNI biomarker cohort into a RUNNING trust omop-db — the populate
 # side of the biomarker causal-discovery tutorial on a LOCAL dev stack. Downloads nothing: ADNI_COHORT

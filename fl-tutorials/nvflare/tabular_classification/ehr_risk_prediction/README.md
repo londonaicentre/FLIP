@@ -52,7 +52,9 @@ Model with OHDSI's ETL-Synthea. It is published as `omop-csv/synthea_ehr_project
 [`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data) dataset —
 anonymous HTTPS, no credentials, no privacy restrictions, about 120 MB. Synthea generates
 realistic-but-fake patients from disease-progression modules; the published tables are the extract
-`query.sql` reads (the dataset card lists the columns and rows kept). 16,593 of the patients are
+`query.sql` reads (the dataset card lists the columns and rows kept; how the cohort was made is in
+[`datasets/synthea/conversion/`](../../../datasets/synthea/conversion/README.md)). The download is
+checked against the sha256 that `trust/.data_manifest.json` pins for each table. 16,593 of the patients are
 adults at risk on the index date, and 578 of them (3.5 %) are diagnosed in follow-up.
 
 There are **two** data paths, because there are two ways to run the tutorial:
@@ -165,7 +167,8 @@ imaging tutorials. On a split containing only one class, AUROC is undefined: it 
 On the reference Synthea cohort (16,593 adults at risk, 578 diagnosed in follow-up) the aggregated
 global model reaches about **0.72 held-out AUROC** after the default 5 rounds, and between 0.68 and
 0.76 depending on the seed. A simulator run with the shipped seed gives 0.72 at site 1 and 0.77 at
-site 2, in about a minute on a laptop CPU. Each site's held-out split holds about 58 diagnosed
+site 2, in about a minute on a laptop CPU (0.71 and 0.78 with `MODEL` set to `logistic`). Each
+site's held-out split holds about 58 diagnosed
 persons, so two runs that differ by 0.02 are not different.
 
 ![ROC curves: logistic regression against the MLP trained federated, then the MLP trained at each site alone, federated and centralised when one site is small and when the sites differ in age](docs/model_comparison.png)

@@ -38,6 +38,8 @@ the query itself on SQLite over the same tiny tables and diffs the two row for r
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import shutil
 import sys
 import urllib.request
@@ -46,10 +48,10 @@ from pathlib import Path
 import pandas as pd
 
 # The tutorial's Synthea extract on londonaicentre/trust-data, at the data version the repo pins.
-DATA_VERSION = (Path(__file__).resolve().parents[3] / "trust" / ".data_version").read_text().strip()
-DEFAULT_BASE_URL = (
-    f"https://huggingface.co/datasets/londonaicentre/trust-data/resolve/{DATA_VERSION}/omop-csv/synthea_ehr_project"
-)
+TRUST_DIR = Path(__file__).resolve().parents[3] / "trust"
+DATA_VERSION = (TRUST_DIR / ".data_version").read_text().strip()
+PATH_IN_DATASET = "omop-csv/synthea_ehr_project"
+DEFAULT_BASE_URL = f"https://huggingface.co/datasets/londonaicentre/trust-data/resolve/{DATA_VERSION}/{PATH_IN_DATASET}"
 TABLES = ("person", "location", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 REQUIRED_COLUMNS = {
@@ -129,8 +131,17 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def fetch_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
-    """Download (or reuse cached) raw OMOP tables and validate their schema."""
+def pinned_sha256(base_url: str) -> dict[str, str]:
+    """The sha256 the dataset manifest pins for each file, when ``base_url`` is the pinned dataset; else none."""
+    manifest = json.loads((TRUST_DIR / ".data_manifest.json").read_text())
+    if base_url != DEFAULT_BASE_URL or manifest["version"] != DATA_VERSION:
+        print(f"⚠️  {base_url} is not the pinned dataset: its tables are not checked against the manifest")
+        return {}
+    return manifest["sha256"]
+
+
+def fetch_tables(base_url: str, cache_dir: Path, expected: dict[str, str]) -> dict[str, pd.DataFrame]:
+    """Download (or reuse cached) raw OMOP tables and validate their bytes (where pinned) and schema."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     tables: dict[str, pd.DataFrame] = {}
     for table in TABLES:
@@ -147,6 +158,12 @@ def fetch_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
                     f"❌ Could not download {url}: {err}\n"
                     "   Is that data version tagged on https://huggingface.co/datasets/londonaicentre/trust-data ?"
                 ) from err
+        pinned = expected.get(f"{PATH_IN_DATASET}/{table}.csv")
+        if expected and hashlib.sha256(path.read_bytes()).hexdigest() != pinned:
+            raise SystemExit(
+                f"❌ {path} is not the file data version {DATA_VERSION} pins (a cache from an older version "
+                f"holds another cohort).\n   Remove {cache_dir} and run again to download it afresh."
+            )
         columns = REQUIRED_COLUMNS[table]
         present = pd.read_csv(path, nrows=0).columns
         missing = [column for column in columns if column not in present]
@@ -315,7 +332,7 @@ def write_outputs(frame: pd.DataFrame, sites: pd.DataFrame, output_dir: Path, sp
 def main() -> None:
     args = parse_args()
     cache_dir = args.cache_dir or (args.output_dir / ".synthea-raw")
-    tables = fetch_tables(args.base_url, cache_dir)
+    tables = fetch_tables(args.base_url, cache_dir, pinned_sha256(args.base_url))
     frame = derive_features(tables)
     write_outputs(frame, site_table(frame, tables, args.num_sites), args.output_dir, args.split_by)
 
