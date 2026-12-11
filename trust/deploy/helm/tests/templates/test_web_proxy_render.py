@@ -26,11 +26,7 @@ CHART_DIR = Path(__file__).resolve().parents[2]
 TEMPLATE = "templates/web-proxy.yaml"
 
 # MONAI Label on, with what monailabel.yaml requires of it.
-MONAILABEL = (
-    "monailabel.enabled=true",
-    "monailabel.publicUrl=https://10.0.0.5:30030",
-    "monailabel.allowedIngressCIDRs={10.0.0.0/8}",
-)
+MONAILABEL = ("monailabel.enabled=true", "monailabel.publicUrl=https://10.0.0.5:30445")
 
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 

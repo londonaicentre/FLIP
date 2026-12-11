@@ -768,7 +768,16 @@ orthanc:
   replicas: 1
   service:
     port: 8042
+    # Stays ClusterIP: browsers reach Orthanc's UI through web-proxy (webProxy.listeners.orthanc).
     type: ClusterIP
+  # Orthanc's DICOM port (4242) for modalities outside the cluster: NodePort or LoadBalancer renders
+  # an orthanc-dicom Service carrying it alone, with the source ranges admitted by
+  # networkPolicies.allowedIngressCIDRsWithPorts (port 4242).
+  dicomService:
+    type: ClusterIP
+    # A fixed port for NodePort; empty lets Kubernetes pick.
+    nodePort: ""
+    annotations: {}
   persistence:
     enabled: true
     storageClassName: ""
@@ -1035,9 +1044,9 @@ monailabel:
   models: "deepedit"
   # Comma-separated XNAT project allowlist; empty means every project on this trust.
   projects: ""
-  # REQUIRED when enabled: the URL the clinician's BROWSER uses to reach the service
-  # (e.g. http://<node-ip>:30030). XNAT stores it and hands it to the OHIF viewer — it is
-  # never proxied, so a cluster-internal name will not work.
+  # REQUIRED when enabled: web-proxy's https address for MONAI Label as the clinician's BROWSER
+  # reaches it (e.g. https://<node-ip>:<webProxy.listeners.monailabel.service.nodePort>). XNAT stores
+  # it and hands it to the OHIF viewer, which is https: a plain-http URL is blocked as mixed content.
   publicUrl: ""
   # /dev/shm for dataloader workers (emptyDir, medium: Memory).
   shmSize: 8Gi
@@ -1048,22 +1057,14 @@ monailabel:
   # mounted read-only here too. Set false only on an RWX storage class.
   coScheduleWithXnat: true
   service:
-    type: NodePort
-    # Fixed nodePort (30000-32767) so publicUrl stays stable; empty lets the cluster pick.
-    nodePort: 30030
-    # Adds a NetworkPolicy opening the service port on this pod through the namespace's
-    # default-deny ingress — required for browser access when networkPolicies.enabled.
-    allowExternalIngress: true
-  # Sources allowed through that NetworkPolicy, as CIDRs. REQUIRED while the policy renders
-  # (networkPolicies.enabled and allowExternalIngress): left empty, the render fails. The API
-  # behind it is unauthenticated (see authEnable) and holds the XNAT service-account
-  # credentials, so opening it to every source has to be written down — ["0.0.0.0/0"] — not
-  # inherited. Set the subnets your clinicians browse from, e.g. ["10.0.0.0/8"].
-  allowedIngressCIDRs: []
+    # Stays ClusterIP: browsers reach MONAI Label through web-proxy (webProxy.listeners.monailabel),
+    # which also scopes who may, with its allowedCIDRs. The API is unauthenticated (see authEnable)
+    # and holds the XNAT service-account credentials.
+    type: ClusterIP
   # MONAI Label's own auth. Its default is False and its RBAC dependencies are no-ops while
   # it is, so every /datastore route is open to whoever reaches the port. Enabling it needs
   # an OAuth realm (MONAI_LABEL_AUTH_REALM_URI et al) that FLIP does not run — so treat
-  # allowedIngressCIDRs, not this, as the control until such a realm exists.
+  # webProxy.listeners.monailabel.allowedCIDRs, not this, as the control until such a realm exists.
   authEnable: false
   persistence:
     # Pretrained weights (incl. the ~900MB SAM checkpoint).

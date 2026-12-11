@@ -15,6 +15,7 @@ a Service of its own, ClusterIP unless the site exposes it (webProxy.listeners.<
 image (trust/xnat/nginx) writes a listener for each WEB_PROXY_<NAME>_UPSTREAM and makes the
 certificate in /etc/nginx/tls, unless the site's own is there.
 */}}
+{{- include "flip-trust.validateWebExposure" . }}
 {{- $listeners := include "flip-trust.webProxyListeners" . | fromJsonArray }}
 {{- if and .Values.webProxy.enabled $listeners }}
 {{- $tlsClaim := printf "%s-web-proxy-tls" (include "flip-trust.fullname" .) }}
