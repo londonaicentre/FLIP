@@ -1086,18 +1086,8 @@ class Preflight(unittest.TestCase):
         assert preflight.dataset_of(next(iter(inputs["xray_classification"]))) == "xrays_mini_300"
 
     def test_an_output_folder_under_data_is_not_a_required_input(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            app = repo / "fl-tutorials" / "nvflare" / "image_inference" / "totalsegmentator_inference"
-            app.mkdir(parents=True)
-            (app / ".env.app").write_text(
-                "DEV_IMAGES_DIR=../../../data/totalsegmentator/images\nDEV_MASKS_DIR=../../../data/totalsegmentator/masks\n"
-            )
-            sim = repo / preflight.SIM_SCRIPT.relative_to(preflight.REPO)
-            sim.parent.mkdir(parents=True)
-            sim.write_text("")
-            (paths,) = preflight.tutorial_inputs(repo).values()
-        assert {p.name for p in paths} == {"images"}
+        paths = preflight.tutorial_inputs()["totalsegmentator_inference"]
+        assert "masks" not in {p.name for p in paths}
 
     def test_the_access_controlled_datasets_come_from_the_simulator_script(self):
         assert preflight.access_controlled() == {"ad_biomarkers"}

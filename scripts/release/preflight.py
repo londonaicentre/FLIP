@@ -44,7 +44,7 @@ SIM_CASE = re.compile(r"^\s*([a-z0-9_|]+)\)\n(.*?);;", re.M | re.S)
 MIN_FREE_GB = 60
 TUTORIAL_GATES = {"tutorials-nvflare", "tutorials-flower"}
 DOCKER_GATES = {"unit", "integration", "instance"}
-# .env.app keys a tutorial writes to: the folder is created by the first run, so a fresh host lacks it.
+# Where flip.add_mask writes a local run's masks: absent until the first run, so not an input.
 OUTPUT_KEYS = {"DEV_MASKS_DIR"}
 
 
