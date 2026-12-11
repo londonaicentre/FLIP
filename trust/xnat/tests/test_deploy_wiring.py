@@ -176,6 +176,18 @@ def test_base_stack_publishes_only_the_web_ui():
     assert published_ports() == ["127.0.0.1:${XNAT_LOOPBACK_PORT}:8080", "${XNAT_WEB_PORT}:8443"]
 
 
+def test_web_ui_is_https_only_and_its_cookies_are_secure():
+    """xnat-nginx serves only TLS, turns plain HTTP on its port into a redirect, and marks Tomcat's cookies Secure.
+
+    Tomcat sees plain HTTP behind the proxy, so it sets no Secure flag itself; without one, a browser
+    sends the session cookie in the clear with a plain-http request, before the redirect (FLIP#2524).
+    """
+    conf = re.sub(r"#.*", "", (XNAT_DIR / "nginx" / "custom-nginx.conf").read_text())
+    assert re.findall(r"^\s*listen\s+([^;]+);", conf, re.MULTILINE) == ["8443 ssl"]
+    assert re.search(r"error_page\s+497\s+=301\s+https://", conf)
+    assert re.search(r"proxy_cookie_flags\s+~\s+secure\s*;", conf)
+
+
 def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():
     """Same number both sides of the mapping, published straight from the host.
 
