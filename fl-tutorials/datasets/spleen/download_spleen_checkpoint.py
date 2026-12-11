@@ -24,7 +24,7 @@ from huggingface_hub import hf_hub_download
 REPO_ID = "londonaicentre/tutorials-evaluation-3d-seg-model"
 # Pinned to a commit, so a later push to the model repo's main cannot change what the tutorial evaluates; the
 # evaluation tutorials' .env.app pins the same commit.
-REVISION = "72def086e1a12225de75c924e613c80eb844de68"
+REVISION = "72def086e1a12225de75c924e613c80eb844de68"  # pragma: allowlist secret
 
 
 def download_spleen_checkpoint(

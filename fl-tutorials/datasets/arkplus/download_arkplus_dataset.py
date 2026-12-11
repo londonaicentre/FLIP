@@ -16,7 +16,7 @@ import shutil
 from huggingface_hub import snapshot_download
 
 # Pinned to a commit, so a later push to the dataset's main cannot change what the tutorials train and evaluate on.
-REVISION = "60d3590caff5d9e070d5a3039e78399db4f79dc7"
+REVISION = "60d3590caff5d9e070d5a3039e78399db4f79dc7"  # pragma: allowlist secret
 
 
 def download_arkplus_splits(

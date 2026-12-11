@@ -17,7 +17,7 @@ from huggingface_hub import snapshot_download
 
 REPO_ID = "londonaicentre/tutorials-xray-classification"
 # Pinned to a commit, so a later push to the dataset's main cannot change what the tutorial trains on.
-REVISION = "bed4df8ef7cb56ce486fe4d8436a84e005e9b9e5"
+REVISION = "bed4df8ef7cb56ce486fe4d8436a84e005e9b9e5"  # pragma: allowlist secret
 # The dataset nests its files under the repo's former name, flip-fl-base-test-data, which releases before the
 # rename still read.
 REPO_SUBDIR = "flip-fl-base-test-data/xrays_mini_300"
