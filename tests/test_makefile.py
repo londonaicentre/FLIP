@@ -1545,7 +1545,7 @@ class FirstUpFlApiKey(unittest.TestCase):
             assert re.search(rf"^{name}=$", example, re.M), f"the example's {name} must be empty"
 
 
-DEV_SECRETS = ("POSTGRES_PASSWORD", "AES_KEY_BASE64", "ADMIN_USER_PASSWORD")
+DEV_KEYS = ("POSTGRES_PASSWORD", "AES_KEY_BASE64", "ADMIN_USER_PASSWORD")
 
 
 class FirstRun(unittest.TestCase):
@@ -1577,11 +1577,11 @@ class FirstRun(unittest.TestCase):
             (bin_dir / "docker").write_text(
                 f"#!{sys.executable}\nimport json, os, sys\n"
                 "if 'compose' in sys.argv and 'up' in sys.argv:\n"
-                f"    json.dump({{k: os.environ.get(k) for k in {DEV_SECRETS!r}}}, open({str(seen)!r}, 'w'))\n"
+                f"    json.dump({{k: os.environ.get(k) for k in {DEV_KEYS!r}}}, open({str(seen)!r}, 'w'))\n"
             )
             for stub in bin_dir.iterdir():
                 stub.chmod(0o755)
-            excluded = {"MAKEFLAGS", "PROD", "HUB", "FLIP_INSTANCE", "FORCE", "ENV_FILE", *GENERATED, *DEV_SECRETS}
+            excluded = {"MAKEFLAGS", "PROD", "HUB", "FLIP_INSTANCE", "FORCE", "ENV_FILE", *GENERATED, *DEV_KEYS}
             env = {key: value for key, value in os.environ.items() if key not in excluded}
             env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
             skipped = ("create-networks", "_ensure-fl-jobs-dir", "_ensure-object-store-dir", "_check-fl-provisioned")
@@ -1607,7 +1607,7 @@ class FirstRun(unittest.TestCase):
         assert result.returncode == 0, result.stdout + result.stderr
         assert "First run: creating .env.development" in result.stdout
         values = self.last_values(text)
-        for name in DEV_SECRETS:
+        for name in DEV_KEYS:
             with self.subTest(name=name):
                 assert values[name]
                 assert not values[name].startswith("<"), values[name]
@@ -1635,7 +1635,7 @@ class FirstRun(unittest.TestCase):
     def test_an_existing_env_file_is_left_as_it_is(self):
         result, _, text = self.up("FL_API_KEY=k\nPOSTGRES_PASSWORD=mine\n")
         assert result.returncode == 0, result.stdout + result.stderr
-        assert self.last_values(text)["POSTGRES_PASSWORD"] == "mine"
+        assert self.last_values(text)["POSTGRES_PASSWORD"] == "mine"  # pragma: allowlist secret
         assert "AES_KEY_BASE64" not in text
 
 

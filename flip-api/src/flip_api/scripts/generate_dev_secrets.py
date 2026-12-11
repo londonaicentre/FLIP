@@ -34,7 +34,7 @@ from flip_api.scripts.env_utils import update_or_append, write_env_file
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 # token_urlsafe never yields `#` or `$`, which make would cut or expand in an included env file.
-SECRETS: dict[str, Callable[[], str]] = {
+GENERATORS: dict[str, Callable[[], str]] = {
     "POSTGRES_PASSWORD": lambda: secrets.token_urlsafe(24),
     "AES_KEY_BASE64": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
     "ADMIN_USER_PASSWORD": lambda: secrets.token_urlsafe(18),
@@ -87,12 +87,12 @@ def main() -> None:
         sys.exit(1)
 
     lines = env_file.read_text().splitlines()
-    generated = [name for name in SECRETS if is_placeholder(effective_value(lines, name))]
+    generated = [name for name in GENERATORS if is_placeholder(effective_value(lines, name))]
     if not generated:
         print(f"Development secrets already set in {env_file.name}")
         return
     for name in generated:
-        lines = update_or_append(lines, name, SECRETS[name]())
+        lines = update_or_append(lines, name, GENERATORS[name]())
     write_env_file(env_file, lines)
     print(f"Generated {', '.join(generated)} in {env_file.name}")
     if "ADMIN_USER_PASSWORD" in generated:

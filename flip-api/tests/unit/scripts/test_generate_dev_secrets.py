@@ -18,9 +18,9 @@ from unittest.mock import patch
 
 import pytest
 
-from flip_api.scripts.generate_dev_secrets import SECRETS, main
+from flip_api.scripts.generate_dev_secrets import GENERATORS, main
 
-NAMES = tuple(SECRETS)
+NAMES = tuple(GENERATORS)
 EXAMPLE = Path(__file__).resolve().parents[4] / ".env.development.example"
 
 
@@ -69,7 +69,7 @@ def test_fills_only_what_is_missing(tmp_path: Path) -> None:
     env_file.write_text("SOME_VAR=hello\nPOSTGRES_PASSWORD=mine\nADMIN_USER_PASSWORD=\n")
     _run(env_file)
     values = _values(env_file)
-    assert values["POSTGRES_PASSWORD"] == "mine"
+    assert values["POSTGRES_PASSWORD"] == "mine"  # pragma: allowlist secret
     assert values["ADMIN_USER_PASSWORD"]
     assert values["AES_KEY_BASE64"]
     assert values["SOME_VAR"] == "hello"
