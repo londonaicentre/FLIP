@@ -627,7 +627,10 @@ def test_a_target_the_upgrade_would_refuse_leaves_the_checkout_alone(tmp_path):
 
 
 def test_a_failed_upgrade_says_how_to_resume(tmp_path):
-    _, _, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.19.0", make_exit=2)
+    env, _, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.19.0", make_exit=2)
     assert result.returncode == 1
     assert "The checkout stays at v0.19.0" in result.stderr
     assert "run the same make upgrade again" in result.stderr
+    assert not Path(env["FLIP_NODE_BIN"]).exists(), (
+        "the retry runs the flip-node that has the verb, not the release's, which may predate it"
+    )

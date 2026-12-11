@@ -328,6 +328,8 @@ site_upgrade() {
 # is refused while the checkout still matches the running trust. The move is a fetch and checkout,
 # not provision: the Ansible play sets up the host, which a Compose upgrade does not need, and it
 # resets the owner of the net-N images dirs for first boot's FL_BACKEND, not the joined kit's.
+# The release's own flip-node replaces this one only once the upgrade has finished: until then the
+# retry the error asks for runs this flip-node, which has the verb, whatever the release ships.
 run_upgrade() {
     local kit="$1" hub="$2" target="${3:-}" kit_file
     kit_file="${REPO_DIR}/trust/.env.${kit}.${hub}"
@@ -350,12 +352,12 @@ run_upgrade() {
         exit 1
     fi
     git -C "${REPO_DIR}" checkout --quiet --detach "${target}"
-    install_shipped_flip_node
     if ! make -C "${REPO_DIR}" upgrade-onprem-trust "KIT=${kit}" "HUB=${hub}" "TAG=${target}" YES=1; then
         echo "ERROR: the upgrade to ${target} stopped (above). The checkout stays at ${target}: fix what it" >&2
         echo "       names, then run the same make upgrade again." >&2
         exit 1
     fi
+    install_shipped_flip_node
 }
 
 start_unit() {

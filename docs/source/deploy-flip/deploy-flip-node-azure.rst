@@ -281,14 +281,15 @@ On the node, ``upgrade``:
    release commit names that release; a hub on any other build is refused, and you pass ``TAG``.
 #. Checks the release from the code the trust runs now. A move to an older release, or to a release whose images are
    not all published, is refused here, with nothing changed.
-#. Moves the node's checkout to the release tag and installs that release's ``flip-node``.
+#. Moves the node's checkout to the release tag.
 #. Runs ``make upgrade-onprem-trust KIT=<CODE> HUB=<env> TAG=<release> YES=1``: the readiness checklist, then the
    upgrade (pull the release's images, recreate what changed and upgrade XNAT in place, with no re-seed and no XNAT
    reset), then the node check.
+#. Installs that release's ``flip-node``, once the upgrade has finished.
 
 It runs as a unit on the node, so Run Command's time limit does not cut it off: follow it with ``make logs``. If it
-stops after the checkout has moved, the checkout stays at the release: fix what the log names and run the same
-``make upgrade`` again.
+stops after the checkout has moved, the checkout stays at the release and the node keeps the ``flip-node`` that
+started the upgrade: fix what the log names and run the same ``make upgrade`` again.
 
 ``upgrade`` moves the code with a checkout and does not run the provisioning play again. The play sets up the host,
 which a release upgrade does not need, and it would reset the ownership of the images directories for the FL backend
