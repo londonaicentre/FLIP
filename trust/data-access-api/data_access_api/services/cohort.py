@@ -100,9 +100,7 @@ def _warn_if_vocabulary_missing() -> None:
         "(omop.concept_ancestor is empty). Cohort queries resolve concept sets through the "
         "vocabulary, so every query on this trust will match nothing until it is loaded. "
         "The licensed core vocabulary is loaded separately from the trust-data seed — run: "
-        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>. "
-        "Restart this service afterwards: query results are cached, so the 0-row answer would "
-        "otherwise be replayed."
+        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>."
     )
 
 

@@ -531,7 +531,7 @@ help: ## Show a trust operator's commands
 	@echo ""
 	@echo "Data (make -C trust <verb> KIT= HUB=):"
 	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
-	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo "  load-synthea-ehr [TRUST_INDEX=<i> NUM_TRUSTS=<n>]            load this site's share of the Synthea health records"
 	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
 	@echo "                                                               (DRY_RUN=1: counts the PACS half, skips OMOP)"
 	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"

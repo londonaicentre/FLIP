@@ -464,11 +464,9 @@ The UI loads but sign-in fails
    interactive terminal; the hub and anything already seeded are skipped.
 
 Cohort queries return no records
-   If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). If
-   you loaded data or vocabulary after first running the query, restart the
-   data-access APIs (``docker restart trust1-data-access-api-1
-   trust2-data-access-api-1``): each caches a query's result, zero rows
-   included, and logs a cached zero with the same privacy-suppression wording.
+   If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). An
+   empty or suppressed answer is never cached, so a query run before you loaded
+   the data or vocabulary sees it at once.
 
 ``permission denied`` on ``object-store/`` or ``jobs/``
    A container created the directory as root, usually after a plain

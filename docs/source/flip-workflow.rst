@@ -310,8 +310,8 @@ trust, where it runs next to the data.
        C->>IA: Derived files (optional)
        IA->>X: Upload to the XNAT project
 
-**1.** On the model page, the researcher switches on **Dataset enriched** (required even when no enrichment was
-needed), picks the participating trusts and starts training.
+**1.** On the model page, the researcher switches on **Dataset enriched** (**Data ready** in a project without
+imaging; required even when no enrichment was needed), picks the participating trusts and starts training.
 
 **2.** FLIP queues the job until one of its training networks (*FL nets*) is free.
 
