@@ -114,7 +114,7 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
 
 **Prerequisites:**
 
-- Swarm mode, as a manager: `docker swarm init`. XNAT itself does not run on the swarm, but its Container Service
+- Swarm mode, as a manager: `docker swarm init` (a development `make up` runs it when inactive). XNAT itself does not run on the swarm, but its Container Service
   launches every job (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory
   reservation is what queues a bulk import's jobs instead of starting them all at once.
 - The trust network is created by the Make targets (`create-xnat-network`, run by `up-xnat`), on the kit's
@@ -472,7 +472,8 @@ The XNAT WAR and plugins are third-party, public upstream downloads that FLIP do
 (`war` or `plugin`), its SHA-256 and its upstream URL. That one file serves every path that needs them:
 
 - **Development** bind-mounts the gitignored `xnat/plugins/` directory over the image's plugins, so a dev trust needs
-  that cache filled before its first start. Prepare it once, and again after a pull that changes the manifest:
+  that cache filled before its first start. `make up` fills it, and again after a pull that changes the manifest;
+  by hand:
 
   ```bash
   make -C trust prepare-artifacts                          # downloads from the upstream URLs
