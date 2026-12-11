@@ -34,48 +34,6 @@ _SAMPLE_USER = User(
 _SAMPLE_USER_DICT = _SAMPLE_USER.model_dump()
 
 
-def test_get_users_success(client):
-    with patch("imaging_api.routers.users.get_xnat_users", return_value=[_SAMPLE_USER]):
-        response = client.get("/users")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["username"] == "johndoe"
-
-
-def test_create_user_success(client):
-    with patch("imaging_api.routers.users.create_user", return_value=_SAMPLE_USER):
-        response = client.post(
-            "/users",
-            json={
-                "username": "johndoe",
-                "password": "secret123",  # pragma: allowlist secret
-                "email": "john.doe@hospital.nhs.uk",
-                "firstName": "John",
-                "lastName": "Doe",
-            },
-        )
-
-    assert response.status_code == 200
-    assert response.json()["username"] == "johndoe"
-
-
-def test_create_user_failure(client):
-    with patch("imaging_api.routers.users.create_user", side_effect=Exception("XNAT error")):
-        response = client.post(
-            "/users",
-            json={
-                "username": "johndoe",
-                "password": "secret123",  # pragma: allowlist secret
-                "email": "john.doe@hospital.nhs.uk",
-                "firstName": "John",
-                "lastName": "Doe",
-            },
-        )
-
-    assert response.status_code == 500
-
-
 def test_update_user_success(client):
     updated_user_data = _SAMPLE_USER_DICT.copy()
     updated_user_data["enabled"] = False
@@ -149,53 +107,6 @@ def test_update_user_put_server_error(client):
             "/users",
             json={"email": "john.doe@hospital.nhs.uk", "enabled": True},
         )
-
-    assert response.status_code == 500
-
-
-def test_add_user_to_project_success(client):
-    with (
-        patch("imaging_api.routers.users.get_user_profile_by", return_value=_SAMPLE_USER),
-        patch("imaging_api.routers.users.add_user_to_project", return_value=_SAMPLE_USER),
-    ):
-        response = client.put("/users/add-to-project/johndoe/PROJ1")
-
-    assert response.status_code == 200
-    assert response.json()["username"] == "johndoe"
-
-
-def test_add_user_to_project_user_not_found(client):
-    with patch(
-        "imaging_api.routers.users.get_user_profile_by",
-        side_effect=NotFoundError("User not found"),
-    ):
-        response = client.put("/users/add-to-project/unknown/PROJ1")
-
-    assert response.status_code == 404
-
-
-def test_add_user_to_project_add_failure(client):
-    with (
-        patch("imaging_api.routers.users.get_user_profile_by", return_value=_SAMPLE_USER),
-        patch(
-            "imaging_api.routers.users.add_user_to_project",
-            side_effect=NotFoundError("Project not found"),
-        ),
-    ):
-        response = client.put("/users/add-to-project/johndoe/BAD_PROJ")
-
-    assert response.status_code == 404
-
-
-def test_add_user_to_project_generic_error(client):
-    with (
-        patch("imaging_api.routers.users.get_user_profile_by", return_value=_SAMPLE_USER),
-        patch(
-            "imaging_api.routers.users.add_user_to_project",
-            side_effect=Exception("connection refused"),
-        ),
-    ):
-        response = client.put("/users/add-to-project/johndoe/PROJ1")
 
     assert response.status_code == 500
 

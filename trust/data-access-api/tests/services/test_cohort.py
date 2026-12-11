@@ -46,7 +46,6 @@ from data_access_api.services.cohort import (
     make_other_category,
     require_subject_column,
     validate_query,
-    verify_cardinality,
 )
 from data_access_api.services.query_cache import clear_cache
 from tests.db.test_backend import snowflake_settings
@@ -1597,129 +1596,6 @@ def test_get_age_distribution_with_person_id(mock_get_records):
     assert call_kwargs["params"] == {"person_ids": [1, 2, 3]}
     # Ensure raw interpolation of IDs into the SQL text is not used
     assert "1, 2, 3" not in query_sql
-
-
-# Tests for verify_cardinality
-
-
-def test_verify_cardinality_sufficient_unique_values():
-    """
-    Test verify_cardinality with sufficient unique values in all columns.
-    """
-    df = pd.DataFrame(
-        {
-            "col1": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],  # 10 unique out of 10 (100%)
-            "col2": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],  # 10 unique out of 10 (100%)
-        }
-    )
-
-    result = verify_cardinality(df, threshold=0.05)  # 5% threshold
-
-    assert result is True
-
-
-def test_verify_cardinality_insufficient_unique_values():
-    """
-    Test verify_cardinality with insufficient unique values.
-    """
-    df = pd.DataFrame(
-        {
-            "col1": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] * 10,  # 1 unique out of 100 (1%)
-            "col2": ["a", "b", "c", "d", "e"] * 20,  # 5 unique out of 100 (5%)
-        }
-    )
-
-    result = verify_cardinality(df, threshold=0.05)  # 5% threshold
-
-    assert result is False  # col1 fails both absolute (< 5) and relative (< 5%) thresholds
-
-
-def test_verify_cardinality_mixed_columns():
-    """
-    Test verify_cardinality with mixed column uniqueness.
-    """
-    df = pd.DataFrame(
-        {
-            "good_col": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],  # 10 unique out of 10 (100%)
-            "bad_col": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],  # 1 unique out of 10 (10%)
-        }
-    )
-
-    result = verify_cardinality(df, threshold=0.20)  # 20% threshold
-
-    assert result is False  # bad_col fails both thresholds (< 5 unique AND < 20%)
-
-
-def test_verify_cardinality_edge_case_absolute_threshold():
-    """
-    Test verify_cardinality with exactly 5 unique values (edge case for absolute threshold).
-    """
-    df = pd.DataFrame(
-        {
-            "col1": [1, 2, 3, 4, 5] * 20,  # 5 unique out of 100 (5%)
-        }
-    )
-
-    result = verify_cardinality(df, threshold=0.05)  # 5% threshold
-
-    assert result is True  # Passes because unique_count = 5 (not < 5)
-
-
-def test_verify_cardinality_only_relative_threshold_fails():
-    """
-    Test verify_cardinality when only relative threshold fails but absolute passes.
-    """
-    df = pd.DataFrame(
-        {
-            "col1": [1, 2, 3, 4, 5, 6] * 20,  # 6 unique out of 120 (5%)
-        }
-    )
-
-    result = verify_cardinality(df, threshold=0.01)  # 1% threshold
-
-    assert result is True  # Passes because unique_count >= 5 even though percentage < 1%
-
-
-def test_verify_cardinality_only_absolute_threshold_fails():
-    """
-    Test verify_cardinality when only absolute threshold fails but relative passes.
-    """
-    df = pd.DataFrame(
-        {
-            "col1": [1, 2, 3, 4],  # 4 unique out of 4 (100%)
-        }
-    )
-
-    result = verify_cardinality(df, threshold=0.05)  # 5% threshold
-
-    assert result is True  # Passes because percentage >= 5% even though unique_count < 5
-
-
-def test_verify_cardinality_empty_dataframe():
-    """
-    Test verify_cardinality with empty DataFrame.
-    """
-    df = pd.DataFrame()
-
-    result = verify_cardinality(df, threshold=0.05)
-
-    assert result is True  # No columns to check
-
-
-def test_verify_cardinality_single_row():
-    """
-    Test verify_cardinality with single row DataFrame.
-    """
-    df = pd.DataFrame(
-        {
-            "col1": [1],
-            "col2": ["a"],
-        }
-    )
-
-    result = verify_cardinality(df, threshold=2.0)  # 200% threshold (impossible to meet)
-
-    assert result is False  # 1 unique value < 5 absolute threshold AND < 200% relative threshold
 
 
 # Tests for make_other_category

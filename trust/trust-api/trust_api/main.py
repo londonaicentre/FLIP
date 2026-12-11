@@ -77,5 +77,4 @@ app.add_middleware(LoggingMiddleware)
 # Health endpoint kept for local monitoring (e.g., Docker healthcheck, load balancer)
 app.include_router(health_router)
 
-# NOTE: Cohort and imaging routers removed — these are now handled via task polling.
-# The trust polls the hub for tasks and processes them using local services.
+# The only router: the trust polls the hub for tasks and processes them using local services.
