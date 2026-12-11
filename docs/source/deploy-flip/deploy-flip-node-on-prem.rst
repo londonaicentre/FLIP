@@ -145,7 +145,8 @@ How you run the commands on this page depends on the host:
 
 - **Provisioned by the Ansible playbook below.** The playbook creates the directories but deliberately does not add
   the login user to the ``docker`` group. Run every command as ``sudo -E make …`` (``-E`` keeps your ``$HOME``, so
-  root's Docker reuses your registry login).
+  root's Docker reads your ``~/.docker/config.json``, which holds the containers' proxy setting behind a
+  :ref:`forward proxy <onprem-forward-proxy>`).
 - **Docker access but no** ``sudo`` (common in trusted research environments). Run the commands as yourself, with
   ``FLIP_UID``/``FLIP_GID`` set to your ids or once the host owner has run ``prepare-host-dirs``.
 - **No Docker available to you.** Use the Helm chart (:doc:`deploy-flip-node-kubernetes`).

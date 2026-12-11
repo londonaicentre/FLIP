@@ -100,7 +100,9 @@ sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>
 ```
 
 Use the trust code you registered, whose kit file is `trust/.env.<CODE>.<stag|prod>`.
-The images are public, so the pulls need no GHCR login. (`HUB` needs no preserving: it is a make argument.)
+The images are public, so the pulls need no GHCR login. `-E` keeps your `$HOME`, so root's Docker reads your
+`~/.docker/config.json`, which holds the containers' proxy setting behind a forward proxy. (`HUB` needs no
+preserving: it is a make argument.)
 Any direct `docker`, `docker compose`, or
 `docker swarm` invocations on the trust host should likewise be prefixed with `sudo`.
 
@@ -297,4 +299,4 @@ The hub identifies a trust by its API key and FL kit credentials, not its addres
 - [Helm chart README](../helm/README.md) — the same trust stack rendered for Kubernetes
 - [Trust Compose stack README](../README.md) — the compose files
 - [Trust README](../../README.md) — Trust service stack details
-- [Deploy README](../../../deploy/README.md) — General deployment prerequisites (AWS CLI, SSH keys, GHCR login)
+- [Deploy README](../../../deploy/README.md) — General deployment prerequisites (AWS CLI, SSH keys)
