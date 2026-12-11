@@ -195,8 +195,9 @@ frozen below — and snapshot creation and both row-level routes, including thei
 lookups, deliberately bypass the cache.) It holds DataFrames in memory and is copied in and out, is not shared between replicas, and is
 lost on restart, which is why all three bounds above exist. Note it is a *result* cache with no
 invalidation hook: within `CACHE_TTL_DAYS`, a query re-run after the underlying OMOP rows change can
-return the earlier result. An empty result is never cached, so a query run before its data was
-loaded sees the rows as soon as they are there.
+return the earlier result. The statistics route keeps no suppressed result, a zero included, so a
+query run before its data was loaded sees the rows as soon as they are there, and a repeat takes
+the same time whether the cohort was empty or small.
 
 ## Approved-cohort snapshots (FLIP#857)
 

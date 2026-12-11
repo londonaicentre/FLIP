@@ -75,12 +75,6 @@ def set_cached_result(query: Any, df: pd.DataFrame, params: Mapping[str, Any] | 
 
     key = _make_cache_key(query, params)
 
-    # An empty result is not kept: it is what a query returns before its data is loaded (a fresh
-    # trust, the EHR tutorial's Synthea rows), and replaying it would hide that data until a restart.
-    if df.empty:
-        logger.info(f"Not caching the empty result for query hash {key[:12]}...")
-        return
-
     # Skip caching results that are too large to keep memory usage bounded
     if len(df) > max_rows:
         logger.info(f"Skipping cache for query hash {key[:12]}...: {len(df)} rows exceeds limit of {max_rows}")
@@ -92,6 +86,13 @@ def set_cached_result(query: Any, df: pd.DataFrame, params: Mapping[str, Any] | 
         del _cache[oldest_key]
     _cache[key] = CacheEntry(df=df.copy(), created_at=datetime.now(UTC))
     logger.info(f"Cached result for query hash {key[:12]}... ({len(_cache)} entries in cache)")
+
+
+def forget_cached_result(query: Any, params: Mapping[str, Any] | None = None) -> None:
+    """Drop one query's cached result, if it has one."""
+    key = _make_cache_key(query, params)
+    if _cache.pop(key, None) is not None:
+        logger.info(f"Dropped the cached result for query hash {key[:12]}...")
 
 
 def clear_cache() -> None:

@@ -60,6 +60,7 @@ from data_access_api.services.cohort_snapshot import (
     save_snapshot,
     snapshot_enabled,
 )
+from data_access_api.services.query_cache import forget_cached_result
 from data_access_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
 from data_access_api.utils.internal_auth import authenticate_fl_client, authenticate_internal_service
 from data_access_api.utils.logger import logger
@@ -393,6 +394,12 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         # The log names the class alone for the same reason.
         logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
+
+    if results.suppressed:
+        # A suppressed result is not kept, a zero and a small count alike. A cached zero would hide
+        # rows loaded since (a fresh trust's data, the EHR tutorial's Synthea rows) until a restart,
+        # and keeping one of the two would let a repeat's speed tell them apart (#519).
+        forget_cached_result(safe_query)
 
     logger.info("Cohort query returned results")
     return results

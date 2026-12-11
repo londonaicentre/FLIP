@@ -21,6 +21,7 @@ from data_access_api.services.query_cache import (
     _cache,
     _make_cache_key,
     clear_cache,
+    forget_cached_result,
     get_cached_result,
     set_cached_result,
 )
@@ -172,11 +173,6 @@ class TestSetCachedResult:
         set_cached_result("SELECT big", df)
         assert len(_cache) == 0
 
-    def test_an_empty_result_is_not_cached(self, cache_settings):
-        """A query run before its data is loaded must see the rows loaded later, not replay the zero."""
-        set_cached_result("SELECT person_id FROM omop.condition_occurrence", pd.DataFrame({"person_id": []}))
-        assert len(_cache) == 0
-
     def test_caches_dataframe_within_row_limit(self, cache_settings):
         cache_settings.CACHE_MAX_RESULT_ROWS = 10
         df = pd.DataFrame({"col": range(5)})  # 5 rows <= limit of 10
@@ -207,6 +203,21 @@ class TestSetCachedResult:
 
         # Cache should never exceed configured max of 3
         assert len(_cache) == 3
+
+
+class TestForgetCachedResult:
+    def test_drops_only_that_query(self, cache_settings):
+        set_cached_result("SELECT 1", pd.DataFrame({"col": [1]}))
+        set_cached_result("SELECT 2", pd.DataFrame({"col": [2]}))
+
+        forget_cached_result("SELECT 1")
+
+        assert get_cached_result("SELECT 1") is None
+        assert list(get_cached_result("SELECT 2")["col"]) == [2]
+
+    def test_a_query_with_nothing_cached_is_no_error(self, cache_settings):
+        forget_cached_result("SELECT 1")
+        assert len(_cache) == 0
 
 
 class TestClearCache:
