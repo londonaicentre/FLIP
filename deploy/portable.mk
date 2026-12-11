@@ -47,3 +47,22 @@ ORTHANC_UID := $(or $(FLIP_UID),999)
 ORTHANC_GID := $(or $(FLIP_GID),999)
 XNAT_CONTAINER_UID := $(or $(FLIP_UID),1001)
 XNAT_CONTAINER_GID := $(or $(FLIP_GID),1001)
+
+# Delete directories without root, for a development reset (FLIP#2493). Each argument is one
+# quoted path. The operator deletes what they can; a tree a container's uid owns (a kit without
+# FLIP_UID leaves Orthanc's storage to uid 999, mode 700) goes from a throwaway container instead.
+# /, the home directory and the checkout or any directory holding it are refused.
+define remove_trees
+	@top="$$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"; \
+	for d in $(1); do \
+	  [ -e "$$d" ] || [ -L "$$d" ] || continue; \
+	  name="$$(basename "$$d")"; parent="$$(cd "$$(dirname "$$d")" && pwd -P)"; \
+	  case "$$name" in /|.|..) echo "❌ not deleting $$d" >&2; exit 1;; esac; \
+	  d="$${parent%/}/$$name"; \
+	  case "$$top/" in "$$d"/*) echo "❌ not deleting $$d: the checkout is in it" >&2; exit 1;; esac; \
+	  [ "$$d" != "$$HOME" ] || { echo "❌ not deleting $$d: it is your home directory" >&2; exit 1; }; \
+	  rm -rf "$$d" 2>/dev/null || \
+	    docker run --rm -v "$$parent":/parent $(HOST_TOOLS_IMAGE) rm -rf "/parent/$$name" || exit 1; \
+	  echo "🗑️  Deleted $$d"; \
+	done
+endef

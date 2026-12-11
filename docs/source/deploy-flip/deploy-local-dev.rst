@@ -416,6 +416,10 @@ Day-to-day use
        the `Flower service guide <https://github.com/londonaicentre/FLIP/blob/develop/fl-services/flower/README.md>`__.
    * - ``make clean-object-store``
      - Empty the local object store
+   * - ``make reset``
+     - Stop everything and delete its data, the Hub's and the Trusts', so the
+       next ``make up`` starts afresh. Your ``.env.development`` and the kits
+       stay. It asks first and needs no ``sudo``.
 
 ***************
 Troubleshooting
@@ -425,6 +429,10 @@ Troubleshooting
    Its message names the missing net and the command that provisions it.
    ``make up`` provisions a missing net itself, except into an
    ``FL_PROVISIONED_DIR`` given on the command line, which is yours to fill.
+
+Deleting the clone, or ``git clean``, fails with ``Permission denied``
+   Some data directories belong to the containers' users. Run ``make reset``
+   first, which deletes them without ``sudo``.
 
 Image pulls fail with ``denied`` or ``unauthorized``
    Docker is sending a stale ``ghcr.io`` login, which GHCR refuses even for

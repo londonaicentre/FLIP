@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build up _dev-host-ready down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
+.PHONY: build up _dev-host-ready down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust reset-data reset-data-kit xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks migrate-trust-layout tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
@@ -908,6 +908,24 @@ else
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --remove-orphans
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+endif
+
+# Delete what the development trusts stored (FLIP#2493), for `make reset`: each kit's containers
+# and volumes, then its OMOP, PACS, XNAT, image and cohort snapshot directories, so its next `up`
+# seeds it afresh. The kit files stay, and nothing needs sudo (remove_trees). Development only.
+reset-data:
+	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ reset-data deletes trust data and is for development trusts only." >&2; exit 1; }
+	@$(call old_kits_hint,)rc=0; for kit in $(call kit_codes,); do $(MAKE) reset-data-kit KIT=$$kit || rc=1; done; exit $$rc
+
+reset-data-kit:
+	$(require_kit)
+ifneq ($(filter <%,$(TRUST_NUM)),)
+	@echo "ℹ️  $(KIT) has no FL kit slot yet (never registered), so it holds no data."
+else
+	$(check_slot_not_taken)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --volumes --remove-orphans
+	$(MAKE) -C xnat reset-data-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(call remove_trees,"$(OMOP_DATA_ABS)" "$(ORTHANC_STORAGE_ABS)" "$(abspath $(IMAGES_BASE))" "$(abspath $(COHORT_SNAPSHOT_DIR_HOST))")
 endif
 
 # The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.

@@ -249,7 +249,9 @@ Unlike Orthanc's storage directory, XNAT's dev tree deliberately does **not** ge
 `trust/xnat/xnat-data-trust<N>/` owned by UID 1001 — unprivileged when the invoking developer is
 themselves UID 1001 with its GID (the GitHub runner is too) and already owns every directory in the
 tree, under `sudo` otherwise — so on a host whose developer is not UID 1001 that tree is readable
-but not writable: deleting it, or running `git clean -fdx` over the checkout, needs `sudo`.
+but not writable: deleting it by hand, or running `git clean -fdx` over the checkout, needs `sudo`.
+`make reset` deletes it, with every other dev data directory, through the same throwaway container,
+so it needs none.
 Ownership is the whole of the fix here — it is
 what makes XNAT able to ingest at all — and the modes are left at their defaults rather than
 widened to buy back the convenience.
