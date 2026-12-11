@@ -112,7 +112,8 @@ kit-upload: ## Put a kit tarball in the node's kit drop (TARBALL=<path> [NAME=<b
 UI_KIT_BUILD = build/ui-kit-$(KIT)
 UI_KIT_BLOB = flip-trust-kit-$(KIT).tar.gz
 kit-upload-ui: ## Put a kit downloaded from the FLIP UI in the node's kit drop (FILE=<path> KIT=<code> HUB=<env>)
-	@[ -f "$(FILE)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }
+	@[ -n "$(FILE)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }
+	@[ -f "$(FILE)" ] || { echo "❌ FILE=$(FILE) not found: give the path of the kit downloaded from the FLIP UI."; exit 1; }
 	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
 	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
 	@rm -rf "$(UI_KIT_BUILD)"; trap 'rm -rf "$(UI_KIT_BUILD)"' EXIT; mkdir -p -m 700 "$(UI_KIT_BUILD)"; \

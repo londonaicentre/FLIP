@@ -125,3 +125,13 @@ def test_kit_upload_names_the_blob_after_the_tarball_by_default(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     (upload,) = [c for c in calls if c.startswith("storage blob upload")]
     assert "/flip-trust-kit-AZ1.tar.gz " in upload
+
+
+def test_kit_upload_ui_says_when_the_downloaded_kit_is_not_there(tmp_path):
+    missing = tmp_path / "flip-trust-kit-AZ1-20261211-142645.tar.gz.enc"
+
+    result, calls = run_make(tmp_path, "kit-upload-ui", FILE=str(missing), KIT="AZ1", HUB="stag")
+
+    assert result.returncode != 0
+    assert f"FILE={missing} not found" in result.stdout + result.stderr, "a missing file is named, not a missing value"
+    assert not [c for c in calls if c.startswith("storage blob")], "nothing was uploaded"
