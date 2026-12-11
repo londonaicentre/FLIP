@@ -1122,13 +1122,14 @@ down-trust-ec2:
 
 # What a development host needs before its trusts' XNATs start (FLIP#2492): the plugin cache, fetched once
 # (a no-op while it matches xnat/artifacts.manifest), and Docker in Swarm mode, where XNAT's Container Service
-# runs its jobs. A deployed trust's host is prepared by its installer instead.
+# runs its jobs. The swarm listens on loopback only: --advertise-addr alone leaves 2377 open on every interface.
+# A deployed trust's host is prepared by its installer instead.
 _dev-host-ready:
 ifeq ($(IS_DEPLOYED),)
 	@$(MAKE) --no-print-directory prepare-artifacts
 	@[ "$$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = active ] || { \
 		echo "🐝 Enabling Docker Swarm mode on this host, for XNAT's Container Service jobs"; \
-		docker swarm init --advertise-addr 127.0.0.1 >/dev/null; }
+		docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 >/dev/null; }
 endif
 
 # Dev convenience: bring up every registered dev trust. The kit files

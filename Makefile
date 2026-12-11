@@ -62,7 +62,7 @@ endif
 # (MAIN_ENV_FILE=...) needs its own ports and FLIP_INSTANCE, which the example cannot know.
 ifeq ($(IS_DEPLOYED)$(wildcard $(MAIN_ENV_FILE))$(filter-out .env.development,$(MAIN_ENV_FILE)),)
 ifneq ($(filter up up-no-trust central-hub,$(MAKECMDGOALS)),)
-include $(MAIN_ENV_FILE)
+-include $(MAIN_ENV_FILE)
 $(MAIN_ENV_FILE):
 	@echo "📝 First run: creating $@ from .env.development.example"
 	@cp .env.development.example $@
@@ -264,14 +264,15 @@ _check-compose-project-owner:
 
 # Refuse an env file that still holds one of the example's <placeholders> (FLIP#2492): flip-api starts on one
 # and fails later, at first use (AES_KEY_BASE64 with `Incorrect padding` when a trust first calls). Each key's
-# last assignment is the one checked, as make and compose use the last.
+# last assignment is the one checked, as make and compose use the last; an indented, quoted or commented one counts.
 _check-env-placeholders:
-	@keys=$$(awk '/^[A-Za-z_][A-Za-z0-9_]*=/ { i = index($$0, "="); v[substr($$0, 1, i - 1)] = substr($$0, i + 1) } \
+	@keys=$$(awk '{ sub(/^[[:space:]]+/, "") } /^[A-Za-z_][A-Za-z0-9_]*=/ { i = index($$0, "="); x = substr($$0, i + 1); \
+		sub(/[[:space:]]+#.*$$/, "", x); gsub(/^["\047]|["\047][[:space:]]*$$/, "", x); v[substr($$0, 1, i - 1)] = x } \
 		END { for (k in v) if (v[k] ~ /^<.*>[[:space:]]*$$/) print k }' '$(KEY_ENV_FILE)' | sort | tr '\n' ' '); \
 	[ -z "$$keys" ] || { \
-		echo "❌ $(MAIN_ENV_FILE) still has the example's placeholder for: $$keys"; \
+		echo "❌ $(KEY_ENV_FILE) still has the example's placeholder for: $$keys"; \
 		echo "   Set them. In development, make generate-dev-secrets fills POSTGRES_PASSWORD, AES_KEY_BASE64"; \
-		echo "   and ADMIN_USER_PASSWORD."; \
+		echo "   and ADMIN_USER_PASSWORD; on a running stack, a new ADMIN_USER_PASSWORD needs make reset-keycloak."; \
 		exit 1; }
 
 # Minimal $(MAKE) up

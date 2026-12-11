@@ -1626,6 +1626,13 @@ class FirstRun(unittest.TestCase):
         assert "make generate-dev-secrets" in result.stdout
         assert compose is None
 
+    def test_an_indented_quoted_or_commented_placeholder_stops_up(self):
+        text = 'FL_API_KEY=k\n  AES_KEY_BASE64=<key>\nPOSTGRES_PASSWORD="<pw>"\nADMIN_USER_PASSWORD=<pw> # set me\n'
+        result, compose, _ = self.up(text)
+        assert result.returncode != 0
+        assert "placeholder for: ADMIN_USER_PASSWORD AES_KEY_BASE64 POSTGRES_PASSWORD" in result.stdout, result.stdout
+        assert compose is None
+
     def test_a_value_after_the_placeholder_is_the_one_checked(self):
         # As CI writes it: the copied example's placeholder, then the real value appended.
         result, compose, _ = self.up("FL_API_KEY=k\nAES_KEY_BASE64=<key>\nAES_KEY_BASE64=real\n")
