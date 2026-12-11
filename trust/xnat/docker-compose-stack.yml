@@ -17,10 +17,12 @@ services:
     user: "${FLIP_UID:-1001}:${FLIP_GID:-1001}"
     restart: unless-stopped
     ports:
-      # Host-published web UI. The DICOM SCP receiver (XNAT_PORT) is published only for a trust
-      # whose kit names a real PACS, by docker-compose-stack.real-pacs.yml (FLIP#1142); the mocked
-      # Orthanc reaches xnat-web:${XNAT_PORT} over the container network.
-      - ${XNAT_WEB_PORT}:8080
+      # Plain HTTP on the host's loopback only, for the Container Service's jobs (XNAT_PROCESSING_URL
+      # below). People reach the web UI through xnat-nginx, over TLS on XNAT_WEB_PORT (FLIP#2524).
+      # The DICOM SCP receiver (XNAT_PORT) is published only for a trust whose kit names a real PACS,
+      # by docker-compose-stack.real-pacs.yml (FLIP#1142); the mocked Orthanc reaches
+      # xnat-web:${XNAT_PORT} over the container network.
+      - 127.0.0.1:${XNAT_LOOPBACK_PORT}:8080
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -73,12 +75,12 @@ services:
       # How the Container Service's converter jobs (export-mask, nifti-to-seg) reach xnat-web. They
       # run as one-shot Swarm services, which can join only an overlay or the host's network, and
       # this stack is on a bridge (FLIP#2356): so they run on the host's network and call xnat-web
-      # through its published web port. configure-xnat.sh sets XNAT_PROCESSING_URL as XNAT's
+      # through its loopback port. configure-xnat.sh sets XNAT_PROCESSING_URL as XNAT's
       # processingUrl, which the Container Service hands every job as XNAT_HOST. On the host's
       # network a job also reaches loopback-only services and a cloud VM's metadata endpoint; both
       # jobs are opt-in (MONAI_LABEL, NIFTI_TO_SEG), and FLIP#2360 makes them network-free.
       - XNAT_JOB_NETWORK=host
-      - XNAT_PROCESSING_URL=http://127.0.0.1:${XNAT_WEB_PORT}
+      - XNAT_PROCESSING_URL=http://127.0.0.1:${XNAT_LOOPBACK_PORT}
       - XNAT_DATASOURCE_DRIVER=${XNAT_DATASOURCE_DRIVER}
       - XNAT_DATASOURCE_URL=${XNAT_DATASOURCE_URL}
       - XNAT_DATASOURCE_NAME=${XNAT_DATASOURCE_NAME}
@@ -130,20 +132,27 @@ services:
       - XNAT_DATASOURCE_USERNAME=${XNAT_DATASOURCE_USERNAME}
       - XNAT_DATASOURCE_PASSWORD=${XNAT_DATASOURCE_PASSWORD}
 
+  # The web UI over TLS (FLIP#2524). Its certificate is the site's, copied into xnat-data/tls by
+  # trust/xnat/Makefile (xnat-tls) from the kit's XNAT_TLS_CERT_FILE and XNAT_TLS_KEY_FILE, or else one
+  # nginx/30-xnat-tls.sh makes and signs with a CA of the trust's own on first start.
   xnat-nginx:
     image: ${DOCKER_REGISTRY}xnat-nginx:${XNAT_TAG}
+    # The uid that owns the XNAT tree, tls/ and its private key included.
+    user: "${FLIP_UID:-1001}:${FLIP_GID:-1001}"
     # Until xnat-web is up its name does not resolve and nginx exits with `host not found in
     # upstream "xnat-web"`; the restart policy retries it (FLIP#1204).
     restart: unless-stopped
+    ports:
+      - ${XNAT_WEB_PORT}:8443
+    environment:
+      # Extra names for the self-signed certificate, comma-separated: the host's name or address
+      # as clinicians type it. localhost and 127.0.0.1 are always in it.
+      - XNAT_TLS_HOSTNAMES=${XNAT_TLS_HOSTNAMES:-}
+    # Its tls/ mount is in the prod and development overlays, beside the other XNAT data dirs.
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - CHOWN
-      - NET_BIND_SERVICE
-    # ports:
-    #   - "80:80"
 
   # Filtered gateway to the host Docker API for the Container Service plugin.
   # xnat-web does not mount the Docker socket: the plugin reaches Docker over

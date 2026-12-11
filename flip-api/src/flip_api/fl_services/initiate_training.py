@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, col, select
 
 from flip_api.auth.access_manager import can_modify_model
@@ -40,7 +40,6 @@ router = APIRouter(prefix="/fl", tags=["fl_services"])
 def initiate_training(
     model_id: UUID,
     payload: IInitiateTrainingInputPayload,
-    request: Request,
     db: Session = Depends(get_session),
     user_id: UUID = Depends(verify_token),
 ) -> None:
@@ -53,7 +52,6 @@ def initiate_training(
     Args:
         model_id (UUID): The ID of the model to initiate training for.
         payload (IInitiateTrainingInputPayload): The payload containing the ids of the trusts to train on.
-        request (Request): The FastAPI request object.
         db (Session): Database session.
         user_id (UUID): User ID from authentication.
 

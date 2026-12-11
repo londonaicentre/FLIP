@@ -58,7 +58,7 @@ def token_id():
     return uuid.uuid4()
 
 
-def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_permission_denied(fake_idp, mock_db, user_id, token_id):
     """Test when user doesn't have the required permissions."""
     with (
         patch("flip_api.user_services.delete_user.has_permissions") as mock_has_permissions,
@@ -68,7 +68,7 @@ def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
 
         # Execute and assert
         with pytest.raises(HTTPException) as exc_info:
-            delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
         assert f"User with ID: {token_id} was unable to manage users" in exc_info.value.detail
@@ -78,7 +78,7 @@ def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
         fake_idp.delete_user.assert_not_called()
 
 
-def test_provider_user_already_gone_still_drops_role_grants(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_provider_user_already_gone_still_drops_role_grants(fake_idp, mock_db, user_id, token_id):
     """If get_user 404s (provider side already gone), still reap any ghost role grants and
     write the audit row — but skip the provider-side delete itself.
 
@@ -90,7 +90,7 @@ def test_provider_user_already_gone_still_drops_role_grants(fake_idp, mock_reque
     with patch("flip_api.user_services.delete_user.has_permissions") as mock_has_permissions:
         mock_has_permissions.return_value = True
 
-        result = delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+        result = delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert result == {}
         fake_idp.get_user.assert_called_once_with(user_id=user_id)
@@ -105,7 +105,7 @@ def test_provider_user_already_gone_still_drops_role_grants(fake_idp, mock_reque
         fake_idp.delete_user.assert_not_called()
 
 
-def test_get_user_non_404_propagates(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_get_user_non_404_propagates(fake_idp, mock_db, user_id, token_id):
     """A 5xx from get_user (e.g. an identity-provider read failure) must propagate untouched.
 
     Without this, a transient provider read error would silently drop the user's role grants.
@@ -118,7 +118,7 @@ def test_get_user_non_404_propagates(fake_idp, mock_request, mock_db, user_id, t
         mock_has_permissions.return_value = True
 
         with pytest.raises(HTTPException) as exc_info:
-            delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert exc_info.value.detail == "identity provider error"
@@ -129,11 +129,11 @@ def test_get_user_non_404_propagates(fake_idp, mock_request, mock_db, user_id, t
         fake_idp.delete_user.assert_not_called()
 
 
-def test_own_account_is_refused(fake_idp, disabled_user, mock_request, mock_db, user_id):
+def test_own_account_is_refused(fake_idp, disabled_user, mock_db, user_id):
     """An admin who deleted themselves could leave no account able to manage users (FLIP#1996)."""
     with patch("flip_api.user_services.delete_user.has_permissions", return_value=True):
         with pytest.raises(HTTPException) as exc_info:
-            delete_user(user_id, mock_request, mock_db, user_id, idp=fake_idp)
+            delete_user(user_id, mock_db, user_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_409_CONFLICT
     assert "your own account" in exc_info.value.detail
@@ -142,13 +142,13 @@ def test_own_account_is_refused(fake_idp, disabled_user, mock_request, mock_db, 
     mock_db.commit.assert_not_called()
 
 
-def test_enabled_user_is_refused(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_enabled_user_is_refused(fake_idp, mock_db, user_id, token_id):
     """Delete is the step after Disable: an enabled user is refused before anything is touched."""
     fake_idp.get_user.return_value = CognitoUser(id=user_id, email=USERNAME, is_disabled=False)
 
     with patch("flip_api.user_services.delete_user.has_permissions", return_value=True):
         with pytest.raises(HTTPException) as exc_info:
-            delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_409_CONFLICT
     mock_db.execute.assert_not_called()
@@ -156,15 +156,13 @@ def test_enabled_user_is_refused(fake_idp, mock_request, mock_db, user_id, token
     fake_idp.delete_user.assert_not_called()
 
 
-def test_blockers_are_named_in_the_refusal(
-    fake_idp, disabled_user, no_blockers, mock_request, mock_db, user_id, token_id
-):
+def test_blockers_are_named_in_the_refusal(fake_idp, disabled_user, no_blockers, mock_db, user_id, token_id):
     """A user who still owns projects or a trust is refused, and the detail says what to hand over."""
     no_blockers.return_value = ["owns project(s) Spleen", "is Trust Admin of GSTT"]
 
     with patch("flip_api.user_services.delete_user.has_permissions", return_value=True):
         with pytest.raises(HTTPException) as exc_info:
-            delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_409_CONFLICT
     assert exc_info.value.detail == (
@@ -174,13 +172,13 @@ def test_blockers_are_named_in_the_refusal(
     fake_idp.delete_user.assert_not_called()
 
 
-def test_user_deleted_successfully(fake_idp, disabled_user, mock_request, mock_db, user_id, token_id):
+def test_user_deleted_successfully(fake_idp, disabled_user, mock_db, user_id, token_id):
     """Happy path: user_role rows dropped, audit row written, provider-side user removed."""
 
     with patch("flip_api.user_services.delete_user.has_permissions") as mock_has_permissions:
         mock_has_permissions.return_value = True
 
-        result = delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+        result = delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert result == {}
         fake_idp.get_user.assert_called_once_with(user_id=user_id)
@@ -201,9 +199,7 @@ def test_user_deleted_successfully(fake_idp, disabled_user, mock_request, mock_d
         fake_idp.delete_user.assert_called_once_with(USERNAME)
 
 
-def test_db_cleanup_durable_when_provider_delete_fails(
-    fake_idp, disabled_user, mock_request, mock_db, user_id, token_id
-):
+def test_db_cleanup_durable_when_provider_delete_fails(fake_idp, disabled_user, mock_db, user_id, token_id):
     """Lock the documented ordering: DB cleanup commits BEFORE the provider-side delete.
 
     If the identity provider raises after the DB commit, the role grants are already gone and the
@@ -223,7 +219,7 @@ def test_db_cleanup_durable_when_provider_delete_fails(
         mock_has_permissions.return_value = True
 
         with pytest.raises(HTTPException) as exc_info:
-            delete_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            delete_user(user_id, mock_db, token_id, idp=fake_idp)
 
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         # Detail must name the half-deleted state so the operator knows what to clean up.

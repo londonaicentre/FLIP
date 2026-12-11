@@ -75,6 +75,10 @@ def _validate_url_path_segment(value: str) -> str:
 # SEG, ALL) — the only in-tree caller of this route — kept in sync here.
 ResourceType = Literal["DICOM", "NIFTI", "SEG", "ALL"]
 
+# Which children of an experiment the download route reads: its scans or its assessors. flip-utils sends one of
+# the two (flip/core/standard.py, _resource_params).
+AssessorType = Literal["scan", "assessor"]
+
 
 class _AccessionIdRequest(BaseModel):
     """Shared shape and validation for request bodies carrying a PACS accession ID."""
@@ -195,21 +199,6 @@ class CentralHubProject(BaseModel):
         if any(c in v for c in _XML_FORBIDDEN_CHARS):
             raise ValueError(f"project_name must not contain XML control characters {_XML_FORBIDDEN_CHARS}")
         return v
-
-
-class Subject(BaseModel):
-    """
-    Short representation of a subject on XNAT, it is the result of the REST API call
-
-    ``GET f"{XNAT_URL}/data/projects/{project_id}/subjects"``
-    """
-
-    id: str = Field(..., alias="ID")
-    label: str
-    insert_date: str
-    project: str
-    insert_user: str
-    uri: str = Field(..., alias="URI")
 
 
 class Experiment(BaseModel):

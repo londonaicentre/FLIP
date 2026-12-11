@@ -24,12 +24,15 @@ from imaging_api.routers.schemas import (
     CreateProject,
     Experiment,
     Project,
-    Subject,
     User,
 )
-from imaging_api.routers.users import add_user_to_project
 from imaging_api.services.import_requests import get_queued_import_requests
-from imaging_api.services.users import create_user_from_central_hub_user, get_user_profile_by, issue_invite
+from imaging_api.services.users import (
+    add_user_to_project,
+    create_user_from_central_hub_user,
+    get_user_profile_by,
+    issue_invite,
+)
 from imaging_api.utils.enums import ProjectPreArchiveSettings
 from imaging_api.utils.exceptions import AlreadyExistsError, NotFoundError, XnatFetchError
 from imaging_api.utils.logger import logger
@@ -144,7 +147,7 @@ def get_all_projects(headers: dict[str, str]) -> list[Project]:
     try:
         response = requests.get(xnat_url("data", "projects"), headers=headers, timeout=XNAT_REQUEST_TIMEOUT)
     except Exception as e:
-        raise Exception(f"Error: XNAT projects fetch failed: {str(e)}")
+        raise Exception(f"Error: XNAT projects fetch failed: {str(e)}") from e
 
     if response.status_code == 200:
         projects = [Project(**project) for project in response.json()["ResultSet"]["Result"]]
@@ -669,33 +672,6 @@ async def delete_project(project_id: str, headers: dict[str, str]) -> Project:
     return project
 
 
-def get_subjects(project_id: str, headers: dict[str, str]) -> list[Subject]:
-    """
-    Retrieves a list of subjects in a specific project in XNAT.
-
-    Args:
-        project_id (str): Unique identifier for the project.
-        headers (dict[str, str]): XNAT authentication headers.
-
-    Returns:
-        list[Subject]: List of XNAT subject objects.
-
-    Raises:
-        Exception: If there is an error while fetching the subjects from XNAT.
-    """
-    get_project(project_id, headers)
-
-    response = requests.get(
-        xnat_url("data", "projects", project_id, "subjects"), headers=headers, timeout=XNAT_REQUEST_TIMEOUT
-    )
-    subjects = [Subject(**subject) for subject in response.json()["ResultSet"]["Result"]]
-
-    if response.status_code == 200:
-        return subjects
-    else:
-        raise Exception(f"Error: XNAT subjects fetch failed: {response.status_code} - {response.text}")
-
-
 def get_experiments(project_id: str, headers: dict[str, str]) -> list[Experiment]:
     """
     Fetches all XNAT experiments from a project.
@@ -804,4 +780,4 @@ def get_experiment_field(experiment_response: dict[str, Any], field: str) -> str
     try:
         return experiment_response["items"][0]["data_fields"][field]
     except Exception as e:
-        raise Exception(f"Failed to parse XNAT experiment data JSON: {str(e)}")
+        raise Exception(f"Failed to parse XNAT experiment data JSON: {str(e)}") from e

@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from psycopg2 import DatabaseError
 from sqlalchemy import delete, desc, func
 from sqlmodel import Session, col, or_, select
 
@@ -196,44 +195,33 @@ def create_project(
 
     Returns:
         UUID: The ID of the newly created project.
-
-    Raises:
-        HTTPException: If the request cannot be processed.
     """
-    try:
-        # Create the project instance
-        new_project = Projects(
-            name=payload.name,
-            description=payload.description,
-            owner_id=current_user_id,
-            status=ProjectStatus.UNSTAGED,  # Default status
-            creation_timestamp=datetime.utcnow(),
-            dicom_to_nifti=payload.dicom_to_nifti,
-            has_imaging=payload.has_imaging,
-        )
-        session.add(new_project)
-        session.flush()  # Ensure the project is added and has an ID
-        access_entry = ProjectUserAccess(
-            project_id=new_project.id,
-            user_id=current_user_id,  # Add the creator as the first user
-        )
-        session.add(access_entry)
-        session.commit()
-        project_id = new_project.id
+    new_project = Projects(
+        name=payload.name,
+        description=payload.description,
+        owner_id=current_user_id,
+        status=ProjectStatus.UNSTAGED,  # Default status
+        creation_timestamp=datetime.utcnow(),
+        dicom_to_nifti=payload.dicom_to_nifti,
+        has_imaging=payload.has_imaging,
+    )
+    session.add(new_project)
+    # Orders the INSERTs: with no Relationship() between the models, the access row could otherwise be
+    # written before the project its foreign key names. The id itself comes from default_factory.
+    session.flush()
+    access_entry = ProjectUserAccess(
+        project_id=new_project.id,
+        user_id=current_user_id,  # Add the creator as the first user
+    )
+    session.add(access_entry)
+    session.commit()
+    project_id = new_project.id
 
-        if payload.users:
-            update_project_user_access(project_id, payload.users, session)
+    if payload.users:
+        update_project_user_access(project_id, payload.users, session)
 
-        logger.info(f"Project {project_id} created successfully by user {current_user_id}.")
-        return project_id
-
-    except DatabaseError as e:
-        session.rollback()
-        logger.exception("Error creating project")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error",
-        ) from e
+    logger.info(f"Project {project_id} created successfully by user {current_user_id}.")
+    return project_id
 
 
 def delete_project(project_id: UUID, current_user_id: UUID, session: Session) -> None:
@@ -979,7 +967,7 @@ def get_project(project_id: UUID, session: Session) -> IProjectResponse:
     # (same UserProfile LEFT JOIN pattern used in the list endpoint's batch
     # loader). created_by_name is null when the runner has no UserProfile row.
     query_row = session.exec(
-        select(Queries, profile_display_name())  # type: ignore[call-overload]
+        select(Queries, profile_display_name())
         .outerjoin(UserProfile, UserProfile.user_id == Queries.created_by)  # type: ignore[arg-type]
         .where(Queries.project_id == project.id)
         .order_by(col(Queries.created).desc())

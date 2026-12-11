@@ -180,11 +180,9 @@ class FlipTasks(StrEnum):
     # Common tasks (all job types)
     INIT_TRAINING = "init_training"
     POST_VALIDATION = "post_validation"
-    CLEANUP = "cleanup"
 
     # Evaluation-specific tasks
     INIT_TASK = "init_task"
-    POST_TASK = "post_task"
 
 
 class FlipEvents:
@@ -199,7 +197,6 @@ class FlipEvents:
     RESULTS_UPLOAD_STARTED = "_results_upload_started"
     RESULTS_UPLOAD_COMPLETED = "_results_upload_completed"
     SEND_RESULT = "_send_result"
-    LOG_EXCEPTION = "_log_exception"
     ABORTED = "_aborted"
 
     # Evaluation-specific events
@@ -225,8 +222,7 @@ class ModelStatus(StrEnum):
     PENDING = "PENDING"
     INITIATED = "INITIATED"
     PREPARED = "PREPARED"
-    # Job-type-neutral "the FL job is executing" status (renamed from
-    # TRAINING_STARTED, #782) — evaluation jobs report it too.
+    # Job-type-neutral "the FL job is executing" status (#782): evaluation jobs report it too.
     RUNNING = "RUNNING"
     RESULTS_UPLOADED = "RESULTS_UPLOADED"
     ERROR = "ERROR"
@@ -234,14 +230,6 @@ class ModelStatus(StrEnum):
     # Appended last to mirror the native Postgres enum on the hub, which grows via
     # `ALTER TYPE ... ADD VALUE` (appends to the end). Keep new members at the end.
     RESULTS_UPLOAD_FAILED = "RESULTS_UPLOAD_FAILED"
-
-
-class FlipMetricsLabel(StrEnum):
-    """Standard metric labels for FLIP metrics reporting."""
-
-    LOSS_FUNCTION = "LOSS_FUNCTION"
-    DL_RESULT = "DL_RESULT"
-    AVERAGE_SCORE = "AVERAGE_SCORE"
 
 
 class FlipMetaKey(StrEnum):

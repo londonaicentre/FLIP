@@ -31,12 +31,3 @@ export const ProjectStatusComponent = {
     overviewImageRetrieval: "[data-test=overview-image-retrieval]",
     overviewRetrievalPercent: "[data-test=overview-retrieval-percent]"
 };
-
-export const AddProjectUsers = {
-    infoAlert: "[data-test=add-user-project-info]",
-    addUserInput: "[data-test=add-user-project-input]",
-    addUserButton: "[data-test=add-user-project-btn]",
-    optionalText: "[data-test=add-user-optional-text]",
-    invalidUsersList: "[data-test=invalid-user-project-list]",
-    addedUsersList: "[data-test=added-user-project-list]"
-};

@@ -196,9 +196,9 @@ def integration_engine(pg_container: PostgresContainer):
     """Build the engine, create the schema, seed essentials, redirect flip-api at it.
 
     Only the env-independent seed steps (permissions, roles, role-permissions) run.
-    Trust rows are created on demand by tests via the ``trust_factory``; there is no
-    seed-time trust registration anymore (the deploy-time ``register_trust`` CLI is the
-    one writer outside the admin endpoint).
+    Trust rows are created on demand by tests via the ``trust_factory``; seeding registers
+    no trusts (the deploy-time ``register_trust`` CLI is the one writer outside the admin
+    endpoint).
     """
     engine = create_engine(
         pg_container.get_connection_url(),

@@ -1018,8 +1018,7 @@ describe("ModelUpload", () => {
         });
 
         test("downloadFile snackbars with the file name when the URL request rejects", async () => {
-            // Previously downloadFile had no catch at all — a rejection failed
-            // silently with no user-visible feedback.
+            // A rejection must not fail silently with no user-visible feedback.
             mockGetModelFileDownloadUrl.mockRejectedValueOnce(new Error("network"));
 
             const files: FileInfo[] = [

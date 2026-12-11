@@ -100,8 +100,8 @@ export const beforeEachGuard = (
     // The public demo has no Cognito and no backend, so every /auth/* page is a
     // dead end there. Access Request is the one that matters: it renders a form
     // that always fails, and a visitor who fills it in could reasonably believe
-    // they have requested real platform access (FLIP#794 review). Send them to
-    // the demo's own landing page instead of a broken form.
+    // they have requested real platform access. Send them to the demo's own
+    // landing page instead of a broken form.
     if (IS_DEMO && to.path.startsWith("/auth")) {
         next({
             path: "/projects",
@@ -184,18 +184,6 @@ export const routeChange = {
      */
     viewModel: (projectId: string, modelId: string): void => {
         router.push({ path: `/project/${projectId}/model/${modelId}` });
-    },
-    /**
-     * Change route to add a cohort query
-     */
-    addCohortQuery: (projectId: string): void => {
-        router.push({ path: `/project/${projectId}/cohort-query/create` });
-    },
-    /**
-     * Change route to edit a cohort query
-     */
-    editCohortQuery: (projectId: string): void => {
-        router.push({ path: `/project/${projectId}/cohort-query/edit` });
     },
     /**
      * Change route to not allowed

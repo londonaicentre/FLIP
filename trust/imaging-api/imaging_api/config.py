@@ -135,4 +135,4 @@ def get_settings() -> Settings:
     Returns:
         Settings: An instance of the Settings class containing configuration values.
     """
-    return _settings  # type: ignore
+    return _settings

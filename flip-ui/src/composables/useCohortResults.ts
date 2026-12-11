@@ -22,19 +22,7 @@ import { useProjectStore } from "@/store/project";
 // response — both populated by the hub aggregator. A trust present in
 // trustRecordCounts has responded successfully (count may be 0 for
 // privacy-suppressed); a trust in trustErrors failed; a trust in neither is
-// still running. We fall back to per-field aggregation only when neither map
-// is present (back-compat with older QueryStats rows that pre-date this fix).
-interface IFieldShape {
-    results: { trustId: string; data: { count: number }[] }[];
-}
-
-interface IResultsShape {
-    trustsResults?: IFieldShape[];
-    trustRecordCounts?: Record<string, number>;
-    trustErrors?: Record<string, string>;
-    trustSuppressed?: string[];
-    trustFailed?: string[];
-}
+// still running.
 
 /**
  * The current project's cohort query results, reduced to per-trust counts, errors and
@@ -53,32 +41,16 @@ export function useCohortResults() {
         }
     );
 
-    const shape = computed(() => (data.value ?? null) as unknown as IResultsShape | null);
+    const perTrustCounts = computed<Record<string, number>>(() => data.value?.trustRecordCounts ?? {});
 
-    const perTrustCounts = computed<Record<string, number>>(() => {
-        const r = shape.value;
-        if (r?.trustRecordCounts) return r.trustRecordCounts;
-        // Back-compat fallback for QueryStats rows written before the trust_record_counts field existed.
-        const trustsResults = r?.trustsResults;
-        if (!trustsResults?.length) return {};
-        const firstField = trustsResults.find(f => f.results?.length);
-        if (!firstField) return {};
-        const counts: Record<string, number> = {};
-        for (const t of firstField.results) {
-            counts[t.trustId] = t.data.reduce((acc, d) => acc + (d.count || 0), 0);
-        }
-
-        return counts;
-    });
-
-    const perTrustErrors = computed<Record<string, string>>(() => shape.value?.trustErrors ?? {});
+    const perTrustErrors = computed<Record<string, string>>(() => data.value?.trustErrors ?? {});
 
     // Trust ids whose count was privacy-suppressed (below threshold). These trusts
     // responded successfully, so the exact count (which may be zero) is hidden. See #519.
-    const perTrustSuppressed = computed<Set<string>>(() => new Set(shape.value?.trustSuppressed ?? []));
+    const perTrustSuppressed = computed<Set<string>>(() => new Set(data.value?.trustSuppressed ?? []));
 
     // Trust ids whose task failed without a result: the trust could not run the query at all (#1699).
-    const perTrustFailed = computed<Set<string>>(() => new Set(shape.value?.trustFailed ?? []));
+    const perTrustFailed = computed<Set<string>>(() => new Set(data.value?.trustFailed ?? []));
 
     return {
         perTrustCounts,

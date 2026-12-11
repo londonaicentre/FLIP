@@ -630,8 +630,8 @@ describe("Models Page", () => {
 
     test("a just-created model reads Preparing in amber, matching the filter it is counted under", async () => {
         // PENDING ("Model Created") is grouped with PREPARED by the Preparing tile, which is
-        // amber — but the row used to render a grey pill and rail, so the same model read as
-        // two different states depending on where you looked.
+        // amber. A grey pill and rail on the row would make the same model read as two
+        // different states depending on where you looked.
         setModels([makeModel({ status: "PENDING" })]);
         const wrapper = mountPage();
         await wrapper.vm.$nextTick();
@@ -812,20 +812,6 @@ describe("Models Page", () => {
             const wrapper = mountPage();
             await wrapper.vm.$nextTick();
 
-            expect(mockProjectOptionsMutate).not.toHaveBeenCalled();
-            expect(mockReplace).not.toHaveBeenCalled();
-        });
-
-        test("a non-array options body is ignored rather than crashing the page", async () => {
-            // Cypress's catch-all interceptor answers unstubbed routes with an empty body, so the
-            // guard must not assume `.some()` exists on whatever arrives off the wire.
-            mockRoute.query = { project: "p1" };
-            setModels([makeModel()]);
-            mockProjectOptions.value = "" as unknown as IModelProjectOption[];
-            const wrapper = mountPage();
-            await wrapper.vm.$nextTick();
-
-            expect(wrapper.exists()).toBe(true);
             expect(mockProjectOptionsMutate).not.toHaveBeenCalled();
             expect(mockReplace).not.toHaveBeenCalled();
         });

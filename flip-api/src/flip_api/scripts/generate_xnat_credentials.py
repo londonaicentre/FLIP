@@ -24,10 +24,9 @@ they hold a placeholder or the weak value the kit templates used to ship (FLIP#1
 ``--force``: the administrator's password must change in XNAT first, and a new value for the service
 account reaches XNAT on the next ``xnat-configure`` anyway.
 
-These were previously committed to the repo with weak defaults and baked into
-the published Docker image at build time. They are now per-trust secrets: minted
-into the trust's kit file (``trust/.env.<CODE>.<env>``) at registration time and
-loaded into the containers as runtime environment variables only. The kit file is
+These are per-trust secrets, never committed to the repo or baked into a published
+image: they are minted into the trust's kit file (``trust/.env.<CODE>.<env>``) at
+registration time and loaded into the containers as runtime environment variables only. The kit file is
 the target because trust hosts carry no hub env file — ``trust/xnat/Makefile``
 exports the kit's values for ``docker compose`` substitution.
 

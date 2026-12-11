@@ -15,7 +15,7 @@
 
 
 import { TrustsResults } from "@/interfaces/cohort-query/types";
-import { FileInfo, FileTableRow } from "@/interfaces/model/types";
+import { FileInfo } from "@/interfaces/model/types";
 import type { IStep } from "@/interfaces/steps";
 import { _http, IPaginatedResponse } from "@/services/api";
 import { apiPath, errorSummary } from "@/services/api-path";
@@ -116,10 +116,6 @@ export interface IModelUpdate {
 
 export interface ICreateModelResponse {
     id: string;
-}
-
-export interface IUploadedFileResponse {
-    body: string;
 }
 
 export interface IPreSignedUrlBody {
@@ -588,17 +584,11 @@ export interface IModelProjectOption {
 export async function getModelProjectOptions(url: string): Promise<IModelProjectOption[]> {
     const response = await _http.get<IModelProjectOption[]>(url);
 
-    return response.data;
+    return Array.isArray(response.data) ? response.data : [];
 }
 
 export async function getModel(url: string): Promise<IModelDashboard> {
     const response = await _http.get<IModelDashboard>(url);
-
-    return response.data;
-}
-
-export async function getModelFileStatus(url: string): Promise<FileTableRow[]> {
-    const response = await _http.get<FileTableRow[]>(url);
 
     return response.data;
 }
