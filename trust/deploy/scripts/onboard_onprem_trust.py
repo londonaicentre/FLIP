@@ -67,7 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import site_upgrade  # noqa: E402 — resolves a CI-deployed hub's sha build to this checkout's release
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
 import trust_endpoints  # noqa: E402 — the one list of what a trust node connects out to
-import trust_kit_lib  # noqa: E402 — the one Python reader of TRUST_DATA_SEED
+import trust_kit_lib  # noqa: E402 — the one Python reader of a kit file and of its TRUST_DATA_SEED
 from trust_checks import Check, Status  # noqa: E402
 
 WIDTH = 71
@@ -157,21 +157,8 @@ def render_check(c: Check, label_width: int) -> None:
 
 
 def read_kit_vars(kit_file: Path) -> dict[str, str]:
-    """Parse trust/.env.<KIT> into a dict of KEY → value. Empty dict if absent.
-
-    Comment + blank lines pass through; the first `=` splits each line. Trailing
-    `=` chars in values (e.g. base64 padding) are preserved.
-    """
-    if not kit_file.is_file():
-        return {}
-    out: dict[str, str] = {}
-    for raw in kit_file.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        out[key.strip()] = value
-    return out
+    """trust/.env.<KIT> as every Python reader reads it (`trust_kit_lib.read_kit`). Empty dict if absent."""
+    return trust_kit_lib.read_kit(kit_file) if kit_file.is_file() else {}
 
 
 def is_filled(value: str | None) -> bool:

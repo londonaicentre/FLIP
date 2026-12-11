@@ -110,18 +110,11 @@ def _is_placeholder(value: str) -> bool:
 
 
 def read_env_vars(env_path: Path) -> dict[str, str]:
-    """Read key=value pairs from an env file, stripping surrounding quotes."""
-    pairs: dict[str, str] = {}
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); empty when there is none."""
     if not env_path.exists():
-        return pairs
-    with open(env_path) as f:
-        for line in f:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, _, value = stripped.partition("=")
-            pairs[key.strip()] = value.strip().strip('"').strip("'")
-    return pairs
+        return {}
+    kit: dict[str, str] = _kit_lib().read_kit(env_path)
+    return kit
 
 
 #: The kubectl invocation every call below starts from. `--kube-context` appends
@@ -329,9 +322,10 @@ def _generate_values() -> ModuleType:
 
 @functools.cache
 def _kit_lib() -> ModuleType:
-    """``trust/deploy/scripts/trust_kit_lib.py`` (stdlib only), loaded by path: its ``trust_data_seed`` is the one
-    Python reader of the kit's TRUST_DATA_SEED, shared with the onboarding checklist and the node self-test."""
-    path = REPO_ROOT / "trust" / "deploy" / "scripts" / "trust_kit_lib.py"
+    """``trust/deploy/scripts/trust_kit_lib.py`` (stdlib only), loaded by path: its ``read_kit`` and
+    ``trust_data_seed`` are the one Python reader of a kit file and of its TRUST_DATA_SEED. Located from this
+    file, as ``_generate_values`` is, so every kit read finds it even with ``REPO_ROOT`` pointed at another tree."""
+    path = Path(__file__).resolve().parents[1] / "scripts" / "trust_kit_lib.py"
     spec = importlib.util.spec_from_file_location("_flip_trust_kit_lib", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load the kit library from {path}")
