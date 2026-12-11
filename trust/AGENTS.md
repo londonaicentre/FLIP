@@ -94,8 +94,7 @@ exists + has the expected files), then `make up-onprem-trust KIT=<CODE>` (both d
 Both need only Docker socket access plus bind-mount dirs owned by the container uids (the
 on-prem guide's "Access the operator needs", FLIP#1723); nothing in the Makefiles calls sudo. A
 host provisioned by the on-prem playbook deliberately leaves the login user out of the docker
-group (root-equivalent), so there the operator prefixes `sudo -E` (`-E` preserves `$HOME` so
-root's docker reuses the operator's GHCR login); the checklist then prints the same prefix for
+group (root-equivalent), so there the operator prefixes `sudo -E`; the checklist then prints the same prefix for
 the next step (`SUDO_USER` set). Setting a bind mount's owner to a container's uid needs root,
 so bring-up only checks it: a non-root operator needs `make -C trust prepare-host-dirs KIT=<CODE>`
 run once, as root, by whoever prepares the host (it creates every mount source with its owner and

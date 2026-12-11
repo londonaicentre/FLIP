@@ -79,15 +79,10 @@ are provisioned in-tree (gitignored) under `fl-services/<backend>/provision/`. S
 - [Node.js 24 LTS](https://nodejs.org/) (npm **>= 11.10**) for flip-ui work outside Docker (`npm ci`, lint, unit
   tests): earlier npm ignores `flip-ui/.npmrc`'s `min-release-age` without a word, so installs skip the cooldown
   (see [Dependency cooldown](docs/developer/dependencies.md#dependency-cooldown-supply-chain-protection)). The stack itself builds flip-ui in Docker.
-- No AWS account for `make up`: sign-in is the local Keycloak, object storage the local RustFS container (see
+- No AWS account or registry login for `make up`: its images are public on GHCR, sign-in is the local Keycloak, object storage the local RustFS container (see
   [the development environment in detail](docs/developer/dev-environment.md#object-storage-and-aws-in-development)), and the two example Trusts' XNAT plugins are public upstream
   downloads that `make -C trust prepare-artifacts` fetches once, checksum-verified. The AWS CLI with SSO is only for
-  the AWS-backed targets: the optional OMOP vocabulary load, FL kit uploads and `deploy/aws`
-- **GHCR login** — `make up` pulls the repo-built service images from GitHub Container Registry by default, so authenticate once with a PAT that has `read:packages`:
-  ```bash
-  echo "$GHCR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
-  ```
-  Building everything locally instead (no GHCR access needed) is `make up BUILD=true` — see [Running the stack](#running-the-stack-pull-vs-build) below.
+  the AWS-backed targets: the optional OMOP vocabulary load, FL kit uploads and `deploy/aws`.
 
 ### Recommended IDE Setup
 
@@ -210,7 +205,7 @@ hot-reloads against the pulled image. Startup is fast and matches the published
 from each service's own venv on your host (`uv sync` in the service directory, then `make test`).
 
 ```bash
-make up                # pull GHCR images (default; requires `docker login ghcr.io`)
+make up                # pull the published GHCR images (default; public, no login)
 make up BUILD=true     # rebuild the repo-built services from local source instead
 make help              # the hub and trust commands, grouped; `make -C trust help` for the trust verbs
 make help-dev          # every other root command, for platform developers

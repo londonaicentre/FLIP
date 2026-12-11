@@ -54,8 +54,8 @@ the WAR and plugins) and deploys them at the unpublished `:dev` tag, so a local 
 daemon-wide, so a second stack on the host (a release check) passes its own: `XNAT_TAG=<tag>` on
 the command line (e.g. `make up BUILD=true XNAT_TAG=rel0130`).
 
-- **Prerequisite:** be logged into GHCR (`docker login ghcr.io`) and have the
-  `${DOCKER_TAG}` tag published (dev defaults to `:stag`, the `develop` build).
+- **Prerequisite:** the `${DOCKER_TAG}` tag published (dev defaults to `:stag`, the `develop` build). The
+  images are public, so no `docker login` is needed; a stale `ghcr.io` login is refused even for them.
   A failed pull fails the bring-up; it does not fall back to a build.
 - **`flip-ui` is the exception** — it has no published GHCR image, so it always
   builds locally. `make build` remains the standalone `--no-cache` builder.
