@@ -183,9 +183,11 @@ module "fl_server_internal_nlb" {
     # Web leg (FLIP#749): CloudFront's relay dials this listener. TLS
     # (FLIP#1797): the relay passes it through, so the client is CloudFront's
     # VPC origin, which must be https-only (aicentre-lza-iac ingress_web.tf,
-    # origin_tls). The policy keeps TLS 1.2, which is what that origin is
-    # configured to offer. TLS ends here: the hop to the task stays HTTP, like
-    # fl-server's job callbacks on the same port.
+    # origin_tls). Its origin_ssl_protocols names a minimum, TLS 1.2, and
+    # CloudFront negotiates TLS 1.3 with an origin that offers it, so the policy
+    # offers both. A -PQ- policy (FLIP#2519): on TLS 1.3 it prefers the hybrid
+    # post-quantum key exchange X25519MLKEM768. TLS ends here: the hop to the
+    # task stays HTTP, like fl-server's job callbacks on the same port.
     "web-listener" = {
       port            = var.WEB_LISTENER_PORT
       protocol        = "TLS"
