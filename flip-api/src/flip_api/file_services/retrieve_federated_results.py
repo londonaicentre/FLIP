@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, col, select
 
-from flip_api.auth.access_manager import can_access_model
+from flip_api.auth.access_manager import can_download_model_results
 from flip_api.auth.dependencies import verify_token
 from flip_api.config import get_settings
 from flip_api.db.database import get_session
@@ -35,6 +35,10 @@ def retrieve_federated_results(
     """
     Retrieve federated results for a model from S3.
 
+    Only those who may contribute to the model's project may download its results (Admins, the project
+    owner and Researcher members; see ``can_download_model_results``). Viewers are refused here, though
+    they can still read the model's metrics and logs.
+
     Args:
         model_id (UUID): The ID of the model to retrieve results for.
         db (Session): Database session.
@@ -49,11 +53,11 @@ def retrieve_federated_results(
     """
     try:
         # Check user access
-        if not can_access_model(user_id, model_id, db):
-            logger.error(f"User ID: {user_id} does not have access to model {model_id}")
+        if not can_download_model_results(user_id, model_id, db):
+            logger.error(f"User ID: {user_id} is not allowed to download the results of model {model_id}")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"User with ID: {user_id} is denied access to this model",
+                detail=f"User with ID: {user_id} is not allowed to download the results of this model",
             )
 
         # Check if model exists
