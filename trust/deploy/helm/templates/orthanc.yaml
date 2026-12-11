@@ -78,8 +78,7 @@ spec:
     spec:
       # Orthanc runs as uid 999 and writes its index and storage into the PVC; a fresh
       # volume is root-owned, so fsGroup hands it to Orthanc's group before the first
-      # start (the snapshot initContainer that used to untar into it as root is gone —
-      # the trust-seed hook fills the store over REST instead, FLIP#1187).
+      # start (the trust-seed hook fills the store over REST, FLIP#1187).
       securityContext:
         fsGroup: 999
       enableServiceLinks: false

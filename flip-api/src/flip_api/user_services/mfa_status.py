@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 
 from flip_api.auth.dependencies import verify_token_no_mfa
 from flip_api.auth.identity import IdentityProvider, get_identity_provider
@@ -23,7 +23,6 @@ router = APIRouter(prefix="/users", tags=["user_services"])
 
 @router.get("/me/mfa/status", response_model=dict[str, bool])
 def get_own_mfa_status(
-    request: Request,
     token_id: UUID = Depends(verify_token_no_mfa),
     idp: IdentityProvider = Depends(get_identity_provider),
 ) -> dict[str, bool]:
@@ -35,7 +34,6 @@ def get_own_mfa_status(
     discover their enrolment state and be routed to the setup page.
 
     Args:
-        request: FastAPI request object.
         token_id: ID of the authenticated user (from the bearer token).
         idp: The configured identity provider.
 

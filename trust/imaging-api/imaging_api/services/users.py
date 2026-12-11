@@ -87,7 +87,7 @@ def to_create_imaging_user(user: CentralHubUser, headers: dict[str, str]) -> Cre
     try:
         existing_users = get_xnat_users(headers)
     except Exception as e:
-        raise Exception(f"Error: XNAT error when fetching users: {str(e)}")
+        raise Exception(f"Error: XNAT error when fetching users: {str(e)}") from e
 
     # Keep adding a suffix until we find a unique username. The suffix builds on the *sanitised*
     # stem, never on the raw local part: this value is sent to an admin-authenticated
@@ -130,7 +130,7 @@ def _match_in_listing(key: str, value: str, headers: dict[str, str]) -> User:
     try:
         users = get_xnat_users(headers)
     except Exception as e:
-        raise Exception(f"Error: XNAT error when fetching users: {str(e)}")
+        raise Exception(f"Error: XNAT error when fetching users: {str(e)}") from e
 
     for user in users:
         if getattr(user, key) == value:

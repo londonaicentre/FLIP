@@ -78,9 +78,7 @@ describe("FileUpload viewer-aware rendering", () => {
     });
 
     // The "alert with jobType / required files" markup lives in Training.vue,
-    // not FileUpload.vue — Training.spec covers it. These cases used to
-    // mount FileUpload but assert against Training's alert; deleted as
-    // duplicates of the Training-side coverage.
+    // not FileUpload.vue — Training.spec covers it.
 
     it("emits newFiles when the file input changes", async () => {
         const wrapper = mountFileUpload();

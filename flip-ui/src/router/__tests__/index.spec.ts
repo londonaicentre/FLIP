@@ -90,8 +90,6 @@ describe("routeChange", () => {
         ["viewProjects", [], "/projects"],
         ["viewProject", ["proj-1"], "/project/proj-1"],
         ["viewModel", ["proj-3", "mdl-7"], "/project/proj-3/model/mdl-7"],
-        ["addCohortQuery", ["proj-4"], "/project/proj-4/cohort-query/create"],
-        ["editCohortQuery", ["proj-5"], "/project/proj-5/cohort-query/edit"],
         ["notAllowed", [], "/403"],
         ["newPassword", [], "/auth/new-password"],
         ["mfaSetup", [], "/auth/mfa-setup"],

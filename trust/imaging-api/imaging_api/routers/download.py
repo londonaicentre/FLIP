@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from imaging_api.routers.schemas import (
+    AssessorType,
     DownloadImagesRequestData,
     DownloadImagesResponse,
     ProjectArchiveResponse,
@@ -83,7 +84,7 @@ def open_project_id(encrypted_central_hub_project_id: str) -> str:
 async def _cached_study(
     net_id: str,
     request_data: DownloadImagesRequestData,
-    assessor_type: str,
+    assessor_type: AssessorType,
     resource_type: ResourceType,
     force_refresh: bool,
 ) -> tuple[str, str]:
@@ -114,7 +115,7 @@ async def _cached_study(
         # Trust-host storage fault (bind mount, permissions, disk): not a 404, the XNAT data may be fine.
         error_msg = f"Trust-side storage error: {e.detail}"
         logger.error(error_msg)
-        raise HTTPException(status_code=e.status_code, detail=error_msg)
+        raise HTTPException(status_code=500, detail=error_msg)
     except ValueError as e:
         error_msg = f"Invalid download request: {str(e)}"
         logger.error(error_msg)
@@ -130,8 +131,7 @@ async def download_images_by_accession_number(
     net_id: str,
     request_data: DownloadImagesRequestData,
     *,
-    # TODO Make assessor_type an Enum with allowed values ("scan", "assessor")
-    assessor_type: str = "scan",
+    assessor_type: AssessorType = "scan",
     resource_type: ResourceType = "NIFTI",
     force_refresh: bool = False,
 ) -> DownloadImagesResponse:
@@ -146,7 +146,7 @@ async def download_images_by_accession_number(
     Args:
         net_id (str): The ID of the FL net that will run the training.
         request_data (DownloadImagesRequestData): Contains encrypted central hub project ID and accession ID.
-        assessor_type (str): The type of assessor to use for the download. Default is "scan". Can be "assessor".
+        assessor_type (AssessorType): "scan" (the default) or "assessor".
         resource_type (ResourceType): XNAT resource type, one of DICOM, NIFTI, SEG or ALL. ALL will download all
             resources.
         force_refresh (bool): Re-download even when a completed local copy is cached; the cache
@@ -168,7 +168,7 @@ async def stream_images_by_accession_number(
     net_id: str,
     request_data: DownloadImagesRequestData,
     *,
-    assessor_type: str = "scan",
+    assessor_type: AssessorType = "scan",
     resource_type: ResourceType = "NIFTI",
     force_refresh: bool = False,
 ) -> StreamingResponse:
@@ -179,7 +179,7 @@ async def stream_images_by_accession_number(
     Args:
         net_id (str): The ID of the FL net that will run the training.
         request_data (DownloadImagesRequestData): Contains encrypted central hub project ID and accession ID.
-        assessor_type (str): The type of assessor to use for the download. Default is "scan". Can be "assessor".
+        assessor_type (AssessorType): "scan" (the default) or "assessor".
         resource_type (ResourceType): XNAT resource type, one of DICOM, NIFTI, SEG or ALL.
         force_refresh (bool): Re-download even when a completed local copy is cached. Default False.
 

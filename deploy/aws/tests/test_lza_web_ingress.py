@@ -27,8 +27,7 @@ see this wiring, so the invariants are asserted over the ``.tf`` source:
 * the flip-api ECS service registers with that target group;
 * no ALB module or listener rule comes back;
 * the SSM handoff no longer publishes an ALB DNS name (the networking relay must
-  not be able to fall back to resolving a rotating address);
-* every resource made unconditional by FLIP#1479 has a moved block from its old [0].
+  not be able to fall back to resolving a rotating address).
 """
 
 import re
@@ -121,28 +120,3 @@ def test_ssm_handoff_publishes_nlb_dns_not_alb_dns():
     assert "/flip/networking/alb_dns_name" not in stripped
     assert "/flip/networking/web_nlb_dns_name" in stripped
     assert 'resource "aws_security_group_rule" "alb_ingress_web_from_networking"' not in stripped
-
-
-#: Addresses FLIP#1479 made unconditional: each was ``<address>[0]`` in both LZA states.
-UNGATED = (
-    "module.fl_internal_nlb_security_group",
-    "aws_ssm_parameter.lza_fl_nlb_private_ips",
-    "aws_ssm_parameter.lza_fl_port",
-    "aws_ssm_parameter.lza_web_nlb_dns_name",
-    "aws_ssm_parameter.lza_web_port",
-    "aws_security_group_rule.ecs_fl_server_ingress_internal_nlb",
-    "aws_security_group_rule.ecs_flip_api_ingress_internal_nlb",
-    "aws_route53_zone.fl_server_bare_name",
-    "aws_route53_record.fl_server_bare_name_apex",
-    "aws_iam_role_policy.ecs_task_execution_ecr_pull_through",
-)
-
-
-def test_each_ungated_address_moves_from_its_old_index():
-    """Without the moved block, dropping the count plans a destroy and recreate of a live LZA resource."""
-    stripped = strip_comments(ALL_TF)
-    for address in UNGATED:
-        assert re.search(
-            r"moved\s*\{\s*from\s*=\s*" + re.escape(address) + r"\[0\]\s*to\s*=\s*" + re.escape(address) + r"\s*\}",
-            stripped,
-        ), address

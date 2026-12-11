@@ -762,8 +762,6 @@ rules, and carries only the SSM managed IAM policy. The internal NLB's web and F
 forward to ECS Fargate `target_type=ip` target groups
 (`aws_lb_target_group.ecs_flip_api`, `aws_lb_target_group.ecs_fl_server_tcp`).
 
-The Cognito and SES resources used to live at the root of the prod/stag stack. `services.tf` and `main.tf` ship `moved` blocks that re-anchor the old root addresses onto the new `module.cognito.*` / `module.ses.*` paths, so any state still on the old layout self-heals on the next plan — no manual `terraform state mv` needed.
-
 ### Destroy Infrastructure
 
 The destroy process preserves critical resources (Cognito, Secrets, S3) while safely removing infrastructure:

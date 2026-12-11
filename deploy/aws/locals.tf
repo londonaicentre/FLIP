@@ -69,14 +69,8 @@ locals {
   flip_fl_results_bucket_uri          = "s3://${module.flip_fl_results_bucket.bucket_id}"
   flip_app_bundles_bucket_uri         = "s3://${module.flip_app_bundles_bucket.bucket_id}"
 
-  # Sub-paths under the three-bucket layout. The legacy single-bucket
-  # prefixes (`model_files/uploaded`, `uploaded_federated_data`,
-  # `app_destination_bucket`) are re-pointed at the purpose-built buckets
-  # (FLIP#24). Keeping the same local names
-  # (`uploaded_federated_data_uri`, …) means the ecs_task_env map below can stay
-  # byte-identical with the prior single-bucket layout — only the value behind
-  # each local changes.
-  # The base FL application templates are no longer published to S3: they are baked
+  # Sub-paths under the three-bucket layout (FLIP#24).
+  # The base FL application templates are not published to S3: they are baked
   # into the flip-api image from the repo's fl-apps/ tree and read locally via
   # FL_APP_BASE_DIR (FLIP#724). Only the completed bundle still lands in S3
   # (fl_app_destination_uri).
@@ -141,7 +135,7 @@ locals {
       # Pin boto3 to the regional S3 endpoint: the legacy global endpoint's
       # ~24h DNS lag on freshly created non-us-east-1 buckets caused the
       # FLIP#24 500s. Same rationale as the matching block in
-      # deploy/compose/compose.prod.yml; was compose-only until #566.
+      # deploy/compose/compose.prod.yml.
       AWS_ENDPOINT_URL_S3       = "https://${local.s3_regional_endpoint_host}"
       AWS_COGNITO_USER_POOL_ID  = module.cognito.user_pool_id
       AWS_COGNITO_APP_CLIENT_ID = module.cognito.app_client_id
@@ -236,8 +230,8 @@ locals {
       # The only origin the server-side bundle fetch may download from: the
       # presign origin above (FLIP#905). Empty would mean "any public host".
       BUNDLE_URL_ALLOWED_ORIGINS = "https://${local.s3_regional_endpoint_host}"
-      # Inert: the fl-api no longer reads it (#1479). Kept so this release plans as moves only;
-      # it goes with the moved/removed cleanup once that has applied on both estates.
+      # Inert: the fl-api does not read it (#1479). Removing it changes the fl-api task definition,
+      # which holds the production apply for an FL quiesce, so it is removed in a change of its own.
       BUNDLE_URL_ALLOWED_HOSTS = local.s3_regional_endpoint_host
     }
     # Flower SuperLink (compose.prod.flower.yml fl-server-net-1), run by its supervisor

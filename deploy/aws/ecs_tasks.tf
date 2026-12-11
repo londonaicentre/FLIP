@@ -71,8 +71,6 @@ locals {
   # analogue of compose's ${FL_JOBS_DIR}/net-1 bind) is written by fl-api and
   # read by the ServerApp. The SuperLink mounts its certs and the SuperNode
   # public keys its supervisor registers, both read-only, and no jobs volume.
-  # The fl_server_certs / fl_server_keys access points were FLARE leftovers
-  # kept for state continuity — Flower now genuinely uses them.
   fl_api_task_volumes = {
     nvflare = {
       "efs-fl-api-net-1-local"       = "fl_api_local"
@@ -609,7 +607,7 @@ resource "aws_ecs_task_definition" "fl_server_net_1" {
   # point, so reader sees writer's files — FLIP#695). FLARE keeps SSL key +
   # cert under /workspace/local/site-1/ssl-* (inside the local volume) so it
   # needs no certs mount; Flower mounts the fl_server_certs and fl_server_keys
-  # access points that were previously FLARE leftovers.
+  # access points.
   dynamic "volume" {
     for_each = local.fl_server_task_volumes[var.fl_backend]
     content {

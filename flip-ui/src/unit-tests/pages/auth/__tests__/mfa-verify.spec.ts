@@ -158,7 +158,8 @@ describe("mfa-verify page", () => {
             await flushPromises();
 
             expect(auth.confirmTotpChallenge).toHaveBeenCalledWith("123456");
-            expect(useAuthStore().confirmedUser).toBe(true);
+            expect(useAuthStore().signInStep).toBe(SignInStep.DONE);
+            expect(useAuthStore().user).not.toBeNull();
             expect(mockViewProjects).toHaveBeenCalledTimes(1);
             expect(mockSnackbarError).not.toHaveBeenCalled();
         });

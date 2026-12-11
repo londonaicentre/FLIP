@@ -50,10 +50,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -226,7 +223,7 @@ def _safe_mean(values: list) -> float:
 
 
 def _publish(writer: SummaryWriter, label: str, value: float, step: int) -> None:
-    """Push a scalar through SummaryWriter, swapping NaN for 0.0 like the legacy code did."""
+    """Push a scalar through SummaryWriter, as 0.0 when it is NaN: flip-utils drops a non-finite point."""
     if np.isnan(value):
         logger.warning(f"{label} is NaN — sending 0.0")
         value = 0.0
@@ -295,36 +292,7 @@ def cross_site_validate(
     writer: SummaryWriter,
 ) -> dict:
     """Run the cross-site validation pass against the held-out test split."""
-    model.eval()
-    metrics: dict = {"loss": [], "precision": {}, "recall": {}, "f1-score": {}}
-    for name in lesions.get_lesion_list():
-        metrics["precision"][name] = []
-        metrics["recall"][name] = []
-        metrics["f1-score"][name] = []
-
-    with torch.no_grad():
-        for i, batch in enumerate(test_loader):
-            images = batch["image"].to(device)
-            labels = get_lesion_label(batch, lesions).to(device)
-
-            context = f"Test batch {i + 1}/{len(test_loader)}"
-            if skip_degenerate_batch(labels, log=logger.warning, context=context):
-                continue
-
-            output = model(images)
-            loss = get_bce_loss(output, labels)
-
-            if skip_degenerate_batch(labels, loss, log=logger.warning, context=context):
-                continue
-
-            metrics["loss"].append(loss.item())
-            probs = torch.sigmoid(output)
-            for name in lesions.get_lesion_list():
-                precision, recall, f1 = compute_precision_recall_f1(probs, labels, name, lesions=lesions)
-                metrics["precision"][name].append(precision)
-                metrics["recall"][name].append(recall)
-                metrics["f1-score"][name].append(f1)
-
+    metrics = epoch_loop(model, test_loader, lesions, device, optimizer=None, epoch=0, phase="Test")
     writer.add_scalar("TEST_LOSS", _safe_mean(metrics["loss"]), global_step=0)
     for metric in ["f1-score", "precision", "recall"]:
         for name in lesions.get_lesion_list():

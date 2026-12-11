@@ -11,18 +11,10 @@
 #
 
 import uuid
-from unittest.mock import MagicMock
 
 import pytest
 
 from flip_api.domain.schemas.users import CognitoUser
-
-
-@pytest.fixture
-def mock_request():
-    """Mock FastAPI request object."""
-    request = MagicMock()
-    return request
 
 
 @pytest.fixture

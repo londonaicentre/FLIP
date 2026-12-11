@@ -28,7 +28,7 @@
                                 There is no cohort query assigned to this project.
                             </div>
                         </div>
-                        <AiButton v-if="!isViewer" primary data-test="create-query-btn" @click="addCohortQuery">
+                        <AiButton v-if="!isViewer" primary data-test="create-query-btn" @click="openCohortQuery">
                             Create Cohort Query
                         </AiButton>
                     </div>
@@ -44,7 +44,7 @@
                         data-test="view-results-btn"
                         aria-label="View Query"
                         tooltip="View Query"
-                        @click="viewCohortQueryResults"
+                        @click="openCohortQuery"
                     >
                         <icon-ph-eye class="lg:mr-2" />
                         <span class="hidden lg:inline">View Query</span>
@@ -103,11 +103,7 @@ const totalCount = computed(() => {
     return props.queryDetails?.totalCohort.toLocaleString() ?? "Unknown";
 });
 
-const viewCohortQueryResults = () => {
-    router.push({ path: `/project/${project?.id}/cohort-query` });
-};
-
-const addCohortQuery = () => {
+const openCohortQuery = () => {
     router.push({ path: `/project/${project?.id}/cohort-query` });
 };
 

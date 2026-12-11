@@ -23,8 +23,8 @@ export type ProjectTypeFilter = "all" | ProjectTypeParam;
 // DOM ids (data-test hooks, option keys) for the same two kinds.
 export type ProjectTypeId = "imaging" | "omop-only";
 
-// `has_imaging` is absent on a hub predating the flag, which means imaging (the old behaviour), as
-// does a project that has not loaded yet. Every "absent means imaging" decision goes through here.
+// `has_imaging` is absent on a hub predating the flag, where every project has imaging, and on a project
+// that has not loaded yet: both mean imaging. Every "absent means imaging" decision goes through here.
 export const projectHasImaging = (project?: Pick<IProject, "has_imaging"> | null): boolean =>
     project?.has_imaging ?? true;
 

@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.access_manager import can_access_project
@@ -53,7 +53,6 @@ router = APIRouter(prefix="/projects", tags=["project_services"])
     },
 )
 def get_project_details_endpoint(
-    request: Request,
     project_id: UUID,  # FastAPI handles UUID validation, returns 422 if invalid
     db: Session = Depends(get_session),
     current_user_id: UUID = Depends(verify_token),
@@ -65,7 +64,6 @@ def get_project_details_endpoint(
     and users with access, similar to the getProject.ts lambda.
 
     Args:
-        request (Request): The incoming HTTP request object.
         project_id (UUID): The ID of the project to retrieve details for.
         db (Session): The database session.
         current_user_id (UUID): The ID of the currently authenticated user.
@@ -128,7 +126,7 @@ def get_project_details_endpoint(
     users_with_access_cognito = [idp.get_user(user_id=user_id) for user_id in users_with_access_info]
     users_with_access_cognito.append(owner_cognito_user)
 
-    # Deduplicate by ID and filter out disabled users (matching legacy behavior)
+    # Deduplicate by ID and filter out disabled users
     seen_ids: set[UUID] = set()
     unique_users: list[ProjectMemberLookup] = []
     for user in users_with_access_cognito:

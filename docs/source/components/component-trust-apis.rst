@@ -182,15 +182,15 @@ researcher code, so it holds only its own key, which opens ``/download`` and ``/
      - Purpose
    * - ``/projects``
      - Trust-internal
-     - Create, list, inspect and delete XNAT projects; the hub-driven create is
-       ``POST /projects/create-project-from-central-hub-project``.
+     - Create a hub project's XNAT project (``POST /projects/create-project-from-central-hub-project``) and delete
+       it (``DELETE /projects/{id}``).
    * - ``/retrieval``
      - Trust-internal
      - Import status counts and study re-import for a project. Counts come from XNAT's REST API;
        ``imaging-api`` has no access to XNAT's database.
    * - ``/imaging``
      - Trust-internal
-     - Ping the PACS, query it by accession number, queue an import.
+     - Ping the PACS.
    * - ``/download``
      - FL client
      - Fetch a study's resources out of XNAT for FL training (``POST /download/images/{net_id}``).
@@ -201,7 +201,7 @@ researcher code, so it holds only its own key, which opens ``/download`` and ``/
      - Write result files back into an XNAT experiment (``PUT /upload/images/{net_id}``).
    * - ``/users``
      - Trust-internal
-     - Create and update XNAT users and add them to projects.
+     - Update a hub user's XNAT profile (``PUT /users``). Creating a project creates its users and adds them to it.
 
 Creating a project from the hub
 ===============================

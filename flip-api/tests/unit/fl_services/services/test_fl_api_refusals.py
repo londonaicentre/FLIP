@@ -148,7 +148,6 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         ),
         (SQLAlchemyError("SELECT * FROM private_table WHERE token = 'private-value'"), None),
         (ValueError("Clients unavailable: private-bucket"), None),
-        (fl_service.ClientAvailabilityError("Clients unavailable: Trust_1"), "Clients unavailable: Trust_1"),
         (fl_service.UnknownJobTypeError("Unknown job_type: example"), "Unknown job_type: example"),
         (FileNotFoundError("Base application files missing at /private/templates"), None),
         (
@@ -161,7 +160,6 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         "s3",
         "sql",
         "unmarked-value-error",
-        "client-availability",
         "job-type",
         "unmarked-file-not-found",
         "model-files",

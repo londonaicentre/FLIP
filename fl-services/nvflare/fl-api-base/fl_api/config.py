@@ -35,10 +35,6 @@ class Settings(BaseSettings):
     # Azure trust under stag's default of 1 (FLIP#1390).
     JOB_RESOURCE_SPEC_NUM_GPUS: int = Field(default=0, ge=0)
 
-    # Job configuration defaults, used when the user-provided config is missing these values.
-    JOB_CONFIG_DEFAULT_LOCAL_ROUNDS: int = 1
-    JOB_CONFIG_DEFAULT_GLOBAL_ROUNDS: int = 1
-
 
 # Eager load once (for app use)
 _settings = Settings()  # type: ignore
@@ -52,4 +48,4 @@ def get_settings() -> Settings:
     Returns:
         Settings: An instance of the Settings class containing configuration values.
     """
-    return _settings  # type: ignore
+    return _settings

@@ -143,10 +143,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -480,8 +477,7 @@ def to_torch_weights(input_model: flare.FLModel) -> dict[str, torch.Tensor]:
 def send_weight_diff(original_params: dict, model: torch.nn.Module, n_iterations: int) -> None:
     """Send the full-model weight diff for a completed training round.
 
-    Built one tensor at a time to avoid holding a second full copy of the model in RAM (mirrors
-    ``flip.utils.get_model_weights_diff``).
+    Built one tensor at a time to avoid holding a second full copy of the model in RAM.
     """
     diff = {}
     for k, v in model.state_dict().items():

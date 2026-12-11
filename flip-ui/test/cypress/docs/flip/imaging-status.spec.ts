@@ -11,8 +11,7 @@
  * limitations under the License.
  */
 
-// Records docs/source/assets/flip/imaging-status.gif (replaces the former
-// hand-captured imaging-status.png). Shows the Imaging Project Status section
+// Records docs/source/assets/flip/imaging-status.gif. Shows the Imaging Project Status section
 // on an approved project: per-trust import progress (retrieved %, successful /
 // processing / queued / failed) and the reimport counter. Mirrors the view in
 // integration/group-5/view_project.spec.ts ("shows the imaging status").

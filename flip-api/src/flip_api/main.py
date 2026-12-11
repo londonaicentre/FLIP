@@ -31,7 +31,6 @@ from flip_api.file_services import (
     get_model_files_list,
     presigned_url_for_upload,
     retrieve_federated_results,
-    retrieve_uploaded_file_info,
     uploaded_file,
 )
 from flip_api.fl_services import (
@@ -48,7 +47,6 @@ from flip_api.model_services import (
     get_metrics,
     retrieve_logs_for_model,
     retrieve_model,
-    retrieve_trusts_in_model,
     save_model,
 )
 from flip_api.private_services import (
@@ -68,7 +66,6 @@ from flip_api.project_services import (
     get_imaging_project_status,
     get_models,
     get_project,
-    get_project_approved_trusts,
     get_projects,
     requeue_cohort_snapshots,
     stage_project,
@@ -84,7 +81,6 @@ from flip_api.trusts_services import (
     trust_auto_upgrade,
     trust_kit,
     trusts_health_check,
-    update_trust_status,
 )
 from flip_api.user_services import (
     access_request,
@@ -187,14 +183,13 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_model_files_list.router,
     presigned_url_for_upload.router,
     retrieve_federated_results.router,
-    retrieve_uploaded_file_info.router,
     uploaded_file.router,
     # FL services
     get_quiesce_status.router,
     get_status.router,
     initiate_training.router,
     stop_training.router,
-    # Model job types endpoint (moved from FL)
+    # Model job types endpoint
     get_job_types.router,
     # Model services
     delete_model.router,
@@ -203,7 +198,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_metrics.router,
     retrieve_logs_for_model.router,
     retrieve_model.router,
-    retrieve_trusts_in_model.router,
     save_model.router,
     # Private services
     add_log.router,
@@ -220,7 +214,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     get_cohort_snapshots.router,
     get_imaging_project_status.router,
     get_models.router,
-    get_project_approved_trusts.router,
     get_project.router,
     get_projects.router,
     requeue_cohort_snapshots.router,
@@ -237,7 +230,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     trust_auto_upgrade.router,
     trust_kit.router,
     trusts_health_check.router,
-    update_trust_status.router,
     # User services
     access_request.router,
     delete_user.router,

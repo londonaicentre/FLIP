@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import EmailStr
 from sqlmodel import Session
 
@@ -41,7 +41,6 @@ router = APIRouter(prefix="/users", tags=["user_services"])
     description="Get the authenticated caller's own user details. Requires no permission — the token is the caller.",
 )
 def get_current_user(
-    request: Request,
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
     idp: IdentityProvider = Depends(get_identity_provider),
@@ -57,7 +56,6 @@ def get_current_user(
     which record is returned.
 
     Args:
-        request (Request): FastAPI request object for headers.
         db (Session): Database session.
         token_id (UUID): User ID from authentication token.
         idp (IdentityProvider): The configured identity provider.
@@ -84,7 +82,6 @@ def get_current_user(
     ),
 )
 def lookup_project_member(
-    request: Request,
     email: EmailStr = Query(..., description="Email address of the prospective project member"),
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
@@ -118,7 +115,6 @@ def lookup_project_member(
     non-idempotent verb for a lookup — recorded here so the trade is not re-derived from scratch.
 
     Args:
-        request (Request): FastAPI request object for headers.
         email (EmailStr): Email address of the prospective project member.
         db (Session): Database session.
         token_id (UUID): User ID from authentication token.
@@ -166,7 +162,6 @@ def lookup_project_member(
 )
 def get_user(
     user_id: UUID,
-    request: Request,
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
     idp: IdentityProvider = Depends(get_identity_provider),
@@ -187,7 +182,6 @@ def get_user(
 
     Args:
         user_id (UUID): User ID.
-        request (Request): FastAPI request object for headers.
         db (Session): Database session.
         token_id (UUID): User ID from authentication token.
         idp (IdentityProvider): The configured identity provider.

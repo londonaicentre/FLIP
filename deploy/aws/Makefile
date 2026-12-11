@@ -35,10 +35,9 @@ ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
 endif
 
-# The trust node's two deployment shapes live beside the trust compose files, not in
-# this provider (#1213). Spelled once; every recipe that reaches them goes through these.
+# The on-prem trust's Ansible lives beside the trust compose files, not in this
+# provider (#1213). Spelled once; every recipe that reaches it goes through this.
 REPO_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST)))../..)
-HELM_CHART_DIR := $(REPO_ROOT)/trust/deploy/helm
 ONPREM_ANSIBLE_DIR := $(REPO_ROOT)/trust/deploy/ansible
 
 ifneq ($(IS_DEPLOYED),)
@@ -246,7 +245,7 @@ export TF_VAR_FLIP_DEMO_BUCKET_NAME=${FLIP_DEMO_BUCKET_NAME}
 # flip-api / fl-* env vars consumed by the ECS task definitions (locals.tf) —
 # the canonical definition of production container config (#936). The prod
 # compose files mirror a subset as the local prod-image harness only; the hub
-# no longer deploys on EC2+compose.
+# does not deploy on EC2+compose.
 export TF_VAR_TRUST_API_KEY_HEADER=${TRUST_API_KEY_HEADER}
 export TF_VAR_FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
 export TF_VAR_ENFORCE_MFA=${ENFORCE_MFA}
@@ -338,8 +337,8 @@ init: ## Initialize Terraform configuration
 # Hand the resolved TF_VAR_* environment to a caller that runs terraform directly.
 #
 # The Terraform-input mapping lives in this Makefile and nowhere else: it derives
-# TF_VAR_environment from HUB, hard-codes the VPC/subnet CIDRs, resolves the FL
-# image names through deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
+# TF_VAR_environment from HUB, resolves the FL image names through
+# deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
 # CI runs `op5dev/tf-via-pr`, which invokes terraform directly rather than through
 # make, so it needs those values in its own environment — this target hands them
 # over instead of CI re-deriving the mapping and drifting from a laptop plan:

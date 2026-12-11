@@ -33,7 +33,7 @@ locals {
   # FLOWER_EXTRA_SERVER_SANS covering the Cloud Map + public FL hostnames)
   # and uploaded by its `upload-creds-to-s3` target. The prefix matches the
   # convention the K8s trust operator stages their SuperNode kit from — the
-  # chart itself no longer fetches from S3 (a trust holds no FLIP credentials),
+  # chart itself does not fetch from S3 (a trust holds no FLIP credentials),
   # but the on-disk layout is the same one tree. Layout:
   #   fl-flower-participant-kits/{date}/net-1/{certificates,keys}/...
   # Root of this deployment's Flower kits: also flip-api's FLOWER_KITS_S3_URI (locals.tf).

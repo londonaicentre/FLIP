@@ -161,8 +161,7 @@ const submitForm = async (v: unknown) => {
         const projectId = props.projectId ?? route.params["projectId"]?.toString();
 
         if (!projectId) {
-            // Previously this threw on `.toString()` of undefined, which surfaced as a silent
-            // dead submit button.
+            // Say so, rather than leave a submit button that does nothing.
             Snackbar.error({
                 title: "No project selected",
                 text: "Pick a project before creating a model."

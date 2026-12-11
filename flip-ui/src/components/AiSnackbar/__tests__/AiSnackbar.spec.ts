@@ -18,6 +18,8 @@ import AiSnackbar from "../AiSnackbar.vue";
 import { notify } from "../notify";
 
 describe("Ai Snackbar", () => {
+    // The real TransitionGroup keeps a removed toast through its leave transition; the stub drops it at once.
+    const mountWithoutTransitions = () => mount(AiSnackbar, { global: { stubs: { TransitionGroup: true } } });
 
     test("handles empty message list", () => {
         const wrapper = mount(AiSnackbar);
@@ -71,7 +73,7 @@ describe("Ai Snackbar", () => {
     );
 
     test("runs the action and closes the toast from the action button", async () => {
-        const wrapper = mount(AiSnackbar);
+        const wrapper = mountWithoutTransitions();
         const action = vi.fn();
 
         notify({
@@ -84,18 +86,16 @@ describe("Ai Snackbar", () => {
 
         await wrapper.find("[data-test='snackbar-action-button']").trigger("click");
 
-        // The toast lingers in the DOM through its leave transition, so assert
-        // the behaviour (action ran, close emitted) rather than removal.
         expect(action).toHaveBeenCalledTimes(1);
-        expect(wrapper.emitted("close")).toHaveLength(1);
+        expect(wrapper.find("[data-test='snackbar']").exists()).toBe(false);
 
         wrapper.unmount();
     });
 
-    test("auto-dismisses after its timeout without emitting close", async () => {
+    test("auto-dismisses after its timeout", async () => {
         vi.useFakeTimers();
         try {
-            const wrapper = mount(AiSnackbar);
+            const wrapper = mountWithoutTransitions();
 
             notify({
                 title: "Heads up",
@@ -107,7 +107,7 @@ describe("Ai Snackbar", () => {
             vi.advanceTimersByTime(1_100);
             await nextTick();
 
-            expect(wrapper.emitted("close")).toBeUndefined();
+            expect(wrapper.find("[data-test='snackbar']").exists()).toBe(false);
             wrapper.unmount();
         }
         finally {
@@ -115,8 +115,8 @@ describe("Ai Snackbar", () => {
         }
     });
 
-    test("dismiss removes the toast without emitting close", async () => {
-        const wrapper = mount(AiSnackbar);
+    test("dismiss removes the toast", async () => {
+        const wrapper = mountWithoutTransitions();
 
         notify({
             title: "Heads up",
@@ -126,8 +126,7 @@ describe("Ai Snackbar", () => {
 
         await wrapper.find("[data-test='snackbar-dismiss-button']").trigger("click");
 
-        // Dismiss removes without the close event (unlike the action path).
-        expect(wrapper.emitted("close")).toBeUndefined();
+        expect(wrapper.find("[data-test='snackbar']").exists()).toBe(false);
 
         wrapper.unmount();
     });

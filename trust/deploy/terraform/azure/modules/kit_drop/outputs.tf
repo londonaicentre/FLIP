@@ -11,16 +11,3 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-
-output "storage_account_name" {
-  value = azurerm_storage_account.this.name
-}
-
-output "container_name" {
-  value = azurerm_storage_container.kits.name
-}
-
-output "container_url" {
-  description = "Where kits are uploaded and fetched from."
-  value       = "${azurerm_storage_account.this.primary_blob_endpoint}${azurerm_storage_container.kits.name}"
-}
