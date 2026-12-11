@@ -43,7 +43,7 @@ names="$({ printf 'localhost\n127.0.0.1\n'; printf '%s\n' "${XNAT_TLS_HOSTNAMES:
 # Each name as an X.509 general name: an IPv4 address, else a DNS name. $1 is the suffix an address
 # takes (its mask, in a name constraint), $2 the prefix every name takes.
 general_names() {
-	printf '%s' "$names" | tr ',' '\n' | while read -r name; do
+	printf '%s\n' "$names" | tr ',' '\n' | while read -r name; do
 		case "$name" in
 			*[!0-9.]*) echo "$2DNS:$name" ;;
 			*) echo "$2IP:$name$1" ;;
