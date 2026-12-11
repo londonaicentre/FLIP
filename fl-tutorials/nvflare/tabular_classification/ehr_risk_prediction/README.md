@@ -96,22 +96,34 @@ order is the input layout, and the model sizes its first layer from the list len
 
 | Feature | Meaning |
 | --- | --- |
-| `age` | Age in 2023, the dataset's export year (so the value is deterministic) |
+| `age` | Age in 2016, the index year |
 | `is_female` | `gender_concept_id == 8532` |
-| `has_prediabetes` | SNOMED `15777000`, before first T2DM diagnosis |
-| `has_obesity` | SNOMED `162864005` |
-| `has_severe_obesity` | SNOMED `408512008` |
-| `has_hypertension` | SNOMED `38341003` |
+| `has_prediabetes` | SNOMED `15777000`, any time before the index date |
+| `has_hypertension` | SNOMED `59621000` or `38341003` (Synthea has used both) |
 | `has_hyperlipidemia` | SNOMED `55822004` |
-| `n_prior_conditions` | Distinct pre-diagnosis condition codes |
-| `n_prior_visits` | Pre-diagnosis visit count |
+| `has_obesity` | SNOMED `162864005` or `408512008`, among the conditions or the observations |
+| `n_conditions_lookback` | Distinct condition codes first recorded in the look-back window |
+| `n_visits_lookback` | Visits in the look-back window |
+| `bmi` | Last look-back value of LOINC `39156-5` |
+| `hba1c` | Last look-back value of LOINC `4548-4` |
+| `systolic_bp` | Last look-back value of LOINC `8480-6` |
 
-Conditions are matched on `condition_source_value` (the raw SNOMED code, as Synthea emits it), so the
-query needs **no concept/vocabulary tables** and runs on a vocabulary-free trust.
+The cohort is a **landmark (index-date) cohort**, so every person is described over the same window:
 
-`LABEL_COLUMN` (`label_t2dm`) is 1 for persons with a type-2-diabetes diagnosis (SNOMED `44054006`).
-Features count only events **strictly before** each positive person's first diagnosis, so the label
-is never leaked into its own features.
+| | |
+| --- | --- |
+| Index date | 1 January 2016 |
+| Look-back (counts and last measurements) | 1 January 2011 up to the index date |
+| Follow-up (the label) | the index date up to 1 January 2026 |
+| At risk | adults (18 or over), alive and never diagnosed at the index date, with at least one look-back visit |
+
+`LABEL_COLUMN` (`label_t2dm`) is 1 for a first type-2-diabetes diagnosis (SNOMED `44054006`) in
+follow-up. Every feature reads only what was recorded before the index date and the label only what
+came after, so the label cannot leak into its own features and a diagnosed person's history is not
+cut shorter than anyone else's. A missing measurement is imputed with the site's training median.
+
+Codes are matched on the `*_source_value` columns (the raw SNOMED and LOINC codes, as Synthea emits
+them), so the query needs **no concept/vocabulary tables** and runs on a vocabulary-free trust.
 
 ## Preprocessing
 
@@ -119,7 +131,7 @@ is never leaked into its own features.
 [Flower version of this tutorial](../../../flower/tabular_classification/ehr_risk_prediction/README.md)) imputes missing values with medians and z-scores with mean/std fitted **on the local
 training split only**. No fitted state crosses sites, so there is nothing to federate and no
 train/eval leakage. The training loss is `BCEWithLogitsLoss` with `pos_weight` from the local class
-balance (~6 % positive); validation and test use the plain unweighted loss so sites of differing
+balance (3.5 % positive); validation and test use the plain unweighted loss so sites of differing
 prevalence stay comparable.
 
 ## The model
@@ -283,15 +295,20 @@ from there via `load_query()`.
 
 ## Honest caveats (what a rigorous study would add)
 
-This is a teaching example, not a validated clinical model. Two things a real patient-level
-prediction study would address:
+This is a teaching example on synthetic patients, not a validated clinical model. What a real
+patient-level prediction study would address:
 
-- **Observation window.** Never-diagnosed persons contribute their whole history, while positives
-  have a truncated pre-diagnosis window — a rigorous design would define a per-person **index date**
-  and a fixed time-at-risk window (see the OHDSI patient-level-prediction literature).
-- **No lab/vital values.** The 1k Synthea-OMOP export carries no numeric measurements
-  (`value_as_number` is empty throughout), which is why the features are condition-history flags
-  rather than HbA1c/BMI values.
+- **Deaths in follow-up.** A person who dies in follow-up without a diagnosis stays in the cohort
+  as a negative (about 1,100 of the 16,593). A rigorous design would treat death as a competing
+  risk or model time to diagnosis.
+- **One fixed index date.** Everyone is assessed on the same calendar day. A real study would
+  usually index each person on a clinical event (a visit, a birthday) and check several dates.
+- **Follow-up is assumed complete.** Synthea records every person until death or the end of the
+  simulation. Real records end when a patient moves away, which needs a censoring rule.
+- **Discrimination only.** The tutorial reports AUROC and AUPRC. A risk model also needs
+  calibration, and a decision threshold chosen for its use.
+- **Synthetic data.** The associations are the ones Synthea's disease modules encode, so the scores
+  say how the pipeline behaves, not how well type 2 diabetes can be predicted.
 
 ## Swapping the label
 
