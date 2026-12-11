@@ -17,12 +17,6 @@ from enum import Enum, StrEnum
 # ---------------------------
 
 
-class ClientDeployResponse(StrEnum):
-    """Response for client deployment."""
-
-    OK = "OK"
-
-
 class ClientStatus(StrEnum):
     """Status of the client."""
 
@@ -86,24 +80,6 @@ class FileUploadStatus(Enum):
     # enum order consistent between fresh databases and ones migrated via
     # ALTER TYPE ... ADD VALUE.
     INFECTED = "INFECTED"
-
-
-class FileUploadTag(Enum):
-    """Tag for the file upload."""
-
-    MODEL = "MODEL"
-    DATA_OPENER = "DATA_OPENER"
-    OBJECTIVE_TARGET = "OBJECTIVE_TARGET"
-
-
-class FLStatus(StrEnum):
-    """Status of the FL."""
-
-    SUCCESS = "SUCCESS"
-    PARTIAL_SUCCESS = "PARTIAL_SUCCESS"
-    ERROR_RUNTIME = "ERROR_RUNTIME"
-    ERROR_SYNTAX = "ERROR_SYNTAX"
-    ERROR_AUTHENTICATION = "ERROR_AUTHENTICATION"
 
 
 class ProjectStatus(StrEnum):

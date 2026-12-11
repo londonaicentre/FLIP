@@ -20,9 +20,9 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlmodel import Field, Relationship, SQLModel
 
 from flip_api.domain.schemas.actions import ModelAuditAction, ProjectAuditAction, TrustAuditAction
-from flip_api.domain.schemas.file import FileUploadStatus
 from flip_api.domain.schemas.status import (
     DecisionMaker,
+    FileUploadStatus,
     JobStatus,
     ModelStatus,
     NetStatus,
@@ -39,7 +39,7 @@ from flip_api.utils.constants import DEFAULT_X_AXIS_LABEL
 
 # Tables
 class FLNets(SQLModel, table=True):
-    __tablename__ = "fl_nets"  # type: ignore
+    __tablename__ = "fl_nets"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     name: str = Field(unique=True)
     endpoint: str = Field(unique=True)
@@ -56,7 +56,7 @@ class FLNets(SQLModel, table=True):
 
 
 class FLScheduler(SQLModel, table=True):
-    __tablename__ = "fl_scheduler"  # type: ignore
+    __tablename__ = "fl_scheduler"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     net_id: UUID = Field(foreign_key="fl_nets.id")
     status: NetStatus = Field(default=NetStatus.AVAILABLE)
@@ -69,13 +69,13 @@ class FLScheduler(SQLModel, table=True):
 class FLJobTrust(SQLModel, table=True):
     """Many-to-many link between FLJob and Trust: the trusts selected for a training run."""
 
-    __tablename__ = "fl_job_trust"  # type: ignore
+    __tablename__ = "fl_job_trust"
     fl_job_id: UUID = Field(foreign_key="fl_job.id", primary_key=True)
     trust_id: UUID = Field(foreign_key="trust.id", primary_key=True)
 
 
 class FLJob(SQLModel, table=True):
-    __tablename__ = "fl_job"  # type: ignore
+    __tablename__ = "fl_job"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     model_id: UUID = Field(foreign_key="model.id")
     status: JobStatus = Field(default=JobStatus.QUEUED)
@@ -99,7 +99,7 @@ class FLJob(SQLModel, table=True):
 
 
 class FLMetrics(SQLModel, table=True):
-    __tablename__ = "fl_metrics"  # type: ignore
+    __tablename__ = "fl_metrics"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     # The trust this metric is attributed to (its id). fl_client_name is the raw
     # FL client identity as reported by the FL server (FL kit slot for FLARE,
@@ -123,7 +123,7 @@ class FLMetrics(SQLModel, table=True):
 
 
 class FLLogs(SQLModel, table=True):
-    __tablename__ = "fl_logs"  # type: ignore
+    __tablename__ = "fl_logs"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     model_id: UUID = Field(foreign_key="model.id")
     log_date: Annotated[datetime | None, Field(default_factory=datetime.utcnow)]
@@ -151,7 +151,7 @@ class FLLogs(SQLModel, table=True):
 
 
 class Model(SQLModel, table=True):
-    __tablename__ = "model"  # type: ignore
+    __tablename__ = "model"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     name: str = Field()
     description: str = Field()
@@ -163,7 +163,7 @@ class Model(SQLModel, table=True):
 
 
 class ModelTrustIntersect(SQLModel, table=True):
-    __tablename__ = "model_trust_intersect"  # type: ignore
+    __tablename__ = "model_trust_intersect"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     status: TrustIntersectStatus = Field()
     model_id: UUID | None = Field(default=None, foreign_key="model.id")
@@ -175,7 +175,7 @@ class ModelsAudit(SQLModel, table=True):
     # `user_id` is nullable because audit rows from background status
     # transitions (fl_scheduler) have no end-user context. Endpoint-driven
     # transitions still record the caller.
-    __tablename__ = "models_audit"  # type: ignore
+    __tablename__ = "models_audit"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     model_id: UUID | None = Field(default=None, foreign_key="model.id", index=True)
     action: ModelAuditAction = Field()
@@ -184,7 +184,7 @@ class ModelsAudit(SQLModel, table=True):
 
 
 class ProjectTrustIntersect(SQLModel, table=True):
-    __tablename__ = "project_trust_intersect"  # type: ignore
+    __tablename__ = "project_trust_intersect"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     project_id: UUID | None = Field(default=None, foreign_key="projects.id", index=True)
     trust_id: UUID | None = Field(default=None, foreign_key="trust.id", index=True)
@@ -199,7 +199,7 @@ class ProjectTrustIntersect(SQLModel, table=True):
 
 
 class Projects(SQLModel, table=True):
-    __tablename__ = "projects"  # type: ignore
+    __tablename__ = "projects"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     name: str = Field()
     description: str = Field()
@@ -214,7 +214,7 @@ class Projects(SQLModel, table=True):
 
 
 class ProjectsAudit(SQLModel, table=True):
-    __tablename__ = "projects_audit"  # type: ignore
+    __tablename__ = "projects_audit"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     project_id: UUID | None = Field(default=None, foreign_key="projects.id", index=True)
     action: ProjectAuditAction = Field()
@@ -226,14 +226,14 @@ class ProjectsAudit(SQLModel, table=True):
 
 
 class ProjectUserAccess(SQLModel, table=True):
-    __tablename__ = "project_user_access"  # type: ignore
+    __tablename__ = "project_user_access"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     project_id: UUID | None = Field(default=None, foreign_key="projects.id")
     user_id: UUID = Field()
 
 
 class Queries(SQLModel, table=True):
-    __tablename__ = "queries"  # type: ignore
+    __tablename__ = "queries"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     name: str = Field()
     query: str = Field()
@@ -254,7 +254,7 @@ class Queries(SQLModel, table=True):
 
 
 class QueryResult(SQLModel, table=True):
-    __tablename__ = "query_result"  # type: ignore
+    __tablename__ = "query_result"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     query_id: UUID = Field(default=None, foreign_key="queries.id")
     trust_id: UUID | None = Field(default=None, foreign_key="trust.id")
@@ -262,7 +262,7 @@ class QueryResult(SQLModel, table=True):
 
 
 class QueryStats(SQLModel, table=True):
-    __tablename__ = "query_stats"  # type: ignore
+    __tablename__ = "query_stats"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     stats: str = Field()
     stats_received: Annotated[datetime, Field(default_factory=datetime.utcnow)]
@@ -277,7 +277,7 @@ class QueryStats(SQLModel, table=True):
 
 
 class SiteBanner(SQLModel, table=True):
-    __tablename__ = "site_banner"  # type: ignore
+    __tablename__ = "site_banner"
     id: int = Field(default=1, primary_key=True)
     message: str
     link: str | None = None
@@ -285,13 +285,13 @@ class SiteBanner(SQLModel, table=True):
 
 
 class SiteConfig(SQLModel, table=True):
-    __tablename__ = "site_config"  # type: ignore
+    __tablename__ = "site_config"
     key: str = Field(primary_key=True, index=True)
     value: bool
 
 
 class Trust(SQLModel, table=True):
-    __tablename__ = "trust"  # type: ignore
+    __tablename__ = "trust"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     name: str = Field()
     last_heartbeat: datetime | None = Field(default=None)
@@ -376,7 +376,7 @@ class TrustsAudit(SQLModel, table=True):
     show a human-readable name long after the trust row was hard-deleted.
     """
 
-    __tablename__ = "trusts_audit"  # type: ignore
+    __tablename__ = "trusts_audit"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     trust_id: UUID = Field(index=True)
     trust_name: str = Field()
@@ -407,7 +407,7 @@ class FLKitSlot(SQLModel, table=True):
     row the source still names, in the same transaction as the trust insert.
     """
 
-    __tablename__ = "fl_kit_slot"  # type: ignore
+    __tablename__ = "fl_kit_slot"
     slot_name: str = Field(primary_key=True)
     slot_number: int = Field()
     assigned_to_trust_id: UUID | None = Field(default=None, foreign_key="trust.id", index=True)
@@ -415,7 +415,7 @@ class FLKitSlot(SQLModel, table=True):
 
 
 class TrustTask(SQLModel, table=True):
-    __tablename__ = "trust_task"  # type: ignore
+    __tablename__ = "trust_task"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     trust_id: UUID = Field(foreign_key="trust.id", index=True)
     task_type: TaskType = Field()
@@ -435,7 +435,7 @@ class TrustTask(SQLModel, table=True):
 
 
 class UploadedFiles(SQLModel, table=True):
-    __tablename__ = "uploaded_files"  # type: ignore
+    __tablename__ = "uploaded_files"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     name: str = Field()
     status: FileUploadStatus = Field()
@@ -458,7 +458,7 @@ class UploadedFiles(SQLModel, table=True):
 
 
 class XNATProjectStatus(SQLModel, table=True):
-    __tablename__ = "xnat_project_status"  # type: ignore
+    __tablename__ = "xnat_project_status"
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     xnat_project_id: UUID = Field()
     project_id: UUID | None = Field(default=None, foreign_key="projects.id")
@@ -487,7 +487,7 @@ class CohortSnapshotStatus(SQLModel, table=True):
     and is logged as a warning when the row is written — surfaced, never silently adopted.
     """
 
-    __tablename__ = "cohort_snapshot_status"  # type: ignore
+    __tablename__ = "cohort_snapshot_status"
     __table_args__ = (UniqueConstraint("project_id", "trust_id", name=COHORT_SNAPSHOT_STATUS_UNIQUE),)
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     project_id: UUID = Field(foreign_key="projects.id")

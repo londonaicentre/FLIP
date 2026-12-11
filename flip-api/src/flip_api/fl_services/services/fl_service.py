@@ -52,10 +52,6 @@ class UnknownJobTypeError(ResearcherFacingError):
     """Custom exception for unknown job types in FL"""
 
 
-class ClientAvailabilityError(ResearcherFacingError, ValueError):
-    """Required FL clients are unavailable."""
-
-
 class ModelFilesError(ResearcherFacingError, FileNotFoundError):
     """A problem with the researcher's own uploaded model files, which they can fix."""
 
@@ -246,7 +242,7 @@ def list_local_base_files(base_dir: Path, fl_backend: FLBackend) -> list[str]:
     """List the files of a local base-application template that belong in a deployed bundle.
 
     The base FL application templates live in the repo's ``fl-apps/`` tree, baked into the
-    flip-api image and read from ``FL_APP_BASE_DIR`` (FLIP#724) — no longer from S3. This walks
+    flip-api image and read from ``FL_APP_BASE_DIR`` (FLIP#724). This walks
     ``base_dir`` and returns each kept file's path relative to it, so the bundler can mirror them
     into the destination bucket.
 
@@ -1726,7 +1722,7 @@ def keep_fl_api_session_alive() -> None:
     A periodic function to keep the FL API session alive by making a simple request.
     This is useful to prevent the session from going idle or being shut down by the server.
 
-    TODO This was developed for the FLARE backend and might need to be revisited for the Flower backend.
+    TODO It is built around the FLARE backend's admin session and may need revisiting for the Flower backend.
     See https://github.com/NVIDIA/NVFlare/discussions/3526#discussioncomment-13574644
     """
     from flip_api.fl_services.get_status import fetch_server_status
@@ -1734,11 +1730,7 @@ def keep_fl_api_session_alive() -> None:
 
     logger.info("🛟 Keeping FL API session alive ...")
 
-    # For each FL Net in the database, call its check_server_status endpoint to keep the session alive.
-    # NOTE this was created for FLARE and might need to be revisited for Flower, depending on session management.
-    # NOTE In the old implementation, we had 3 'nets' in the database, each with its own FLAdminAPI. So each net had a
-    # separate FLAdminAPI endpoint. Here, there should just be 1 net for now. If we add more nets in the future, they
-    # might all have the same FLARE_API endpoint, if the FLARE_API controls all controllers/clients.
+    # Call every FL net's check_server_status endpoint, so each net's FL API session stays alive.
     with Session(get_engine()) as db:
         nets = fl_scheduler_service.get_nets(db)
 

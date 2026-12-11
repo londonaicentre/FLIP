@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, col, delete, select
 
 from flip_api.auth.auth_utils import has_permissions
@@ -61,7 +61,6 @@ def deletion_blockers(user_id: UUID, db: Session) -> list[str]:
 @router.delete("/{user_id}", response_model=dict[str, Any])
 def delete_user(
     user_id: UUID,
-    request: Request,
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
     idp: IdentityProvider = Depends(get_identity_provider),
@@ -84,7 +83,6 @@ def delete_user(
     Args:
         user_id (UUID): Cognito ``sub`` of the user to delete. FastAPI
             validates the path segment, returning 422 on malformed input.
-        request (Request): The FastAPI request object.
         db (Session): The database session.
         token_id (UUID): ID of the authenticated user performing the delete.
         idp (IdentityProvider): The configured identity provider.
