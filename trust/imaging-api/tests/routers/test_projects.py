@@ -17,7 +17,7 @@ from uuid import uuid4
 import pytest
 
 from imaging_api.config import get_settings
-from imaging_api.routers.schemas import CentralHubProject, Experiment, Project, Subject
+from imaging_api.routers.schemas import CentralHubProject, Project
 from imaging_api.utils.exceptions import AlreadyExistsError, NotFoundError
 
 TEST_XNAT_PROJECT_ID = "dc5c1758-1a4d-4fca-80ce-fa208d11874d"
@@ -35,8 +35,6 @@ def mock_project():
         URI=f"/projects/{TEST_XNAT_PROJECT_ID}",
     )
 
-
-_CREATE_PARAMS = {"project_id": "PROJ1", "project_secondary_id": "hub-123", "project_name": "Test Project"}
 
 _SAMPLE_PROJECT = Project(
     pi_firstname="John",
@@ -177,29 +175,6 @@ def test_create_project_from_central_hub_project_runs_in_the_threadpool():
     assert not inspect.iscoroutinefunction(create_project_from_central_hub_project)
 
 
-# ── GET /projects/ ──
-
-
-def test_get_projects_success(client):
-    with patch("imaging_api.routers.projects.get_all_projects", return_value=[_SAMPLE_PROJECT]):
-        response = client.get("/projects/")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["ID"] == "PROJ1"
-
-
-# ── POST /projects/ ──
-
-
-def test_create_project_success(client):
-    with patch("imaging_api.routers.projects.create_project", return_value=_SAMPLE_PROJECT):
-        response = client.post("/projects/", params=_CREATE_PARAMS)
-
-    assert response.status_code == 200
-    assert response.json()["ID"] == "PROJ1"
-
-
 # ── DELETE /projects/{project_id} ──
 
 
@@ -224,80 +199,21 @@ def test_deleting_a_project_disables_its_data_account(client, data_accounts):
     data_accounts.disable.assert_called_once_with(_SAMPLE_PROJECT, {"Cookie": "JSESSIONID=fake"})
 
 
-# ── GET /projects/{project_id} ──
-
-
-def test_get_project_success(client):
-    with patch("imaging_api.routers.projects.get_project", return_value=_SAMPLE_PROJECT):
-        response = client.get("/projects/PROJ1")
-
-    assert response.status_code == 200
-    assert response.json()["ID"] == "PROJ1"
-
-
-# ── GET /projects/{project_id}/subjects ──
-
-
-def test_get_subjects_success(client):
-    sample_subject = Subject(
-        ID="SUBJ1",
-        label="Subject 1",
-        insert_date="2024-01-01",
-        project="PROJ1",
-        insert_user="admin",
-        URI="/data/subjects/SUBJ1",
-    )
-    with patch("imaging_api.routers.projects.get_subjects", return_value=[sample_subject]):
-        response = client.get("/projects/PROJ1/subjects")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-
-
-# ── GET /projects/{project_id}/experiments ──
-
-
-def test_get_experiments_success(client):
-    sample_experiment = Experiment(
-        ID="EXP1",
-        label="Experiment 1",
-        date="2024-01-01",
-        project="PROJ1",
-        insert_date="2024-01-01",
-        xsiType="xnat:mrSessionData",
-        URI="/data/experiments/EXP1",
-    )
-    with patch("imaging_api.routers.projects.get_experiments", return_value=[sample_experiment]):
-        response = client.get("/projects/PROJ1/experiments")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-
-
-# ── GET /projects/{project_id}/experiment/{experiment_id_or_label} ──
-
-
-def test_get_experiment_success(client):
-    mock_data = {"items": [{"data_fields": {"ID": "EXP1"}}]}
-    with patch("imaging_api.routers.projects.get_experiment", return_value=mock_data):
-        response = client.get("/projects/PROJ1/experiment/EXP1")
-
-    assert response.status_code == 200
-
-
 # ── Service errors map to HTTP status ──
 
+_HUB_CREATE = "/projects/create-project-from-central-hub-project"
+_HUB_PROJECT = {"project_id": str(uuid4()), "trust_id": str(uuid4()), "project_name": "Test", "query": "SELECT 1"}
+
 _ERROR_CASES = [
-    pytest.param("get_all_projects", "GET", "/projects/", Exception("connection error"), 500, id="get_projects_error"),
     pytest.param(
         "create_project",
         "POST",
-        "/projects/",
+        _HUB_CREATE,
         AlreadyExistsError("Project already exists"),
         400,
         id="create_project_already_exists",
     ),
-    pytest.param("create_project", "POST", "/projects/", Exception("XNAT error"), 500, id="create_project_error"),
+    pytest.param("create_project", "POST", _HUB_CREATE, Exception("XNAT error"), 500, id="create_project_error"),
     pytest.param(
         "delete_project",
         "DELETE",
@@ -309,49 +225,14 @@ _ERROR_CASES = [
     pytest.param(
         "delete_project", "DELETE", "/projects/PROJ1", Exception("XNAT error"), 500, id="delete_project_error"
     ),
-    pytest.param(
-        "get_project", "GET", "/projects/BAD_PROJ", NotFoundError("Not found"), 404, id="get_project_not_found"
-    ),
-    pytest.param("get_project", "GET", "/projects/PROJ1", Exception("error"), 500, id="get_project_error"),
-    pytest.param(
-        "get_subjects",
-        "GET",
-        "/projects/BAD_PROJ/subjects",
-        NotFoundError("Not found"),
-        404,
-        id="get_subjects_not_found",
-    ),
-    pytest.param("get_subjects", "GET", "/projects/PROJ1/subjects", Exception("error"), 500, id="get_subjects_error"),
-    pytest.param(
-        "get_experiments",
-        "GET",
-        "/projects/BAD_PROJ/experiments",
-        NotFoundError("Not found"),
-        404,
-        id="get_experiments_not_found",
-    ),
-    pytest.param(
-        "get_experiments", "GET", "/projects/PROJ1/experiments", Exception("error"), 500, id="get_experiments_error"
-    ),
-    pytest.param(
-        "get_experiment",
-        "GET",
-        "/projects/PROJ1/experiment/BAD_EXP",
-        NotFoundError("Not found"),
-        404,
-        id="get_experiment_not_found",
-    ),
-    pytest.param(
-        "get_experiment", "GET", "/projects/PROJ1/experiment/EXP1", Exception("error"), 500, id="get_experiment_error"
-    ),
 ]
 
 
 @pytest.mark.parametrize(("target", "method", "path", "exc", "status"), _ERROR_CASES)
 def test_service_error_maps_to_status(client, target, method, path, exc, status):
-    # Same patch() as before: only delete_project (awaited by the router) is an explicit AsyncMock.
+    # Only delete_project, which the router awaits, needs an AsyncMock.
     extra = {"new_callable": AsyncMock} if target == "delete_project" else {}
     with patch(f"imaging_api.routers.projects.{target}", side_effect=exc, **extra):
-        response = client.request(method, path, params=_CREATE_PARAMS if method == "POST" else None)
+        response = client.request(method, path, json=_HUB_PROJECT if method == "POST" else None)
 
     assert response.status_code == status

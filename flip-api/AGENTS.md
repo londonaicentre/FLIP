@@ -144,14 +144,16 @@ outside the smoke:
 
 ```bash
 make -C fl-tutorials upload-spleen-labels FLIP_PROJECT_ID=<uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1   # then drop DRY_RUN
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1   # then drop DRY_RUN
 ```
 
 The mapping is cached beside the labels dir (so a re-run needs no huggingface.co egress) and
 `HF_TRUST_DATA_REVISION=<sha|main>` overrides the dataset revision, which defaults to the tag in
-`trust/.data_version`. The uploader speaks REST to XNAT, so those URLs carry each trust's
-**`XNAT_WEB_PORT`** — 8105 (GSTT) and 8107 (KCH), not 8104/8106, which are the DICOM SCP receiver
-ports: dialling those reaches a DIMSE listener and hangs rather than refusing the connection.
+`trust/.data_version`. The uploader speaks REST to XNAT, so those URLs carry each trust's xnat-web
+**loopback port** — 18105 (GSTT) and 18107 (KCH), plain HTTP bound to 127.0.0.1, each `XNAT_WEB_PORT`
++ 10000 unless the kit sets `XNAT_LOOPBACK_PORT`. `XNAT_WEB_PORT` (8105, 8107) is HTTPS under the
+trust's own CA since FLIP#2524. Not 8104/8106, which are the DICOM SCP receiver ports: dialling those
+reaches a DIMSE listener and hangs rather than refusing the connection.
 
 Through the smoke, `make -C flip-api e2e_smoke_spleen` (or `e2e_smoke_spleen_evaluation`) carries the
 in-tree command already, targeting both dev trusts via `SPLEEN_XNAT_URLS` (override for another roster;
@@ -165,7 +167,7 @@ cd flip-api && uv run python -m tests.e2e_smoke \
   --model-files-dir ../fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/app_files \
   --query-file ../fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql \
   --data-enrichment-cwd ../fl-tutorials/datasets/spleen \
-  --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id "$FLIP_PROJECT_ID" --labels-dir ../../data/spleen/images --xnat-url http://127.0.0.1:8105 --xnat-url http://127.0.0.1:8107'
+  --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id "$FLIP_PROJECT_ID" --labels-dir ../../data/spleen/images --xnat-url http://127.0.0.1:18105 --xnat-url http://127.0.0.1:18107'
 ```
 
 (The `$`-escaping trap still applies to any hand-written `EXTRA_ARGS`: `make -C flip-api …` expands once, so
@@ -198,7 +200,7 @@ Standalone, outside the smoke:
 
 ```bash
 make -C fl-tutorials upload-prostate-labels FLIP_PROJECT_ID=<uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1   # then drop DRY_RUN
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1   # then drop DRY_RUN
 ```
 
 Enrichment must land **after** the pull and after DICOM→NIfTI conversion; the hook's position guarantees that.
@@ -377,7 +379,7 @@ make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
   --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/spleen/images'"
 ```
 
-XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:8105`). Before segment 3 the recorder waits for the XNAT project's container
+XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:18105`). Before segment 3 the recorder waits for the XNAT project's container
 jobs (the dcm2niix burst right after the import, during which a page takes ~40 s to open) to drain, giving up with a
 warning after 90 s without progress (a finalize stall) or 15 min, then deletes the XNAT user's sessions last, which
 otherwise surface on camera as a sessions-per-IP banner or a greyed "Session Expired" page. Segment 6 switches the

@@ -249,7 +249,7 @@ LZA_KEYS = (
 )
 
 
-#: The LZA keys as an estate's state holds them (pre-FLIP#1479 addresses, with their [0]).
+#: The LZA keys as an estate's state holds them.
 LZA_STATE = [
     {
         "mode": "data",
@@ -261,10 +261,10 @@ LZA_STATE = [
     },
     {
         "mode": "managed",
-        "module": "module.fl_internal_nlb_security_group[0]",
+        "module": "module.fl_internal_nlb_security_group",
         "type": "aws_security_group_rule",
         "name": "ingress",
-        "instances": [{"index_key": "8002", "attributes": {"cidr_blocks": ["10.20.0.0/16", "10.12.0.0/24"]}}],
+        "instances": [{"index_key": "8002", "attributes": {"cidr_blocks": ["10.12.0.0/24"]}}],
     },
     {
         "mode": "managed",
@@ -385,7 +385,7 @@ class TestBuild:
             "EFS_PROVISION_IMAGE": "123.dkr.ecr.eu-west-2.amazonaws.com/ecr-public/aws-cli/aws-cli:2",
             "LZA_VPC_NAME": "AWSAccelerator-vpc",
             "MANAGE_DNS": "false",  # no certificate in state
-            "NETWORKING_INGRESS_CIDRS": '["10.12.0.0/24"]',  # the rule's sources less the VPC's own
+            "NETWORKING_INGRESS_CIDRS": '["10.12.0.0/24"]',
             "HUB_DOMAIN": "app.flip.example",
             "NLB_SUBDOMAIN": "fl.flip.example",
         }
@@ -492,15 +492,8 @@ class TestMain:
 
 
 def _nlb_state(rule_cidrs: list[str] | None) -> rce.State:
-    """The VPC data source plus, unless ``rule_cidrs`` is None, the NLB module's FL rule at its current address."""
-    resources: list[dict] = [
-        {
-            "mode": "data",
-            "type": "aws_vpc",
-            "name": "lza",
-            "instances": [{"index_key": 0, "attributes": {"cidr_block": "10.20.0.0/16"}}],
-        }
-    ]
+    """The NLB module's FL rule with ``rule_cidrs`` as its sources, or no rule when ``rule_cidrs`` is None."""
+    resources: list[dict] = []
     if rule_cidrs is not None:
         resources.append(
             {
@@ -514,17 +507,14 @@ def _nlb_state(rule_cidrs: list[str] | None) -> rce.State:
     return rce.State({"resources": resources})
 
 
-class TestNetworkingIngressCidrsAfterFlip2168:
-    """FLIP#2168 took the VPC CIDR off the internal NLB's rules: state from either side must read the same."""
+class TestNetworkingIngressCidrs:
+    """The internal NLB's FL rule sources are the networking account's CIDRs."""
 
-    def test_state_before_the_change_drops_the_vpc_cidr(self):
-        assert rce.networking_ingress_cidrs(_nlb_state(["10.20.0.0/16", "10.12.0.0/24"])) == '["10.12.0.0/24"]'
-
-    def test_state_after_the_change_is_returned_whole(self):
+    def test_the_rule_sources_are_returned_whole(self):
         assert rce.networking_ingress_cidrs(_nlb_state(["10.12.0.0/24", "10.13.0.0/24"])) == (
             '["10.12.0.0/24", "10.13.0.0/24"]'
         )
 
     def test_no_rule_at_all_is_not_recovered(self):
-        # An empty networking_ingress_cidrs now creates no module rule, so there is nothing to read.
+        # An empty networking_ingress_cidrs creates no module rule, so there is nothing to read.
         assert rce.networking_ingress_cidrs(_nlb_state(None)) == ""

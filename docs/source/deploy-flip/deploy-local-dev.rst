@@ -352,7 +352,10 @@ is off in development. The realm behind sign-in is described in
              <user>@<stack-host>
 
    Add ``-L 8105:localhost:8105 -L 8107:localhost:8107`` to view the Trusts'
-   XNAT in the browser. FLIP's XNAT administrator is ``flipAdmin``, and each Trust's
+   XNAT in the browser, at ``https://localhost:8105`` and ``https://localhost:8107``. Each
+   Trust's XNAT has a self-signed certificate under a CA of its own,
+   ``trust/xnat/xnat-data-trust<N>/xnat-data/tls/ca.crt``: import it into the browser to
+   stop the warning. FLIP's XNAT administrator is ``flipAdmin``, and each Trust's
    password is ``XNAT_ADMIN_PASSWORD`` in its kit (``trust/.env.GSTT.development``,
    ``trust/.env.KCH.development``), minted by ``make register-trusts``.
 

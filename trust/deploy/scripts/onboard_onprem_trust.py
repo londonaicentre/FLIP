@@ -69,6 +69,7 @@ import trust_checks  # noqa: E402 — the result type and report every trust che
 import trust_endpoints  # noqa: E402 — the one list of what a trust node connects out to
 import trust_kit_lib  # noqa: E402 — the one Python reader of a kit file and of its TRUST_DATA_SEED
 from trust_checks import Check, Status  # noqa: E402
+from trust_kit_lib import TRUST_LOCAL_PASSWORD_KEYS  # noqa: E402
 
 WIDTH = 71
 
@@ -85,27 +86,6 @@ _HUB_SHARED_OPTIONAL: frozenset[str] = frozenset({"FL_EDGE_PORT"})
 # test). A key added there becomes REQUIRED here for every existing kit; if older kits can lack it and readers
 # fall back, add it to _HUB_SHARED_OPTIONAL in the same change.
 HUB_SHARED_KEYS: tuple[str, ...] = tuple(k for k in trust_kit_lib.HUB_SHARED_KEYS if k not in _HUB_SHARED_OPTIONAL)
-KIT_CRED_KEYS: tuple[str, ...] = (
-    "TRUST_API_KEY",
-    "TRUST_INTERNAL_SERVICE_KEY",
-    "FL_KIT_SLOT",
-    "FL_KIT_SLOT_NUMBER",
-    "EXPECTED_TRUST_ID",
-)
-
-# Trust-local credentials the operator must rotate for a real on-prem
-# deployment. Used by the soft-warning check that flags any password still
-# matching the .example template verbatim. Usernames are deliberately
-# excluded — service-account usernames legitimately stay as their template
-# defaults (XNAT depends on `flipServiceAccount` etc.).
-TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
-    "ORTHANC_PASSWORD",
-    "OMOP_POSTGRES_PASSWORD",
-    "DATA_ACCESS_POSTGRES_PASSWORD",
-    "XNAT_ADMIN_PASSWORD",
-    "XNAT_SERVICE_PASSWORD",
-    "GRAFANA_ADMIN_PASSWORD",
-)
 # What trust/.env.example held before it took the mint placeholder (FLIP#1413): a kit scaffolded
 # from it may still carry them, and they no longer match the template.
 FORMER_TEMPLATE_PASSWORDS = {
@@ -653,7 +633,9 @@ def check_kit_credentials(kit_vars: dict[str, str], kit_present: bool, kit: str,
     kit_path = kit_path or f"trust/.env.{kit}"
     if not kit_present:
         return Check("Kit credentials (5 keys)", Status.PENDING, "pending — needs kit file")
-    missing = [k for k in KIT_CRED_KEYS if not is_filled(kit_vars.get(k))]
+    missing = [
+        k for k in (*trust_kit_lib.CREDENTIAL_KEYS, *trust_kit_lib.METADATA_KEYS) if not is_filled(kit_vars.get(k))
+    ]
     if not missing:
         return Check("Kit credentials (5 keys)", Status.PASS, "populated")
     return Check(

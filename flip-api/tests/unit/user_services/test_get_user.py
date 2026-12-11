@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -42,7 +42,7 @@ def caller_id():
 def override_deps(caller_id):
     """Override auth and DB dependencies for all tests using TestClient."""
     app.dependency_overrides[verify_token] = lambda: caller_id
-    app.dependency_overrides[get_session] = lambda: None
+    app.dependency_overrides[get_session] = lambda: MagicMock(get=MagicMock(return_value=None))
     yield
     app.dependency_overrides.clear()
 

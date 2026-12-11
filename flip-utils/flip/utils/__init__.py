@@ -15,10 +15,8 @@ FLIP Utilities module containing helper functions.
 
 Exports:
     - Utils: Utility class with static helper methods
-    - get_model_weights_diff: Compute weight differences for federated updates
 """
 
-from flip.utils.model_weights_handling import get_model_weights_diff
 from flip.utils.utils import Utils
 
-__all__ = ["Utils", "get_model_weights_diff"]
+__all__ = ["Utils"]

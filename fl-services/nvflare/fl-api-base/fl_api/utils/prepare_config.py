@@ -15,7 +15,6 @@ from pathlib import Path
 
 from nvflare.app_common.app_constant import EnvironmentKey
 
-from fl_api.config import get_settings
 from fl_api.utils.constants import (
     CONFIG,
     CONFIG_FED_CLIENT,
@@ -36,8 +35,8 @@ from fl_api.utils.schemas import AggregationWeights, FLAggregators, IOverridable
 # TODO Validation of config.json could be used to avoid some of the logic implemented here.
 def configure_config(
     job_dir: Path,
-    global_rounds_override: int = get_settings().JOB_CONFIG_DEFAULT_GLOBAL_ROUNDS,
-    local_rounds_override: int = get_settings().JOB_CONFIG_DEFAULT_LOCAL_ROUNDS,
+    global_rounds_override: int = 1,
+    local_rounds_override: int = 1,
 ) -> Path:
     """
     Configures the config.json file for the job.
@@ -103,9 +102,6 @@ def configure_config(
                 f"{LOCAL_ROUNDS}."
             )
 
-        # FIXME this key could be e.g. LOCAL_ROUNDS_STAGE1, in which case we should check for GLOBAL_ROUNDS_STAGE1, but
-        # for now we just check for GLOBAL_ROUNDS?
-        # The above should probably be 'if' and not 'elif'
         if GLOBAL_ROUNDS not in user_config.keys():
             updated_config[GLOBAL_ROUNDS] = global_rounds_override
             logger.debug(
@@ -150,8 +146,8 @@ def configure_flip_model_id(job_dir: Path, model_id: str) -> Path:
 
     FLIP's components on the FL server report to the hub per model and resolve the id from here
     (``flip.nvflare.runtime.get_flip_model_id``), the way the Flower fl-api writes ``flip-model-id``
-    into the app's config.toml. It used to travel in meta.json ``custom_props``; meta.json is now the
-    job's own file (FLIP#70). A value the researcher's config.json already holds is replaced.
+    into the app's config.toml. It is not written into meta.json ``custom_props``, because meta.json is
+    the job's own file (FLIP#70). A value the researcher's config.json already holds is replaced.
 
     Args:
         job_dir (Path): path to the app folder.

@@ -41,7 +41,7 @@ fl-server images.
 > **⚠️ The finetuning checkpoint is different from the eval checkpoints — it must be _backbone-only_.**
 > The **eval** experiments (1, 3) score the *full* foundation model, so their `pretrained_weights.pt`
 > keeps the original 14-class `omni_heads.*`. **Finetuning (2)** loads only the Swin backbone and trains
-> a **fresh 5-class head** (`NUM_CLASSES_LIST: [5]`, `LOAD_BACKBONE_ONLY: true`), so its
+> a **fresh 5-class head** (`NUM_CLASSES_LIST: [5]`), so its
 > `SERVER_CHECKPOINT` (`pretrained_weights.pt`) must have the `omni_heads.*` **stripped** — otherwise
 > the server persistor's `strict=False` load hits a 14-vs-5 shape mismatch on `omni_heads.0` and the
 > model goes straight to `ERROR` (see Troubleshooting). Produce the backbone-only file with the
@@ -333,7 +333,7 @@ time (see the permission-denied troubleshooting row above, which was the one rea
 ## Results — finetuning (validated on staging, 2026-07-04)
 
 Frozen-backbone finetune of the pretrained Ark+ checkpoint onto a fresh 5-class DeCaf head
-(`AGGREGATE_ONLY_REGEX: "omni_heads"`, `LOAD_BACKBONE_ONLY: true`), on the **finetuning** (train)
+(`AGGREGATE_ONLY_REGEX: "omni_heads"`), on the **finetuning** (train)
 cohort. This validation run used a reduced `GLOBAL_ROUNDS: 5` (× `LOCAL_ROUNDS: 2`) — see the
 capacity note above for the full-scale default (50 global rounds) and why it takes several hours.
 

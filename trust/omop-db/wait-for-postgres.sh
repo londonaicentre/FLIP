@@ -12,13 +12,12 @@
 #
 
 # wait-for-postgres.sh <port> — block until Postgres answers on localhost:<port>.
-# Bounded (default 180 x 5s = 15 min: a FIRST container boot runs the image's
-# init scripts (OMOP DDL, keys, indices, read-only users) before the server
-# accepts TCP connections. Sized (#834) when that chain also loaded the multi-GB
-# vocabulary, which is now a separate step after this wait (load_core_vocab.sh);
-# override via WAIT_FOR_POSTGRES_ATTEMPTS). Strict about its
-# argument: an empty port would make pg_isready fall back to 5432 and report
-# readiness of an unrelated server.
+# Bounded (default 180 x 5s = 15 min; override via WAIT_FOR_POSTGRES_ATTEMPTS): a
+# FIRST container boot runs the image's init scripts (OMOP DDL, keys, indices,
+# read-only users) before the server accepts TCP connections; the multi-GB
+# vocabulary loads in a separate step after this wait (load_core_vocab.sh, #834).
+# Strict about its argument: an empty port would make pg_isready fall back to 5432
+# and report readiness of an unrelated server.
 
 set -e
 

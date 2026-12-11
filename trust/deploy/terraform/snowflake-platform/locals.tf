@@ -19,9 +19,8 @@ locals {
   code   = upper(var.trust_code)
   prefix = "FLIP_${local.code}"
 
-  # Six roles. FLIP_<CODE>_ADMIN is retired (two-tier decision, 2026-10-20, epic #1589): the
-  # privileges it used to hold are split between this break-glass root and object ownership held
-  # by the deploy role.
+  # Account-wide privileges belong to this break-glass root, and the trust's objects to the deploy
+  # role that creates them (epic #1589).
   roles = {
     deploy      = "${local.prefix}_DEPLOY"
     svc         = "${local.prefix}_SVC"

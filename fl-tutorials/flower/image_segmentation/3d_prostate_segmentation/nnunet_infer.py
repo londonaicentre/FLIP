@@ -31,14 +31,9 @@ from torch.utils.data import ConcatDataset, DataLoader
 from app.dataset import AXCODES, IMAGE_KEY, PicaiDataset
 from app.preprocess import build_case_transform
 from app.task import DiceBCELoss, xyz_to_zxy, zxy_to_xyz
-from app.train_helpers import (
-    generate_predictions,
-    inference_func,
-    init_logger,
-    possible_patch_size,
-    seed_torch,
-)
+from app.train_helpers import possible_patch_size
 from network import build_network_architecture
+from nnunet_helpers import generate_predictions, inference_func, init_logger, seed_torch
 
 
 def infer_loop():

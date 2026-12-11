@@ -38,7 +38,7 @@ EXIT CODES:
 
 import json
 import os
-import platform
+import shutil
 import ssl
 import subprocess
 import sys
@@ -122,27 +122,6 @@ def print_section(title: str) -> None:
     click.echo(f"{Colors.BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{Colors.NC}")
     click.echo(f"{Colors.BLUE}{title}{Colors.NC}")
     click.echo(f"{Colors.BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{Colors.NC}")
-
-
-def check_command(command: str) -> bool:
-    """Check if a command is available.
-
-    Args:
-        command: Command name to check
-
-    Returns:
-        True if command exists, False otherwise
-    """
-    try:
-        subprocess.run(
-            ["which", command] if platform.system() != "Windows" else ["where", command],
-            capture_output=True,
-            check=True,
-            timeout=5,
-        )
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return False
 
 
 def get_terraform_output(output_name: str) -> str | None:
@@ -271,28 +250,6 @@ def check_http_endpoint(
         return False
 
 
-def ping_host(host: str) -> bool:
-    """Ping a host to check connectivity.
-
-    Args:
-        host: Host address to ping
-
-    Returns:
-        True if host is reachable, False otherwise
-    """
-    param = "-n" if platform.system() == "Windows" else "-c"
-    try:
-        subprocess.run(
-            ["ping", param, "1", "-W", "2", host],
-            capture_output=True,
-            check=True,
-            timeout=5,
-        )
-        return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        return False
-
-
 # ── Deep Smoke Tests ────
 
 
@@ -391,35 +348,6 @@ def check_vpc_endpoints() -> None:
                 print_status("WARN", f"VPC endpoint {name.split('.')[-1]} is {state}")
 
 
-def check_trust_pipeline() -> None:
-    """Trust task pipeline health used to query the DB via ``docker exec flip-api``.
-
-    flip-api now runs on ECS Fargate with ``enableExecuteCommand=false`` so the
-    in-container DB query is no longer reachable from the smoke test. Checking
-    the pipeline state still has value, but it requires a bastion container
-    that holds DB credentials and the right SG egress to RDS — that is not yet
-    in place. Surface the gap as INFO so operators know the check exists in
-    intent but not in implementation, and skip cleanly.
-    """
-    print_status(
-        "INFO",
-        "Trust task pipeline DB check skipped — requires ECS Exec or a bastion task on the ECS network "
-        "(both unavailable). Run the ad-hoc query in TROUBLESHOOTING.md §5 from a developer workstation.",
-    )
-
-
-def check_reimport_status() -> None:
-    """Stuck-reimport check used the same ``docker exec flip-api`` path that
-    the trust pipeline check did. Same blocker post-ECS — surface the gap and
-    skip rather than silently passing.
-    """
-    print_status(
-        "INFO",
-        "Reimport-stall check skipped — same ECS Exec dependency as the trust pipeline check. "
-        "Verify manually via the SQL in TROUBLESHOOTING.md §5 if you suspect a stall.",
-    )
-
-
 def _filter_log_events(log_group: str, pattern: str, minutes: int = 60) -> tuple[bool, list[str]]:
     """Return matching CloudWatch log messages from the last N minutes.
 
@@ -516,22 +444,6 @@ def check_container_errors(net_numbers: list[int]) -> None:
             print_status("WARN", f"{count} error(s) in {log_group} (last 5 min) — review if recurring")
         else:
             print_status("FAIL", f"{count} errors in {log_group} (last 5 min) — investigate immediately")
-
-
-def check_net_endpoints_consistency() -> None:
-    """NET_ENDPOINTS env-vs-DB consistency.
-
-    Used to query the DB via ``docker exec flip-api`` on EC2. Same blocker as
-    ``check_trust_pipeline``. The env-vs-DB cache divergence the original
-    check guarded against is also less load-bearing now that NET_ENDPOINTS
-    points at Cloud Map FQDNs (resolution is done by the VPC resolver, not
-    cached anywhere).
-    """
-    print_status(
-        "INFO",
-        "NET_ENDPOINTS env-vs-DB check skipped — required ``docker exec flip-api`` and is now "
-        "obsolete with Cloud Map (FQDNs resolve via the VPC resolver, not the fl_nets cache).",
-    )
 
 
 def check_mfa_config() -> None:
@@ -791,7 +703,7 @@ def check_ecs_log_streams(net_numbers: list[int]) -> None:
 @click.option(
     "--skip-pipeline",
     is_flag=True,
-    help="Skip trust pipeline health checks (task status, reimport, FL clients)",
+    help="Skip the trust pipeline health check (FL clients)",
 )
 @click.option(
     "--skip-deep",
@@ -819,15 +731,15 @@ def main(
     # Check prerequisites
     print_section("Checking Prerequisites")
 
-    if not check_command("terraform"):
+    if not shutil.which("terraform"):
         print_status("FAIL", "Required command 'terraform' not found. Please install it.")
         sys.exit(1)
 
-    if not check_command("aws"):
+    if not shutil.which("aws"):
         print_status("FAIL", "Required command 'aws' not found. Please install it.")
         sys.exit(1)
 
-    if not check_command("jq"):
+    if not shutil.which("jq"):
         print_status("WARN", "jq not found, JSON parsing will be limited")
 
     # Check terraform state
@@ -1118,15 +1030,14 @@ def main(
         check_ecs_log_streams(configured_net_numbers)
         check_container_errors(configured_net_numbers)
         check_mfa_config()
-        check_net_endpoints_consistency()
 
     # Trust pipeline health checks
     if not skip_pipeline:
         print_section("Trust Pipeline Health")
 
-        check_trust_pipeline()
-        check_reimport_status()
         check_fl_server_clients(configured_net_numbers)
+        # The task pipeline and reimport state are in the hub database, which this script cannot reach.
+        print_status("INFO", "Task pipeline and stuck reimports: run the SQL in TROUBLESHOOTING.md §5 on the bastion.")
 
     # Final summary
     print_section("Summary")

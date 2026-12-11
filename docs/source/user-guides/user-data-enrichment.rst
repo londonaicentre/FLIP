@@ -239,12 +239,13 @@ pairs each label with its accession and uploads them. It runs against a local de
 
    make -C fl-tutorials download-spleen-data NUM_CASES=41
    make -C fl-tutorials upload-spleen-labels FLIP_PROJECT_ID=<project-uuid> \
-     XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+     XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 
 Remove ``DRY_RUN=1`` to do the upload. Things to know:
 
-- **Both Trusts in one run.** The two URLs are the dev XNATs' web ports: GSTT on 8105 and KCH on 8107. (8104 and 8106
-  are their DICOM receiver ports and will not answer.)
+- **Both Trusts in one run.** The two URLs are the dev XNATs' plain-HTTP ports on the host's loopback: GSTT on 18105
+  and KCH on 18107, each the web port (8105, 8107) + 10000. The web ports themselves are HTTPS under each Trust's own
+  CA. (8104 and 8106 are their DICOM receiver ports and will not answer.)
 - **Per-Trust logins**: pass ``XNAT_CREDENTIALS_FILES`` instead of ``XNAT_URLS``.
 - **Download all 41 cases.** The label mapping covers 41 accessions; a smaller download enriches only part of the
   cohort, and the command warns you.

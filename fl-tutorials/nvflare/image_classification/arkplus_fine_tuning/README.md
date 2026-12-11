@@ -294,5 +294,4 @@ There is **no `validator.py`** — validation runs in the trainer's `flare.is_ev
 ## Dependency note
 
 The Ark+ model imports `timm`. If the FLIP/FLARE runtime does not include `timm`, model construction
-fails — add it to the runtime dependencies, or set `ARKPLUS.REQUIRE_ARKPLUS_IMPORT=false` in
-`config.json` only for a non-Ark fallback smoke test.
+fails — add it to the runtime dependencies.

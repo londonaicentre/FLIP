@@ -256,13 +256,6 @@ class AggregatedCohortStats(BaseModel):  # Stored as JSON in query_stats.stats
     trust_suppressed: list[str] = Field(default_factory=list)
 
 
-# Helper structure for data fetched from DB for aggregation
-class FetchedAggregationData(BaseModel):
-    trust_name: list[str]
-    trust_id: list[str]
-    data: list[str]  # List of JSON strings, each is a TrustSpecificData
-
-
 class TrustTaskResponse(BaseModel):
     """Response model for a single trust task."""
 

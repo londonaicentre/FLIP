@@ -546,7 +546,7 @@ def _validate_query_ast(query: str) -> str:
 
                 # ``db`` is usually an Identifier, but not always: sqlglot hands back a bare
                 # ``str`` for degenerate shapes such as the empty schema slot above, so reading
-                # ``.name`` unguarded used to escape as an AttributeError. Reject anything that
+                # ``.name`` unguarded would escape as an AttributeError. Reject anything that
                 # is not a plain Identifier outright.
                 if not isinstance(schema_node, exp.Identifier):
                     raise _invalid_query("Malformed table reference.")
@@ -1284,37 +1284,6 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
         "name": "Modality Distribution",
         "results": [{"value": row["modality"], "count": int(row["count"])} for _, row in modalities.iterrows()],
     }
-
-
-def verify_cardinality(df: pd.DataFrame, threshold: float = 0.05) -> bool:
-    """
-    Verifies that the number of unique values in each column of the DataFrame is not smaller than the threshold.
-
-    This is to prevent leaking information about individuals in the cohort.
-
-    Args:
-        df (pd.DataFrame): The cohort DataFrame to check.
-        threshold (float): Minimum acceptable proportion of unique values per column. Defaults to
-            ``0.05``.
-
-    Returns:
-        bool: ``True`` if every column has enough unique values (either above
-        ``COHORT_QUERY_THRESHOLD`` in absolute terms, or above ``threshold`` in relative terms).
-        ``False`` if any column falls below both thresholds.
-    """
-    for col in df.columns:
-        unique_count = df[col].nunique()
-        percentage_unique = unique_count / len(df) if len(df) > 0 else 0
-        logger.info(f"Column '{col}' has {unique_count} unique values ({percentage_unique:.2%} of total)")
-        if all(
-            [
-                unique_count < get_settings().COHORT_QUERY_THRESHOLD,  # Absolute threshold
-                percentage_unique < threshold,  # Relative threshold
-            ]
-        ):
-            logger.info(f"Column '{col}' has insufficient unique values ({threshold=}, {unique_count=})")
-            return False
-    return True
 
 
 def make_other_category(results: list[dict], min_count: int | None = None) -> list[dict]:

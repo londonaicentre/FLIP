@@ -89,8 +89,8 @@ def _evaluate(action: str, project_id: str | None) -> Decision:
     configuration, and on the row-level routes into a row-count oracle.
 
     ``/cohort`` calls ``validate_query`` before this, so the query's shape is judged the same
-    whatever the policy says; deciding first made an invalid query a 400 when permitted and a
-    403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
+    whatever the policy says; deciding first would make an invalid query a 400 when permitted and
+    a 403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
     query of record, FLIP#857) and decide before reading the frozen membership, so a denied
     project's query never runs and a denial answers the same whether or not a membership exists.
     The one difference left is time: a denial answers without the query's round trip. That

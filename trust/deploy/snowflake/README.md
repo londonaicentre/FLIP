@@ -27,7 +27,7 @@ trust's kit file, and never pass through Terraform variables or state.
 
 | File | What it is |
 |---|---|
-| `naming.py` | The object-naming contract: roles, warehouse, pools, database, schemas, stages, secrets, service names and the derived SPCS DNS names |
+| `naming.py` | The object-naming contract: roles, warehouse, pools, database, the APP and STAGES schemas, stages, secrets, service names and the derived SPCS DNS names |
 | `spec_templates.py` | One specification template per service. The compose files are the source of truth for env, ports and volumes; this is their SPCS translation |
 | `render_specs.py` | Reads the kit, writes `rendered/<CODE>.<env>/<service>.yaml` plus `manifest.json` |
 | `yaml_min.py` | A small YAML emitter, so the renderer stays stdlib-only |
@@ -302,8 +302,7 @@ having: Snowflake's own message for an unknown integration reads like a typo in 
 
 Everything in this directory runs as **`FLIP_<CODE>_DEPLOY`**, the least-privilege
 workload role, signed in as the `FLIP_<CODE>_DEPLOY_USER` `SERVICE` user with key-pair
-auth, except the service creates in `make up`. `FLIP_<CODE>_ADMIN` is **retired**
-(two-tier decision, 2026-10-20, epic FLIP#1589).
+auth, except the service creates in `make up` (epic FLIP#1589).
 
 | Object | Owner | Granted |
 | --- | --- | --- |

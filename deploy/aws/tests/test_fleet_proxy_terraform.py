@@ -14,8 +14,7 @@
 flwr>=1.40 serves the SuperLink's unauthenticated Control API and the ServerApp's Runtime API on
 the same port as the Fleet API. On a Flower estate the NLB therefore binds the fleet-proxy sidecar,
 the SuperLink maps no trust-facing port, and its 8000 is open to the fl-api's security group alone,
-never the whole VPC. NVFLARE keeps every one of these as it
-was; the count added to the VPC-wide rule carries a `moved` block so its state plans no change.
+never the whole VPC. NVFLARE keeps every one of these as it was.
 
 Source-level assertions, like the rest of this suite: the CI plan runs against an NVFLARE estate,
 so a regression on the Flower branch would not show in any plan CI makes.
@@ -73,12 +72,6 @@ def test_port_8000_is_open_to_the_vpc_on_nvflare_only():
     rule = hcl_block(ECS_SG, 'resource "aws_security_group_rule" "ecs_fl_server_ingress_vpc_http"')
     assert 'count             = var.fl_backend == "flower" ? 0 : 1' in rule
     assert "local.vpc_cidr_block" in rule
-    # Without it every NVFLARE state plans a destroy-and-recreate of the rule.
-    assert re.search(
-        r"moved \{\s*from = aws_security_group_rule\.ecs_fl_server_ingress_vpc_http\s*"
-        r"to   = aws_security_group_rule\.ecs_fl_server_ingress_vpc_http\[0\]\s*\}",
-        ECS_SG,
-    )
     flower_8000 = hcl_block(ECS_SG, 'resource "aws_security_group_rule" "ecs_fl_server_ingress_fl_api_flower_exec"')
     assert "source_security_group_id = aws_security_group.ecs_fl_api.id" in flower_8000
     assert "cidr_blocks" not in flower_8000

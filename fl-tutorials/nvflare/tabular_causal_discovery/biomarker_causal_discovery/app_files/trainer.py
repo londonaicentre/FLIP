@@ -55,10 +55,7 @@ def load_query() -> str:
     """Read the cohort query from the client app config (see the EHR tutorial for why)."""
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 

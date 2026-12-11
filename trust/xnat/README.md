@@ -141,7 +141,7 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
   are `xnat<N>-<service>-1`: `docker compose -p xnat<N> ps`, `docker compose -p xnat<N> logs xnat-web`
 - The two jobs that call XNAT's REST API, `export_mask` (`MONAI_LABEL=true`) and `nifti_to_seg` (`NIFTI_TO_SEG=true`),
   run on the host network (`XNAT_JOB_NETWORK=host`): a swarm service can join only an overlay or the host's network,
-  not a bridge. They reach xnat-web through XNAT's `processingUrl`, `http://127.0.0.1:${XNAT_WEB_PORT}`
+  not a bridge. They reach xnat-web through XNAT's `processingUrl`, `http://127.0.0.1:${XNAT_LOOPBACK_PORT}`
   (`XNAT_PROCESSING_URL`, set by `configure-xnat.sh`). On the host network a job can also reach services listening
   only on the host's loopback and, on a cloud VM, the instance metadata endpoint; FLIP#2360 makes them network-free.
   dcm2niix needs no network.
@@ -324,7 +324,7 @@ registration, dcm2niix command). The repo-root `make up` follows the same path a
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's
 HTTP status and response body (see `trust/xnat/xnat/config/configure-xnat-<stack>.log` on the host that ran the
 bring-up — the log is written host-side), instead of silently skipping
-that step. The three configuration scripts share that request handling from one file,
+that step. The configuration scripts share that request handling from one file,
 `xnat/config/xnat-lib.sh`, which also keeps credentials and payloads out of the log. Configuration waits up to 15 minutes for an authenticated DQR plugin endpoint, rather than treating the
 earlier Tomcat login page as proof that plugins are ready. When `make` configures XNAT (the
 `xnat-configure` recipe), that wait also checks XNAT loaded every plugin its jars declare
@@ -377,7 +377,10 @@ rather than silently falling back.
 | --- | --- | --- |
 | `XNAT_AETITLE` | `FLIP_XNAT` | XNAT's **own** AE title. Applied in three places that must agree: the SCP receiver, the DQR calling AE, and the C-MOVE destination handed to the PACS. DQR matches that destination against a registered receiver by exact `AE:port`, so no translation is possible on that leg. |
 | `XNAT_PORT` | `8104` | XNAT's **DICOM SCP receiver** port. Defaults to the Trust_1 allocation so a single-trust host need not set it. |
-| `XNAT_WEB_PORT` | — (required) | The host-published **web-UI** port. No default of its own: it falls back to `XNAT_PORT`, which collides, so every kit must set it. |
+| `XNAT_WEB_PORT` | — (required) | The host-published **web-UI** port, HTTPS from `xnat-nginx` (FLIP#2524). No default of its own: it falls back to `XNAT_PORT`, which collides, so every kit must set it. |
+| `XNAT_LOOPBACK_PORT` | `XNAT_WEB_PORT` + 10000 | xnat-web's plain-HTTP port, published on 127.0.0.1 only: XNAT's `processingUrl` for its Container Service jobs, and the URL for tools run on the host. |
+| `XNAT_TLS_CERT_FILE` / `XNAT_TLS_KEY_FILE` | — | The site's certificate (the chain, leaf first) and key for the web UI, as paths on the host. `make xnat-tls` copies them into `xnat-data/tls/` before every start, so a renewed certificate takes effect at the next upgrade. Without them `xnat-nginx` makes a self-signed certificate on first start, under a CA of the trust's own (`xnat-data/tls/ca.crt`, to install on clinicians' machines), and keeps it. |
+| `XNAT_TLS_HOSTNAMES` | — | Comma-separated names for the self-signed certificate, beside localhost and 127.0.0.1: the host's name or address as clinicians type it. Changing them re-issues the certificate under the same CA. |
 | `PACS_HOST` | `orthanc` | Upstream PACS hostname — the compose/k8s service name, or a real PACS host. |
 | `PACS_AETITLE` | `ORTHANC` | The PACS's AE title. |
 | `PACS_QR_PORT` | `4242` | The PACS query/retrieve port XNAT dials. Must be reachable **from the XNAT container** — not a host-published port. |

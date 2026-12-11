@@ -46,14 +46,13 @@ export PGPASSWORD="$XNAT_DATASOURCE_PASSWORD"
 # XNAT_DATASOURCE_NAME is not in the environment.
 xnat_db="${XNAT_DATASOURCE_NAME:-$XNAT_DATASOURCE_USERNAME}"
 
-# Where that Postgres lives. This used to be the literal "xnat-db", the Compose and Helm
-# service name, which is the one name Snowpark Container Services cannot resolve: an SPCS
-# service answers to <service>.<schema>.<database>.snowflakecomputing.internal, so the
-# image could not be reused there at all (FLIP#1583, spike FLIP#1577).
+# Where that Postgres lives, which is not always the Compose and Helm service name "xnat-db":
+# Snowpark Container Services cannot resolve that name, as an SPCS service answers to
+# <service>.<schema>.<database>.snowflakecomputing.internal (FLIP#1583).
 #
 # Order: an explicit XNAT_DB_HOST wins; otherwise the host is taken from the JDBC URL
 # XNAT itself connects with, so the wait and the application can never disagree about
-# which database they mean; otherwise the Compose/Helm service name, unchanged.
+# which database they mean; otherwise the Compose/Helm service name.
 xnat_db_host="${XNAT_DB_HOST:-}"
 xnat_db_port="${XNAT_DB_PORT:-}"
 if [ -z "$xnat_db_host" ] && [ -n "${XNAT_DATASOURCE_URL:-}" ]; then

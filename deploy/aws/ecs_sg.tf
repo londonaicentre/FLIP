@@ -99,12 +99,6 @@ resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_serverapp_http" {
   }
 }
 
-# FLIP#2168 rename. Safe to remove once both LZA states have been applied.
-moved {
-  from = aws_security_group_rule.ecs_flip_api_ingress_vpc_http
-  to   = aws_security_group_rule.ecs_flip_api_ingress_fl_server_http
-}
-
 resource "aws_security_group_rule" "ecs_flip_api_egress_all" {
   type              = "egress"
   description       = "Allow all outbound (NAT for AWS API calls, RDS, VPC endpoints)"
@@ -272,13 +266,6 @@ resource "aws_security_group_rule" "ecs_fl_server_ingress_vpc_http" {
   lifecycle {
     create_before_destroy = true
   }
-}
-
-# State migration for the count added above (FLIP#1517), so the NVFLARE estates plan
-# no change. Safe to remove once every live state file has been migrated.
-moved {
-  from = aws_security_group_rule.ecs_fl_server_ingress_vpc_http
-  to   = aws_security_group_rule.ecs_fl_server_ingress_vpc_http[0]
 }
 
 resource "aws_security_group_rule" "ecs_fl_server_egress_all" {

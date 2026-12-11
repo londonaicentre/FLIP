@@ -16,7 +16,6 @@ from pathlib import Path
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from nvflare.fuel.flare_api.api_spec import JobNotFound
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fl_api.config import get_settings
 from fl_api.routers import application, health, jobs, system
@@ -24,7 +23,6 @@ from fl_api.startup.session_manager import create_fl_session, open_study_session
 from fl_api.utils.auth import require_fl_api_key, warn_if_fl_api_key_missing
 from fl_api.utils.exception_handlers import (
     file_not_found_handler,
-    http_exception_handler,
     job_not_found_handler,
     server_error_handler,
     validation_exception_handler,
@@ -52,7 +50,6 @@ app = FastAPI(
 app.add_exception_handler(ResearcherRefusal, researcher_refusal_handler)
 
 # Register exception handlers
-app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(FileNotFoundError, file_not_found_handler)  # type: ignore[arg-type]
 app.add_exception_handler(JobNotFound, job_not_found_handler)
