@@ -217,7 +217,6 @@ secrets:
     # weaken this with a dummy default. Populated from the ORTHANC_REGISTERED_USERS
     # env var by scripts/generate_values.py.
     orthanc-registered-users: ""
-    xnat-admin-user: ""
     xnat-admin-password: ""
     xnat-service-user: ""
     xnat-service-password: ""
@@ -649,8 +648,6 @@ flClient:
     # it reaches no other AWS service, so annotating this account with a role would
     # hand FLIP credentials to the host that runs researcher-submitted FL code.
     annotations: {}
-  sidecar:
-    enabled: false
 
 # ---------------------------------------------------------------------------
 # omop-db — Mocked OMOP patient database (PostgreSQL)

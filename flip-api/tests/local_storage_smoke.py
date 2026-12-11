@@ -323,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     phase.add_argument("--project-id", help="an APPROVED project to run the file round trip on")
     parser.add_argument(
         "--ui-origin",
-        default="http://localhost:443",
+        default="http://localhost:44350",
         help="the UI's browser origin (http://localhost:<UI_PORT>): the store must answer CORS for it, and only it",
     )
     parser.add_argument(

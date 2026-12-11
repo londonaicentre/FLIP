@@ -202,11 +202,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ui-url", default="http://localhost:44357", help="The dev flip-ui the segments sign in to")
     parser.add_argument(
         "--xnat-url",
-        default="http://127.0.0.1:8105",
+        default="http://127.0.0.1:18105",
         help=(
-            "Trust XNAT base URL for segment 3. Keep the IPv4 literal: a trust installed before FLIP#2356 "
-            "publishes XNAT through Docker Swarm ingress, which accepts but never answers ::1 connections, "
-            "and python-requests resolves localhost to ::1 and read-times-out."
+            "Trust XNAT base URL for segment 3: xnat-web's plain-HTTP port on the host's loopback, the web "
+            "port + 10000 (the web port itself is HTTPS, FLIP#2524). Keep the IPv4 literal: that port is "
+            "bound to 127.0.0.1 only, and python-requests can resolve localhost to ::1 first."
         ),
     )
     parser.add_argument(
@@ -460,7 +460,7 @@ def resolve_xnat_ids(
     project's conversions to drain, then clears the user's XNAT sessions for the take.
 
     Args:
-        xnat_url (str): Base URL of the trust's XNAT (e.g. http://localhost:8105).
+        xnat_url (str): Base URL of the trust's XNAT (e.g. http://127.0.0.1:18105).
         username (str): XNAT login.
         password (str): XNAT password.
         flip_project_id (str): FLIP project UUID to match against secondary_ID.

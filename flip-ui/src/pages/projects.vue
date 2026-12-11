@@ -77,7 +77,7 @@
                     </div>
 
                     <!-- Type filter (FLIP#1071): the same segmented pattern as the My/All toggle;
-                         the two types show only their icons (as in the Type column), named by the tooltip and for
+                         the two types show only their icons (as on the grid cards), named by the tooltip and for
                          screen readers. -->
                     <div role="tablist" aria-label="Project type" :class="SEGMENTED_GROUP_CLASS" data-test="type-filter">
                         <button
@@ -198,7 +198,7 @@
                             :class="idx > 0 ? 'border-t border-gray-100 dark:border-dark-border' : ''"
                             :data-test="`project-list-item-${idx}`"
                         >
-                            <!-- Fat status spine (8px) — replaces the avatar -->
+                            <!-- Fat status spine (8px) -->
                             <div
                                 class="w-2 self-stretch shrink-0 relative"
                                 :class="spineBgClass(project.status)"
@@ -221,8 +221,12 @@
                                         <span class="truncate">{{ ownerLabel(project) }} · {{ relativeUpdated(project) }}</span>
                                     </div>
                                 </div>
-                                <div class="hidden md:flex justify-start">
-                                    <ProjectTypeChip :has-imaging="projectHasImaging(project)" size="xl" :class="INK" />
+                                <div
+                                    class="hidden md:block text-note"
+                                    :class="INK"
+                                    :data-test="`project-type-${projectTypeId(projectHasImaging(project))}`"
+                                >
+                                    {{ projectTypeWord(projectHasImaging(project)) }}
                                 </div>
                                 <!-- Below md the row is two columns: this drops under the name and
                                      its meta line, while the status block spans both rows to its
@@ -359,7 +363,7 @@ import AiSearch from "@/components/AiSearch/AiSearch.vue";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { usePermissions } from "@/composables/usePermissions";
 import CreateProjectModal from "@/partials/projects/CreateProjectModal.vue";
-import { IMAGING_LABEL, OMOP_ONLY_LABEL, projectHasImaging, ProjectTypeFilter, ProjectTypeId } from "@/partials/projects/projectType";
+import { IMAGING_LABEL, OMOP_ONLY_LABEL, projectHasImaging, ProjectTypeFilter, ProjectTypeId, projectTypeId, projectTypeWord } from "@/partials/projects/projectType";
 import ProjectTypeChip from "@/partials/projects/ProjectTypeChip.vue";
 import TrustChips from "@/partials/projects/TrustChips.vue";
 import { getProjects, IProject, ProjectStatus } from "@/services/project-service";

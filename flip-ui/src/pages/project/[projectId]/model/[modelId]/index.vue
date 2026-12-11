@@ -204,6 +204,7 @@ import { buildModelSteps, clearJobTypesCache, DEFAULT_JOB_TYPE, editModel, fetch
 import { useAuthStore, UserPermissions } from "@/store/auth";
 import { useErrorStore } from "@/store/error";
 import { useProjectStore } from "@/store/project";
+import { flBackendShortLabel } from "@/utils/connection-health";
 import { stringArrayContainsAll } from "@/utils/helpers";
 import { Snackbar } from "@/utils/snackbar";
 
@@ -309,15 +310,12 @@ const { data: flStatus } = useSWRV(
     }
 );
 
-const formatBackend = (backend: "nvflare" | "flower") =>
-    backend === "nvflare" ? "FLARE" : "Flower";
-
 const flBackendLabel = computed(() => {
     const backend = Array.isArray(flStatus.value)
         ? flStatus.value.find(net => net.fl_backend)?.fl_backend
         : undefined;
 
-    return backend ? formatBackend(backend) : undefined;
+    return backend ? flBackendShortLabel(backend) : undefined;
 });
 
 useErrorHandler(error);

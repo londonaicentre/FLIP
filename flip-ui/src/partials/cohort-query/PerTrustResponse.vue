@@ -170,7 +170,7 @@ interface IRow {
 }
 
 const rows = computed<IRow[]>(() => {
-    const trusts = Array.isArray(trustStore.getTrusts) ? trustStore.getTrusts : [];
+    const trusts = trustStore.trusts;
     const counts = perTrustCounts.value;
     const errors = perTrustErrors.value;
     const suppressed = perTrustSuppressed.value;

@@ -22,11 +22,11 @@ services:
       dockerfile: fl-services/nvflare/fl-base/Dockerfile
       # Deliberately does NOT pass UID/GID/UNAME (FLIP#1171). The Dockerfile fixes
       # the image identity at flip/1000/1000, so a locally-built :dev image matches
-      # CI's :stag exactly. Passing the building developer's identity here is what
-      # made the two diverge: the dev composes reuse that identity as *runtime*
-      # config (HOME, the ~/.aws mount path), so images built by a developer whose
-      # uid is not 1000 worked while the published ones crash-looped. Runtime
-      # identity is handled separately, by `user:` in the deploy composes.
+      # CI's :stag exactly. Passing the building developer's identity here would
+      # make the two diverge: the dev composes reuse that identity as *runtime*
+      # config (HOME), so images built by a developer whose uid is not 1000 would
+      # work while the published ones crash-loop. Runtime identity is handled
+      # separately, by `user:` in the deploy composes.
       args:
         LOCAL_DEV: ${LOCAL_DEV:-false}
     profiles: ["build-only"]
@@ -38,8 +38,8 @@ services:
     image: flare-fl-server:${DOCKER_FL_TAG:-dev}
     # Run as the HOST user with the image's gid (FLIP#1171). The provisioned kit
     # mounted below is written by `make provision` as the host user, so only a
-    # matching uid can write it; the image identity is fixed at flip/1000/1000 and
-    # no longer inherits whoever built the image. The gid stays the image's so /app
+    # matching uid can write it; the image identity is fixed at flip/1000/1000,
+    # whoever built the image. The gid stays the image's so /app
     # and /home/flip -- group-writable in fl-base -- remain writable.
     user: "${UID:-1000}:1000"
     build:

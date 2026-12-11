@@ -15,7 +15,7 @@
 Public surface: :func:`load_policy` at startup, :func:`decide` at each gated call site.
 """
 
-from data_access_api.policy.decide import decide
+from data_access_api.policy.decision_point import decide
 from data_access_api.policy.loader import load_policy, parse_policy
 from data_access_api.policy.model import (
     ACTION_COHORT_ACCESSION_IDS,

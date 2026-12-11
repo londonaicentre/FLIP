@@ -61,7 +61,7 @@ const { perTrustCounts, perTrustErrors, perTrustSuppressed, perTrustFailed } = u
 const queriedTrusts = computed(() => {
     const ids = projectStore.project?.query?.queriedTrustIds;
     const queried = ids?.length ? new Set(ids) : null;
-    const trusts = Array.isArray(trustStore.getTrusts) ? trustStore.getTrusts : [];
+    const trusts = trustStore.trusts;
 
     return queried ? trusts.filter(t => queried.has(t.id)) : trusts;
 });

@@ -217,7 +217,7 @@ for wf in terraform_plan.yml terraform_apply.yml terraform_drift.yml; do
         sed -E 's/^[[:space:]]+([A-Za-z0-9_]+):.*/\1/' | tr '[:lower:]' '[:upper:]' |
         sed -E 's/^CI_(VARS|SECRETS)_//' | LC_ALL=C sort -u)"
     # DOCKER_TAG / DOCKER_FL_TAG / DOCKER_FL_API_TAG are exempt in all three:
-    # every workflow now runs
+    # every workflow runs
     # resolve-image-tags.sh and inherits its output through $GITHUB_ENV, so a
     # `vars.DOCKER_TAG` line in the compose step would override the resolved tag
     # and put the mutable one back. The assertion below requires the resolver
@@ -504,8 +504,8 @@ expect_stderr "must be 'nvflare' or 'flower'" "explains the valid set"
 run_case "an unknown HUB is rejected" HUB=true
 expect_rc 1 "exits 1"
 expect_stderr "HUB must be stag or prod" "explains the valid set"
-# Unset is not an estate: it used to default to staging, which is exactly how a run
-# could compose for the wrong estate without anyone choosing one.
+# Unset is not an estate: defaulting it to staging would let a run compose for the
+# wrong estate without anyone choosing one.
 run_case "an unset HUB is rejected rather than defaulted" HUB
 expect_rc 1 "exits 1"
 expect_stderr "HUB is not set" "says so"
@@ -652,7 +652,7 @@ else
         no "probes with -i so the HTTP status is readable" \
             "without the status line every failure looks like 'absent'"
     fi
-    # The old form: `if ! gh api … --silent >/dev/null 2>&1` — every error, not
+    # The form this refuses: `if ! gh api … --silent >/dev/null 2>&1` — every error, not
     # just a 404, becomes "absent". It spanned two lines via a backslash
     # continuation, so match the discard itself rather than the whole statement.
     if grep -qE '^[[:space:]]*(if ! )?gh api\b' "${drift_wf}" &&

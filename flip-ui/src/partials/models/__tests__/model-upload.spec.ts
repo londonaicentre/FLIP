@@ -514,6 +514,16 @@ describe("ModelUpload", () => {
             expect(clean.find(ModelUploadModal.banditFindingsIndicator).exists()).toBe(false);
         });
 
+        test("hides 'Download all' from a Viewer, who may not download model files", async () => {
+            const files = [fileWith(FileUploadStatus.COMPLETED, "a.py")];
+            const viewer = mountModelUpload({ files }, { hasPermissions: false });
+            const researcher = mountModelUpload({ files }, { hasPermissions: true });
+            await flushPromises();
+
+            expect(viewer.find("[data-test='download-all-files-btn']").exists()).toBe(false);
+            expect(researcher.find("[data-test='download-all-files-btn']").exists()).toBe(true);
+        });
+
         test("hides 'Download all' when any file is INFECTED or SCANNING", async () => {
             const infected = mountModelUpload({ files: [fileWith(FileUploadStatus.COMPLETED, "a.py"), fileWith(FileUploadStatus.INFECTED, "b.pt")] });
             const scanning = mountModelUpload({ files: [fileWith(FileUploadStatus.COMPLETED, "a.py"), fileWith(FileUploadStatus.SCANNING, "b.pt")] });
@@ -1008,8 +1018,7 @@ describe("ModelUpload", () => {
         });
 
         test("downloadFile snackbars with the file name when the URL request rejects", async () => {
-            // Previously downloadFile had no catch at all — a rejection failed
-            // silently with no user-visible feedback.
+            // A rejection must not fail silently with no user-visible feedback.
             mockGetModelFileDownloadUrl.mockRejectedValueOnce(new Error("network"));
 
             const files: FileInfo[] = [

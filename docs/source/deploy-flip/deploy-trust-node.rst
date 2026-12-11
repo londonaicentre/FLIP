@@ -273,6 +273,10 @@ Network requirements
 to the FL server. The one exception is retrieval from the trust's own PACS, which needs a rule inside the trust's
 network (see :doc:`../components/component-pacs`).
 
+On a Docker Compose host, XNAT's Container Service needs a swarm, whose ports stay on loopback when it is initialised
+as in :ref:`onprem-swarm-loopback`. The one port no flag moves is 4789/udp (VXLAN), which the kernel binds on every
+interface whenever it is open: **the host firewall must not admit 4789/udp from the network.**
+
 The node must reach two **separate** hub endpoints, the API and the FL server. They have different hostnames behind
 different load balancers, so allow both. This is everything a node connects out to:
 

@@ -100,6 +100,10 @@ Cluster
 =======
 
 - **Kubernetes 1.28 or newer** (EKS, AKS or on-prem).
+- **Room for the chart's resource requests: about 7 CPU and 14 GiB with the defaults.** The FL client alone requests
+  4 CPU and 8 GiB, so on a smaller node it stays ``Pending``. On a single 4-CPU, 16 GiB node, add
+  ``values-small-node.yaml`` (``K8S_PLATFORM_VALUES`` in the kit, or ``PLATFORM_VALUES=``): it lowers the requests and
+  keeps the limits.
 - **Synchronised clocks on every node**: ``chrony`` or ``systemd-timesyncd`` with a time server the node can reach,
   so that ``timedatectl`` on the node shows ``System clock synchronized: yes``. A Flower hub refuses a trust whose
   clock is more than **5 seconds** ahead of its own, and the FL client's log does not say why
@@ -155,6 +159,9 @@ Cluster
      - No
 
 Every volume is ``ReadWriteOnce`` by default. On a **multi-node** cluster, see `Known limitations`_.
+
+These sizes are requests. k3s's default ``local-path`` class neither sets the space aside nor enforces it: the volumes
+share the free space of the node's disk, so size that disk for the data the trust will hold.
 
 GPUs
 ====

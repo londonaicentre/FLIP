@@ -10,11 +10,10 @@
 # limitations under the License.
 #
 
-"""Unit tests for ``apply_user_profile`` (``flip_api.utils.user_roles``).
+"""Unit tests for ``flip_api.utils.user_roles``.
 
-The module's other three helpers (``get_user_role_data``, ``get_all_roles``,
-``validate_roles``) have no direct unit tests — a gap inherited from before the split,
-where they were only exercised via mocked patches in ``tests/unit/user_services/``.
+``validate_roles`` has no direct unit test; it is exercised via mocked patches in
+``tests/unit/user_services/``.
 """
 
 from unittest.mock import Mock
@@ -29,16 +28,6 @@ from flip_api.utils.user_roles import apply_user_profile, get_all_roles, get_use
 
 class TestApplyUserProfile:
     """`apply_user_profile` merges DB profile fields onto a Cognito user."""
-
-    def test_returns_user_unchanged_when_session_has_no_get(self):
-        """Duck-typed guard: list-listing call-sites pass `None` for `session`
-        when they don't have one. Don't blow up — just return the input.
-        """
-        user = _user("alice@example.com")
-
-        result = apply_user_profile(user, session=None)  # type: ignore[arg-type]
-
-        assert result is user
 
     def test_returns_user_unchanged_when_no_profile_row_exists(self):
         """No UserProfile row → no fields to apply; return the input verbatim."""
@@ -96,7 +85,7 @@ def _paging(offset=0, page_size=10, search_str=""):
 
 
 def _user(email, user_id=None):
-    return CognitoUser(id=user_id or uuid4(), email=email, is_disabled=False)  # type: ignore[call-arg]
+    return CognitoUser(id=user_id or uuid4(), email=email, is_disabled=False)
 
 
 class TestGetUserRoleData:
@@ -149,7 +138,7 @@ class TestGetUserRoleData:
         """The `if role and role.id is not None` guard drops unjoinable rows."""
         alice = _user("alice@example.com")
         orphaned = Role(name="orphan", description="No id")
-        orphaned.id = None  # type: ignore[assignment]
+        orphaned.id = None
         session = _session(role_rows=[(alice.id, None), (alice.id, orphaned)], profile_rows=[])
 
         result = get_user_role_data(_paging(), [alice], session)

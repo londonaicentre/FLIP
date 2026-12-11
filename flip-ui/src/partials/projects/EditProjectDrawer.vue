@@ -282,7 +282,7 @@ const props = defineProps<IEditProjectDrawerProps>();
 
 let userList = props.users.map(u => u.id);
 
-const emit = defineEmits(["close", "delete", "save"]);
+const emit = defineEmits(["close", "save"]);
 
 const confirmDeleteOpen = ref(false);
 const submittingDeleteProject = ref(false);

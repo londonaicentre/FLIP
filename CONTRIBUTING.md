@@ -79,15 +79,10 @@ are provisioned in-tree (gitignored) under `fl-services/<backend>/provision/`. S
 - [Node.js 24 LTS](https://nodejs.org/) (npm **>= 11.10**) for flip-ui work outside Docker (`npm ci`, lint, unit
   tests): earlier npm ignores `flip-ui/.npmrc`'s `min-release-age` without a word, so installs skip the cooldown
   (see [Dependency cooldown](docs/developer/dependencies.md#dependency-cooldown-supply-chain-protection)). The stack itself builds flip-ui in Docker.
-- No AWS account for `make up`: sign-in is the local Keycloak, object storage the local RustFS container (see
+- No AWS account or registry login for `make up`: its images are public on GHCR, sign-in is the local Keycloak, object storage the local RustFS container (see
   [the development environment in detail](docs/developer/dev-environment.md#object-storage-and-aws-in-development)), and the two example Trusts' XNAT plugins are public upstream
-  downloads that `make -C trust prepare-artifacts` fetches once, checksum-verified. The AWS CLI with SSO is only for
-  the AWS-backed targets: the optional OMOP vocabulary load, FL kit uploads and `deploy/aws`
-- **GHCR login** — `make up` pulls the repo-built service images from GitHub Container Registry by default, so authenticate once with a PAT that has `read:packages`:
-  ```bash
-  echo "$GHCR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
-  ```
-  Building everything locally instead (no GHCR access needed) is `make up BUILD=true` — see [Running the stack](#running-the-stack-pull-vs-build) below.
+  downloads that `make up` fetches once, checksum-verified. The AWS CLI with SSO is only for
+  the AWS-backed targets: the optional OMOP vocabulary load, FL kit uploads and `deploy/aws`.
 
 ### Recommended IDE Setup
 
@@ -171,7 +166,10 @@ node pulls every image from one registry, mirrored by digest.
 Environment variables for local development are defined in [`.env.development.example`](.env.development.example). This file uses
 dummy/safe credentials for local use and **must not be used in production**. It centrally configures all services.
 
-To get started, copy the example file:
+You do not have to create it: the first `make up` copies the example and runs `make generate-dev-secrets`, which
+generates the three secrets the example leaves as `<placeholders>` (`POSTGRES_PASSWORD`, `AES_KEY_BASE64` and
+`ADMIN_USER_PASSWORD`, your sign-in password). To change a setting before that, copy it yourself; whatever
+placeholders you leave are filled, and a value you set is never replaced:
 
 ```bash
 cp .env.development.example .env.development
@@ -185,16 +183,16 @@ secret (`KEYCLOAK_ADMIN_CLIENT_SECRET`) there too. It also runs `make generate-f
 `FLOWER_SUPERVISOR_KEY` (what fl-api presents to the SuperLink's supervisor); they are only read when the stack runs
 `FL_BACKEND=flower`.
 
-For the full local stack, replace every placeholder in these minimum groups before running `make up`:
+What the full local stack needs from it (`make up` refuses a file that still holds a `<placeholder>`, naming the key):
 
 | Group | Required development values |
 | --- | --- |
 | AWS region | `AWS_REGION` — what SigV4 signs with; the dev object store accepts any. `AWS_PROFILE` stays commented out unless you run an AWS-backed target (below) |
-| Central Hub auth | `ADMIN_USER_PASSWORD` — the password of every seeded dev identity (the Keycloak realm imports it). Development signs in through Keycloak, the identity-provider container in `deploy/compose/compose.development.yml`, and nothing else: there is no `AUTH_BACKEND` to set (flip-api pins `keycloak` in development and `cognito` in staging/production) and no AWS account needed to sign in |
-| Local secrets | `POSTGRES_PASSWORD`, a base64-encoded 32-byte `AES_KEY_BASE64` |
+| Central Hub auth | `ADMIN_USER_PASSWORD` — the password of every seeded dev identity (the Keycloak realm imports it), generated on the first `make up` unless you set your own. Development signs in through Keycloak, the identity-provider container in `deploy/compose/compose.development.yml`, and nothing else: there is no `AUTH_BACKEND` to set (flip-api pins `keycloak` in development and `cognito` in staging/production) and no AWS account needed to sign in |
+| Local secrets | Nothing: `POSTGRES_PASSWORD` and the base64-encoded 32-byte `AES_KEY_BASE64` are generated on the first `make up` |
 | Object store | Nothing: `FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME`, `FLIP_FL_RESULTS_BUCKET_NAME` and `FLIP_APP_BUNDLES_BUCKET_NAME` ship with working names, created in the local store at `make up` |
 | FL kits (AWS, optional) | `AICENTRE_BUCKET_NAME` — only for staging/production kit uploads and kit staging onto an AWS node; leave it commented out for a local stack, since the two shipped dev kits are provisioned in-tree and never fetch it (see [What still needs AWS in development](docs/developer/dev-environment.md#what-still-needs-aws-in-development)) |
-| XNAT plugins | Nothing to set. Run `make -C trust prepare-artifacts` before the first `make up`, and again after a pull that changes `trust/xnat/artifacts.manifest`: it downloads the plugins from their public upstream URLs, checksum-verified, with no AWS access (see [`trust/xnat/README.md`](trust/xnat/README.md#plugins)) |
+| XNAT plugins | Nothing to set. `make up` downloads them from their public upstream URLs, checksum-verified, with no AWS access, and again after a pull that changes `trust/xnat/artifacts.manifest`. A host with no internet route fills the cache from a directory: `make -C trust prepare-artifacts ARTIFACTS_DIR=<dir>` (see [`trust/xnat/README.md`](trust/xnat/README.md#plugins)) |
 
 After a pull, [`docs/developer/dev-environment.md`](docs/developer/dev-environment.md#updating-an-existing-checkout)
 lists the env-file changes an existing checkout has to make by hand.
@@ -210,7 +208,7 @@ hot-reloads against the pulled image. Startup is fast and matches the published
 from each service's own venv on your host (`uv sync` in the service directory, then `make test`).
 
 ```bash
-make up                # pull GHCR images (default; requires `docker login ghcr.io`)
+make up                # pull the published GHCR images (default; public, no login)
 make up BUILD=true     # rebuild the repo-built services from local source instead
 make help              # the hub and trust commands, grouped; `make -C trust help` for the trust verbs
 make help-dev          # every other root command, for platform developers

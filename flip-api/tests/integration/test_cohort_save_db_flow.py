@@ -12,12 +12,9 @@
 
 """Integration coverage of the cohort-results save path against real Postgres.
 
-Replaces the mock-everything cohort tests that previously lived as
-``test_receive_cohort_results.py`` (they hit a ``real_client`` against an
-already-running flip-api, which never ran in CI). These exercise the
-private_services internals directly against the throwaway DB so the
-serialization to ``query_result.data`` and the JOIN-driven aggregation are
-both exercised.
+These exercise the private_services internals directly against the throwaway
+DB, so the serialization to ``query_result.data`` and the JOIN-driven
+aggregation run against real Postgres in CI.
 """
 
 import json

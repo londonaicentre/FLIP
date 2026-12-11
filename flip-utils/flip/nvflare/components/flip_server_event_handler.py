@@ -200,7 +200,7 @@ class ServerEventHandler(FLComponent):
         for client_name, labels in hub_metrics.items():
             for label, value in labels.items():
                 try:
-                    # send_metrics validates its payload before its own try block, so guard here.
+                    # FLIPBase does not promise that send_metrics never raises: one metric must not stop the rest.
                     self.flip.send_metrics(
                         client_name=client_name, model_id=model_id, label=label, value=value, global_round=0
                     )

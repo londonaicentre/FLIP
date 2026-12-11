@@ -11,8 +11,7 @@
  * limitations under the License.
  */
 
-// Records docs/source/assets/flip/study-reimport-max.gif (replaces the former
-// hand-captured study-reimport-max.png). Shows the Imaging Project Status when a
+// Records docs/source/assets/flip/study-reimport-max.gif. Shows the Imaging Project Status when a
 // trust has reached the reimport cap: its reimport counter sits at the maximum
 // (5 / 5 here, maxReimportCount = 5 from the /site/details stub) while failed
 // studies remain. Mirrors integration/group-5/view_project.spec.ts.
