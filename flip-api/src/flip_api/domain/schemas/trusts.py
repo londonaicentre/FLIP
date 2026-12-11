@@ -18,7 +18,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flip_api.domain.schemas.status import DecisionMaker
-from flip_api.domain.schemas.types import TrimStr
 
 # ---------------------------------------------------------------------------
 # Automatic upgrades (trust auto-upgrade)
@@ -68,10 +67,6 @@ class UpgradeBlocker(StrEnum):
 
 # The codes the agent may report: its own view of the site, never the hub's job/window findings.
 REPORTABLE_BLOCKERS = frozenset({UpgradeBlocker.SITE_UNHEALTHY})
-
-
-class UpdateTrustStatusSchema(BaseModel):
-    fl_client_endpoint: TrimStr = Field(..., description="'fl_client_endpoint' is required")
 
 
 def _check_timezone(name: str) -> str:

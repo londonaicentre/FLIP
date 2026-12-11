@@ -11,8 +11,7 @@
 
 """Client-API evaluator for the Ark+ multimodel chest X-ray evaluation tutorial.
 
-This is the FLARE Client-API counterpart of the legacy multimodel ``FLIP_EVALUATOR(Executor)``. Where
-the single-model baseline evaluator scores one server-broadcast checkpoint, this tutorial reports a
+Where the single-model baseline evaluator scores one server-broadcast checkpoint, this tutorial reports a
 **pairwise** comparison (per-lesion AUROC for every model plus DeLong significance tests between them),
 which needs every model's per-sample scores on the *same* cohort at once. The stock Client-API validate
 path broadcasts one model per ``validate`` task, so it can't supply both models together.
@@ -36,14 +35,12 @@ Two multimodel-specific mechanics on top of the single-model baseline evaluator:
   keeps this script alive for the whole job), and every reply returns the metrics for **all** models
   scored so far. The server's ``EvaluationJsonGenerator`` keeps one dict per client (last reply wins),
   and a client executes its tasks sequentially — so the final reply, which carries every model's AUROC
-  plus the DeLong map, is what lands in ``evaluation_results.json`` (the same shape the legacy executor
-  produced).
+  plus the DeLong map, is what lands in ``evaluation_results.json``.
 
 Only aggregate (cohort-level) metrics are returned — per-lesion AUROC per model and DeLong p-values.
 Per-sample (row-level) predictions are deliberately never produced or exported: a per-patient list would
-leak the exact evaluation cohort size and be linkable to individual patients (matching the baseline
-evaluator's privacy contract; the legacy executor implementation wrote per-sample CSVs, this one omits
-them).
+leak the exact evaluation cohort size and be linkable to individual patients (the baseline evaluator's
+privacy contract).
 """
 
 from __future__ import annotations
@@ -87,10 +84,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -106,8 +100,8 @@ def resolve_models_config(config: dict) -> tuple[list[dict], list[tuple[int, str
 
     Returns ``(model_specs, lesion_items, lesion_dict)`` where ``model_specs`` is one ordered dict per
     ``config['models']`` entry carrying ``name``, ``checkpoint``, ``arkplus_config``, ``head_id``,
-    ``input_size``, ``amp``, ``source_labels`` and ``mapping`` — built exactly as the legacy evaluator did
-    (including the head-size-vs-label-mapping validation), so downstream inference is identical.
+    ``input_size``, ``amp``, ``source_labels`` and ``mapping``. Each head's size is validated against its
+    label mapping, or against the target lesions when it has none, before any inference.
     """
     raw_lesions = config.get("LESIONS", {})
     lesion_items = [(int(k), v) for k, v in raw_lesions.items() if int(k) >= 0]
@@ -204,10 +198,7 @@ def predict(
     spec: dict,
     lesion_items: list[tuple[int, str]],
 ) -> np.ndarray:
-    """Run a model on a batch and return sigmoid probabilities aligned to the target lesion order.
-
-    Mirrors the legacy ``_predict_model`` exactly (same head, AMP autocast, and label mapping).
-    """
+    """Run a model on a batch and return sigmoid probabilities aligned to the target lesion order."""
     head_id = spec["head_id"]
     with torch.no_grad():
         with torch.amp.autocast(device_type="cuda", enabled=spec["amp"]):
@@ -268,8 +259,8 @@ def compute_metrics(
     is what the hub plots per trust. ``supplementary``, ``{model_name: {delong_p_values: {...},
     delong_q_values: {...}}}`` (empty for one model), goes in the reply's
     ``meta[FlipMetaKey.SUPPLEMENTARY_RESULTS]``; the server merges it back under each model in the results file. The
-    DeLong ``delong_p_values`` sub-dict matches the legacy executor's shape — diagonal (model vs.
-    self) is hardcoded ``1.0``; off-diagonal is the two-sided DeLong test. ``delong_q_values`` mirrors
+    DeLong ``delong_p_values`` sub-dict's diagonal (model vs. self) is hardcoded ``1.0``; off-diagonal is
+    the two-sided DeLong test. ``delong_q_values`` mirrors
     the same shape with Benjamini-Hochberg FDR-adjusted q-values: each model *pair* is corrected as
     its own independent family across that pair's lesion tests (never pooled across multiple pairs,
     should a third model ever be configured), since reporting 5 uncorrected simultaneous per-lesion

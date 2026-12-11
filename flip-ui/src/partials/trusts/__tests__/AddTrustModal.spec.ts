@@ -123,7 +123,7 @@ describe("AddTrustModal rendering", () => {
 
         // The code field hint calls out the stable identifier + allowed charset.
         expect(text).toContain("Letters, digits, underscore, hyphen.");
-        // The name field no longer mis-describes itself as the auth identifier.
+        // The name field does not describe itself as the auth identifier.
         expect(text).not.toContain("authenticate with the hub");
     });
 

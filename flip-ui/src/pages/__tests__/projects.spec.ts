@@ -144,8 +144,8 @@ describe("Projects Page", () => {
     });
 
     test("a staged-but-unapproved trust still shows as a chip on the card", async () => {
-        // Regression: trusts were filtered to approved=true, so a freshly
-        // staged trust vanished and the card claimed "No trusts staged".
+        // Filtering trusts to approved=true would hide a freshly staged
+        // trust, and the card would claim "No trusts staged".
         setProject(makeProject("STAGED", [trust("t1", "KCH", "PENDING")]));
         const wrapper = mountPage();
         await wrapper.vm.$nextTick();

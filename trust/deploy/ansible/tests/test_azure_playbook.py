@@ -15,7 +15,7 @@
 
 The node has no AWS credentials and no inbound access, so the play must compose only the
 AWS-free roles, never grant the docker group, pin the uv it installs, and leave a swarm
-running for XNAT.
+running for XNAT that listens on loopback only.
 """
 
 from __future__ import annotations
@@ -93,6 +93,14 @@ def test_swarm_is_initialised_idempotently():
     swarm = [t for t in tasks if "swarm init" in str(t.get("ansible.builtin.command", t.get("command", "")))]
     assert len(swarm) == 1, "exactly one swarm init task"
     assert "when" in swarm[0], "swarm init must be guarded so a reprovision does not fail"
+
+
+def test_swarm_listens_on_loopback_only():
+    """--advertise-addr 127.0.0.1 alone still listens on every interface; --listen-addr moves 2377 and 7946 (#2506)."""
+    swarm = [t for t in _play()["tasks"] if "swarm init" in str(t.get("ansible.builtin.command", ""))]
+    command = swarm[0]["ansible.builtin.command"].split()
+    assert command[command.index("--advertise-addr") + 1] == "127.0.0.1"
+    assert command[command.index("--listen-addr") + 1] == "127.0.0.1:2377"
 
 
 def test_images_trees_are_the_selftest_slot_and_the_joined_trust():

@@ -33,11 +33,6 @@ import json
 import re
 from collections.abc import Callable
 
-#: Schemas of the trust database. APP holds services, secrets, network rules and the
-#: image repository; OMOP the clinical tables (FLIP#1580); STAGES the internal stages;
-#: OBS the event-table views (FLIP#1584).
-SCHEMAS = ("APP", "OMOP", "STAGES", "OBS")
-
 #: Internal stages, all ENCRYPTION=(TYPE='SNOWFLAKE_SSE').
 STAGES = (
     "FL_KIT",
@@ -155,10 +150,9 @@ class Names:
         self.code = normalise_code(code)
 
     # ── account-level ────────────────────────────────────────────────────
-    # FLIP_<CODE>_ADMIN is retired (two-tier decision, 2026-10-20, epic FLIP#1589). The
-    # account's security objects belong to the break-glass Terraform root
+    # The account's security objects belong to the break-glass Terraform root
     # (trust/deploy/terraform/snowflake-platform); everything this directory does runs as
-    # the least-privilege workload role below, which owns the trust's objects.
+    # the least-privilege workload role below, which owns the trust's objects (epic FLIP#1589).
     @property
     def deploy_role(self) -> str:
         return f"FLIP_{self.code}_DEPLOY"

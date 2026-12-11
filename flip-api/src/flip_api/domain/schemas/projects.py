@@ -10,43 +10,12 @@
 # limitations under the License.
 #
 
-from datetime import datetime
-from typing import Generic, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from flip_api.domain.schemas.status import XNATImageStatus
 from flip_api.domain.schemas.types import NonEmptyUUIDList
-
-
-class ProjectListItemSchema(BaseModel):
-    id: UUID
-    name: str
-    description: str | None = None
-    owner_id: UUID = Field(alias="ownerId")
-    created_at: datetime = Field(alias="created")
-    status: str
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-        from_attributes=True,  # Useful if data source objects have these attributes
-    )
-
-
-T = TypeVar("T")
-
-
-class PagedResponse(BaseModel, Generic[T]):
-    page_number: int = Field(alias="page")
-    page_size: int
-    total_pages: int
-    total_records: int
-    data: list[T]
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
 
 
 class ImagingProject(BaseModel):

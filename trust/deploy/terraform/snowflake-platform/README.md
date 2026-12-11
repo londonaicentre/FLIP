@@ -94,9 +94,6 @@ With `trust_code = GSTT`:
 | Observability views | `FLIP_PLATFORM.OBS.V_EVENTS`, `V_SERVICE_STATUS`, `V_SERVICE_RESTARTS`, `V_RECENT_ERRORS`, `V_FL_CLIENT_LOGS`, `V_COMPUTE_POOL_COST`, `V_WAREHOUSE_COST` |
 | Retention task | `FLIP_PLATFORM.OBS.FLIP_PLATFORM_PRUNE_EVENTS` |
 
-`FLIP_<CODE>_ADMIN` is **retired** (two-tier decision, 2026-10-20, epic #1589). See the migration
-note below.
-
 The event table lives in `FLIP_PLATFORM`, not in `FLIP_TRUST_<CODE>`, because the `EVENT_TABLE`
 account parameter must point somewhere that outlives any one trust: in the trust database a
 workload `make destroy` would silently turn the account's logging off. `FLIP_<CODE>_OBSERVER` is

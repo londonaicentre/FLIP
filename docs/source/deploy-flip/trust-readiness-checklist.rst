@@ -330,12 +330,14 @@ How big the server must be depends on the kind of projects the trust wants to ta
      - FLIP's X-ray classification and fine-tuning examples; the fine-tuning example needs about 15 GB of free
        disk, of which the dataset is about 6 GB
    * - **3D imaging**: segmentation of CT or MRI volumes
-     - One GPU with 24 GB of memory or more
-     - FLIP's prostate segmentation example is planned for a 24 GB GPU; deeper configurations no longer fit
+     - One GPU with 16 GB of memory or more
+     - FLIP's prostate segmentation example peaks at about 12 GB of GPU memory per site, and its spleen segmentation
+       and TotalSegmentator examples at about 3 GB
    * - **Generative models**: diffusion models trained on the trust's images
-     - One GPU with 32 GB of memory, or more
-     - FLIP's brain MRI diffusion example used about 10 GB of GPU memory per site at the smallest batch size and
-       trained for 12 hours (autoencoder stage) plus 6 hours (diffusion stage) on a 32 GB workstation GPU
+     - One GPU with 24 GB of memory, or more
+     - FLIP's brain MRI diffusion example used about 10 GB of GPU memory per site at the smallest batch size and about
+       20 GB at the batch size its README recommends, and trained for 12 hours (autoencoder stage) plus 6 hours
+       (diffusion stage) on a 32 GB workstation GPU
 
 Whatever the tier:
 

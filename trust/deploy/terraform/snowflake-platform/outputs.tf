@@ -16,7 +16,7 @@
 # does NOT read these (there is no remote-state coupling between the roots); it derives the same
 # names from the same trust_code. They are printed so an operator can confirm the two agree.
 output "role_names" {
-  description = "The five FLIP roles, by purpose. FLIP_<CODE>_ADMIN is retired."
+  description = "The FLIP roles, by purpose."
   value       = local.roles
 }
 

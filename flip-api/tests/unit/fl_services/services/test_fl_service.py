@@ -568,7 +568,7 @@ EVAL_MODELS = {"models": {"arkplus": {"checkpoint": "weights.pt", "path": "ArkPl
 # once to a server-only ``server_checkpoints/`` prefix, NOT into any ``app*/custom/`` — so FLARE's deploy_map never
 # ships it to clients. "evaluation_client_api" is the pre-rename alias: _normalise_job_type resolves it to
 # "evaluation" BEFORE manifest validation and the base-dir lookup, so a pre-rename model bundles from the plain-name
-# template — the alias directory no longer exists.
+# template — there is no alias directory.
 @pytest.mark.parametrize(
     ("job_type", "template", "config_extra", "checkpoint", "ordinary_file", "required"),
     [
@@ -1460,7 +1460,7 @@ def test_add_fl_job_rollback_on_exception(model_id):
 @patch("flip_api.fl_services.services.fl_scheduler_service.get_nets")
 @patch("flip_api.fl_services.services.fl_service.Session")
 def test_keep_fl_api_session_alive_pings_each_net(mock_session, mock_get_nets, mock_fetch):
-    # The keep-alive poll pings every net's check_server_status; it no longer reconciles any backend.
+    # The keep-alive poll pings every net's check_server_status and reconciles no backend.
     mock_session.return_value.__enter__.return_value = MagicMock()
     mock_get_nets.return_value = [
         MagicMock(endpoint="http://net1:8000"),

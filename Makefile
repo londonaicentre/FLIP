@@ -219,20 +219,18 @@ up: _check-compose-project-owner _check-env-placeholders generate-fl-api-key gen
 # Both backends use jobs/<net>: Flower stores uploaded app bundles there; FLARE
 # stages de-bundled evaluation checkpoints there for the fl-server to load from disk.
 _ensure-fl-jobs-dir:
-	@if [ "$(FL_BACKEND)" = "flower" ] || [ "$(FL_BACKEND)" = "nvflare" ]; then \
-		command -v jq >/dev/null 2>&1 || { echo "❌ _ensure-fl-jobs-dir: jq not found on PATH; required to parse NET_ENDPOINTS" >&2; exit 1; }; \
-		nets=$$(printf '%s' '$(NET_ENDPOINTS)' | jq -r 'keys_unsorted | join(" ")' 2>/dev/null) || nets=""; \
-		if [ -z "$$nets" ]; then \
-			echo "❌ _ensure-fl-jobs-dir: NET_ENDPOINTS is empty or unparseable; cannot derive net IDs" >&2; \
-			exit 1; \
-		fi; \
-		mkdir -p jobs; \
-		chmod 777 jobs; \
-		for net in $$nets; do \
-			mkdir -p jobs/$$net; \
-			chmod 777 jobs/$$net; \
-		done; \
-	fi
+	@command -v jq >/dev/null 2>&1 || { echo "❌ _ensure-fl-jobs-dir: jq not found on PATH; required to parse NET_ENDPOINTS" >&2; exit 1; }; \
+	nets=$$(printf '%s' '$(NET_ENDPOINTS)' | jq -r 'keys_unsorted | join(" ")' 2>/dev/null) || nets=""; \
+	if [ -z "$$nets" ]; then \
+		echo "❌ _ensure-fl-jobs-dir: NET_ENDPOINTS is empty or unparseable; cannot derive net IDs" >&2; \
+		exit 1; \
+	fi; \
+	mkdir -p jobs; \
+	chmod 777 jobs; \
+	for net in $$nets; do \
+		mkdir -p jobs/$$net; \
+		chmod 777 jobs/$$net; \
+	done
 
 # Fail fast when the selected backend's per-net credentials are missing (FLARE startup kits,
 # Flower TLS certs) — delegated to scripts/check-fl-provisioned.sh (see that script for the
@@ -662,13 +660,13 @@ lock:
 # Useful for sanity-checking PRs without manually clicking through the UI.
 # See flip-api/Makefile for overrides (MODEL_FILES_DIR, QUERY_FILE, EXTRA_ARGS).
 e2e_smoke:
-	$(MAKE) -C flip-api e2e_smoke $(if $(FL_BACKEND),FL_BACKEND=$(FL_BACKEND)) $(if $(MODEL_FILES_DIR),MODEL_FILES_DIR="$(abspath $(MODEL_FILES_DIR))") $(if $(QUERY_FILE),QUERY_FILE="$(abspath $(QUERY_FILE))") $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
+	$(MAKE) -C flip-api e2e_smoke FL_BACKEND=$(FL_BACKEND) $(if $(MODEL_FILES_DIR),MODEL_FILES_DIR="$(abspath $(MODEL_FILES_DIR))") $(if $(QUERY_FILE),QUERY_FILE="$(abspath $(QUERY_FILE))") $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
 # EHR risk-prediction tutorial (tabular-only, no imaging stage — FLIP#1071) on the FL_BACKEND stack.
 e2e_smoke_ehr:
-	$(MAKE) -C flip-api e2e_smoke_ehr $(if $(FL_BACKEND),FL_BACKEND=$(FL_BACKEND)) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
+	$(MAKE) -C flip-api e2e_smoke_ehr FL_BACKEND=$(FL_BACKEND) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
 
 e2e_smoke_causal:
-	$(MAKE) -C flip-api e2e_smoke_causal $(if $(FL_BACKEND),FL_BACKEND=$(FL_BACKEND)) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
+	$(MAKE) -C flip-api e2e_smoke_causal FL_BACKEND=$(FL_BACKEND) $(if $(EXTRA_ARGS),EXTRA_ARGS="$(EXTRA_ARGS)")
 
 # Record the end-to-end demo video against the running dev stack: six
 # Playwright segments over the live UI (real sign-ins, trusts, uploads,

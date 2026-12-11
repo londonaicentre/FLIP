@@ -227,11 +227,10 @@ describe("ProjectStatus", () => {
         });
 
         it("renders the empty-state import bar for every card so the footer pins to the bottom", () => {
-            // Cards used to short-circuit the bar when importStatus was absent,
-            // which left "Awaiting creation" floating mid-card next to a tall
-            // sibling in the grid. Bar is now always rendered, with the
-            // "— / no imports yet" branch covering both incomplete-creation
-            // and completed-but-no-imports trusts.
+            // Without the bar when importStatus is absent, "Awaiting creation"
+            // would float mid-card next to a tall sibling in the grid. The bar
+            // always renders, with the "— / no imports yet" branch covering both
+            // incomplete-creation and completed-but-no-imports trusts.
             const wrapper = mountProjectStatus(true);
 
             expect(wrapper.find("[data-test=import-bar-trust-1]").exists()).toBe(true);

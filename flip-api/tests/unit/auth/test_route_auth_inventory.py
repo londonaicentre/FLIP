@@ -28,8 +28,8 @@ key) or ``authorise_job_callback`` (the FL server's per-job credential). Docs ro
 instances and are disabled outside development anyway, so they do not appear.
 
 The set is compared exactly, in both directions, and the total route count is floored: a FastAPI
-change to how included routers are exposed (the review saw an unpinned upgrade nest them as
-``_IncludedRouter`` and defeat the MFA guard) would otherwise yield an empty set and a green run.
+change to how included routers are exposed (an unpinned upgrade can nest them as ``_IncludedRouter``,
+which defeats the MFA guard) would otherwise yield an empty set and a green run.
 """
 
 from typing import Any
@@ -61,7 +61,7 @@ PUBLIC_ROUTES = {
 # 14 routes, so any slack here lets a whole router drop out of introspection while the surviving
 # unauthenticated set still matches the allowlist exactly — the _IncludedRouter failure mode the
 # floor exists to catch. Adding routes raises it; lowering it to pass is how the guard stops working.
-MIN_API_ROUTES = 74
+MIN_API_ROUTES = 77
 
 
 def _reaches_auth(route: APIRoute) -> bool:

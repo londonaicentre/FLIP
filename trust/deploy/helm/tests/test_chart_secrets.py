@@ -315,8 +315,7 @@ def test_the_example_declares_exactly_the_rendered_keys():
 
     A key the Secret template can emit but the example omits is one an operator
     has no way to discover; a key the example lists but nothing renders is dead
-    config that reads as real (``values.yaml``'s ``xnat-admin-user`` is the
-    standing example of the second).
+    config that reads as real.
     """
     assert set(_example_secret_data()) == _rendered_keys(), (
         "values-secrets.yaml.example and templates/secrets.yaml disagree: "

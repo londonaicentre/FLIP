@@ -124,12 +124,6 @@ SECRET_MAP: dict[str, dict[str, str]] = {
 #: of its own and no stage to fetch anything from.
 SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 
-#: Services allowed a block volume. Everything else shares a file tree on a stage, so a
-#: second instance (or a redeploy) sees the same files. Only the two databases need the
-#: POSIX semantics a block volume provides; a Postgres data directory on a stage volume
-#: is not a supported shape.
-BLOCK_VOLUME_SERVICES = frozenset({"xnat-db", "orthanc"})
-
 #: Health endpoint of the FLIP APIs. XNAT, Orthanc, nginx and the converter have no
 #: ``/health`` route, so they carry no probe (see README, "Assumptions pending spikes").
 HEALTH_PATH = "/health"
@@ -687,9 +681,8 @@ def _xnat_web(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Ren
         "XNAT_DATASOURCE_URL": f"jdbc:postgresql://{names.dns('xnat-db')}:5432/{db_name}",
         "XNAT_DATASOURCE_NAME": db_name,
         "XNAT_DATASOURCE_USERNAME": kit.get("XNAT_DATASOURCE_USERNAME", "xnat"),
-        # The entrypoint's wait used to be hardcoded to the compose name `xnat-db`, which
-        # resolves nowhere here. It now reads the JDBC URL above, and this makes the host
-        # explicit so the spec says out loud which database the service waits for (FLIP#1583).
+        # The entrypoint's wait reads the JDBC URL above; this makes the host explicit, so the
+        # spec says which database the service waits for (FLIP#1583).
         "XNAT_DB_HOST": names.dns("xnat-db"),
         "XNAT_DB_PORT": "5432",
         # make-xnat-config.sh's convenience copy of the rendered configuration. Its default

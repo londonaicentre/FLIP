@@ -19,7 +19,7 @@
  * because `dedupingInterval` treats the stale entry as fresh. Nothing in a Vue app can reach
  * that cache to clear it: the default instance is not exported.
  *
- * The second test pins the fix: the real `signOut` ends in `window.location.assign`, a hard navigation,
+ * The second test pins the safeguard: the real `signOut` ends in `window.location.assign`, a hard navigation,
  * which is the only operation that discards that cache (along with every Pinia store and
  * closure). The test DOM cannot perform the navigation, so the browser-level proof that the heap is
  * actually gone lives in Cypress: test/cypress/integration/group-3/auth/signout_teardown.spec.ts.

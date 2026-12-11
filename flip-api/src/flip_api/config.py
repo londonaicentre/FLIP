@@ -478,7 +478,6 @@ class Settings(BaseSettings):
     MAX_TASK_RESULT_LENGTH: int = 10_000_000  # Max size (in characters) for task result payloads
 
     # Variables only used in testing
-    FLIP_API_URL: str = "http://localhost:8080/api"  # this is currently only used in tests (TODO review)
     ADMIN_USER_PASSWORD: SecretStr | None = None  # only used in integration tests to make actual logins
 
 

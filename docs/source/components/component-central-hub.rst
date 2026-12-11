@@ -50,7 +50,7 @@ A FastAPI application serving everything under ``/api``. Its route groups map on
    * - ``/cohort``
      - Submit a cohort query to the project's Trusts and read back the aggregated results.
    * - ``/model``, ``/models``
-     - Models under a project, their job types, metrics, logs and per-Trust status.
+     - Models under a project, their job types, metrics and logs.
    * - ``/files``
      - Model-file upload (presigned POST), scan status, listing, download, deletion, and federated results
        download.

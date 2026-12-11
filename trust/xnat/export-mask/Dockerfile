@@ -21,7 +21,7 @@
 # trust/xnat/tests/test_export_mask_image_pin.py). Bump all three with any change here.
 # The package must be **public**: the Container Service pulls with no credentials.
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-trixie
 
 ARG EXPORT_MASK_VERSION=1.0.1
 

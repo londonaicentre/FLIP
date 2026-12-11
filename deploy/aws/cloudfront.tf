@@ -209,11 +209,8 @@ resource "aws_cloudfront_origin_request_policy" "flip_api" {
 # one-way door across every subdomain of the apex and belongs in its own
 # coordinated PR, not here.
 #
-# CSP is ENFORCING (FLIP#417 stage 2). It shipped report-only from the
-# original pen-test remediation (§4.7) so violations could surface first; no
-# `report-uri` was ever configured, so there was never a violation corpus to
-# wait for, and the promotion was de-risked instead by auditing the built
-# bundle for inline-style sinks (see style-src below). Pinned by
+# CSP is ENFORCING (FLIP#417 stage 2), with no `report-uri`: the built bundle
+# is audited for inline-style sinks instead (see style-src below). Pinned by
 # tests/test_csp_enforcing.py. Verify after deploy:
 #   curl -sI https://<domain>/ | grep -i content-security-policy
 # (the `-Report-Only` suffix must be absent)

@@ -16,13 +16,11 @@
 # The Terraform state bucket (optional)
 ############################
 #
-# The bucket holding the FLIP root's state in this account. Until this module,
-# nothing declared it: three were made by a since-removed create-backend.sh and one by
-# hand, and they had drifted (three SSE-S3, one SSE-KMS; one carried a
-# hand-added policy granting another account write access). Declaring it here
-# makes its settings reviewed and consistent. The IAM policies above address it
-# by name, not through these resources, so they render the same whether or not
-# this module manages the bucket.
+# The bucket holding the FLIP root's state in this account, declared here so its
+# settings are reviewed and the same in every account: buckets made by hand drift
+# (encryption, a hand-added policy granting another account write access). The
+# IAM policies above address it by name, not through these resources, so they
+# render the same whether or not this module manages the bucket.
 #
 # prevent_destroy is literal because Terraform does not allow it to be a
 # variable. Removing a caller's module block therefore needs a `removed { ...

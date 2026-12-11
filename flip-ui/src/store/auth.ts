@@ -49,9 +49,9 @@ type Attributes = {
 };
 
 // The signed-in user as the rest of the app (and the Cypress
-// `cypress.auth.user` fixture) sees it. The shape predates the provider
-// seam and is kept: `userId` is the provider subject, `attributes` the
-// display identity, `permissions` what flip-api grants.
+// `cypress.auth.user` fixture) sees it, whatever the provider: `userId` is
+// the provider subject, `attributes` the display identity, `permissions`
+// what flip-api grants.
 export type AuthenticatedUser = {
     username: string;
     userId: string;
@@ -140,14 +140,6 @@ export const useAuthStore = defineStore("auth", {
         getUser: (state) => state.user,
         // The trust the signed-in user administers, or null (FLIP#1258).
         trustAdminOf: (state): ITrustAdminOf | null => state.user?.trustAdminOf ?? null,
-        // Sign-in challenge chain complete AND (either the backend
-        // doesn't require MFA in this environment, or TOTP is active).
-        // `mfaRequired === false` covers the dev bypass; stag/prod have
-        // mfaRequired=true and still need mfaEnabled=true.
-        confirmedUser: (state) =>
-            state.signInStep === SignInStep.DONE &&
-            !!state.user &&
-            (state.mfaRequired === false || state.mfaEnabled === true),
         // True only when the provider's challenges are cleared AND the backend
         // demands MFA AND the user hasn't enrolled yet — the one state
         // where the router routes them to the enrolment page. In dev
@@ -164,9 +156,7 @@ export const useAuthStore = defineStore("auth", {
         // Load user + MFA state into the store. When the MFA state is
         // already known (e.g. just after a successful TOTP enrolment),
         // the caller can pass it in as `{enabled, required}` to skip the
-        // round-trip to /users/me/mfa/status. Post-enrolment callers
-        // know both values, so the shortcut now takes an object rather
-        // than a bare boolean.
+        // round-trip to /users/me/mfa/status.
         async hydrate(knownMfaState?: { enabled: boolean; required: boolean }) {
             const [identity, mfaState] = await Promise.all([
                 getAuthProvider().getUser(),
@@ -191,10 +181,6 @@ export const useAuthStore = defineStore("auth", {
         },
 
         async fetchInfo() {
-            await this.hydrate();
-        },
-
-        async finaliseSignIn() {
             await this.hydrate();
         },
 

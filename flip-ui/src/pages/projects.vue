@@ -198,7 +198,7 @@
                             :class="idx > 0 ? 'border-t border-gray-100 dark:border-dark-border' : ''"
                             :data-test="`project-list-item-${idx}`"
                         >
-                            <!-- Fat status spine (8px) — replaces the avatar -->
+                            <!-- Fat status spine (8px) -->
                             <div
                                 class="w-2 self-stretch shrink-0 relative"
                                 :class="spineBgClass(project.status)"
