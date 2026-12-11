@@ -265,6 +265,26 @@ because the hub keeps only hashes of them; it logs *already registered* and refr
 Credentials are written into the kit file on first registration only, and any host-specific edits you made to the
 file are kept.
 
+.. _deploy-central-hub-admit-trust-address:
+
+**Admit the trust's address at the FL endpoint.** Where the hub's edge admits FL connections only from listed
+addresses, as on the AI Centre's hubs, a trust that reaches the hub over the internet cannot train until the address
+its traffic leaves from is listed. The trust operator sends that address (the onboarding checklist prints it). Then:
+
+.. code-block:: shell
+
+   make -C deploy/aws admit-trust-address CIDR=<address> SITE=<CODE> HUB=<hub>
+
+``SITE`` is the trust's code, or one label for a site whose trusts share an address. The address is admitted within
+seconds, on every FL port of that hub, with no pull request and no Terraform apply.
+``make -C deploy/aws trust-addresses HUB=<hub>`` lists what is admitted, and
+``make -C deploy/aws remove-trust-address CIDR=<address> HUB=<hub>`` withdraws an address. The command takes a public
+IPv4 address or a range no wider than /24, and refuses anything else: nothing in AWS checks what the list holds.
+A trust on a site-to-site VPN needs no entry.
+
+The addresses are the entries of a prefix list named ``flip-fl-trust-addresses`` in the hub's AWS account, which the
+platform team creates and names in the edge's security group (:ref:`deploy-central-hub-aws-lza-edge`).
+
 **Getting the kit to the trust host** is a separate, explicit step; nothing copies the kit file anywhere.
 
 - For a node from ``trust/deploy/terraform/aws/ec2``, that root's ``make deploy KIT=<CODE> HUB=<hub>`` reads the kit

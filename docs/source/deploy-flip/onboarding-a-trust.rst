@@ -115,8 +115,8 @@ Download the kit from the FLIP UI
    that will hold its own data adds ``TRUST_DATA_SEED=false`` to ``trust/.env.<CODE>.prod`` now. On AKS, EKS and an
    Azure VM the downloaded kit goes to the node as it is, so for real data use the hub admin's route (Steps 1–4),
    with the line added before the kit is packaged.
-#. *Trust operator:* send the node's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-   (:ref:`deploy-trust-node-network`). Then continue on your platform's page: step 3 of
+#. *Trust operator:* send the node's public egress IP to the FLIP admin, who admits it at the FL endpoint
+   (:ref:`one command <deploy-central-hub-admit-trust-address>`). Then continue on your platform's page: step 3 of
    :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or :doc:`deploy-flip-node-kubernetes` from the
    secrets file onwards, skipping its *Stage the FL participant kit* step.
 
@@ -235,8 +235,8 @@ its kit says ``TRUST_DATA_SEED=false``, and they would then answer cohort querie
 that will hold its own data (Step 8) adds that line to the kit file before following its platform page. On AKS, EKS
 and an Azure VM, ``join`` starts the node straight from the kit, so the line goes in before the kit is packaged.
 
-Then send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Follow
+Then send the host's public egress IP to the FLIP admin, who admits it at the FL endpoint
+(:ref:`one command <deploy-central-hub-admit-trust-address>`): on a Docker Compose host the node does not start until it is admitted. Follow
 your platform's page, and come back here for step 6:
 
 - **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
