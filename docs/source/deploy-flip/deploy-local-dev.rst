@@ -71,7 +71,7 @@ Prerequisites
   `AWS CLI v2 <https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html>`_
   and an AWS IAM Identity Center user in the ``FLIPDeveloper`` group (Step 3).
   Nothing else in this guide uses it.
-- Free host ports for the hub (``UI_PORT``, default ``443``; ``8080`` API, ``5432`` database, ``8180``
+- Free host ports for the hub (``UI_PORT``, default ``44350``; ``8080`` API, ``5432`` database, ``8180``
   Keycloak, ``9000``/``9001`` object store) and for the two Trusts (their ports
   are listed in ``trust/.env.GSTT.development.example`` and
   ``trust/.env.KCH.development.example``).
@@ -114,8 +114,9 @@ placeholders:
    * - Variable
      - What to set
    * - ``UI_PORT``
-     - The host port for the UI. The default ``443`` works; set another free
-       port (e.g. ``44350``) if 443 is taken or you run a second stack.
+     - The host port for the UI. The default ``44350`` works; set another free
+       port above 1023 if it is taken or you run a second stack (ssh cannot
+       forward a lower one without root, Step 8).
    * - ``POSTGRES_PASSWORD``
      - Any password for the local hub database.
    * - ``ADMIN_USER_PASSWORD``
@@ -337,7 +338,7 @@ privacy-threshold problem but is the missing vocabulary.
 Step 8 — Sign in and check
 **************************
 
-- UI: ``http://localhost:<UI_PORT>``
+- UI: ``http://localhost:44350`` (your ``UI_PORT``; plain ``http``)
 - API docs: ``http://localhost:8080/api/docs``
 - Keycloak console: ``http://localhost:8180/admin`` (user ``admin``, password
   ``KEYCLOAK_ADMIN_PASSWORD`` from ``.env.development``, which ``make up`` generates)
