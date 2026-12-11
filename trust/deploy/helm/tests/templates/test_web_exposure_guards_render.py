@@ -113,8 +113,15 @@ def test_old_keys_fail(old, named):
     assert "webProxy" in message
 
 
+# A modality range on Orthanc's DICOM port, which an exposed orthanc-dicom Service needs.
+MODALITY_4242 = (
+    "networkPolicies.allowedIngressCIDRsWithPorts[0].cidrs={10.2.0.0/16}",
+    "networkPolicies.allowedIngressCIDRsWithPorts[0].port=4242",
+)
+
+
 def test_orthanc_dicom_service():
-    docs = _docs("orthanc.dicomService.type=LoadBalancer")
+    docs = _docs("orthanc.dicomService.type=LoadBalancer", *MODALITY_4242)
     dicom = _named(docs, "Service", "orthanc-dicom")
     orthanc = _named(docs, "Service", "orthanc")
 
@@ -126,12 +133,28 @@ def test_orthanc_dicom_service():
     assert _named(_docs(), "Service", "orthanc-dicom") is None, "not rendered by default"
 
 
-def test_pacs_ingress_covers_orthanc():
-    """The site's PACS-ingress entries may name Orthanc's DICOM port, so the policy selects that pod too."""
-    docs = _docs(
-        "networkPolicies.allowedIngressCIDRsWithPorts[0].cidrs={10.2.0.0/16}",
+def test_exposed_orthanc_dicom_needs_its_modality_ranges():
+    """Orthanc answers C-FIND/C-MOVE to XNAT's AE title from anyone, so 4242 opens only to listed ranges."""
+    assert "4242" in _refused("orthanc.dicomService.type=LoadBalancer")
+
+
+def test_exposed_orthanc_dicom_refuses_every_source():
+    message = _refused(
+        "orthanc.dicomService.type=LoadBalancer",
+        "networkPolicies.allowedIngressCIDRsWithPorts[0].cidrs={0.0.0.0/0}",
         "networkPolicies.allowedIngressCIDRsWithPorts[0].port=4242",
     )
+
+    assert "0.0.0.0/0" in message
+
+
+def test_orthanc_dicom_node_port_is_fixed():
+    assert "orthanc.dicomService.nodePort" in _refused("orthanc.dicomService.type=NodePort", *MODALITY_4242)
+
+
+def test_pacs_ingress_covers_orthanc():
+    """The site's PACS-ingress entries may name Orthanc's DICOM port, so the policy selects that pod too."""
+    docs = _docs(*MODALITY_4242)
     policy = _named(docs, "NetworkPolicy", "trust-release-flip-trust-allow-pacs-ingress")
     (expression,) = policy["spec"]["podSelector"]["matchExpressions"]
 
@@ -148,3 +171,8 @@ def test_monailabel_is_only_behind_the_proxy():
 
 def test_monailabel_public_url_is_the_proxy_address():
     assert "web-proxy" in _refused("monailabel.enabled=true")
+
+
+def test_monailabel_public_url_is_https():
+    """The viewer is https, so it blocks an http MONAI Label as mixed content: refuse it, not lose it."""
+    assert "https" in _refused("monailabel.enabled=true", "monailabel.publicUrl=http://10.0.0.5:30030")

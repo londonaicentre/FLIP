@@ -42,6 +42,13 @@ endif
 # which is not up before the XNAT stack (FLIP#2549). PACS_UI_PORT + 10000 unless the kit sets it, as
 # XNAT_LOOPBACK_PORT is for xnat-web. Exported for the compose files, which read it.
 export PACS_LOOPBACK_PORT := $(or $(PACS_LOOPBACK_PORT),$(if $(PACS_UI_PORT),$(shell expr $(PACS_UI_PORT) + 10000 2>/dev/null)))
+# MONAI_LABEL_PORT is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label as
+# mixed content, so a kit's old http address is refused rather than left to fail in the browser (FLIP#2549).
+ifeq ($(strip $(MONAI_LABEL)),true)
+ifneq ($(filter http://%,$(strip $(MONAI_LABEL_PUBLIC_URL))),)
+$(error MONAI_LABEL_PUBLIC_URL is $(strip $(MONAI_LABEL_PUBLIC_URL)), but web-proxy serves MONAI Label over https: set it to $(patsubst http://%,https://%,$(strip $(MONAI_LABEL_PUBLIC_URL))) in $(or $(KIT_FILE),the kit file))
+endif
+endif
 include ../deploy/data_root.mk
 
 # The fl-client runs researcher code, so it never holds the trust-internal key: it gets this

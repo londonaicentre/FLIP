@@ -35,7 +35,8 @@ LISTENERS = {"xnat": 8443, "orthanc": 8444, "monailabel": 8445}
 STUB_PORTS = {"xnat": 8080, "orthanc": 8042, "monailabel": 8030}
 STUB_CONF = (
     "events {} http { server { listen 8080; listen 8042; listen 8030;"
-    ' location / { return 200 "app=$server_port cookie=$http_cookie\\n"; } } }'
+    ' location / { add_header Set-Cookie "app$server_port=1";'
+    ' return 200 "app=$server_port cookie=$http_cookie\\n"; } } }'
 )
 
 pytestmark = pytest.mark.skipif(os.environ.get("WEB_PROXY_IMAGE_TESTS") != "1", reason="needs WEB_PROXY_IMAGE_TESTS=1")
@@ -159,6 +160,14 @@ def test_cookie_stripped_outside_xnat(proxy: Proxy, listener: str, cookie: str):
     result = proxy.https(listener, "/", "-H", "Cookie: JSESSIONID=x")
 
     assert result.stdout.strip().endswith(f"cookie={cookie}"), result.stdout
+
+
+@pytest.mark.parametrize(("listener", "sets_cookie"), [("xnat", True), ("orthanc", False), ("monailabel", False)])
+def test_only_xnat_sets_cookies(proxy: Proxy, listener: str, sets_cookie: bool):
+    """Cookies are per host, not per port: one set by Orthanc or MONAI Label would also go to XNAT."""
+    headers = proxy.https(listener, "/", "-D", "-", "-o", "/dev/null").stdout.lower()
+
+    assert ("set-cookie:" in headers) is sets_cookie, headers
 
 
 def test_starts_with_an_absent_upstream(proxy_factory):

@@ -44,12 +44,13 @@ in any layout, grouped by the ``AccessionNumber`` tag, and the slice is selected
 ``image_occurrence.csv`` by the same ``source_trust`` column.
 
 Normally reached through ``make -C trust seed-orthanc KIT=<CODE>``, which supplies the slot number,
-the PACS port and the credentials from the kit. Direct use::
+the PACS port and the credentials from the kit. Direct use, at the kit's ``PACS_LOOPBACK_PORT``
+(Orthanc's own plain HTTP; ``PACS_UI_PORT`` is web-proxy's HTTPS)::
 
     ORTHANC_USERNAME=… ORTHANC_PASSWORD=… uv run trust/orthanc/seed_orthanc.py \\
-        --trust-index 2 --orthanc-url http://127.0.0.1:8044 --projects cxr_project
+        --trust-index 2 --orthanc-url http://127.0.0.1:18044 --projects cxr_project
     ORTHANC_USERNAME=… ORTHANC_PASSWORD=… uv run trust/orthanc/seed_orthanc.py \\
-        --trust-index 1 --orthanc-url http://127.0.0.1:8042 --projects brain_mri_project \\
+        --trust-index 1 --orthanc-url http://127.0.0.1:18042 --projects brain_mri_project \\
         --source ../../fl-tutorials/data/brain_mri/dicom --tables-dir ../../fl-tutorials/data/brain_mri/canonical
 """
 

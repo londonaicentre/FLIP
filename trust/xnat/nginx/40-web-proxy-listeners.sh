@@ -71,8 +71,10 @@ EOF
 	echo "40-web-proxy-listeners.sh: $1 on $2 -> $3"
 }
 
+# Cookies are per host, not per port: Orthanc and MONAI Label neither get XNAT's nor set their own.
 no_cookies='
-    proxy_set_header Cookie             "";'
+    proxy_set_header Cookie             "";
+    proxy_hide_header Set-Cookie;'
 listener xnat 8443 "${WEB_PROXY_XNAT_UPSTREAM:-}" ''
 listener orthanc 8444 "${WEB_PROXY_ORTHANC_UPSTREAM:-}" "$no_cookies"
 listener monailabel 8445 "${WEB_PROXY_MONAILABEL_UPSTREAM:-}" "$no_cookies"

@@ -216,16 +216,8 @@ nothing is listening on. `externalTrafficPolicy: Local` does render — it is ga
 — but with a random node port no packet reaches it. That is the same queries-succeed /
 retrievals-time-out failure, reached through the one combination the other refusals leave open.
 
-The web console is held at ClusterIP for a real-PACS install, rather than only being documented as
-such. The split means `xnat.web.service.type` no longer has anything to do with DICOM reachability,
-so the one reason an operator ever had to raise it is gone — but an install that set it to NodePort
-under the *old* single-Service chart carries that value across the upgrade, where it now exposes the
-Tomcat console (session cookies, the admin login, the whole archive's metadata) on a node address
-instead of the DICOM port it was set for. That is a silent widening on upgrade, in the one direction
-this split exists to make impossible, so it is refused with a message that names the upgrade as the
-likely cause. It is scoped to a real PACS for the same reason every other check here is: a mocked
-Orthanc install is a developer's cluster, and `make port-forward` is not the only legitimate way to
-reach a console there.
+The web console's own Service is held at ClusterIP by flip-trust.validateWebExposure, on every install:
+browsers reach it through web-proxy (FLIP#2549).
 
 The wide-open-CIDR check at the end of this partial is a tripwire, not a CIDR validator: Go
 templates cannot evaluate a CIDR, so it compares each entry against the exact literal 0.0.0.0/0
@@ -419,5 +411,29 @@ A browser reaches the trust web UIs only through web-proxy, and only from the ra
 {{- fail (printf "webProxy.listeners.%s.service.type is NodePort but webProxy.listeners.%s.service.nodePort is unset, so Kubernetes would pick a port at random: the address clinicians bookmark, the firewall rule and MONAI Label's publicUrl all need a fixed one." .name .name) }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- /* Orthanc answers C-FIND and C-MOVE to XNAT's AE title from any caller, so its DICOM port opens
+only to the modality ranges listed for 4242. */}}
+{{- if and .Values.orthanc.enabled (ne .Values.orthanc.dicomService.type "ClusterIP") }}
+{{- $ranges := list }}
+{{- range .Values.networkPolicies.allowedIngressCIDRsWithPorts }}
+{{- if eq (int .port) 4242 }}
+{{- $ranges = concat $ranges (.cidrs | default list) }}
+{{- end }}
+{{- end }}
+{{- if not $ranges }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242: list the modalities' ranges there. Orthanc answers queries for XNAT's AE title from any caller." .Values.orthanc.dicomService.type) }}
+{{- end }}
+{{- range $ranges }}
+{{- if eq (trim .) "0.0.0.0/0" }}
+{{- fail "networkPolicies.allowedIngressCIDRsWithPorts contains 0.0.0.0/0 on port 4242, which opens Orthanc's DICOM port to every source. Scope it to the modalities' ranges. (This matches the literal 0.0.0.0/0 only.)" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.orthanc.dicomService.type "NodePort") (not .Values.orthanc.dicomService.nodePort) }}
+{{- fail "orthanc.dicomService.type is NodePort but orthanc.dicomService.nodePort is unset, so Kubernetes would pick a port at random, and the modalities need a fixed one to dial." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.monailabel.enabled .Values.monailabel.publicUrl (not (hasPrefix "https://" .Values.monailabel.publicUrl)) }}
+{{- fail (printf "monailabel.publicUrl is %s, but it must be web-proxy's https address (https://<node>:<webProxy.listeners.monailabel.service.nodePort>): the viewer is served over https and blocks an http MONAI Label as mixed content (FLIP#2549)." .Values.monailabel.publicUrl) }}
 {{- end }}
 {{- end }}

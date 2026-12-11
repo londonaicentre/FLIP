@@ -742,6 +742,21 @@ class MonaiLabelArchive(unittest.TestCase):
         assert "--force-recreate" not in dry_run("up-trust")
 
 
+class MonaiLabelPublicUrl(unittest.TestCase):
+    """web-proxy serves MONAI Label over https, and the https viewer blocks an http one (FLIP#2549)."""
+
+    def test_an_http_public_url_is_refused_before_anything_starts_or_upgrades(self):
+        kit = MONAI_KIT + "MONAI_LABEL=true\nMONAI_LABEL_PUBLIC_URL=http://10.0.0.5:8030\n"
+        for target in ("up-trust", "_upgrade-trust-apply"):
+            result = run_target(target, kit=kit, dry=True)
+            assert result.returncode != 0, f"{target} accepted it:\n{result.stdout}"
+            assert "https://10.0.0.5:8030" in result.stderr, result.stderr
+
+    def test_an_https_public_url_and_a_trust_without_monai_label_pass(self):
+        dry_run("up-trust", kit=MONAI_KIT + "MONAI_LABEL=true\nMONAI_LABEL_PUBLIC_URL=https://10.0.0.5:8030\n")
+        dry_run("up-trust", kit=KIT + "MONAI_LABEL=false\nMONAI_LABEL_PUBLIC_URL=http://10.0.0.5:8030\n")
+
+
 SITE_CA_KIT = KIT + "SITE_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n"
 
 

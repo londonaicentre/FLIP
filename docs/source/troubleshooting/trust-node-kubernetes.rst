@@ -965,7 +965,8 @@ Each message names its fix:
        ``LoadBalancer``.
    * - ``xnat.web.service.type is NodePort`` (or ``LoadBalancer``)
      - That Service is now the web console only. Move the value to ``xnat.web.dicomService.type`` and set
-       ``xnat.web.service.type`` back to ``ClusterIP``. Reach the console with ``kubectl port-forward``.
+       ``xnat.web.service.type`` back to ``ClusterIP``. Clinicians reach the console through web-proxy: expose
+       ``webProxy.listeners.xnat`` (the chart README, "Opening the trust web UIs").
    * - ``xnat.web.dicomNodePort is unset``
      - Set it, equal to ``xnat.web.dicomPort``, widening the API server's node-port range if needed.
    * - ``allowedIngressCIDRsWithPorts contains 0.0.0.0/0``

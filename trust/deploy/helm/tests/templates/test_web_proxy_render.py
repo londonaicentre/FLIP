@@ -115,6 +115,13 @@ def test_the_generated_ca_is_kept_on_a_volume_of_its_own():
     assert _pod(docs)["securityContext"]["fsGroup"] == 101, "nginx (uid 101) writes the CA on a root-owned disk"
 
 
+def test_a_new_pod_starts_after_the_old_one_lets_go_of_the_disk():
+    """The CA disk is ReadWriteOnce: a rolling update on another node would wait on it forever."""
+    (deployment,) = _of(_render(), "Deployment")
+
+    assert deployment["spec"]["strategy"] == {"type": "Recreate"}
+
+
 def test_a_site_certificate_comes_from_its_secret():
     docs = _render("webProxy.tls.existingSecret=site-web-tls")
 

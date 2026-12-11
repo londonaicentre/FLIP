@@ -92,6 +92,9 @@ metadata:
     app.kubernetes.io/component: web-proxy
 spec:
   replicas: 1
+  # The CA disk is ReadWriteOnce: the old pod lets go of it before the new one starts.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "flip-trust.selectorLabels" . | nindent 6 }}
