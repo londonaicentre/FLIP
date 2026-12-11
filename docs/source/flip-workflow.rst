@@ -58,31 +58,16 @@ Cohort query
 Before asking any trust to take part, the researcher checks that enough suitable patients exist. They describe the
 cohort as an SQL query against the :term:`OMOP` data model, and FLIP runs it at every registered trust.
 
-.. mermaid::
-   :caption: Cohort query.
+.. figure:: assets/workflow/cohort-query.svg
+   :align: center
+   :target: _images/cohort-query.svg
+   :alt: A sequence diagram. The researcher creates a project, writes a cohort query and runs it on all trusts. The hub
+         checks the query and queues a task per trust. Each trust's trust-api polls the hub over HTTPS and receives the
+         encrypted task, asks data-access-api to run it, which runs validated, read-only SQL against OMOP. Only
+         aggregate statistics go back to the hub, which shows the researcher the cohort size and summary per trust and
+         combined.
 
-   sequenceDiagram
-       autonumber
-       actor R as Researcher
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-       end
-       box rgb(234, 237, 242) Each trust
-           participant TA as trust-api
-           participant DA as data-access-api
-           participant O as OMOP
-       end
-       R->>Hub: Create project, write cohort query
-       R->>Hub: Run on all trusts
-       Hub->>Hub: Check query, queue a task per trust
-       TA->>Hub: Poll for tasks
-       Hub-->>TA: Cohort query task (encrypted)
-       TA->>DA: Run the query
-       DA->>O: Validated, read-only SQL
-       O-->>DA: Matching rows
-       DA-->>TA: Aggregate statistics only
-       TA->>Hub: Post results
-       Hub-->>R: Cohort size and summary, per trust and combined
+   Cohort query.
 
 **1–2.** The project owner creates the project, adds its members, writes the cohort query and runs it on all
 registered trusts.
@@ -112,44 +97,17 @@ none) approves or declines it*
 Every trust decides for itself whether its patients' data may be used. Approval is also the moment the cohort is fixed
 and, for imaging projects, the images are fetched.
 
-.. mermaid::
-   :caption: Project approval and image retrieval at one trust.
+.. figure:: assets/workflow/approval-and-imaging.svg
+   :align: center
+   :target: _images/approval-and-imaging.svg
+   :alt: A sequence diagram. The researcher stages the project and a Trust Admin or FLIP admin approves it. The hub
+         queues a freeze-cohort task and a create-imaging task, which trust-api collects on its next poll. data-access-
+         api freezes the cohort membership at the trust; imaging-api creates the XNAT project and its members, who are
+         sent XNAT invitation emails. imaging-api asks data-access-api for the frozen cohort's accession numbers and
+         XNAT retrieves those studies from the PACS over DICOM. When the researcher opens the project page, the hub
+         queues an import-status task and trust-api reports the import progress.
 
-   sequenceDiagram
-       autonumber
-       actor R as Researcher
-       actor A as Trust Admin or FLIP admin
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-       end
-       box rgb(234, 237, 242) Each trust
-           participant TA as trust-api
-           participant DA as data-access-api
-           participant IA as imaging-api
-           participant X as XNAT
-           participant P as PACS
-       end
-       R->>Hub: Stage project at chosen trusts
-       A->>Hub: Approve or decline (agreed with the trust's IG team)
-       Hub->>Hub: Queue freeze-cohort, then create-imaging task
-       TA->>Hub: Poll for tasks
-       Hub-->>TA: Both tasks, run in order
-       TA->>DA: Freeze cohort membership
-       DA-->>TA: Membership stored at the trust
-       TA->>Hub: Report frozen cohort
-       TA->>IA: Create imaging project
-       IA->>X: Create XNAT project, add project members
-       TA->>Hub: XNAT project created
-       Hub-->>R: XNAT invitation emails to members
-       IA->>DA: Frozen cohort's accession numbers
-       IA->>X: Find and import these studies
-       X->>P: DICOM query / retrieve
-       P-->>X: Studies
-       R->>Hub: Open the project page
-       Hub-->>TA: Import-status task (next poll)
-       TA->>IA: Import counts
-       TA->>Hub: Import progress
-       Hub-->>R: Imaging status per trust
+   Project approval and image retrieval at one trust.
 
 **1.** The researcher chooses the trusts whose data they need and **stages** the project. Only trusts whose query
 returned a usable cohort can be chosen. Staging locks the project details and the cohort query.
@@ -206,21 +164,12 @@ them, inside each trust's XNAT.
 annotations drawn on the images. Labels that are already in OMOP, such as a lab result or a coded report finding,
 reach the model as a column of the cohort query and need no enrichment.
 
-.. mermaid::
-   :caption: Image enrichment, inside each trust's XNAT.
+.. figure:: assets/workflow/image-enrichment.svg
+   :align: center
+   :alt: A sequence diagram. The project page shows a project member the import progress per trust; the member signs in
+         to the trust's XNAT and adds segmentations, labels or annotations.
 
-   sequenceDiagram
-       autonumber
-       actor M as Project member
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-       end
-       box rgb(234, 237, 242) Each trust
-           participant X as XNAT
-       end
-       Hub-->>M: Import progress per trust (project page)
-       M->>X: Sign in to the trust's XNAT
-       M->>X: Add segmentations, labels or annotations
+   Image enrichment, inside each trust's XNAT.
 
 **1.** Enrichment can start at a trust once the project page shows its studies imported (and converted to NIfTI, if
 the project converts them).
@@ -243,19 +192,12 @@ File uploads
 
 The model is the code FLIP will run at each trust. The researcher writes it as an FL app and uploads it to the hub.
 
-.. mermaid::
-   :caption: File uploads.
+.. figure:: assets/workflow/file-uploads.svg
+   :align: center
+   :alt: A sequence diagram. The researcher creates a model in the project and uploads its code and config.json; the hub
+         checks each file in the background and shows each file's status on the model page.
 
-   sequenceDiagram
-       autonumber
-       actor R as Researcher
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-       end
-       R->>Hub: Create a model in the project
-       R->>Hub: Upload code and config.json
-       Hub->>Hub: Check each file in the background
-       Hub-->>R: Each file's status on the model page
+   File uploads.
 
 **1.** The researcher creates a model in the approved project. A project can hold several models.
 
@@ -282,33 +224,16 @@ Job start
 Training starts once the images are in place and the code is uploaded. FLIP sends the same code to each participating
 trust, where it runs next to the data.
 
-.. mermaid::
-   :caption: Job start.
+.. figure:: assets/workflow/job-start.svg
+   :align: center
+   :target: _images/job-start.svg
+   :alt: A sequence diagram. The researcher confirms the dataset is enriched and starts training. The hub queues the job
+         until an FL net is free, then submits it to that net's FL server, which sends the app to each FL client over
+         the client's own TLS connection. The FL client fetches its cohort rows from data-access-api and each study
+         through imaging-api, which downloads it from XNAT; derived files can go back to the XNAT project through
+         imaging-api.
 
-   sequenceDiagram
-       autonumber
-       actor R as Researcher
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-           participant S as FL server
-       end
-       box rgb(234, 237, 242) Each participating trust
-           participant C as FL client
-           participant DA as data-access-api
-           participant IA as imaging-api
-           participant X as XNAT
-       end
-       R->>Hub: Confirm dataset enriched, start training
-       Hub->>Hub: Queue until an FL net is free
-       Hub->>S: Submit job (uploaded code + FLIP template)
-       S->>C: Send the app over the client's own connection
-       C->>DA: Cohort data
-       DA-->>C: Rows for the frozen cohort
-       C->>IA: Images for each accession number
-       IA->>X: Download study
-       IA-->>C: Local folder with the images
-       C->>IA: Derived files (optional)
-       IA->>X: Upload to the XNAT project
+   Job start.
 
 **1.** On the model page, the researcher switches on **Dataset enriched** (**Data ready** in a project without
 imaging; required even when no enrichment was needed), picks the participating trusts and starts training.
@@ -339,30 +264,14 @@ Training and results
 Federated training runs in **rounds**. Each trust trains on its own data, and only the model changes travel to the
 hub, where they are combined into one model.
 
-.. mermaid::
-   :caption: Training rounds and results.
+.. figure:: assets/workflow/training-rounds.svg
+   :align: center
+   :alt: A sequence diagram. In every round the FL server sends the current global model to each FL client, which trains
+         on local data and returns a model update and metrics over its TLS connection; the server passes the metrics to
+         the hub and combines the updates. After the last round the server sends the final model, each client returns
+         test metrics on local data, and the hub shows the researcher the metrics charts and Download Results.
 
-   sequenceDiagram
-       autonumber
-       actor R as Researcher
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-           participant S as FL server
-       end
-       box rgb(234, 237, 242) Each participating trust
-           participant C as FL client
-       end
-       loop Every round
-           S->>C: Current global model
-           C->>C: Train on local data
-           C->>S: Model update and metrics
-           S->>Hub: Metrics
-           S->>S: Combine the updates
-       end
-       S->>C: Final model
-       C->>S: Test metrics on local data
-       S->>Hub: Final model and results
-       Hub-->>R: Metrics charts, Download Results
+   Training rounds and results.
 
 **1–2.** The FL server sends the current model to each trust, which trains it on local data.
 

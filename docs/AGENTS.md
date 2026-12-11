@@ -42,6 +42,28 @@ the user-guide GIFs, is in `docs/README.md`.
 
 `source/working-with-flip-apps/create-flip-app-from-flare.rst` and `create-flip-app-from-flower.rst` are twins: same section order, same SDK touchpoints, each ending in a `Common pitfalls` list, and each carrying a note at the top pointing at the other. When one page changes — a new SDK call, a renamed run-config key, a new pitfall, a restructured section — check whether the other needs the same change, and make both edits in the same PR. The backend-specific facts differ (the comparison table at the top of the FLARE page summarises them), but the *shape* of the two pages should not drift apart.
 
+## Figures
+
+A figure in the docs or in a README — an architecture, a sequence diagram, a flowchart, a state diagram — is a
+FLIP-themed SVG, never a Mermaid block (FLIP#2520). Mermaid draws in its own look rather than FLIP's, and its labels
+run over lifelines or get clipped. The SVGs follow the FLIP diagram style: FLIP APIs in magenta `#921861`, data stores
+in steel `#8BACC8`, FL clients and servers in charcoal, the hub in purple `#5C2D82`, HTTPS in magenta and TLS in teal,
+and every connector starting at a dot. The cloud-architecture diagrams that `conf.py` renders with graphviz (Build
+Commands below) are the one exception: they are drawn from the Terraform's own node maps.
+
+- Draw a figure in `scripts/figures.py`, as a function listed in `FIGURES` with the path it is committed at:
+  `source/assets/<topic>/` for the docs, the tutorial's `docs/` for a README. Sequence diagrams go through
+  `sequence()`, flowcharts and state diagrams through `Flow`; the platform figures place their boxes by hand.
+- `make figures` redraws them all; commit the SVGs with the change. `tests/test_figures.py` (part of `make test`)
+  fails when a committed SVG differs from what the script draws, or when no page or README shows a listed figure.
+- Show it with `.. figure::`, its caption and an `:alt:` that describes the drawing, or `![alt](docs/<name>.svg)` in
+  Markdown. A figure wider than the content column (about 940 px) also gets `:target:` to its `_images/` copy, so a
+  reader can open it full size.
+- Look at it before committing (`rsvg-convert -z 1.5 <svg> -o <png>`): a label crossing a line or leaving the canvas
+  is a layout bug.
+- The `no-mermaid` pre-commit hook, which `secret-scanning.yml` runs on every PR, fails on a Mermaid block in any
+  tracked `.rst` or `.md` file.
+
 ## How to Read
 
 When implementing a feature that touches documentation, read the relevant `.rst` file(s) above. These are ReStructuredText format used by Sphinx for ReadTheDocs builds.
@@ -52,6 +74,7 @@ When implementing a feature that touches documentation, read the relevant `.rst`
 cd docs && make clean    # Clean built docs (also drops source/assets/generated/)
 cd docs && make docs     # Build Sphinx HTML documentation
 cd docs && make test     # pytest over tests/ + ruff over scripts/, tests/, conf.py
+cd docs && make figures  # Redraw the FLIP-themed SVG figures (see Figures)
 ```
 
 The build needs graphviz (`dot`) on PATH: `conf.py`'s `builder-inited` hook renders the architecture

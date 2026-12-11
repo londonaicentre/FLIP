@@ -32,13 +32,7 @@ cohort (560 participants, 50 bootstraps), edges labelled with their bootstrap fr
 repository ships this summary figure and the converter, never data (see the NVFLARE README's
 [Data](../../../nvflare/tabular_causal_discovery/biomarker_causal_discovery/README.md#data) section).*
 
-```mermaid
-flowchart LR
-    C1[ClientApp, round 1:<br/>one mean + one second-moment matrix<br/>of its own rows, num-examples = n] -->|template FedAvg:<br/>size-weighted mean| G[pooled statistics<br/>= centralised correlation]
-    G --> C2[ClientApp, round 2:<br/>parametric bootstrap of the pooled correlation,<br/>full FCI on each draw, identical PAGs at every site;<br/>statistics zeroed]
-    C2 -->|mean of identical PAGs| M[FL_global_model.pt:<br/>bootstrap PAGs + row counts only]
-    M --> R[summarise_results.py:<br/>edge frequencies, figure]
-```
+![Each ClientApp sends one mean and one second-moment matrix of its rows; the template's FedAvg pools them into the centralised correlation; in round 2 every ClientApp bootstraps it and runs full FCI on each draw; the mean of the identical PAGs is FL_global_model.pt, which summarise_results.py turns into edge frequencies and a figure](docs/federation.svg)
 
 ## Layout
 

@@ -45,6 +45,14 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # Figures are FLIP-themed SVGs drawn by docs/scripts/figures.py, never Mermaid blocks (docs/AGENTS.md,
+      # "Figures"; FLIP#2520). pygrep needs no install; secret-scanning.yml runs it over every tracked file.
+      - id: no-mermaid
+        name: Figures are FLIP-themed SVGs, not Mermaid (docs/AGENTS.md, Figures)
+        language: pygrep
+        entry: '^\s*(\.\. mermaid::|```\s*mermaid)'
+        files: '\.(rst|md)$'
+
   - repo: https://github.com/trufflesecurity/trufflehog
     rev: v3.93.3
     hooks:

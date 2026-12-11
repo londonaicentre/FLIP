@@ -175,6 +175,7 @@ After changes, evaluate if docs need updating:
 | Trust node Terraform (`trust/deploy/terraform/**/*.tf`) | That tree's architecture script: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#after-changing-trust-node-terraform) |
 | New Make targets | The `AGENTS.md` nearest the Makefile. This file only for a command used across the repo |
 | User-facing workflow changes | `docs/source/user-guides.rst` |
+| A diagram or figure (docs or a README) | A FLIP-themed SVG from `docs/scripts/figures.py`, never Mermaid: [`docs/AGENTS.md`](docs/AGENTS.md#figures) |
 | FL framework features | `docs/source/components/component-fl-nets.rst` |
 | Trust service changes | `trust/README.md`, relevant `trust/*/README.md`, `docs/source/components/component-trust-apis.rst` |
 | Auth/role changes | `docs/source/sys-admin/admin-user-roles.rst` |

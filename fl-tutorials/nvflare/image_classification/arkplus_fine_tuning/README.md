@@ -30,13 +30,7 @@ head and local teacher/student EMA. The job is defined entirely in Python via
 | Dataset | `make -C fl-tutorials download-arkplus-finetuning-data`, plus the raw Ark+ checkpoint (`make download-raw-checkpoint`) |
 | Simulator | `make -C fl-tutorials run-tutorial TUTORIAL=arkplus_fine_tuning` (GPU; `MAX_SAMPLES=128` by default) |
 
-```mermaid
-flowchart LR
-    A["round 0: the server sends the full model (backbone from the checkpoint)"] --> B["each site trains only the classification head"]
-    B --> C["sites send back their head updates"]
-    C --> D["the server averages the head; later rounds send the head only"]
-    D --> B
-```
+![Round 0: the FL server sends the full model (backbone from the checkpoint); each site trains only the classification head and sends back its head update; the server averages the head, and later rounds send the head only](docs/rounds.svg)
 
 ## Target labels
 
