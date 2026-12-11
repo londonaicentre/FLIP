@@ -593,7 +593,7 @@ describe("Projects Page", () => {
         tracks.forEach(track => expect(track).toMatch(/^(minmax\(0,[\d.]+fr\)|[\d.]+rem)$/));
     });
 
-    test("every row carries a project-type chip: 'OMOP only' for has_imaging=false, 'Imaging + OMOP' otherwise", async () => {
+    test("the Type column says 'Tabular' for has_imaging=false and 'Imaging' otherwise", async () => {
         mockSwrvData.value = {
             data: [
                 {
@@ -609,13 +609,12 @@ describe("Projects Page", () => {
         const wrapper = mountPage();
         await wrapper.vm.$nextTick();
 
-        const omop = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-chip-omop-only']");
-        const imaging = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-chip-imaging']");
-        expect(omop.text()).toBe("OMOP only");
-        expect(imaging.text()).toBe("Imaging + OMOP");
-        // Icons only on screen; the name stays for screen readers and the tooltip.
-        expect(omop.attributes("title")).toBe("OMOP only");
-        expect(omop.classes()).toContain("text-gray-800");
+        // makeProject leaves has_imaging unset, as a hub predating the flag does: that means imaging.
+        const tabular = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-omop-only']");
+        const imaging = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-imaging']");
+        expect(tabular.text()).toBe("Tabular");
+        expect(imaging.text()).toBe("Imaging");
+        expect(tabular.classes()).toContain("text-gray-800");
         expect(imaging.classes()).toContain("text-gray-800");
     });
 
