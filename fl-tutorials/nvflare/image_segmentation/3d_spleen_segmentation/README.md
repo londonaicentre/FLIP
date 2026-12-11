@@ -12,7 +12,8 @@ The training code is adapted from the MONAI spleen example:
 
 *The task: outline the spleen on a CT scan. One slice, its reference mask, and the mask a trained model predicts.
 The picture is from a run of the [Flower version](../../../flower/image_segmentation/3d_spleen_segmentation/README.md#expected-performance)
-of this tutorial, which trains the same network on the same data; its README says how it was made.*
+of this tutorial, which trains the same network on the same data; its README says how it was made. `docs/` is a
+symlink to that tutorial's, and `make prediction-figure WEIGHTS=<best_FL_global_model.pt>` here redraws it.*
 
 ## At a glance
 

@@ -9,7 +9,8 @@ This tutorial trains a DenseNet-121 classifier of X-Ray pathologies (Effusion, E
 *The task: say whether a chest radiograph shows effusion, edema or neither. Six test radiographs, each with
 its reference finding and a trained model's score for both findings. The picture is from a run of the
 [Flower version](../../../flower/image_classification/xray_classification/README.md#expected-performance)
-of this tutorial, which trains the same network on the same data; its README says how it was made.*
+of this tutorial, which trains the same network on the same data; its README says how it was made. `docs/` is a
+symlink to that tutorial's, and `make prediction-figure WEIGHTS=<best_FL_global_model.pt>` here redraws it.*
 
 ## At a glance
 

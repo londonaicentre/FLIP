@@ -32,7 +32,7 @@ endif
 NUM_ROUNDS ?= 2
 N_CLIENTS ?= 2
 
-.PHONY: run export sim clean help
+.PHONY: run export sim clean prediction-figure help
 
 # --- Tutorial-harness entrypoint ---
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app
@@ -66,6 +66,14 @@ sim: ## Run the job in the FLARE simulator (needs a GPU and the tutorial's datas
 
 clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+# docs/ is a symlink to the Flower twin's docs/, so the figure, its script and the scans it shows are kept
+# there once. This target hands off to the Flower tutorial's, which names the scans; it makes WEIGHTS and
+# DATA_ROOT absolute first, as the Flower target reads them from its own folder.
+prediction-figure: ## Redraw docs/ct_reference_and_prediction.png (the Flower tutorial's) from a run's weights (WEIGHTS=<best_FL_global_model.pt>)
+	@[ -n "$(WEIGHTS)" ] || { echo "❌ Set WEIGHTS=<the best_FL_global_model.pt of a run>"; exit 2; }
+	$(MAKE) -C ../../../flower/image_segmentation/3d_spleen_segmentation prediction-figure WEIGHTS="$(abspath $(WEIGHTS))" \
+		$(if $(DATA_ROOT),DATA_ROOT="$(abspath $(DATA_ROOT))")
 
 help: ## List this tutorial's targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

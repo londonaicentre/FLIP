@@ -43,6 +43,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 
+# The NVFLARE twin's docs/ is a symlink to this folder. resolve() follows it, so the script always finds the
+# Flower tutorial and its app/ package (NVFLARE has app_files/, no app/) whichever path ran it.
 TUTORIAL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TUTORIAL_DIR))
 

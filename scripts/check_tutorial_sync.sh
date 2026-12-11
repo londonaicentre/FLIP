@@ -59,11 +59,6 @@ PAIRS=(
   # the x-ray and spleen pairs, nvflare as the reference side.
   "fl-tutorials/flower/image_classification/xray_classification/query.sql:fl-tutorials/nvflare/image_classification/xray_classification/query.sql"
   "fl-tutorials/flower/image_segmentation/3d_spleen_segmentation/query.sql:fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql"
-  # The same two pairs share their README figure. Here the Flower copy is the reference: its
-  # docs/make_prediction_figure.py draws it through the Flower app, so resync by copying it over
-  # the NVFLARE copy.
-  "fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/docs/ct_reference_and_prediction.png:fl-tutorials/flower/image_segmentation/3d_spleen_segmentation/docs/ct_reference_and_prediction.png"
-  "fl-tutorials/nvflare/image_classification/xray_classification/docs/radiographs_and_predictions.png:fl-tutorials/flower/image_classification/xray_classification/docs/radiographs_and_predictions.png"
   # The biomarker causal-discovery tutorial: the whole federation (what a site sends, how the
   # received state is read, the FCI orientation) is one module both transports call, plus the
   # state-holding model, the config and the cohort query. NVFLARE is the reference side; its tree
