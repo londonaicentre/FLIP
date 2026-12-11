@@ -543,6 +543,14 @@ describe("ProjectStatus — XNAT import error states (FLIP#1022)", () => {
             expect(wrapper.find("[data-test=import-count-trust-1]").text()).toMatch(/at \d{2}:\d{2}/);
         });
 
+        it("reads the API's offset-less last-seen time as UTC, not browser-local time", () => {
+            // flip-api stores it without a time zone. 13:58 UTC is 14:58 in London in August.
+            mockSwrvData.value = [trustInState("unreachable", { lastSeenAt: "2026-08-21T13:58:00" })];
+            const wrapper = mountProjectStatus();
+
+            expect(wrapper.find("[data-test=import-count-trust-1]").text()).toContain("at 14:58");
+        });
+
         it("omits the timestamp when the counts have never been confirmed", () => {
             mockSwrvData.value = [trustInState("unreachable", { lastSeenAt: undefined })];
             const wrapper = mountProjectStatus();
