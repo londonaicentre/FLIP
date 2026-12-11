@@ -137,8 +137,8 @@ bash fl-tutorials/flower/sim-tutorial.sh ehr_risk_prediction --run-config "dp-en
 
 ## Data
 
-Same Synthea-in-OMOP source as the FLARE tutorial (AWS Open Data Registry, anonymous HTTPS, ~5 MB,
-fetched at run time, never committed).
+Same synthetic Synthea cohort as the FLARE tutorial (`aicentreflip/trust-data` on Hugging Face,
+anonymous HTTPS, ~120 MB, fetched at run time, never committed).
 
 - **Local run** derives the CSV both SuperNodes mount:
   ```bash

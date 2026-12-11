@@ -16,10 +16,12 @@
 --   index date    2016-01-01
 --   look-back     2011-01-01 up to the index date  (counts and the last measurements)
 --   follow-up     the index date up to 2026-01-01  (the label)
--- At risk: adults (18 or over in 2016), alive at the index date, never diagnosed before it, and with
--- at least one visit in the look-back window (so they are under observation). The risk-factor flags
--- read the whole history before the index date; a person who dies in follow-up without a diagnosis
--- stays in the cohort as a negative (see the tutorial README).
+-- At risk: adults (18 or over in 2016), alive at the index date, never diagnosed before it, with at
+-- least one visit in the look-back window (so they are under observation) and at least one condition
+-- recorded before the index date (a clinical history: on a mock trust this also keeps out the
+-- imaging cohorts' persons, who have visits and no conditions). The risk-factor flags read the whole
+-- history before the index date; a person who dies in follow-up without a diagnosis stays in the
+-- cohort as a negative (see the tutorial README).
 --
 -- Codes are matched on the *_source_value columns (SNOMED and LOINC codes, as Synthea emits them),
 -- so the query needs no concept/vocabulary tables. Hypertension accepts both codes Synthea has used.
@@ -114,11 +116,11 @@ SELECT
     p.person_id,
     2016 - p.year_of_birth AS age,
     CASE WHEN p.gender_concept_id = 8532 THEN 1 ELSE 0 END AS is_female,
-    COALESCE(c.has_prediabetes, 0) AS has_prediabetes,
-    COALESCE(c.has_hypertension, 0) AS has_hypertension,
-    COALESCE(c.has_hyperlipidemia, 0) AS has_hyperlipidemia,
-    CASE WHEN COALESCE(c.has_obesity, 0) = 1 OR ob.person_id IS NOT NULL THEN 1 ELSE 0 END AS has_obesity,
-    COALESCE(c.n_conditions_lookback, 0) AS n_conditions_lookback,
+    c.has_prediabetes,
+    c.has_hypertension,
+    c.has_hyperlipidemia,
+    CASE WHEN c.has_obesity = 1 OR ob.person_id IS NOT NULL THEN 1 ELSE 0 END AS has_obesity,
+    c.n_conditions_lookback,
     v.n_visits_lookback,
     ms.bmi,
     ms.hba1c,
@@ -127,7 +129,7 @@ SELECT
 FROM
     omop.person p
     JOIN visits v ON v.person_id = p.person_id
-    LEFT JOIN conditions c ON c.person_id = p.person_id
+    JOIN conditions c ON c.person_id = p.person_id
     LEFT JOIN obesity_findings ob ON ob.person_id = p.person_id
     LEFT JOIN measurements ms ON ms.person_id = p.person_id
     LEFT JOIN first_dx fd ON fd.person_id = p.person_id

@@ -126,9 +126,11 @@ indexes intact, and the table is locked against readers until it commits:
   trust's `SOURCE_TRUST` as `TRUST_INDEX`, FLIP#2107 — this directory's Makefile alone falls back to the
   GSTT dev template's credentials): the populate
   side of the EHR risk-prediction tutorial. The shipped mock OMOP has NO `condition_occurrence`
-  rows, so that tutorial's `query.sql` returns nothing until this loads the public 1k-person
-  Synthea-in-OMOP set (AWS Open Data Registry, anonymous HTTPS, downloaded at run time, never
-  committed) into a running DB. Synthea ids are shifted by `PERSON_ID_OFFSET` so they never collide
+  rows, so that tutorial's `query.sql` returns nothing until this loads the synthetic 29,028-person
+  Synthea cohort (`omop-csv/synthea_ehr_project` on `aicentreflip/trust-data` at the pinned data
+  version, anonymous HTTPS, ~120 MB, downloaded at run time, never committed; six tables: persons,
+  conditions, visits, observations, measurements, deaths) into a running DB. Synthea ids are
+  shifted by `PERSON_ID_OFFSET` so they never collide
   with the imaging cohorts' keys at INSERT time (the per-trust split is taken on the raw id before
   the shift, and the raw id is kept in `person_source_value` — never re-derive a trust from a
   shifted id) — but that offset is not what makes reloading safe: imaging `person_id` is
@@ -163,7 +165,7 @@ make load-adni-cohort TRUST_INDEX=1 OMOP_DB_PORT=5434  # biomarker causal-discov
                                     # from `make -C fl-tutorials convert-adni-cohort`) into a LOCAL trust DB —
                                     # nothing downloaded, nothing ADNI-derived may reach a shared trust
 make load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434  # EHR risk-prediction tutorial: load public
-                                    # Synthea-in-OMOP conditions/visits/persons into a running trust DB
+                                    # Synthea persons and their records into a running trust DB
                                     # (once per trust; downloads ~5MB from AWS Open Data at run time)
 cp .env.build.example .env.build    # once, before any build-pipeline target
 make build                          # plain docker build — no data inputs, no credentials

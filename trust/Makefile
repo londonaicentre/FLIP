@@ -1255,7 +1255,7 @@ else
 	fi
 endif
 
-# Load the public Synthea-in-OMOP EHR cohort into a running trust omop-db — the populate step for
+# Load the synthetic Synthea EHR cohort into a running trust omop-db — the populate step for
 # the EHR risk-prediction tutorial (fl-tutorials/.../ehr_risk_prediction; the shipped mock OMOP has
 # no condition rows). On any trust, from its kit: the kit's OMOP port and credentials, and its
 # SOURCE_TRUST (the slot, wrapped round the NUM_TRUSTS halves, unless given) as the Synthea half.

@@ -11,9 +11,10 @@
 
 """Build the EHR risk-prediction tutorial dataframe from a Synthea cohort in OMOP CDM tables.
 
-Reads seven OMOP tables (person, location, condition_occurrence, visit_occurrence, observation,
-measurement, death) as CSVs under ``--base-url`` and derives the training CSVs the tutorial's
-``.env.app`` points at:
+Downloads seven OMOP tables (person, location, condition_occurrence, visit_occurrence, observation,
+measurement, death; about 120 MB) of a fully synthetic 29,028-person Synthea cohort from the
+``aicentreflip/trust-data`` dataset on Hugging Face (anonymous HTTPS, at the data version in
+``trust/.data_version``) and derives the training CSVs the tutorial's ``.env.app`` points at:
 
     <output-dir>/dataframe.csv           # every person at risk (the DEV_DATAFRAME fallback)
     <output-dir>/sites.csv               # every person's site under each --split-by choice
@@ -44,8 +45,11 @@ from pathlib import Path
 
 import pandas as pd
 
-# The 1k-person split of the Synthea-in-OMOP dataset on the AWS Open Data Registry.
-DEFAULT_BASE_URL = "https://synthea-omop.s3.amazonaws.com/synthea1k"
+# The tutorial's Synthea extract on aicentreflip/trust-data, at the data version the repo pins.
+DATA_VERSION = (Path(__file__).resolve().parents[3] / "trust" / ".data_version").read_text().strip()
+DEFAULT_BASE_URL = (
+    f"https://huggingface.co/datasets/aicentreflip/trust-data/resolve/{DATA_VERSION}/omop-csv/synthea_ehr_project"
+)
 TABLES = ("person", "location", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 REQUIRED_COLUMNS = {
@@ -141,8 +145,7 @@ def fetch_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
                 path.unlink(missing_ok=True)
                 raise SystemExit(
                     f"❌ Could not download {url}: {err}\n"
-                    "   The AWS Open Data Synthea-OMOP layout may have changed — see "
-                    "https://registry.opendata.aws/synthea-omop/"
+                    "   Is that data version tagged on https://huggingface.co/datasets/aicentreflip/trust-data ?"
                 ) from err
         columns = REQUIRED_COLUMNS[table]
         present = pd.read_csv(path, nrows=0).columns
@@ -158,9 +161,9 @@ def derive_features(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """One row per person at risk on the index date: demographics, history features and the label.
 
     Mirrors query.sql. At risk: adults at the index date, alive, never diagnosed before it, with a
-    visit in the look-back window. The flags read the whole history before the index date; the two
-    counts and the last measurements read the look-back window; the label is a first diagnosis
-    before the end of follow-up.
+    visit in the look-back window and a condition recorded before the index date. The flags read
+    the whole history before the index date; the two counts and the last measurements read the
+    look-back window; the label is a first diagnosis before the end of follow-up.
     """
     person = tables["person"]
     conditions = tables["condition_occurrence"]
@@ -223,6 +226,7 @@ def derive_features(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
         (frame["age"] >= MIN_AGE)
         & (frame["dx_date"].isna() | (frame["dx_date"] >= INDEX_DATE))
         & frame["n_visits_lookback"].notna()
+        & frame["person_id"].isin(before_index["person_id"])
         & ~frame["person_id"].isin(dead_before_index)
     )
     frame = frame[at_risk].sort_values("person_id")

@@ -69,6 +69,7 @@ def build() -> ModuleType:
 #   4  diagnosed before the index date -> not at risk, excluded
 #   5  aged 16 at the index date -> excluded
 #   6  died before the index date -> excluded
+#   8  no condition recorded before the index date -> excluded
 #   7  diagnosed after follow-up ends (label 0); obesity recorded as a condition; a visit on the
 #      first day of the look-back counts, one on the index date does not; dies in follow-up, stays
 # ---------------------------------------------------------------------------------------------
@@ -86,10 +87,10 @@ BMI, HBA1C, SYSTOLIC_BP = "39156-5", "4548-4", "8480-6"
 def tables() -> dict[str, pd.DataFrame]:
     person = pd.DataFrame(
         {
-            "person_id": [1, 2, 3, 4, 5, 6, 7],
-            "gender_concept_id": [8532, 8507, 8532, 8507, 8532, 8507, 8532],
-            "year_of_birth": [1960, 1985, 1990, 1970, 2000, 1950, 1970],
-            "location_id": [10, 20, 10, 10, 10, 10, 10],
+            "person_id": [1, 2, 3, 4, 5, 6, 7, 8],
+            "gender_concept_id": [8532, 8507, 8532, 8507, 8532, 8507, 8532, 8507],
+            "year_of_birth": [1960, 1985, 1990, 1970, 2000, 1950, 1970, 1980],
+            "location_id": [10, 20, 10, 10, 10, 10, 10, 10],
         }
     )
     location = pd.DataFrame({"location_id": [10, 20], "county": ["Big County", "Small County"]})
@@ -107,6 +108,7 @@ def tables() -> dict[str, pd.DataFrame]:
             (7, SEVERE_OBESITY, "2009-02-02"),
             (7, UNRELATED, "2016-01-01"),  # on the index date: strictly-before excludes it
             (7, T2DM, "2026-03-01"),  # after follow-up ends
+            (8, UNRELATED, "2017-01-01"),  # no condition before the index date: not in the cohort
         ],
         columns=["person_id", "condition_source_value", "condition_start_date"],
     )
@@ -124,6 +126,7 @@ def tables() -> dict[str, pd.DataFrame]:
             (6, "2013-01-01"),
             (7, "2011-01-01"),  # first day of the look-back: counted
             (7, "2016-01-01"),  # the index date itself: not counted
+            (8, "2013-01-01"),
         ],
         columns=["person_id", "visit_start_date"],
     )

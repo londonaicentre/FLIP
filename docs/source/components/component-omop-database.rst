@@ -456,8 +456,9 @@ Condition rows for the EHR tutorial
 
 The seeded data carries the imaging cohorts (persons, visits, ``image_occurrence``) but **no**
 ``condition_occurrence`` rows, so any query that filters on a diagnosis returns nothing on a fresh dev Trust.
-The EHR risk-prediction tutorial adds them with a separate step. It downloads the public 1k-person
-Synthea-in-OMOP dataset from the AWS Open Data Registry (anonymous) and appends this Trust's slice.
+The EHR risk-prediction tutorial adds them with a separate step. It downloads a synthetic 29,028-person
+Synthea cohort from the ``aicentreflip/trust-data`` dataset on Hugging Face (anonymous, about 120 MB) and
+appends this Trust's slice.
 
 Run it once per Trust, with the stack up, naming the Trust's kit. The loader logs in with the kit's OMOP
 credentials, takes the Trust's half from its slot (or ``SOURCE_TRUST=``, as the seed does), and refuses a

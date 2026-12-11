@@ -46,11 +46,14 @@ fitted preprocessing statistic, crosses a trust boundary.
 
 ## Data
 
-The reference dataset is the fully synthetic 1k-person
-[Synthea dataset in OMOP CDM format](https://registry.opendata.aws/synthea-omop/) from the **AWS Open
-Data Registry** — anonymous HTTPS, no credentials, no privacy restrictions, ~5 MB. Synthea generates
-realistic-but-fake patients from disease-progression modules; this export is those patients already
-mapped to the OMOP Common Data Model, so it drops straight into the platform's OMOP path.
+The reference dataset is a fully synthetic cohort of 29,028 patients, generated with
+[Synthea](https://github.com/synthetichealth/synthea) v3.3.0 and converted to the OMOP Common Data
+Model with OHDSI's ETL-Synthea. It is published as `omop-csv/synthea_ehr_project` on the
+[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data) dataset —
+anonymous HTTPS, no credentials, no privacy restrictions, about 120 MB. Synthea generates
+realistic-but-fake patients from disease-progression modules; the published tables are the extract
+`query.sql` reads (the dataset card lists the columns and rows kept). 16,593 of the patients are
+adults at risk on the index date, and 578 of them (3.5 %) are diagnosed in follow-up.
 
 There are **two** data paths, because there are two ways to run the tutorial:
 
@@ -63,9 +66,11 @@ make -C fl-tutorials download-synthea-data
 ```
 
 That runs [`datasets/synthea/build_synthea_dataframe.py`](../../../datasets/synthea/build_synthea_dataframe.py), which downloads
-three OMOP tables (`person`, `condition_occurrence`, `visit_occurrence`), derives **one feature row
-per person**, and writes `fl-tutorials/data/synthea/dataframe.csv` plus per-site `site1/`/`site2/` splits
-(`person_id` modulo — the same convention the mock trusts use). Nothing is committed; the raw tables
+seven OMOP tables (`person`, `location`, `condition_occurrence`, `visit_occurrence`, `observation`,
+`measurement`, `death`), derives **one feature row per person at risk**, and writes
+`fl-tutorials/data/synthea/dataframe.csv` plus per-site `site1/`/`site2/` splits (`person_id` modulo —
+the same convention the mock trusts use) and `sites.csv`, every person's site under the other ways of
+cutting the cohort (`--split-by`). Nothing is committed; the raw tables
 are cached under `fl-tutorials/data/synthea/.synthea-raw/`.
 
 ### 2. On the platform — loaded into OMOP
@@ -87,7 +92,7 @@ Details: [`trust/omop-db/README.md`](../../../../trust/omop-db/README.md), "Tuto
 - **Real trust:** skip this step. Real condition data is already there, and `query.sql` runs against it unchanged.
 
 The builder's feature logic deliberately **mirrors `query.sql`** (the SQL a deployed run sends to
-each trust). Both pin the label SNOMED code and the feature codes in one place each, and both limit the cohort to persons with at least one recorded condition. This is a reasonable 'has clinical history' inclusion criterion, and it also excludes the dev mock's imaging-only persons. **If you change one, change the other to match.**
+each trust). Both pin the label SNOMED code and the feature codes in one place each, and both limit the cohort to persons with at least one condition recorded before the index date. This is a reasonable 'has clinical history' inclusion criterion, and it also excludes the dev mock's imaging-only persons. **If you change one, change the other to match.**
 
 ## Features and label
 
@@ -115,7 +120,7 @@ The cohort is a **landmark (index-date) cohort**, so every person is described o
 | Index date | 1 January 2016 |
 | Look-back (counts and last measurements) | 1 January 2011 up to the index date |
 | Follow-up (the label) | the index date up to 1 January 2026 |
-| At risk | adults (18 or over), alive and never diagnosed at the index date, with at least one look-back visit |
+| At risk | adults (18 or over), alive and never diagnosed at the index date, with at least one look-back visit and one earlier condition |
 
 `LABEL_COLUMN` (`label_t2dm`) is 1 for a first type-2-diabetes diagnosis (SNOMED `44054006`) in
 follow-up. Every feature reads only what was recorded before the index date and the label only what

@@ -476,8 +476,9 @@ data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward abov
      OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
      OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
 
-It loads ``person``, ``condition_occurrence`` and ``visit_occurrence``, needs ``uv`` and access to PyPI and to
-``synthea-omop.s3.amazonaws.com``, and is safe to run again. Restart data-access-api afterwards.
+It loads ``person``, ``condition_occurrence``, ``visit_occurrence``, ``observation``, ``measurement`` and
+``death`` (about 120 MB to download, and a minute or two to load), needs ``uv`` and access to PyPI and to
+``huggingface.co``, and is safe to run again. Restart data-access-api afterwards.
 
 The trust is now onboarded. The sections below are for later.
 
