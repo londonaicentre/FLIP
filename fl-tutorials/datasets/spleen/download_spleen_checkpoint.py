@@ -28,15 +28,18 @@ REVISION = "b4a2a29288dff7ffd33398cefb9a6211061f0233"
 FILE_NAME = "model.safetensors"
 
 
-def download_spleen_checkpoint(cache_dir: str, checkpoint_dir: str, repo_id: str = REPO_ID) -> None:
+def download_spleen_checkpoint(
+    cache_dir: str, checkpoint_dir: str, repo_id: str = REPO_ID, revision: str = REVISION
+) -> None:
     """Download the evaluation-tutorial checkpoint and place it as ``model.safetensors``.
 
     Args:
         cache_dir (str): Hugging Face cache directory the checkpoint is fetched into.
         checkpoint_dir (str): Directory the checkpoint is copied into as ``model.safetensors``.
         repo_id (str): Hugging Face model repo to pull from.
+        revision (str): Commit, branch or tag of that repo.
     """
-    fetched = hf_hub_download(repo_id=repo_id, filename=FILE_NAME, revision=REVISION, cache_dir=cache_dir)
+    fetched = hf_hub_download(repo_id=repo_id, filename=FILE_NAME, revision=revision, cache_dir=cache_dir)
     os.makedirs(checkpoint_dir, exist_ok=True)
     shutil.copyfile(fetched, os.path.join(checkpoint_dir, FILE_NAME))
     print(f"✅ spleen evaluation checkpoint ready at {os.path.join(checkpoint_dir, FILE_NAME)}")
@@ -47,5 +50,8 @@ if __name__ == "__main__":
     parser.add_argument("--cache-dir", required=True, help="Hugging Face cache directory to fetch into.")
     parser.add_argument("--checkpoint-dir", required=True, help="directory the checkpoint is copied into.")
     parser.add_argument("--repo-id", default=REPO_ID, help="Hugging Face model repo to pull from.")
+    parser.add_argument("--revision", default=REVISION, help="commit, branch or tag of that repo (default: the pin).")
     args = parser.parse_args()
-    download_spleen_checkpoint(cache_dir=args.cache_dir, checkpoint_dir=args.checkpoint_dir, repo_id=args.repo_id)
+    download_spleen_checkpoint(
+        cache_dir=args.cache_dir, checkpoint_dir=args.checkpoint_dir, repo_id=args.repo_id, revision=args.revision
+    )

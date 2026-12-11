@@ -123,6 +123,7 @@ class TestReleaseWorkflow:
         assert freeze["permissions"] == {"contents": "read", "id-token": "write"}
         assert "environment" not in freeze, "trusted publishing needs no stored secret"
         assert "id-token" not in jobs["release"]["permissions"]
+        assert all("HF_OIDC_RESOURCE" not in yaml.safe_dump(job.get("env", {})) for job in jobs.values())
         holders = [
             step["name"]
             for job in jobs.values()

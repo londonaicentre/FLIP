@@ -20,7 +20,7 @@ REVISION = "60d3590caff5d9e070d5a3039e78399db4f79dc7"
 
 
 def download_arkplus_splits(
-    repo_id: str, cache_dir: str, output_dir: str, sites: list[str], write_marker: bool
+    repo_id: str, cache_dir: str, output_dir: str, sites: list[str], write_marker: bool, revision: str = REVISION
 ) -> None:
     """
     Downloads the given Ark+ chest X-ray splits from Hugging Face and normalises each into the layout the
@@ -34,11 +34,12 @@ def download_arkplus_splits(
         write_marker (bool): Write a `.download-complete` marker into each site folder once every site has
             copied successfully. `arkplus_fine_tuning/Makefile`'s `reproduce-overhead` reads this marker (not
             just directory existence) so an interrupted download/copy can't be mistaken for complete data.
+        revision (str): Commit, branch or tag of the repo.
     """
     snapshot_download(
         repo_id=repo_id,
         repo_type="dataset",
-        revision=REVISION,
+        revision=revision,
         local_dir=cache_dir,
         allow_patterns=[f"{site}/*" for site in sites],
     )
@@ -69,6 +70,7 @@ if __name__ == "__main__":
         "--output-dir", required=True, help="parent directory for the per-site output folders (gitignored)."
     )
     parser.add_argument("--repo-id", required=True, help="Hugging Face dataset repo id.")
+    parser.add_argument("--revision", default=REVISION, help="commit, branch or tag of that repo (default: the pin).")
     parser.add_argument("--sites", required=True, nargs="+", help="site folder names to fetch, e.g. site1 site2.")
     parser.add_argument(
         "--label", default="", help="human-readable split name for the progress messages, e.g. 'training'."
@@ -91,6 +93,7 @@ if __name__ == "__main__":
         output_dir=args.output_dir,
         sites=args.sites,
         write_marker=args.write_marker,
+        revision=args.revision,
     )
     sites_str = "{" + ",".join(args.sites) + "}"
     message = f"✅ Ark+ {label}data ready at {os.path.abspath(args.output_dir)}/{sites_str}/"

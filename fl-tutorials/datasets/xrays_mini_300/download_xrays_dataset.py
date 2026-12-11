@@ -23,7 +23,7 @@ REVISION = "bed4df8ef7cb56ce486fe4d8436a84e005e9b9e5"
 REPO_SUBDIR = "flip-fl-base-test-data/xrays_mini_300"
 
 
-def download_xrays_dataset(cache_dir: str, output_dir: str, repo_id: str = REPO_ID) -> None:
+def download_xrays_dataset(cache_dir: str, output_dir: str, repo_id: str = REPO_ID, revision: str = REVISION) -> None:
     """
     Downloads the x-ray reference dataset from Hugging Face and normalises it into the layout the FL tutorial
     harnesses read (accession-resources/, dataframe.csv).
@@ -32,11 +32,12 @@ def download_xrays_dataset(cache_dir: str, output_dir: str, repo_id: str = REPO_
         cache_dir (str): Directory the raw Hugging Face snapshot is fetched into.
         output_dir (str): Target directory for the normalised dataset. Removed and recreated on each run.
         repo_id (str): Hugging Face dataset repo to pull from.
+        revision (str): Commit, branch or tag of that repo.
     """
     snapshot_download(
         repo_id=repo_id,
         repo_type="dataset",
-        revision=REVISION,
+        revision=revision,
         local_dir=cache_dir,
         allow_patterns=[f"{REPO_SUBDIR}/*"],
     )
@@ -56,10 +57,13 @@ if __name__ == "__main__":
     parser.add_argument("--cache-dir", required=True, help="directory to fetch the raw Hugging Face snapshot into.")
     parser.add_argument("--output-dir", required=True, help="target directory for the normalised dataset (gitignored).")
     parser.add_argument("--repo-id", default=REPO_ID, help="Hugging Face dataset repo id.")
+    parser.add_argument("--revision", default=REVISION, help="commit, branch or tag of that repo (default: the pin).")
     args = parser.parse_args()
 
     print(f"⬇️  Downloading x-ray dataset from Hugging Face ({args.repo_id})...")
-    download_xrays_dataset(cache_dir=args.cache_dir, output_dir=args.output_dir, repo_id=args.repo_id)
+    download_xrays_dataset(
+        cache_dir=args.cache_dir, output_dir=args.output_dir, repo_id=args.repo_id, revision=args.revision
+    )
     print(
         f"✅ x-ray data ready at {os.path.abspath(args.output_dir)}/ — "
         "make -C fl-tutorials run-tutorial TUTORIAL=xray_classification"
