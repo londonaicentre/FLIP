@@ -49,7 +49,7 @@ fitted preprocessing statistic, crosses a trust boundary.
 The reference dataset is a fully synthetic cohort of 29,028 patients, generated with
 [Synthea](https://github.com/synthetichealth/synthea) v3.3.0 and converted to the OMOP Common Data
 Model with OHDSI's ETL-Synthea. It is published as `omop-csv/synthea_ehr_project` on the
-[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data) dataset —
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data) dataset —
 anonymous HTTPS, no credentials, no privacy restrictions, about 120 MB. Synthea generates
 realistic-but-fake patients from disease-progression modules; the published tables are the extract
 `query.sql` reads (the dataset card lists the columns and rows kept; how the cohort was made is in

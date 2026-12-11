@@ -13,7 +13,7 @@
 
 Downloads seven OMOP tables (person, location, condition_occurrence, visit_occurrence, observation,
 measurement, death; about 120 MB) of a fully synthetic 29,028-person Synthea cohort from the
-``aicentreflip/trust-data`` dataset on Hugging Face (anonymous HTTPS, at the data version in
+``londonaicentre/trust-data`` dataset on Hugging Face (anonymous HTTPS, at the data version in
 ``trust/.data_version``) and derives the training CSVs the tutorial's ``.env.app`` points at:
 
     <output-dir>/dataframe.csv           # every person at risk (the DEV_DATAFRAME fallback)
@@ -47,11 +47,11 @@ from pathlib import Path
 
 import pandas as pd
 
-# The tutorial's Synthea extract on aicentreflip/trust-data, at the data version the repo pins.
+# The tutorial's Synthea extract on londonaicentre/trust-data, at the data version the repo pins.
 TRUST_DIR = Path(__file__).resolve().parents[3] / "trust"
 DATA_VERSION = (TRUST_DIR / ".data_version").read_text().strip()
 PATH_IN_DATASET = "omop-csv/synthea_ehr_project"
-DEFAULT_BASE_URL = f"https://huggingface.co/datasets/aicentreflip/trust-data/resolve/{DATA_VERSION}/{PATH_IN_DATASET}"
+DEFAULT_BASE_URL = f"https://huggingface.co/datasets/londonaicentre/trust-data/resolve/{DATA_VERSION}/{PATH_IN_DATASET}"
 TABLES = ("person", "location", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 REQUIRED_COLUMNS = {
@@ -156,7 +156,7 @@ def fetch_tables(base_url: str, cache_dir: Path, expected: dict[str, str]) -> di
                 path.unlink(missing_ok=True)
                 raise SystemExit(
                     f"❌ Could not download {url}: {err}\n"
-                    "   Is that data version tagged on https://huggingface.co/datasets/aicentreflip/trust-data ?"
+                    "   Is that data version tagged on https://huggingface.co/datasets/londonaicentre/trust-data ?"
                 ) from err
         pinned = expected.get(f"{PATH_IN_DATASET}/{table}.csv")
         if expected and hashlib.sha256(path.read_bytes()).hexdigest() != pinned:

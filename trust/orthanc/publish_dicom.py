@@ -15,7 +15,7 @@
 # limitations under the License.
 """Verify a project's DICOM source against its published OMOP tables, then package it for HF.
 
-The per-project DICOM sets that ``seed_orthanc.py`` loads are published to ``aicentreflip/trust-data``
+The per-project DICOM sets that ``seed_orthanc.py`` loads are published to ``londonaicentre/trust-data``
 as ``dicom/<project>.tar.gz`` — one archive per project, one copy (the data version is the tag on the
 dataset commit that carries it, see ``trust/publish_trust_data.py``), ``<accession>/*.dcm`` inside, the
 partition deliberately NOT baked into the layout (the seeder selects a trust's slice from the OMOP
@@ -71,7 +71,7 @@ from pathlib import Path
 
 import pydicom
 
-HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
+HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "londonaicentre/trust-data")
 
 
 def hf_url(revision: str, path: str, repo: str = HF_TRUST_DATA_REPO) -> str:

@@ -308,7 +308,7 @@ class TestFetchCanonical:
     def test_url_is_revision_then_unversioned_path(self):
         """The version is the revision the URL resolves at, never a directory in the path."""
         assert canonical_table_url("20260729", "cxr_project", "person") == (
-            "https://huggingface.co/datasets/aicentreflip/trust-data/resolve/20260729/omop-csv/cxr_project/person.csv"
+            "https://huggingface.co/datasets/londonaicentre/trust-data/resolve/20260729/omop-csv/cxr_project/person.csv"
         )
         assert canonical_table_url("main", "spleen_project", "measurement", repo="org/other").startswith(
             "https://huggingface.co/datasets/org/other/resolve/main/omop-csv/spleen_project/"

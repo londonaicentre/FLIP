@@ -89,7 +89,7 @@ graphviz — with a warning, and missing-image warnings on the Central Hub and t
 keep their old URLs through `sphinx-reredirects` (`redirects` in `conf.py`).
 
 The user-guide GIFs are **not tracked in git** (FLIP#1236). A second `builder-inited` hook in `conf.py` fetches
-them from the public HF dataset `aicentreflip/docs-gifs` (`scripts/fetch_docs_gifs.py`) into
+them from the public HF dataset `londonaicentre/docs-gifs` (`scripts/fetch_docs_gifs.py`) into
 `source/assets/generated/gifs/<cat>/<name>.gif`, which is where the rst figures point and where
 `flip-ui/scripts/videos-to-gifs.sh` writes a local recording. There is no pin (FLIP#1547): the build picks the
 revision from ReadTheDocs' build variables — a release tag `vX.Y.Z` (and git `main` / RTD `stable`, via the

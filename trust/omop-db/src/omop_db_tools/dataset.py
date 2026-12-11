@@ -12,7 +12,7 @@
 """Canonical mock-dataset handling: build, fetch, and per-trust splitting.
 
 The mock OMOP rows live as ONE canonical dataset (per project/cohort, one CSV per
-table) published to the public Hugging Face dataset ``aicentreflip/trust-data``
+table) published to the public Hugging Face dataset ``londonaicentre/trust-data``
 at ``omop-csv/<project>/``. There is exactly one copy of each table; a data
 version is a git *tag* on that dataset (FLIP pins one in ``trust/.data_version``),
 so a version is the revision a fetch resolves at, never a directory in the path.
@@ -82,7 +82,7 @@ SOURCE_TRUST_COLUMN = "source_trust"
 # (FLIP#2084 — every arkplus_project accession is twelve digits, and about one in ten starts with 0).
 TEXT_COLUMNS = {"accession_id": str, "person_source_value": str}
 
-HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
+HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "londonaicentre/trust-data")
 
 DATA_MANIFEST_ENV = "TRUST_DATA_MANIFEST"
 UNPINNED_ENV = "TRUST_DATA_UNPINNED"

@@ -120,7 +120,7 @@ None of these is documented upstream.
    * - ``# of series: 0``, then ``Missing expected input 'study_selected_series_list'``
      - The loader dropped every instance. If ``Error parsing SOP Instance: int() argument must be ... not
        'NoneType'`` appears just above, a numeric tag is **present but empty**. **FLIP's mock CT data before version
-       20260821 has this**: every spleen series seeded from ``aicentreflip/trust-data`` carries an empty
+       20260821 has this**: every spleen series seeded from ``londonaicentre/trust-data`` carries an empty
        ``SeriesNumber`` and ``AcquisitionNumber``. (The mock radiograph data omits these tags altogether, so it is
        not affected.) Version 20260821 fills both; on older data, stamp them before packaging::
 

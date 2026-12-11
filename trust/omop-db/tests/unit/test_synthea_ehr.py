@@ -536,7 +536,7 @@ class TestFetchSourceTables:
             fetch_source_tables(self.BASE_URL, cache_dir)
 
         assert isinstance(excinfo.value.__cause__, OSError)
-        assert "huggingface.co/datasets/aicentreflip/trust-data" in str(excinfo.value)
+        assert "huggingface.co/datasets/londonaicentre/trust-data" in str(excinfo.value)
         assert not (cache_dir / "person.csv").exists()
 
     @pytest.mark.parametrize("table", SOURCE_TABLES)
@@ -638,9 +638,8 @@ class TestMain:
 
         base_url, _, expected = calls["fetch"]
         # The commit, not the tag: a moved tag is not followed.
-        assert (
-            base_url == f"https://huggingface.co/datasets/aicentreflip/trust-data/resolve/{'c' * 40}/omop-csv/{PROJECT}"
-        )
+        dataset = "https://huggingface.co/datasets/londonaicentre/trust-data"
+        assert base_url == f"{dataset}/resolve/{'c' * 40}/omop-csv/{PROJECT}"
         assert expected == manifest["sha256"]
 
     def test_a_revision_the_manifest_does_not_pin_is_refused(self, wiring, monkeypatch: pytest.MonkeyPatch):

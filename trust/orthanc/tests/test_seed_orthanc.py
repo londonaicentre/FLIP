@@ -44,7 +44,7 @@ class TestRevisionAndUrls:
     def test_url_is_revision_then_unversioned_path(self, seed):
         """The data version is the revision the URL resolves at, never a directory or a suffix."""
         assert seed.hf_url("20260729", "dicom/cxr_project.tar.gz") == (
-            "https://huggingface.co/datasets/aicentreflip/trust-data/resolve/20260729/dicom/cxr_project.tar.gz"
+            "https://huggingface.co/datasets/londonaicentre/trust-data/resolve/20260729/dicom/cxr_project.tar.gz"
         )
 
     def test_explicit_revision_wins_over_env_and_pin(self, seed, monkeypatch):

@@ -20,6 +20,7 @@ from nvflare.app_common.abstract.model import ModelLearnable
 from nvflare.app_opt.pt.file_model_persistor import PTFileModelPersistor
 
 from flip.constants import FlipConstants
+from flip.export.checkpoint import load_checkpoint, state_dict_from
 from flip.nvflare.runtime import get_flip_model_id
 
 
@@ -114,7 +115,8 @@ class InitialCheckpointPTModelPersistor(PTFileModelPersistor):
             # backbone-only, heads stay freshly initialised). super().load_model() then
             # captures self.model.state_dict() (the no-source_ckpt path) as the initial
             # global model — a full state dict broadcast to clients at round 0.
-            data = torch.load(backbone_path, map_location="cpu", weights_only=True)
+            # A .safetensors checkpoint, or a PyTorch one loaded weights-only, of either checkpoint shape.
+            data = state_dict_from(load_checkpoint(backbone_path))
             missing, unexpected = self.model.load_state_dict(data, strict=False)
             self.log_info(
                 fl_ctx,

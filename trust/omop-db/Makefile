@@ -85,7 +85,7 @@ load-dicom-vocab: fetch-vocab-dicom ## Load the DICOM vocabulary into a running 
 # omop-db — the populate side of the EHR risk-prediction tutorial
 # (fl-tutorials/{nvflare,flower}/tabular_classification/ehr_risk_prediction). The shipped mock OMOP
 # carries no condition rows, so that tutorial's query.sql returns nothing until this runs. Downloads
-# ~120 MB from aicentreflip/trust-data at the pinned data version (anonymous HTTPS, cached under
+# ~120 MB from londonaicentre/trust-data at the pinned data version (anonymous HTTPS, cached under
 # data/synthea-ehr/, never committed; every table is checked against the manifest's sha256, which
 # refuses a cache left by an older data version) and appends a per-trust person_id-modulo slice (ids shifted clear of the imaging
 # cohorts' person_id range at insert time). Idempotent: reloads delete by provenance
@@ -276,7 +276,7 @@ VOCAB_S3_BUCKET ?= flip-lza-stag-aicentre
 # image is vocab-free).
 VOCAB_CORE_BUNDLE = vocab_aicentre_core_20240916
 VOCAB_DICOM_BUNDLE = vocab_dicom_paulnagy_20260109
-# The trust dataset is ONE copy at unversioned paths on aicentreflip/trust-data; a data version
+# The trust dataset is ONE copy at unversioned paths on londonaicentre/trust-data; a data version
 # is a git tag there, pinned by trust/.data_version. The tables are fetched at the commit
 # trust/.data_manifest.json names for that tag, the DICOM vocabulary at the tag, and each is checked
 # against the manifest's sha256 before it is used. HF_TRUST_DATA_REVISION overrides it (e.g. main, to build against content
@@ -288,7 +288,7 @@ HF_TRUST_DATA_REVISION ?= $(DATA_VERSION)
 ifneq ($(origin HF_TRUST_DATA_REVISION),file)
 export TRUST_DATA_UNPINNED = 1
 endif
-HF_TRUST_DATA_BASE = https://huggingface.co/datasets/aicentreflip/trust-data/resolve/$(HF_TRUST_DATA_REVISION)
+HF_TRUST_DATA_BASE = https://huggingface.co/datasets/londonaicentre/trust-data/resolve/$(HF_TRUST_DATA_REVISION)
 
 # The shipped build stack is two-trust: compose.yml defines omop-db-trust1/2 and
 # .env.build carries their ports. For NUM_TRUSTS>2, add an omop-db-trust<N>

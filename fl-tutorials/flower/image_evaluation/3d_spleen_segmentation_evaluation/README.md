@@ -23,7 +23,7 @@ metrics.
 
 | Item | Value |
 |---|---|
-| What you upload | everything in `app/`, plus `model.pt` from `make download-checkpoints` |
+| What you upload | everything in `app/`, plus `model.safetensors` from `make download-checkpoints` |
 | Job type | evaluation |
 | Imaging | on, DICOM to NIfTI on; labels uploaded as data enrichment |
 | Cohort query | the training tutorial's [`query.sql`](../../image_segmentation/3d_spleen_segmentation/query.sql) |
@@ -85,7 +85,7 @@ with the same `app/` code the Flower containers run.
 
 The ServerApp opens `<flip-job-dir>/<checkpoint>`. On the platform, fl-api injects both values at
 submit time. The simulator has no fl-api, so `sim-tutorial.sh` passes a `--run-config` that points
-`flip-job-dir` at `fl-tutorials/data/model_checkpoints` and `checkpoint` at `model.pt` there.
+`flip-job-dir` at `fl-tutorials/data/model_checkpoints` and `checkpoint` at `model.safetensors` there.
 `download-spleen-checkpoint`, part of `download-spleen-data`, puts the file in that directory.
 Nothing in `app/` knows which runtime it is in. The deployment wiring (the FL images, fl-api submit, SuperNode
 registration) is exercised by `make -C flip-api e2e_smoke_spleen_evaluation FL_BACKEND=flower`
@@ -111,12 +111,12 @@ namespace. Details: [3D spleen segmentation README](../../image_segmentation/3d_
 From the repository root:
 
 ```bash
-make -C fl-tutorials/flower/image_evaluation/3d_spleen_segmentation_evaluation download-checkpoints  # fetch model.pt into the app
+make -C fl-tutorials/flower/image_evaluation/3d_spleen_segmentation_evaluation download-checkpoints  # fetch model.safetensors into the app
 make -C fl-services/flower build   # build the fl-base / superlink / supernode images
 make -C fl-services/flower up      # start fl-api, superlink, supernode-1, supernode-2
 ```
 
-`download-checkpoints` places `model.pt` in the `app/` folder, where the
+`download-checkpoints` places `model.safetensors` in the `app/` folder, where the
 evaluation ServerApp reads it (via the `flip-job-dir` run-config value).
 
 Submit the evaluation run against the `fl-api` control plane:
@@ -152,7 +152,7 @@ The ServerApp then:
   those paths, so paths in the app resolve consistently regardless of your host layout.
 - `fl-tutorials/flower` is mounted at `/app/src` in both the FL API and the SuperLink,
   so a tutorial submitted by name runs from there and the evaluation ServerApp reads
-  `model.pt` from the `flip-job-dir` the FL API injects at submission time (this
+  `model.safetensors` from the `flip-job-dir` the FL API injects at submission time (this
   tutorial's `app/`, where `download-checkpoints` put it). On the platform the same
   path holds the uploaded bundle, `/app/src/<model_id>`.
 - `make up` runs the stack `--insecure`; `make up-secure` runs it with TLS and
@@ -213,13 +213,13 @@ nothing else. No server or `pyproject.toml` change is needed.
 ### Checkpoint Configuration
 
 The checkpoint to evaluate is set with a single `checkpoint` key under
-`[tool.flwr.app.config]`. `pyproject.toml` names `model.pt`, which is what a tutorial run uses;
+`[tool.flwr.app.config]`. `pyproject.toml` names `model.safetensors`, which is what a tutorial run uses;
 on the platform the `app/config.toml` uploaded with the app sets it (the platform's evaluation
 template carries only a placeholder):
 
 ```toml
 [tool.flwr.app.config]
-checkpoint = "model.pt"
+checkpoint = "model.safetensors"
 ```
 
 The ServerApp loads that file from `flip-job-dir` and distributes its weights to the clients.

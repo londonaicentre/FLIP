@@ -1461,7 +1461,7 @@ remove-stray-studies:
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \
 	  $(if $(CANONICAL_DIR),CANONICAL_DIR=$(CANONICAL_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
-# Publish a new data version to aicentreflip/trust-data (FLIP#1100): ONE commit on
+# Publish a new data version to londonaicentre/trust-data (FLIP#1100): ONE commit on
 # main that replaces exactly the artefacts passed, then ONE tag = VERSION. The
 # dataset holds one copy of everything at unversioned paths — the version is the
 # tag, which trust/.data_version pins (bump it afterwards). The artefacts are the

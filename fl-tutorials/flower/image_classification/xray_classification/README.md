@@ -83,7 +83,7 @@ the upload flow is unaffected.
 First download the reference dataset (once; the FLARE tutorial reads the same copy), then run:
 
 ```bash
-make -C fl-tutorials download-xray-data   # pulls aicentreflip/flip-fl-base-test-data into fl-tutorials/data/xrays_mini_300/
+make -C fl-tutorials download-xray-data   # pulls londonaicentre/tutorials-xray-classification into fl-tutorials/data/xrays_mini_300/
 make -C fl-tutorials run-tutorial TUTORIAL=xray_classification FL_BACKEND=flower
 ```
 

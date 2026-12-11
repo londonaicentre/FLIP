@@ -74,7 +74,7 @@ governance:
   # document's checksum stands in (rolls the client on every edit, never misses one).
   flPrivacyChecksum: ""
 
-# Mock trust data (the public aicentreflip/trust-data dataset on Hugging Face). One value
+# Mock trust data (the public londonaicentre/trust-data dataset on Hugging Face). One value
 # covers both stores: a data version is a git TAG on that dataset (FLIP pins it in
 # trust/.data_version) and every artefact — the canonical OMOP tables omop-csv/<project>/
 # and the DICOM sets dicom/<project>.tar.gz — is fetched at that tag from an unversioned path.
@@ -85,7 +85,7 @@ governance:
 # per-store pins".
 trustData:
   version: "20261211"
-  hfRepo: "aicentreflip/trust-data"
+  hfRepo: "londonaicentre/trust-data"
   # Seeding (FLIP#1187). The trust-seed post-install/post-upgrade hook loads this trust's slice
   # of `projects` from the dataset into the running omop-db (rows, plus the DICOM vocabulary)
   # and — when `orthanc` is on — the matching studies into Orthanc over its REST API. It

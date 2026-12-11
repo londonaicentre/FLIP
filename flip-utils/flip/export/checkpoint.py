@@ -20,6 +20,11 @@ FLIP produces two on-disk checkpoint shapes, and both are handled here:
 * **Bare state dict** — parameter names at the top level, as carried by user-uploaded evaluation
   checkpoints.
 
+Either shape can be stored as a PyTorch file (``.pt``) or as safetensors (``.safetensors``), told apart
+by the file's suffix in any case, the same rule the hub uses to decide which uploads to pickle-scan. Safetensors
+holds tensors only, so :func:`save_safetensors` keeps ``train_conf`` and ``meta_props`` as JSON in the
+file's metadata and :func:`load_checkpoint` rebuilds the persistence format from them.
+
 Both are told apart here the way FLARE's ``PTModelPersistenceFormatManager`` does it (a ``model`` key
 means the persistence format), without importing NVFLARE, so export works under either FL backend
 (FLIP#1047). ``tests/unit/export/test_checkpoint.py`` checks the two agree.
@@ -28,6 +33,7 @@ means the persistence format), without importing NVFLARE, so export works under 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -35,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from safetensors.torch import load_file, safe_open, save_file
 from torch import nn
 
 # Buffers PyTorch defines as integer-valued. FLIP's aggregation averages every entry of the state
@@ -47,6 +54,8 @@ _INTEGER_BUFFER_SUFFIX = "num_batches_tracked"
 PERSISTENCE_KEY_MODEL = "model"
 PERSISTENCE_KEY_TRAIN_CONF = "train_conf"
 PERSISTENCE_KEY_META_PROPS = "meta_props"
+
+SAFETENSORS_SUFFIX = ".safetensors"
 
 
 @dataclass
@@ -78,14 +87,15 @@ class CheckpointFacts:
     meta_props: dict | None = None
 
 
-def load_checkpoint(path: Path, allow_pickle: bool = False) -> dict[str, Any]:
+def load_checkpoint(path: Path | str, allow_pickle: bool = False, device: str = "cpu") -> dict[str, Any]:
     """Load a checkpoint from disk.
 
     Args:
-        path (Path): Path to the ``.pt`` file.
-        allow_pickle (bool): Load with ``weights_only=False``, permitting arbitrary object
+        path (Path | str): Path to a ``.safetensors`` file, or a PyTorch file (``.pt`` and the like).
+        allow_pickle (bool): Load a PyTorch file with ``weights_only=False``, permitting arbitrary object
             deserialisation. Only enable this for a checkpoint of known provenance — it allows
-            execution of arbitrary code embedded in the file.
+            execution of arbitrary code embedded in the file. A safetensors file cannot carry code.
+        device (str): Device the tensors are loaded onto.
 
     Returns:
         dict[str, Any]: The deserialised checkpoint.
@@ -94,13 +104,56 @@ def load_checkpoint(path: Path, allow_pickle: bool = False) -> dict[str, Any]:
         FileNotFoundError: If the checkpoint does not exist.
         TypeError: If the checkpoint does not deserialise to a dictionary.
     """
+    path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"No checkpoint at {path}")
 
-    data = torch.load(path, map_location="cpu", weights_only=not allow_pickle)
+    if path.suffix.lower() == SAFETENSORS_SUFFIX:
+        return _load_safetensors(path, device)
+
+    data = torch.load(path, map_location=device, weights_only=not allow_pickle)
     if not isinstance(data, dict):
         raise TypeError(f"Expected a dict-like checkpoint, got {type(data).__name__}")
     return data
+
+
+def _load_safetensors(path: Path, device: str) -> dict[str, Any]:
+    """Read a safetensors checkpoint: a bare state dict, or the persistence format if its metadata says so."""
+    tensors: dict[str, Any] = load_file(path, device=device)
+    with safe_open(path, framework="pt") as handle:
+        metadata = handle.metadata() or {}
+    blocks = {
+        key: json.loads(metadata[key])
+        for key in (PERSISTENCE_KEY_TRAIN_CONF, PERSISTENCE_KEY_META_PROPS)
+        if key in metadata
+    }
+    return {PERSISTENCE_KEY_MODEL: tensors, **blocks} if blocks else tensors
+
+
+def save_safetensors(data: dict[str, Any], path: Path | str) -> None:
+    """Write a checkpoint of either shape as safetensors, which :func:`load_checkpoint` reads back.
+
+    The state dict's tensors go in the file; the persistence format's ``train_conf`` and ``meta_props``,
+    when present, go in its metadata as JSON.
+
+    Args:
+        data (dict[str, Any]): A deserialised checkpoint, as :func:`load_checkpoint` returns it.
+        path (Path | str): Where to write the ``.safetensors`` file.
+
+    Raises:
+        TypeError: If the state dict holds anything but tensors.
+    """
+    state_dict = state_dict_from(data)
+    others = sorted(key for key, value in state_dict.items() if not isinstance(value, torch.Tensor))
+    if others:
+        raise TypeError(f"safetensors holds tensors only; these entries are not: {others}")
+    metadata = {
+        key: json.dumps(data[key])
+        for key in (PERSISTENCE_KEY_TRAIN_CONF, PERSISTENCE_KEY_META_PROPS)
+        if PERSISTENCE_KEY_MODEL in data and data.get(key) is not None
+    }
+    # save_file refuses tensors that share storage or are not contiguous, which a state dict can hold.
+    save_file({key: tensor.detach().clone().contiguous() for key, tensor in state_dict.items()}, path, metadata)
 
 
 def state_dict_from(data: dict[str, Any]) -> dict[str, Any]:

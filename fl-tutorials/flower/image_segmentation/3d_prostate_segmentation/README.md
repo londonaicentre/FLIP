@@ -108,7 +108,7 @@ use are the same on every round.
 
 ### On the platform
 
-The cohort is `prostate_project`, published on `aicentreflip/trust-data` and seeded into the dev
+The cohort is `prostate_project`, published on `londonaicentre/trust-data` and seeded into the dev
 trusts with `make -C trust seed-trusts PROJECTS=prostate_project` (one PI-CAI centre per trust:
 ZGT → trust 1, PCNN → trust 2). The masks are **not** in OMOP — a segmentation has nowhere to live in a
 cohort query — so they reach the project as **data enrichment**: after the image pull,

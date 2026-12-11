@@ -6,7 +6,7 @@
   },
   "models": {
     "monai_spleen_unet": {
-      "checkpoint": "model.pt",
+      "checkpoint": "model.safetensors",
       "path": "unet"
     }
   }

@@ -120,9 +120,20 @@ class TestReleaseWorkflow:
 
     def test_the_dataset_token_reaches_only_the_freeze_step(self, jobs):
         freeze = jobs["docs-gifs"]
-        assert freeze["permissions"] == {"contents": "read"}
-        holders = [step["name"] for job in jobs.values() for step in job["steps"] if "secrets.HF_TOKEN" in str(step)]
+        assert freeze["permissions"] == {"contents": "read", "id-token": "write"}
+        assert "environment" not in freeze, "trusted publishing needs no stored secret"
+        assert "id-token" not in jobs["release"]["permissions"]
+        assert all("HF_OIDC_RESOURCE" not in yaml.safe_dump(job.get("env", {})) for job in jobs.values())
+        holders = [
+            step["name"]
+            for job in jobs.values()
+            for step in job["steps"]
+            if "HF_OIDC_RESOURCE" in step.get("env", {}) or "hf auth token" in step.get("run", "")
+        ]
         assert holders == ["Tag the dataset"]
         tag_step = next(step for step in freeze["steps"] if step["name"] == "Tag the dataset")
+        assert tag_step["env"]["HF_OIDC_RESOURCE"] == "datasets/londonaicentre/docs-gifs"
+        assert "::add-mask::$HF_TOKEN" in tag_step["run"]
         assert "freeze_docs_gifs.py" in tag_step["run"]
+        assert "secrets.HF_TOKEN" not in str(jobs)
         assert freeze["steps"][0]["with"]["fetch-depth"] == 0

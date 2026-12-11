@@ -23,6 +23,7 @@ from nvflare.app_common.abstract.model_locator import ModelLocator
 from nvflare.app_opt.pt import PTModelPersistenceFormatManager
 
 from flip.constants import FlipConstants, FlipMetaKey, PTConstants
+from flip.export.checkpoint import load_checkpoint
 from flip.nvflare.runtime import get_flip_model_id
 
 
@@ -174,7 +175,8 @@ class EvaluationModelLocator(ModelLocator):
             checkpoint_path = self._resolve_checkpoint_path(fl_ctx, app_dir, name, model_info["checkpoint"])
             if checkpoint_path is None:
                 continue
-            self.models[name] = torch.load(checkpoint_path, weights_only=True, map_location=device)
+            # A .safetensors checkpoint, or a PyTorch one loaded weights-only.
+            self.models[name] = load_checkpoint(checkpoint_path, device=device)
 
     def get_model_names(self, fl_ctx: FLContext) -> list[str]:
         if self.models is None:

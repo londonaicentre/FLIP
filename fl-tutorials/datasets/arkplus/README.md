@@ -14,7 +14,7 @@ limitations under the License.
 # Ark+ chest X-ray dataset
 
 Chest X-ray data for the three Ark+ tutorials (NVIDIA FLARE only), downloaded from the Hugging Face dataset
-`aicentreflip/tutorials-arkplus-cxr-classification`.
+`londonaicentre/tutorials-arkplus-cxr-classification`.
 
 | Splits | Folders | Used by | Make target |
 |--------|---------|---------|-------------|
@@ -47,7 +47,7 @@ The download script's only dependency is `huggingface_hub`, so the Make targets 
 ## On a trust: `arkplus_project`
 
 On the platform the tutorials read the cohorts from a trust's OMOP database and PACS, not from these
-folders. The same data is published to `aicentreflip/trust-data` as `arkplus_project`, so a trust loads
+folders. The same data is published to `londonaicentre/trust-data` as `arkplus_project`, so a trust loads
 it like any other project:
 
 ```bash

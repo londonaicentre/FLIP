@@ -30,7 +30,7 @@ Only humans consume these credentials (the Orthanc Explorer UI on the published 
 ## Getting data into Orthanc
 
 To test FLIP locally, Orthanc needs DICOM files. The mock DICOM comes from the per-project sets on the public Hugging Face dataset
-[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data)
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data)
 (`dicom/<project>.tar.gz`). They are fetched anonymously over HTTPS, so no AWS CLI or credentials are required. The data version is `trust/.data_version`, a git tag on that dataset.
 
 Bringing a trust up (`make up-trusts` from the repository root, or `make -C trust up-trust KIT=GSTT`
